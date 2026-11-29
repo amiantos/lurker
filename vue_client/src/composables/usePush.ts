@@ -8,6 +8,52 @@ type SWMessageListener = (data: unknown) => void;
 let registrationPromise: Promise<ServiceWorkerRegistration | null> | null = null;
 const messageListeners = new Set<SWMessageListener>();
 
+// The server's last word on one subscription: whether it delivers to that
+// endpoint for this account. Kept with the endpoint it was about, because the
+// subscription belongs to the browser and another tab can replace or drop it.
+let serverAnswer: { endpoint: string; delivers: boolean } | null = null;
+// Bumped by everything that outdates a request in flight, so a slow answer
+// can't overwrite a newer one.
+let answerGen = 0;
+let hideWired = false;
+
+/**
+ * Does a push from this server reach this browser? null when that can't be
+ * told right now. The notifier asks before staying silent in a hidden tab: a
+ * browser with no push has nothing else to make the sound.
+ *
+ * The browser is asked each time, so push turned on or off in another tab
+ * counts at once. The server's half is the last heartbeat's.
+ */
+export async function pushReachesThisBrowser(): Promise<boolean | null> {
+  // Without the permission the browser shows nothing, subscription or not.
+  if (!isSupported() || Notification.permission !== 'granted') return false;
+  const endpoint = await lookupEndpoint();
+  if (endpoint === undefined) return null;
+  if (endpoint === null) return false;
+  if (serverAnswer?.endpoint === endpoint) return serverAnswer.delivers;
+  // A subscription the server hasn't been asked about: ask, for next time.
+  heartbeat().catch(() => {});
+  return null;
+}
+
+/** A new session: the next account's subscription is its own question. */
+export function resetPushState(): void {
+  answerGen++;
+  serverAnswer = null;
+}
+
+// The server can drop or disable a subscription at any time, and a failed
+// request leaves no answer. Ask again each time the tab is hidden, which is
+// when the answer starts to matter.
+function wireHiddenRecheck(): void {
+  if (hideWired || typeof document === 'undefined') return;
+  hideWired = true;
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) heartbeat().catch(() => {});
+  });
+}
+
 export function isSupported(): boolean {
   return (
     typeof window !== 'undefined' &&
@@ -28,7 +74,12 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array {
 
 export async function registerSW(): Promise<ServiceWorkerRegistration | null> {
   if (!isSupported()) return null;
-  if (registrationPromise) return registrationPromise;
+  wireHiddenRecheck();
+  if (registrationPromise) {
+    // Registered under an earlier session: ask again for this one.
+    if (!serverAnswer) heartbeat().catch(() => {});
+    return registrationPromise;
+  }
   registrationPromise = navigator.serviceWorker
     .register('/sw.js')
     .then(async () => {
@@ -53,7 +104,15 @@ export async function registerSW(): Promise<ServiceWorkerRegistration | null> {
 async function heartbeat(): Promise<void> {
   const endpoint = await getCurrentEndpoint();
   if (!endpoint) return;
-  await api('/api/push/heartbeat', { method: 'POST', body: { endpoint } });
+  const gen = answerGen;
+  // A failed request leaves the answer as it was: no reply is not a "no".
+  const { present, enabled } = await api<{ present?: boolean; enabled?: boolean }>(
+    '/api/push/heartbeat',
+    { method: 'POST', body: { endpoint } },
+  );
+  if (gen !== answerGen || typeof present !== 'boolean') return;
+  // A row the server disabled after failed deliveries is held but not sent to.
+  serverAnswer = { endpoint, delivers: present && enabled !== false };
 }
 
 function onSWMessage(event: MessageEvent): void {
@@ -120,6 +179,8 @@ export async function enable(): Promise<PushSubscription> {
       userAgent: navigator.userAgent,
     },
   });
+  answerGen++;
+  serverAnswer = { endpoint: sub.endpoint, delivers: true };
   return sub;
 }
 
@@ -138,19 +199,27 @@ export async function disable(): Promise<void> {
     /* ignore */
   }
   await sub.unsubscribe();
+  answerGen++;
+  serverAnswer = null;
 }
 
 // Returns this client's current push endpoint, or null if not subscribed.
 // Used by the Settings UI to identify which row in the subscriptions list
 // represents "this device" vs other registered devices.
 export async function getCurrentEndpoint(): Promise<string | null> {
+  return (await lookupEndpoint()) ?? null;
+}
+
+// null is the browser saying it has no subscription; undefined is the lookup
+// failing, which says nothing either way.
+async function lookupEndpoint(): Promise<string | null | undefined> {
   if (!isSupported()) return null;
-  const reg = await navigator.serviceWorker.getRegistration();
-  if (!reg) return null;
   try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (!reg) return null;
     const sub = await reg.pushManager.getSubscription();
     return sub?.endpoint || null;
   } catch {
-    return null;
+    return undefined;
   }
 }

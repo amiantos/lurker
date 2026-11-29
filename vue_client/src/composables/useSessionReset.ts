@@ -14,6 +14,7 @@ import { useNavHistoryStore } from '../stores/navHistory.js';
 import { useRecentBuffersStore } from '../stores/recentBuffers.js';
 import { useDraftStore } from '../stores/drafts.js';
 import { usePushSubscriptionsStore } from '../stores/pushSubscriptions.js';
+import { resetPushState } from './usePush.js';
 import { usePinsStore } from '../stores/pins.js';
 import { useFavoritesStore } from '../stores/favorites.js';
 import { useNetworkPresetsStore } from '../stores/networkPresets.js';
@@ -56,6 +57,7 @@ export function resetSession(): void {
   drafts.resetTimers();
   drafts.$reset();
   usePushSubscriptionsStore().$reset();
+  resetPushState();
   usePinsStore().$reset();
   useFavoritesStore().$reset();
   // Instance policy is the same for everyone on the box, but the *fetched* flag

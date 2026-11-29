@@ -17,15 +17,22 @@ let effective: Mock<(key: string) => unknown>;
 
 // Load a fresh notifyForEvent with the stores it reads mocked. `viewed` is the
 // buffer key currently on screen (default '' so the event's buffer is never the
-// viewed one); `hidden` models a background tab; `enabled` toggles the per-kind
-// master switch. Sound is off unless `sound` asks for it, so no Audio is
+// viewed one); `hidden` models a background tab, `pushHere` whether a push
+// reaches this browser (default yes; null is not known yet) and `claim` whether
+// this tab is the one of its siblings that may sound; `enabled` toggles the
+// per-kind master switch. Sound is off unless `sound` asks for it, so no Audio is
 // constructed; `viewedSound` is the setting that lets it play for the buffer
 // on screen (#1411). `played` counts the sounds.
 let played: Mock<() => void>;
+let claimed: Mock<(key: string) => Promise<boolean>>;
+// A hidden tab decides after asking the browser and its sibling tabs.
+const settle = () => new Promise((r) => setTimeout(r, 0));
 async function load(
   opts: {
     viewed?: string;
     hidden?: boolean;
+    pushHere?: boolean | null;
+    claim?: boolean;
     enabled?: boolean;
     sound?: boolean;
     viewedSound?: boolean;
@@ -47,6 +54,11 @@ async function load(
     useNetworksStore: () => ({ networkById: () => ({ name: 'libera' }) }),
   }));
   vi.doMock('./useViewedBuffer.js', () => ({ viewedBuffer: () => opts.viewed ?? '' }));
+  vi.doMock('./usePush.js', () => ({
+    pushReachesThisBrowser: async () => (opts.pushHere === undefined ? true : opts.pushHere),
+  }));
+  claimed = vi.fn<(key: string) => Promise<boolean>>(async () => opts.claim ?? true);
+  vi.doMock('./useTabSiblings.js', () => ({ claimHiddenSound: claimed }));
   vi.stubGlobal('document', { hidden: opts.hidden ?? false });
   played = vi.fn<() => void>();
   vi.stubGlobal(
@@ -181,7 +193,7 @@ describe('notifyForEvent sound', () => {
     expect(played).not.toHaveBeenCalled();
   });
 
-  it('plays nothing in a hidden tab, whatever is asked', async () => {
+  it('plays nothing in a hidden tab a push reaches, whatever is asked', async () => {
     const { notifyForEvent } = await load({
       hidden: true,
       sound: true,
@@ -189,7 +201,82 @@ describe('notifyForEvent sound', () => {
       viewedSound: true,
     });
     notifyForEvent(dm());
+    await settle();
     expect(played).not.toHaveBeenCalled();
+    expect(claimed).not.toHaveBeenCalled();
+  });
+
+  it('plays in a hidden tab no push reaches, with no toast', async () => {
+    const { notifyForEvent } = await load({ hidden: true, pushHere: false, sound: true });
+    notifyForEvent(dm());
+    await settle();
+    expect(played).toHaveBeenCalledTimes(1);
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it('stays silent in a hidden tab until it is known whether a push reaches it', async () => {
+    const { notifyForEvent } = await load({ hidden: true, pushHere: null, sound: true });
+    notifyForEvent(dm());
+    await settle();
+    expect(played).not.toHaveBeenCalled();
+  });
+
+  it('stays silent in a hidden tab when a sibling tab has the event', async () => {
+    const { notifyForEvent } = await load({
+      hidden: true,
+      pushHere: false,
+      sound: true,
+      claim: false,
+    });
+    notifyForEvent(dm());
+    await settle();
+    expect(played).not.toHaveBeenCalled();
+    // One claim per event, so sibling tabs contend for the same name.
+    expect(claimed).toHaveBeenCalledWith('1:bob:1:dm');
+  });
+
+  it('does nothing where there is no document at all', async () => {
+    const { notifyForEvent } = await load({ pushHere: false, sound: true });
+    vi.stubGlobal('document', undefined);
+    notifyForEvent(dm());
+    await settle();
+    expect(played).not.toHaveBeenCalled();
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it('plays in a hidden tab for the buffer left open, without the viewed-buffer setting', async () => {
+    const { notifyForEvent } = await load({
+      hidden: true,
+      pushHere: false,
+      sound: true,
+      viewed: '1::bob',
+    });
+    notifyForEvent(dm());
+    await settle();
+    expect(played).toHaveBeenCalledTimes(1);
+  });
+
+  it('plays nothing in a hidden tab for a kind whose sound, or the kind itself, is off', async () => {
+    const off = await load({ hidden: true, pushHere: false, sound: false });
+    off.notifyForEvent(dm());
+    await settle();
+    expect(played).not.toHaveBeenCalled();
+    const kindOff = await load({ hidden: true, pushHere: false, sound: true, enabled: false });
+    kindOff.notifyForEvent(dm());
+    await settle();
+    expect(played).not.toHaveBeenCalled();
+  });
+
+  it('plays once for a burst in a hidden tab, and still toasts on the way back', async () => {
+    const { notifyForEvent } = await load({ hidden: true, pushHere: false, sound: true });
+    notifyForEvent(dm());
+    notifyForEvent(dm({ id: 2 }));
+    await settle();
+    expect(played).toHaveBeenCalledTimes(1);
+    vi.stubGlobal('document', { hidden: false });
+    notifyForEvent(dm({ id: 3 }));
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(played).toHaveBeenCalledTimes(2);
   });
 
   it('plays once for a burst from one sender in the viewed buffer', async () => {
