@@ -258,6 +258,13 @@ export function heartbeatByEndpoint(userId: number, endpoint: string): boolean {
   return result.changes > 0;
 }
 
+/** Is this user's row for the endpoint one that pushes are still sent to? */
+export function isEnabledByEndpoint(userId: number, endpoint: string): boolean {
+  return !!db
+    .prepare('SELECT 1 FROM push_subscriptions WHERE user_id = ? AND endpoint = ? AND enabled = 1')
+    .get(userId, endpoint);
+}
+
 export function deleteByEndpoint(userId: number, endpoint: string): void {
   db.prepare('DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?').run(
     userId,

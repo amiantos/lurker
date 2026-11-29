@@ -119,6 +119,7 @@ describe('POST /api/push/heartbeat', () => {
     });
     expect(res.status).toBe(200);
     expect(res.body.present).toBe(false);
+    expect(res.body.enabled).toBe(false);
   });
 
   it('updates last_seen_at when the endpoint matches', async () => {
@@ -131,5 +132,19 @@ describe('POST /api/push/heartbeat', () => {
     });
     expect(res.status).toBe(200);
     expect(res.body.present).toBe(true);
+    expect(res.body.enabled).toBe(true);
+  });
+
+  it('reports enabled=false for a row disabled after failed deliveries', async () => {
+    const { getByEndpoint, disableSubscription } = await import('../db/pushSubscriptions.js');
+    const endpoint = 'https://example.test/heartbeat-disabled';
+    await aliceAgent.post('/api/push/subscriptions').send({
+      endpoint,
+      keys: { p256dh: 'p', auth: 'a' },
+    });
+    disableSubscription(getByEndpoint(endpoint)!.id);
+    const res = await aliceAgent.post('/api/push/heartbeat').send({ endpoint });
+    expect(res.body.present).toBe(true);
+    expect(res.body.enabled).toBe(false);
   });
 });

@@ -22,6 +22,7 @@ import { useSettingsStore } from '../stores/settings.js';
 import { useNetworksStore } from '../stores/networks.js';
 import { viewedBuffer } from './useViewedBuffer.js';
 import { pushReachesThisBrowser } from './usePush.js';
+import { claimHiddenSound } from './useTabSiblings.js';
 import { META_SEPARATOR } from '../utils/metaLine.js';
 import { stripFormatting } from '../../../shared/textMatch.js';
 
@@ -102,16 +103,16 @@ function throttled(event: NotifyEvent, kind: ToastKind, soundOnly: boolean): boo
 // goes with it, except in a hidden tab no push reaches. What suppresses them:
 //
 //   - No document: a non-browser context (SSR, tests) has no DOM to render a
-//     toast into, so this returns false — matching usePresence.currentVisible().
+//     toast into and nothing to play a sound with, so nothing fires at all.
 //   - Tab hidden: a hidden tab can't render a toast, so there is never one.
 //     The server-side push owns the hidden case: wsHub.maybePush fires
 //     precisely when the user has no attended client, and a sound here would
 //     double up with it. But a browser with no push subscription gets nothing
-//     from that, so there the sound still plays (pushReachesThisBrowser; while
-//     the answer isn't in yet, it stays silent). Desktop browsers play a
-//     one-shot sound from a tab the user has already been in; one that does
-//     hold it back plays it late or not at all, which is no worse than
-//     silence. Visibility is the Page Visibility API.
+//     from that, so there the sound still plays (soundsWhileHidden; while
+//     the answer isn't in, it stays silent). Desktop browsers play a one-shot
+//     sound from a tab the user has already been in; one that does hold it
+//     back plays it late or not at all, which is no worse than silence.
+//     Visibility is the Page Visibility API.
 //     usePresence reports something narrower (visible AND recently used,
 //     useAttention), so a visible tab nobody has touched in a while toasts
 //     here while the server pushes too. Deliberate: someone with no push
@@ -132,6 +133,16 @@ function tabVisible(): boolean {
   return typeof document !== 'undefined' && !document.hidden;
 }
 
+/**
+ * May a hidden tab play the sound for the event `key` names? Only where no
+ * push reaches this browser, and then only in one tab, and in none while a
+ * sibling tab is in front (useTabSiblings).
+ */
+export async function soundsWhileHidden(key: string): Promise<boolean> {
+  if ((await pushReachesThisBrowser()) !== false) return false;
+  return claimHiddenSound(key);
+}
+
 function viewing(event: NotifyEvent): boolean {
   return viewedBuffer() === `${event.networkId}::${event.target}`;
 }
@@ -148,10 +159,10 @@ export function notifyForEvent(event: NotifyEvent | null | undefined): void {
   const kindKey = pickKindKey(event);
   if (!kindKey) return;
 
+  if (typeof document === 'undefined') return;
   // A hidden tab is the push path's job, where a push reaches this browser.
   // Where none does, the sound is all there is. See tabVisible.
   const hidden = !tabVisible();
-  if (hidden && pushReachesThisBrowser() !== false) return;
 
   const settings = useSettingsStore();
   if (!settings.effective(`notifications.${kindKey}.enabled`)) return;
@@ -169,12 +180,17 @@ export function notifyForEvent(event: NotifyEvent | null | undefined): void {
   // Collapse a rapid burst from one source into a single toast + sound.
   if (throttled(event, kindKey, soundOnly)) return;
 
-  if (sound) {
+  const play = () =>
     playSound(
       (settings.effective(`notifications.${kindKey}.sound.choice`) as string) || 'ping',
       settings.effective(`notifications.${kindKey}.sound.volume`),
     );
+  if (hidden) {
+    const key = `${event.networkId}:${event.target ?? ''}:${event.id ?? ''}:${kindKey}`;
+    void soundsWhileHidden(key).then((ok) => ok && play());
+    return;
   }
+  if (sound) play();
   if (soundOnly) return;
 
   const networks = useNetworksStore();

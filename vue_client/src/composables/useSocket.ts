@@ -76,7 +76,8 @@ function dismissDccOfferToast(key: string): void {
   useToastsStore().dismiss(id);
 }
 import { downloadTextFile } from '../utils/download.js';
-import { notifyForEvent, playSound } from './useHighlightNotifier.js';
+import { notifyForEvent, playSound, soundsWhileHidden } from './useHighlightNotifier.js';
+import { startVisibleTabLock } from './useTabSiblings.js';
 import { isChannelTarget } from '../../../shared/channels.js';
 import { seenEventCursor, setSeenEventCursor } from '../lib/seenEventCursor.js';
 
@@ -611,14 +612,13 @@ function applyEvent(event: any): boolean {
       // so keying purely off `state === 'online'` would fire when you add an
       // already-online friend or on a first connect.
       //
-      // In-app toast + sound only when the tab is visible — the hidden case is
-      // the server-side push's job (wsHub.maybePushFavoriteOnline), gated on
-      // the same Page Visibility signal, so exactly one of the two fires.
+      // The toast only when the tab is visible — the hidden case is the
+      // server-side push's job (wsHub.maybePushFavoriteOnline). A hidden tab
+      // no push reaches still gets the sound, as in notifyForEvent.
       if (
         event.state === 'online' &&
         prevPeerState === 'offline' &&
-        typeof document !== 'undefined' &&
-        !document.hidden
+        typeof document !== 'undefined'
       ) {
         const nick = String(event.nick);
         const settings = useSettingsStore();
@@ -626,22 +626,31 @@ function applyEvent(event: any): boolean {
           useFavoritesStore().isFavorite(event.networkId, nick) &&
           settings.effective('notifications.friend_online.enabled')
         ) {
-          useToastsStore().push({
-            kind: 'notify',
-            title: `${nick} came online`,
-            body: '',
-            networkId: event.networkId,
-            // The normalized string, not the raw payload field — click-routing
-            // downstream shouldn't meet whatever type the wire happened to carry.
-            target: nick,
-          });
+          const hidden = document.hidden;
+          if (!hidden) {
+            useToastsStore().push({
+              kind: 'notify',
+              title: `${nick} came online`,
+              body: '',
+              networkId: event.networkId,
+              // The normalized string, not the raw payload field — click-routing
+              // downstream shouldn't meet whatever type the wire happened to carry.
+              target: nick,
+            });
+          }
           // Optional sound, same enable/choice/volume model as the DM/highlight/
           // always-notify toasts (shared playSound helper).
           if (settings.effective('notifications.friend_online.sound.enabled')) {
-            playSound(
-              (settings.effective('notifications.friend_online.sound.choice') as string) || 'knock',
-              settings.effective('notifications.friend_online.sound.volume'),
-            );
+            const play = () =>
+              playSound(
+                (settings.effective('notifications.friend_online.sound.choice') as string) ||
+                  'knock',
+                settings.effective('notifications.friend_online.sound.volume'),
+              );
+            if (hidden) {
+              const key = `${event.networkId}:${nick}:${event.stateAt ?? ''}:friend_online`;
+              void soundsWhileHidden(key).then((ok) => ok && play());
+            } else play();
           }
         }
       }
@@ -1673,6 +1682,7 @@ function refreshSnapshot() {
 function wireVisibility() {
   if (visibilityWired || typeof document === 'undefined') return;
   visibilityWired = true;
+  startVisibleTabLock();
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       hiddenSince = Date.now();

@@ -14,6 +14,7 @@ import {
   deleteByEndpoint,
   listAllForUser,
   heartbeatByEndpoint,
+  isEnabledByEndpoint,
   isNativeTransport,
   NATIVE_TRANSPORTS,
   PUSH_TRANSPORTS,
@@ -193,7 +194,10 @@ router.post('/heartbeat', (req: Request, res: Response) => {
     return;
   }
   const updated = heartbeatByEndpoint(req.user!.id, endpoint);
-  res.json({ ok: true, present: updated });
+  // `enabled` is false for a row held but no longer delivered to (disabled
+  // after failed pushes): the web client must not count on a push there.
+  const enabled = updated && isEnabledByEndpoint(req.user!.id, endpoint);
+  res.json({ ok: true, present: updated, enabled });
 });
 
 // The push log (#1272): what this server did with each push that would have
