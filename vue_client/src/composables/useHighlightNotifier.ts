@@ -175,6 +175,9 @@ export function notifyForEvent(event: NotifyEvent | null | undefined): void {
   // The viewed buffer is already in plain view: no toast, and no sound unless
   // the user asked for one there. See viewing. Nothing is in view in a hidden
   // tab, so its sound doesn't wait on that setting.
+  // Hidden and not asked to sound there: nothing to do. Before the throttle,
+  // so a silent event can't cost the sound of the next one.
+  if (hidden && !settings.effective('notifications.background_tab.sound')) return;
   const inView = !hidden && viewing(event);
   const sound =
     !!settings.effective(`notifications.${kindKey}.sound.enabled`) &&

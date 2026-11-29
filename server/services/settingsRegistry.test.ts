@@ -171,3 +171,12 @@ describe('themed keys', () => {
     expect(validate('look.message.modern.line_height', 99).ok).toBe(false);
   });
 });
+
+describe('sounds where the user is not looking', () => {
+  // Both are opt-in: a buffer on screen and a tab in the background stay
+  // silent until asked. A default of true would ping everyone on upgrade.
+  it('are off by default', () => {
+    expect(getOption('notifications.viewed_buffer.sound')?.default).toBe(false);
+    expect(getOption('notifications.background_tab.sound')?.default).toBe(false);
+  });
+});

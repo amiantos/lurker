@@ -231,6 +231,36 @@ describe('notifyForEvent sound', () => {
     expect(claimed).not.toHaveBeenCalled();
   });
 
+  it('gates every hidden-tab sound on the setting, friend-online included', async () => {
+    // useSocket's peer-presence path asks soundsWhileHidden directly.
+    const off = await load({ hidden: true, pushHere: false, backgroundSound: false });
+    expect(await off.soundsWhileHidden('1:bob::friend_online')).toBe(false);
+    expect(claimed).not.toHaveBeenCalled();
+    const on = await load({ hidden: true, pushHere: false });
+    expect(await on.soundsWhileHidden('1:bob::friend_online')).toBe(true);
+    const pushed = await load({ hidden: true, pushHere: true });
+    expect(await pushed.soundsWhileHidden('1:bob::friend_online')).toBe(false);
+  });
+
+  it('does not spend the sound throttle on a hidden event that made no sound', async () => {
+    const opts = {
+      hidden: true,
+      pushHere: false,
+      sound: true,
+      backgroundSound: false,
+      viewed: '1::bob',
+      viewedSound: true,
+    };
+    const { notifyForEvent } = await load(opts);
+    notifyForEvent(dm());
+    await settle();
+    expect(played).not.toHaveBeenCalled();
+    // Back in the tab at once, with bob's DM open: its sound still plays.
+    vi.stubGlobal('document', { hidden: false });
+    notifyForEvent(dm({ id: 2 }));
+    expect(played).toHaveBeenCalledTimes(1);
+  });
+
   it('stays silent in a hidden tab until it is known whether a push reaches it', async () => {
     const { notifyForEvent } = await load({ hidden: true, pushHere: null, sound: true });
     notifyForEvent(dm());
