@@ -614,7 +614,7 @@ function applyEvent(event: any): boolean {
       //
       // The toast only when the tab is visible — the hidden case is the
       // server-side push's job (wsHub.maybePushFavoriteOnline). A hidden tab
-      // no push reaches still gets the sound, as in notifyForEvent.
+      // no push reaches gets the sound when asked to, as in notifyForEvent.
       if (
         event.state === 'online' &&
         prevPeerState === 'offline' &&

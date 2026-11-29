@@ -92,6 +92,26 @@
         />
         <span>play sounds for the active buffer</span>
       </label>
+      <label
+        class="hl-row"
+        :class="{ 'hl-row--dim': thisClientEnabled }"
+        data-setting-key="notifications.background_tab.sound"
+      >
+        <input
+          type="checkbox"
+          :checked="!!settings.effective('notifications.background_tab.sound')"
+          @change="
+            onCommit(
+              'notifications.background_tab.sound',
+              ($event.target as HTMLInputElement).checked,
+            )
+          "
+        />
+        <span>
+          play sounds in a background tab
+          <span v-if="thisClientEnabled" class="muted">(push is on here)</span>
+        </span>
+      </label>
     </div>
 
     <div v-for="signal in notificationSignals" :key="signal.key" class="hl-notif notif-signal">
