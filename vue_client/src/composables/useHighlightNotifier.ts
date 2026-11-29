@@ -14,8 +14,9 @@
 // The toast fires only for a visible tab, and only when the event's buffer
 // isn't the one on screen — see tabVisible and viewing. The sound follows the
 // toast, with two exceptions: the user asked to hear the viewed buffer too
-// (`notifications.viewed_buffer.sound`, #1411), or the tab is hidden and no
-// push reaches this browser, where the sound is the only alert there is.
+// (`notifications.viewed_buffer.sound`, #1411), or asked to hear a background
+// tab (`notifications.background_tab.sound`), which plays where no push
+// reaches this browser: there the sound is the only alert there is.
 
 import { useToastsStore, type ToastKind } from '../stores/toasts.js';
 import { useSettingsStore } from '../stores/settings.js';
@@ -100,7 +101,8 @@ function throttled(event: NotifyEvent, kind: ToastKind, soundOnly: boolean): boo
 
 // The in-app toast only reaches a user whose tab is in the foreground, and
 // only one not already looking at the buffer the event belongs to. The sound
-// goes with it, except in a hidden tab no push reaches. What suppresses them:
+// goes with it, unless the user asked for it in a hidden tab. What suppresses
+// them:
 //
 //   - No document: a non-browser context (SSR, tests) has no DOM to render a
 //     toast into and nothing to play a sound with, so nothing fires at all.
@@ -108,8 +110,9 @@ function throttled(event: NotifyEvent, kind: ToastKind, soundOnly: boolean): boo
 //     The server-side push owns the hidden case: wsHub.maybePush fires
 //     precisely when the user has no attended client, and a sound here would
 //     double up with it. But a browser with no push subscription gets nothing
-//     from that, so there the sound still plays (soundsWhileHidden; while
-//     the answer isn't in, it stays silent). Desktop browsers play a one-shot
+//     from that, so there the sound plays for a user who turned
+//     `notifications.background_tab.sound` on (soundsWhileHidden; while the
+//     push answer isn't in, it stays silent). Desktop browsers play a one-shot
 //     sound from a tab the user has already been in; one that does hold it
 //     back plays it late or not at all, which is no worse than silence.
 //     Visibility is the Page Visibility API.
@@ -134,11 +137,13 @@ function tabVisible(): boolean {
 }
 
 /**
- * May a hidden tab play the sound for the event `key` names? Only where no
- * push reaches this browser, and then only in one tab, and in none while a
- * sibling tab is in front (useTabSiblings).
+ * May a hidden tab play the sound for the event `key` names? Only for a user
+ * who asked for sounds in a background tab, only where no push reaches this
+ * browser, and then only in one tab, and in none while a sibling tab is in
+ * front (useTabSiblings).
  */
 export async function soundsWhileHidden(key: string): Promise<boolean> {
+  if (!useSettingsStore().effective('notifications.background_tab.sound')) return false;
   if ((await pushReachesThisBrowser()) !== false) return false;
   return claimHiddenSound(key);
 }

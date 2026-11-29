@@ -1799,6 +1799,19 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
       'Play notification sounds for the buffer on screen too. Off, a buffer you ' +
       'are looking at stays silent.',
   },
+  {
+    // Never where a push reaches the browser: the push is the alert there, and
+    // this would double it. Each kind's own toggles still decide the sound.
+    key: 'notifications.background_tab.sound',
+    label: 'Play sounds in a background tab',
+    category: 'notifications',
+    group: 'alerts',
+    type: 'bool',
+    default: false,
+    description:
+      'Play notification sounds while the tab is in the background. Has no ' +
+      'effect in a browser with push on.',
+  },
 
   // ─── Push-side filters ────────────────────────────────────────────────
   // These only affect push delivery — toasts are unaffected (toasts require a

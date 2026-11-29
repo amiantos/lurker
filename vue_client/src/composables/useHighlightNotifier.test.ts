@@ -22,7 +22,9 @@ let effective: Mock<(key: string) => unknown>;
 // this tab is the one of its siblings that may sound; `enabled` toggles the
 // per-kind master switch. Sound is off unless `sound` asks for it, so no Audio is
 // constructed; `viewedSound` is the setting that lets it play for the buffer
-// on screen (#1411). `played` counts the sounds.
+// on screen (#1411), and `backgroundSound` the one that lets it play in a
+// background tab (on here unless a case turns it off; off in the product).
+// `played` counts the sounds.
 let played: Mock<() => void>;
 let claimed: Mock<(key: string) => Promise<boolean>>;
 // A hidden tab decides after asking the browser and its sibling tabs.
@@ -36,12 +38,14 @@ async function load(
     enabled?: boolean;
     sound?: boolean;
     viewedSound?: boolean;
+    backgroundSound?: boolean;
   } = {},
 ) {
   vi.resetModules();
   push = vi.fn<(t: unknown) => void>();
   effective = vi.fn<(key: string) => unknown>((key: string) => {
     if (key === 'notifications.viewed_buffer.sound') return opts.viewedSound ?? false;
+    if (key === 'notifications.background_tab.sound') return opts.backgroundSound ?? true;
     if (key.endsWith('.sound.enabled')) return opts.sound ?? false;
     if (key.endsWith('.sound.choice')) return 'ping';
     if (key.endsWith('.sound.volume')) return 60;
@@ -212,6 +216,19 @@ describe('notifyForEvent sound', () => {
     await settle();
     expect(played).toHaveBeenCalledTimes(1);
     expect(push).not.toHaveBeenCalled();
+  });
+
+  it('stays silent in a hidden tab no push reaches unless asked to sound there', async () => {
+    const { notifyForEvent } = await load({
+      hidden: true,
+      pushHere: false,
+      sound: true,
+      backgroundSound: false,
+    });
+    notifyForEvent(dm());
+    await settle();
+    expect(played).not.toHaveBeenCalled();
+    expect(claimed).not.toHaveBeenCalled();
   });
 
   it('stays silent in a hidden tab until it is known whether a push reaches it', async () => {
