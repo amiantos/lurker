@@ -6,7 +6,8 @@
 // network's 001–005 are never relayed live — so until this, its ISUPPORT
 // (NETWORK, CHANTYPES, PREFIX, CASEMAPPING) stayed at the client's defaults
 // until it reconnected. Now the end of every new burst brings the network's
-// 005s, after a NICK onto a registered nick the client wasn't told. Against a
+// 004 (#1503: the server's name, ours in the fallback) and its 005s, after a
+// NICK onto a registered nick the client wasn't told. Against a
 // real IrcConnection and the fake ircd, then the harness's fake upstream for
 // the shapes the ircd can't stage. See bouncerHarness.ts.
 
@@ -117,6 +118,8 @@ describe('a client bound before the network registered', () => {
     expect(ofCommand(c.lines, '001')).toEqual([
       ':lurker.bouncer 001 client :Welcome to the Lurker bouncer, client',
     ]);
+    expect(ofCommand(c.lines, '004')).toHaveLength(1);
+    expect(ofCommand(c.lines, '004')[0]).toMatch(/^:lurker\.bouncer 004 client lurker\.bouncer /);
     expect(ofCommand(c.lines, '005')).toEqual([]);
     expect(ofCommand(c.lines, 'NICK')).toHaveLength(1);
     expect(ofCommand(c.lines, 'NICK')[0]).toMatch(/^:client!\S+@lurker\.bouncer NICK :slownick$/);
@@ -139,10 +142,16 @@ describe('a client bound before the network registered', () => {
     ]) {
       expect(isupport[0]).toContain(` ${token} `);
     }
+    // The network's 004 comes ahead of them, so the server the client shows
+    // is no longer the bouncer's own name (#1503).
+    expect(ofCommand(after, '004')).toEqual([
+      ':fake.test 004 slownick fake.test fake-1.0 iow ntk :k',
+    ]);
+    expect(after.indexOf(ofCommand(after, '004')[0])).toBeLessThan(after.indexOf(isupport[0]));
     // The nick it was told is the one it registered under: no NICK, and the
-    // network's own 001–004 stay dropped (its MOTD is relayed, as ZNC does).
+    // network's own 001–003 stay dropped (its MOTD is relayed, as ZNC does).
     expect(ofCommand(after, 'NICK')).toEqual([]);
-    for (const numeric of ['001', '002', '003', '004']) {
+    for (const numeric of ['001', '002', '003']) {
       expect(ofCommand(after, numeric)).toEqual([]);
     }
 
@@ -197,6 +206,38 @@ describe('a new registration burst', () => {
     expect(sentAfter(c, again)).toEqual([
       ':alice_!alice@lurker.bouncer NICK :alice',
       ISUPPORT('alice'),
+    ]);
+  });
+
+  it('names the server it registered with, after the NICK and ahead of the 005 (#1503)', async () => {
+    const acct = harnessMod.seedAccount({ networkName: 'alpha', nick: 'alice' });
+    const myinfo = (server: string, nick: string) =>
+      `:${server} 004 ${nick} ${server} ircd-1.0 iow ntk`;
+    acct.upstream.registrationLines = [
+      ':irc.example.test 001 alice :Welcome',
+      myinfo('irc.example.test', 'alice'),
+      ISUPPORT('alice'),
+    ];
+    const c = await attachSeeded(acct);
+    expect(ofCommand(c.lines, '004')).toEqual([myinfo('irc.example.test', 'client')]);
+
+    // The network came back on another of its servers, under the fallback
+    // nick. The 004 is recorded last here: it still goes ahead of the 005.
+    const mark = c.lines.length;
+    acct.upstream.currentNick = 'alice_';
+    acct.upstream.registrationLines = [
+      ':other.example.test 001 alice_ :Welcome',
+      ISUPPORT('alice_'),
+      myinfo('other.example.test', 'alice_'),
+    ];
+    acct.upstream.state = 'connected';
+    acct.upstream.client.emit('registered', { nick: 'alice_' });
+    acct.upstream.client.emit('motd', {});
+    await synced(c);
+    expect(sentAfter(c, mark)).toEqual([
+      ':alice!alice@lurker.bouncer NICK :alice_',
+      myinfo('other.example.test', 'alice_'),
+      ISUPPORT('alice_'),
     ]);
   });
 
