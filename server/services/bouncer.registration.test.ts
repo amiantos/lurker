@@ -209,6 +209,38 @@ describe('a new registration burst', () => {
     ]);
   });
 
+  it('names the server it registered with, after the NICK and ahead of the 005 (#1503)', async () => {
+    const acct = harnessMod.seedAccount({ networkName: 'alpha', nick: 'alice' });
+    const myinfo = (server: string, nick: string) =>
+      `:${server} 004 ${nick} ${server} ircd-1.0 iow ntk`;
+    acct.upstream.registrationLines = [
+      ':irc.example.test 001 alice :Welcome',
+      myinfo('irc.example.test', 'alice'),
+      ISUPPORT('alice'),
+    ];
+    const c = await attachSeeded(acct);
+    expect(ofCommand(c.lines, '004')).toEqual([myinfo('irc.example.test', 'client')]);
+
+    // The network came back on another of its servers, under the fallback
+    // nick. The 004 is recorded last here: it still goes ahead of the 005.
+    const mark = c.lines.length;
+    acct.upstream.currentNick = 'alice_';
+    acct.upstream.registrationLines = [
+      ':other.example.test 001 alice_ :Welcome',
+      ISUPPORT('alice_'),
+      myinfo('other.example.test', 'alice_'),
+    ];
+    acct.upstream.state = 'connected';
+    acct.upstream.client.emit('registered', { nick: 'alice_' });
+    acct.upstream.client.emit('motd', {});
+    await synced(c);
+    expect(sentAfter(c, mark)).toEqual([
+      ':alice!alice@lurker.bouncer NICK :alice_',
+      myinfo('other.example.test', 'alice_'),
+      ISUPPORT('alice_'),
+    ]);
+  });
+
   it('reaches a client that attached between the 001 and the end of the burst', async () => {
     const acct = harnessMod.seedAccount({ networkName: 'alpha', nick: 'alice' });
     // The 001 is in, the 005s are not: 'connected', burst incomplete.
