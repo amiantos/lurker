@@ -8,6 +8,27 @@ type SWMessageListener = (data: unknown) => void;
 let registrationPromise: Promise<ServiceWorkerRegistration | null> | null = null;
 const messageListeners = new Set<SWMessageListener>();
 
+// Whether this server pushes to this browser: true once the server has said it
+// holds this browser's subscription, false once it or the browser has said
+// there is none. null until one of them has answered.
+let subscribedHere: boolean | null = null;
+
+/**
+ * Does a push from this server reach this browser? null while that isn't
+ * known yet. The notifier asks before staying silent in a hidden tab: a
+ * browser with no push has nothing else to make the sound.
+ */
+export function pushReachesThisBrowser(): boolean | null {
+  // Without the permission the browser shows nothing, subscription or not.
+  if (!isSupported() || Notification.permission !== 'granted') return false;
+  return subscribedHere;
+}
+
+/** A new session: the next account's subscription is its own question. */
+export function resetPushState(): void {
+  subscribedHere = null;
+}
+
 export function isSupported(): boolean {
   return (
     typeof window !== 'undefined' &&
@@ -28,7 +49,11 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array {
 
 export async function registerSW(): Promise<ServiceWorkerRegistration | null> {
   if (!isSupported()) return null;
-  if (registrationPromise) return registrationPromise;
+  if (registrationPromise) {
+    // Registered under an earlier session: ask again for this one.
+    if (subscribedHere === null) heartbeat().catch(() => {});
+    return registrationPromise;
+  }
   registrationPromise = navigator.serviceWorker
     .register('/sw.js')
     .then(async () => {
@@ -52,8 +77,16 @@ export async function registerSW(): Promise<ServiceWorkerRegistration | null> {
 
 async function heartbeat(): Promise<void> {
   const endpoint = await getCurrentEndpoint();
-  if (!endpoint) return;
-  await api('/api/push/heartbeat', { method: 'POST', body: { endpoint } });
+  if (!endpoint) {
+    subscribedHere = false;
+    return;
+  }
+  // A failed request leaves the answer as it was: no reply is not a "no".
+  const { present } = await api<{ present?: boolean }>('/api/push/heartbeat', {
+    method: 'POST',
+    body: { endpoint },
+  });
+  if (typeof present === 'boolean') subscribedHere = present;
 }
 
 function onSWMessage(event: MessageEvent): void {
@@ -120,6 +153,7 @@ export async function enable(): Promise<PushSubscription> {
       userAgent: navigator.userAgent,
     },
   });
+  subscribedHere = true;
   return sub;
 }
 
@@ -138,6 +172,7 @@ export async function disable(): Promise<void> {
     /* ignore */
   }
   await sub.unsubscribe();
+  subscribedHere = false;
 }
 
 // Returns this client's current push endpoint, or null if not subscribed.

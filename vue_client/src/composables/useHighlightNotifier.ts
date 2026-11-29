@@ -11,15 +11,17 @@
 // sub-toggle, so toast/sound delivery is decoupled from how the signal was
 // generated. Settings are read live so quick-toggles take effect at once.
 //
-// The in-app toast + sound fire only for a visible tab, and the toast only
-// when the event's buffer isn't the one on screen — see tabVisible and
-// viewing. The sound follows the toast unless the user asked to hear the
-// viewed buffer too (`notifications.viewed_buffer.sound`, #1411).
+// The toast fires only for a visible tab, and only when the event's buffer
+// isn't the one on screen — see tabVisible and viewing. The sound follows the
+// toast, with two exceptions: the user asked to hear the viewed buffer too
+// (`notifications.viewed_buffer.sound`, #1411), or the tab is hidden and no
+// push reaches this browser, where the sound is the only alert there is.
 
 import { useToastsStore, type ToastKind } from '../stores/toasts.js';
 import { useSettingsStore } from '../stores/settings.js';
 import { useNetworksStore } from '../stores/networks.js';
 import { viewedBuffer } from './useViewedBuffer.js';
+import { pushReachesThisBrowser } from './usePush.js';
 import { META_SEPARATOR } from '../utils/metaLine.js';
 import { stripFormatting } from '../../../shared/textMatch.js';
 
@@ -83,10 +85,11 @@ function pickKindKey(event: NotifyEvent): ToastKind | null {
 const NOTIFY_THROTTLE_MS = 3000;
 const lastNotifyAt = new Map<string, number>();
 
-// A sound on its own in the viewed buffer keeps a window apart from the
-// toast's: it must not cost the toast that follows once the user looks away.
-function throttled(event: NotifyEvent, kind: ToastKind, inView: boolean): boolean {
-  const key = `${event.networkId}::${event.target ?? ''}::${event.nick ?? '?'}::${kind}${inView ? '::viewed' : ''}`;
+// A sound on its own (the viewed buffer, a hidden tab) keeps a window apart
+// from the toast's: it must not cost the toast that follows once the user
+// looks away, or comes back.
+function throttled(event: NotifyEvent, kind: ToastKind, soundOnly: boolean): boolean {
+  const key = `${event.networkId}::${event.target ?? ''}::${event.nick ?? '?'}::${kind}${soundOnly ? '::sound' : ''}`;
   const now = Date.now();
   const prev = lastNotifyAt.get(key);
   if (prev !== undefined && now - prev < NOTIFY_THROTTLE_MS) return true;
@@ -94,18 +97,21 @@ function throttled(event: NotifyEvent, kind: ToastKind, inView: boolean): boolea
   return false;
 }
 
-// The in-app toast + sound only reach a user whose tab is in the foreground,
-// and the toast only one not already looking at the buffer the event belongs
-// to. Three things suppress them:
+// The in-app toast only reaches a user whose tab is in the foreground, and
+// only one not already looking at the buffer the event belongs to. The sound
+// goes with it, except in a hidden tab no push reaches. What suppresses them:
 //
 //   - No document: a non-browser context (SSR, tests) has no DOM to render a
 //     toast into, so this returns false — matching usePresence.currentVisible().
-//   - Tab hidden: a hidden tab can't render a toast, and browsers throttle or
-//     defer a background tab's audio — so this path would fire unreliably (the
-//     toast/sound only "catch up" when the tab is refocused). The server-side
-//     push owns the hidden case: wsHub.maybePush fires precisely when the user
-//     has no visible client. Letting the in-app path fire here too would just
-//     double up with push, badly. Visibility is the Page Visibility API.
+//   - Tab hidden: a hidden tab can't render a toast, so there is never one.
+//     The server-side push owns the hidden case: wsHub.maybePush fires
+//     precisely when the user has no attended client, and a sound here would
+//     double up with it. But a browser with no push subscription gets nothing
+//     from that, so there the sound still plays (pushReachesThisBrowser; while
+//     the answer isn't in yet, it stays silent). Desktop browsers play a
+//     one-shot sound from a tab the user has already been in; one that does
+//     hold it back plays it late or not at all, which is no worse than
+//     silence. Visibility is the Page Visibility API.
 //     usePresence reports something narrower (visible AND recently used,
 //     useAttention), so a visible tab nobody has touched in a while toasts
 //     here while the server pushes too. Deliberate: someone with no push
@@ -142,22 +148,26 @@ export function notifyForEvent(event: NotifyEvent | null | undefined): void {
   const kindKey = pickKindKey(event);
   if (!kindKey) return;
 
-  // Only when the tab is visible — a hidden tab is the push path's job.
-  if (!tabVisible()) return;
+  // A hidden tab is the push path's job, where a push reaches this browser.
+  // Where none does, the sound is all there is. See tabVisible.
+  const hidden = !tabVisible();
+  if (hidden && pushReachesThisBrowser() !== false) return;
 
   const settings = useSettingsStore();
   if (!settings.effective(`notifications.${kindKey}.enabled`)) return;
 
   // The viewed buffer is already in plain view: no toast, and no sound unless
-  // the user asked for one there. See viewing.
-  const inView = viewing(event);
+  // the user asked for one there. See viewing. Nothing is in view in a hidden
+  // tab, so its sound doesn't wait on that setting.
+  const inView = !hidden && viewing(event);
   const sound =
     !!settings.effective(`notifications.${kindKey}.sound.enabled`) &&
     (!inView || !!settings.effective('notifications.viewed_buffer.sound'));
-  if (inView && !sound) return;
+  const soundOnly = inView || hidden;
+  if (soundOnly && !sound) return;
 
   // Collapse a rapid burst from one source into a single toast + sound.
-  if (throttled(event, kindKey, inView)) return;
+  if (throttled(event, kindKey, soundOnly)) return;
 
   if (sound) {
     playSound(
@@ -165,7 +175,7 @@ export function notifyForEvent(event: NotifyEvent | null | undefined): void {
       settings.effective(`notifications.${kindKey}.sound.volume`),
     );
   }
-  if (inView) return;
+  if (soundOnly) return;
 
   const networks = useNetworksStore();
   const toasts = useToastsStore();

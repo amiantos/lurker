@@ -13,6 +13,9 @@ How Lurker keeps you informed across all your devices.
 - Highlights and direct messages as notification triggers.
 - The buffer you are looking at gets no toast and no sound. Turn on **play
   sounds for the active buffer** to keep the sound there.
+- A tab in the background shows no toast. It stays silent too when web push is
+  on in that browser, since the push is the alert; with push off there, the
+  sound still plays.
 - Each channel, DM and network has a notification level in its menu: **All
   messages**, **Highlights only**, **Nothing** (no alerts, the unread count
   stays) and **Muted** (no alerts and no unread count; a highlight still badges).
