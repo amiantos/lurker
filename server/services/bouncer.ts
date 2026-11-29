@@ -1812,11 +1812,16 @@ class BouncerSession implements MonitorHolder, ReplyClient {
   // themselves are RELAY_DROP, replayed only at attach, so the new burst's
   // 005s are sent now — whole, not diffed: a client replaces a token it is
   // told again, and solanum repeats its own ISUPPORT after every VERSION.
+  // Its 004 goes ahead of them (#1503): that is where a client reads the
+  // server's name, which was ours in the fallback and can be another server
+  // of the network's after a reconnect. The 001–003 stay unsaid: a second
+  // welcome is a second connect to a client that acts on one.
   // First the registered nick, when the client wasn't told it: a 433 fallback
   // during registration has no NICK line, unlike a rename after it, which the
   // relay carried and toldNick followed. soju sends the changed tokens and the
-  // NICK at upstream connect (user.go:702, downstream.go:1365); ZNC forwards
-  // the whole burst live and NICKs each client (IRCSock.cpp:870).
+  // NICK at upstream connect (user.go:702, downstream.go:1365), and its 004
+  // always names soju itself; ZNC forwards the whole burst live, 004 included,
+  // and NICKs each client (IRCSock.cpp:870).
   private sendRegistrationUpdate(): void {
     const conn = this.conn!;
     const live = conn.currentNick;
@@ -1826,7 +1831,8 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     }
     const nick = this.toldNick || live || this.clientNick || '*';
     for (const line of conn.registrationLines) {
-      if (parseClientLine(line)?.command === '005') this.replayBurstLine(line, nick);
+      const command = parseClientLine(line)?.command;
+      if (command === '004' || command === '005') this.replayBurstLine(line, nick);
     }
     this.writeExtraIsupport(nick);
   }
