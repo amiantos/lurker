@@ -91,12 +91,12 @@ describe('PATCH /api/settings', () => {
   });
 
   it('KEEPS a themed key written at its registry default (an override of the active theme)', async () => {
-    // look.font.size is themed; under a non-default theme, "the default value"
+    // look.color.bg is themed; under a non-default theme, "the default value"
     // is a statement, so the row must survive. Explicit reset still removes it.
-    await agent.patch('/api/settings').send({ changes: { 'look.font.size': 14 } });
+    await agent.patch('/api/settings').send({ changes: { 'look.color.bg': '#212022' } });
     const res = await agent.get('/api/settings/bootstrap');
-    expect(res.body.values['look.font.size']).toBe(14);
-    await agent.delete('/api/settings/look.font.size');
+    expect(res.body.values['look.color.bg']).toBe('#212022');
+    await agent.delete('/api/settings/look.color.bg');
   });
 
   it('applies resets alongside changes in one call', async () => {

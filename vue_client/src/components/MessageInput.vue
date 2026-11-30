@@ -91,6 +91,13 @@
       class="file-hidden"
       @change="onE2eImportFile"
     />
+    <input
+      ref="themeImportInputEl"
+      type="file"
+      accept=".json,application/json"
+      class="file-hidden"
+      @change="onThemeImportFile"
+    />
     <!-- The nick / emoji suggestion strips and the mIRC colour picker render
          inside StatusBar (they overlay it visually) — see useComposerOverlay
          for the cross-component state contract. Only the desktop @-popup
@@ -222,6 +229,11 @@ import { useSheepStore } from '../stores/sheep.js';
 import { useThemesStore } from '../stores/themes.js';
 import { foldThemeName, themeNameError } from '../../../shared/themePresets.js';
 import type { ThemePreset } from '../../../shared/themePresets.js';
+import {
+  THEME_FILE_MAX_BYTES,
+  droppedSettingsNote,
+  themeNameFromFileName,
+} from '../../../shared/themeFile.js';
 import { formatColumns } from '../lib/commands/output.js';
 import { api } from '../api.js';
 import {
@@ -417,6 +429,9 @@ const fileInputEl = ref<HTMLInputElement | null>(null);
 const cameraInputEl = ref<HTMLInputElement | null>(null);
 const e2eImportInputEl = ref<HTMLInputElement | null>(null);
 const e2eImportNetworkId = ref<number | null>(null);
+const themeImportInputEl = ref<HTMLInputElement | null>(null);
+// Where `/theme import` was typed, for the answer once a file is chosen.
+let themeImportReply: ((msg: string) => void) | null = null;
 const dragOver = ref(false);
 const pickerOpen = ref(false);
 const pickerQuery = ref('');
@@ -2752,6 +2767,28 @@ function onFileSelected(e: Event): void {
 // `/e2e import` flow: read the chosen export file, confirm (it's destructive and
 // can change the account identity), then ship the JSON for the cell to validate
 // and replace the keyring. The networkId is carried from the command invocation.
+// The second half of `/theme import` (#1507): the picker closed with a file.
+async function onThemeImportFile(e: Event): Promise<void> {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  const reply = themeImportReply;
+  themeImportReply = null;
+  if (!file || !reply) return;
+  try {
+    // Refused by size before it is read: a wrong file must not freeze the tab.
+    if (file.size > THEME_FILE_MAX_BYTES) throw new Error('that file is too large to be a theme');
+    const { theme, dropped } = await useThemesStore().importTheme(
+      await file.text(),
+      themeNameFromFileName(file.name),
+    );
+    reply(`imported theme ${theme.name}. /theme apply ${theme.name} to use it.`);
+    if (dropped.length) reply(`  ${droppedSettingsNote(dropped.length)}`);
+  } catch (err: any) {
+    reply(`/theme import: ${err?.message || 'failed'}`);
+  }
+}
+
 function onE2eImportFile(e: Event): void {
   const input = e.target as HTMLInputElement;
   const file = input.files?.[0];
@@ -4058,6 +4095,18 @@ async function runTheme(argLine: string, networkId: number | null, target: strin
       )!.name;
       await themes.remove(Number(t.id));
       return reply(`deleted theme ${t.name}.${wasActive ? ` Reverted to ${revertsTo}.` : ''}`);
+    }
+    if (cmd.kind === 'export') {
+      const t = cmd.name === null ? null : findByName(cmd.name);
+      if (cmd.name !== null && !t) {
+        return reply(`/theme: no theme named "${cmd.name}" — /theme lists them`);
+      }
+      return reply(`saved ${themes.exportTheme(t)}.`);
+    }
+    if (cmd.kind === 'import') {
+      themeImportReply = reply;
+      themeImportInputEl.value?.click();
+      return;
     }
     if (cmd.kind === 'mode') {
       if (cmd.mode === null) {
@@ -5557,6 +5606,7 @@ function handleCommand(
 
 <style scoped>
 .input {
+  background: var(--composer-bg);
   display: flex;
   /* flex-start so the prompt label stays pinned to the first line as the
      textarea grows downward across multiple lines. The send button overrides
@@ -5639,7 +5689,7 @@ textarea {
   background: transparent;
   border: none;
   padding: 0;
-  color: var(--fg);
+  color: var(--composer-fg);
   font: inherit;
   line-height: 1.4;
   resize: none;

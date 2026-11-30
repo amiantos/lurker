@@ -18,6 +18,14 @@ import type { SettingValue } from '../../../shared/settingsRegistry.js';
 import { THEMED_KEYS } from '../utils/settingsRegistry.js';
 import type { ThemePreset } from '../../../shared/themePresets.js';
 import { builtinThemes, getBuiltinTheme } from '../../../shared/themePresets.js';
+import {
+  buildThemeFile,
+  freeThemeName,
+  parseThemeFile,
+  serializeThemeFile,
+  themeFileName,
+} from '../../../shared/themeFile.js';
+import { downloadTextFile } from '../utils/download.js';
 import { prefersDark } from '../utils/prefersDark.js';
 import { useSettingsStore } from './settings.js';
 
@@ -134,6 +142,37 @@ export const useThemesStore = defineStore('themes', {
       const { theme } = await api(`/api/themes/${id}`, { method: 'PUT', body: fields });
       await this.fetchAll();
       return theme;
+    },
+    /**
+     * Save a theme as a file (#1507). With no theme, the look on screen now:
+     * the active theme plus any edits on top of it, under the theme's name.
+     */
+    exportTheme(theme: ThemePreset | null): string {
+      const name = (theme ?? this.activeTheme).name;
+      const values = theme ? theme.values : this.snapshotCurrent();
+      const file = themeFileName(name);
+      downloadTextFile(file, serializeThemeFile(buildThemeFile(name, values, APP_VERSION)));
+      return file;
+    },
+    /**
+     * Add a theme file's theme to the saved ones, WITHOUT applying it: a file
+     * from someone else should not repaint the app before it has been looked
+     * at. `fallbackName` names a file that carries no usable name of its own.
+     * A name already in use gets a number, so importing never overwrites.
+     * Throws with the reason when the file is refused.
+     */
+    async importTheme(
+      text: string,
+      fallbackName = '',
+    ): Promise<{ theme: SavedTheme; dropped: string[] }> {
+      const parsed = parseThemeFile(text);
+      if (!parsed.ok) throw new Error(parsed.error);
+      const name = freeThemeName(
+        parsed.name || fallbackName,
+        this.saved.map((t) => t.name),
+      );
+      const theme = await this.create(name, parsed.values);
+      return { theme, dropped: parsed.dropped };
     },
     async remove(id: number) {
       await api(`/api/themes/${id}`, { method: 'DELETE' });

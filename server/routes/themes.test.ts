@@ -110,6 +110,58 @@ describe('POST /api/themes', () => {
   });
 });
 
+describe('theme files (#1507)', () => {
+  it('accepts what an exported file holds, for both built-ins', async () => {
+    const { builtinThemes } = await import('../../shared/themePresets.js');
+    const { buildThemeFile, parseThemeFile, serializeThemeFile } =
+      await import('../../shared/themeFile.js');
+    const { THEMED_KEYS } = await import('../../shared/settingsRegistry.js');
+    for (const builtin of builtinThemes()) {
+      const text = serializeThemeFile(buildThemeFile(builtin.name, builtin.values, '9.9.9'));
+      const parsed = parseThemeFile(text);
+      if (!parsed.ok) throw new Error(parsed.error);
+      const res = await aliceAgent
+        .post('/api/themes')
+        .send({ name: `Filed ${builtin.id}`, values: parsed.values });
+      expect(res.status).toBe(201);
+      expect(Object.keys(res.body.theme.values)).toEqual([...THEMED_KEYS]);
+      expect(res.body.theme.values).toEqual(builtin.values);
+    }
+  });
+
+  it('lets go of the font settings a theme used to hold, without refusing the theme', async () => {
+    const res = await aliceAgent.post('/api/themes').send({
+      name: 'From 2.8.0',
+      values: {
+        'look.color.bg': '#101010',
+        'look.font.size': 18,
+        'look.font.size.mobile': 16,
+        'look.font.weight': 500,
+        'look.font.smoothing_macos': true,
+      },
+    });
+    expect(res.status).toBe(201);
+    expect(res.body.theme.values).toEqual({ 'look.color.bg': '#101010' });
+    // Nothing else in it: there is no theme left to save.
+    const empty = await aliceAgent
+      .post('/api/themes')
+      .send({ name: 'Only a size', values: { 'look.font.size': 18 } });
+    expect(empty.status).toBe(400);
+  });
+
+  it('takes the base font style as a themed setting, and only its choices', async () => {
+    const ok = await aliceAgent
+      .post('/api/themes')
+      .send({ name: 'Bookish', values: { 'look.font.base': 'serif', 'look.font.family': '' } });
+    expect(ok.status).toBe(201);
+    const bad = await aliceAgent
+      .post('/api/themes')
+      .send({ name: 'Fancy', values: { 'look.font.base': 'fantasy' } });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error).toMatch(/look\.font\.base must be one of/);
+  });
+});
+
 describe('GET /api/themes', () => {
   it("lists only the caller's themes", async () => {
     await bobAgent.post('/api/themes').send({ name: 'Bobs', values: VALUES });

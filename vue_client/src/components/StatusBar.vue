@@ -653,6 +653,7 @@ function onToggleUploadMenu() {
    class on the root preserves the contract with consumers' scoped-CSS
    selectors (DesktopChat's grid placement, MobileChat's flex sizing). */
 .status-bar {
+  background: var(--composer-bg);
   position: relative;
   flex: 0 0 auto;
 }

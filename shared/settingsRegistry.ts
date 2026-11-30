@@ -189,6 +189,20 @@ const EVENTS_SMART: readonly SettingDependency[] = Object.freeze([
 
 export const REGISTRY: readonly SettingOption[] = Object.freeze([
   // ─── Fonts ─────────────────────────────────────────────────────────────
+  // Which font is part of a theme. How big, how heavy and how smoothed it is
+  // drawn is the reader's, not a look's, so those are not themed (2.8.1).
+  {
+    key: 'look.font.base',
+    label: 'Base font style',
+    category: 'appearance',
+    group: 'fonts',
+    themed: true,
+    type: 'enum',
+    choices: ['monospace', 'sans-serif', 'serif'],
+    choiceLabels: { monospace: 'Monospace', 'sans-serif': 'Sans-serif', serif: 'Serif' },
+    default: 'monospace',
+    description: 'The kind of font the whole UI uses. A font named in Font family is tried first.',
+  },
   {
     key: 'look.font.family',
     label: 'Font family',
@@ -196,15 +210,18 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
     group: 'fonts',
     themed: true,
     type: 'string',
-    default: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-    description: 'Font stack for the whole UI. The first installed font wins.',
+    // Empty = no custom font; the base style above is the font. The stacks, and
+    // why the old default stack still reads as empty, are in shared/fontStack.ts.
+    default: '',
+    description:
+      'Optional. A font installed on this device, used in place of the base style. ' +
+      'Safari cannot use fonts you installed yourself.',
   },
   {
     key: 'look.font.size',
     label: 'Font size',
     category: 'appearance',
     group: 'fonts',
-    themed: true,
     type: 'int',
     min: 9,
     max: 32,
@@ -216,7 +233,6 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
     label: 'Font size (mobile)',
     category: 'appearance',
     group: 'fonts',
-    themed: true,
     type: 'int',
     min: 9,
     max: 32,
@@ -228,7 +244,6 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
     label: 'Font weight',
     category: 'appearance',
     group: 'fonts',
-    themed: true,
     type: 'int',
     min: 100,
     max: 900,
@@ -241,7 +256,6 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
     label: 'Terminal-style font smoothing (macOS)',
     category: 'appearance',
     group: 'fonts',
-    themed: true,
     type: 'bool',
     default: false,
     description: 'Subpixel antialiasing on macOS, for denser Terminal.app-style text.',
@@ -348,6 +362,107 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
     default: '#38353b',
     description: 'Separators between regions.',
   },
+  // ─── Panel backgrounds (2.8.1) ────────────────────────────────────────
+  // Each defaults to a reference at the colour the panel used before it had a
+  // setting of its own, so a theme that says nothing about them looks as it
+  // did. They are tints for the same text the chat uses: only the buffer list
+  // has text colours of its own (below) to go with a background of another
+  // brightness.
+  {
+    key: 'look.color.header.bg',
+    label: 'Top bar background',
+    category: 'appearance',
+    group: 'palette',
+    themed: true,
+    type: 'color',
+    default: 'var(--bg)',
+    description:
+      'Background of the bar above the messages: the buffer name, topic and its buttons.',
+  },
+  {
+    key: 'look.color.header.fg',
+    label: 'Top bar text',
+    category: 'appearance',
+    group: 'palette',
+    themed: true,
+    type: 'color',
+    default: 'var(--fg-muted)',
+    description: 'The topic and member count in the bar above the messages.',
+  },
+  {
+    key: 'look.color.composer.bg',
+    label: 'Input area background',
+    category: 'appearance',
+    group: 'palette',
+    themed: true,
+    type: 'color',
+    default: 'var(--bg)',
+    description: 'Background of the status line and the message input under the messages.',
+  },
+  {
+    key: 'look.color.composer.fg',
+    label: 'Input area text',
+    category: 'appearance',
+    group: 'palette',
+    themed: true,
+    type: 'color',
+    default: 'var(--fg)',
+    description: 'What you type in the message input.',
+  },
+  {
+    key: 'look.color.scrollbar',
+    label: 'Scrollbar',
+    category: 'appearance',
+    group: 'palette',
+    themed: true,
+    type: 'color',
+    default: 'var(--bg-soft)',
+    description: 'Color of the scrollbar thumb.',
+  },
+  // The default is main.css's --embed-bg, whose comment says why 3%.
+  {
+    key: 'look.color.embed_bg',
+    label: 'Link preview background',
+    category: 'appearance',
+    group: 'palette',
+    themed: true,
+    type: 'color',
+    default: 'color-mix(in srgb, var(--fg) 3%, var(--bg-soft))',
+    description: 'Background of link preview cards and attachments under a message.',
+  },
+  {
+    key: 'look.color.popup_bg',
+    label: 'Menu and dialog background',
+    category: 'appearance',
+    group: 'palette',
+    themed: true,
+    type: 'color',
+    default: 'var(--bg)',
+    description: 'Background of menus, dialogs, pickers and notifications.',
+  },
+  // Empty by default: the browser's own selection colours, which no value
+  // here can name. Set either and both apply (the other falls back to the
+  // system's).
+  {
+    key: 'look.color.selection_bg',
+    label: 'Selected text background',
+    category: 'appearance',
+    group: 'palette',
+    themed: true,
+    type: 'color',
+    default: '',
+    description: "Background of text you select. Empty uses the browser's own.",
+  },
+  {
+    key: 'look.color.selection_fg',
+    label: 'Selected text',
+    category: 'appearance',
+    group: 'palette',
+    themed: true,
+    type: 'color',
+    default: '',
+    description: "Color of text you select. Empty uses the browser's own.",
+  },
   {
     key: 'look.color.mirc_colors',
     label: 'mIRC color palette',
@@ -450,6 +565,64 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
     type: 'color',
     default: '',
     description: 'Text color of your own messages. Empty matches everyone else.',
+  },
+  // Empty by default, as self_fg is: the built-in tint is two strengths of
+  // Warning (a little stronger on an alternating row), which one colour cannot
+  // say. A colour set here is used as it is on both.
+  {
+    key: 'look.color.message.highlight_bg',
+    label: 'Highlighted row background',
+    category: 'appearance',
+    group: 'messages',
+    themed: true,
+    type: 'color',
+    default: '',
+    description:
+      'Background of a message that mentions you. Empty uses a tint of the Warning color.',
+  },
+  {
+    key: 'look.color.message.time',
+    label: 'Timestamp color',
+    category: 'appearance',
+    group: 'messages',
+    themed: true,
+    type: 'color',
+    default: 'var(--fg-muted)',
+    description: 'Color of message times.',
+  },
+  // Empty, like the highlight background: normal text is not one colour (an
+  // alternating row has its own), so there is no single default to name.
+  {
+    key: 'look.color.message.highlight_fg',
+    label: 'Highlighted row text',
+    category: 'appearance',
+    group: 'messages',
+    themed: true,
+    type: 'color',
+    default: '',
+    description:
+      'Text color of a message that mentions you. Empty is the color of ordinary message text.',
+  },
+  {
+    key: 'look.color.message.unread_marker',
+    label: 'Unread marker',
+    category: 'appearance',
+    group: 'messages',
+    themed: true,
+    type: 'color',
+    default: 'var(--warn)',
+    description: 'The line and label above the first message you have not read.',
+  },
+  {
+    key: 'look.color.message.date_marker',
+    label: 'Date and other dividers',
+    category: 'appearance',
+    group: 'messages',
+    themed: true,
+    type: 'color',
+    default: 'var(--fg-muted)',
+    description:
+      'The line and label where the date changes, and the other dividers drawn the same way.',
   },
 
   // ─── Message layout, then the rest of Message rows ────────────────────
@@ -555,7 +728,7 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
   },
 
   // ─── Modern layout density (#1186) ───────────────────────────────────
-  // Themed like the fonts: how tight the rows sit is part of a look. The
+  // Themed like the font: how tight the rows sit is part of a look. The
   // phone apps, where compact is the default, are meant to read the same
   // three values (a Mobile: follow-up), so the units are ones a native
   // renderer applies without CSS: pixels, a percentage, and characters. The
@@ -651,6 +824,127 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
       'Hide a timestamp that repeats the one on the row above. Traditional layout ' + 'only.',
   },
 
+  // ─── Event lines (2.8.1) ──────────────────────────────────────────────
+  // One colour per kind of line that is not somebody talking, as nearly every
+  // other IRC client's themes have. Each is EMPTY by default, as self_fg is:
+  // the built-in look gives an event's marker one colour (green for a join,
+  // red for a kick) and its text another (muted), which one colour cannot say.
+  // A colour set here paints both.
+  {
+    key: 'look.color.event.join',
+    label: 'Join',
+    category: 'appearance',
+    group: 'events',
+    themed: true,
+    type: 'color',
+    default: '',
+    description: 'Lines for someone joining. Empty keeps the built-in colors.',
+  },
+  {
+    key: 'look.color.event.part',
+    label: 'Part and quit',
+    category: 'appearance',
+    group: 'events',
+    themed: true,
+    type: 'color',
+    default: '',
+    description:
+      'Lines for someone leaving a channel or quitting. Empty keeps the built-in colors.',
+  },
+  {
+    key: 'look.color.event.kick',
+    label: 'Kick',
+    category: 'appearance',
+    group: 'events',
+    themed: true,
+    type: 'color',
+    default: '',
+    description: 'Lines for someone being kicked. Empty keeps the built-in colors.',
+  },
+  {
+    key: 'look.color.event.nick',
+    label: 'Nick change',
+    category: 'appearance',
+    group: 'events',
+    themed: true,
+    type: 'color',
+    default: '',
+    description: 'Lines for someone changing nick. Empty keeps the built-in colors.',
+  },
+  {
+    key: 'look.color.event.mode',
+    label: 'Mode change',
+    category: 'appearance',
+    group: 'events',
+    themed: true,
+    type: 'color',
+    default: '',
+    description: 'Lines for channel and user mode changes. Empty keeps the built-in colors.',
+  },
+  {
+    key: 'look.color.event.topic',
+    label: 'Topic change',
+    category: 'appearance',
+    group: 'events',
+    themed: true,
+    type: 'color',
+    default: '',
+    description: 'Lines for a topic being set or shown. Empty keeps the built-in colors.',
+  },
+  {
+    key: 'look.color.event.other',
+    label: 'Other events',
+    category: 'appearance',
+    group: 'events',
+    themed: true,
+    type: 'color',
+    default: '',
+    description:
+      'Away and back, CTCP, the message of the day and summaries of several events. ' +
+      'Empty keeps the built-in colors.',
+  },
+  {
+    key: 'look.color.event.action',
+    label: 'Action (/me)',
+    category: 'appearance',
+    group: 'events',
+    themed: true,
+    type: 'color',
+    default: '',
+    description: 'Text of a /me line. Empty is the color of ordinary message text.',
+  },
+  {
+    key: 'look.color.event.notice',
+    label: 'Notice',
+    category: 'appearance',
+    group: 'events',
+    themed: true,
+    type: 'color',
+    default: '',
+    description: 'Text of a notice. Empty is the color of ordinary message text.',
+  },
+  {
+    key: 'look.color.event.error',
+    label: 'Error',
+    category: 'appearance',
+    group: 'events',
+    themed: true,
+    type: 'color',
+    default: '',
+    description: 'Lines for an error from the server. Empty keeps the built-in colors.',
+  },
+  {
+    key: 'look.color.event.system',
+    label: 'System message',
+    category: 'appearance',
+    group: 'events',
+    themed: true,
+    type: 'color',
+    default: '',
+    description:
+      'Lines Lurker writes itself, such as command output. Empty keeps the built-in colors.',
+  },
+
   // ─── Member-list mode prefixes ────────────────────────────────────────
   {
     key: 'look.color.member.owner',
@@ -701,6 +995,26 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
     type: 'color',
     default: '#b3db82',
     description: 'Mode +v, usually +.',
+  },
+  {
+    key: 'look.color.member.bg',
+    label: 'Member list background',
+    category: 'appearance',
+    group: 'members',
+    themed: true,
+    type: 'color',
+    default: 'var(--bg)',
+    description: 'Background of the member list beside a channel.',
+  },
+  {
+    key: 'look.color.member.away',
+    label: 'Away member',
+    category: 'appearance',
+    group: 'members',
+    themed: true,
+    type: 'color',
+    default: 'var(--fg-muted)',
+    description: 'Someone in the member list who is marked away.',
   },
 
   // ─── Buffer list (channel/DM rows in the sidebar) ─────────────────────
@@ -762,7 +1076,9 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
     themed: true,
     type: 'color',
     default: 'var(--fg-muted)',
-    description: 'Channels and DMs you have muted.',
+    description:
+      'Channels and DMs you have muted, a friend who is away, and the other quiet ' +
+      'text in the buffer list.',
   },
   {
     key: 'look.color.buffer.offline',
@@ -776,6 +1092,78 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
       'Channels you are not in or whose network is disconnected, DMs with ' +
       'someone who is offline, and DCC chats that are not connected. These rows ' +
       'are also in italics.',
+  },
+  {
+    key: 'look.color.buffer.bg',
+    label: 'Buffer list background',
+    category: 'appearance',
+    group: 'buffer-list',
+    themed: true,
+    type: 'color',
+    default: 'var(--bg)',
+    description: 'Background of the buffer list. The row colors above are its text.',
+  },
+  {
+    key: 'look.color.buffer.selected_bg',
+    label: 'Selected row background',
+    category: 'appearance',
+    group: 'buffer-list',
+    themed: true,
+    type: 'color',
+    default: 'var(--bg-soft)',
+    description: 'Background of the open buffer, and of a row under the pointer.',
+  },
+  {
+    key: 'look.color.buffer.accent',
+    label: 'Buffer list accent',
+    category: 'appearance',
+    group: 'buffer-list',
+    themed: true,
+    type: 'color',
+    default: 'var(--accent)',
+    description:
+      'Unread counts, icons, the mark beside the open buffer, and the bar that says ' +
+      'unread buffers are scrolled out of view.',
+  },
+  {
+    key: 'look.color.buffer.border',
+    label: 'Buffer list lines',
+    category: 'appearance',
+    group: 'buffer-list',
+    themed: true,
+    type: 'color',
+    default: 'var(--border)',
+    description: 'The tree lines and dividers in the buffer list.',
+  },
+  {
+    key: 'look.color.buffer.connected',
+    label: 'Connected light',
+    category: 'appearance',
+    group: 'buffer-list',
+    themed: true,
+    type: 'color',
+    default: 'var(--good)',
+    description: 'The light beside a network that is connected, and beside LURKER.',
+  },
+  {
+    key: 'look.color.buffer.connecting',
+    label: 'Connecting light',
+    category: 'appearance',
+    group: 'buffer-list',
+    themed: true,
+    type: 'color',
+    default: 'var(--warn)',
+    description: 'The light beside a network that is connecting or reconnecting.',
+  },
+  {
+    key: 'look.color.buffer.disconnected',
+    label: 'Disconnected light',
+    category: 'appearance',
+    group: 'buffer-list',
+    themed: true,
+    type: 'color',
+    default: 'var(--bad)',
+    description: 'The light beside a network that is disconnected.',
   },
   {
     key: 'look.buffer_list.unread_bold',
@@ -2307,10 +2695,11 @@ export const GROUPS: Readonly<Record<string, string>> = Object.freeze({
   fonts: 'Fonts',
   palette: 'Colors',
   messages: 'Message rows',
+  events: 'Event lines',
   'traditional-layout': 'Traditional layout',
   'modern-layout': 'Modern layout',
   timestamps: 'Timestamps',
-  members: 'Member prefixes',
+  members: 'Member list',
   'buffer-list': 'Buffer list',
   nicks: 'Nick coloring',
   'status-bar': 'Status bar',

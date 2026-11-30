@@ -338,6 +338,7 @@ describe('pane structure', () => {
       'traditional-layout',
       'modern-layout',
       'timestamps',
+      'events',
       'members',
       'buffer-list',
       'nicks',

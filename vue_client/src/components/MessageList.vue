@@ -1985,6 +1985,7 @@ onMounted(afterDraw);
 watch(
   () => [
     settings.effective('look.font.family'),
+    settings.effective('look.font.base'),
     settings.effective('look.font.size'),
     settings.effective('look.font.weight'),
   ],
@@ -3354,11 +3355,20 @@ watch(
    the numbers were `--warn 18%/24% over --bg` against row tints of 12%/18%, and they moved with
    the neutral panel's own contrast in main.css. Two dials, independent in the code, that had to
    be kept in step by hand — which is itself part of why one dial is better. */
+/* --highlight-bg is look.color.message.highlight_bg, unset while that is
+   empty (the default), which leaves the two built-in tints. A colour set
+   there is the row's background as given, alternating row or not. */
 .line.highlight {
-  background: color-mix(in srgb, var(--warn) 12%, transparent);
+  background: var(--highlight-bg, color-mix(in srgb, var(--warn) 12%, transparent));
 }
 .message-list:not(.compact) .line.highlight.alt {
-  background: color-mix(in srgb, var(--warn) 18%, transparent);
+  background: var(--highlight-bg, color-mix(in srgb, var(--warn) 18%, transparent));
+}
+/* The text of a line that mentions you (look.color.message.highlight_fg),
+   unset by default. Not an event line's text, which has a colour of its own,
+   and not your own, which cannot mention you. */
+.line.highlight > .body:not(.meta-body):not(.own) {
+  color: var(--highlight-fg, inherit);
 }
 .line.scroll-target {
   animation: scroll-target-pulse 1.5s ease-out;
@@ -3373,7 +3383,7 @@ watch(
 }
 
 .time {
-  color: var(--fg-muted);
+  color: var(--time-fg);
   padding-right: 1ch;
 }
 
@@ -3414,19 +3424,72 @@ watch(
   -webkit-user-select: none;
   user-select: none;
 }
+/* ── Event lines ──
+   A theme may give each kind of event line a colour (look.color.event.*).
+   Every one of those settings is empty by default, which leaves its custom
+   property unset, and an unset property in `--event` makes --event itself
+   invalid, so each `var(--event, …)` below takes its fallback: the built-in
+   colour that rule always had. Set, the one colour paints the marker and the
+   text. A row's type is on the row (`type-join`), so the property is given
+   there and read by the marker and body inside it. */
+.line.type-join {
+  --event: var(--event-join);
+}
+.line.type-part,
+.line.type-quit {
+  --event: var(--event-part);
+}
+.line.type-kick {
+  --event: var(--event-kick);
+}
+.line.type-nick {
+  --event: var(--event-nick);
+}
+.line.type-mode {
+  --event: var(--event-mode);
+}
+.line.type-topic {
+  --event: var(--event-topic);
+}
+.line.type-motd,
+.line.type-away,
+.line.type-back,
+.line.type-ctcp,
+.line.type-cons {
+  --event: var(--event-other);
+}
+.line.type-action {
+  --event: var(--event-action);
+}
+.line.type-notice {
+  --event: var(--event-notice);
+}
+.line.type-error {
+  --event: var(--event-error);
+}
+.line.type-system {
+  --event: var(--event-system);
+}
+/* An action's and a notice's text is ordinary message text until a theme says
+   otherwise. `:not(.own)` leaves your own lines to look.color.message.self_fg,
+   whose rule is less specific than this one. */
+.line.type-action > .body:not(.own),
+.line.type-notice > .body:not(.own) {
+  color: var(--event, inherit);
+}
 .prefix.action-marker {
-  color: var(--fg-muted);
+  color: var(--event, var(--fg-muted));
 }
 .prefix.p-join {
-  color: var(--good);
+  color: var(--event, var(--good));
 }
 .prefix.p-part,
 .prefix.p-quit {
-  color: var(--fg-muted);
+  color: var(--event, var(--fg-muted));
 }
 .prefix.p-kick,
 .prefix.p-error {
-  color: var(--bad);
+  color: var(--event, var(--bad));
 }
 /* RPE2E status tag (#382): the calm "E2E" lock-green for info, error-red when a
    line is a warning (TOFU change, refused send). */
@@ -3445,7 +3508,7 @@ watch(
 /* CTCP request/reply/echo status (#263): informational, so muted like motd. */
 .prefix.p-ctcp,
 .prefix.p-cons {
-  color: var(--fg-muted);
+  color: var(--event, var(--fg-muted));
 }
 /* …except a warn-level CTCP line (failed send) colors its tag like an error. */
 .prefix.p-ctcp.ctcp-warn {
@@ -3455,7 +3518,7 @@ watch(
    app speaking in its own voice. A network-tied system line overrides this with
    its hashed network color inline (prefixStyle). */
 .prefix.p-system {
-  color: var(--fg);
+  color: var(--event, var(--fg));
 }
 
 .body {
@@ -3532,7 +3595,7 @@ watch(
    than assumed — had it rewritten the argument too, the nick-alignment fix would have been dead
    as well and nothing would have said so. */
 .body.meta-body {
-  color: var(--fg-muted);
+  color: var(--event, var(--fg-muted));
   font-style: italic;
 }
 /* A deleted line's placeholder (#1013): muted and italic, like a quote of
@@ -3674,7 +3737,7 @@ watch(
   display: none;
 }
 .message-list.compact .time.trailing {
-  color: var(--fg-muted);
+  color: var(--time-fg);
   padding-left: 0.75ch;
   white-space: nowrap;
 }
@@ -3774,7 +3837,7 @@ watch(
    Dashed border on either side of the label, warn-colored to differentiate
    from the muted "no older messages" notice. */
 .unread-divider {
-  color: var(--warn);
+  color: var(--unread-marker);
   font-style: normal;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -3788,7 +3851,7 @@ watch(
   content: '';
   flex: 1;
   min-width: var(--space-7);
-  border-top: 1px dashed var(--warn);
+  border-top: 1px dashed var(--unread-marker);
   opacity: 0.6;
 }
 
@@ -3799,6 +3862,7 @@ watch(
 .presence-divider,
 .date-divider,
 .cleared-divider {
+  color: var(--date-marker);
   font-style: normal;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -3816,7 +3880,7 @@ watch(
   content: '';
   flex: 1;
   min-width: var(--space-7);
-  border-top: 1px dashed var(--fg-muted);
+  border-top: 1px dashed var(--date-marker);
   opacity: 0.6;
 }
 

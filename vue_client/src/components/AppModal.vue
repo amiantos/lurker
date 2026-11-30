@@ -166,7 +166,7 @@ onMounted(() => {
   max-height: 85dvh;
   display: flex;
   flex-direction: column;
-  background: var(--bg);
+  background: var(--popup-bg);
   /* Same floating-surface chrome as the context menu / action bar / Cmd-K:
      a subtle --border (not the old loud --accent), a hair of radius, and the
      shared drop shadow — so a dialog reads as the same family of surface, just

@@ -33,6 +33,21 @@ describe('parseThemeCommand', () => {
     expect(parseThemeCommand("delete 'Old One'")).toEqual({ kind: 'delete', name: 'Old One' });
   });
 
+  it('parses export with or without a name, and import', () => {
+    expect(parseThemeCommand('export')).toEqual({ kind: 'export', name: null });
+    expect(parseThemeCommand('export My Ocean Theme')).toEqual({
+      kind: 'export',
+      name: 'My Ocean Theme',
+    });
+    expect(parseThemeCommand('EXPORT "Quoted One"')).toEqual({
+      kind: 'export',
+      name: 'Quoted One',
+    });
+    expect(parseThemeCommand('import')).toEqual({ kind: 'import' });
+    // The file comes from the picker, so a typed path is not an error, just unused.
+    expect(parseThemeCommand('import ~/nord.json')).toEqual({ kind: 'import' });
+  });
+
   it('parses save and delete (with aliases)', () => {
     expect(parseThemeCommand('save Ocean')).toEqual({ kind: 'save', name: 'Ocean' });
     expect(parseThemeCommand('delete Ocean')).toEqual({ kind: 'delete', name: 'Ocean' });

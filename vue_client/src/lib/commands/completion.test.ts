@@ -173,7 +173,16 @@ describe('commands as candidates', () => {
 
 describe('subcommands', () => {
   it('an empty slot offers the keyword of every form', () => {
-    expect(values('/theme ')).toEqual(['list', 'apply', 'save', 'delete', 'mode', 'use']);
+    expect(values('/theme ')).toEqual([
+      'list',
+      'apply',
+      'save',
+      'delete',
+      'mode',
+      'use',
+      'export',
+      'import',
+    ]);
   });
 
   it('filters by what is typed, and carries the form as the row', () => {

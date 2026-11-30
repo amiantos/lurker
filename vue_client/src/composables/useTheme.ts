@@ -6,6 +6,7 @@ import { useSettingsStore } from '../stores/settings.js';
 import { useViewport } from './useViewport.js';
 import { parseComputedRgb, parseHex } from '../lib/color.js';
 import { bumpThemeEpoch } from '../lib/cssColor.js';
+import { fontStack } from '../../../shared/fontStack.js';
 
 // Maps each settings key to the CSS custom property it controls. Anything in
 // here is live-rewritten on :root whenever the settings store changes, so the
@@ -21,22 +22,60 @@ export const COLOR_VARS: Record<string, string> = {
   'look.color.warn': '--warn',
   'look.color.bad': '--bad',
   'look.color.border': '--border',
+  'look.color.header.bg': '--header-bg',
+  'look.color.header.fg': '--header-fg',
+  'look.color.composer.bg': '--composer-bg',
+  'look.color.composer.fg': '--composer-fg',
+  'look.color.scrollbar': '--scrollbar',
+  'look.color.embed_bg': '--embed-bg',
+  'look.color.popup_bg': '--popup-bg',
+  // Both empty by default; see the custom-selection class below.
+  'look.color.selection_bg': '--selection-bg',
+  'look.color.selection_fg': '--selection-fg',
   'look.color.message.alt_bg': '--alt-bg',
   'look.color.message.alt_fg': '--alt-fg',
   // Empty by default, and setProperty('') removes the variable, so the rule
   // that reads it falls back to the row's own colour.
   'look.color.message.self_fg': '--self-fg',
+  // Empty by default too: the rule's fallback is the built-in tint.
+  'look.color.message.highlight_bg': '--highlight-bg',
+  'look.color.message.time': '--time-fg',
+  'look.color.message.highlight_fg': '--highlight-fg',
+  'look.color.message.unread_marker': '--unread-marker',
+  'look.color.message.date_marker': '--date-marker',
+  // Event lines: all empty by default, each rule falling back to the
+  // built-in colours (MessageList, "event lines").
+  'look.color.event.join': '--event-join',
+  'look.color.event.part': '--event-part',
+  'look.color.event.kick': '--event-kick',
+  'look.color.event.nick': '--event-nick',
+  'look.color.event.mode': '--event-mode',
+  'look.color.event.topic': '--event-topic',
+  'look.color.event.other': '--event-other',
+  'look.color.event.action': '--event-action',
+  'look.color.event.notice': '--event-notice',
+  'look.color.event.error': '--event-error',
+  'look.color.event.system': '--event-system',
   'look.color.buffer.unread': '--buffer-unread',
   'look.color.buffer.highlight': '--buffer-highlight',
   'look.color.buffer.header': '--buffer-header',
   'look.color.buffer.name': '--buffer-name',
   'look.color.buffer.muted': '--buffer-muted',
   'look.color.buffer.offline': '--buffer-offline',
+  'look.color.buffer.bg': '--buffer-bg',
+  'look.color.buffer.selected_bg': '--buffer-selected-bg',
+  'look.color.buffer.accent': '--buffer-accent',
+  'look.color.buffer.border': '--buffer-border',
+  'look.color.buffer.connected': '--buffer-connected',
+  'look.color.buffer.connecting': '--buffer-connecting',
+  'look.color.buffer.disconnected': '--buffer-disconnected',
   'look.color.member.owner': '--member-owner',
   'look.color.member.admin': '--member-admin',
   'look.color.member.op': '--member-op',
   'look.color.member.halfop': '--member-halfop',
   'look.color.member.voice': '--member-voice',
+  'look.color.member.bg': '--member-bg',
+  'look.color.member.away': '--member-away',
 };
 
 let installed = false;
@@ -84,7 +123,19 @@ export function useTheme(): void {
     for (const [key, cssVar] of Object.entries(COLOR_VARS)) {
       root.style.setProperty(cssVar, String(settings.effective(key)));
     }
-    root.style.setProperty('--mono', String(settings.effective('look.font.family')));
+    // The browser's own selection colours cannot be written as a value, so
+    // the ::selection rule exists only while a theme sets one of ours.
+    root.classList.toggle(
+      'custom-selection',
+      !!String(settings.effective('look.color.selection_bg') ?? '').trim() ||
+        !!String(settings.effective('look.color.selection_fg') ?? '').trim(),
+    );
+    // Named for what it was when the UI could only be monospace; it is the
+    // UI font, whatever kind the base style picks.
+    root.style.setProperty(
+      '--mono',
+      fontStack(settings.effective('look.font.family'), settings.effective('look.font.base')),
+    );
     // Mobile gets its own size so a large desktop setting (and the large icons
     // that come with it) doesn't have to follow you onto a phone. The viewport
     // breakpoint flips live, so resizing across it re-applies the right value.

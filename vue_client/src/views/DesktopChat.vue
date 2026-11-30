@@ -874,6 +874,7 @@ useChatBootstrap({ onJump: onJumpToMessage });
 
 .sidebar {
   grid-area: sidebar;
+  background: var(--buffer-bg);
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
@@ -895,7 +896,7 @@ useChatBootstrap({ onJump: onJumpToMessage });
 .sidebar-foot {
   margin-top: auto;
   padding: 1ch var(--space-6) var(--space-4);
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--buffer-border);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -958,6 +959,15 @@ useChatBootstrap({ onJump: onJumpToMessage });
 .link:hover {
   color: var(--fg);
 }
+/* On the sidebar the same buttons take the buffer list's colours, which are
+   chosen for its background (look.color.buffer.bg), not the chat's. */
+.sidebar .link {
+  color: var(--buffer-accent);
+}
+.sidebar .link.is-active,
+.sidebar .link:hover {
+  color: var(--buffer-header);
+}
 /* Disabled topic-bar link (e.g. Join channel while the network is disconnected):
    dimmed and non-interactive, and it must not brighten on hover. */
 .link:disabled {
@@ -977,7 +987,7 @@ useChatBootstrap({ onJump: onJumpToMessage });
   align-self: stretch;
   text-align: center;
   padding: var(--space-4) 0;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--buffer-border);
   /* Anchors .hl-chip only — the chip is positioned so it stays OUT of the line
      box, which is what keeps the rule below aligned with the topic divider. */
   position: relative;
@@ -1014,6 +1024,7 @@ useChatBootstrap({ onJump: onJumpToMessage });
 
 .topic {
   grid-area: topic;
+  background: var(--header-bg);
   padding: var(--space-4) var(--space-6);
   display: flex;
   align-items: baseline;
@@ -1048,7 +1059,7 @@ useChatBootstrap({ onJump: onJumpToMessage });
   color: var(--accent);
 }
 .topic .topic-text {
-  color: var(--fg-muted);
+  color: var(--header-fg);
   text-overflow: ellipsis;
   overflow: hidden;
   background: none;
@@ -1127,7 +1138,7 @@ button.topic-text:focus-visible {
   flex-shrink: 0;
 }
 .topic .member-count {
-  color: var(--fg-muted);
+  color: var(--header-fg);
   font-variant-numeric: tabular-nums;
 }
 </style>

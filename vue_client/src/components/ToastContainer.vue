@@ -94,7 +94,7 @@ function onAction(t: Toast, index: number) {
 }
 .toast {
   pointer-events: auto;
-  background: var(--bg);
+  background: var(--popup-bg);
   border: 1px solid var(--border);
   border-left: 4px solid var(--toast-accent, var(--accent));
   padding: var(--space-5) var(--space-6);

@@ -130,7 +130,7 @@ watch(
   align-items: center;
   gap: 1ch;
   padding: 1ch var(--space-6) 0;
-  background: var(--bg);
+  background: var(--popup-bg);
   border-top: 1px solid var(--border);
   white-space: nowrap;
   overflow-x: auto;

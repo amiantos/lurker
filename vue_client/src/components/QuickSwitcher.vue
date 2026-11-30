@@ -280,7 +280,7 @@ onMounted(() => {
      dialog cards (subtle --border, hair of radius, shared shadow), over the
      --scrim backdrop above (no WordBackdrop: a fast switcher should keep the
      app visible behind it). */
-  background: var(--bg);
+  background: var(--popup-bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   box-shadow: var(--shadow-popover);
