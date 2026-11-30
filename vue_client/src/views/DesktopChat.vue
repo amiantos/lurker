@@ -263,7 +263,7 @@
     <!-- The thread panel (#1225): a column of its own, on the grid's rows. -->
     <ThreadPanel v-if="threadRoute" />
     <StatusBar />
-    <MessageInput v-if="hasInput" ref="messageInputRef" />
+    <MessageInput v-if="hasInput" ref="messageInputRef" :connection="connectionPhase" />
 
     <NetworkForm
       v-if="networkEditor.isOpen"
@@ -349,7 +349,8 @@ import type { Network } from '../stores/networks.js';
 import { useBuffersStore, type Buffer } from '../stores/buffers.js';
 import { connectionToggleFailed } from '../composables/useNetworkActions.js';
 import { SYSTEM_KEY } from '../lib/virtualBuffers.js';
-import { useSocket } from '../composables/useSocket.js';
+import { useSocket, connected } from '../composables/useSocket.js';
+import { useConnectionPhase } from '../composables/useConnectionPhase.js';
 import { canDisconnect, useNetworksStore } from '../stores/networks.js';
 import { useChatBootstrap } from '../composables/useChatBootstrap.js';
 import { useActiveBuffer } from '../composables/useActiveBuffer.js';
@@ -431,10 +432,12 @@ import {
 const networks = useNetworksStore();
 const buffers = useBuffersStore();
 // Registers the WebSocket connect lifecycle (onMounted) for the desktop shell —
-// must be called even though we don't read `connected` here (the LURKER row's
-// status light reads the exported `connected` ref directly). Without this call
+// must be called even though we don't read its return value here (the LURKER
+// row's status light, and the input bar's connection phase below, read the
+// exported `connected` ref directly). Without this call
 // the socket never opens: red status light + no buffers (#355 regression).
 useSocket();
+const connectionPhase = useConnectionPhase(connected);
 
 const {
   active,

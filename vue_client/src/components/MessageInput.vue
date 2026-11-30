@@ -7,7 +7,7 @@
   <form
     ref="formEl"
     class="input"
-    :class="{ 'drag-over': dragOver }"
+    :class="{ 'drag-over': dragOver, offline: connectionLabel !== '' }"
     @dragover.prevent="onDragOver"
     @dragleave.prevent="onDragLeave"
     @drop.prevent="onDrop"
@@ -298,6 +298,7 @@ import { useChanlistStore } from '../stores/chanlist.js';
 import { useChannelListModal } from '../composables/useChannelListModal.js';
 import { useChannelModal } from '../composables/useChannelModal.js';
 import { socketSend, socketSendWithAck, type AckResult } from '../composables/useSocket.js';
+import type { ConnectionPhase } from '../composables/useConnectionPhase.js';
 import { requestScrollToBottom } from '../composables/useScrollState.js';
 import { setComposingState } from '../composables/useComposing.js';
 import {
@@ -580,10 +581,28 @@ const COMMANDS_SEEN_SETTING = 'hints.commands_seen';
 const commandsHint = computed(() =>
   settings.loaded && settings.effective(COMMANDS_SEEN_SETTING) !== true ? 'try /commands' : '',
 );
+// The link to the lurker service, from the chat view (useConnectionPhase). A
+// prop rather than an import of the socket's `connected` ref so this component
+// mounts in tests without the socket module; absent means connected.
+const props = withDefaults(defineProps<{ connection?: ConnectionPhase }>(), {
+  connection: 'connected',
+});
+// On mobile the sidebar's status dot is a screen away while a buffer is open,
+// so the input bar is where a dropped link shows: in the placeholder (which an
+// empty composer displays) and as an outline on the bar (which a draft can't
+// hide). Typing still works; a send while down fails with its own toast.
+const connectionLabel = computed(() =>
+  props.connection === 'reconnecting'
+    ? 'Reconnecting…'
+    : props.connection === 'connecting'
+      ? 'Connecting…'
+      : '',
+);
 const placeholder = computed(() => {
   if (isPaused.value) return 'Account paused — read only';
-  if (isSystemBuffer.value) return commandsHint.value;
   const a = active.value;
+  if (connectionLabel.value && (a || isSystemBuffer.value)) return connectionLabel.value;
+  if (isSystemBuffer.value) return commandsHint.value;
   if (!a) return 'Select a buffer';
   // Mobile shows network/channel in the compact status bar now, so the
   // placeholder carries the self identity (nick + channel-prefix) instead, with
@@ -5571,6 +5590,13 @@ function handleCommand(
 .input.drag-over {
   outline: 1px dashed var(--accent);
   outline-offset: -4px;
+}
+.input.offline {
+  outline: 1px dashed var(--warn);
+  outline-offset: -4px;
+}
+.input.offline textarea::placeholder {
+  color: var(--warn);
 }
 .prompt {
   color: var(--accent);

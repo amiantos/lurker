@@ -149,7 +149,7 @@
         class="composer-host"
         :class="{ 'keyboard-open': keyboardOpen, 'system-input': isSystemBuffer }"
       >
-        <MessageInput ref="messageInputRef" />
+        <MessageInput ref="messageInputRef" :connection="connectionPhase" />
       </div>
     </section>
 
@@ -263,6 +263,7 @@ import type { BufferLike } from '../composables/useBufferActions.js';
 import { useNetworksStore } from '../stores/networks.js';
 import { useSettingsStore } from '../stores/settings.js';
 import { useSocket } from '../composables/useSocket.js';
+import { useConnectionPhase } from '../composables/useConnectionPhase.js';
 import { useChatBootstrap } from '../composables/useChatBootstrap.js';
 import { pushBuffer } from '../composables/useBufferRoute.js';
 import { useActiveBuffer } from '../composables/useActiveBuffer.js';
@@ -348,6 +349,7 @@ const backTitle = computed(() =>
     : 'Back',
 );
 const { connected } = useSocket();
+const connectionPhase = useConnectionPhase(connected);
 const { keyboardOpen } = useVisualViewport();
 const {
   active,
