@@ -68,7 +68,7 @@ export function currentAvatarSetId(id: string): string {
 
 // Above this relative luminance a tile's colour takes dark ink, at or below it
 // light. The two built-in nick palettes sit either side: the dark theme's
-// pastels start at 0.305 and the light theme's stop at 0.274, so each keeps
+// pastels start at 0.305 and the light theme's stop at 0.268, so each keeps
 // the ink it was drawn for, and a palette that mixes both gets each tile right.
 // Nearer the light palette's end than the middle of that gap, so the dark
 // theme's muted grey (#939293, 0.289) keeps dark ink too: the apps draw a
