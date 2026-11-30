@@ -2767,28 +2767,6 @@ function onFileSelected(e: Event): void {
 // `/e2e import` flow: read the chosen export file, confirm (it's destructive and
 // can change the account identity), then ship the JSON for the cell to validate
 // and replace the keyring. The networkId is carried from the command invocation.
-// The second half of `/theme import` (#1507): the picker closed with a file.
-async function onThemeImportFile(e: Event): Promise<void> {
-  const input = e.target as HTMLInputElement;
-  const file = input.files?.[0];
-  input.value = '';
-  const reply = themeImportReply;
-  themeImportReply = null;
-  if (!file || !reply) return;
-  try {
-    // Refused by size before it is read: a wrong file must not freeze the tab.
-    if (file.size > THEME_FILE_MAX_BYTES) throw new Error('that file is too large to be a theme');
-    const { theme, dropped } = await useThemesStore().importTheme(
-      await file.text(),
-      themeNameFromFileName(file.name),
-    );
-    reply(`imported theme ${theme.name}. /theme apply ${theme.name} to use it.`);
-    if (dropped.length) reply(`  ${droppedSettingsNote(dropped.length)}`);
-  } catch (err: any) {
-    reply(`/theme import: ${err?.message || 'failed'}`);
-  }
-}
-
 function onE2eImportFile(e: Event): void {
   const input = e.target as HTMLInputElement;
   const file = input.files?.[0];
@@ -2821,6 +2799,28 @@ function onE2eImportFile(e: Event): void {
     toasts.push({ kind: 'error', title: 'E2E import failed', body: 'could not read the file' });
   };
   reader.readAsText(file);
+}
+
+// The second half of `/theme import` (#1507): the picker closed with a file.
+async function onThemeImportFile(e: Event): Promise<void> {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  const reply = themeImportReply;
+  themeImportReply = null;
+  if (!file || !reply) return;
+  try {
+    // Refused by size before it is read: a wrong file must not freeze the tab.
+    if (file.size > THEME_FILE_MAX_BYTES) throw new Error('that file is too large to be a theme');
+    const { theme, dropped } = await useThemesStore().importTheme(
+      await file.text(),
+      themeNameFromFileName(file.name),
+    );
+    reply(`imported theme ${theme.name}. /theme apply ${theme.name} to use it.`);
+    if (dropped.length) reply(`  ${droppedSettingsNote(dropped.length)}`);
+  } catch (err: any) {
+    reply(`/theme import: ${err?.message || 'failed'}`);
+  }
 }
 
 function onDragOver(e: DragEvent): void {
@@ -4101,7 +4101,10 @@ async function runTheme(argLine: string, networkId: number | null, target: strin
       if (cmd.name !== null && !t) {
         return reply(`/theme: no theme named "${cmd.name}" — /theme lists them`);
       }
-      return reply(`saved ${themes.exportTheme(t)}.`);
+      const { file, problem } = themes.exportTheme(t);
+      reply(`saved ${file}.`);
+      if (problem) reply(`  it will not import as it is: ${problem}`);
+      return;
     }
     if (cmd.kind === 'import') {
       themeImportReply = reply;

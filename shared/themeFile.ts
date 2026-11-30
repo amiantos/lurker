@@ -16,6 +16,7 @@
 import type { SettingValue } from './settingsRegistry.js';
 import { THEMED_KEYS, getOption, themedDefaults } from './settingsRegistry.js';
 import { withCurrentSettingKeys } from './settingsRenames.js';
+import { COLOR_VARS, COLOR_VAR_NAMES } from './themeColorVars.js';
 import {
   FORMERLY_THEMED_KEYS,
   THEME_NAME_MAX,
@@ -43,12 +44,23 @@ const COLOR_FUNCTIONS: ReadonlySet<string> = new Set([
   'oklch',
   'color',
   'color-mix',
+  'light-dark',
   'var',
 ]);
 const COLOR_CHARS_RE = /^[a-z0-9#%.,/\s()+-]*$/i;
 const HEX_RE = /^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const NAMED_COLOR_RE = /^[a-z]{3,24}$/i;
-const VAR_RE = /var\(\s*--[a-z0-9-]+\s*\)/gi;
+const VAR_RE = /var\(\s*(--[a-z0-9-]+)\s*\)/gi;
+const FONT_FAMILY_MAX_LENGTH = 200;
+
+// The colour properties a theme may leave unset (your own message text, the
+// event line colours, …): the ones whose setting defaults to empty. A
+// reference to one would go blank whenever it is.
+const UNSET_BY_DEFAULT: ReadonlySet<string> = new Set(
+  Object.entries(COLOR_VARS)
+    .filter(([key]) => getOption(key)?.default === '')
+    .map(([, cssVar]) => cssVar),
+);
 
 /**
  * '' when `value` is a colour a theme file may carry, else the reason it is
@@ -81,6 +93,30 @@ export function themeColorError(value: unknown, allowEmpty = false): string {
   // A var() names one property and nothing else: its fallback is a second
   // value, and the cheapest way to check that is not to have one.
   if (/var\s*\(/i.test(v.replace(VAR_RE, ''))) return 'has a var() that is not a plain reference';
+  // And the property is one of the theme's own colours. Any other is a way
+  // around this whole function: --mono is built from the font family, a
+  // setting that is free text, and `var(--mono)` as a background would paint
+  // whatever that text says.
+  for (const m of v.matchAll(VAR_RE)) {
+    const name = m[1].toLowerCase();
+    if (!COLOR_VAR_NAMES.has(name)) return `refers to ${name}, which is not a theme color`;
+    if (UNSET_BY_DEFAULT.has(name)) return `refers to ${name}, which can be empty`;
+  }
+  return '';
+}
+
+/**
+ * '' when `value` is a font list a theme file may carry: names, commas and
+ * quotes. No parentheses, so no function, and nothing that could open a
+ * comment or end a declaration. The font setting is free text when typed by
+ * hand; from a file it ends up in a custom property like the colours do.
+ */
+export function themeFontFamilyError(value: unknown): string {
+  if (typeof value !== 'string') return 'must be text';
+  if (value.length > FONT_FAMILY_MAX_LENGTH) {
+    return `must be ${FONT_FAMILY_MAX_LENGTH} characters or fewer`;
+  }
+  if (!/^[\p{L}\p{N} ,'"._-]*$/u.test(value)) return 'has characters a font list cannot contain';
   return '';
 }
 
@@ -108,7 +144,11 @@ export function buildThemeFile(
   const current = withCurrentSettingKeys(values);
   const complete: Record<string, SettingValue> = {};
   for (const key of THEMED_KEYS) {
-    const value = current[key] ?? defaults[key];
+    let value = current[key] ?? defaults[key];
+    // A colour cleared by hand is stored as '' and drawn as its default (the
+    // custom property is removed and the stylesheet's own value shows), so
+    // that is what the file says. Only a colour whose default IS empty may be.
+    if (value === '' && getOption(key)?.type === 'color') value = defaults[key];
     complete[key] = Array.isArray(value) ? [...value] : value;
   }
   return {
@@ -181,8 +221,9 @@ function colorValueError(key: string, value: unknown, allowEmpty: boolean): stri
  * is not a colour refuses the whole file: a theme with one colour quietly
  * missing is not the theme that was shared.
  *
- * Only the colours are judged here. Types and ranges are the server's to
- * check when the theme is created, as for any other theme.
+ * Only what ends up in a stylesheet is judged here: the colours and the font
+ * list. Types and ranges are the server's to check when the theme is created,
+ * as for any other theme.
  */
 export function parseThemeFile(text: string): ParsedThemeFile {
   if (text.length > THEME_FILE_MAX_BYTES) {
@@ -216,6 +257,11 @@ export function parseThemeFile(text: string): ParsedThemeFile {
     if (opt.type === 'color' || opt.type === 'string-list') {
       const err = colorValueError(key, value, opt.default === '');
       if (err) return { ok: false, error: err };
+    }
+    // The one themed string: the custom font.
+    if (opt.type === 'string') {
+      const err = themeFontFamilyError(value);
+      if (err) return { ok: false, error: `${key} ${err}` };
     }
     values[key] = value as SettingValue;
   }

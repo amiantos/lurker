@@ -100,14 +100,41 @@ describe('PATCH /api/settings', () => {
   });
 
   it('applies resets alongside changes in one call', async () => {
-    await agent.patch('/api/settings').send({ changes: { 'look.font.size': 18 } });
+    await agent.patch('/api/settings').send({ changes: { 'look.color.accent': '#ff00ff' } });
     const res = await agent.patch('/api/settings').send({
       changes: { 'look.theme.active': 'light' },
-      resets: ['look.font.size'],
+      resets: ['look.color.accent'],
     });
     expect(res.status).toBe(200);
-    expect(res.body.values['look.font.size']).toBeUndefined();
+    expect(res.body.values['look.color.accent']).toBeUndefined();
     expect(res.body.values['look.theme.active']).toBe('light');
+    await agent.delete('/api/settings/look.theme.active');
+  });
+
+  // A tab or an app from before 2.8.1 applies a theme by resetting every key
+  // it thinks is themed, font size among them. Those are the user's own now.
+  it('keeps font size, weight and smoothing when an older client applies a theme', async () => {
+    await agent.patch('/api/settings').send({
+      changes: { 'look.font.size': 18, 'look.font.weight': 500, 'look.color.accent': '#ff00ff' },
+    });
+    const res = await agent.patch('/api/settings').send({
+      changes: { 'look.theme.active': 'light' },
+      resets: [
+        'look.color.accent',
+        'look.font.size',
+        'look.font.size.mobile',
+        'look.font.weight',
+        'look.font.smoothing_macos',
+      ],
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.values['look.color.accent']).toBeUndefined();
+    expect(res.body.values['look.font.size']).toBe(18);
+    expect(res.body.values['look.font.weight']).toBe(500);
+    // Reset on its own, it still resets.
+    const own = await agent.patch('/api/settings').send({ resets: ['look.font.size'] });
+    expect(own.body.values['look.font.size']).toBeUndefined();
+    await agent.delete('/api/settings/look.font.weight');
     await agent.delete('/api/settings/look.theme.active');
   });
 

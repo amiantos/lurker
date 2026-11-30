@@ -147,12 +147,17 @@ export const useThemesStore = defineStore('themes', {
      * Save a theme as a file (#1507). With no theme, the look on screen now:
      * the active theme plus any edits on top of it, under the theme's name.
      */
-    exportTheme(theme: ThemePreset | null): string {
+    exportTheme(theme: ThemePreset | null): { file: string; problem: string } {
       const name = (theme ?? this.activeTheme).name;
       const values = theme ? theme.values : this.snapshotCurrent();
       const file = themeFileName(name);
-      downloadTextFile(file, serializeThemeFile(buildThemeFile(name, values, APP_VERSION)));
-      return file;
+      const text = serializeThemeFile(buildThemeFile(name, values, APP_VERSION));
+      downloadTextFile(file, text);
+      // A colour typed by hand can be anything; a file's must be a colour. The
+      // file is still written (it is the user's own theme, as it is), and
+      // `problem` says what an import of it would refuse.
+      const parsed = parseThemeFile(text);
+      return { file, problem: parsed.ok ? '' : parsed.error };
     },
     /**
      * Add a theme file's theme to the saved ones, WITHOUT applying it: a file

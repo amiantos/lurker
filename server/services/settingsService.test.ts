@@ -62,11 +62,11 @@ describe('update', () => {
   });
 
   it('deletes keys named in resets, atomically with changes', () => {
-    settingsService.update(user.id, { 'look.font.size': 20 });
+    settingsService.update(user.id, { 'look.color.accent': '#ff00ff' });
     const res = settingsService.update(user.id, { 'look.theme.active': 'light' }, [
-      'look.font.size',
+      'look.color.accent',
     ]);
-    expect(res.ok && res.values['look.font.size']).toBeUndefined();
+    expect(res.ok && res.values['look.color.accent']).toBeUndefined();
     expect(res.ok && res.values['look.theme.active']).toBe('light');
     settingsService.reset(user.id, 'look.theme.active');
   });

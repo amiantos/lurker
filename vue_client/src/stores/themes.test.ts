@@ -130,10 +130,10 @@ describe('theme files (#1507)', () => {
           updatedAt: '',
         },
       ]);
-      const name = themes.exportTheme(themes.byId('4'));
-      expect(name).toBe('gruvbox-dark.lurker-theme.json');
+      const result = themes.exportTheme(themes.byId('4'));
+      expect(result).toEqual({ file: 'gruvbox-dark.lurker-theme.json', problem: '' });
       const [fileName, text] = vi.mocked(downloadTextFile).mock.calls[0];
-      expect(fileName).toBe(name);
+      expect(fileName).toBe(result.file);
       expect(JSON.parse(text)).toMatchObject({
         format: 'lurker-theme',
         version: 1,
@@ -146,6 +146,41 @@ describe('theme files (#1507)', () => {
       expect(parsed.ok && Object.keys(parsed.values)).toEqual([...THEMED_KEYS]);
     });
 
+    it('writes a cleared color as its default, so the file imports', () => {
+      const themes = useThemesStore();
+      themes.hydrate([
+        {
+          id: 5,
+          name: 'Cleared',
+          values: { 'look.color.buffer.unread': '', 'look.color.message.self_fg': '' },
+          createdAt: '',
+          updatedAt: '',
+        },
+      ]);
+      expect(themes.exportTheme(themes.byId('5')).problem).toBe('');
+      const values = JSON.parse(vi.mocked(downloadTextFile).mock.calls[0][1]).values;
+      expect(values['look.color.buffer.unread']).toBe('var(--accent)');
+      // The one that is empty by default stays empty.
+      expect(values['look.color.message.self_fg']).toBe('');
+    });
+
+    it('still writes a theme an import would refuse, and says why', () => {
+      const themes = useThemesStore();
+      themes.hydrate([
+        {
+          id: 6,
+          name: 'Hand Typed',
+          values: { 'look.color.bg': 'linear-gradient(red, blue)' },
+          createdAt: '',
+          updatedAt: '',
+        },
+      ]);
+      const result = themes.exportTheme(themes.byId('6'));
+      expect(result.file).toBe('hand-typed.lurker-theme.json');
+      expect(result.problem).toBe('look.color.bg uses a function that is not a color');
+      expect(vi.mocked(downloadTextFile)).toHaveBeenCalledTimes(1);
+    });
+
     it('with no theme, writes the look on screen, edits included', async () => {
       vi.mocked(api).mockResolvedValue({
         values: { 'look.color.accent': '#ff00ff' },
@@ -153,7 +188,7 @@ describe('theme files (#1507)', () => {
       });
       await useSettingsStore().fetchAll();
       const themes = useThemesStore();
-      expect(themes.exportTheme(null)).toBe('monokai-plus.lurker-theme.json');
+      expect(themes.exportTheme(null).file).toBe('monokai-plus.lurker-theme.json');
       const text = vi.mocked(downloadTextFile).mock.calls[0][1];
       expect(JSON.parse(text).name).toBe('Monokai Plus');
       expect(JSON.parse(text).values['look.color.accent']).toBe('#ff00ff');

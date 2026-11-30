@@ -166,10 +166,12 @@ import { COLOR_VARS } from '../composables/useTheme.js';
 import { getOption } from '../../../shared/settingsRegistry.js';
 import { contrastRatio, formatRatio, harmonies, hsvToRgb, rgbToHsv, toHex } from '../lib/color.js';
 import type { HSV, RGB } from '../lib/color.js';
-import { refersToVar, resolveCssColor } from '../lib/cssColor.js';
+import { mentionsVar, resolveCssColor } from '../lib/cssColor.js';
 
 const FAVORITES_KEY = 'look.color.favorites';
 const VAR_REF_RE = /^var\(\s*--[\w-]+\s*\)$/;
+// A var() anywhere in a value, as in a color-mix() of two theme colours.
+const ANY_VAR_RE = /var\(\s*--[\w-]+/;
 
 const props = defineProps<{
   modelValue: string;
@@ -261,12 +263,15 @@ function refreshTheme(): void {
     // goes when it is cleared, and a reference to it would go blank with it.
     // And never one whose default points at the key being edited (the buffer
     // list's colours default to var(--fg) and var(--fg-muted)): resetting it
-    // later would leave the two pointing at each other.
+    // later would leave the two pointing at each other. "Points at" means the
+    // variable appears ANYWHERE in the value, not only that the value is one
+    // var(): the link preview background defaults to a color-mix() of two.
+    // Nor one whose stored value mentions any variable, for the same reason.
     if (
       key !== props.settingKey &&
       getOption(key)?.default !== '' &&
-      !refersToVar(getOption(key)?.default, editedVar) &&
-      !VAR_REF_RE.test(stored.trim()) &&
+      !mentionsVar(getOption(key)?.default, editedVar) &&
+      !ANY_VAR_RE.test(stored) &&
       !targets.has(hex)
     ) {
       targets.set(hex, sw);

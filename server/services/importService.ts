@@ -43,7 +43,12 @@ import {
   endImport,
 } from '../db/retention.js';
 import { getOption } from './settingsRegistry.js';
-import { isBuiltinThemeId, THEME_POINTER_KEYS } from '../../shared/themePresets.js';
+import {
+  FORMERLY_THEMED_KEYS,
+  isBuiltinThemeId,
+  THEME_POINTER_KEYS,
+} from '../../shared/themePresets.js';
+import { liftFontRendering } from '../db/unthemeFontRendering.js';
 import themesService from './themesService.js';
 import avatarSetsService, { AVATAR_SET_POINTER_KEY } from './avatarSetsService.js';
 import {
@@ -619,6 +624,18 @@ function insertTable(
       if (!result.ok) continue;
       idMaps.user_themes ??= new Map();
       idMaps.user_themes.set(original.id, result.theme.id);
+      // An archive from before schema v30 holds font size, weight and smoothing
+      // inside its themes, and the service has just let those go. Kept here, by
+      // the theme's new id, for the lift after the settings are in (see
+      // liftArchivedThemeFonts).
+      if (
+        values &&
+        typeof values === 'object' &&
+        FORMERLY_THEMED_KEYS.some((key) => key in (values as object))
+      ) {
+        idMaps.user_theme_fonts ??= new Map();
+        idMaps.user_theme_fonts.set(result.theme.id, values);
+      }
       inserted += 1;
       continue;
     }
@@ -1047,6 +1064,13 @@ export async function importFromZipFile(
           }
           insertTable(table, data, idMaps, counts, targetUserId);
         }
+        // What the v30 migration does for an installed database, for an
+        // archive made before it: the active theme's font size, weight and
+        // smoothing become the user's own settings. After the loop, so the
+        // archive's own settings (which win) and its rewritten theme pointers
+        // are both in.
+        const fonts = idMaps.user_theme_fonts as Map<number, Record<string, unknown>> | undefined;
+        if (fonts?.size) liftFontRendering(db, targetUserId, fonts);
       })();
 
       // ---- Phase B: messages.ndjson (batched, yielding). ----

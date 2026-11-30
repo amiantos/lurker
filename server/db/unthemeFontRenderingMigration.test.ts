@@ -99,6 +99,17 @@ beforeAll(async () => {
   theme.run(81, 8, 'Broken', '{not json');
   setting.run(8, 'look.theme.active', JSON.stringify('81'));
 
+  // 10: already has a size row, but one that cannot be read. It is theirs
+  // (it wins), and the migration must get past it rather than fail on it.
+  user.run(10, 'user10');
+  theme.run(101, 10, 'Big', JSON.stringify(BIG));
+  setting.run(10, 'look.theme.active', JSON.stringify('101'));
+  raw
+    .prepare(
+      `INSERT INTO user_settings (user_id, key, value, updated_at) VALUES (10, 'look.font.size', 'abc', datetime('now'))`,
+    )
+    .run();
+
   // 9: no themes at all, and a size of their own.
   setting.run(9, 'look.font.size', JSON.stringify(22));
 
@@ -190,6 +201,22 @@ describe('schema v30: font size, weight and smoothing leave themes', () => {
     expect(theme(81)).toBe('{not json');
     expect(fontSettings(8)).toEqual({});
     expect(fontSettings(9)).toEqual({ 'look.font.size': 22 });
+  });
+
+  it('gets past a setting row it cannot read, leaving it and carrying the rest', () => {
+    const rows = db
+      .prepare(`SELECT key, value FROM user_settings WHERE user_id = 10 AND key LIKE 'look.font.%'`)
+      .all() as Array<{ key: string; value: string }>;
+    expect(Object.fromEntries(rows.map((r) => [r.key, r.value]))).toEqual({
+      'look.font.size': 'abc',
+      'look.font.size.mobile': '16',
+      'look.font.weight': '500',
+      'look.font.smoothing_macos': 'true',
+    });
+    expect(JSON.parse(theme(101))).toEqual({
+      'look.color.bg': '#101010',
+      'look.font.family': 'Menlo',
+    });
   });
 
   it('records the version', () => {

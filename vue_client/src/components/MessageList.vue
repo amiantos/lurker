@@ -55,7 +55,7 @@
       </div>
       <div
         v-else-if="row.consolidation"
-        class="line"
+        class="line type-cons"
         :class="{ 'cont-time': row.continuationTime }"
         :data-cons-first-id="row.firstId ?? null"
         :data-cons-last-id="row.lastId ?? null"
@@ -3366,9 +3366,11 @@ watch(
 }
 /* The text of a line that mentions you (look.color.message.highlight_fg),
    unset by default. Not an event line's text, which has a colour of its own,
-   and not your own, which cannot mention you. */
+   and not your own, which cannot mention you. This rule outranks the one for
+   an action's or a notice's text, so with no mention colour set it has to
+   hand back theirs (--event) before falling to the row's. */
 .line.highlight > .body:not(.meta-body):not(.own) {
-  color: var(--highlight-fg, inherit);
+  color: var(--highlight-fg, var(--event, inherit));
 }
 .line.scroll-target {
   animation: scroll-target-pulse 1.5s ease-out;

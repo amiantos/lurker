@@ -219,7 +219,9 @@ function saveNew() {
 
 // The theme as saved. The current look, edits included, is `/theme export`.
 function exportTheme(t: ThemePreset) {
-  themes.exportTheme(t);
+  error.value = '';
+  const { file, problem } = themes.exportTheme(t);
+  notice.value = problem ? `Saved ${file}. It will not import as it is: ${problem}` : '';
 }
 
 function onImportFile(e: Event) {

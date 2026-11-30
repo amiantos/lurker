@@ -1705,6 +1705,47 @@ describe('user_themes — export/import', () => {
     expect(getUserSettings(bob.id)['look.theme.light']).toBe('dark');
   });
 
+  // An archive from before schema v30: font size, weight and smoothing lived in
+  // the theme. The import lands as the migration would have left that install.
+  it('keeps the font size an older archive held only in its active theme', async () => {
+    const themesService = (await import('./themesService.js')).default;
+    const { getUserSettings } = await import('../db/settings.js');
+    const { alice } = seedAlice();
+    // As a 2.8.0 install stored them: the service would drop these keys today.
+    const big = db
+      .prepare(`INSERT INTO user_themes (user_id, name, values_json) VALUES (?, ?, ?)`)
+      .run(
+        alice.id,
+        'Big',
+        JSON.stringify({
+          'look.color.bg': '#101010',
+          'look.font.size': 18,
+          'look.font.weight': 500,
+        }),
+      );
+    db.prepare(`INSERT INTO user_themes (user_id, name, values_json) VALUES (?, ?, ?)`).run(
+      alice.id,
+      'Not active',
+      JSON.stringify({ 'look.color.bg': '#202020', 'look.font.size': 30 }),
+    );
+    setUserSetting(alice.id, 'look.theme.active', String(big.lastInsertRowid));
+    // A weight of their own wins over the theme's.
+    setUserSetting(alice.id, 'look.font.weight', 300);
+
+    const buf = await exportToBuffer(alice.id, { includeMessages: false });
+    const bob = createUser(`bob_fonts_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
+    await importFromZipBuffer(bob.id, buf);
+
+    const settings = getUserSettings(bob.id);
+    expect(settings['look.font.size']).toBe(18);
+    expect(settings['look.font.weight']).toBe(300);
+    const themes = themesService.list(bob.id);
+    expect(themes.find((t) => t.name === 'Big')?.values).toEqual({ 'look.color.bg': '#101010' });
+    expect(themes.find((t) => t.name === 'Not active')?.values).toEqual({
+      'look.color.bg': '#202020',
+    });
+  });
+
   it("replaces a zero-network account's pre-existing themes instead of colliding on the name", async () => {
     const themesService = (await import('./themesService.js')).default;
     const { alice } = seedAlice();

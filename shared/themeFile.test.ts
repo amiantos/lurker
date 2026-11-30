@@ -32,6 +32,7 @@ describe('themeColorError', () => {
       'color(display-p3 1 0.5 0)',
       'var(--accent)',
       ' var( --fg-muted ) ',
+      'light-dark(#0000ff, #8888ff)',
     ]) {
       expect([ok, themeColorError(ok)]).toEqual([ok, '']);
     }
@@ -46,8 +47,19 @@ describe('themeColorError', () => {
       'image(https://example.com/a.png)',
       'linear-gradient(red, blue)',
       'attr(data-x)',
+      // Arithmetic needs `*`, and `/` beside `*` opens a comment: not worth it.
+      'rgb(calc(10 * 2) 0 0)',
+      'red /* x',
       'env(safe-area-inset-top)',
       'var(--bg, url(https://example.com/x))',
+      // Not a theme colour's property: --mono is built from the font family,
+      // which is free text, so this would paint whatever that says.
+      'var(--mono)',
+      'color-mix(in srgb, var(--mono), red)',
+      'var(--font-size)',
+      // A theme colour, but one that is unset by default.
+      'var(--self-fg)',
+      'var(--event-join)',
       'var(--bg, red)',
       'color-mix(in srgb, red, url(x))',
       'red; background: url(x)',
@@ -87,6 +99,18 @@ describe('buildThemeFile', () => {
     expect(Object.keys(file.values)).toEqual([...THEMED_KEYS]);
     expect(file.values['look.color.bg']).toBe('#000000');
     expect(file.values['look.color.fg']).toBe(themedDefaults()['look.color.fg']);
+  });
+
+  it('writes a cleared color as its default, and leaves an empty-by-default one empty', () => {
+    const file = buildThemeFile(
+      'Cleared',
+      { 'look.color.bg': '', 'look.color.message.self_fg': '', 'look.font.family': '' },
+      '9.9.9',
+    );
+    expect(file.values['look.color.bg']).toBe(themedDefaults()['look.color.bg']);
+    expect(file.values['look.color.message.self_fg']).toBe('');
+    expect(file.values['look.font.family']).toBe('');
+    expect(parseThemeFile(serializeThemeFile(file)).ok).toBe(true);
   });
 
   it('does not hand out the registry’s own arrays', () => {
@@ -184,6 +208,36 @@ describe('parseThemeFile', () => {
       ok: false,
       error: 'look.nick.colors: color 2 uses a function that is not a color',
     });
+  });
+
+  it('refuses a font list that is not names, commas and quotes', () => {
+    const font = (family: unknown) =>
+      parseThemeFile(JSON.stringify({ name: 'x', values: { 'look.font.family': family } }));
+    for (const ok of ['', 'Menlo', "'Input Mono', Menlo, monospace", '"Berkeley Mono"']) {
+      expect([ok, font(ok).ok]).toEqual([ok, true]);
+    }
+    for (const bad of [
+      'url(https://example.com/p.gif) /*',
+      'Menlo; } body { background: url(x)',
+      'x) , url(y',
+      'a/**/b',
+      'x'.repeat(201),
+      7,
+    ]) {
+      expect([bad, font(bad).ok]).toEqual([bad, false]);
+    }
+    // The pair the first of those was half of: a background that points at the
+    // font variable, and a font that is not one.
+    const pair = parseThemeFile(
+      JSON.stringify({
+        name: 'x',
+        values: {
+          'look.color.bg': 'var(--mono)',
+          'look.font.family': 'url(https://example.com/p.gif) /*',
+        },
+      }),
+    );
+    expect(pair.ok).toBe(false);
   });
 
   it('keeps the own-message color empty, the one color that may be', () => {

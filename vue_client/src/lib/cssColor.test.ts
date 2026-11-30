@@ -4,7 +4,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { computed } from 'vue';
-import { bumpThemeEpoch, refersToVar, themeColor } from './cssColor.js';
+import { bumpThemeEpoch, mentionsVar, refersToVar, themeColor } from './cssColor.js';
 
 // The engine's answer for a probe, stubbed: what a var() resolves to is the
 // theme's business, and the theme is what changes under the cache here.
@@ -58,6 +58,21 @@ describe('themeColor', () => {
     expect(themeColor('var(--nope)')).toBeNull();
     expect(themeColor('var(--nope)')).toBeNull();
     expect(spy.mock.calls.length).toBeLessThanOrEqual(1);
+  });
+});
+
+describe('mentionsVar', () => {
+  it('finds a variable anywhere in a value, not only when the value is one var()', () => {
+    const mix = 'color-mix(in srgb, var(--fg) 3%, var(--bg-soft))';
+    expect(mentionsVar(mix, '--fg')).toBe(true);
+    expect(mentionsVar(mix, '--bg-soft')).toBe(true);
+    expect(mentionsVar('var( --fg )', '--fg')).toBe(true);
+    // Not a longer name that starts the same, nor a value with no variables.
+    expect(mentionsVar(mix, '--bg')).toBe(false);
+    expect(mentionsVar('var(--fg-muted)', '--fg')).toBe(false);
+    expect(mentionsVar('#777777', '--fg')).toBe(false);
+    expect(mentionsVar(undefined, '--fg')).toBe(false);
+    expect(mentionsVar(mix, undefined)).toBe(false);
   });
 });
 
