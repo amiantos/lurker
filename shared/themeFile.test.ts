@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { THEMED_KEYS, themedDefaults } from './settingsRegistry.js';
 import { THEME_NAME_MAX, builtinThemes } from './themePresets.js';
 import {
   THEME_FILE_MAX_BYTES,
   buildThemeFile,
+  themeVarCycle,
   freeThemeName,
   parseThemeFile,
   serializeThemeFile,
@@ -55,6 +56,8 @@ describe('themeColorError', () => {
       // Not a theme colour's property: --mono is built from the font family,
       // which is free text, so this would paint whatever that says.
       'var(--mono)',
+      // Custom property names are case-sensitive: this is not --bg.
+      'var(--BG)',
       'color-mix(in srgb, var(--mono), red)',
       'var(--font-size)',
       // A theme colour, but one that is unset by default.
@@ -79,6 +82,26 @@ describe('themeColorError', () => {
     for (const notText of [null, undefined, 7, ['#fff'], {}]) {
       expect(themeColorError(notText)).not.toBe('');
     }
+  });
+
+  describe('where there is a browser to ask', () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('lets the engine say whether what is left is a color at all', () => {
+      const supports = vi.fn<(property: string, value: string) => boolean>(
+        (_property, value) => value !== 'banana' && value !== 'rgb(not-a-color)',
+      );
+      vi.stubGlobal('CSS', { supports });
+      expect(themeColorError('banana')).toBe('is not a color this browser knows');
+      expect(themeColorError('rgb(not-a-color)')).toBe('is not a color this browser knows');
+      expect(themeColorError('white')).toBe('');
+      expect(themeColorError('rgb(1 2 3)')).toBe('');
+      expect(supports).toHaveBeenCalledWith('color', 'banana');
+      // What the list refuses never reaches the engine, which would say yes.
+      supports.mockClear();
+      expect(themeColorError('url(https://example.com/p.gif)')).not.toBe('');
+      expect(supports).not.toHaveBeenCalled();
+    });
   });
 
   it('takes an empty value only where a setting has one', () => {
@@ -217,6 +240,11 @@ describe('parseThemeFile', () => {
       expect([ok, font(ok).ok]).toEqual([ok, true]);
     }
     for (const bad of [
+      // An unclosed quote would swallow the base style's stack after it.
+      "'Menlo",
+      'Menlo"',
+      "'Input Mono, Menlo",
+      "'a'b'",
       'url(https://example.com/p.gif) /*',
       'Menlo; } body { background: url(x)',
       'x) , url(y',
@@ -238,6 +266,33 @@ describe('parseThemeFile', () => {
       }),
     );
     expect(pair.ok).toBe(false);
+  });
+
+  it('refuses a theme whose colors point at each other, defaults included', () => {
+    const file = (values: Record<string, unknown>) =>
+      parseThemeFile(JSON.stringify({ name: 'x', values }));
+    // Itself.
+    expect(file({ 'look.color.bg': 'var(--bg)' })).toEqual({
+      ok: false,
+      error: 'look.color.bg points at a color that points back at it',
+    });
+    // Each other.
+    expect(file({ 'look.color.fg': 'var(--accent)', 'look.color.accent': 'var(--fg)' }).ok).toBe(
+      false,
+    );
+    // Through a default the file never mentions: the top bar's background is
+    // var(--bg) unless a theme says otherwise.
+    expect(file({ 'look.color.bg': 'var(--header-bg)' }).ok).toBe(false);
+    // Through a mix.
+    expect(
+      file({ 'look.color.bg_soft': 'color-mix(in srgb, var(--embed-bg) 50%, #000000)' }).ok,
+    ).toBe(false);
+    // A chain that ends is fine, and so are the defaults as they stand.
+    expect(file({ 'look.color.link': 'var(--accent)', 'look.color.accent': '#ff00ff' }).ok).toBe(
+      true,
+    );
+    expect(themeVarCycle({})).toEqual([]);
+    for (const builtin of builtinThemes()) expect(themeVarCycle(builtin.values)).toEqual([]);
   });
 
   it('keeps the own-message color empty, the one color that may be', () => {

@@ -48,7 +48,7 @@ import {
   isBuiltinThemeId,
   THEME_POINTER_KEYS,
 } from '../../shared/themePresets.js';
-import { liftFontRendering } from '../db/unthemeFontRendering.js';
+import { activeSavedThemeId, liftFontValues } from '../db/unthemeFontRendering.js';
 import themesService from './themesService.js';
 import avatarSetsService, { AVATAR_SET_POINTER_KEY } from './avatarSetsService.js';
 import {
@@ -620,22 +620,23 @@ function insertTable(
       if (values && typeof values === 'object' && !Array.isArray(values)) {
         values = withCurrentSettingKeys(values as Record<string, unknown>);
       }
-      const result = themesService.create(row.user_id as number, { name: row.name, values });
-      if (!result.ok) continue;
-      idMaps.user_themes ??= new Map();
-      idMaps.user_themes.set(original.id, result.theme.id);
       // An archive from before schema v30 holds font size, weight and smoothing
-      // inside its themes, and the service has just let those go. Kept here, by
-      // the theme's new id, for the lift after the settings are in (see
-      // liftArchivedThemeFonts).
+      // inside its themes, and the service lets those go. Kept here first, by
+      // the theme's id IN THE ARCHIVE, for the lift after the settings are in:
+      // a theme that held nothing else does not survive the service at all,
+      // and its font values are still the user's.
       if (
         values &&
         typeof values === 'object' &&
         FORMERLY_THEMED_KEYS.some((key) => key in (values as object))
       ) {
         idMaps.user_theme_fonts ??= new Map();
-        idMaps.user_theme_fonts.set(result.theme.id, values);
+        idMaps.user_theme_fonts.set(original.id, values);
       }
+      const result = themesService.create(row.user_id as number, { name: row.name, values });
+      if (!result.ok) continue;
+      idMaps.user_themes ??= new Map();
+      idMaps.user_themes.set(original.id, result.theme.id);
       inserted += 1;
       continue;
     }
@@ -1067,10 +1068,24 @@ export async function importFromZipFile(
         // What the v30 migration does for an installed database, for an
         // archive made before it: the active theme's font size, weight and
         // smoothing become the user's own settings. After the loop, so the
-        // archive's own settings (which win) and its rewritten theme pointers
-        // are both in.
-        const fonts = idMaps.user_theme_fonts as Map<number, Record<string, unknown>> | undefined;
-        if (fonts?.size) liftFontRendering(db, targetUserId, fonts);
+        // archive's own settings (which win) are in. Which theme was active is
+        // read from the ARCHIVE's settings, by its ids: a theme that did not
+        // survive the trip has no new id and its pointer was dropped.
+        const fonts = idMaps.user_theme_fonts as Map<unknown, Record<string, unknown>> | undefined;
+        if (fonts?.size) {
+          const archived = new Map<string, unknown>();
+          for (const row of data.user_settings || []) {
+            if (typeof row.key !== 'string') continue;
+            try {
+              archived.set(row.key, JSON.parse(String(row.value)));
+            } catch {
+              // Unreadable: as good as absent.
+            }
+          }
+          const active = activeSavedThemeId((key) => archived.get(key));
+          const values = active === null ? undefined : fonts.get(active);
+          if (values) liftFontValues(db, targetUserId, values);
+        }
       })();
 
       // ---- Phase B: messages.ndjson (batched, yielding). ----

@@ -63,6 +63,21 @@ const UNSET_BY_DEFAULT: ReadonlySet<string> = new Set(
 );
 
 /**
+ * The last word on a value the rules in themeColorError let through: is it a
+ * colour at all? Asked of the engine, where there is one. Reached through
+ * globalThis because this file is the server's too, which has no CSS (and
+ * never imports a theme file).
+ */
+function engineColorError(v: string): string {
+  const engine = (globalThis as { CSS?: { supports?: (property: string, v: string) => boolean } })
+    .CSS;
+  if (typeof engine?.supports === 'function' && !engine.supports('color', v)) {
+    return 'is not a color this browser knows';
+  }
+  return '';
+}
+
+/**
  * '' when `value` is a colour a theme file may carry, else the reason it is
  * not: a hex literal, a named colour, a colour function, or a var() naming one
  * custom property. A list of what is allowed, not of what is dangerous, so
@@ -76,7 +91,7 @@ export function themeColorError(value: unknown, allowEmpty = false): string {
   if (v.length > COLOR_MAX_LENGTH) return `must be ${COLOR_MAX_LENGTH} characters or fewer`;
   if (v.startsWith('#')) return HEX_RE.test(v) ? '' : 'is not a hex color';
   if (!COLOR_CHARS_RE.test(v)) return 'has characters a color cannot contain';
-  if (!v.includes('(')) return NAMED_COLOR_RE.test(v) ? '' : 'is not a color';
+  if (!v.includes('(')) return NAMED_COLOR_RE.test(v) ? engineColorError(v) : 'is not a color';
   let depth = 0;
   for (const ch of v) {
     if (ch === '(') depth++;
@@ -97,12 +112,19 @@ export function themeColorError(value: unknown, allowEmpty = false): string {
   // around this whole function: --mono is built from the font family, a
   // setting that is free text, and `var(--mono)` as a background would paint
   // whatever that text says.
+  // The name exactly as written: custom property names are case-sensitive,
+  // and --BG is not --bg but a property nothing sets.
   for (const m of v.matchAll(VAR_RE)) {
-    const name = m[1].toLowerCase();
+    const name = m[1];
     if (!COLOR_VAR_NAMES.has(name)) return `refers to ${name}, which is not a theme color`;
     if (UNSET_BY_DEFAULT.has(name)) return `refers to ${name}, which can be empty`;
   }
-  return '';
+  // Everything above is about what a value may NOT be. Whether what is left is
+  // a colour (`banana` is letters, `rgb(not-a-color)` is a known function) is
+  // the engine's to say, where there is one: the import runs in a browser. A
+  // value with a var() in it is only decided when it is used, so the engine
+  // passes those, and the cycle check below is what covers them.
+  return engineColorError(v);
 }
 
 /**
@@ -117,7 +139,49 @@ export function themeFontFamilyError(value: unknown): string {
     return `must be ${FONT_FAMILY_MAX_LENGTH} characters or fewer`;
   }
   if (!/^[\p{L}\p{N} ,'"._-]*$/u.test(value)) return 'has characters a font list cannot contain';
+  // An unclosed quote would swallow the base style's stack that is appended
+  // after this list, as part of one long font name.
+  for (const name of value.split(',')) {
+    const n = name.trim();
+    const quoted = /^(['"]).*\1$/.test(n) && n.length >= 2;
+    if (!quoted && /['"]/.test(n)) return 'has a quote that is not closed';
+    if (quoted && n.slice(1, -1).includes(n[0])) return 'has a quote that is not closed';
+  }
   return '';
+}
+
+/**
+ * The settings caught in a var() loop once a theme with these values is
+ * applied: `bg: var(--header-bg)` while the top bar's background is still its
+ * default, `var(--bg)`. A custom property in a cycle is no colour at all, the
+ * browser reports nothing, and the surfaces painted with it go blank. A
+ * setting the theme leaves out counts at its default, which is what it will
+ * be: applying a theme clears every override.
+ */
+export function themeVarCycle(values: Record<string, unknown>): string[] {
+  const keyOfVar = new Map(Object.entries(COLOR_VARS).map(([key, cssVar]) => [cssVar, key]));
+  const defaults = themedDefaults();
+  const edges = (key: string): string[] => {
+    const value = values[key] ?? defaults[key];
+    if (typeof value !== 'string') return [];
+    return [...value.matchAll(VAR_RE)]
+      .map((m) => keyOfVar.get(m[1]))
+      .filter((k): k is string => !!k);
+  };
+  const inCycle = new Set<string>();
+  const done = new Set<string>();
+  const walk = (key: string, path: string[]): void => {
+    const at = path.indexOf(key);
+    if (at >= 0) {
+      for (const k of path.slice(at)) inCycle.add(k);
+      return;
+    }
+    if (done.has(key)) return;
+    for (const next of edges(key)) walk(next, [...path, key]);
+    done.add(key);
+  };
+  for (const key of Object.keys(COLOR_VARS)) walk(key, []);
+  return [...inCycle];
 }
 
 export interface ThemeFile {
@@ -267,6 +331,10 @@ export function parseThemeFile(text: string): ParsedThemeFile {
   }
   if (Object.keys(values).length === 0) {
     return { ok: false, error: 'that file has no theme settings this Lurker knows' };
+  }
+  const cycle = themeVarCycle(values);
+  if (cycle.length > 0) {
+    return { ok: false, error: `${cycle[0]} points at a color that points back at it` };
   }
   const name = typeof file.name === 'string' ? file.name.trim() : '';
   return { ok: true, name: name.length <= THEME_NAME_MAX ? name : '', values, dropped };

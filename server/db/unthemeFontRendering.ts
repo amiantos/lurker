@@ -48,13 +48,55 @@ function usable(key: string, value: unknown): boolean {
 }
 
 /**
- * Give one user the font size, weight and smoothing their ACTIVE theme was
- * supplying, as settings of their own. `themes` is that user's saved themes by
- * row id, with the values they held before the keys were taken out. Returns
- * how many settings were written.
+ * Give a user the font size, weight and smoothing in `active` (the values of
+ * the theme that was supplying them) as settings of their own. Returns how
+ * many were written.
  *
- * Shared by the migration below and by the account import, which meets the
- * same themes in an archive made before this release.
+ * A setting the user already has wins, as it did over the theme. A row that
+ * cannot be READ is not one of those: getUserSettings skips it, so until now
+ * the theme was what supplied the value, and the row is replaced with it.
+ */
+export function liftFontValues(
+  db: Database.Database,
+  userId: number,
+  active: Record<string, unknown>,
+): number {
+  const setting = db.prepare(`SELECT value FROM user_settings WHERE user_id = ? AND key = ?`);
+  const write = db.prepare(
+    `INSERT INTO user_settings (user_id, key, value, updated_at)
+     VALUES (?, ?, ?, datetime('now'))
+     ON CONFLICT(user_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+  );
+  let lifted = 0;
+  for (const key of FORMERLY_THEMED_KEYS) {
+    const value = active[key];
+    if (value === undefined) continue;
+    const row = setting.get(userId, key) as { value: string } | undefined;
+    if (row && parse(row.value) !== undefined) continue;
+    // Equal to the default, the theme was saying nothing the default will not.
+    if (!usable(key, value) || value === getOption(key)?.default) continue;
+    lifted += write.run(userId, key, JSON.stringify(value)).changes;
+  }
+  return lifted;
+}
+
+/**
+ * The saved theme a user's settings make active, as its row id, or null for a
+ * built-in or nothing readable. `read` gives a setting's parsed value. "Follow
+ * system" has two active themes and one has to win: the dark one.
+ */
+export function activeSavedThemeId(read: (key: string) => unknown): number | null {
+  const pointerKey = read('look.theme.mode') === 'system' ? 'look.theme.dark' : 'look.theme.active';
+  // A pointer is a built-in's id or a saved theme's row id as a decimal string.
+  const pointer = read(pointerKey);
+  if (typeof pointer !== 'string' || String(Number(pointer)) !== pointer) return null;
+  return Number(pointer);
+}
+
+/**
+ * liftFontValues for the theme the user's stored settings point at. `themes`
+ * is that user's saved themes by row id, with the values they held before the
+ * keys were taken out.
  */
 export function liftFontRendering(
   db: Database.Database,
@@ -62,35 +104,12 @@ export function liftFontRendering(
   themes: ReadonlyMap<number, Record<string, unknown>>,
 ): number {
   const setting = db.prepare(`SELECT value FROM user_settings WHERE user_id = ? AND key = ?`);
-  const has = (key: string): boolean => setting.get(userId, key) !== undefined;
-  const read = (key: string): unknown => {
+  const id = activeSavedThemeId((key) => {
     const row = setting.get(userId, key) as { value: string } | undefined;
     return row ? parse(row.value) : undefined;
-  };
-  // OR IGNORE: a row the user already has wins, whatever is in it, including
-  // one too broken to read. A plain INSERT there would fail the primary key
-  // and, in the migration, stop the server from starting.
-  const lift = db.prepare(
-    `INSERT OR IGNORE INTO user_settings (user_id, key, value, updated_at)
-     VALUES (?, ?, ?, datetime('now'))`,
-  );
-  const pointerKey = read('look.theme.mode') === 'system' ? 'look.theme.dark' : 'look.theme.active';
-  // A pointer is a built-in's id or a saved theme's row id as a decimal
-  // string. A built-in holds only the defaults: nothing to carry.
-  const pointer = read(pointerKey);
-  if (typeof pointer !== 'string' || String(Number(pointer)) !== pointer) return 0;
-  const active = themes.get(Number(pointer));
-  if (!active) return 0;
-  let lifted = 0;
-  for (const key of FORMERLY_THEMED_KEYS) {
-    const value = active[key];
-    // The user's own row already wins over the theme; equal to the default,
-    // the theme was saying nothing the default will not.
-    if (value === undefined || has(key)) continue;
-    if (!usable(key, value) || value === getOption(key)?.default) continue;
-    lifted += lift.run(userId, key, JSON.stringify(value)).changes;
-  }
-  return lifted;
+  });
+  const active = id === null ? undefined : themes.get(id);
+  return active ? liftFontValues(db, userId, active) : 0;
 }
 
 export function unthemeFontRendering(db: Database.Database): { lifted: number; themes: number } {

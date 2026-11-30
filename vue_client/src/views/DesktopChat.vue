@@ -1014,12 +1014,13 @@ useChatBootstrap({ onJump: onJumpToMessage });
   background: color-mix(in srgb, var(--buffer-highlight) 24%, var(--bg));
 }
 /* The global `button:hover` repaints border-color to --accent, which would
-   recolor the bottom rule on hover. Pin it back to --border — and keep it a
+   recolor the bottom rule on hover. Pin it back to the list's line colour, the
+   one the rule has at rest (.rail-toggle above) — and keep it a
    real border (not a box-shadow) so the rule's 1px keeps the toggle the same
    height as the LURKER header / topic bar it lines up with. Specificity here
    (0,3,0) beats the global `button:hover:not(:disabled)` (0,2,1). */
 .rail-toggle:hover:not(:disabled) {
-  border-color: var(--border);
+  border-color: var(--buffer-border);
 }
 
 .topic {
