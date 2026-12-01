@@ -265,7 +265,11 @@ function clearConnectTimer(): void {
 // TCP timeout.
 const LIVENESS_PROBE_TIMEOUT_MS = 10_000;
 let livenessProbeTimer: ReturnType<typeof setTimeout> | null = null;
-let lastMessageAt = 0;
+// The probe in flight: the socket it was armed against, and whether anything
+// has come in on it since. A flag the message listener sets, not two clock
+// readings compared: a waking phone may step its clock back between the send
+// and the reply, and a live socket must not read as silent for it.
+let pendingProbe: { socket: WebSocket; answered: boolean } | null = null;
 
 // Arm (or re-arm) the probe against the CURRENT socket. The callback captures
 // the socket instance it measured and re-checks identity before acting: a
@@ -277,12 +281,18 @@ let lastMessageAt = 0;
 // fence, not the only one.
 function armLivenessProbe(): void {
   if (!socket || socket.readyState !== WebSocket.OPEN) return;
-  const probed = socket;
-  const sentAt = Date.now();
+  // A probe still unanswered on this socket keeps its deadline. Starting over
+  // for each later request would let a history fetch, or a second return to
+  // the page, push the verdict on a dead socket out for as long as they kept
+  // coming, and past the grace that reads its loss as the background's.
+  if (livenessProbeTimer && pendingProbe?.socket === socket && !pendingProbe.answered) return;
+  const probe = { socket, answered: false };
+  pendingProbe = probe;
   if (livenessProbeTimer) clearTimeout(livenessProbeTimer);
   livenessProbeTimer = setTimeout(() => {
     livenessProbeTimer = null;
-    if (socket === probed && socket.readyState === WebSocket.OPEN && lastMessageAt < sentAt) {
+    if (pendingProbe === probe) pendingProbe = null;
+    if (socket === probe.socket && socket.readyState === WebSocket.OPEN && !probe.answered) {
       abandonDeadSocket();
     }
   }, LIVENESS_PROBE_TIMEOUT_MS);
@@ -316,6 +326,7 @@ function retireSocket(closeSocket = true): { lostInBackground: boolean; livedMs:
     clearTimeout(livenessProbeTimer);
     livenessProbeTimer = null;
   }
+  pendingProbe = null;
   // Anything we were waiting on is gone with the socket. Settle every pending ACK
   // as a disconnect so callers can surface the failure now instead of waiting out
   // the timeout.
@@ -344,22 +355,9 @@ function abandonDeadSocket(): void {
 // Count the socket just lost and schedule its replacement. One place for the
 // close handler and the probe, so the backoff rules are the same however the
 // loss was found.
-function scheduleReconnect({
-  lostInBackground,
-  livedMs,
-}: {
-  lostInBackground: boolean;
-  livedMs: number;
-}): void {
-  // A socket that lived a while proves the server is healthy and this was an
-  // ordinary drop — start over at the base delay. One that died young counts
-  // as a failed attempt and escalates. Decided BEFORE scheduling, since the
-  // delay is computed from the count.
-  // ...unless it was lost to the background (socketLostInBackground). Counting
-  // that as a failure is what made a user who switches apps often wait out a
-  // backoff that had climbed to 30s while they looked at the screen.
-  reconnectAttempts =
-    livedMs >= RECONNECT_STABLE_MS || lostInBackground ? 0 : reconnectAttempts + 1;
+type SocketLoss = { lostInBackground: boolean; livedMs: number };
+function scheduleReconnect(loss: SocketLoss): void {
+  countLoss(loss);
   if (reconnectTimer) clearTimeout(reconnectTimer);
   // Lost in the background and the page is visible again: the close is only
   // being delivered now because the page was frozen. The user is looking at
@@ -371,8 +369,21 @@ function scheduleReconnect({
       reconnectTimer = null;
       open();
     },
-    lostInBackground && !pageHidden() ? 0 : nextReconnectDelay(),
+    loss.lostInBackground && !pageHidden() ? 0 : nextReconnectDelay(),
   );
+}
+
+// What a lost socket does to the backoff.
+function countLoss({ lostInBackground, livedMs }: SocketLoss): void {
+  // A socket that lived a while proves the server is healthy and this was an
+  // ordinary drop — start over at the base delay. One that died young counts
+  // as a failed attempt and escalates. Decided BEFORE scheduling, since the
+  // delay is computed from the count.
+  // ...unless it was lost to the background (socketLostInBackground). Counting
+  // that as a failure is what made a user who switches apps often wait out a
+  // backoff that had climbed to 30s while they looked at the screen.
+  reconnectAttempts =
+    livedMs >= RECONNECT_STABLE_MS || lostInBackground ? 0 : reconnectAttempts + 1;
 }
 
 function wsUrl(): string {
@@ -1584,10 +1595,10 @@ function open() {
   // A socket already CLOSING (or CLOSED, its 'close' not yet run) counts as no
   // socket. Retire it before replacing it, so its late 'close' can't clobber the
   // new one, and a route change can't stack a second live socket on top of it.
-  // Its close handler then never runs, and a close code it carried is not
-  // read: a session revoked in that instant is found by the replacement being
-  // refused instead.
-  if (socket && socket.readyState >= WebSocket.CLOSING) retireSocket();
+  // Its close handler then never runs, so its loss is counted here, and a
+  // close code it carried is not read: a session revoked in that instant is
+  // caught by the next REST call's 401 (api.ts), not by this socket.
+  if (socket && socket.readyState >= WebSocket.CLOSING) countLoss(retireSocket());
   if (
     socket &&
     (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)
@@ -1649,7 +1660,7 @@ function open() {
   socket.addEventListener(
     'message',
     (ev) => {
-      lastMessageAt = Date.now();
+      if (pendingProbe) pendingProbe.answered = true;
       handleMessage(ev.data);
     },
     opts,
@@ -1775,6 +1786,7 @@ export function resetSocket(): void {
     clearTimeout(livenessProbeTimer);
     livenessProbeTimer = null;
   }
+  pendingProbe = null;
   clearConnectTimer();
   if (socket) {
     // Detach every listener at once so the 'close' reconnect arm can't fire.

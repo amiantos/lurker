@@ -428,6 +428,22 @@ describe('reconnect on return to the page', () => {
     expect(sockets).toHaveLength(2);
   });
 
+  it('a request made while the ping is unanswered does not put the verdict off', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    setHidden(true);
+    await vi.advanceTimersByTimeAsync(12_000);
+    setHidden(false);
+    // The user taps a buffer: a history fetch, which arms the probe too.
+    await vi.advanceTimersByTimeAsync(8_000);
+    socketSend({ type: 'history' });
+    // Still 10s from the return, inside the grace that makes it the
+    // background's doing: replaced at once, not 18s on and after a backoff.
+    await vi.advanceTimersByTimeAsync(2_000);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sockets).toHaveLength(2);
+  });
+
   it('a short trip away leaves a socket that answers the ping alone', async () => {
     const ws = await signedInSocket();
     ws.accept();

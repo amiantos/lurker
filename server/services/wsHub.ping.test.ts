@@ -52,6 +52,8 @@ async function connect() {
   await expect.poll(() => count('snapshot'), { timeout: 5000 }).toBeGreaterThan(0);
   const close = () =>
     new Promise<void>((resolve) => {
+      // Already gone (a failing test): no 'close' is coming to wait for.
+      if (ws.readyState === WebSocket.CLOSED) return resolve();
       ws.on('close', () => resolve());
       ws.close();
     });
@@ -61,8 +63,9 @@ async function connect() {
 describe('ping', () => {
   it('answers pong, to the socket that asked alone', async () => {
     const asker = await connect();
-    const other = await connect();
+    let other: Awaited<ReturnType<typeof connect>> | null = null;
     try {
+      other = await connect();
       asker.ws.send(JSON.stringify({ type: 'ping' }));
       await expect.poll(() => asker.count('pong'), { timeout: 5000 }).toBe(1);
       // A second, to be sure the first reached nobody else in the meantime.
@@ -72,7 +75,7 @@ describe('ping', () => {
       expect(asker.count('error')).toBe(0);
     } finally {
       await asker.close();
-      await other.close();
+      await other?.close();
     }
   });
 });
