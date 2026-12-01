@@ -16,6 +16,7 @@ vi.mock('./useSocket.js', () => ({
 
 import { useKeyboardShortcuts } from './useKeyboardShortcuts.js';
 import { useNetworksStore } from '../stores/networks.js';
+import { useSettingsStore } from '../stores/settings.js';
 import { useBuffersStore } from '../stores/buffers.js';
 import { useIgnoresStore } from '../stores/ignores.js';
 import { usePinsStore } from '../stores/pins.js';
@@ -72,7 +73,7 @@ describe('useKeyboardShortcuts — message search', () => {
 
 // "Hide muted channels" (#1034): Alt+arrow walks past a row the sidebar is
 // not showing, so stepping never pops a hidden channel into the list.
-describe('useKeyboardShortcuts — hidden muted rows', () => {
+describe('useKeyboardShortcuts — rows the sidebar is not listing', () => {
   let activated: string[] = [];
 
   beforeEach(() => {
@@ -144,6 +145,38 @@ describe('useKeyboardShortcuts — hidden muted rows', () => {
     hide();
     down();
     expect(activated).toEqual(['1::#c']);
+  });
+
+  // A folded network (#1533): only what it lists is a stop.
+  it('walks past the quiet rows of a folded network', () => {
+    const networks = useNetworksStore();
+    networks.networks = [
+      { id: 1, name: 'libera', collapsed: true },
+      { id: 2, name: 'oftc' },
+    ] as never;
+    useBuffersStore().buffers['2::#z'] = {
+      networkId: 2,
+      target: '#z',
+      members: [],
+      messages: [],
+      unread: 0,
+      highlighted: 0,
+    } as never;
+    down();
+    expect(activated).toEqual(['2::#z']);
+
+    // Unread, #c is listed, and a stop. Muted #b is neither.
+    (useBuffersStore().buffers['1::#c'] as { unread: number }).unread = 2;
+    (useBuffersStore().buffers['1::#b'] as { unread: number }).unread = 2;
+    down();
+    expect(activated).toEqual(['2::#z', '1::#c']);
+  });
+
+  it('walks every row while the channel list is put away', () => {
+    useNetworksStore().networks = [{ id: 1, name: 'libera', collapsed: true }] as never;
+    useSettingsStore().values = { 'look.layout.show_channel_list': false } as never;
+    down();
+    expect(activated).toEqual(['1::#b']);
   });
 
   it('lands on it again once it has a highlight, or is pinned', () => {

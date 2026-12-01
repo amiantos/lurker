@@ -279,8 +279,8 @@
             aria-hidden="true"
           ></div>
 
-          <!-- Open: the unpinned rows. Folded: only the network's highlighted
-               rows and, if you folded it while in it, the one you are in. -->
+          <!-- Open: the unpinned rows. Folded: only the network's unread and
+               highlighted rows, and the one you are in. -->
           <ul v-if="plainRows(net.id).length" class="channels">
             <li
               v-for="buf in plainRows(net.id)"
@@ -390,12 +390,7 @@ import {
 } from '../utils/peerPresence.js';
 import { dccChatPeer, isChannelTarget, isDccChatTarget } from '../../../shared/channels.js';
 import { bufferSortKey } from '../utils/bufferOrder.js';
-import {
-  closedNetworkView,
-  isNetworkOpen,
-  stepVisit,
-  type VisitState,
-} from '../utils/networkFold.js';
+import { closedNetworkRows } from '../utils/networkFold.js';
 import { hidesMutedRow } from '../utils/mutedRows.js';
 import {
   ChevronDownIcon,
@@ -605,73 +600,14 @@ function unpinnedBufs(networkId: number): Buffer[] {
     });
 }
 
-// Folding networks (#1432), by hand per network. Going into a folded network opens it for the visit; leaving folds it
-// again. See utils/networkFold for the rules; this is the wiring.
-//
-// The phone layout passes `no-visit` (#1527): its list is a screen of its own,
-// so nobody is in a network while looking at it, and one that opened for a
-// visit would only be found open on the way back. There a network is open or
-// folded as its chevron left it.
-const props = defineProps<{ noVisit?: boolean }>();
-const visit = ref<VisitState>({ open: null, last: null });
-// Where you are: the active buffer, and whether it is listed as a favorite.
-// Both, because favorites load after the first buffer is active, and a buffer
-// can be favorited while you are in it; either moves it out of its network.
-const activeIsFavorite = computed(() => {
-  const buf = networks.activeKey ? buffers.byKey(networks.activeKey) : null;
-  return !!buf && isFavoriteBuf(buf);
-});
-watch(
-  [() => networks.activeKey, activeIsFavorite],
-  ([key]) => {
-    const buf = key ? buffers.byKey(key) : null;
-    // A key with no buffer behind it yet still says where you are: the system
-    // buffer's has no network id in front, every other one does.
-    const keyNet = key ? Number(key.split('::')[0]) : NaN;
-    const place = buf
-      ? { networkId: buf.networkId ?? null, favorite: isFavoriteBuf(buf) }
-      : key
-        ? { networkId: Number.isInteger(keyNet) ? keyNet : null, favorite: false }
-        : null;
-    visit.value = stepVisit(visit.value, place);
-  },
-  { immediate: true },
-);
-// Folds the phone layout made with the socket down, by network id. The verb
-// could not go out, and with no visit to open a network there its channels
-// would be out of reach until the socket came back. Held here for this list
-// only; the server's word takes over on reconnect.
-const heldFold = ref(new Map<number, boolean>());
-watch(lurkerConnected, (up) => {
-  if (up && heldFold.value.size) heldFold.value = new Map();
-});
+// Folding networks (#1432), by hand per network: a network is open or folded
+// as its chevron left it. See utils/networkFold for what a folded one lists.
 function isNetOpen(networkId: number): boolean {
-  const collapsed = !!networks.networkById(networkId)?.collapsed;
-  if (props.noVisit) return !(heldFold.value.get(networkId) ?? collapsed);
-  return isNetworkOpen({
-    id: networkId,
-    collapsed,
-    openNetworkId: visit.value.open,
-  });
+  return !networks.isFolded(networkId);
 }
-// The chevron. It shows, and flips, what is on screen: a folded network open
-// for a visit reads as open, and folding it ends the visit, which leaves the
-// header and the one buffer you are in.
+// The chevron.
 function toggleFold(net: Network): void {
-  if (props.noVisit) {
-    const fold = isNetOpen(net.id);
-    const held = new Map(heldFold.value);
-    if (networks.setCollapsed(net.id, fold)) held.delete(net.id);
-    else held.set(net.id, fold);
-    heldFold.value = held;
-    return;
-  }
-  if (!isNetOpen(net.id)) {
-    networks.setCollapsed(net.id, false);
-    return;
-  }
-  if (visit.value.open === net.id) visit.value = { ...visit.value, open: null };
-  if (!net.collapsed) networks.setCollapsed(net.id, true);
+  networks.setCollapsed(net.id, isNetOpen(net.id));
 }
 // The header's buttons show while anything in it has focus, and unlike its
 // neighbours this one opens nothing to take the focus away. So a mouse click
@@ -682,15 +618,14 @@ function onFoldClick(net: Network, e: MouseEvent): void {
   if (e.detail > 0) (e.currentTarget as HTMLElement | null)?.blur();
 }
 // What each closed network shows, by network id. Absent = open.
-const closedViews = computed(() => {
-  const out = new Map<number, ReturnType<typeof closedNetworkView<Buffer>>>();
+const closedRows = computed(() => {
+  const out = new Map<number, Buffer[]>();
   for (const net of networks.networks) {
     if (isNetOpen(net.id)) continue;
     out.set(
       net.id,
-      closedNetworkView([...(pinnedBufsByNet[net.id] || []), ...unpinnedBufs(net.id)], {
-        count: displayCount,
-        countsAsUnread: (b) => b.unread > 0 && !isChannelMuted(b),
+      closedNetworkRows([...(pinnedBufsByNet[net.id] || []), ...unpinnedBufs(net.id)], {
+        isUnread: (b) => b.unread > 0 && !isChannelMuted(b),
         isActive: (b) => isActive(net.id, b.target),
       }),
     );
@@ -699,15 +634,11 @@ const closedViews = computed(() => {
 });
 // The rows of the plain (undraggable) list under a network's header.
 function plainRows(networkId: number): Buffer[] {
-  return closedViews.value.get(networkId)?.rows ?? unpinnedBufs(networkId);
+  return closedRows.value.get(networkId) ?? unpinnedBufs(networkId);
 }
-// The header's count: the server buffer's own, plus whatever a closed network
-// is not listing.
+// The header's count: the server buffer's own.
 function netHeadCount(networkId: number): number {
-  return (
-    countFor(serverUnread(networkId), serverHighlights(networkId)) +
-    (closedViews.value.get(networkId)?.hiddenCount ?? 0)
-  );
+  return countFor(serverUnread(networkId), serverHighlights(networkId));
 }
 
 // Mirror pins.byNetwork into a local reactive map of concrete buffer objects.
@@ -916,11 +847,9 @@ function rowClasses(buf: Buffer, networkId: number): Record<string, boolean> {
   };
 }
 
-// A click on a network's header opens its server buffer, and always opens the
-// network for the visit: clicking a folded network is asking to see it, even
-// when you were already inside it with the visit ended by the chevron.
+// A click on a network's header opens its server buffer. A folded network
+// stays folded: the chevron is what opens it.
 function selectNetHead(net: Network): void {
-  visit.value = { open: net.id, last: net.id };
   select(net.id, serverTarget(net.id));
 }
 
@@ -982,8 +911,7 @@ function dmTitle(buf: Buffer): string | undefined {
 function netHeadClasses(networkId: number): Record<string, boolean> {
   return {
     active: isActive(networkId, serverTarget(networkId)),
-    // A closed network's header stands in for the rows it is not listing.
-    unread: serverUnread(networkId) > 0 || !!closedViews.value.get(networkId)?.hiddenUnread,
+    unread: serverUnread(networkId) > 0,
     highlighted: serverHighlights(networkId) > 0,
   };
 }
