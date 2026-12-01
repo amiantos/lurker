@@ -60,10 +60,15 @@ export default defineConfig(({ mode }) => {
           target: apiBase,
           changeOrigin: true,
         },
+        // No changeOrigin here, unlike the rest. The server refuses a browser's
+        // WebSocket whose Origin is neither the host it was reached on nor in
+        // CORS_ORIGIN, and changeOrigin rewrites that Host to the backend's.
+        // The default CORS_ORIGIN happened to cover the usual dev host; LAN
+        // mode (VITE_LAN_HOST) had no match and never connected. xfwd is no
+        // way round it: on an upgrade it sends no X-Forwarded-Host.
         '/ws': {
           target: apiBase.replace(/^http/, 'ws'),
           ws: true,
-          changeOrigin: true,
         },
         // The MCP server and OAuth discovery (#891), so an MCP client pointed at
         // https://<dev host>:5173/mcp signs in the way it would against a real
