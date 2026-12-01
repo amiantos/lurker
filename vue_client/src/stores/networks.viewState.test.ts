@@ -34,13 +34,30 @@ describe('network view state', () => {
     expect([net().collapsed, net().hide_muted]).toEqual([true, true]);
   });
 
-  it('changes nothing while the socket is down', () => {
+  it('stores nothing while the socket is down', () => {
     h.socketSend.mockReturnValue(false);
     const networks = useNetworksStore();
     networks.setCollapsed(1, true);
     networks.setHideMuted(1, true);
 
     expect([net().collapsed, net().hide_muted]).toEqual([false, undefined]);
+  });
+
+  // The fold is still shown: a folded network's quiet channels are reached
+  // no other way from the list.
+  it('holds a fold made with the socket down, and sends it on the next snapshot', () => {
+    h.socketSend.mockReturnValue(false);
+    const networks = useNetworksStore();
+    networks.setCollapsed(1, true);
+    expect(networks.isFolded(1)).toBe(true);
+
+    h.socketSend.mockClear().mockReturnValue(true);
+    networks.applySnapshot([{ networkId: 1, channels: [], collapsed: false }] as never);
+    expect(h.socketSend.mock.calls.map((c) => c[0])).toEqual([
+      { type: 'set-network-collapsed', networkId: 1, collapsed: true },
+    ]);
+    expect([net().collapsed, networks.isFolded(1)]).toEqual([true, true]);
+    expect(networks.heldCollapsed).toEqual({});
   });
 
   it('takes both from a snapshot, and leaves them alone when it carries neither', () => {

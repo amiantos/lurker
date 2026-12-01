@@ -235,6 +235,10 @@ export const useNetworksStore = defineStore('networks', {
     // entered. The desktop shell lands back on it, having no screen without a
     // buffer: a window widened from the phone's list (#1527).
     leftKey: null as string | null,
+    // Folds made with the socket down, by network id: the verb could not go
+    // out. Shown at once, since a folded network's quiet channels are reached
+    // no other way from the list, and sent when the next snapshot arrives.
+    heldCollapsed: {} as Record<number, boolean>,
     // False until the first fetchAll() resolves. Without this, an empty
     // `networks` array is ambiguous — it means both "this user has no networks"
     // and "we haven't asked yet" — and anything keying off "has no networks"
@@ -244,6 +248,10 @@ export const useNetworksStore = defineStore('networks', {
   }),
   getters: {
     networkById: (state) => (id: number) => state.networks.find((n) => n.id === id) || null,
+    // Whether the sidebar shows a network folded: the list and the keyboard
+    // shortcuts both ask here, so they cannot disagree.
+    isFolded: (state) => (id: number) =>
+      state.heldCollapsed[id] ?? !!state.networks.find((n) => n.id === id)?.collapsed,
     // The network's PREFIX, highest rank first: `modeSpec.prefix`, or the
     // conventional q/a/o/h/v table until its ISUPPORT has arrived.
     prefixFor:
@@ -377,11 +385,14 @@ export const useNetworksStore = defineStore('networks', {
     // on every tab, this one included. With the socket down nothing is sent
     // and nothing changes: a fold the server never heard of would be gone on
     // the next load.
-    // False when it could not be sent (the socket is down), and nothing changed.
-    setCollapsed(id: number, collapsed: boolean): boolean {
-      const sent = socketSend({ type: 'set-network-collapsed', networkId: id, collapsed });
-      if (sent) this.applyCollapsed(id, collapsed);
-      return sent;
+    // With the socket down the fold is held (heldCollapsed) and not stored.
+    setCollapsed(id: number, collapsed: boolean) {
+      if (socketSend({ type: 'set-network-collapsed', networkId: id, collapsed })) {
+        delete this.heldCollapsed[id];
+        this.applyCollapsed(id, collapsed);
+      } else {
+        this.heldCollapsed[id] = collapsed;
+      }
     },
     applyCollapsed(id: number, collapsed: boolean) {
       const net = this.networks.find((n) => n.id === id);
@@ -523,6 +534,11 @@ export const useNetworksStore = defineStore('networks', {
           this.applyCollapsed(snap.networkId, snap.collapsed);
         if (typeof snap.hideMuted === 'boolean')
           this.applyHideMuted(snap.networkId, snap.hideMuted);
+      }
+      // The socket is back: send the folds made without it. After the
+      // snapshot's own values, which they are newer than.
+      for (const [id, collapsed] of Object.entries(this.heldCollapsed)) {
+        this.setCollapsed(Number(id), collapsed);
       }
     },
     applyState(event: any) {

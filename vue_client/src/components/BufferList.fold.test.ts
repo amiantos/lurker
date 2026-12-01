@@ -20,7 +20,7 @@ vi.mock('../composables/useSocket.js', async (importOriginal) => ({
 import { useNetworksStore } from '../stores/networks.js';
 import { useBuffersStore } from '../stores/buffers.js';
 import { useKeyboardShortcuts } from '../composables/useKeyboardShortcuts.js';
-import { connected, socketSend } from '../composables/useSocket.js';
+import { socketSend } from '../composables/useSocket.js';
 import BufferList from './BufferList.vue';
 
 let wrapper: VueWrapper | null = null;
@@ -192,6 +192,7 @@ describe('BufferList folding by the chevron (#1527)', () => {
     wrapper = mount(BufferList, { attachTo: document.body });
   });
   afterEach(() => {
+    vi.mocked(socketSend).mockReturnValue(true);
     wrapper?.unmount();
     wrapper = null;
   });
@@ -216,17 +217,10 @@ describe('BufferList folding by the chevron (#1527)', () => {
     expect(networks.activeKey).toBeNull();
   });
 
-  it('still opens a folded network with the socket down, and gives way on reconnect', async () => {
+  it('still opens a folded network with the socket down', async () => {
     vi.mocked(socketSend).mockReturnValue(false);
     await chevron('beta').trigger('click');
     expect(rows()[2]).toBe('beta: #b1 #b2');
     expect(useNetworksStore().networkById(2)!.collapsed).toBe(true);
-
-    vi.mocked(socketSend).mockReturnValue(true);
-    connected.value = false;
-    await nextTick();
-    connected.value = true;
-    await nextTick();
-    expect(rows()[2]).toBe('beta: #b2');
   });
 });

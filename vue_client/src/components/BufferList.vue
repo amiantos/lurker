@@ -602,26 +602,12 @@ function unpinnedBufs(networkId: number): Buffer[] {
 
 // Folding networks (#1432), by hand per network: a network is open or folded
 // as its chevron left it. See utils/networkFold for what a folded one lists.
-//
-// Folds made with the socket down, by network id. The verb could not go out,
-// and a folded network's quiet channels would be out of reach until the
-// socket came back. Held here for this list only; the server's word takes
-// over on reconnect.
-const heldFold = ref(new Map<number, boolean>());
-watch(lurkerConnected, (up) => {
-  if (up && heldFold.value.size) heldFold.value = new Map();
-});
 function isNetOpen(networkId: number): boolean {
-  const collapsed = !!networks.networkById(networkId)?.collapsed;
-  return !(heldFold.value.get(networkId) ?? collapsed);
+  return !networks.isFolded(networkId);
 }
 // The chevron.
 function toggleFold(net: Network): void {
-  const fold = isNetOpen(net.id);
-  const held = new Map(heldFold.value);
-  if (networks.setCollapsed(net.id, fold)) held.delete(net.id);
-  else held.set(net.id, fold);
-  heldFold.value = held;
+  networks.setCollapsed(net.id, isNetOpen(net.id));
 }
 // The header's buttons show while anything in it has focus, and unlike its
 // neighbours this one opens nothing to take the focus away. So a mouse click

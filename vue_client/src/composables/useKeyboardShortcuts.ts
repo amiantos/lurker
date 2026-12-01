@@ -9,6 +9,7 @@ import { useIgnoresStore } from '../stores/ignores.js';
 import { useFavoritesStore } from '../stores/favorites.js';
 import { useNavHistoryStore } from '../stores/navHistory.js';
 import { useRecentBuffersStore } from '../stores/recentBuffers.js';
+import { useSettingsStore } from '../stores/settings.js';
 import { socketSend } from './useSocket.js';
 import { flattenBufferOrder, flattenUnreadOrder } from '../utils/bufferOrder.js';
 import { hidesMutedRow } from '../utils/mutedRows.js';
@@ -59,6 +60,7 @@ export function useKeyboardShortcuts({
   const favorites = useFavoritesStore();
   const navHistory = useNavHistoryStore();
   const recentBuffers = useRecentBuffersStore();
+  const settings = useSettingsStore();
 
   // Feed the back/forward history (#309) and the quick switcher's MRU recency
   // list (#393) from one seam. networks.activeKey is the single place every
@@ -113,34 +115,35 @@ export function useKeyboardShortcuts({
   // A row the sidebar is not listing is walked past too: stepping into it
   // would pop it into the list for one keypress. That is a muted row under
   // the network's "Hide Muted Channels", and a quiet row of a folded network
-  // (#1533). The quick switcher still reaches both.
+  // (#1533). The quick switcher still reaches both. Only while the list is on
+  // screen: with it put away there is nothing to pop into, and no chevron to
+  // open a network with.
   function isHiddenRow(entry: {
     networkId: string | number;
     target: string;
     key: string;
     groupId: string | number;
   }): boolean {
-    const net = networks.networkById(Number(entry.networkId));
+    if (!settings.effective('look.layout.show_channel_list')) return false;
+    const networkId = Number(entry.networkId);
+    const folded = networks.isFolded(networkId) && entry.groupId === entry.networkId;
+    const hideMuted = !!networks.networkById(networkId)?.hide_muted;
+    if (!folded && !hideMuted) return false;
     const muted = ignores.bufferMutesUnread(entry.networkId, entry.target);
     const buf = buffers.byKey(entry.key);
+    const highlighted = buf?.highlighted ?? 0;
     const active = entry.key === networks.activeKey;
     // In its network's group, not under FRIENDS / FAVORITES, which never fold.
     if (
-      net?.collapsed &&
-      entry.groupId === entry.networkId &&
-      !listedWhenFolded({
-        highlighted: buf?.highlighted ?? 0,
-        unread: (buf?.unread ?? 0) > 0 && !muted,
-        active,
-      })
+      folded &&
+      !listedWhenFolded({ highlighted, unread: (buf?.unread ?? 0) > 0 && !muted, active })
     ) {
       return true;
     }
-    if (!net?.hide_muted) return false;
     return hidesMutedRow({
-      hideMuted: true,
+      hideMuted,
       muted,
-      highlighted: buf?.highlighted ?? 0,
+      highlighted,
       active,
       // Under FRIENDS / FAVORITES (a section group, not its network), or pinned.
       kept: entry.groupId !== entry.networkId || pins.isPinned(entry.networkId, entry.target),
@@ -166,7 +169,8 @@ export function useKeyboardShortcuts({
       idx = delta > 0 ? -1 : list.length;
     }
     // Advance to the next landable buffer in the requested direction, skipping
-    // server consoles and hidden muted rows, and wrapping around.
+    // server consoles and rows the sidebar is not listing (isHiddenRow), and
+    // wrapping around.
     for (let i = 0; i < list.length; i++) {
       idx = (idx + delta + list.length) % list.length;
       if (lands(list[idx])) {
