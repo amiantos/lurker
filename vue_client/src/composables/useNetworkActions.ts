@@ -79,28 +79,36 @@ export function useNetworkActions() {
   // The phone's server kebab is exactly this list (#1528), since its top bar
   // has Join and the channel list as buttons. One list, so an item added to
   // the network menu cannot be missed there again.
-  function serverBufferItems(net: Network): ContextMenuItem[] {
+  function serverBufferItems(networkId: number): ContextMenuItem[] {
     return [
+      // The record as it stands at the click: the list is replaced whole when
+      // a network changes, and one held from when the menu opened would fill
+      // the form with what it was. By id, so the rest of the menu still opens
+      // before the networks have loaded.
       {
         label: 'Edit Network',
         icon: SettingsIcon,
-        onClick: () => networkEditor.open(net),
+        disabled: !networks.networkById(networkId),
+        onClick: () => {
+          const net = networks.networkById(networkId);
+          if (net) networkEditor.open(net);
+        },
       },
       // Your own metadata here (#1189): display name, avatar, …
       {
         label: 'Edit Profile…',
         icon: UserPenIcon,
-        disabled: !profileEditor.canOpen(net.id),
-        onClick: () => profileEditor.open(net.id),
+        disabled: !profileEditor.canOpen(networkId),
+        onClick: () => profileEditor.open(networkId),
       },
-      connectionItem(net.id),
+      connectionItem(networkId),
       // Network-wide notification ladder (issue #359): Highlights only (default)
       // / Nothing / Muted — a -network-scoped NONOTIFY(+NOUNREAD) rule covering
       // every buffer on the network.
       { divider: true },
-      ...notify.networkItems(net.id),
+      ...notify.networkItems(networkId),
       { divider: true },
-      hideMutedItem(net.id),
+      hideMutedItem(networkId),
     ];
   }
 
@@ -125,7 +133,7 @@ export function useNetworkActions() {
         onClick: () => channelListModal.open(net.id),
       },
       { divider: true },
-      ...serverBufferItems(net),
+      ...serverBufferItems(net.id),
     ];
   }
 

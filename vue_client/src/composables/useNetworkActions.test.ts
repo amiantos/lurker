@@ -110,7 +110,7 @@ describe('useNetworkActions serverBufferItems', () => {
 
   it('carries the notification level, as the network menu does', () => {
     networkState('connected');
-    const items = labels(useNetworkActions().serverBufferItems({ id: 1, name: 'libera' } as never));
+    const items = labels(useNetworkActions().serverBufferItems(1));
     expect(items).toEqual([
       'Edit Network',
       'Edit Profile…',

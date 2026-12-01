@@ -263,7 +263,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import type { Network } from '../stores/networks.js';
 import type { BufferLike } from '../composables/useBufferActions.js';
 import { useNetworksStore } from '../stores/networks.js';
 import { useSettingsStore } from '../stores/settings.js';
@@ -476,8 +475,7 @@ function openBufferActions() {
     // Join channel / Channel list live as top-bar buttons for server buffers,
     // so the kebab is the rest of the network's menu: connect, edit, its
     // notification level, Hide Muted Channels.
-    const net = a.network as Network | undefined;
-    if (net) items.push(...networkActions.serverBufferItems(net));
+    items.push(...networkActions.serverBufferItems(a.networkId));
   } else {
     items.push(...bufferActions.buildItems(activeBuf.value as BufferLike));
   }
