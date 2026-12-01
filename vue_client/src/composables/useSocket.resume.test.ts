@@ -31,6 +31,9 @@ class FakeWebSocket {
   readyState = FakeWebSocket.CONNECTING;
   sent: Record<string, unknown>[] = [];
   closeCalls = 0;
+  // A real browser delivers 'close' on a later task, leaving the socket CLOSING
+  // meanwhile. Set to hold the socket there until finishClose().
+  deferClose = false;
   private listeners = new Map<string, Set<Listener>>();
   constructor(public url: string) {
     sockets.push(this);
@@ -49,6 +52,13 @@ class FakeWebSocket {
   close(): void {
     this.closeCalls += 1;
     if (this.readyState === FakeWebSocket.CLOSED) return;
+    if (this.deferClose) {
+      this.readyState = FakeWebSocket.CLOSING;
+      return;
+    }
+    this.drop();
+  }
+  finishClose(): void {
     this.drop();
   }
   accept(): void {
@@ -56,9 +66,9 @@ class FakeWebSocket {
     this.emit('open', {});
   }
   // The connection dies under the page (the OS reset it, the server went away).
-  drop(): void {
+  drop(code = 1006): void {
     this.readyState = FakeWebSocket.CLOSED;
-    this.emit('close', { code: 1006 });
+    this.emit('close', { code });
   }
   private emit(type: string, ev: { data?: string; code?: number }): void {
     for (const fn of this.listeners.get(type) ?? []) fn(ev);
@@ -279,6 +289,129 @@ describe('reconnect on return to the page', () => {
     window.dispatchEvent(new Event('online'));
     await vi.advanceTimersByTimeAsync(0);
     expect(sockets).toHaveLength(2);
+  });
+
+  // How long until the next socket appears, in 100ms steps.
+  async function untilNextSocket(): Promise<number> {
+    const before = sockets.length;
+    let waited = 0;
+    while (sockets.length === before && waited < 60_000) {
+      await vi.advanceTimersByTimeAsync(100);
+      waited += 100;
+    }
+    return waited;
+  }
+
+  it('a background kill clears a built-up backoff while the page is still hidden', async () => {
+    await signedInSocket();
+    // Three young drops in front of the user: the next retry would be ~8s.
+    for (let i = 0; i < 3; i++) {
+      sockets.at(-1)!.accept();
+      sockets.at(-1)!.drop();
+      await untilNextSocket();
+    }
+    const ws = sockets.at(-1)!;
+    ws.accept();
+    setHidden(true);
+    ws.drop();
+    // No return to pull it forward: the base delay, ~1s with jitter.
+    expect(await untilNextSocket()).toBeLessThanOrEqual(1_300);
+  });
+
+  it('a socket that opened in the background and dropped there still escalates', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    setHidden(true);
+    ws.drop();
+    await untilNextSocket();
+    const delays: number[] = [];
+    // The backpressure reaper's loop: accept, then drop, all off screen.
+    for (let i = 0; i < 3; i++) {
+      sockets.at(-1)!.accept();
+      sockets.at(-1)!.drop();
+      delays.push(await untilNextSocket());
+    }
+    expect(delays[0]).toBeGreaterThanOrEqual(1_500);
+    expect(delays[2]).toBeGreaterThanOrEqual(6_000);
+  });
+
+  it('an attempt that fails on screen ends the background excuse', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    setHidden(true);
+    ws.drop();
+    setHidden(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sockets).toHaveLength(2);
+    // The server is down too: three attempts refused in front of the user.
+    for (let i = 0; i < 3; i++) {
+      sockets.at(-1)!.drop();
+      await untilNextSocket();
+    }
+    // A trip away pulls the pending retry forward, but keeps the count...
+    sockets.at(-1)!.drop();
+    setHidden(true);
+    setHidden(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sockets).toHaveLength(6);
+    // ...so the retry after it is still backed off: 32s capped to 30s, ±25%.
+    sockets.at(-1)!.drop();
+    expect(await untilNextSocket()).toBeGreaterThanOrEqual(22_000);
+  });
+
+  it('an attempt already closing when the page returns is abandoned too', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    setHidden(true);
+    ws.drop();
+    await vi.advanceTimersByTimeAsync(2_000);
+    const stuck = sockets.at(-1)!;
+    expect(stuck.readyState).toBe(FakeWebSocket.CONNECTING);
+    // The connect timer fires before the page learns it is visible, and the
+    // close has not been delivered yet.
+    stuck.deferClose = true;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(stuck.readyState).toBe(FakeWebSocket.CLOSING);
+    setHidden(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sockets).toHaveLength(3);
+    // Its late close neither clobbers the replacement nor schedules another.
+    stuck.finishClose();
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(sockets).toHaveLength(3);
+  });
+
+  it('a socket already closing when the page returns reconnects at once on its close', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    await vi.advanceTimersByTimeAsync(5_000);
+    setHidden(true);
+    ws.deferClose = true;
+    ws.close();
+    setHidden(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sockets).toHaveLength(1);
+    ws.finishClose();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sockets).toHaveLength(2);
+  });
+
+  it('a session revoked after a reconnect is not revived by a return to the page', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    ws.drop();
+    await untilNextSocket(); // the reconnect timer has fired
+    expect(sockets).toHaveLength(2);
+    // The recovering tab is the one the revocation leaves where it is.
+    window.history.pushState({}, '', '/recover/token');
+    sockets.at(-1)!.accept();
+    sockets.at(-1)!.drop(4001);
+    setHidden(true);
+    setHidden(false);
+    window.dispatchEvent(new Event('online'));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(sockets).toHaveLength(2);
+    window.history.pushState({}, '', '/');
   });
 
   it('a signed-out session is not revived by a return to the page', async () => {
