@@ -1221,6 +1221,10 @@ onBeforeUnmount(() => {
   cursor: pointer;
   border-left: 2px solid transparent;
   position: relative;
+  /* As the rows below. Selectable, a long press on a phone selected the
+     network's name instead of opening its menu (#1528). */
+  -webkit-user-select: none;
+  user-select: none;
 }
 /* FRIENDS/FAVORITES section labels are headings, not buttons — no server
    buffer behind them to open. */
