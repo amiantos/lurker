@@ -184,6 +184,63 @@ const HIDDEN_RESNAPSHOT_MS = 30_000;
 let hiddenSince: number | null = null;
 let visibilityWired = false;
 
+// How long a connection attempt may sit in CONNECTING before it is given up
+// as a failed attempt. Without a bound, an attempt whose SYN went nowhere (the
+// phone's network was cut while the page was backgrounded, a wifi↔cellular
+// handover) waits out the browser's own handshake timeout — minutes — and while
+// it does, open() and every reconnect pull-forward are no-ops, because they see
+// a socket that is still CONNECTING. 10s is generous: a working link completes
+// TCP + TLS + the upgrade in well under a second.
+const CONNECT_TIMEOUT_MS = 10_000;
+let connectTimer: ReturnType<typeof setTimeout> | null = null;
+// Whether the current socket started connecting while the page was hidden.
+// Such an attempt is suspect on return: the OS may have cut the page's network
+// under it (Android does, a few seconds after an app leaves the screen).
+let socketStartedHidden = false;
+// Whether the current socket opened while the page was visible, and when the
+// page last came back on screen with it not yet seen to close. Together they tell
+// a socket the OS killed in the background apart from one the server dropped —
+// see socketLostInBackground.
+let socketOpenedVisible = false;
+let socketReturnedAt: number | null = null;
+// How long after a return a close still counts as the background's doing. A
+// frozen page is handed the close the moment it thaws, but a socket whose reset
+// never reached the page still claims OPEN, and is only found dead by the
+// liveness probe the return may arm — so this must exceed
+// LIVENESS_PROBE_TIMEOUT_MS. Past it, the socket survived the trip away and a
+// close is the server's or the network's: a tab that was hidden once, hours
+// ago, must not have every later drop excused from the backoff.
+const BACKGROUND_LOSS_GRACE_MS = 15_000;
+// The last socket that had opened was lost to the background, not the server.
+// A return to the page then starts the reconnect afresh (see reconnectNow).
+// An attempt that fails in front of the user ends that: from there the outage
+// is the server's or the network's, and its backoff is kept.
+let lastLossInBackground = false;
+
+function pageHidden(): boolean {
+  return typeof document !== 'undefined' && document.hidden;
+}
+
+// Whether the current socket, closing now, was lost to the background rather
+// than to the server. A mobile OS cuts a backgrounded page's network within
+// seconds (Android resets every socket of an app ~6s after it leaves the
+// screen), so a socket opened in front of the user and lost while they were
+// away says nothing about the server. Only a socket that OPENED while visible
+// qualifies: one opened in the background and dropped there (the backpressure
+// reaper) is a failed attempt like any other.
+function socketLostInBackground(): boolean {
+  if (socketOpenedAt === null || !socketOpenedVisible) return false;
+  if (pageHidden()) return true;
+  return socketReturnedAt !== null && Date.now() - socketReturnedAt <= BACKGROUND_LOSS_GRACE_MS;
+}
+
+function clearConnectTimer(): void {
+  if (connectTimer) {
+    clearTimeout(connectTimer);
+    connectTimer = null;
+  }
+}
+
 // Zombie-socket liveness probe. Mobile OSes routinely kill a backgrounded (or
 // flaky-network) WebSocket's TCP connection without telling the page —
 // readyState still claims OPEN, so sends go into the void and the user sits on
@@ -1441,6 +1498,15 @@ function open() {
   socket = new WebSocket(wsUrl());
   socketListeners = new AbortController();
   const opts = { signal: socketListeners.signal };
+  const attempt = socket;
+  socketStartedHidden = pageHidden();
+  clearConnectTimer();
+  connectTimer = setTimeout(() => {
+    connectTimer = null;
+    // Closing a CONNECTING socket fails it: 'close' fires and the close handler
+    // counts it as a failed attempt, so the backoff applies as for any refusal.
+    if (socket === attempt && attempt.readyState === WebSocket.CONNECTING) attempt.close();
+  }, CONNECT_TIMEOUT_MS);
   socket.addEventListener(
     'open',
     () => {
@@ -1451,6 +1517,9 @@ function open() {
       // Stamped, not reset — the backoff clears on a connection that PROVED
       // itself, which is decided in the close handler. See RECONNECT_STABLE_MS.
       socketOpenedAt = Date.now();
+      clearConnectTimer();
+      socketOpenedVisible = !pageHidden();
+      socketReturnedAt = null;
       // Detached buffers won't survive a reconnect cleanly — the incoming
       // snapshot/backlog would otherwise be short-circuited by replaceBacklog's
       // detached guard, leaving the slice stale and the buffer cut off from
@@ -1491,6 +1560,7 @@ function open() {
     (ev) => {
       connected.value = false;
       socket = null;
+      clearConnectTimer();
       // A probe armed against the socket that just died must not survive into
       // the replacement's lifetime (its identity check would make firing a
       // no-op, but a dead timer serves nobody).
@@ -1544,9 +1614,28 @@ function open() {
         // counts as a failed attempt and escalates. Decided BEFORE scheduling,
         // since the delay is computed from the count.
         const livedMs = socketOpenedAt === null ? 0 : Date.now() - socketOpenedAt;
+        // ...unless it was lost to the background (socketLostInBackground).
+        // Counting that as a failure is what made a user who switches apps
+        // often wait out a backoff that had climbed to 30s while they looked
+        // at the screen.
+        const lostInBackground = socketLostInBackground();
+        if (socketOpenedAt !== null) lastLossInBackground = lostInBackground;
+        else if (!pageHidden()) lastLossInBackground = false;
         socketOpenedAt = null;
-        reconnectAttempts = livedMs >= RECONNECT_STABLE_MS ? 0 : reconnectAttempts + 1;
-        reconnectTimer = setTimeout(open, nextReconnectDelay());
+        reconnectAttempts =
+          livedMs >= RECONNECT_STABLE_MS || lostInBackground ? 0 : reconnectAttempts + 1;
+        // Lost in the background and the page is visible again: the close is
+        // only being delivered now because the page was frozen. The user is
+        // looking at it, so reconnect at once rather than after the base delay.
+        // The handle is dropped as the timer fires: reconnectNow reads a
+        // held handle as a reconnect still wanted.
+        reconnectTimer = setTimeout(
+          () => {
+            reconnectTimer = null;
+            open();
+          },
+          lostInBackground && !pageHidden() ? 0 : nextReconnectDelay(),
+        );
       }
     },
     opts,
@@ -1635,6 +1724,7 @@ export function resetSocket(): void {
     clearTimeout(livenessProbeTimer);
     livenessProbeTimer = null;
   }
+  clearConnectTimer();
   if (socket) {
     // Detach every listener at once so the 'close' reconnect arm can't fire.
     socketListeners?.abort();
@@ -1653,6 +1743,10 @@ export function resetSocket(): void {
   reconnectAttempts = 0;
   socketOpenedAt = null;
   hiddenSince = null;
+  socketStartedHidden = false;
+  socketOpenedVisible = false;
+  socketReturnedAt = null;
+  lastLossInBackground = false;
   setSeenEventCursor(0);
   failAllPendingAcks('disconnected');
 }
@@ -1679,6 +1773,47 @@ function refreshSnapshot() {
   open();
 }
 
+// Pull a wanted reconnect forward to now: the page has just come back on
+// screen, or the browser reports the network is back. Acts only on a reconnect
+// that is already wanted — a pending backoff timer, or an attempt that started
+// while the page was hidden — so a signed-out or reset session stays down.
+function reconnectNow(): void {
+  if (socket) {
+    // OPEN is the caller's business (refreshSnapshot probes it), a socket that
+    // had opened and is CLOSING hands over to its own close handler, and an
+    // attempt started in front of the user is already what they are waiting on
+    // (CONNECT_TIMEOUT_MS bounds it).
+    if (socket.readyState === WebSocket.OPEN || socketOpenedAt !== null) return;
+    if (!socketStartedHidden) return;
+    // An attempt started in the background, likely after the OS cut the page's
+    // network: its SYN may never be answered. Abandon it without tripping the
+    // close handler (it would count a failure and schedule a backed-off retry),
+    // and start over. Nothing can be waiting on it: sends need an OPEN socket.
+    // That holds for one already CLOSING too — a thawing page can run the
+    // overdue connect timer before it is told it is visible.
+    socketListeners?.abort();
+    socketListeners = null;
+    try {
+      socket.close();
+    } catch (_) {
+      /* ignore */
+    }
+    socket = null;
+    clearConnectTimer();
+  } else if (!reconnectTimer) {
+    return;
+  }
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  // The outage was the background, not the server: don't make the retries
+  // that may follow this one inherit a backoff built up while off screen.
+  // After a server-side loss the count stands, as refreshSnapshot intends.
+  if (lastLossInBackground) reconnectAttempts = 0;
+  open();
+}
+
 function wireVisibility() {
   if (visibilityWired || typeof document === 'undefined') return;
   visibilityWired = true;
@@ -1690,8 +1825,22 @@ function wireVisibility() {
     }
     const elapsed = hiddenSince ? Date.now() - hiddenSince : 0;
     hiddenSince = null;
-    if (elapsed > HIDDEN_RESNAPSHOT_MS) refreshSnapshot();
+    // It may be dead already, with the close not yet delivered.
+    if (socket) socketReturnedAt = Date.now();
+    if (socket && socket.readyState === WebSocket.OPEN) {
+      if (elapsed > HIDDEN_RESNAPSHOT_MS) refreshSnapshot();
+      return;
+    }
+    // Not connected, however briefly the page was away: reconnect now. This
+    // used to wait for > HIDDEN_RESNAPSHOT_MS hidden, so a quick app switch
+    // came back to a socket the OS had killed and sat out the backoff timer.
+    reconnectNow();
   });
+  if (typeof window !== 'undefined') {
+    window.addEventListener('online', () => {
+      if (!pageHidden()) reconnectNow();
+    });
+  }
 }
 
 export function useSocket(): SocketAPI {
