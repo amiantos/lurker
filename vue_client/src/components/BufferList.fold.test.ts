@@ -3,9 +3,9 @@
 
 // @vitest-environment happy-dom
 
-// Folding at the mounted sidebar (#1432): a folded network opens while you
-// are in it and folds when you leave, however you got in and wherever you go.
-// utils/networkFold.test.ts covers the rules.
+// Folding at the mounted sidebar (#1432): a folded network stays folded
+// however you move about, and lists its unread and highlighted rows and the
+// buffer you are in. utils/networkFold.test.ts covers the rule.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { defineComponent, h, nextTick } from 'vue';
@@ -19,7 +19,6 @@ vi.mock('../composables/useSocket.js', async (importOriginal) => ({
 
 import { useNetworksStore } from '../stores/networks.js';
 import { useBuffersStore } from '../stores/buffers.js';
-import { useFavoritesStore } from '../stores/favorites.js';
 import { useKeyboardShortcuts } from '../composables/useKeyboardShortcuts.js';
 import { connected, socketSend } from '../composables/useSocket.js';
 import BufferList from './BufferList.vue';
@@ -116,15 +115,37 @@ describe('BufferList folding', () => {
     await nextTick();
   };
 
-  it('opens a folded network you step into, and folds it when you click into another', async () => {
+  it('keeps a folded network folded as you step through the list (#1533)', async () => {
     await nextTick();
     expect(rows()).toEqual(['LURKER:', 'alpha: #a1 #a2', 'beta:', 'gamma: #c1 #c2']);
 
+    // Alt+Down from #a2 walks past beta's quiet rows.
     down();
     await nextTick();
-    expect(rows()[2]).toBe('beta: #b1 #b2');
+    expect(useNetworksStore().activeKey).toBe('3::#c1');
+    expect(rows()[2]).toBe('beta:');
+  });
 
-    await clickRow('#c1');
+  it('lists the one buffer you go into, and nothing more', async () => {
+    useBuffersStore().buffers['2::#b1']!.unread = 3;
+    await nextTick();
+    expect(rows()[2]).toBe('beta: #b1');
+
+    await clickRow('#b1');
+    expect(useNetworksStore().activeKey).toBe('2::#b1');
+    expect(rows()[2]).toBe('beta: #b1');
+
+    // Alt+Up leaves it; read, it has nothing to list it for.
+    useBuffersStore().buffers['2::#b1']!.unread = 0;
+    up();
+    await nextTick();
+    expect(useNetworksStore().activeKey).toBe('1::#a2');
+    expect(rows()[2]).toBe('beta:');
+  });
+
+  it('stays folded for a click on its header', async () => {
+    await clickHead('beta');
+    expect(useNetworksStore().activeKey).toBe('2:::server:2');
     expect(rows()[2]).toBe('beta:');
   });
 
@@ -138,38 +159,9 @@ describe('BufferList folding', () => {
     expect(beta.find('.net-head .badge').exists()).toBe(false);
     expect(beta.find('.net-head').classes()).not.toContain('unread');
   });
-
-  it('folds it when you go to the system buffer', async () => {
-    down();
-    await nextTick();
-    expect(rows()[2]).toBe('beta: #b1 #b2');
-
-    await clickHead('LURKER');
-    expect(rows()[2]).toBe('beta:');
-  });
-
-  it('opens it for a click on its header, and folds it when you step out', async () => {
-    await clickHead('beta');
-    expect(rows()[2]).toBe('beta: #b1 #b2');
-    up();
-    await nextTick();
-    expect(rows()[2]).toBe('beta:');
-  });
-
-  it('folds the network when the buffer you are in turns out to be a favorite', async () => {
-    // Favorites arrive after the first buffer is active on a cold load.
-    down();
-    await nextTick();
-    expect(rows()[2]).toBe('beta: #b1 #b2');
-
-    useFavoritesStore().entries = [{ networkId: 2, target: '#b1' }] as never;
-    await nextTick();
-    // By name: the FAVORITES section now sits above the networks.
-    expect(rows().find((r) => r.startsWith('beta'))).toBe('beta:');
-  });
 });
 
-describe('BufferList with no-visit (the phone layout, #1527)', () => {
+describe('BufferList folding by the chevron (#1527)', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     const networks = useNetworksStore();
@@ -197,7 +189,7 @@ describe('BufferList with no-visit (the phone layout, #1527)', () => {
     buffers.activate = ((networkId: number, target: string) => {
       networks.activeKey = `${networkId}::${target}`;
     }) as never;
-    wrapper = mount(BufferList, { props: { noVisit: true }, attachTo: document.body });
+    wrapper = mount(BufferList, { attachTo: document.body });
   });
   afterEach(() => {
     wrapper?.unmount();
@@ -235,15 +227,6 @@ describe('BufferList with no-visit (the phone layout, #1527)', () => {
     await nextTick();
     connected.value = true;
     await nextTick();
-    expect(rows()[2]).toBe('beta: #b2');
-  });
-
-  it('stays folded when you go into it', async () => {
-    // The tap that leaves the list: the row is active until the screen changes.
-    const head = wrapper!.findAll('.net-head').find((l) => l.text().includes('beta'))!;
-    await head.trigger('click');
-    await nextTick();
-    expect(useNetworksStore().activeKey).toBe('2:::server:2');
     expect(rows()[2]).toBe('beta: #b2');
   });
 });

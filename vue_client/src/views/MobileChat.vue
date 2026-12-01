@@ -41,7 +41,7 @@
         </button>
       </header>
       <div class="bufferlist-wrap" @click="onBufferListClick">
-        <BufferList no-visit />
+        <BufferList />
       </div>
     </section>
 

@@ -12,6 +12,7 @@ import { useRecentBuffersStore } from '../stores/recentBuffers.js';
 import { socketSend } from './useSocket.js';
 import { flattenBufferOrder, flattenUnreadOrder } from '../utils/bufferOrder.js';
 import { hidesMutedRow } from '../utils/mutedRows.js';
+import { listedWhenFolded } from '../utils/networkFold.js';
 
 export interface KeyboardShortcutsOptions {
   onOpenSwitcher?: () => void;
@@ -109,20 +110,38 @@ export function useKeyboardShortcuts({
     buffers.activate(entry.networkId, entry.target);
   }
 
-  // A muted row the sidebar is hiding (the network's "Hide Muted Channels") is walked past
-  // too: stepping into it would pop it into the list for one keypress.
+  // A row the sidebar is not listing is walked past too: stepping into it
+  // would pop it into the list for one keypress. That is a muted row under
+  // the network's "Hide Muted Channels", and a quiet row of a folded network
+  // (#1533). The quick switcher still reaches both.
   function isHiddenRow(entry: {
     networkId: string | number;
     target: string;
     key: string;
     groupId: string | number;
   }): boolean {
-    if (!networks.networkById(Number(entry.networkId))?.hide_muted) return false;
+    const net = networks.networkById(Number(entry.networkId));
+    const muted = ignores.bufferMutesUnread(entry.networkId, entry.target);
+    const buf = buffers.byKey(entry.key);
+    const active = entry.key === networks.activeKey;
+    // In its network's group, not under FRIENDS / FAVORITES, which never fold.
+    if (
+      net?.collapsed &&
+      entry.groupId === entry.networkId &&
+      !listedWhenFolded({
+        highlighted: buf?.highlighted ?? 0,
+        unread: (buf?.unread ?? 0) > 0 && !muted,
+        active,
+      })
+    ) {
+      return true;
+    }
+    if (!net?.hide_muted) return false;
     return hidesMutedRow({
       hideMuted: true,
-      muted: ignores.bufferMutesUnread(entry.networkId, entry.target),
-      highlighted: buffers.byKey(entry.key)?.highlighted ?? 0,
-      active: entry.key === networks.activeKey,
+      muted,
+      highlighted: buf?.highlighted ?? 0,
+      active,
       // Under FRIENDS / FAVORITES (a section group, not its network), or pinned.
       kept: entry.groupId !== entry.networkId || pins.isPinned(entry.networkId, entry.target),
     });
