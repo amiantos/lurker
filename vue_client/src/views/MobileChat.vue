@@ -625,12 +625,17 @@ function goList() {
 // After the render ('post'): the buffer's screen comes down first, still
 // knowing its buffer, which is how the composer tells the channel you have
 // stopped typing.
+//
+// And on mount: a desktop window sitting at `/` with its buffer, narrowed to
+// this layout, arrives on the list without a route change. Not a buffer with
+// no id, which this shell shows at `/`; useBufferRoute leaves that one when
+// the route does arrive here.
 watch(
   () => route.name,
   (name) => {
-    if (name === 'chat') buffers.leaveActive();
+    if (name === 'chat' && !activeLacksId.value) buffers.leaveActive();
   },
-  { flush: 'post' },
+  { flush: 'post', immediate: true },
 );
 
 // The members screen has its own URL now, so it can be the FIRST entry of a
