@@ -21,6 +21,7 @@ import { useNetworksStore } from '../stores/networks.js';
 import { useBuffersStore } from '../stores/buffers.js';
 import { useFavoritesStore } from '../stores/favorites.js';
 import { useKeyboardShortcuts } from '../composables/useKeyboardShortcuts.js';
+import { connected, socketSend } from '../composables/useSocket.js';
 import BufferList from './BufferList.vue';
 
 let wrapper: VueWrapper | null = null;
@@ -157,31 +158,81 @@ describe('BufferList folding', () => {
   });
 });
 
-describe('BufferList with no-fold (the phone layout)', () => {
+describe('BufferList with no-visit (the phone layout, #1527)', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     const networks = useNetworksStore();
-    networks.networks = [{ id: 2, name: 'beta', collapsed: true }] as never;
-    networks.states = { 2: { state: 'connected' } } as never;
-    for (const target of ['#b1', '#b2']) {
-      useBuffersStore().buffers[`2::${target}`] = {
-        networkId: 2,
+    const buffers = useBuffersStore();
+    networks.networks = [
+      { id: 1, name: 'alpha', collapsed: false },
+      { id: 2, name: 'beta', collapsed: true },
+    ] as never;
+    networks.states = { 1: { state: 'connected' }, 2: { state: 'connected' } } as never;
+    for (const [networkId, target, highlighted] of [
+      [1, '#a1', 0],
+      [2, '#b1', 0],
+      [2, '#b2', 1],
+    ] as [number, string, number][]) {
+      buffers.buffers[`${networkId}::${target}`] = {
+        networkId,
         target,
         members: [],
         messages: [],
-        unread: 0,
-        highlighted: 0,
+        unread: highlighted,
+        highlighted,
         joined: true,
       } as never;
     }
-    wrapper = mount(BufferList, { props: { noFold: true }, attachTo: document.body });
+    buffers.activate = ((networkId: number, target: string) => {
+      networks.activeKey = `${networkId}::${target}`;
+    }) as never;
+    wrapper = mount(BufferList, { props: { noVisit: true }, attachTo: document.body });
   });
   afterEach(() => {
     wrapper?.unmount();
     wrapper = null;
   });
 
-  it('lists a folded network in full', () => {
-    expect(rows()[1]).toBe('beta: #b1 #b2');
+  const chevron = (name: string) =>
+    wrapper!
+      .findAll('.net')
+      .find((n) => n.find('.net-head .name').text() === name)!
+      .find('.net-fold');
+
+  it('shows a folded network folded, down to its highlighted rows', () => {
+    expect(rows()).toEqual(['LURKER:', 'alpha: #a1', 'beta: #b2']);
+  });
+
+  it('opens and folds by the chevron alone, without opening a buffer', async () => {
+    const networks = useNetworksStore();
+    await chevron('beta').trigger('click');
+    expect(rows()[2]).toBe('beta: #b1 #b2');
+    expect(networks.networkById(2)!.collapsed).toBe(false);
+    await chevron('alpha').trigger('click');
+    expect(rows()[1]).toBe('alpha:');
+    expect(networks.activeKey).toBeNull();
+  });
+
+  it('still opens a folded network with the socket down, and gives way on reconnect', async () => {
+    vi.mocked(socketSend).mockReturnValue(false);
+    await chevron('beta').trigger('click');
+    expect(rows()[2]).toBe('beta: #b1 #b2');
+    expect(useNetworksStore().networkById(2)!.collapsed).toBe(true);
+
+    vi.mocked(socketSend).mockReturnValue(true);
+    connected.value = false;
+    await nextTick();
+    connected.value = true;
+    await nextTick();
+    expect(rows()[2]).toBe('beta: #b2');
+  });
+
+  it('stays folded when you go into it', async () => {
+    // The tap that leaves the list: the row is active until the screen changes.
+    const head = wrapper!.findAll('.net-head').find((l) => l.text().includes('beta'))!;
+    await head.trigger('click');
+    await nextTick();
+    expect(useNetworksStore().activeKey).toBe('2:::server:2');
+    expect(rows()[2]).toBe('beta: #b2');
   });
 });

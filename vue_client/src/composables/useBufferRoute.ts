@@ -213,7 +213,7 @@ export function useBufferRoute(): void {
         // it stays in the store and the list.
         const activeKey = networks.activeKey;
         const active = activeKey ? buffers.byKey(activeKey) : null;
-        if (active && active.networkId != null && active.id == null) networks.clearActive();
+        if (active && active.networkId != null && active.id == null) buffers.leaveActive();
         return;
       }
 
@@ -263,6 +263,8 @@ export function useBufferRoute(): void {
   // at a buffer" (the mobile list screen), not "no buffer selected": clearing
   // activeKey would run activate()'s mark-read, divider snapshot and detached
   // cleanup for what is only a change of screen.
+  // The phone shell is the exception and leaves the buffer itself (MobileChat,
+  // #1527): there the list is a screen of its own, with no buffer beside it.
 
   onBeforeUnmount(clearPending);
 }

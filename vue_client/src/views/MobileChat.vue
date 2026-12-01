@@ -41,7 +41,7 @@
         </button>
       </header>
       <div class="bufferlist-wrap" @click="onBufferListClick">
-        <BufferList no-fold />
+        <BufferList no-visit />
       </div>
     </section>
 
@@ -609,11 +609,34 @@ function goList() {
   // active pointer instead — the buffer keeps its place in the list, and the
   // URL binding normalizes whatever route we're on.
   if (activeLacksId.value) {
-    networks.clearActive();
+    buffers.leaveActive();
     return;
   }
   void router.push('/');
 }
+
+// The list is nowhere (#1527): landing on it leaves the buffer you were in.
+// Kept active, that buffer went on marking its new lines read from a screen
+// that does not show them, and the list drew it as selected. Here and not in
+// useBufferRoute, where `/` deliberately keeps the buffer: the desktop shell
+// is never without one on screen. On arrival only, so "Send DM" from the list,
+// which activates a buffer no route can name yet, is left alone.
+//
+// After the render ('post'): the buffer's screen comes down first, still
+// knowing its buffer, which is how the composer tells the channel you have
+// stopped typing.
+//
+// And on mount: a desktop window sitting at `/` with its buffer, narrowed to
+// this layout, arrives on the list without a route change. Not a buffer with
+// no id, which this shell shows at `/`; useBufferRoute leaves that one when
+// the route does arrive here.
+watch(
+  () => route.name,
+  (name) => {
+    if (name === 'chat' && !activeLacksId.value) buffers.leaveActive();
+  },
+  { flush: 'post', immediate: true },
+);
 
 // The members screen has its own URL now, so it can be the FIRST entry of a
 // document (refresh, or a shared link) — in which case back() either does

@@ -97,6 +97,8 @@ vi.mock('../stores/buffers.js', () => ({
     // over it re-fires when a buffer arrives or learns its id.
     byId: (id: number) => Object.values(h.s.buffers).find((b: any) => b.id === id) ?? null,
     activate: h.activate,
+    // As on the real store: drop the visit, then clear the active pointer.
+    leaveActive: () => h.s.networks.clearActive(),
   }),
   bufferKey: (networkId: number | null, target: string) =>
     networkId == null ? target : `${networkId}::${target}`,
