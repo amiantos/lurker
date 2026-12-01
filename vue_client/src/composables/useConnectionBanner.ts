@@ -20,7 +20,7 @@ const online = ref(true);
 const visible = ref(true);
 const shown = ref(false);
 // What it last said, kept through the exit so the words don't go before the
-// capsule does.
+// box does.
 const lastTrouble = ref<ConnectionTrouble>('connecting');
 let grace: ReturnType<typeof setTimeout> | null = null;
 let scope: EffectScope | null = null;
@@ -53,14 +53,14 @@ function start(): void {
       if (!auth.user) return null;
       // Time off screen doesn't count. A socket the OS killed in the
       // background is replaced the moment the page is back (useSocket), and
-      // that reconnect gets a grace of its own rather than a capsule that ran
+      // that reconnect gets a grace of its own rather than a box that ran
       // out its grace while nobody was looking.
       if (!visible.value) return null;
       if (!online.value) return 'offline';
       return everConnected.value ? 'reconnecting' : 'connecting';
     });
     // Keyed on "should it be up at all": a change of words while the grace
-    // runs must not start the grace over, and once up the capsule rewords in
+    // runs must not start the grace over, and once up the box rewords in
     // place.
     watch(
       trouble,

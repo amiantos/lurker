@@ -3,7 +3,7 @@
 
 // @vitest-environment happy-dom
 
-// The capsule that names a dropped link, and the grace that keeps it from
+// The box that names a dropped link, and the grace that keeps it from
 // flashing on every page load and app switch.
 
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
@@ -36,7 +36,7 @@ function banner(): VueWrapper {
   });
   return wrapper;
 }
-const words = (w: VueWrapper) => (w.find('.capsule').exists() ? w.find('.capsule').text() : null);
+const words = (w: VueWrapper) => (w.find('.box').exists() ? w.find('.box').text() : null);
 
 function setHidden(value: boolean): void {
   hidden = value;
@@ -119,7 +119,7 @@ describe('ConnectionBanner', () => {
     setOnline(false);
     await vi.advanceTimersByTimeAsync(600);
     expect(words(w)).toBe('No internet connection');
-    expect(w.find('.capsule').classes()).toContain('offline');
+    expect(w.find('.box').classes()).toContain('offline');
     // Back online, still no socket: reworded in place, no second grace.
     setOnline(true);
     await nextTick();

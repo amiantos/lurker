@@ -4,18 +4,19 @@
 -->
 
 <!--
-  Says, in words, when the link to the lurker service is down: a capsule that
+  Says, in words, when the link to the lurker service is down: a small box that
   drops in over the top of the messages. The apps' ConnectionBanner, with their
-  words and their grace (useConnectionBanner decides when).
+  words and their grace (useConnectionBanner decides when), drawn as this
+  client draws its floating boxes.
 
   It takes no room and no touches: the slot has no height and the messages
-  scroll under the capsule.
+  scroll under the box.
 -->
 
 <template>
   <div class="connection-banner" role="status">
     <Transition name="drop">
-      <div v-if="shown" class="capsule" :class="trouble">
+      <div v-if="shown" class="box" :class="trouble">
         <span class="dot" aria-hidden="true"></span>
         {{ WORDS[trouble] }}
       </div>
@@ -46,19 +47,20 @@ const { shown, trouble } = useConnectionBanner();
   z-index: var(--z-raised);
   pointer-events: none;
 }
-/* A flex item, not an absolutely placed box, so it can be as wide as the
-   screen less the padding and wrap past that: at a large font size on a narrow
-   phone the longest words don't fit on a line. */
-.capsule {
+/* The card the message hover bar and the toasts are: background, border,
+   drop shadow, square corners. A flex item, not absolutely placed, so it can
+   be as wide as the screen less the padding and wrap past that: at a large
+   font size on a narrow phone the longest words don't fit on a line. */
+.box {
   display: flex;
   align-items: center;
   gap: var(--space-4);
   max-width: 100%;
   margin-top: var(--space-4);
   padding: var(--space-3) var(--space-6);
-  background: var(--popup-bg);
+  background: var(--bg);
   border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   box-shadow: var(--shadow-popover);
   color: var(--fg);
   text-align: center;
@@ -70,7 +72,7 @@ const { shown, trouble } = useConnectionBanner();
   border-radius: var(--radius-pill);
   background: var(--warn);
 }
-.capsule.offline .dot {
+.box.offline .dot {
   background: var(--bad);
 }
 .drop-enter-active,
