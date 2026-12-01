@@ -283,9 +283,96 @@ function armLivenessProbe(): void {
   livenessProbeTimer = setTimeout(() => {
     livenessProbeTimer = null;
     if (socket === probed && socket.readyState === WebSocket.OPEN && lastMessageAt < sentAt) {
-      socket.close();
+      abandonDeadSocket();
     }
   }, LIVENESS_PROBE_TIMEOUT_MS);
+}
+
+// Drop the current socket and everything tied to it, without waiting for it to
+// close. Its listeners are detached first, so a late 'close' (the browser keeps a
+// socket on a dead link in CLOSING for tens of seconds) can't run against a
+// replacement. Shared by the close handler, the liveness probe and open(), so
+// they can't drift apart. Returns what the close handler decides a reconnect by.
+function retireSocket(closeSocket = true): { lostInBackground: boolean; livedMs: number } {
+  const lostInBackground = socketLostInBackground();
+  const livedMs = socketOpenedAt === null ? 0 : Date.now() - socketOpenedAt;
+  if (socketOpenedAt !== null) lastLossInBackground = lostInBackground;
+  else if (!pageHidden()) lastLossInBackground = false;
+  socketOpenedAt = null;
+  socketListeners?.abort();
+  socketListeners = null;
+  if (closeSocket) {
+    try {
+      socket?.close();
+    } catch (_) {
+      /* ignore */
+    }
+  }
+  socket = null;
+  connected.value = false;
+  clearConnectTimer();
+  // A probe armed against the socket being retired must not outlive it.
+  if (livenessProbeTimer) {
+    clearTimeout(livenessProbeTimer);
+    livenessProbeTimer = null;
+  }
+  // Anything we were waiting on is gone with the socket. Settle every pending ACK
+  // as a disconnect so callers can surface the failure now instead of waiting out
+  // the timeout.
+  failAllPendingAcks('disconnected');
+  // Same for in-flight history fetches: their responses died with the socket, and
+  // the per-buffer loadingHistory guards would otherwise wedge every future fetch
+  // for those buffers. Clearing here also makes the buffers eligible again for the
+  // hydration reconciler's reconnect refetch.
+  try {
+    useBuffersStore().failInFlightHistory();
+  } catch (_) {
+    /* store not yet initialized; nothing in flight */
+  }
+  return { lostInBackground, livedMs };
+}
+
+// The probe found the link dead. Don't wait for the closing handshake: a dead
+// link never answers it, so the reconnect would be held back for as long as the
+// browser keeps the socket in CLOSING. Retire the socket and schedule the
+// reconnect here, as the close handler would.
+function abandonDeadSocket(): void {
+  const loss = retireSocket();
+  if (useAuthStore().user) scheduleReconnect(loss);
+}
+
+// Count the socket just lost and schedule its replacement. One place for the
+// close handler and the probe, so the backoff rules are the same however the
+// loss was found.
+function scheduleReconnect({
+  lostInBackground,
+  livedMs,
+}: {
+  lostInBackground: boolean;
+  livedMs: number;
+}): void {
+  // A socket that lived a while proves the server is healthy and this was an
+  // ordinary drop — start over at the base delay. One that died young counts
+  // as a failed attempt and escalates. Decided BEFORE scheduling, since the
+  // delay is computed from the count.
+  // ...unless it was lost to the background (socketLostInBackground). Counting
+  // that as a failure is what made a user who switches apps often wait out a
+  // backoff that had climbed to 30s while they looked at the screen.
+  reconnectAttempts =
+    livedMs >= RECONNECT_STABLE_MS || lostInBackground ? 0 : reconnectAttempts + 1;
+  if (reconnectTimer) clearTimeout(reconnectTimer);
+  // Lost in the background and the page is visible again: the close is only
+  // being delivered now because the page was frozen. The user is looking at
+  // it, so reconnect at once rather than after the base delay. The handle is
+  // dropped as the timer fires: reconnectNow reads a held handle as a
+  // reconnect still wanted.
+  reconnectTimer = setTimeout(
+    () => {
+      reconnectTimer = null;
+      open();
+    },
+    lostInBackground && !pageHidden() ? 0 : nextReconnectDelay(),
+  );
 }
 
 function wsUrl(): string {
@@ -1494,6 +1581,13 @@ function handleMessage(raw: string): void {
 }
 
 function open() {
+  // A socket already CLOSING (or CLOSED, its 'close' not yet run) counts as no
+  // socket. Retire it before replacing it, so its late 'close' can't clobber the
+  // new one, and a route change can't stack a second live socket on top of it.
+  // Its close handler then never runs, and a close code it carried is not
+  // read: a session revoked in that instant is found by the replacement being
+  // refused instead.
+  if (socket && socket.readyState >= WebSocket.CLOSING) retireSocket();
   if (
     socket &&
     (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)
@@ -1563,30 +1657,10 @@ function open() {
   socket.addEventListener(
     'close',
     (ev) => {
-      connected.value = false;
-      socket = null;
-      clearConnectTimer();
-      // A probe armed against the socket that just died must not survive into
-      // the replacement's lifetime (its identity check would make firing a
-      // no-op, but a dead timer serves nobody).
-      if (livenessProbeTimer) {
-        clearTimeout(livenessProbeTimer);
-        livenessProbeTimer = null;
-      }
-      // Anything we were waiting on is gone with the socket. Settle every
-      // pending ACK as a disconnect so callers can surface the failure now
-      // instead of waiting out the timeout.
-      failAllPendingAcks('disconnected');
-      // Same for in-flight history fetches: their responses died with the
-      // socket, and the per-buffer loadingHistory guards would otherwise wedge
-      // every future fetch for those buffers (a permanently blank,
-      // un-refetchable message list). Clearing here also makes the buffers
-      // eligible again for the hydration reconciler's reconnect refetch.
-      try {
-        useBuffersStore().failInFlightHistory();
-      } catch (_) {
-        /* store not yet initialized; nothing in flight */
-      }
+      // Tears this socket down first (retireSocket), settling the ACKs and
+      // in-flight history it took with it, then decides the reconnect below.
+      // This socket already delivered 'close'; don't call close() a second time.
+      const loss = retireSocket(false);
       const auth = useAuthStore();
       // The server evicted this device: the session behind this socket was
       // revoked mid-connection by an account recovery. Reconnecting is futile —
@@ -1613,35 +1687,7 @@ function open() {
         if (!window.location.pathname.startsWith('/recover/')) window.location.assign('/');
         return;
       }
-      if (auth.user) {
-        // A socket that lived a while proves the server is healthy and this was
-        // an ordinary drop — start over at the base delay. One that died young
-        // counts as a failed attempt and escalates. Decided BEFORE scheduling,
-        // since the delay is computed from the count.
-        const livedMs = socketOpenedAt === null ? 0 : Date.now() - socketOpenedAt;
-        // ...unless it was lost to the background (socketLostInBackground).
-        // Counting that as a failure is what made a user who switches apps
-        // often wait out a backoff that had climbed to 30s while they looked
-        // at the screen.
-        const lostInBackground = socketLostInBackground();
-        if (socketOpenedAt !== null) lastLossInBackground = lostInBackground;
-        else if (!pageHidden()) lastLossInBackground = false;
-        socketOpenedAt = null;
-        reconnectAttempts =
-          livedMs >= RECONNECT_STABLE_MS || lostInBackground ? 0 : reconnectAttempts + 1;
-        // Lost in the background and the page is visible again: the close is
-        // only being delivered now because the page was frozen. The user is
-        // looking at it, so reconnect at once rather than after the base delay.
-        // The handle is dropped as the timer fires: reconnectNow reads a
-        // held handle as a reconnect still wanted.
-        reconnectTimer = setTimeout(
-          () => {
-            reconnectTimer = null;
-            open();
-          },
-          lostInBackground && !pageHidden() ? 0 : nextReconnectDelay(),
-        );
-      }
+      if (auth.user) scheduleReconnect(loss);
     },
     opts,
   );

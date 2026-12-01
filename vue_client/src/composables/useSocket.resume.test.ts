@@ -75,7 +75,14 @@ class FakeWebSocket {
   }
 }
 
-import { useSocket, resetPreviewToggleWiring, resetSocket, everConnected } from './useSocket.js';
+import {
+  useSocket,
+  resetPreviewToggleWiring,
+  resetSocket,
+  everConnected,
+  socketSend,
+  connected,
+} from './useSocket.js';
 import { useAuthStore } from '../stores/auth.js';
 
 const RouteView = defineComponent({
@@ -379,6 +386,40 @@ describe('reconnect on return to the page', () => {
     stuck.finishClose();
     await vi.advanceTimersByTimeAsync(9_000);
     expect(sockets).toHaveLength(3);
+  });
+
+  it('a socket the liveness probe finds dead is replaced without waiting for its closing handshake', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    // A history fetch is a request with a guaranteed reply, so it arms the probe.
+    socketSend({ type: 'history' });
+    // The link is dead: nothing comes back, and the browser's closing handshake
+    // never answers, so the socket sits in CLOSING.
+    ws.deferClose = true;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(ws.readyState).toBe(FakeWebSocket.CLOSING);
+    // The replacement goes out after the first backoff, not after the handshake.
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(sockets).toHaveLength(2);
+  });
+
+  // #1519: open() took a CLOSING socket for none and overwrote it with its
+  // listeners still attached, so its late close dropped the replacement and
+  // asked for a third.
+  it('a route change while a socket is closing replaces it once, and its late close changes nothing', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    ws.deferClose = true;
+    ws.close();
+    // Opening Settings or Admin mounts a view, and each one opens the socket.
+    mount(RouteView);
+    await nextTick();
+    expect(sockets).toHaveLength(2);
+    sockets[1]!.accept();
+    ws.finishClose();
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(sockets).toHaveLength(2);
+    expect(connected.value).toBe(true);
   });
 
   it('a socket already closing when the page returns reconnects at once on its close', async () => {
