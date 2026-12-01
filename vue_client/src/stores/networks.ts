@@ -231,6 +231,10 @@ export const useNetworksStore = defineStore('networks', {
     networks: [] as Network[],
     states: {} as Record<number | string, NetworkState>,
     activeKey: null as string | null,
+    // The buffer last left for no other (clearActive), until the next one is
+    // entered. The desktop shell lands back on it, having no screen without a
+    // buffer: a window widened from the phone's list (#1527).
+    leftKey: null as string | null,
     // False until the first fetchAll() resolves. Without this, an empty
     // `networks` array is ambiguous — it means both "this user has no networks"
     // and "we haven't asked yet" — and anything keying off "has no networks"
@@ -373,10 +377,11 @@ export const useNetworksStore = defineStore('networks', {
     // on every tab, this one included. With the socket down nothing is sent
     // and nothing changes: a fold the server never heard of would be gone on
     // the next load.
-    setCollapsed(id: number, collapsed: boolean) {
-      if (socketSend({ type: 'set-network-collapsed', networkId: id, collapsed })) {
-        this.applyCollapsed(id, collapsed);
-      }
+    // False when it could not be sent (the socket is down), and nothing changed.
+    setCollapsed(id: number, collapsed: boolean): boolean {
+      const sent = socketSend({ type: 'set-network-collapsed', networkId: id, collapsed });
+      if (sent) this.applyCollapsed(id, collapsed);
+      return sent;
     },
     applyCollapsed(id: number, collapsed: boolean) {
       const net = this.networks.find((n) => n.id === id);
@@ -473,12 +478,14 @@ export const useNetworksStore = defineStore('networks', {
       // The app-scoped system buffer (#355) has no network — it keys on the bare
       // sentinel target, matching the buffers store's key() helper.
       this.activeKey = networkId == null ? target : `${networkId}::${target}`;
+      this.leftKey = null;
     },
     // Leave no buffer active WITHOUT closing anything — the buffer stays in the
     // store and the list. Exists for backing out of an optimistically created
     // buffer (#744): it has no server row id, so no URL can name it, and "back
     // to the list" can only be expressed by clearing the active pointer.
     clearActive() {
+      this.leftKey = this.activeKey;
       this.activeKey = null;
     },
     // Virtual buffers (the system console) aren't tied to an IRC network.

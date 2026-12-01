@@ -28,6 +28,9 @@ vi.mock('../stores/buffers.js', () => ({
     activate: (networkId: number | null, target: string) => {
       s.networks.activeKey = networkId == null ? target : `${networkId}::${target}`;
     },
+    leaveActive: () => {
+      s.networks.activeKey = null;
+    },
   }),
   bufferKey: (networkId: number | null, target: string) =>
     networkId == null ? target : `${networkId}::${target}`,

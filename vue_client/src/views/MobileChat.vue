@@ -609,7 +609,7 @@ function goList() {
   // active pointer instead — the buffer keeps its place in the list, and the
   // URL binding normalizes whatever route we're on.
   if (activeLacksId.value) {
-    networks.clearActive();
+    buffers.leaveActive();
     return;
   }
   void router.push('/');
@@ -621,11 +621,16 @@ function goList() {
 // useBufferRoute, where `/` deliberately keeps the buffer: the desktop shell
 // is never without one on screen. On arrival only, so "Send DM" from the list,
 // which activates a buffer no route can name yet, is left alone.
+//
+// After the render ('post'): the buffer's screen comes down first, still
+// knowing its buffer, which is how the composer tells the channel you have
+// stopped typing.
 watch(
   () => route.name,
   (name) => {
     if (name === 'chat') buffers.leaveActive();
   },
+  { flush: 'post' },
 );
 
 // The members screen has its own URL now, so it can be the FIRST entry of a

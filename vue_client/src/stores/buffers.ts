@@ -1213,9 +1213,12 @@ export const useBuffersStore = defineStore('buffers', {
       // sending mark-read against the latest known id is idempotent.
       // Not with nobody at this client: a reconnect on an unattended tab
       // refetches the tail, and that is not someone reading it.
+      // Nor for a buffer left before its reply landed (the phone's list, a
+      // click elsewhere): nobody saw these lines.
+      const stillIn = useNetworksStore().activeKey === bufferKey(buf.networkId, buf.target);
       const lastMsg = buf.messages[buf.messages.length - 1];
       const lastId = lastMsg?.id ?? 0;
-      if (lastId > buf.lastReadId && isAttended()) {
+      if (lastId > buf.lastReadId && stillIn && isAttended()) {
         buf.lastReadId = lastId;
         socketSend({
           type: 'mark-read',
@@ -1734,13 +1737,15 @@ export const useBuffersStore = defineStore('buffers', {
     // What leaving a buffer drops: the divider pinned for the visit, the counts
     // (its pointer is already current: pushMessage keeps it synced while
     // focused), and a detached slice.
-    dropVisitState(key: string) {
+    dropVisitState(key: string, opts: { keepCounts?: boolean } = {}) {
       const prev = this.buffers[key];
       if (!prev) return;
       prev.dividerAfterId = null;
-      prev.unread = 0;
-      prev.highlighted = 0;
-      prev.highlightsCapped = false;
+      if (!opts.keepCounts) {
+        prev.unread = 0;
+        prev.highlighted = 0;
+        prev.highlightsCapped = false;
+      }
       // Carrying a detached slice across buffer switches gets weird fast
       // (the user can't see the detach status on a buffer they aren't
       // viewing, the live counter ticks invisibly, the next entry has
@@ -1757,7 +1762,14 @@ export const useBuffersStore = defineStore('buffers', {
       const networks = useNetworksStore();
       const key = networks.activeKey;
       if (!key) return;
-      this.dropVisitState(key);
+      // Going back is a navigation: an open still waiting for its reply must
+      // not pull you off the list when it lands, as in activate().
+      for (const id of pendingOpens.values()) clearTimeout(id);
+      pendingOpens.clear();
+      // The counts stay. They are zero while someone is reading, and what
+      // landed with nobody at the client is unread still: the badge is the
+      // only thing on the list that says so.
+      this.dropVisitState(key, { keepCounts: true });
       networks.clearActive();
     },
     // Switch to a buffer. We mark the entered buffer read on focus-IN (not

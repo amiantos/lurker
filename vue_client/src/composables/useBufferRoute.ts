@@ -213,7 +213,7 @@ export function useBufferRoute(): void {
         // it stays in the store and the list.
         const activeKey = networks.activeKey;
         const active = activeKey ? buffers.byKey(activeKey) : null;
-        if (active && active.networkId != null && active.id == null) networks.clearActive();
+        if (active && active.networkId != null && active.id == null) buffers.leaveActive();
         return;
       }
 

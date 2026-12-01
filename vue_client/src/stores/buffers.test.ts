@@ -371,6 +371,28 @@ describe('the active buffer with nobody at the client', () => {
     expect(markReads()).toEqual([12]);
   });
 
+  it('keeps the badge of lines nobody read when the buffer is left for the list', () => {
+    const { store, buf } = sittingIn();
+    setAttendedForTests(false);
+    store.pushMessage(chanLine(12));
+    buf.unread = 1; // as the server's read-state says, with nobody here
+    store.leaveActive();
+    expect(buf.unread).toBe(1);
+    expect(markReads()).toEqual([]);
+  });
+
+  it('does not mark a backlog read that lands after the buffer was left', () => {
+    const { store, buf } = sittingIn();
+    buf.pendingHistoryToken = 77;
+    store.leaveActive();
+    store.applyLatestReplace(1, '#chan', {
+      token: 77,
+      events: [chanLine(10), chanLine(11), chanLine(12)],
+    });
+    expect(markReads()).toEqual([]);
+    expect(buf.lastReadId).toBe(11);
+  });
+
   it('leaves a live line unread, under the divider', () => {
     const { store, buf } = sittingIn();
     setAttendedForTests(false);

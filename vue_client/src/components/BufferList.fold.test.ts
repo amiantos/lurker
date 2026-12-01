@@ -21,6 +21,7 @@ import { useNetworksStore } from '../stores/networks.js';
 import { useBuffersStore } from '../stores/buffers.js';
 import { useFavoritesStore } from '../stores/favorites.js';
 import { useKeyboardShortcuts } from '../composables/useKeyboardShortcuts.js';
+import { connected, socketSend } from '../composables/useSocket.js';
 import BufferList from './BufferList.vue';
 
 let wrapper: VueWrapper | null = null;
@@ -210,6 +211,20 @@ describe('BufferList with no-visit (the phone layout, #1527)', () => {
     await chevron('alpha').trigger('click');
     expect(rows()[1]).toBe('alpha:');
     expect(networks.activeKey).toBeNull();
+  });
+
+  it('still opens a folded network with the socket down, and gives way on reconnect', async () => {
+    vi.mocked(socketSend).mockReturnValue(false);
+    await chevron('beta').trigger('click');
+    expect(rows()[2]).toBe('beta: #b1 #b2');
+    expect(useNetworksStore().networkById(2)!.collapsed).toBe(true);
+
+    vi.mocked(socketSend).mockReturnValue(true);
+    connected.value = false;
+    await nextTick();
+    connected.value = true;
+    await nextTick();
+    expect(rows()[2]).toBe('beta: #b2');
   });
 
   it('stays folded when you go into it', async () => {

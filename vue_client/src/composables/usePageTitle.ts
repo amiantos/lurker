@@ -22,7 +22,7 @@ import { pageTitle } from '../lib/pageTitle.js';
 //    Admin's "← back", or by widening a window that sat on the mobile list.
 //
 // Otherwise NOT activeKey: it lingers on the last-opened buffer while the user
-// sits on the mobile buffer list (see useViewedBuffer), and a title naming a
+// sits on Settings or the phone's member list (see useViewedBuffer), and a title naming a
 // buffer that isn't on screen would be wrong. The members and thread routes
 // carry the same `:id` and so keep their buffer's title.
 //

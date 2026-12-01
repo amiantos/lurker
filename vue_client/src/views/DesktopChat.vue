@@ -744,7 +744,11 @@ watch(
   () => [networks.activeKey, route.params.id] as const,
   () => {
     if (shouldOpenSystemBufferOnLoad(networks.activeKey, route.params.id)) {
-      buffers.activate(null, SYSTEM_KEY);
+      // The buffer left for the phone's list, if this window was just widened
+      // from it (#1527); the system buffer otherwise.
+      const left = networks.leftKey ? buffers.byKey(networks.leftKey) : null;
+      if (left) buffers.activate(left.networkId, left.target);
+      else buffers.activate(null, SYSTEM_KEY);
     }
   },
   { immediate: true },

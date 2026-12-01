@@ -637,9 +637,17 @@ watch(
   },
   { immediate: true },
 );
+// Folds the phone layout made with the socket down, by network id. The verb
+// could not go out, and with no visit to open a network there its channels
+// would be out of reach until the socket came back. Held here for this list
+// only; the server's word takes over on reconnect.
+const heldFold = ref(new Map<number, boolean>());
+watch(lurkerConnected, (up) => {
+  if (up && heldFold.value.size) heldFold.value = new Map();
+});
 function isNetOpen(networkId: number): boolean {
   const collapsed = !!networks.networkById(networkId)?.collapsed;
-  if (props.noVisit) return !collapsed;
+  if (props.noVisit) return !(heldFold.value.get(networkId) ?? collapsed);
   return isNetworkOpen({
     id: networkId,
     collapsed,
@@ -650,6 +658,14 @@ function isNetOpen(networkId: number): boolean {
 // for a visit reads as open, and folding it ends the visit, which leaves the
 // header and the one buffer you are in.
 function toggleFold(net: Network): void {
+  if (props.noVisit) {
+    const fold = isNetOpen(net.id);
+    const held = new Map(heldFold.value);
+    if (networks.setCollapsed(net.id, fold)) held.delete(net.id);
+    else held.set(net.id, fold);
+    heldFold.value = held;
+    return;
+  }
   if (!isNetOpen(net.id)) {
     networks.setCollapsed(net.id, false);
     return;
@@ -1398,7 +1414,8 @@ onBeforeUnmount(() => {
     min-width: 48px;
   }
   .net:not(.system-net) .net-head.active .badge,
-  .net:not(.system-net) .net-head:focus-within .badge {
+  .net:not(.system-net) .net-head:focus-within .badge,
+  .net:not(.system-net) .net-head:hover .badge {
     visibility: visible;
   }
 }

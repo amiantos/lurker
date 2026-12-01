@@ -9,7 +9,8 @@
 //
 // Deliberately NOT networks.activeKey. activeKey only tracks the last-opened
 // buffer and lingers across route and mobile-screen changes, so it still
-// reads as "in view" while the user sits on Settings or the buffer list.
+// reads as "in view" while the user sits on Settings or the phone's member
+// list. (The phone's buffer list leaves the buffer: buffers.leaveActive.)
 // Toast suppression keys off this instead (useHighlightNotifier
 // .viewing) so a highlight in the last-opened buffer still toasts
 // while that buffer's messages aren't actually on screen.
