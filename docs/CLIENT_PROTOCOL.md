@@ -393,7 +393,7 @@ Rules that keep resume correct:
 
 - **The system buffer has a separate id sequence. Never feed its ids into your
   cursor.** Only events with `networkId != null` advance it. Getting this wrong
-  corrupts resume for every other buffer (web: `useSocket.ts:461`; iOS:
+  corrupts resume for every other buffer (web: `trackSeenId` in `useSocket.ts`; iOS:
   `LurkerStore.swift:339`).
 - Ephemeral events (§7.2) have no `id`; they never advance the cursor.
 - Per buffer, a resume gap is capped at **500** events. If the true gap is
@@ -405,18 +405,20 @@ Rules that keep resume correct:
   background/hidden periods without dropping the socket (the web client does
   this after >30 s hidden).
 - Reconnect policy is yours. References:
-  - web (`useSocket.ts`) = exponential 1→30 s with ±25 % jitter. The backoff
-    resets only for a socket that stayed open 60 s, or one lost while the page
-    was in the background; a socket that opens and drops young counts as a
-    failed attempt, which keeps an accept-then-drop loop throttled. A pending
-    retry runs at once when the page comes back on screen or the browser
-    reports the network back, and a connection attempt is given up after 10 s.
+  - web (`useSocket.ts`) = exponential with ±25 % jitter: 1 s after a healthy
+    connection drops, 2→30 s across failed attempts. The backoff resets only
+    for a socket that stayed open 60 s, or one that opened on screen and was
+    lost while the page was in the background (or within 15 s of its return).
+    A socket that opens and drops young counts as a failed attempt, one opened
+    and dropped in the background included, which keeps an accept-then-drop
+    loop throttled. While the page is on screen, a pending retry runs at once
+    when the page comes back or the browser reports the network back. A
+    connection attempt is given up after 10 s.
   - iOS = exponential 1→30 s, reset on first received frame, short-circuited
     by reachability changes.
-
-  **Signal "connected" on the first received frame, not on socket open** — a
+- **Signal "connected" on the first received frame, not on socket open** — a
   refused upgrade looks like an open-then-close to some WS APIs
-  (`LurkerClient.swift:172`).
+  (`hasEmittedOpen` in `LurkerClient.swift`).
 
 ---
 
