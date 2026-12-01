@@ -444,6 +444,24 @@ describe('reconnect on return to the page', () => {
     expect(sockets).toHaveLength(2);
   });
 
+  it('a probe that comes due while the page is frozen gives no verdict; the return asks again', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    // A history fetch, then away before its reply is handed over.
+    socketSend({ type: 'history' });
+    setHidden(true);
+    // The probe's timer runs on thaw, before the page is told it is visible.
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(sockets).toHaveLength(1);
+    setHidden(false);
+    expect(ws.sent.at(-1)).toEqual({ type: 'ping' });
+    // What was queued for the page lands now: the socket was alive all along.
+    ws.receive({ kind: 'pong' });
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(sockets).toHaveLength(1);
+    expect(connected.value).toBe(true);
+  });
+
   it('a short trip away leaves a socket that answers the ping alone', async () => {
     const ws = await signedInSocket();
     ws.accept();

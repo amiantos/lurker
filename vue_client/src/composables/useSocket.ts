@@ -279,19 +279,30 @@ let pendingProbe: { socket: WebSocket; answered: boolean } | null = null;
 // backoff the first retry can land in well under a second). The
 // close handler also clears the timer outright, so identity is a second
 // fence, not the only one.
-function armLivenessProbe(): void {
+//
+// `fresh` is a return to the page, which starts the window over: time the page
+// spent hidden or frozen is not the socket's silence, and an old probe's
+// deadline may be overdue the moment the page thaws, before its queued reply
+// has been handed over.
+function armLivenessProbe(fresh = false): void {
   if (!socket || socket.readyState !== WebSocket.OPEN) return;
-  // A probe still unanswered on this socket keeps its deadline. Starting over
-  // for each later request would let a history fetch, or a second return to
-  // the page, push the verdict on a dead socket out for as long as they kept
-  // coming, and past the grace that reads its loss as the background's.
-  if (livenessProbeTimer && pendingProbe?.socket === socket && !pendingProbe.answered) return;
+  // Otherwise a probe still unanswered on this socket keeps its deadline.
+  // Starting over for each later request would let one history fetch after
+  // another push the verdict on a dead socket out, past the grace that reads
+  // its loss as the background's.
+  if (!fresh && livenessProbeTimer && pendingProbe?.socket === socket && !pendingProbe.answered) {
+    return;
+  }
   const probe = { socket, answered: false };
   pendingProbe = probe;
   if (livenessProbeTimer) clearTimeout(livenessProbeTimer);
   livenessProbeTimer = setTimeout(() => {
     livenessProbeTimer = null;
     if (pendingProbe === probe) pendingProbe = null;
+    // No verdict from a hidden page. A thawing one runs its overdue timers
+    // before it is told it is visible, and before the frames queued for it are
+    // delivered; the return that follows asks again.
+    if (pageHidden()) return;
     if (socket === probe.socket && socket.readyState === WebSocket.OPEN && !probe.answered) {
       abandonDeadSocket();
     }
@@ -1822,7 +1833,7 @@ export function resetSocket(): void {
 // the socket to it; a longer trip sends the snapshot instead, which is the
 // same test (#1519).
 function probeSocket(): void {
-  if (send({ type: 'ping' })) armLivenessProbe();
+  if (send({ type: 'ping' })) armLivenessProbe(true);
 }
 
 function refreshSnapshot() {
@@ -1830,7 +1841,7 @@ function refreshSnapshot() {
     send({ type: 'snapshot' });
     // The socket may be a zombie after a long background stint — the snapshot
     // reply is guaranteed traffic, so treat the request as a liveness probe.
-    armLivenessProbe();
+    armLivenessProbe(true);
     return;
   }
   // Socket isn't open — pull the reconnect forward instead of waiting out the
