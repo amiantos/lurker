@@ -106,6 +106,10 @@ let socketListeners: AbortController | null = null;
 // read-only consumers (e.g. the sidebar status dot) can reflect it without
 // calling useSocket() (which would re-register the connect lifecycle).
 export const connected = ref(false);
+// Whether this session has had a connection at all: what tells "Connecting…"
+// from "Reconnecting…" (ConnectionBanner). The session's, not the page's, so
+// resetSocket clears it.
+export const everConnected = ref(false);
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 // Consecutive failed reconnect attempts, driving the backoff below. Deliberately
 // NOT reset when a socket opens — only once one has survived RECONNECT_STABLE_MS,
@@ -1511,6 +1515,7 @@ function open() {
     'open',
     () => {
       connected.value = true;
+      everConnected.value = true;
       // A new socket has been handed no member list yet; what this tab asked
       // for on the last one does not count (buffers.ensureMembers).
       resetNamesAsked();
@@ -1737,6 +1742,7 @@ export function resetSocket(): void {
     socket = null;
   }
   connected.value = false;
+  everConnected.value = false;
   // A teardown ends the session (sign-out, or an explicit reset) — whatever
   // backoff the last outage had built up shouldn't be inherited by the next
   // sign-in's first reconnect.

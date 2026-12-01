@@ -262,6 +262,8 @@
     <MemberList v-if="showMembers && hasNicklist" />
     <!-- The thread panel (#1225): a column of its own, on the grid's rows. -->
     <ThreadPanel v-if="threadRoute" />
+    <!-- Collapsing the list takes the LURKER row's status light with it. -->
+    <ConnectionBanner v-if="!showChannels" class="connection-slot" />
     <StatusBar />
     <MessageInput v-if="hasInput" ref="messageInputRef" />
 
@@ -350,6 +352,7 @@ import { useBuffersStore, type Buffer } from '../stores/buffers.js';
 import { connectionToggleFailed } from '../composables/useNetworkActions.js';
 import { SYSTEM_KEY } from '../lib/virtualBuffers.js';
 import { useSocket } from '../composables/useSocket.js';
+import ConnectionBanner from '../components/ConnectionBanner.vue';
 import { canDisconnect, useNetworksStore } from '../stores/networks.js';
 import { useChatBootstrap } from '../composables/useChatBootstrap.js';
 import { useActiveBuffer } from '../composables/useActiveBuffer.js';
@@ -1095,6 +1098,10 @@ button.topic-text:focus-visible {
    was `messages` — until the thread column (#1225) added an empty, zero-width
    cell ahead of it and the list vanished into that. */
 .chat > :deep(.message-list) {
+  grid-area: messages;
+}
+/* Over the top of the messages, not a row of its own: it has no height. */
+.chat > .connection-slot {
   grid-area: messages;
 }
 .chat > :deep(.members) {
