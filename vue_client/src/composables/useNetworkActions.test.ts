@@ -15,6 +15,7 @@ vi.mock('./useSocket.js', () => ({
 
 import { useNetworkActions } from './useNetworkActions.js';
 import { useNetworksStore } from '../stores/networks.js';
+import { useNetworkEditor } from './useNetworkEditor.js';
 import { useBuffersStore } from '../stores/buffers.js';
 
 function networkState(state: string): void {
@@ -124,5 +125,24 @@ describe('useNetworkActions serverBufferItems', () => {
       '-',
       'Hide Muted Channels',
     ]);
+  });
+
+  it('edits the network as it stands at the click, and waits for one to exist', () => {
+    const networks = useNetworksStore();
+    const edit = () =>
+      useNetworkActions()
+        .serverBufferItems(1)
+        .find((i) => i.label === 'Edit Network')!;
+    // Before the networks have loaded the menu still opens; this row waits.
+    expect(edit().disabled).toBe(true);
+
+    networks.networks = [{ id: 1, name: 'libera' }] as never;
+    const item = edit();
+    expect(item.disabled).toBe(false);
+    // Another device renames it while the menu is open: the list is replaced.
+    networks.networks = [{ id: 1, name: 'Libera.Chat' }] as never;
+    item.onClick?.();
+    expect(useNetworkEditor().editingNetwork.value?.name).toBe('Libera.Chat');
+    useNetworkEditor().close();
   });
 });
