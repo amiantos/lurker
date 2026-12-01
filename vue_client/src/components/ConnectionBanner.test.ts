@@ -9,6 +9,7 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { nextTick } from 'vue';
 import { mount, type VueWrapper } from '@vue/test-utils';
+import { createPinia, setActivePinia } from 'pinia';
 
 const socket = vi.hoisted(() => ({
   connected: { value: false },
@@ -22,9 +23,12 @@ vi.mock('../composables/useSocket.js', async () => {
 });
 
 import ConnectionBanner from './ConnectionBanner.vue';
+import { resetConnectionBanner } from '../composables/useConnectionBanner.js';
+import { useAuthStore } from '../stores/auth.js';
 
 let wrapper: VueWrapper | null = null;
 let onLine = true;
+let hidden = false;
 
 function banner(): VueWrapper {
   wrapper = mount(ConnectionBanner, {
@@ -33,6 +37,11 @@ function banner(): VueWrapper {
   return wrapper;
 }
 const words = (w: VueWrapper) => (w.find('.capsule').exists() ? w.find('.capsule').text() : null);
+
+function setHidden(value: boolean): void {
+  hidden = value;
+  document.dispatchEvent(new Event('visibilitychange'));
+}
 
 function setOnline(value: boolean): void {
   onLine = value;
@@ -45,11 +54,16 @@ describe('ConnectionBanner', () => {
     socket.connected.value = false;
     socket.everConnected.value = false;
     onLine = true;
+    hidden = false;
     Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => onLine });
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+    setActivePinia(createPinia());
+    useAuthStore().user = { id: 1, username: 'lu', role: 'user' } as never;
   });
   afterEach(() => {
     wrapper?.unmount();
     wrapper = null;
+    resetConnectionBanner();
     vi.useRealTimers();
   });
 
@@ -119,6 +133,58 @@ describe('ConnectionBanner', () => {
     setOnline(false);
     await vi.advanceTimersByTimeAsync(200);
     expect(words(w)).toBe('No internet connection');
+  });
+
+  it('time off screen does not count: a return gets a grace of its own', async () => {
+    socket.connected.value = true;
+    socket.everConnected.value = true;
+    const w = banner();
+    // An app switch; the OS kills the socket while the page is away.
+    setHidden(true);
+    socket.connected.value = false;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(words(w)).toBeNull();
+    // Back, and the reconnect lands inside the grace: never shown.
+    setHidden(false);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(words(w)).toBeNull();
+    socket.connected.value = true;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(words(w)).toBeNull();
+  });
+
+  it('a return to a link that stays down shows it after the grace', async () => {
+    socket.everConnected.value = true;
+    const w = banner();
+    await vi.advanceTimersByTimeAsync(600);
+    expect(words(w)).toBe('Reconnecting…');
+    setHidden(true);
+    await nextTick();
+    expect(words(w)).toBeNull();
+    setHidden(false);
+    await vi.advanceTimersByTimeAsync(599);
+    expect(words(w)).toBeNull();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(words(w)).toBe('Reconnecting…');
+  });
+
+  it('a screen opened during an outage shows it at once', async () => {
+    socket.everConnected.value = true;
+    const first = banner();
+    await vi.advanceTimersByTimeAsync(600);
+    expect(words(first)).toBe('Reconnecting…');
+    // Back to the list and into another buffer: a new banner, the same outage.
+    first.unmount();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(words(banner())).toBe('Reconnecting…');
+  });
+
+  it('says nothing for a signed-out session', async () => {
+    socket.everConnected.value = true;
+    useAuthStore().user = null;
+    const w = banner();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(words(w)).toBeNull();
   });
 
   it('stays quiet while connected, online or not', async () => {

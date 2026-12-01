@@ -142,8 +142,9 @@
           <EllipsisVerticalIcon />
         </button>
       </header>
-      <!-- The list screen has its dot in the bar; here nothing else says the
-           link is down. -->
+      <!-- The list screen has its dot in the bar; here and on the thread
+           screen, the other one with a composer, nothing else says the link is
+           down. -->
       <ConnectionBanner />
       <MessageList :pending-scroll-id="pendingScrollId" />
       <StatusBar compact />
@@ -180,6 +181,7 @@
           >{{ bufferLabel }} — {{ screen === 'thread' ? 'thread' : 'threads' }}</span
         >
       </header>
+      <ConnectionBanner />
       <ThreadPanel screen />
     </section>
 
