@@ -197,17 +197,39 @@ let connectTimer: ReturnType<typeof setTimeout> | null = null;
 // Such an attempt is suspect on return: the OS may have cut the page's network
 // under it (Android does, a few seconds after an app leaves the screen).
 let socketStartedHidden = false;
-// Whether the current socket opened while the page was visible, and whether the
-// page has been hidden since. Together they tell a socket the OS killed in the
-// background apart from one the server dropped — see the close handler.
+// Whether the current socket opened while the page was visible, and when the
+// page last came back on screen with it still claiming OPEN. Together they tell
+// a socket the OS killed in the background apart from one the server dropped —
+// see socketLostInBackground.
 let socketOpenedVisible = false;
-let socketHiddenSinceOpen = false;
+let socketReturnedAt: number | null = null;
+// How long after a return a close still counts as the background's doing. A
+// frozen page is handed the close the moment it thaws, but a socket whose reset
+// never reached the page still claims OPEN, and is only found dead by the
+// liveness probe the return may arm — so this must exceed
+// LIVENESS_PROBE_TIMEOUT_MS. Past it, the socket survived the trip away and a
+// close is the server's or the network's: a tab that was hidden once, hours
+// ago, must not have every later drop excused from the backoff.
+const BACKGROUND_LOSS_GRACE_MS = 15_000;
 // The last socket that had opened was lost to the background, not the server.
 // A return to the page then starts the reconnect afresh (see reconnectNow).
 let lastLossInBackground = false;
 
 function pageHidden(): boolean {
   return typeof document !== 'undefined' && document.hidden;
+}
+
+// Whether the current socket, closing now, was lost to the background rather
+// than to the server. A mobile OS cuts a backgrounded page's network within
+// seconds (Android resets every socket of an app ~6s after it leaves the
+// screen), so a socket opened in front of the user and lost while they were
+// away says nothing about the server. Only a socket that OPENED while visible
+// qualifies: one opened in the background and dropped there (the backpressure
+// reaper) is a failed attempt like any other.
+function socketLostInBackground(): boolean {
+  if (socketOpenedAt === null || !socketOpenedVisible) return false;
+  if (pageHidden()) return true;
+  return socketReturnedAt !== null && Date.now() - socketReturnedAt <= BACKGROUND_LOSS_GRACE_MS;
 }
 
 function clearConnectTimer(): void {
@@ -1495,7 +1517,7 @@ function open() {
       socketOpenedAt = Date.now();
       clearConnectTimer();
       socketOpenedVisible = !pageHidden();
-      socketHiddenSinceOpen = false;
+      socketReturnedAt = null;
       // Detached buffers won't survive a reconnect cleanly — the incoming
       // snapshot/backlog would otherwise be short-circuited by replaceBacklog's
       // detached guard, leaving the slice stale and the buffer cut off from
@@ -1590,17 +1612,11 @@ function open() {
         // counts as a failed attempt and escalates. Decided BEFORE scheduling,
         // since the delay is computed from the count.
         const livedMs = socketOpenedAt === null ? 0 : Date.now() - socketOpenedAt;
-        // ...unless the page left the screen while it was open. A mobile OS
-        // cuts a backgrounded page's network within seconds (Android resets
-        // every socket of an app ~6s after it leaves the screen), so a socket
-        // opened in front of the user and lost after they switched away says
-        // nothing about the server. Counting it as a failure is what made a
-        // user who switches apps often wait out a backoff that had climbed to
-        // 30s while they looked at the screen. Only a socket that OPENED while
-        // visible qualifies: one opened in the background and dropped there
-        // (the backpressure reaper) still escalates as before.
-        const lostInBackground =
-          socketOpenedAt !== null && socketOpenedVisible && (socketHiddenSinceOpen || pageHidden());
+        // ...unless it was lost to the background (socketLostInBackground).
+        // Counting that as a failure is what made a user who switches apps
+        // often wait out a backoff that had climbed to 30s while they looked
+        // at the screen.
+        const lostInBackground = socketLostInBackground();
         if (socketOpenedAt !== null) lastLossInBackground = lostInBackground;
         socketOpenedAt = null;
         reconnectAttempts =
@@ -1721,7 +1737,7 @@ export function resetSocket(): void {
   hiddenSince = null;
   socketStartedHidden = false;
   socketOpenedVisible = false;
-  socketHiddenSinceOpen = false;
+  socketReturnedAt = null;
   lastLossInBackground = false;
   setSeenEventCursor(0);
   failAllPendingAcks('disconnected');
@@ -1793,12 +1809,13 @@ function wireVisibility() {
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       hiddenSince = Date.now();
-      if (socket && socket.readyState === WebSocket.OPEN) socketHiddenSinceOpen = true;
       return;
     }
     const elapsed = hiddenSince ? Date.now() - hiddenSince : 0;
     hiddenSince = null;
     if (socket && socket.readyState === WebSocket.OPEN) {
+      // It may be dead already, with the close not yet delivered.
+      socketReturnedAt = Date.now();
       if (elapsed > HIDDEN_RESNAPSHOT_MS) refreshSnapshot();
       return;
     }

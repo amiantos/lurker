@@ -138,6 +138,64 @@ describe('reconnect on return to the page', () => {
     expect(sockets).toHaveLength(2);
   });
 
+  it('a close delivered just after the return reconnects at once', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    await vi.advanceTimersByTimeAsync(5_000);
+    setHidden(true);
+    // The page is frozen: the reset reaches it only once it is back on screen.
+    await vi.advanceTimersByTimeAsync(20_000);
+    setHidden(false);
+    expect(sockets).toHaveLength(1);
+    ws.drop();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sockets).toHaveLength(2);
+  });
+
+  it('a socket that survived a trip away still backs off when it drops later', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    setHidden(true);
+    setHidden(false);
+    // Back on screen for a while (but under RECONNECT_STABLE_MS): the drop is
+    // not the background's doing, so it is a failed attempt like any other.
+    await vi.advanceTimersByTimeAsync(20_000);
+    ws.drop();
+    await vi.advanceTimersByTimeAsync(1_400);
+    expect(sockets).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1_200);
+    expect(sockets).toHaveLength(2);
+  });
+
+  it('a return during a server outage keeps the backoff it has built up', async () => {
+    await signedInSocket();
+    // The tab was hidden once, long before the server started dropping.
+    sockets.at(-1)!.accept();
+    setHidden(true);
+    setHidden(false);
+    await vi.advanceTimersByTimeAsync(20_000);
+    for (let i = 0; i < 3; i++) {
+      const ws = sockets.at(-1)!;
+      if (ws.readyState !== FakeWebSocket.OPEN) ws.accept();
+      ws.drop();
+      await vi.advanceTimersByTimeAsync(11_000); // past the 2s, 4s and 8s retries
+      expect(sockets).toHaveLength(i + 2);
+    }
+    // Three failures in. A trip away pulls the next retry forward...
+    sockets.at(-1)!.accept();
+    sockets.at(-1)!.drop();
+    setHidden(true);
+    setHidden(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sockets).toHaveLength(5);
+    // ...but the one after it is still backed off: 32s capped to 30s, ±25%.
+    sockets.at(-1)!.drop();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(sockets).toHaveLength(5);
+    await vi.advanceTimersByTimeAsync(18_000);
+    expect(sockets).toHaveLength(6);
+  });
+
   it('a short trip away pulls a pending reconnect forward (it used to need > 30s hidden)', async () => {
     const ws = await signedInSocket();
     ws.accept();
