@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { describe, it, expect, beforeEach } from 'vitest';
-import { closedNetworkView, isNetworkOpen, stepVisit } from './networkFold.js';
+import { closedNetworkRows, isNetworkOpen, stepVisit } from './networkFold.js';
 
 describe('stepVisit', () => {
   const none = { open: null, last: null };
@@ -66,7 +66,7 @@ describe('isNetworkOpen', () => {
   });
 });
 
-describe('closedNetworkView', () => {
+describe('closedNetworkRows', () => {
   const buf = (target: string, unread = 0, highlighted = 0, muted = false) => ({
     target,
     unread,
@@ -74,49 +74,38 @@ describe('closedNetworkView', () => {
     muted,
   });
   type B = ReturnType<typeof buf>;
-  // The list's "full" display mode: a muted row counts highlights only and
-  // never colours as unread.
+  // The list's rule: a muted row never colours as unread.
   let active = '';
   const rules = {
-    count: (b: B) => (b.muted ? b.highlighted : b.unread),
-    countsAsUnread: (b: B) => b.unread > 0 && !b.muted,
+    isUnread: (b: B) => b.unread > 0 && !b.muted,
     isActive: (b: B) => b.target === active,
   };
   beforeEach(() => (active = ''));
-  const targets = (rows: B[]) => rows.map((r) => r.target);
+  const listed = (bufs: B[]) => closedNetworkRows(bufs, rules).map((r) => r.target);
 
-  it('lists nothing and adds nothing for a quiet network', () => {
-    const view = closedNetworkView([buf('#a'), buf('#b')], rules);
-    expect(view).toEqual({ rows: [], hiddenCount: 0, hiddenUnread: false });
+  it('lists nothing for a quiet network', () => {
+    expect(listed([buf('#a'), buf('#b')])).toEqual([]);
   });
 
-  it('rolls plain unreads up into the header', () => {
-    const view = closedNetworkView([buf('#a', 3), buf('#b', 4), buf('#c')], rules);
-    expect(targets(view.rows)).toEqual([]);
-    expect(view.hiddenCount).toBe(7);
-    expect(view.hiddenUnread).toBe(true);
+  it('lists the unread buffers (#1533)', () => {
+    expect(listed([buf('#a', 3), buf('#b'), buf('#c', 4)])).toEqual(['#a', '#c']);
   });
 
-  it('lists a highlighted buffer and leaves it out of the roll-up', () => {
-    const view = closedNetworkView([buf('#a', 3), buf('#b', 5, 1), buf('bob', 2, 2)], rules);
-    expect(targets(view.rows)).toEqual(['#b', 'bob']);
-    expect(view.hiddenCount).toBe(3);
+  it('lists a highlighted buffer', () => {
+    expect(listed([buf('#a'), buf('#b', 5, 1), buf('bob', 2, 2)])).toEqual(['#b', 'bob']);
   });
 
-  it('lists the buffer you are in, alone', () => {
+  it('lists the buffer you are in', () => {
     active = '#b';
-    const view = closedNetworkView([buf('#a', 3), buf('#b'), buf('#c')], rules);
-    expect(targets(view.rows)).toEqual(['#b']);
-    expect(view.hiddenCount).toBe(3);
+    expect(listed([buf('#a'), buf('#b'), buf('#c')])).toEqual(['#b']);
   });
 
   it('keeps the listed rows in the order given', () => {
-    const view = closedNetworkView([buf('#z', 1, 1), buf('#a', 1, 1)], rules);
-    expect(targets(view.rows)).toEqual(['#z', '#a']);
+    expect(listed([buf('#z', 1), buf('#m'), buf('#a', 1, 1)])).toEqual(['#z', '#a']);
   });
 
-  it('adds nothing for a muted channel with only plain unreads', () => {
-    const view = closedNetworkView([buf('#busy', 40, 0, true)], rules);
-    expect(view).toEqual({ rows: [], hiddenCount: 0, hiddenUnread: false });
+  it('leaves out a muted channel with only plain unreads, and lists it for a highlight', () => {
+    expect(listed([buf('#busy', 40, 0, true)])).toEqual([]);
+    expect(listed([buf('#busy', 40, 1, true)])).toEqual(['#busy']);
   });
 });

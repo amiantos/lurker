@@ -128,6 +128,17 @@ describe('BufferList folding', () => {
     expect(rows()[2]).toBe('beta:');
   });
 
+  it("lists a folded network's unread channels (#1533)", async () => {
+    const buffers = useBuffersStore();
+    buffers.buffers['2::#b1']!.unread = 3;
+    await nextTick();
+    expect(rows()[2]).toBe('beta: #b1');
+    // The count is on the row, not the header.
+    const beta = wrapper!.findAll('.net')[2]!;
+    expect(beta.find('.net-head .badge').exists()).toBe(false);
+    expect(beta.find('.net-head').classes()).not.toContain('unread');
+  });
+
   it('folds it when you go to the system buffer', async () => {
     down();
     await nextTick();

@@ -279,8 +279,9 @@
             aria-hidden="true"
           ></div>
 
-          <!-- Open: the unpinned rows. Folded: only the network's highlighted
-               rows and, if you folded it while in it, the one you are in. -->
+          <!-- Open: the unpinned rows. Folded: only the network's unread and
+               highlighted rows and, if you folded it while in it, the one you
+               are in. -->
           <ul v-if="plainRows(net.id).length" class="channels">
             <li
               v-for="buf in plainRows(net.id)"
@@ -391,7 +392,7 @@ import {
 import { dccChatPeer, isChannelTarget, isDccChatTarget } from '../../../shared/channels.js';
 import { bufferSortKey } from '../utils/bufferOrder.js';
 import {
-  closedNetworkView,
+  closedNetworkRows,
   isNetworkOpen,
   stepVisit,
   type VisitState,
@@ -682,15 +683,14 @@ function onFoldClick(net: Network, e: MouseEvent): void {
   if (e.detail > 0) (e.currentTarget as HTMLElement | null)?.blur();
 }
 // What each closed network shows, by network id. Absent = open.
-const closedViews = computed(() => {
-  const out = new Map<number, ReturnType<typeof closedNetworkView<Buffer>>>();
+const closedRows = computed(() => {
+  const out = new Map<number, Buffer[]>();
   for (const net of networks.networks) {
     if (isNetOpen(net.id)) continue;
     out.set(
       net.id,
-      closedNetworkView([...(pinnedBufsByNet[net.id] || []), ...unpinnedBufs(net.id)], {
-        count: displayCount,
-        countsAsUnread: (b) => b.unread > 0 && !isChannelMuted(b),
+      closedNetworkRows([...(pinnedBufsByNet[net.id] || []), ...unpinnedBufs(net.id)], {
+        isUnread: (b) => b.unread > 0 && !isChannelMuted(b),
         isActive: (b) => isActive(net.id, b.target),
       }),
     );
@@ -699,15 +699,11 @@ const closedViews = computed(() => {
 });
 // The rows of the plain (undraggable) list under a network's header.
 function plainRows(networkId: number): Buffer[] {
-  return closedViews.value.get(networkId)?.rows ?? unpinnedBufs(networkId);
+  return closedRows.value.get(networkId) ?? unpinnedBufs(networkId);
 }
-// The header's count: the server buffer's own, plus whatever a closed network
-// is not listing.
+// The header's count: the server buffer's own.
 function netHeadCount(networkId: number): number {
-  return (
-    countFor(serverUnread(networkId), serverHighlights(networkId)) +
-    (closedViews.value.get(networkId)?.hiddenCount ?? 0)
-  );
+  return countFor(serverUnread(networkId), serverHighlights(networkId));
 }
 
 // Mirror pins.byNetwork into a local reactive map of concrete buffer objects.
@@ -982,8 +978,7 @@ function dmTitle(buf: Buffer): string | undefined {
 function netHeadClasses(networkId: number): Record<string, boolean> {
   return {
     active: isActive(networkId, serverTarget(networkId)),
-    // A closed network's header stands in for the rows it is not listing.
-    unread: serverUnread(networkId) > 0 || !!closedViews.value.get(networkId)?.hiddenUnread,
+    unread: serverUnread(networkId) > 0,
     highlighted: serverHighlights(networkId) > 0,
   };
 }

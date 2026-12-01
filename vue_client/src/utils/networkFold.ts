@@ -56,39 +56,20 @@ export function isNetworkOpen(net: {
   return !net.collapsed;
 }
 
-export interface ClosedNetworkView<T> {
-  // Still listed under the closed header, in sidebar order: the buffer you
-  // are in, and any with a highlight (a DM's unread lines are all highlights),
-  // which stays one click away.
-  rows: T[];
-  // What the header's badge adds for everything not listed.
-  hiddenCount: number;
-  // Whether anything not listed should colour the header as unread.
-  hiddenUnread: boolean;
-}
-
-// What a closed network shows. `bufs` is its channels and DMs in sidebar
-// order, server buffer excluded. `count` and `countsAsUnread` are the list's
-// own per-row rules (display mode, mutes), so the roll-up can't disagree with
-// what the rows would have said.
-export function closedNetworkView<T extends { highlighted: number }>(
+// What a closed network still lists, in sidebar order: the buffer you are in,
+// and any with a highlight or unread lines (#1533), which stay one click away.
+// Nothing is left for the header to speak for: a row that is not listed has
+// nothing new, or is muted.
+//
+// `bufs` is its channels and DMs in sidebar order, server buffer excluded.
+// `isUnread` is the list's own per-row rule (mutes), so a folded network lists
+// exactly the rows an open one would colour.
+export function closedNetworkRows<T extends { highlighted: number }>(
   bufs: T[],
   rules: {
-    count: (buf: T) => number;
-    countsAsUnread: (buf: T) => boolean;
+    isUnread: (buf: T) => boolean;
     isActive: (buf: T) => boolean;
   },
-): ClosedNetworkView<T> {
-  const rows: T[] = [];
-  let hiddenCount = 0;
-  let hiddenUnread = false;
-  for (const buf of bufs) {
-    if (buf.highlighted > 0 || rules.isActive(buf)) {
-      rows.push(buf);
-      continue;
-    }
-    hiddenCount += rules.count(buf);
-    if (rules.countsAsUnread(buf)) hiddenUnread = true;
-  }
-  return { rows, hiddenCount, hiddenUnread };
+): T[] {
+  return bufs.filter((buf) => buf.highlighted > 0 || rules.isUnread(buf) || rules.isActive(buf));
 }
