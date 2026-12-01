@@ -236,6 +236,7 @@ const sorted = computed(() => {
 
 <style scoped>
 .members {
+  background: var(--member-bg);
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -338,6 +339,6 @@ li.mode-voice .prefix {
    and the prefix mode colors so the whole row reads as inert. */
 li.away .nick,
 li.away .prefix {
-  color: var(--fg-muted) !important;
+  color: var(--member-away) !important;
 }
 </style>

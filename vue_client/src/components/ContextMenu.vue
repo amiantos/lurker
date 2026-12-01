@@ -202,7 +202,7 @@ onBeforeUnmount(() => {
      floating surface. The vertical padding gives the list breathing room above
      the first row and below the last; the small horizontal padding insets the
      rounded item-hover chips from the card edge (Slack-style roomy menu). */
-  background: var(--bg);
+  background: var(--popup-bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   box-shadow: var(--shadow-popover);

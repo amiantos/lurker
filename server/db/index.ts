@@ -29,6 +29,7 @@ import {
   withCurrentSettingKeys,
 } from '../../shared/settingsRenames.js';
 import { foldBufferCase } from './foldBufferCase.js';
+import { unthemeFontRendering } from './unthemeFontRendering.js';
 import {
   normalizeMessagesBufferIds,
   messagesBackfillDone,
@@ -1874,7 +1875,7 @@ ensureColumn('push_subscriptions', 'transport', "TEXT NOT NULL DEFAULT 'webpush'
 // Schema versioning lets us retire one-shot recovery blocks once every
 // production DB has run through them. Bump SCHEMA_VERSION when adding a new
 // recovery block, and delete blocks for versions far enough in the past.
-const SCHEMA_VERSION = 29;
+const SCHEMA_VERSION = 30;
 const schemaVersionRow = db
   .prepare(`SELECT value FROM app_meta WHERE key = 'schema_version'`)
   .get() as { value: string } | undefined;
@@ -3441,6 +3442,18 @@ db.exec('CREATE INDEX IF NOT EXISTS idx_dcc_transfers_file ON dcc_transfers(file
 if (schemaVersion < 29) {
   const gone = db.prepare('DELETE FROM instance_network WHERE enabled = 0').run().changes;
   if (gone > 0) console.log(`[db] removed ${gone} instance network(s) that were not offered`);
+}
+
+// v30: font size, weight and smoothing are no longer part of a theme. Each
+// user's active theme hands them to the user's own settings, then they leave
+// every saved theme. See db/unthemeFontRendering.ts.
+if (schemaVersion < 30) {
+  const { lifted, themes } = unthemeFontRendering(db);
+  if (lifted > 0 || themes > 0) {
+    console.log(
+      `[db] font size, weight and smoothing left ${themes} saved theme(s); ${lifted} value(s) kept as settings`,
+    );
+  }
 }
 
 // Issue #510: seed the uploader data model — instance x0/catbox rows +

@@ -671,6 +671,7 @@ useChatBootstrap({ onJump: onJumpToMessage });
 /* Header bar (top of every screen). Uses the same accent + border colors as
    the desktop sidebar so the two layouts feel like one app. */
 .bar {
+  background: var(--header-bg);
   display: flex;
   align-items: center;
   gap: var(--space-4);
@@ -830,6 +831,7 @@ useChatBootstrap({ onJump: onJumpToMessage });
 /* The wrap is the flex child that takes the rest of the list screen; the
    inner BufferList's own `flex: 1; overflow: auto` handles its scroll. */
 .bufferlist-wrap {
+  background: var(--buffer-bg);
   flex: 1;
   min-height: 0;
   display: flex;

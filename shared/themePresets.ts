@@ -54,6 +54,18 @@ export const THEME_POINTER_KEYS: readonly string[] = Object.freeze([
   'look.theme.dark',
 ]);
 
+// Settings a theme used to snapshot and no longer does (2.8.1): how big, heavy
+// and smoothed the text is belongs to the reader, not to a look. A theme
+// written before then still names them, in a file, an account export or an
+// old tab's POST, so they are passed over where a theme is read instead of
+// refused as "not a themed setting".
+export const FORMERLY_THEMED_KEYS: readonly string[] = Object.freeze([
+  'look.font.size',
+  'look.font.size.mobile',
+  'look.font.weight',
+  'look.font.smoothing_macos',
+]);
+
 export function normalizeThemeName(raw: string): string {
   return raw.trim();
 }
@@ -96,6 +108,8 @@ export function themeNameError(raw: string): string {
 // Hues Monokai Pro Light does NOT define — the extended nick spread and the
 // mIRC slots that borrow from it — keep the OKLCH mapping the iOS client uses
 // (lurker-ios NickColor.swift: dark hue preserved, lightness remapped, ≥3:1).
+// One of them, #409ba9, came out at 2.98:1 on this background and was taken
+// down to #3e96a4 (3.16:1), same hue; the apps carry the same value.
 const LIGHT_OVERRIDES: Record<string, SettingValue> = {
   'look.color.bg': '#faf4f2',
   'look.color.bg_soft': '#ede7e5',
@@ -132,7 +146,7 @@ const LIGHT_OVERRIDES: Record<string, SettingValue> = {
     '#c12d5b',
     '#b66621',
     '#759247',
-    '#409ba9',
+    '#3e96a4',
     '#7767bd',
     '#4268c5',
     '#3163c0',
@@ -160,7 +174,7 @@ const LIGHT_OVERRIDES: Record<string, SettingValue> = {
     '#cc7a0a', // 8  yellow (official)
     '#688f2d', // 9  lime
     '#1c8ca8', // 10 teal (official)
-    '#409ba9', // 11 cyan
+    '#3e96a4', // 11 cyan
     '#4268c5', // 12 blue
     '#c12d5b', // 13 magenta
     '#7f7f7f', // 14 gray       — mIRC's own grey

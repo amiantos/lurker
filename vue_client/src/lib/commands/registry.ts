@@ -565,6 +565,11 @@ export const COMMANDS = [
         [kw('use'), choice(['light', 'dark']), arg('name', 'theme', { rest: true })],
         'the theme for system light or dark',
       ),
+      form(
+        [kw('export'), arg('name', 'theme', { optional: true, rest: true })],
+        'save one as a file; no name is the current look',
+      ),
+      form([kw('import')], 'add a theme from a file'),
     ],
     notes: [
       'e.g. /theme apply light   ·   /theme save My Theme   ·   /theme use dark Ocean',

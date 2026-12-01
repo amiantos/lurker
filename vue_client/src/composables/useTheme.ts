@@ -6,38 +6,13 @@ import { useSettingsStore } from '../stores/settings.js';
 import { useViewport } from './useViewport.js';
 import { parseComputedRgb, parseHex } from '../lib/color.js';
 import { bumpThemeEpoch } from '../lib/cssColor.js';
+import { fontStack } from '../../../shared/fontStack.js';
+import { COLOR_VARS } from '../../../shared/themeColorVars.js';
 
-// Maps each settings key to the CSS custom property it controls. Anything in
-// here is live-rewritten on :root whenever the settings store changes, so the
-// whole UI re-themes immediately when the user edits a key in Settings.
-export const COLOR_VARS: Record<string, string> = {
-  'look.color.bg': '--bg',
-  'look.color.bg_soft': '--bg-soft',
-  'look.color.fg': '--fg',
-  'look.color.fg_muted': '--fg-muted',
-  'look.color.accent': '--accent',
-  'look.color.link': '--link',
-  'look.color.good': '--good',
-  'look.color.warn': '--warn',
-  'look.color.bad': '--bad',
-  'look.color.border': '--border',
-  'look.color.message.alt_bg': '--alt-bg',
-  'look.color.message.alt_fg': '--alt-fg',
-  // Empty by default, and setProperty('') removes the variable, so the rule
-  // that reads it falls back to the row's own colour.
-  'look.color.message.self_fg': '--self-fg',
-  'look.color.buffer.unread': '--buffer-unread',
-  'look.color.buffer.highlight': '--buffer-highlight',
-  'look.color.buffer.header': '--buffer-header',
-  'look.color.buffer.name': '--buffer-name',
-  'look.color.buffer.muted': '--buffer-muted',
-  'look.color.buffer.offline': '--buffer-offline',
-  'look.color.member.owner': '--member-owner',
-  'look.color.member.admin': '--member-admin',
-  'look.color.member.op': '--member-op',
-  'look.color.member.halfop': '--member-halfop',
-  'look.color.member.voice': '--member-voice',
-};
+// The map from settings key to custom property lives in shared/, where the
+// theme file's validation reads it too. Re-exported: this is where the client
+// has always found it.
+export { COLOR_VARS };
 
 let installed = false;
 
@@ -84,7 +59,19 @@ export function useTheme(): void {
     for (const [key, cssVar] of Object.entries(COLOR_VARS)) {
       root.style.setProperty(cssVar, String(settings.effective(key)));
     }
-    root.style.setProperty('--mono', String(settings.effective('look.font.family')));
+    // The browser's own selection colours cannot be written as a value, so
+    // the ::selection rule exists only while a theme sets one of ours.
+    root.classList.toggle(
+      'custom-selection',
+      !!String(settings.effective('look.color.selection_bg') ?? '').trim() ||
+        !!String(settings.effective('look.color.selection_fg') ?? '').trim(),
+    );
+    // Named for what it was when the UI could only be monospace; it is the
+    // UI font, whatever kind the base style picks.
+    root.style.setProperty(
+      '--mono',
+      fontStack(settings.effective('look.font.family'), settings.effective('look.font.base')),
+    );
     // Mobile gets its own size so a large desktop setting (and the large icons
     // that come with it) doesn't have to follow you onto a phone. The viewport
     // breakpoint flips live, so resizing across it re-applies the right value.

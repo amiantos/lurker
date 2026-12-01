@@ -28,6 +28,29 @@
   --buffer-muted: var(--fg-muted);
   --buffer-offline: var(--fg-muted);
 
+  /* Panel backgrounds and the two message colors with settings of their own
+     (look.color.*.bg, look.color.message.time, look.color.scrollbar). Each is
+     the color the panel used before it had a setting. --highlight-bg is left
+     unset on purpose: the highlight rule's fallback is the built-in tint. */
+  --buffer-bg: var(--bg);
+  --buffer-accent: var(--accent);
+  --buffer-border: var(--border);
+  --buffer-connected: var(--good);
+  --buffer-connecting: var(--warn);
+  --buffer-disconnected: var(--bad);
+  --buffer-selected-bg: var(--bg-soft);
+  --header-bg: var(--bg);
+  --composer-bg: var(--bg);
+  --member-bg: var(--bg);
+  --member-away: var(--fg-muted);
+  --header-fg: var(--fg-muted);
+  --composer-fg: var(--fg);
+  --popup-bg: var(--bg);
+  --unread-marker: var(--warn);
+  --date-marker: var(--fg-muted);
+  --time-fg: var(--fg-muted);
+  --scrollbar: var(--bg-soft);
+
   /* Member-list mode prefix colors */
   --member-owner: #ed6c89;
   --member-admin: #fc9867;
@@ -614,14 +637,14 @@ textarea::placeholder {
   background: transparent;
 }
 *::-webkit-scrollbar-thumb {
-  background: var(--bg-soft);
+  background: var(--scrollbar);
   border: 2px solid var(--bg);
 }
 *::-webkit-scrollbar-thumb:hover {
   background: var(--fg-muted);
 }
 * {
-  scrollbar-color: var(--bg-soft) transparent;
+  scrollbar-color: var(--scrollbar) transparent;
   scrollbar-width: thin;
 }
 
@@ -643,4 +666,13 @@ textarea::placeholder {
   flex: 1 1 auto;
   min-height: 0;
   height: auto;
+}
+
+/* Selected text in a theme's own colours (look.color.selection_bg / _fg).
+   Only while one is set (useTheme toggles the class): the browser's default
+   selection is not a colour a rule can restate, so with neither set there is
+   no rule. One set alone takes the system's colour for the other. */
+:root.custom-selection ::selection {
+  background: var(--selection-bg, Highlight);
+  color: var(--selection-fg, HighlightText);
 }

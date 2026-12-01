@@ -26,14 +26,30 @@ setting.)
 
 ## Color (themeable)
 
-| Token                                  | Role                                       |
-| -------------------------------------- | ------------------------------------------ |
-| `--bg`, `--bg-soft`                    | page background, raised surfaces           |
-| `--fg`, `--fg-muted`                   | primary text, secondary/de-emphasized text |
-| `--accent`                             | links, focus, primary highlight            |
-| `--good`, `--warn`, `--bad`            | success / warning / error                  |
-| `--border`                             | hairline borders                           |
-| `--member-owner/admin/op/halfop/voice` | IRC member-list mode colors                |
+| Token                                  | Role                                                                                                                            |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `--bg`, `--bg-soft`                    | page background, raised surfaces                                                                                                |
+| `--fg`, `--fg-muted`                   | primary text, secondary/de-emphasized text                                                                                      |
+| `--accent`                             | links, focus, primary highlight                                                                                                 |
+| `--good`, `--warn`, `--bad`            | success / warning / error                                                                                                       |
+| `--border`                             | hairline borders                                                                                                                |
+| `--member-owner/admin/op/halfop/voice` | IRC member-list mode colors                                                                                                     |
+| `--buffer-bg`, `--buffer-selected-bg`  | buffer list background, its open/hovered row                                                                                    |
+| `--header-bg`, `--composer-bg`         | the bar above the messages, the status line and input below                                                                     |
+| `--member-bg`                          | member list background                                                                                                          |
+| `--time-fg`                            | message timestamps                                                                                                              |
+| `--highlight-bg`                       | a row that mentions you; unset = a tint of `--warn`                                                                             |
+| `--embed-bg`, `--scrollbar`            | link preview cards, scrollbar thumb                                                                                             |
+| `--header-fg`, `--composer-fg`         | topic text in the top bar, text typed in the input                                                                              |
+| `--popup-bg`                           | menus, dialogs, pickers, toasts                                                                                                 |
+| `--member-away`                        | an away member in the member list                                                                                               |
+| `--unread-marker`, `--date-marker`     | the unread line, the date and other dividers                                                                                    |
+| `--highlight-fg`                       | text of a row that mentions you; unset = ordinary text                                                                          |
+| `--event-*`                            | one kind of event line (join, part, kick, nick, mode, topic, other, action, notice, error, system); unset = the built-in colors |
+| `--selection-bg`, `--selection-fg`     | selected text; unset = the browser's own                                                                                        |
+
+A panel background defaults to the color the panel used before it had a token,
+so use the panel's own token for anything that sits on it, not `--bg`.
 
 **Hierarchy is expressed with color and weight, never font size.** There is one
 font size across the whole UI. To make text recede, use `color: var(--fg-muted)`;

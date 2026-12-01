@@ -132,7 +132,10 @@ describe('BufferList row states', () => {
     const order = [
       '.channels li .label {\n  color: var(--buffer-name);',
       '.channels li.muted .label {\n  color: var(--buffer-muted);',
-      '.channels li.peer-away .label {\n  color: var(--fg-muted);',
+      // The list's own muted colour, not the chat's: the list can have a
+      // background of its own (look.color.buffer.bg) that --fg-muted was not
+      // chosen for.
+      '.channels li.peer-away .label {\n  color: var(--buffer-muted);',
       // A not-joined channel, an offline DM peer and a closed DCC chat: one
       // rule, one colour.
       '.channels li.not-joined .label,\n.channels li.peer-offline .label,\n.channels li.dcc-closed .label {\n  color: var(--buffer-offline);\n  font-style: italic;',

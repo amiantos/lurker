@@ -56,17 +56,17 @@ describe('update', () => {
   it('KEEPS a themed key written at its registry default', () => {
     // Themed keys fall back to the active theme, not the registry default, so
     // "set it to the default value" is a real override and must persist.
-    const res = settingsService.update(user.id, { 'look.font.size': 14 });
-    expect(res.ok && res.values['look.font.size']).toBe(14);
-    settingsService.reset(user.id, 'look.font.size');
+    const res = settingsService.update(user.id, { 'look.color.bg': '#212022' });
+    expect(res.ok && res.values['look.color.bg']).toBe('#212022');
+    settingsService.reset(user.id, 'look.color.bg');
   });
 
   it('deletes keys named in resets, atomically with changes', () => {
-    settingsService.update(user.id, { 'look.font.size': 20 });
+    settingsService.update(user.id, { 'look.color.accent': '#ff00ff' });
     const res = settingsService.update(user.id, { 'look.theme.active': 'light' }, [
-      'look.font.size',
+      'look.color.accent',
     ]);
-    expect(res.ok && res.values['look.font.size']).toBeUndefined();
+    expect(res.ok && res.values['look.color.accent']).toBeUndefined();
     expect(res.ok && res.values['look.theme.active']).toBe('light');
     settingsService.reset(user.id, 'look.theme.active');
   });

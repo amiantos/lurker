@@ -4,6 +4,7 @@
 import { EventEmitter } from 'events';
 import type { SettingValue } from '../../shared/settingsRegistry.js';
 import { currentSettingKey, currentSettingWrite } from '../../shared/settingsRenames.js';
+import { FORMERLY_THEMED_KEYS, THEME_POINTER_KEYS } from '../../shared/themePresets.js';
 import { validate, getOption } from './settingsRegistry.js';
 import { setUserSetting, deleteUserSetting, getUserSettings } from '../db/settings.js';
 
@@ -110,6 +111,16 @@ class SettingsService extends EventEmitter {
     // A client from before a rename (shared/settingsRenames.ts) still writes
     // the old key or value; it lands under the current one.
     resets = resets.map(currentSettingKey);
+    // A client from before font size, weight and smoothing left themes (a tab
+    // open across the upgrade, an app that has not caught up) applies a theme
+    // by pointing at it and resetting every key IT thinks is themed, those
+    // four included. They are the user's own now, with no theme under them, so
+    // that reset would drop the text to the defaults. Applying a theme is the
+    // one request that both moves a pointer and resets; there they are left
+    // alone. A reset of them on its own still works.
+    if (Object.keys(changes).some((key) => THEME_POINTER_KEYS.includes(currentSettingKey(key)))) {
+      resets = resets.filter((key) => !FORMERLY_THEMED_KEYS.includes(key));
+    }
     const validated: Record<string, SettingValue> = {};
     for (const [sentKey, sent] of Object.entries(changes)) {
       const [key, raw] = currentSettingWrite(sentKey, sent);

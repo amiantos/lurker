@@ -17,11 +17,12 @@
 <template>
   <h3 id="themes" class="subhead" data-setting-group="themes">Themes</h3>
   <p class="section-desc">
-    A theme is a snapshot of the fonts, colors and modern-layout spacing below. Changes you make
-    after applying one sit on top of it and can be saved as a new theme. Also managed with
-    <code>/theme</code>.
+    A theme is a snapshot of the font, colors and modern-layout spacing below. Changes you make
+    after applying one sit on top of it and can be saved as a new theme. A theme can be exported to
+    a file and imported from one. Also managed with <code>/theme</code>.
   </p>
   <p v-if="error" class="error inline">{{ error }}</p>
+  <p v-else-if="notice" class="muted small">{{ notice }}</p>
 
   <ul class="device-list">
     <li v-for="t in themes.all" :key="t.id" class="device">
@@ -43,6 +44,9 @@
                ways back would be /theme apply or resetting keys one by one. -->
           <button :disabled="busy" @click="apply(t)">Discard changes</button>
         </template>
+        <button :disabled="busy" title="Save this theme as a file" @click="exportTheme(t)">
+          Export
+        </button>
         <button v-if="!t.builtin" class="bad" :disabled="busy" @click="remove(t)">Delete</button>
       </span>
     </li>
@@ -59,6 +63,14 @@
       @keydown.enter.prevent="onNameEnter"
     />
     <button :disabled="busy || !newName.trim()" @click="saveNew">Save theme</button>
+    <button :disabled="busy" @click="importInputEl?.click()">Import theme…</button>
+    <input
+      ref="importInputEl"
+      type="file"
+      accept=".json,application/json"
+      class="file-hidden"
+      @change="onImportFile"
+    />
   </div>
 
   <div class="theme-mode">
@@ -109,12 +121,20 @@ import { useThemesStore } from '../../stores/themes.js';
 import { prefersDark } from '../../utils/prefersDark.js';
 import { THEME_NAME_MAX, themeNameError } from '../../../../shared/themePresets.js';
 import type { ThemePreset } from '../../../../shared/themePresets.js';
+import {
+  THEME_FILE_MAX_BYTES,
+  droppedSettingsNote,
+  themeNameFromFileName,
+} from '../../../../shared/themeFile.js';
 import { isImeKey, useImeSafeInput } from '../../composables/useImeSafeInput.js';
 
 const settings = useSettingsStore();
 const themes = useThemesStore();
 
 const error = ref('');
+// What the last import did. An import changes nothing on screen, so it says so.
+const notice = ref('');
+const importInputEl = ref<HTMLInputElement | null>(null);
 const busy = ref(false);
 const newName = ref('');
 const onNameInput = useImeSafeInput(newName);
@@ -144,6 +164,7 @@ async function run(fn: () => Promise<void>) {
   // and the loser paints a spurious "already exists" error over a good save.
   if (busy.value) return;
   error.value = '';
+  notice.value = '';
   busy.value = true;
   try {
     await fn();
@@ -196,6 +217,31 @@ function saveNew() {
   });
 }
 
+// The theme as saved. The current look, edits included, is `/theme export`.
+function exportTheme(t: ThemePreset) {
+  error.value = '';
+  const { file, problem } = themes.exportTheme(t);
+  notice.value = problem ? `Saved ${file}. It will not import as it is: ${problem}` : '';
+}
+
+function onImportFile(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  void run(async () => {
+    // Refused by size before it is read: a wrong file must not freeze the tab.
+    if (file.size > THEME_FILE_MAX_BYTES) throw new Error('that file is too large to be a theme');
+    const { theme, dropped } = await themes.importTheme(
+      await file.text(),
+      themeNameFromFileName(file.name),
+    );
+    notice.value =
+      `Imported ${theme.name}. Apply it to use it.` +
+      (dropped.length ? ` ${droppedSettingsNote(dropped.length)}` : '');
+  });
+}
+
 function remove(t: ThemePreset) {
   const active = t.id === themes.activeThemeId;
   // The dangling pointer resets to ITS default, which is per-slot: in system
@@ -237,6 +283,9 @@ function remove(t: ThemePreset) {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm, 4px);
   padding: 4px 8px;
+}
+.file-hidden {
+  display: none;
 }
 .theme-mode {
   margin-top: 14px;

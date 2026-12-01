@@ -260,7 +260,7 @@ onBeforeUnmount(detachDesktop);
   flex-direction: column;
   gap: var(--space-4);
   padding: var(--space-6);
-  background: var(--bg);
+  background: var(--popup-bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   box-shadow: var(--shadow-popover);

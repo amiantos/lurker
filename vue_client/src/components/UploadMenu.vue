@@ -239,7 +239,7 @@ onBeforeUnmount(() => {
   position: absolute;
   right: var(--space-6);
   bottom: var(--space-3);
-  background: var(--bg);
+  background: var(--popup-bg);
   border: 1px solid var(--border);
   padding: var(--space-3);
   display: flex;

@@ -28,8 +28,7 @@
           v-if="systemHighlights > 0 && showHighlightBadge"
           class="badge highlight"
           title="unread"
-          >●</span
-        >
+        ></span>
         <span v-if="systemUnread > 0" class="badge">{{ unreadLabel(systemUnread) }}</span>
         <div class="net-actions">
           <button
@@ -134,8 +133,7 @@
                   v-if="row.buf.highlighted > 0 && showHighlightBadge"
                   class="badge highlight"
                   :title="`${row.buf.highlighted} highlight${row.buf.highlighted === 1 ? '' : 's'}`"
-                  >●</span
-                >
+                ></span>
                 <span v-if="displayCount(row.buf) > 0" class="badge">{{
                   unreadLabel(displayCount(row.buf))
                 }}</span>
@@ -170,8 +168,7 @@
               v-if="serverHighlights(net.id) > 0 && showHighlightBadge"
               class="badge highlight"
               :title="`${serverHighlights(net.id)} highlight${serverHighlights(net.id) === 1 ? '' : 's'}`"
-              >●</span
-            >
+            ></span>
             <span v-if="netHeadCount(net.id) > 0" class="badge">{{
               unreadLabel(netHeadCount(net.id))
             }}</span>
@@ -253,8 +250,7 @@
                   v-if="buf.highlighted > 0 && showHighlightBadge"
                   class="badge highlight"
                   :title="`${buf.highlighted} highlight${buf.highlighted === 1 ? '' : 's'}`"
-                  >●</span
-                >
+                ></span>
                 <span v-if="displayCount(buf) > 0" class="badge">{{
                   unreadLabel(displayCount(buf))
                 }}</span>
@@ -306,8 +302,7 @@
                 v-if="buf.highlighted > 0 && showHighlightBadge"
                 class="badge highlight"
                 :title="`${buf.highlighted} highlight${buf.highlighted === 1 ? '' : 's'}`"
-                >●</span
-              >
+              ></span>
               <span v-if="displayCount(buf) > 0" class="badge">{{
                 unreadLabel(displayCount(buf))
               }}</span>
@@ -1200,7 +1195,11 @@ onBeforeUnmount(() => {
   left: 0;
   right: 0;
   height: 3px;
-  background: var(--buffer-unread);
+  /* The list's accent, with its counts and icons: this is a control, not a
+     row. It was the unread ROW colour, which is the colour of a name; a theme
+     whose unread names are white got a white bar. The highlight variant below
+     keeps the highlight colour, which is what tells the two apart. */
+  background: var(--buffer-accent);
 }
 .unread-edge.top::before {
   top: 0;
@@ -1225,7 +1224,7 @@ onBeforeUnmount(() => {
   padding: var(--space-2) 0 var(--space-3);
 }
 .net + .net {
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--buffer-border);
   margin-top: var(--space-2);
 }
 /* A network showing only its header (folded, or one with no
@@ -1243,8 +1242,8 @@ onBeforeUnmount(() => {
    divider. (#355) */
 .system-net {
   padding: 0;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg);
+  border-bottom: 1px solid var(--buffer-border);
+  background: var(--buffer-bg);
 }
 .system-net .net-head {
   padding-block: var(--space-4);
@@ -1260,7 +1259,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-2) var(--space-5);
-  color: var(--fg-muted);
+  color: var(--buffer-muted);
   text-transform: uppercase;
   letter-spacing: 0.04em;
   cursor: pointer;
@@ -1278,7 +1277,7 @@ onBeforeUnmount(() => {
    single-network instances. The label's own ellipsis clips it on overflow. */
 .net-hint {
   /* One font size across the UI: the hint demotes itself with color alone. */
-  color: var(--fg-muted);
+  color: var(--buffer-muted);
   margin-inline-start: var(--space-2);
 }
 /* Gate :hover behind (hover: hover) so iPad-in-desktop-layout (width > 768px,
@@ -1287,12 +1286,12 @@ onBeforeUnmount(() => {
    issue #11. */
 @media (hover: hover) {
   .net-head:hover {
-    background: var(--bg-soft);
+    background: var(--buffer-selected-bg);
   }
 }
 .net-head.active {
-  background: var(--bg-soft);
-  border-left-color: var(--accent);
+  background: var(--buffer-selected-bg);
+  border-left-color: var(--buffer-accent);
 }
 
 /* Network-row header actions (+ add channel/network, kebab). Hidden by
@@ -1320,7 +1319,7 @@ onBeforeUnmount(() => {
   padding: 0 var(--space-2);
   background: none;
   border: none;
-  color: var(--accent);
+  color: var(--buffer-accent);
   cursor: pointer;
   font: inherit;
   line-height: 1;
@@ -1352,7 +1351,7 @@ onBeforeUnmount(() => {
     opacity: 0.35;
   }
   .net-action:hover {
-    color: var(--fg);
+    color: var(--buffer-header);
   }
 }
 .net-action:disabled {
@@ -1413,21 +1412,24 @@ onBeforeUnmount(() => {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* The lights take the list's own three colours (look.color.buffer.connected
+   and its siblings), which default to good / warn / bad: those are chosen to
+   read on the chat's background, and the list can have another. */
 .indicator {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--bad);
+  background: var(--buffer-disconnected);
   flex: 0 0 auto;
 }
 .indicator.good {
-  background: var(--good);
+  background: var(--buffer-connected);
 }
 .indicator.warn {
-  background: var(--warn);
+  background: var(--buffer-connecting);
 }
 .indicator.bad {
-  background: var(--bad);
+  background: var(--buffer-disconnected);
 }
 
 .channels {
@@ -1454,8 +1456,8 @@ onBeforeUnmount(() => {
   top: 0;
   height: 50%;
   width: 8px;
-  border-left: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
+  border-left: 1px solid var(--buffer-border);
+  border-bottom: 1px solid var(--buffer-border);
   pointer-events: none;
 }
 /* Bottom-half vertical: only when there's a sibling below — turns └─ into ├─. */
@@ -1466,7 +1468,7 @@ onBeforeUnmount(() => {
   top: 50%;
   bottom: 0;
   width: 0;
-  border-left: 1px solid var(--border);
+  border-left: 1px solid var(--buffer-border);
   pointer-events: none;
 }
 /* When the pinned section is followed by a divider (i.e. there are unpinned
@@ -1480,17 +1482,17 @@ onBeforeUnmount(() => {
   top: 50%;
   bottom: 0;
   width: 0;
-  border-left: 1px solid var(--border);
+  border-left: 1px solid var(--buffer-border);
   pointer-events: none;
 }
 @media (hover: hover) {
   .channels li:hover {
-    background: var(--bg-soft);
+    background: var(--buffer-selected-bg);
   }
 }
 .channels li.active {
-  background: var(--bg-soft);
-  border-left-color: var(--accent);
+  background: var(--buffer-selected-bg);
+  border-left-color: var(--buffer-accent);
 }
 /* A row's name at rest, then the states that recolour it (#1433), each a
    themed colour. Later rules win, so the order is the precedence: a muted
@@ -1502,9 +1504,11 @@ onBeforeUnmount(() => {
 .channels li.muted .label {
   color: var(--buffer-muted);
 }
-/* DM peer away: muted gray, matching away members in the channel nicklist. */
+/* DM peer away: the list's muted colour. By default that is the gray an away
+   member has in the nicklist; it follows the list, not the chat, because the
+   list can have a background of its own. */
 .channels li.peer-away .label {
-  color: var(--fg-muted);
+  color: var(--buffer-muted);
 }
 /* Offline: a parted or disconnected channel is a history view rather than a
    live buffer, as is a DCC chat with no session, and a DM peer who is offline
@@ -1536,17 +1540,27 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
 }
 .badge {
-  color: var(--accent);
+  color: var(--buffer-accent);
   padding: 0 var(--space-1);
 }
+/* The highlight mark is drawn, as the connection lights are, and at their
+   size. It was the ● character, whose size is the typeface's to decide: about
+   right in a monospace font and half as big again in a sans-serif one, which
+   a theme can now ask for (look.font.base). */
 .badge.highlight {
-  color: var(--buffer-highlight);
+  width: 7px;
+  height: 7px;
+  padding: 0;
+  margin: 0 var(--space-1);
+  border-radius: 50%;
+  background: var(--buffer-highlight);
+  flex: 0 0 auto;
 }
 /* Draft pencil is a passive "you've got unsent text here" cue, not an alert —
    render it in the muted text color so it doesn't compete with unread/
    highlight badges for attention. */
 .badge.draft {
-  color: var(--fg-muted);
+  color: var(--buffer-muted);
 }
 
 /* Per-row settings affordance (the sliders on channel/DM rows).
@@ -1563,9 +1577,9 @@ onBeforeUnmount(() => {
   top: 50%;
   transform: translateY(-50%);
   padding: 0 var(--space-2);
-  background: var(--bg-soft);
+  background: var(--buffer-selected-bg);
   border: none;
-  color: var(--accent);
+  color: var(--buffer-accent);
   cursor: pointer;
   font: inherit;
   line-height: 1;
@@ -1596,7 +1610,7 @@ onBeforeUnmount(() => {
     visibility: hidden;
   }
   .channels .row-actions:hover {
-    color: var(--fg);
+    color: var(--buffer-header);
   }
 }
 @media (max-width: 768px) {
@@ -1607,7 +1621,7 @@ onBeforeUnmount(() => {
 
 .empty {
   padding: var(--space-6);
-  color: var(--fg-muted);
+  color: var(--buffer-muted);
   font-style: italic;
 }
 .empty-phone {
@@ -1641,7 +1655,7 @@ onBeforeUnmount(() => {
   left: var(--space-6);
   top: 0;
   bottom: 0;
-  border-left: 1px solid var(--border);
+  border-left: 1px solid var(--buffer-border);
 }
 .pin-divider::after {
   content: '';
@@ -1649,12 +1663,12 @@ onBeforeUnmount(() => {
   left: var(--space-6);
   right: var(--space-6);
   top: 50%;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--buffer-border);
 }
 /* The placeholder vuedraggable inserts during a drag — keep it visually
    subtle so it doesn't fight with the row hover state. */
 .drag-ghost {
   opacity: 0.4;
-  background: var(--bg-soft);
+  background: var(--buffer-selected-bg);
 }
 </style>

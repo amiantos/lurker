@@ -97,3 +97,14 @@ export function refersToVar(value: unknown, cssVar: string | undefined): boolean
   const m = /^var\(\s*(--[\w-]+)\s*\)$/.exec(value.trim());
   return !!m && m[1] === cssVar;
 }
+
+/**
+ * Whether `value` mentions `cssVar` at all: `var(--fg)`, or a colour function
+ * with it inside (`color-mix(in srgb, var(--fg) 3%, var(--bg-soft))`). The
+ * loop refersToVar guards against closes just the same through a mix.
+ */
+export function mentionsVar(value: unknown, cssVar: string | undefined): boolean {
+  if (typeof value !== 'string' || !cssVar) return false;
+  for (const m of value.matchAll(/var\(\s*(--[\w-]+)/g)) if (m[1] === cssVar) return true;
+  return false;
+}
