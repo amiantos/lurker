@@ -15,6 +15,7 @@ vi.mock('./useSocket.js', () => ({
 
 import { useNetworkActions } from './useNetworkActions.js';
 import { useNetworksStore } from '../stores/networks.js';
+import { useNetworkEditor } from './useNetworkEditor.js';
 import { useBuffersStore } from '../stores/buffers.js';
 
 function networkState(state: string): void {
@@ -97,5 +98,51 @@ describe('useNetworkActions refused toggle', () => {
     expect(said).toHaveBeenCalledWith(
       expect.objectContaining({ text: 'could not disconnect: nope' }),
     );
+  });
+});
+
+// The phone's server kebab (#1528) is the network menu less its channel
+// actions, which that layout has as buttons.
+describe('useNetworkActions serverBufferItems', () => {
+  beforeEach(() => setActivePinia(createPinia()));
+
+  const labels = (items: { label?: string; heading?: string; divider?: boolean }[]) =>
+    items.map((i) => (i.divider ? '-' : (i.label ?? `[${i.heading}]`)));
+
+  it('carries the notification level, as the network menu does', () => {
+    networkState('connected');
+    const items = labels(useNetworkActions().serverBufferItems(1));
+    expect(items).toEqual([
+      'Edit Network',
+      'Edit Profile…',
+      'Disconnect',
+      '-',
+      '[Notifications]',
+      'Highlights only',
+      'Nothing',
+      'Muted',
+      'Suppress Highlights',
+      '-',
+      'Hide Muted Channels',
+    ]);
+  });
+
+  it('edits the network as it stands at the click, and waits for one to exist', () => {
+    const networks = useNetworksStore();
+    const edit = () =>
+      useNetworkActions()
+        .serverBufferItems(1)
+        .find((i) => i.label === 'Edit Network')!;
+    // Before the networks have loaded the menu still opens; this row waits.
+    expect(edit().disabled).toBe(true);
+
+    networks.networks = [{ id: 1, name: 'libera' }] as never;
+    const item = edit();
+    expect(item.disabled).toBe(false);
+    // Another device renames it while the menu is open: the list is replaced.
+    networks.networks = [{ id: 1, name: 'Libera.Chat' }] as never;
+    item.onClick?.();
+    expect(useNetworkEditor().editingNetwork.value?.name).toBe('Libera.Chat');
+    useNetworkEditor().close();
   });
 });

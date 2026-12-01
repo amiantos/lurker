@@ -196,6 +196,11 @@ onBeforeUnmount(() => {
      ignores the viewport constraint and sizes to the widest unwrapped item, so
      the clamp logic then sees the real width and repositions correctly. */
   width: max-content;
+  /* A menu taller than the window scrolls: the clamp can move it up, not
+     shorten it, and the rows past the bottom edge were out of reach (the
+     phone's server kebab in landscape, #1528). 8px is the clamp's pad twice. */
+  max-height: calc(100dvh - 8px);
+  overflow-y: auto;
   /* Same floating-card chrome as the per-message action bar (.row-actions in
      MessageList.vue): a --bg surface with a real 1px border, rounded corners,
      and the lighter drop shadow — so both popups read as the same family of

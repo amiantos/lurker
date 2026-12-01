@@ -1221,6 +1221,10 @@ onBeforeUnmount(() => {
   cursor: pointer;
   border-left: 2px solid transparent;
   position: relative;
+  /* As the rows below. Selectable, a long press on a phone selected the
+     network's name (#1528). */
+  -webkit-user-select: none;
+  user-select: none;
 }
 /* FRIENDS/FAVORITES section labels are headings, not buttons — no server
    buffer behind them to open. */
@@ -1318,7 +1322,8 @@ onBeforeUnmount(() => {
    never the selected row there. It sits in the row's flow after the badge,
    which stays, and reaches the row's edges so a thumb finds it: a miss lands
    on the header and opens the server buffer. The add and menu buttons stay
-   away; long-press has the menu. */
+   away: long-press has the menu where the browser gives one (iOS does not),
+   and the server buffer's own kebab has it everywhere. */
 @media (max-width: 768px) {
   .system-net .net-actions {
     display: none;

@@ -67,13 +67,49 @@ export function useNetworkActions() {
     };
   }
 
-  // Per network (#1034). Shared with the phone's server kebab, like
-  // connectionItem.
+  // Per network (#1034).
   function hideMutedItem(networkId: number): ContextMenuItem {
     const on = !!networks.networkById(networkId)?.hide_muted;
     return checkboxItem('Hide Muted Channels', on, (next) =>
       networks.setHideMuted(networkId, next),
     );
+  }
+
+  // The network's own items: everything in its menu but the channel actions.
+  // The phone's server kebab is exactly this list (#1528), since its top bar
+  // has Join and the channel list as buttons. One list, so an item added to
+  // the network menu cannot be missed there again.
+  function serverBufferItems(networkId: number): ContextMenuItem[] {
+    return [
+      // The record as it stands at the click: the list is replaced whole when
+      // a network changes, and one held from when the menu opened would fill
+      // the form with what it was. By id, so the rest of the menu still opens
+      // before the networks have loaded.
+      {
+        label: 'Edit Network',
+        icon: SettingsIcon,
+        disabled: !networks.networkById(networkId),
+        onClick: () => {
+          const net = networks.networkById(networkId);
+          if (net) networkEditor.open(net);
+        },
+      },
+      // Your own metadata here (#1189): display name, avatar, …
+      {
+        label: 'Edit Profile…',
+        icon: UserPenIcon,
+        disabled: !profileEditor.canOpen(networkId),
+        onClick: () => profileEditor.open(networkId),
+      },
+      connectionItem(networkId),
+      // Network-wide notification ladder (issue #359): Highlights only (default)
+      // / Nothing / Muted — a -network-scoped NONOTIFY(+NOUNREAD) rule covering
+      // every buffer on the network.
+      { divider: true },
+      ...notify.networkItems(networkId),
+      { divider: true },
+      hideMutedItem(networkId),
+    ];
   }
 
   function buildItems(net: Network): ContextMenuItem[] {
@@ -97,26 +133,7 @@ export function useNetworkActions() {
         onClick: () => channelListModal.open(net.id),
       },
       { divider: true },
-      {
-        label: 'Edit Network',
-        icon: SettingsIcon,
-        onClick: () => networkEditor.open(net),
-      },
-      // Your own metadata here (#1189): display name, avatar, …
-      {
-        label: 'Edit Profile…',
-        icon: UserPenIcon,
-        disabled: !profileEditor.canOpen(net.id),
-        onClick: () => profileEditor.open(net.id),
-      },
-      connectionItem(net.id),
-      // Network-wide notification ladder (issue #359): Highlights only (default)
-      // / Nothing / Muted — a -network-scoped NONOTIFY(+NOUNREAD) rule covering
-      // every buffer on the network.
-      { divider: true },
-      ...notify.networkItems(net.id),
-      { divider: true },
-      hideMutedItem(net.id),
+      ...serverBufferItems(net.id),
     ];
   }
 
@@ -130,5 +147,5 @@ export function useNetworkActions() {
     menu.open(buildItems(net), x, y);
   }
 
-  return { openMenuFromButton, onNetworkContextMenu, connectionItem, hideMutedItem };
+  return { openMenuFromButton, onNetworkContextMenu, connectionItem, serverBufferItems };
 }
