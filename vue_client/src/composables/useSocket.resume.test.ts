@@ -75,7 +75,7 @@ class FakeWebSocket {
   }
 }
 
-import { useSocket, resetPreviewToggleWiring, resetSocket } from './useSocket.js';
+import { useSocket, resetPreviewToggleWiring, resetSocket, everConnected } from './useSocket.js';
 import { useAuthStore } from '../stores/auth.js';
 
 const RouteView = defineComponent({
@@ -412,6 +412,16 @@ describe('reconnect on return to the page', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(sockets).toHaveLength(2);
     window.history.pushState({}, '', '/');
+  });
+
+  it('remembers the session has been connected, until it is reset', async () => {
+    const ws = await signedInSocket();
+    expect(everConnected.value).toBe(false);
+    ws.accept();
+    ws.drop();
+    expect(everConnected.value).toBe(true);
+    resetSocket();
+    expect(everConnected.value).toBe(false);
   });
 
   it('a signed-out session is not revived by a return to the page', async () => {

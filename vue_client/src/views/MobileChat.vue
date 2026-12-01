@@ -142,6 +142,9 @@
           <EllipsisVerticalIcon />
         </button>
       </header>
+      <!-- The list screen has its dot in the bar; here nothing else says the
+           link is down. -->
+      <ConnectionBanner />
       <MessageList :pending-scroll-id="pendingScrollId" />
       <StatusBar compact />
       <div
@@ -263,6 +266,7 @@ import type { BufferLike } from '../composables/useBufferActions.js';
 import { useNetworksStore } from '../stores/networks.js';
 import { useSettingsStore } from '../stores/settings.js';
 import { useSocket } from '../composables/useSocket.js';
+import ConnectionBanner from '../components/ConnectionBanner.vue';
 import { useChatBootstrap } from '../composables/useChatBootstrap.js';
 import { pushBuffer } from '../composables/useBufferRoute.js';
 import { useActiveBuffer } from '../composables/useActiveBuffer.js';
