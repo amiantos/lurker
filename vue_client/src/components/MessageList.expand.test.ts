@@ -12,6 +12,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import MessageList from './MessageList.vue';
 import { useNetworksStore } from '../stores/networks.js';
 import { useBuffersStore } from '../stores/buffers.js';
+import { resetExpandedRuns } from '../lib/expandedRuns.js';
 
 vi.mock('../composables/useSocket.js', () => ({
   socketSend: vi.fn<() => boolean>(() => true),
@@ -62,6 +63,7 @@ describe('MessageList — an opened summary', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     nextId = 1;
+    resetExpandedRuns();
   });
   afterEach(() => {
     wrapper?.unmount();
@@ -81,6 +83,31 @@ describe('MessageList — an opened summary', () => {
     expect(toggle(w).attributes('aria-expanded')).toBe('true');
 
     await toggle(w).trigger('click');
+    expect(run.some((m) => shown(w, m.id))).toBe(false);
+  });
+
+  // #1525: the phone takes the list down for every trip to the buffer list.
+  it('is still open when the list is taken down and put back', async () => {
+    const run = [row('join', 'alice'), row('quit', 'bob'), row('join', 'carol')];
+    const messages = [row('message', 'dave'), ...run];
+    const first = mountWith(messages);
+    await toggle(first.w).trigger('click');
+    first.w.unmount();
+
+    const { w } = mountWith(messages);
+    expect(run.every((m) => shown(w, m.id))).toBe(true);
+    expect(toggle(w).attributes('aria-expanded')).toBe('true');
+  });
+
+  it('is folded again after a sign-out', async () => {
+    const run = [row('join', 'alice'), row('quit', 'bob'), row('join', 'carol')];
+    const messages = [row('message', 'dave'), ...run];
+    const first = mountWith(messages);
+    await toggle(first.w).trigger('click');
+    first.w.unmount();
+    resetExpandedRuns();
+
+    const { w } = mountWith(messages);
     expect(run.some((m) => shown(w, m.id))).toBe(false);
   });
 
