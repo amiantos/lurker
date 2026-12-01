@@ -65,6 +65,10 @@ class FakeWebSocket {
     this.readyState = FakeWebSocket.OPEN;
     this.emit('open', {});
   }
+  // A frame from the server.
+  receive(payload: Record<string, unknown>): void {
+    this.emit('message', { data: JSON.stringify(payload) });
+  }
   // The connection dies under the page (the OS reset it, the server went away).
   drop(code = 1006): void {
     this.readyState = FakeWebSocket.CLOSED;
@@ -75,7 +79,14 @@ class FakeWebSocket {
   }
 }
 
-import { useSocket, resetPreviewToggleWiring, resetSocket, everConnected } from './useSocket.js';
+import {
+  useSocket,
+  resetPreviewToggleWiring,
+  resetSocket,
+  everConnected,
+  socketSend,
+  connected,
+} from './useSocket.js';
 import { useAuthStore } from '../stores/auth.js';
 
 const RouteView = defineComponent({
@@ -167,6 +178,8 @@ describe('reconnect on return to the page', () => {
     ws.accept();
     setHidden(true);
     setHidden(false);
+    // It answers the ping the return sends: this socket is alive.
+    ws.receive({ kind: 'pong' });
     // Back on screen for a while (but under RECONNECT_STABLE_MS): the drop is
     // not the background's doing, so it is a failed attempt like any other.
     await vi.advanceTimersByTimeAsync(20_000);
@@ -183,6 +196,7 @@ describe('reconnect on return to the page', () => {
     sockets.at(-1)!.accept();
     setHidden(true);
     setHidden(false);
+    sockets.at(-1)!.receive({ kind: 'pong' });
     await vi.advanceTimersByTimeAsync(20_000);
     for (let i = 0; i < 3; i++) {
       const ws = sockets.at(-1)!;
@@ -379,6 +393,105 @@ describe('reconnect on return to the page', () => {
     stuck.finishClose();
     await vi.advanceTimersByTimeAsync(9_000);
     expect(sockets).toHaveLength(3);
+  });
+
+  it('a socket the liveness probe finds dead is replaced without waiting for its closing handshake', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    // A history fetch is a request with a guaranteed reply, so it arms the probe.
+    socketSend({ type: 'history' });
+    // The link is dead: nothing comes back, and the browser's closing handshake
+    // never answers, so the socket sits in CLOSING.
+    ws.deferClose = true;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(ws.readyState).toBe(FakeWebSocket.CLOSING);
+    // The replacement goes out after the first backoff, not after the handshake.
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(sockets).toHaveLength(2);
+  });
+
+  // #1519: a return after less than 30s did not test the socket at all.
+  it('a short trip away pings the socket, and replaces one that does not answer', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    await vi.advanceTimersByTimeAsync(5_000);
+    setHidden(true);
+    await vi.advanceTimersByTimeAsync(12_000);
+    setHidden(false);
+    expect(ws.sent).toEqual([{ type: 'ping' }]);
+    // The OS reset it in the background and the page was never told: nothing
+    // comes back. Found dead just after a return, it is the background's doing,
+    // so the replacement goes out at once.
+    await vi.advanceTimersByTimeAsync(10_000);
+    // (A zero delay set from inside a timer lands a millisecond on.)
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sockets).toHaveLength(2);
+  });
+
+  it('a request made while the ping is unanswered does not put the verdict off', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    setHidden(true);
+    await vi.advanceTimersByTimeAsync(12_000);
+    setHidden(false);
+    // The user taps a buffer: a history fetch, which arms the probe too.
+    await vi.advanceTimersByTimeAsync(8_000);
+    socketSend({ type: 'history' });
+    // Still 10s from the return, inside the grace that makes it the
+    // background's doing: replaced at once, not 18s on and after a backoff.
+    await vi.advanceTimersByTimeAsync(2_000);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sockets).toHaveLength(2);
+  });
+
+  it('a probe that comes due while the page is frozen gives no verdict; the return asks again', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    // A history fetch, then away before its reply is handed over.
+    socketSend({ type: 'history' });
+    setHidden(true);
+    // The probe's timer runs on thaw, before the page is told it is visible.
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(sockets).toHaveLength(1);
+    setHidden(false);
+    expect(ws.sent.at(-1)).toEqual({ type: 'ping' });
+    // What was queued for the page lands now: the socket was alive all along.
+    ws.receive({ kind: 'pong' });
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(sockets).toHaveLength(1);
+    expect(connected.value).toBe(true);
+  });
+
+  it('a short trip away leaves a socket that answers the ping alone', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    setHidden(true);
+    await vi.advanceTimersByTimeAsync(12_000);
+    setHidden(false);
+    await vi.advanceTimersByTimeAsync(300);
+    ws.receive({ kind: 'pong' });
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(sockets).toHaveLength(1);
+    expect(connected.value).toBe(true);
+  });
+
+  // #1519: open() took a CLOSING socket for none and overwrote it with its
+  // listeners still attached, so its late close dropped the replacement and
+  // asked for a third.
+  it('a route change while a socket is closing replaces it once, and its late close changes nothing', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    ws.deferClose = true;
+    ws.close();
+    // Opening Settings or Admin mounts a view, and each one opens the socket.
+    mount(RouteView);
+    await nextTick();
+    expect(sockets).toHaveLength(2);
+    sockets[1]!.accept();
+    ws.finishClose();
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(sockets).toHaveLength(2);
+    expect(connected.value).toBe(true);
   });
 
   it('a socket already closing when the page returns reconnects at once on its close', async () => {

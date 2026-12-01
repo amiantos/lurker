@@ -3834,6 +3834,14 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
         sendNames(ws, userId, namesNetworkId, namesTarget, { force: true });
         break;
       }
+      case 'ping':
+        // The cheapest request with a guaranteed reply, to this socket alone.
+        // A page back on screen asks it to learn whether its socket is still
+        // there: a mobile OS kills a backgrounded page's connection without
+        // always telling it (#1519). Not the WS-level heartbeat, which a
+        // browser answers on its own and a page cannot see.
+        send(ws, { kind: 'pong' });
+        break;
       case 'snapshot':
         // ws.sinceId is kept current by fanOut and prior sendSnapshot calls,
         // so an in-band 'snapshot' resync (visibility return after a long
