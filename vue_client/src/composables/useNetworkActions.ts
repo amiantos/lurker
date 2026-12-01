@@ -67,8 +67,7 @@ export function useNetworkActions() {
     };
   }
 
-  // Per network (#1034). Shared with the phone's server kebab, like
-  // connectionItem.
+  // Per network (#1034).
   function hideMutedItem(networkId: number): ContextMenuItem {
     const on = !!networks.networkById(networkId)?.hide_muted;
     return checkboxItem('Hide Muted Channels', on, (next) =>
@@ -76,27 +75,12 @@ export function useNetworkActions() {
     );
   }
 
-  function buildItems(net: Network): ContextMenuItem[] {
-    const state = networks.states[net.id]?.state;
-    const isConnected = state === 'connected';
-    // Join stays on isConnected, the question of whether there's a socket to send JOIN on;
-    // Disconnect is a different one (connectionItem).
+  // The network's own items: everything in its menu but the channel actions.
+  // The phone's server kebab is exactly this list (#1528), since its top bar
+  // has Join and the channel list as buttons. One list, so an item added to
+  // the network menu cannot be missed there again.
+  function serverBufferItems(net: Network): ContextMenuItem[] {
     return [
-      // Channel actions first — the common reason to reach for a network's menu.
-      // Join needs a live connection; the channel list is still browsable from
-      // cache while disconnected, so only Join is gated.
-      {
-        label: 'Join Channel…',
-        icon: PlusIcon,
-        disabled: !isConnected,
-        onClick: () => joinChannelModal.open(net.id),
-      },
-      {
-        label: 'Channel List…',
-        icon: HashIcon,
-        onClick: () => channelListModal.open(net.id),
-      },
-      { divider: true },
       {
         label: 'Edit Network',
         icon: SettingsIcon,
@@ -120,6 +104,31 @@ export function useNetworkActions() {
     ];
   }
 
+  function buildItems(net: Network): ContextMenuItem[] {
+    const state = networks.states[net.id]?.state;
+    const isConnected = state === 'connected';
+    // Join stays on isConnected, the question of whether there's a socket to send JOIN on;
+    // Disconnect is a different one (connectionItem).
+    return [
+      // Channel actions first — the common reason to reach for a network's menu.
+      // Join needs a live connection; the channel list is still browsable from
+      // cache while disconnected, so only Join is gated.
+      {
+        label: 'Join Channel…',
+        icon: PlusIcon,
+        disabled: !isConnected,
+        onClick: () => joinChannelModal.open(net.id),
+      },
+      {
+        label: 'Channel List…',
+        icon: HashIcon,
+        onClick: () => channelListModal.open(net.id),
+      },
+      { divider: true },
+      ...serverBufferItems(net),
+    ];
+  }
+
   function openMenuFromButton(net: Network, buttonEl: Element | null): void {
     if (!buttonEl) return;
     const rect = buttonEl.getBoundingClientRect();
@@ -130,5 +139,5 @@ export function useNetworkActions() {
     menu.open(buildItems(net), x, y);
   }
 
-  return { openMenuFromButton, onNetworkContextMenu, connectionItem, hideMutedItem };
+  return { openMenuFromButton, onNetworkContextMenu, connectionItem, serverBufferItems };
 }

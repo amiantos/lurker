@@ -99,3 +99,30 @@ describe('useNetworkActions refused toggle', () => {
     );
   });
 });
+
+// The phone's server kebab (#1528) is the network menu less its channel
+// actions, which that layout has as buttons.
+describe('useNetworkActions serverBufferItems', () => {
+  beforeEach(() => setActivePinia(createPinia()));
+
+  const labels = (items: { label?: string; heading?: string; divider?: boolean }[]) =>
+    items.map((i) => (i.divider ? '-' : (i.label ?? `[${i.heading}]`)));
+
+  it('carries the notification level, as the network menu does', () => {
+    networkState('connected');
+    const items = labels(useNetworkActions().serverBufferItems({ id: 1, name: 'libera' } as never));
+    expect(items).toEqual([
+      'Edit Network',
+      'Edit Profile…',
+      'Disconnect',
+      '-',
+      '[Notifications]',
+      'Highlights only',
+      'Nothing',
+      'Muted',
+      'Suppress Highlights',
+      '-',
+      'Hide Muted Channels',
+    ]);
+  });
+});

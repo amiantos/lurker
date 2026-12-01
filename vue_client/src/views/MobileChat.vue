@@ -331,7 +331,6 @@ import {
   PlusIcon,
   SearchIcon,
   SettingsIcon,
-  UserPenIcon,
   UsersIcon,
 } from '@lucide/vue';
 
@@ -474,25 +473,11 @@ function openBufferActions() {
   if (!a || !el) return;
   const items: ContextMenuItem[] = [];
   if (isServerBuffer.value) {
-    // Join channel / Channel list now live as top-bar buttons for server buffers,
-    // so the kebab keeps just the less-frequent connect/edit actions.
-    items.push(
-      // Decided as the menu opens, so the label and the action can't disagree
-      // while it sits open (#1136).
-      networkActions.connectionItem(a.networkId),
-      {
-        label: 'Edit network',
-        icon: SettingsIcon,
-        onClick: () => editNetwork(a.network as Network | undefined),
-      },
-      {
-        label: 'Edit profile',
-        icon: UserPenIcon,
-        disabled: !profileEditor.canOpen(a.networkId),
-        onClick: () => profileEditor.open(a.networkId),
-      },
-      networkActions.hideMutedItem(a.networkId),
-    );
+    // Join channel / Channel list live as top-bar buttons for server buffers,
+    // so the kebab is the rest of the network's menu: connect, edit, its
+    // notification level, Hide Muted Channels.
+    const net = a.network as Network | undefined;
+    if (net) items.push(...networkActions.serverBufferItems(net));
   } else {
     items.push(...bufferActions.buildItems(activeBuf.value as BufferLike));
   }
@@ -533,10 +518,6 @@ function openListMenu() {
   );
   const rect = el.getBoundingClientRect();
   menu.open(items, rect.left, rect.bottom + 2, el);
-}
-
-function editNetwork(net: Network | undefined) {
-  if (net) networkEditor.open(net);
 }
 
 // The server buffer's connection state, for the header buttons that need a live
