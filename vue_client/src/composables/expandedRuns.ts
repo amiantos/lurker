@@ -21,6 +21,15 @@ import { shallowRef } from 'vue';
 export type RunKeys = Set<string | number>;
 export const expandedRuns = shallowRef<RunKeys[]>([]);
 
+// The keys a run is remembered by: its message ids. A row with no id is keyed
+// by its place in the list, which names another row in the next buffer, and
+// these sets outlive the visit. Only a run with no id at all falls back on
+// those, so its chevron still works.
+export function runKeys(rows: readonly { key: string | number }[]): (string | number)[] {
+  const ids = rows.filter((r) => typeof r.key === 'number').map((r) => r.key);
+  return ids.length > 0 ? ids : rows.map((r) => r.key);
+}
+
 export function resetExpandedRuns(): void {
   expandedRuns.value = [];
 }

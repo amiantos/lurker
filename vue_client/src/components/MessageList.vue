@@ -436,7 +436,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, shallowRef, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
+import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
 import type { CSSProperties, ComponentPublicInstance, ComputedRef } from 'vue';
 import { useNetworksStore, type AwayState } from '../stores/networks.js';
 import { useBuffersStore, type BufferMember } from '../stores/buffers.js';
@@ -521,7 +521,7 @@ import type { ReplyContext, ReplyParent } from '../../../shared/replies.js';
 import { useRepliesStore } from '../stores/replies.js';
 import { emitJumpIntent } from '../composables/useJumpIntent.js';
 import { setUnreadDividerShown } from '../lib/unreadDivider.js';
-import { expandedRuns } from '../lib/expandedRuns.js';
+import { expandedRuns, runKeys } from '../composables/expandedRuns.js';
 import { orderByTime } from '../lib/messageOrder.js';
 import { logLine, rowsInSelection, trimBlankEdges, type LogContext } from '../lib/copyLog.js';
 import {
@@ -806,7 +806,7 @@ onBeforeUnmount(() => {
 });
 
 // Consolidated runs the reader has opened (#1430). The sets outlive this
-// list: see lib/expandedRuns.
+// list: see composables/expandedRuns.
 function isRunExpanded(run: readonly { key: string | number }[]): boolean {
   const sets = expandedRuns.value;
   if (sets.length === 0) return false;
@@ -814,12 +814,12 @@ function isRunExpanded(run: readonly { key: string | number }[]): boolean {
   if (!open) return false;
   // In place, and not a change anyone is told about: the answer for this run
   // is the same before and after.
-  for (const r of run) open.add(r.key);
+  for (const key of runKeys(run)) open.add(key);
   return true;
 }
 
 function openRun(rows: readonly RenderRow[]) {
-  expandedRuns.value = [...expandedRuns.value, new Set(rows.map((r) => r.key))];
+  expandedRuns.value = [...expandedRuns.value, new Set(runKeys(rows))];
 }
 
 function closeRun(rows: readonly RenderRow[]) {

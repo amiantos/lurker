@@ -27,7 +27,7 @@ import { resetScrollState } from './useScrollState.js';
 import { resetOnboarding } from './useOnboarding.js';
 import { resetAccountLimits } from './useAccountLimits.js';
 import { clearAppBadgeNow } from './useAppBadge.js';
-import { resetExpandedRuns } from '../lib/expandedRuns.js';
+import { resetExpandedRuns } from './expandedRuns.js';
 
 // Wipe every session-scoped piece of client state so the next user (after
 // logout or invite redemption) starts from a clean slate. The auth store is

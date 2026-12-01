@@ -12,7 +12,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import MessageList from './MessageList.vue';
 import { useNetworksStore } from '../stores/networks.js';
 import { useBuffersStore } from '../stores/buffers.js';
-import { resetExpandedRuns } from '../lib/expandedRuns.js';
+import { resetExpandedRuns } from '../composables/expandedRuns.js';
 
 vi.mock('../composables/useSocket.js', () => ({
   socketSend: vi.fn<() => boolean>(() => true),
@@ -99,7 +99,8 @@ describe('MessageList — an opened summary', () => {
     expect(toggle(w).attributes('aria-expanded')).toBe('true');
   });
 
-  it('is folded again after a sign-out', async () => {
+  // What resetSession runs at sign-out.
+  it('is folded again once the open runs are reset', async () => {
     const run = [row('join', 'alice'), row('quit', 'bob'), row('join', 'carol')];
     const messages = [row('message', 'dave'), ...run];
     const first = mountWith(messages);
