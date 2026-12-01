@@ -1803,6 +1803,16 @@ export function resetSocket(): void {
   failAllPendingAcks('disconnected');
 }
 
+// The page is back after a short trip away and the socket claims OPEN. It may
+// be a zombie all the same: Android was measured resetting a backgrounded
+// PWA's sockets 3-8s after it left the screen, and that reset does not always
+// reach the page. Ask the cheapest question with a guaranteed answer and hold
+// the socket to it; a longer trip sends the snapshot instead, which is the
+// same test (#1519).
+function probeSocket(): void {
+  if (send({ type: 'ping' })) armLivenessProbe();
+}
+
 function refreshSnapshot() {
   if (socket && socket.readyState === WebSocket.OPEN) {
     send({ type: 'snapshot' });
@@ -1881,6 +1891,7 @@ function wireVisibility() {
     if (socket) socketReturnedAt = Date.now();
     if (socket && socket.readyState === WebSocket.OPEN) {
       if (elapsed > HIDDEN_RESNAPSHOT_MS) refreshSnapshot();
+      else probeSocket();
       return;
     }
     // Not connected, however briefly the page was away: reconnect now. This

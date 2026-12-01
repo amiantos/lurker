@@ -65,6 +65,10 @@ class FakeWebSocket {
     this.readyState = FakeWebSocket.OPEN;
     this.emit('open', {});
   }
+  // A frame from the server.
+  receive(payload: Record<string, unknown>): void {
+    this.emit('message', { data: JSON.stringify(payload) });
+  }
   // The connection dies under the page (the OS reset it, the server went away).
   drop(code = 1006): void {
     this.readyState = FakeWebSocket.CLOSED;
@@ -174,6 +178,8 @@ describe('reconnect on return to the page', () => {
     ws.accept();
     setHidden(true);
     setHidden(false);
+    // It answers the ping the return sends: this socket is alive.
+    ws.receive({ kind: 'pong' });
     // Back on screen for a while (but under RECONNECT_STABLE_MS): the drop is
     // not the background's doing, so it is a failed attempt like any other.
     await vi.advanceTimersByTimeAsync(20_000);
@@ -190,6 +196,7 @@ describe('reconnect on return to the page', () => {
     sockets.at(-1)!.accept();
     setHidden(true);
     setHidden(false);
+    sockets.at(-1)!.receive({ kind: 'pong' });
     await vi.advanceTimersByTimeAsync(20_000);
     for (let i = 0; i < 3; i++) {
       const ws = sockets.at(-1)!;
@@ -401,6 +408,37 @@ describe('reconnect on return to the page', () => {
     // The replacement goes out after the first backoff, not after the handshake.
     await vi.advanceTimersByTimeAsync(3_000);
     expect(sockets).toHaveLength(2);
+  });
+
+  // #1519: a return after less than 30s did not test the socket at all.
+  it('a short trip away pings the socket, and replaces one that does not answer', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    await vi.advanceTimersByTimeAsync(5_000);
+    setHidden(true);
+    await vi.advanceTimersByTimeAsync(12_000);
+    setHidden(false);
+    expect(ws.sent).toEqual([{ type: 'ping' }]);
+    // The OS reset it in the background and the page was never told: nothing
+    // comes back. Found dead just after a return, it is the background's doing,
+    // so the replacement goes out at once.
+    await vi.advanceTimersByTimeAsync(10_000);
+    // (A zero delay set from inside a timer lands a millisecond on.)
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sockets).toHaveLength(2);
+  });
+
+  it('a short trip away leaves a socket that answers the ping alone', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    setHidden(true);
+    await vi.advanceTimersByTimeAsync(12_000);
+    setHidden(false);
+    await vi.advanceTimersByTimeAsync(300);
+    ws.receive({ kind: 'pong' });
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(sockets).toHaveLength(1);
+    expect(connected.value).toBe(true);
   });
 
   // #1519: open() took a CLOSING socket for none and overwrote it with its
