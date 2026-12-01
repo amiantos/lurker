@@ -1711,7 +1711,7 @@ export const useBuffersStore = defineStore('buffers', {
       const buf = key ? this.buffers[key] : null;
       if (!key || !buf) return;
       // Only a buffer whose lines are on screen. activeKey lingers on the
-      // Settings route and the mobile lists; the system console draws its own
+      // Settings route and the phone's member list; the system console draws its own
       // list and never registers as viewed, so it is taken at its word.
       if (key !== SYSTEM_KEY && viewedBuffer() !== key) return;
       buf.unread = 0;
@@ -1730,6 +1730,35 @@ export const useBuffersStore = defineStore('buffers', {
         target: buf.target,
         messageId: lastId,
       });
+    },
+    // What leaving a buffer drops: the divider pinned for the visit, the counts
+    // (its pointer is already current: pushMessage keeps it synced while
+    // focused), and a detached slice.
+    dropVisitState(key: string) {
+      const prev = this.buffers[key];
+      if (!prev) return;
+      prev.dividerAfterId = null;
+      prev.unread = 0;
+      prev.highlighted = 0;
+      prev.highlightsCapped = false;
+      // Carrying a detached slice across buffer switches gets weird fast
+      // (the user can't see the detach status on a buffer they aren't
+      // viewing, the live counter ticks invisibly, the next entry has
+      // to remember whether to render the slice or live). Drop it and
+      // wipe the slice on switch-away — re-entry then reseeds from
+      // snapshot or the next history fetch as if it were fresh.
+      if (prev.detached) this.clearDetached(prev.networkId, prev.target, { wipeMessages: true });
+    },
+    // Leave the active buffer for no other: the phone's buffer list (#1527).
+    // A buffer left active there would keep marking its new lines read with
+    // nobody looking at them, and would stay painted as selected in the list.
+    // Coming back is a new visit, through activate().
+    leaveActive() {
+      const networks = useNetworksStore();
+      const key = networks.activeKey;
+      if (!key) return;
+      this.dropVisitState(key);
+      networks.clearActive();
     },
     // Switch to a buffer. We mark the entered buffer read on focus-IN (not
     // on focus-OUT of the previous one) so that a tab close / reload / lost
@@ -1759,23 +1788,7 @@ export const useBuffersStore = defineStore('buffers', {
         for (const id of pendingOpens.values()) clearTimeout(id);
         pendingOpens.clear();
       }
-      if (prevKey && prevKey !== newKey) {
-        const prev = this.buffers[prevKey];
-        if (prev) {
-          prev.dividerAfterId = null;
-          prev.unread = 0;
-          prev.highlighted = 0;
-          prev.highlightsCapped = false;
-          // Carrying a detached slice across buffer switches gets weird fast
-          // (the user can't see the detach status on a buffer they aren't
-          // viewing, the live counter ticks invisibly, the next entry has
-          // to remember whether to render the slice or live). Drop it and
-          // wipe the slice on switch-away — re-entry then reseeds from
-          // snapshot or the next history fetch as if it were fresh.
-          if (prev.detached)
-            this.clearDetached(prev.networkId, prev.target, { wipeMessages: true });
-        }
-      }
+      if (prevKey && prevKey !== newKey) this.dropVisitState(prevKey);
       networks.setActive(networkId, canonTarget);
       const buf = ensureBuffer(this, networkId, canonTarget);
       // Snapshot the divider from the CURRENT lastReadId before we advance

@@ -30,6 +30,9 @@ vi.mock('./networks.js', () => ({
     setActive(networkId: number | string, target: string) {
       h.activeKey = `${networkId}::${target}`;
     },
+    clearActive() {
+      h.activeKey = null;
+    },
   }),
 }));
 vi.mock('./toasts.js', () => ({ useToastsStore: () => ({ push: vi.fn<() => void>() }) }));
@@ -350,6 +353,22 @@ describe('the active buffer with nobody at the client', () => {
     store.pushMessage(chanLine(12));
     expect(markReads()).toEqual([12]);
     expect(buf.dividerAfterId).toBe(12);
+  });
+
+  // The phone's buffer list (#1527): nobody is in a buffer there.
+  it('stops marking lines read once the buffer is left for the list', () => {
+    const { store, buf } = sittingIn();
+    store.leaveActive();
+    expect(h.activeKey).toBeNull();
+    expect(buf.dividerAfterId).toBeNull();
+    store.pushMessage(chanLine(12));
+    expect(markReads()).toEqual([]);
+    expect(buf.lastReadId).toBe(11);
+
+    // Coming back is a new visit: the divider sits above what arrived.
+    store.activate(1, '#chan');
+    expect(buf.dividerAfterId).toBe(11);
+    expect(markReads()).toEqual([12]);
   });
 
   it('leaves a live line unread, under the divider', () => {

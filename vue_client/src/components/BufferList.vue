@@ -175,7 +175,7 @@
             <div class="net-actions">
               <button
                 type="button"
-                class="net-action"
+                class="net-action net-fold"
                 :title="isNetOpen(net.id) ? 'Collapse network' : 'Expand network'"
                 :aria-label="isNetOpen(net.id) ? 'Collapse network' : 'Expand network'"
                 :aria-expanded="isNetOpen(net.id)"
@@ -348,6 +348,12 @@
     </div>
   </div>
 </template>
+
+<script lang="ts">
+// Where the list was scrolled to when it was last taken down. Outside the
+// component: the phone layout unmounts the list for every buffer it opens.
+let leftAtScrollTop = 0;
+</script>
 
 <script setup lang="ts">
 import {
@@ -602,9 +608,11 @@ function unpinnedBufs(networkId: number): Buffer[] {
 // Folding networks (#1432), by hand per network. Going into a folded network opens it for the visit; leaving folds it
 // again. See utils/networkFold for the rules; this is the wiring.
 //
-// The phone layout passes `no-fold`: it has no chevron, and a network folded
-// on the desktop would arrive there with no way to open it for good.
-const props = defineProps<{ noFold?: boolean }>();
+// The phone layout passes `no-visit` (#1527): its list is a screen of its own,
+// so nobody is in a network while looking at it, and one that opened for a
+// visit would only be found open on the way back. There a network is open or
+// folded as its chevron left it.
+const props = defineProps<{ noVisit?: boolean }>();
 const visit = ref<VisitState>({ open: null, last: null });
 // Where you are: the active buffer, and whether it is listed as a favorite.
 // Both, because favorites load after the first buffer is active, and a buffer
@@ -630,10 +638,11 @@ watch(
   { immediate: true },
 );
 function isNetOpen(networkId: number): boolean {
-  if (props.noFold) return true;
+  const collapsed = !!networks.networkById(networkId)?.collapsed;
+  if (props.noVisit) return !collapsed;
   return isNetworkOpen({
     id: networkId,
-    collapsed: !!networks.networkById(networkId)?.collapsed,
+    collapsed,
     openNetworkId: visit.value.open,
   });
 }
@@ -1108,9 +1117,11 @@ let resizeObserver: ResizeObserver | null = null;
 onMounted(() => {
   // Cold-mount path: when the sidebar re-expands or the page first loads,
   // bring the previously-selected buffer into its scrolloff zone without
-  // animation.
+  // animation. First back to where the list was left: the phone's list has no
+  // selected buffer to find (#1527), and is mounted afresh on every return.
   void (async () => {
     await nextTick();
+    if (scroller.value && leftAtScrollTop > 0) scroller.value.scrollTop = leftAtScrollTop;
     scrollActiveIntoZone('auto');
   })();
   // Guard like MessageList does: ResizeObserver is missing in some SSR/test
@@ -1126,6 +1137,7 @@ onMounted(() => {
 // refs, and same-value writes don't re-render, so this can't loop.
 onUpdated(scheduleRecompute);
 onBeforeUnmount(() => {
+  leftAtScrollTop = scroller.value?.scrollTop ?? 0;
   resizeObserver?.disconnect();
   resizeObserver = null;
   if (rafId) cancelAnimationFrame(rafId);
@@ -1357,9 +1369,37 @@ onBeforeUnmount(() => {
 .net-action:disabled {
   pointer-events: none;
 }
+/* The phone layout (#1527). A network's header keeps one control, the fold
+   chevron, always shown: there is no hover to reveal it, and the header is
+   never the selected row there. It sits in the row's flow after the badge,
+   which stays, and reaches the row's edges so a thumb finds it: a miss lands
+   on the header and opens the server buffer. The add and menu buttons stay
+   away; long-press has the menu. */
 @media (max-width: 768px) {
-  .net-actions {
+  .system-net .net-actions {
     display: none;
+  }
+  .net:not(.system-net) .net-actions {
+    position: static;
+    transform: none;
+    opacity: 1;
+    pointer-events: auto;
+    align-self: stretch;
+    margin-block: calc(-1 * var(--space-2));
+    margin-inline-end: calc(-1 * var(--space-5));
+  }
+  .net:not(.system-net) .net-action:not(.net-fold) {
+    display: none;
+  }
+  .net-fold {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 48px;
+  }
+  .net:not(.system-net) .net-head.active .badge,
+  .net:not(.system-net) .net-head:focus-within .badge {
+    visibility: visible;
   }
 }
 

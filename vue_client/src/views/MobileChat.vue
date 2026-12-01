@@ -41,7 +41,7 @@
         </button>
       </header>
       <div class="bufferlist-wrap" @click="onBufferListClick">
-        <BufferList no-fold />
+        <BufferList no-visit />
       </div>
     </section>
 
@@ -614,6 +614,19 @@ function goList() {
   }
   void router.push('/');
 }
+
+// The list is nowhere (#1527): landing on it leaves the buffer you were in.
+// Kept active, that buffer went on marking its new lines read from a screen
+// that does not show them, and the list drew it as selected. Here and not in
+// useBufferRoute, where `/` deliberately keeps the buffer: the desktop shell
+// is never without one on screen. On arrival only, so "Send DM" from the list,
+// which activates a buffer no route can name yet, is left alone.
+watch(
+  () => route.name,
+  (name) => {
+    if (name === 'chat') buffers.leaveActive();
+  },
+);
 
 // The members screen has its own URL now, so it can be the FIRST entry of a
 // document (refresh, or a shared link) — in which case back() either does
