@@ -293,7 +293,7 @@ function armLivenessProbe(): void {
 // socket on a dead link in CLOSING for tens of seconds) can't run against a
 // replacement. Shared by the close handler, the liveness probe and open(), so
 // they can't drift apart. Returns what the close handler decides a reconnect by.
-function retireSocket(): { lostInBackground: boolean; livedMs: number } {
+function retireSocket(closeSocket = true): { lostInBackground: boolean; livedMs: number } {
   const lostInBackground = socketLostInBackground();
   const livedMs = socketOpenedAt === null ? 0 : Date.now() - socketOpenedAt;
   if (socketOpenedAt !== null) lastLossInBackground = lostInBackground;
@@ -301,10 +301,12 @@ function retireSocket(): { lostInBackground: boolean; livedMs: number } {
   socketOpenedAt = null;
   socketListeners?.abort();
   socketListeners = null;
-  try {
-    socket?.close();
-  } catch (_) {
-    /* ignore */
+  if (closeSocket) {
+    try {
+      socket?.close();
+    } catch (_) {
+      /* ignore */
+    }
   }
   socket = null;
   connected.value = false;
@@ -1630,7 +1632,8 @@ function open() {
     (ev) => {
       // Tears this socket down first (retireSocket), settling the ACKs and
       // in-flight history it took with it, then decides the reconnect below.
-      const { lostInBackground, livedMs } = retireSocket();
+      // This socket already delivered 'close'; don't call close() a second time.
+      const { lostInBackground, livedMs } = retireSocket(false);
       const auth = useAuthStore();
       // The server evicted this device: the session behind this socket was
       // revoked mid-connection by an account recovery. Reconnecting is futile —
