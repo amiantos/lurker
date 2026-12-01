@@ -81,6 +81,7 @@ import {
   resetSocket,
   everConnected,
   socketSend,
+  connected,
 } from './useSocket.js';
 import { useAuthStore } from '../stores/auth.js';
 
@@ -400,6 +401,25 @@ describe('reconnect on return to the page', () => {
     // The replacement goes out after the first backoff, not after the handshake.
     await vi.advanceTimersByTimeAsync(3_000);
     expect(sockets).toHaveLength(2);
+  });
+
+  // #1519: open() took a CLOSING socket for none and overwrote it with its
+  // listeners still attached, so its late close dropped the replacement and
+  // asked for a third.
+  it('a route change while a socket is closing replaces it once, and its late close changes nothing', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    ws.deferClose = true;
+    ws.close();
+    // Opening Settings or Admin mounts a view, and each one opens the socket.
+    mount(RouteView);
+    await nextTick();
+    expect(sockets).toHaveLength(2);
+    sockets[1]!.accept();
+    ws.finishClose();
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(sockets).toHaveLength(2);
+    expect(connected.value).toBe(true);
   });
 
   it('a socket already closing when the page returns reconnects at once on its close', async () => {

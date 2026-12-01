@@ -337,11 +337,35 @@ function retireSocket(closeSocket = true): { lostInBackground: boolean; livedMs:
 // browser keeps the socket in CLOSING. Retire the socket and schedule the
 // reconnect here, as the close handler would.
 function abandonDeadSocket(): void {
-  const { lostInBackground, livedMs } = retireSocket();
-  if (!useAuthStore().user) return;
+  const loss = retireSocket();
+  if (useAuthStore().user) scheduleReconnect(loss);
+}
+
+// Count the socket just lost and schedule its replacement. One place for the
+// close handler and the probe, so the backoff rules are the same however the
+// loss was found.
+function scheduleReconnect({
+  lostInBackground,
+  livedMs,
+}: {
+  lostInBackground: boolean;
+  livedMs: number;
+}): void {
+  // A socket that lived a while proves the server is healthy and this was an
+  // ordinary drop — start over at the base delay. One that died young counts
+  // as a failed attempt and escalates. Decided BEFORE scheduling, since the
+  // delay is computed from the count.
+  // ...unless it was lost to the background (socketLostInBackground). Counting
+  // that as a failure is what made a user who switches apps often wait out a
+  // backoff that had climbed to 30s while they looked at the screen.
   reconnectAttempts =
     livedMs >= RECONNECT_STABLE_MS || lostInBackground ? 0 : reconnectAttempts + 1;
   if (reconnectTimer) clearTimeout(reconnectTimer);
+  // Lost in the background and the page is visible again: the close is only
+  // being delivered now because the page was frozen. The user is looking at
+  // it, so reconnect at once rather than after the base delay. The handle is
+  // dropped as the timer fires: reconnectNow reads a held handle as a
+  // reconnect still wanted.
   reconnectTimer = setTimeout(
     () => {
       reconnectTimer = null;
@@ -1560,6 +1584,9 @@ function open() {
   // A socket already CLOSING (or CLOSED, its 'close' not yet run) counts as no
   // socket. Retire it before replacing it, so its late 'close' can't clobber the
   // new one, and a route change can't stack a second live socket on top of it.
+  // Its close handler then never runs, and a close code it carried is not
+  // read: a session revoked in that instant is found by the replacement being
+  // refused instead.
   if (socket && socket.readyState >= WebSocket.CLOSING) retireSocket();
   if (
     socket &&
@@ -1633,7 +1660,7 @@ function open() {
       // Tears this socket down first (retireSocket), settling the ACKs and
       // in-flight history it took with it, then decides the reconnect below.
       // This socket already delivered 'close'; don't call close() a second time.
-      const { lostInBackground, livedMs } = retireSocket(false);
+      const loss = retireSocket(false);
       const auth = useAuthStore();
       // The server evicted this device: the session behind this socket was
       // revoked mid-connection by an account recovery. Reconnecting is futile —
@@ -1660,30 +1687,7 @@ function open() {
         if (!window.location.pathname.startsWith('/recover/')) window.location.assign('/');
         return;
       }
-      if (auth.user) {
-        // A socket that lived a while proves the server is healthy and this was
-        // an ordinary drop — start over at the base delay. One that died young
-        // counts as a failed attempt and escalates. Decided BEFORE scheduling,
-        // since the delay is computed from the count.
-        // ...unless it was lost to the background (socketLostInBackground).
-        // Counting that as a failure is what made a user who switches apps
-        // often wait out a backoff that had climbed to 30s while they looked
-        // at the screen.
-        reconnectAttempts =
-          livedMs >= RECONNECT_STABLE_MS || lostInBackground ? 0 : reconnectAttempts + 1;
-        // Lost in the background and the page is visible again: the close is
-        // only being delivered now because the page was frozen. The user is
-        // looking at it, so reconnect at once rather than after the base delay.
-        // The handle is dropped as the timer fires: reconnectNow reads a
-        // held handle as a reconnect still wanted.
-        reconnectTimer = setTimeout(
-          () => {
-            reconnectTimer = null;
-            open();
-          },
-          lostInBackground && !pageHidden() ? 0 : nextReconnectDelay(),
-        );
-      }
+      if (auth.user) scheduleReconnect(loss);
     },
     opts,
   );
