@@ -7,7 +7,7 @@
   The message layout, picked by looking at it: one card per look this screen
   can draw (lib/layoutChoice.ts), each a few lines of chat laid out that way in
   the live theme, nick colours and avatar set. Three on a desktop (Traditional,
-  Modern, Modern with avatars), the two modern ones on a phone.
+  Modern, Modern + avatars), the two modern ones on a phone.
 
   Controlled: the parent holds the choice and decides what picking writes. The
   Appearance pane writes on every pick; the first run writes on Continue.

@@ -20,7 +20,7 @@ export type LayoutChoice = 'traditional' | 'modern' | 'modern-avatars';
 export const LAYOUT_CHOICE_LABELS: Readonly<Record<LayoutChoice, string>> = {
   traditional: 'Traditional',
   modern: 'Modern',
-  'modern-avatars': 'Modern with avatars',
+  'modern-avatars': 'Modern + avatars',
 };
 
 /** What this screen can draw, in the order offered. */
