@@ -436,7 +436,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, shallowRef, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
+import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
 import type { CSSProperties, ComponentPublicInstance, ComputedRef } from 'vue';
 import { useNetworksStore, type AwayState } from '../stores/networks.js';
 import { useBuffersStore, type BufferMember } from '../stores/buffers.js';
@@ -521,6 +521,7 @@ import type { ReplyContext, ReplyParent } from '../../../shared/replies.js';
 import { useRepliesStore } from '../stores/replies.js';
 import { emitJumpIntent } from '../composables/useJumpIntent.js';
 import { setUnreadDividerShown } from '../lib/unreadDivider.js';
+import { expandedRuns, runKeys } from '../composables/expandedRuns.js';
 import { orderByTime } from '../lib/messageOrder.js';
 import { logLine, rowsInSelection, trimBlankEdges, type LogContext } from '../lib/copyLog.js';
 import {
@@ -804,18 +805,8 @@ onBeforeUnmount(() => {
   if (nickColumnFrame) cancelAnimationFrame(nickColumnFrame);
 });
 
-// Consolidated runs the reader has opened (#1430): one set per run, of the
-// row keys of its events. A run is open while ANY of its rows is in one. A
-// run grows at either end (a live join, an older page) and loses rows too
-// (the buffer's cap evicts its oldest), so no one key names it for long:
-// isRunExpanded adds a run's new rows to its set as they are drawn, and
-// closing drops the whole set, rows no longer loaded included. Message ids,
-// so one list serves every buffer. Kept for the life of the list, not saved:
-// this is someone looking into one burst of joins. The array is replaced on
-// open and close, so a shallow ref.
-type RunKeys = Set<string | number>;
-const expandedRuns = shallowRef<RunKeys[]>([]);
-
+// Consolidated runs the reader has opened (#1430). The sets outlive this
+// list: see composables/expandedRuns.
 function isRunExpanded(run: readonly { key: string | number }[]): boolean {
   const sets = expandedRuns.value;
   if (sets.length === 0) return false;
@@ -823,12 +814,12 @@ function isRunExpanded(run: readonly { key: string | number }[]): boolean {
   if (!open) return false;
   // In place, and not a change anyone is told about: the answer for this run
   // is the same before and after.
-  for (const r of run) open.add(r.key);
+  for (const key of runKeys(run)) open.add(key);
   return true;
 }
 
 function openRun(rows: readonly RenderRow[]) {
-  expandedRuns.value = [...expandedRuns.value, new Set(rows.map((r) => r.key))];
+  expandedRuns.value = [...expandedRuns.value, new Set(runKeys(rows))];
 }
 
 function closeRun(rows: readonly RenderRow[]) {

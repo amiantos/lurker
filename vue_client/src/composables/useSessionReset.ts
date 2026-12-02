@@ -27,6 +27,7 @@ import { resetScrollState } from './useScrollState.js';
 import { resetOnboarding } from './useOnboarding.js';
 import { resetAccountLimits } from './useAccountLimits.js';
 import { clearAppBadgeNow } from './useAppBadge.js';
+import { resetExpandedRuns } from './expandedRuns.js';
 
 // Wipe every session-scoped piece of client state so the next user (after
 // logout or invite redemption) starts from a clean slate. The auth store is
@@ -75,6 +76,8 @@ export function resetSession(): void {
   useThreadsStore().$reset();
   resetPresence();
   resetScrollState();
+  // The event summaries the last account had opened (#1525).
+  resetExpandedRuns();
   // Closing the first-run flow unmounts it, which is what drops the half-filled
   // form (nick, SASL password) with it — the next user re-evaluates from scratch.
   resetOnboarding();
