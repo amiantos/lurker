@@ -27,5 +27,5 @@ features:
   - title: Modern conveniences
     details: Peer presence, automatic nick regain, join/part summarization, tab completion, drafts, saved messages, image uploads, and a searchable channel browser.
   - title: Customizable & installable
-    details: A retro terminal-style interface with 40+ settings, installable as a PWA on your phone, Mac, or PC.
+    details: A retro terminal-style interface with 90+ settings, installable as a PWA on your phone, Mac, or PC.
 ---
