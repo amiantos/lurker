@@ -180,6 +180,8 @@ export class FakeUpstream {
   // IrcConnection.dispose: it marks itself disposed before it quits, so it
   // publishes nothing, not even a state change.
   dispose(): void {}
+  // restartNetwork writes a live connection's quit lines before it disposes.
+  announceOwnQuit(): void {}
 
   supportsMessageTags(): boolean {
     return this.messageTags;
