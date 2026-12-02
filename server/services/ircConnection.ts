@@ -14704,8 +14704,17 @@ export class IrcConnection {
       this.selfUser || this.selfHost
         ? `${this.currentNick}!${this.selfUser ?? ''}@${this.selfHost ?? ''}`
         : null;
+    // `self`: ours, so an ignore rule that happens to match our own nick or
+    // host cannot hide the record the user asked for.
     for (const ch of this.channels.values()) {
-      this.publish({ type: 'quit', target: ch.name, nick: this.currentNick, text, userhost });
+      this.publish({
+        type: 'quit',
+        target: ch.name,
+        nick: this.currentNick,
+        text,
+        userhost,
+        self: true,
+      });
     }
     this.publish({
       type: 'notice',

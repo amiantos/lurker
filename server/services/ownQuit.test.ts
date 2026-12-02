@@ -72,6 +72,12 @@ describe('a quit the user asked for', () => {
     conn.disconnect('gone fishing', { userAsked: true });
     expect(lines().map((l) => l.replace(/:server:\d+/, ':server:ID'))).toEqual(OURS);
     expect(conn.client.quit).toHaveBeenCalledWith('gone fishing');
+    // Marked as ours: an ignore rule matching our own nick must not hide it.
+    const quits = vi
+      .mocked(conn.publish)
+      .mock.calls.map(([e]) => e)
+      .filter((e) => e.type === 'quit');
+    expect(quits.every((e) => e.self === true)).toBe(true);
   });
 
   it('drops the network’s echo of our QUIT and its closing ERROR', () => {
