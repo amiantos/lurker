@@ -86,8 +86,8 @@ describe('settings on the connect snapshot', () => {
     const settings = useSettingsStore();
     settings.loaded = true;
     const ws = await openSocket();
-    ws.deliver({ kind: 'snapshot', networks: [], settings: { [KEY]: false } });
-    expect(settings.effective(KEY)).toBe(false);
+    ws.deliver({ kind: 'snapshot', networks: [], settings: { [KEY]: true } });
+    expect(settings.effective(KEY)).toBe(true);
     expect(bootstrapCalls()).toHaveLength(0);
   });
 
@@ -95,17 +95,17 @@ describe('settings on the connect snapshot', () => {
   it('keeps what it holds when the snapshot carries no settings', async () => {
     const settings = useSettingsStore();
     settings.loaded = true;
-    settings.values = { [KEY]: false };
+    settings.values = { [KEY]: true };
     const ws = await openSocket();
     ws.deliver({ kind: 'snapshot', networks: [] });
-    expect(settings.effective(KEY)).toBe(false);
+    expect(settings.effective(KEY)).toBe(true);
   });
 
   // A boot fetch that failed left nothing loaded, and nothing else retries.
   it('asks for the bootstrap again when the boot fetch never landed', async () => {
     const settings = useSettingsStore();
     const ws = await openSocket();
-    ws.deliver({ kind: 'snapshot', networks: [], settings: { [KEY]: false } });
+    ws.deliver({ kind: 'snapshot', networks: [], settings: { [KEY]: true } });
     expect(bootstrapCalls()).toHaveLength(1);
     expect(settings.values).toEqual({});
     // Let the fetch land before teardown takes the fetch stub away: it goes on
@@ -117,10 +117,10 @@ describe('settings on the connect snapshot', () => {
   it('ignores a settings field that is not a map', async () => {
     const settings = useSettingsStore();
     settings.loaded = true;
-    settings.values = { [KEY]: false };
+    settings.values = { [KEY]: true };
     const ws = await openSocket();
     ws.deliver({ kind: 'snapshot', networks: [], settings: [] });
-    expect(settings.values).toEqual({ [KEY]: false });
+    expect(settings.values).toEqual({ [KEY]: true });
   });
 
   // A theme saved and applied elsewhere while this device was away: the

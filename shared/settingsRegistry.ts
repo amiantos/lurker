@@ -1378,7 +1378,7 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
     category: 'appearance',
     group: 'browser-tab',
     type: 'bool',
-    default: true,
+    default: false,
     description:
       'Title each page after its channel or DM and network. Titles show in the tab ' +
       'strip and in browser history. Off titles them all "Lurker".',

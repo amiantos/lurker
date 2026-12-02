@@ -30,12 +30,10 @@ import { pageTitle } from '../lib/pageTitle.js';
 // its title up when the snapshot lands, and a renamed network or a DM whose
 // peer changed nick retitles in place.
 //
-// look.title.buffer_names off keeps every chat page plain "Lurker", for anyone
-// who wants channel, DM and network names out of the tab strip and the
-// browser's history. Names also wait for the settings to LOAD: until then
-// effective() answers the default (on), and a deep link that resolved first
-// would flash the name the user turned off. That fails closed: if the settings
-// never load, titles stay "Lurker".
+// Names are opt-in (look.title.buffer_names, off by default since #1515):
+// off, every chat page is plain "Lurker", keeping channel, DM and network
+// names out of the tab strip and the browser's history. Until the settings
+// load effective() answers that default, so a deep link never flashes a name.
 export function usePageTitle(): void {
   const route = useRoute();
   const buffers = useBuffersStore();
@@ -44,7 +42,7 @@ export function usePageTitle(): void {
   const { isMobile } = useViewport();
 
   watchEffect(() => {
-    const named = settings.loaded && settings.effective('look.title.buffer_names') !== false;
+    const named = settings.effective('look.title.buffer_names') === true;
     const raw = route.params.id;
     const id = typeof raw === 'string' && raw !== '' ? Number(raw) : NaN;
     const active = networks.activeKey ? buffers.byKey(networks.activeKey) : null;

@@ -19,7 +19,10 @@
   <p class="section-desc">
     A theme is a snapshot of the font, colors and modern-layout spacing below. Changes you make
     after applying one sit on top of it and can be saved as a new theme. A theme can be exported to
-    a file and imported from one. Also managed with <code>/theme</code>.
+    a file and imported from one. Also managed with <code>/theme</code>. Find more themes at
+    <a href="https://themes.lurker.chat" target="_blank" rel="noopener noreferrer"
+      >themes.lurker.chat</a
+    >.
   </p>
   <p v-if="error" class="error inline">{{ error }}</p>
   <p v-else-if="notice" class="muted small">{{ notice }}</p>
@@ -44,7 +47,14 @@
                ways back would be /theme apply or resetting keys one by one. -->
           <button :disabled="busy" @click="apply(t)">Discard changes</button>
         </template>
-        <button :disabled="busy" title="Save this theme as a file" @click="exportTheme(t)">
+        <!-- A built-in ships with Lurker: nothing to carry anywhere (#1517).
+             The current look on top of one is `/theme export`. -->
+        <button
+          v-if="!t.builtin"
+          :disabled="busy"
+          title="Save this theme as a file"
+          @click="exportTheme(t)"
+        >
           Export
         </button>
         <button v-if="!t.builtin" class="bad" :disabled="busy" @click="remove(t)">Delete</button>

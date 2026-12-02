@@ -16,7 +16,6 @@ interface Buf {
 }
 
 const s = reactive({
-  settingsLoaded: true,
   bufferNames: true as boolean,
   isMobile: false,
   activeKey: null as string | null,
@@ -45,9 +44,6 @@ vi.mock('./useViewport.js', async () => {
 
 vi.mock('../stores/settings.js', () => ({
   useSettingsStore: () => ({
-    get loaded() {
-      return s.settingsLoaded;
-    },
     effective: (key: string) => (key === 'look.title.buffer_names' ? s.bufferNames : undefined),
   }),
 }));
@@ -86,7 +82,6 @@ async function mkApp(path = '/') {
 
 beforeEach(() => {
   document.title = 'stale';
-  s.settingsLoaded = true;
   s.bufferNames = true;
   s.isMobile = false;
   s.activeKey = null;
@@ -155,16 +150,6 @@ describe('usePageTitle', () => {
 
     await router.push('/buffer/7');
     s.bufferNames = true;
-    await nextTick();
-    expect(document.title).toBe('#lurker / Libera - Lurker');
-  });
-
-  it('holds the name back until the settings have loaded', async () => {
-    s.settingsLoaded = false;
-    await mkApp('/buffer/7');
-    expect(document.title).toBe('Lurker');
-
-    s.settingsLoaded = true;
     await nextTick();
     expect(document.title).toBe('#lurker / Libera - Lurker');
   });

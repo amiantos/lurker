@@ -28,23 +28,23 @@ describe('the settings store', () => {
 
     it('picks up a setting changed elsewhere while disconnected', async () => {
       const store = await loaded({});
-      expect(store.effective(KEY)).toBe(true);
-      store.applySnapshot({ [KEY]: false });
       expect(store.effective(KEY)).toBe(false);
+      store.applySnapshot({ [KEY]: true });
+      expect(store.effective(KEY)).toBe(true);
     });
 
     it('drops an override that was reset elsewhere', async () => {
-      const store = await loaded({ [KEY]: false });
+      const store = await loaded({ [KEY]: true });
       store.applySnapshot({});
       expect(KEY in store.values).toBe(false);
-      expect(store.effective(KEY)).toBe(true);
+      expect(store.effective(KEY)).toBe(false);
     });
 
     // The bootstrap brings the saved themes with the values; values alone
     // would point the resolver at a theme that has not arrived.
     it('waits for the bootstrap before taking anything', () => {
       const store = useSettingsStore();
-      store.applySnapshot({ [KEY]: false });
+      store.applySnapshot({ [KEY]: true });
       expect(store.values).toEqual({});
       expect(store.loaded).toBe(false);
     });

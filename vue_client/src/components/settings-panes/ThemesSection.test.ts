@@ -103,16 +103,31 @@ describe('ThemesSection theme files', () => {
     expect(saved[0].name).toBe('my look');
   });
 
-  it('exports any theme in the list, built-ins included', async () => {
+  it('exports a saved theme from its row', async () => {
+    fakeServer();
     const wrapper = mount(ThemesSection);
-    await rowButton(wrapper, 'Monokai Plus Light', 'Export').trigger('click');
+    await choose(
+      wrapper,
+      'nord.lurker-theme.json',
+      JSON.stringify({ name: 'Nord', values: { 'look.color.bg': '#2e3440' } }),
+    );
+    await rowButton(wrapper, 'Nord', 'Export').trigger('click');
     const [fileName, text] = vi.mocked(downloadTextFile).mock.calls[0];
-    expect(fileName).toBe('monokai-plus-light.lurker-theme.json');
+    expect(fileName).toBe('nord.lurker-theme.json');
     expect(JSON.parse(text)).toMatchObject({
       format: 'lurker-theme',
-      name: 'Monokai Plus Light',
+      name: 'Nord',
       lurker: '9.9.9',
-      values: { 'look.color.bg': '#faf4f2', 'look.font.base': 'monospace' },
+      values: { 'look.color.bg': '#2e3440' },
     });
+  });
+
+  // #1517: a built-in ships with every Lurker, so its row has no Export.
+  it('offers no Export on a built-in theme', () => {
+    const wrapper = mount(ThemesSection);
+    expect(() => rowButton(wrapper, 'Monokai Plus Light', 'Export')).toThrow(
+      'no Export button on Monokai Plus Light',
+    );
+    expect(rowButton(wrapper, 'Monokai Plus Light', 'Apply').exists()).toBe(true);
   });
 });
