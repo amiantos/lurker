@@ -17,9 +17,8 @@
 <template>
   <h3 id="themes" class="subhead" data-setting-group="themes">Themes</h3>
   <p class="section-desc">
-    A theme is a snapshot of the font, colors and modern-layout spacing below. Changes you make
-    after applying one sit on top of it and can be saved as a new theme. A theme can be exported to
-    a file and imported from one. Also managed with <code>/theme</code>. Find more themes at
+    A theme saves the font, colors and spacing below. Also managed with <code>/theme</code>. Find
+    more at
     <a href="https://themes.lurker.chat" target="_blank" rel="noopener noreferrer"
       >themes.lurker.chat</a
     >.
