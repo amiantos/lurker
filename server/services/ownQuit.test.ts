@@ -96,6 +96,18 @@ describe('a quit the user asked for', () => {
     expect(lines()).toContain('quit #one pal later');
   });
 
+  // A Reconnect is a quit and a join; the manager announces it before the
+  // dispose that lets nothing more be written (restartNetwork).
+  it('writes the same lines for a reconnect, and nothing once disconnected', () => {
+    const { conn, lines } = makeConn();
+    conn.announceOwnQuit('reconnecting');
+    expect(lines()).toHaveLength(OURS.length);
+    expect(lines()[0]).toBe('quit #one nick Quit: reconnecting');
+    conn.state = 'disconnected';
+    conn.announceOwnQuit('reconnecting');
+    expect(lines()).toHaveLength(OURS.length);
+  });
+
   it('writes nothing for a pause or a shutdown, which nobody asked for', () => {
     const { conn, read, lines } = makeConn();
     conn.disconnect();

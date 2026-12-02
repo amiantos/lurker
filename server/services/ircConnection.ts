@@ -14655,12 +14655,8 @@ export class IrcConnection {
     this.clearReconnectTimer();
     const quitMessage = reason ?? this.defaultQuitMessage();
     // Under the same opt-in as the cancelled-retry line below, and for its
-    // reason: a pause and a shutdown end connections through here too. Not
-    // while an engine re-attach is replaying: publish() keeps nothing then,
-    // and the network's own lines stay the record.
-    if (opts.userAsked && !noLiveSocketToClose && this.state === 'connected' && !this.restoring) {
-      this.announceOwnQuit(quitMessage);
-    }
+    // reason: a pause and a shutdown end connections through here too.
+    if (opts.userAsked && !noLiveSocketToClose) this.announceOwnQuit(quitMessage);
     this.client.quit(quitMessage);
     // Assert the terminal state directly in that case. When a live socket IS
     // closed, its 'close' handler sets 'disconnected' too — setState is
@@ -14697,7 +14693,13 @@ export class IrcConnection {
   // buffer to answer its "Connecting to…". Written here and not left to the
   // network: whether a server echoes our own QUIT, and what its closing ERROR
   // says, differs by ircd, and in engine mode neither reaches this process.
-  private announceOwnQuit(message: string): void {
+  //
+  // Only for a registered socket, and not while an engine re-attach is
+  // replaying: publish() keeps nothing then, and the network's own lines stay
+  // the record. A user's Reconnect calls it too, before the dispose that
+  // would swallow it (ircManager.restartNetwork).
+  announceOwnQuit(message: string): void {
+    if (this.state !== 'connected' || this.restoring) return;
     const text = `Quit: ${message}`;
     // As a network-written quit carries it, where our own is known.
     const userhost =
