@@ -122,6 +122,12 @@ describe('ThemesSection theme files', () => {
     });
   });
 
+  // #1516
+  it('links to themes.lurker.chat', () => {
+    const wrapper = mount(ThemesSection);
+    expect(wrapper.find('.section-desc a').attributes('href')).toBe('https://themes.lurker.chat');
+  });
+
   // #1517: a built-in ships with every Lurker, so its row has no Export.
   it('offers no Export on a built-in theme', () => {
     const wrapper = mount(ThemesSection);

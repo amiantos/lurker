@@ -18,50 +18,47 @@
 -->
 
 <template>
-  <div
-    class="layout-picker"
-    :class="{ three: choices.length === 3 }"
-    role="radiogroup"
-    aria-label="Message layout"
-  >
-    <button
-      v-for="choice in choices"
-      :key="choice"
-      type="button"
-      role="radio"
-      class="look"
-      :class="[choice, { on: choice === modelValue }]"
-      :aria-checked="choice === modelValue"
-      :disabled="disabled"
-      @click="emit('update:modelValue', choice)"
-    >
-      <span class="sample" :class="choice" aria-hidden="true">
-        <template v-if="choice === 'traditional'">
-          <span v-for="(row, i) in ROWS" :key="i" class="row">
-            <span class="time">{{ time(row.at, 'look.buffer.time_format') }}</span>
-            <span class="nick" :style="{ color: nicks.color(row.nick) ?? undefined }">{{
-              row.nick
-            }}</span>
-            <span class="text">{{ row.text }}</span>
-          </span>
-        </template>
-        <template v-else>
-          <span v-for="(run, i) in RUNS" :key="i" class="run">
-            <NickAvatar v-if="choice === 'modern-avatars'" class="tile" :nick="run.nick" plain />
-            <span class="lines">
-              <span class="head">
-                <span class="nick" :style="{ color: nicks.color(run.nick) ?? undefined }">{{
-                  run.nick
-                }}</span>
-                <span class="time">{{ time(run.at, 'look.buffer.time_format_modern') }}</span>
-              </span>
-              <span v-for="(text, j) in run.texts" :key="j" class="text">{{ text }}</span>
+  <div class="layout-picker" role="radiogroup" aria-label="Message layout">
+    <div class="looks" :class="{ three: choices.length === 3 }">
+      <button
+        v-for="choice in choices"
+        :key="choice"
+        type="button"
+        role="radio"
+        class="look"
+        :class="[choice, { on: choice === modelValue }]"
+        :aria-checked="choice === modelValue"
+        :disabled="disabled"
+        @click="emit('update:modelValue', choice)"
+      >
+        <span class="sample" :class="choice" aria-hidden="true">
+          <template v-if="choice === 'traditional'">
+            <span v-for="(row, i) in ROWS" :key="i" class="row">
+              <span class="time">{{ time(row.at, 'look.buffer.time_format') }}</span>
+              <span class="nick" :style="{ color: nicks.color(row.nick) ?? undefined }">{{
+                row.nick
+              }}</span>
+              <span class="text">{{ row.text }}</span>
             </span>
-          </span>
-        </template>
-      </span>
-      <span class="name">{{ labelFor(choice) }}</span>
-    </button>
+          </template>
+          <template v-else>
+            <span v-for="(run, i) in RUNS" :key="i" class="run">
+              <NickAvatar v-if="choice === 'modern-avatars'" class="tile" :nick="run.nick" plain />
+              <span class="lines">
+                <span class="head">
+                  <span class="nick" :style="{ color: nicks.color(run.nick) ?? undefined }">{{
+                    run.nick
+                  }}</span>
+                  <span class="time">{{ time(run.at, 'look.buffer.time_format_modern') }}</span>
+                </span>
+                <span v-for="(text, j) in run.texts" :key="j" class="text">{{ text }}</span>
+              </span>
+            </span>
+          </template>
+        </span>
+        <span class="name">{{ labelFor(choice) }}</span>
+      </button>
+    </div>
   </div>
 </template>
 
@@ -136,8 +133,15 @@ function time(at: Date, key: string): string {
    drawn as miniatures (below) so the grid's time and nick columns leave room
    for some text. A phone has the two modern cards, at full size: side by side
    where two fit, stacked where they do not. The track's floor is just under
-   half the row, so those two always fill the picker's width. */
+   half the row, so those two always fill the picker's width.
+
+   Three across needs the width for three names: the picker is a container,
+   and narrower than that (a large font in a small window) the three stack,
+   each at full size. */
 .layout-picker {
+  container-type: inline-size;
+}
+.looks {
   display: grid;
   grid-template-columns: repeat(
     auto-fit,
@@ -145,8 +149,13 @@ function time(at: Date, key: string): string {
   );
   gap: var(--space-6);
 }
-.layout-picker.three {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+.looks.three {
+  grid-template-columns: minmax(0, 1fr);
+}
+@container (min-width: 60ch) {
+  .looks.three {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 .look {
   min-width: 0;
@@ -216,15 +225,17 @@ function time(at: Date, key: string): string {
    The hairlines are divided by the scale so they stay a pixel, and the grid
    drops the reader's minimum nick column: a third of the picker has no room
    to spend on it. */
-.three .sample {
-  --mini: 0.72;
-  --nick-col-min: 0px;
-  zoom: var(--mini);
-  -webkit-mask-image: linear-gradient(to right, #000 85%, transparent);
-  mask-image: linear-gradient(to right, #000 85%, transparent);
-}
-.three .sample .text {
-  text-overflow: clip;
+@container (min-width: 60ch) {
+  .three .sample {
+    --mini: 0.72;
+    --nick-col-min: 0px;
+    zoom: var(--mini);
+    -webkit-mask-image: linear-gradient(to right, #000 85%, transparent);
+    mask-image: linear-gradient(to right, #000 85%, transparent);
+  }
+  .three .sample .text {
+    text-overflow: clip;
+  }
 }
 
 /* Traditional: time | nick | text. The nick column fits the widest nick, as
