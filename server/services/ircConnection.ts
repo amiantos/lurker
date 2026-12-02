@@ -14635,7 +14635,7 @@ export class IrcConnection {
     this.replies.send('lurker', active ? `AWAY :${text}` : 'AWAY');
   }
 
-  disconnect(reason?: string, opts: { announceCancelledRetry?: boolean } = {}): void {
+  disconnect(reason?: string, opts: { userAsked?: boolean } = {}): void {
     this.endDccChatHandshakes();
     this.endDccSends();
     // A queued pack whose passive listen this ends goes back to the front of
@@ -14655,8 +14655,10 @@ export class IrcConnection {
     this.clearReconnectTimer();
     const quitMessage = reason ?? this.defaultQuitMessage();
     // Under the same opt-in as the cancelled-retry line below, and for its
-    // reason: a pause and a shutdown end connections through here too.
-    if (opts.announceCancelledRetry && !noLiveSocketToClose && this.state === 'connected') {
+    // reason: a pause and a shutdown end connections through here too. Not
+    // while an engine re-attach is replaying: publish() keeps nothing then,
+    // and the network's own lines stay the record.
+    if (opts.userAsked && !noLiveSocketToClose && this.state === 'connected' && !this.restoring) {
       this.announceOwnQuit(quitMessage);
     }
     this.client.quit(quitMessage);
@@ -14677,7 +14679,7 @@ export class IrcConnection {
       // happened to be reconnecting at the time. stopNetwork — whose only two
       // callers are the disconnect endpoint and the disconnect_network verb — is
       // the one path that is always a person asking.
-      if (opts.announceCancelledRetry) {
+      if (opts.userAsked) {
         this.publish({
           type: 'notice',
           target: this.serverTarget(),
@@ -14697,8 +14699,13 @@ export class IrcConnection {
   // says, differs by ircd, and in engine mode neither reaches this process.
   private announceOwnQuit(message: string): void {
     const text = `Quit: ${message}`;
+    // As a network-written quit carries it, where our own is known.
+    const userhost =
+      this.selfUser || this.selfHost
+        ? `${this.currentNick}!${this.selfUser ?? ''}@${this.selfHost ?? ''}`
+        : null;
     for (const ch of this.channels.values()) {
-      this.publish({ type: 'quit', target: ch.name, nick: this.currentNick, text });
+      this.publish({ type: 'quit', target: ch.name, nick: this.currentNick, text, userhost });
     }
     this.publish({
       type: 'notice',

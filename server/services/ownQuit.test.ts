@@ -69,14 +69,14 @@ const OURS = [
 describe('a quit the user asked for', () => {
   it('writes our quit in each channel and a line in the server buffer', () => {
     const { conn, lines } = makeConn();
-    conn.disconnect('gone fishing', { announceCancelledRetry: true });
+    conn.disconnect('gone fishing', { userAsked: true });
     expect(lines().map((l) => l.replace(/:server:\d+/, ':server:ID'))).toEqual(OURS);
     expect(conn.client.quit).toHaveBeenCalledWith('gone fishing');
   });
 
   it('drops the network’s echo of our QUIT and its closing ERROR', () => {
     const { conn, read, lines } = makeConn();
-    conn.disconnect('gone fishing', { announceCancelledRetry: true });
+    conn.disconnect('gone fishing', { userAsked: true });
     read(':nick!n@example.test QUIT :Quit: gone fishing');
     read('ERROR :Closing Link: example.test (Quit: gone fishing)');
     expect(lines()).toHaveLength(OURS.length);
@@ -85,7 +85,7 @@ describe('a quit the user asked for', () => {
   it('still shows somebody else’s quit while ours is on its way out', () => {
     const { conn, read, lines } = makeConn();
     read(':pal!p@example.test JOIN #one');
-    conn.disconnect('gone fishing', { announceCancelledRetry: true });
+    conn.disconnect('gone fishing', { userAsked: true });
     read(':pal!p@example.test QUIT :later');
     expect(lines()).toContain('quit #one pal later');
   });

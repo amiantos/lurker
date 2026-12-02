@@ -680,10 +680,11 @@ class IrcManager extends EventEmitter {
       fields: { networkId },
       text: reason ? `Stopping: ${reason}` : 'Stopping',
     });
-    // announceCancelledRetry: this is the one disconnect path that is always a
-    // person asking (the REST endpoint and the disconnect_network verb), so it is
-    // the one that should say so when it cancels a pending retry.
-    conn.disconnect(reason, { announceCancelledRetry: true });
+    // userAsked: this is the one disconnect path that is always a person asking
+    // (the REST endpoint and the disconnect_network verb), so it is the one
+    // that writes the quit's own lines, or says so when it cancels a pending
+    // retry.
+    conn.disconnect(reason, { userAsked: true });
     this.connectionsForUser(userId).delete(networkId);
   }
 

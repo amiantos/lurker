@@ -15,8 +15,8 @@
 export const COUNTABLE_TYPES = new Set(['message', 'action', 'notice']);
 
 // The server pseudo-buffer also counts `error` lines (killed/banned/connection
-// failures, and the QUIT-echo disconnect line — all SHOULD badge it). Derived
-// from COUNTABLE_TYPES so the two can't drift.
+// failures, and the closing ERROR of a disconnect nobody asked for — all SHOULD
+// badge it). Derived from COUNTABLE_TYPES so the two can't drift.
 export const SERVER_COUNTABLE_TYPES = new Set([...COUNTABLE_TYPES, 'error']);
 
 const sqlList = (types: Set<string>) => `('${[...types].join("','")}')`;

@@ -42,6 +42,7 @@ import {
 } from '../db/networkMetadata.js';
 import { ownMetadataToSave, sizedAvatarUrl } from '../services/ircMetadata.js';
 import { avatarClientUrl } from '../services/avatarProxy.js';
+import { singleLine } from '../services/verbs/args.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -607,7 +608,14 @@ router.post('/:id/disconnect', (req: Request, res: Response) => {
     res.status(404).json({ error: 'network not found' });
     return;
   }
-  ircManager.stopNetwork(req.user!.id, id, req.body?.reason);
+  // Reaches client.quit(), which writes the line verbatim, and the quit lines
+  // Lurker stores (#1510): one line, as the disconnect_network verb takes it.
+  const reason = singleLine(req.body?.reason, { malformed: 'reason must be a single line' });
+  if ('error' in reason) {
+    res.status(400).json({ error: reason.error });
+    return;
+  }
+  ircManager.stopNetwork(req.user!.id, id, reason.value);
   res.json({ ok: true });
 });
 

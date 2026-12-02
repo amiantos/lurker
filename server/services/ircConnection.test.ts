@@ -2575,7 +2575,7 @@ describe('cancelled-reconnect notice (#785)', () => {
     const conn = makeConn(events);
     conn.client.quit = vi.fn<(reason?: string) => void>();
     conn.setState('reconnecting');
-    conn.disconnect(undefined, { announceCancelledRetry: true });
+    conn.disconnect(undefined, { userAsked: true });
     expect(cancelText(events)).toEqual(['Reconnecting cancelled — disconnected.']);
     expect(conn.state).toBe('disconnected');
   });
@@ -2587,7 +2587,7 @@ describe('cancelled-reconnect notice (#785)', () => {
     const conn = makeConn(events);
     conn.client.quit = vi.fn<(reason?: string) => void>();
     conn.setState('connected');
-    conn.disconnect(undefined, { announceCancelledRetry: true });
+    conn.disconnect(undefined, { userAsked: true });
     expect(cancelText(events)).toEqual([]);
   });
 
