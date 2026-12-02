@@ -204,6 +204,14 @@
   --shadow-popover-up: 0 -4px 12px rgba(0, 0, 0, 0.4);
 }
 
+/* On a light background the same shadow is a hard dark smudge (#1521).
+   useTheme sets data-scheme from the background's luminance, so a custom
+   light palette gets this as the Light theme does. */
+:root[data-scheme='light'] {
+  --shadow-popover: 0 4px 14px rgba(0, 0, 0, 0.16);
+  --shadow-popover-up: 0 -4px 12px rgba(0, 0, 0, 0.14);
+}
+
 /* Mobile bumps the base size to 16px. Two reasons: iOS Safari auto-zooms
    when an <input>/<textarea>'s computed font-size is below 16px (so we'd
    need a textarea-specific override either way), and 16px is the iOS body-

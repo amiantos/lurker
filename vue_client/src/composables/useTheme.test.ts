@@ -80,7 +80,18 @@ describe('useTheme — compact density variables', () => {
     expect(read('--nick-col-max')).toBe('16ch');
   });
 
-  // #1433: the buffer list's resting colours, each a setting of its own.
+  // #1521: the scheme goes on the root for the rules that differ by it (the
+  // drop shadow), read from the background and not from which theme is on.
+  it('marks the root light or dark from the background', async () => {
+    useSettingsStore().values = { 'look.color.bg': '#fcfcfa' } as never;
+    await nextTick();
+    expect(root.dataset.scheme).toBe('light');
+    expect(root.style.colorScheme).toBe('light');
+    useSettingsStore().values = { 'look.color.bg': '#101014' } as never;
+    await nextTick();
+    expect(root.dataset.scheme).toBe('dark');
+  });
+
   it('writes the buffer list colours, following the palette by default', async () => {
     useSettingsStore().values = {} as never;
     await nextTick();

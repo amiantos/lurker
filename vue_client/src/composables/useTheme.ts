@@ -108,7 +108,11 @@ export function useTheme(): void {
     const nickFloor = nickMax > 0 ? Math.min(nickMin, nickMax) : nickMin;
     root.style.setProperty('--nick-col-min', nickFloor > 0 ? `${nickFloor + 1}ch` : '0px');
     root.style.setProperty('--nick-col-max', nickMax > 0 ? `${nickMax}ch` : 'none');
-    root.style.colorScheme = computedColorScheme(String(settings.effective('look.color.bg')));
+    const scheme = computedColorScheme(String(settings.effective('look.color.bg')));
+    root.style.colorScheme = scheme;
+    // For the rules that differ by scheme and are not theme colours: the drop
+    // shadow under floating surfaces (main.css, #1521).
+    root.dataset.scheme = scheme;
     bumpThemeEpoch();
   });
 }
