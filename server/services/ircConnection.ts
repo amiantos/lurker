@@ -537,6 +537,10 @@ const NON_PERSISTED_TYPES = new Set([
   'channel-metadata',
   // A tracked DM peer's services account, as it stands (#646). State too.
   'peer-account',
+  // Our own user modes, whole, as the snapshot also carries them. Stored, it
+  // was a row with no text: a blank line in the server buffer after every
+  // connect and every engine re-attach (#1518).
+  'usermode',
 ]);
 
 // Diagnostic: a single synchronous IRC-event handler (NAMES/WHO member-list

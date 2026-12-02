@@ -1701,6 +1701,11 @@ const renderRows = computed((): RenderRow[] => {
     // the first row the reader can actually see.
     if (hideAllEvents && isNoiseType(m.type)) continue;
 
+    // A `usermode` row is state with no text, and drew as a blank line
+    // (#1518). The server no longer stores them; the ones it already has
+    // stay in history until retention ages them out.
+    if (m.type === 'usermode') continue;
+
     // Render-time ignore filter (issue #301). Self-authored events are never
     // hidden. The matcher gets full event context so level/channel/pattern
     // rules apply. A NOHIGHLIGHT rule doesn't hide — it suppresses the row's

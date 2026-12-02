@@ -153,6 +153,20 @@ describe('user modes across reconnects (#1181)', () => {
     }
   });
 
+  // #1518: state, as the snapshot carries it. Stored, it was a textless row
+  // that drew as a blank line in the server buffer.
+  it('does not keep its own modes as a row of history', () => {
+    const { conn } = makeConn();
+    const published = (type: string) =>
+      vi
+        .mocked(conn.publish)
+        .mock.calls.map(([e]) => e)
+        .filter((e) => e.type === type);
+    conn.client.connection.addReadBuffer(':irc.example.test 221 nick +Zi');
+    expect(published('usermode')).toEqual([expect.objectContaining({ modes: 'Zi' })]);
+    expect(conn.shouldPersist(published('usermode')[0] as never)).toBe(false);
+  });
+
   it('forgets a kept mode the moment the user undoes it, confirmed or not', () => {
     const { conn, stored, read } = makeConn({ userModes: '+gR' });
     conn.raw('MODE nick -g');

@@ -86,3 +86,40 @@ describe('MessageList — PREFIX glyph', () => {
     expect(glyphFor(null).exists()).toBe(false);
   });
 });
+
+// #1518: a stored `usermode` row has no text and drew as a blank line.
+describe('MessageList — rows that are state, not lines', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+  });
+  afterEach(() => {
+    wrapper?.unmount();
+    wrapper = null;
+  });
+
+  it('does not draw a usermode row from history', () => {
+    const networks = useNetworksStore();
+    networks.networks = [{ id: 1, name: 'testnet' }] as never;
+    networks.states = { 1: { nick: 'me', state: 'connected', peerPresence: {} } } as never;
+    const b = useBuffersStore().ensure(1, ':server:1', 9);
+    const at = new Date(Date.UTC(2026, 9, 5, 12)).toISOString();
+    b.messages = [
+      {
+        id: 1,
+        networkId: 1,
+        bufferId: 9,
+        target: ':server:1',
+        type: 'motd',
+        text: '+Zi',
+        time: at,
+      },
+      { id: 2, networkId: 1, bufferId: 9, target: ':server:1', type: 'usermode', time: at },
+    ] as never;
+    b.hasMoreOlder = false;
+    b.lastReadId = 999;
+    networks.activeKey = '1:::server:1';
+    wrapper = mount(MessageList, { attachTo: document.body });
+    expect(wrapper.find('[data-msg-id="1"]').exists()).toBe(true);
+    expect(wrapper.find('[data-msg-id="2"]').exists()).toBe(false);
+  });
+});
