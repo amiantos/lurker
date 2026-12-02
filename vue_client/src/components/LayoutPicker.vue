@@ -180,7 +180,7 @@ function time(at: Date, key: string): string {
 }
 
 /* The sample: chat, not chrome, so it takes the chat's foreground and never
-   the card's muted or accent text. A fixed height keeps the cards level.
+   the card's muted or accent text.
 
    ⚠ Each look below restates MessageList's own rules for it (the paddings,
    the separator, the indent, the gutter), in the same tokens, so a card reads
@@ -190,6 +190,9 @@ function time(at: Date, key: string): string {
   display: flex;
   flex-direction: column;
   justify-content: center;
+  /* A floor: a loose modern line height makes those two taller, and the
+     shorter sample grows with them so the names stay on one line. */
+  flex: 1;
   min-height: 9.5em;
   overflow: hidden;
   color: var(--fg);
@@ -207,9 +210,16 @@ function time(at: Date, key: string): string {
 /* Three across, a card is a picture of its layout more than text to read:
    drawn small, and a line that runs past the card's edge fades out, where an
    ellipsis on every row of the grid read as broken. Only the sample shrinks;
-   the card's name stays the UI's size. */
+   the card's name stays the UI's size. A drawing's scale, as an avatar's
+   size is, and not a second text size for the UI.
+
+   The hairlines are divided by the scale so they stay a pixel, and the grid
+   drops the reader's minimum nick column: a third of the picker has no room
+   to spend on it. */
 .three .sample {
-  zoom: 0.72;
+  --mini: 0.72;
+  --nick-col-min: 0px;
+  zoom: var(--mini);
   -webkit-mask-image: linear-gradient(to right, #000 85%, transparent);
   mask-image: linear-gradient(to right, #000 85%, transparent);
 }
@@ -249,7 +259,7 @@ function time(at: Date, key: string): string {
   top: 0;
   bottom: 0;
   left: 0;
-  width: 1px;
+  width: calc(1px / var(--mini, 1));
   background: var(--border);
 }
 
@@ -295,7 +305,7 @@ function time(at: Date, key: string): string {
   top: 0;
   bottom: 0;
   left: round(var(--avatar-gutter), 1px);
-  width: 1px;
+  width: calc(1px / var(--mini, 1));
   background: var(--border);
 }
 .sample.modern-avatars .run {
