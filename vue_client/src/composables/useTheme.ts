@@ -5,7 +5,7 @@ import { watchEffect } from 'vue';
 import { useSettingsStore } from '../stores/settings.js';
 import { useViewport } from './useViewport.js';
 import { parseComputedRgb, parseHex } from '../lib/color.js';
-import { bumpThemeEpoch } from '../lib/cssColor.js';
+import { bumpThemeEpoch, resolveCssColor } from '../lib/cssColor.js';
 import { fontStack } from '../../../shared/fontStack.js';
 import { COLOR_VARS } from '../../../shared/themeColorVars.js';
 
@@ -43,7 +43,9 @@ function computedColorScheme(fallbackBg: string): 'light' | 'dark' {
   // parseComputedRgb refuses a zero alpha in any spelling (`0`, `0.0`, `0%`):
   // a transparent body serialises as `rgba(0, 0, 0, 0)`, whose RGB is
   // meaningless, so it falls through to the hex fallback like jsdom does.
-  const rgb = parseComputedRgb(resolved || '');
+  // A background written as oklch() or color-mix() computes to that form, not
+  // rgb(); resolveCssColor paints it to read the pixel.
+  const rgb = parseComputedRgb(resolved || '') ?? resolveCssColor(resolved || '', document.body);
   if (rgb) return schemeFromLuma(rgb.r, rgb.g, rgb.b);
   return colorSchemeFor(fallbackBg);
 }
@@ -108,7 +110,11 @@ export function useTheme(): void {
     const nickFloor = nickMax > 0 ? Math.min(nickMin, nickMax) : nickMin;
     root.style.setProperty('--nick-col-min', nickFloor > 0 ? `${nickFloor + 1}ch` : '0px');
     root.style.setProperty('--nick-col-max', nickMax > 0 ? `${nickMax}ch` : 'none');
-    root.style.colorScheme = computedColorScheme(String(settings.effective('look.color.bg')));
+    const scheme = computedColorScheme(String(settings.effective('look.color.bg')));
+    root.style.colorScheme = scheme;
+    // For the rules that differ by scheme and are not theme colours: the drop
+    // shadow under floating surfaces (main.css, #1521).
+    root.dataset.scheme = scheme;
     bumpThemeEpoch();
   });
 }

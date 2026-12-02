@@ -687,6 +687,31 @@ useChatBootstrap({ onJump: onJumpToMessage });
   border-bottom: 1px solid var(--border);
   flex: 0 0 auto;
 }
+/* The list screen's bar sits on the buffer list, so it takes the list's
+   colours (#1520), as the desktop sidebar's buttons do. A theme whose title
+   bar and list differ had a bar that belonged to neither. */
+.screen.list .bar {
+  background: var(--buffer-bg);
+  border-bottom-color: var(--buffer-border);
+}
+.screen.list .logo,
+.screen.list .icon {
+  color: var(--buffer-accent);
+}
+.screen.list .logo:hover,
+.screen.list .icon:hover {
+  color: var(--buffer-header);
+}
+.screen.list .icon:disabled:hover {
+  color: var(--buffer-accent);
+}
+.screen.list .status.off {
+  color: var(--buffer-disconnected);
+}
+.screen.list .icon.pending,
+.screen.list .icon.pending:hover {
+  color: var(--warn);
+}
 .logo {
   color: var(--accent);
   font-weight: bold;

@@ -1139,8 +1139,11 @@ onBeforeUnmount(() => {
 .unread-edge:hover {
   background: transparent;
 }
+/* One pixel up, over the LURKER header's rule, with the stripe a pixel taller
+   to match: flush against the header, a seam opened between the two and rows
+   scrolling under showed through it (#1511). */
 .unread-edge.top {
-  top: 0;
+  top: -1px;
 }
 .unread-edge.bottom {
   bottom: 0;
@@ -1159,6 +1162,7 @@ onBeforeUnmount(() => {
 }
 .unread-edge.top::before {
   top: 0;
+  height: 4px;
 }
 .unread-edge.bottom::before {
   bottom: 0;
@@ -1170,6 +1174,11 @@ onBeforeUnmount(() => {
    interactive — the button's own hit area is already comfortably large. */
 .unread-edge:hover::before {
   height: 5px;
+}
+/* The top stripe's first pixel is over the header's rule. */
+.unread-edge.top:hover::before,
+.unread-edge.top:focus-visible::before {
+  height: 6px;
 }
 .unread-edge:focus-visible::before {
   height: 5px;
