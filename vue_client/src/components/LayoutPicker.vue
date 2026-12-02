@@ -18,7 +18,12 @@
 -->
 
 <template>
-  <div class="layout-picker" role="radiogroup" aria-label="Message layout">
+  <div
+    class="layout-picker"
+    :class="{ three: choices.length === 3 }"
+    role="radiogroup"
+    aria-label="Message layout"
+  >
     <button
       v-for="choice in choices"
       :key="choice"
@@ -88,15 +93,15 @@ function labelFor(choice: LayoutChoice): string {
 
 // The same exchange in each card: two authors, one of them twice in a row,
 // which is where the layouts differ most. Lines long enough to read as chat,
-// short enough to fit a modern card beside its avatar gutter. Local times, so
-// the cards read 12:01 wherever the reader is.
+// short enough to fit a third of the picker beside the avatar gutter. Local
+// times, so the cards read 12:01 wherever the reader is.
 const RUNS = [
   {
     nick: 'amiantos',
     at: new Date(2026, 0, 1, 12, 1, 7),
-    texts: ['anyone seen the build?', "hoping y'all like it"],
+    texts: ['seen the build?', 'hope you like it'],
   },
-  { nick: 'relyimah', at: new Date(2026, 0, 1, 12, 2, 43), texts: ['looks nice, ship it'] },
+  { nick: 'relyimah', at: new Date(2026, 0, 1, 12, 2, 43), texts: ['nice, ship it'] },
 ];
 // A line later in a run was sent a little after the one before: the grid
 // hides a time that repeats the row above's (look.message.collapse_timestamps,
@@ -127,12 +132,11 @@ function time(at: Date, key: string): string {
 </script>
 
 <style scoped>
-/* Two columns: the two modern cards side by side, and Traditional across
-   both. The grid is the wide layout (a time to the second, the nick column,
-   then the text on one line), so half a row cannot show it as it is. A
-   width too narrow for two modern cards, a phone's, stacks them. The track's
-   floor is just under half the row however wide that is, so there are never
-   three columns and the cards always fill the picker's width. */
+/* A desktop's three cards sit side by side in equal columns, their samples
+   drawn as miniatures (below) so the grid's time and nick columns leave room
+   for some text. A phone has the two modern cards, at full size: side by side
+   where two fit, stacked where they do not. The track's floor is just under
+   half the row, so those two always fill the picker's width. */
 .layout-picker {
   display: grid;
   grid-template-columns: repeat(
@@ -141,8 +145,8 @@ function time(at: Date, key: string): string {
   );
   gap: var(--space-6);
 }
-.look.traditional {
-  grid-column: 1 / -1;
+.layout-picker.three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .look {
   min-width: 0;
@@ -176,8 +180,7 @@ function time(at: Date, key: string): string {
 }
 
 /* The sample: chat, not chrome, so it takes the chat's foreground and never
-   the card's muted or accent text. A fixed height keeps the two modern cards
-   level; the grid, on a row of its own, is as tall as its lines.
+   the card's muted or accent text. A fixed height keeps the cards level.
 
    ⚠ Each look below restates MessageList's own rules for it (the paddings,
    the separator, the indent, the gutter), in the same tokens, so a card reads
@@ -201,6 +204,19 @@ function time(at: Date, key: string): string {
   text-overflow: ellipsis;
 }
 
+/* Three across, a card is a picture of its layout more than text to read:
+   drawn small, and a line that runs past the card's edge fades out, where an
+   ellipsis on every row of the grid read as broken. Only the sample shrinks;
+   the card's name stays the UI's size. */
+.three .sample {
+  zoom: 0.72;
+  -webkit-mask-image: linear-gradient(to right, #000 85%, transparent);
+  mask-image: linear-gradient(to right, #000 85%, transparent);
+}
+.three .sample .text {
+  text-overflow: clip;
+}
+
 /* Traditional: time | nick | text. The nick column fits the widest nick, as
    the list's does, and keeps the reader's minimum for it (--nick-col-min);
    a maximum is not drawn here, the sample nicks being short. Nicks are set
@@ -208,7 +224,6 @@ function time(at: Date, key: string): string {
    separator down the text column's left edge, continuous from row to row. */
 .sample.traditional {
   display: grid;
-  min-height: 0;
   grid-template-columns: max-content minmax(var(--nick-col-min, 0px), max-content) minmax(0, 1fr);
   align-content: center;
   column-gap: 0;
