@@ -84,7 +84,7 @@ on the server ([self-hosting docs](/SELF_HOSTING#link-previews-inline-media)).
 
 ## Customizing the look
 
-- The 40+ settings and the retro terminal theme.
+- The 90+ settings and the retro terminal theme.
 - **Message layout.** Traditional is the three-column grid: time, nick, text.
   Modern puts the nick and time on a line of their own, with or without avatars.
   Pick one under Settings › Appearance. A phone always uses Modern.

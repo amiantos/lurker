@@ -13,7 +13,7 @@
 <template>
   <h3 id="avatars" class="subhead" data-setting-group="avatars">Avatars</h3>
   <p class="muted small">
-    Shown for anyone without a picture of their own, in the Modern with avatars layout.
+    Shown for anyone without a picture of their own, in the Modern + avatars layout.
   </p>
   <p v-if="error" class="error inline">{{ error }}</p>
 

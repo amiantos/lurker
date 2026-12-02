@@ -7,7 +7,7 @@
   The message layout, picked by looking at it: one card per look this screen
   can draw (lib/layoutChoice.ts), each a few lines of chat laid out that way in
   the live theme, nick colours and avatar set. Three on a desktop (Traditional,
-  Modern, Modern with avatars), the two modern ones on a phone.
+  Modern, Modern + avatars), the two modern ones on a phone.
 
   Controlled: the parent holds the choice and decides what picking writes. The
   Appearance pane writes on every pick; the first run writes on Continue.
@@ -19,44 +19,46 @@
 
 <template>
   <div class="layout-picker" role="radiogroup" aria-label="Message layout">
-    <button
-      v-for="choice in choices"
-      :key="choice"
-      type="button"
-      role="radio"
-      class="look"
-      :class="[choice, { on: choice === modelValue }]"
-      :aria-checked="choice === modelValue"
-      :disabled="disabled"
-      @click="emit('update:modelValue', choice)"
-    >
-      <span class="sample" :class="choice" aria-hidden="true">
-        <template v-if="choice === 'traditional'">
-          <span v-for="(row, i) in ROWS" :key="i" class="row">
-            <span class="time">{{ time(row.at, 'look.buffer.time_format') }}</span>
-            <span class="nick" :style="{ color: nicks.color(row.nick) ?? undefined }">{{
-              row.nick
-            }}</span>
-            <span class="text">{{ row.text }}</span>
-          </span>
-        </template>
-        <template v-else>
-          <span v-for="(run, i) in RUNS" :key="i" class="run">
-            <NickAvatar v-if="choice === 'modern-avatars'" class="tile" :nick="run.nick" plain />
-            <span class="lines">
-              <span class="head">
-                <span class="nick" :style="{ color: nicks.color(run.nick) ?? undefined }">{{
-                  run.nick
-                }}</span>
-                <span class="time">{{ time(run.at, 'look.buffer.time_format_modern') }}</span>
-              </span>
-              <span v-for="(text, j) in run.texts" :key="j" class="text">{{ text }}</span>
+    <div class="looks" :class="{ three: choices.length === 3 }">
+      <button
+        v-for="choice in choices"
+        :key="choice"
+        type="button"
+        role="radio"
+        class="look"
+        :class="[choice, { on: choice === modelValue }]"
+        :aria-checked="choice === modelValue"
+        :disabled="disabled"
+        @click="emit('update:modelValue', choice)"
+      >
+        <span class="sample" :class="choice" aria-hidden="true">
+          <template v-if="choice === 'traditional'">
+            <span v-for="(row, i) in ROWS" :key="i" class="row">
+              <span class="time">{{ time(row.at, 'look.buffer.time_format') }}</span>
+              <span class="nick" :style="{ color: nicks.color(row.nick) ?? undefined }">{{
+                row.nick
+              }}</span>
+              <span class="text">{{ row.text }}</span>
             </span>
-          </span>
-        </template>
-      </span>
-      <span class="name">{{ labelFor(choice) }}</span>
-    </button>
+          </template>
+          <template v-else>
+            <span v-for="(run, i) in RUNS" :key="i" class="run">
+              <NickAvatar v-if="choice === 'modern-avatars'" class="tile" :nick="run.nick" plain />
+              <span class="lines">
+                <span class="head">
+                  <span class="nick" :style="{ color: nicks.color(run.nick) ?? undefined }">{{
+                    run.nick
+                  }}</span>
+                  <span class="time">{{ time(run.at, 'look.buffer.time_format_modern') }}</span>
+                </span>
+                <span v-for="(text, j) in run.texts" :key="j" class="text">{{ text }}</span>
+              </span>
+            </span>
+          </template>
+        </span>
+        <span class="name">{{ labelFor(choice) }}</span>
+      </button>
+    </div>
   </div>
 </template>
 
@@ -88,15 +90,15 @@ function labelFor(choice: LayoutChoice): string {
 
 // The same exchange in each card: two authors, one of them twice in a row,
 // which is where the layouts differ most. Lines long enough to read as chat,
-// short enough to fit a modern card beside its avatar gutter. Local times, so
-// the cards read 12:01 wherever the reader is.
+// short enough to fit a third of the picker beside the avatar gutter. Local
+// times, so the cards read 12:01 wherever the reader is.
 const RUNS = [
   {
     nick: 'amiantos',
     at: new Date(2026, 0, 1, 12, 1, 7),
-    texts: ['anyone seen the build?', "hoping y'all like it"],
+    texts: ['seen the build?', 'hope you like it'],
   },
-  { nick: 'relyimah', at: new Date(2026, 0, 1, 12, 2, 43), texts: ['looks nice, ship it'] },
+  { nick: 'relyimah', at: new Date(2026, 0, 1, 12, 2, 43), texts: ['nice, ship it'] },
 ];
 // A line later in a run was sent a little after the one before: the grid
 // hides a time that repeats the row above's (look.message.collapse_timestamps,
@@ -127,13 +129,19 @@ function time(at: Date, key: string): string {
 </script>
 
 <style scoped>
-/* Two columns: the two modern cards side by side, and Traditional across
-   both. The grid is the wide layout (a time to the second, the nick column,
-   then the text on one line), so half a row cannot show it as it is. A
-   width too narrow for two modern cards, a phone's, stacks them. The track's
-   floor is just under half the row however wide that is, so there are never
-   three columns and the cards always fill the picker's width. */
+/* A desktop's three cards sit side by side in equal columns, their samples
+   drawn as miniatures (below) so the grid's time and nick columns leave room
+   for some text. A phone has the two modern cards, at full size: side by side
+   where two fit, stacked where they do not. The track's floor is just under
+   half the row, so those two always fill the picker's width.
+
+   Three across needs the width for three names: the picker is a container,
+   and narrower than that (a large font in a small window) the three stack,
+   each at full size. */
 .layout-picker {
+  container-type: inline-size;
+}
+.looks {
   display: grid;
   grid-template-columns: repeat(
     auto-fit,
@@ -141,8 +149,13 @@ function time(at: Date, key: string): string {
   );
   gap: var(--space-6);
 }
-.look.traditional {
-  grid-column: 1 / -1;
+.looks.three {
+  grid-template-columns: minmax(0, 1fr);
+}
+@container (min-width: 60ch) {
+  .looks.three {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 .look {
   min-width: 0;
@@ -176,8 +189,7 @@ function time(at: Date, key: string): string {
 }
 
 /* The sample: chat, not chrome, so it takes the chat's foreground and never
-   the card's muted or accent text. A fixed height keeps the two modern cards
-   level; the grid, on a row of its own, is as tall as its lines.
+   the card's muted or accent text.
 
    ⚠ Each look below restates MessageList's own rules for it (the paddings,
    the separator, the indent, the gutter), in the same tokens, so a card reads
@@ -187,6 +199,9 @@ function time(at: Date, key: string): string {
   display: flex;
   flex-direction: column;
   justify-content: center;
+  /* A floor: a loose modern line height makes those two taller, and the
+     shorter sample grows with them so the names stay on one line. */
+  flex: 1;
   min-height: 9.5em;
   overflow: hidden;
   color: var(--fg);
@@ -201,6 +216,28 @@ function time(at: Date, key: string): string {
   text-overflow: ellipsis;
 }
 
+/* Three across, a card is a picture of its layout more than text to read:
+   drawn small, and a line that runs past the card's edge fades out, where an
+   ellipsis on every row of the grid read as broken. Only the sample shrinks;
+   the card's name stays the UI's size. A drawing's scale, as an avatar's
+   size is, and not a second text size for the UI.
+
+   The hairlines are divided by the scale so they stay a pixel, and the grid
+   drops the reader's minimum nick column: a third of the picker has no room
+   to spend on it. */
+@container (min-width: 60ch) {
+  .three .sample {
+    --mini: 0.72;
+    --nick-col-min: 0px;
+    zoom: var(--mini);
+    -webkit-mask-image: linear-gradient(to right, #000 85%, transparent);
+    mask-image: linear-gradient(to right, #000 85%, transparent);
+  }
+  .three .sample .text {
+    text-overflow: clip;
+  }
+}
+
 /* Traditional: time | nick | text. The nick column fits the widest nick, as
    the list's does, and keeps the reader's minimum for it (--nick-col-min);
    a maximum is not drawn here, the sample nicks being short. Nicks are set
@@ -208,7 +245,6 @@ function time(at: Date, key: string): string {
    separator down the text column's left edge, continuous from row to row. */
 .sample.traditional {
   display: grid;
-  min-height: 0;
   grid-template-columns: max-content minmax(var(--nick-col-min, 0px), max-content) minmax(0, 1fr);
   align-content: center;
   column-gap: 0;
@@ -234,7 +270,7 @@ function time(at: Date, key: string): string {
   top: 0;
   bottom: 0;
   left: 0;
-  width: 1px;
+  width: calc(1px / var(--mini, 1));
   background: var(--border);
 }
 
@@ -280,7 +316,7 @@ function time(at: Date, key: string): string {
   top: 0;
   bottom: 0;
   left: round(var(--avatar-gutter), 1px);
-  width: 1px;
+  width: calc(1px / var(--mini, 1));
   background: var(--border);
 }
 .sample.modern-avatars .run {

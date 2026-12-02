@@ -64,7 +64,7 @@ describe('OnboardingFlow — the look step', () => {
     expect(cards().map((c) => c.find('.name').text())).toEqual([
       'Traditional',
       'Modern',
-      'Modern with avatars',
+      'Modern + avatars',
     ]);
     expect(checked().find('.name').text()).toBe('Traditional');
     expect(wrapper!.find('.network-picker-stub').exists()).toBe(false);
