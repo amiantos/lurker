@@ -92,6 +92,7 @@ describe('useTheme — compact density variables', () => {
     expect(root.dataset.scheme).toBe('dark');
   });
 
+  // #1433: the buffer list's resting colours, each a setting of its own.
   it('writes the buffer list colours, following the palette by default', async () => {
     useSettingsStore().values = {} as never;
     await nextTick();

@@ -698,8 +698,12 @@ useChatBootstrap({ onJump: onJumpToMessage });
 .screen.list .icon {
   color: var(--buffer-accent);
 }
+.screen.list .logo:hover,
 .screen.list .icon:hover {
   color: var(--buffer-header);
+}
+.screen.list .icon:disabled:hover {
+  color: var(--buffer-accent);
 }
 .screen.list .status.off {
   color: var(--buffer-disconnected);
