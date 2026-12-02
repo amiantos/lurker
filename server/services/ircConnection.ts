@@ -537,6 +537,10 @@ const NON_PERSISTED_TYPES = new Set([
   'channel-metadata',
   // A tracked DM peer's services account, as it stands (#646). State too.
   'peer-account',
+  // Our own user modes, whole, as the snapshot also carries them. Stored, it
+  // was a row with no text: a blank line in the server buffer after every
+  // connect and every engine re-attach (#1518).
+  'usermode',
 ]);
 
 // Diagnostic: a single synchronous IRC-event handler (NAMES/WHO member-list
@@ -1573,6 +1577,11 @@ export class IrcConnection {
   // the previous process persisted but had not acked comes again — so in this
   // window a msgid we already have is skipped rather than written twice.
   catchingUp: boolean;
+  // A disconnect the user asked for has written its own lines (#1510): our
+  // quit in each channel and the server buffer's "Disconnected". Until the
+  // next connect, the network's echo of that QUIT and its closing ERROR are
+  // second copies, and dropped.
+  ownQuitAnnounced = false;
   // The newest message id when this catch-up began: a re-delivered line's
   // original is at or below it, and the catch-up's own rows are above it
   // (hasRecentMessageLike). Null outside a catch-up.
@@ -1935,6 +1944,7 @@ export class IrcConnection {
     this.saslFailureStreak = 0;
     this.restoring = false;
     this.catchingUp = false;
+    this.ownQuitAnnounced = false;
     this.restoreUnattended = false;
     this.restoredCallbacks = [];
     this.restoreQueue = [];
@@ -4528,6 +4538,8 @@ export class IrcConnection {
         return;
       }
       const time = event.time;
+      // Our own QUIT, echoed: its lines are already written (announceOwnQuit).
+      if (this.ownQuitAnnounced && this.isSelfNick(eventNick)) return;
       for (const ch of this.channels.values()) {
         if (ch.members.delete(lower)) {
           this.publish({
@@ -5271,6 +5283,10 @@ export class IrcConnection {
       const tag = (event?.error as string) || 'irc error';
       const reason = event?.reason as string | undefined;
       const eventNick = event?.nick as string | undefined;
+      // The ERROR a network closes the link with, after a quit the user asked
+      // for: the server buffer already says "Disconnected" (announceOwnQuit),
+      // and this is no error.
+      if (tag === 'irc' && this.ownQuitAnnounced) return;
       // Classify an oper/server ban (K/G/Z/D-line) so the auto-reconnect
       // controller stops instead of hammering a server that's actively refusing
       // us. Only server-scoped bans qualify: a channel-scoped ban (474) carries a
@@ -8545,6 +8561,7 @@ export class IrcConnection {
   }
 
   private announceConnecting(): void {
+    this.ownQuitAnnounced = false;
     const proto = this.network.tls ? ' (TLS)' : '';
     const connectingNotice: IrcEvent = {
       type: 'notice',
@@ -14618,7 +14635,7 @@ export class IrcConnection {
     this.replies.send('lurker', active ? `AWAY :${text}` : 'AWAY');
   }
 
-  disconnect(reason?: string, opts: { announceCancelledRetry?: boolean } = {}): void {
+  disconnect(reason?: string, opts: { userAsked?: boolean } = {}): void {
     this.endDccChatHandshakes();
     this.endDccSends();
     // A queued pack whose passive listen this ends goes back to the front of
@@ -14636,7 +14653,11 @@ export class IrcConnection {
     // that before clearing the timer.
     const noLiveSocketToClose = this.reconnectTimer != null || this.state === 'reconnecting';
     this.clearReconnectTimer();
-    this.client.quit(reason ?? this.defaultQuitMessage());
+    const quitMessage = reason ?? this.defaultQuitMessage();
+    // Under the same opt-in as the cancelled-retry line below, and for its
+    // reason: a pause and a shutdown end connections through here too.
+    if (opts.userAsked && !noLiveSocketToClose) this.announceOwnQuit(quitMessage);
+    this.client.quit(quitMessage);
     // Assert the terminal state directly in that case. When a live socket IS
     // closed, its 'close' handler sets 'disconnected' too — setState is
     // change-guarded, so the double-call is a harmless no-op.
@@ -14654,7 +14675,7 @@ export class IrcConnection {
       // happened to be reconnecting at the time. stopNetwork — whose only two
       // callers are the disconnect endpoint and the disconnect_network verb — is
       // the one path that is always a person asking.
-      if (opts.announceCancelledRetry) {
+      if (opts.userAsked) {
         this.publish({
           type: 'notice',
           target: this.serverTarget(),
@@ -14665,6 +14686,46 @@ export class IrcConnection {
       }
       this.setState('disconnected');
     }
+  }
+
+  // The record of a quit the user asked for (#1510): our quit line in every
+  // channel we are in, as a connect leaves our join, and a line in the server
+  // buffer to answer its "Connecting to…". Written here and not left to the
+  // network: whether a server echoes our own QUIT, and what its closing ERROR
+  // says, differs by ircd, and in engine mode neither reaches this process.
+  //
+  // Only for a registered socket, and not while an engine re-attach is
+  // replaying: publish() keeps nothing then, and the network's own lines stay
+  // the record. A user's Reconnect calls it too, before the dispose that
+  // would swallow it (ircManager.restartNetwork).
+  announceOwnQuit(message: string): void {
+    if (this.state !== 'connected' || this.restoring) return;
+    const text = `Quit: ${message}`;
+    // As a network-written quit carries it, where our own is known.
+    const userhost =
+      this.selfUser || this.selfHost
+        ? `${this.currentNick}!${this.selfUser ?? ''}@${this.selfHost ?? ''}`
+        : null;
+    // `self`: ours, so an ignore rule that happens to match our own nick or
+    // host cannot hide the record the user asked for.
+    for (const ch of this.channels.values()) {
+      this.publish({
+        type: 'quit',
+        target: ch.name,
+        nick: this.currentNick,
+        text,
+        userhost,
+        self: true,
+      });
+    }
+    this.publish({
+      type: 'notice',
+      target: this.serverTarget(),
+      nick: 'lurker',
+      notable: false, // status line, like the "Connecting to…" it answers
+      text: `Disconnected from ${this.network.host}:${this.network.port} (${text})`,
+    });
+    this.ownQuitAnnounced = true;
   }
 
   // Cancel a pending backoff retry. Idempotent.

@@ -680,10 +680,11 @@ class IrcManager extends EventEmitter {
       fields: { networkId },
       text: reason ? `Stopping: ${reason}` : 'Stopping',
     });
-    // announceCancelledRetry: this is the one disconnect path that is always a
-    // person asking (the REST endpoint and the disconnect_network verb), so it is
-    // the one that should say so when it cancels a pending retry.
-    conn.disconnect(reason, { announceCancelledRetry: true });
+    // userAsked: this is the one disconnect path that is always a person asking
+    // (the REST endpoint and the disconnect_network verb), so it is the one
+    // that writes the quit's own lines, or says so when it cancels a pending
+    // retry.
+    conn.disconnect(reason, { userAsked: true });
     this.connectionsForUser(userId).delete(networkId);
   }
 
@@ -701,15 +702,19 @@ class IrcManager extends EventEmitter {
   }
 
   // Force a fresh connection: dispose the existing IrcConnection (if any) and
-  // start a new one against the latest DB row. Use this both for the user's
-  // explicit "reconnect" action and after editing connection-relevant fields,
-  // since startNetwork is a no-op when a connection object already exists in
-  // the map (even if it's in a disconnected state).
+  // start a new one against the latest DB row: the user's explicit
+  // "reconnect", and a bouncer client attaching to a network that is down.
+  // (Saving an edit does not come through here; it waits for the next
+  // connect.) startNetwork alone is a no-op when a connection object already
+  // exists in the map, even one in a disconnected state.
   restartNetwork(
     userId: number,
     networkId: number,
     reason: string = 'reconnecting',
   ): IrcConnection | null {
+    // A reconnect is a quit and a join, and the join leaves its line: so does
+    // the quit (#1510). Before the dispose, which lets nothing more be written.
+    this.getConnection(userId, networkId)?.announceOwnQuit(reason);
     this.disposeNetwork(userId, networkId, reason);
     return this.startNetwork(userId, networkId);
   }
