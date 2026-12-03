@@ -452,7 +452,18 @@ class IrcManager extends EventEmitter {
     const networkId = Number(m[2]);
     if (this.getConnection(userId, networkId)) return;
     const gate = this.connectGate(userId, networkId);
-    if (gate.ok) {
+    if (gate.ok && gate.network.user_disconnected) {
+      // The user disconnected this network, but the QUIT never reached the
+      // engine: the link was down when they asked. Adopting the socket would
+      // put them back on IRC against what they asked for (#1588).
+      systemLog.log({
+        userId,
+        scope: `net:${gate.network.name}`,
+        fields: { networkId },
+        text: 'Closing the connection the engine kept open: you disconnected this network',
+      });
+      link.requestClose(id);
+    } else if (gate.ok) {
       systemLog.log({
         userId,
         scope: `net:${gate.network.name}`,
@@ -557,15 +568,6 @@ class IrcManager extends EventEmitter {
     const gate = this.connectGate(userId, networkId);
     if (!gate.ok) return null;
     const network = gate.network;
-    // Anything but the bulk paths is someone asking for this network: the
-    // connect and reconnect routes, the connect_network verb, a bouncer client
-    // attaching, a socket the engine kept open. That ends a disconnect they
-    // asked for earlier (#1588). The bulk paths never get here with the mark
-    // set (comesBackUnasked), so `deferrable` is only the belt to that.
-    if (network.user_disconnected && !opts.deferrable) {
-      setNetworkUserDisconnected(networkId, userId, false);
-      network.user_disconnected = 0;
-    }
     let conn = this.getConnection(userId, networkId);
     if (conn) return conn;
 
@@ -690,6 +692,24 @@ class IrcManager extends EventEmitter {
   // in its send queue. How many messages; none on a network with no connection.
   flushSendQueue(userId: number, networkId: number): number {
     return this.getConnection(userId, networkId)?.flushSendQueue() ?? 0;
+  }
+
+  /**
+   * The user asked to connect this network: the connect and reconnect routes,
+   * the connect_network verb. Ends a disconnect they asked for earlier, so
+   * "Reconnect automatically" governs it again (#1588).
+   *
+   * Called BEFORE the caller's refusal check, and whether or not the connect
+   * then succeeds: the user's last word on the network was "connect", so a
+   * restriction lifting later should bring it back.
+   *
+   * Deliberately not part of startNetwork. Two of its callers are not the user
+   * asking: a socket the engine kept open (reconcileHeld), and a bouncer client
+   * attaching, which brings the network up for that client without overruling
+   * what the user said in Lurker.
+   */
+  connectAsked(userId: number, networkId: number): void {
+    setNetworkUserDisconnected(networkId, userId, false);
   }
 
   stopNetwork(userId: number, networkId: number, reason?: string): void {

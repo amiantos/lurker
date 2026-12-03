@@ -17,7 +17,6 @@ let createUser: typeof import('../db/users.js').createUser;
 let setUserPaused: typeof import('../db/users.js').setUserPaused;
 let createNetwork: typeof import('../db/networks.js').createNetwork;
 let updateNetwork: typeof import('../db/networks.js').updateNetwork;
-let setNetworkUserDisconnected: typeof import('../db/networks.js').setNetworkUserDisconnected;
 let buffers: typeof import('../db/buffers.js');
 let insertDccTransfer: typeof import('../db/dccTransfers.js').insertDccTransfer;
 let updateDccTransferState: typeof import('../db/dccTransfers.js').updateDccTransferState;
@@ -29,8 +28,7 @@ beforeAll(async () => {
   connectScheduler = (await import('./connectScheduler.js')).default;
   systemLog = (await import('./systemLog.js')).default;
   ({ createUser, setUserPaused } = await import('../db/users.js'));
-  ({ createNetwork, updateNetwork, setNetworkUserDisconnected } =
-    await import('../db/networks.js'));
+  ({ createNetwork, updateNetwork } = await import('../db/networks.js'));
   buffers = await import('../db/buffers.js');
   ({ insertDccTransfer, updateDccTransferState } = await import('../db/dccTransfers.js'));
 });
@@ -409,20 +407,15 @@ describe('ircManager and a network the user disconnected', () => {
 
   it('comes back for good once the user asks to connect', () => {
     const { user, net } = autoconnectNetwork('disc-reconnect');
-    // A connection already in the map, so the asking start below returns it
-    // and this never opens a socket to the test host.
-    const conn = ircManager.startNetwork(user.id, net.id, { deferrable: true });
-    setNetworkUserDisconnected(net.id, user.id, true);
-    try {
-      // A bulk start is not someone asking: the mark stands.
-      ircManager.startNetwork(user.id, net.id, { deferrable: true });
-      expect(marked(user.id, net.id)).toBe(1);
-      // The connect route, the verb, a bouncer attach.
-      expect(ircManager.startNetwork(user.id, net.id)).toBe(conn);
-      expect(marked(user.id, net.id)).toBe(0);
-    } finally {
-      ircManager.disposeNetwork(user.id, net.id, 'test over');
-    }
+    ircManager.stopNetwork(user.id, net.id);
+    // Starting it is not asking for it: a bouncer client attaching, a socket
+    // the engine kept open. The mark stands.
+    ircManager.startNetwork(user.id, net.id, { deferrable: true });
+    ircManager.disposeNetwork(user.id, net.id, 'test over');
+    expect(marked(user.id, net.id)).toBe(1);
+    // The connect and reconnect routes, the connect_network verb.
+    ircManager.connectAsked(user.id, net.id);
+    expect(marked(user.id, net.id)).toBe(0);
     ircManager.initForUser(user.id);
     expect(ircManager.getConnection(user.id, net.id)).not.toBeNull();
     ircManager.disposeNetwork(user.id, net.id, 'test over');
@@ -446,14 +439,35 @@ describe('ircManager and a network the user disconnected', () => {
   });
 
   it('is not brought back by a restriction lifting', () => {
-    const { user, net } = autoconnectNetwork('disc-lifted', 'irc.libera.chat');
-    const held = { networks: ['irc.lurker.chat'], uploads: true };
+    const { user, net } = autoconnectNetwork('disc-lifted', 'away.example.invalid');
+    const held = { networks: ['home.example.invalid'], uploads: true };
     setUserRestrictions(user.id, held);
     ircManager.stopNetwork(user.id, net.id);
     const lifted = { networks: null, uploads: true };
     setUserRestrictions(user.id, lifted);
-    ircManager.restrictUser(user.id, lifted, held);
-    expect(ircManager.getConnection(user.id, net.id)).toBeNull();
+    try {
+      ircManager.restrictUser(user.id, lifted, held);
+      expect(ircManager.getConnection(user.id, net.id)).toBeNull();
+    } finally {
+      ircManager.disposeNetwork(user.id, net.id, 'test over');
+    }
+  });
+
+  it('a Connect the restriction refused still counts once it lifts', () => {
+    const { user, net } = autoconnectNetwork('disc-refused', 'away.example.invalid');
+    const held = { networks: ['home.example.invalid'], uploads: true };
+    setUserRestrictions(user.id, held);
+    ircManager.stopNetwork(user.id, net.id);
+    // What the /connect route does before it answers 403.
+    ircManager.connectAsked(user.id, net.id);
+    const lifted = { networks: null, uploads: true };
+    setUserRestrictions(user.id, lifted);
+    try {
+      ircManager.restrictUser(user.id, lifted, held);
+      expect(ircManager.getConnection(user.id, net.id)).not.toBeNull();
+    } finally {
+      ircManager.disposeNetwork(user.id, net.id, 'test over');
+    }
   });
 });
 
