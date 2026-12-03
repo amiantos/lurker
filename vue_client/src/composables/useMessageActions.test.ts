@@ -131,20 +131,13 @@ describe('useMessageActions', () => {
       ]);
     });
 
-    it('sends the redact only once confirmed', () => {
+    it('opens the confirm on the line and sends nothing itself', () => {
+      // The redact goes out from DeleteMessageModal, once confirmed (#1591).
       useNetworksStore().states = { 1: { state: 'connected', canRedact: true } } as never;
-      // No DOM here: the confirm is the browser's, stubbed.
-      const confirm = vi.fn<() => boolean>(() => false);
-      vi.stubGlobal('window', { confirm });
-      try {
-        useMessageActions().run('delete', mine(), makeCtx());
-        expect(socketSend).not.toHaveBeenCalled();
-        confirm.mockReturnValue(true);
-        useMessageActions().run('delete', mine(), makeCtx());
-        expect(socketSend).toHaveBeenCalledWith({ type: 'redact', messageId: 42 });
-      } finally {
-        vi.unstubAllGlobals();
-      }
+      useMessageActions().run('delete', mine(), makeCtx());
+
+      expect(socketSend).not.toHaveBeenCalled();
+      expect(useRedactionsStore().prompt).toMatchObject({ open: true, messageId: 42 });
     });
   });
 

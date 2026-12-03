@@ -18,7 +18,6 @@ import type { ContextMenuItem } from './useContextMenu.js';
 import { useBookmarksStore } from '../stores/bookmarks.js';
 import { useReactionsStore } from '../stores/reactions.js';
 import { useRedactionsStore } from '../stores/redactions.js';
-import { socketSend } from './useSocket.js';
 import type { Redaction } from '../../../shared/redaction.js';
 import { tagSupport, useNetworksStore } from '../stores/networks.js';
 import { isChannelTarget, isDccChatTarget } from '../../../shared/channels.js';
@@ -409,12 +408,20 @@ export function useMessageActions(): MessageActionsAPI {
         bookmarks.toggle(message);
         break;
       case 'delete':
-        // Not undoable, so one confirm. Nothing changes here: the line blanks
-        // when the network's REDACT comes back (a `message-redacted` frame),
-        // and a refusal lands in the buffer as an error line.
+        // Not undoable, so one confirm: DeleteMessageModal, which also takes
+        // the optional reason (#1591) and sends the redact. Nothing changes
+        // here: the line blanks when the network's REDACT comes back (a
+        // `message-redacted` frame), and a refusal lands in the buffer as an
+        // error line.
         if (message.id == null) break;
-        if (!window.confirm("Delete this message? This can't be undone.")) break;
-        socketSend({ type: 'redact', messageId: Number(message.id) });
+        useRedactionsStore().openPrompt({
+          id: message.id,
+          networkId: message.networkId ?? message.network_id ?? ctx.networkId,
+          // A notice of ours kept in the server buffer goes to who it was sent to.
+          target: message.sentTo?.target ?? message.target,
+          nick: message.nick,
+          text: message.sentTo?.text ?? message.text,
+        });
         break;
       case 'ignore':
         ctx.onIgnore(message);

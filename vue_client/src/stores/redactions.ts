@@ -24,9 +24,32 @@ export interface RedactedFrame {
   time: string;
 }
 
+// The Delete prompt (#1591): the line the menu's Delete was chosen on, held
+// until the user confirms. The modal is mounted once in each chat view and
+// watches `open`, as the react picker is.
+export interface DeletePromptState {
+  open: boolean;
+  messageId: number | null;
+  networkId: number | null;
+  // Where the REDACT goes: decides whether a reason can go with it.
+  target: string;
+  nick: string;
+  text: string;
+}
+
+const NO_PROMPT: DeletePromptState = {
+  open: false,
+  messageId: null,
+  networkId: null,
+  target: '',
+  nick: '',
+  text: '',
+};
+
 export const useRedactionsStore = defineStore('redactions', {
   state: () => ({
     byMessage: new Map<number, Redaction>(),
+    prompt: { ...NO_PROMPT } as DeletePromptState,
   }),
   getters: {
     // The deletion on a line, from the frame that marked it live or the row it
@@ -41,6 +64,27 @@ export const useRedactionsStore = defineStore('redactions', {
       },
   },
   actions: {
+    openPrompt(message: {
+      id?: number | string | null;
+      networkId?: number | null;
+      target?: string | null;
+      nick?: string | null;
+      text?: string | null;
+    }) {
+      if (message?.id == null) return;
+      this.prompt = {
+        open: true,
+        messageId: Number(message.id),
+        networkId: message.networkId ?? null,
+        target: message.target ?? '',
+        nick: message.nick ?? '',
+        text: message.text ?? '',
+      };
+    },
+    closePrompt() {
+      this.prompt = { ...NO_PROMPT };
+    },
+
     noteFromEvents(
       events: Array<{ id?: number | string | null; redaction?: Redaction }>,
       networkId: number | null | undefined,
@@ -50,8 +94,10 @@ export const useRedactionsStore = defineStore('redactions', {
         if (e?.id == null) continue;
         const id = Number(e.id);
         if (!Number.isFinite(id)) continue;
-        if (e.redaction) this.byMessage.set(id, e.redaction);
-        else this.byMessage.delete(id);
+        if (e.redaction) {
+          this.byMessage.set(id, e.redaction);
+          if (this.prompt.open && this.prompt.messageId === id) this.closePrompt();
+        } else this.byMessage.delete(id);
       }
     },
 
@@ -90,6 +136,8 @@ export const useRedactionsStore = defineStore('redactions', {
       if (reactions.picker.open && Number(reactions.picker.messageId) === id) {
         reactions.closePicker();
       }
+      // Someone else deleted it while the prompt was up.
+      if (this.prompt.open && this.prompt.messageId === id) this.closePrompt();
       const drafts = useDraftStore();
       for (const [key, reply] of Object.entries(drafts.replies)) {
         if (reply && Number(reply.messageId) === id) drafts.setReplyForKey(key, null);
