@@ -476,7 +476,7 @@ import {
   formatDayLabel,
 } from '../utils/timestamp.js';
 import { is12Hour, theirTimeTitle } from '../utils/timeZone.js';
-import { consolidateRows, limitPhrase } from '../utils/consolidate.js';
+import { consolidateRows, limitPhrase, modePhrase } from '../utils/consolidate.js';
 import { historyCountBy } from '../lib/historyPaging.js';
 import type { ConsolidationGroup, NickEntry, RenameEntry } from '../../../shared/consolidate.js';
 import { collapseDisplay, headedType } from '../utils/collapseDisplay.js';
@@ -2319,32 +2319,6 @@ function asRename(item: NickEntry | RenameEntry): RenameEntry {
 }
 function asNick(item: NickEntry | RenameEntry): NickEntry {
   return item as NickEntry;
-}
-
-// The verb for a folded run of member-status changes, e.g. " were opped".
-//
-// Only the LETTER travels on the group — the words are each client's own
-// business, the same way "joined" and "changed host" are — so this table lives
-// here rather than in shared/consolidate.ts.
-//
-// `o` and `v` are effectively all real traffic and get proper verbs. Anything
-// else falls back to the token: inventing English for `+a` on an ircd nobody
-// in the room runs would be guessing, and `was given +a` is honest and
-// readable. Revocation says "lost", which needs no copula, so it reads the
-// same for one name or ten.
-const MODE_VERBS: Record<string, [string, string]> = {
-  o: ['opped', 'deopped'],
-  v: ['voiced', 'devoiced'],
-};
-
-function modePhrase(g: ConsolidationGroup): string {
-  const granted = g.kind === 'modeGranted';
-  const letter = g.letter ?? '';
-  const plural = g.visible.length + g.hidden !== 1;
-  const verb = MODE_VERBS[letter];
-  if (verb) return `${plural ? ' were ' : ' was '}${granted ? verb[0] : verb[1]}`;
-  if (granted) return `${plural ? ' were ' : ' was '}given +${letter}`;
-  return ` lost +${letter}`;
 }
 
 function requestMoreHistory() {
