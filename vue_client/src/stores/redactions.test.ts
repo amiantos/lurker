@@ -99,4 +99,13 @@ describe('redactions store', () => {
     store.applySync({});
     expect(store.get({ id: 7 })).toEqual({ by: 'opal', time: t });
   });
+
+  it('closes the Delete prompt when its line is deleted from elsewhere', () => {
+    const store = useRedactionsStore();
+    store.openPrompt({ id: 5, networkId: 1, target: '#chan', nick: 'me', text: 'oops' });
+    store.noteDeleted(6, { by: 'bob', time: t });
+    expect(store.prompt.open).toBe(true);
+    store.noteDeleted(5, { by: 'bob', time: t });
+    expect(store.prompt.open).toBe(false);
+  });
 });
