@@ -106,7 +106,51 @@ describe('redactMessage', () => {
     expect(row(network.id, 'bob', Number(home.id)).text).toBeNull();
     const mirrored = row(network.id, `:server:${network.id}`, Number(mirror.id));
     expect(mirrored.text).toBeNull();
-    expect(mirrored.redaction).toEqual({ by: 'bob', time: T });
+    // The mirror keeps its words to one side as the line does (#1593).
+    expect(mirrored.redaction).toEqual({ by: 'bob', time: T, text: 'psst' });
+    expect(out?.text).toBe('psst');
+  });
+
+  it('keeps what the line said to one side, on the redaction and nowhere else (#1593)', () => {
+    const { user, network } = seed();
+    const line = say(network.id, '#c', 'bob', 'the zeppelin memo');
+    // A reply that quotes it, to see the quote stays empty.
+    const reply = say(network.id, '#c', 'carol', 'bob: noted', { replyMsgid: line.msgid });
+    messages.redactMessage({
+      networkId: network.id,
+      bufferId: line.bufferId,
+      msgid: line.msgid,
+      by: 'bob',
+      time: T,
+    });
+
+    const deleted = row(network.id, '#c', line.id);
+    expect(deleted.text).toBeNull();
+    expect(deleted.redaction).toEqual({ by: 'bob', time: T, text: 'the zeppelin memo' });
+    // Search does not find the words, and a quote of the line does not carry them.
+    expect(messages.searchMessages(user.id, { query: 'zeppelin', networkId: network.id })).toEqual(
+      [],
+    );
+    const quote = row(network.id, '#c', reply.id).replyTo?.parent;
+    expect(quote).toMatchObject({ text: '', redacted: true });
+    expect(JSON.stringify(quote)).not.toContain('zeppelin');
+  });
+
+  it('has no words to give for a line deleted before they were kept', async () => {
+    const { network } = seed();
+    const line = say(network.id, '#c', 'bob', 'long gone');
+    messages.redactMessage({
+      networkId: network.id,
+      bufferId: line.bufferId,
+      msgid: line.msgid,
+      by: 'bob',
+      time: T,
+    });
+    // As every row deleted before the column existed reads.
+    const { default: db } = await import('./index.js');
+    db.prepare('UPDATE messages SET redacted_text = NULL WHERE id = ?').run(line.id);
+
+    expect(row(network.id, '#c', line.id).redaction).toEqual({ by: 'bob', time: T });
   });
 
   it('lists the deletions among a set of the user’s lines, and nobody else’s', () => {
@@ -131,7 +175,9 @@ describe('redactMessage', () => {
       time: T,
     });
     const found = messages.redactionsForMessages(user.id, [a.id, b.id, theirs.id]);
-    expect([...found.entries()]).toEqual([[a.id, { by: 'opal', reason: 'why', time: T }]]);
+    expect([...found.entries()]).toEqual([
+      [a.id, { by: 'opal', reason: 'why', time: T, text: 'gone' }],
+    ]);
   });
 
   it('takes a deleted line out of reach of reactions, in and out', () => {

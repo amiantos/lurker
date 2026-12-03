@@ -44,16 +44,29 @@ export const useRelayBotsStore = defineStore('relayBots', {
       (state) =>
       (
         networkId: number | string | null | undefined,
-        line: { type?: string; nick?: string | null; self?: boolean; text?: string | null },
+        line: {
+          type?: string;
+          nick?: string | null;
+          self?: boolean;
+          text?: string | null;
+          // A deleted line's kept words (#1593): its row has no text left, and
+          // these still say who the relay was speaking for. Read here, so
+          // every view that unwraps names the same person.
+          redaction?: { text?: string } | null;
+        },
       ): RelayParse | null => {
         if (networkId == null || line.type !== 'message' || line.self || !line.nick) return null;
         const mark = (n: string) => state.byKey[key(networkId, n)];
         const outer = mark(line.nick);
         if (!outer) return null;
-        return parseRelayChain(line.text ?? '', outer.pattern || '', (inner) => {
-          const m = mark(inner);
-          return m ? m.pattern || '' : null;
-        });
+        return parseRelayChain(
+          line.text || line.redaction?.text || '',
+          outer.pattern || '',
+          (inner) => {
+            const m = mark(inner);
+            return m ? m.pattern || '' : null;
+          },
+        );
       },
     // [{ nick, pattern }] for a given network — drives `/relay list`. Uses the
     // stored canonical nick for display, not the lowercased key.

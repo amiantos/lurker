@@ -107,9 +107,29 @@
               </template>
               <span v-if="row.hidden" class="t-body missing">(ignored)</span>
               <!-- A deleted line (#1013): its placeholder, where its words were. -->
-              <span v-else-if="deletedLabel(row.line)" class="t-body missing">{{
-                deletedLabel(row.line)
-              }}</span>
+              <span v-else-if="deletedLabel(row.line)" class="t-body"
+                ><span class="missing">{{ deletedLabel(row.line) }}</span
+                ><!-- What it said (#1593), as the message list offers it. --><button
+                  v-if="deletedWords(row.line) != null"
+                  type="button"
+                  class="words-toggle"
+                  :aria-expanded="redactions.isRevealed(row.line.id)"
+                  aria-label="What it said"
+                  :title="
+                    redactions.isRevealed(row.line.id) ? 'Hide what it said' : 'Show what it said'
+                  "
+                  @click.stop="redactions.toggleRevealed(row.line.id)"
+                >
+                  <component
+                    :is="redactions.isRevealed(row.line.id) ? ChevronDownIcon : ChevronRightIcon"
+                    aria-hidden="true"
+                  /></button
+                ><span v-if="redactions.isRevealed(row.line.id)" class="deleted-words"
+                  ><RenderSegments
+                    :segments="segments(row.line, deletedWords(row.line) ?? '')"
+                    :self-color="selfColor"
+                    :network-id="view?.networkId ?? null" /></span
+              ></span>
               <span
                 v-else
                 class="t-body"
@@ -182,7 +202,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
-import { ListTreeIcon, XIcon } from '@lucide/vue';
+import { ChevronDownIcon, ChevronRightIcon, ListTreeIcon, XIcon } from '@lucide/vue';
 import NickRef from './NickRef.vue';
 import NickAvatar from './NickAvatar.vue';
 import RenderSegments from './RenderSegments.vue';
@@ -238,6 +258,12 @@ const redactions = useRedactionsStore();
 function deletedLabel(line: ThreadMessage): string | null {
   const r = redactions.get(line);
   return r ? redactionLabel(r, line.nick) : null;
+}
+// What a deleted line said (#1593), or undefined where the words weren't kept.
+function deletedWords(line: ThreadMessage): string | undefined {
+  const words = redactions.get(line)?.text;
+  if (words == null) return undefined;
+  return line.type === 'action' ? `${line.nick ?? ''} ${words}` : words;
 }
 const buffers = useBuffersStore();
 const networks = useNetworksStore();
@@ -374,7 +400,8 @@ function verdictFor(m: ThreadMessage): { hide: boolean; nohilight: boolean } {
     nick: String(m.nick),
     userhost: (m.userhost as string | null | undefined) ?? null,
     target: v.target,
-    text: String(m.text ?? ''),
+    // A deleted line is judged by what it said (#1593), as the message list does.
+    text: String(m.text || redactions.get(m)?.text || ''),
     type: m.type,
     isDm: buffer.value?.kind === 'dm',
   });
@@ -967,6 +994,25 @@ function onLineClick(e: MouseEvent, m: ThreadMessage): void {
 .t-body.italic {
   font-style: italic;
 }
+/* The message list's .cons-toggle, for a deleted line's words (#1593). */
+.words-toggle {
+  background: none;
+  border: none;
+  color: var(--fg-muted);
+  font: inherit;
+  cursor: pointer;
+  padding: 0.4em;
+  margin: -0.4em;
+  margin-left: calc(0.5ch - 0.4em);
+}
+.words-toggle:hover {
+  color: var(--accent);
+}
+.deleted-words {
+  display: block;
+  color: var(--fg-muted);
+}
+.t-body .missing,
 .t-body.missing,
 .t-line.missing .t-body {
   color: var(--fg-muted);

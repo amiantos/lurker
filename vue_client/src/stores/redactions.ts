@@ -22,6 +22,8 @@ export interface RedactedFrame {
   reason?: string;
   self: boolean;
   time: string;
+  // What the line said (#1593), when the server kept it.
+  text?: string;
 }
 
 // The Delete prompt (#1591): the line the menu's Delete was chosen on, held
@@ -50,6 +52,11 @@ export const useRedactionsStore = defineStore('redactions', {
   state: () => ({
     byMessage: new Map<number, Redaction>(),
     prompt: { ...NO_PROMPT } as DeletePromptState,
+    // Deleted lines the reader has asked to see the words of (#1593), by
+    // message id. Here and not in the message list, for the reason opened
+    // runs are (composables/expandedRuns): the list is taken down on every
+    // trip elsewhere. For the life of the page; not saved, not synced.
+    revealed: new Set<number>(),
   }),
   getters: {
     // The deletion on a line, from the frame that marked it live or the row it
@@ -62,6 +69,9 @@ export const useRedactionsStore = defineStore('redactions', {
         const id = Number(message.id);
         return (Number.isFinite(id) ? state.byMessage.get(id) : undefined) ?? message.redaction;
       },
+    // Whether the reader has opened this deleted line.
+    isRevealed: (state) => (id: number | string | null | undefined) =>
+      id != null && state.revealed.has(Number(id)),
   },
   actions: {
     openPrompt(message: {
@@ -85,6 +95,12 @@ export const useRedactionsStore = defineStore('redactions', {
       this.prompt = { ...NO_PROMPT };
     },
 
+    toggleRevealed(id: number | string) {
+      const key = Number(id);
+      if (!Number.isFinite(key)) return;
+      if (!this.revealed.delete(key)) this.revealed.add(key);
+    },
+
     noteFromEvents(
       events: Array<{ id?: number | string | null; redaction?: Redaction }>,
       networkId: number | null | undefined,
@@ -106,6 +122,7 @@ export const useRedactionsStore = defineStore('redactions', {
       if (!Number.isFinite(id)) return;
       const redaction: Redaction = { by: frame.by, time: frame.time };
       if (frame.reason) redaction.reason = frame.reason;
+      if (frame.text) redaction.text = frame.text;
       this.noteDeleted(id, redaction);
     },
 

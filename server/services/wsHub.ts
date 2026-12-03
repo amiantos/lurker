@@ -2626,6 +2626,7 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
         reason?: string;
         self: boolean;
         time: string;
+        text?: string | null;
       };
       fanOut(eventUserId, {
         kind: 'message-redacted',
@@ -2637,6 +2638,8 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
         ...(ev.reason ? { reason: ev.reason } : {}),
         self: ev.self,
         time: ev.time,
+        // What it said (#1593), for a client that didn't hold the line's words.
+        ...(ev.text ? { text: ev.text } : {}),
       });
       return;
     }

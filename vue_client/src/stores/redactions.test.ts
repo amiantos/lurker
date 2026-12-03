@@ -91,6 +91,26 @@ describe('redactions store', () => {
     expect(drafts.replyForKey('1::#other')?.messageId).toBe(6);
   });
 
+  it('keeps the words a frame carried, and which lines the reader has opened (#1593)', () => {
+    const store = useRedactionsStore();
+    store.applyFrame({
+      networkId: 1,
+      bufferId: 9,
+      target: '#chan',
+      messageId: 5,
+      by: 'bob',
+      self: false,
+      time: t,
+      text: 'oops',
+    });
+    expect(store.get({ id: 5 })).toEqual({ by: 'bob', time: t, text: 'oops' });
+    expect(store.isRevealed(5)).toBe(false);
+    store.toggleRevealed(5);
+    expect(store.isRevealed('5')).toBe(true);
+    store.toggleRevealed(5);
+    expect(store.isRevealed(5)).toBe(false);
+  });
+
   it('takes the deletions a resume sync names', () => {
     const store = useRedactionsStore();
     store.applySync({ redactions: { '7': { by: 'opal', time: t }, '8': { by: 'bob', time: t } } });

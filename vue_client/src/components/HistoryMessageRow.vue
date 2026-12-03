@@ -134,7 +134,9 @@ const deleted = computed(() => {
 // inside the envelope (#996), with the `[source]` label the timeline shows.
 const line = computed(() => {
   const m = props.message;
-  const relayed = relayBots.unwrap(m.networkId, m);
+  // With the deletion the store holds, so a deleted relay line names who it
+  // spoke for here as it does in the timeline (#1593).
+  const relayed = relayBots.unwrap(m.networkId, { ...m, redaction: redactions.get(m) });
   if (!relayed) return { nick: m.nick, text: m.text ?? '', type: m.type, self: m.self };
   return {
     nick: relayed.nick,

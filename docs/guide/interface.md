@@ -32,9 +32,10 @@ A tour of the Lurker window and how messages are organized.
 - **Delete message** on one of your own lines (and on others' where you're an op),
   on a network that supports message deletion. The line stays in place and reads
   _message deleted_ — for you, for everyone else on a client that understands, and
-  in search, bookmarks and replies that quoted it. The words are gone from your
-  server, not hidden. It asks once before deleting, and you can give a reason
-  there. `/delete [reason]` does the same for the last thing you said.
+  in search, bookmarks and replies that quoted it. It asks once before deleting,
+  and you can give a reason there. `/delete [reason]` does the same for the last
+  thing you said. People on a client that doesn't understand deletion still see
+  the line, so the arrow after _message deleted_ shows you what it said too.
 - **Reply threads** (Settings › Chat, experimental, off by default). With it on,
   replies leave the channel: a line that was replied to shows `╰─ 3 replies 4m`
   under it, and that opens the thread beside the channel (over it, on a phone)

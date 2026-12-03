@@ -85,6 +85,8 @@ interface MessageRow {
   redacted_at: string | null;
   redacted_by: string | null;
   redact_reason: string | null;
+  // What it said, kept to one side (#1593); NULL on a line deleted before that.
+  redacted_text: string | null;
   // JSON object from the computed `reply_parent` column (REPLY_COL), NULL when
   // the msgid names no line we hold. Absent — not null — on reads without it.
   reply_parent?: string | null;
@@ -659,12 +661,24 @@ function rowToEvent(row: MessageRow): MessageEvent {
   if (thread) event.thread = thread;
   // And whether it was deleted (#1013): the columns, never a stray key.
   delete event.redaction;
-  if (row.redacted_at) {
-    const redaction: Redaction = { by: row.redacted_by ?? '', time: row.redacted_at };
-    if (row.redact_reason) redaction.reason = row.redact_reason;
-    event.redaction = redaction;
-  }
+  const redaction = redactionOf(row);
+  if (redaction) event.redaction = redaction;
   return event;
+}
+
+// The deletion a row's columns describe (#1013), with the words it had when
+// they were kept (#1593). Undefined on a line that wasn't deleted.
+export function redactionOf(row: {
+  redacted_at: string | null;
+  redacted_by: string | null;
+  redact_reason: string | null;
+  redacted_text: string | null;
+}): Redaction | undefined {
+  if (!row.redacted_at) return undefined;
+  const redaction: Redaction = { by: row.redacted_by ?? '', time: row.redacted_at };
+  if (row.redact_reason) redaction.reason = row.redact_reason;
+  if (row.redacted_text) redaction.text = row.redacted_text;
+  return redaction;
 }
 
 // --- Message redaction (draft/message-redaction, #1013) ---------------------
@@ -680,8 +694,12 @@ const redactTargetStmt = db.prepare(`
   WHERE network_id = ? AND msgid = ? AND +buffer_id = ? AND type IN ${REPLY_LINE_TYPES_SQL}
   ORDER BY id DESC LIMIT 1
 `);
+// The words move to redacted_text in the same write (#1593): SQLite reads
+// every right-hand side from the row as it was, so `redacted_text = text` sees
+// the text this statement is NULLing.
 const redactStmt = db.prepare(`
-  UPDATE messages SET text = NULL, redacted_at = @time, redacted_by = @by, redact_reason = @reason
+  UPDATE messages SET redacted_text = text, text = NULL,
+    redacted_at = @time, redacted_by = @by, redact_reason = @reason
   WHERE id = @id AND redacted_at IS NULL
 `);
 // A notice to a closed DM is stored twice: its home row, and a mirror in the
@@ -710,13 +728,15 @@ export interface RedactedLine {
   // The line's author, as stored, and whether it was the user's own.
   nick: string | null;
   self: boolean;
+  // What it said, as now kept on the row (#1593); null when it had no text.
+  text: string | null;
   // Server-buffer mirrors of the line (a notice to a closed DM), blanked with
   // it; each wants a frame of its own, in its buffer.
   mirrors: Array<{ id: number; bufferId: number }>;
 }
 
-// Apply a REDACT: the text goes (the FTS trigger drops it from search on the
-// same write), the row says who deleted it and when, and every reaction on it
+// Apply a REDACT: the text leaves the row for redacted_text (the FTS trigger
+// drops it from search on the same write), the row says who deleted it and when, and every reaction on it
 // comes down — in one transaction, so a read between the two can't see a
 // deleted line still wearing its reactions. Null when the msgid names no line
 // we hold in that buffer, or one already deleted (the UPDATE's own guard: a
@@ -758,7 +778,14 @@ export const redactMessage = db.transaction((r: RedactInput): RedactedLine | nul
   }
   // The buffer asked about, not the row's: a line still draining sits under
   // an id clients have dropped.
-  return { id: row.id, bufferId: r.bufferId, nick: row.nick, self: row.self === 1, mirrors };
+  return {
+    id: row.id,
+    bufferId: r.bufferId,
+    nick: row.nick,
+    self: row.self === 1,
+    text: row.text,
+    mirrors,
+  };
 });
 
 // The deletions among a set of the user's lines, for a client re-syncing after
@@ -776,7 +803,7 @@ export function redactionsForMessages(
     const chunk = messageIds.slice(i, i + REDACTION_SYNC_CHUNK);
     const rows = db
       .prepare(
-        `SELECT m.id, m.redacted_at, m.redacted_by, m.redact_reason
+        `SELECT m.id, m.redacted_at, m.redacted_by, m.redact_reason, m.redacted_text
          FROM messages m
          JOIN networks n ON n.id = m.network_id
          WHERE n.user_id = ? AND m.redacted_at IS NOT NULL
@@ -787,11 +814,11 @@ export function redactionsForMessages(
       redacted_at: string;
       redacted_by: string | null;
       redact_reason: string | null;
+      redacted_text: string | null;
     }>;
     for (const row of rows) {
-      const redaction: Redaction = { by: row.redacted_by ?? '', time: row.redacted_at };
-      if (row.redact_reason) redaction.reason = row.redact_reason;
-      out.set(row.id, redaction);
+      const redaction = redactionOf(row);
+      if (redaction) out.set(row.id, redaction);
     }
   }
   return out;

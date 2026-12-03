@@ -39,6 +39,8 @@ export interface LogMessage {
   modes?: ModeChange[];
   redaction?: Redaction;
   relaySource?: string | null;
+  // The bot a relayed line came through: who sent it, as a deletion names them.
+  relayBot?: string;
   // Sent to a rank of the channel alone (`@#chan`): the symbol, and the channel.
   statusmsg?: string;
   target?: string;
@@ -93,7 +95,7 @@ function plainText(text: string): string {
 function chatLine<M extends LogMessage>(m: M, ctx: LogContext<M>): string {
   const [open, close] = quoteMarks(m.type);
   const text = m.redaction
-    ? redactionLabel(m.redaction, m.nick)
+    ? redactionLabel(m.redaction, m.relayBot ?? m.nick)
     : plainText(m.addressedText ?? m.text ?? '');
   const source = m.relaySource ? `[${m.relaySource}] ` : '';
   const rank = m.type === 'message' ? ctx.nickPrefix(m) : '';

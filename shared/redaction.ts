@@ -3,9 +3,13 @@
 
 // IRCv3 message redaction (draft/message-redaction, #1013): the shape a deleted
 // line carries, shared by the server (which stamps it) and the clients (which
-// draw the placeholder). The line's text is gone — NULL on the row — and this
+// draw the placeholder). The line's text is off the row — NULL there — and this
 // says that it went, when, by whom, and why if a reason came. Absent on a line
 // that wasn't deleted, like `bookmarked`.
+//
+// The words themselves are kept to one side (#1593) and ride here as `text`,
+// for the reader who asks to see them: a deletion only reaches people on a
+// client that honours it, so everyone else in the channel still has the line.
 // The capability, spelled once: requested by the connection, offered by the
 // bouncer while the network has it, and what the client filter gates REDACT on.
 export const REDACTION_CAP = 'draft/message-redaction';
@@ -17,6 +21,9 @@ export interface Redaction {
   reason?: string;
   // When, as server-time (or arrival) — ISO 8601, like a row's `time`.
   time: string;
+  // What the line said (#1593). Absent on a line deleted before the words were
+  // kept, and on one that had none.
+  text?: string;
 }
 
 // The placeholder a deleted line shows in place of its text: "message deleted",

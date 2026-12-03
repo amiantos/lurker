@@ -1727,6 +1727,13 @@ db.exec(`CREATE INDEX IF NOT EXISTS idx_messages_reply_root
 ensureColumn('messages', 'redacted_at', 'TEXT');
 ensureColumn('messages', 'redacted_by', 'TEXT');
 ensureColumn('messages', 'redact_reason', 'TEXT');
+// What the line said (#1593), moved here by the same write that NULLs `text`.
+// A separate column so every read that the NULL cleans stays clean — nothing
+// indexes this one, quotes it, or replays it. It is read in one place: the
+// `redaction` a row carries (redactionOf), to the owner's own clients and to
+// whatever they authorized (REST, MCP). Showing it is the reader's choice.
+// NULL on a line deleted before this column existed: those words are gone.
+ensureColumn('messages', 'redacted_text', 'TEXT');
 
 // Sender matched the network owner's ignore list at insert time. Stamped on
 // the row so countNewer/countHighlightsNewer can exclude ignored senders
