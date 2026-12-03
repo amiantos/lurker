@@ -12,6 +12,7 @@
   <ContextMenu />
   <SheepOverlay />
   <AttentionDebug v-if="attentionDebug" />
+  <ViewportDebug v-if="viewportDebug" />
 </template>
 
 <script setup lang="ts">
@@ -26,6 +27,7 @@ import ContextMenu from './components/ContextMenu.vue';
 import PausedBanner from './components/PausedBanner.vue';
 import SheepOverlay from './components/SheepOverlay.vue';
 import AttentionDebug from './components/AttentionDebug.vue';
+import ViewportDebug from './components/ViewportDebug.vue';
 
 const auth = useAuthStore();
 const settings = useSettingsStore();
@@ -38,6 +40,18 @@ try {
   attentionDebug = localStorage.getItem('lurker.debug.attention') === '1';
 } catch {
   // No storage: no readout.
+}
+
+// A readout of the viewport and the shell's geometry, for QA of soft-keyboard
+// layout. A phone has no console, so the address bar turns it on too: open the
+// app with ?debug-viewport=1. That lasts for the page load only, so a link
+// someone pastes can't leave it on; localStorage 'lurker.debug.viewport' = '1'
+// keeps it.
+let viewportDebug = new URLSearchParams(location.search).get('debug-viewport') === '1';
+try {
+  viewportDebug ||= localStorage.getItem('lurker.debug.viewport') === '1';
+} catch {
+  // No storage: the address bar only.
 }
 
 useTheme();
