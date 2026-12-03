@@ -23,7 +23,7 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import db from '../db/index.js';
 import * as messagesDb from '../db/messages.js';
 import { createUser } from '../db/users.js';
-import { createNetwork } from '../db/networks.js';
+import { createNetwork, setNetworkUserDisconnected } from '../db/networks.js';
 import { getBuffer } from '../db/buffers.js';
 import { CHANNEL_RENAME_CAP } from '../../shared/channelRename.js';
 import { setUserPaused } from '../db/users.js';
@@ -529,6 +529,8 @@ describe('IrcConnection through the engine', () => {
     await until(() => !engine.held().includes(engineId), 5000, 'deferred close delivered');
     expect(ircManager.getConnection(userId, network.id)).toBeNull();
     const registrationsBefore = ircd.registrations.length;
+    // The user clicking Connect, as the route does it (#1588).
+    ircManager.connectAsked(userId, network.id);
     const again = ircManager.startNetwork(userId, network.id)!;
     await until(() => again.state === 'connected', 5000, 'redialed after user disconnect');
     expect(ircd.registrations.length).toBe(registrationsBefore + 1);
@@ -776,6 +778,34 @@ describe('IrcConnection through the engine', () => {
       setUserPaused(userId, false);
     }
     // Leave a live connection behind for the last test.
+    const fresh = ircManager.startNetwork(userId, network.id)!;
+    await until(() => fresh.state === 'connected', 8000, 'fresh connection for the next test');
+  }, 30000);
+
+  // #1588. The user disconnected the network while the link was down, so the
+  // QUIT never reached the engine and it still holds the socket. Adopting it
+  // when the link comes back would put them on IRC against what they asked.
+  it('closes, not adopts, a held socket for a network the user disconnected', async () => {
+    const conn = ircManager.getConnection(userId, network.id)!;
+    expect(conn.state).toBe('connected');
+    ircManager.shutdown();
+    await until(() => engine.held().includes(engineId), 5000, 'engine holds the detached socket');
+
+    setNetworkUserDisconnected(network.id, userId, true);
+    try {
+      EngineLink.resetForTests();
+      const link = EngineLink.shared();
+      link.start();
+      await until(() => link.state === 'ready', 5000, 'link ready');
+      expect(link.held).toContain(engineId);
+
+      ircManager.reconcileEngine();
+      expect(ircManager.getConnection(userId, network.id)).toBeNull();
+      await until(() => !engine.held().includes(engineId), 8000, 'the engine let it go');
+      await until(() => ircd.client('lurk') === undefined, 5000, 'ircd saw it go');
+    } finally {
+      setNetworkUserDisconnected(network.id, userId, false);
+    }
     const fresh = ircManager.startNetwork(userId, network.id)!;
     await until(() => fresh.state === 'connected', 8000, 'fresh connection for the next test');
   }, 30000);

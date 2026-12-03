@@ -444,6 +444,38 @@ describe('a state change', () => {
     expect(notice).toContain('the certificate is not trusted');
   });
 
+  // #1588: a client attaching to a network that is down is the user asking for
+  // it, so a disconnect they asked for earlier ends with it.
+  it('ends a manual disconnect when it brings the network up', async () => {
+    fakeDials();
+    const acct = harnessMod.seedAccount({ networkName: 'alpha' });
+    ircManager.connectionsForUser(acct.user.id).delete(acct.network.id);
+    networksDb.setNetworkUserDisconnected(acct.network.id, acct.user.id, true);
+    const c = await attachPlain(acct, 'alpha');
+    await synced(c);
+    expect(networksDb.getNetwork(acct.network.id, acct.user.id)?.user_disconnected).toBe(0);
+  });
+
+  it('ends a manual disconnect when it restarts a network that gave up', async () => {
+    const acct = harnessMod.seedAccount({ networkName: 'alpha' });
+    acct.upstream.state = 'disconnected';
+    networksDb.setNetworkUserDisconnected(acct.network.id, acct.user.id, true);
+    vi.spyOn(ircManager, 'restartNetwork').mockImplementation(
+      (userId, networkId) => ircManager.getConnection(userId, networkId) as never,
+    );
+    const c = await attachPlain(acct, 'alpha');
+    await synced(c);
+    expect(networksDb.getNetwork(acct.network.id, acct.user.id)?.user_disconnected).toBe(0);
+  });
+
+  it('leaves the mark alone on a network that is already up', async () => {
+    const acct = harnessMod.seedAccount({ networkName: 'alpha' });
+    networksDb.setNetworkUserDisconnected(acct.network.id, acct.user.id, true);
+    const c = await attachPlain(acct, 'alpha');
+    await synced(c);
+    expect(networksDb.getNetwork(acct.network.id, acct.user.id)?.user_disconnected).toBe(1);
+  });
+
   // Attaching to a network that gave up restarts it (ZNC's shape), so the
   // reason the last attempt failed would contradict the attempt under way.
   it('leaves out a reason the attach itself has superseded', async () => {

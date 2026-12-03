@@ -182,6 +182,9 @@ function networkPayload(
     proxy_port,
     proxy_username,
     proxy_password,
+    // Server bookkeeping (#1588): what the bulk connect paths skip. Clients read
+    // whether a network is connected from its state, not from this.
+    user_disconnected: _userDisconnected,
     ...safe
   } = network;
   return {
@@ -589,6 +592,7 @@ router.post('/:id/connect', (req: Request, res: Response) => {
     res.status(404).json({ error: 'network not found' });
     return;
   }
+  ircManager.connectAsked(req.user!.id, id);
   // startNetwork enforces the lockdown itself (that's the real gate — it also
   // covers boot autoconnect), but it enforces it by returning null. Say so out
   // loud here, or the user clicks Connect and watches nothing whatsoever happen.
@@ -626,6 +630,7 @@ router.post('/:id/reconnect', (req: Request, res: Response) => {
     res.status(404).json({ error: 'network not found' });
     return;
   }
+  ircManager.connectAsked(req.user!.id, id);
   // Same as /connect: restartNetwork routes through startNetwork, which refuses
   // silently. Report it instead of a no-op "ok".
   const refusal = networkRowRefusal(network, req.user!.id);

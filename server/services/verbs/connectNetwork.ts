@@ -43,6 +43,7 @@ registerVerb({
     // (routes/networks.ts); startNetwork still enforces it, but silently.
     const network = getNetwork(networkId, ctx.userId);
     if (!network) return { ok: false, error: 'unknown-network' };
+    ircManager.connectAsked(ctx.userId, networkId);
     if (!isNetworkHostAllowed(network.host, ctx.userId)) return { ok: false, error: 'locked-down' };
     const conn =
       input.force === true

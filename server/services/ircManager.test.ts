@@ -355,6 +355,123 @@ describe('ircManager deferrable connect (issue #236 throttle seam)', () => {
   });
 });
 
+// #1588. "Reconnect automatically" is about restarts and outages. A disconnect
+// the user asked for outlasts both, until they ask to connect again.
+describe('ircManager and a network the user disconnected', () => {
+  let getNetwork: typeof import('../db/networks.js').getNetwork;
+  let setUserRestrictions: typeof import('../db/users.js').setUserRestrictions;
+
+  beforeAll(async () => {
+    ({ getNetwork } = await import('../db/networks.js'));
+    ({ setUserRestrictions } = await import('../db/users.js'));
+  });
+
+  function autoconnectNetwork(handle: string, host = 'irc.example.invalid') {
+    const user = createUser(handle);
+    const net = createNetwork(user.id, { name: 'n', host, port: 6697, tls: true, nick: 'x' });
+    if (!net) throw new Error('createNetwork returned undefined');
+    return { user, net };
+  }
+  const marked = (userId: number, netId: number) => getNetwork(netId, userId)?.user_disconnected;
+
+  it('a new network is not marked, and boot connects it', () => {
+    const { user, net } = autoconnectNetwork('disc-fresh');
+    expect(marked(user.id, net.id)).toBe(0);
+    ircManager.initForUser(user.id);
+    expect(ircManager.getConnection(user.id, net.id)).not.toBeNull();
+    ircManager.disposeNetwork(user.id, net.id, 'test over');
+  });
+
+  it('stays down across a restart, though it reconnects automatically', () => {
+    const { user, net } = autoconnectNetwork('disc-boot');
+    ircManager.startNetwork(user.id, net.id, { deferrable: true });
+    ircManager.stopNetwork(user.id, net.id);
+    expect(ircManager.getConnection(user.id, net.id)).toBeNull();
+    expect(marked(user.id, net.id)).toBe(1);
+
+    // What the next boot does, and an un-pause after it.
+    ircManager.initForUser(user.id);
+    expect(ircManager.getConnection(user.id, net.id)).toBeNull();
+    ircManager.resumeUser(user.id);
+    expect(ircManager.getConnection(user.id, net.id)).toBeNull();
+    expect(marked(user.id, net.id)).toBe(1);
+  });
+
+  it('is marked even when there was no connection left to close', () => {
+    const { user, net } = autoconnectNetwork('disc-noconn');
+    ircManager.stopNetwork(user.id, net.id);
+    expect(marked(user.id, net.id)).toBe(1);
+    ircManager.initForUser(user.id);
+    expect(ircManager.getConnection(user.id, net.id)).toBeNull();
+  });
+
+  it('comes back for good once the user asks to connect', () => {
+    const { user, net } = autoconnectNetwork('disc-reconnect');
+    ircManager.stopNetwork(user.id, net.id);
+    // Starting it is not asking for it (a socket the engine kept open goes
+    // through here). The mark stands.
+    ircManager.startNetwork(user.id, net.id, { deferrable: true });
+    ircManager.disposeNetwork(user.id, net.id, 'test over');
+    expect(marked(user.id, net.id)).toBe(1);
+    // The connect and reconnect routes, the connect_network verb, a bouncer
+    // client attaching.
+    ircManager.connectAsked(user.id, net.id);
+    expect(marked(user.id, net.id)).toBe(0);
+    ircManager.initForUser(user.id);
+    expect(ircManager.getConnection(user.id, net.id)).not.toBeNull();
+    ircManager.disposeNetwork(user.id, net.id, 'test over');
+  });
+
+  it('is not marked by the disconnects nobody asked for', () => {
+    const { user, net } = autoconnectNetwork('disc-policy');
+    ircManager.startNetwork(user.id, net.id, { deferrable: true });
+    ircManager.disposeNetwork(user.id, net.id, 'reconnecting');
+    expect(marked(user.id, net.id)).toBe(0);
+
+    ircManager.startNetwork(user.id, net.id, { deferrable: true });
+    setUserPaused(user.id, true);
+    ircManager.suspendUser(user.id);
+    expect(ircManager.getConnection(user.id, net.id)).toBeNull();
+    expect(marked(user.id, net.id)).toBe(0);
+    setUserPaused(user.id, false);
+    ircManager.resumeUser(user.id);
+    expect(ircManager.getConnection(user.id, net.id)).not.toBeNull();
+    ircManager.disposeNetwork(user.id, net.id, 'test over');
+  });
+
+  it('is not brought back by a restriction lifting', () => {
+    const { user, net } = autoconnectNetwork('disc-lifted', 'away.example.invalid');
+    const held = { networks: ['home.example.invalid'], uploads: true };
+    setUserRestrictions(user.id, held);
+    ircManager.stopNetwork(user.id, net.id);
+    const lifted = { networks: null, uploads: true };
+    setUserRestrictions(user.id, lifted);
+    try {
+      ircManager.restrictUser(user.id, lifted, held);
+      expect(ircManager.getConnection(user.id, net.id)).toBeNull();
+    } finally {
+      ircManager.disposeNetwork(user.id, net.id, 'test over');
+    }
+  });
+
+  it('a Connect the restriction refused still counts once it lifts', () => {
+    const { user, net } = autoconnectNetwork('disc-refused', 'away.example.invalid');
+    const held = { networks: ['home.example.invalid'], uploads: true };
+    setUserRestrictions(user.id, held);
+    ircManager.stopNetwork(user.id, net.id);
+    // What the /connect route does before it answers 403.
+    ircManager.connectAsked(user.id, net.id);
+    const lifted = { networks: null, uploads: true };
+    setUserRestrictions(user.id, lifted);
+    try {
+      ircManager.restrictUser(user.id, lifted, held);
+      expect(ircManager.getConnection(user.id, net.id)).not.toBeNull();
+    } finally {
+      ircManager.disposeNetwork(user.id, net.id, 'test over');
+    }
+  });
+});
+
 describe('planChannelRejoins', () => {
   it('batches keyed channels (with an aligned key list) separately from keyless ones', () => {
     const ops = planChannelRejoins([

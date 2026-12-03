@@ -1505,6 +1505,10 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     const errorBefore = ircManager.connectionErrorSeqFor(user.id, network.id);
     let conn = ircManager.getConnection(user.id, network.id);
     let restarted = false;
+    // A client attaching to a network that is down is the user asking for it,
+    // the same as clicking Connect: it ends a disconnect they asked for earlier,
+    // so the next restart brings it back too (#1588).
+    if (!conn || conn.state === 'disconnected') ircManager.connectAsked(user.id, network.id);
     if (!conn) {
       conn = ircManager.startNetwork(user.id, network.id);
       restarted = true;

@@ -36,6 +36,9 @@ const fakeManager = {
   stopNetwork(userId: number, networkId: number, reason: string) {
     this.calls.push(['stopNetwork', userId, networkId, reason]);
   },
+  connectAsked(userId: number, networkId: number) {
+    this.calls.push(['connectAsked', userId, networkId]);
+  },
   restartNetwork(userId: number, networkId: number) {
     this.calls.push(['restartNetwork', userId, networkId]);
   },
@@ -439,7 +442,15 @@ describe('connect / disconnect / reconnect', () => {
     await aliceAgent.post(`/api/networks/${id}/disconnect`).send({ reason: 'bye' });
     await aliceAgent.post(`/api/networks/${id}/reconnect`);
     const methods = fakeManager.calls.map(([m]) => m);
-    expect(methods).toEqual(['startNetwork', 'stopNetwork', 'restartNetwork']);
+    // Connect and reconnect are the user asking, which ends a disconnect they
+    // asked for earlier (#1588).
+    expect(methods).toEqual([
+      'connectAsked',
+      'startNetwork',
+      'stopNetwork',
+      'connectAsked',
+      'restartNetwork',
+    ]);
   });
 });
 
