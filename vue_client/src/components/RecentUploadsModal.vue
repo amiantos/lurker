@@ -44,6 +44,7 @@
             type="search"
             class="search-input"
             placeholder="Search filenames…"
+            :disabled="bulk !== null"
             :aria-label="onDcc ? 'Search DCC files by filename' : 'Search shares by filename'"
             @keydown.esc="onEscape"
           />
@@ -56,6 +57,7 @@
           <button
             class="star-filter"
             :aria-pressed="uploads.favoritesOnly"
+            :disabled="bulk !== null"
             title="Show only starred uploads"
             aria-label="Show only starred uploads"
             @click="onToggleFavoritesFilter"
@@ -64,6 +66,7 @@
           </button>
           <!-- Select several to delete at once (#1599). -->
           <button
+            ref="selectEl"
             :aria-pressed="selecting"
             :disabled="bulk !== null"
             title="Select several"
@@ -79,6 +82,7 @@
           v-for="k in KIND_CHIPS"
           :key="k.value ?? 'all'"
           :aria-pressed="activeKind === k.value"
+          :disabled="bulk !== null"
           @click="onKind(k.value)"
         >
           {{ k.label }}
@@ -95,7 +99,12 @@
          offering only the trash. The way off the list for it is here. -->
     <p v-if="!onDcc && actionError" class="error">
       {{ actionError }}
-      <button v-if="failedDelete" class="link" @click="onForget(failedDelete)">
+      <button
+        v-if="failedDelete"
+        class="link"
+        :disabled="bulk !== null"
+        @click="onForget(failedDelete)"
+      >
         Remove it from the list instead
       </button>
     </p>
@@ -105,12 +114,12 @@
     <p v-if="!onDcc && bulkError" class="error">
       {{ bulkError }}
       <button
-        v-if="failedBulk.length"
+        v-if="failedTicked.length"
         class="link"
         :disabled="bulk !== null"
         @click="onForgetFailed"
       >
-        Remove {{ failedBulk.length === 1 ? 'it' : 'them' }} from the list instead
+        Remove {{ failedTicked.length === 1 ? 'it' : 'them' }} from the list instead
       </button>
     </p>
 
@@ -118,9 +127,17 @@
       <span class="count" aria-live="polite">{{ selectionLabel }}</span>
       <span class="btn-bar">
         <button :disabled="bulk !== null || allSelected" @click="onSelectAll">Select all</button>
-        <button class="bad" :disabled="bulk !== null || selected.size === 0" @click="onBulkDelete">
+        <button
+          class="bad"
+          :disabled="bulk !== null || deletingId !== null || selected.size === 0"
+          @click="onBulkDelete"
+        >
           <LoaderCircleIcon v-if="bulk" class="icon-spin" /><TrashIcon v-else />
-          {{ bulk ? `Deleting ${bulk.done + 1} of ${bulk.total}` : 'Delete' }}
+          {{
+            bulk
+              ? `${bulk.doing} ${Math.min(bulk.done + 1, bulk.total)} of ${bulk.total}`
+              : 'Delete'
+          }}
         </button>
         <button :disabled="bulk !== null" @click="onToggleSelecting">Cancel</button>
       </span>
@@ -281,7 +298,9 @@
         </li>
       </ul>
 
-      <p v-else-if="uploads.loading && !uploads.loaded" class="empty">Loading…</p>
+      <!-- Also while there is more to page in: a bulk delete can empty the
+           grid with older shares still on the server (#1599). -->
+      <p v-else-if="(uploads.loading && !uploads.loaded) || refilling" class="empty">Loading…</p>
       <p v-else-if="uploads.loaded && isFiltered" class="empty">
         Nothing matches {{ filterDescription }}.
       </p>
@@ -302,7 +321,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import AppModal from './AppModal.vue';
 import DccFilesTab from './DccFilesTab.vue';
 import MetaLine from './MetaLine.vue';
@@ -375,6 +394,7 @@ const viewer = useMediaViewer();
 const recentRows = computed(() => uploads.recent as UploadRow[]);
 const listEl = ref<HTMLDivElement | null>(null);
 const searchEl = ref<HTMLInputElement | null>(null);
+const selectEl = ref<HTMLButtonElement | null>(null);
 const clipboard = useCopyFeedback();
 const deletingId = ref<number | null>(null);
 const actionError = ref('');
@@ -583,7 +603,7 @@ async function onDelete(u: UploadRow) {
   // One delete at a time: a second in-flight delete would fight over the single
   // deletingId ref (spinner/disabled state desync). All delete buttons are
   // disabled while one runs; this guard covers the pre-render window.
-  if (deletingId.value !== null) return;
+  if (deletingId.value !== null || bulk.value) return;
   if (!confirm(`Delete "${u.filename || u.url}"? The file is removed from storage.`)) return;
   deletingId.value = u.id;
   actionError.value = '';
@@ -605,7 +625,7 @@ async function onDelete(u: UploadRow) {
 // Shares deletingId with onDelete: both are "this tile is being taken off the
 // list", and a tile offers one of the two.
 async function onForget(u: UploadRow) {
-  if (deletingId.value !== null) return;
+  if (deletingId.value !== null || bulk.value) return;
   const what = u.filename || u.url;
   const note = u.removed
     ? ''
@@ -636,12 +656,16 @@ const selecting = ref(false);
 const selected = ref(new Set<number>());
 // Where a shift-click's range starts: the tile last ticked or unticked.
 let anchorId: number | null = null;
-// The run in flight: how many have been attempted, of how many.
-const bulk = ref<{ done: number; total: number } | null>(null);
+// The run in flight: how many have been attempted, of how many, and its verb.
+const bulk = ref<{ done: number; total: number; doing: string } | null>(null);
 const bulkError = ref('');
-// Rows whose DELETE failed in the last run, still ticked: the error line offers
-// remove-from-list for them.
+// Rows whose DELETE the last run could not do, for a reason that will not pass.
+// The error line offers remove-from-list for those of them still ticked, so
+// unticking one keeps it.
 const failedBulk = ref<number[]>([]);
+const failedTicked = computed(() => failedBulk.value.filter((id) => selected.value.has(id)));
+// Paging in after a run took rows away (see refill).
+const refilling = ref(false);
 
 const allSelected = computed(
   () => recentRows.value.length > 0 && recentRows.value.every((u) => selected.value.has(u.id)),
@@ -659,9 +683,18 @@ function clearSelection() {
   bulkError.value = '';
 }
 
+// Out of select mode, with focus put somewhere that is still there: the bar's
+// buttons go with the bar, and from <body> Escape would not reach the modal.
+function leaveSelecting() {
+  selecting.value = false;
+  clearSelection();
+  void nextTick(() => selectEl.value?.focus());
+}
+
 function onToggleSelecting() {
   if (bulk.value) return;
-  selecting.value = !selecting.value;
+  if (selecting.value) leaveSelecting();
+  else selecting.value = true;
   clearSelection();
   // One error line at a time: a single delete's goes when the mode changes.
   actionError.value = '';
@@ -694,13 +727,13 @@ function onSelectAll() {
 
 // Only what the grid shows can be ticked: a search or a chip that takes a row
 // out of view takes it out of the selection, so Delete never reaches a file
-// the user can no longer see.
+// the user can no longer see. (The filters are off during a run for the same
+// reason.)
 watch(recentRows, (rows) => {
   if (selected.value.size === 0) return;
   const shown = new Set(rows.map((u) => u.id));
   const kept = [...selected.value].filter((id) => shown.has(id));
   if (kept.length !== selected.value.size) selected.value = new Set(kept);
-  failedBulk.value = failedBulk.value.filter((id) => shown.has(id));
 });
 
 const destroys = (u: UploadRow) => !u.removed && !!u.can_delete;
@@ -719,14 +752,18 @@ async function onBulkDelete() {
         ? `Delete ${plural(files, 'file', 'files')}? ${files === 1 ? 'It is' : 'They are'} removed from storage.`
         : `Remove ${plural(records, 'share', 'shares')} from your uploads list? The files stay where they are.`;
   if (!confirm(ask)) return;
-  await runBulk(rows, (u) => (destroys(u) ? uploads.remove(u.id) : uploads.forget(u.id)));
+  await runBulk(
+    rows,
+    (u) => (destroys(u) ? uploads.remove(u.id) : uploads.forget(u.id)),
+    files ? DELETING : REMOVING,
+  );
 }
 
 // The rows a delete could not destroy, off the list instead (#1289's exit, for
 // several).
 async function onForgetFailed() {
   if (bulk.value) return;
-  const rows = recentRows.value.filter((u) => failedBulk.value.includes(u.id));
+  const rows = recentRows.value.filter((u) => failedTicked.value.includes(u.id));
   if (rows.length === 0) return;
   if (
     !confirm(
@@ -734,38 +771,86 @@ async function onForgetFailed() {
     )
   )
     return;
-  await runBulk(rows, (u) => uploads.forget(u.id));
+  await runBulk(rows, (u) => uploads.forget(u.id), REMOVING);
 }
 
-async function runBulk(rows: UploadRow[], act: (u: UploadRow) => Promise<unknown>) {
-  bulk.value = { done: 0, total: rows.length };
+interface BulkWords {
+  doing: string;
+  done: string;
+}
+const DELETING: BulkWords = { doing: 'Deleting', done: 'deleted' };
+const REMOVING: BulkWords = { doing: 'Removing', done: 'removed' };
+
+// "Not now", from the server or what stands in front of it (a delete budget, a
+// row still being recorded). The rest of the run would get the same answer.
+const notNow = (e: any) => e?.status === 429 || e?.status === 503;
+
+async function runBulk(
+  rows: UploadRow[],
+  act: (u: UploadRow) => Promise<unknown>,
+  words: BulkWords,
+) {
+  bulk.value = { done: 0, total: rows.length, doing: words.doing };
   bulkError.value = '';
   failedBulk.value = [];
   const failed: UploadRow[] = [];
   let reason = '';
-  for (const u of rows) {
+  let left = 0;
+  for (const [i, u] of rows.entries()) {
     try {
       await act(u);
       const next = new Set(selected.value);
       next.delete(u.id);
       selected.value = next;
     } catch (e: any) {
+      reason ||= e?.message || 'failed';
+      if (notNow(e)) {
+        // Stop: what is left stays ticked for another go.
+        left = rows.length - i;
+        break;
+      }
       failed.push(u);
-      reason ||= e?.message || 'delete failed';
     }
-    bulk.value = { done: bulk.value.done + 1, total: rows.length };
+    bulk.value = { ...bulk.value, done: i + 1 };
   }
   bulk.value = null;
-  if (failed.length === 0) {
-    // Done: back to browsing.
-    selecting.value = false;
-    clearSelection();
-    return;
+  if (left) {
+    bulkError.value = `Stopped with ${plural(left, 'share', 'shares')} not ${words.done}: ${reason}`;
+  } else if (failed.length) {
+    // What failed stays ticked, with the first reason given. Only a failed
+    // DELETE has the record-only exit; a failed remove-from-list has none.
+    bulkError.value = `${plural(failed.length, 'share', 'shares')} could not be ${words.done}: ${reason}`;
+    failedBulk.value = failed.filter(destroys).map((u) => u.id);
   }
-  // What failed stays ticked, with the first reason given. Only a failed
-  // DELETE has the record-only exit; a failed remove-from-list has none.
-  bulkError.value = `${plural(failed.length, 'share', 'shares')} could not be deleted: ${reason}`;
-  failedBulk.value = failed.filter(destroys).map((u) => u.id);
+  // Nothing left ticked: back to browsing. Ticks made for a next batch keep
+  // the mode.
+  if (selected.value.size === 0) {
+    const error = bulkError.value;
+    leaveSelecting();
+    bulkError.value = error;
+  }
+  await refill();
+}
+
+// A run can leave the grid too short to scroll, or empty, with older shares
+// still on the server, and scrolling is the only thing that pages. Page in
+// until it scrolls again or there is no more.
+async function refill() {
+  if (!uploads.hasMore || refilling.value) return;
+  refilling.value = true;
+  try {
+    for (;;) {
+      await nextTick();
+      const el = listEl.value;
+      if (!el || !uploads.hasMore || uploads.loading || uploads.listError) break;
+      if (el.scrollHeight > el.clientHeight + 160) break;
+      const before = uploads.recent.length;
+      await uploads.loadMore();
+      if (uploads.recent.length === before) break;
+    }
+  } finally {
+    refilling.value = false;
+  }
 }
 
 // Deliberately does NOT name the uploader. Which backend a file happened to land on is
@@ -951,6 +1036,8 @@ function metaLine(u: UploadRow): string {
 }
 .grid.selecting .tile {
   cursor: pointer;
+  /* A shift-click takes a range of tiles, not the text between them. */
+  user-select: none;
 }
 .tile.selected .art {
   border-color: var(--accent);

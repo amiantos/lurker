@@ -365,4 +365,110 @@ describe('RecentUploadsModal — selecting several', () => {
     await flushPromises();
     expect(writes()).toEqual(['DELETE /api/uploads/2']);
   });
+
+  const failing = (status: number, message: string, ids: number[]) =>
+    api.mockImplementation(async (url, opts) => {
+      if (!opts?.method) return { items: [] };
+      if (ids.some((id) => url === `/api/uploads/${id}`)) {
+        throw Object.assign(new Error(message), { status });
+      }
+      return { ok: true };
+    });
+
+  it('leaves a failed row alone once it is unticked', async () => {
+    wrapper = await open([row(1), row(2), row(3)]);
+    failing(500, 'storage said no', [2, 3]);
+    await selectMode(wrapper).trigger('click');
+    await button(wrapper, 'Select all').trigger('click');
+    await button(wrapper, 'Delete').trigger('click');
+    await flushPromises();
+    expect(count(wrapper)).toBe('2 selected');
+
+    // Keep 3 after all.
+    await pick(wrapper, 3);
+    await wrapper.find('.error .link').trigger('click');
+    await flushPromises();
+
+    expect(confirm.mock.calls.at(-1)![0]).toContain('Remove 1 share from your uploads list?');
+    expect(writes().filter((w) => w.endsWith('/record'))).toEqual(['DELETE /api/uploads/2/record']);
+    expect(wrapper.findAll('.tile')).toHaveLength(1);
+  });
+
+  it('stops at a rate limit, keeps the rest ticked, and offers no list exit', async () => {
+    wrapper = await open([row(1), row(2), row(3)]);
+    failing(429, 'too many deletes right now', [2, 3]);
+    await selectMode(wrapper).trigger('click');
+    await button(wrapper, 'Select all').trigger('click');
+    await button(wrapper, 'Delete').trigger('click');
+    await flushPromises();
+
+    // 3 was never asked.
+    expect(writes()).toEqual(['DELETE /api/uploads/1', 'DELETE /api/uploads/2']);
+    expect(count(wrapper)).toBe('2 selected');
+    expect(wrapper.find('.error').text()).toBe(
+      'Stopped with 2 shares not deleted: too many deletes right now',
+    );
+    expect(wrapper.find('.error .link').exists()).toBe(false);
+  });
+
+  it('keeps ticks made for the next batch when the list exit is used', async () => {
+    wrapper = await open([row(1), row(2), row(3)]);
+    failing(500, 'storage said no', [2]);
+    await selectMode(wrapper).trigger('click');
+    await pick(wrapper, 2);
+    await button(wrapper, 'Delete').trigger('click');
+    await flushPromises();
+
+    await pick(wrapper, 3);
+    await wrapper.find('.error .link').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.find('.selection').exists()).toBe(true);
+    expect(count(wrapper)).toBe('1 selected');
+    expect(tile(wrapper, 3).classes()).toContain('selected');
+  });
+
+  it('pages in what is left on the server after a run empties the grid', async () => {
+    // A full page: the server has more.
+    const first = Array.from({ length: 50 }, (_, i) => row(100 - i));
+    wrapper = await open(first);
+    api.mockImplementation(async (url, opts) => {
+      if (opts?.method) return { ok: true };
+      return { items: url.includes('before=51') ? [row(7)] : [] };
+    });
+    await selectMode(wrapper).trigger('click');
+    await button(wrapper, 'Select all').trigger('click');
+    expect(count(wrapper)).toBe('50 selected (of those loaded)');
+
+    await button(wrapper, 'Delete').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.text()).not.toContain('Nothing shared yet');
+    expect(wrapper.findAll('.tile')).toHaveLength(1);
+    expect(tile(wrapper, 7).exists()).toBe(true);
+  });
+
+  it('locks the filters while a run is going, and hands focus back after', async () => {
+    wrapper = await open([row(1), row(2)]);
+    let release!: () => void;
+    api.mockImplementation((_url, opts) =>
+      opts?.method
+        ? new Promise((resolve) => (release = () => resolve({ ok: true })))
+        : Promise.resolve({ items: [] }),
+    );
+    await selectMode(wrapper).trigger('click');
+    await pick(wrapper, 1);
+    await button(wrapper, 'Delete').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.find('.search-input').attributes('disabled')).toBeDefined();
+    expect(wrapper.find('.kinds button').attributes('disabled')).toBeDefined();
+    expect(wrapper.find('.selection .bad').text()).toBe('Deleting 1 of 1');
+
+    release();
+    await flushPromises();
+
+    expect(wrapper.find('.search-input').attributes('disabled')).toBeUndefined();
+    expect(document.activeElement).toBe(selectMode(wrapper).element);
+  });
 });
