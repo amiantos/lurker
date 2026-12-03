@@ -93,6 +93,9 @@
             ><template v-else-if="g.kind === 'reconnected'"> reconnected</template
             ><template v-else-if="g.kind === 'joinedAndLeft'"> joined briefly</template
             ><template v-else-if="g.kind === 'rehosted'"> changed host</template
+            ><template v-else-if="g.kind === 'limitSet' || g.kind === 'limitRemoved'">{{
+              limitPhrase(g)
+            }}</template
             ><template v-else-if="g.letter">{{ modePhrase(g) }}</template></template
           ><button
             type="button"
@@ -334,9 +337,7 @@
               :nick="row.m.nick ?? ''"
               interactive
               @click.stop.prevent="onNickMenu($event, row.m?.nick, row.m)"
-            /><template
-              v-for="(seg, si) in describeMode(row.m.modes, row.m.text, { raw: rawModes })"
-              :key="si"
+            /><template v-for="(seg, si) in describeMode(row.m.modes, row.m.text)" :key="si"
               ><template v-if="seg.t === 'nick'"
                 ><NickRef
                   :nick="seg.nick"
@@ -475,7 +476,7 @@ import {
   formatDayLabel,
 } from '../utils/timestamp.js';
 import { is12Hour, theirTimeTitle } from '../utils/timeZone.js';
-import { consolidateRows } from '../utils/consolidate.js';
+import { consolidateRows, limitPhrase } from '../utils/consolidate.js';
 import { historyCountBy } from '../lib/historyPaging.js';
 import type { ConsolidationGroup, NickEntry, RenameEntry } from '../../../shared/consolidate.js';
 import { collapseDisplay, headedType } from '../utils/collapseDisplay.js';
@@ -1508,10 +1509,6 @@ const smartFilterMode = computed(() => !!settings.effective('chat.smart_filter_m
 const consolidateEnabled = computed(
   () => eventMode.value !== 'none' && !!settings.effective('chat.consolidate_joins'),
 );
-// With consolidation off the reader asked for every event as it happened, so a
-// mode line is its mode string (`set +v alice`), not a sentence (#1431). The
-// setting itself, not consolidateEnabled: the event tier doesn't change this.
-const rawModes = computed(() => !settings.effective('chat.consolidate_joins'));
 const consolidateMaxNames = computed(
   () => (settings.effective('chat.consolidate_max_names') as number) || 5,
 );
@@ -2218,7 +2215,6 @@ const logContext: LogContext<ChatMessage> = {
   accountSuffix: joinAccountSuffix,
   newMask: chghostMask,
   modePhrase,
-  rawModes: () => rawModes.value,
 };
 
 function onDocumentCopy(e: ClipboardEvent): void {

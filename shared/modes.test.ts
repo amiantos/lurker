@@ -5,6 +5,7 @@ import { describe, it, expect } from 'vitest';
 import {
   classifyModeChange,
   isChurnMode,
+  isFoldableMode,
   modeLetter,
   modeTargets,
   smartHidesMode,
@@ -221,5 +222,37 @@ describe('smartHidesMode', () => {
     // A buffer with no resolved self nick shouldn't stop the rung working; it
     // just loses the two "it's about me" exemptions.
     expect(smartHidesMode([prefix('+o', 'lurker')], 'ChanServ', null, none)).toBe(true);
+  });
+});
+
+describe('isFoldableMode (#1586)', () => {
+  const limit = (mode: string, param?: string): ModeChange => ({ mode, param, kind: 'chan' });
+
+  it('is true for member-status churn, a user limit, or both in one message', () => {
+    expect(isFoldableMode([prefix('+o', 'alice')])).toBe(true);
+    expect(isFoldableMode([limit('+l', '50')])).toBe(true);
+    expect(isFoldableMode([limit('-l')])).toBe(true);
+    expect(isFoldableMode([prefix('+o', 'alice'), limit('+l', '50')])).toBe(true);
+  });
+
+  it('is false once any other channel or list mode rides along', () => {
+    expect(isFoldableMode([limit('+l', '50'), { mode: '+m', kind: 'chan' }])).toBe(false);
+    expect(isFoldableMode([limit('+l', '50'), { mode: '+b', param: '*!*@h', kind: 'list' }])).toBe(
+      false,
+    );
+    expect(isFoldableMode([{ mode: '+k', param: 'hunter2', kind: 'chan' }])).toBe(false);
+  });
+
+  it('is false for an `l` the server did not stamp as a channel mode', () => {
+    expect(isFoldableMode([{ mode: '+l', param: '50' }])).toBe(false);
+    expect(isFoldableMode([{ mode: '+l', param: 'alice', kind: 'prefix' }])).toBe(true);
+    expect(isFoldableMode([{ mode: '+l', param: 'mask', kind: 'list' }])).toBe(false);
+    expect(isFoldableMode([])).toBe(false);
+    expect(isFoldableMode(null)).toBe(false);
+  });
+
+  it('leaves the smart filter where it was: a limit is never churn', () => {
+    expect(isChurnMode([limit('+l', '50')])).toBe(false);
+    expect(smartHidesMode([limit('+l', '50')], 'Pat', 'me', () => false)).toBe(false);
   });
 });

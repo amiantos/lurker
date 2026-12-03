@@ -1330,8 +1330,8 @@ list. A JOIN folded into an unknown list does not make it known.
 
 `limit` counts **stored rows**. If you consolidate presence noise — the web
 client folds runs of `join`/`part`/`quit`/`nick`/`chghost`, **plus `mode` rows
-that only grant or revoke member status**, into one summary line, per
-`shared/consolidate.ts` — that is not the unit you render in, and on a busy
+that only grant or revoke member status or change the user limit**, into one
+summary line, per `shared/consolidate.ts` — that is not the unit you render in, and on a busy
 channel the gap is enormous: a 100-row page out of a netsplit can render as
 three visible lines. You fetch, fold it to nothing, notice the page was short,
 fetch again — and the user watches the buffer assemble itself.
@@ -1340,16 +1340,17 @@ fetch again — and the user watches the buffer assemble itself.
 and it is deliberately narrower than what folds: `mode` stays out of it because
 that set also defines the `renderable` unit for every client, including shipped
 ones. `foldsIntoRun` answers what folds; `countsTowardPage` answers what counts.
-The two agree on churn modes and are free to diverge elsewhere.
+The two agree on which mode rows fold (`isFoldableMode` in `shared/modes.ts`)
+and are free to diverge elsewhere.
 
 Send **`countBy:'renderable'`** (every `history` mode, and `open-buffer`) and the
 server sizes the page in rows that render as their own line — the five presence
 types, and a `mode` row whose every change is a member-status grant or
-revocation (§7.4). The folded rows still come back — consolidation needs the
+revocation (§7.4) or a user-limit change (`l` stamped `chan`). The folded rows still come back — consolidation needs the
 whole run to summarize it — they just don't spend the budget.
 
-If you fold presence but **not** mode, `renderable` is still safe: you receive
-mode rows that cost nothing, so your page renders longer than you asked rather
+If you fold less than that (presence but **not** mode, or member status but not
+the limit), `renderable` is still safe: you receive mode rows that cost nothing, so your page renders longer than you asked rather
 than shorter. The rule to keep on the right side of is that the unit must never
 be **finer** than what you draw. Default is `'event'`, i.e. today's behavior; an
 older server ignores the field and answers exactly as before.
@@ -1367,8 +1368,8 @@ page.
 
 - **What counts is the complement of the set you hide**, not "messages". Under
   `'renderable'` a `kick`, `topic`, `error`, or `invite` each renders standalone,
-  so each is worth one slot — as does a `mode` row that isn't pure member-status
-  churn. Under `'chat'` no `mode` row counts at all. Kicks, topics and invites
+  so each is worth one slot — as does a `mode` row that carries anything but
+  member-status churn and user-limit changes. Under `'chat'` no `mode` row counts at all. Kicks, topics and invites
   are never free under either; that they aren't in the noise set is an
   undocumented default rather than a decision, so don't reason from it.
 - **The slice is still a contiguous id range**, exactly like an event-counted

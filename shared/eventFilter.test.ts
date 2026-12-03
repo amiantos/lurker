@@ -165,6 +165,27 @@ describe('page sizing', () => {
     expect(countsTowardPage(churnMode, 'renderable')).toBe(false);
   });
 
+  it('stops counting a folded user limit under `renderable` (#1586)', () => {
+    // Same rule, and the same direction: a limit bot's `+l` rows fold into the
+    // run around them, so a page that counted them would render short.
+    const limit = { type: 'mode', modes: [{ mode: '+l', param: '50', kind: 'chan' as const }] };
+    expect(countsTowardPage(limit, 'renderable')).toBe(false);
+    expect(countsTowardPage(limit, 'event')).toBe(true);
+    // Any other channel mode alongside it and the row stands alone, and counts.
+    expect(
+      countsTowardPage(
+        {
+          type: 'mode',
+          modes: [
+            { mode: '+l', param: '50', kind: 'chan' as const },
+            { mode: '+m', kind: 'chan' as const },
+          ],
+        },
+        'renderable',
+      ),
+    ).toBe(true);
+  });
+
   it('keeps counting the mode rows that still stand alone', () => {
     expect(countsTowardPage(banMode, 'renderable')).toBe(true);
     // Mixed: one ban in the message and the whole row renders, so it counts.

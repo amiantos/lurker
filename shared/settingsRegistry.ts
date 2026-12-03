@@ -1430,9 +1430,8 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
     dependsOn: EVENTS_VISIBLE,
     description:
       'Merge consecutive events into one summary line, such as "Alice and Bob ' +
-      'joined; Dave left". Op and voice changes join the same line. Bans, keys, ' +
-      'limits and channel flags keep their own line. With this off, a mode change is ' +
-      'shown as its mode string, such as "set +v Alice".',
+      'joined; Dave left". Op, voice and user limit changes join the same line. ' +
+      'Bans, keys and channel flags keep their own line.',
   },
   {
     key: 'chat.consolidate_max_names',

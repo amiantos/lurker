@@ -21,7 +21,6 @@ function ctx(over: Partial<LogContext<Msg>> = {}): LogContext<Msg> {
     accountSuffix: (m) => (m.account ? ` [${m.account}]` : ''),
     newMask: () => 'new@host',
     modePhrase: (g) => ` were given +${g.letter}`,
-    rawModes: () => false,
     ...over,
   };
 }
@@ -133,19 +132,7 @@ describe('logLine', () => {
       nick: 'op',
       modes: [{ mode: '+o', param: 'dave', kind: 'prefix' }] as never,
     });
-    expect(out).toMatch(/^\[12:04:05\] -- op .*dave$/);
-  });
-
-  it('writes the mode string when the list shows one (consolidation off)', () => {
-    const out = line(
-      {
-        type: 'mode',
-        nick: 'op',
-        modes: [{ mode: '+o', param: 'dave', kind: 'prefix' }] as never,
-      },
-      ctx({ rawModes: () => true }),
-    );
-    expect(out).toBe('[12:04:05] -- op set +o dave');
+    expect(out).toBe('[12:04:05] -- op gave op to dave (+o)');
   });
 
   it('writes a folded run of events in the list’s words', () => {
@@ -154,9 +141,15 @@ describe('logLine', () => {
       { kind: 'left', visible: [{ nick: 'd' }, { nick: 'e' }], hidden: 2 },
       { kind: 'renamed', visible: [{ from: 'f', to: 'g' }], hidden: 0 },
       { kind: 'modeGranted', visible: [{ nick: 'h' }, { nick: 'i' }], hidden: 0, letter: 'q' },
+      { kind: 'limitSet', visible: [], hidden: 0, value: '407' },
     ];
     expect(logLine({ consolidation: true, groups, time: T }, ctx())).toBe(
-      '[12:04:05] -- a, b and c joined; d, e, and 2 others left; f → g; h and i were given +q',
+      '[12:04:05] -- a, b and c joined; d, e, and 2 others left; f → g; h and i were given +q; ' +
+        'user limit set to 407',
+    );
+    const lifted: ConsolidationGroup[] = [{ kind: 'limitRemoved', visible: [], hidden: 0 }];
+    expect(logLine({ consolidation: true, groups: lifted, time: T }, ctx())).toBe(
+      '[12:04:05] -- user limit removed',
     );
   });
 

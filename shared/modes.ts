@@ -96,6 +96,35 @@ export function isChurnMode(modes: readonly ModeChange[] | null | undefined): bo
 }
 
 /**
+ * Whether a change sets or lifts the channel's user limit.
+ *
+ * Read off the letter, which the warning at the top of this file is about for
+ * PREFIX letters only: `l` under a `chan` stamp is the limit on every ircd in
+ * use, and shared/modeNarration.ts already words it that way.
+ */
+export function isLimitChange(change: ModeChange | null | undefined): boolean {
+  return !!change && change.kind === 'chan' && modeLetter(change.mode) === 'l';
+}
+
+/**
+ * Whether a MODE row folds into a consolidated run (#1586): every change in it
+ * is member-status churn or a user-limit change.
+ *
+ * Wider than isChurnMode by the limit alone. A limit bot moves `+l` on every
+ * join and part, so in a run those rows are the same noise the joins are, and
+ * the summary keeps the one fact worth having: the last value. Every other
+ * channel mode still stands alone, and so does a message that carries one.
+ *
+ * ⚠ Folding only. The smart filter keeps asking isChurnMode: it HIDES rows, and
+ * a limit change is not something to hide from a reader on the word of who
+ * spoke recently.
+ */
+export function isFoldableMode(modes: readonly ModeChange[] | null | undefined): boolean {
+  if (!modes || modes.length === 0) return false;
+  return modes.every((m) => (!!m && m.kind === 'prefix' && !!m.param) || isLimitChange(m));
+}
+
+/**
  * The nicks a MODE message acted ON — the params of its member-status changes.
  *
  * These, not the message's author, are the subject the smart filter judges. The
