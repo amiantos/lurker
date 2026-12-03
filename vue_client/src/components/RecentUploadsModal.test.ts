@@ -326,7 +326,7 @@ describe('RecentUploadsModal — selecting several', () => {
     expect(wrapper.findAll('.tile')).toHaveLength(1);
     expect(count(wrapper)).toBe('1 selected');
     expect(wrapper.find('.error').text()).toContain(
-      '1 share could not be deleted: storage said no',
+      '1 share could not be deleted: storage said no.',
     );
 
     await wrapper.find('.error .link').trigger('click');
@@ -406,7 +406,7 @@ describe('RecentUploadsModal — selecting several', () => {
     expect(writes()).toEqual(['DELETE /api/uploads/1', 'DELETE /api/uploads/2']);
     expect(count(wrapper)).toBe('2 selected');
     expect(wrapper.find('.error').text()).toBe(
-      'Stopped with 2 shares not deleted: too many deletes right now',
+      'Stopped with 2 shares not deleted: too many deletes right now.',
     );
     expect(wrapper.find('.error .link').exists()).toBe(false);
   });
@@ -465,10 +465,68 @@ describe('RecentUploadsModal — selecting several', () => {
     expect(wrapper.find('.kinds button').attributes('disabled')).toBeDefined();
     expect(wrapper.find('.selection .bad').text()).toBe('Deleting 1 of 1');
 
+    // Closing waits for the run: its failures would have nowhere to show.
+    const closeBtn = document.querySelector<HTMLButtonElement>('.close-btn')!;
+    closeBtn.click();
+    expect(wrapper.emitted('close')).toBeUndefined();
+
     release();
     await flushPromises();
+    closeBtn.click();
+    expect(wrapper.emitted('close')).toHaveLength(1);
 
     expect(wrapper.find('.search-input').attributes('disabled')).toBeUndefined();
     expect(document.activeElement).toBe(selectMode(wrapper).element);
+  });
+
+  it('carries on past a row that is not ready, with each reason said once', async () => {
+    wrapper = await open([row(1), row(2), row(3), row(4)]);
+    api.mockImplementation(async (url, opts) => {
+      if (!opts?.method) return { items: [] };
+      if (url === '/api/uploads/1')
+        throw Object.assign(new Error('try again shortly'), { status: 503 });
+      if (url === '/api/uploads/2')
+        throw Object.assign(new Error('storage said no'), { status: 502 });
+      if (url === '/api/uploads/3')
+        throw Object.assign(new Error('storage said no'), { status: 502 });
+      return { ok: true };
+    });
+    await selectMode(wrapper).trigger('click');
+    await button(wrapper, 'Select all').trigger('click');
+    await button(wrapper, 'Delete').trigger('click');
+    await flushPromises();
+
+    expect(writes()).toHaveLength(4);
+    expect(wrapper.find('.error').text()).toContain(
+      '3 shares could not be deleted: try again shortly; storage said no.',
+    );
+    // The list exit is for 2 and 3; 1 only has to wait.
+    await wrapper.find('.error .link').trigger('click');
+    await flushPromises();
+    expect(writes().filter((w) => w.endsWith('/record'))).toEqual([
+      'DELETE /api/uploads/2/record',
+      'DELETE /api/uploads/3/record',
+    ]);
+    expect(tile(wrapper, 1).classes()).toContain('selected');
+  });
+
+  it('runs on what was on screen when a search was typed and not yet sent', async () => {
+    vi.useFakeTimers();
+    try {
+      wrapper = await open([row(1), row(2)]);
+      await selectMode(wrapper).trigger('click');
+      await pick(wrapper, 1);
+      await wrapper.find('.search-input').setValue('zzz');
+
+      await button(wrapper, 'Delete').trigger('click');
+      await vi.advanceTimersByTimeAsync(1000);
+      await flushPromises();
+
+      expect(api.mock.calls.filter(([url]) => url.includes('zzz'))).toEqual([]);
+      expect(writes()).toEqual(['DELETE /api/uploads/1']);
+      expect((wrapper.find('.search-input').element as HTMLInputElement).value).toBe('');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

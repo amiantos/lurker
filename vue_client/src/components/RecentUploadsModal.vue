@@ -27,7 +27,7 @@
 -->
 
 <template>
-  <AppModal :word="view" :title="title" size="xl" fill-height @close="$emit('close')">
+  <AppModal :word="view" :title="title" size="xl" fill-height @close="onClose">
     <div class="filters">
       <!-- Search and the starred toggle share a line. The toggle used to sit after
            the kind chips, where it had nowhere to go: those five fill the content
@@ -691,6 +691,13 @@ function leaveSelecting() {
   void nextTick(() => selectEl.value?.focus());
 }
 
+// The window stays up while a run is going: its requests would carry on
+// without it, and what failed would have nowhere to be said.
+function onClose() {
+  if (bulk.value) return;
+  emit('close');
+}
+
 function onToggleSelecting() {
   if (bulk.value) return;
   if (selecting.value) leaveSelecting();
@@ -752,6 +759,13 @@ async function onBulkDelete() {
         ? `Delete ${plural(files, 'file', 'files')}? ${files === 1 ? 'It is' : 'They are'} removed from storage.`
         : `Remove ${plural(records, 'share', 'shares')} from your uploads list? The files stay where they are.`;
   if (!confirm(ask)) return;
+  // A search typed and not yet sent would replace the grid mid-run. The run is
+  // for what was on screen, so the field goes back to the search that drew it.
+  if (debounce) {
+    clearTimeout(debounce);
+    debounce = null;
+    query.value = uploads.query;
+  }
   await runBulk(
     rows,
     (u) => (destroys(u) ? uploads.remove(u.id) : uploads.forget(u.id)),
@@ -781,9 +795,12 @@ interface BulkWords {
 const DELETING: BulkWords = { doing: 'Deleting', done: 'deleted' };
 const REMOVING: BulkWords = { doing: 'Removing', done: 'removed' };
 
-// "Not now", from the server or what stands in front of it (a delete budget, a
-// row still being recorded). The rest of the run would get the same answer.
-const notNow = (e: any) => e?.status === 429 || e?.status === 503;
+// A spent delete budget: the rest of the run would get the same answer.
+const throttled = (e: any) => e?.status === 429;
+// "Try again shortly" about this row alone (still being recorded, storage
+// away). It fails like any other, but it is no reason to give up on the file:
+// no remove-from-list offer.
+const passing = (e: any) => e?.status === 503;
 
 async function runBulk(
   rows: UploadRow[],
@@ -794,7 +811,10 @@ async function runBulk(
   bulkError.value = '';
   failedBulk.value = [];
   const failed: UploadRow[] = [];
-  let reason = '';
+  const offerable: number[] = [];
+  // Each distinct reason once, in the order met.
+  const reasons: string[] = [];
+  let stopped = '';
   let left = 0;
   for (const [i, u] of rows.entries()) {
     try {
@@ -803,25 +823,34 @@ async function runBulk(
       next.delete(u.id);
       selected.value = next;
     } catch (e: any) {
-      reason ||= e?.message || 'failed';
-      if (notNow(e)) {
+      const reason = e?.message || 'failed';
+      if (throttled(e)) {
         // Stop: what is left stays ticked for another go.
+        stopped = reason;
         left = rows.length - i;
         break;
       }
       failed.push(u);
+      if (!reasons.includes(reason)) reasons.push(reason);
+      // Only a failed DELETE has the record-only exit; a failed
+      // remove-from-list has none.
+      if (destroys(u) && !passing(e)) offerable.push(u.id);
     }
     bulk.value = { ...bulk.value, done: i + 1 };
   }
   bulk.value = null;
-  if (left) {
-    bulkError.value = `Stopped with ${plural(left, 'share', 'shares')} not ${words.done}: ${reason}`;
-  } else if (failed.length) {
-    // What failed stays ticked, with the first reason given. Only a failed
-    // DELETE has the record-only exit; a failed remove-from-list has none.
-    bulkError.value = `${plural(failed.length, 'share', 'shares')} could not be ${words.done}: ${reason}`;
-    failedBulk.value = failed.filter(destroys).map((u) => u.id);
+  // What failed stays ticked, with why.
+  const said: string[] = [];
+  if (failed.length) {
+    said.push(
+      `${plural(failed.length, 'share', 'shares')} could not be ${words.done}: ${reasons.join('; ')}.`,
+    );
   }
+  if (left) {
+    said.push(`Stopped with ${plural(left, 'share', 'shares')} not ${words.done}: ${stopped}.`);
+  }
+  bulkError.value = said.join(' ');
+  failedBulk.value = offerable;
   // Nothing left ticked: back to browsing. Ticks made for a next batch keep
   // the mode.
   if (selected.value.size === 0) {
