@@ -195,3 +195,174 @@ describe('RecentUploadsModal — taking a row off the list', () => {
     expect(wrapper.findAll('.tile')).toHaveLength(2);
   });
 });
+
+// Several at once (#1599): Select turns the tiles into ticks, and one Delete
+// does to each what its own tile button would.
+describe('RecentUploadsModal — selecting several', () => {
+  let wrapper: Wrapper | null = null;
+
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    api.mockReset();
+    confirm.mockReset().mockReturnValue(true);
+    vi.stubGlobal('confirm', confirm);
+  });
+  afterEach(() => {
+    wrapper?.unmount();
+    wrapper = null;
+    vi.unstubAllGlobals();
+  });
+
+  const button = (w: Wrapper, label: string) =>
+    w.findAll('button').find((b) => b.text().trim() === label)!;
+  const selectMode = (w: Wrapper) => w.find('button[aria-label="Select several"]');
+  const count = (w: Wrapper) => w.find('.selection .count').text();
+  const pick = (w: Wrapper, id: number, opts: { shiftKey?: boolean } = {}) =>
+    tile(w, id).find('.art-link, .art').trigger('click', opts);
+
+  it('ticks a tile instead of opening it, and unticks on a second click', async () => {
+    wrapper = await open([row(1), row(2)]);
+    expect(wrapper.find('.selection').exists()).toBe(false);
+
+    await selectMode(wrapper).trigger('click');
+    // The tile's own controls step aside for the tick.
+    expect(tile(wrapper, 1).find('.actions').exists()).toBe(false);
+    expect(tile(wrapper, 1).find('.star-slot').exists()).toBe(false);
+
+    await pick(wrapper, 1);
+    expect(count(wrapper)).toBe('1 selected');
+    expect(tile(wrapper, 1).classes()).toContain('selected');
+    expect(tile(wrapper, 1).find('.pick').attributes('aria-checked')).toBe('true');
+
+    await pick(wrapper, 1);
+    expect(count(wrapper)).toBe('0 selected');
+    expect(writes()).toEqual([]);
+  });
+
+  it('takes a range on shift-click', async () => {
+    wrapper = await open([row(1), row(2), row(3), row(4)]);
+    await selectMode(wrapper).trigger('click');
+
+    await pick(wrapper, 1);
+    await pick(wrapper, 3, { shiftKey: true });
+
+    expect(count(wrapper)).toBe('3 selected');
+    expect(tile(wrapper, 4).classes()).not.toContain('selected');
+  });
+
+  it('deletes each ticked file after asking once, and goes back to browsing', async () => {
+    wrapper = await open([row(1), row(2), row(3)]);
+    await selectMode(wrapper).trigger('click');
+    await pick(wrapper, 1);
+    await pick(wrapper, 3);
+
+    await button(wrapper, 'Delete').trigger('click');
+    await flushPromises();
+
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirm.mock.calls[0][0]).toBe('Delete 2 files? They are removed from storage.');
+    expect(writes()).toEqual(['DELETE /api/uploads/1', 'DELETE /api/uploads/3']);
+    expect(wrapper.findAll('.tile')).toHaveLength(1);
+    expect(wrapper.find('.selection').exists()).toBe(false);
+    expect(tile(wrapper, 2).find('.actions').exists()).toBe(true);
+  });
+
+  it('removes from the list what it cannot destroy, and says how many of each', async () => {
+    wrapper = await open([
+      row(1),
+      row(2, { can_delete: false }),
+      row(3, { removed: true, can_delete: false }),
+    ]);
+    await selectMode(wrapper).trigger('click');
+    await button(wrapper, 'Select all').trigger('click');
+    expect(count(wrapper)).toBe('3 selected');
+
+    await button(wrapper, 'Delete').trigger('click');
+    await flushPromises();
+
+    expect(confirm.mock.calls[0][0]).toBe(
+      'Delete 1 file and remove 2 others from your uploads list? Deleted files are removed from storage.',
+    );
+    expect(writes()).toEqual([
+      'DELETE /api/uploads/1',
+      'DELETE /api/uploads/2/record',
+      'DELETE /api/uploads/3/record',
+    ]);
+    expect(wrapper.findAll('.tile')).toHaveLength(0);
+  });
+
+  it('sends nothing when the confirm is declined, and keeps the ticks', async () => {
+    wrapper = await open([row(1), row(2)]);
+    await selectMode(wrapper).trigger('click');
+    await pick(wrapper, 1);
+    confirm.mockReturnValue(false);
+
+    await button(wrapper, 'Delete').trigger('click');
+    await flushPromises();
+
+    expect(writes()).toEqual([]);
+    expect(count(wrapper)).toBe('1 selected');
+  });
+
+  it('keeps what failed ticked, deletes the rest, and offers the list exit', async () => {
+    wrapper = await open([row(1), row(2), row(3)]);
+    api.mockImplementation(async (url, opts) => {
+      if (!opts?.method) return { items: [] };
+      if (url === '/api/uploads/2') throw new Error('storage said no');
+      return { ok: true };
+    });
+    await selectMode(wrapper).trigger('click');
+    await button(wrapper, 'Select all').trigger('click');
+
+    await button(wrapper, 'Delete').trigger('click');
+    await flushPromises();
+
+    // One failure does not stop the run.
+    expect(writes()).toEqual([
+      'DELETE /api/uploads/1',
+      'DELETE /api/uploads/2',
+      'DELETE /api/uploads/3',
+    ]);
+    expect(wrapper.findAll('.tile')).toHaveLength(1);
+    expect(count(wrapper)).toBe('1 selected');
+    expect(wrapper.find('.error').text()).toContain(
+      '1 share could not be deleted: storage said no',
+    );
+
+    await wrapper.find('.error .link').trigger('click');
+    await flushPromises();
+
+    expect(writes().at(-1)).toBe('DELETE /api/uploads/2/record');
+    expect(wrapper.findAll('.tile')).toHaveLength(0);
+    expect(wrapper.find('.selection').exists()).toBe(false);
+  });
+
+  it('forgets the ticks on Cancel', async () => {
+    wrapper = await open([row(1), row(2)]);
+    await selectMode(wrapper).trigger('click');
+    await pick(wrapper, 1);
+
+    await button(wrapper, 'Cancel').trigger('click');
+    expect(wrapper.find('.selection').exists()).toBe(false);
+
+    await selectMode(wrapper).trigger('click');
+    expect(count(wrapper)).toBe('0 selected');
+  });
+
+  it('drops a tick whose tile a new search took out of view', async () => {
+    wrapper = await open([row(1), row(2)]);
+    await selectMode(wrapper).trigger('click');
+    await button(wrapper, 'Select all').trigger('click');
+
+    api.mockImplementation(async (_url, opts) =>
+      opts?.method ? { ok: true } : { items: [row(2)] },
+    );
+    await useUploadsStore().setFilters({ query: '2' });
+    await flushPromises();
+
+    expect(count(wrapper)).toBe('1 selected');
+    await button(wrapper, 'Delete').trigger('click');
+    await flushPromises();
+    expect(writes()).toEqual(['DELETE /api/uploads/2']);
+  });
+});

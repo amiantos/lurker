@@ -21,6 +21,9 @@
   window, with `view="dcc"`, is the DCC window, opened by its own button: the
   files the account keeps on the server and the transfers and XDCC queue moving
   them (DccFilesTab), under the same search and type chips.
+
+  Several shares can go at once (#1599): Select turns the tiles into ticks, and
+  one Delete works through them with the calls the tile buttons use.
 -->
 
 <template>
@@ -51,12 +54,23 @@
              field it reads as what it is — another way to narrow the same list. -->
         <span v-if="!onDcc" class="btn-bar starred">
           <button
+            class="star-filter"
             :aria-pressed="uploads.favoritesOnly"
             title="Show only starred uploads"
             aria-label="Show only starred uploads"
             @click="onToggleFavoritesFilter"
           >
             <StarIcon /><span class="label">Starred</span>
+          </button>
+          <!-- Select several to delete at once (#1599). -->
+          <button
+            :aria-pressed="selecting"
+            :disabled="bulk !== null"
+            title="Select several"
+            aria-label="Select several"
+            @click="onToggleSelecting"
+          >
+            <SquareCheckIcon /><span class="label">Select</span>
           </button>
         </span>
       </div>
@@ -86,9 +100,44 @@
       </button>
     </p>
 
+    <!-- The failed half of a bulk delete: they stay ticked, and this is the way
+         off the list for them, as it is for one failed delete above. -->
+    <p v-if="!onDcc && bulkError" class="error">
+      {{ bulkError }}
+      <button
+        v-if="failedBulk.length"
+        class="link"
+        :disabled="bulk !== null"
+        @click="onForgetFailed"
+      >
+        Remove {{ failedBulk.length === 1 ? 'it' : 'them' }} from the list instead
+      </button>
+    </p>
+
+    <div v-if="!onDcc && selecting" class="selection">
+      <span class="count" aria-live="polite">{{ selectionLabel }}</span>
+      <span class="btn-bar">
+        <button :disabled="bulk !== null || allSelected" @click="onSelectAll">Select all</button>
+        <button class="bad" :disabled="bulk !== null || selected.size === 0" @click="onBulkDelete">
+          <LoaderCircleIcon v-if="bulk" class="icon-spin" /><TrashIcon v-else />
+          {{ bulk ? `Deleting ${bulk.done + 1} of ${bulk.total}` : 'Delete' }}
+        </button>
+        <button :disabled="bulk !== null" @click="onToggleSelecting">Cancel</button>
+      </span>
+    </div>
+
     <div v-if="!onDcc" ref="listEl" class="grid-wrap" @scroll="onScroll">
-      <ul v-if="recentRows.length" class="grid">
-        <li v-for="u in recentRows" :key="u.id" class="tile" :class="{ removed: u.removed }">
+      <ul v-if="recentRows.length" class="grid" :class="{ selecting }">
+        <!-- Selecting: the whole tile is the tick, tombstones included (they have
+             no link to click). The handler sits here and every click inside
+             reaches it. -->
+        <li
+          v-for="u in recentRows"
+          :key="u.id"
+          class="tile"
+          :class="{ removed: u.removed, selected: selected.has(u.id) }"
+          @click="selecting && onPick($event, u)"
+        >
           <!-- Moderated-away upload: the object is gone, so show a tombstone
                instead of a link to a dead URL. -->
           <div v-if="u.removed" class="art art-icon" title="removed by moderation">
@@ -125,7 +174,11 @@
                arrive already starred — and hiding the button on every removed row
                would leave that star set with no way in any UI to clear it. Nothing
                new can be starred from a tombstone; an existing one can be undone. -->
-          <div v-if="!u.removed || u.favorite" class="star-slot" :class="{ starred: u.favorite }">
+          <div
+            v-if="!selecting && (!u.removed || u.favorite)"
+            class="star-slot"
+            :class="{ starred: u.favorite }"
+          >
             <button
               class="act star"
               :class="{ on: u.favorite }"
@@ -139,6 +192,19 @@
             </button>
           </div>
 
+          <!-- The tick, while selecting: what shows a tile is chosen, and what a
+               keyboard lands on. Its click is the tile's (the handler is on the li). -->
+          <button
+            v-if="selecting"
+            class="act pick"
+            role="checkbox"
+            :aria-checked="selected.has(u.id)"
+            :aria-label="`select ${u.filename || 'this share'}`"
+            :disabled="bulk !== null"
+          >
+            <SquareCheckIcon v-if="selected.has(u.id)" /><SquareIcon v-else />
+          </button>
+
           <div class="name" :title="u.filename || u.url">{{ u.filename || '(pasted)' }}</div>
           <div class="sub" :title="metaLine(u)">
             <template v-if="u.removed">Removed by moderation</template>
@@ -149,7 +215,7 @@
                and last in the DOM so keyboard focus reaches the image itself before its
                controls. Revealed on hover with a pointer; always visible, and finger-
                sized, on touch — see the @media rules. -->
-          <div class="actions">
+          <div v-if="!selecting" class="actions">
             <!-- Delete destroys the stored file. Offered only where that's true
                  (can_delete). Every other row — no delete handle, a destination
                  the user removed, a moderation tombstone — gets "remove from
@@ -259,6 +325,8 @@ import {
   ListXIcon,
   LoaderCircleIcon,
   SearchIcon,
+  SquareCheckIcon,
+  SquareIcon,
   StarIcon,
   TrashIcon,
 } from '@lucide/vue';
@@ -428,6 +496,12 @@ function isViewable(u: UploadRow): boolean {
 }
 
 function onArtClick(event: MouseEvent, u: UploadRow) {
+  // Selecting: the click ticks the tile (onPick, on the tile), modified or not,
+  // and opens nothing.
+  if (selecting.value) {
+    event.preventDefault();
+    return;
+  }
   // A modified click still means "new tab" — the browser does that better than we do.
   if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
     return;
@@ -549,6 +623,151 @@ async function onForget(u: UploadRow) {
   }
 }
 
+// ─── Selecting several (#1599) ──────────────────────────────────────────────
+//
+// Select turns the grid into a pick list; Delete then does to each ticked row
+// what its own tile button would: destroy the file where that is possible
+// (can_delete), take the record off the list where it is not. One at a time,
+// through the same two store calls, so a failure is one row's and the rest
+// still go.
+
+const selecting = ref(false);
+// Reassigned, never mutated: a plain Set is not reactive (as `starring`).
+const selected = ref(new Set<number>());
+// Where a shift-click's range starts: the tile last ticked or unticked.
+let anchorId: number | null = null;
+// The run in flight: how many have been attempted, of how many.
+const bulk = ref<{ done: number; total: number } | null>(null);
+const bulkError = ref('');
+// Rows whose DELETE failed in the last run, still ticked: the error line offers
+// remove-from-list for them.
+const failedBulk = ref<number[]>([]);
+
+const allSelected = computed(
+  () => recentRows.value.length > 0 && recentRows.value.every((u) => selected.value.has(u.id)),
+);
+const selectionLabel = computed(() => {
+  const n = selected.value.size;
+  // Select all takes what is loaded; say so while there is more to scroll to.
+  return allSelected.value && uploads.hasMore ? `${n} selected (of those loaded)` : `${n} selected`;
+});
+
+function clearSelection() {
+  selected.value = new Set();
+  anchorId = null;
+  failedBulk.value = [];
+  bulkError.value = '';
+}
+
+function onToggleSelecting() {
+  if (bulk.value) return;
+  selecting.value = !selecting.value;
+  clearSelection();
+  // One error line at a time: a single delete's goes when the mode changes.
+  actionError.value = '';
+  failedDelete.value = null;
+}
+
+function onPick(event: MouseEvent, u: UploadRow) {
+  if (bulk.value) return;
+  const next = new Set(selected.value);
+  const rows = recentRows.value;
+  const from = anchorId == null ? -1 : rows.findIndex((r) => r.id === anchorId);
+  const to = rows.findIndex((r) => r.id === u.id);
+  if (event.shiftKey && from >= 0 && to >= 0) {
+    // A range takes the state the click gives its own tile.
+    const on = !next.has(u.id);
+    for (let i = Math.min(from, to); i <= Math.max(from, to); i++) {
+      if (on) next.add(rows[i]!.id);
+      else next.delete(rows[i]!.id);
+    }
+  } else if (!next.delete(u.id)) {
+    next.add(u.id);
+  }
+  anchorId = u.id;
+  selected.value = next;
+}
+
+function onSelectAll() {
+  selected.value = new Set(recentRows.value.map((u) => u.id));
+}
+
+// Only what the grid shows can be ticked: a search or a chip that takes a row
+// out of view takes it out of the selection, so Delete never reaches a file
+// the user can no longer see.
+watch(recentRows, (rows) => {
+  if (selected.value.size === 0) return;
+  const shown = new Set(rows.map((u) => u.id));
+  const kept = [...selected.value].filter((id) => shown.has(id));
+  if (kept.length !== selected.value.size) selected.value = new Set(kept);
+  failedBulk.value = failedBulk.value.filter((id) => shown.has(id));
+});
+
+const destroys = (u: UploadRow) => !u.removed && !!u.can_delete;
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+async function onBulkDelete() {
+  if (bulk.value || deletingId.value !== null) return;
+  const rows = recentRows.value.filter((u) => selected.value.has(u.id));
+  if (rows.length === 0) return;
+  const files = rows.filter(destroys).length;
+  const records = rows.length - files;
+  const ask =
+    files && records
+      ? `Delete ${plural(files, 'file', 'files')} and remove ${plural(records, 'other', 'others')} from your uploads list? Deleted files are removed from storage.`
+      : files
+        ? `Delete ${plural(files, 'file', 'files')}? ${files === 1 ? 'It is' : 'They are'} removed from storage.`
+        : `Remove ${plural(records, 'share', 'shares')} from your uploads list? The files stay where they are.`;
+  if (!confirm(ask)) return;
+  await runBulk(rows, (u) => (destroys(u) ? uploads.remove(u.id) : uploads.forget(u.id)));
+}
+
+// The rows a delete could not destroy, off the list instead (#1289's exit, for
+// several).
+async function onForgetFailed() {
+  if (bulk.value) return;
+  const rows = recentRows.value.filter((u) => failedBulk.value.includes(u.id));
+  if (rows.length === 0) return;
+  if (
+    !confirm(
+      `Remove ${plural(rows.length, 'share', 'shares')} from your uploads list? The files stay where they are.`,
+    )
+  )
+    return;
+  await runBulk(rows, (u) => uploads.forget(u.id));
+}
+
+async function runBulk(rows: UploadRow[], act: (u: UploadRow) => Promise<unknown>) {
+  bulk.value = { done: 0, total: rows.length };
+  bulkError.value = '';
+  failedBulk.value = [];
+  const failed: UploadRow[] = [];
+  let reason = '';
+  for (const u of rows) {
+    try {
+      await act(u);
+      const next = new Set(selected.value);
+      next.delete(u.id);
+      selected.value = next;
+    } catch (e: any) {
+      failed.push(u);
+      reason ||= e?.message || 'delete failed';
+    }
+    bulk.value = { done: bulk.value.done + 1, total: rows.length };
+  }
+  bulk.value = null;
+  if (failed.length === 0) {
+    // Done: back to browsing.
+    selecting.value = false;
+    clearSelection();
+    return;
+  }
+  // What failed stays ticked, with the first reason given. Only a failed
+  // DELETE has the record-only exit; a failed remove-from-list has none.
+  bulkError.value = `${plural(failed.length, 'share', 'shares')} could not be deleted: ${reason}`;
+  failedBulk.value = failed.filter(destroys).map((u) => u.id);
+}
+
 // Deliberately does NOT name the uploader. Which backend a file happened to land on is
 // the app's business, not the user's: it doesn't help you recognise a picture, and it
 // isn't actionable from here. When it matters — the file is gone, or can't be deleted
@@ -647,7 +866,8 @@ function metaLine(u: UploadRow): string {
   align-items: center;
   gap: var(--space-2);
 }
-.starred > button[aria-pressed='true'] .lucide {
+/* The star's own pressed look; Select beside it keeps the bar's. */
+.starred > .star-filter[aria-pressed='true'] .lucide {
   color: var(--warn);
   fill: currentColor;
 }
@@ -710,6 +930,41 @@ function metaLine(u: UploadRow): string {
 .tile {
   position: relative;
   min-width: 0;
+}
+
+/* ─── Selecting several (#1599) ────────────────────────────────────────────── */
+.selection {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+  margin-bottom: var(--space-6);
+}
+.selection .count {
+  color: var(--fg-muted);
+  flex: 1;
+}
+.selection .btn-bar > button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.grid.selecting .tile {
+  cursor: pointer;
+}
+.tile.selected .art {
+  border-color: var(--accent);
+  outline: 1px solid var(--accent);
+}
+/* The tick: where the star sits when not selecting, and always visible, since
+   it is the tile's state while selecting. */
+.pick {
+  position: absolute;
+  top: var(--space-2);
+  left: var(--space-2);
+}
+.tile.selected .pick {
+  color: var(--accent);
 }
 .art-link {
   display: block;
