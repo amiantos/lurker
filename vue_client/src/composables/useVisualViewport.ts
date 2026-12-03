@@ -66,6 +66,12 @@ export function installVisualViewport(): void {
     return false;
   };
 
+  // The tallest the layout viewport has been at this width: what it measures
+  // against to tell that the keyboard has shrunk it. A rotation changes the
+  // width and starts over.
+  let fullWidth = 0;
+  let fullHeight = 0;
+
   const update = () => {
     const vv = window.visualViewport;
     const height = vv ? vv.height : window.innerHeight;
@@ -95,7 +101,22 @@ export function installVisualViewport(): void {
     // always a bug state, so snap it home. Runs on every update() — vv
     // resize/scroll, focusout, orientationchange — so a stuck offset
     // self-corrects on the next signal.
-    if (!open) {
+    //
+    // With the keyboard up it is a bug state too, once the layout viewport
+    // has itself shrunk for the keyboard (#1592): the shell (100dvh) already
+    // ends at the keyboard, so there is nothing left for a scroll to reveal.
+    // iOS Safari in a tab scrolls anyway, because it reports a visual
+    // viewport shorter than the layout one by the height of its own floating
+    // bars, and the shell slides up leaving that much dead space under the
+    // input bar. Where the layout viewport does NOT shrink, the scroll is
+    // what brings the input bar above the keyboard, and stays.
+    if (root.clientWidth !== fullWidth) {
+      fullWidth = root.clientWidth;
+      fullHeight = 0;
+    }
+    fullHeight = Math.max(fullHeight, root.clientHeight);
+    const layoutShrunk = fullHeight - root.clientHeight > KEYBOARD_HEIGHT_THRESHOLD_PX;
+    if (!open || layoutShrunk) {
       const se = document.scrollingElement;
       if (se && se.scrollTop > 0) se.scrollTop = 0;
     }
