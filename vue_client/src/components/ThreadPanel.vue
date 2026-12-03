@@ -400,7 +400,8 @@ function verdictFor(m: ThreadMessage): { hide: boolean; nohilight: boolean } {
     nick: String(m.nick),
     userhost: (m.userhost as string | null | undefined) ?? null,
     target: v.target,
-    text: String(m.text ?? ''),
+    // A deleted line is judged by what it said (#1593), as the message list does.
+    text: String(m.text || redactions.get(m)?.text || ''),
     type: m.type,
     isDm: buffer.value?.kind === 'dm',
   });

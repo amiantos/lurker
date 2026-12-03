@@ -16,6 +16,7 @@ import { useBuffersStore } from '../stores/buffers.js';
 import { useReactionsStore } from '../stores/reactions.js';
 import { useRedactionsStore } from '../stores/redactions.js';
 import { useRelayBotsStore } from '../stores/relayBots.js';
+import { useIgnoresStore } from '../stores/ignores.js';
 
 vi.mock('../composables/useSocket.js', () => ({
   socketSend: vi.fn<() => boolean>(() => true),
@@ -150,8 +151,34 @@ describe('MessageList — deleted lines', () => {
       const w = mountWith([gone]);
       expect(rowOf(w, gone.id).text()).toContain('dana');
 
+      // The bridge sent the line and deleted it: nobody else stepped in.
+      expect(rowOf(w, gone.id).find('.body .deleted').text()).toBe('message deleted');
+
       await toggle(w, gone.id).trigger('click');
       expect(words(w, gone.id).text()).toBe('from the other side');
+    });
+
+    it('keeps a line hidden that an ignore rule on its words was hiding', () => {
+      // Read back, the row has no text for the rule to match; the kept words do.
+      useIgnoresStore().global = [
+        {
+          id: 1,
+          createdAt: '',
+          mask: null,
+          channels: null,
+          pattern: 'spoiler',
+          patternKind: 'substr',
+          levels: ['ALL'],
+          isExcept: false,
+          expiresAt: null,
+        },
+      ] as never;
+      const gone = line('bob', null as never, {
+        redaction: { by: 'bob', time: T, text: 'big spoiler ahead' },
+      });
+      const w = mountWith([gone]);
+
+      expect(rowOf(w, gone.id).exists()).toBe(false);
     });
   });
 

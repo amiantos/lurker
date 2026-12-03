@@ -242,7 +242,9 @@
                  The one thing ahead of it: a deleted line's placeholder (#1013), which is
                  the whole body of a line that has no words left to preview. --><template
             v-if="row.m?.redaction"
-            ><span class="deleted">{{ redactionLabel(row.m.redaction, row.m.nick) }}</span
+            ><span class="deleted">{{
+              redactionLabel(row.m.redaction, row.m.relayBot ?? row.m.nick)
+            }}</span
             ><!-- What it said (#1593), for the reader who asks: the chevron the
                  consolidated runs use. Only where the words were kept. --><button
               v-if="row.m.redaction.text"
@@ -256,12 +258,7 @@
               <component
                 :is="row.m.revealedText != null ? ChevronDownIcon : ChevronRightIcon"
                 aria-hidden="true"
-              /></button
-            ><span v-if="row.m.revealedText != null" class="deleted-words"
-              ><RenderSegments
-                :segments="revealedSegments(row.m)"
-                :self-color="selfColor"
-                :network-id="buffer?.networkId ?? null" /></span></template
+              /></button></template
           ><MessageBody
             v-else-if="previewBody(row.m)"
             :text="row.m?.text"
@@ -419,7 +416,16 @@
             :last-reply-time="row.m.thread.lastReplyTime"
             :unread="threads.unreadFor(buffer?.id ?? -1, row.m.msgid)"
             @open="openThreadAt(row.m)"
-          />
+          /><!-- A deleted line's words, opened (#1593). Last in the body, under
+                 everything that sits beside the placeholder (the compact time, the
+                 thread chip), and a chain of its own. --><span
+            v-if="row.m?.revealedText != null"
+            class="deleted-words"
+            ><RenderSegments
+              :segments="revealedSegments(row.m)"
+              :self-color="selfColor"
+              :network-id="buffer?.networkId ?? null"
+          /></span>
         </span>
         <div
           v-if="hoverActions && eligibleForActions(row.m)"
@@ -1755,7 +1761,10 @@ const renderRows = computed((): RenderRow[] => {
         nick: m.nick,
         userhost: m.userhost ?? null,
         target: bufTarget,
-        text: m.text ?? '',
+        // A deleted line is judged by what it said (#1593): one a pattern
+        // rule hid while it stood must not come back as a placeholder that
+        // opens onto the same words.
+        text: m.text || redactions.get(m)?.text || '',
         type: m.type,
         isDm: bufIsDm,
       });
@@ -1898,8 +1907,7 @@ const renderRows = computed((): RenderRow[] => {
       // Chained bridges (#801) included — see relayBots.unwrap. A deleted
       // line read back has no text left on the row; its kept words say who a
       // relay was speaking for, as they did when it was live.
-      const spoken = !m.text && redaction?.text ? { ...m, text: redaction.text } : m;
-      const parsed = relayBots.unwrap(networkId, spoken);
+      const parsed = relayBots.unwrap(networkId, redaction ? { ...m, redaction } : m);
       if (parsed) {
         mDisplay = {
           ...m,
@@ -2258,14 +2266,23 @@ function textSegments(m: ChatMessage | undefined): RenderSegment[] {
 
 // A deleted line's words, split as a live line's are (nicks, links, colours).
 // No previews and no attachments: it is read, not brought back.
+// Cached per display clone, as textSegments is.
+const revealedByMessage = new WeakMap<ChatMessage, ComputedRef<RenderSegment[]>>();
 function revealedSegments(m: ChatMessage): RenderSegment[] {
-  const words = m.revealedText ?? '';
-  return nicks.splitText(
-    m.type === 'action' ? `${m.nick} ${words}` : words,
-    nickSet.value,
-    selfLower.value,
-    buffer.value?.networkId,
-  ) as RenderSegment[];
+  let segments = revealedByMessage.get(m);
+  if (!segments) {
+    segments = computed(() => {
+      const words = m.revealedText ?? '';
+      return nicks.splitText(
+        m.type === 'action' ? `${m.nick} ${words}` : words,
+        nickSet.value,
+        selfLower.value,
+        buffer.value?.networkId,
+      ) as RenderSegment[];
+    });
+    revealedByMessage.set(m, segments);
+  }
+  return segments.value;
 }
 
 // Copying a stretch of the list copies it as a text log (#608): each row the
@@ -3642,6 +3659,14 @@ watch(
 .body .deleted-words {
   display: block;
   color: var(--fg-muted);
+}
+/* Its chevron, as dim as the placeholder it follows (a run's summary is dim
+   already; a message body is not). */
+.body .deleted + .cons-toggle {
+  color: var(--fg-muted);
+}
+.body .deleted + .cons-toggle:hover {
+  color: var(--accent);
 }
 /* Your own messages in the colour you set for them (#1268), or the row's
    when you set none. Explicit mIRC colours, nicks and links keep theirs. */
