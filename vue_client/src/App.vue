@@ -12,6 +12,7 @@
   <ContextMenu />
   <SheepOverlay />
   <AttentionDebug v-if="attentionDebug" />
+  <ViewportDebug v-if="viewportDebug" />
 </template>
 
 <script setup lang="ts">
@@ -26,6 +27,7 @@ import ContextMenu from './components/ContextMenu.vue';
 import PausedBanner from './components/PausedBanner.vue';
 import SheepOverlay from './components/SheepOverlay.vue';
 import AttentionDebug from './components/AttentionDebug.vue';
+import ViewportDebug from './components/ViewportDebug.vue';
 
 const auth = useAuthStore();
 const settings = useSettingsStore();
@@ -36,6 +38,19 @@ const config = useConfigStore();
 let attentionDebug = false;
 try {
   attentionDebug = localStorage.getItem('lurker.debug.attention') === '1';
+} catch {
+  // No storage: no readout.
+}
+
+// A readout of the viewport and the shell's geometry, for QA of soft-keyboard
+// layout. A phone has no console, so the address bar sets the flag too: open
+// the app once with ?debug-viewport=1 (or =0 to turn it off).
+let viewportDebug = false;
+try {
+  const param = new URLSearchParams(location.search).get('debug-viewport');
+  if (param === '1') localStorage.setItem('lurker.debug.viewport', '1');
+  else if (param === '0') localStorage.removeItem('lurker.debug.viewport');
+  viewportDebug = localStorage.getItem('lurker.debug.viewport') === '1';
 } catch {
   // No storage: no readout.
 }
