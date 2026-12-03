@@ -50,8 +50,35 @@ describe('DeleteMessageModal', () => {
     wrapper = null;
   });
 
-  it('shows the line it is about to delete', () => {
-    expect(open().find('.quote').text()).toBe('oops');
+  it('shows whose line it is about to delete, without formatting codes', () => {
+    useRedactionsStore().openPrompt({
+      id: 42,
+      networkId: NET,
+      target: '#chan',
+      nick: 'bob',
+      text: '\x0304oops\x03',
+    });
+    wrapper = mount(DeleteMessageModal, { attachTo: document.body });
+
+    expect(wrapper.find('.quote').text()).toBe('<bob> oops');
+  });
+
+  it('stays open, reason and all, when the socket is down', async () => {
+    vi.mocked(socketSend).mockReturnValueOnce(false);
+    const w = open();
+    await typeReason(w, 'wrong channel');
+    await w.find('form').trigger('submit');
+
+    expect(useRedactionsStore().prompt.open).toBe(true);
+    expect(w.find('[role="alert"]').exists()).toBe(true);
+    expect((w.find('input').element as HTMLInputElement).value).toBe('wrong channel');
+  });
+
+  it('closes the prompt when its view goes away', () => {
+    open().unmount();
+    wrapper = null;
+
+    expect(useRedactionsStore().prompt.open).toBe(false);
   });
 
   it('sends the redact with no reason when none was typed', async () => {

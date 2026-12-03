@@ -15,7 +15,7 @@
   <AppModal word="delete" title="delete message" size="md" @close="redactions.closePrompt()">
     <form class="modal-form" @submit.prevent="confirm">
       <div class="body">
-        <p v-if="prompt.text" class="quote">{{ prompt.text }}</p>
+        <p v-if="quote" class="quote">{{ quote }}</p>
         <label v-if="takesReason" class="field">
           <span class="label-text">Reason</span>
           <input
@@ -28,7 +28,8 @@
             autocomplete="off"
           />
         </label>
-        <p class="hint">This can't be undone.</p>
+        <p v-if="notSent" class="hint failed" role="alert">Not connected. Nothing was sent.</p>
+        <p v-else class="hint">This can't be undone.</p>
       </div>
       <footer class="modal-footer">
         <button type="button" class="btn-secondary" @click="redactions.closePrompt()">
@@ -41,24 +42,32 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import AppModal from './AppModal.vue';
 import { useRedactionsStore } from '../stores/redactions.js';
 import { useE2eChannelsStore } from '../stores/e2eChannels.js';
-import { useViewport } from '../composables/useViewport.js';
 import { blockImeEnter, useImeSafeInput } from '../composables/useImeSafeInput.js';
 import { socketSend } from '../composables/useSocket.js';
+import { stripFormatting } from '../../../shared/textMatch.js';
 
 const redactions = useRedactionsStore();
 const e2eChannels = useE2eChannelsStore();
-const { isMobile } = useViewport();
 const prompt = computed(() => redactions.prompt);
 
 const takesReason = computed(
   () => !e2eChannels.isEnabled(prompt.value.networkId, prompt.value.target),
 );
 
+// Whose line and what it says, as plain text: an op deleting someone else's
+// line should see the name, and colour codes are noise here.
+const quote = computed(() => {
+  const text = stripFormatting(prompt.value.text);
+  if (!text) return '';
+  return prompt.value.nick ? `<${prompt.value.nick}> ${text}` : text;
+});
+
 const reason = ref('');
+const notSent = ref(false);
 const onReasonInput = useImeSafeInput(reason);
 const inputEl = ref<HTMLInputElement | null>(null);
 const confirmEl = ref<HTMLButtonElement | null>(null);
@@ -67,16 +76,26 @@ function confirm() {
   const id = prompt.value.messageId;
   if (id == null) return;
   const given = takesReason.value ? reason.value.trim() : '';
-  socketSend({ type: 'redact', messageId: id, ...(given ? { reason: given } : {}) });
-  redactions.closePrompt();
+  // The socket is down: stay open, with the reason, and say so.
+  notSent.value = !socketSend({
+    type: 'redact',
+    messageId: id,
+    ...(given ? { reason: given } : {}),
+  });
+  if (!notSent.value) redactions.closePrompt();
 }
 
 onMounted(() => {
-  // Desktop only: Enter then deletes, with or without a reason typed. On a
-  // phone a focused field would raise the keyboard over a two-button sheet.
-  if (isMobile.value) return;
+  // With a pointer only (as ReactModal): Enter then deletes, with or without
+  // a reason typed. On a touch screen a focused field would raise the keyboard
+  // over a two-button sheet.
+  if (!window.matchMedia?.('(hover: hover)').matches) return;
   setTimeout(() => (inputEl.value ?? confirmEl.value)?.focus(), 0);
 });
+
+// The prompt belongs to the view it was opened in: leaving chat (or the
+// desktop/mobile swap) must not bring it back later for the old line.
+onBeforeUnmount(() => redactions.closePrompt());
 </script>
 
 <style scoped>
@@ -118,5 +137,8 @@ input:focus {
 .hint {
   margin: 0;
   color: var(--fg-muted);
+}
+.hint.failed {
+  color: var(--bad);
 }
 </style>

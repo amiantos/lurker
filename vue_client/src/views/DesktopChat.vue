@@ -514,7 +514,10 @@ const anyModalOpen = computed(
     dcc.panelOpen ||
     showSwitcher.value ||
     showSearch.value ||
-    showKbdHelp.value,
+    showKbdHelp.value ||
+    // Its focus can sit on a button (no reason field on an E2E channel), where
+    // a typed key would otherwise go to the composer behind it.
+    redactions.prompt.open,
 );
 
 useKeyboardShortcuts({

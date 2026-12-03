@@ -107,5 +107,10 @@ describe('redactions store', () => {
     expect(store.prompt.open).toBe(true);
     store.noteDeleted(5, { by: 'bob', time: t });
     expect(store.prompt.open).toBe(false);
+
+    // …or arrives already deleted on a row.
+    store.openPrompt({ id: 7, networkId: 1, target: '#chan', nick: 'me', text: 'oops' });
+    store.noteFromEvents([{ id: 7, redaction: { by: 'bob', time: t } }], 1);
+    expect(store.prompt.open).toBe(false);
   });
 });

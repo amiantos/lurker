@@ -94,8 +94,10 @@ export const useRedactionsStore = defineStore('redactions', {
         if (e?.id == null) continue;
         const id = Number(e.id);
         if (!Number.isFinite(id)) continue;
-        if (e.redaction) this.byMessage.set(id, e.redaction);
-        else this.byMessage.delete(id);
+        if (e.redaction) {
+          this.byMessage.set(id, e.redaction);
+          if (this.prompt.open && this.prompt.messageId === id) this.closePrompt();
+        } else this.byMessage.delete(id);
       }
     },
 
