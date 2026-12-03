@@ -670,11 +670,7 @@ const refilling = ref(false);
 const allSelected = computed(
   () => recentRows.value.length > 0 && recentRows.value.every((u) => selected.value.has(u.id)),
 );
-const selectionLabel = computed(() => {
-  const n = selected.value.size;
-  // Select all takes what is loaded; say so while there is more to scroll to.
-  return allSelected.value && uploads.hasMore ? `${n} selected (of those loaded)` : `${n} selected`;
-});
+const selectionLabel = computed(() => `${selected.value.size} selected`);
 
 function clearSelection() {
   selected.value = new Set();

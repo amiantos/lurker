@@ -438,7 +438,7 @@ describe('RecentUploadsModal — selecting several', () => {
     });
     await selectMode(wrapper).trigger('click');
     await button(wrapper, 'Select all').trigger('click');
-    expect(count(wrapper)).toBe('50 selected (of those loaded)');
+    expect(count(wrapper)).toBe('50 selected');
 
     await button(wrapper, 'Delete').trigger('click');
     await flushPromises();
