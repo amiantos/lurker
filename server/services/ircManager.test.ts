@@ -408,12 +408,13 @@ describe('ircManager and a network the user disconnected', () => {
   it('comes back for good once the user asks to connect', () => {
     const { user, net } = autoconnectNetwork('disc-reconnect');
     ircManager.stopNetwork(user.id, net.id);
-    // Starting it is not asking for it: a bouncer client attaching, a socket
-    // the engine kept open. The mark stands.
+    // Starting it is not asking for it (a socket the engine kept open goes
+    // through here). The mark stands.
     ircManager.startNetwork(user.id, net.id, { deferrable: true });
     ircManager.disposeNetwork(user.id, net.id, 'test over');
     expect(marked(user.id, net.id)).toBe(1);
-    // The connect and reconnect routes, the connect_network verb.
+    // The connect and reconnect routes, the connect_network verb, a bouncer
+    // client attaching.
     ircManager.connectAsked(user.id, net.id);
     expect(marked(user.id, net.id)).toBe(0);
     ircManager.initForUser(user.id);

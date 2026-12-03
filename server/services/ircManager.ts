@@ -696,17 +696,16 @@ class IrcManager extends EventEmitter {
 
   /**
    * The user asked to connect this network: the connect and reconnect routes,
-   * the connect_network verb. Ends a disconnect they asked for earlier, so
+   * the connect_network verb, a bouncer client attaching to it while it is
+   * down. Ends a disconnect they asked for earlier, so
    * "Reconnect automatically" governs it again (#1588).
    *
    * Called BEFORE the caller's refusal check, and whether or not the connect
    * then succeeds: the user's last word on the network was "connect", so a
    * restriction lifting later should bring it back.
    *
-   * Deliberately not part of startNetwork. Two of its callers are not the user
-   * asking: a socket the engine kept open (reconcileHeld), and a bouncer client
-   * attaching, which brings the network up for that client without overruling
-   * what the user said in Lurker.
+   * Deliberately not part of startNetwork: a socket the engine kept open
+   * (reconcileHeld) is not the user asking, and must not undo the disconnect.
    */
   connectAsked(userId: number, networkId: number): void {
     setNetworkUserDisconnected(networkId, userId, false);
