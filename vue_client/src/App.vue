@@ -43,16 +43,15 @@ try {
 }
 
 // A readout of the viewport and the shell's geometry, for QA of soft-keyboard
-// layout. A phone has no console, so the address bar sets the flag too: open
-// the app once with ?debug-viewport=1 (or =0 to turn it off).
-let viewportDebug = false;
+// layout. A phone has no console, so the address bar turns it on too: open the
+// app with ?debug-viewport=1. That lasts for the page load only, so a link
+// someone pastes can't leave it on; localStorage 'lurker.debug.viewport' = '1'
+// keeps it.
+let viewportDebug = new URLSearchParams(location.search).get('debug-viewport') === '1';
 try {
-  const param = new URLSearchParams(location.search).get('debug-viewport');
-  if (param === '1') localStorage.setItem('lurker.debug.viewport', '1');
-  else if (param === '0') localStorage.removeItem('lurker.debug.viewport');
-  viewportDebug = localStorage.getItem('lurker.debug.viewport') === '1';
+  viewportDebug ||= localStorage.getItem('lurker.debug.viewport') === '1';
 } catch {
-  // No storage: no readout.
+  // No storage: the address bar only.
 }
 
 useTheme();

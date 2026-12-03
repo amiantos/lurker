@@ -66,9 +66,12 @@ export function installVisualViewport(): void {
     return false;
   };
 
-  // The tallest the layout viewport has been at this width: what it measures
-  // against to tell that the keyboard has shrunk it. A rotation changes the
-  // width and starts over.
+  // The layout viewport's height as last seen with the keyboard down, at this
+  // width: what it measures against to tell that the keyboard has shrunk it.
+  // Not the tallest ever seen, or a window made shorter for any other reason
+  // (split screen, Stage Manager) would read as shrunk from then on. A
+  // rotation changes the width and starts over; until the keyboard has been
+  // down once at the new width there is nothing to measure against.
   let fullWidth = 0;
   let fullHeight = 0;
 
@@ -114,7 +117,7 @@ export function installVisualViewport(): void {
       fullWidth = root.clientWidth;
       fullHeight = 0;
     }
-    fullHeight = Math.max(fullHeight, root.clientHeight);
+    if (!open) fullHeight = root.clientHeight;
     const layoutShrunk = fullHeight - root.clientHeight > KEYBOARD_HEIGHT_THRESHOLD_PX;
     if (!open || layoutShrunk) {
       const se = document.scrollingElement;
@@ -132,6 +135,9 @@ export function installVisualViewport(): void {
   // Covers desktop browsers and the handful of mobile UAs that don't fire
   // visualViewport events reliably; harmless double-fire elsewhere.
   window.addEventListener('resize', update);
+  // The guard's own trigger: a document scroll need not move the visual
+  // viewport, so nothing above is sure to fire for it.
+  window.addEventListener('scroll', update, { passive: true });
   window.addEventListener('orientationchange', update);
   // Focus changes drive the iOS-PWA fallback signal — without these, the
   // focus-based detection would only update on visualViewport events,

@@ -72,22 +72,34 @@ const rows = computed(() => [
   ['mode', snap.value.standalone ? 'standalone' : 'browser'],
 ]);
 
-function update() {
-  snap.value = read();
+// Sampled on the scroll itself, not the timer: the scroll guard
+// (useVisualViewport) takes a scroll back within a few milliseconds.
+function trackScroll() {
   const vv = window.visualViewport;
   maxScroll.value = Math.max(
     maxScroll.value,
     Math.round(window.scrollY),
+    Math.round(document.body.scrollTop),
     Math.round(vv ? vv.pageTop : 0),
   );
+}
+
+function update() {
+  snap.value = read();
+  trackScroll();
 }
 
 let timer: ReturnType<typeof setInterval> | null = null;
 onMounted(() => {
   timer = setInterval(update, 250);
+  // Capture, so this runs ahead of the guard's own listener.
+  window.addEventListener('scroll', trackScroll, { capture: true, passive: true });
+  window.visualViewport?.addEventListener('scroll', trackScroll);
 });
 onBeforeUnmount(() => {
   if (timer) clearInterval(timer);
+  window.removeEventListener('scroll', trackScroll, { capture: true });
+  window.visualViewport?.removeEventListener('scroll', trackScroll);
 });
 </script>
 
