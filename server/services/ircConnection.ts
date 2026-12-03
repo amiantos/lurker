@@ -5731,6 +5731,7 @@ export class IrcConnection {
       reason,
       self: line.self,
       time,
+      text: line.text,
     });
     // The server-buffer mirror of a notice to a closed DM went with it.
     for (const mirror of line.mirrors) {
@@ -5743,6 +5744,7 @@ export class IrcConnection {
         reason,
         self: line.self,
         time,
+        text: line.text,
       });
     }
   }

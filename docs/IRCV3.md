@@ -230,11 +230,16 @@ messages show up in the activity view beside your highlights. They don't ping yo
 When someone deletes a message on a network that supports it, the line in Lurker
 loses its words and reads _message deleted_ — naming who did it when it wasn't the
 author, and the reason if one was given. Its reactions go with it, replies that
-quoted it quote the deletion instead, and it leaves search, bookmarks, the activity
-view and export. You can delete your own lines the same way (**Delete message** on
-the line, or `/delete [reason]` for the last thing you said), and other people's
-where you're an op, if the network allows that. Nothing is kept: the words are gone
-from your server, not hidden.
+quoted it quote the deletion instead, and its words leave search, bookmarks and
+the activity view. You can delete your own lines the same way (**Delete message**
+on the line, or `/delete [reason]` for the last thing you said), and other
+people's where you're an op, if the network allows that.
+
+A deletion only reaches people whose client honours it; everyone else in the
+channel still has the line. So Lurker keeps what it said to one side: the arrow
+after _message deleted_ shows it, and hides it again. Clients on the bouncer
+don't get the line at all. A line deleted before Lurker kept the words has no
+arrow.
 
 - **`draft/message-redaction`**: Lurker asks for it and acts on every `REDACT` the
   network sends, its own echoed one included. A `REDACT` for a line it doesn't hold

@@ -89,6 +89,34 @@ describe('ThreadPanel', () => {
     vi.restoreAllMocks();
   });
 
+  it('shows what a deleted reply said only when asked (#1593)', async () => {
+    seed();
+    const w = await mountAt('/buffer/9/thread/m1');
+    const threads = useThreadsStore();
+    threads.applyThread({
+      bufferId: 9,
+      rootMsgid: 'm1',
+      token: threads.view!.token,
+      root: line(1, { text: 'anyone around?' }),
+      replies: [
+        line(2, {
+          nick: 'bob',
+          text: null,
+          replyTo: { msgid: 'm1', root: 'm1', parent: null },
+          redaction: { by: 'bob', time: '2026-11-05T00:00:00.000Z', text: 'alice: wrong window' },
+        }),
+      ],
+    });
+    await w.vm.$nextTick();
+    expect(w.text()).toContain('message deleted');
+    expect(w.text()).not.toContain('wrong window');
+
+    await w.find('.words-toggle').trigger('click');
+    expect(w.find('.deleted-words').text()).toBe('alice: wrong window');
+    await w.find('.words-toggle').trigger('click');
+    expect(w.find('.deleted-words').exists()).toBe(false);
+  });
+
   it('asks for the thread its route names and draws it: first line, count, replies', async () => {
     seed();
     const w = await mountAt('/buffer/9/thread/m1');

@@ -15,6 +15,7 @@ import { useNetworksStore } from '../stores/networks.js';
 import { useBuffersStore } from '../stores/buffers.js';
 import { useReactionsStore } from '../stores/reactions.js';
 import { useRedactionsStore } from '../stores/redactions.js';
+import { useRelayBotsStore } from '../stores/relayBots.js';
 
 vi.mock('../composables/useSocket.js', () => ({
   socketSend: vi.fn<() => boolean>(() => true),
@@ -78,6 +79,80 @@ describe('MessageList — deleted lines', () => {
     expect(rowOf(w, own.id).find('.body .deleted').text()).toBe('message deleted');
     expect(rowOf(w, kept.id).find('.body .deleted').exists()).toBe(false);
     expect(rowOf(w, kept.id).find('.body').text()).toContain('still here');
+  });
+
+  // #1593: the words are kept to one side, and shown to the reader who asks.
+  describe('what it said', () => {
+    const toggle = (w: VueWrapper, id: number) => rowOf(w, id).find('.body .cons-toggle');
+    const words = (w: VueWrapper, id: number) => rowOf(w, id).find('.body .deleted-words');
+
+    it('stays hidden until asked for, and hides again', async () => {
+      const gone = line('bob', null as never, {
+        redaction: { by: 'bob', time: T, text: 'see https://example.com/x' },
+      });
+      const w = mountWith([gone]);
+      expect(rowOf(w, gone.id).find('.body').text()).not.toContain('example.com');
+      expect(toggle(w, gone.id).attributes('aria-expanded')).toBe('false');
+
+      await toggle(w, gone.id).trigger('click');
+      expect(words(w, gone.id).text()).toBe('see https://example.com/x');
+      expect(toggle(w, gone.id).attributes('aria-expanded')).toBe('true');
+      // Still a deleted line: the placeholder stays, and nothing is previewed.
+      expect(rowOf(w, gone.id).find('.body .deleted').text()).toBe('message deleted');
+      expect(rowOf(w, gone.id).find('.message-body, .preview, .attachments').exists()).toBe(false);
+
+      await toggle(w, gone.id).trigger('click');
+      expect(words(w, gone.id).exists()).toBe(false);
+    });
+
+    it('offers nothing on a line deleted before the words were kept', () => {
+      const gone = line('bob', null as never, { redaction: { by: 'bob', time: T } });
+      const w = mountWith([gone]);
+      expect(toggle(w, gone.id).exists()).toBe(false);
+    });
+
+    it('opens a line deleted while on screen from the words its frame carried', async () => {
+      const m = line('bob', 'oops');
+      const w = mountWith([m]);
+      useRedactionsStore().applyFrame({
+        networkId: 1,
+        bufferId: 9,
+        target: '#chan',
+        messageId: m.id,
+        by: 'bob',
+        self: false,
+        time: T,
+        text: 'oops',
+      });
+      await nextTick();
+      expect(rowOf(w, m.id).find('.body').text()).not.toContain('oops');
+
+      await toggle(w, m.id).trigger('click');
+      expect(words(w, m.id).text()).toBe('oops');
+    });
+
+    it('stays open across a remount of the list', async () => {
+      // The phone layout takes the list down for every trip to the buffer list.
+      const gone = line('bob', null as never, { redaction: { by: 'bob', time: T, text: 'oops' } });
+      const w = mountWith([gone]);
+      await toggle(w, gone.id).trigger('click');
+      w.unmount();
+      wrapper = mount(MessageList, { attachTo: document.body });
+
+      expect(words(wrapper, gone.id).text()).toBe('oops');
+    });
+
+    it('names who a relay was speaking for, and shows their words without the envelope', async () => {
+      useRelayBotsStore().applyUpdate(1, 'bridge', true, '');
+      const gone = line('bridge', null as never, {
+        redaction: { by: 'bridge', time: T, text: '<dana> from the other side' },
+      });
+      const w = mountWith([gone]);
+      expect(rowOf(w, gone.id).text()).toContain('dana');
+
+      await toggle(w, gone.id).trigger('click');
+      expect(words(w, gone.id).text()).toBe('from the other side');
+    });
   });
 
   it('blanks a line deleted while on screen, and takes its reactions down', async () => {

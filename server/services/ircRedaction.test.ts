@@ -134,7 +134,8 @@ describe('a REDACT from the network', () => {
 
       const row = rowByMsgid(rig, '#d1', msgid);
       expect(row.text).toBeNull();
-      expect(row.redaction).toMatchObject({ by: 'bob' });
+      // The words are kept on the redaction, for a reader who asks (#1593).
+      expect(row.redaction).toMatchObject({ by: 'bob', text: 'oops wrong channel' });
       expect(row.redaction?.reason).toBeUndefined();
       expect(typeof row.redaction?.time).toBe('string');
       expect(redactedFrames(rig)[0]).toMatchObject({
@@ -143,6 +144,7 @@ describe('a REDACT from the network', () => {
         messageId: row.id,
         by: 'bob',
         self: false,
+        text: 'oops wrong channel',
       });
     } finally {
       dispose(rig);

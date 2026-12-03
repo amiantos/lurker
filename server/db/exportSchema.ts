@@ -277,6 +277,7 @@ export const EXPORT_TABLES = Object.freeze({
       'redacted_at',
       'redacted_by',
       'redact_reason',
+      'redacted_text',
     ],
   },
 

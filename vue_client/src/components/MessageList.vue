@@ -240,10 +240,28 @@
                  body twice. It has to be a branch of THIS chain rather than a sibling: see the
                  note where MessageAttachments used to sit, a few branches down.
                  The one thing ahead of it: a deleted line's placeholder (#1013), which is
-                 the whole body of a line that has no words left to preview. --><span
+                 the whole body of a line that has no words left to preview. --><template
             v-if="row.m?.redaction"
-            class="deleted"
-            >{{ redactionLabel(row.m.redaction, row.m.nick) }}</span
+            ><span class="deleted">{{ redactionLabel(row.m.redaction, row.m.nick) }}</span
+            ><!-- What it said (#1593), for the reader who asks: the chevron the
+                 consolidated runs use. Only where the words were kept. --><button
+              v-if="row.m.redaction.text"
+              type="button"
+              class="cons-toggle"
+              :aria-expanded="row.m.revealedText != null"
+              aria-label="What it said"
+              :title="row.m.revealedText != null ? 'Hide what it said' : 'Show what it said'"
+              @click.stop="toggleDeleted(row.m, $event)"
+            >
+              <component
+                :is="row.m.revealedText != null ? ChevronDownIcon : ChevronRightIcon"
+                aria-hidden="true"
+              /></button
+            ><span v-if="row.m.revealedText != null" class="deleted-words"
+              ><RenderSegments
+                :segments="revealedSegments(row.m)"
+                :self-color="selfColor"
+                :network-id="buffer?.networkId ?? null" /></span></template
           ><MessageBody
             v-else-if="previewBody(row.m)"
             :text="row.m?.text"
@@ -594,6 +612,10 @@ interface ChatMessage {
   // who and when. On rows read back; a live deletion rides the redactions
   // store, which renderRows asks.
   redaction?: Redaction;
+  // A deleted line's words, while the reader has it open (#1593): on the
+  // display clone only. Never in `text`, which previews, attachments and the
+  // copied log read.
+  revealedText?: string;
   // A reply's text before its address came off for display: on the display
   // clone only, for the copied log (#608, lib/copyLog).
   addressedText?: string;
@@ -847,6 +869,24 @@ async function toggleRun(row: RenderRow, event: MouseEvent) {
   // No scroll event says the list got taller: a reader left short of the
   // bottom would still count as pinned, and the next line would pull them
   // off the rows they just opened.
+  stickToBottom.value = el.scrollHeight - el.scrollTop - el.clientHeight < 30;
+  setStuckToBottom(stickToBottom.value);
+}
+
+// Open or close a deleted line's words (#1593). The line grows by what it
+// said, so the bottom is handled as an opened run's is.
+async function toggleDeleted(m: ChatMessage, event: MouseEvent) {
+  if (m.id == null) return;
+  const line = (event.currentTarget as HTMLElement | null)?.closest<HTMLElement>('.line');
+  const wasPinned = stickToBottom.value;
+  redactions.toggleRevealed(m.id);
+  await nextTick();
+  const el = scroller.value;
+  if (!el) return;
+  if (wasPinned && line?.isConnected) {
+    const above = line.getBoundingClientRect().top - el.getBoundingClientRect().top;
+    el.scrollTop = Math.min(el.scrollHeight - el.clientHeight, el.scrollTop + above);
+  }
   stickToBottom.value = el.scrollHeight - el.scrollTop - el.clientHeight < 30;
   setStuckToBottom(stickToBottom.value);
 }
@@ -1847,10 +1887,19 @@ const renderRows = computed((): RenderRow[] => {
     // superset of the embedded text, so a ping inside it still fires. Restricted
     // to plain messages: relays bridge speech as PRIVMSG, and action/notice
     // re-attribution would tangle with their special body rendering.
+    // A deleted line (#1013), read back that way or deleted while on screen.
+    // Network lines only: the system buffer's rows have an id space of their
+    // own.
+    const redaction = networkId != null ? redactions.get(m) : undefined;
     let mDisplay = m;
+    // What a deleted line said, as it would have been drawn (#1593).
+    let deletedWords = redaction?.text;
     {
-      // Chained bridges (#801) included — see relayBots.unwrap.
-      const parsed = relayBots.unwrap(networkId, m);
+      // Chained bridges (#801) included — see relayBots.unwrap. A deleted
+      // line read back has no text left on the row; its kept words say who a
+      // relay was speaking for, as they did when it was live.
+      const spoken = !m.text && redaction?.text ? { ...m, text: redaction.text } : m;
+      const parsed = relayBots.unwrap(networkId, spoken);
       if (parsed) {
         mDisplay = {
           ...m,
@@ -1859,15 +1908,19 @@ const renderRows = computed((): RenderRow[] => {
           relayBot: m.nick,
           relaySource: parsed.source,
         };
+        if (deletedWords != null) deletedWords = parsed.text;
       }
     }
     // A reply: its quote, and its text without the address the quote makes
     // redundant (useReplyQuote).
-    // A deleted line (#1013) shows its placeholder in place of its words,
-    // whether it was read back that way or deleted while on screen. Network
-    // lines only: the system buffer's rows have an id space of their own.
-    const redaction = networkId != null ? redactions.get(m) : undefined;
-    if (redaction) mDisplay = { ...mDisplay, text: '', redaction };
+    // It shows its placeholder in place of its words, and the words under it
+    // while the reader has it open.
+    if (redaction) {
+      mDisplay = { ...mDisplay, text: '', redaction };
+      if (deletedWords != null && redactions.isRevealed(m.id)) {
+        mDisplay.revealedText = deletedWords;
+      }
+    }
     let replyParent: ReplyParent | null = null;
     let replyContinued = false;
     if (m.replyTo) {
@@ -2201,6 +2254,18 @@ function textSegments(m: ChatMessage | undefined): RenderSegment[] {
     segmentsByMessage.set(m, segments);
   }
   return segments.value;
+}
+
+// A deleted line's words, split as a live line's are (nicks, links, colours).
+// No previews and no attachments: it is read, not brought back.
+function revealedSegments(m: ChatMessage): RenderSegment[] {
+  const words = m.revealedText ?? '';
+  return nicks.splitText(
+    m.type === 'action' ? `${m.nick} ${words}` : words,
+    nickSet.value,
+    selfLower.value,
+    buffer.value?.networkId,
+  ) as RenderSegment[];
 }
 
 // Copying a stretch of the list copies it as a text log (#608): each row the
@@ -3571,6 +3636,12 @@ watch(
 .body .deleted {
   color: var(--fg-muted);
   font-style: italic;
+}
+/* What a deleted line said, opened by the reader (#1593): under the
+   placeholder, dim, so it never reads as a line still standing. */
+.body .deleted-words {
+  display: block;
+  color: var(--fg-muted);
 }
 /* Your own messages in the colour you set for them (#1268), or the row's
    when you set none. Explicit mIRC colours, nicks and links keep theirs. */

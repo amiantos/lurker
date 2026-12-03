@@ -157,6 +157,7 @@ describe('bookmarks', () => {
       by: 'opal',
       reason: 'off topic',
       time: '2026-11-05T00:00:00.000Z',
+      text: 'take this back',
     });
   });
 
