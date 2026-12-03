@@ -206,6 +206,8 @@ Connect (optionally `force` a fresh reconnect) or disconnect a configured
 network. Connection is asynchronous — watch the server buffer for registration.
 `connect_network` returns `locked-down` when the instance admin does not allow
 that network's host, rather than tearing the connection down and failing.
+A network disconnected this way stays down across a server restart, even with
+"Reconnect automatically" on, until something connects it again.
 
 ### `flush_send_queue` _(read-write)_
 

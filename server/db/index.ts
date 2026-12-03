@@ -1544,6 +1544,10 @@ ensureColumn('networks', 'user_modes', 'TEXT');
 // On for everyone; off for a network whose server exempts the user (an oper,
 // a bouncer that paces upstream itself), where waiting only slows them down.
 ensureColumn('networks', 'flood_protection', 'INTEGER NOT NULL DEFAULT 1');
+// Whether the user disconnected this network by hand (#1588). `autoconnect` is
+// about coming back after a restart or an outage; a disconnect someone asked
+// for outlasts both, until they ask to connect again.
+ensureColumn('networks', 'user_disconnected', 'INTEGER NOT NULL DEFAULT 0');
 // Whether the sidebar folds this network down to its header (#1432). View
 // state, kept here so it follows the user between devices.
 ensureColumn('networks', 'collapsed', 'INTEGER NOT NULL DEFAULT 0');

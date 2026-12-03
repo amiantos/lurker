@@ -14,8 +14,9 @@ registerVerb({
   name: 'disconnect_network',
   description:
     'Disconnect a network (sends QUIT with the optional `reason` and tears down the connection). ' +
-    'The network stays configured — reconnect later with connect_network. Always returns ' +
-    '{ ok: true }; disconnecting an already-offline network is a no-op.',
+    'The network stays configured, and stays down across a server restart, until ' +
+    'connect_network brings it back. Always returns { ok: true }, including for a network ' +
+    'that was already offline.',
   scope: 'read-write',
   input: {
     type: 'object',

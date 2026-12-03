@@ -13,7 +13,7 @@ import {
 import * as systemLog from './systemLog.js';
 import connectScheduler from './connectScheduler.js';
 import restoreGate from './restoreGate.js';
-import { listNetworksForUser, getNetwork } from '../db/networks.js';
+import { listNetworksForUser, getNetwork, setNetworkUserDisconnected } from '../db/networks.js';
 import { listUserMetadataCache } from '../db/userMetadataCache.js';
 import { userMetadataView, METADATA_ABSENT_SNAPSHOT_DAYS } from './ircMetadata.js';
 import { avatarClientUrl } from './avatarProxy.js';
@@ -251,6 +251,17 @@ export function planChannelRejoins(
   return ops;
 }
 
+/**
+ * Whether a network is one the bulk paths bring up on their own: at boot, when
+ * an account is un-paused, when a restriction lifts. "Reconnect automatically"
+ * says yes; a disconnect the user asked for says no until they connect again
+ * (#1588), because that setting is about restarts and outages, not about
+ * overruling them.
+ */
+function comesBackUnasked(network: Network): boolean {
+  return !!network.autoconnect && !network.user_disconnected;
+}
+
 function engineHolds(userId: number, networkId: number): boolean {
   return engineConfigured() && EngineLink.shared().holds(engineConnectionId(userId, networkId));
 }
@@ -386,7 +397,8 @@ class IrcManager extends EventEmitter {
     // connect/reconnect routes call startNetwork directly (deferrable omitted)
     // and stay immediate.
     for (const network of listNetworksForUser(userId)) {
-      if (network.autoconnect) this.startNetwork(userId, network.id, { deferrable: true });
+      if (!comesBackUnasked(network)) continue;
+      this.startNetwork(userId, network.id, { deferrable: true });
     }
   }
 
@@ -545,6 +557,15 @@ class IrcManager extends EventEmitter {
     const gate = this.connectGate(userId, networkId);
     if (!gate.ok) return null;
     const network = gate.network;
+    // Anything but the bulk paths is someone asking for this network: the
+    // connect and reconnect routes, the connect_network verb, a bouncer client
+    // attaching, a socket the engine kept open. That ends a disconnect they
+    // asked for earlier (#1588). The bulk paths never get here with the mark
+    // set (comesBackUnasked), so `deferrable` is only the belt to that.
+    if (network.user_disconnected && !opts.deferrable) {
+      setNetworkUserDisconnected(networkId, userId, false);
+      network.user_disconnected = 0;
+    }
     let conn = this.getConnection(userId, networkId);
     if (conn) return conn;
 
@@ -672,6 +693,11 @@ class IrcManager extends EventEmitter {
   }
 
   stopNetwork(userId: number, networkId: number, reason?: string): void {
+    // A person asked for this (see below), so it outlasts a restart: without
+    // the mark the next boot would bring the network straight back for anyone
+    // with "Reconnect automatically" on (#1588). Before the early return: a
+    // network with no connection left to close was still told to stay down.
+    setNetworkUserDisconnected(networkId, userId, true);
     const conn = this.getConnection(userId, networkId);
     if (!conn) return;
     systemLog.log({
@@ -1671,7 +1697,7 @@ class IrcManager extends EventEmitter {
       const was = new Set(prev.networks);
       const now = next.networks === null ? null : new Set(next.networks);
       for (const network of listNetworksForUser(userId)) {
-        if (!network.autoconnect) continue;
+        if (!comesBackUnasked(network)) continue;
         // What the old list refused AND the new one allows: a host off the old
         // list and on (or under no) new list, or any proxied network on a full
         // lift. Under a list the dial would refuse a proxied one again

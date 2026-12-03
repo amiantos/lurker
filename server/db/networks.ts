@@ -36,6 +36,12 @@ export interface Network {
   realname: string | null;
   server_password: string | null;
   autoconnect: number;
+  /** The user disconnected this network by hand, and has not asked to connect
+   *  since (#1588). The bulk connect paths skip it whatever `autoconnect` says.
+   *  Written only by setNetworkUserDisconnected: it records an action, so it is
+   *  not a field a network edit can carry. Optional because only the manager
+   *  reads it, so a hand-built row (the connection tests) need not carry it. */
+  user_disconnected?: number;
   sasl_account: string | null;
   sasl_password: string | null;
   connect_commands: string | null;
@@ -219,6 +225,16 @@ export function createNetwork(userId: number, fields: NetworkFields): Network | 
   // pointer have an id from the first event.
   ensureServerBuffer(Number(result.lastInsertRowid));
   return getNetwork(result.lastInsertRowid, userId);
+}
+
+/** Record that the user disconnected a network by hand, or that they asked
+ *  to connect it again (#1588). */
+export function setNetworkUserDisconnected(id: number, userId: number, on: boolean): void {
+  db.prepare('UPDATE networks SET user_disconnected = ? WHERE id = ? AND user_id = ?').run(
+    on ? 1 : 0,
+    id,
+    userId,
+  );
 }
 
 export function updateNetwork(

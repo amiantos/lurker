@@ -17,6 +17,7 @@ let createUser: typeof import('../db/users.js').createUser;
 let setUserPaused: typeof import('../db/users.js').setUserPaused;
 let createNetwork: typeof import('../db/networks.js').createNetwork;
 let updateNetwork: typeof import('../db/networks.js').updateNetwork;
+let setNetworkUserDisconnected: typeof import('../db/networks.js').setNetworkUserDisconnected;
 let buffers: typeof import('../db/buffers.js');
 let insertDccTransfer: typeof import('../db/dccTransfers.js').insertDccTransfer;
 let updateDccTransferState: typeof import('../db/dccTransfers.js').updateDccTransferState;
@@ -28,7 +29,8 @@ beforeAll(async () => {
   connectScheduler = (await import('./connectScheduler.js')).default;
   systemLog = (await import('./systemLog.js')).default;
   ({ createUser, setUserPaused } = await import('../db/users.js'));
-  ({ createNetwork, updateNetwork } = await import('../db/networks.js'));
+  ({ createNetwork, updateNetwork, setNetworkUserDisconnected } =
+    await import('../db/networks.js'));
   buffers = await import('../db/buffers.js');
   ({ insertDccTransfer, updateDccTransferState } = await import('../db/dccTransfers.js'));
 });
@@ -352,6 +354,106 @@ describe('ircManager deferrable connect (issue #236 throttle seam)', () => {
     // connection" line (which only the connect path emits).
     const lines = systemLog.getRecent(user.id);
     expect(lines.some((l) => /Starting connection/.test(l.text))).toBe(false);
+  });
+});
+
+// #1588. "Reconnect automatically" is about restarts and outages. A disconnect
+// the user asked for outlasts both, until they ask to connect again.
+describe('ircManager and a network the user disconnected', () => {
+  let getNetwork: typeof import('../db/networks.js').getNetwork;
+  let setUserRestrictions: typeof import('../db/users.js').setUserRestrictions;
+
+  beforeAll(async () => {
+    ({ getNetwork } = await import('../db/networks.js'));
+    ({ setUserRestrictions } = await import('../db/users.js'));
+  });
+
+  function autoconnectNetwork(handle: string, host = 'irc.example.invalid') {
+    const user = createUser(handle);
+    const net = createNetwork(user.id, { name: 'n', host, port: 6697, tls: true, nick: 'x' });
+    if (!net) throw new Error('createNetwork returned undefined');
+    return { user, net };
+  }
+  const marked = (userId: number, netId: number) => getNetwork(netId, userId)?.user_disconnected;
+
+  it('a new network is not marked, and boot connects it', () => {
+    const { user, net } = autoconnectNetwork('disc-fresh');
+    expect(marked(user.id, net.id)).toBe(0);
+    ircManager.initForUser(user.id);
+    expect(ircManager.getConnection(user.id, net.id)).not.toBeNull();
+    ircManager.disposeNetwork(user.id, net.id, 'test over');
+  });
+
+  it('stays down across a restart, though it reconnects automatically', () => {
+    const { user, net } = autoconnectNetwork('disc-boot');
+    ircManager.startNetwork(user.id, net.id, { deferrable: true });
+    ircManager.stopNetwork(user.id, net.id);
+    expect(ircManager.getConnection(user.id, net.id)).toBeNull();
+    expect(marked(user.id, net.id)).toBe(1);
+
+    // What the next boot does, and an un-pause after it.
+    ircManager.initForUser(user.id);
+    expect(ircManager.getConnection(user.id, net.id)).toBeNull();
+    ircManager.resumeUser(user.id);
+    expect(ircManager.getConnection(user.id, net.id)).toBeNull();
+    expect(marked(user.id, net.id)).toBe(1);
+  });
+
+  it('is marked even when there was no connection left to close', () => {
+    const { user, net } = autoconnectNetwork('disc-noconn');
+    ircManager.stopNetwork(user.id, net.id);
+    expect(marked(user.id, net.id)).toBe(1);
+    ircManager.initForUser(user.id);
+    expect(ircManager.getConnection(user.id, net.id)).toBeNull();
+  });
+
+  it('comes back for good once the user asks to connect', () => {
+    const { user, net } = autoconnectNetwork('disc-reconnect');
+    // A connection already in the map, so the asking start below returns it
+    // and this never opens a socket to the test host.
+    const conn = ircManager.startNetwork(user.id, net.id, { deferrable: true });
+    setNetworkUserDisconnected(net.id, user.id, true);
+    try {
+      // A bulk start is not someone asking: the mark stands.
+      ircManager.startNetwork(user.id, net.id, { deferrable: true });
+      expect(marked(user.id, net.id)).toBe(1);
+      // The connect route, the verb, a bouncer attach.
+      expect(ircManager.startNetwork(user.id, net.id)).toBe(conn);
+      expect(marked(user.id, net.id)).toBe(0);
+    } finally {
+      ircManager.disposeNetwork(user.id, net.id, 'test over');
+    }
+    ircManager.initForUser(user.id);
+    expect(ircManager.getConnection(user.id, net.id)).not.toBeNull();
+    ircManager.disposeNetwork(user.id, net.id, 'test over');
+  });
+
+  it('is not marked by the disconnects nobody asked for', () => {
+    const { user, net } = autoconnectNetwork('disc-policy');
+    ircManager.startNetwork(user.id, net.id, { deferrable: true });
+    ircManager.disposeNetwork(user.id, net.id, 'reconnecting');
+    expect(marked(user.id, net.id)).toBe(0);
+
+    ircManager.startNetwork(user.id, net.id, { deferrable: true });
+    setUserPaused(user.id, true);
+    ircManager.suspendUser(user.id);
+    expect(ircManager.getConnection(user.id, net.id)).toBeNull();
+    expect(marked(user.id, net.id)).toBe(0);
+    setUserPaused(user.id, false);
+    ircManager.resumeUser(user.id);
+    expect(ircManager.getConnection(user.id, net.id)).not.toBeNull();
+    ircManager.disposeNetwork(user.id, net.id, 'test over');
+  });
+
+  it('is not brought back by a restriction lifting', () => {
+    const { user, net } = autoconnectNetwork('disc-lifted', 'irc.libera.chat');
+    const held = { networks: ['irc.lurker.chat'], uploads: true };
+    setUserRestrictions(user.id, held);
+    ircManager.stopNetwork(user.id, net.id);
+    const lifted = { networks: null, uploads: true };
+    setUserRestrictions(user.id, lifted);
+    ircManager.restrictUser(user.id, lifted, held);
+    expect(ircManager.getConnection(user.id, net.id)).toBeNull();
   });
 });
 
