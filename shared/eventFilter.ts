@@ -132,7 +132,8 @@ export const EARLY_PRUNE_TYPES: ReadonlySet<string> = new Set([
  *
  * - `event`      — every stored row. Correct when the client renders each
  *                  event on its own line (tier `all`, consolidation off).
- * - `renderable` — rows outside CONSOLIDATABLE_TYPES. Correct when the client
+ * - `renderable` — rows outside CONSOLIDATABLE_TYPES, less the mode rows that
+ *                  fold with them (isFoldableMode). Correct when the client
  *                  FOLDS those runs into summary lines (tier `all`,
  *                  consolidation on).
  * - `chat`       — rows outside NOISE_TYPES. Correct at tier `none`, where the

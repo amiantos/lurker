@@ -43,7 +43,8 @@ registerVerb({
         enum: ['event', 'renderable', 'chat'],
         description:
           'What `limit` counts. "event" (default) counts every stored row. "renderable" counts ' +
-          'only rows that render as their own line — join/part/quit/nick/host-change events are ' +
+          'only rows that render as their own line — join/part/quit/nick/host-change events, and ' +
+          'mode rows that only change member status or the user limit, are ' +
           'still returned, but do not spend the budget, so a channel full of presence churn ' +
           'still yields a full page of readable content. "chat" goes one further and also ' +
           'excludes mode changes from the budget, matching a reader who hides event noise ' +

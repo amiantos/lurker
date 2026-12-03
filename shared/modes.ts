@@ -103,7 +103,10 @@ export function isChurnMode(modes: readonly ModeChange[] | null | undefined): bo
  * use, and shared/modeNarration.ts already words it that way.
  */
 export function isLimitChange(change: ModeChange | null | undefined): boolean {
-  return !!change && change.kind === 'chan' && modeLetter(change.mode) === 'l';
+  // The `mode` test is for a hand-edited or imported row: this runs in the
+  // server's page scan, where a throw would fail the whole history request.
+  if (!change || change.kind !== 'chan' || typeof change.mode !== 'string') return false;
+  return modeLetter(change.mode) === 'l';
 }
 
 /**

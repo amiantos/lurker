@@ -1185,10 +1185,18 @@ An entry with **no `kind`** was stored before the server stamped it. Treat
 missing as "not `prefix`": show the row, and don't fold or filter it. There is
 no backfill.
 
-Clients use this to decide what counts as presence churn. Lurker's own rule, in
-`shared/modes.ts`: a mode row is churn only if **every** entry in it is `prefix`
-with a `param` — one ban or channel flag anywhere in the message and the whole
-row is shown, since a row renders as a single line and can't be half-hidden.
+Clients use this to decide what counts as presence churn. Lurker's own rules, in
+`shared/modes.ts`, are two, and both judge the whole message, since a row renders
+as a single line and can't be half-hidden:
+
+- **What the smart filter may hide** (`isChurnMode`): a mode row is churn only if
+  **every** entry in it is `prefix` with a `param`. One ban or channel flag
+  anywhere in the message and the whole row is shown.
+- **What folds into a consolidated run** (`isFoldableMode`), and so is free under
+  `countBy:'renderable'` (§8): the same, plus user-limit changes, an entry
+  stamped `chan` whose letter is `l`. A limit bot moves `+l` on every join and
+  part; the summary keeps the last value ("user limit set to 407"). Every other
+  `chan` or `list` entry still makes the row stand alone.
 
 ### 7.5 `whois_result`: a WHOIS reply
 

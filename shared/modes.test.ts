@@ -249,6 +249,8 @@ describe('isFoldableMode (#1586)', () => {
     expect(isFoldableMode([{ mode: '+l', param: 'mask', kind: 'list' }])).toBe(false);
     expect(isFoldableMode([])).toBe(false);
     expect(isFoldableMode(null)).toBe(false);
+    // A stored entry with no `mode` at all is read, not thrown on.
+    expect(isFoldableMode([{ kind: 'chan' } as ModeChange])).toBe(false);
   });
 
   it('leaves the smart filter where it was: a limit is never churn', () => {

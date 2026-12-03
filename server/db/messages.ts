@@ -973,7 +973,7 @@ function listMessagesCountedById(
   // Step 1: walk out from the cursor and stop at whichever comes first — the
   // `limit`-th COUNTING row, or `maxScan` rows.
   // `extra` comes back only for mode rows: it is the one type whose countability
-  // depends on its contents (member-status churn folds, a ban doesn't), and
+  // depends on its contents (member-status churn and the user limit fold, a ban doesn't), and
   // pulling the column for every scanned row would cost bytes on a scan bounded
   // at RENDERABLE_MAX_SCAN for no gain.
   const cols = `id, type, CASE WHEN type = 'mode' THEN extra END AS extra`;
