@@ -18,19 +18,22 @@ const chan = (mode: string, param?: string): ModeChange => ({ mode, param, kind:
 
 describe('describeMode — member status', () => {
   it('narrates the grants and revocations people actually see', () => {
-    expect(say([prefix('+o', 'alice')])).toBe(' gave op to alice');
-    expect(say([prefix('-o', 'alice')])).toBe(' took op from alice');
-    expect(say([prefix('+v', 'carol')])).toBe(' gave voice to carol');
-    expect(say([prefix('-v', 'carol')])).toBe(' took voice from carol');
-    expect(say([prefix('+h', 'dave')])).toBe(' gave half-op to dave');
-    expect(say([prefix('+q', 'erin')])).toBe(' gave owner to erin');
-    expect(say([prefix('+a', 'frank')])).toBe(' gave admin to frank');
+    expect(say([prefix('+o', 'alice')])).toBe(' gave op to alice (+o)');
+    expect(say([prefix('-o', 'alice')])).toBe(' took op from alice (-o)');
+    expect(say([prefix('+v', 'carol')])).toBe(' gave voice to carol (+v)');
+    expect(say([prefix('-v', 'carol')])).toBe(' took voice from carol (-v)');
+    expect(say([prefix('+h', 'dave')])).toBe(' gave half-op to dave (+h)');
+    expect(say([prefix('+q', 'erin')])).toBe(' gave owner to erin (+q)');
+    expect(say([prefix('+a', 'frank')])).toBe(' gave admin to frank (+a)');
   });
 
   it('emits the target as a nick segment, so it can be rendered as one', () => {
     expect(describeMode([prefix('+o', 'alice')])).toEqual([
       { t: 'text', text: ' gave op to ' },
       { t: 'nick', nick: 'alice' },
+      { t: 'text', text: ' (' },
+      { t: 'arg', text: '+o' },
+      { t: 'text', text: ')' },
     ]);
   });
 
@@ -44,11 +47,11 @@ describe('describeMode — member status', () => {
 
 describe('describeMode — list modes', () => {
   it('narrates bans, quiets and exceptions', () => {
-    expect(say([list('+b', '*!*@host')])).toBe(' banned *!*@host');
-    expect(say([list('-b', '*!*@host')])).toBe(' unbanned *!*@host');
-    expect(say([list('+q', '*!*@host')])).toBe(' quieted *!*@host');
-    expect(say([list('+e', '*!*@host')])).toBe(' added a ban exemption for *!*@host');
-    expect(say([list('-I', '*!*@host')])).toBe(' removed the invite exception for *!*@host');
+    expect(say([list('+b', '*!*@host')])).toBe(' banned *!*@host (+b)');
+    expect(say([list('-b', '*!*@host')])).toBe(' unbanned *!*@host (-b)');
+    expect(say([list('+q', '*!*@host')])).toBe(' quieted *!*@host (+q)');
+    expect(say([list('+e', '*!*@host')])).toBe(' added a ban exemption for *!*@host (+e)');
+    expect(say([list('-I', '*!*@host')])).toBe(' removed the invite exception for *!*@host (-I)');
   });
 
   it('names the list for a letter it does not know', () => {
@@ -65,31 +68,31 @@ describe('describeMode — list modes', () => {
 
 describe('describeMode — channel modes', () => {
   it('narrates the common flags', () => {
-    expect(say([chan('+t')])).toBe(' locked the topic');
-    expect(say([chan('-t')])).toBe(' unlocked the topic');
-    expect(say([chan('+m')])).toBe(' made the channel moderated');
-    expect(say([chan('-m')])).toBe(' removed moderation');
-    expect(say([chan('+i')])).toBe(' made the channel invite-only');
-    expect(say([chan('+s')])).toBe(' made the channel secret');
-    expect(say([chan('+p')])).toBe(' made the channel private');
+    expect(say([chan('+t')])).toBe(' locked the topic (+t)');
+    expect(say([chan('-t')])).toBe(' unlocked the topic (-t)');
+    expect(say([chan('+m')])).toBe(' made the channel moderated (+m)');
+    expect(say([chan('-m')])).toBe(' removed moderation (-m)');
+    expect(say([chan('+i')])).toBe(' made the channel invite-only (+i)');
+    expect(say([chan('+s')])).toBe(' made the channel secret (+s)');
+    expect(say([chan('+p')])).toBe(' made the channel private (+p)');
   });
 
   it('gets +n the right way round', () => {
     // +n BLOCKS messages from outside the channel. gamja narrates `+n` as
     // "allowed external messages", which is inverted; this pins ours.
-    expect(say([chan('+n')])).toBe(' blocked outside messages');
-    expect(say([chan('-n')])).toBe(' allowed outside messages');
+    expect(say([chan('+n')])).toBe(' blocked outside messages (+n)');
+    expect(say([chan('-n')])).toBe(' allowed outside messages (-n)');
   });
 
   it('narrates the user limit with its value', () => {
-    expect(say([chan('+l', '50')])).toBe(' set the user limit to 50');
-    expect(say([chan('-l')])).toBe(' removed the user limit');
+    expect(say([chan('+l', '50')])).toBe(' set the user limit to 50 (+l)');
+    expect(say([chan('-l')])).toBe(' removed the user limit (-l)');
   });
 
   it('never prints the channel key (#476)', () => {
-    expect(say([chan('+k', 'hunter2')])).toBe(' set a channel key');
+    expect(say([chan('+k', 'hunter2')])).toBe(' set a channel key (+k)');
     expect(say([chan('+k', 'hunter2')])).not.toContain('hunter2');
-    expect(say([chan('-k', 'hunter2')])).toBe(' removed the channel key');
+    expect(say([chan('-k', 'hunter2')])).toBe(' removed the channel key (-k)');
   });
 
   it('falls back to the token for an unknown letter', () => {
@@ -163,32 +166,26 @@ describe('describeMode — the fallbacks', () => {
   });
 
   it('ignores malformed entries rather than narrating them', () => {
-    expect(say([{ mode: '', param: 'x' }, prefix('+o', 'alice')])).toBe(' gave op to alice');
+    expect(say([{ mode: '', param: 'x' }, prefix('+o', 'alice')])).toBe(' gave op to alice (+o)');
   });
 });
 
-describe('describeMode — raw, for a reader with consolidation off (#1431)', () => {
-  const raw = (modes: ModeChange[]) => describeMode(modes, null, { raw: true });
-  const text = (segs: ModeSegment[]) =>
-    segs.map((s) => (s.t === 'nick' ? s.nick : s.text)).join('');
-
-  it('shows a single change as its mode string, not a sentence', () => {
-    expect(text(raw([prefix('+v', 'alice')]))).toBe(' set +v alice');
-    expect(text(raw([prefix('-o', 'alice')]))).toBe(' set -o alice');
-    expect(text(raw([list('+b', '*!*@host')]))).toBe(' set +b *!*@host');
-    expect(text(raw([chan('+m')]))).toBe(' set +m');
-    expect(text(raw([chan('+l', '50')]))).toBe(' set +l 50');
+describe('describeMode — the trailing mode (#1586)', () => {
+  it('carries the sign and letter only, never a parameter', () => {
+    expect(say([chan('+l', '50')])).toBe(' set the user limit to 50 (+l)');
+    expect(say([list('+b', '*!*@host')])).toBe(' banned *!*@host (+b)');
+    expect(JSON.stringify(describeMode([chan('+k', 'hunter2')]))).not.toContain('hunter2');
   });
 
-  it('still withholds the channel key', () => {
-    expect(text(raw([chan('+k', 'hunter2')]))).toBe(' set +k');
+  it('is left off a line that already names its letter', () => {
+    expect(say([prefix('+y', 'gwen')])).toBe(' gave +y to gwen');
+    expect(say([list('+d', 'mask')])).toBe(' added mask to the +d list');
+    expect(say([chan('+C')])).toBe(' set +C');
+    expect(say([chan('+j', '5:1')])).toBe(' set +j to 5:1');
   });
 
-  it('keeps a member a nick, and a mask an argument', () => {
-    expect(raw([prefix('+o', 'alice')])).toContainEqual({ t: 'nick', nick: 'alice' });
-    // `+q alice` on a network where q is the quiet list: a mask, never a nick.
-    expect(raw([list('+q', 'alice')])).not.toContainEqual({ t: 'nick', nick: 'alice' });
-    // Unstamped: not known to be a member, so not offered as one.
-    expect(raw([{ mode: '+o', param: 'alice' }])).not.toContainEqual({ t: 'nick', nick: 'alice' });
+  it('is left off a mode string, which is nothing but letters', () => {
+    expect(say([prefix('+o', 'alice'), prefix('+v', 'bob')])).toBe(' set +ov alice bob');
+    expect(say([{ mode: '+o', param: 'alice' }])).toBe(' set +o alice');
   });
 });

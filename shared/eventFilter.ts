@@ -17,7 +17,7 @@
 // need is the page UNIT (see PageUnit below), which the client asks for.
 
 import { CONSOLIDATABLE_TYPES } from './consolidate.js';
-import { isChurnMode, type ModeChange } from './modes.js';
+import { isFoldableMode, type ModeChange } from './modes.js';
 
 // ─── The tier ──────────────────────────────────────────────────────────────
 
@@ -132,7 +132,8 @@ export const EARLY_PRUNE_TYPES: ReadonlySet<string> = new Set([
  *
  * - `event`      — every stored row. Correct when the client renders each
  *                  event on its own line (tier `all`, consolidation off).
- * - `renderable` — rows outside CONSOLIDATABLE_TYPES. Correct when the client
+ * - `renderable` — rows outside CONSOLIDATABLE_TYPES, less the mode rows that
+ *                  fold with them (isFoldableMode). Correct when the client
  *                  FOLDS those runs into summary lines (tier `all`,
  *                  consolidation on).
  * - `chat`       — rows outside NOISE_TYPES. Correct at tier `none`, where the
@@ -168,19 +169,20 @@ export interface PageCountable {
  * docs/CLIENT_PROTOCOL.md's `countBy` section). Counting FEWER rows than are
  * drawn is harmless by comparison: the page simply renders longer than asked.
  *
- * So `renderable` subtracts member-status mode churn as well as
- * CONSOLIDATABLE_TYPES, because a folding client draws one summary line for the
- * whole run. This needs the row rather than its type alone — whether a mode row
+ * So `renderable` subtracts the mode rows that fold (member-status churn and
+ * user-limit changes, see isFoldableMode) as well as CONSOLIDATABLE_TYPES,
+ * because a folding client draws one summary line for the whole run. This needs the row rather than its type alone — whether a mode row
  * is churn lives in its `modes`, and the type string can't answer it.
  *
- * A client that folds presence but NOT mode (any iOS build before the fold
- * lands) is on the safe side of this: it gets pages carrying uncounted mode
- * rows, which render as extra lines rather than missing ones.
+ * A client that folds less than this subtracts (presence but not mode, or
+ * mode churn but not the limit) is on the safe side of it: it gets pages
+ * carrying uncounted mode rows, which render as extra lines rather than
+ * missing ones.
  */
 export function countsTowardPage(row: PageCountable, unit: PageUnit): boolean {
   if (unit === 'renderable') {
     if (CONSOLIDATABLE_TYPES.has(row.type)) return false;
-    return !(row.type === 'mode' && isChurnMode(row.modes));
+    return !(row.type === 'mode' && isFoldableMode(row.modes));
   }
   if (unit === 'chat') return !NOISE_TYPES.has(row.type);
   return true;

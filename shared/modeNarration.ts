@@ -15,9 +15,14 @@
 // which the raw form never offered. It also keeps this file free of any view
 // framework, so the phone can port it as-is.
 //
-// Only a SINGLE-change message is narrated, and only for a reader who has event
-// consolidation ON. With it off the caller passes `opts.raw` to describeMode,
-// and a single change is shown as its mode string like the rest (#1431). A message carrying several changes
+// A narrated line ends with the mode it describes: `gave voice to alice (+v)`
+// (#1586). The sentence is for a reader who doesn't know the letter and the
+// token is for one who does, and every reader gets both — the wording used to
+// follow the event consolidation setting, which made seeing mode letters cost
+// the join/part summaries. Only the sign and letter go in the token: a
+// parameter is already in the sentence, and the key is never shown at all.
+//
+// Only a SINGLE-change message is narrated. A message carrying several changes
 // falls back to a compact mode string, matching gamja (which gates its
 // narration on `modeStr.length === 2`): "gave op to alice and banned *!*@host
 // and set the user limit to 50" is worse than `+o-b+l alice *!*@host 50`, and
@@ -37,6 +42,15 @@ export type ModeSegment =
    *  so it must never be rendered as one. */
   | { t: 'arg'; text: string };
 
+/** The mode a narrated line describes, trailing it: ` (+v)`. */
+function token(sign: string, letter: string): ModeSegment[] {
+  return [
+    { t: 'text', text: ' (' },
+    { t: 'arg', text: `${sign}${letter}` },
+    { t: 'text', text: ')' },
+  ];
+}
+
 /** What a member-prefix letter grants, for the "gave X to" phrasing. */
 const PREFIX_NAMES: Record<string, string> = {
   q: 'owner',
@@ -54,10 +68,13 @@ const PREFIX_NAMES: Record<string, string> = {
  * letter narrates with its token rather than being misread as something else.
  */
 function prefixSegments(sign: string, letter: string, param: string): ModeSegment[] {
-  const name = PREFIX_NAMES[letter] ?? `+${letter}`;
+  const known = PREFIX_NAMES[letter];
+  const name = known ?? `+${letter}`;
   return [
     { t: 'text', text: sign === '+' ? ` gave ${name} to ` : ` took ${name} from ` },
     { t: 'nick', nick: param },
+    // The fallback already names the letter, so it takes no token.
+    ...(known ? token(sign, letter) : []),
   ];
 }
 
@@ -75,6 +92,7 @@ function listSegments(sign: string, letter: string, param: string): ModeSegment[
     return [
       { t: 'text', text: add ? known[0] : known[1] },
       { t: 'arg', text: param },
+      ...token(sign, letter),
     ];
   }
   // An unknown list mode still reads correctly said plainly, and says which
@@ -89,7 +107,7 @@ function listSegments(sign: string, letter: string, param: string): ModeSegment[
 /** Narrate a channel flag or parameter mode. */
 function chanSegments(sign: string, letter: string, param?: string): ModeSegment[] {
   const add = sign === '+';
-  const text = (t: string): ModeSegment[] => [{ t: 'text', text: t }];
+  const text = (t: string): ModeSegment[] => [{ t: 'text', text: t }, ...token(sign, letter)];
 
   // ⚠ The channel key is never printed. Every member of the channel saw the
   // MODE that set it, so it is not a secret from them — but it lands in
@@ -102,6 +120,7 @@ function chanSegments(sign: string, letter: string, param?: string): ModeSegment
       ? [
           { t: 'text', text: ' set the user limit to ' },
           { t: 'arg', text: param },
+          ...token(sign, letter),
         ]
       : text(' set a user limit');
   }
@@ -116,22 +135,22 @@ function chanSegments(sign: string, letter: string, param?: string): ModeSegment
   if (letter === 'p') return text(add ? ' made the channel private' : ' removed private');
 
   // Unknown letter. With a value it reads as an assignment; without one, as a
-  // flag. Either way the token is shown rather than guessed at.
+  // flag. Either way the token is shown rather than guessed at, so it takes no
+  // second one on the end.
   if (param && add) {
     return [
       { t: 'text', text: ` set +${letter} to ` },
       { t: 'arg', text: param },
     ];
   }
-  return text(add ? ` set +${letter}` : ` unset +${letter}`);
+  return [{ t: 'text', text: add ? ` set +${letter}` : ` unset +${letter}` }];
 }
 
 /** What stands in a mode string where the channel key was. */
 const KEY_WITHHELD = '*';
 
 /**
- * A compact mode string: for a message carrying more than one change, for a
- * single change when the reader has consolidation off (`opts.raw`), and for
+ * A compact mode string: for a message carrying more than one change, and for
  * anything this can't narrate.
  *
  * Rebuilt from the parsed list rather than reusing the row's raw `text`,
@@ -203,14 +222,10 @@ function withoutKeyParam(text: string): string {
  * @param modes the row's parsed change list, each stamped with its `kind`.
  * @param rawText the row's raw `text`, used only when there is no parsed list
  *   at all — backlog old enough to predate it.
- * @param opts.raw show the mode string for a single change too, not a
- *   sentence. Set for a reader who turned event consolidation off: they asked
- *   for every event as it happened, and `set +v alice` is that (#1431).
  */
 export function describeMode(
   modes: readonly ModeChange[] | null | undefined,
   rawText?: string | null,
-  opts: { raw?: boolean } = {},
 ): ModeSegment[] {
   const list = (modes ?? []).filter((m) => m && m.mode);
 
@@ -226,7 +241,7 @@ export function describeMode(
     ];
   }
 
-  if (list.length > 1 || opts.raw) return rawSegments(list);
+  if (list.length > 1) return rawSegments(list);
 
   const only = list[0];
   const sign = only.mode.startsWith('-') ? '-' : '+';

@@ -93,6 +93,9 @@
             ><template v-else-if="g.kind === 'reconnected'"> reconnected</template
             ><template v-else-if="g.kind === 'joinedAndLeft'"> joined briefly</template
             ><template v-else-if="g.kind === 'rehosted'"> changed host</template
+            ><template v-else-if="g.kind === 'limitSet' || g.kind === 'limitRemoved'">{{
+              limitPhrase(g)
+            }}</template
             ><template v-else-if="g.letter">{{ modePhrase(g) }}</template></template
           ><button
             type="button"
@@ -334,9 +337,7 @@
               :nick="row.m.nick ?? ''"
               interactive
               @click.stop.prevent="onNickMenu($event, row.m?.nick, row.m)"
-            /><template
-              v-for="(seg, si) in describeMode(row.m.modes, row.m.text, { raw: rawModes })"
-              :key="si"
+            /><template v-for="(seg, si) in describeMode(row.m.modes, row.m.text)" :key="si"
               ><template v-if="seg.t === 'nick'"
                 ><NickRef
                   :nick="seg.nick"
@@ -475,7 +476,7 @@ import {
   formatDayLabel,
 } from '../utils/timestamp.js';
 import { is12Hour, theirTimeTitle } from '../utils/timeZone.js';
-import { consolidateRows } from '../utils/consolidate.js';
+import { consolidateRows, limitPhrase, modePhrase } from '../utils/consolidate.js';
 import { historyCountBy } from '../lib/historyPaging.js';
 import type { ConsolidationGroup, NickEntry, RenameEntry } from '../../../shared/consolidate.js';
 import { collapseDisplay, headedType } from '../utils/collapseDisplay.js';
@@ -1508,10 +1509,6 @@ const smartFilterMode = computed(() => !!settings.effective('chat.smart_filter_m
 const consolidateEnabled = computed(
   () => eventMode.value !== 'none' && !!settings.effective('chat.consolidate_joins'),
 );
-// With consolidation off the reader asked for every event as it happened, so a
-// mode line is its mode string (`set +v alice`), not a sentence (#1431). The
-// setting itself, not consolidateEnabled: the event tier doesn't change this.
-const rawModes = computed(() => !settings.effective('chat.consolidate_joins'));
 const consolidateMaxNames = computed(
   () => (settings.effective('chat.consolidate_max_names') as number) || 5,
 );
@@ -2218,7 +2215,6 @@ const logContext: LogContext<ChatMessage> = {
   accountSuffix: joinAccountSuffix,
   newMask: chghostMask,
   modePhrase,
-  rawModes: () => rawModes.value,
 };
 
 function onDocumentCopy(e: ClipboardEvent): void {
@@ -2323,32 +2319,6 @@ function asRename(item: NickEntry | RenameEntry): RenameEntry {
 }
 function asNick(item: NickEntry | RenameEntry): NickEntry {
   return item as NickEntry;
-}
-
-// The verb for a folded run of member-status changes, e.g. " were opped".
-//
-// Only the LETTER travels on the group — the words are each client's own
-// business, the same way "joined" and "changed host" are — so this table lives
-// here rather than in shared/consolidate.ts.
-//
-// `o` and `v` are effectively all real traffic and get proper verbs. Anything
-// else falls back to the token: inventing English for `+a` on an ircd nobody
-// in the room runs would be guessing, and `was given +a` is honest and
-// readable. Revocation says "lost", which needs no copula, so it reads the
-// same for one name or ten.
-const MODE_VERBS: Record<string, [string, string]> = {
-  o: ['opped', 'deopped'],
-  v: ['voiced', 'devoiced'],
-};
-
-function modePhrase(g: ConsolidationGroup): string {
-  const granted = g.kind === 'modeGranted';
-  const letter = g.letter ?? '';
-  const plural = g.visible.length + g.hidden !== 1;
-  const verb = MODE_VERBS[letter];
-  if (verb) return `${plural ? ' were ' : ' was '}${granted ? verb[0] : verb[1]}`;
-  if (granted) return `${plural ? ' were ' : ' was '}given +${letter}`;
-  return ` lost +${letter}`;
 }
 
 function requestMoreHistory() {

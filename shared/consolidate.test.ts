@@ -217,6 +217,82 @@ describe('mode consolidation (#673)', () => {
   });
 });
 
+describe('user limit consolidation (#1586)', () => {
+  const limit = (value: string) =>
+    ev('mode', 'Pat', { modes: [{ mode: '+l', param: value, kind: 'chan' as const }] });
+  const unlimit = () => ev('mode', 'Pat', { modes: [{ mode: '-l', kind: 'chan' as const }] });
+
+  it('folds into the run a limit bot would otherwise cut up', () => {
+    const row = onlyRow([
+      ev('join', 'alice'),
+      limit('406'),
+      ev('join', 'bob'),
+      limit('407'),
+      ev('part', 'carol'),
+    ]);
+    expect(row.eventCount).toBe(5);
+    expect(row.groups.map((g) => g.kind)).toEqual(['joined', 'left', 'limitSet']);
+  });
+
+  it('keeps the last value, and names nobody', () => {
+    const row = onlyRow([limit('405'), limit('406'), limit('407')]);
+    expect(row.groups).toEqual([{ kind: 'limitSet', visible: [], hidden: 0, value: '407' }]);
+  });
+
+  it('reads the limit coming off, when that is where the run ends', () => {
+    expect(onlyRow([limit('50'), unlimit()]).groups).toEqual([
+      { kind: 'limitRemoved', visible: [], hidden: 0 },
+    ]);
+    expect(onlyRow([unlimit(), limit('50')]).groups).toEqual([
+      { kind: 'limitSet', visible: [], hidden: 0, value: '50' },
+    ]);
+  });
+
+  it('trails the member-status groups', () => {
+    const row = onlyRow([limit('50'), grant('o', 'alice'), ev('join', 'bob')]);
+    expect(row.groups.map((g) => g.kind)).toEqual(['joined', 'modeGranted', 'limitSet']);
+  });
+
+  it('folds a message carrying a limit and a member-status change, reporting both', () => {
+    const both = ev('mode', 'op', {
+      modes: [
+        { mode: '+o', param: 'alice', kind: 'prefix' as const },
+        { mode: '+l', param: '50', kind: 'chan' as const },
+      ],
+    });
+    const row = onlyRow([ev('join', 'alice'), both]);
+    expect(summarize(row.groups)).toEqual({
+      joined: ['alice'],
+      'modeGranted:o': ['alice'],
+      limitSet: [],
+    });
+    expect(row.groups.at(-1)?.value).toBe('50');
+  });
+
+  it('still renders a lone limit change as its own line', () => {
+    const rows = consolidateMessages([limit('50')]);
+    expect(rows).toHaveLength(1);
+    expect(isConsolidation(rows[0])).toBe(false);
+  });
+
+  it('does not fold a limit that shares its message with another channel mode', () => {
+    const mixed = ev('mode', 'op', {
+      modes: [
+        { mode: '+l', param: '50', kind: 'chan' as const },
+        { mode: '+m', kind: 'chan' as const },
+      ],
+    });
+    const rows = consolidateMessages([ev('join', 'alice'), mixed, ev('join', 'bob')]);
+    expect(rows).toHaveLength(3);
+  });
+
+  it('does not fold an unstamped `l`, which nothing says is the limit', () => {
+    const unstamped = ev('mode', 'op', { modes: [{ mode: '+l', param: '50' }] });
+    const rows = consolidateMessages([ev('join', 'alice'), unstamped, ev('join', 'bob')]);
+    expect(rows).toHaveLength(3);
+  });
+});
+
 describe('mode rows that must NOT fold', () => {
   const ban = () =>
     ev('mode', 'op', { modes: [{ mode: '+b', param: '*!*@host', kind: 'list' as const }] });

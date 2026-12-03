@@ -26,6 +26,7 @@ import type { ModeChange } from '../../../shared/modes.js';
 import type { ConsolidationGroup, NickEntry, RenameEntry } from '../../../shared/consolidate.js';
 import { quoteMarks } from '../../../shared/replies.js';
 import { hidesText, parseIrcFormatting } from '../utils/nickColor.js';
+import { limitPhrase } from '../utils/consolidate.js';
 
 export interface LogMessage {
   type: string;
@@ -67,8 +68,6 @@ export interface LogContext<M extends LogMessage> {
   accountSuffix(m: M): string;
   newMask(m: M): string;
   modePhrase(g: ConsolidationGroup): string;
-  // Whether a mode line is its mode string and not a sentence, as the list shows it.
-  rawModes(): boolean;
 }
 
 function stamped(time: string, rest: string): string {
@@ -124,7 +123,7 @@ function eventBody<M extends LogMessage>(m: M, ctx: LogContext<M>): string {
     case 'mode':
       return (
         nick +
-        describeMode(m.modes, m.text, { raw: ctx.rawModes() })
+        describeMode(m.modes, m.text)
           .map((seg) => (seg.t === 'nick' ? seg.nick : seg.text))
           .join('')
       );
@@ -159,6 +158,7 @@ function consolidationBody<M extends LogMessage>(
             : (item as NickEntry).nick;
       });
       if (g.hidden > 0) out += `, and ${g.hidden} ${g.hidden === 1 ? 'other' : 'others'}`;
+      if (g.kind === 'limitSet' || g.kind === 'limitRemoved') return limitPhrase(g);
       return out + (GROUP_WORDS[g.kind] ?? (g.letter ? ctx.modePhrase(g) : ''));
     })
     .join('; ');
