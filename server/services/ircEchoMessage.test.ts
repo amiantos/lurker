@@ -412,6 +412,30 @@ describe('our own notice to a nick follows chat.notice_buffer', () => {
     const [filed] = listMessages(networkId, '#ctxroom');
     expect(filed).toMatchObject({ text: 'the answer', private: true });
     expect(filed).not.toHaveProperty('replayAlso');
+    // Nor a copy the network replays without a msgid.
+    conn.client.emit('message', {
+      nick: 'CtxBot',
+      ident: 'b',
+      hostname: 'h',
+      type: 'privmsg',
+      target: 'me',
+      message: 'untagged answer',
+      time: 1750000005000,
+      tags: { '+channel-context': '#ctxother' },
+    });
+    conn.upsertChannel('#ctxother');
+    conn.client.emit('message', {
+      nick: 'CtxBot',
+      ident: 'b',
+      hostname: 'h',
+      type: 'privmsg',
+      target: 'me',
+      message: 'untagged answer',
+      time: 1750000005000,
+      tags: { '+channel-context': '#ctxother' },
+      batch: { type: 'chathistory', id: 'h2' },
+    });
+    expect(listMessages(networkId, '#ctxother')).toEqual([]);
   });
 
   it('history bringing a notice back finds it in the buffer the setting had put it in', () => {

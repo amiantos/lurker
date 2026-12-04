@@ -229,6 +229,9 @@ describe('threads store', () => {
     });
     // Not our own, not someone ignored, and a line a reply tag can name.
     expect(threads.replyTarget()).toMatchObject({ messageId: 3, nick: 'carol' });
+    // Not a line sent to us alone: the channel never saw it (#1614).
+    threads.view!.replies.push(reply(7, { nick: 'bot', private: true }));
+    expect(threads.replyTarget()).toMatchObject({ messageId: 3, nick: 'carol' });
     // Nobody else yet: the first line.
     threads.view!.replies = [reply(4, { nick: 'me', self: true })];
     expect(threads.replyTarget()).toMatchObject({ messageId: 1, nick: 'alice' });

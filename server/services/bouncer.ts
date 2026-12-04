@@ -2647,7 +2647,15 @@ class BouncerSession implements MonitorHolder, ReplyClient {
   // only the first line carries the msgid: halloy drops a later line that
   // repeats an id as a duplicate. The reply tag rides with it — the first line
   // is the message's, as a multiline reply's tag rides its BATCH line.
-  private messageLines(head: string, bodies: string[], tags: ReplayTags): string[] {
+  //
+  // `everyLine` tags go on each piece: what says the message was for the user
+  // alone (#1614) is true of all of it.
+  private messageLines(
+    head: string,
+    bodies: string[],
+    tags: ReplayTags,
+    everyLine?: Array<[string, string]>,
+  ): string[] {
     const out: string[] = [];
     // A body wider than the wire is cut to it, word-greedy as the network cuts
     // one: a stored line that was one draft/multiline message (a long line that
@@ -2659,7 +2667,9 @@ class BouncerSession implements MonitorHolder, ReplyClient {
       if (body === '') continue;
       for (const piece of splitSay(body, budget)) {
         const block = this.formatTags(
-          out.length === 0 ? tags : { ...tags, msgid: undefined, clientTags: undefined },
+          out.length === 0
+            ? { ...tags, clientTags: [...(tags.clientTags ?? []), ...(everyLine ?? [])] }
+            : { ...tags, msgid: undefined, clientTags: everyLine },
         );
         out.push(`${block}${head} :${piece}`);
       }
@@ -2815,17 +2825,19 @@ class BouncerSession implements MonitorHolder, ReplyClient {
           ? [`\u0001ACTION ${row.text.replace(/\n/g, ' ')}\u0001`]
           : row.text.split('\n');
       out.push(
-        ...this.messageLines(`:${prefix} ${cmd} ${target}`, bodies, {
-          time: row.time,
-          msgid: networkMsgid(row),
-          batchRef: opts.batchRef,
-          // A reply names the line it answers, as its sender tagged it (#991) —
-          // not on an E2E line, whose parent history replays without a msgid.
-          clientTags: [
-            ...(row.replyMsgid && !row.e2e ? replyTags(row.replyMsgid) : []),
-            ...(aside ? channelContextTags(bufferTarget) : []),
-          ],
-        }),
+        ...this.messageLines(
+          `:${prefix} ${cmd} ${target}`,
+          bodies,
+          {
+            time: row.time,
+            msgid: networkMsgid(row),
+            batchRef: opts.batchRef,
+            // A reply names the line it answers, as its sender tagged it (#991) —
+            // not on an E2E line, whose parent history replays without a msgid.
+            clientTags: row.replyMsgid && !row.e2e ? replyTags(row.replyMsgid) : undefined,
+          },
+          aside ? channelContextTags(bufferTarget) : undefined,
+        ),
       );
     }
     return out;

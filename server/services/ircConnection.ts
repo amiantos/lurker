@@ -1442,7 +1442,7 @@ export class IrcConnection {
   // socket close with multilineBatches so an unopened batch can't leak.
   multilineBatchTags: Map<
     string,
-    { time?: string; msgid?: string; reply?: string; context?: string }
+    { time?: string; msgid?: string; reply?: string; context?: Record<string, string> }
   >;
   // Lines of a WHOIS the profile asked for (PROFILE_WHOIS) that irc-framework
   // has no field for, by folded nick, until its 318: they ride the
@@ -2450,7 +2450,13 @@ export class IrcConnection {
           // tags go on the batch, like the msgid).
           const reply = replyMsgidFromTags(tags);
           // As does the channel a private answer belongs in (#1614).
-          const context = channelContextTag(tags) ?? undefined;
+          // Both names as sent: which one names a channel we are in is asked
+          // when the message is whole.
+          const context = channelContextTag(tags)
+            ? Object.fromEntries(
+                CHANNEL_CONTEXT_TAGS.filter((name) => tags[name]).map((name) => [name, tags[name]]),
+              )
+            : undefined;
           if (time || msgid || reply || context) {
             if (this.multilineBatchTags.size >= 100) this.multilineBatchTags.clear();
             this.multilineBatchTags.set(msg.params[0].slice(1), { time, msgid, reply, context });
@@ -4046,6 +4052,7 @@ export class IrcConnection {
           kind: eventType,
           self: false,
           mirrored: true,
+          ...(aside ? { private: true } : {}),
           // Server time yes, msgid no — the msgid names the REAL copy in the
           // home buffer; a react/reply lookup must never resolve to the mirror.
           time: event.time,
@@ -9326,6 +9333,13 @@ export class IrcConnection {
         ...(conversation ? {} : { toleranceMs: 0 }),
       };
       if (hasRecentMessageLike(this.network.id, target, type, nick, text, time, probe)) return true;
+      // The other buffer a private line that names a channel can be in (#1614).
+      if (
+        typeof event.replayAlso === 'string' &&
+        hasRecentMessageLike(this.network.id, event.replayAlso, type, nick, text, time, probe)
+      ) {
+        return true;
+      }
       if (between === null) return false;
       const like = (home: string) =>
         hasRecentMessageLike(this.network.id, home, type, nick, between.text, time, probe);
@@ -14000,7 +14014,7 @@ export class IrcConnection {
           tags = { ...tags, '+reply': batchTags.reply };
         }
         if (batchTags.context && !channelContextTag(tags)) {
-          tags = { ...tags, '+channel-context': batchTags.context };
+          tags = { ...tags, ...batchTags.context };
         }
         event = {
           ...event,
@@ -15543,10 +15557,13 @@ const CHANNEL_CONTEXT_PREFIX = new RegExp(
 // fabricate a buffer), returning its canonical (joined) casing. Every channel
 // prefix qualifies since #724 — membership, not the prefix set, is the gate. The tag wins over
 // the body prefix. Returns null when there's no usable, joined-channel context.
+const CHANNEL_CONTEXT_TAGS = ['+channel-context', '+draft/channel-context'];
+
 // The channel a line's +channel-context tag names, joined or not: the ratified
 // name, else the draft one. Null with neither, or with no channel named.
 export function channelContextTag(tags: Record<string, string> | undefined): string | null {
-  for (const name of [tags?.['+channel-context'], tags?.['+draft/channel-context']]) {
+  for (const tag of CHANNEL_CONTEXT_TAGS) {
+    const name = tags?.[tag];
     if (name && isChannelTarget(name)) return name;
   }
   return null;

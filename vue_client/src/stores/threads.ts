@@ -313,12 +313,13 @@ export const useThreadsStore = defineStore('threads', {
     // it is (each line quoting, and addressing, the one it answers) rather than
     // every line quoting the first; else the first line; else — when we don't
     // hold it — the oldest reply we do. A line a reply tag can't name (no
-    // msgid, encrypted) is skipped; someone ignored is never answered.
+    // msgid, encrypted) is skipped; someone ignored is never answered, nor a
+    // line sent to us alone (+channel-context, #1614): the channel never saw it.
     replyTarget(): ThreadReplyTarget | null {
       const v = this.view;
       if (!v) return null;
       const usable = (m: ThreadMessage | null | undefined): m is ThreadMessage =>
-        !!m && !!m.msgid && !m.e2e && !m.fromIgnored;
+        !!m && !!m.msgid && !m.e2e && !m.fromIgnored && !m.private;
       const theirs = v.replies.filter((r) => !r.self && usable(r));
       const line = theirs.at(-1) ?? (usable(v.root) ? v.root : null) ?? v.replies.find(usable);
       if (!line) return null;

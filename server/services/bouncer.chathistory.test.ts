@@ -793,7 +793,7 @@ describe('replies and reactions in history', () => {
       '#r',
       [
         { s: 1, msgid: 'p1', text: '!help', nick: 'carol', userhost: 'carol!c@h' },
-        { s: 2, msgid: 'a1', text: 'only for you', extra: { private: true } },
+        { s: 2, msgid: 'a1', text: 'only for you\nall of it', extra: { private: true } },
       ],
       [],
       'CHATHISTORY LATEST #r * 100',
@@ -802,6 +802,8 @@ describe('replies and reactions in history', () => {
     expect(lines).toEqual([
       `@batch=${ref};time=${at(1)};msgid=p1 :carol!c@h PRIVMSG #r :!help`,
       `@batch=${ref};time=${at(2)};msgid=a1;+channel-context=#r;+draft/channel-context=#r :bob!u@h PRIVMSG rr9 :only for you`,
+      // Every piece says so; only the first carries the msgid.
+      `@batch=${ref};time=${at(2)};+channel-context=#r;+draft/channel-context=#r :bob!u@h PRIVMSG rr9 :all of it`,
     ]);
   });
 
