@@ -241,10 +241,11 @@ describe('reactionSendTarget', () => {
 
   it('refuses a line sent to the user alone and shown in a channel, as a reply does (#1614)', async () => {
     // The channel never saw it: neither may tell the channel it was there.
-    const { replySendMsgid } = await import('./messages.js');
+    const { replySendMsgid, redactSendTarget } = await import('./messages.js');
     const aside = line({ msgid: 'aside-1', extra: { private: true } });
     expect(reactionSendTarget(userId, aside)).toBeNull();
     expect(replySendMsgid(userId, net.id, '#rdb', aside)).toBeNull();
+    expect(redactSendTarget(userId, aside)).toBeNull();
     const said = line({ msgid: 'said-1' });
     expect(replySendMsgid(userId, net.id, '#rdb', said)).toBe('said-1');
   });

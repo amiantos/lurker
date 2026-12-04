@@ -22,7 +22,7 @@ import {
   isServerBufferDeniedNumeric,
   joinRejectionMessage,
   joinRejectionMessageByTag,
-  resolveChannelContext,
+  resolveChannelContext as resolveChannelContextWith,
   outgoingNickIntents,
   commandResultError,
   topicReplyLine,
@@ -333,6 +333,14 @@ describe('canonicalChannelTarget (#268)', () => {
     expect(canonicalChannelTarget(undefined, channels)).toBeUndefined();
   });
 });
+
+// An `ascii` network's fold, unless a case brings its own.
+const resolveChannelContext = (
+  tags: Record<string, string> | undefined,
+  body: string | undefined,
+  channels: Map<string, { name: string }>,
+  fold: (name: string) => string = (name) => name.toLowerCase(),
+) => resolveChannelContextWith(tags, body, channels, fold);
 
 describe('resolveChannelContext (#439)', () => {
   // Joined set: keyed lowercase, .name holds the case we joined with.

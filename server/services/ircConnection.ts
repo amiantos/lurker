@@ -1440,7 +1440,10 @@ export class IrcConnection {
   // line's tags — so the raw handler stashes them here and accumulateMultiline
   // grafts them onto the first fragment. Consumed on first fragment; cleared on
   // socket close with multilineBatches so an unopened batch can't leak.
-  multilineBatchTags: Map<string, { time?: string; msgid?: string; reply?: string }>;
+  multilineBatchTags: Map<
+    string,
+    { time?: string; msgid?: string; reply?: string; context?: string }
+  >;
   // Lines of a WHOIS the profile asked for (PROFILE_WHOIS) that irc-framework
   // has no field for, by folded nick, until its 318: they ride the
   // whois_result as `other`.
@@ -2046,6 +2049,11 @@ export class IrcConnection {
     event = this.normalizeChannelTarget(event);
     const time = normalizeEventTime(event.time ?? this.lineArrivedAt?.getTime());
     if (this.shouldPersist(event) && this.alreadyPersisted(event, time)) return;
+    // Only the dedupe's to read.
+    if (event.replayAlso) {
+      event = { ...event };
+      delete event.replayAlso;
+    }
     const enriched: EnrichedEvent = {
       ...event,
       userId: this.network.user_id,
@@ -2441,9 +2449,11 @@ export class IrcConnection {
           // A multiline reply's +reply rides the BATCH line too (client-only
           // tags go on the batch, like the msgid).
           const reply = replyMsgidFromTags(tags);
-          if (time || msgid || reply) {
+          // As does the channel a private answer belongs in (#1614).
+          const context = channelContextTag(tags) ?? undefined;
+          if (time || msgid || reply || context) {
             if (this.multilineBatchTags.size >= 100) this.multilineBatchTags.clear();
-            this.multilineBatchTags.set(msg.params[0].slice(1), { time, msgid, reply });
+            this.multilineBatchTags.set(msg.params[0].slice(1), { time, msgid, reply, context });
           }
         }
       }
@@ -3833,6 +3843,7 @@ export class IrcConnection {
       let target: string;
       // Sent to us alone and shown in a channel (+channel-context, #1614).
       let aside = false;
+      let replayAlso: string | undefined;
       if (isServer) target = `:server:${this.network.id}`;
       else if (eventTarget && targetIsChannel) target = eventTarget;
       else if (isNotice) {
@@ -3862,7 +3873,8 @@ export class IrcConnection {
         );
         if (ctx) {
           target = ctx;
-          aside = true;
+          // Not a broadcast (`$$*`) that happens to begin "[#chan]".
+          aside = this.isSelfNick(eventTarget);
         } else if (
           eventTarget &&
           this.currentNick &&
@@ -3894,6 +3906,13 @@ export class IrcConnection {
           : null;
         target = ctx ?? (eventNick as string);
         aside = !!ctx;
+        // Which of the two it is filed in depends on whether we were in the
+        // channel when it came. A replayed copy is looked for in the other
+        // too (alreadyPersisted).
+        const named = channelContextTag(event.tags as Record<string, string> | undefined);
+        if (replay && named && this.isSelfNick(eventTarget)) {
+          replayAlso = ctx ? this.canonicalDmTarget(eventNick as string) : named;
+        }
       }
 
       const nick = eventNick || eventHostname || 'server';
@@ -3995,6 +4014,7 @@ export class IrcConnection {
         ...(e2eFlag ? { e2e: true } : {}),
         ...(target === eventTarget ? statusmsg : {}),
         ...(aside ? { private: true } : {}),
+        ...(replayAlso ? { replayAlso } : {}),
         ...replayFlags,
       }) as EnrichedEvent | undefined;
       // If a notice's home buffer is one the user has closed, the wsHub fan-out
@@ -9280,6 +9300,17 @@ export class IrcConnection {
       if (typeof event.msgid === 'string' && event.msgid !== '') {
         return (
           hasSameMessageWithMsgid(this.network.id, target, event.msgid, type, nick, text) ||
+          // A private line that names a channel is in that channel or in the
+          // sender's buffer, by whether we were in the channel (#1614).
+          (typeof event.replayAlso === 'string' &&
+            hasSameMessageWithMsgid(
+              this.network.id,
+              event.replayAlso,
+              event.msgid,
+              type,
+              nick,
+              text,
+            )) ||
           (between !== null &&
             hasSameNoticeAnywhere(this.network.id, event.msgid, nick, between.text))
         );
@@ -13968,6 +13999,9 @@ export class IrcConnection {
         if (batchTags.reply && !replyMsgidFromTags(tags)) {
           tags = { ...tags, '+reply': batchTags.reply };
         }
+        if (batchTags.context && !channelContextTag(tags)) {
+          tags = { ...tags, '+channel-context': batchTags.context };
+        }
         event = {
           ...event,
           // normalizeEventTime accepts the raw ISO tag string.
@@ -15509,13 +15543,22 @@ const CHANNEL_CONTEXT_PREFIX = new RegExp(
 // fabricate a buffer), returning its canonical (joined) casing. Every channel
 // prefix qualifies since #724 — membership, not the prefix set, is the gate. The tag wins over
 // the body prefix. Returns null when there's no usable, joined-channel context.
+// The channel a line's +channel-context tag names, joined or not: the ratified
+// name, else the draft one. Null with neither, or with no channel named.
+export function channelContextTag(tags: Record<string, string> | undefined): string | null {
+  for (const name of [tags?.['+channel-context'], tags?.['+draft/channel-context']]) {
+    if (name && isChannelTarget(name)) return name;
+  }
+  return null;
+}
+
 export function resolveChannelContext(
   tags: Record<string, string> | undefined,
   body: string | undefined,
   channels: Map<string, { name: string }>,
   // The network's own fold of a name (CASEMAPPING): `#help[en]` and `#help{en}`
   // are one channel under rfc1459.
-  fold: (name: string) => string = (name) => name.toLowerCase(),
+  fold: (name: string) => string,
 ): string | null {
   const joinedChannel = (name: string | undefined): string | null => {
     if (!name || !isChannelTarget(name)) return null;

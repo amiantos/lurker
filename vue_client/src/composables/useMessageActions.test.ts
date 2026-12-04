@@ -66,6 +66,15 @@ describe('useMessageActions', () => {
       // What needs no send still works.
       expect(aside).toContain('quote');
     });
+
+    it('offers no Delete to a channel op either', () => {
+      useNetworksStore().states = {
+        1: { state: 'connected', canRedact: true, nick: 'me' },
+      } as never;
+      const mine = other({ self: true, msgid: 'm1', type: 'message', target: '#chan' });
+      expect(keys(mine)).toContain('delete');
+      expect(keys({ ...mine, private: true })).not.toContain('delete');
+    });
   });
 
   describe('Delete (#1013)', () => {

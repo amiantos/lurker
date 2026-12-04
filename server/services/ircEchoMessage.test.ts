@@ -381,6 +381,39 @@ describe('our own notice to a nick follows chat.notice_buffer', () => {
     }
   });
 
+  it('history bringing back a private line that names a channel finds it where it was filed (#1614)', () => {
+    // Filed under its sender while we were out of the channel, and replayed
+    // once we are in it: one row, not one in each.
+    const conn = makeConn();
+    conn.currentNick = 'me';
+    const answer = (fields: object) =>
+      conn.client.emit('message', {
+        nick: 'CtxBot',
+        ident: 'b',
+        hostname: 'h',
+        type: 'privmsg',
+        target: 'me',
+        message: 'the answer',
+        time: 1750000000000,
+        tags: { msgid: 'ctx-1', '+channel-context': '#ctxroom' },
+        ...fields,
+      });
+    answer({});
+    expect(listMessages(networkId, 'CtxBot').map((m) => m.text)).toEqual(['the answer']);
+    conn.upsertChannel('#ctxroom');
+    answer({ batch: { type: 'chathistory', id: 'h1' } });
+    expect(listMessages(networkId, '#ctxroom')).toEqual([]);
+    expect(listMessages(networkId, 'CtxBot')).toHaveLength(1);
+    // A different line is not mistaken for it, and is marked as it is stored.
+    answer({
+      batch: { type: 'chathistory', id: 'h1' },
+      tags: { msgid: 'ctx-2', '+channel-context': '#ctxroom' },
+    });
+    const [filed] = listMessages(networkId, '#ctxroom');
+    expect(filed).toMatchObject({ text: 'the answer', private: true });
+    expect(filed).not.toHaveProperty('replayAlso');
+  });
+
   it('history bringing a notice back finds it in the buffer the setting had put it in', () => {
     // Stored in the server buffer, then asked for again once the setting (or
     // the buffer) says their buffer: one row, not one in each.

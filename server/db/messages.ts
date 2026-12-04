@@ -861,6 +861,13 @@ export function redactSendTarget(userId: number, messageId: number): RedactSendT
   if (sentTo) return { networkId: row.network_id, target: sentTo.target, msgid: row.msgid };
   // `server` (the :server:N console) and `dcc` (=nick) are not IRC targets.
   if (row.kind !== 'channel' && row.kind !== 'dm') return null;
+  // A line sent to the user alone and shown in a channel (+channel-context,
+  // #1614) has a msgid the channel never saw.
+  try {
+    if (row.extra && (JSON.parse(row.extra) as { private?: unknown }).private) return null;
+  } catch (_) {
+    /* malformed extra carries no flag */
+  }
   return { networkId: row.network_id, target: row.target, msgid: row.msgid };
 }
 

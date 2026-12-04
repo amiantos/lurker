@@ -194,9 +194,12 @@ describe('NOTICE routing (#439)', () => {
     join(conn, '#Christian');
     emitNotice(conn, { nick: 'ChanServ', target: 'alice', message: '[#christian] welcome!' });
     expect(publish).toHaveBeenCalledWith(expect.objectContaining({ private: true }));
-    // A notice to the channel itself is not.
+    // A notice to the channel itself is not, nor a broadcast filed there.
     emitNotice(conn, { nick: 'bob', target: '#Christian', message: 'heads up' });
+    emitNotice(conn, { nick: 'oper', target: '$$*', message: '[#christian] maintenance' });
     expect(publish.mock.calls[1][0]).not.toHaveProperty('private');
+    expect(publish.mock.calls[2][0]).toMatchObject({ target: '#Christian' });
+    expect(publish.mock.calls[2][0]).not.toHaveProperty('private');
   });
 
   describe('a private PRIVMSG that names its channel (#1614)', () => {

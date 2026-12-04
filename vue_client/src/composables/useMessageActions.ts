@@ -114,7 +114,8 @@ export function deletable(m: MessageLike): boolean {
   // cleartext about it, and a REDACT carries no content (its reason stays off
   // the wire on an E2E channel — ircManager.redact). Your own encrypted line
   // can go like any other.
-  if (m.id == null || !m.msgid || m.redaction) return false;
+  // Nor a line the channel never saw (+channel-context, #1614).
+  if (m.id == null || !m.msgid || m.redaction || m.private) return false;
   if (m.type !== 'message' && m.type !== 'action' && m.type !== 'notice') return false;
   // The server buffer is no IRC target, but a notice of ours kept there was
   // sent to a nick, and the REDACT goes to them (redactSendTarget).
