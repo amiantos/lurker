@@ -351,6 +351,28 @@ describe('resolveChannelContext (#439)', () => {
     ).toBe('#Christian');
   });
 
+  it('falls back to the draft name when the ratified one is empty or not a joined channel', () => {
+    for (const ratified of ['', '#elsewhere']) {
+      expect(
+        resolveChannelContext(
+          { '+channel-context': ratified, '+draft/channel-context': '#christian' },
+          'hello',
+          channels,
+        ),
+      ).toBe('#Christian');
+    }
+  });
+
+  it("matches the channel by the network's casemapping, not by lower case alone", () => {
+    const joined = new Map([['#help[en]', { name: '#help[en]' }]]);
+    const rfc1459 = (name: string) =>
+      name.toLowerCase().replace(/[[\]\\^]/g, (c) => '{}|~'['[]\\^'.indexOf(c)]);
+    expect(resolveChannelContext({ '+channel-context': '#HELP{en}' }, 'x', joined, rfc1459)).toBe(
+      '#help[en]',
+    );
+    expect(resolveChannelContext({ '+channel-context': '#HELP{en}' }, 'x', joined)).toBe(null);
+  });
+
   it('redirects via the +draft/channel-context tag to the joined channel (canonical case)', () => {
     expect(
       resolveChannelContext({ '+draft/channel-context': '#CHRISTIAN' }, 'hello', channels),

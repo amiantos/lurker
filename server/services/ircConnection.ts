@@ -3853,6 +3853,7 @@ export class IrcConnection {
           event.tags as Record<string, string> | undefined,
           eventMessage,
           this.channels,
+          (name) => foldTargetFor(this.network.id, name),
         );
         if (ctx) {
           target = ctx;
@@ -15491,14 +15492,23 @@ export function resolveChannelContext(
   tags: Record<string, string> | undefined,
   body: string | undefined,
   channels: Map<string, { name: string }>,
+  // The network's own fold of a name (CASEMAPPING): `#help[en]` and `#help{en}`
+  // are one channel under rfc1459.
+  fold: (name: string) => string = (name) => name.toLowerCase(),
 ): string | null {
   const joinedChannel = (name: string | undefined): string | null => {
     if (!name || !isChannelTarget(name)) return null;
-    const known = channels.get(name.toLowerCase());
-    return known ? known.name : null;
+    const folded = fold(name);
+    for (const known of channels.values()) {
+      if (fold(known.name) === folded) return known.name;
+    }
+    return null;
   };
-  // The ratified name, then the draft one that older senders still use (#1614).
-  const tagged = joinedChannel(tags?.['+channel-context'] ?? tags?.['+draft/channel-context']);
+  // The ratified name, then the draft one that older senders still use
+  // (#1614). Each on its own: one that is empty, or names a channel we are not
+  // in, does not hide the other.
+  const tagged =
+    joinedChannel(tags?.['+channel-context']) ?? joinedChannel(tags?.['+draft/channel-context']);
   if (tagged) return tagged;
   const match = typeof body === 'string' ? body.match(CHANNEL_CONTEXT_PREFIX) : null;
   return match ? joinedChannel(match[1]) : null;

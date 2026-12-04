@@ -169,7 +169,7 @@ export function removeReaction(
 //
 // Only a PRIVMSG or /me in a channel or DM buffer. Not a notice: server notices
 // live in the `:server:N` pseudo-buffer, which is no IRC target, and a notice
-// routed into a channel by +draft/channel-context was sent to us alone — a
+// routed into a channel by +channel-context was sent to us alone — a
 // reaction to it would go to the whole channel, replying to a msgid only we
 // ever saw. Not a `=nick` DCC chat either: it isn't IRC at all.
 const sendTargetStmt = db.prepare(`
