@@ -37,6 +37,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useContextMenu, type ContextMenuItem } from '../composables/useContextMenu.js';
+import { overlayOpened } from '../lib/overlayHistory.js';
 
 const menu = useContextMenu();
 const { state } = menu;
@@ -45,6 +46,16 @@ const menuEl = ref<HTMLElement | null>(null);
 // actual size and clamp/flip so it stays in the viewport. Without the clamp,
 // a right-click near the right/bottom edges would push the menu off-screen.
 const clamped = ref({ x: 0, y: 0 });
+
+// Back closes the menu before whatever it was opened over (#870).
+let backClosed: (() => void) | null = null;
+watch(
+  () => state.open,
+  (isOpen) => {
+    backClosed?.();
+    backClosed = isOpen ? overlayOpened(() => menu.close(), { floor: false }) : null;
+  },
+);
 
 const positionStyle = computed(() => ({
   left: `${clamped.value.x}px`,

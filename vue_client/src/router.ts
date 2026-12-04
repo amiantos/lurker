@@ -6,6 +6,7 @@ import { useAuthStore } from './stores/auth.js';
 import { useConfigStore } from './stores/config.js';
 import { useToastsStore } from './stores/toasts.js';
 import { isChunkLoadError, safeSessionStorage, shouldReloadFor } from './lib/chunkReload.js';
+import { installOverlayHistory } from './lib/overlayHistory.js';
 
 // ONE lazy loader shared by the three chat routes below. Declaring
 // `() => import(...)` three times would make three distinct async wrappers, and
@@ -113,6 +114,10 @@ const router = createRouter({
   history: createWebHistory(),
   routes,
 });
+
+// Back closes an open modal or the media viewer before it leaves the page
+// (#870). First, so a back it refuses runs no other guard.
+installOverlayHistory(router);
 
 router.beforeEach(async (to) => {
   const auth = useAuthStore();
