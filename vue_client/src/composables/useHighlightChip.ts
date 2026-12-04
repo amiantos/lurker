@@ -10,6 +10,8 @@ export interface HighlightChip {
   count: ComputedRef<number>;
   label: ComputedRef<string>;
   show: ComputedRef<boolean>;
+  /** The Activity button's title, saying how many when there are any. */
+  activityTitle: ComputedRef<string>;
 }
 
 // The highlight-count chip for the controls that reveal a hidden buffer list:
@@ -44,5 +46,12 @@ export function useHighlightChip(): HighlightChip {
     () => count.value > 0 && settings.effective('look.buffer_list.unread_display') !== 'off',
   );
 
-  return { count, label: computed(() => unreadLabel(count.value)), show };
+  // The Activity bell, which is always there, wears the same answer as a
+  // colour (#1529): with the list up, a highlighted row can be a scroll away,
+  // and on a phone the list is the whole screen. Under the same `off` gate.
+  const label = computed(() => unreadLabel(count.value));
+  const activityTitle = computed(() =>
+    show.value ? `Activity — ${label.value} highlight${count.value === 1 ? '' : 's'}` : 'Activity',
+  );
+  return { count, label, show, activityTitle };
 }
