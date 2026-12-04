@@ -64,6 +64,7 @@ import { computed, onMounted, ref } from 'vue';
 import WordBackdrop from './WordBackdrop.vue';
 import { useSettingsStore } from '../stores/settings.js';
 import { useViewport } from '../composables/useViewport.js';
+import { useBackCloses } from '../composables/useBackCloses.js';
 import { XIcon } from '@lucide/vue';
 
 const props = withDefaults(
@@ -85,7 +86,8 @@ const props = withDefaults(
   },
 );
 
-defineEmits<{ close: [] }>();
+const emit = defineEmits<{ close: [] }>();
+useBackCloses(() => emit('close'));
 
 const modalEl = ref<HTMLElement | null>(null);
 const cardEl = ref<HTMLElement | null>(null);

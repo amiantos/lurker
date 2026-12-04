@@ -191,6 +191,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useCopyFeedback } from '../composables/useCopyFeedback.js';
+import { useBackCloses } from '../composables/useBackCloses.js';
 import { mediaKindForUrl, type MediaKind } from '../utils/uploadHostMatch.js';
 import {
   CheckIcon,
@@ -237,6 +238,7 @@ const props = withDefaults(
 );
 
 const emit = defineEmits<{ close: []; prev: []; next: [] }>();
+useBackCloses(() => emit('close'));
 
 const clipboard = useCopyFeedback();
 
