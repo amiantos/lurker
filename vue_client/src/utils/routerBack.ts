@@ -12,10 +12,15 @@ import type { Router } from 'vue-router';
  * reachable solely by navigating into it can now be opened cold — refreshed,
  * bookmarked, shared — and `history.back()` from there either does nothing or
  * leaves the app entirely.
+ *
+ * An entry whose `back` is its own location is the copy of a first page that
+ * an overlay left behind (lib/overlayHistory.ts): going back from it changes
+ * nothing on screen, so it does not count.
  */
 export function canGoBack(): boolean {
   try {
-    return !!(window.history.state as { back?: string | null } | null)?.back;
+    const state = window.history.state as { back?: string | null; current?: string } | null;
+    return !!state?.back && state.back !== state.current;
   } catch {
     return false;
   }

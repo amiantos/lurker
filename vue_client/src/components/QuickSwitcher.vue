@@ -44,6 +44,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch, nextTick } from 'vue';
 import { useNetworksStore } from '../stores/networks.js';
+import { useBackCloses } from '../composables/useBackCloses.js';
 import { unreadLabel } from '../utils/unreadLabel.js';
 import { useBuffersStore } from '../stores/buffers.js';
 import { usePinsStore } from '../stores/pins.js';
@@ -74,6 +75,7 @@ interface Row {
 const emit = defineEmits<{
   close: [];
 }>();
+useBackCloses(() => emit('close'));
 
 const networks = useNetworksStore();
 const buffers = useBuffersStore();

@@ -9,6 +9,9 @@ import { createRouter, createWebHistory, type Router } from 'vue-router';
 import { createPinia, setActivePinia } from 'pinia';
 
 import AppModal from '../components/AppModal.vue';
+import MediaViewerModal from '../components/MediaViewerModal.vue';
+import ContextMenu from '../components/ContextMenu.vue';
+import { useContextMenu } from './useContextMenu.js';
 import { installOverlayHistory, resetOverlayHistoryForTest } from '../lib/overlayHistory.js';
 
 const Page = { render: () => null };
@@ -46,6 +49,34 @@ describe('a modal and the back button (#870)', () => {
 
     expect(modal.emitted('close')).toHaveLength(1);
     expect(router.currentRoute.value.path).toBe('/buffer/1');
+    modal.unmount();
+  });
+
+  it('back asks the media viewer to close and stays on the page', async () => {
+    const viewer = mount(MediaViewerModal, { props: { url: 'https://example.test/cat.png' } });
+
+    window.history.back();
+    await settled();
+
+    expect(viewer.emitted('close')).toHaveLength(1);
+    expect(router.currentRoute.value.path).toBe('/buffer/1');
+    viewer.unmount();
+  });
+
+  it('back closes a menu before the modal it was opened over', async () => {
+    const modal = mount(AppModal, { props: { title: 'whois' } });
+    const menuHost = mount(ContextMenu, { attachTo: document.body });
+    const menu = useContextMenu();
+    menu.open([{ label: 'Ignore', onClick: () => {} }], 10, 10);
+    await settled();
+    expect(menu.state.open).toBe(true);
+
+    window.history.back();
+    await settled();
+
+    expect(menu.state.open).toBe(false);
+    expect(modal.emitted('close')).toBeUndefined();
+    menuHost.unmount();
     modal.unmount();
   });
 

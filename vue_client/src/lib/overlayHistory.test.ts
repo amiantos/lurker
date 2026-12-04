@@ -10,6 +10,7 @@ import {
   overlayOpened,
   resetOverlayHistoryForTest,
 } from './overlayHistory.js';
+import { canGoBack } from '../utils/routerBack.js';
 
 const Page = { render: () => null };
 
@@ -129,6 +130,19 @@ describe('back once the overlay has gone', () => {
 });
 
 describe('on the first page of a visit', () => {
+  it('writes nothing for a menu', async () => {
+    router.options.history.destroy();
+    resetOverlayHistoryForTest();
+    window.history.replaceState(null, '', '/buffer/9');
+    router = makeRouter();
+    await router.replace('/buffer/9');
+    const length = window.history.length;
+
+    overlayOpened(vi.fn<() => void>(), { floor: false });
+
+    expect(window.history.length).toBe(length);
+  });
+
   it('gives back somewhere to land, so the overlay closes there too', async () => {
     // What a cold start looks like to vue-router: an entry with nothing of
     // ours behind it.
@@ -147,6 +161,9 @@ describe('on the first page of a visit', () => {
 
     expect(close).toHaveBeenCalledTimes(1);
     expect(window.location.pathname).toBe('/buffer/9');
+
+    // What the in-app back arrows read: the copy is not somewhere to go.
+    expect(canGoBack()).toBe(false);
 
     // And only once: the next overlay finds something behind it already.
     closed();

@@ -17,7 +17,8 @@
 // overlay and all (on Android, it closes the PWA). So an overlay that opens
 // there first pushes a copy of the page for back to land on. That copy stays
 // for the visit, which costs one back press that does nothing when the user
-// later leaves from that page.
+// later leaves from that page. Its `back` is the page it copies, which is how
+// canGoBack (utils/routerBack.ts) tells it from somewhere to go back to.
 
 import type { Router, RouterHistory } from 'vue-router';
 
@@ -53,12 +54,15 @@ export function installOverlayHistory(router: Router): void {
 /**
  * An overlay opened. Returns what to call when it goes away, however that
  * happened.
+ *
+ * `floor: false` for something as slight as a menu: it closes on back where
+ * back can be heard, and is not worth a history entry where it cannot.
  */
-export function overlayOpened(close: () => void): () => void {
+export function overlayOpened(close: () => void, { floor = true } = {}): () => void {
   if (!history) return () => {};
   open.push(close);
   const state = window.history.state as { back?: string | null } | null;
-  if (!state?.back) history.push(history.location);
+  if (floor && !state?.back) history.push(history.location);
   return () => {
     const at = open.lastIndexOf(close);
     if (at >= 0) open.splice(at, 1);
