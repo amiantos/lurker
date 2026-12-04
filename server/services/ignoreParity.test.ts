@@ -58,9 +58,9 @@ describe('irssi examples that map cleanly', () => {
     expect(parsed.levels).toEqual(['CTCPS']);
     expect(verdict.hide).toBe(false);
     // What the server asks before it answers a sender on its own.
-    expect(run('* CTCPS', { type: 'ctcp' }).verdict.hide).toBe(true);
-    expect(run('* ALL', { type: 'ctcp' }).verdict.hide).toBe(true);
-    expect(run('* MSGS', { type: 'ctcp' }).verdict.hide).toBe(false);
+    expect(run('* CTCPS', { type: 'ctcp-request' }).verdict.hide).toBe(true);
+    expect(run('* ALL', { type: 'ctcp-request' }).verdict.hide).toBe(true);
+    expect(run('* MSGS', { type: 'ctcp-request' }).verdict.hide).toBe(false);
   });
 
   it('/IGNORE #irssi ALL -PUBLIC -ACTIONS — subtractive levels, channel-scoped', () => {

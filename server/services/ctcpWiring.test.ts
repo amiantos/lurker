@@ -1149,6 +1149,45 @@ describe('an ignored sender draws nothing automatic (#430)', () => {
     expect(ctcpResponse).toHaveBeenCalledWith('quiet5', 'VERSION', DEFAULT_VERSION_REPLY);
   });
 
+  it('a channel rule covers a CTCP sent to that channel, and to its ops', () => {
+    const { conn, ctcpResponse } = harness();
+    ignoreRulesService.add(1, 1, {
+      mask: 'pest7',
+      channels: ['#room'],
+      pattern: null,
+      patternKind: 'substr',
+      levels: ['CTCPS'],
+      isExcept: false,
+      expiresAt: null,
+    });
+
+    conn.client.emit('ctcp request', probe('pest7', '#room'));
+    conn.client.emit('ctcp request', probe('pest7', '@#room'));
+    expect(ctcpResponse).not.toHaveBeenCalled();
+
+    // Sent to us directly, it is not that channel's business.
+    conn.client.emit('ctcp request', probe('pest7', 'alice'));
+    expect(ctcpResponse).toHaveBeenCalledTimes(1);
+  });
+
+  it('no line for a CTCP reply nobody asked them for', () => {
+    const { conn, ctcpLines } = harness();
+    ignore('pest8', ['ALL']);
+    const unsolicited = (nick: string) => ({
+      nick,
+      ident: 'i',
+      hostname: 'h',
+      type: 'VERSION',
+      message: 'VERSION anything they like',
+    });
+
+    conn.client.emit('ctcp response', unsolicited('pest8'));
+    expect(ctcpLines()).toEqual([]);
+
+    conn.client.emit('ctcp response', unsolicited('friend8'));
+    expect(ctcpLines()).toHaveLength(1);
+  });
+
   it("does not spend the ignored sender's flood allowance on them", () => {
     // Checked before the limiter: the rule coming off must not find them
     // already in backoff for requests nobody answered.
