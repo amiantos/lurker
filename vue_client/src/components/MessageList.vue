@@ -912,6 +912,25 @@ let unreadObserver: IntersectionObserver | null = null;
 let unreadSeen = false;
 let unreadExpired = false;
 let unreadExpiryTimer: ReturnType<typeof setTimeout> | null = null;
+// The marker's place has been looked at this visit, with the buffer's own
+// lines in the list. Not before: a buffer opened as a shell shows the few live
+// lines that reached it since connect until its backlog lands, and the marker
+// sits just above them, in view. Counted as seen there, it never got its
+// button once the backlog put it a screen or ten above (#1611).
+let unreadJudged = false;
+
+// A jump's slice is what it is, on a shell too: its marker is judged as drawn,
+// once the slice is in.
+function unhydrated(): boolean {
+  const b = buffer.value;
+  return !!b?.unseeded && (!b.detached || awaitingSlice.value);
+}
+// A jump was asked for on a shell and its slice has not landed: the list still
+// holds the shell's lines. Not the store's loadingHistory, which is up again
+// the moment the slice is in and the pager reaches for an older page.
+const awaitingSlice = ref(false);
+// A judgment was put off for a shell's lines this visit.
+let unreadPutOff = false;
 
 // The button earns its keep in the first moments after you land in a channel
 // and can't see the marker; if you don't jump then, you probably won't — so it
@@ -938,6 +957,13 @@ function evaluateUnread(entry: IntersectionObserverEntry): void {
   // Nobody is at this client: a divider that mounts in view has not been seen
   // by anyone. checkUnreadOnReturn settles it when they come back.
   if (!isAttended()) return;
+  // Nor are a shell's stray lines the buffer: judgeUnread settles it when the
+  // backlog lands.
+  if (unhydrated()) {
+    unreadPutOff = true;
+    return;
+  }
+  unreadJudged = true;
   if (entry.isIntersecting) {
     unreadSeen = true;
     clearUnreadExpiry();
@@ -964,16 +990,50 @@ function evaluateUnread(entry: IntersectionObserverEntry): void {
 // right after the entry scroll settles, so a marker that was on screen when you
 // arrived counts as seen even if it scrolls away a moment later.
 function seedUnreadSeen(): void {
+  if (unhydrated()) {
+    unreadPutOff = true;
+    return;
+  }
   const el = scroller.value;
   const divider = unreadDividerEl;
   if (!el || !divider) return;
   const er = el.getBoundingClientRect();
   const dr = divider.getBoundingClientRect();
   if (dr.bottom > er.top && dr.top < er.bottom) {
+    unreadJudged = true;
     unreadSeen = true;
     clearUnreadExpiry();
     setUnreadAnchor(null);
   }
+}
+
+// The backlog has landed and the list is at its tail: where is the marker?
+// The observer cannot be left to say. A marker that was off screen above a
+// shell's stray lines is off screen still, which is no change to report, and
+// the scroll reset that comes with the new rows has just taken the button
+// down (#1611).
+function judgeUnread(): void {
+  if (unreadJudged || !isAttended() || unhydrated()) return;
+  const el = scroller.value;
+  const divider = unreadDividerEl;
+  if (!el || !divider) return;
+  unreadJudged = true;
+  // What the observer saw over a shell's lines and has not said yet is not
+  // news about these rows. Only then: on a buffer that came with its rows, a
+  // sighting not yet delivered is a real one.
+  if (unreadPutOff) unreadObserver?.takeRecords();
+  unreadPutOff = false;
+  const er = el.getBoundingClientRect();
+  const dr = divider.getBoundingClientRect();
+  if (dr.bottom > er.top && dr.top < er.bottom) {
+    unreadSeen = true;
+    clearUnreadExpiry();
+    setUnreadAnchor(null);
+    return;
+  }
+  if (unreadSeen || unreadExpired) return;
+  setUnreadAnchor(dr.top < er.top ? 'up' : 'down');
+  startUnreadExpiry();
 }
 
 // Someone is back at this client (useAttention). Lines that landed while they
@@ -982,19 +1042,9 @@ function seedUnreadSeen(): void {
 function checkUnreadOnReturn(): void {
   unreadSeen = false;
   unreadExpired = false;
+  unreadJudged = false;
   clearUnreadExpiry();
-  const el = scroller.value;
-  const divider = unreadDividerEl;
-  if (!el || !divider) return;
-  const er = el.getBoundingClientRect();
-  const dr = divider.getBoundingClientRect();
-  if (dr.bottom > er.top && dr.top < er.bottom) {
-    unreadSeen = true;
-    setUnreadAnchor(null);
-    return;
-  }
-  setUnreadAnchor(dr.top < er.top ? 'up' : 'down');
-  startUnreadExpiry();
+  judgeUnread();
 }
 
 // Vue function ref on the unread divider: called with the element when it
@@ -2819,6 +2869,9 @@ watch(
       // rewrap with it.
       const anchorId = (compactMode.value ? null : topVisibleMessageId(el)) ?? oldFirstId;
       await pinAnchorRow(el, anchorId, true);
+      // A shell's backlog lands as a prepend when its newest line is one the
+      // shell already held.
+      judgeUnread();
       ensureViewportFilled();
       return;
     }
@@ -2874,6 +2927,8 @@ watch(
     await nextTick();
     if (replaced) {
       if (isDetached) {
+        // The slice a jump asked for; the unhydrated watcher judges its marker.
+        awaitingSlice.value = false;
         // Detached slice landed (loadAround response). The pendingScrollId
         // watcher will center the anchor row with scrollIntoView; don't
         // pre-empt that with a snap-to-bottom. Mark not-stuck so live state
@@ -2886,6 +2941,7 @@ watch(
       stickToBottom.value = true;
       resetScrollState();
       scrollToBottom();
+      judgeUnread();
       ensureViewportFilled();
       return;
     }
@@ -2906,9 +2962,31 @@ watch(
       if (stickToBottom.value) scrollToBottom();
       else maybeBumpNewBelow();
     }
+    judgeUnread();
     ensureViewportFilled();
   },
 );
+
+watch(
+  () => !!buffer.value?.detached,
+  (detached) => {
+    // Going detached is a slice asked for (loadAround), which sets its
+    // loading flag only after.
+    awaitingSlice.value = detached && !!buffer.value?.unseeded;
+  },
+  { flush: 'sync' },
+);
+
+// The backlog is in, whatever shape it landed in: the rows watcher judges the
+// marker on its usual exits, and this catches the ones it leaves early (a
+// reader scrolled up meanwhile) or does not run for at all (a backlog that is
+// the very rows the shell held). After that watcher has placed the scroll.
+watch(unhydrated, async (now, was) => {
+  if (now || !was) return;
+  await nextTick();
+  await nextTick();
+  judgeUnread();
+});
 
 // A message of ours began to wait: follow it down, as a live row is followed.
 watch(
@@ -2933,6 +3011,10 @@ watch(
     stickToBottom.value = true;
     unreadSeen = false;
     unreadExpired = false;
+    unreadJudged = false;
+    awaitingSlice.value =
+      !!buffer.value?.detached && !!buffer.value.unseeded && !!buffer.value.loadingHistory;
+    unreadPutOff = unhydrated();
     clearUnreadExpiry();
     resetScrollState();
     await nextTick();
