@@ -139,11 +139,19 @@ describe('an autojoin refused before the login (#917)', () => {
   }, 30000);
 
   it('is joined again on our own MODE +r, where that is all the network says', async () => {
-    const { conn, nick, joins, raw } = await connect(['#reg'], undefined, plainIrcd);
+    const { conn, nick, joins, raw, settle } = await connect(['#reg'], undefined, plainIrcd);
     try {
       raw(`477 ${nick} #reg :You need a registered nick to join that channel.`);
       plainIrcd.sendRaw(nick, `:${nick}!u@h MODE ${nick} :+r`);
       await until(() => joins.length === 1, 5000, 'rejoin sent');
+      expect(joins).toEqual(['#reg']);
+
+      // Refused again, and services set +r again (a nick change and back):
+      // each channel is asked once a socket.
+      raw(`477 ${nick} #reg :You need a registered nick to join that channel.`);
+      plainIrcd.sendRaw(nick, `:${nick}!u@h MODE ${nick} :-r`);
+      plainIrcd.sendRaw(nick, `:${nick}!u@h MODE ${nick} :+r`);
+      await settle();
       expect(joins).toEqual(['#reg']);
     } finally {
       plainIrcd.hold = null;
@@ -173,15 +181,16 @@ describe('an autojoin refused before the login (#917)', () => {
       expect(isAutojoin(userId, network.id, '#invex')).toBe(true);
 
       raw(`900 ${nick} ${nick}!u@h acct :You are now logged in as acct`);
-      await until(() => joins.length === 2, 5000, 'rejoins sent');
-      expect(joins.toSorted()).toEqual(['#banned', '#invex']);
+      // One line for both, as the reconnect's rejoin sends them.
+      await until(() => joins.length === 1, 5000, 'rejoin sent');
+      expect(joins[0].split(',').toSorted()).toEqual(['#banned', '#invex']);
     } finally {
       ircd.hold = null;
       conn.dispose();
     }
   });
 
-  it('leaves alone a channel that is not an autojoin, and a network with nothing to identify with', async () => {
+  it('leaves alone a channel that is not an autojoin; a login typed by hand counts', async () => {
     const typed = await connect([]);
     try {
       // /join #new, refused: the user's to retry.
@@ -197,8 +206,8 @@ describe('an autojoin refused before the login (#917)', () => {
     try {
       plain.raw(`477 ${plain.nick} #reg :You need a registered nick to join that channel.`);
       plain.raw(`900 ${plain.nick} ${plain.nick}!u@h acct :You are now logged in as acct`);
-      await plain.settle();
-      expect(plain.joins).toEqual([]);
+      await until(() => plain.joins.length === 1, 5000, 'rejoin sent');
+      expect(plain.joins).toEqual(['#reg']);
     } finally {
       ircd.hold = null;
       plain.conn.dispose();

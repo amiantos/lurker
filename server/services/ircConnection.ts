@@ -169,6 +169,7 @@ import { SendPacer } from './sendPacer.js';
 import { installStallAwarePingTimeout, STALL_LATE_MS } from './stallAwarePingTimeout.js';
 import type { Line, SendPriority, WriteOptions } from './sendPacer.js';
 import type { LineHooks } from './ircManager.js';
+import { planChannelRejoins } from './channelRejoins.js';
 import {
   buildCtcpReply,
   CTCP_ANSWER_SETTINGS,
@@ -4872,7 +4873,12 @@ export class IrcConnection {
             // +r is "registered nick" where a network says so by mode and by
             // nothing else (DALnet). Where account-notify is on, the ACCOUNT
             // says it, and +r can mean other things (#917).
-            if (letter === 'r' && !this.capEnabled('account-notify')) this.rejoinAfterLogin();
+            if (letter === 'r' && !this.capEnabled('account-notify')) {
+              // The network's word that we are identified, as a 900 is: what
+              // it refuses from here on is its answer, not the race.
+              this.identifiedToServices = true;
+              this.rejoinAfterLogin();
+            }
           } else if (sign === '-' && this.userModes.delete(letter)) {
             changed = true;
           }
@@ -8295,8 +8301,12 @@ export class IrcConnection {
   // the login (#917). Only a channel we are not in and are meant to be: a 477
   // also refuses a line to a channel we are in, and a /join typed by hand for
   // somewhere new is the user's to retry.
+  //
+  // Whether or not the network's settings say a login is coming: a password
+  // sent as PASS, or typed to NickServ by hand, logs in as well, and a channel
+  // kept for a login that never comes costs nothing.
   private noteJoinRefusedBeforeLogin(name: string): void {
-    if (this.identifiedToServices || !this.awaitingIdentification()) return;
+    if (this.identifiedToServices) return;
     if (!isChannelTarget(name) || this.isChannelJoined(name)) return;
     const folded = foldTargetFor(this.network.id, name);
     if (this.loginRejoined.has(folded)) return;
@@ -8311,9 +8321,7 @@ export class IrcConnection {
   // The network says we are logged in: join what it refused before that.
   private rejoinAfterLogin(): void {
     if (this.joinsAwaitingLogin.size === 0) return;
-    const waiting = this.joinsAwaitingLogin;
-    this.joinsAwaitingLogin = new Map();
-    let keys = new Map<string, string | null>();
+    let keys: Map<string, string | null>;
     try {
       keys = new Map(
         listAutojoinChannels(this.network.id).map((b) => [
@@ -8322,23 +8330,29 @@ export class IrcConnection {
         ]),
       );
     } catch (_) {
-      /* joined without keys */
+      // Kept for the next word that we are logged in.
+      return;
     }
-    const names: string[] = [];
+    const waiting = this.joinsAwaitingLogin;
+    this.joinsAwaitingLogin = new Map();
+    const rejoin: Array<{ name: string; key: string | null }> = [];
     for (const [folded, name] of waiting) {
-      // Joined since, by hand or by an invite; or no longer wanted.
-      if (this.isChannelJoined(name) || !keys.has(folded)) continue;
+      // Joined since, or being joined, by hand or by an invite; or no longer
+      // wanted.
+      if (this.mayBeJoined(name) || !keys.has(folded)) continue;
       this.loginRejoined.add(folded);
-      names.push(name);
-      this.join(name, keys.get(folded) ?? undefined, 'high');
+      rejoin.push({ name, key: keys.get(folded) ?? null });
     }
-    if (names.length === 0) return;
+    if (rejoin.length === 0) return;
+    // In as few lines as the reconnect's rejoin sends: one JOIN a channel
+    // floods a network that counts lines.
+    for (const op of planChannelRejoins(rejoin)) this.join(op.channels, op.keys, 'high');
     this.publish({
       type: 'notice',
       target: this.serverTarget(),
       nick: 'lurker',
       notable: false,
-      text: `Logged in: joining ${names.join(', ')} again.`,
+      text: `Logged in: joining ${rejoin.map((c) => c.name).join(', ')} again.`,
     });
   }
 
