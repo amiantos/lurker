@@ -115,6 +115,10 @@ const router = createRouter({
   routes,
 });
 
+// Back closes an open modal or the media viewer before it leaves the page
+// (#870). First, so a back it refuses runs no other guard.
+installOverlayHistory(router);
+
 router.beforeEach(async (to) => {
   const auth = useAuthStore();
   if (!auth.checked) await auth.fetchMe();
@@ -160,9 +164,5 @@ router.onError((err, to) => {
     ttlMs: 8000,
   });
 });
-
-// Back closes an open modal or the media viewer before it leaves the page
-// (#870). After the guard above, so a redirect to /login is decided first.
-installOverlayHistory(router);
 
 export default router;
