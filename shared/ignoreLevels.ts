@@ -8,8 +8,9 @@
 // Each level token maps to the persisted event `type`s it covers. PUBLIC vs MSGS
 // split a 'message' by channel-vs-DM (`dm`). ALL and the modifier levels
 // (NOHIGHLIGHT / NOUNREAD / NONOTIFY) are special (handled by the matcher, not
-// event-type tokens); CTCPS is accepted but maps to nothing — Lurker never
-// surfaces CTCP as a persisted type, a documented no-op.
+// event-type tokens). CTCPS covers `ctcp`, which is never a persisted type: it
+// is what the server asks about before Lurker answers a sender on its own (a
+// CTCP reply, an E2E handshake), so nothing a client renders matches it (#430).
 export const LEVEL_DEFS: Record<string, { types: string[]; dm?: boolean }> = {
   PUBLIC: { types: ['message'], dm: false },
   MSGS: { types: ['message'], dm: true },
@@ -26,11 +27,12 @@ export const LEVEL_DEFS: Record<string, { types: string[]; dm?: boolean }> = {
   KICKS: { types: ['kick'] },
   MODES: { types: ['mode'] },
   TOPICS: { types: ['topic'] },
-  CTCPS: { types: [] },
+  CTCPS: { types: ['ctcp'] },
 };
 
 // The event types an ALL rule covers — everything with a sender to ignore,
-// excluding system/self rows (motd/error/usermode/own-nick/names).
+// excluding system/self rows (motd/error/usermode/own-nick/names). `ctcp` is
+// the automated-response check, see CTCPS above.
 export const ALL_TYPES = new Set([
   'message',
   'action',
@@ -43,6 +45,7 @@ export const ALL_TYPES = new Set([
   'mode',
   'topic',
   'chghost',
+  'ctcp',
 ]);
 
 export const HIGHLIGHTABLE = new Set(['message', 'action']);

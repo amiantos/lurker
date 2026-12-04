@@ -21,6 +21,7 @@ import { APP_NAME, APP_VERSION } from '../utils/userAgent.js';
 import settingsService from './settingsService.js';
 import * as buffers from '../db/buffers.js';
 import ircManager from './ircManager.js';
+import ignoreRulesService from './ignoreRulesService.js';
 
 // The default ctcp.version template (`${name} ${version}`) expands to this.
 const DEFAULT_VERSION_REPLY = `${APP_NAME} ${APP_VERSION}`;
@@ -1067,5 +1068,97 @@ describe('a /whois between requests is ordered by sequence, not by the clock', (
     expect(ctcpLines().slice(before)).toEqual([
       { target: '#anime', text: "bob isn't on this network." },
     ]);
+  });
+});
+
+describe('an ignored sender draws nothing automatic (#430)', () => {
+  function ignore(mask: string, levels: string[], isExcept = false): void {
+    ignoreRulesService.add(1, 1, {
+      mask,
+      channels: null,
+      pattern: null,
+      patternKind: 'substr',
+      levels,
+      isExcept,
+      expiresAt: null,
+    });
+  }
+
+  function clearIgnores(): void {
+    for (const rule of ignoreRulesService.list(1, 1)) ignoreRulesService.removeById(1, 1, rule.id);
+  }
+
+  afterEach(clearIgnores);
+
+  const probe = (nick: string, target?: string) => ({
+    nick,
+    ident: 'i',
+    hostname: 'h',
+    type: 'VERSION',
+    message: 'VERSION',
+    ...(target ? { target } : {}),
+  });
+
+  it('no reply and no status line under an ALL ignore', () => {
+    const { conn, ctcpResponse, ctcpLines } = harness();
+    ignore('pest', ['ALL']);
+
+    conn.client.emit('ctcp request', probe('pest'));
+
+    expect(ctcpResponse).not.toHaveBeenCalled();
+    expect(ctcpLines()).toEqual([]);
+  });
+
+  it('nor under a CTCPS ignore, which hides nothing else', () => {
+    const { conn, ctcpResponse, ctcpLines } = harness();
+    ignore('pest2', ['CTCPS']);
+
+    conn.client.emit('ctcp request', probe('pest2'));
+
+    expect(ctcpResponse).not.toHaveBeenCalled();
+    expect(ctcpLines()).toEqual([]);
+  });
+
+  it('still answers everyone else', () => {
+    const { conn, ctcpResponse } = harness();
+    ignore('pest3', ['ALL']);
+
+    conn.client.emit('ctcp request', probe('friend3'));
+
+    expect(ctcpResponse).toHaveBeenCalledWith('friend3', 'VERSION', DEFAULT_VERSION_REPLY);
+  });
+
+  it('an -except rule lets the reply through', () => {
+    const { conn, ctcpResponse } = harness();
+    ignore('*', ['CTCPS']);
+    ignore('friend4', ['CTCPS'], true);
+
+    conn.client.emit('ctcp request', probe('friend4'));
+    conn.client.emit('ctcp request', probe('stranger4'));
+
+    expect(ctcpResponse).toHaveBeenCalledTimes(1);
+    expect(ctcpResponse).toHaveBeenCalledWith('friend4', 'VERSION', DEFAULT_VERSION_REPLY);
+  });
+
+  it('a level that is about their messages leaves CTCP alone', () => {
+    const { conn, ctcpResponse } = harness();
+    ignore('quiet5', ['MSGS', 'PUBLIC']);
+
+    conn.client.emit('ctcp request', probe('quiet5'));
+
+    expect(ctcpResponse).toHaveBeenCalledWith('quiet5', 'VERSION', DEFAULT_VERSION_REPLY);
+  });
+
+  it("does not spend the ignored sender's flood allowance on them", () => {
+    // Checked before the limiter: the rule coming off must not find them
+    // already in backoff for requests nobody answered.
+    const { conn, ctcpResponse } = harness();
+    ignore('pest6', ['ALL']);
+    for (let i = 0; i < 10; i++) conn.client.emit('ctcp request', probe('pest6'));
+    clearIgnores();
+
+    conn.client.emit('ctcp request', probe('pest6'));
+
+    expect(ctcpResponse).toHaveBeenCalledTimes(1);
   });
 });

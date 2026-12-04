@@ -3926,6 +3926,10 @@ export class IrcConnection {
           // matching repartee, so an encrypted channel "just works" once both
           // sides turn it on, with no manual /e2e handshake. The KEYREQ goes back
           // to the sender's nick as a CTCP NOTICE.
+          //
+          // Not to a sender the user ignores (#430): no KEYREQ for them to
+          // draw out of us, and no hint about a line the user asked not to see.
+          if (eventNick && this.automatedReplyIgnored(eventNick, event)) return;
           let handshaking = false;
           if (
             outcome.kind === 'missing-key' &&
@@ -4092,6 +4096,8 @@ export class IrcConnection {
         e2eDbg(() => `  dropped pre-dispatch: handle=${senderHandle} nick=${senderNick}`);
         return;
       }
+      // An ignored sender's handshake gets no answer and raises no notice (#430).
+      if (this.automatedReplyIgnored(senderNick, event)) return;
       const outcome = e2eManager.handleHandshakeBody(
         this.network.user_id,
         this.network.id,
@@ -10270,6 +10276,10 @@ export class IrcConnection {
       }
       return;
     }
+    // Nothing for a sender the user ignores, a type Lurker has no answer for
+    // included: no line saying they asked (#430). An answerable one was turned
+    // away where its answerer was chosen. After DCC, which has its own rule.
+    if (this.automatedReplyIgnored(nick, event)) return;
     if (answerer === null && !this.ctcpLimiter.allowIncoming(this.ctcpPeerKey(event))) return;
     if (answerer === 'clients') {
       this.routeCtcpStatus(event, formatCtcpForwardedLine(nick, type));
@@ -10297,6 +10307,8 @@ export class IrcConnection {
   // Who answers a CTCP request of `type` from this peer (#932), or null for a
   // type Lurker has no answer for. One side answers, as in ZNC
   // (IRCSock.cpp:550):
+  // - nobody, for a peer the user ignores (#430), which also keeps the request
+  //   from the attached clients, who would answer it;
   // - nobody, once the peer is over its limit;
   // - Lurker, once the user changed that type's reply or turned replies off;
   // - the IRC clients attached through the bouncer, while one counts as the
@@ -10305,6 +10317,11 @@ export class IrcConnection {
   // Each call takes one of the peer's allowance.
   private ctcpAnswererFor(type: string, peer: Record<string, unknown>): CtcpAnswerer | null {
     if (!isAnswerableCtcp(type)) return null;
+    // Before the allowance: requests nobody answered must not leave the peer
+    // in backoff for when the rule comes off.
+    if (typeof peer.nick === 'string' && this.automatedReplyIgnored(peer.nick, peer)) {
+      return 'nobody';
+    }
     if (!this.ctcpLimiter.allowIncoming(this.ctcpPeerKey(peer))) return 'nobody';
     const userId = this.network.user_id;
     if (ctcpAnsweredBySettings(type, changedSettings(userId, CTCP_ANSWER_SETTINGS))) {
@@ -11056,6 +11073,38 @@ export class IrcConnection {
           dccReceiveEnabledForUser(userId) ||
           dccSendEnabledForUser(userId)
         );
+    }
+  }
+
+  // Whether the user's ignores cover what Lurker would send this sender on its
+  // own (#430): the answer to a CTCP request, an E2E handshake. A rule at CTCPS
+  // or ALL does, as irssi's CTCPS level stops its replies, and `-except` lifts
+  // it like any other. Without this an ignored nick still drew a NOTICE with
+  // our client version and clock, and a line in the server buffer, for every
+  // CTCP it cared to send: rate-limited, which is not the same as ignored.
+  //
+  // Judged where it was sent: a channel rule covers a CTCP to that channel,
+  // and one sent to us is judged as their DM. `event` is irc-framework's, or
+  // the raw line's own fields (`params`) where the raw listener asks.
+  private automatedReplyIgnored(nick: string, event: Record<string, unknown>): boolean {
+    try {
+      const params = Array.isArray(event.params) ? (event.params as unknown[]) : [];
+      const sentTo = String(event.target ?? params[0] ?? '');
+      const inChannel = isChannelContext(sentTo);
+      return evaluateIgnores(
+        ignoreRulesService.getCompiled(this.network.user_id, this.network.id),
+        {
+          nick,
+          userhost: buildUserhost(event),
+          target: inChannel ? sentTo : nick,
+          text: String(event.message ?? params[1] ?? ''),
+          type: 'ctcp',
+          isDm: !inChannel,
+        },
+      ).hide;
+    } catch (e) {
+      console.warn('[irc] ignore check failed:', (e as Error)?.message || e);
+      return false;
     }
   }
 

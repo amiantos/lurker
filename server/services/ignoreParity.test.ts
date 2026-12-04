@@ -53,10 +53,14 @@ describe('irssi examples that map cleanly', () => {
     expect(run('* JOINS', { type: 'message', text: 'hi' }).verdict.hide).toBe(false);
   });
 
-  it('/IGNORE * CTCPS — CTCPS is a no-op (Lurker surfaces no CTCP type)', () => {
+  it('/IGNORE * CTCPS — covers CTCP, which is no row a client shows (#430)', () => {
     const { parsed, verdict } = run('* CTCPS', { type: 'message', text: 'hi' });
     expect(parsed.levels).toEqual(['CTCPS']);
     expect(verdict.hide).toBe(false);
+    // What the server asks before it answers a sender on its own.
+    expect(run('* CTCPS', { type: 'ctcp' }).verdict.hide).toBe(true);
+    expect(run('* ALL', { type: 'ctcp' }).verdict.hide).toBe(true);
+    expect(run('* MSGS', { type: 'ctcp' }).verdict.hide).toBe(false);
   });
 
   it('/IGNORE #irssi ALL -PUBLIC -ACTIONS — subtractive levels, channel-scoped', () => {
