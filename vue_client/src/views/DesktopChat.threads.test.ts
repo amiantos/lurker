@@ -116,6 +116,19 @@ describe('DesktopChat — thread panel', () => {
     expect(w.find('.members').exists()).toBe(true);
   });
 
+  it('colours the Activity bell while a highlight waits in another buffer (#1529)', async () => {
+    const w = await mountAt('/buffer/9');
+    const bell = w.find('.sidebar .link.activity');
+    expect(bell.exists()).toBe(true);
+    expect(bell.classes()).not.toContain('highlighted');
+    expect(bell.attributes('title')).toBe('Activity');
+
+    useBuffersStore().ensure(1, '#elsewhere', 10).highlighted = 2;
+    await w.vm.$nextTick();
+    expect(bell.classes()).toContain('highlighted');
+    expect(bell.attributes('title')).toBe('Activity — 2 highlights');
+  });
+
   it('badges the Threads button while a thread here holds an unread highlight', async () => {
     const w = await mountAt('/buffer/9');
     const btn = w.find('.threads-btn');

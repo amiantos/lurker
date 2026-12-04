@@ -58,7 +58,12 @@
         <button class="link" @click="openSearch(false)" title="Search messages">
           <SearchIcon />
         </button>
-        <button class="link" @click="openHighlights(false)" title="Activity">
+        <button
+          class="link activity"
+          :class="{ highlighted: hlChip.show.value }"
+          :title="hlChip.activityTitle.value"
+          @click="openHighlights(false)"
+        >
           <BellIcon />
         </button>
         <button class="link" @click="showBookmarks = true" title="Saved messages">
@@ -981,6 +986,12 @@ useChatBootstrap({ onJump: onJumpToMessage });
 .sidebar .link.is-active,
 .sidebar .link:hover {
   color: var(--buffer-header);
+}
+/* The Activity bell while a highlight waits in some buffer (#1529): the
+   colour its row has in the list, held under the pointer too. */
+.sidebar .link.highlighted,
+.sidebar .link.highlighted:hover {
+  color: var(--buffer-highlight);
 }
 /* Disabled topic-bar link (e.g. Join channel while the network is disconnected):
    dimmed and non-interactive, and it must not brighten on hover. */

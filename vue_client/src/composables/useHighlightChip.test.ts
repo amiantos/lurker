@@ -50,6 +50,19 @@ describe('useHighlightChip', () => {
     expect(chip.show.value).toBe(true);
   });
 
+  it('titles the Activity button with the count, and plainly without one (#1529)', async () => {
+    const { useHighlightChip, totalRef, displayRef } = await load(0);
+    const chip = useHighlightChip();
+    expect(chip.activityTitle.value).toBe('Activity');
+    totalRef.value = 1;
+    expect(chip.activityTitle.value).toBe('Activity — 1 highlight');
+    totalRef.value = 3;
+    expect(chip.activityTitle.value).toBe('Activity — 3 highlights');
+    // The same `off` gate as the chip.
+    displayRef.value = 'off';
+    expect(chip.activityTitle.value).toBe('Activity');
+  });
+
   it('shows in every unread_display mode except off', async () => {
     const { useHighlightChip, displayRef } = await load(4);
     const chip = useHighlightChip();

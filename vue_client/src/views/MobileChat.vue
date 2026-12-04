@@ -16,7 +16,12 @@
         <button class="icon" title="Search messages" @click="openSearch(false)">
           <SearchIcon />
         </button>
-        <button class="icon" title="Activity" @click="openHighlights(false)">
+        <button
+          class="icon activity"
+          :class="{ highlighted: hlChip.show.value }"
+          :title="hlChip.activityTitle.value"
+          @click="openHighlights(false)"
+        >
           <BellIcon />
         </button>
         <button class="icon" title="Saved messages" @click="showBookmarks = true">
@@ -715,6 +720,12 @@ useChatBootstrap({ onJump: onJumpToMessage });
 .screen.list .icon.pending,
 .screen.list .icon.pending:hover {
   color: var(--warn);
+}
+/* The Activity bell while a highlight waits in some buffer (#1529): the
+   colour its row has in the list, held under the pointer too. */
+.screen.list .icon.highlighted,
+.screen.list .icon.highlighted:hover {
+  color: var(--buffer-highlight);
 }
 .logo {
   color: var(--accent);
