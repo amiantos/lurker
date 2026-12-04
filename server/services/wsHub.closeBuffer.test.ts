@@ -97,6 +97,11 @@ function partsSent(nick: string): string[] {
  * bare assertion right after a synchronous close is not, since the write it is
  * denying would still be in flight.
  */
+async function probe(conn: { raw(line: string): void }, nick: string, tag: string) {
+  conn.raw(`PING :${tag}`);
+  await until(() => sentTo(nick).some((line) => line.includes(tag)), 5000, `probe ${tag}`);
+}
+
 /**
  * A close that found its channel's JOIN unanswered sends nothing (#971): the
  * PART is the echo's to send. Shows the wire is quiet, then lets the held JOIN
@@ -109,11 +114,6 @@ async function echoThenPart(conn: { raw(line: string): void }, nick: string, hel
   ircd.hold = null;
   ircd.feed(nick, heldJoin);
   await until(() => partsSent(nick).length > before, 5000, 'PART sent at the echo');
-}
-
-async function probe(conn: { raw(line: string): void }, nick: string, tag: string) {
-  conn.raw(`PING :${tag}`);
-  await until(() => sentTo(nick).some((line) => line.includes(tag)), 5000, `probe ${tag}`);
 }
 
 describe('closeBuffer parts only a channel we are on', () => {
@@ -849,20 +849,68 @@ describe('a close that beats its own JOIN echo stays closed (#971)', () => {
     done();
   });
 
-  it('a cancellation does not outlive its time limit', async () => {
-    // A JOIN the server never answered, then a join much later that is not
-    // its echo. Nothing ends the first JOIN, so the limit does.
-    const { network, conn, events, done } = await joinInFlight('dismissstale', '#stale');
-    conn.joinCancelTtlMs = -1;
-    const before = partsSent('dismissstale').length;
+  it('a buffer opened again before the echo keeps its join', async () => {
+    // Opening it again is the newer word, and the echo may be minutes late
+    // behind a bouncer whose network is down, so nothing else takes a close
+    // back: no time limit does.
+    const { network, conn, events, done } = await joinInFlight('dismissreopen', '#reopen');
+    const before = partsSent('dismissreopen').length;
 
-    closeBuffer(userId, network.id, '#stale');
+    closeBuffer(userId, network.id, '#reopen');
+    ensureOpen(userId, network.id, '#reopen', { kind: 'channel' });
     ircd.hold = null;
-    ircd.feed('dismissstale', 'JOIN #stale');
-    await until(() => events.includes('channel-joined #stale'), 5000, 'joined');
-    await probe(conn, 'dismissstale', 'staleprobe');
+    ircd.feed('dismissreopen', 'JOIN #reopen');
+    await until(() => events.includes('channel-joined #reopen'), 5000, 'joined');
+    await probe(conn, 'dismissreopen', 'reopenprobe');
 
-    expect(partsSent('dismissstale')).toHaveLength(before);
+    expect(partsSent('dismissreopen')).toHaveLength(before);
+    expect(conn.isChannelJoined('#reopen')).toBe(true);
+    done();
+  });
+
+  it('a line the channel delivers before the PART lands reopens nothing', async () => {
+    // We are in the channel from the JOIN's echo until the server reads the
+    // PART, and a persisted message is otherwise a reason to reopen a closed
+    // buffer.
+    const { network, conn, events, done } = await joinInFlight('dismissline', '#busy');
+    const whos = () => sentTo('dismissline').filter((l) => l.startsWith('WHO #busy')).length;
+    const whosBefore = whos();
+
+    closeBuffer(userId, network.id, '#busy');
+    await probe(conn, 'dismissline', 'dismissline-quiet');
+    ircd.hold = (cmd) => cmd === 'PART'; // still a member, as far as the server knows
+    ircd.feed('dismissline', 'JOIN #busy');
+    await until(() => partsSent('dismissline').at(-1) === 'PART #busy', 5000, 'PART sent');
+    ircd.inject('dismissline', ':bob!b@host PRIVMSG #busy :still talking');
+    await until(() => events.includes('message #busy'), 5000, 'line delivered');
+    await probe(conn, 'dismissline', 'busyprobe');
+
+    expect(getState(userId, network.id, '#busy')).toBe('closed');
+    // Nor a nicklist sync for a channel we are leaving.
+    expect(whos()).toBe(whosBefore);
+    done();
+  });
+
+  it('a PART sent after the close stands in for the one the echo would send', async () => {
+    // An attached client parting, or a typed /part, between the close and the
+    // echo. One PART on the wire, and still no reopen.
+    const { network, events, done } = await joinInFlight('dismisspart', '#twice');
+    const before = partsSent('dismisspart').length;
+
+    closeBuffer(userId, network.id, '#twice');
+    ircd.hold = (cmd) => cmd === 'JOIN' || cmd === 'PART';
+    ircManager.partChannel(userId, network.id, '#twice');
+    await until(() => partsSent('dismisspart').length > before, 5000, 'PART sent');
+    ircd.hold = null;
+    ircd.feed('dismisspart', 'JOIN #twice');
+    ircd.feed('dismisspart', 'PART #twice');
+    await until(() => events.includes('channel-parted #twice'), 5000, 'PART echoed');
+
+    // The one we sent, and the same line fed to the ircd as its answer.
+    expect(partsSent('dismisspart')).toHaveLength(before + 2);
+    expect(events).not.toContain('channel-joined #twice');
+    expect(getState(userId, network.id, '#twice')).toBe('closed');
+    expect(isAutojoin(userId, network.id, '#twice')).toBe(false);
     done();
   });
 });

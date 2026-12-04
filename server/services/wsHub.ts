@@ -2739,7 +2739,15 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
         // first line to a DM with no row lands here too: the insert mints that
         // row closed (resolveOrMintForInsert), so first contact can't open one.
         const senderIgnored = reopens && !selfJoin && senderHidden(eventUserId, decorated);
-        if (!reopens || senderIgnored) return;
+        // Nor can a line from a channel we are leaving: between our PART and
+        // its echo the channel goes on delivering, and the close that sent the
+        // PART is the newer word (#971).
+        const leaving =
+          reopens &&
+          !selfJoin &&
+          isChannelTarget(target) &&
+          !!ircManager.getConnection(eventUserId, decorated.networkId)?.isLeaving(target);
+        if (!reopens || senderIgnored || leaving) return;
         reopenBufferRow(eventUserId, decorated.networkId, target);
         fanOut(eventUserId, {
           kind: 'buffer-reopened',
