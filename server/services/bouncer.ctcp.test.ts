@@ -357,6 +357,39 @@ describe('who answers a CTCP request', () => {
   });
 });
 
+describe('a sender the user ignores (#430)', () => {
+  it('reaches no attached client, whether Lurker has an answer for the type or not', async () => {
+    const acct = await seedAccount();
+    const [net] = acct.nets;
+    const c = await attach(acct, 'neta');
+    const p = await peer();
+    const ignoreRulesService = (await import('./ignoreRulesService.js')).default;
+    ignoreRulesService.add(acct.userId, net.networkId, {
+      mask: p.nick,
+      channels: null,
+      pattern: null,
+      patternKind: 'substr',
+      levels: ['CTCPS'],
+      isExcept: false,
+      expiresAt: null,
+    });
+
+    ask(p, net, 'VERSION');
+    ask(p, net, 'USERINFO');
+    await settle(p, net, acct, [c]);
+
+    expect(requests(c)).toEqual([]);
+    expect(replies(p)).toEqual([]);
+    expect(statusLines(acct, net)).toEqual([]);
+
+    // Anyone else's still does.
+    const other = await peer();
+    ask(other, net, 'USERINFO');
+    await settle(other, net, acct, [c]);
+    expect(requests(c)).toEqual(['USERINFO']);
+  });
+});
+
 describe('a changed CTCP setting keeps its type Lurker’s', () => {
   it('answers VERSION with the changed reply, sends the client only the other types, and adds no "via"', async () => {
     const acct = await seedAccount();

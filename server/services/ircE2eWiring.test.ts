@@ -21,6 +21,7 @@ import * as keyring from '../db/e2e.js';
 import { createUser } from '../db/users.js';
 import { createNetwork } from '../db/networks.js';
 import { splitAction, splitSay } from './messageSplit.js';
+import ignoreRulesService from './ignoreRulesService.js';
 
 const CTCP = '';
 const WIRE = '+RPE2E01';
@@ -878,5 +879,189 @@ describe('handshake NOTICE pacing (#1149)', () => {
       conn.dispose();
       vi.useRealTimers();
     }
+  });
+});
+
+describe('an ignored sender draws no handshake (#430)', () => {
+  function ignore(mask: string, levels: string[], isExcept = false): void {
+    ignoreRulesService.add(1, 1, {
+      mask,
+      channels: null,
+      pattern: null,
+      patternKind: 'substr',
+      levels,
+      isExcept,
+      expiresAt: null,
+    });
+  }
+
+  function clearIgnores(): void {
+    for (const rule of ignoreRulesService.list(1, 1)) ignoreRulesService.removeById(1, 1, rule.id);
+  }
+
+  beforeAll(() => {
+    e2eManager.setChannelConfig(1, 1, '#ig', true, 'auto-accept');
+  });
+  afterEach(() => {
+    clearIgnores();
+    vi.restoreAllMocks();
+  });
+
+  function undecryptable(nick: string) {
+    return {
+      nick,
+      ident: nick,
+      hostname: 'h',
+      target: '#ig',
+      type: 'privmsg',
+      message: `${WIRE} 00112233aabbccdd 0 1/1 nonce:ct`,
+    };
+  }
+
+  it('no KEYREQ and no hint for an encrypted line we cannot read', () => {
+    const conn = makeConn();
+    const publishEphemeral = vi.fn<(event: unknown) => void>();
+    const notice = vi.fn<(target: string, text: string) => void>();
+    conn.publish = vi.fn<(event: unknown) => void>();
+    conn.publishEphemeral = publishEphemeral;
+    captureNotices(conn, notice);
+    vi.spyOn(e2eManager, 'decryptIncoming').mockReturnValue({ kind: 'missing-key' });
+    ignore('igpest', ['ALL']);
+
+    conn.client.emit('message', undecryptable('igpest'));
+
+    expect(notice).not.toHaveBeenCalled();
+    expect(publishEphemeral).not.toHaveBeenCalled();
+    expect(conn.publish).not.toHaveBeenCalled(); // and still never the ciphertext
+  });
+
+  it('the same line from anyone else still starts one', () => {
+    const conn = makeConn();
+    const notice = vi.fn<(target: string, text: string) => void>();
+    conn.publish = vi.fn<(event: unknown) => void>();
+    conn.publishEphemeral = vi.fn<(event: unknown) => void>();
+    captureNotices(conn, notice);
+    vi.spyOn(e2eManager, 'decryptIncoming').mockReturnValue({ kind: 'missing-key' });
+    ignore('igpest', ['ALL']);
+
+    conn.client.emit('message', undecryptable('igfriend'));
+
+    expect(notice).toHaveBeenCalled();
+    expect(notice.mock.calls[0][0]).toBe('igfriend');
+  });
+
+  it('a CTCPS ignore stops the KEYREQ and leaves the hint, which says how to ask by hand', () => {
+    const conn = makeConn();
+    const publishEphemeral = vi.fn<(event: unknown) => void>();
+    const notice = vi.fn<(target: string, text: string) => void>();
+    conn.publish = vi.fn<(event: unknown) => void>();
+    conn.publishEphemeral = publishEphemeral;
+    captureNotices(conn, notice);
+    vi.spyOn(e2eManager, 'decryptIncoming').mockReturnValue({ kind: 'missing-key' });
+    ignore('*', ['CTCPS']);
+
+    conn.client.emit('message', undecryptable('igquiet'));
+
+    expect(notice).not.toHaveBeenCalled();
+    expect(publishEphemeral.mock.calls[0][0]).toMatchObject({
+      type: 'e2e',
+      text: expect.stringContaining('/e2e handshake igquiet'),
+    });
+  });
+
+  it('an ignore of their channel messages hides the hint, and the session still gets set up', () => {
+    // PUBLIC is about what the user sees. It says nothing of what Lurker
+    // sends, so the KEYREQ goes, without a word in the channel.
+    const conn = makeConn();
+    const publishEphemeral = vi.fn<(event: unknown) => void>();
+    const notice = vi.fn<(target: string, text: string) => void>();
+    conn.publish = vi.fn<(event: unknown) => void>();
+    conn.publishEphemeral = publishEphemeral;
+    captureNotices(conn, notice);
+    vi.spyOn(e2eManager, 'decryptIncoming').mockReturnValue({ kind: 'missing-key' });
+    ignore('igpublic', ['PUBLIC']);
+
+    conn.client.emit('message', undecryptable('igpublic'));
+
+    expect(notice).toHaveBeenCalled();
+    expect(notice.mock.calls[0][1]).toContain('RPEE2E KEYREQ');
+    expect(publishEphemeral).not.toHaveBeenCalled();
+  });
+
+  it('their KEYREQ gets no KEYRSP and raises no notice', () => {
+    const conn = makeConn();
+    const notice = vi.fn<(target: string, text: string) => void>();
+    const publishEphemeral = vi.fn<(event: unknown) => void>();
+    captureNotices(conn, notice);
+    conn.publishEphemeral = publishEphemeral;
+    const body = e2eManager.buildKeyReq(2, 2, '#ig');
+    expect(body).toBeTruthy();
+    const keyReq = { nick: 'bob', ident: 'b', hostname: 'h', type: 'RPEE2E', message: body };
+    ignore('bob', ['CTCPS']);
+
+    conn.client.emit('ctcp response', keyReq);
+
+    expect(notice).not.toHaveBeenCalled();
+    expect(publishEphemeral).not.toHaveBeenCalled();
+
+    // The rule gone, the same request is answered: it was the ignore, not the
+    // request, that kept us quiet.
+    clearIgnores();
+    conn.client.emit('ctcp response', keyReq);
+    expect(notice).toHaveBeenCalled();
+    expect(notice.mock.calls[0][1]).toContain('RPEE2E KEYRSP');
+  });
+
+  it('a rule scoped to the channel covers a KEYREQ about it, though it comes to our nick', () => {
+    const conn = makeConn();
+    const notice = vi.fn<(target: string, text: string) => void>();
+    captureNotices(conn, notice);
+    conn.publishEphemeral = vi.fn<(event: unknown) => void>();
+    const body = e2eManager.buildKeyReq(2, 2, '#ig');
+    ignoreRulesService.add(1, 1, {
+      mask: 'bob',
+      channels: ['#ig'],
+      pattern: null,
+      patternKind: 'substr',
+      levels: ['ALL'],
+      isExcept: false,
+      expiresAt: null,
+    });
+
+    conn.client.emit('ctcp response', {
+      nick: 'bob',
+      ident: 'b',
+      hostname: 'h',
+      target: 'alice',
+      type: 'RPEE2E',
+      message: body,
+    });
+
+    expect(notice).not.toHaveBeenCalled();
+  });
+
+  it('the answer to a handshake the user started still gets through', () => {
+    // Only a KEYREQ is turned away. A real KEYRSP, built by bob in answer to
+    // alice's own KEYREQ, reaches the manager under an ALL ignore of bob.
+    const conn = makeConn();
+    conn.publishEphemeral = vi.fn<(event: unknown) => void>();
+    captureNotices(conn, vi.fn<(target: string, text: string) => void>());
+    e2eManager.setChannelConfig(2, 2, '#ig', true, 'auto-accept');
+    const keyReq = e2eManager.buildKeyReq(1, 1, '#ig');
+    const answer = e2eManager.handleHandshakeBody(2, 2, 'a@h', 'alice', keyReq as string);
+    const keyRsp = answer?.replies[0];
+    expect(keyRsp).toContain('KEYRSP');
+    const handled = vi.spyOn(e2eManager, 'handleHandshakeBody');
+    ignore('bob', ['ALL']);
+
+    conn.client.emit('ctcp response', {
+      nick: 'bob',
+      ident: 'b',
+      hostname: 'h',
+      type: 'RPEE2E',
+      message: keyRsp,
+    });
+
+    expect(handled).toHaveBeenCalledTimes(1);
   });
 });

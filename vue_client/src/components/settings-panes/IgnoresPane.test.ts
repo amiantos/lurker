@@ -77,6 +77,13 @@ describe('IgnoresPane — the ALL chip and the NOHIGHLIGHT-only rule (#775)', ()
     await wrapper.find('.add-row button').trigger('click');
   });
 
+  it('offers CTCPS, which stops automatic replies (#430)', async () => {
+    await setMask(wrapper, 'bob');
+    await chip(wrapper, 'CTCPS').trigger('click');
+    await submit(wrapper);
+    expect(sentRule()?.levels).toEqual(['CTCPS']);
+  });
+
   it('starts on ALL, which is what an unqualified /ignore means', async () => {
     await setMask(wrapper, 'bob');
     await submit(wrapper);
