@@ -969,7 +969,9 @@ describe('an ignored sender draws no handshake (#430)', () => {
     });
   });
 
-  it('an ignore of their channel messages hides the line, hint and all', () => {
+  it('an ignore of their channel messages hides the hint, and the session still gets set up', () => {
+    // PUBLIC is about what the user sees. It says nothing of what Lurker
+    // sends, so the KEYREQ goes, without a word in the channel.
     const conn = makeConn();
     const publishEphemeral = vi.fn<(event: unknown) => void>();
     const notice = vi.fn<(target: string, text: string) => void>();
@@ -981,7 +983,8 @@ describe('an ignored sender draws no handshake (#430)', () => {
 
     conn.client.emit('message', undecryptable('igpublic'));
 
-    expect(notice).not.toHaveBeenCalled();
+    expect(notice).toHaveBeenCalled();
+    expect(notice.mock.calls[0][1]).toContain('RPEE2E KEYREQ');
     expect(publishEphemeral).not.toHaveBeenCalled();
   });
 
@@ -1038,25 +1041,27 @@ describe('an ignored sender draws no handshake (#430)', () => {
   });
 
   it('the answer to a handshake the user started still gets through', () => {
-    // Only a KEYREQ is turned away. Anything else from them reaches the
-    // manager: a KEYRSP answers us, and a REKEY draws nothing and keeps the
-    // session readable for when the ignore ends.
+    // Only a KEYREQ is turned away. A real KEYRSP, built by bob in answer to
+    // alice's own KEYREQ, reaches the manager under an ALL ignore of bob.
     const conn = makeConn();
     conn.publishEphemeral = vi.fn<(event: unknown) => void>();
     captureNotices(conn, vi.fn<(target: string, text: string) => void>());
-    const handled = vi.spyOn(e2eManager, 'handleHandshakeBody').mockReturnValue(null);
+    e2eManager.setChannelConfig(2, 2, '#ig', true, 'auto-accept');
+    const keyReq = e2eManager.buildKeyReq(1, 1, '#ig');
+    const answer = e2eManager.handleHandshakeBody(2, 2, 'a@h', 'alice', keyReq as string);
+    const keyRsp = answer?.replies[0];
+    expect(keyRsp).toContain('KEYRSP');
+    const handled = vi.spyOn(e2eManager, 'handleHandshakeBody');
     ignore('bob', ['ALL']);
 
-    for (const kind of ['KEYRSP', 'REKEY']) {
-      conn.client.emit('ctcp response', {
-        nick: 'bob',
-        ident: 'b',
-        hostname: 'h',
-        type: 'RPEE2E',
-        message: `RPEE2E ${kind} v=1 c=#ig`,
-      });
-    }
+    conn.client.emit('ctcp response', {
+      nick: 'bob',
+      ident: 'b',
+      hostname: 'h',
+      type: 'RPEE2E',
+      message: keyRsp,
+    });
 
-    expect(handled).toHaveBeenCalledTimes(2);
+    expect(handled).toHaveBeenCalledTimes(1);
   });
 });

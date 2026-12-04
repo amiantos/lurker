@@ -1170,6 +1170,25 @@ describe('an ignored sender draws nothing automatic (#430)', () => {
     expect(ctcpResponse).toHaveBeenCalledTimes(1);
   });
 
+  it('an -except for a channel covers a CTCP to its voiced', () => {
+    // `+#room` is #room with a STATUSMSG prefix, not a channel of that name.
+    const { conn, ctcpResponse } = harness();
+    ignore('*', ['CTCPS']);
+    ignoreRulesService.add(1, 1, {
+      mask: '*',
+      channels: ['#room'],
+      pattern: null,
+      patternKind: 'substr',
+      levels: ['CTCPS'],
+      isExcept: true,
+      expiresAt: null,
+    });
+
+    conn.client.emit('ctcp request', probe('voiced9', '+#room'));
+
+    expect(ctcpResponse).toHaveBeenCalledWith('voiced9', 'VERSION', DEFAULT_VERSION_REPLY);
+  });
+
   it('no line for a CTCP reply nobody asked them for', () => {
     const { conn, ctcpLines } = harness();
     ignore('pest8', ['ALL']);

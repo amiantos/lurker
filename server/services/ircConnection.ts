@@ -1412,6 +1412,12 @@ export class IrcConnection {
   // client's relay reads it, and cleared with replyOwner. Null for any other
   // line and outside a line's handlers.
   ctcpAnswerer: CtcpAnswerer | null;
+  // The server line being handled is a CTCP request from a sender the user
+  // ignores (#430), of a type Lurker has no answer for (FINGER, say), so
+  // ctcpAnswerer says nothing about it. The bouncer's relay reads this and
+  // keeps the request from the attached clients, which would answer it. Set and
+  // cleared with ctcpAnswerer.
+  ctcpFromIgnored = false;
   // The command of the server line being handled, for a handler whose event
   // doesn't say which line raised it. Set in the raw listener and cleared with
   // replyOwner; null outside a line's handlers. A batch's lines run when the
@@ -2353,6 +2359,7 @@ export class IrcConnection {
         this.lineKept = false;
         this.replyOwner = null;
         this.ctcpAnswerer = null;
+        this.ctcpFromIgnored = false;
         this.lineCommand = null;
         this.lineServerError = null;
       });
@@ -2384,6 +2391,7 @@ export class IrcConnection {
       // Who answers a CTCP request, before any bouncer client's relay passes it
       // on (see ctcpAnswerer).
       this.ctcpAnswerer = rawCommand === 'PRIVMSG' && msg ? this.ctcpAnswererForLine(msg) : null;
+      this.ctcpFromIgnored = rawCommand === 'PRIVMSG' && !!msg && this.ctcpLineFromIgnored(msg);
       // A batch's lines reach their handlers only when it ends, after the
       // microtask, so a batched request's decision waits for its handler.
       const batchRef = (msg?.tags as Record<string, string> | undefined)?.batch;
@@ -3928,30 +3936,25 @@ export class IrcConnection {
           // sides turn it on, with no manual /e2e handshake. The KEYREQ goes back
           // to the sender's nick as a CTCP NOTICE.
           //
-          // A line the user's ignores would have hidden gets neither that nor a
-          // hint (#430): it is judged as the channel message it is. They did
-          // speak, though.
-          if (
-            eventNick &&
+          // Two questions for a sender the user ignores (#430). The KEYREQ is
+          // something we send them, so CTCPS or ALL stops it. The hint is about
+          // a channel line of theirs, so it shows only if that line would have.
+          const noKeyReq = !!eventNick && this.ctcpSenderIgnored(eventNick, event);
+          const lineHidden =
+            !!eventNick &&
             this.ignoreHides(eventNick, event, {
               target: eventTarget as string,
               text: eventMessage,
               type: 'message',
               isDm: false,
-            })
-          ) {
-            this.markPeerEvent(eventNick, 'online');
-            return;
-          }
+            });
           let handshaking = false;
           if (
             outcome.kind === 'missing-key' &&
             handle &&
             eventNick &&
-            e2eManager.wouldAutoHandshake(this.network.user_id, this.network.id, handle) &&
-            // A CTCPS ignore stops the KEYREQ alone, and the hint then says
-            // how to ask by hand.
-            !this.ctcpSenderIgnored(eventNick, event)
+            !noKeyReq &&
+            e2eManager.wouldAutoHandshake(this.network.user_id, this.network.id, handle)
           ) {
             // Built when it goes (#1149): the outgoing limiter is charged and
             // the pending secret created then, not while it waits its turn.
@@ -3962,19 +3965,38 @@ export class IrcConnection {
               eventNick,
               'KEYREQ',
               ctx,
+              // Asked again as it goes: an ignore added while it waited counts.
               () =>
-                e2eManager.autoHandshakeBody(this.network.user_id, this.network.id, ctx, handle),
+                this.ctcpSenderIgnored(peer, event)
+                  ? null
+                  : e2eManager.autoHandshakeBody(
+                      this.network.user_id,
+                      this.network.id,
+                      ctx,
+                      handle,
+                    ),
               // To the nick the peer has when it goes, or the one they spoke
               // as when the member list can't say (right after a restore).
               () => this.nickForHandle(channel, handle),
               // "Establishing…" was said at once, as before the queue. If no
               // KEYREQ goes after all (the limiter charged meanwhile, the peer
               // revoked, dropped with the socket), the manual hint instead.
-              () => this.surfaceE2eDecryptIssue(channel, peer, 'missing-key', false, true),
+              () => {
+                if (!lineHidden) {
+                  this.surfaceE2eDecryptIssue(channel, peer, 'missing-key', false, true);
+                }
+              },
             );
             handshaking = true;
           }
-          this.surfaceE2eDecryptIssue(eventTarget as string, eventNick, outcome.kind, handshaking);
+          if (!lineHidden) {
+            this.surfaceE2eDecryptIssue(
+              eventTarget as string,
+              eventNick,
+              outcome.kind,
+              handshaking,
+            );
+          }
           if (eventNick && !replay) this.markPeerEvent(eventNick, 'online');
           return;
         }
@@ -4122,12 +4144,8 @@ export class IrcConnection {
       } catch (_) {
         /* the manager reports a malformed one */
       }
-      if (
-        asked?.kind === 'KEYREQ' &&
-        this.ctcpSenderIgnored(senderNick, event, asked.msg.channel)
-      ) {
-        return;
-      }
+      const ignored = !!asked && this.ctcpSenderIgnored(senderNick, event, asked.msg.channel);
+      if (ignored && asked?.kind === 'KEYREQ') return;
       const outcome = e2eManager.handleHandshakeBody(
         this.network.user_id,
         this.network.id,
@@ -4142,7 +4160,11 @@ export class IrcConnection {
       );
       if (!outcome) return; // not an RPEE2E message after all
       for (const reply of outcome.replies) this.sendHandshakeReply(senderNick, reply);
-      if (outcome.notice) this.surfaceE2eNotice(outcome.notice, outcome.channel);
+      // Their REKEY is taken in, quietly: a notice about it is theirs to raise
+      // at will. A KEYRSP's is about a handshake the user asked for.
+      if (outcome.notice && !(ignored && asked?.kind === 'REKEY')) {
+        this.surfaceE2eNotice(outcome.notice, outcome.channel);
+      }
     });
 
     // Inbound CTCP request (a peer probed us over PRIVMSG, e.g. VERSION/PING).
@@ -10334,6 +10356,17 @@ export class IrcConnection {
     return this.ctcpAnswererFor(ctcp.type, msg);
   }
 
+  // Whether a server line is a CTCP request from a sender the user ignores
+  // (ctcpFromIgnored). Not an ACTION, which is a message, nor DCC, which has
+  // its own rule (dccSenderIgnored).
+  private ctcpLineFromIgnored(msg: { nick?: string; params?: string[] }): boolean {
+    const ctcp = ctcpInText(String(msg.params?.[1] ?? ''));
+    if (!ctcp?.type || !msg.nick || this.isSelfNick(msg.nick)) return false;
+    const type = ctcp.type.toUpperCase();
+    if (type === 'ACTION' || type === 'DCC') return false;
+    return this.ctcpSenderIgnored(msg.nick, msg);
+  }
+
   // Who answers a CTCP request of `type` from this peer (#932), or null for a
   // type Lurker has no answer for. One side answers, as in ZNC
   // (IRCSock.cpp:550):
@@ -11130,18 +11163,16 @@ export class IrcConnection {
     let text = String(event.message ?? params[1] ?? '');
     if (text.startsWith('\x01')) text = text.slice(1);
     if (text.endsWith('\x01')) text = text.slice(0, -1);
-    const channels = channelReadings(to);
-    if (channels.length === 0) {
-      return this.ignoreHides(nick, event, {
-        target: nick,
-        text,
-        type: 'ctcp-request',
-        isDm: true,
-      });
-    }
-    return channels.some((channel) =>
-      this.ignoreHides(nick, event, { target: channel, text, type: 'ctcp-request', isDm: false }),
-    );
+    // The innermost reading: `+#room` is #room's voiced, and one verdict has
+    // to stand for it. Any reading would let a rule for the unlikely channel
+    // `+#room` override an -except written for #room.
+    const channel = channelReadings(to).at(-1);
+    return this.ignoreHides(nick, event, {
+      target: channel ?? nick,
+      text,
+      type: 'ctcp-request',
+      isDm: !channel,
+    });
   }
 
   // The user's ignore verdict for something from `nick` that is no stored row.
