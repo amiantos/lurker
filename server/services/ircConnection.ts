@@ -1368,6 +1368,8 @@ export class IrcConnection {
   // services answer later. Joined again when the network says we are logged
   // in (rejoinAfterLogin). Each channel once per socket (`loginRejoined`), so
   // a network that keeps refusing is asked twice and no more.
+  // Our own user mode +r stands, on a network that says "registered" that way.
+  private registeredByMode = false;
   private joinsAwaitingLogin = new Map<string, string>();
   private loginRejoined = new Set<string>();
   // A password the user just gave NickServ by hand, and the buffer to answer
@@ -4874,13 +4876,16 @@ export class IrcConnection {
             // nothing else (DALnet). Where account-notify is on, the ACCOUNT
             // says it, and +r can mean other things (#917).
             if (letter === 'r' && !this.capEnabled('account-notify')) {
-              // The network's word that we are identified, as a 900 is: what
-              // it refuses from here on is its answer, not the race.
-              this.identifiedToServices = true;
+              // Enough to try the waiting channels and to stop keeping new
+              // ones. Not identifiedToServices: +r is not everywhere a login,
+              // and that flag lets a 473 end an autojoin for good.
+              this.registeredByMode = true;
               this.rejoinAfterLogin();
             }
           } else if (sign === '-' && this.userModes.delete(letter)) {
             changed = true;
+            // Logged out, or renamed: the next +r is a login of its own.
+            if (letter === 'r') this.registeredByMode = false;
           }
           if (this.takePendingUserMode(sign, letter)) confirmed += sign + letter;
         }
@@ -8293,6 +8298,7 @@ export class IrcConnection {
     // The next socket identifies for itself. Left set, a rejoin refused before
     // its login would be taken for durable, and not kept for a retry (#917).
     this.identifiedToServices = false;
+    this.registeredByMode = false;
     this.joinsAwaitingLogin.clear();
     this.loginRejoined.clear();
   }
@@ -8306,7 +8312,7 @@ export class IrcConnection {
   // sent as PASS, or typed to NickServ by hand, logs in as well, and a channel
   // kept for a login that never comes costs nothing.
   private noteJoinRefusedBeforeLogin(name: string): void {
-    if (this.identifiedToServices) return;
+    if (this.identifiedToServices || this.registeredByMode) return;
     if (!isChannelTarget(name) || this.isChannelJoined(name)) return;
     const folded = foldTargetFor(this.network.id, name);
     if (this.loginRejoined.has(folded)) return;

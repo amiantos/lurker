@@ -115,6 +115,19 @@ describe('an autojoin refused before the login (#917)', () => {
     }
   });
 
+  it('is joined again on our own ACCOUNT, from a network that sends no 900', async () => {
+    const { conn, nick, joins, raw } = await connect(['#reg']);
+    try {
+      raw(`477 ${nick} #reg :You need a registered nick to join that channel.`);
+      ircd.sendRaw(nick, `:${nick}!u@h ACCOUNT acct`);
+      await until(() => joins.length === 1, 5000, 'rejoin sent');
+      expect(joins).toEqual(['#reg']);
+    } finally {
+      ircd.hold = null;
+      conn.dispose();
+    }
+  });
+
   it('is joined again on the next socket too, which logs in for itself', async () => {
     const { conn, nick, joins, raw } = await connect(['#reg']);
     try {
@@ -139,20 +152,32 @@ describe('an autojoin refused before the login (#917)', () => {
   }, 30000);
 
   it('is joined again on our own MODE +r, where that is all the network says', async () => {
-    const { conn, nick, joins, raw, settle } = await connect(['#reg'], undefined, plainIrcd);
+    const { conn, nick, joins, raw, settle } = await connect(
+      ['#reg', '#also', '#third'],
+      undefined,
+      plainIrcd,
+    );
     try {
       raw(`477 ${nick} #reg :You need a registered nick to join that channel.`);
       plainIrcd.sendRaw(nick, `:${nick}!u@h MODE ${nick} :+r`);
       await until(() => joins.length === 1, 5000, 'rejoin sent');
       expect(joins).toEqual(['#reg']);
 
-      // Refused again, and services set +r again (a nick change and back):
-      // each channel is asked once a socket.
-      raw(`477 ${nick} #reg :You need a registered nick to join that channel.`);
+      // +r taken away and given back (a nick change and back). A channel
+      // refused in between is joined on the next +r; one already asked for on
+      // this socket is not asked for again.
       plainIrcd.sendRaw(nick, `:${nick}!u@h MODE ${nick} :-r`);
+      raw(`477 ${nick} #reg :You need a registered nick to join that channel.`);
+      raw(`477 ${nick} #also :You need a registered nick to join that channel.`);
+      plainIrcd.sendRaw(nick, `:${nick}!u@h MODE ${nick} :+r`);
+      await until(() => joins.length === 2, 5000, 'second rejoin sent');
+      expect(joins).toEqual(['#reg', '#also']);
+
+      // While +r stands, a refusal is the network's answer.
+      raw(`477 ${nick} #third :You need a registered nick to join that channel.`);
       plainIrcd.sendRaw(nick, `:${nick}!u@h MODE ${nick} :+r`);
       await settle();
-      expect(joins).toEqual(['#reg']);
+      expect(joins).toEqual(['#reg', '#also']);
     } finally {
       plainIrcd.hold = null;
       conn.dispose();
