@@ -4267,12 +4267,13 @@ export class IrcConnection {
         // this is where the close's PART goes: we are in the channel only now.
         // Out of the map first, as the restore's late PART does it, so the
         // NAMES that follows this echo starts no WHO for a channel we are
-        // leaving; and ahead of queued chat, since every line the channel
-        // delivers until the server reads the PART is one more to drop.
+        // leaving. In the ordinary lane: sent ahead of the queue it would
+        // overtake a second JOIN for this channel still waiting there, and
+        // that JOIN's echo would put us back in.
         if (!partFollows) {
           this.deleteChannel(eventChannel.toLowerCase());
           try {
-            this.withPriority('high', () => this.part(eventChannel, cancelReason));
+            this.part(eventChannel, cancelReason);
           } catch (_) {
             /* ignore */
           }
