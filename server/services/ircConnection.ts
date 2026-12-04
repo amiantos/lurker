@@ -3840,7 +3840,7 @@ export class IrcConnection {
         // closed (closed stays closed — a notice never reopens it, see
         // DM_ELIGIBLE_TYPES), and the closed-buffer mirror below persists a
         // durable copy in the server buffer so the notice isn't lost.
-        //   - EXCEPTION 1: a channel-context hint (the IRCv3 +draft/channel-context
+        //   - EXCEPTION 1: a channel-context hint (the IRCv3 +channel-context
         //     tag, or a leading "[#chan]" body prefix) for a channel we're in
         //     routes the notice to that channel.
         //   - EXCEPTION 2: a notice NOT addressed to our nick and not placeable in a
@@ -15480,7 +15480,7 @@ const CHANNEL_CONTEXT_PREFIX = new RegExp(
 
 // A nick-addressed NOTICE sometimes belongs in a channel rather than a DM with
 // the sender: services announce per-channel info to your nick (Atheme ENTRYMSG,
-// ChanServ welcome) either via the IRCv3 +draft/channel-context client tag or a
+// ChanServ welcome) either via the IRCv3 +channel-context client tag or a
 // conventional "[#chan] …" body prefix. Mirrors weechat's notice_welcome_redirect
 // and irssi's notice_channel_context: redirect to the referenced channel, but ONLY
 // when it's a channel we're currently JOINED to (so a stray tag/prefix can't
@@ -15497,7 +15497,8 @@ export function resolveChannelContext(
     const known = channels.get(name.toLowerCase());
     return known ? known.name : null;
   };
-  const tagged = joinedChannel(tags?.['+draft/channel-context']);
+  // The ratified name, then the draft one that older senders still use (#1614).
+  const tagged = joinedChannel(tags?.['+channel-context'] ?? tags?.['+draft/channel-context']);
   if (tagged) return tagged;
   const match = typeof body === 'string' ? body.match(CHANNEL_CONTEXT_PREFIX) : null;
   return match ? joinedChannel(match[1]) : null;

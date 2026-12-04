@@ -175,6 +175,20 @@ describe('NOTICE routing (#439)', () => {
     );
   });
 
+  it('redirects a nick notice to a joined channel via the ratified +channel-context (#1614)', () => {
+    const { conn, publish } = harness();
+    join(conn, '#Christian');
+    emitNotice(conn, {
+      nick: 'bot',
+      target: 'alice',
+      message: "I'm helping.",
+      tags: { '+channel-context': '#christian' },
+    });
+    expect(publish).toHaveBeenCalledWith(
+      expect.objectContaining({ target: '#Christian', type: 'notice' }),
+    );
+  });
+
   it('redirects a nick notice to a joined channel via a [#chan] body prefix', () => {
     const { conn, publish } = harness();
     join(conn, '#Christian');

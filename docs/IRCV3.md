@@ -319,6 +319,16 @@ a nickname, since nicknames are trivially reassigned.
   the moment you join. Without it there's nothing stable to pin a key to.
   <br>`server/services/ircConnection.ts` (`buildE2eHandle`)
 
+### A bot's private answer shows up where you asked
+
+Ask a bot something in a channel and it often answers by private notice, which
+would otherwise land in a separate buffer.
+
+- **`+channel-context`** (and the older **`+draft/channel-context`**) names the
+  channel a private notice belongs to, and Lurker shows the notice there when
+  you are in that channel. Lurker reads the tag and does not send it.
+  <br>`server/services/ircConnection.ts` (`resolveChannelContext`)
+
 ### Connecting works, and failure is legible
 
 - **`sasl`** (3.1 / 3.2, PLAIN and EXTERNAL) — proper account authentication rather
@@ -510,6 +520,7 @@ attaching to Lurker.
 | `+typing`                                            |   ✅   |    —    |
 | `+draft/react`, `+draft/unreact`                     |   ✅   |    —    |
 | `+reply`, `+draft/reply`                             |   ✅   |    —    |
+| `+channel-context`, `+draft/channel-context` (read)  |   ✅   |    —    |
 | `draft/message-redaction`                            |   ✅   |   ✅    |
 | `draft/channel-rename`                               |   ✅   |   ✅    |
 | `draft/chathistory`                                  |   ✅   |   ✅    |
@@ -568,13 +579,13 @@ a network.
 
 ### Low value or not applicable
 
-| Capability                                                                                                                    | Why it's not a priority                                                                                                |
-| ----------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `starttls`                                                                                                                    | Superseded in practice by connecting with TLS directly, which Lurker does.                                             |
-| `websockets`                                                                                                                  | Lurker connects to networks over TCP from the server; browser WebSocket transport isn't relevant to that path.         |
-| `webirc`                                                                                                                      | Designed for gateways relaying many users, and requires per-network operator trust. Lurker's connections are per-user. |
-| `no-implicit-names`                                                                                                           | A join-time optimisation for very large channels; little benefit at Lurker's scale.                                    |
-| `account-extban`, `draft/oper-tag`, `draft/network-icon`, `draft/extended-isupport`, `client-batch`, `+draft/channel-context` | Narrow or largely server-side; no user-visible feature blocked on them today.                                          |
+| Capability                                                                                          | Why it's not a priority                                                                                                |
+| --------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `starttls`                                                                                          | Superseded in practice by connecting with TLS directly, which Lurker does.                                             |
+| `websockets`                                                                                        | Lurker connects to networks over TCP from the server; browser WebSocket transport isn't relevant to that path.         |
+| `webirc`                                                                                            | Designed for gateways relaying many users, and requires per-network operator trust. Lurker's connections are per-user. |
+| `no-implicit-names`                                                                                 | A join-time optimisation for very large channels; little benefit at Lurker's scale.                                    |
+| `account-extban`, `draft/oper-tag`, `draft/network-icon`, `draft/extended-isupport`, `client-batch` | Narrow or largely server-side; no user-visible feature blocked on them today.                                          |
 
 ---
 

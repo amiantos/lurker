@@ -338,6 +338,19 @@ describe('resolveChannelContext (#439)', () => {
   // Joined set: keyed lowercase, .name holds the case we joined with.
   const channels = new Map([['#christian', { name: '#Christian' }]]);
 
+  it('redirects via the ratified +channel-context tag, which wins over the draft name (#1614)', () => {
+    expect(resolveChannelContext({ '+channel-context': '#CHRISTIAN' }, 'hello', channels)).toBe(
+      '#Christian',
+    );
+    expect(
+      resolveChannelContext(
+        { '+channel-context': '#christian', '+draft/channel-context': '#elsewhere' },
+        'hello',
+        channels,
+      ),
+    ).toBe('#Christian');
+  });
+
   it('redirects via the +draft/channel-context tag to the joined channel (canonical case)', () => {
     expect(
       resolveChannelContext({ '+draft/channel-context': '#CHRISTIAN' }, 'hello', channels),
