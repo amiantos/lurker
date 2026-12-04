@@ -29,6 +29,7 @@ import {
   networkCasemapping,
 } from '../db/buffers.js';
 import db from '../db/index.js';
+import http from 'http';
 import { FakeIrcd } from '../test-utils/fakeIrcd.js';
 import { until } from '../test-utils/until.js';
 
@@ -40,7 +41,11 @@ let seq = 0;
 
 beforeAll(async () => {
   ircManager = (await import('./ircManager.js')).default;
-  ({ closeBuffer } = await import('./wsHub.js'));
+  const hub = await import('./wsHub.js');
+  ({ closeBuffer } = hub);
+  // The hub's live filter is what reopens a closed buffer on channel-joined
+  // (reopensClosedBuffer), so it has to be listening for #971 to show.
+  hub.attachWsHub(http.createServer(), 'close-buffer-test-secret');
   ircd = await FakeIrcd.start({});
   userId = createUser('close-buffer').id;
 });
@@ -95,6 +100,20 @@ function partsSent(nick: string): string[] {
 async function probe(conn: { raw(line: string): void }, nick: string, tag: string) {
   conn.raw(`PING :${tag}`);
   await until(() => sentTo(nick).some((line) => line.includes(tag)), 5000, `probe ${tag}`);
+}
+
+/**
+ * A close that found its channel's JOIN unanswered sends nothing (#971): the
+ * PART is the echo's to send. Shows the wire is quiet, then lets the held JOIN
+ * through and waits for that PART.
+ */
+async function echoThenPart(conn: { raw(line: string): void }, nick: string, heldJoin: string) {
+  const before = partsSent(nick).length;
+  await probe(conn, nick, `${nick}-quiet`);
+  expect(partsSent(nick)).toHaveLength(before);
+  ircd.hold = null;
+  ircd.feed(nick, heldJoin);
+  await until(() => partsSent(nick).length > before, 5000, 'PART sent at the echo');
 }
 
 describe('closeBuffer parts only a channel we are on', () => {
@@ -209,7 +228,7 @@ describe('closeBuffer parts only a channel we are on', () => {
     expect(conn.isChannelJoined('#inflight')).toBe(false);
 
     closeBuffer(userId, network.id, '#inflight');
-    await until(() => partsSent('closepending').length > 0, 5000, 'PART sent');
+    await echoThenPart(conn, 'closepending', 'JOIN #inflight');
 
     expect(partsSent('closepending')).toEqual(['PART #inflight']);
     ircd.hold = null;
@@ -230,7 +249,7 @@ describe('closeBuffer parts only a channel we are on', () => {
     expect(conn.isChannelJoined('#bat2')).toBe(false);
 
     closeBuffer(userId, network.id, '#bat2');
-    await until(() => partsSent('closebatch').length > 0, 5000, 'PART sent');
+    await echoThenPart(conn, 'closebatch', 'JOIN #bat1,#bat2');
 
     expect(partsSent('closebatch')).toEqual(['PART #bat2']);
     ircd.hold = null;
@@ -339,6 +358,8 @@ describe('closeBuffer parts only a channel we are on', () => {
     // pending, a refused join would make every close of it draw the 442 this
     // gate exists to stop.
     const { network, conn } = await connected('closerefused');
+    // Held: the refusal below is the answer, so the ircd must not give its own.
+    ircd.hold = (cmd) => cmd === 'JOIN';
     ircManager.joinChannel(userId, network.id, '#refused');
     conn.client.emit('irc error', {
       error: 'channel_is_full',
@@ -353,6 +374,7 @@ describe('closeBuffer parts only a channel we are on', () => {
 
     expect(partsSent('closerefused')).toHaveLength(before);
     expect(getState(userId, network.id, '#refused')).toBe('closed');
+    ircd.hold = null;
     conn.dispose();
     ircManager.connectionsForUser(userId).delete(network.id);
   });
@@ -380,7 +402,7 @@ describe('closeBuffer parts only a channel we are on', () => {
     expect(conn.mayBeJoined('#sendfail')).toBe(true);
 
     closeBuffer(userId, network.id, '#sendfail');
-    await until(() => partsSent('closesendfail').length > 0, 5000, 'PART sent');
+    await echoThenPart(conn, 'closesendfail', 'JOIN #sendfail');
 
     expect(partsSent('closesendfail')).toEqual(['PART #sendfail']);
     ircd.hold = null;
@@ -498,19 +520,30 @@ describe('closeBuffer parts only a channel we are on', () => {
     // ran and only the JOIN can supersede the mark. Without that, the channel
     // could never be closed properly again.
     const { network, conn } = await connected('closeovertake', ['#overtake']);
-    ircd.hold = (cmd) => cmd === 'PART';
+    ircd.hold = (cmd) => cmd === 'PART' || cmd === 'JOIN';
     ircManager.partChannel(userId, network.id, '#overtake');
     await until(() => partsSent('closeovertake').length > 0, 5000, 'PART sent');
     expect(conn.mayBeJoined('#overtake')).toBe(false);
 
     ircManager.joinChannel(userId, network.id, '#overtake');
     expect(conn.mayBeJoined('#overtake')).toBe(true);
+    await until(
+      () => sentTo('closeovertake').filter((l) => l.startsWith('JOIN ')).length > 1,
+      5000,
+      'JOIN sent',
+    );
 
     closeBuffer(userId, network.id, '#overtake');
-    await until(() => partsSent('closeovertake').length > 1, 5000, 'second PART sent');
-
-    expect(partsSent('closeovertake')).toHaveLength(2);
+    // The server answers in the order it was asked: the PART, then the JOIN,
+    // whose echo is where the close's own PART goes.
     ircd.hold = null;
+    ircd.feed('closeovertake', 'PART #overtake');
+    ircd.hold = (cmd) => cmd === 'PART';
+    // Counted from here: the line just fed is in the ircd's log as well.
+    const fed = partsSent('closeovertake').length;
+    await echoThenPart(conn, 'closeovertake', 'JOIN #overtake');
+
+    expect(partsSent('closeovertake')).toHaveLength(fed + 1);
     conn.dispose();
     ircManager.connectionsForUser(userId).delete(network.id);
   });
@@ -562,15 +595,26 @@ describe('closeBuffer parts only a channel we are on', () => {
     ircManager.joinChannel(userId, network.id, '#cyc');
     // Still a member as far as the map knows — that is what hid the JOIN.
     expect(conn.isChannelJoined('#cyc')).toBe(true);
+    await until(
+      () => sentTo('closecycle').filter((l) => l.startsWith('JOIN ')).length > 1,
+      5000,
+      'JOIN sent',
+    );
 
     // The PART we sent first, answered at last.
     conn.client.emit('part', { channel: '#cyc', nick: conn.currentNick });
     expect(conn.isChannelJoined('#cyc')).toBe(false);
     expect(conn.mayBeJoined('#cyc')).toBe(true); // the JOIN is still owed one
 
-    const before = partsSent('closecycle').length;
     closeBuffer(userId, network.id, '#cyc');
-    await until(() => partsSent('closecycle').length > before, 5000, 'PART sent');
+    // The fake ircd never saw the PART, so to it we never left: say so, and
+    // the held JOIN is then one it answers.
+    ircd.hold = null;
+    ircd.feed('closecycle', 'PART #cyc');
+    ircd.hold = (cmd) => cmd === 'PART';
+    // Counted from here: the line just fed is in the ircd's log as well.
+    const before = partsSent('closecycle').length;
+    await echoThenPart(conn, 'closecycle', 'JOIN #cyc');
 
     expect(partsSent('closecycle')).toHaveLength(before + 1);
     ircd.hold = null;
@@ -647,7 +691,7 @@ describe('closeBuffer parts only a channel we are on', () => {
     expect(conn.mayBeJoined('#rawjoin')).toBe(true);
 
     closeBuffer(userId, network.id, '#rawjoin');
-    await until(() => partsSent('closerawjoin').length > 0, 5000, 'PART sent');
+    await echoThenPart(conn, 'closerawjoin', 'JOIN #rawjoin');
 
     expect(partsSent('closerawjoin')).toEqual(['PART #rawjoin']);
     ircd.hold = null;
@@ -708,5 +752,165 @@ describe('closeBuffer parts only a channel we are on', () => {
 
     expect(getState(userId, network.id, '#offline')).toBe('closed');
     expect(isAutojoin(userId, network.id, '#offline')).toBe(false);
+  });
+});
+
+describe('a close that beats its own JOIN echo stays closed (#971)', () => {
+  /** A channel with a row and history that we are not in, JOIN sent and held. */
+  async function joinInFlight(nick: string, chan: string) {
+    const { network, conn } = await connected(nick, [chan]);
+    ircManager.partChannel(userId, network.id, chan);
+    await until(() => !conn.isChannelJoined(chan), 5000, `parted ${chan}`);
+    ircd.hold = (cmd) => cmd === 'JOIN';
+    ircManager.joinChannel(userId, network.id, chan);
+    await until(
+      () => sentTo(nick).filter((l) => l.startsWith('JOIN ')).length > 1,
+      5000,
+      'JOIN sent',
+    );
+    const events: string[] = [];
+    const onEvent = (e: { type?: string; target?: string; networkId?: number }) => {
+      if (e.networkId === network.id) events.push(`${e.type} ${e.target}`);
+    };
+    ircManager.on('event', onEvent);
+    const done = () => {
+      ircManager.off('event', onEvent);
+      ircd.hold = null;
+      conn.dispose();
+      ircManager.connectionsForUser(userId).delete(network.id);
+    };
+    return { network, conn, events, done };
+  }
+
+  it('leaves the buffer closed and the channel parted', async () => {
+    const { network, conn, events, done } = await joinInFlight('dismiss', '#dismiss');
+    const before = partsSent('dismiss').length;
+
+    closeBuffer(userId, network.id, '#dismiss');
+    await echoThenPart(conn, 'dismiss', 'JOIN #dismiss');
+    await until(() => events.includes('channel-parted #dismiss'), 5000, 'PART echoed');
+
+    expect(partsSent('dismiss')).toHaveLength(before + 1);
+    expect(events).not.toContain('channel-joined #dismiss');
+    expect(getState(userId, network.id, '#dismiss')).toBe('closed');
+    expect(isAutojoin(userId, network.id, '#dismiss')).toBe(false);
+    expect(conn.isChannelJoined('#dismiss')).toBe(false);
+    done();
+  });
+
+  it('carries the close reason on the PART', async () => {
+    const { network, conn, done } = await joinInFlight('dismissreason', '#why');
+
+    closeBuffer(userId, network.id, '#why', { reason: 'bye now' });
+    await echoThenPart(conn, 'dismissreason', 'JOIN #why');
+
+    expect(partsSent('dismissreason').at(-1)).toBe('PART #why :bye now');
+    done();
+  });
+
+  it('a join asked for again after the close wins', async () => {
+    // join, close, join inside one round trip. The server answers the first
+    // JOIN and ignores the second, so the one echo is the answer to a channel
+    // the user wants after all.
+    const { network, conn, events, done } = await joinInFlight('dismissrejoin', '#again');
+    const before = partsSent('dismissrejoin').length;
+
+    closeBuffer(userId, network.id, '#again');
+    ircManager.joinChannel(userId, network.id, '#again');
+    ircd.hold = null;
+    ircd.feed('dismissrejoin', 'JOIN #again');
+    await until(() => events.includes('channel-joined #again'), 5000, 'joined');
+    await probe(conn, 'dismissrejoin', 'rejoinprobe');
+
+    expect(partsSent('dismissrejoin')).toHaveLength(before);
+    expect(getState(userId, network.id, '#again')).toBe('open');
+    expect(isAutojoin(userId, network.id, '#again')).toBe(true);
+    done();
+  });
+
+  it('a refused JOIN takes the cancellation with it', async () => {
+    // The refusal ends that JOIN. Being put in the channel afterwards (an
+    // invite's SAJOIN, services) answers nothing we cancelled.
+    const { network, conn, events, done } = await joinInFlight('dismissrefused', '#refused');
+    const before = partsSent('dismissrefused').length;
+
+    closeBuffer(userId, network.id, '#refused');
+    conn.client.emit('irc error', {
+      error: 'invite_only_channel',
+      channel: '#refused',
+      reason: 'Cannot join channel (+i)',
+    });
+    ircd.hold = null;
+    ircd.feed('dismissrefused', 'JOIN #refused');
+    await until(() => events.includes('channel-joined #refused'), 5000, 'joined');
+    await probe(conn, 'dismissrefused', 'refusedprobe');
+
+    expect(partsSent('dismissrefused')).toHaveLength(before);
+    done();
+  });
+
+  it('a buffer opened again before the echo keeps its join', async () => {
+    // Opening it again is the newer word, and the echo may be minutes late
+    // behind a bouncer whose network is down, so nothing else takes a close
+    // back: no time limit does.
+    const { network, conn, events, done } = await joinInFlight('dismissreopen', '#reopen');
+    const before = partsSent('dismissreopen').length;
+
+    closeBuffer(userId, network.id, '#reopen');
+    ensureOpen(userId, network.id, '#reopen', { kind: 'channel' });
+    ircd.hold = null;
+    ircd.feed('dismissreopen', 'JOIN #reopen');
+    await until(() => events.includes('channel-joined #reopen'), 5000, 'joined');
+    await probe(conn, 'dismissreopen', 'reopenprobe');
+
+    expect(partsSent('dismissreopen')).toHaveLength(before);
+    expect(conn.isChannelJoined('#reopen')).toBe(true);
+    done();
+  });
+
+  it('a line the channel delivers before the PART lands reopens nothing', async () => {
+    // We are in the channel from the JOIN's echo until the server reads the
+    // PART, and a persisted message is otherwise a reason to reopen a closed
+    // buffer.
+    const { network, conn, events, done } = await joinInFlight('dismissline', '#busy');
+    const whos = () => sentTo('dismissline').filter((l) => l.startsWith('WHO #busy')).length;
+    const whosBefore = whos();
+
+    closeBuffer(userId, network.id, '#busy');
+    await probe(conn, 'dismissline', 'dismissline-quiet');
+    ircd.hold = (cmd) => cmd === 'PART'; // still a member, as far as the server knows
+    ircd.feed('dismissline', 'JOIN #busy');
+    await until(() => partsSent('dismissline').at(-1) === 'PART #busy', 5000, 'PART sent');
+    ircd.inject('dismissline', ':bob!b@host PRIVMSG #busy :still talking');
+    await until(() => events.includes('message #busy'), 5000, 'line delivered');
+    await probe(conn, 'dismissline', 'busyprobe');
+
+    expect(getState(userId, network.id, '#busy')).toBe('closed');
+    // Nor a nicklist sync for a channel we are leaving.
+    expect(whos()).toBe(whosBefore);
+    done();
+  });
+
+  it('a PART sent after the close stands in for the one the echo would send', async () => {
+    // An attached client parting, or a typed /part, between the close and the
+    // echo. One PART on the wire, and still no reopen.
+    const { network, events, done } = await joinInFlight('dismisspart', '#twice');
+    const before = partsSent('dismisspart').length;
+
+    closeBuffer(userId, network.id, '#twice');
+    ircd.hold = (cmd) => cmd === 'JOIN' || cmd === 'PART';
+    ircManager.partChannel(userId, network.id, '#twice');
+    await until(() => partsSent('dismisspart').length > before, 5000, 'PART sent');
+    ircd.hold = null;
+    ircd.feed('dismisspart', 'JOIN #twice');
+    ircd.feed('dismisspart', 'PART #twice');
+    await until(() => events.includes('channel-parted #twice'), 5000, 'PART echoed');
+
+    // The one we sent, and the same line fed to the ircd as its answer.
+    expect(partsSent('dismisspart')).toHaveLength(before + 2);
+    expect(events).not.toContain('channel-joined #twice');
+    expect(getState(userId, network.id, '#twice')).toBe('closed');
+    expect(isAutojoin(userId, network.id, '#twice')).toBe(false);
+    done();
   });
 });

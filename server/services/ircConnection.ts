@@ -1112,6 +1112,19 @@ export class IrcConnection {
   // echo, a kick, a 442's eviction, the engine's prune) and by a JOIN for the
   // same channel, which supersedes it.
   private pendingParts = new Set<string>();
+  // Channels whose buffer was closed while their JOIN was still unanswered
+  // (#971), folded. The close sends nothing then: a PART put on the wire
+  // behind the JOIN leaves the JOIN's echo to arrive first, and that echo
+  // reopened the buffer the user had just closed. The echo sends the PART
+  // instead and opens nothing (the join handler). A mark counts only for the
+  // JOIN it was set against: a new JOIN drops it, and so does every answer
+  // that ends that JOIN, since the echo honours a mark only when its own JOIN
+  // was still pending (or a PART of ours already follows it). No time limit:
+  // an echo can be minutes late behind a bouncer whose network is down, and
+  // one that came after the limit would leave the user in the channel with no
+  // PART ever sent. A buffer opened again since is what takes a close back.
+  // The value is the close's part reason.
+  private cancelledJoins = new Map<string, string | undefined>();
   userModes: Set<string>;
   awayState: AwayState;
   // Caps this socket's server has answered a REQ for with a NAK. A refusal is
@@ -4183,6 +4196,16 @@ export class IrcConnection {
       // autojoin's second JOIN). A restore's replayed joins are covered by
       // its own sync.
       if (!isSelf && ch && !wasFriend && !this.restoring) this.syncPeerMetadata(eventNick);
+      // A close that found this JOIN unanswered (#971, see cancelledJoins), and
+      // whose buffer nobody has opened again. Read here because the join line
+      // below mints an open row for a channel that has none.
+      const selfFolded = isSelf ? foldTargetFor(this.network.id, eventChannel) : '';
+      const closeCancelled =
+        isSelf &&
+        this.cancelledJoins.has(selfFolded) &&
+        getBufferState(this.network.user_id, this.network.id, eventChannel) !== 'open';
+      const cancelReason = this.cancelledJoins.get(selfFolded);
+      if (isSelf) this.cancelledJoins.delete(selfFolded);
       this.publish({
         type: 'join',
         target: eventChannel,
@@ -4207,7 +4230,7 @@ export class IrcConnection {
       // the replay case it would never be cleared again (only a dial forgets
       // the set, and a re-attach doesn't dial), and a close of that channel
       // would PART it forever after — the 442 this all exists to stop.
-      if (isSelf) this.pendingJoins.delete(foldTargetFor(this.network.id, eventChannel));
+      const answersOurJoin = isSelf && this.pendingJoins.delete(selfFolded);
       if (isSelf && this.restoring) {
         // A synthesised JOIN from the engine's replay. autojoin is lowered only
         // by a part, a kick or a close (db/buffers.ts) — so a channel the socket
@@ -4229,6 +4252,32 @@ export class IrcConnection {
           return;
         }
         this.publish({ type: 'channel-joined', target: eventChannel });
+        return;
+      }
+      const partFollows = this.pendingParts.has(selfFolded);
+      if (closeCancelled && (answersOurJoin || partFollows)) {
+        // The buffer was closed while this JOIN was on its way (#971). No
+        // autojoin and no channel-joined — the last is what reopens a closed
+        // buffer (wsHub's reopensClosedBuffer) — and the key and the gap-fill
+        // waiting on this join go unused.
+        this.takeStashedJoinKey(eventChannel);
+        this.pendingBackfill.delete(selfFolded);
+        // A PART sent since the close (an attached client's, a typed /part) is
+        // already behind this JOIN and its echo ends the membership. Otherwise
+        // this is where the close's PART goes: we are in the channel only now.
+        // Out of the map first, as the restore's late PART does it, so the
+        // NAMES that follows this echo starts no WHO for a channel we are
+        // leaving. In the ordinary lane: sent ahead of the queue it would
+        // overtake a second JOIN for this channel still waiting there, and
+        // that JOIN's echo would put us back in.
+        if (!partFollows) {
+          this.deleteChannel(eventChannel.toLowerCase());
+          try {
+            this.part(eventChannel, cancelReason);
+          } catch (_) {
+            /* ignore */
+          }
+        }
         return;
       }
       if (isSelf) {
@@ -7732,6 +7781,23 @@ export class IrcConnection {
     return this.isChannelJoined(name) || this.pendingJoins.has(folded);
   }
 
+  /** Closing `name`'s buffer: if a JOIN for it is still unanswered, have its
+   *  echo send the PART (see cancelledJoins) and return true. False means no
+   *  JOIN is on its way and the caller's own PART is the one that's owed. */
+  cancelPendingJoin(name: string, reason?: string): boolean {
+    const folded = foldTargetFor(this.network.id, name);
+    if (!this.pendingJoins.has(folded)) return false;
+    this.cancelledJoins.set(folded, reason);
+    return true;
+  }
+
+  /** A PART of ours for `name` is on the wire and unanswered. Until its echo
+   *  the channel still delivers lines, which are no reason to reopen a buffer
+   *  the user closed on the way out (wsHub's live filter). */
+  isLeaving(name: string): boolean {
+    return this.pendingParts.has(foldTargetFor(this.network.id, name));
+  }
+
   /** The live ChannelState for `name`, resolved the same fold-aware way
    *  isChannelJoined resolves membership (#707). Callers that need the
    *  channel's CONTENTS (topic, members) rather than a yes/no must come
@@ -7831,6 +7897,7 @@ export class IrcConnection {
     this.pendingJoinKeys.clear();
     this.pendingJoins.clear();
     this.pendingParts.clear();
+    this.cancelledJoins.clear();
     if (this.channels.size === 0) return;
     const names = Array.from(this.channels.values(), (ch) => ch.name);
     this.channels.clear();
@@ -7886,6 +7953,8 @@ export class IrcConnection {
       if (!one) continue;
       const folded = foldTargetFor(this.network.id, one);
       const supersededPart = this.pendingParts.delete(folded);
+      // Asking again takes back a close that cancelled the JOIN before this one.
+      this.cancelledJoins.delete(folded);
       if (supersededPart || !this.isChannelJoined(one)) this.pendingJoins.add(folded);
     }
   }

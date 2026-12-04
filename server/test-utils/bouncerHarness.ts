@@ -121,6 +121,9 @@ export class FakeUpstream {
   // IrcConnection.mayBeJoined: membership plus any JOIN still awaiting its
   // echo. The fake has none in flight, so it reduces to membership.
   mayBeJoined = (name: string): boolean => this.isChannelJoined(name);
+  // No JOIN is ever in flight here, so a close always sends its own PART.
+  cancelPendingJoin = (): boolean => false;
+  isLeaving = (): boolean => false;
   // IrcConnection.restoring: true while an engine re-attach replays the session.
   restoring = false;
   // IRCv3 metadata (#607), as much as the bouncer reads: the network's limits

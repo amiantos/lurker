@@ -1929,6 +1929,11 @@ export function closeBuffer(
     // gap sent nothing, the echo reopened the buffer (reopensClosedBuffer)
     // and the user was left in a channel they had just closed.
     //
+    // For the one we are about to be in, the PART waits for the JOIN's echo
+    // (cancelPendingJoin, #971). Sent now it would follow the JOIN on the
+    // wire, the echo would still come back first, and the buffer closed here
+    // would reopen, dimmed, when the PART's own echo followed.
+    //
     // Nothing goes out mid-restore, though — hence the explicit `restoring`
     // check rather than leaving it to membership. The map is PRUNED against
     // the engine's channel set on `attached`, not cleared, so after a link
@@ -1942,7 +1947,11 @@ export function closeBuffer(
     // Fold-aware, so closing `#foo{1}` while joined as `#foo[1]` is the same
     // channel and still owes its PART (#707).
     if (conn && !conn.restoring && conn.mayBeJoined(target)) {
-      ircManager.partChannel(userId, networkId, target, opts.reason);
+      if (conn.cancelPendingJoin(target, opts.reason)) {
+        setBufferAutojoin(userId, networkId, target, false);
+      } else {
+        ircManager.partChannel(userId, networkId, target, opts.reason);
+      }
     } else {
       setBufferAutojoin(userId, networkId, target, false);
     }
@@ -2730,7 +2739,15 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
         // first line to a DM with no row lands here too: the insert mints that
         // row closed (resolveOrMintForInsert), so first contact can't open one.
         const senderIgnored = reopens && !selfJoin && senderHidden(eventUserId, decorated);
-        if (!reopens || senderIgnored) return;
+        // Nor can a line from a channel we are leaving: between our PART and
+        // its echo the channel goes on delivering, and the close that sent the
+        // PART is the newer word (#971).
+        const leaving =
+          reopens &&
+          !selfJoin &&
+          isChannelTarget(target) &&
+          !!ircManager.getConnection(eventUserId, decorated.networkId)?.isLeaving(target);
+        if (!reopens || senderIgnored || leaving) return;
         reopenBufferRow(eventUserId, decorated.networkId, target);
         fanOut(eventUserId, {
           kind: 'buffer-reopened',
