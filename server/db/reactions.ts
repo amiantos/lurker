@@ -169,7 +169,7 @@ export function removeReaction(
 //
 // Only a PRIVMSG or /me in a channel or DM buffer. Not a notice: server notices
 // live in the `:server:N` pseudo-buffer, which is no IRC target, and a notice
-// routed into a channel by +draft/channel-context was sent to us alone — a
+// routed into a channel by +channel-context was sent to us alone — a
 // reaction to it would go to the whole channel, replying to a msgid only we
 // ever saw. Not a `=nick` DCC chat either: it isn't IRC at all.
 const sendTargetStmt = db.prepare(`
@@ -198,7 +198,10 @@ export function reactionSendTarget(userId: number, messageId: number): ReactionS
   if (row.kind !== 'channel' && row.kind !== 'dm') return null;
   if (row.extra) {
     try {
-      if ((JSON.parse(row.extra) as { e2e?: unknown }).e2e) return null;
+      const extra = JSON.parse(row.extra) as { e2e?: unknown; private?: unknown };
+      // Nor a line sent to the user alone and shown in a channel
+      // (+channel-context, #1614): the channel never saw what it answers.
+      if (extra.e2e || extra.private) return null;
     } catch (_) {
       /* malformed extra carries no e2e flag */
     }
