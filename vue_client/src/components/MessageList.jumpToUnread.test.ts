@@ -164,14 +164,22 @@ describe('MessageList — jump to unread on a buffer opened before its backlog (
     expect(unreadAnchor.value).toBe('up');
   });
 
-  it('judges the marker in a slice jumped to on a shell', async () => {
-    dividerTop = -400;
+  it('judges the marker in a slice jumped to on a shell, once the slice is in', async () => {
+    dividerTop = 40;
     const { b, w } = openShell([160]);
+    // The jump is asked for: detached at once, the stray line still the list.
     b.detached = true;
-    b.messages = Array.from({ length: 40 }, (_, i) => line(11 + i)) as never;
     await settle(w);
     report();
-    expect(useScrollState().unreadAnchor.value).toBe('up');
+    const { unreadAnchor } = useScrollState();
+    expect(unreadAnchor.value).toBeNull();
+    b.messages = Array.from({ length: 40 }, (_, i) => line(11 + i)) as never;
+    b.loadingHistory = false;
+    dividerTop = -400;
+    await settle(w);
+    await settle(w);
+    report();
+    expect(unreadAnchor.value).toBe('up');
   });
 
   it('still counts a marker that is in view once the backlog is in', async () => {
