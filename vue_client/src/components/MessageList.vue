@@ -919,8 +919,9 @@ let unreadExpiryTimer: ReturnType<typeof setTimeout> | null = null;
 // button once the backlog put it a screen or ten above (#1611).
 let unreadJudged = false;
 
+// A jump's slice is what it is, on a shell too: its marker is judged as drawn.
 function unhydrated(): boolean {
-  return !!buffer.value?.unseeded;
+  return !!buffer.value?.unseeded && !buffer.value.detached;
 }
 
 // The button earns its keep in the first moments after you land in a channel
@@ -1003,6 +1004,9 @@ function judgeUnread(): void {
   const divider = unreadDividerEl;
   if (!el || !divider) return;
   unreadJudged = true;
+  // What the observer saw over the shell's lines and has not said yet is not
+  // news about these rows.
+  unreadObserver?.takeRecords();
   const er = el.getBoundingClientRect();
   const dr = divider.getBoundingClientRect();
   if (dr.bottom > er.top && dr.top < er.bottom) {
@@ -2944,6 +2948,17 @@ watch(
     ensureViewportFilled();
   },
 );
+
+// The backlog is in, whatever shape it landed in: the rows watcher judges the
+// marker on its usual exits, and this catches the ones it leaves early (a
+// reader scrolled up meanwhile) or does not run for at all (a backlog that is
+// the very rows the shell held). After that watcher has placed the scroll.
+watch(unhydrated, async (now, was) => {
+  if (now || !was) return;
+  await nextTick();
+  await nextTick();
+  judgeUnread();
+});
 
 // A message of ours began to wait: follow it down, as a live row is followed.
 watch(

@@ -93,6 +93,9 @@ describe('MessageList — jump to unread on a buffer opened before its backlog (
           observed = cb;
         }
         observe() {}
+        takeRecords() {
+          return [];
+        }
         unobserve() {}
         disconnect() {}
       },
@@ -145,6 +148,30 @@ describe('MessageList — jump to unread on a buffer opened before its backlog (
 
     await hydrate(b, w);
     expect(unreadAnchor.value).toBe('up');
+  });
+
+  it('offers it when the backlog is the very rows the shell held', async () => {
+    // Nothing for the rows watcher to see: same length, same ends.
+    dividerTop = -400;
+    const { b, w } = openShell(Array.from({ length: 30 }, (_, i) => 131 + i));
+    await settle(w);
+    const { unreadAnchor } = useScrollState();
+    expect(unreadAnchor.value).toBeNull();
+    b.unseeded = false;
+    b.loadingHistory = false;
+    await settle(w);
+    await settle(w);
+    expect(unreadAnchor.value).toBe('up');
+  });
+
+  it('judges the marker in a slice jumped to on a shell', async () => {
+    dividerTop = -400;
+    const { b, w } = openShell([160]);
+    b.detached = true;
+    b.messages = Array.from({ length: 40 }, (_, i) => line(11 + i)) as never;
+    await settle(w);
+    report();
+    expect(useScrollState().unreadAnchor.value).toBe('up');
   });
 
   it('still counts a marker that is in view once the backlog is in', async () => {

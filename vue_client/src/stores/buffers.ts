@@ -1256,6 +1256,9 @@ export const useBuffersStore = defineStore('buffers', {
         // buffer and the only path to repopulate it would be a full
         // reconnect-triggered snapshot.
         buf.pendingRefetch = true;
+        // And a shell again until it does: lines that land here meanwhile
+        // are stray ones, as on a buffer never opened (#1611).
+        buf.unseeded = true;
       }
     },
     setLoadingHistory(networkId: number | string | null, target: string, loading: boolean) {
