@@ -228,6 +228,14 @@
             :title="statusAudience(row.m.statusmsg, memberPrefix)"
             >{{ row.m.statusmsg }}{{ row.m.target }}</span
           >
+          <!-- Sent to the user alone and shown in this channel
+                 (+channel-context, #1614). -->
+          <span
+            v-if="row.m?.private"
+            class="status-to"
+            title="Sent to you privately. Nobody else in the channel saw it."
+            >(only visible to you)</span
+          >
           <span
             v-if="row.m?.relaySource && !row.continuationAuthor && !compactHead(row.m)"
             class="relay-via"
@@ -602,6 +610,8 @@ interface ChatMessage {
   // Sent to a rank of the channel alone (`@#chan`, STATUSMSG): the rank's
   // symbol. The line's target is the channel itself (#1408).
   statusmsg?: string;
+  // Sent to the user alone and shown in a channel (+channel-context, #1614).
+  private?: boolean;
   // MODE rows: the message's change list, each entry carrying the class the
   // server stamped on it (`prefix` / `list` / `chan`). The browser never sees
   // ISUPPORT, so `kind` is the only way to tell op churn from a ban — see

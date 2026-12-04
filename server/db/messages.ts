@@ -587,12 +587,15 @@ const replySendStmt = db.prepare(`
   WHERE m.id = ? AND n.user_id = ? AND m.network_id = ? AND m.buffer_id = ?
     AND m.type IN ${REPLY_LINE_TYPES_SQL}
     AND m.msgid IS NOT NULL AND m.msgid != ''
+    AND (m.extra IS NULL OR NOT json_valid(m.extra) OR json_extract(m.extra, '$.private') IS NULL)
 `);
 
 // The msgid to put on a reply the user is sending to `target`, naming their
 // stored line `messageId`. Null unless that line is theirs to see, carries a
 // msgid, and sits in the very buffer the reply goes to — a reply in #b naming a
-// line from #a would quote, to #b's clients, something only #a saw.
+// line from #a would quote, to #b's clients, something only #a saw. For the
+// same reason, not a line sent to the user alone and shown in a channel
+// (+channel-context, #1614).
 export function replySendMsgid(
   userId: number,
   networkId: number,

@@ -887,6 +887,9 @@ function extractExtras(event: IrcEvent): Record<string, unknown> | null {
   if (event.type === 'notice' && event.sentTo) extras = { sentTo: event.sentTo };
   // A line sent to a rank of the channel alone (`@#chan`, #1408): which.
   if (event.statusmsg) extras = { ...extras, statusmsg: event.statusmsg };
+  // A line sent to us alone that is shown in a channel (+channel-context,
+  // #1614): the channel never saw it.
+  if (event.private) extras = { ...extras, private: true };
   // RPE2E: persist the lock flag for message/action/notice so the indicator
   // survives a reload and reaches late-attaching clients (round-trips through the
   // `extra` JSON column → rowToEvent's Object.assign).
@@ -3828,6 +3831,8 @@ export class IrcConnection {
       if (isServer && isNotice && this.isOwnAcceptNotice(eventMessage ?? '')) return;
 
       let target: string;
+      // Sent to us alone and shown in a channel (+channel-context, #1614).
+      let aside = false;
       if (isServer) target = `:server:${this.network.id}`;
       else if (eventTarget && targetIsChannel) target = eventTarget;
       else if (isNotice) {
@@ -3857,6 +3862,7 @@ export class IrcConnection {
         );
         if (ctx) {
           target = ctx;
+          aside = true;
         } else if (
           eventTarget &&
           this.currentNick &&
@@ -3874,7 +3880,21 @@ export class IrcConnection {
         } else {
           target = `:server:${this.network.id}`;
         }
-      } else target = eventNick as string;
+      } else {
+        // A private PRIVMSG or /me that names its channel: a bot answering a
+        // command there. By the tag alone; a "[#chan]" at the start of what
+        // someone says to us is only how they began.
+        const ctx = this.isSelfNick(eventTarget)
+          ? resolveChannelContext(
+              event.tags as Record<string, string> | undefined,
+              undefined,
+              this.channels,
+              (name) => foldTargetFor(this.network.id, name),
+            )
+          : null;
+        target = ctx ?? (eventNick as string);
+        aside = !!ctx;
+      }
 
       const nick = eventNick || eventHostname || 'server';
 
@@ -3974,6 +3994,7 @@ export class IrcConnection {
         replyMsgid,
         ...(e2eFlag ? { e2e: true } : {}),
         ...(target === eventTarget ? statusmsg : {}),
+        ...(aside ? { private: true } : {}),
         ...replayFlags,
       }) as EnrichedEvent | undefined;
       // If a notice's home buffer is one the user has closed, the wsHub fan-out
@@ -4020,7 +4041,7 @@ export class IrcConnection {
       // still flips presence only for peers we already track.
       // A replayed line says nothing about who is here now.
       if (replay) return;
-      if (eventNick && !isServer && !targetIsChannel && !isNotice) {
+      if (eventNick && !isServer && !targetIsChannel && !isNotice && !aside) {
         this.trackDmPeer(eventNick);
         this.noteHeardAccount(eventNick, event.account, this.capEnabled('account-tag'));
       }

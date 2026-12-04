@@ -198,7 +198,10 @@ export function reactionSendTarget(userId: number, messageId: number): ReactionS
   if (row.kind !== 'channel' && row.kind !== 'dm') return null;
   if (row.extra) {
     try {
-      if ((JSON.parse(row.extra) as { e2e?: unknown }).e2e) return null;
+      const extra = JSON.parse(row.extra) as { e2e?: unknown; private?: unknown };
+      // Nor a line sent to the user alone and shown in a channel
+      // (+channel-context, #1614): the channel never saw what it answers.
+      if (extra.e2e || extra.private) return null;
     } catch (_) {
       /* malformed extra carries no e2e flag */
     }

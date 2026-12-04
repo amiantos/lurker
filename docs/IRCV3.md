@@ -321,12 +321,14 @@ a nickname, since nicknames are trivially reassigned.
 
 ### A bot's private answer shows up where you asked
 
-Ask a bot something in a channel and it often answers by private notice, which
+Ask a bot something in a channel and it often answers you in private, which
 would otherwise land in a separate buffer.
 
 - **`+channel-context`** (and the older **`+draft/channel-context`**) names the
-  channel a private notice belongs to, and Lurker shows the notice there when
-  you are in that channel. Lurker reads the tag and does not send it.
+  channel a private message or notice belongs to. Lurker shows the line there
+  when you are in that channel, marked "only visible to you", and offers no
+  reply or reaction to it, since the channel never saw it. Lurker reads the tag
+  and does not send it.
   <br>`server/services/ircConnection.ts` (`resolveChannelContext`)
 
 ### Connecting works, and failure is legible

@@ -677,6 +677,10 @@ Common fields on every **persisted** event (`db/messages.ts` `rowToEvent` +
   userhost, alt, mirrored, dm,
   sentTo?,                            // { target, text }: a notice of yours kept in :server: (§9.1)
   statusmsg?,                         // '@', '+', …: sent to that rank of the channel and up (§7.2)
+  private?,                           // true: sent to the user alone and filed in the channel it
+                                      // names (IRCv3 +channel-context). On a message, action or
+                                      // notice. Mark it as visible only to the user; the server
+                                      // refuses a reply or a reaction to it, so offer neither.
   matched, matchedRuleId,             // highlight decoration
   fromIgnored, notifyAlways, notify,
   msgid?,                             // IRCv3 server message id, when supplied

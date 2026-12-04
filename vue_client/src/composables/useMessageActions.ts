@@ -49,6 +49,9 @@ export interface MessageLike {
   // The line as sent, on a notice of ours that chat.notice_buffer kept in the
   // server buffer (#1174): who a delete of it goes to.
   sentTo?: { target: string; text: string };
+  // Sent to the user alone and shown in a channel (+channel-context, #1614):
+  // a reply or a reaction would tell the channel about a line it never saw.
+  private?: boolean;
   // message / action / notice / … — only the first two can be reacted to.
   type?: string;
   // The line was deleted (#1013): nothing to copy, quote, answer or react to.
@@ -66,6 +69,7 @@ export function replyable(m: MessageLike): boolean {
     m.id != null &&
     !!m.msgid &&
     !m.e2e &&
+    !m.private &&
     (m.type === 'message' || m.type === 'action' || m.type === 'notice') &&
     !!m.target &&
     !m.target.startsWith(':') &&
@@ -287,9 +291,10 @@ export function useMessageActions(): MessageActionsAPI {
     // (privateTarget) there's no address, so the reply tag is all it is, and it's
     // offered only where one would go out.
     const unaddressed = !!message.self || privateTarget(message.target);
-    if (message.redaction) {
+    if (message.redaction || message.private) {
       // No reply to a deleted line: addressing its author with nothing to
-      // answer is the one thing Reply would still do.
+      // answer is the one thing Reply would still do. Nor to one the channel
+      // never saw.
     } else if (addressable && !unaddressed) {
       actions.push({
         key: 'reply',
