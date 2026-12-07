@@ -182,6 +182,37 @@ describe('MessageList — jump to unread on a buffer opened before its backlog (
     expect(unreadAnchor.value).toBe('up');
   });
 
+  it('offers it on a buffer entered from one whose marker was off screen too', async () => {
+    // Both buffers came with their rows. The marker is one element, moved from
+    // list to list: off screen before the switch and after it, the observer
+    // has no change to report.
+    dividerTop = -400;
+    const { b, w } = openShell(Array.from({ length: 30 }, (_, i) => 11 + i));
+    b.unseeded = false;
+    b.loadingHistory = false;
+    const buffers = useBuffersStore();
+    const other = buffers.ensure(1, '#other', 10);
+    other.messages = Array.from({ length: 30 }, (_, i) => ({
+      ...line(211 + i),
+      bufferId: 10,
+      target: '#other',
+    })) as never;
+    other.joined = true;
+    other.lastReadId = 215;
+    other.dividerAfterId = 215;
+    await settle(w);
+    report();
+    const { unreadAnchor } = useScrollState();
+    expect(unreadAnchor.value).toBe('up');
+    const marker = w.find('.unread-divider').element;
+
+    useNetworksStore().activeKey = '1::#other';
+    await settle(w);
+    expect(w.find('.unread-divider').element).toBe(marker);
+    expect(w.text()).toContain('line 240');
+    expect(unreadAnchor.value).toBe('up');
+  });
+
   it('still counts a marker that is in view once the backlog is in', async () => {
     dividerTop = 40;
     const { b, w } = openShell([160]);
