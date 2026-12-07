@@ -18,7 +18,7 @@
         </button>
         <button
           class="icon activity"
-          :class="{ highlighted: hlChip.show.value }"
+          :class="{ highlighted: hlChip.waiting.value }"
           :title="hlChip.activityTitle.value"
           :aria-label="hlChip.activityTitle.value"
           @click="openHighlights(false)"

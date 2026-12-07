@@ -10,6 +10,8 @@ export interface HighlightChip {
   count: ComputedRef<number>;
   label: ComputedRef<string>;
   show: ComputedRef<boolean>;
+  /** A highlight waits somewhere: the Activity bell's colour. */
+  waiting: ComputedRef<boolean>;
   /** The Activity button's title, saying how many when there are any. */
   activityTitle: ComputedRef<string>;
 }
@@ -48,10 +50,15 @@ export function useHighlightChip(): HighlightChip {
 
   // The Activity bell, which is always there, wears the same answer as a
   // colour (#1529): with the list up, a highlighted row can be a scroll away,
-  // and on a phone the list is the whole screen. Under the same `off` gate.
+  // and on a phone the list is the whole screen. Not under the `off` gate:
+  // that mode turns the counts down and keeps row colour as the cue, and this
+  // is that colour.
   const label = computed(() => unreadLabel(count.value));
+  const waiting = computed(() => count.value > 0);
   const activityTitle = computed(() =>
-    show.value ? `Activity — ${label.value} highlight${count.value === 1 ? '' : 's'}` : 'Activity',
+    waiting.value
+      ? `Activity — ${label.value} highlight${count.value === 1 ? '' : 's'}`
+      : 'Activity',
   );
-  return { count, label, show, activityTitle };
+  return { count, label, show, waiting, activityTitle };
 }

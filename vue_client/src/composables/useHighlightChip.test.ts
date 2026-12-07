@@ -58,9 +58,12 @@ describe('useHighlightChip', () => {
     expect(chip.activityTitle.value).toBe('Activity — 1 highlight');
     totalRef.value = 3;
     expect(chip.activityTitle.value).toBe('Activity — 3 highlights');
-    // The same `off` gate as the chip.
+    // Not the chip's `off` gate: row colour stays the cue there, and so does
+    // the bell's.
     displayRef.value = 'off';
-    expect(chip.activityTitle.value).toBe('Activity');
+    expect(chip.show.value).toBe(false);
+    expect(chip.waiting.value).toBe(true);
+    expect(chip.activityTitle.value).toBe('Activity — 3 highlights');
   });
 
   it('shows in every unread_display mode except off', async () => {
