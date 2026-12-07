@@ -1667,6 +1667,9 @@ class BouncerSession implements MonitorHolder, ReplyClient {
       // One side answers a CTCP request (IrcConnection.ctcpAnswerer, #932). A
       // request Lurker answers, or nobody does, never reaches a client.
       if (conn.ctcpAnswerer === 'lurker' || conn.ctcpAnswerer === 'nobody') return;
+      // Nor one from a sender the user ignores, whatever its type (#430): a
+      // client would answer the FINGER that Lurker has no reply for.
+      if (conn.ctcpFromIgnored) return;
       // Some upstreams (Ergo always-on, a chained bouncer, echo-message relays)
       // reflect our OWN PRIVMSG/NOTICE back. dispatchIrcEvent already synthesizes
       // the self-echo, so drop the reflected copy to avoid a duplicate line.

@@ -152,6 +152,7 @@
               class="chip"
               :class="{ active: !useAll && form.levels.includes(lvl) }"
               :aria-pressed="!useAll && form.levels.includes(lvl)"
+              :title="LEVEL_HINTS[lvl]"
               @click="toggleLevel(lvl)"
             >
               {{ lvl }}
@@ -231,11 +232,13 @@ const MODIFIER_HINTS: Record<string, string> = {
   NONOTIFY: 'No notification or sound',
 };
 
-// Granular event types for the chip row: every level except the special ALL,
-// the never-surfaced CTCPS, and the modifiers.
-const GRANULAR_LEVELS = CANONICAL_ORDER.filter(
-  (l) => l !== 'ALL' && l !== 'CTCPS' && !MODIFIER_LEVELS.includes(l),
-);
+// Granular event types for the chip row: every level except the special ALL
+// and the modifiers.
+const GRANULAR_LEVELS = CANONICAL_ORDER.filter((l) => l !== 'ALL' && !MODIFIER_LEVELS.includes(l));
+// CTCPS hides nothing on screen, so its chip says what it does (#430).
+const LEVEL_HINTS: Record<string, string> = {
+  CTCPS: 'No automatic replies to their CTCP requests',
+};
 
 // Mirrors MAX_PATTERN_LENGTH in server/services/ignoreRulesService.ts.
 const MAX_PATTERN_LENGTH = 512;
