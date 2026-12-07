@@ -175,6 +175,100 @@ describe('NOTICE routing (#439)', () => {
     );
   });
 
+  it('redirects a nick notice to a joined channel via the ratified +channel-context (#1614)', () => {
+    const { conn, publish } = harness();
+    join(conn, '#Christian');
+    emitNotice(conn, {
+      nick: 'bot',
+      target: 'alice',
+      message: "I'm helping.",
+      tags: { '+channel-context': '#christian' },
+    });
+    expect(publish).toHaveBeenCalledWith(
+      expect.objectContaining({ target: '#Christian', type: 'notice' }),
+    );
+  });
+
+  it('marks a redirected notice as sent to us alone', () => {
+    const { conn, publish } = harness();
+    join(conn, '#Christian');
+    emitNotice(conn, { nick: 'ChanServ', target: 'alice', message: '[#christian] welcome!' });
+    expect(publish).toHaveBeenCalledWith(expect.objectContaining({ private: true }));
+    // A notice to the channel itself is not, nor a broadcast filed there.
+    emitNotice(conn, { nick: 'bob', target: '#Christian', message: 'heads up' });
+    emitNotice(conn, { nick: 'oper', target: '$$*', message: '[#christian] maintenance' });
+    expect(publish.mock.calls[1][0]).not.toHaveProperty('private');
+    expect(publish.mock.calls[2][0]).toMatchObject({ target: '#Christian' });
+    expect(publish.mock.calls[2][0]).not.toHaveProperty('private');
+  });
+
+  describe('a private PRIVMSG that names its channel (#1614)', () => {
+    const say = (conn: IrcConnection, fields: Record<string, unknown>) =>
+      conn.client.emit('message', {
+        nick: 'bot',
+        ident: 'b',
+        hostname: 'h',
+        type: 'privmsg',
+        target: 'alice',
+        message: 'the answer',
+        ...fields,
+      });
+
+    it('is shown in that channel, marked, by either tag name, and a /me too', () => {
+      for (const tag of ['+channel-context', '+draft/channel-context']) {
+        for (const type of ['privmsg', 'action']) {
+          const { conn, publish } = harness();
+          conn.currentNick = 'alice';
+          join(conn, '#Christian');
+          say(conn, { type, tags: { [tag]: '#christian' } });
+          expect(publish).toHaveBeenCalledWith(
+            expect.objectContaining({
+              target: '#Christian',
+              type: type === 'action' ? 'action' : 'message',
+              nick: 'bot',
+              private: true,
+            }),
+          );
+        }
+      }
+    });
+
+    it('stays a DM when we are not in the channel, and without the tag', () => {
+      const { conn, publish } = harness();
+      conn.currentNick = 'alice';
+      join(conn, '#Christian');
+      say(conn, { tags: { '+channel-context': '#elsewhere' } });
+      // What they typed is not a tag.
+      say(conn, { message: '[#christian] hello' });
+      for (const [event] of publish.mock.calls) {
+        expect(event).toMatchObject({ target: 'bot' });
+        expect(event).not.toHaveProperty('private');
+      }
+      expect(publish).toHaveBeenCalledTimes(2);
+    });
+
+    it('leaves a message to a channel where it was sent, whatever its tag says', () => {
+      const { conn, publish } = harness();
+      conn.currentNick = 'alice';
+      join(conn, '#Christian');
+      join(conn, '#other');
+      say(conn, { target: '#other', tags: { '+channel-context': '#christian' } });
+      expect(publish.mock.calls[0][0]).toMatchObject({ target: '#other' });
+      expect(publish.mock.calls[0][0]).not.toHaveProperty('private');
+    });
+
+    it('does not start tracking the sender as a DM peer', () => {
+      const { conn } = harness();
+      conn.currentNick = 'alice';
+      join(conn, '#Christian');
+      const track = vi.spyOn(conn, 'trackDmPeer');
+      say(conn, { tags: { '+channel-context': '#christian' } });
+      expect(track).not.toHaveBeenCalled();
+      say(conn, {});
+      expect(track).toHaveBeenCalledWith('bot');
+    });
+  });
+
   it('redirects a nick notice to a joined channel via a [#chan] body prefix', () => {
     const { conn, publish } = harness();
     join(conn, '#Christian');

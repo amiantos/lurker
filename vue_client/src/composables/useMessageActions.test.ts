@@ -48,6 +48,35 @@ describe('useMessageActions', () => {
     useContextMenu().close();
   });
 
+  describe('a line sent to you alone and shown in a channel (#1614)', () => {
+    const keys = (m: MessageLike) =>
+      useMessageActions()
+        .buildActions(m)
+        .map((a) => a.key);
+
+    it('offers no Reply and no React: the channel never saw it', () => {
+      useNetworksStore().states = {
+        1: { state: 'connected', canReact: true, canReply: true },
+      } as never;
+      const line = other({ msgid: 'm1', type: 'message', target: '#chan' });
+      expect(keys(line)).toEqual(expect.arrayContaining(['react', 'reply']));
+      const aside = keys({ ...line, private: true });
+      expect(aside).not.toContain('react');
+      expect(aside).not.toContain('reply');
+      // What needs no send still works.
+      expect(aside).toContain('quote');
+    });
+
+    it('offers no Delete to a channel op either', () => {
+      useNetworksStore().states = {
+        1: { state: 'connected', canRedact: true, nick: 'me' },
+      } as never;
+      const mine = other({ self: true, msgid: 'm1', type: 'message', target: '#chan' });
+      expect(keys(mine)).toContain('delete');
+      expect(keys({ ...mine, private: true })).not.toContain('delete');
+    });
+  });
+
   describe('Delete (#1013)', () => {
     const T = '2026-11-05T00:00:00.000Z';
     const mine = (over: Partial<MessageLike> = {}): MessageLike =>

@@ -137,6 +137,11 @@
                   italic: row.line.type === 'action' && actionItalic,
                   own: row.line.type === 'message' && !!row.line.self,
                 }"
+                ><span
+                  v-if="row.line.private"
+                  class="only-you"
+                  title="Sent to you privately. Nobody else in the channel saw it."
+                  >(only visible to you)</span
                 ><template v-if="row.line.type === 'action'"
                   ><NickRef :nick="String(row.line.nick ?? '')" />{{ ' ' }}</template
                 ><MessageBody
@@ -757,6 +762,12 @@ function onLineClick(e: MouseEvent, m: ThreadMessage): void {
 </script>
 
 <style scoped>
+/* Sent to the user alone and shown in a channel (+channel-context, #1614). */
+.only-you {
+  color: var(--fg-muted);
+  margin-right: 1ch;
+  white-space: nowrap;
+}
 /* Desktop: the chat grid's rows (DesktopChat assigns the area and the subgrid)
    so head, lines, status and composer line up with the chat's own. */
 .thread-panel {

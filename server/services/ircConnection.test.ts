@@ -22,7 +22,7 @@ import {
   isServerBufferDeniedNumeric,
   joinRejectionMessage,
   joinRejectionMessageByTag,
-  resolveChannelContext,
+  resolveChannelContext as resolveChannelContextWith,
   outgoingNickIntents,
   commandResultError,
   topicReplyLine,
@@ -334,9 +334,52 @@ describe('canonicalChannelTarget (#268)', () => {
   });
 });
 
+// An `ascii` network's fold, unless a case brings its own.
+const resolveChannelContext = (
+  tags: Record<string, string> | undefined,
+  body: string | undefined,
+  channels: Map<string, { name: string }>,
+  fold: (name: string) => string = (name) => name.toLowerCase(),
+) => resolveChannelContextWith(tags, body, channels, fold);
+
 describe('resolveChannelContext (#439)', () => {
   // Joined set: keyed lowercase, .name holds the case we joined with.
   const channels = new Map([['#christian', { name: '#Christian' }]]);
+
+  it('redirects via the ratified +channel-context tag, which wins over the draft name (#1614)', () => {
+    expect(resolveChannelContext({ '+channel-context': '#CHRISTIAN' }, 'hello', channels)).toBe(
+      '#Christian',
+    );
+    expect(
+      resolveChannelContext(
+        { '+channel-context': '#christian', '+draft/channel-context': '#elsewhere' },
+        'hello',
+        channels,
+      ),
+    ).toBe('#Christian');
+  });
+
+  it('falls back to the draft name when the ratified one is empty or not a joined channel', () => {
+    for (const ratified of ['', '#elsewhere']) {
+      expect(
+        resolveChannelContext(
+          { '+channel-context': ratified, '+draft/channel-context': '#christian' },
+          'hello',
+          channels,
+        ),
+      ).toBe('#Christian');
+    }
+  });
+
+  it("matches the channel by the network's casemapping, not by lower case alone", () => {
+    const joined = new Map([['#help[en]', { name: '#help[en]' }]]);
+    const rfc1459 = (name: string) =>
+      name.toLowerCase().replace(/[[\]\\^]/g, (c) => '{}|~'['[]\\^'.indexOf(c)]);
+    expect(resolveChannelContext({ '+channel-context': '#HELP{en}' }, 'x', joined, rfc1459)).toBe(
+      '#help[en]',
+    );
+    expect(resolveChannelContext({ '+channel-context': '#HELP{en}' }, 'x', joined)).toBe(null);
+  });
 
   it('redirects via the +draft/channel-context tag to the joined channel (canonical case)', () => {
     expect(

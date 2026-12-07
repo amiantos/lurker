@@ -867,6 +867,15 @@ interface ReplayTags {
 // A reply's tags as a line replayed from history carries them (#991): both
 // names, as halloy and goguma send them and Lurker reads them — `+reply` is the
 // ratified one, `+draft/reply` what older clients still read.
+// Both names of the tag, as senders write it while clients read one or the
+// other (#1614).
+function channelContextTags(channel: string): Array<[string, string]> {
+  return [
+    ['+channel-context', channel],
+    ['+draft/channel-context', channel],
+  ];
+}
+
 function replyTags(msgid: string): Array<[string, string]> {
   return [
     ['+draft/reply', msgid],
@@ -2638,7 +2647,15 @@ class BouncerSession implements MonitorHolder, ReplyClient {
   // only the first line carries the msgid: halloy drops a later line that
   // repeats an id as a duplicate. The reply tag rides with it — the first line
   // is the message's, as a multiline reply's tag rides its BATCH line.
-  private messageLines(head: string, bodies: string[], tags: ReplayTags): string[] {
+  //
+  // `everyLine` tags go on each piece: what says the message was for the user
+  // alone (#1614) is true of all of it.
+  private messageLines(
+    head: string,
+    bodies: string[],
+    tags: ReplayTags,
+    everyLine?: Array<[string, string]>,
+  ): string[] {
     const out: string[] = [];
     // A body wider than the wire is cut to it, word-greedy as the network cuts
     // one: a stored line that was one draft/multiline message (a long line that
@@ -2650,7 +2667,9 @@ class BouncerSession implements MonitorHolder, ReplyClient {
       if (body === '') continue;
       for (const piece of splitSay(body, budget)) {
         const block = this.formatTags(
-          out.length === 0 ? tags : { ...tags, msgid: undefined, clientTags: undefined },
+          out.length === 0
+            ? { ...tags, clientTags: [...(tags.clientTags ?? []), ...(everyLine ?? [])] }
+            : { ...tags, msgid: undefined, clientTags: everyLine },
         );
         out.push(`${block}${head} :${piece}`);
       }
@@ -2791,7 +2810,13 @@ class BouncerSession implements MonitorHolder, ReplyClient {
       if (row.mirrored || !row.text) continue;
       if (row.self && !this.replaysSelfLine(isChannel, bufferTarget)) continue;
       const prefix = this.replayedSource(row.nick || 'unknown', row.userhost);
-      const target = this.replayedTarget(row.self, isChannel, bufferTarget, selfNick);
+      // A line sent to the user alone and filed in this channel
+      // (+channel-context, #1614) is replayed as it came: to their nick,
+      // naming the channel. As a channel line it would read as said in public.
+      const aside = !!row.private && isChannel && !row.self;
+      const target = aside
+        ? selfNick
+        : this.replayedTarget(row.self, isChannel, bufferTarget, selfNick);
       const cmd = row.type === 'notice' ? 'NOTICE' : 'PRIVMSG';
       // Persisted multiline bodies (IRCv3 draft/multiline) become one playback
       // line per row line; ACTION collapses to a single line.
@@ -2800,14 +2825,19 @@ class BouncerSession implements MonitorHolder, ReplyClient {
           ? [`\u0001ACTION ${row.text.replace(/\n/g, ' ')}\u0001`]
           : row.text.split('\n');
       out.push(
-        ...this.messageLines(`:${prefix} ${cmd} ${target}`, bodies, {
-          time: row.time,
-          msgid: networkMsgid(row),
-          batchRef: opts.batchRef,
-          // A reply names the line it answers, as its sender tagged it (#991) —
-          // not on an E2E line, whose parent history replays without a msgid.
-          clientTags: row.replyMsgid && !row.e2e ? replyTags(row.replyMsgid) : undefined,
-        }),
+        ...this.messageLines(
+          `:${prefix} ${cmd} ${target}`,
+          bodies,
+          {
+            time: row.time,
+            msgid: networkMsgid(row),
+            batchRef: opts.batchRef,
+            // A reply names the line it answers, as its sender tagged it (#991) —
+            // not on an E2E line, whose parent history replays without a msgid.
+            clientTags: row.replyMsgid && !row.e2e ? replyTags(row.replyMsgid) : undefined,
+          },
+          aside ? channelContextTags(bufferTarget) : undefined,
+        ),
       );
     }
     return out;

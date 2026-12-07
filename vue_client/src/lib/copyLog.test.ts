@@ -87,6 +87,12 @@ describe('logLine', () => {
     );
   });
 
+  it('says a line was for the reader alone (#1614)', () => {
+    expect(line({ nick: 'bot', text: 'the answer', private: true })).toBe(
+      '[12:04:05] <bot> (only visible to you) the answer',
+    );
+  });
+
   it('leaves the brackets off when the reader shows no timestamps', () => {
     expect(line({ nick: 'alice', text: 'hello' }, ctx({ time: () => '' }))).toBe('<alice> hello');
   });

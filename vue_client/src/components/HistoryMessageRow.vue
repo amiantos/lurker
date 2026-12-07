@@ -55,6 +55,11 @@
       <!-- A deleted line (#1013): its placeholder, where its words were. -->
       <span v-if="deleted" class="text deleted">{{ deleted }}</span>
       <span v-else class="text"
+        ><span
+          v-if="message.private"
+          class="only-you"
+          title="Sent to you privately. Nobody else in the channel saw it."
+          >(only visible to you)</span
         ><span v-if="line.relaySource" class="relay-via" :title="`Relayed via ${line.relayBot}`"
           >[{{ line.relaySource }}] </span
         ><LinkedText :text="shown.text"
@@ -210,6 +215,12 @@ const nickStyle = computed((): CSSProperties | null => {
 </script>
 
 <style scoped>
+/* Sent to the user alone and shown in a channel (+channel-context, #1614). */
+.only-you {
+  color: var(--fg-muted);
+  margin-right: 1ch;
+  white-space: nowrap;
+}
 .text.deleted {
   color: var(--fg-muted);
   font-style: italic;

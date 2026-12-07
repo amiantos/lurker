@@ -43,6 +43,8 @@ export interface LogMessage {
   relayBot?: string;
   // Sent to a rank of the channel alone (`@#chan`): the symbol, and the channel.
   statusmsg?: string;
+  // Sent to the user alone and shown in a channel (+channel-context, #1614).
+  private?: boolean;
   target?: string;
   // The text before the list took the reply address off it (`alice: yes` drawn
   // as `yes` under a quote of alice). A log has no quote, so it writes this.
@@ -101,7 +103,8 @@ function chatLine<M extends LogMessage>(m: M, ctx: LogContext<M>): string {
   const rank = m.type === 'message' ? ctx.nickPrefix(m) : '';
   // To a rank of the channel alone, as irssi writes it: `<nick:@#chan>`.
   const to = m.statusmsg ? `:${m.statusmsg}${m.target ?? ''}` : '';
-  return `${open}${rank}${m.nick ?? ''}${to}${close} ${source}${text}`.trimEnd();
+  const aside = m.private ? '(only visible to you) ' : '';
+  return `${open}${rank}${m.nick ?? ''}${to}${close} ${aside}${source}${text}`.trimEnd();
 }
 
 // An event line's words, as the list prints them after the mark.
