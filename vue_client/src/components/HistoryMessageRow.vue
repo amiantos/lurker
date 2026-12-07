@@ -23,7 +23,8 @@
       </div>
       <div class="meta">
         <span class="when"
-          ><span v-if="unread" class="unread-dot" title="Unread" aria-label="Unread">● </span
+          ><span v-if="unread" class="unread-dot" role="img" title="Unread" aria-label="Unread"
+            >● </span
           ><span class="time" :title="timeTitle">{{ time }}</span></span
         >
         <button

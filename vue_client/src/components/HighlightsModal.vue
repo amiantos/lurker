@@ -101,11 +101,23 @@ const visibleItems = computed<ActivityItem[]>(() =>
 // A highlight past its buffer's read marker (#1529): the rows the Activity
 // bell's colour is about. Read as drawn, so a row clears as its buffer is
 // read, here or on another device. Not a reaction, which the marker does not
-// count, nor a line in a buffer that is closed: nothing holds its place.
+// count, nor a line in a buffer that is closed: nothing holds its place. Nor
+// one in a server buffer, where a status line of Lurker's own can match a rule
+// and count as unread nowhere.
 const buffers = useBuffersStore();
+// By id: a buffer renamed since (a DM that followed a nick) is still the
+// row's buffer, and its old name may be another's now.
+const buffersById = computed(() => {
+  const byId = new Map<number, (typeof buffers.buffers)[string]>();
+  for (const b of Object.values(buffers.buffers)) if (b.id != null) byId.set(b.id, b);
+  return byId;
+});
 function isUnread(m: ActivityItem): boolean {
-  if (m.kind !== 'highlight') return false;
-  const buf = buffers.findByTarget(m.networkId, m.target);
+  if (m.kind !== 'highlight' || m.target.startsWith(':server:')) return false;
+  const buf =
+    m.bufferId != null
+      ? buffersById.value.get(m.bufferId)
+      : buffers.findByTarget(m.networkId, m.target);
   return !!buf && m.id > buf.lastReadId;
 }
 

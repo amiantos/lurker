@@ -19,6 +19,9 @@ export type ActivityItem = {
   id: number;
   networkId: number;
   target: string;
+  // The buffer the line is in, which may have been renamed since (`target` is
+  // the name it had when the line was stored).
+  bufferId?: number | null;
   // The sender of a highlight; whoever reacted, for a reaction.
   nick: string;
   text?: string;

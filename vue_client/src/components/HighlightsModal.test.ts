@@ -108,12 +108,19 @@ describe('activity modal unread dots (#1529)', () => {
     // Folded: the buffer is #Chan, the feed says #chan.
     const chan = buffers.ensure(NET, '#Chan', 9);
     chan.lastReadId = 20;
+    buffers.ensure(NET, '#old', 11).lastReadId = 100;
+    buffers.ensure(NET, ':server:1', 12);
     api.mockResolvedValue({
       items: [
         highlight(30, '#chan'),
         highlight(20, '#chan'),
         // No buffer on this client holds its place.
         highlight(40, '#closed'),
+        // Stored under the name its buffer had then; another buffer has that
+        // name now, and has read past it.
+        { ...highlight(45, '#old'), bufferId: 9 },
+        // A status line in a server buffer counts as unread nowhere.
+        highlight(60, ':server:1'),
         // The marker does not count reactions.
         { ...reaction('carol', 'carol!~c@good.host', '👍', 1), id: 50 },
       ],
@@ -126,10 +133,10 @@ describe('activity modal unread dots (#1529)', () => {
         .findAll('.match-list .row')
         .filter((r) => r.find('.unread-dot').exists())
         .map((r) => r.find('.body').text());
-    expect(dotted()).toHaveLength(1);
-    expect(dotted()[0]).toContain('line 30');
+    expect(dotted().map((t) => t.match(/line \d+/)?.[0])).toEqual(['line 30', 'line 45']);
+    expect(wrapper.find('.unread-dot').attributes('role')).toBe('img');
 
-    chan.lastReadId = 30;
+    chan.lastReadId = 45;
     await wrapper.vm.$nextTick();
     expect(dotted()).toEqual([]);
     wrapper.unmount();
