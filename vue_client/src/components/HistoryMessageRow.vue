@@ -15,7 +15,6 @@
   <li class="row" @click="$emit('jump', message)">
     <div class="head">
       <div class="where">
-        <span v-if="unread" class="unread-dot" title="Unread" aria-label="Unread">● </span>
         <template v-if="targetLabel"
           ><span class="net">{{ networkLabel }}/</span
           ><span class="target">{{ targetLabel }}</span></template
@@ -23,7 +22,10 @@
         <span v-else class="net">{{ networkLabel }}</span>
       </div>
       <div class="meta">
-        <span class="time" :title="timeTitle">{{ time }}</span>
+        <span class="when"
+          ><span v-if="unread" class="unread-dot" title="Unread" aria-label="Unread">● </span
+          ><span class="time" :title="timeTitle">{{ time }}</span></span
+        >
         <button
           v-if="removable"
           type="button"
