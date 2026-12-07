@@ -15,6 +15,7 @@
   <li class="row" @click="$emit('jump', message)">
     <div class="head">
       <div class="where">
+        <span v-if="unread" class="unread-dot" title="Unread" aria-label="Unread">● </span>
         <template v-if="targetLabel"
           ><span class="net">{{ networkLabel }}/</span
           ><span class="target">{{ targetLabel }}</span></template
@@ -113,8 +114,10 @@ const props = withDefaults(
     // A reactions-tab row: `message.nick` reacted with this on `message.text`
     // (one of the user's own lines), and `message.time` is when.
     reaction?: string | null;
+    // Past its buffer's read marker (the activity feed, #1529).
+    unread?: boolean;
   }>(),
-  { removable: false, reaction: null },
+  { removable: false, reaction: null, unread: false },
 );
 
 defineEmits<{
@@ -263,6 +266,10 @@ const nickStyle = computed((): CSSProperties | null => {
 }
 .remove:hover {
   color: var(--bad);
+}
+/* The colour its buffer's row has in the list while it waits. */
+.unread-dot {
+  color: var(--buffer-highlight);
 }
 .where {
   min-width: 0;

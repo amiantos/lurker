@@ -42,6 +42,7 @@
         :key="m.kind === 'reaction' ? `r::${m.reactionId}` : `h::${m.id}`"
         :message="m"
         :reaction="m.kind === 'reaction' ? (m.value ?? null) : null"
+        :unread="isUnread(m)"
         @jump="onJump"
       />
       <li v-if="store.loading" class="more">Loading…</li>
@@ -61,6 +62,7 @@ import { useSettingsStore } from '../stores/settings.js';
 import { useHighlightsStore } from '../stores/highlights.js';
 import type { ActivityItem } from '../stores/highlights.js';
 import { useIgnoresStore } from '../stores/ignores.js';
+import { useBuffersStore } from '../stores/buffers.js';
 import { useImeSafeInput } from '../composables/useImeSafeInput.js';
 import { Volume2Icon, VolumeXIcon } from '@lucide/vue';
 
@@ -95,6 +97,17 @@ const visibleItems = computed<ActivityItem[]>(() =>
       : !ignores.isMessageHidden(m.networkId, m),
   ),
 );
+
+// A highlight past its buffer's read marker (#1529): the rows the Activity
+// bell's colour is about. Read as drawn, so a row clears as its buffer is
+// read, here or on another device. Not a reaction, which the marker does not
+// count, nor a line in a buffer that is closed: nothing holds its place.
+const buffers = useBuffersStore();
+function isUnread(m: ActivityItem): boolean {
+  if (m.kind !== 'highlight') return false;
+  const buf = buffers.findByTarget(m.networkId, m.target);
+  return !!buf && m.id > buf.lastReadId;
+}
 
 const hasFilter = computed(() => store.query.trim().length > 0);
 
