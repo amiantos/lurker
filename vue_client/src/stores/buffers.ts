@@ -746,7 +746,15 @@ export const useBuffersStore = defineStore('buffers', {
         // falls under it, and the server's pointer stays put, so the line is
         // unread on every other device and may push. resumeReading catches up
         // when they come back.
-        if (isActive && isAttended()) {
+        //
+        // Nor while the buffer still waits on its backlog (#1611): opened as a
+        // shell, it holds none of the lines between the read pointer and this
+        // one. Moving the divider and the pointer here put both past every
+        // unread line the backlog was about to bring, so the buffer opened
+        // with no marker and nothing to jump to. The latest reply marks the
+        // tail read when it lands.
+        const awaitingBacklog = buf.unseeded || (prevMaxId === 0 && buf.hasMoreOlder);
+        if (isActive && isAttended() && !awaitingBacklog) {
           // While the user is sitting in this buffer, keep the divider
           // tracking the bottom UNLESS there's already an unread boundary
           // visible (i.e. they entered with unread and may not have caught
@@ -1256,6 +1264,9 @@ export const useBuffersStore = defineStore('buffers', {
         // buffer and the only path to repopulate it would be a full
         // reconnect-triggered snapshot.
         buf.pendingRefetch = true;
+        // And a shell again until it does: lines that land here meanwhile
+        // are stray ones, as on a buffer never opened (#1611).
+        buf.unseeded = true;
       }
     },
     setLoadingHistory(networkId: number | string | null, target: string, loading: boolean) {

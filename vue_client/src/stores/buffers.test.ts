@@ -321,6 +321,71 @@ describe('a status line at the tail', () => {
   });
 });
 
+// A buffer opened before its backlog (#1611): a live line that beats the reply
+// is one stray line, with the unread lines between it and the read pointer
+// still to come.
+describe('a live line in the active buffer before its backlog', () => {
+  const markReads = () =>
+    vi
+      .mocked(socketSend)
+      .mock.calls.map(([p]) => p as { type: string; messageId?: number })
+      .filter((p) => p.type === 'mark-read');
+
+  function openShell() {
+    const store = useBuffersStore();
+    store.replaceBacklog(
+      1,
+      '#chan',
+      [],
+      undefined,
+      { lastReadId: 10, unread: 40, highlights: 0 },
+      true,
+      { hasMoreOlder: true },
+    );
+    h.activeKey = '1::#chan';
+    const buf = store.byKey('1::#chan')!;
+    buf.dividerAfterId = 10;
+    setUnreadDividerShown('1::#chan', null);
+    vi.mocked(socketSend).mockClear();
+    return { store, buf };
+  }
+
+  afterEach(() => setUnreadDividerShown('1::#chan', null));
+
+  it('leaves the divider and the read pointer where they were', () => {
+    const { store, buf } = openShell();
+    expect(buf.unseeded).toBe(true);
+    store.pushMessage(chanLine(60));
+    expect(buf.dividerAfterId).toBe(10);
+    expect(buf.lastReadId).toBe(10);
+    expect(markReads()).toEqual([]);
+  });
+
+  it('does once the backlog is in', () => {
+    const { store, buf } = openShell();
+    store.pushMessage(chanLine(60));
+    buf.unseeded = false;
+    setUnreadDividerShown('1::#chan', true);
+    store.pushMessage(chanLine(61));
+    // A boundary on screen is kept; the line is read.
+    expect(buf.dividerAfterId).toBe(10);
+    expect(buf.lastReadId).toBe(61);
+    expect(markReads()).toHaveLength(1);
+  });
+
+  it('a slice wiped on leaving a jump is a shell again until it refetches', () => {
+    const { store, buf } = openShell();
+    buf.unseeded = false;
+    buf.messages = [chanLine(20)] as never;
+    buf.detached = true;
+    store.clearDetached(1, '#chan', { wipeMessages: true });
+    expect(buf.unseeded).toBe(true);
+    store.pushMessage(chanLine(60));
+    expect(buf.dividerAfterId).toBe(10);
+    expect(markReads()).toEqual([]);
+  });
+});
+
 // Nobody at this client (useAttention): a hidden tab, or a visible one left
 // untouched. The active buffer stops counting as being read (#1402).
 describe('the active buffer with nobody at the client', () => {
