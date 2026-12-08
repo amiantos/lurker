@@ -553,6 +553,15 @@ export const useBuffersStore = defineStore('buffers', {
     // free since the per-buffer counts are kept authoritative by the server.
     totalHighlights: (state) =>
       Object.values(state.buffers).reduce((sum, b) => sum + (b.highlighted || 0), 0),
+    // The same, over channels alone: the highlights the activity feed lists.
+    // Every unread line of a DM is in `highlighted`, and so is a notable line
+    // of a server buffer, and the feed holds neither as such. Drives the
+    // Activity bell (#1529).
+    channelHighlights: (state) =>
+      Object.values(state.buffers).reduce(
+        (sum, b) => sum + (isChannelTarget(b.target) ? b.highlighted || 0 : 0),
+        0,
+      ),
     // True only while a buffer for (networkId, target) is live in the store,
     // resolved case-insensitively (#327) like its findByTarget/findDm siblings.
     // A closed buffer is dropped entirely (see drop()), so this is how callers

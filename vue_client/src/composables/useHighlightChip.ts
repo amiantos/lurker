@@ -10,6 +10,10 @@ export interface HighlightChip {
   count: ComputedRef<number>;
   label: ComputedRef<string>;
   show: ComputedRef<boolean>;
+  /** A highlight waits somewhere: the Activity bell's colour. */
+  waiting: ComputedRef<boolean>;
+  /** The Activity button's title, saying how many when there are any. */
+  activityTitle: ComputedRef<string>;
 }
 
 // The highlight-count chip for the controls that reveal a hidden buffer list:
@@ -44,5 +48,21 @@ export function useHighlightChip(): HighlightChip {
     () => count.value > 0 && settings.effective('look.buffer_list.unread_display') !== 'off',
   );
 
-  return { count, label: computed(() => unreadLabel(count.value)), show };
+  // The Activity bell, which is always there, wears the same answer as a
+  // colour (#1529): with the list up, a highlighted row can be a scroll away,
+  // and on a phone the list is the whole screen. Not under the `off` gate:
+  // that mode turns the counts down and keeps row colour as the cue, and this
+  // is that colour.
+  //
+  // Channels only, unlike the chip: the bell is lit for what its feed lists,
+  // and an unread DM is not a row there.
+  const label = computed(() => unreadLabel(count.value));
+  const inFeed = computed(() => buffers.channelHighlights);
+  const waiting = computed(() => inFeed.value > 0);
+  const activityTitle = computed(() =>
+    waiting.value
+      ? `Activity — ${unreadLabel(inFeed.value)} highlight${inFeed.value === 1 ? '' : 's'}`
+      : 'Activity',
+  );
+  return { count, label, show, waiting, activityTitle };
 }

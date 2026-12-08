@@ -11,11 +11,16 @@ beforeEach(() => vi.resetModules());
 async function load(total = 0, unreadDisplay = 'full') {
   const { ref } = await import('vue');
   const totalRef = ref(total);
+  // What of the total is in channels; all of it unless a test says otherwise.
+  const dmRef = ref(0);
   const displayRef = ref(unreadDisplay);
   vi.doMock('../stores/buffers.js', () => ({
     useBuffersStore: () => ({
       get totalHighlights() {
         return totalRef.value;
+      },
+      get channelHighlights() {
+        return totalRef.value - dmRef.value;
       },
     }),
   }));
@@ -26,7 +31,7 @@ async function load(total = 0, unreadDisplay = 'full') {
     }),
   }));
   const mod = await import('./useHighlightChip.js');
-  return { ...mod, totalRef, displayRef };
+  return { ...mod, totalRef, displayRef, dmRef };
 }
 
 describe('useHighlightChip', () => {
@@ -48,6 +53,29 @@ describe('useHighlightChip', () => {
 
     totalRef.value = 1;
     expect(chip.show.value).toBe(true);
+  });
+
+  it('titles the Activity button with the count, and plainly without one (#1529)', async () => {
+    const { useHighlightChip, totalRef, displayRef, dmRef } = await load(0);
+    const chip = useHighlightChip();
+    expect(chip.activityTitle.value).toBe('Activity');
+    // Unread DMs alone: the chip counts them, the bell's feed has no row.
+    totalRef.value = 2;
+    dmRef.value = 2;
+    expect(chip.show.value).toBe(true);
+    expect(chip.waiting.value).toBe(false);
+    expect(chip.activityTitle.value).toBe('Activity');
+    dmRef.value = 0;
+    totalRef.value = 1;
+    expect(chip.activityTitle.value).toBe('Activity — 1 highlight');
+    totalRef.value = 3;
+    expect(chip.activityTitle.value).toBe('Activity — 3 highlights');
+    // Not the chip's `off` gate: row colour stays the cue there, and so does
+    // the bell's.
+    displayRef.value = 'off';
+    expect(chip.show.value).toBe(false);
+    expect(chip.waiting.value).toBe(true);
+    expect(chip.activityTitle.value).toBe('Activity — 3 highlights');
   });
 
   it('shows in every unread_display mode except off', async () => {
