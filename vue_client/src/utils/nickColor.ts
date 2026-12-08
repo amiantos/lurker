@@ -432,6 +432,9 @@ export interface IrcRun {
   italic: boolean;
   underline: boolean;
   strike: boolean;
+  // \x11: a run in a monospace font. It only shows where the UI font is not
+  // one already (look.font.base).
+  monospace: boolean;
   // \x16: the renderer swaps fg and bg (#558). Kept as a flag rather than
   // applied here, because an unset side swaps with the theme's own colour,
   // which only the renderer knows.
@@ -443,9 +446,7 @@ export interface IrcRun {
 // Walk the IRC formatting state machine and emit runs of text, each tagged
 // with the formatting attrs in effect when that text was emitted. Codes:
 //   \x02 bold, \x1D italic, \x1F underline, \x1E strike  — toggles
-//   \x16 reverse                                         — toggle
-//   \x11 monospace                                       — consumed (no-op,
-//                                                          we're already mono)
+//   \x11 monospace, \x16 reverse                         — toggles
 //   \x0F                                                 — reset all
 //   \x03[FG[,BG]] mIRC colour                            — FG and BG kept
 //   \x04[hex6[,hex6]] truecolour                         — FG and BG kept
@@ -455,13 +456,14 @@ export function parseIrcFormatting(text: string): IrcRun[] {
     italic = false,
     underline = false,
     strike = false,
+    monospace = false,
     reverse = false;
   let fg: IrcColor | null = null;
   let bg: IrcColor | null = null;
   let buf = '';
   const flush = (): void => {
     if (!buf) return;
-    runs.push({ text: buf, bold, italic, underline, strike, reverse, fg, bg });
+    runs.push({ text: buf, bold, italic, underline, strike, monospace, reverse, fg, bg });
     buf = '';
   };
   let i = 0;
@@ -499,12 +501,13 @@ export function parseIrcFormatting(text: string): IrcRun[] {
     }
     if (code === 0x11) {
       flush();
+      monospace = !monospace;
       i++;
       continue;
     }
     if (code === 0x0f) {
       flush();
-      bold = italic = underline = strike = reverse = false;
+      bold = italic = underline = strike = monospace = reverse = false;
       fg = null;
       bg = null;
       i++;
@@ -563,6 +566,11 @@ export function parseIrcFormatting(text: string): IrcRun[] {
   return runs;
 }
 
+// The font-family of a \x11 monospace run. useTheme points the variable at a
+// monospace stack while the UI font is some other kind, and at the UI font
+// while that is monospace already, so a custom monospace font is kept.
+export const MONOSPACE_RUN_FONT = 'var(--monospace-run)';
+
 export interface TextSegmentStyle {
   color?: string;
   backgroundColor?: string;
@@ -570,6 +578,7 @@ export interface TextSegmentStyle {
   padding?: string;
   fontWeight?: string;
   fontStyle?: string;
+  fontFamily?: string;
   textDecoration?: string;
 }
 
@@ -582,12 +591,14 @@ export interface RenderSegment {
   italic?: boolean;
   underline?: boolean;
   strike?: boolean;
+  monospace?: boolean;
   reverse?: boolean;
   fg?: IrcColor | null;
   bg?: IrcColor | null;
   // A run whose fg and bg are the same colour: invisible text the renderer
   // shows as a click-to-reveal spoiler. Carries no fg/bg — SpoilerText draws
-  // its own box — but keeps any bold/italic/underline/strike for the reveal.
+  // its own box — but keeps any bold/italic/underline/strike/monospace for the
+  // reveal.
   spoiler?: boolean;
   // An IRC channel name (#/&-prefixed). `text` holds the same string; the
   // renderer turns it into a clickable join/switch affordance when it has a
@@ -629,6 +640,7 @@ export function segmentInlineStyle(
   }
   if (seg.bold) style.fontWeight = 'bold';
   if (seg.italic) style.fontStyle = 'italic';
+  if (seg.monospace) style.fontFamily = MONOSPACE_RUN_FONT;
   const decos: string[] = [];
   if (seg.underline) decos.push('underline');
   if (seg.strike) decos.push('line-through');
@@ -646,7 +658,8 @@ export function segmentHasStyle(seg: RenderSegment): boolean {
     seg.bold ||
     seg.italic ||
     seg.underline ||
-    seg.strike
+    seg.strike ||
+    seg.monospace
   );
 }
 
@@ -721,7 +734,8 @@ function splitRunIntoSegments(
 //   { url, text, ...fmt }               — clickable link (with formatting)
 //   { channel, text, ...fmt }           — clickable IRC channel name
 //   { text, color?, self?, ...fmt }     — nick / plain text / emoji glyph
-// where fmt is { bold?, italic?, underline?, strike?, reverse?, fg?, bg? }.
+// where fmt is { bold?, italic?, underline?, strike?, monospace?, reverse?,
+// fg?, bg? }.
 export function splitTextByTokens(
   text: string | null | undefined,
   nickSet: Set<string> | null | undefined,
@@ -739,6 +753,7 @@ export function splitTextByTokens(
     if (run.italic) fmt.italic = true;
     if (run.underline) fmt.underline = true;
     if (run.strike) fmt.strike = true;
+    if (run.monospace) fmt.monospace = true;
     // A run whose foreground and background are the same colour is invisible
     // text — the IRC spoiler convention (see hidesText). Emit it as one opaque
     // segment and skip URL / nick splitting: a linked URL or a coloured nick
@@ -772,6 +787,7 @@ export function formattingSegments(text: string): RenderSegment[] {
     if (run.italic) seg.italic = true;
     if (run.underline) seg.underline = true;
     if (run.strike) seg.strike = true;
+    if (run.monospace) seg.monospace = true;
     if (run.reverse) seg.reverse = true;
     if (run.fg != null) seg.fg = run.fg;
     if (run.bg != null) seg.bg = run.bg;

@@ -146,8 +146,8 @@
           type="button"
           class="tool-btn"
           :disabled="!sendable"
-          title="mIRC formatting (Cmd/Ctrl+B/I/U for bold/italic/underline)"
-          aria-label="mIRC formatting"
+          title="Colors and formatting"
+          aria-label="Colors and formatting"
           @mousedown.prevent
           @click="onToggleColorPicker"
         >
@@ -190,6 +190,7 @@
       v-if="overlay.colorPickerOpen"
       :open="overlay.colorPickerOpen"
       @apply="applyColor"
+      @style="applyStyle"
       @reset="resetColor"
       @close="closeColorPicker"
     />
@@ -235,6 +236,7 @@ import {
   setEmojiActive,
   setNickActive,
   applyColor,
+  applyStyle,
   resetColor,
   closeColorPicker,
   setColorPickerOpen,
