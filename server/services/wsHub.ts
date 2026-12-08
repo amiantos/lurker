@@ -103,6 +103,20 @@ import {
   listFavoritesForUser,
   isFavoriteDmPeer,
 } from '../db/favoriteBuffers.js';
+import {
+  listCategoriesForUser,
+  createCategory,
+  renameCategory,
+  deleteCategory,
+  reorderCategories,
+  setCategoryCollapsed,
+  setSectionCollapsed,
+  listSectionFolds,
+  isSidebarSection,
+  setBufferCategory,
+  uncategorizeBuffer,
+  reorderCategoryBuffers,
+} from '../db/categories.js';
 import { setNicklistCollapsed } from '../db/nicklistCollapsed.js';
 import { addBookmark, removeBookmark } from '../db/bookmarks.js';
 import { MAX_REACTION_SYNC_IDS, reactionsForMessages } from '../db/reactions.js';
@@ -1421,6 +1435,48 @@ export function favoritesChangedFrame(userId: number): WsPayload {
   return { kind: 'favorites-changed', favorites: listFavoritesForUser(userId) };
 }
 
+// The user's custom categories (#1531), whole and in sidebar order, each with
+// its buffers: one frame for the connect burst and for every change after it,
+// replaced wholesale as favorites-changed is.
+export function categoriesChangedFrame(userId: number): WsPayload {
+  return {
+    kind: 'categories-changed',
+    categories: listCategoriesForUser(userId),
+    // The folds of the built-in sections ride along: the same kind of state.
+    sections: listSectionFolds(userId),
+  };
+}
+
+// Take a buffer out of its category and tell the user's devices. One home per
+// buffer: a favorite, a pin and a close each call this.
+function dropCategory(userId: number, networkId: number, target: string): void {
+  if (!uncategorizeBuffer(userId, networkId, target)) return;
+  fanOut(userId, categoriesChangedFrame(userId));
+}
+
+// File the buffer a verb names in a category, or take it out of its own
+// (`null`). Says nothing about categories itself: the caller sends the frame,
+// written or not.
+function fileBuffer(userId: number, msg: WsPayload, categoryId: number | null): void {
+  const addr = verbBuffer(userId, msg);
+  if (addr === null) return;
+  const networkId = addr ? Number(addr.networkId) : Number(msg.networkId);
+  const target = addr ? addr.target : typeof msg.target === 'string' ? msg.target : '';
+  // The server and system pseudo-buffers are not rows to file anywhere.
+  if (!networkId || !target || target.startsWith(':')) return;
+  if (categoryId === null) {
+    uncategorizeBuffer(userId, networkId, target);
+    return;
+  }
+  if (!setBufferCategory(userId, networkId, target, categoryId)) return;
+  // One home per buffer: it shows in the category, so a favorite or a pin
+  // left under it would be a placement nobody can see.
+  dropFavorite(userId, networkId, target);
+  if (unpinBufferCaseInsensitive(userId, networkId, target)) {
+    fanOut(userId, pinsChangedFrame(userId, networkId));
+  }
+}
+
 // The user's followed reply threads (#1225), whole — one frame shape for the
 // connect seed and every change after it (a thread followed, a reply in one,
 // read), like favorites-changed. The server does the counting so tabs agree.
@@ -1929,6 +1985,8 @@ export function closeBuffer(
   // buffers, so a favorite on a closed buffer is an invisible orphan.
   // Close implies unfavorite.
   dropFavorite(userId, networkId, target);
+  // And a category row on a closed buffer is the same orphan (#1531).
+  dropCategory(userId, networkId, target);
   if (isChannelTarget(target)) {
     const conn = ircManager.getConnection(userId, networkId);
     // mayBeJoined, not isChannelJoined: a close owes a PART for a channel we
@@ -2712,6 +2770,8 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
         // bufferId, so without a re-publish they'd render a ghost entry for
         // the absorbed id until the next favorites mutation or reconnect.
         fanOut(eventUserId, favoritesChangedFrame(eventUserId));
+        // And a category membership (#1531), held by bufferId the same way.
+        fanOut(eventUserId, categoriesChangedFrame(eventUserId));
         // Same for the absorbed row's thread follows (#1225): they ride to the
         // survivor's id, and clients key them by bufferId.
         scheduleThreadsChanged(eventUserId);
@@ -2791,6 +2851,10 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
     // client keeps a ghost entry for the dead buffer id.
     if ((event as { favoritesChanged?: boolean }).favoritesChanged) {
       fanOut(eventUserId, favoritesChangedFrame(eventUserId));
+    }
+    // The same for one that was in a category (#1531).
+    if ((event as { categoriesChanged?: boolean }).categoriesChanged) {
+      fanOut(eventUserId, categoriesChangedFrame(eventUserId));
     }
 
     // Countable persisted events change the buffer's unread/highlight counts
@@ -3301,6 +3365,8 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
     // handler covers connect and every favorite/unfavorite/reorder after it.
     // User-level (favorites span networks), one frame per snapshot.
     send(ws, favoritesChangedFrame(userId));
+    // Custom categories (#1531), likewise.
+    send(ws, categoriesChangedFrame(userId));
     // Followed reply threads, the same way: one frame covers connect and after.
     send(ws, threadsChangedFrame(userId));
     const readState = listReadStateForUser(userId);
@@ -4211,6 +4277,8 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
         // per buffer). Without it, pinning a favorited buffer would recreate
         // the invisible-pin state the favorite side just closed off.
         dropFavorite(userId, networkId, target);
+        // Nor does a pin show in a category: it leaves that too (#1531).
+        dropCategory(userId, networkId, target);
         break;
       }
       case 'unpin-buffer': {
@@ -4246,7 +4314,66 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
           }
           // Friends get through caller ID (#1181).
           ircManager.getConnection(userId, networkId)?.acceptFriendIfOnline(target);
+          // Favorites/Friends is its home now, not a category (#1531).
+          dropCategory(userId, networkId, target);
         }
+        break;
+      }
+      // Custom categories (#1531). Every one of these answers with the whole
+      // authoritative state, written or not: a refused change (a stale id, a
+      // name already taken) snaps the asking tab back, as reorder-favorites does.
+      case 'create-category': {
+        const id = createCategory(userId, msg.name);
+        // With a buffer named, the new category takes it: one step, so the
+        // asker need not wait on an id to file it.
+        if (id != null && (msg.bufferId != null || msg.target != null)) {
+          fileBuffer(userId, msg, id);
+        }
+        fanOut(userId, categoriesChangedFrame(userId));
+        break;
+      }
+      case 'rename-category': {
+        if (typeof msg.id === 'number') renameCategory(userId, msg.id, msg.name);
+        fanOut(userId, categoriesChangedFrame(userId));
+        break;
+      }
+      case 'delete-category': {
+        // Its buffers go back to their networks; nothing is closed.
+        if (typeof msg.id === 'number') deleteCategory(userId, msg.id);
+        fanOut(userId, categoriesChangedFrame(userId));
+        break;
+      }
+      case 'reorder-categories': {
+        if (Array.isArray(msg.ids)) reorderCategories(userId, msg.ids as unknown[]);
+        fanOut(userId, categoriesChangedFrame(userId));
+        break;
+      }
+      case 'set-category-collapsed': {
+        // A frame without the value says nothing; it must not unfold.
+        if (typeof msg.id !== 'number' || typeof msg.collapsed !== 'boolean') break;
+        setCategoryCollapsed(userId, msg.id, msg.collapsed);
+        fanOut(userId, categoriesChangedFrame(userId));
+        break;
+      }
+      case 'set-section-collapsed': {
+        // FRIENDS or FAVORITES, folded as a category is.
+        if (!isSidebarSection(msg.section) || typeof msg.collapsed !== 'boolean') break;
+        setSectionCollapsed(userId, msg.section, msg.collapsed);
+        fanOut(userId, categoriesChangedFrame(userId));
+        break;
+      }
+      case 'set-buffer-category': {
+        if (msg.categoryId === null || typeof msg.categoryId === 'number') {
+          fileBuffer(userId, msg, msg.categoryId);
+        }
+        fanOut(userId, categoriesChangedFrame(userId));
+        break;
+      }
+      case 'reorder-category-buffers': {
+        if (typeof msg.categoryId === 'number' && Array.isArray(msg.bufferIds)) {
+          reorderCategoryBuffers(userId, msg.categoryId, msg.bufferIds as unknown[]);
+        }
+        fanOut(userId, categoriesChangedFrame(userId));
         break;
       }
       case 'unfavorite-buffer': {

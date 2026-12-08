@@ -47,6 +47,7 @@ export type ArgKind =
   | 'settingValue'
   | 'theme'
   | 'network'
+  | 'category'
   | 'avatarSet'
   | 'alias'
   | 'text'
@@ -190,6 +191,7 @@ const text = (label: string): ArgSpec => arg(label, 'text', { rest: true });
 const optText = (label: string): ArgSpec => opt(label, 'text', { rest: true });
 const NICK = arg('nick', 'nick');
 const CHAN = arg('#chan', 'channel');
+const CATEGORY = arg('category', 'category');
 const NICKS = arg('nick', 'nick', { rest: true });
 const REASON = optText('reason');
 
@@ -530,6 +532,29 @@ export const COMMANDS = [
       'custom template mirrors the bot order with {source}/{nick}/{message} placeholders',
       'e.g. reversed: /relay add eyebot <{nick}> [{source}] {message}',
       'no {source} in the bot format? name one: /relay add -source WEB webbot [{nick}]: {message}',
+    ],
+  }),
+  cmd(['category', 'cat'], 'App', 'custom categories in the buffer list', {
+    usage: '/category [list]',
+    quoted: true,
+    networkAgnostic: true,
+    forms: [
+      form([kw('list', 'ls')], 'your categories'),
+      form([kw('add', 'new', 'create'), arg('name', 'text', { rest: true })], 'make a category'),
+      form([kw('rename'), CATEGORY, arg('new name', 'word')], 'rename one'),
+      form(
+        [kw('remove', 'rm', 'del', 'delete'), CATEGORY],
+        'delete one; its buffers go back under their networks',
+      ),
+      form([kw('order'), CATEGORY, arg('position', 'word')], 'move one up or down the list'),
+      form([kw('move'), CATEGORY], 'file this buffer in one'),
+      form([kw('move'), arg('buffer', 'word'), CATEGORY]),
+      form([kw('unmove'), opt('buffer', 'word')], 'take a buffer out of its category'),
+    ],
+    notes: [
+      'a buffer is in one place: a category, Favorites or Friends, or its network',
+      'e.g. /category add Work   ·   /category move #ops Work   ·   /category order Work 1',
+      'quote a name with spaces: /category move #ops "Side Projects"',
     ],
   }),
   cmd(['network', 'net'], 'App', 'manage networks; runs from the system buffer', {

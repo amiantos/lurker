@@ -14,6 +14,15 @@ A tour of the Lurker window and how messages are organized.
   name, until you unfold it the same way. A folded network still lists any
   channel or DM with unread lines or a highlight, and the one you are in.
   Alt+Up and Alt+Down step over the rows it is not listing.
+- Categories: groups of your own, for channels and DMs from any network.
+  **New Category…** in a buffer's menu makes one and moves that buffer into
+  it; the same menu moves a buffer between categories or takes it out. A
+  buffer in a category is listed there and not under its network. Categories
+  sit below Favorites, fold like a network (Friends and Favorites fold
+  too), and reorder by dragging their
+  names; the rows inside one drag too. A category's own menu renames or
+  deletes it, and deleting one sends its buffers back to their networks.
+  `/category` does all of this from the input.
 - **Hide Muted Channels**, in a network's menu, leaves that network's muted
   channels and DMs out of the list until they have a highlight. Pinned and
   favorited ones stay, and the quick switcher still finds them.

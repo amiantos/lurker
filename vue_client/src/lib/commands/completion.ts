@@ -35,7 +35,15 @@ import {
 /** The kinds whose candidates are live lists the composer has to supply. */
 export type LiveKind = Extract<
   ArgKind,
-  'channel' | 'nick' | 'setting' | 'settingValue' | 'theme' | 'network' | 'avatarSet' | 'alias'
+  | 'channel'
+  | 'nick'
+  | 'setting'
+  | 'settingValue'
+  | 'theme'
+  | 'network'
+  | 'category'
+  | 'avatarSet'
+  | 'alias'
 >;
 
 const LIVE: ReadonlySet<ArgKind> = new Set<LiveKind>([
@@ -45,6 +53,7 @@ const LIVE: ReadonlySet<ArgKind> = new Set<LiveKind>([
   'settingValue',
   'theme',
   'network',
+  'category',
   'avatarSet',
   'alias',
 ]);

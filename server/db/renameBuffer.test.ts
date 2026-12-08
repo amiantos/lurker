@@ -196,3 +196,47 @@ describe('merge (a buffer already holds the new name): SOURCE survives', () => {
     expect(drafts.getDraftForBuffer(userId, liveId)?.body).toBe('stashed');
   });
 });
+
+// Custom categories (#1531): a merge adopts each placement on its own, and a
+// buffer still ends with one home.
+describe('merge keeps one home per buffer', () => {
+  let categories: typeof import('./categories.js');
+  beforeAll(async () => {
+    categories = await import('./categories.js');
+  });
+  const filed = () =>
+    categories.listCategoriesForUser(userId).flatMap((c) => c.buffers.map((b) => b.target));
+
+  it('a favorite survivor does not take the absorbed row’s category', () => {
+    const work = categories.createCategory(userId, 'merge-work')!;
+    buffers.ensureOpen(userId, networkId, 'fay');
+    favorites.favoriteBuffer(userId, networkId, 'fay');
+    buffers.ensureOpen(userId, networkId, 'fay_');
+    expect(categories.setBufferCategory(userId, networkId, 'fay_', work)).toBe(true);
+
+    renameBuffer(userId, networkId, 'fay', 'fay_');
+    expect(filed()).toEqual([]);
+    expect(favorites.listFavoritesForUser(userId).map((f) => f.target)).toContain('fay_');
+  });
+
+  it('a filed survivor does not take the absorbed row’s pin', () => {
+    const id = categories.listCategoriesForUser(userId).find((c) => c.name === 'merge-work')!.id;
+    buffers.ensureOpen(userId, networkId, 'gus');
+    expect(categories.setBufferCategory(userId, networkId, 'gus', id)).toBe(true);
+    buffers.ensureOpen(userId, networkId, 'gus_');
+    pinned.pinBuffer(userId, networkId, 'gus_');
+
+    renameBuffer(userId, networkId, 'gus', 'gus_');
+    expect(filed()).toEqual(['gus_']);
+    expect(pinned.listPinnedForUserNetwork(userId, networkId)).not.toContain('gus_');
+  });
+
+  it('an unplaced survivor still takes the absorbed row’s category', () => {
+    const id = categories.listCategoriesForUser(userId).find((c) => c.name === 'merge-work')!.id;
+    buffers.ensureOpen(userId, networkId, 'hal');
+    buffers.ensureOpen(userId, networkId, 'hal_');
+    expect(categories.setBufferCategory(userId, networkId, 'hal_', id)).toBe(true);
+    renameBuffer(userId, networkId, 'hal', 'hal_');
+    expect(filed()).toEqual(['gus_', 'hal_']);
+  });
+});

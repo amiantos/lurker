@@ -33,7 +33,14 @@ interface BuffersStore {
 export interface FavoritesOrder {
   friends: Array<{ networkId: string | number; target: string }>;
   channels: Array<{ networkId: string | number; target: string }>;
-  // `${networkId}::${lowercased target}` keys of every favorite.
+  // Custom categories (#1531), in sidebar order, each with its rows in order:
+  // walked after FAVORITES and before the networks, as the sidebar draws them.
+  categories?: Array<{
+    id: number;
+    buffers: Array<{ networkId: string | number; target: string }>;
+  }>;
+  // `${networkId}::${lowercased target}` keys of every favorite and every
+  // buffer in a category: the rows their network groups leave out.
   excludeKeys: Set<string>;
 }
 
@@ -49,6 +56,13 @@ interface BufferOrderArgs {
 // network. Non-numeric strings so they can never alias a real network id.
 export const FRIENDS_GROUP_ID = 'group:friends';
 export const FAVORITES_GROUP_ID = 'group:favorites';
+/** The group id of a custom category's rows; see FRIENDS_GROUP_ID. */
+export const categoryGroupId = (id: number): string => `group:category:${id}`;
+/** The category a group id names, or null when it is not a category's. */
+export function categoryIdOfGroup(groupId: string | number): number | null {
+  const m = typeof groupId === 'string' ? /^group:category:(\d+)$/.exec(groupId) : null;
+  return m ? Number(m[1]) : null;
+}
 
 interface BufferOrderEntry {
   networkId: string | number;
@@ -111,6 +125,16 @@ export function flattenBufferOrder({
       key: `${ch.networkId}::${ch.target}`,
       groupId: FAVORITES_GROUP_ID,
     });
+  }
+  for (const category of favorites?.categories || []) {
+    for (const row of category.buffers) {
+      out.push({
+        networkId: row.networkId,
+        target: row.target,
+        key: `${row.networkId}::${row.target}`,
+        groupId: categoryGroupId(category.id),
+      });
+    }
   }
 
   for (const net of networks) {

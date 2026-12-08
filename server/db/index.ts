@@ -612,6 +612,48 @@ function migrate() {
     CREATE INDEX IF NOT EXISTS idx_favorite_buffers_user
       ON favorite_buffers(user_id, position);
 
+    -- Custom categories (#1531): named, ordered groups of buffers from any
+    -- network, shown above the networks. Names are unique per user without
+    -- case. collapsed is the fold, synced like a network's.
+    CREATE TABLE IF NOT EXISTS buffer_categories (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      name TEXT NOT NULL COLLATE NOCASE,
+      position INTEGER NOT NULL,
+      collapsed INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+      UNIQUE (user_id, name),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    -- Which category a buffer is in. Keyed (user_id, buffer_id): a buffer has
+    -- one home. position orders within the category and need not be dense
+    -- (see db/categories.ts).
+    CREATE TABLE IF NOT EXISTS category_buffers (
+      user_id INTEGER NOT NULL,
+      buffer_id INTEGER NOT NULL,
+      category_id INTEGER NOT NULL,
+      position INTEGER NOT NULL,
+      PRIMARY KEY (user_id, buffer_id),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (buffer_id) REFERENCES buffers(id) ON DELETE CASCADE,
+      FOREIGN KEY (category_id) REFERENCES buffer_categories(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_category_buffers_category
+      ON category_buffers(category_id, position);
+    CREATE INDEX IF NOT EXISTS idx_category_buffers_buffer
+      ON category_buffers(buffer_id);
+
+    -- Whether a built-in sidebar section ('friends', 'favorites') is folded.
+    -- Sparse: no row is unfolded.
+    CREATE TABLE IF NOT EXISTS sidebar_sections (
+      user_id INTEGER NOT NULL,
+      section TEXT NOT NULL,
+      collapsed INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (user_id, section),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
     -- Per-buffer override of data.retention.lines
     -- (lurker-dev/RETENTION_PLAN.md). Sparse: a row exists only where the
     -- user set an override; max_lines 0 is an EXPLICIT "unlimited here"

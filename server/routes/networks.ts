@@ -32,7 +32,7 @@ import {
 } from '../services/networkPolicy.js';
 import { validateProxy, isProxyProblem } from '../../shared/proxy.js';
 import { parseChannelNames } from '../../shared/channels.js';
-import { fanOutToUser, favoritesChangedFrame } from '../services/wsHub.js';
+import { fanOutToUser, favoritesChangedFrame, categoriesChangedFrame } from '../services/wsHub.js';
 import { renumberFavorites } from '../db/favoriteBuffers.js';
 import { dropXdccQueue } from '../db/dccTransfers.js';
 import {
@@ -473,6 +473,8 @@ router.delete('/:id', (req: Request, res: Response) => {
   // keeping them until the next reconnect re-seeds.
   renumberFavorites(req.user!.id);
   fanOutToUser(req.user!.id, favoritesChangedFrame(req.user!.id));
+  // Category rows went the same way (#1531); they need no renumber.
+  fanOutToUser(req.user!.id, categoriesChangedFrame(req.user!.id));
   res.json({ ok: true });
 });
 

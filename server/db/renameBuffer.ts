@@ -123,6 +123,28 @@ const adoptFavoriteStmt = db.prepare(
   `UPDATE OR IGNORE favorite_buffers SET buffer_id = ? WHERE buffer_id = ?`,
 );
 
+// categories (#1531): the same again. The survivor keeps its category; a
+// membership only the absorbed row had transfers.
+const adoptCategoryStmt = db.prepare(
+  `UPDATE OR IGNORE category_buffers SET buffer_id = ? WHERE buffer_id = ?`,
+);
+
+// One home per buffer, and each adopt above ran alone: a favorite survivor can
+// have taken the absorbed row's category, or a filed one its pin. A favorite
+// wins over a category, and a category over a pin: the order the sidebar
+// reads them in.
+const dropCategoryOfFavoriteStmt = db.prepare(
+  `DELETE FROM category_buffers
+    WHERE buffer_id = @id
+      AND EXISTS (SELECT 1 FROM favorite_buffers f
+                   WHERE f.buffer_id = @id AND f.user_id = category_buffers.user_id)`,
+);
+const dropPinOfCategorizedStmt = db.prepare(
+  `DELETE FROM pinned_buffers
+    WHERE buffer_id = @id
+      AND EXISTS (SELECT 1 FROM category_buffers c WHERE c.buffer_id = @id)`,
+);
+
 // view-state singletons: survivor's row wins, absorbed-only rows transfer.
 const adoptNicklistStmt = db.prepare(
   `UPDATE OR IGNORE nicklist_collapsed SET buffer_id = ? WHERE buffer_id = ?`,
@@ -204,6 +226,9 @@ export function absorbBufferRow(
   adoptReadsStmt.run(survivor.id, absorbed.id);
   adoptPinStmt.run(survivor.id, absorbed.id);
   adoptFavoriteStmt.run(survivor.id, absorbed.id);
+  adoptCategoryStmt.run(survivor.id, absorbed.id);
+  dropCategoryOfFavoriteStmt.run({ id: survivor.id });
+  dropPinOfCategorizedStmt.run({ id: survivor.id });
   adoptNicklistStmt.run(survivor.id, absorbed.id);
   adoptNotifyStmt.run(survivor.id, absorbed.id);
   adoptDraftStmt.run(survivor.id, absorbed.id);

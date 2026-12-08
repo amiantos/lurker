@@ -6,12 +6,19 @@ import { useNetworksStore } from '../stores/networks.js';
 import { useBuffersStore } from '../stores/buffers.js';
 import { usePinsStore } from '../stores/pins.js';
 import { useIgnoresStore } from '../stores/ignores.js';
-import { useFavoritesStore } from '../stores/favorites.js';
+import { useCategoriesStore } from '../stores/categories.js';
+import { sidebarSectionOrder } from '../utils/sidebarSections.js';
 import { useNavHistoryStore } from '../stores/navHistory.js';
 import { useRecentBuffersStore } from '../stores/recentBuffers.js';
 import { useSettingsStore } from '../stores/settings.js';
 import { socketSend } from './useSocket.js';
-import { flattenBufferOrder, flattenUnreadOrder } from '../utils/bufferOrder.js';
+import {
+  categoryIdOfGroup,
+  FAVORITES_GROUP_ID,
+  flattenBufferOrder,
+  flattenUnreadOrder,
+  FRIENDS_GROUP_ID,
+} from '../utils/bufferOrder.js';
 import { hidesMutedRow } from '../utils/mutedRows.js';
 import { listedWhenFolded } from '../utils/networkFold.js';
 
@@ -57,7 +64,7 @@ export function useKeyboardShortcuts({
   const buffers = useBuffersStore();
   const pins = usePinsStore();
   const ignores = useIgnoresStore();
-  const favorites = useFavoritesStore();
+  const categories = useCategoriesStore();
   const navHistory = useNavHistoryStore();
   const recentBuffers = useRecentBuffersStore();
   const settings = useSettingsStore();
@@ -95,7 +102,7 @@ export function useKeyboardShortcuts({
       // The FRIENDS/FAVORITES sections as the sidebar shows them, with those
       // buffers excluded from their real network group so nav doesn't visit
       // them twice.
-      favorites: favorites.orderInjection,
+      favorites: sidebarSectionOrder(),
     });
   }
 
@@ -104,7 +111,7 @@ export function useKeyboardShortcuts({
       networks: networks.networks,
       buffers,
       pins,
-      favorites: favorites.orderInjection,
+      favorites: sidebarSectionOrder(),
     });
   }
 
@@ -126,14 +133,23 @@ export function useKeyboardShortcuts({
   }): boolean {
     if (!settings.effective('look.layout.show_channel_list')) return false;
     const networkId = Number(entry.networkId);
-    const folded = networks.isFolded(networkId) && entry.groupId === entry.networkId;
+    // A row is folded away with its network, or with the category it is filed
+    // in (#1531), which folds as a network does.
+    const categoryId = categoryIdOfGroup(entry.groupId);
+    const folded =
+      categoryId != null
+        ? !!categories.byId(categoryId)?.collapsed
+        : entry.groupId === FRIENDS_GROUP_ID
+          ? categories.sectionCollapsed.friends
+          : entry.groupId === FAVORITES_GROUP_ID
+            ? categories.sectionCollapsed.favorites
+            : networks.isFolded(networkId) && entry.groupId === entry.networkId;
     const hideMuted = !!networks.networkById(networkId)?.hide_muted;
     if (!folded && !hideMuted) return false;
     const muted = ignores.bufferMutesUnread(entry.networkId, entry.target);
     const buf = buffers.byKey(entry.key);
     const highlighted = buf?.highlighted ?? 0;
     const active = entry.key === networks.activeKey;
-    // In its network's group, not under FRIENDS / FAVORITES, which never fold.
     if (
       folded &&
       !listedWhenFolded({ highlighted, unread: (buf?.unread ?? 0) > 0 && !muted, active })

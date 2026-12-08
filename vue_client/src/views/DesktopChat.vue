@@ -346,6 +346,7 @@
       :nick="nickNotes.editor.nick"
       :network-id="nickNotes.editor.networkId"
     />
+    <CategoryNameModal v-if="categories.editor.open" />
     <ReactModal v-if="reactions.picker.open" />
     <DeleteMessageModal v-if="redactions.prompt.open" />
   </div>
@@ -398,6 +399,7 @@ import QuickSwitcher from '../components/QuickSwitcher.vue';
 import SearchModal from '../components/SearchModal.vue';
 import KeyboardHelpModal from '../components/KeyboardHelpModal.vue';
 import NickNoteModal from '../components/NickNoteModal.vue';
+import CategoryNameModal from '../components/CategoryNameModal.vue';
 import ReactModal from '../components/ReactModal.vue';
 import DeleteMessageModal from '../components/DeleteMessageModal.vue';
 import UserProfileModal from '../components/UserProfileModal.vue';
@@ -406,6 +408,7 @@ import { useKeyboardShortcuts } from '../composables/useKeyboardShortcuts.js';
 import { useNicklistCollapseStore } from '../stores/nicklistCollapse.js';
 import { shouldOpenSystemBufferOnLoad } from '../utils/defaultBuffer.js';
 import { useNickNotesStore } from '../stores/nickNotes.js';
+import { useCategoriesStore } from '../stores/categories.js';
 import { useReactionsStore } from '../stores/reactions.js';
 import { useRedactionsStore } from '../stores/redactions.js';
 import { useDccStore } from '../stores/dcc.js';
@@ -466,6 +469,7 @@ const auth = useAuthStore();
 const limits = reactive(useAccountLimits());
 const nicklistCollapse = useNicklistCollapseStore();
 const nickNotes = useNickNotesStore();
+const categories = useCategoriesStore();
 const reactions = useReactionsStore();
 const redactions = useRedactionsStore();
 const dcc = useDccStore();

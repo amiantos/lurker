@@ -2,6 +2,10 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import {
+  FolderCheckIcon,
+  FolderIcon,
+  FolderMinusIcon,
+  FolderPlusIcon,
   IdCardIcon,
   LogInIcon,
   PinIcon,
@@ -18,6 +22,7 @@ import type { ContextMenuItem } from './useContextMenu.js';
 import { useBuffersStore } from '../stores/buffers.js';
 import { useNetworksStore } from '../stores/networks.js';
 import { usePinsStore } from '../stores/pins.js';
+import { useCategoriesStore } from '../stores/categories.js';
 import { useFavoritesStore } from '../stores/favorites.js';
 import { useNickNotesStore } from '../stores/nickNotes.js';
 import { useWhoisStore } from '../stores/whois.js';
@@ -52,6 +57,7 @@ export function useBufferActions(): BufferActionsAPI {
   const buffers = useBuffersStore();
   const networks = useNetworksStore();
   const pins = usePinsStore();
+  const categories = useCategoriesStore();
   const favorites = useFavoritesStore();
   const nickNotes = useNickNotesStore();
   const whois = useWhoisStore();
@@ -137,6 +143,33 @@ export function useBufferActions(): BufferActionsAPI {
             },
       );
     }
+    // Custom categories (#1531): file it in one, take it out, or make one
+    // for it. In a submenu, so a long list of categories doesn't make a long
+    // menu of this one.
+    const inCategory = categories.categoryOf(networkId, buf.target);
+    const categoryItems: ContextMenuItem[] = categories.categories.map((category) => {
+      const here = inCategory?.id === category.id;
+      return {
+        label: category.name,
+        icon: here ? FolderCheckIcon : FolderIcon,
+        disabled: here,
+        onClick: () => categories.place(networkId, buf.target, category.id),
+      };
+    });
+    if (categoryItems.length) categoryItems.push({ divider: true });
+    categoryItems.push({
+      label: 'New Category…',
+      icon: FolderPlusIcon,
+      onClick: () => categories.openCreate({ networkId, target: buf.target }),
+    });
+    if (inCategory) {
+      categoryItems.push({
+        label: `Remove from ${inCategory.name}`,
+        icon: FolderMinusIcon,
+        onClick: () => categories.place(networkId, buf.target, null),
+      });
+    }
+    items.push({ divider: true }, { label: 'Category', icon: FolderIcon, submenu: categoryItems });
     // Notification "quietness" ladder (issue #359): channels get the full 4-rung
     // ladder (All / Highlights / Nothing / Muted), DMs the 3-rung one (no
     // "Highlights only" — every DM is already the signal).

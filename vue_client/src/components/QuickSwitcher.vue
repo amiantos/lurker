@@ -48,7 +48,7 @@ import { useBackCloses } from '../composables/useBackCloses.js';
 import { unreadLabel } from '../utils/unreadLabel.js';
 import { useBuffersStore } from '../stores/buffers.js';
 import { usePinsStore } from '../stores/pins.js';
-import { useFavoritesStore } from '../stores/favorites.js';
+import { sidebarSectionOrder } from '../utils/sidebarSections.js';
 import { useRecentBuffersStore } from '../stores/recentBuffers.js';
 import { useNickColors } from '../composables/useNickColors.js';
 import { flattenBufferOrder, bufferSortKey } from '../utils/bufferOrder.js';
@@ -80,7 +80,6 @@ useBackCloses(() => emit('close'));
 const networks = useNetworksStore();
 const buffers = useBuffersStore();
 const pins = usePinsStore();
-const favoritesStore = useFavoritesStore();
 const recent = useRecentBuffersStore();
 const nicks = useNickColors();
 
@@ -116,7 +115,7 @@ const allRows = computed<Row[]>(() => {
     networks: networks.networks,
     buffers,
     pins,
-    favorites: favoritesStore.orderInjection,
+    favorites: sidebarSectionOrder(),
   });
   return order.map((entry) => {
     const net = netById(entry.networkId);
