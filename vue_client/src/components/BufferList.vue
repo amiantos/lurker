@@ -558,10 +558,15 @@ const sortKey = bufferSortKey;
 // network group (dedupe, matching the old FRIENDS behavior) — filtered from
 // both the unpinned list and the pinned mirror below.
 // The same goes for a buffer filed in a custom category (#1531).
+// The keys are buffer keys. The set is the one before when it holds the same
+// keys: the stores rebuild theirs when a network's state is replaced (a lag
+// frame will do), and a new set here re-sorts every network's rows.
+const filedKeys = computed<Set<string>>((prev) => {
+  const next = new Set([...favorites.favoriteKeys, ...categories.memberKeys]);
+  return prev && prev.size === next.size && [...next].every((k) => prev.has(k)) ? prev : next;
+});
 function isFavoriteBuf(b: Buffer): boolean {
-  if (b.networkId == null) return false;
-  const key = `${b.networkId}::${b.target.toLowerCase()}`;
-  return favorites.favoriteKeys.has(key) || categories.memberKeys.has(key);
+  return b.networkId != null && filedKeys.value.has(`${b.networkId}::${b.target}`);
 }
 
 // "Hide Muted Channels" (#1034), a per-network switch in the network's menu.
@@ -578,6 +583,13 @@ function isHiddenMuted(networkId: number, buf: Buffer): boolean {
 }
 
 const NO_ROWS: Buffer[] = [];
+
+// Every network's casemapping, as one string. A favorite or a category entry
+// finds its buffer by it, so the mirrors below re-sync when one is declared;
+// a string, so that nothing else about a network's state re-runs them.
+const casemappings = computed(() =>
+  networks.networks.map((n) => networks.states[n.id]?.casemapping ?? '').join(','),
+);
 
 // A derived map of row lists, for a computed to return: the lists it had
 // before where they hold the same rows, and the map it had before when all of
@@ -727,6 +739,7 @@ watch(
     Object.keys(buffers.buffers),
     favorites.entries,
     categories.categories,
+    casemappings.value,
   ],
   syncPinned,
   { deep: true, immediate: true },
@@ -775,6 +788,8 @@ const duplicateFavoriteNames = computed(() => {
   // cross-network rows, and a name is ambiguous anywhere in it.
   const categoryRows = categoryViews.flatMap((c) => c.rows);
   for (const r of [...friendRows, ...favoriteChannelRows, ...categoryRows]) {
+    // One fold for every network: this asks whether two rows read alike, not
+    // whether two names are one buffer.
     const k = r.buf.target.toLowerCase();
     counts.set(k, (counts.get(k) || 0) + 1);
   }
@@ -859,7 +874,7 @@ function syncFavorites(): void {
   favoriteChannelRows.splice(0, favoriteChannelRows.length, ...toRows(secs.channels));
 }
 
-watch(() => [favorites.entries, Object.keys(buffers.buffers)], syncFavorites, {
+watch(() => [favorites.entries, Object.keys(buffers.buffers), casemappings.value], syncFavorites, {
   deep: true,
   immediate: true,
 });
@@ -943,10 +958,14 @@ function syncCategories(): void {
   categoryViews.splice(0, categoryViews.length, ...next);
 }
 
-watch(() => [categories.categories, Object.keys(buffers.buffers)], syncCategories, {
-  deep: true,
-  immediate: true,
-});
+watch(
+  () => [categories.categories, Object.keys(buffers.buffers), casemappings.value],
+  syncCategories,
+  {
+    deep: true,
+    immediate: true,
+  },
+);
 
 // Whether a folded section or category still lists this row.
 function listedFolded(row: FavoriteRow): boolean {
