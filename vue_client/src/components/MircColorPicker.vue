@@ -13,6 +13,28 @@
     <!-- The picker stages a foreground and a background and stays open while
          it does, so both can be set before "apply" inserts one combined
          \x03fg,bg code. Picking a swatch fills whichever slot is selected. -->
+    <!-- The six toggle styles. Each inserts its code at once (around the
+         selection, or at the caret) and leaves the picker open, so styles and
+         a colour can be stacked. The only route to them on a phone, where the
+         shortcuts don't exist. -->
+    <div class="row styles">
+      <div
+        v-for="s in STYLES"
+        :key="s.style"
+        role="button"
+        class="style"
+        tabindex="0"
+        :class="s.style"
+        :title="s.title"
+        :aria-label="s.title"
+        @mousedown.prevent
+        @click="emit('style', s.style)"
+        @keydown.enter.prevent="emit('style', s.style)"
+        @keydown.space.prevent="emit('style', s.style)"
+      >
+        {{ s.letter }}
+      </div>
+    </div>
     <div class="row slots">
       <div
         role="button"
@@ -109,6 +131,17 @@
 import { ref, reactive, computed, watch } from 'vue';
 import { mircColor } from '../utils/nickColor.js';
 import { useMircPalette } from '../composables/useNickColors.js';
+import type { FormatStyle } from '../composables/useComposerOverlay.js';
+
+// The style row, each letter drawn in its own style (see the .style rules).
+const STYLES: readonly { style: FormatStyle; letter: string; title: string }[] = [
+  { style: 'bold', letter: 'B', title: 'Bold' },
+  { style: 'italic', letter: 'I', title: 'Italic' },
+  { style: 'underline', letter: 'U', title: 'Underline' },
+  { style: 'strike', letter: 'S', title: 'Strikethrough' },
+  { style: 'monospace', letter: 'M', title: 'Monospace' },
+  { style: 'reverse', letter: 'R', title: 'Reverse (swap text and background colors)' },
+];
 
 // 'fg' is the text colour slot, 'bg' the background colour slot.
 type ColorTarget = 'fg' | 'bg';
@@ -138,6 +171,8 @@ const emit = defineEmits<{
   // The staged foreground / background codes ("00".."15"), either of which
   // may be null when that slot was left untouched.
   apply: [fg: string | null, bg: string | null];
+  // A style from the row; inserted at once, the picker stays open.
+  style: [style: FormatStyle];
   reset: [];
   close: [];
 }>();
@@ -249,6 +284,49 @@ function apply(): void {
 .slot:focus-visible {
   outline: 1px solid var(--accent);
   outline-offset: 1px;
+}
+.styles {
+  gap: var(--space-2);
+}
+.style {
+  flex: 1;
+  text-align: center;
+  padding: 1px 0;
+  color: var(--fg-muted);
+  border: 1px solid var(--border);
+  cursor: pointer;
+  user-select: none;
+  touch-action: manipulation;
+}
+.style:hover {
+  color: var(--accent);
+}
+.style:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+.style.bold {
+  font-weight: bold;
+}
+.style.italic {
+  font-style: italic;
+}
+.style.underline {
+  text-decoration: underline;
+}
+.style.strike {
+  text-decoration: line-through;
+}
+.style.monospace {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.style.reverse {
+  color: var(--bg);
+  background: var(--fg-muted);
+}
+.style.reverse:hover {
+  color: var(--bg);
+  background: var(--accent);
 }
 .chip {
   width: 0.9em;

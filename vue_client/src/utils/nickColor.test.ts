@@ -7,6 +7,7 @@ import {
   splitTextByTokens,
   segmentInlineStyle,
   segmentHasStyle,
+  formattingSegments,
   MIRC_PALETTE_FALLBACK,
 } from './nickColor.js';
 import { getOption } from '../../../shared/settingsRegistry.js';
@@ -15,6 +16,7 @@ import { getOption } from '../../../shared/settingsRegistry.js';
 const C = '\x03'; // colour
 const HEX = '\x04'; // truecolour
 const REV = '\x16'; // reverse
+const MONO = '\x11'; // monospace
 const RESET = '\x0f'; // reset all
 const BOLD = '\x02';
 
@@ -144,6 +146,42 @@ describe('splitTextByTokens — truecolour', () => {
     expect(parse(`${HEX}112233,112233secret${HEX}`)).toEqual([
       { text: 'secret', spoiler: true, fg: '#112233' },
     ]);
+  });
+});
+
+// \x11 used to be swallowed, from when the UI could only be monospace (#1609).
+describe('splitTextByTokens — monospace', () => {
+  it('toggles on and off', () => {
+    expect(parse(`a${MONO}b${MONO}c`)).toEqual([
+      { text: 'a' },
+      { text: 'b', monospace: true },
+      { text: 'c' },
+    ]);
+  });
+
+  it('is cleared by \\x0F', () => {
+    expect(parse(`${MONO}a${RESET}b`)).toEqual([{ text: 'a', monospace: true }, { text: 'b' }]);
+  });
+
+  it('stacks with the other styles', () => {
+    expect(parse(`${BOLD}${MONO}x`)).toEqual([{ text: 'x', bold: true, monospace: true }]);
+  });
+
+  it('is kept on a spoiler, for the reveal', () => {
+    expect(parse(`${MONO}${C}04,04x`)).toEqual([
+      { text: 'x', spoiler: true, fg: 4, monospace: true },
+    ]);
+  });
+
+  it('is kept on a display name', () => {
+    expect(formattingSegments(`${MONO}bob`)).toEqual([{ text: 'bob', monospace: true }]);
+  });
+
+  it('draws the run in the theme’s monospace-run font', () => {
+    expect(segmentInlineStyle({ text: 'x', monospace: true }, null)).toEqual({
+      fontFamily: 'var(--monospace-run)',
+    });
+    expect(segmentHasStyle({ text: 'x', monospace: true })).toBe(true);
   });
 });
 

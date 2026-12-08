@@ -33,3 +33,13 @@ export function fontStack(family: unknown, base: unknown): string {
   if (!custom || custom === LEGACY_DEFAULT_FAMILY) return stack;
   return `${custom}, ${stack}`;
 }
+
+/**
+ * The font-family of a monospace run inside a message (IRC's \x11), for a base
+ * style as stored. Under a monospace base the run keeps the UI's own font,
+ * custom font included; under any other it takes the monospace stack.
+ */
+export function monospaceRunStack(base: unknown): string {
+  const known = String(base) in FONT_BASE_STACKS ? String(base) : DEFAULT_FONT_BASE;
+  return known === 'monospace' ? 'inherit' : FONT_BASE_STACKS.monospace;
+}

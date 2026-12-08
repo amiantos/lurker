@@ -6,7 +6,7 @@ import { useSettingsStore } from '../stores/settings.js';
 import { useViewport } from './useViewport.js';
 import { parseComputedRgb, parseHex } from '../lib/color.js';
 import { bumpThemeEpoch, resolveCssColor } from '../lib/cssColor.js';
-import { fontStack } from '../../../shared/fontStack.js';
+import { fontStack, monospaceRunStack } from '../../../shared/fontStack.js';
 import { COLOR_VARS } from '../../../shared/themeColorVars.js';
 
 // The map from settings key to custom property lives in shared/, where the
@@ -73,6 +73,11 @@ export function useTheme(): void {
     root.style.setProperty(
       '--mono',
       fontStack(settings.effective('look.font.family'), settings.effective('look.font.base')),
+    );
+    // What a \x11 monospace run in a message is drawn in.
+    root.style.setProperty(
+      '--monospace-run',
+      monospaceRunStack(settings.effective('look.font.base')),
     );
     // Mobile gets its own size so a large desktop setting (and the large icons
     // that come with it) doesn't have to follow you onto a phone. The viewport

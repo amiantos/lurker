@@ -2318,10 +2318,10 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
   },
 
   // Formatting.
-  // Surfaces the mIRC palette popover for users who want to insert colour /
-  // bold / italic / underline codes via mouse. The Cmd/Ctrl+B/I/U keyboard
-  // shortcuts always work regardless of this toggle — this only controls the
-  // icon's visibility in the input row.
+  // Surfaces the mIRC palette popover for users who want to insert colour and
+  // style codes (bold, italic, underline, strikethrough, monospace, reverse)
+  // via mouse or touch. The keyboard shortcuts always work regardless of this
+  // toggle — this only controls the icon's visibility in the input row.
   {
     key: 'input.show_format_button',
     label: 'Show formatting button',
@@ -2330,8 +2330,8 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
     type: 'bool',
     default: false,
     description:
-      'Show the button that opens the color and formatting picker. Cmd/Ctrl+B, I ' +
-      'and U work either way.',
+      'Show the button that opens the color and formatting picker. The formatting ' +
+      'shortcuts work either way.',
   },
 
   // ─── Theme presets (pointer keys) ─────────────────────────────────────

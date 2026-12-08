@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { getOption } from './settingsRegistry.js';
-import { DEFAULT_FONT_BASE, FONT_BASE_STACKS, fontStack } from './fontStack.js';
+import { DEFAULT_FONT_BASE, FONT_BASE_STACKS, fontStack, monospaceRunStack } from './fontStack.js';
 
 const MONO = FONT_BASE_STACKS.monospace;
 
@@ -44,5 +44,21 @@ describe('fontStack', () => {
     expect([...choices].toSorted()).toEqual(Object.keys(FONT_BASE_STACKS).toSorted());
     for (const choice of choices) expect(FONT_BASE_STACKS[choice].endsWith(choice)).toBe(true);
     expect(getOption('look.font.family')?.default).toBe('');
+  });
+});
+
+describe('monospaceRunStack', () => {
+  it('keeps the UI font under a monospace base, so a custom one carries', () => {
+    expect(monospaceRunStack('monospace')).toBe('inherit');
+  });
+
+  it('is the monospace stack under any other base', () => {
+    expect(monospaceRunStack('sans-serif')).toBe(MONO);
+    expect(monospaceRunStack('serif')).toBe(MONO);
+  });
+
+  it('reads a value it does not know as the default, like fontStack', () => {
+    expect(monospaceRunStack('comic')).toBe('inherit');
+    expect(monospaceRunStack(undefined)).toBe('inherit');
   });
 });

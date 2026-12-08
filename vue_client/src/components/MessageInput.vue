@@ -358,6 +358,7 @@ import {
   confirmNickActive,
   hasNickCandidates,
   type NickStripItem,
+  type FormatStyle,
 } from '../composables/useComposerOverlay.js';
 import { useNickColors } from '../composables/useNickColors.js';
 import type { Buffer } from '../stores/buffers.js';
@@ -1279,9 +1280,14 @@ function onBlur() {
 // for local echo). The chunk-count gate in messageSplit.js counts bytes via
 // TextEncoder, so each control char correctly contributes one byte to the
 // SPLIT/FLOOD estimate.
-const FMT_BOLD = '\x02';
-const FMT_ITALIC = '\x1D';
-const FMT_UNDERLINE = '\x1F';
+const FMT_STYLE: Record<FormatStyle, string> = {
+  bold: '\x02',
+  italic: '\x1D',
+  underline: '\x1F',
+  strike: '\x1E',
+  monospace: '\x11',
+  reverse: '\x16',
+};
 const FMT_COLOR = '\x03';
 const FMT_RESET = '\x0F';
 
@@ -1321,6 +1327,30 @@ function wrapOrInsertFormatting(opening: string, closing: string): void {
 
 function closeColorPicker() {
   setColorPickerOpen(false);
+}
+
+// A style from the picker's row or a shortcut. Every style is a toggle code, so
+// the same byte opens and closes the run. The picker stays open: a style is
+// one tap, and the next one (or a colour) usually follows it.
+function onApplyStyle(style: FormatStyle): void {
+  const code = FMT_STYLE[style];
+  wrapOrInsertFormatting(code, code);
+}
+
+// The style a formatting shortcut names: Cmd/Ctrl + B, I, U, E (monospace) and
+// Cmd/Ctrl + Shift + X (strikethrough). Reverse has none; the keys that would
+// suit it reload the page.
+// ⚠ On a Mac only Cmd counts for E: Ctrl+E there is the text field's own "end
+// of line".
+function formatShortcut(e: KeyboardEvent): FormatStyle | null {
+  if (!(e.metaKey || e.ctrlKey) || e.altKey) return null;
+  const key = e.key.toLowerCase();
+  if (e.shiftKey) return key === 'x' ? 'strike' : null;
+  if (key === 'b') return 'bold';
+  if (key === 'i') return 'italic';
+  if (key === 'u') return 'underline';
+  if (key === 'e' && !(isMac && !e.metaKey)) return 'monospace';
+  return null;
 }
 
 function onApplyColor(fg: string | null, bg: string | null): void {
@@ -1381,21 +1411,18 @@ function onKeydown(e: KeyboardEvent): void {
     if (e.key === 'Tab') e.preventDefault();
     return;
   }
-  // Formatting shortcuts (Cmd/Ctrl + B/I/U). preventDefault stops the browser
+  // Formatting shortcuts (see formatShortcut). preventDefault stops the browser
   // from owning Cmd+B for "bookmarks bar"; stopPropagation keeps the global
   // shortcut handler in useKeyboardShortcuts.js from seeing keys that map to
   // app-level actions when focus is in the input. Bare letters fall through
   // so the user can still type a literal 'b'.
-  if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
-    const key = e.key.toLowerCase();
-    if (key === 'b' || key === 'i' || key === 'u') {
-      e.preventDefault();
-      e.stopPropagation();
-      if (!sendable.value) return;
-      const code = key === 'b' ? FMT_BOLD : key === 'i' ? FMT_ITALIC : FMT_UNDERLINE;
-      wrapOrInsertFormatting(code, code);
-      return;
-    }
+  const shortcutStyle = formatShortcut(e);
+  if (shortcutStyle) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!sendable.value) return;
+    onApplyStyle(shortcutStyle);
+    return;
   }
   if (e.key === 'Escape' && overlay.colorPickerOpen) {
     e.preventDefault();
@@ -2712,6 +2739,7 @@ onMounted(() => {
     onNickSelect: onStripSelect,
     onEmojiSelect,
     onColorApply: onApplyColor,
+    onStyleApply: onApplyStyle,
     onColorReset: onPickReset,
     onColorClose: closeColorPicker,
     onPickFile,

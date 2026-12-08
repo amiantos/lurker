@@ -53,6 +53,10 @@ const state = reactive<ComposerOverlayState>({
 type NickSelectHandler = (nick: string) => void;
 type EmojiSelectHandler = (item: EmojiMatch) => void;
 type ColorApplyHandler = (fg: string | null, bg: string | null) => void;
+// The six toggle styles IRC formatting has, as the picker's style row and the
+// composer's shortcuts name them.
+export type FormatStyle = 'bold' | 'italic' | 'underline' | 'strike' | 'monospace' | 'reverse';
+type StyleApplyHandler = (style: FormatStyle) => void;
 type VoidHandler = () => void;
 
 // Handlers MessageInput registers on mount. Defaults are no-ops so a pick
@@ -60,6 +64,7 @@ type VoidHandler = () => void;
 let onNickSelect: NickSelectHandler = () => {};
 let onEmojiSelect: EmojiSelectHandler = () => {};
 let onColorApply: ColorApplyHandler = () => {};
+let onStyleApply: StyleApplyHandler = () => {};
 let onColorReset: VoidHandler = () => {};
 let onColorClose: VoidHandler = () => {};
 let onPickFile: VoidHandler = () => {};
@@ -88,6 +93,7 @@ export interface ComposerOverlayHandlers {
   onNickSelect?: NickSelectHandler;
   onEmojiSelect?: EmojiSelectHandler;
   onColorApply?: ColorApplyHandler;
+  onStyleApply?: StyleApplyHandler;
   onColorReset?: VoidHandler;
   onColorClose?: VoidHandler;
   onPickFile?: VoidHandler;
@@ -102,6 +108,7 @@ export function setComposerOverlayHandlers(h: ComposerOverlayHandlers): void {
   if (h.onNickSelect) onNickSelect = h.onNickSelect;
   if (h.onEmojiSelect) onEmojiSelect = h.onEmojiSelect;
   if (h.onColorApply) onColorApply = h.onColorApply;
+  if (h.onStyleApply) onStyleApply = h.onStyleApply;
   if (h.onColorReset) onColorReset = h.onColorReset;
   if (h.onColorClose) onColorClose = h.onColorClose;
   if (h.onPickFile) onPickFile = h.onPickFile;
@@ -199,6 +206,9 @@ export function selectEmoji(item: EmojiMatch): void {
 }
 export function applyColor(fg: string | null, bg: string | null): void {
   onColorApply(fg, bg);
+}
+export function applyStyle(style: FormatStyle): void {
+  onStyleApply(style);
 }
 export function resetColor(): void {
   onColorReset();

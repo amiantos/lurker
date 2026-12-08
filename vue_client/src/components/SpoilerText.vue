@@ -26,7 +26,7 @@
 import { ref, computed } from 'vue';
 import type { CSSProperties } from 'vue';
 import type { RenderSegment } from '../utils/nickColor.js';
-import { ircColor } from '../utils/nickColor.js';
+import { ircColor, MONOSPACE_RUN_FONT } from '../utils/nickColor.js';
 import { useMircPalette } from '../composables/useNickColors.js';
 
 // Renders an IRC spoiler run (fg===bg, i.e. text deliberately coloured to be
@@ -100,8 +100,9 @@ const wrapperStyle = computed<CSSProperties>(() => {
     : { background: c };
 });
 
-// The spoiler run still carries any bold/italic/underline/strike toggles that
-// were active — apply them so the revealed text matches how it was sent.
+// The spoiler run still carries any bold/italic/underline/strike/monospace
+// toggles that were active — apply them so the revealed text matches how it was
+// sent.
 //
 // ⚠ Revealed text sets NO colour, deliberately: it inherits the ordinary
 // message colour and is therefore always readable. It used to take the sender's
@@ -114,6 +115,7 @@ const bodyStyle = computed<CSSProperties>(() => {
   const s: CSSProperties = {};
   if (props.seg.bold) s.fontWeight = 'bold';
   if (props.seg.italic) s.fontStyle = 'italic';
+  if (props.seg.monospace) s.fontFamily = MONOSPACE_RUN_FONT;
   const decos: string[] = [];
   if (props.seg.underline) decos.push('underline');
   if (props.seg.strike) decos.push('line-through');
