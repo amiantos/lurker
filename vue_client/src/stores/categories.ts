@@ -60,14 +60,6 @@ export const useCategoriesStore = defineStore('categories', {
               (e) => e.networkId === Number(networkId) && sameName(networkId, e.target, target),
             ),
           ),
-    // `${networkId}::${lowercased target}` of every buffer in any category:
-    // what the network groups leave out. Keyed as favorites.favoriteKeys is.
-    memberKeys: (state) =>
-      new Set(
-        state.categories.flatMap((c) =>
-          c.buffers.map((e) => `${e.networkId}::${e.target.toLowerCase()}`),
-        ),
-      ),
     // Each category with its entries resolved to this client's buffers, in
     // order: what the sidebar draws and keyboard nav walks. An entry whose
     // buffer hasn't arrived yet is skipped, and `target` takes the local
@@ -82,6 +74,17 @@ export const useCategoriesStore = defineStore('categories', {
           return [buf.target === e.target ? e : { ...e, target: buf.target }];
         }),
       }));
+    },
+    // `${networkId}::${lowercased target}` of every buffer in any category:
+    // what the network groups leave out. Keyed as favorites.favoriteKeys is,
+    // but from `sections`, so the name is the local buffer's own: an entry the
+    // server spells another way under the network's casemapping still matches.
+    memberKeys(): Set<string> {
+      return new Set(
+        this.sections.flatMap((c) =>
+          c.buffers.map((e) => `${e.networkId}::${e.target.toLowerCase()}`),
+        ),
+      );
     },
   },
   actions: {
@@ -161,15 +164,16 @@ export const useCategoriesStore = defineStore('categories', {
     },
     rekeyBuffer(networkId: number | string | null, from: string, to: string) {
       if (networkId == null) return;
-      // The destination wins a collision: if `to` is already filed somewhere,
-      // the source's entry goes rather than making a second row for one buffer.
-      const toFiled = !!this.categoryOf(networkId, to);
+      const on = (e: CategoryEntry, name: string) =>
+        e.networkId === Number(networkId) && sameName(networkId, e.target, name);
+      // The destination wins a collision: if another entry is filed as `to`,
+      // the source's goes rather than making a second row for one buffer. A
+      // rename that only changes case finds no other entry, and is a rekey.
+      const toFiled = this.categories.some((c) => c.buffers.some((e) => on(e, to) && !on(e, from)));
       for (const c of this.categories) {
-        const isFrom = (e: CategoryEntry) =>
-          e.networkId === Number(networkId) && sameName(networkId, e.target, from);
         c.buffers = toFiled
-          ? c.buffers.filter((e) => !isFrom(e))
-          : c.buffers.map((e) => (isFrom(e) ? { ...e, target: to } : e));
+          ? c.buffers.filter((e) => !on(e, from))
+          : c.buffers.map((e) => (on(e, from) ? { ...e, target: to } : e));
       }
     },
   },

@@ -49,7 +49,11 @@ describe('categories store', () => {
     expect(store.categoryOf('1', 'alice')?.id).toBe(1);
     expect(store.categoryOf(2, '#ops')).toBeUndefined();
     expect(store.categoryOf(null, '#ops')).toBeUndefined();
-    expect([...store.memberKeys]).toEqual(['1::#ops', '1::alice']);
+    // The keys the network groups leave out are of buffers this client has,
+    // under their own names: none yet.
+    expect([...store.memberKeys]).toEqual([]);
+    useBuffersStore().ensure(1, '#ops');
+    expect([...store.memberKeys]).toEqual(['1::#ops']);
   });
 
   it('lists only the buffers this client has, under their local casing', () => {
@@ -89,8 +93,11 @@ describe('categories store', () => {
       ['alice_'],
       ['bob'],
     ]);
+    // A change of case alone is still a rename, not a collision with itself.
+    store.rekeyBuffer(1, 'alice_', 'Alice_');
+    expect(store.categories[0].buffers.map((b) => b.target)).toEqual(['Alice_']);
     // Renamed onto a buffer that is filed already: one row, the destination's.
-    store.rekeyBuffer(1, 'alice_', 'bob');
+    store.rekeyBuffer(1, 'Alice_', 'bob');
     expect(store.categories.map((c) => c.buffers.map((b) => b.target))).toEqual([[], ['bob']]);
   });
 });

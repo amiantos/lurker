@@ -26,7 +26,8 @@
           placeholder="e.g. Work"
           @input="onDraftInput"
         />
-        <p v-if="taken" class="meta">There is already a category named {{ taken.name }}.</p>
+        <p v-if="failed" class="meta">Not connected to the server. Try again in a moment.</p>
+        <p v-else-if="taken" class="meta">There is already a category named {{ taken.name }}.</p>
         <p v-else-if="placing" class="meta">{{ placing }} will be moved into it.</p>
       </div>
       <footer class="modal-footer">
@@ -62,6 +63,7 @@ const taken = computed(() => {
   const other = name.value ? categories.byName(name.value) : undefined;
   return other && other.id !== renaming?.id ? other : null;
 });
+const failed = ref(false);
 const canSave = computed(() => !!name.value && !taken.value && name.value !== renaming?.name);
 
 function close() {
@@ -70,9 +72,11 @@ function close() {
 
 function confirm() {
   if (!canSave.value) return;
-  if (renaming) categories.rename(renaming.id, name.value);
-  else categories.create(name.value, place);
-  close();
+  // Not sent (the socket is down): the dialog stays, with the name in it.
+  failed.value = !(renaming
+    ? categories.rename(renaming.id, name.value)
+    : categories.create(name.value, place));
+  if (!failed.value) close();
 }
 
 onMounted(() => {
