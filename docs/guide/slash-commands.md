@@ -87,8 +87,9 @@ a reason, a message. Escape puts it away until you start another command.
 ## Formatting as you type
 
 `/format <text>` (or `/f`) sends one message with typed formatting such as
-`**bold**`, `_italic_` or `$c4red$c` turned into real formatting, and `/plain
-<text>` sends one exactly as typed. See [Text Formatting](/guide/formatting).
+`**bold**`, `_italic_` or `$c4red$c` turned into real formatting.
+`/plain <text>` sends one exactly as typed.
+See [Text Formatting](/guide/formatting).
 
 ## Aliases
 
