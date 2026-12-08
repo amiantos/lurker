@@ -139,13 +139,16 @@ function seed(): void {
 // ---- variants -------------------------------------------------------------
 
 // Drop every style rule whose selector uses :has(), to see what they cost.
-function dropHasRules(): number {
+function dropRules(needles: string[]): number {
   let dropped = 0;
   // Into @media and the like too: the build wraps every :hover rule in one.
   const sweep = (owner: { cssRules: CSSRuleList; deleteRule(i: number): void }) => {
     for (let i = owner.cssRules.length - 1; i >= 0; i--) {
       const rule = owner.cssRules[i];
-      if (rule instanceof CSSStyleRule && rule.selectorText.includes(':has(')) {
+      if (
+        rule instanceof CSSStyleRule &&
+        needles.some((needle) => rule.selectorText.includes(needle))
+      ) {
         owner.deleteRule(i);
         dropped++;
       } else if (rule instanceof CSSGroupingRule) {
@@ -307,7 +310,20 @@ async function run(): Promise<void> {
   scroller = document.querySelector('.buffer-list') as HTMLElement;
   report.domRows = scroller.querySelectorAll('.channels li').length;
   report.domNodes = document.querySelectorAll('*').length;
-  if (VARIANT === 'nohas') report.droppedHasRules = dropHasRules();
+  // ?drop=a|b drops every rule whose selector holds one of them, to find the
+  // rule a cost comes from. variant=nohas is drop=:has( by its old name.
+  const drop = (q.get('drop') ?? '').split('|').filter(Boolean);
+  if (VARIANT === 'nohas') drop.push(':has(');
+  if (drop.length) {
+    report.drop = drop;
+    report.droppedRules = dropRules(drop);
+  }
+  // ?inject=<css> adds a stylesheet after the app's, to try a rule out.
+  const inject = q.get('inject');
+  if (inject) {
+    report.inject = inject;
+    document.head.appendChild(document.createElement('style')).textContent = inject;
+  }
   await sleep(700);
 
   // ?static=1: a fixed spread of row states and nothing else, for a
@@ -335,6 +351,49 @@ async function run(): Promise<void> {
     log(`  ${JSON.stringify(scenarios[name])}`);
     await sleep(300);
   };
+
+  // ?probe=switch: where a change of buffer spends its time. The same change
+  // made five ways, to tell the class change from the scroll that follows it.
+  if (q.get('probe') === 'switch') {
+    const lis = [...scroller.querySelectorAll('.channels li')];
+    const probe = async (name: string, change: (i: number) => void) => {
+      log(`running ${name}…`);
+      const c = await costOf(change);
+      scenarios[`${name}:script(ms)`] = stats(c.render);
+      scenarios[`${name}:layout(ms)`] = stats(c.layout);
+      log(`  script ${JSON.stringify(stats(c.render))}`);
+      log(`  layout ${JSON.stringify(stats(c.layout))}`);
+      await sleep(200);
+    };
+    const near = keys.slice(1, 12);
+    let last: Element | null = scroller.querySelector('.channels li.active');
+    const rawTo = (el: Element) => {
+      last?.classList.remove('active');
+      el.classList.add('active');
+      last = el;
+    };
+    // The class alone, by hand: no Vue, no scroll.
+    await probe('raw-far', () => rawTo(lis[rand(lis.length)]));
+    await probe('raw-near', (i) => rawTo(lis[1 + (i % 10)]));
+    last?.classList.remove('active');
+    if (q.get('only') === 'raw') {
+      report.scenarios = scenarios;
+      await fetch('/report', { method: 'POST', body: JSON.stringify(report) });
+      log('reported');
+      return;
+    }
+    // Through the store, to rows in view: no scroll is needed.
+    await probe('store-near', (i) => (networks.activeKey = near[i % near.length]));
+    // To any row: the list scrolls it into view, smoothly.
+    await probe('store-far', () => (networks.activeKey = keys[rand(keys.length)]));
+    // And with the scroll taken out.
+    scroller.scrollTo = () => {};
+    await probe('store-far-noscroll', () => (networks.activeKey = keys[rand(keys.length)]));
+    report.scenarios = scenarios;
+    await fetch('/report', { method: 'POST', body: JSON.stringify(report) });
+    log('reported');
+    return;
+  }
 
   await step('idle', () => frames(() => {}));
   await step('scroll', () => frames(scrollStep));

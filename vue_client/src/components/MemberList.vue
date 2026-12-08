@@ -291,7 +291,8 @@ li:hover {
   font: inherit;
   line-height: 1;
   opacity: 0;
-  transition: opacity 80ms linear;
+  /* No fade: starting one costs Safari a pass over the whole list, on every
+     row the pointer crosses (#1619, measured in the buffer list). */
 }
 li:hover .row-actions,
 .row-actions:focus-visible {
