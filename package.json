@@ -10,6 +10,7 @@
     "server": "tsx server/server.ts",
     "client:dev": "npm run dev --prefix vue_client",
     "client:build": "npm run build --prefix vue_client",
+    "bench:build": "npm run bench:build --prefix vue_client",
     "client:preview": "npm run preview --prefix vue_client",
     "docs:dev": "npm run dev --prefix docs",
     "docs:build": "npm run build --prefix docs",
