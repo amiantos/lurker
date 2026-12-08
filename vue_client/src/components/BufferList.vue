@@ -129,46 +129,12 @@
             @end="onFavoriteDragEnd(section.rows)"
           >
             <template #item="{ element: row }">
-              <li
-                :class="rowClasses(row.buf, row.networkId)"
-                :title="sectionRowTitle(row)"
-                @click="select(row.networkId, row.buf.target)"
-                @contextmenu.prevent="onBufferContextMenu($event, row.buf)"
-              >
-                <span class="label"
-                  >{{ labelFor(row.buf)
-                  }}<span
-                    v-if="duplicateFavoriteNames.has(row.buf.target.toLowerCase())"
-                    class="net-hint"
-                    >{{ networkAbbrevs.get(row.networkId) || row.networkName }}</span
-                  ></span
-                >
-                <span
-                  v-if="hasDraft(row.buf)"
-                  class="badge draft"
-                  title="unsent draft"
-                  aria-label="unsent draft"
-                  ><PencilIcon
-                /></span>
-                <span
-                  v-if="row.buf.highlighted > 0 && showHighlightBadge"
-                  class="badge highlight"
-                  :title="`${row.buf.highlighted} highlight${row.buf.highlighted === 1 ? '' : 's'}`"
-                ></span>
-                <span v-if="displayCount(row.buf) > 0" class="badge">{{
-                  unreadLabel(displayCount(row.buf))
-                }}</span>
-                <button
-                  type="button"
-                  class="row-actions"
-                  title="Actions"
-                  aria-label="Buffer actions"
-                  @click.stop="onRowActionsClick($event, row.buf)"
-                  @contextmenu.stop.prevent
-                >
-                  <EllipsisVerticalIcon />
-                </button>
-              </li>
+              <BufferRow
+                :buf="row.buf"
+                :network-id="row.networkId"
+                cross-network
+                :hint="sectionHint(row)"
+              />
             </template>
           </draggable>
         </div>
@@ -248,46 +214,12 @@
                 @end="onCategoryRowsDragEnd(cat)"
               >
                 <template #item="{ element: row }">
-                  <li
-                    :class="rowClasses(row.buf, row.networkId)"
-                    :title="sectionRowTitle(row)"
-                    @click="select(row.networkId, row.buf.target)"
-                    @contextmenu.prevent="onBufferContextMenu($event, row.buf)"
-                  >
-                    <span class="label"
-                      >{{ labelFor(row.buf)
-                      }}<span
-                        v-if="duplicateFavoriteNames.has(row.buf.target.toLowerCase())"
-                        class="net-hint"
-                        >{{ networkAbbrevs.get(row.networkId) || row.networkName }}</span
-                      ></span
-                    >
-                    <span
-                      v-if="hasDraft(row.buf)"
-                      class="badge draft"
-                      title="unsent draft"
-                      aria-label="unsent draft"
-                      ><PencilIcon
-                    /></span>
-                    <span
-                      v-if="row.buf.highlighted > 0 && showHighlightBadge"
-                      class="badge highlight"
-                      :title="`${row.buf.highlighted} highlight${row.buf.highlighted === 1 ? '' : 's'}`"
-                    ></span>
-                    <span v-if="displayCount(row.buf) > 0" class="badge">{{
-                      unreadLabel(displayCount(row.buf))
-                    }}</span>
-                    <button
-                      type="button"
-                      class="row-actions"
-                      title="Actions"
-                      aria-label="Buffer actions"
-                      @click.stop="onRowActionsClick($event, row.buf)"
-                      @contextmenu.stop.prevent
-                    >
-                      <EllipsisVerticalIcon />
-                    </button>
-                  </li>
+                  <BufferRow
+                    :buf="row.buf"
+                    :network-id="row.networkId"
+                    cross-network
+                    :hint="sectionHint(row)"
+                  />
                 </template>
               </draggable>
             </div>
@@ -392,40 +324,7 @@
                 @end="onPinDragEnd(net.id)"
               >
                 <template #item="{ element: buf }">
-                  <li
-                    :class="rowClasses(buf, net.id)"
-                    :title="dmTitle(buf)"
-                    @click="select(net.id, buf.target)"
-                    @contextmenu.prevent="onBufferContextMenu($event, buf)"
-                  >
-                    <span class="label">{{ labelFor(buf) }}</span>
-                    <span
-                      v-if="hasDraft(buf)"
-                      class="badge draft"
-                      title="unsent draft"
-                      aria-label="unsent draft"
-                      ><PencilIcon
-                    /></span>
-                    <span
-                      v-if="buf.highlighted > 0 && showHighlightBadge"
-                      class="badge highlight"
-                      :title="`${buf.highlighted} highlight${buf.highlighted === 1 ? '' : 's'}`"
-                    ></span>
-                    <span v-if="displayCount(buf) > 0" class="badge">{{
-                      unreadLabel(displayCount(buf))
-                    }}</span>
-                    <button
-                      v-if="!isServerBuffer(buf)"
-                      type="button"
-                      class="row-actions"
-                      title="Actions"
-                      aria-label="Buffer actions"
-                      @click.stop="onRowActionsClick($event, buf)"
-                      @contextmenu.stop.prevent
-                    >
-                      <EllipsisVerticalIcon />
-                    </button>
-                  </li>
+                  <BufferRow :buf="buf" :network-id="net.id" />
                 </template>
               </draggable>
 
@@ -442,42 +341,12 @@
               <!-- Open: the unpinned rows. Folded: only the network's unread and
                    highlighted rows, and the one you are in. -->
               <ul v-if="plainRows(net.id).length" class="channels">
-                <li
+                <BufferRow
                   v-for="buf in plainRows(net.id)"
                   :key="buf.target"
-                  :class="rowClasses(buf, net.id)"
-                  :title="dmTitle(buf)"
-                  @click="select(net.id, buf.target)"
-                  @contextmenu.prevent="onBufferContextMenu($event, buf)"
-                >
-                  <span class="label">{{ labelFor(buf) }}</span>
-                  <span
-                    v-if="hasDraft(buf)"
-                    class="badge draft"
-                    title="unsent draft"
-                    aria-label="unsent draft"
-                    ><PencilIcon
-                  /></span>
-                  <span
-                    v-if="buf.highlighted > 0 && showHighlightBadge"
-                    class="badge highlight"
-                    :title="`${buf.highlighted} highlight${buf.highlighted === 1 ? '' : 's'}`"
-                  ></span>
-                  <span v-if="displayCount(buf) > 0" class="badge">{{
-                    unreadLabel(displayCount(buf))
-                  }}</span>
-                  <button
-                    v-if="!isServerBuffer(buf)"
-                    type="button"
-                    class="row-actions"
-                    title="Actions"
-                    aria-label="Buffer actions"
-                    @click.stop="onRowActionsClick($event, buf)"
-                    @contextmenu.stop.prevent
-                  >
-                    <EllipsisVerticalIcon />
-                  </button>
-                </li>
+                  :buf="buf"
+                  :network-id="net.id"
+                />
               </ul>
             </div>
           </template>
@@ -521,11 +390,11 @@ let leftAtScrollTop = 0;
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import draggable from 'vuedraggable';
-import { useNetworksStore, type Network, type PeerPresenceEntry } from '../stores/networks.js';
+import BufferRow from './BufferRow.vue';
+import { useNetworksStore, type Network } from '../stores/networks.js';
 import { useBuffersStore, type Buffer } from '../stores/buffers.js';
 import { SYSTEM_KEY } from '../lib/virtualBuffers.js';
 import { connected as lurkerConnected } from '../composables/useSocket.js';
-import { useDraftStore } from '../stores/drafts.js';
 import { usePinsStore } from '../stores/pins.js';
 import { useFavoritesStore, type FavoriteEntry } from '../stores/favorites.js';
 import { useCategoriesStore } from '../stores/categories.js';
@@ -533,18 +402,12 @@ import { useToastsStore } from '../stores/toasts.js';
 import { useContextMenu, type ContextMenuItem } from '../composables/useContextMenu.js';
 import { useIgnoresStore } from '../stores/ignores.js';
 import { useSettingsStore } from '../stores/settings.js';
-import { useDisplayNames } from '../composables/useDisplayNames.js';
 import { useAuthStore } from '../stores/auth.js';
-import { useBufferActions } from '../composables/useBufferActions.js';
 import { useNetworkActions } from '../composables/useNetworkActions.js';
 import { useNetworkEditor } from '../composables/useNetworkEditor.js';
 import { useJoinChannelModal } from '../composables/useJoinChannelModal.js';
 import { unreadLabel } from '../utils/unreadLabel.js';
-import {
-  isPeerOffline as derivePeerOffline,
-  isPeerAway as derivePeerAway,
-} from '../utils/peerPresence.js';
-import { dccChatPeer, isChannelTarget, isDccChatTarget } from '../../../shared/channels.js';
+import { isChannelTarget } from '../../../shared/channels.js';
 import { bufferSortKey } from '../utils/bufferOrder.js';
 import { closedNetworkRows, listedWhenFolded } from '../utils/networkFold.js';
 import { hidesMutedRow } from '../utils/mutedRows.js';
@@ -553,7 +416,6 @@ import {
   ChevronRightIcon,
   ChevronsLeftIcon,
   EllipsisVerticalIcon,
-  PencilIcon,
   PencilLineIcon,
   PlusIcon,
   SettingsIcon,
@@ -563,7 +425,6 @@ import {
 
 const networks = useNetworksStore();
 const buffers = useBuffersStore();
-const drafts = useDraftStore();
 const pins = usePinsStore();
 const favorites = useFavoritesStore();
 const categories = useCategoriesStore();
@@ -571,9 +432,7 @@ const toasts = useToastsStore();
 const contextMenu = useContextMenu();
 const ignores = useIgnoresStore();
 const settings = useSettingsStore();
-const displayNames = useDisplayNames();
 const auth = useAuthStore();
-const bufferActions = useBufferActions();
 const networkActions = useNetworkActions();
 const networkEditor = useNetworkEditor();
 const joinChannelModal = useJoinChannelModal();
@@ -652,14 +511,6 @@ function countFor(unread: number, highlights: number): number {
 function isChannelMuted(buf: Buffer | null): boolean {
   return !!buf && buf.networkId != null && ignores.bufferMutesUnread(buf.networkId, buf.target);
 }
-function displayCount(buf: Buffer): number {
-  const mode =
-    isChannelMuted(buf) && unreadDisplay.value === 'full' ? 'highlights' : unreadDisplay.value;
-  if (mode === 'full') return buf.unread;
-  if (mode === 'highlights') return buf.highlighted;
-  return 0;
-}
-
 // Per-network local mirror of the pinned buffer list, kept as concrete buffer
 // objects so vuedraggable can render them directly. We mutate the inner arrays
 // (splice) rather than replace them so vuedraggable's bound array reference
@@ -669,10 +520,6 @@ const dragging = ref(false);
 
 function isServerBuffer(buf: Buffer): boolean {
   return buf.target.startsWith(':server:');
-}
-
-function isDmBuffer(buf: Buffer): boolean {
-  return !isServerBuffer(buf) && !isChannelTarget(buf.target);
 }
 
 function serverTarget(networkId: number): string {
@@ -689,19 +536,6 @@ function serverUnread(networkId: number): number {
 
 function serverHighlights(networkId: number): number {
   return serverBuf(networkId)?.highlighted || 0;
-}
-
-function hasDraft(buf: Buffer): boolean {
-  return buf.networkId != null && drafts.hasDraft(buf.networkId, buf.target);
-}
-
-function labelFor(buf: Buffer): string {
-  // A DM row prints the peer's display name when they set one (#607); the
-  // row's key and sort stay on the target.
-  if (isDmBuffer(buf) && buf.networkId != null) {
-    return displayNames.labelFor(buf.networkId, buf.target);
-  }
-  return buf.target;
 }
 
 function bufferOrder(buf: Buffer): number {
@@ -745,6 +579,26 @@ function isHiddenMuted(networkId: number, buf: Buffer): boolean {
 
 const NO_ROWS: Buffer[] = [];
 
+// A derived map of row lists, for a computed to return: the lists it had
+// before where they hold the same rows, and the map it had before when all of
+// them do. A computed that reads unread counts or the active buffer to decide
+// what a folded or hide-muted list shows is re-run by every line and every
+// change of buffer, and mostly decides the same thing: handing back the same
+// map then means the list is not re-rendered for it (#1619).
+function steady<K, R>(prev: Map<K, R[]> | undefined, next: Map<K, R[]>): Map<K, R[]> {
+  if (!prev) return next;
+  let same = prev.size === next.size;
+  for (const [key, rows] of next) {
+    const before = prev.get(key);
+    if (before && before.length === rows.length && before.every((r, i) => r === rows[i])) {
+      next.set(key, before);
+    } else {
+      same = false;
+    }
+  }
+  return same ? prev : next;
+}
+
 // Every buffer, grouped by its network: one pass over the store for all the
 // networks, where a filter per network read every buffer once for each.
 const buffersByNet = computed(() => {
@@ -781,13 +635,13 @@ const placedUnpinnedByNet = computed(() => {
 
 // The same once "Hide Muted Channels" has: only a network with the switch on
 // is filtered, and only its rows' mute, highlight and active state are read.
-const unpinnedByNet = computed(() => {
+const unpinnedByNet = computed<Map<number, Buffer[]>>((prev) => {
   const out = new Map<number, Buffer[]>();
   for (const net of networks.networks) {
     const rows = placedUnpinnedByNet.value.get(net.id) ?? NO_ROWS;
     out.set(net.id, net.hide_muted ? rows.filter((b) => !isHiddenMuted(net.id, b)) : rows);
   }
-  return out;
+  return steady(prev, out);
 });
 function unpinnedBufs(networkId: number): Buffer[] {
   return unpinnedByNet.value.get(networkId) ?? NO_ROWS;
@@ -811,7 +665,7 @@ function onFoldClick(net: Network, e: MouseEvent): void {
   if (e.detail > 0) (e.currentTarget as HTMLElement | null)?.blur();
 }
 // What each closed network shows, by network id. Absent = open.
-const closedRows = computed(() => {
+const closedRows = computed<Map<number, Buffer[]>>((prev) => {
   const out = new Map<number, Buffer[]>();
   for (const net of networks.networks) {
     if (isNetOpen(net.id)) continue;
@@ -823,7 +677,7 @@ const closedRows = computed(() => {
       }),
     );
   }
-  return out;
+  return steady(prev, out);
 });
 // The rows of the plain (undraggable) list under a network's header.
 function plainRows(networkId: number): Buffer[] {
@@ -947,9 +801,11 @@ const networkAbbrevs = computed(() => {
   return out;
 });
 
-function sectionRowTitle(row: FavoriteRow): string {
-  const presence = dmTitle(row.buf);
-  return presence ? `${presence} — ${row.networkName}` : `${row.buf.target} — ${row.networkName}`;
+// The network a section row is from, printed after its label when another row
+// there shares its name. Empty for none.
+function sectionHint(row: FavoriteRow): string {
+  if (!duplicateFavoriteNames.value.has(row.buf.target.toLowerCase())) return '';
+  return networkAbbrevs.value.get(row.networkId) || row.networkName;
 }
 const friendRows = reactive<FavoriteRow[]>([]);
 const favoriteChannelRows = reactive<FavoriteRow[]>([]);
@@ -958,18 +814,23 @@ const favoriteChannelRows = reactive<FavoriteRow[]>([]);
 // first network for everyone with no favorites (the default state).
 // `shown` is what the section lists: the mirror's own array when open (the
 // one a drag reorders); folded, what a folded network would list.
+const SECTIONS = [
+  { id: 'friends', name: 'FRIENDS', rows: friendRows },
+  { id: 'favorites', name: 'FAVORITES', rows: favoriteChannelRows },
+] as const;
+const foldedSectionRows = computed<Map<string, FavoriteRow[]>>((prev) => {
+  const out = new Map<string, FavoriteRow[]>();
+  for (const s of SECTIONS) {
+    if (categories.sectionCollapsed[s.id]) out.set(s.id, s.rows.filter(listedFolded));
+  }
+  return steady(prev, out);
+});
 const favoriteSections = computed(() =>
-  (
-    [
-      { id: 'friends', name: 'FRIENDS', rows: friendRows },
-      { id: 'favorites', name: 'FAVORITES', rows: favoriteChannelRows },
-    ] as const
-  )
-    .filter((s) => s.rows.length > 0)
-    .map((s) => {
-      const collapsed = categories.sectionCollapsed[s.id];
-      return { ...s, collapsed, shown: collapsed ? s.rows.filter(listedFolded) : s.rows };
-    }),
+  SECTIONS.filter((s) => s.rows.length > 0).map((s) => ({
+    ...s,
+    collapsed: categories.sectionCollapsed[s.id],
+    shown: foldedSectionRows.value.get(s.id) ?? s.rows,
+  })),
 );
 
 // A section's entries as rows: each resolved to its buffer, the ones whose
@@ -1106,13 +967,13 @@ function onSectionFoldClick(
 // What a category lists: every row when open; folded, what a folded network
 // would (utils/networkFold). The open list is the mirror's own array, which
 // is the one a drag reorders.
-const foldedCategoryRows = computed(() => {
+const foldedCategoryRows = computed<Map<number, FavoriteRow[]>>((prev) => {
   const out = new Map<number, FavoriteRow[]>();
   for (const cat of categoryViews) {
     if (!cat.collapsed) continue;
     out.set(cat.id, cat.rows.filter(listedFolded));
   }
-  return out;
+  return steady(prev, out);
 });
 function shownCategoryRows(cat: CategoryView): FavoriteRow[] {
   return foldedCategoryRows.value.get(cat.id) ?? cat.rows;
@@ -1221,34 +1082,6 @@ function onFavoriteDragEnd(rows: FavoriteRow[]): void {
   catchUpAfterDrag('favorites');
 }
 
-function onBufferContextMenu(e: MouseEvent, buf: Buffer): void {
-  bufferActions.openMenuFor(buf, e.clientX, e.clientY);
-}
-
-// The per-row kebab (channel/DM rows) — opens the buffer's context menu anchored
-// to the button, the same menu a right-click on the row gives.
-function onRowActionsClick(e: MouseEvent, buf: Buffer): void {
-  bufferActions.openMenuFromButton(buf, e.currentTarget as Element);
-}
-
-function rowClasses(buf: Buffer, networkId: number): Record<string, boolean> {
-  const muted = isChannelMuted(buf);
-  return {
-    active: isActive(networkId, buf.target),
-    // Muted channels withhold the plain-unread cue (color/bold/edge arrow all
-    // key off this class). `highlighted` is left untouched so mentions still
-    // light the row up in the highlight color.
-    unread: buf.unread > 0 && !muted,
-    highlighted: buf.highlighted > 0,
-    // The resting states (#1433), each with a colour of its own.
-    muted,
-    'not-joined': isUnjoined(buf, networkId),
-    'peer-away': isPeerAway(buf),
-    'peer-offline': isPeerOffline(buf),
-    'dcc-closed': isDccChatClosed(buf),
-  };
-}
-
 // A click on a network's header opens its server buffer. A folded network
 // stays folded: the chevron is what opens it.
 function selectNetHead(net: Network): void {
@@ -1270,49 +1103,17 @@ function stateClass(networkId: number): string {
   return 'bad';
 }
 
-// Channels render dimmed when we're either explicitly parted (joined=false)
-// or when the network itself isn't connected — in both cases the buffer is
-// just a history view, not a live channel. DMs and server buffers have no
-// "joined" concept and are never dimmed by this rule.
-function isUnjoined(buf: Buffer, networkId: number): boolean {
-  if (!isChannelTarget(buf.target)) return false;
-  if (buf.joined === false) return true;
-  return networks.states[networkId]?.state !== 'connected';
-}
-
-function peerOf(buf: Buffer): PeerPresenceEntry | null {
-  if (buf.networkId == null) return null;
-  return networks.peerFor(buf.networkId, buf.target);
-}
-function isPeerOffline(buf: Buffer): boolean {
-  return isDmBuffer(buf) && derivePeerOffline(peerOf(buf));
-}
-function isPeerAway(buf: Buffer): boolean {
-  return isDmBuffer(buf) && derivePeerAway(peerOf(buf));
-}
-// A `=nick` DCC chat with no live session: a history view, like a parted
-// channel. By the session alone, not the IRC link, which the chat does not
-// need. Only once the snapshot has said which chats are live: an unset list
-// is not an empty one.
-function isDccChatClosed(buf: Buffer): boolean {
-  if (buf.networkId == null || !isDccChatTarget(buf.target)) return false;
-  if (!networks.states[buf.networkId]?.dccChats) return false;
-  return !networks.isDccChatLive(buf.networkId, buf.target);
-}
-function dmTitle(buf: Buffer): string | undefined {
-  if (isDccChatClosed(buf)) return `DCC chat with ${dccChatPeer(buf.target)} is not connected`;
-  if (!isDmBuffer(buf)) return undefined;
-  if (isPeerOffline(buf)) return `${buf.target} is offline`;
-  if (isPeerAway(buf)) return `${buf.target} is away`;
-  return undefined;
-}
-
 // The network header doubles as the server buffer's row, so it carries the
 // same unread/highlighted hooks the channel rows do — both the styling and
 // the out-of-view detection below treat it as just another unread row.
+// The network whose server buffer you are in, if you are in one: the headers
+// read this and not the active key, which changes with every buffer.
+const activeServerNet = computed(
+  () => networks.networks.find((n) => isActive(n.id, serverTarget(n.id)))?.id ?? null,
+);
 function netHeadClasses(networkId: number): Record<string, boolean> {
   return {
-    active: isActive(networkId, serverTarget(networkId)),
+    active: activeServerNet.value === networkId,
     unread: serverUnread(networkId) > 0,
     highlighted: serverHighlights(networkId) > 0,
   };
@@ -1504,6 +1305,9 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+/* A row's own elements (.label, .badge, .row-actions, .net-hint) are drawn by
+   BufferRow, a child component, so rules that end on one reach it through
+   :deep(). The row's <li> is that component's root and is styled directly. */
 /* The frame is the component root: a column of [fixed LURKER header] + [scroll
    region]. The header never scrolls (#411); the scroll region holds the
    scrollable nav plus the absolutely-pinned out-of-view unread bars. */
@@ -1681,7 +1485,7 @@ onBeforeUnmount(() => {
    after the buffer name — anchored to what it describes, and immune to badges
    appearing/disappearing at the row's right edge. Quiet; absent entirely on
    single-network instances. The label's own ellipsis clips it on overflow. */
-.net-hint {
+:deep(.net-hint) {
   /* One font size across the UI: the hint demotes itself with color alone. */
   color: var(--buffer-muted);
   margin-inline-start: var(--space-2);
@@ -1934,16 +1738,16 @@ onBeforeUnmount(() => {
    themed colour. Later rules win, so the order is the precedence: a muted
    row, an away DM peer, an offline row, then anything new in the row. A DM
    and a channel rank the same: unread and highlight show over all of them. */
-.channels li .label {
+.channels li :deep(.label) {
   color: var(--buffer-name);
 }
-.channels li.muted .label {
+.channels li.muted :deep(.label) {
   color: var(--buffer-muted);
 }
 /* DM peer away: the list's muted colour. By default that is the gray an away
    member has in the nicklist; it follows the list, not the chat, because the
    list can have a background of its own. */
-.channels li.peer-away .label {
+.channels li.peer-away :deep(.label) {
   color: var(--buffer-muted);
 }
 /* Offline: a parted or disconnected channel is a history view rather than a
@@ -1951,31 +1755,31 @@ onBeforeUnmount(() => {
    is not there to answer. One colour for all, and italics, which stay under
    an unread colour. The label alone, not the row: fading the row faded its
    tree guides too. */
-.channels li.not-joined .label,
-.channels li.peer-offline .label,
-.channels li.dcc-closed .label {
+.channels li.not-joined :deep(.label),
+.channels li.peer-offline :deep(.label),
+.channels li.dcc-closed :deep(.label) {
   color: var(--buffer-offline);
   font-style: italic;
 }
-.channels li.unread .label {
+.channels li.unread :deep(.label) {
   color: var(--buffer-unread);
 }
-.channels li.highlighted .label {
+.channels li.highlighted :deep(.label) {
   color: var(--buffer-highlight);
 }
 /* Bold is opt-in via look.buffer_list.unread_bold — applies to plain unread
    and highlighted rows alike (highlighted implies unread on the data side). */
-.buffer-list.unread-bold .channels li.unread .label,
-.buffer-list.unread-bold .channels li.highlighted .label {
+.buffer-list.unread-bold .channels li.unread :deep(.label),
+.buffer-list.unread-bold .channels li.highlighted :deep(.label) {
   font-weight: 600;
 }
-.label {
+:deep(.label) {
   flex: 1;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.badge {
+:deep(.badge) {
   color: var(--buffer-accent);
   padding: 0 var(--space-1);
 }
@@ -1983,7 +1787,7 @@ onBeforeUnmount(() => {
    size. It was the ● character, whose size is the typeface's to decide: about
    right in a monospace font and half as big again in a sans-serif one, which
    a theme can now ask for (look.font.base). */
-.badge.highlight {
+:deep(.badge.highlight) {
   width: 7px;
   height: 7px;
   padding: 0;
@@ -1995,7 +1799,7 @@ onBeforeUnmount(() => {
 /* Draft pencil is a passive "you've got unsent text here" cue, not an alert —
    render it in the muted text color so it doesn't compete with unread/
    highlight badges for attention. */
-.badge.draft {
+:deep(.badge.draft) {
   color: var(--buffer-muted);
 }
 
@@ -2007,7 +1811,7 @@ onBeforeUnmount(() => {
    hover/active shade so the overlay reads as part of the row. Hidden on phones
    (mobile uses the topic-bar cog / single-tap); on tablets the active row and
    long-press cover it. */
-.channels .row-actions {
+.channels :deep(.row-actions) {
   position: absolute;
   right: var(--space-2);
   top: 50%;
@@ -2028,29 +1832,29 @@ onBeforeUnmount(() => {
   transition: opacity 80ms linear;
 }
 /* Reveal on select (active) or keyboard focus — works on every device. */
-.channels li.active .row-actions,
-.channels .row-actions:focus-visible {
+.channels li.active :deep(.row-actions),
+.channels :deep(.row-actions):focus-visible {
   opacity: 1;
   pointer-events: auto;
 }
-.channels li.active .badge {
+.channels li.active :deep(.badge) {
   visibility: hidden;
 }
 /* Reveal on hover — desktop only, so touch doesn't get a sticky-hover reveal. */
 @media (hover: hover) {
-  .channels li:hover .row-actions {
+  .channels li:hover :deep(.row-actions) {
     opacity: 1;
     pointer-events: auto;
   }
-  .channels li:hover .badge {
+  .channels li:hover :deep(.badge) {
     visibility: hidden;
   }
-  .channels .row-actions:hover {
+  .channels :deep(.row-actions):hover {
     color: var(--buffer-header);
   }
 }
 @media (max-width: 768px) {
-  .channels .row-actions {
+  .channels :deep(.row-actions) {
     display: none;
   }
 }

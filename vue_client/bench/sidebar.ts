@@ -283,21 +283,50 @@ async function costOf(
 
 async function run(): Promise<void> {
   seed();
-  const app = createApp(BufferList);
-  app.use(pinia);
-  app.use(
-    createRouter({
-      history: createMemoryHistory(),
-      routes: [{ path: '/:p(.*)*', component: { render: () => null } }],
-    }),
-  );
-  app.mount('#sidebar');
+  // Mounting the list, style and layout included: what a phone pays each time
+  // it comes back to the list. Five times over, the last one kept mounted.
+  const host = document.getElementById('sidebar')!;
+  const mounts: number[] = [];
+  for (let i = 0; i < 5; i++) {
+    const app = createApp(BufferList);
+    app.use(pinia);
+    app.use(
+      createRouter({
+        history: createMemoryHistory(),
+        routes: [{ path: '/:p(.*)*', component: { render: () => null } }],
+      }),
+    );
+    const start = performance.now();
+    app.mount(host);
+    void host.offsetHeight;
+    mounts.push(performance.now() - start);
+    if (i < 4) app.unmount();
+  }
+  report.mountMs = mounts.map((ms) => Math.round(ms * 10) / 10);
   await sleep(300);
   scroller = document.querySelector('.buffer-list') as HTMLElement;
   report.domRows = scroller.querySelectorAll('.channels li').length;
   report.domNodes = document.querySelectorAll('*').length;
   if (VARIANT === 'nohas') report.droppedHasRules = dropHasRules();
   await sleep(700);
+
+  // ?static=1: a fixed spread of row states and nothing else, for a
+  // screenshot to compare one build of the list against another.
+  if (q.get('static')) {
+    keys.forEach((key, i) => {
+      const buf = buffers.buffers[key];
+      if (i % 5 === 1) buf.unread = i;
+      if (i % 7 === 2) buf.highlighted = 1 + (i % 3);
+      if (i % 11 === 3) buf.joined = false;
+    });
+    const last = networks.networks[networks.networks.length - 1];
+    networks.states[last.id] = { state: 'disconnected' } as never;
+    networks.networks[Math.floor(NETS / 2)].collapsed = true;
+    useCategoriesStore().sectionCollapsed.friends = true;
+    await nextTick();
+    log('STATIC');
+    return;
+  }
 
   const scenarios: Record<string, unknown> = {};
   const step = async (name: string, fn: () => Promise<number[]>) => {
