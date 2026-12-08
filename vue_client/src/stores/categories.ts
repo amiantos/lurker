@@ -43,9 +43,6 @@ export const useCategoriesStore = defineStore('categories', {
   state: () => ({
     categories: [] as Category[],
     editor: { open: false, renameId: null, place: null } as NameEditor,
-    // A buffer to file in a category that was just asked for by name: the
-    // server mints the id, so the filing waits for the frame that carries it.
-    pendingPlace: null as { name: string; networkId: number; target: string } | null,
   }),
   getters: {
     byId: (state) => (id: number) => state.categories.find((c) => c.id === id),
@@ -97,22 +94,21 @@ export const useCategoriesStore = defineStore('categories', {
             buffers: Array.isArray(c.buffers) ? [...c.buffers] : [],
           }))
         : [];
-      const pending = this.pendingPlace;
-      if (!pending) return;
-      const made = this.byName(pending.name);
-      // One frame is the answer to the create. If the name isn't in it the
-      // create was refused, and the buffer stays where it is.
-      this.pendingPlace = null;
-      if (made) this.place(pending.networkId, pending.target, made.id);
     },
-    create(name: string): boolean {
-      return socketSend({ type: 'create-category', name });
-    },
-    // Create a category and file a buffer in it once it exists.
-    createAndPlace(name: string, networkId: number, target: string): boolean {
-      const sent = this.create(name);
-      if (sent) this.pendingPlace = { name, networkId, target };
-      return sent;
+    // Make a category. With `place`, the buffer is filed in it in the same
+    // step: the server mints the id, and does both.
+    create(name: string, place: { networkId: number; target: string } | null = null): boolean {
+      return socketSend({
+        type: 'create-category',
+        name,
+        ...(place
+          ? {
+              networkId: place.networkId,
+              target: place.target,
+              bufferId: idFor(place.networkId, place.target),
+            }
+          : {}),
+      });
     },
     rename(id: number, name: string): boolean {
       return socketSend({ type: 'rename-category', id, name });

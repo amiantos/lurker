@@ -254,11 +254,9 @@ describe('custom categories', () => {
       // Taken out by hand, it is back under its network: in no category.
       cats = await a.ask(place('#ops', null));
       expect(shape(cats)[0]).toBe('Play #dev');
-      // Out of none is no change, and says nothing.
-      const before = a.count('categories-changed');
-      a.ws.send(JSON.stringify(place('#ops', null)));
+      // Out of none is no change, and is answered like any other.
+      expect(shape(await a.ask(place('#ops', null)))[0]).toBe('Play #dev');
       cats = await a.ask(place('#ops', play));
-      expect(a.count('categories-changed')).toBe(before + 1);
     } finally {
       a.ws.close();
     }
@@ -296,6 +294,60 @@ describe('custom categories', () => {
     } finally {
       mine.ws.close();
       stranger.ws.close();
+    }
+  });
+
+  it('answers a filing it refuses, and one that changes nothing', async () => {
+    const a = await session(userId);
+    try {
+      const play = idOf(a.categories(), 'Play');
+      const was = shape(a.categories());
+      for (const msg of [
+        place(`:server:${networkId}`, play),
+        { type: 'set-buffer-category', bufferId: 999_999, categoryId: play },
+        { type: 'set-buffer-category', networkId, target: 'alice' },
+        place('#nowhere', null),
+      ]) {
+        expect(shape(await a.ask(msg))).toEqual(was);
+      }
+    } finally {
+      a.ws.close();
+    }
+  });
+
+  it('makes a category with a buffer in it, in one step', async () => {
+    const a = await session(userId);
+    try {
+      const was = shape(a.categories());
+      const cats = await a.ask({
+        type: 'create-category',
+        name: 'Fresh',
+        networkId,
+        target: '#OPS',
+      });
+      expect(shape(cats).at(-1)).toBe('Fresh #ops');
+      expect(shape(cats).filter((c) => c.includes('#ops'))).toHaveLength(1);
+      // A name already taken makes nothing, and moves nothing.
+      const again = await a.ask({
+        type: 'create-category',
+        name: 'fresh',
+        networkId,
+        target: 'alice',
+      });
+      expect(shape(again)).toEqual(shape(cats));
+      // Put back as it was, for the tests after this one.
+      await a.ask(place('#ops', idOf(cats, 'Play')));
+      const play = (await a.ask({ type: 'delete-category', id: idOf(cats, 'Fresh') })).find(
+        (c) => c.name === 'Play',
+      )!;
+      const order = ['#dev', '#ops'].map((t) => play.buffers.find((b) => b.target === t)!.bufferId);
+      expect(
+        shape(
+          await a.ask({ type: 'reorder-category-buffers', categoryId: play.id, bufferIds: order }),
+        ),
+      ).toEqual(was);
+    } finally {
+      a.ws.close();
     }
   });
 

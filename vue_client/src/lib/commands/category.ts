@@ -37,7 +37,11 @@ const err = (message: string): CategoryCommand => ({ kind: 'error', message });
 export function parseCategoryCommand(argLine: string): CategoryCommand {
   const [sub = '', ...rest] = tokenizeArgs(argLine || '');
   const verb = sub.toLowerCase();
-  const joined = rest.join(' ').trim();
+  // A subcommand that takes one name takes the rest of the line as typed,
+  // apostrophes and all (`add Mom's Stuff`), unless it opens with a quote.
+  const raw = (argLine || '').trim().slice(sub.length).trim().replace(/\s+/g, ' ');
+  const quoted = /^["']/.test(raw);
+  const joined = quoted ? rest.join(' ').trim() : raw;
 
   if (!verb || verb === 'list' || verb === 'ls') return { kind: 'list' };
 
@@ -58,8 +62,8 @@ export function parseCategoryCommand(argLine: string): CategoryCommand {
   }
 
   if (verb === 'order') {
-    const position = Number(rest[rest.length - 1]);
-    const name = rest.slice(0, -1).join(' ').trim();
+    const position = Number(quoted ? rest[rest.length - 1] : raw.split(' ').pop());
+    const name = quoted ? rest.slice(0, -1).join(' ').trim() : raw.replace(/\s*\S+$/, '');
     if (!name || !Number.isInteger(position) || position < 1) {
       return err('usage: /category order <name> <position> (1 is the top)');
     }

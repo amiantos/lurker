@@ -22,6 +22,24 @@ describe('parseCategoryCommand', () => {
       name: 'Side Projects',
     });
     expect(parseCategoryCommand('add')).toMatchObject({ kind: 'error' });
+    // Unquoted, the name is the line as typed: an apostrophe is a letter.
+    expect(parseCategoryCommand("add  Mom's   Stuff")).toEqual({
+      kind: 'add',
+      name: "Mom's Stuff",
+    });
+    expect(parseCategoryCommand("remove Mom's Stuff")).toEqual({
+      kind: 'remove',
+      name: "Mom's Stuff",
+    });
+    expect(parseCategoryCommand("order Mom's Stuff 2")).toEqual({
+      kind: 'order',
+      name: "Mom's Stuff",
+      position: 2,
+    });
+    expect(parseCategoryCommand('order "Side Projects" 2')).toMatchObject({
+      name: 'Side Projects',
+      position: 2,
+    });
   });
 
   it('renames, with a space in either name quoted', () => {

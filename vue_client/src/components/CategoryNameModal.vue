@@ -71,8 +71,7 @@ function close() {
 function confirm() {
   if (!canSave.value) return;
   if (renaming) categories.rename(renaming.id, name.value);
-  else if (place) categories.createAndPlace(name.value, place.networkId, place.target);
-  else categories.create(name.value);
+  else categories.create(name.value, place);
   close();
 }
 

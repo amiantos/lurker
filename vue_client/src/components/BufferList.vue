@@ -1454,7 +1454,11 @@ onBeforeUnmount(() => {
 .net {
   padding: var(--space-2) 0 var(--space-3);
 }
-.net + .net {
+.net + .net,
+/* The categories sit in a wrapper of their own (they drag as a list), and the
+   rule carries across both of its edges. */
+.net + .categories > .net:first-child,
+.categories + .net {
   border-top: 1px solid var(--buffer-border);
   margin-top: var(--space-2);
 }
@@ -1510,6 +1514,14 @@ onBeforeUnmount(() => {
    phone it keeps its menu button beside the chevron, where a network's is
    put away: iOS gives no long-press menu, and this is the only way to its
    Rename and Delete there. */
+/* Any touch screen, a tablet in the desktop layout included: nothing there
+   hovers or selects a category's header to reveal its buttons. */
+@media (hover: none) {
+  .category-head .net-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
 @media (max-width: 768px) {
   .net:not(.system-net) .category-head .net-action.category-menu {
     display: flex;

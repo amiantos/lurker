@@ -1446,6 +1446,29 @@ function dropCategory(userId: number, networkId: number, target: string): void {
   fanOut(userId, categoriesChangedFrame(userId));
 }
 
+// File the buffer a verb names in a category, or take it out of its own
+// (`null`). Says nothing about categories itself: the caller sends the frame,
+// written or not.
+function fileBuffer(userId: number, msg: WsPayload, categoryId: number | null): void {
+  const addr = verbBuffer(userId, msg);
+  if (addr === null) return;
+  const networkId = addr ? Number(addr.networkId) : Number(msg.networkId);
+  const target = addr ? addr.target : typeof msg.target === 'string' ? msg.target : '';
+  // The server and system pseudo-buffers are not rows to file anywhere.
+  if (!networkId || !target || target.startsWith(':')) return;
+  if (categoryId === null) {
+    uncategorizeBuffer(userId, networkId, target);
+    return;
+  }
+  if (!setBufferCategory(userId, networkId, target, categoryId)) return;
+  // One home per buffer: it shows in the category, so a favorite or a pin
+  // left under it would be a placement nobody can see.
+  dropFavorite(userId, networkId, target);
+  if (unpinBufferCaseInsensitive(userId, networkId, target)) {
+    fanOut(userId, pinsChangedFrame(userId, networkId));
+  }
+}
+
 // The user's followed reply threads (#1225), whole — one frame shape for the
 // connect seed and every change after it (a thread followed, a reply in one,
 // read), like favorites-changed. The server does the counting so tabs agree.
@@ -4292,7 +4315,12 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
       // authoritative state, written or not: a refused change (a stale id, a
       // name already taken) snaps the asking tab back, as reorder-favorites does.
       case 'create-category': {
-        createCategory(userId, msg.name);
+        const id = createCategory(userId, msg.name);
+        // With a buffer named, the new category takes it: one step, so the
+        // asker need not wait on an id to file it.
+        if (id != null && (msg.bufferId != null || msg.target != null)) {
+          fileBuffer(userId, msg, id);
+        }
         fanOut(userId, categoriesChangedFrame(userId));
         break;
       }
@@ -4320,24 +4348,8 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
         break;
       }
       case 'set-buffer-category': {
-        const addr = verbBuffer(userId, msg);
-        if (addr === null) break;
-        const networkId = addr ? Number(addr.networkId) : Number(msg.networkId);
-        const target = addr ? addr.target : typeof msg.target === 'string' ? msg.target : '';
-        // The server and system pseudo-buffers are not rows to file anywhere.
-        if (!networkId || !target || target.startsWith(':')) break;
-        if (msg.categoryId === null) {
-          dropCategory(userId, networkId, target);
-          break;
-        }
-        if (typeof msg.categoryId !== 'number') break;
-        if (setBufferCategory(userId, networkId, target, msg.categoryId)) {
-          // One home per buffer: it shows in the category, so a favorite or a
-          // pin left under it would be a placement nobody can see.
-          dropFavorite(userId, networkId, target);
-          if (unpinBufferCaseInsensitive(userId, networkId, target)) {
-            fanOut(userId, pinsChangedFrame(userId, networkId));
-          }
+        if (msg.categoryId === null || typeof msg.categoryId === 'number') {
+          fileBuffer(userId, msg, msg.categoryId);
         }
         fanOut(userId, categoriesChangedFrame(userId));
         break;

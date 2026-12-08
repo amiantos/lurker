@@ -60,34 +60,14 @@ describe('categories store', () => {
     expect(store.sections[0].buffers.map((b) => b.target)).toEqual(['#ops']);
   });
 
-  it('files a buffer in a category once the create comes back with its id', () => {
+  it('makes a category, and one with a buffer to file in it', () => {
     const store = useCategoriesStore();
-    store.createAndPlace('Work', 1, '#ops');
-    expect(sent()).toEqual([{ type: 'create-category', name: 'Work' }]);
-    store.apply([cat(4, 'work', [])]);
-    expect(sent().at(-1)).toMatchObject({
-      type: 'set-buffer-category',
-      networkId: 1,
-      target: '#ops',
-      categoryId: 4,
-    });
-    // Once: a later frame files nothing more.
-    store.apply([cat(4, 'work', ['#ops'])]);
-    expect(sent()).toHaveLength(2);
-  });
-
-  it('files nothing when the create was refused, or never sent', () => {
-    const store = useCategoriesStore();
-    store.createAndPlace('Work', 1, '#ops');
-    store.apply([]);
-    store.apply([cat(4, 'Work', [])]);
-    expect(sent()).toHaveLength(1);
-
-    vi.mocked(socketSend).mockReturnValue(false);
-    expect(store.createAndPlace('Play', 1, '#ops')).toBe(false);
-    vi.mocked(socketSend).mockReturnValue(true);
-    store.apply([cat(5, 'Play', [])]);
-    expect(sent().filter((p) => p.type === 'set-buffer-category')).toEqual([]);
+    store.create('Work');
+    store.create('Play', { networkId: 1, target: '#ops' });
+    expect(sent()).toEqual([
+      { type: 'create-category', name: 'Work' },
+      { type: 'create-category', name: 'Play', networkId: 1, target: '#ops', bufferId: undefined },
+    ]);
   });
 
   it('folds at once, and not at all with the socket down', () => {

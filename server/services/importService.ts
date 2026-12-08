@@ -857,6 +857,9 @@ function resetImportedData(userId: number): void {
     db.prepare('DELETE FROM user_aliases WHERE user_id = ?').run(userId);
     db.prepare('DELETE FROM user_settings WHERE user_id = ?').run(userId);
     db.prepare('DELETE FROM user_themes WHERE user_id = ?').run(userId);
+    // Categories outlive their buffers (an empty one is kept), and their
+    // names are unique: one left here would fail the retry's insert.
+    db.prepare('DELETE FROM buffer_categories WHERE user_id = ?').run(userId);
     db.prepare('DELETE FROM avatar_sets WHERE user_id = ?').run(userId);
     db.prepare('DELETE FROM upload_history WHERE user_id = ?').run(userId);
     db.prepare('DELETE FROM network_away_state WHERE user_id = ?').run(userId);
@@ -1048,6 +1051,8 @@ export async function importFromZipFile(
         // And aliases (#276), for the same reason: a name in both would fail
         // the primary key, and one in neither would merge.
         db.prepare('DELETE FROM user_aliases WHERE user_id = ?').run(targetUserId);
+        // And custom categories (#1531): their names are unique too.
+        db.prepare('DELETE FROM buffer_categories WHERE user_id = ?').run(targetUserId);
         // avatar_sets were wiped and re-ingested just above, outside this tx.
         for (const table of IMPORT_ORDER) {
           const def = EXPORT_TABLES[table as keyof typeof EXPORT_TABLES] as
