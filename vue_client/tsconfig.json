@@ -17,6 +17,8 @@
     "src/**/*.vue",
     "src/vite-env.d.ts",
     "vite.config.ts",
+    "vite.bench.config.ts",
+    "bench/**/*.ts",
     "../shared/**/*.ts"
   ],
   "exclude": ["node_modules", "dist"]

@@ -743,23 +743,54 @@ function isHiddenMuted(networkId: number, buf: Buffer): boolean {
   });
 }
 
+const NO_ROWS: Buffer[] = [];
+
+// Every buffer, grouped by its network: one pass over the store for all the
+// networks, where a filter per network read every buffer once for each.
+const buffersByNet = computed(() => {
+  const out = new Map<number, Buffer[]>();
+  for (const b of buffers.list) {
+    if (b.networkId == null) continue;
+    const id = Number(b.networkId);
+    const rows = out.get(id);
+    if (rows) rows.push(b);
+    else out.set(id, [b]);
+  }
+  return out;
+});
+
+// A network's unpinned rows, in sidebar order, before "Hide Muted Channels"
+// has its say. Reads only what places a row (its name, the pins, the
+// favorites and categories), never its unread state: a line arriving somewhere
+// leaves this as it is, and the render reads the lists it already has (#1619).
+// It used to be built afresh, filter and sort, three times per network on
+// every render.
+const placedUnpinnedByNet = computed(() => {
+  const out = new Map<number, Buffer[]>();
+  for (const net of networks.networks) {
+    const pinnedSet = new Set(pins.forNetwork(net.id));
+    const rows = (buffersByNet.value.get(net.id) ?? [])
+      .filter((b) => !isServerBuffer(b) && !pinnedSet.has(b.target) && !isFavoriteBuf(b))
+      .map((buf) => ({ buf, order: bufferOrder(buf), key: sortKey(buf.target) }))
+      .toSorted((a, b) => a.order - b.order || a.key.localeCompare(b.key))
+      .map((r) => r.buf);
+    out.set(net.id, rows);
+  }
+  return out;
+});
+
+// The same once "Hide Muted Channels" has: only a network with the switch on
+// is filtered, and only its rows' mute, highlight and active state are read.
+const unpinnedByNet = computed(() => {
+  const out = new Map<number, Buffer[]>();
+  for (const net of networks.networks) {
+    const rows = placedUnpinnedByNet.value.get(net.id) ?? NO_ROWS;
+    out.set(net.id, net.hide_muted ? rows.filter((b) => !isHiddenMuted(net.id, b)) : rows);
+  }
+  return out;
+});
 function unpinnedBufs(networkId: number): Buffer[] {
-  const pinnedSet = new Set(pins.forNetwork(networkId));
-  return buffers
-    .forNetwork(networkId)
-    .filter(
-      (b) =>
-        !isServerBuffer(b) &&
-        !pinnedSet.has(b.target) &&
-        !isFavoriteBuf(b) &&
-        !isHiddenMuted(networkId, b),
-    )
-    .toSorted((a, b) => {
-      const oa = bufferOrder(a);
-      const ob = bufferOrder(b);
-      if (oa !== ob) return oa - ob;
-      return sortKey(a.target).localeCompare(sortKey(b.target));
-    });
+  return unpinnedByNet.value.get(networkId) ?? NO_ROWS;
 }
 
 // Folding networks (#1432), by hand per network: a network is open or folded
@@ -811,7 +842,7 @@ function syncPinned(): void {
   for (const net of networks.networks) {
     const targets = pins.forNetwork(net.id);
     const bufByTarget = new Map<string, Buffer>();
-    for (const b of buffers.forNetwork(net.id)) bufByTarget.set(b.target, b);
+    for (const b of buffersByNet.value.get(net.id) ?? []) bufByTarget.set(b.target, b);
     const list = targets
       .map((t) => bufByTarget.get(t))
       .filter((b): b is Buffer => !!b && !isFavoriteBuf(b));

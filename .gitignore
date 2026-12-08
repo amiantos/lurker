@@ -19,6 +19,7 @@ session-secret.key
 
 # Build output
 vue_client/dist/
+vue_client/bench-dist/
 coverage/
 
 # Local DCC download dir used for QA (LURKER_DCC_DIR); never commit received files
