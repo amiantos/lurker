@@ -7,7 +7,8 @@
 // each frame took, and POSTs the numbers to /report on the origin it was
 // served from (tools/bench-serve.py), printing them on the page too.
 //
-// Query: ?nets=6&rows=60&label=safari&variant=base|nohas&secs=4
+// Query: ?nets=6&rows=60&label=safari&variant=base|nohas&secs=4, and
+// ?static=1, ?probe=switch[&only=raw], ?drop=a|b, ?inject=<css>: see README.md.
 
 import { createApp, nextTick } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
@@ -138,7 +139,8 @@ function seed(): void {
 
 // ---- variants -------------------------------------------------------------
 
-// Drop every style rule whose selector uses :has(), to see what they cost.
+// Drop every style rule whose selector holds one of `needles`, to see what
+// those rules cost.
 function dropRules(needles: string[]): number {
   let dropped = 0;
   // Into @media and the like too: the build wraps every :hover rule in one.
@@ -345,6 +347,16 @@ async function run(): Promise<void> {
   }
 
   const scenarios: Record<string, unknown> = {};
+  const finish = async () => {
+    report.scenarios = scenarios;
+    log('\nDONE');
+    try {
+      await fetch('/report', { method: 'POST', body: JSON.stringify(report) });
+      log('reported');
+    } catch (err) {
+      log(`report failed: ${String(err)}`);
+    }
+  };
   const step = async (name: string, fn: () => Promise<number[]>) => {
     log(`running ${name}…`);
     scenarios[name] = stats(await fn());
@@ -374,13 +386,11 @@ async function run(): Promise<void> {
     };
     // The class alone, by hand: no Vue, no scroll.
     await probe('raw-far', () => rawTo(lis[rand(lis.length)]));
-    await probe('raw-near', (i) => rawTo(lis[1 + (i % 10)]));
+    const nearLis = lis.slice(1, 11);
+    await probe('raw-near', (i) => rawTo(nearLis[i % nearLis.length]));
     last?.classList.remove('active');
     if (q.get('only') === 'raw') {
-      report.scenarios = scenarios;
-      await fetch('/report', { method: 'POST', body: JSON.stringify(report) });
-      log('reported');
-      return;
+      return finish();
     }
     // Through the store, to rows in view: no scroll is needed.
     await probe('store-near', (i) => (networks.activeKey = near[i % near.length]));
@@ -389,10 +399,7 @@ async function run(): Promise<void> {
     // And with the scroll taken out.
     scroller.scrollTo = () => {};
     await probe('store-far-noscroll', () => (networks.activeKey = keys[rand(keys.length)]));
-    report.scenarios = scenarios;
-    await fetch('/report', { method: 'POST', body: JSON.stringify(report) });
-    log('reported');
-    return;
+    return finish();
   }
 
   await step('idle', () => frames(() => {}));
@@ -488,14 +495,7 @@ async function run(): Promise<void> {
     report.profile = { samples: trace.samples.length, self: topOf(self), total: topOf(total) };
   }
 
-  report.scenarios = scenarios;
-  log('\nDONE');
-  try {
-    await fetch('/report', { method: 'POST', body: JSON.stringify(report) });
-    log('reported');
-  } catch (err) {
-    log(`report failed: ${String(err)}`);
-  }
+  await finish();
 }
 
 run().catch(async (err) => {
