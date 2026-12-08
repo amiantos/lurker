@@ -315,15 +315,15 @@ type WsPayload = Record<string, unknown>;
 // frame. Any coercion of the raw value — a template literal, String() — calls
 // its toString, and `{"type":{"toString":null}}` makes that throw: inside a
 // catch block, that is the crash the boundary exists to prevent.
+function frameType(msg: WsPayload): string {
+  return typeof msg.type === 'string' ? msg.type : `<${typeof msg.type}>`;
+}
+
 // A send frame's `markup` (#1610), for the verb: what the client asked the
 // server to read in its text. A value this server does not know is no ask.
 function markupOf(value: unknown): { markup?: MarkupLevel } {
   const level = markupLevelOf(value);
   return level ? { markup: level } : {};
-}
-
-function frameType(msg: WsPayload): string {
-  return typeof msg.type === 'string' ? msg.type : `<${typeof msg.type}>`;
 }
 
 // How a client must fold a `backlog` frame's `events` into what it already

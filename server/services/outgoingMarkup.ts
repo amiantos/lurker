@@ -12,7 +12,7 @@
 
 import ircManager from './ircManager.js';
 import { isServicesNick } from '../utils/servicesNick.js';
-import { isChannelTarget } from '../../shared/channels.js';
+import { channelReadings } from '../../shared/channels.js';
 import { markupLevelOf, markupLiterals, outgoingMarkup } from '../../shared/formatMarkup.js';
 
 /** The `markup` property the send verbs share. */
@@ -34,13 +34,22 @@ export function markedUp(
   const level = markupLevelOf(markup);
   if (!level) return text;
   // ⚠ Never rewrite what goes to NickServ and its kind: the body is usually a
-  // password, and `identify *Hunter_2*` must arrive as typed.
-  if (isServicesNick(target)) return text;
+  // password, and `identify *Hunter_2*` must arrive as typed. A service is
+  // also addressed as `nick@server` (`Q@CServe.quakenet.org`), and a bouncer's
+  // own modules as `*status`.
+  const channels = channelReadings(target);
+  if (!channels.length) {
+    const nick = target.split('@', 1)[0];
+    if (isServicesNick(nick) || target.startsWith('*')) return text;
+  }
   if (level === 'spoiler') return outgoingMarkup(text, level);
-  // The nicks a message here may name are not markup: `_bob_: hi`.
-  const members = isChannelTarget(target)
-    ? ircManager.getConnection(userId, networkId)?.channelState(target)?.members.values()
-    : null;
-  const nicks = members ? [...members].map((m) => m.nick) : [target];
+  // The nicks a message here may name are not markup: `_bob_: hi`. A
+  // STATUSMSG target (`@#chan`) is the channel, to some of it.
+  const conn = ircManager.getConnection(userId, networkId);
+  const nicks = channels.length
+    ? channels
+        .flatMap((name) => [...(conn?.channelState(name)?.members.values() ?? [])])
+        .map((m) => m.nick)
+    : [target];
   return outgoingMarkup(text, level, markupLiterals(nicks));
 }

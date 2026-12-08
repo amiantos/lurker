@@ -28,6 +28,9 @@
 //   - `\` in front of a markup character makes it text. A backslash anywhere
 //     else is itself text, so a nick like `\o/` needs no care.
 //
+// A spoiler is a colour on the wire, so a `$c` colour ends where a spoiler
+// does: `$c4 red ||x|| not red`.
+//
 // ⚠ `||spoiler||` is not read here. applySpoilerMarkup owns it and runs AFTER
 // this pass (see outgoingMarkup); a `||` inside `code` is handed to it escaped.
 
@@ -131,6 +134,7 @@ type Item =
   | { kind: 'code'; s: string }
   | { kind: 'toggle'; style: Style }
   | { kind: 'reset' }
+  | { kind: 'color'; fg: string | null; bg: string | null }
   | Delim;
 
 // The items of one line, left to right. Nothing is paired yet: a delimiter run
@@ -151,7 +155,8 @@ function tokenize(s: string, tokens: boolean, literals: readonly string[]): Item
   // the member list does not hold someone who just left, and a reply puts
   // their nick there without being asked.
   const address = ADDRESS.exec(s);
-  if (address) guard(0, address[1].length);
+  // …unless it is a whole code span (`` `master`: broken again ``).
+  if (address && !/^`.*`$/.test(address[1])) guard(0, address[1].length);
   for (const literal of [...ALWAYS_LITERAL, ...literals]) {
     if (!literal) continue;
     // ⚠ Matched in `s` itself, case-insensitively. Searching a lowercased copy
@@ -195,6 +200,9 @@ function tokenize(s: string, tokens: boolean, literals: readonly string[]): Item
     return m ? { digits: m[0].padStart(2, '0'), end: i + m[0].length } : null;
   };
 
+  // Where the last `$` token ended. Its letter is not text: a delimiter right
+  // after it (`$b*x*`) is at the start of a word, not inside one.
+  let tokenEnd = -1;
   let i = 0;
   while (i < s.length) {
     const guardedEnd = guarded.get(i);
@@ -221,17 +229,17 @@ function tokenize(s: string, tokens: boolean, literals: readonly string[]): Item
         items.push({ kind: 'reset' });
         i += 2;
       } else if (t === 'c') {
-        // `$c` alone ends the colour. It is never followed by a digit (that
-        // would have been its colour), so the bare \x03 cannot swallow typed
-        // text.
+        // `$c` alone ends the colour.
         const fg = color(i + 2);
         const bg = fg && s[fg.end] === ',' ? color(fg.end + 1) : null;
-        text(COLOR + (fg ? fg.digits : '') + (bg ? `,${bg.digits}` : ''));
+        items.push({ kind: 'color', fg: fg?.digits ?? null, bg: bg?.digits ?? null });
         i = bg ? bg.end : fg ? fg.end : i + 2;
       } else {
         text('$');
         i += 1;
+        continue;
       }
+      tokenEnd = i;
       continue;
     }
     if (c === '`') {
@@ -267,7 +275,9 @@ function tokenize(s: string, tokens: boolean, literals: readonly string[]): Item
     }
     if (c in DELIMITED) {
       const len = runLength(i);
-      const prev = s[i - 1];
+      const afterToken = i === tokenEnd;
+      const prev = afterToken ? undefined : s[i - 1];
+      const beforePrev = afterToken ? undefined : s[i - 2];
       const next = s[i + len];
       // CommonMark's flanking: a run can open when text follows it directly,
       // and close when text precedes it directly. Punctuation beside the run
@@ -281,7 +291,7 @@ function tokenize(s: string, tokens: boolean, literals: readonly string[]): Item
       if (isWordChar(prev) && isWordChar(next)) {
         canOpen = canClose = false;
       } else if (c === '_') {
-        canOpen = left && (!right || isPunct(prev)) && !(isPunct(prev) && isWordChar(s[i - 2]));
+        canOpen = left && (!right || isPunct(prev)) && !(isPunct(prev) && isWordChar(beforePrev));
         canClose =
           right && (!left || isPunct(next)) && !(isPunct(next) && isWordChar(s[i + len + 1]));
         // `^_^`, `>_<`: an emoticon, not a delimiter.
@@ -364,6 +374,9 @@ function pair(items: readonly Item[]): void {
       d.count -= use;
       // Everything that was waiting inside the pair is text now.
       waiting.length = o.count > 0 ? at + 1 : at;
+      // ⚠ A floor is an index into `waiting`: once the list is cut below it,
+      // what grows back above the cut is new and has not been ruled out.
+      for (const [k, f] of floor) if (f > waiting.length) floor.set(k, waiting.length);
     }
     if (d.canOpen && d.count > 0) waiting.push(d);
   }
@@ -387,18 +400,38 @@ function render(items: readonly Item[]): string {
     on.delete(p.style);
     out += CODE[p.style];
   };
+  // ⚠ A colour code reads on into what follows it: a bare \x03 takes a digit
+  // for its colour, and \x0304 takes `,5` for a background. `$c` can't be
+  // typed in front of either (they would have been its own arguments), but the
+  // next thing WRITTEN can still start that way: `$m$c`5` items`, where the
+  // code span adds no \x11 of its own. `colour` is the code `out` ends with;
+  // the text after it finishes the code off when it has to.
+  let colour: 'bare' | 'fg' | null = null;
+  const write = (t: string): void => {
+    if (!t) return;
+    if (colour === 'bare' && /^\d/.test(t)) out += '99,99';
+    else if (colour === 'fg' && /^,\d/.test(t)) out += ',99';
+    colour = null;
+    out += t;
+  };
   for (const item of items) {
+    const before = out.length;
     switch (item.kind) {
       case 'text':
-        out += item.s;
+        write(item.s);
         break;
       case 'code': {
         const span: Pair = { style: 'monospace', wrote: false };
         open(span);
-        out += item.s;
+        if (out.length !== before) colour = null;
+        write(item.s);
         close(span);
         break;
       }
+      case 'color':
+        out += COLOR + (item.fg ?? '') + (item.bg ? `,${item.bg}` : '');
+        colour = item.bg ? null : item.fg ? 'fg' : 'bare';
+        break;
       case 'toggle':
         if (on.has(item.style)) on.delete(item.style);
         else on.add(item.style);
@@ -413,6 +446,10 @@ function render(items: readonly Item[]): string {
         out += item.ch.repeat(item.count);
         for (const p of item.opens) open(p);
         break;
+    }
+    // Anything else that wrote something ended the colour code for it.
+    if (item.kind !== 'text' && item.kind !== 'code' && item.kind !== 'color') {
+      if (out.length !== before) colour = null;
     }
   }
   return out;

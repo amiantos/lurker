@@ -5,7 +5,7 @@
 
 // Typed formatting on its way out of the composer (#1610): what
 // input.auto_format, /format and /plain put on the wire. The parser has its own
-// tests (utils/formatMarkup.test.ts); these are about which sends read it.
+// tests (shared/formatMarkup.test.ts); these are about which sends read it.
 
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
@@ -116,7 +116,8 @@ describe('typed formatting in the composer', () => {
   });
 
   // The split gate measures what the server will send, not what was typed:
-  // 120 `**a**` are 600 bytes typed and 360 once the asterisks are codes.
+  // sixty `**a**` are 359 bytes typed, over one line's 350, and 239 once the
+  // asterisks are codes.
   it('measures a line as it will go out', async () => {
     autoFormat('markdown');
     const line = Array.from({ length: 60 }, () => '**a**').join(' ');

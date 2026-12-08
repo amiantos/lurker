@@ -116,6 +116,16 @@ describe('applyFormatMarkup — markdown', () => {
     expect(all('`*a* $b \\* <x>`')).toBe(`${M}*a* $b \\* <x>${M}`);
   });
 
+  // An unmatched closer inside one pair must not hide the openers after it.
+  it('reads a pair that follows an unmatched closer of its kind', () => {
+    expect(md('_a b* c_ *d*')).toBe(`${I}a b* c${I} ${I}d${I}`);
+    expect(md('**a b_ c** _d_')).toBe(`${B}a b_ c${B} ${I}d${I}`);
+  });
+
+  it('reads a whole code span at the start of a line, colon or not', () => {
+    expect(md('`master`: broken again')).toBe(`${M}master${M}: broken again`);
+  });
+
   it('lets a run close two pairs at once', () => {
     expect(md('**bold *both***')).toBe(`${B}bold ${I}both${I}${B}`);
     expect(md('*it **both***')).toBe(`${I}it ${B}both${B}${I}`);
@@ -191,6 +201,19 @@ describe('applyFormatMarkup — tokens', () => {
   it('does not leave a style on when a token ends it inside a pair', () => {
     expect(all('**a $b b** tail')).toBe(`${B}a ${B} b tail`);
     expect(all('*a $r b* tail')).toBe(`${I}a ${R} b tail`);
+  });
+
+  it('reads markdown right after a token', () => {
+    expect(all('$b*bold-italic*$b')).toBe(`${B}${I}bold-italic${I}${B}`);
+    expect(all('$c4*5 apples*')).toBe(`${C}04${I}5 apples${I}`);
+  });
+
+  // The code span writes no \x11 of its own here, so its digit would be read
+  // as the colour.
+  it('finishes a colour code off when what is written next would feed it', () => {
+    expect(all('$m$c`5` items')).toBe(`${M}${C}99,995 items`);
+    expect(all('$m$c4`,5` x')).toBe(`${M}${C}04,99,5 x`);
+    expect(all('$c`5`')).toBe(`${C}${M}5${M}`);
   });
 
   it('takes `$$` and `\\$` as a dollar, and any other `$` as itself', () => {

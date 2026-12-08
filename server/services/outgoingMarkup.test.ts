@@ -117,6 +117,21 @@ describe('markup on a send', () => {
     },
   );
 
+  // A service is also addressed as nick@server, and a bouncer's modules as *name.
+  it.each(['Q@CServe.quakenet.org', 'x@channels.undernet.org', '*status'])(
+    'never rewrites what goes to %s',
+    async (target) => {
+      const text = 'AUTH user _hunter2_ pa$board_';
+      expect(await wire('send_message', target, text, 'all')).toBe(text);
+    },
+  );
+
+  it("guards the channel's nicks in a message to part of it", async () => {
+    expect(await wire('send_message', '@#room', `thanks ${NICK} *really*`, 'markdown')).toBe(
+      `thanks ${NICK} ${I}really${I}`,
+    );
+  });
+
   it('leaves the nicks in the channel as typed', async () => {
     expect(await wire('send_message', '#room', `thanks ${NICK} *really*`, 'markdown')).toBe(
       `thanks ${NICK} ${I}really${I}`,
