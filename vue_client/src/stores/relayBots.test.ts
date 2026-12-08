@@ -5,9 +5,15 @@
 // envelope — what the timeline's rows (#277, #801) and a reply's quote (#996)
 // both read relayed lines through.
 
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { useRelayBotsStore } from './relayBots.js';
+import { useNetworksStore } from './networks.js';
+import { socketSend } from '../composables/useSocket.js';
+
+vi.mock('../composables/useSocket.js', () => ({
+  socketSend: vi.fn<(payload: Record<string, unknown>) => boolean>(() => true),
+}));
 
 const msg = (nick: string, text: string, over: Record<string, unknown> = {}) => ({
   type: 'message',
@@ -17,8 +23,8 @@ const msg = (nick: string, text: string, over: Record<string, unknown> = {}) => 
   ...over,
 });
 
-function mark(networkId: number, nick: string, pattern = '') {
-  useRelayBotsStore().byKey[`${networkId}::${nick.toLowerCase()}`] = { nick, pattern };
+function mark(networkId: number, nick: string, pattern = '', source = '') {
+  useRelayBotsStore().byKey[`${networkId}::${nick.toLowerCase()}`] = { nick, pattern, source };
 }
 
 describe('relayBots.unwrap', () => {
@@ -62,6 +68,29 @@ describe('relayBots.unwrap', () => {
     });
   });
 
+  // #1620: a bot whose format names no platform takes the source its mark sets.
+  it('labels a sourceless envelope with the mark’s fixed source', () => {
+    mark(1, 'webbot', '[{nick}]: {message}', 'WEB');
+    expect(useRelayBotsStore().unwrap(1, msg('webbot', '[alice]: hi'))).toEqual({
+      source: 'WEB',
+      nick: 'alice',
+      text: 'hi',
+    });
+  });
+
+  it('carries the source through a snapshot and an update, and lists it', () => {
+    const relay = useRelayBotsStore();
+    relay.applySnapshot([{ networkId: 1, relayBots: [{ nick: 'a', pattern: '', source: 'WEB' }] }]);
+    relay.applyUpdate(1, 'b', true, '<{nick}> {message}', 'tg');
+    // A server that predates the field sends none.
+    relay.applyUpdate(1, 'c', true, '');
+    expect(relay.listForNetwork(1)).toEqual([
+      { nick: 'a', pattern: '', source: 'WEB' },
+      { nick: 'b', pattern: '<{nick}> {message}', source: 'tg' },
+      { nick: 'c', pattern: '', source: '' },
+    ]);
+  });
+
   // #801: a relay of a relay lands on the person, but only through hops that
   // are themselves marked — an unmarked inner `<nick>` is someone quoting.
   it('follows a chain through marked hops only', () => {
@@ -80,5 +109,63 @@ describe('relayBots.unwrap', () => {
       nick: 'carol',
       text: '<dave> was quoted',
     });
+  });
+
+  // A nick is one nick by the network's casemapping, not by its letters alone.
+  describe('on an rfc1459 network', () => {
+    beforeEach(() => {
+      useNetworksStore().applySnapshot([{ networkId: 1, channels: [] }]);
+      mark(1, 'Bridge[m]', '', 'WEB');
+    });
+
+    it('knows a marked bot under its other spelling, once the mapping is in', () => {
+      const relay = useRelayBotsStore();
+      expect(relay.isRelay(1, 'bridge{m}')).toBe(false);
+      expect(relay.isRelay(1, 'BRIDGE[M]')).toBe(true);
+      useNetworksStore().applyCasemapping({ networkId: 1, casemapping: 'rfc1459' });
+      expect(relay.isRelay(1, 'bridge{m}')).toBe(true);
+      expect(relay.unwrap(1, msg('bridge{m}', '<alice> hi'))).toEqual({
+        source: 'WEB',
+        nick: 'alice',
+        text: 'hi',
+      });
+      // Another network folds its own way.
+      expect(relay.isRelay(2, 'bridge{m}')).toBe(false);
+    });
+
+    it('keeps two marks that fold onto one nick apart', () => {
+      useNetworksStore().applyCasemapping({ networkId: 1, casemapping: 'rfc1459' });
+      mark(1, 'bridge{m}', '', 'tg');
+      const relay = useRelayBotsStore();
+      expect(relay.markOf(1, 'Bridge[m]')?.source).toBe('WEB');
+      expect(relay.markOf(1, 'bridge{m}')?.source).toBe('tg');
+    });
+
+    it('sends a marked nick as the server stores it', () => {
+      useNetworksStore().applyCasemapping({ networkId: 1, casemapping: 'rfc1459' });
+      const relay = useRelayBotsStore();
+      vi.mocked(socketSend).mockClear();
+      relay.setRelay(1, 'bridge{m}', false);
+      relay.setRelay(1, 'newbot', true, '', 'tg');
+      expect(vi.mocked(socketSend).mock.calls.map((c) => c[0])).toEqual([
+        { type: 'set-relay-bot', networkId: 1, nick: 'Bridge[m]', marked: false, pattern: '' },
+        {
+          type: 'set-relay-bot',
+          networkId: 1,
+          nick: 'newbot',
+          marked: true,
+          pattern: '',
+          source: 'tg',
+        },
+      ]);
+    });
+  });
+
+  it('says whether the mark went out', () => {
+    const relay = useRelayBotsStore();
+    expect(relay.setRelay(1, 'bot', true)).toBe(true);
+    vi.mocked(socketSend).mockReturnValueOnce(false);
+    expect(relay.setRelay(1, 'bot', true)).toBe(false);
+    expect(relay.setRelay(1, '', true)).toBe(false);
   });
 });

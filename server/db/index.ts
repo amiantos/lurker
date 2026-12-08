@@ -755,12 +755,14 @@ function migrate() {
     -- relay / bridge bot; the client re-attributes its messages to the speaker
     -- embedded in the envelope, e.g. [Discord] <alice> hi. Row presence is the
     -- mark; the pattern column is an optional custom template (empty = built-in
-    -- defaults). Same NOCASE / per-network keying as notes.
+    -- defaults), and source an optional fixed label for a bot whose envelope
+    -- names no platform (#1620). Same NOCASE / per-network keying as notes.
     CREATE TABLE IF NOT EXISTS user_relay_bots (
       user_id INTEGER NOT NULL,
       network_id INTEGER NOT NULL,
       nick TEXT NOT NULL COLLATE NOCASE,
       pattern TEXT NOT NULL DEFAULT '',
+      source TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
       PRIMARY KEY (user_id, network_id, nick),
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
@@ -1882,6 +1884,10 @@ ensureColumn('push_subscriptions', 'fail_count', 'INTEGER NOT NULL DEFAULT 0');
 // carry no ECDH keypair. Every pre-existing row is Web Push by definition, which
 // is also why the default is safe to rely on rather than backfill.
 ensureColumn('push_subscriptions', 'transport', "TEXT NOT NULL DEFAULT 'webpush'");
+
+// #1620: a fixed source label on a relay-bot mark, for a bot whose envelope
+// names no platform. Empty is "none", which is what every earlier mark has.
+ensureColumn('user_relay_bots', 'source', "TEXT NOT NULL DEFAULT ''");
 
 // Schema versioning lets us retire one-shot recovery blocks once every
 // production DB has run through them. Bump SCHEMA_VERSION when adding a new

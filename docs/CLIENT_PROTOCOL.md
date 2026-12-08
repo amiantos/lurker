@@ -467,6 +467,17 @@ One per network inside `kind:'snapshot'` (`ircConnection.snapshot()`,
   ignoredMasks: [], nickNotes: [], nickMetadata: [], relayBots: [] }
 ```
 
+`relayBots` is the nicks marked as relay/bridge bots on the network, each
+`{ nick, pattern, source }`: `pattern` is the bot's envelope template (`''` for
+the built-in formats) and `source` (#1620) a fixed source label, `''` when
+there is none. Show `source` where you show a source the envelope carried, for
+a line whose envelope carried none; in a chain, the innermost hop that has
+either wins. `relay-bot-updated` carries `{ networkId, nick, marked, pattern,
+source }`. On `set-relay-bot`, leaving `pattern` or `source` out keeps
+the stored one and `''` resets it; `source` is cut to 64 characters. The nick
+is matched to an existing mark by the network's casemapping, and the answer
+names it as stored.
+
 Offline networks appear with `state:'disconnected'`, `channels:[]`,
 `peerPresence:{}`. `userMetadata` (#607) is every nick's IRCv3 metadata the
 connection holds, keyed like `peerPresence` and kept current by `user-metadata`
@@ -1014,7 +1025,7 @@ anything at all.
 | `set-bookmark` / `unset-bookmark`       | `messageId`. Saving is a silent no-op for a message you don't own, and for system-buffer lines (`networkId:null`) which have no owning network — no `bookmark-updated` follows, so don't render a toggle optimistically                                                                                                                                                                                                    |
 | `set-nick-note`                         | `networkId, nick, note`                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `set-nick-metadata`                     | `networkId, nick, key, value` (`null` hides) or `networkId, nick, key, reset: true`; see `nickMetadata` in §5.1 (#1449)                                                                                                                                                                                                                                                                                                    |
-| `set-relay-bot`                         | `networkId, nick, marked, pattern`                                                                                                                                                                                                                                                                                                                                                                                         |
+| `set-relay-bot`                         | `networkId, nick, marked, pattern, source?`                                                                                                                                                                                                                                                                                                                                                                                |
 | `add-ignore` / `remove-ignore`          | `networkId` (null = global), `rule`/`mask` / `id`/`mask`. `rule` = `{mask (null or '*' = anyone), channels?, pattern?, patternKind: substr\|full\|regex, levels? (default ALL), isExcept?, expiresAt?}` (`ignoreRuleInput.ts`). Channel/network **muting** is expressed here — a rule with no mask scoped to a channel — not via a dedicated verb                                                                          |
 
 ### Presence & status

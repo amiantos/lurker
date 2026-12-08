@@ -3622,6 +3622,8 @@ function ackedSend(
 // /relay (#277) — mark, unmark, or list relay/bridge bots on this network. The
 // store writes go over WS and echo back through `relay-bot-updated`, so the
 // confirmation here is optimistic-but-authoritative just like /ignore.
+// Returned as unhandled, so the typed line stays in the input.
+const RELAY_NOT_SENT = '/relay: not connected to the server, nothing changed.';
 function runRelay(argLine: string, networkId: number, target: string): boolean {
   const cmd = parseRelayCommand(argLine);
   if (cmd.kind === 'error') {
@@ -3635,21 +3637,31 @@ function runRelay(argLine: string, networkId: number, target: string): boolean {
       return true;
     }
     localInfo(networkId, target, `relay bots (${list.length}):`);
-    for (const { nick, pattern } of list) {
-      localInfo(networkId, target, `  ${nick}${pattern ? `  — ${pattern}` : ''}`);
+    for (const { nick, pattern, source } of list) {
+      const detail = [source && `source: ${source}`, pattern].filter(Boolean).join('  ·  ');
+      localInfo(networkId, target, `  ${nick}${detail ? `  — ${detail}` : ''}`);
     }
     return true;
   }
   if (cmd.kind === 'add') {
-    relayBots.setRelay(networkId, cmd.nick, true, cmd.pattern);
+    if (!relayBots.setRelay(networkId, cmd.nick, true, cmd.pattern, cmd.source)) {
+      localInfo(networkId, target, RELAY_NOT_SENT);
+      return false;
+    }
+    const detail = [cmd.source && `source: ${cmd.source}`, cmd.pattern && `pattern: ${cmd.pattern}`]
+      .filter(Boolean)
+      .join(', ');
     localInfo(
       networkId,
       target,
-      `marked ${cmd.nick} as a relay bot${cmd.pattern ? ` (pattern: ${cmd.pattern})` : ''}.`,
+      `marked ${cmd.nick} as a relay bot${detail ? ` (${detail})` : ''}.`,
     );
     return true;
   }
-  relayBots.setRelay(networkId, cmd.nick, false);
+  if (!relayBots.setRelay(networkId, cmd.nick, false)) {
+    localInfo(networkId, target, RELAY_NOT_SENT);
+    return false;
+  }
   localInfo(networkId, target, `unmarked ${cmd.nick} as a relay bot.`);
   return true;
 }

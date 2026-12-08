@@ -114,12 +114,16 @@ Mark or unmark a nick as a relay/bridge bot (#277). When marked, messages from
 that bot are re-attributed to the speaker embedded in its envelope, so
 `[Discord] <alice> hi` is shown as from `alice`.
 Pass `marked: false` to clear the mark.
-An optional `pattern` overrides the built-in envelope formats with a template
+An optional `pattern` (omit it to keep the stored one; `''` goes back to the
+built-in formats) overrides the built-in envelope formats with a template
 using `{source}`, `{nick}` and `{message}`. A template missing `{nick}` or
 `{message}` does not fail the call — it is stored and then silently ignored at
 render time, so the verb returns `marked: true` for a pattern that does
-nothing. Returns the stored `{ networkId, nick, marked, pattern }`, echoing the
-canonical stored casing, and syncs the change to the user's open tabs.
+nothing. An optional `source` (64 chars at most) is a fixed label shown on the
+bot's relayed lines when its envelope carries no `{source}`; an empty string
+clears it, and leaving it out keeps the stored one. Returns the stored
+`{ networkId, nick, marked, pattern, source }`, echoing the canonical stored
+casing, and syncs the change to the user's open tabs.
 
 ### `send_message` _(read-write)_
 

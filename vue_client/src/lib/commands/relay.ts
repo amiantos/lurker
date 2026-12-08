@@ -10,17 +10,24 @@
 // line — a template such as `<{nick}> {message}` whose spaces are significant —
 // so we peel tokens by hand instead of tokenizeArgs, which would split and
 // de-quote it.
+//
+// `-source <label>` (#1620) gives a bot a fixed source label, for an envelope
+// that names no platform. It's read ahead of the nick or straight after it,
+// never from inside the pattern, which stays literal.
+
+import { RELAY_SOURCE_MAX } from '../../../../shared/parseRelay.js';
 
 export type RelayCommand =
   | { kind: 'list' }
-  | { kind: 'add'; nick: string; pattern: string }
+  | { kind: 'add'; nick: string; pattern: string; source: string }
   | { kind: 'remove'; nick: string }
   | { kind: 'error'; message: string };
 
 const ADD = new Set(['add', 'mark', 'set']);
 const REMOVE = new Set(['remove', 'rm', 'del', 'delete', 'unmark']);
 
-const USAGE = 'usage: /relay [list] · /relay add <nick> [pattern] · /relay remove <nick>';
+const ADD_USAGE = 'usage: /relay add [-source <label>] <nick> [pattern]';
+const USAGE = `usage: /relay [list] · ${ADD_USAGE.slice(7)} · /relay remove <nick>`;
 
 // Split off the first whitespace-delimited token, returning [token, remainder].
 // The remainder keeps its internal spacing (only the gap after the token is
@@ -42,6 +49,28 @@ function unquote(s: string): string {
   return s;
 }
 
+// A leading `-source <label>` (or `--source`), the label one word or a quoted
+// run. Returns null when `s` doesn't open with the option, and an `error` when
+// the option is there without a label it can use.
+type SourceOpt = { source: string; rest: string } | { error: string };
+
+function peelSource(s: string): SourceOpt | null {
+  const [flag, after] = peel(s);
+  if (!/^--?source$/i.test(flag)) return null;
+  const quoted = /^(["'])(.*?)\1\s*([\s\S]*)$/.exec(after);
+  const [value, rest] = quoted ? [quoted[2].trim(), quoted[3]] : peel(after);
+  // Nothing after it, a quote that never closes, or the pattern's first word
+  // where a forgotten label should be.
+  if (!value || /^["']/.test(value) || /\{(source|nick|message)\}/.test(value)) {
+    return { error: `-source needs a label. ${ADD_USAGE}` };
+  }
+  // Counted as the server's cap cuts it, in UTF-16 units.
+  if (value.length > RELAY_SOURCE_MAX) {
+    return { error: `a -source label is ${RELAY_SOURCE_MAX} characters at most.` };
+  }
+  return { source: value, rest };
+}
+
 export function parseRelayCommand(argLine: string): RelayCommand {
   const trimmed = (argLine || '').trim();
   if (!trimmed) return { kind: 'list' };
@@ -52,9 +81,19 @@ export function parseRelayCommand(argLine: string): RelayCommand {
   if (verb === 'list' || verb === 'ls') return { kind: 'list' };
 
   if (ADD.has(verb)) {
-    const [nick, pattern] = peel(rest);
-    if (!nick) return { kind: 'error', message: 'usage: /relay add <nick> [pattern]' };
-    return { kind: 'add', nick, pattern: unquote(pattern.trim()) };
+    const lead = peelSource(rest);
+    if (lead && 'error' in lead) return { kind: 'error', message: lead.error };
+    const [nick, afterNick] = peel(lead ? lead.rest : rest);
+    // A piece of the pattern where the nick was forgotten, or `--source=WEB`:
+    // neither is a bot to mark.
+    if (!nick || /\{(source|nick|message)\}/.test(nick) || /^--?source/i.test(nick)) {
+      return { kind: 'error', message: ADD_USAGE };
+    }
+    const tail = lead ? null : peelSource(afterNick);
+    if (tail && 'error' in tail) return { kind: 'error', message: tail.error };
+    const pattern = tail ? tail.rest : afterNick;
+    const source = (lead ?? tail)?.source ?? '';
+    return { kind: 'add', nick, pattern: unquote(pattern.trim()), source };
   }
 
   if (REMOVE.has(verb)) {

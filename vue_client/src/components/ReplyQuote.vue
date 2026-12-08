@@ -37,7 +37,7 @@
           :nick="parent.nick"
           :self="parent.self"
           :network-id="networkId"
-          :plain="!!parent.relaySource"
+          :plain="!!parent.relayBot"
         />{{ marks[1] }}
         <span
           v-if="parent.relaySource"
