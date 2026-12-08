@@ -4588,7 +4588,7 @@ async function moveNetwork(net: Network, position: number): Promise<number> {
 }
 
 // /network — manage IRC networks from the input bar, driving the same store as
-// the Settings → Networks pane (#356, slash-command-first per #353). It's
+// the sidebar (#356, slash-command-first per #353). It's
 // network-agnostic (runs from the system buffer); output lands in the buffer the
 // command came from. Store writes are async, so — like ackedSend — we kick them
 // off and report success/failure via localInfo when they settle.

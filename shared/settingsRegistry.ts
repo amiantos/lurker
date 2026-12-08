@@ -1710,11 +1710,11 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
       'not, "server" always the server buffer. A notice you send follows the same rule.',
   },
 
-  // ─── Connection (drawn under the list in Settings → Networks) ────────────
+  // ─── Connection ──────────────────────────────────────────────────────────
   {
     key: 'chat.quit_message',
     label: 'Quit message',
-    category: 'networks',
+    category: 'chat',
     group: 'connection',
     type: 'string',
     default: '',
@@ -2666,9 +2666,6 @@ export const CATEGORIES: readonly SettingCategory[] = Object.freeze([
   // What Lurker answers when someone queries your client. Out of Chat, where
   // it was six rows about neither reading nor composing.
   { id: 'ctcp', label: 'CTCP', kind: 'registry' },
-  // Bespoke for the network order; the quit message is a registry row embedded
-  // beneath it (the Uploads pattern).
-  { id: 'networks', label: 'Networks', kind: 'bespoke' },
   // How to attach an IRC client to this instance's bouncer. Self-hosted only
   // (a hosted cell runs no bouncer), and only where the operator enabled it.
   {
