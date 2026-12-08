@@ -2,6 +2,10 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import {
+  FolderCheckIcon,
+  FolderIcon,
+  FolderMinusIcon,
+  FolderPlusIcon,
   IdCardIcon,
   LogInIcon,
   PinIcon,
@@ -18,6 +22,7 @@ import type { ContextMenuItem } from './useContextMenu.js';
 import { useBuffersStore } from '../stores/buffers.js';
 import { useNetworksStore } from '../stores/networks.js';
 import { usePinsStore } from '../stores/pins.js';
+import { useCategoriesStore } from '../stores/categories.js';
 import { useFavoritesStore } from '../stores/favorites.js';
 import { useNickNotesStore } from '../stores/nickNotes.js';
 import { useWhoisStore } from '../stores/whois.js';
@@ -52,6 +57,7 @@ export function useBufferActions(): BufferActionsAPI {
   const buffers = useBuffersStore();
   const networks = useNetworksStore();
   const pins = usePinsStore();
+  const categories = useCategoriesStore();
   const favorites = useFavoritesStore();
   const nickNotes = useNickNotesStore();
   const whois = useWhoisStore();
@@ -136,6 +142,31 @@ export function useBufferActions(): BufferActionsAPI {
               onClick: () => favorites.favorite(networkId, buf.target),
             },
       );
+    }
+    // Custom categories (#1531): file it in one, take it out, or make one
+    // for it. Flat rows, one per category: the menu has no submenus.
+    const inCategory = categories.categoryOf(networkId, buf.target);
+    items.push({ divider: true }, { heading: 'Category' });
+    for (const category of categories.categories) {
+      const here = inCategory?.id === category.id;
+      items.push({
+        label: category.name,
+        icon: here ? FolderCheckIcon : FolderIcon,
+        disabled: here,
+        onClick: () => categories.place(networkId, buf.target, category.id),
+      });
+    }
+    items.push({
+      label: 'New Category…',
+      icon: FolderPlusIcon,
+      onClick: () => categories.openCreate({ networkId, target: buf.target }),
+    });
+    if (inCategory) {
+      items.push({
+        label: `Remove from ${inCategory.name}`,
+        icon: FolderMinusIcon,
+        onClick: () => categories.place(networkId, buf.target, null),
+      });
     }
     // Notification "quietness" ladder (issue #359): channels get the full 4-rung
     // ladder (All / Highlights / Nothing / Muted), DMs the 3-rung one (no

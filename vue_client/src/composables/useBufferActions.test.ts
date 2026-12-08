@@ -15,6 +15,7 @@ import { useChannelModal } from './useChannelModal.js';
 import { useContextMenu } from './useContextMenu.js';
 import { socketSend } from './useSocket.js';
 import { useBuffersStore } from '../stores/buffers.js';
+import { useCategoriesStore } from '../stores/categories.js';
 import { useNetworksStore } from '../stores/networks.js';
 import { useConfigStore } from '../stores/config.js';
 import { useDccStore } from '../stores/dcc.js';
@@ -32,6 +33,75 @@ function networkState(state: string): void {
 }
 
 describe('useBufferActions', () => {
+  // Custom categories (#1531): flat rows, one per category.
+  describe('Category', () => {
+    const block = (target: string) => {
+      const items = useBufferActions().buildItems({ networkId: 1, target });
+      const from = items.findIndex((i) => i.heading === 'Category');
+      const rest = items.slice(from + 1);
+      const end = rest.findIndex((i) => i.divider || i.heading);
+      return rest.slice(0, end === -1 ? undefined : end);
+    };
+    const sentLast = () => vi.mocked(socketSend).mock.calls.at(-1)?.[0];
+
+    it.each(['#lurker', '&local', 'alice'])('files %s in a category, or a new one', (target) => {
+      networkState('connected');
+      useBuffersStore().ensure(1, target);
+      useCategoriesStore().apply([
+        { id: 3, name: 'Work', collapsed: false, buffers: [] },
+        { id: 5, name: 'Play', collapsed: false, buffers: [] },
+      ]);
+      const items = block(target);
+      expect(items.map((i) => i.label)).toEqual(['Work', 'Play', 'New Category…']);
+      items[1].onClick?.();
+      expect(sentLast()).toMatchObject({
+        type: 'set-buffer-category',
+        networkId: 1,
+        target,
+        categoryId: 5,
+      });
+      items[2].onClick?.();
+      expect(useCategoriesStore().editor).toEqual({
+        open: true,
+        renameId: null,
+        place: { networkId: 1, target },
+      });
+    });
+
+    it('marks the one it is in, and offers the way out', () => {
+      networkState('connected');
+      channel('#lurker', true);
+      useCategoriesStore().apply([
+        {
+          id: 3,
+          name: 'Work',
+          collapsed: false,
+          buffers: [{ networkId: 1, target: '#Lurker', bufferId: 1 }],
+        },
+        { id: 5, name: 'Play', collapsed: false, buffers: [] },
+      ]);
+      const items = block('#lurker');
+      expect(items.map((i) => [i.label, !!i.disabled])).toEqual([
+        ['Work', true],
+        ['Play', false],
+        ['New Category…', false],
+        ['Remove from Work', false],
+      ]);
+      items[3].onClick?.();
+      expect(sentLast()).toMatchObject({
+        type: 'set-buffer-category',
+        target: '#lurker',
+        categoryId: null,
+      });
+    });
+
+    it('offers only New Category… when there are none', () => {
+      networkState('connected');
+      channel('#lurker', true);
+      expect(block('#lurker').map((i) => i.label)).toEqual(['New Category…']);
+    });
+  });
+
   beforeEach(() => {
     setActivePinia(createPinia());
     // The context menu is a module-level singleton — reset between cases.

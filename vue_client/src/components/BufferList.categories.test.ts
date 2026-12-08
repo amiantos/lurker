@@ -1,0 +1,223 @@
+// Copyright (c) 2026 Brad Root
+// SPDX-License-Identifier: MPL-2.0
+
+// @vitest-environment happy-dom
+
+// Custom categories at the mounted sidebar (#1531): a filed buffer shows under
+// its category and not its network, a category folds as a network does, and
+// keyboard nav walks the list as drawn.
+
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { defineComponent, h, nextTick } from 'vue';
+import { mount, type VueWrapper } from '@vue/test-utils';
+import { createPinia, setActivePinia } from 'pinia';
+
+vi.mock('../composables/useSocket.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../composables/useSocket.js')>()),
+  socketSend: vi.fn<(payload: Record<string, unknown>) => boolean>(() => true),
+}));
+
+// Before the other stores. useSocket imports this store, and loaded after
+// them, through that cycle, its socketSend is not the mock above.
+import { useCategoriesStore, type Category } from '../stores/categories.js';
+import { useNetworksStore } from '../stores/networks.js';
+import { useBuffersStore } from '../stores/buffers.js';
+import { useFavoritesStore } from '../stores/favorites.js';
+import { useContextMenu } from '../composables/useContextMenu.js';
+import { useKeyboardShortcuts } from '../composables/useKeyboardShortcuts.js';
+import { socketSend } from '../composables/useSocket.js';
+import BufferList from './BufferList.vue';
+
+let wrapper: VueWrapper | null = null;
+let nextBufferId = 1;
+const ids: Record<string, number> = {};
+
+// Each group as "NAME: row row", top to bottom, a row's network hint included.
+function rows(): string[] {
+  return wrapper!.findAll('.net').map((n) => {
+    const name = n.find('.net-head .name').text();
+    const labels = n.findAll('.channels .label').map((l) => l.text());
+    return `${name}: ${labels.join(' ')}`.trim();
+  });
+}
+
+const entry = (networkId: number, target: string) => ({
+  networkId,
+  target,
+  bufferId: ids[`${networkId}::${target}`],
+});
+const category = (id: number, name: string, buffers: Category['buffers'], collapsed = false) => ({
+  id,
+  name,
+  collapsed,
+  buffers,
+});
+const sent = () => vi.mocked(socketSend).mock.calls.map((c) => c[0]);
+
+describe('BufferList custom categories', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    vi.mocked(socketSend).mockClear();
+    vi.mocked(socketSend).mockReturnValue(true);
+    useContextMenu().close();
+    const networks = useNetworksStore();
+    const buffers = useBuffersStore();
+    networks.networks = [
+      { id: 1, name: 'alpha', collapsed: false },
+      { id: 2, name: 'beta', collapsed: false },
+    ] as never;
+    networks.states = { 1: { state: 'connected' }, 2: { state: 'connected' } } as never;
+    for (const [networkId, target] of [
+      [1, '#ops'],
+      [1, '#dev'],
+      [1, 'alice'],
+      [2, '#ops'],
+      [2, '#meta'],
+    ] as [number, string][]) {
+      const key = `${networkId}::${target}`;
+      ids[key] = nextBufferId++;
+      buffers.buffers[key] = {
+        id: ids[key],
+        networkId,
+        target,
+        members: [],
+        messages: [],
+        unread: 0,
+        highlighted: 0,
+        joined: true,
+      } as never;
+    }
+    buffers.activate = ((networkId: number, target: string) => {
+      networks.activeKey = `${networkId}::${target}`;
+    }) as never;
+    networks.activeKey = '1::#dev';
+    useCategoriesStore().apply([
+      category(7, 'Work', [entry(1, '#ops'), entry(1, 'alice'), entry(2, '#meta')]),
+      category(8, 'Empty', []),
+    ]);
+    wrapper = mount(
+      defineComponent({
+        setup() {
+          useKeyboardShortcuts();
+          return () => h(BufferList);
+        },
+      }),
+      { attachTo: document.body },
+    );
+  });
+  afterEach(() => {
+    wrapper?.unmount();
+    wrapper = null;
+  });
+
+  const down = async () => {
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'ArrowDown',
+        code: 'ArrowDown',
+        altKey: true,
+        bubbles: true,
+      }),
+    );
+    await nextTick();
+    return useNetworksStore().activeKey;
+  };
+
+  it('shows a filed buffer under its category and not its network', () => {
+    expect(rows()).toEqual([
+      'LURKER:',
+      'Work: #ops alice #meta',
+      // A category with nothing in it still has its header.
+      'Empty:',
+      'alpha: #dev',
+      'beta: #ops',
+    ]);
+  });
+
+  it('follows the store: a buffer filed, taken out, a category gone', async () => {
+    const categories = useCategoriesStore();
+    categories.apply([
+      category(7, 'Work', [entry(2, '#meta'), entry(1, '#ops')]),
+      category(9, 'Play', [entry(1, '#dev')]),
+    ]);
+    await nextTick();
+    expect(rows()).toEqual([
+      'LURKER:',
+      'Work: #meta #ops',
+      'Play: #dev',
+      'alpha: alice',
+      'beta: #ops',
+    ]);
+    categories.apply([]);
+    await nextTick();
+    expect(rows()).toEqual(['LURKER:', 'alpha: #dev #ops alice', 'beta: #meta #ops']);
+  });
+
+  it('names the network on rows that share a name across the sections', async () => {
+    // beta's #ops favorited: two #ops rows above the networks now.
+    useFavoritesStore().apply([entry(2, '#ops')]);
+    await nextTick();
+    expect(rows()).toEqual([
+      'LURKER:',
+      'FAVORITES: #opsb',
+      'Work: #opsa alice #meta',
+      'Empty:',
+      'alpha: #dev',
+      'beta:',
+    ]);
+  });
+
+  it('folds from its header, and folded lists only what a folded network would', async () => {
+    const buffers = useBuffersStore();
+    await wrapper!.findAll('.category-head')[0].trigger('click');
+    expect(sent()).toEqual([{ type: 'set-category-collapsed', id: 7, collapsed: true }]);
+    await nextTick();
+    expect(rows()[1]).toBe('Work:');
+    expect(wrapper!.find('.category-head .net-fold').attributes('aria-expanded')).toBe('false');
+
+    buffers.buffers['1::alice'].unread = 2;
+    buffers.buffers['2::#meta'].highlighted = 1;
+    await nextTick();
+    expect(rows()[1]).toBe('Work: alice #meta');
+    // The one you are in stays listed, read or not.
+    useNetworksStore().activeKey = '1::#ops';
+    buffers.buffers['1::alice'].unread = 0;
+    await nextTick();
+    expect(rows()[1]).toBe('Work: #ops #meta');
+
+    // The chevron unfolds it.
+    await wrapper!.find('.category-head .net-fold').trigger('click');
+    expect(sent().at(-1)).toEqual({ type: 'set-category-collapsed', id: 7, collapsed: false });
+    await nextTick();
+    expect(rows()[1]).toBe('Work: #ops alice #meta');
+  });
+
+  it('walks the categories before the networks, past a folded one’s quiet rows', async () => {
+    useNetworksStore().activeKey = '1::#ops';
+    expect(await down()).toBe('1::alice');
+    expect(await down()).toBe('2::#meta');
+    // Out of the categories, to the one row alpha has left.
+    expect(await down()).toBe('1::#dev');
+
+    useCategoriesStore().setCollapsed(7, true);
+    useBuffersStore().buffers['2::#meta'].unread = 1;
+    useNetworksStore().activeKey = '1::#ops';
+    await nextTick();
+    // alice is folded away; #meta is listed for its unread line.
+    expect(await down()).toBe('2::#meta');
+  });
+
+  it('opens Rename and Delete from the header’s menu button', async () => {
+    await wrapper!.findAll('.category-menu')[0].trigger('click');
+    const items = useContextMenu().state.items;
+    expect(items.map((i) => i.label ?? (i.divider ? '—' : ''))).toEqual([
+      'Rename Category…',
+      '—',
+      'Delete Category',
+    ]);
+    items[0].onClick?.();
+    expect(useCategoriesStore().editor).toMatchObject({ open: true, renameId: 7 });
+    items[2].onClick?.();
+    expect(sent().at(-1)).toEqual({ type: 'delete-category', id: 7 });
+  });
+});

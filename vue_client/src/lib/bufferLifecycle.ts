@@ -26,6 +26,7 @@ import { useDraftStore } from '../stores/drafts.js';
 import { useInputHistoryStore } from '../stores/inputHistory.js';
 import { usePinsStore } from '../stores/pins.js';
 import { useFavoritesStore } from '../stores/favorites.js';
+import { useCategoriesStore } from '../stores/categories.js';
 import { useNicklistCollapseStore } from '../stores/nicklistCollapse.js';
 import { useChannelNotifyStore } from '../stores/channelNotify.js';
 
@@ -50,6 +51,7 @@ const participants: Array<() => BufferLifecycleParticipant> = [
   () => useInputHistoryStore(),
   () => usePinsStore(),
   () => useFavoritesStore(),
+  () => useCategoriesStore(),
   () => useNicklistCollapseStore(),
   () => useChannelNotifyStore(),
 ];

@@ -8,6 +8,8 @@ import {
   flattenUnreadOrder,
   FRIENDS_GROUP_ID,
   FAVORITES_GROUP_ID,
+  categoryGroupId,
+  categoryIdOfGroup,
 } from './bufferOrder.js';
 
 // Lightweight duck-typed fakes matching the store interfaces bufferOrder reads.
@@ -110,6 +112,47 @@ describe('flattenBufferOrder', () => {
       },
     });
     expect(order.map((e) => e.key)).toEqual(['1::#fav', srvKey(1), '1::#pinned']);
+  });
+
+  // Custom categories (#1531).
+  it('walks the categories after FAVORITES, each under its own group id', () => {
+    const order = flattenBufferOrder({
+      networks: [{ id: 1 }, { id: 2 }],
+      buffers: makeBuffers({ '1': ['#chan', '#fav', '#work'], '2': ['#play', 'carol'] }),
+      pins: makePins({ '1': ['#work'] }),
+      favorites: {
+        friends: [],
+        channels: [{ networkId: 1, target: '#fav' }],
+        categories: [
+          {
+            id: 4,
+            buffers: [
+              { networkId: 2, target: 'carol' },
+              { networkId: 1, target: '#work' },
+            ],
+          },
+          { id: 9, buffers: [{ networkId: 2, target: '#play' }] },
+          { id: 12, buffers: [] },
+        ],
+        excludeKeys: new Set(['1::#fav', '1::#work', '2::carol', '2::#play']),
+      },
+    });
+    expect(order.map((e) => [e.key, e.groupId])).toEqual([
+      ['1::#fav', FAVORITES_GROUP_ID],
+      ['2::carol', categoryGroupId(4)],
+      ['1::#work', categoryGroupId(4)],
+      ['2::#play', categoryGroupId(9)],
+      [srvKey(1), 1],
+      ['1::#chan', 1],
+      [srvKey(2), 2],
+    ]);
+  });
+
+  it('reads a category id back out of its group id, and only out of one', () => {
+    expect(categoryIdOfGroup(categoryGroupId(42))).toBe(42);
+    for (const other of [FRIENDS_GROUP_ID, FAVORITES_GROUP_ID, 7, 'group:category:x', '7']) {
+      expect(categoryIdOfGroup(other)).toBeNull();
+    }
   });
 });
 

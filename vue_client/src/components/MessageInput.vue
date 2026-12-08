@@ -204,6 +204,7 @@ import {
 import { parseNetworkCommand } from '../lib/commands/network.js';
 import { splitSetArgs, coerceSettingValue, formatSettingValue } from '../lib/commands/settings.js';
 import { parseRelayCommand } from '../lib/commands/relay.js';
+import { parseCategoryCommand, splitMoveArgs } from '../lib/commands/category.js';
 import { parseDccCommand } from '../lib/commands/dcc.js';
 import { parseXdccCommand } from '../lib/commands/xdcc.js';
 import { isXdccPlaceholder } from '../../../shared/xdcc.js';
@@ -281,6 +282,7 @@ import {
 import { useToastsStore } from '../stores/toasts.js';
 import { useIgnoresStore, type IgnoreEntry } from '../stores/ignores.js';
 import { useRelayBotsStore } from '../stores/relayBots.js';
+import { useCategoriesStore, CATEGORY_NAME_MAX } from '../stores/categories.js';
 import { useHighlightRulesStore, type HighlightRule } from '../stores/highlightRules.js';
 import { useAliasesStore } from '../stores/aliases.js';
 import {
@@ -390,6 +392,7 @@ const dcc = useDccStore();
 const toasts = useToastsStore();
 const ignores = useIgnoresStore();
 const relayBots = useRelayBotsStore();
+const categories = useCategoriesStore();
 const highlightRules = useHighlightRulesStore();
 const aliases = useAliasesStore();
 const chanlist = useChanlistStore();
@@ -1952,6 +1955,16 @@ function liveCandidates(kind: LiveKind, query: string, preceding: readonly strin
     }
     case 'theme':
       return named(useThemesStore().all.map((t) => t.name));
+    case 'category': {
+      // `/category` reads quotes too.
+      const bare = q.replace(/^["']/, '');
+      return categories.categories
+        .filter((c) => c.name.toLowerCase().startsWith(bare))
+        .map((c) => ({
+          value: /[\s"'\\]/.test(c.name) ? `"${c.name.replace(/(["\\])/g, '\\$1')}"` : c.name,
+          kind,
+        }));
+    }
     case 'network': {
       // `/network` reads quotes, and a name with a space needs them.
       const bare = q.replace(/^["']/, '');
@@ -3622,6 +3635,113 @@ function ackedSend(
 // /relay (#277) — mark, unmark, or list relay/bridge bots on this network. The
 // store writes go over WS and echo back through `relay-bot-updated`, so the
 // confirmation here is optimistic-but-authoritative just like /ignore.
+// /category (#1531): make, rename, delete and order custom categories, and
+// file buffers in them. Every change goes over WS and comes back as
+// `categories-changed`, so what is said here is said on the strength of the
+// store as it stands: a name already taken or not found is caught before
+// anything is sent. Returns false when nothing went out, so the line stays.
+function runCategory(argLine: string, networkId: number | null, target: string): boolean {
+  const cmd = parseCategoryCommand(argLine);
+  const reply = (msg: string) => localInfo(networkId, target, msg);
+  const fail = (msg: string) => (reply(`/category: ${msg}`), true);
+  const sent = (ok: boolean, msg: string): boolean => {
+    reply(ok ? msg : '/category: not connected to the server, nothing changed.');
+    return ok;
+  };
+  const named = (name: string) => categories.byName(name);
+  const missing = (name: string) => fail(`no category named "${name}". /category list`);
+  // The buffer a subcommand acts on: the one named, on this network, or the
+  // one the command was typed in. A string is why there isn't one.
+  const bufferFor = (name: string | null): { networkId: number; target: string } | string => {
+    if (networkId == null) return 'run this from a buffer on the network, not here.';
+    if (name == null) {
+      return target.startsWith(':')
+        ? 'a server buffer stays with its network. Name a channel or a DM.'
+        : { networkId, target };
+    }
+    const buf = buffers.findByTarget(networkId, name);
+    if (!buf || buf.target.startsWith(':')) return `no open buffer named ${name} on this network.`;
+    return { networkId, target: buf.target };
+  };
+
+  if (cmd.kind === 'error') return fail(cmd.message);
+
+  if (cmd.kind === 'list') {
+    if (!categories.categories.length) {
+      reply('no categories yet. /category add <name>');
+      return true;
+    }
+    reply(`categories (${categories.categories.length}):`);
+    for (const c of categories.categories) {
+      const rows = c.buffers.map((b) => b.target).join(', ');
+      reply(`  ${c.name}${c.collapsed ? ' (folded)' : ''}${rows ? `  — ${rows}` : ''}`);
+    }
+    return true;
+  }
+
+  if (cmd.kind === 'add' || cmd.kind === 'rename') {
+    const name = cmd.kind === 'add' ? cmd.name : cmd.to;
+    if (name.length > CATEGORY_NAME_MAX) {
+      return fail(`a name is ${CATEGORY_NAME_MAX} characters at most.`);
+    }
+    const taken = named(name);
+    if (cmd.kind === 'add') {
+      if (taken) return fail(`there is already a category named "${taken.name}".`);
+      return sent(categories.create(name), `added category ${name}.`);
+    }
+    const from = named(cmd.name);
+    if (!from) return missing(cmd.name);
+    // Its own name in another case is a rename; another's name is taken.
+    if (taken && taken.id !== from.id) {
+      return fail(`there is already a category named "${taken.name}".`);
+    }
+    return sent(categories.rename(from.id, name), `renamed ${from.name} to ${name}.`);
+  }
+
+  if (cmd.kind === 'remove') {
+    const category = named(cmd.name);
+    if (!category) return missing(cmd.name);
+    const n = category.buffers.length;
+    const back = n
+      ? ` Its ${n === 1 ? 'buffer is' : `${n} buffers are`} back under ${n === 1 ? 'its network' : 'their networks'}.`
+      : '';
+    return sent(categories.remove(category.id), `removed category ${category.name}.${back}`);
+  }
+
+  if (cmd.kind === 'order') {
+    const category = named(cmd.name);
+    if (!category) return missing(cmd.name);
+    const ids = categories.categories.map((c) => c.id).filter((id) => id !== category.id);
+    const at = Math.min(cmd.position, ids.length + 1);
+    ids.splice(at - 1, 0, category.id);
+    return sent(categories.reorder(ids), `moved ${category.name} to position ${at}.`);
+  }
+
+  if (cmd.kind === 'move') {
+    const { buffer, category: name } = splitMoveArgs(cmd.words, (n) => !!named(n));
+    const category = named(name);
+    if (!category) return fail(`no category named "${name}". /category add ${name}`);
+    const buf = bufferFor(buffer);
+    if (typeof buf === 'string') return fail(buf);
+    if (categories.categoryOf(buf.networkId, buf.target)?.id === category.id) {
+      return fail(`${buf.target} is already in ${category.name}.`);
+    }
+    return sent(
+      categories.place(buf.networkId, buf.target, category.id),
+      `moved ${buf.target} to ${category.name}.`,
+    );
+  }
+
+  const buf = bufferFor(cmd.buffer);
+  if (typeof buf === 'string') return fail(buf);
+  const from = categories.categoryOf(buf.networkId, buf.target);
+  if (!from) return fail(`${buf.target} is not in a category.`);
+  return sent(
+    categories.place(buf.networkId, buf.target, null),
+    `took ${buf.target} out of ${from.name}.`,
+  );
+}
+
 // Returned as unhandled, so the typed line stays in the input.
 const RELAY_NOT_SENT = '/relay: not connected to the server, nothing changed.';
 function runRelay(argLine: string, networkId: number, target: string): boolean {
@@ -4791,6 +4911,11 @@ function handleCommand(
     case 'unhighlight':
     case 'dehilight':
       return runUnhighlight(argLine, networkId, target);
+    case 'category':
+    case 'cat':
+      // Custom categories (#1531). They span networks, so this runs from the
+      // system buffer too; only filing "this buffer" needs to be in one.
+      return runCategory(argLine, networkId, target);
     case 'network':
     case 'net':
       // Network CRUD + connection control. REST-backed and async, so fire it

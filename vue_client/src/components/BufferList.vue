@@ -152,6 +152,127 @@
           </draggable>
         </div>
 
+        <!-- Custom categories (#1531): named groups of buffers from any
+             network, under FAVORITES and above the networks. A row here is
+             shown INSTEAD of under its network, as a favorite's is. A category
+             folds as a network does, and a folded one still lists its unread
+             and highlighted rows and the one you are in. The headers drag to
+             reorder the categories; the rows drag within their own category. -->
+        <draggable
+          v-if="categoryViews.length"
+          :list="categoryViews"
+          item-key="id"
+          tag="div"
+          class="categories"
+          handle=".category-head"
+          :group="{ name: 'categories', pull: false, put: false }"
+          :animation="120"
+          ghost-class="drag-ghost"
+          :delay="200"
+          :delay-on-touch-only="true"
+          :touch-start-threshold="5"
+          @start="dragging = true"
+          @end="onCategoryDragEnd"
+        >
+          <template #item="{ element: cat }">
+            <div class="net category">
+              <div
+                class="net-head category-head"
+                :title="cat.collapsed ? `Expand ${cat.name}` : `Collapse ${cat.name}`"
+                @click="toggleCategoryFold(cat)"
+                @contextmenu.prevent="onCategoryContextMenu($event, cat)"
+              >
+                <span class="name">{{ cat.name }}</span>
+                <div class="net-actions">
+                  <button
+                    type="button"
+                    class="net-action net-fold"
+                    :title="cat.collapsed ? 'Expand category' : 'Collapse category'"
+                    :aria-label="cat.collapsed ? 'Expand category' : 'Collapse category'"
+                    :aria-expanded="!cat.collapsed"
+                    @click.stop="onCategoryFoldClick(cat, $event)"
+                    @contextmenu.stop.prevent
+                  >
+                    <ChevronRightIcon v-if="cat.collapsed" />
+                    <ChevronDownIcon v-else />
+                  </button>
+                  <button
+                    type="button"
+                    class="net-action category-menu"
+                    title="Category options"
+                    aria-label="Category options"
+                    @click.stop="onCategoryMenuClick($event, cat)"
+                    @contextmenu.stop.prevent
+                  >
+                    <EllipsisVerticalIcon />
+                  </button>
+                </div>
+              </div>
+              <!-- One list for both states: folded, it holds only the rows a
+                   folded category lists, and does not drag. -->
+              <draggable
+                v-if="shownCategoryRows(cat).length"
+                :list="shownCategoryRows(cat)"
+                item-key="key"
+                tag="ul"
+                class="channels"
+                :group="{ name: `category-${cat.id}`, pull: false, put: false }"
+                :disabled="cat.collapsed"
+                :animation="120"
+                ghost-class="drag-ghost"
+                :delay="200"
+                :delay-on-touch-only="true"
+                :touch-start-threshold="5"
+                @start="dragging = true"
+                @end="onCategoryRowsDragEnd(cat)"
+              >
+                <template #item="{ element: row }">
+                  <li
+                    :class="rowClasses(row.buf, row.networkId)"
+                    :title="sectionRowTitle(row)"
+                    @click="select(row.networkId, row.buf.target)"
+                    @contextmenu.prevent="onBufferContextMenu($event, row.buf)"
+                  >
+                    <span class="label"
+                      >{{ labelFor(row.buf)
+                      }}<span
+                        v-if="duplicateFavoriteNames.has(row.buf.target.toLowerCase())"
+                        class="net-hint"
+                        >{{ networkAbbrevs.get(row.networkId) || row.networkName }}</span
+                      ></span
+                    >
+                    <span
+                      v-if="hasDraft(row.buf)"
+                      class="badge draft"
+                      title="unsent draft"
+                      aria-label="unsent draft"
+                      ><PencilIcon
+                    /></span>
+                    <span
+                      v-if="row.buf.highlighted > 0 && showHighlightBadge"
+                      class="badge highlight"
+                      :title="`${row.buf.highlighted} highlight${row.buf.highlighted === 1 ? '' : 's'}`"
+                    ></span>
+                    <span v-if="displayCount(row.buf) > 0" class="badge">{{
+                      unreadLabel(displayCount(row.buf))
+                    }}</span>
+                    <button
+                      type="button"
+                      class="row-actions"
+                      title="Actions"
+                      aria-label="Buffer actions"
+                      @click.stop="onRowActionsClick($event, row.buf)"
+                      @contextmenu.stop.prevent
+                    >
+                      <EllipsisVerticalIcon />
+                    </button>
+                  </li>
+                </template>
+              </draggable>
+            </div>
+          </template>
+        </draggable>
+
         <div v-for="net in networks.networks" :key="net.id" class="net">
           <div
             class="net-head"
@@ -375,6 +496,8 @@ import { connected as lurkerConnected } from '../composables/useSocket.js';
 import { useDraftStore } from '../stores/drafts.js';
 import { usePinsStore } from '../stores/pins.js';
 import { useFavoritesStore, type FavoriteEntry } from '../stores/favorites.js';
+import { useCategoriesStore } from '../stores/categories.js';
+import { useContextMenu, type ContextMenuItem } from '../composables/useContextMenu.js';
 import { useIgnoresStore } from '../stores/ignores.js';
 import { useSettingsStore } from '../stores/settings.js';
 import { useDisplayNames } from '../composables/useDisplayNames.js';
@@ -390,7 +513,7 @@ import {
 } from '../utils/peerPresence.js';
 import { dccChatPeer, isChannelTarget, isDccChatTarget } from '../../../shared/channels.js';
 import { bufferSortKey } from '../utils/bufferOrder.js';
-import { closedNetworkRows } from '../utils/networkFold.js';
+import { closedNetworkRows, listedWhenFolded } from '../utils/networkFold.js';
 import { hidesMutedRow } from '../utils/mutedRows.js';
 import {
   ChevronDownIcon,
@@ -398,9 +521,11 @@ import {
   ChevronsLeftIcon,
   EllipsisVerticalIcon,
   PencilIcon,
+  PencilLineIcon,
   PlusIcon,
   SettingsIcon,
   ShieldCogIcon,
+  TrashIcon,
 } from '@lucide/vue';
 
 const networks = useNetworksStore();
@@ -408,6 +533,8 @@ const buffers = useBuffersStore();
 const drafts = useDraftStore();
 const pins = usePinsStore();
 const favorites = useFavoritesStore();
+const categories = useCategoriesStore();
+const contextMenu = useContextMenu();
 const ignores = useIgnoresStore();
 const settings = useSettingsStore();
 const displayNames = useDisplayNames();
@@ -562,10 +689,11 @@ const sortKey = bufferSortKey;
 // A favorited buffer renders in its FRIENDS/FAVORITES section instead of its
 // network group (dedupe, matching the old FRIENDS behavior) — filtered from
 // both the unpinned list and the pinned mirror below.
+// The same goes for a buffer filed in a custom category (#1531).
 function isFavoriteBuf(b: Buffer): boolean {
-  return (
-    b.networkId != null && favorites.favoriteKeys.has(`${b.networkId}::${b.target.toLowerCase()}`)
-  );
+  if (b.networkId == null) return false;
+  const key = `${b.networkId}::${b.target.toLowerCase()}`;
+  return favorites.favoriteKeys.has(key) || categories.memberKeys.has(key);
 }
 
 // "Hide Muted Channels" (#1034), a per-network switch in the network's menu.
@@ -679,6 +807,7 @@ watch(
     networks.networks.map((n) => n.id),
     Object.keys(buffers.buffers),
     favorites.entries,
+    categories.categories,
   ],
   syncPinned,
   { deep: true, immediate: true },
@@ -698,7 +827,7 @@ function onPinDragEnd(networkId: number): void {
   // from it would snap the row the user just dropped back to its old slot
   // for a round-trip (and corrupt a quick second drag). The pins-changed
   // echo re-syncs it authoritatively.
-  syncFavorites();
+  catchUpAfterDrag('pins');
 }
 
 // The FRIENDS/FAVORITES sections: the global favorites list resolved to
@@ -723,7 +852,10 @@ interface FavoriteRow {
 // row doesn't, and the tooltip still names the network for everyone.
 const duplicateFavoriteNames = computed(() => {
   const counts = new Map<string, number>();
-  for (const r of [...friendRows, ...favoriteChannelRows]) {
+  // Across FRIENDS, FAVORITES and every category: they are one stretch of
+  // cross-network rows, and a name is ambiguous anywhere in it.
+  const categoryRows = categoryViews.flatMap((c) => c.rows);
+  for (const r of [...friendRows, ...favoriteChannelRows, ...categoryRows]) {
     const k = r.buf.target.toLowerCase();
     counts.set(k, (counts.get(k) || 0) + 1);
   }
@@ -766,23 +898,27 @@ const favoriteSections = computed(() =>
   ].filter((s) => s.rows.length > 0),
 );
 
+// A section's entries as rows: each resolved to its buffer, the ones whose
+// buffer hasn't arrived left out.
+function toRows(entries: FavoriteEntry[]): FavoriteRow[] {
+  return entries.flatMap((e) => {
+    const buf = buffers.findByTarget(e.networkId, e.target);
+    return buf
+      ? [
+          {
+            key: `${e.networkId}::${buf.target}`,
+            bufferId: e.bufferId,
+            networkId: e.networkId,
+            networkName: networks.networkById(e.networkId)?.name || `net:${e.networkId}`,
+            buf,
+          },
+        ]
+      : [];
+  });
+}
+
 function syncFavorites(): void {
   if (dragging.value) return;
-  const toRows = (entries: FavoriteEntry[]): FavoriteRow[] =>
-    entries.flatMap((e) => {
-      const buf = buffers.findByTarget(e.networkId, e.target);
-      return buf
-        ? [
-            {
-              key: `${e.networkId}::${buf.target}`,
-              bufferId: e.bufferId,
-              networkId: e.networkId,
-              networkName: networks.networkById(e.networkId)?.name || `net:${e.networkId}`,
-              buf,
-            },
-          ]
-        : [];
-    });
   const secs = favorites.sections;
   friendRows.splice(0, friendRows.length, ...toRows(secs.friends));
   favoriteChannelRows.splice(0, favoriteChannelRows.length, ...toRows(secs.channels));
@@ -792,6 +928,136 @@ watch(() => [favorites.entries, Object.keys(buffers.buffers)], syncFavorites, {
   deep: true,
   immediate: true,
 });
+
+// The custom categories (#1531), mirrored the same way: one stable array of
+// category views, each holding a stable array of rows, so vuedraggable's
+// references survive a re-sync. A view is matched to its category by id.
+interface CategoryView {
+  id: number;
+  name: string;
+  collapsed: boolean;
+  rows: FavoriteRow[];
+}
+const categoryViews = reactive<CategoryView[]>([]);
+
+function syncCategories(): void {
+  if (dragging.value) return;
+  const next = categories.sections.map((c) => {
+    const view = categoryViews.find((v) => v.id === c.id) ?? {
+      id: c.id,
+      name: c.name,
+      collapsed: c.collapsed,
+      rows: [],
+    };
+    view.name = c.name;
+    view.collapsed = c.collapsed;
+    view.rows.splice(0, view.rows.length, ...toRows(c.buffers));
+    return view;
+  });
+  categoryViews.splice(0, categoryViews.length, ...next);
+}
+
+watch(() => [categories.categories, Object.keys(buffers.buffers)], syncCategories, {
+  deep: true,
+  immediate: true,
+});
+
+// What a category lists: every row when open; folded, what a folded network
+// would (utils/networkFold). The open list is the mirror's own array, which
+// is the one a drag reorders.
+const foldedCategoryRows = computed(() => {
+  const out = new Map<number, FavoriteRow[]>();
+  for (const cat of categoryViews) {
+    if (!cat.collapsed) continue;
+    out.set(
+      cat.id,
+      cat.rows.filter((row) =>
+        listedWhenFolded({
+          highlighted: row.buf.highlighted,
+          unread: row.buf.unread > 0 && !isChannelMuted(row.buf),
+          active: isActive(row.networkId, row.buf.target),
+        }),
+      ),
+    );
+  }
+  return out;
+});
+function shownCategoryRows(cat: CategoryView): FavoriteRow[] {
+  return foldedCategoryRows.value.get(cat.id) ?? cat.rows;
+}
+
+function toggleCategoryFold(cat: CategoryView): void {
+  categories.setCollapsed(cat.id, !cat.collapsed);
+}
+// As a network's chevron: a mouse click gives the focus up (see onFoldClick).
+function onCategoryFoldClick(cat: CategoryView, e: MouseEvent): void {
+  toggleCategoryFold(cat);
+  if (e.detail > 0) (e.currentTarget as HTMLElement | null)?.blur();
+}
+
+// A category's own menu. Built when it opens, so each row acts on the
+// category as it is then.
+function categoryMenuItems(cat: CategoryView): ContextMenuItem[] {
+  return [
+    {
+      label: 'Rename Category…',
+      icon: PencilLineIcon,
+      onClick: () => categories.openRename(cat.id),
+    },
+    { divider: true },
+    {
+      // Its buffers go back under their networks; nothing is closed.
+      label: 'Delete Category',
+      icon: TrashIcon,
+      onClick: () => categories.remove(cat.id),
+    },
+  ];
+}
+function onCategoryContextMenu(e: MouseEvent, cat: CategoryView): void {
+  contextMenu.open(categoryMenuItems(cat), e.clientX, e.clientY);
+}
+function onCategoryMenuClick(e: MouseEvent, cat: CategoryView): void {
+  const button = e.currentTarget as Element;
+  const rect = button.getBoundingClientRect();
+  contextMenu.open(categoryMenuItems(cat), rect.left, rect.bottom + 2, button);
+}
+
+// A header was dropped: the mirror is in its new order. The whole set goes
+// up; anything stale (a category made or deleted elsewhere mid-drag) fails
+// the server's set check and its echo puts this list right.
+function onCategoryDragEnd(): void {
+  dragging.value = false;
+  categories.reorder(categoryViews.map((c) => c.id));
+  catchUpAfterDrag('categories');
+}
+
+// A row was dropped within its category. The full order of the category goes
+// up: the dragged rows in their new order, in the slots they held, with any
+// entry this tab has no buffer for yet left where it was (the reasoning in
+// onFavoriteDragEnd).
+function onCategoryRowsDragEnd(cat: CategoryView): void {
+  dragging.value = false;
+  const stored = categories.byId(cat.id)?.buffers ?? [];
+  const known = new Set(stored.map((e) => e.bufferId));
+  const dragged = cat.rows.filter((r) => known.has(r.bufferId));
+  const draggedIds = new Set(dragged.map((r) => r.bufferId));
+  let i = 0;
+  categories.reorderBuffers(
+    cat.id,
+    stored.map((e) => (draggedIds.has(e.bufferId) ? dragged[i++].bufferId : e.bufferId)),
+  );
+  catchUpAfterDrag('categories');
+}
+
+// The mirrors share the one `dragging` guard, so an echo that landed mid-drag
+// was skipped by all of them. Once a drag ends, catch up every mirror but the
+// one just dragged: that one keeps its dropped order until its own echo, and
+// re-splicing it from the store would snap the row back for a round trip.
+function catchUpAfterDrag(dragged: 'pins' | 'favorites' | 'categories'): void {
+  if (dragged !== 'pins') syncPinned();
+  if (dragged !== 'favorites') syncFavorites();
+  if (dragged !== 'categories') syncCategories();
+}
 
 function onFavoriteDragEnd(rows: FavoriteRow[]): void {
   dragging.value = false;
@@ -816,7 +1082,7 @@ function onFavoriteDragEnd(rows: FavoriteRow[]): void {
   favorites.reorder(full);
   // Catch the pins mirror up on any echo skipped mid-drag (see onPinDragEnd);
   // this mirror keeps its dropped order until the favorites-changed echo.
-  syncPinned();
+  catchUpAfterDrag('favorites');
 }
 
 function onBufferContextMenu(e: MouseEvent, buf: Buffer): void {
@@ -1239,6 +1505,18 @@ onBeforeUnmount(() => {
    buffer behind them to open. */
 .net-head.section-head {
   cursor: default;
+}
+/* A custom category's header (#1531) is a button: a click folds it. On a
+   phone it keeps its menu button beside the chevron, where a network's is
+   put away: iOS gives no long-press menu, and this is the only way to its
+   Rename and Delete there. */
+@media (max-width: 768px) {
+  .net:not(.system-net) .category-head .net-action.category-menu {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 48px;
+  }
 }
 /* Cross-network disambiguation on section rows: rides INSIDE the label, right
    after the buffer name — anchored to what it describes, and immune to badges
