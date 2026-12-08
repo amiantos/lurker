@@ -2,15 +2,17 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import db from './index.js';
+import { foldTargetFor } from './buffers.js';
 
 // Per-(user, network, nick) relay-bot marks (#277). A marked nick is a relay /
 // bridge bot whose messages wrap another person's speech in an envelope like
 // `[Discord] <alice> hi`; the client re-attributes those lines to the embedded
 // speaker. A row's presence IS the mark; `pattern` is an optional custom
 // template (empty = use the built-in default formats) and `source` an optional
-// fixed label for a bot whose envelope names no platform (#1620). nick collates NOCASE so
-// case-flips don't fragment, and the same nick on different networks is its own
-// row because the bots may be unrelated.
+// fixed label for a bot whose envelope names no platform (#1620). The same nick on
+// different networks is its own row because the bots may be unrelated. A nick
+// is matched to its row by the network's casemapping (see storedNick): the
+// column's NOCASE alone misses `bridge{m}` for `Bridge[m]` under rfc1459.
 
 /** A row from the `user_relay_bots` table. */
 export interface UserRelayBot {
@@ -31,9 +33,9 @@ export interface RelayBotResult {
 
 const upsertStmt = db.prepare(`
   INSERT INTO user_relay_bots (user_id, network_id, nick, pattern, source, created_at)
-  VALUES (@userId, @networkId, @nick, @pattern, COALESCE(@source, ''), datetime('now'))
+  VALUES (@userId, @networkId, @nick, COALESCE(@pattern, ''), COALESCE(@source, ''), datetime('now'))
   ON CONFLICT(user_id, network_id, nick) DO UPDATE SET
-    pattern = excluded.pattern,
+    pattern = COALESCE(@pattern, pattern),
     source = COALESCE(@source, source)
 `);
 
@@ -53,10 +55,24 @@ const listForUserStmt = db.prepare(`
   WHERE user_id = ?
 `);
 
+const nicksStmt = db.prepare(`
+  SELECT nick FROM user_relay_bots WHERE user_id = ? AND network_id = ?
+`);
+
+// The spelling this nick's mark is stored under, or the nick as given when it
+// has none: the exact row first, then the one the network folds it onto.
+function storedNick(userId: number, networkId: number, nick: string): string {
+  const rows = nicksStmt.all(userId, networkId) as Array<{ nick: string }>;
+  if (rows.some((r) => r.nick === nick)) return nick;
+  const folded = foldTargetFor(networkId, nick);
+  return rows.find((r) => foldTargetFor(networkId, r.nick) === folded)?.nick ?? nick;
+}
+
 /**
  * Mark a nick as a relay bot (upsert), optionally with a custom template and a
- * fixed source. A `source` of undefined says nothing about it: a re-mark from a
- * client that predates the field keeps the one already stored. `''` clears it.
+ * fixed source. Either left undefined says nothing about it and keeps what is
+ * stored: a caller setting one need not resend the other, and a client that
+ * predates `source` can't wipe it. `''` resets the template, or clears the source.
  */
 export function setRelayBot({
   userId,
@@ -68,17 +84,18 @@ export function setRelayBot({
   userId: number;
   networkId: number;
   nick: string;
-  pattern: string;
+  pattern?: string;
   source?: string;
 }): RelayBotResult | null {
+  const stored = storedNick(userId, networkId, nick);
   upsertStmt.run({
     userId,
     networkId,
-    nick,
-    pattern: (pattern || '').trim(),
+    nick: stored,
+    pattern: pattern === undefined ? null : pattern.trim(),
     source: source === undefined ? null : source.trim(),
   });
-  return (getStmt.get(userId, networkId, nick) as RelayBotResult | undefined) ?? null;
+  return (getStmt.get(userId, networkId, stored) as RelayBotResult | undefined) ?? null;
 }
 
 /** Clear a relay-bot mark. */
@@ -91,7 +108,7 @@ export function removeRelayBot({
   networkId: number;
   nick: string;
 }): void {
-  deleteStmt.run({ userId, networkId, nick });
+  deleteStmt.run({ userId, networkId, nick: storedNick(userId, networkId, nick) });
 }
 
 export function getRelayBot({
@@ -103,7 +120,8 @@ export function getRelayBot({
   networkId: number;
   nick: string;
 }): RelayBotResult | null {
-  return (getStmt.get(userId, networkId, nick) as RelayBotResult | undefined) ?? null;
+  const stored = storedNick(userId, networkId, nick);
+  return (getStmt.get(userId, networkId, stored) as RelayBotResult | undefined) ?? null;
 }
 
 // Map<networkId, [{ nick, pattern, source }, ...]> for snapshot seeding.

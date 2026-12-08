@@ -27,7 +27,7 @@ registerVerb({
       pattern: {
         type: 'string',
         description:
-          'Optional custom envelope template. Empty string uses the built-in defaults. Must contain {nick} and {message}; {source} is optional.',
+          'Optional custom envelope template. Empty string uses the built-in defaults; omit it to keep the stored one. Must contain {nick} and {message}; {source} is optional.',
         maxLength: 512,
       },
       source: {
@@ -47,10 +47,9 @@ registerVerb({
       throw Object.assign(new Error('nick is empty or whitespace'), { code: 'invalid_input' });
     }
     const marked = input.marked === true;
-    const rawPattern = typeof input.pattern === 'string' ? input.pattern : '';
-    const pattern = capText(rawPattern, 512);
-    // Absent is not empty: a client that predates the field re-marks without
-    // it, and that must not wipe a source set from one that has it.
+    // Absent is not empty, for either: setting a source need not resend the
+    // template, and a client that predates `source` re-marks without it.
+    const pattern = typeof input.pattern === 'string' ? capText(input.pattern, 512) : undefined;
     const source =
       typeof input.source === 'string' ? capText(input.source, RELAY_SOURCE_MAX) : undefined;
     const saved = ircManager.setRelayBot(ctx.userId, networkId, nick, marked, pattern, source);

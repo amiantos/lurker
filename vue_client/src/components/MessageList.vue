@@ -2016,6 +2016,7 @@ const renderRows = computed((): RenderRow[] => {
         prev.type === m.type &&
         !!prev.self === !!m.self &&
         prev.relaySource === mDisplay.relaySource &&
+        (prev.relayBot ?? '') === (mDisplay.relayBot ?? '') &&
         (prev.nick ?? '').toLowerCase() === (mDisplay.nick ?? '').toLowerCase() &&
         deltaMs >= 0 &&
         deltaMs <= collapseAuthorsWindowMs.value;

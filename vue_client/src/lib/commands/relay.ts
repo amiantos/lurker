@@ -84,7 +84,11 @@ export function parseRelayCommand(argLine: string): RelayCommand {
     const lead = peelSource(rest);
     if (lead && 'error' in lead) return { kind: 'error', message: lead.error };
     const [nick, afterNick] = peel(lead ? lead.rest : rest);
-    if (!nick) return { kind: 'error', message: ADD_USAGE };
+    // A piece of the pattern where the nick was forgotten, or `--source=WEB`:
+    // neither is a bot to mark.
+    if (!nick || /\{(source|nick|message)\}/.test(nick) || /^--?source/i.test(nick)) {
+      return { kind: 'error', message: ADD_USAGE };
+    }
     const tail = lead ? null : peelSource(afterNick);
     if (tail && 'error' in tail) return { kind: 'error', message: tail.error };
     const pattern = tail ? tail.rest : afterNick;

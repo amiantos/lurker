@@ -114,7 +114,8 @@ Mark or unmark a nick as a relay/bridge bot (#277). When marked, messages from
 that bot are re-attributed to the speaker embedded in its envelope, so
 `[Discord] <alice> hi` is shown as from `alice`.
 Pass `marked: false` to clear the mark.
-An optional `pattern` overrides the built-in envelope formats with a template
+An optional `pattern` (omit it to keep the stored one; `''` goes back to the
+built-in formats) overrides the built-in envelope formats with a template
 using `{source}`, `{nick}` and `{message}`. A template missing `{nick}` or
 `{message}` does not fail the call — it is stored and then silently ignored at
 render time, so the verb returns `marked: true` for a pattern that does

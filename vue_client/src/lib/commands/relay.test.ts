@@ -131,6 +131,16 @@ describe('parseRelayCommand', () => {
       });
     });
 
+    it('errors when the nick is missing or the option misspelt', () => {
+      for (const line of [
+        'add -source WEB <{nick}> {message}',
+        'add --source=WEB bot',
+        'add <{nick}> {message}',
+      ]) {
+        expect(parseRelayCommand(line)).toMatchObject({ kind: 'error' });
+      }
+    });
+
     // A chained hop is named by the bot's text, which can open with a dash.
     it('still takes a name that opens with a dash', () => {
       expect(parseRelayCommand('add -Bridge- <{nick}> {message}')).toEqual({

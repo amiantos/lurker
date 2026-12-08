@@ -133,6 +133,14 @@ describe('relayBots.unwrap', () => {
       expect(relay.isRelay(2, 'bridge{m}')).toBe(false);
     });
 
+    it('keeps two marks that fold onto one nick apart', () => {
+      useNetworksStore().applyCasemapping({ networkId: 1, casemapping: 'rfc1459' });
+      mark(1, 'bridge{m}', '', 'tg');
+      const relay = useRelayBotsStore();
+      expect(relay.markOf(1, 'Bridge[m]')?.source).toBe('WEB');
+      expect(relay.markOf(1, 'bridge{m}')?.source).toBe('tg');
+    });
+
     it('sends a marked nick as the server stores it', () => {
       useNetworksStore().applyCasemapping({ networkId: 1, casemapping: 'rfc1459' });
       const relay = useRelayBotsStore();

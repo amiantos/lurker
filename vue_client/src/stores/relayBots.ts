@@ -22,8 +22,8 @@ function key(networkId: number | string, nick: string) {
 }
 
 export interface RelayBotEntry {
-  /** Canonical nick casing (server-provided) — the key is lowercased for
-   *  case-insensitive lookup, so this preserves what to show in /relay list. */
+  /** The nick as the server stores it: what `/relay list` shows, and what a
+   *  write names. Look a nick up through `markOf`, never by `byKey` directly. */
   nick: string;
   /** Custom envelope template; empty string means "use the built-in defaults". */
   pattern: string;
@@ -49,7 +49,10 @@ export const useRelayBotsStore = defineStore('relayBots', {
     },
     // A nick's mark on a network, or undefined when it has none.
     markOf() {
+      // The exact row first: two marks can fold onto one nick (rows made before
+      // the server matched by casemapping), and each still answers to its own.
       return (networkId: number | string, nick: string): RelayBotEntry | undefined =>
+        this.byKey[key(networkId, nick)] ??
         this.folded[`${networkId}::${foldName(networkId, nick || '')}`];
     },
     isRelay() {
@@ -84,8 +87,8 @@ export const useRelayBotsStore = defineStore('relayBots', {
         return parseRelayChain(line.text || line.redaction?.text || '', outer, mark);
       };
     },
-    // The marks on a given network — drives `/relay list`. Uses the stored
-    // canonical nick for display, not the lowercased key.
+    // The marks on a given network — drives `/relay list`, each under the nick
+    // as the server stores it.
     listForNetwork: (state) => (networkId: number) => {
       const prefix = `${networkId}::`;
       const out: RelayBotEntry[] = [];
@@ -138,9 +141,8 @@ export const useRelayBotsStore = defineStore('relayBots', {
       source?: string,
     ): boolean {
       if (!networkId || !nick) return false;
-      // A nick already marked goes out as the server stores it: its row is
-      // matched without the network's casemapping, so `bridge{m}` would miss
-      // the mark on `Bridge[m]` and leave it standing, or add a second one.
+      // A nick already marked goes out as the server stores it, so the write
+      // names the row this client is showing.
       return socketSend({
         type: 'set-relay-bot',
         networkId,

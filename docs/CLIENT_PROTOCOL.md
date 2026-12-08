@@ -473,8 +473,10 @@ the built-in formats) and `source` (#1620) a fixed source label, `''` when
 there is none. Show `source` where you show a source the envelope carried, for
 a line whose envelope carried none; in a chain, the innermost hop that has
 either wins. `relay-bot-updated` carries `{ networkId, nick, marked, pattern,
-source }`. On `set-relay-bot`, leaving `source` out keeps the stored one, `''`
-clears it, and it is cut to 64 characters.
+source }`. On `set-relay-bot`, leaving `pattern` or `source` out keeps
+the stored one and `''` resets it; `source` is cut to 64 characters. The nick
+is matched to an existing mark by the network's casemapping, and the answer
+names it as stored.
 
 Offline networks appear with `state:'disconnected'`, `channels:[]`,
 `peerPresence:{}`. `userMetadata` (#607) is every nick's IRCv3 metadata the

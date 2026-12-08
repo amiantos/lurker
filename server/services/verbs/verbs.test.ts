@@ -664,6 +664,13 @@ describe('set_relay_bot', () => {
     expect(cleared).toMatchObject({ marked: true, source: '' });
     expect(stored()?.source).toBe('');
 
+    // Nor does setting a source alone touch the template.
+    callVerb('set_relay_bot', rwCtx(owner.id), { ...base, pattern: '<{nick}> {message}' });
+    expect(callVerb('set_relay_bot', rwCtx(owner.id), { ...base, source: 'tg' })).toMatchObject({
+      pattern: '<{nick}> {message}',
+      source: 'tg',
+    });
+
     // Unmarking drops the row, source with it.
     callVerb('set_relay_bot', rwCtx(owner.id), { ...base, source: 'WEB' });
     expect(callVerb('set_relay_bot', rwCtx(owner.id), { ...base, marked: false })).toMatchObject({
@@ -701,6 +708,34 @@ describe('set_relay_bot', () => {
       pattern: 'x',
     });
     expect(out).toMatchObject({ nick: 'CamelBot', marked: true, pattern: 'x' });
+  });
+
+  // The row is found as the network folds the nick, not by ASCII case alone.
+  it('matches a mark by the network’s casemapping', async () => {
+    const { getRelayBot } = await import('../../db/relayBots.js');
+    const { refoldNetworkBuffers } = await import('../../db/refoldBuffers.js');
+    const rfc = createNetwork(owner.id, {
+      name: 'rfcnet',
+      host: 'h',
+      port: 6697,
+      tls: true,
+      nick: 'me',
+    })!;
+    const base = { networkId: rfc.id, marked: true };
+    const stored = (nick: string) => getRelayBot({ userId: owner.id, networkId: rfc.id, nick });
+    callVerb('set_relay_bot', rwCtx(owner.id), { ...base, nick: 'Fold[m]', pattern: 'x' });
+    // Until the network says how it folds, the other spelling is another nick.
+    expect(stored('fold{m}')).toBeNull();
+    refoldNetworkBuffers(owner.id, rfc.id, 'rfc1459');
+
+    // A re-mark under the other spelling lands on the same row.
+    expect(
+      callVerb('set_relay_bot', rwCtx(owner.id), { ...base, nick: 'fold{m}', source: 'WEB' }),
+    ).toMatchObject({ nick: 'Fold[m]', pattern: 'x', source: 'WEB' });
+    expect(stored('FOLD{M}')?.nick).toBe('Fold[m]');
+    // And an unmark removes it.
+    callVerb('set_relay_bot', rwCtx(owner.id), { ...base, nick: 'fold{m}', marked: false });
+    expect(stored('Fold[m]')).toBeNull();
   });
 
   it('throws unknown_network for a network the caller does not own', () => {
