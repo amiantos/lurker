@@ -37,11 +37,12 @@ export function markedUp(
   // password, and `identify *Hunter_2*` must arrive as typed. A service is
   // also addressed as `nick@server` (`Q@CServe.quakenet.org`), and a bouncer's
   // own modules as `*status`.
-  const channels = channelReadings(target);
-  if (!channels.length) {
-    const nick = target.split('@', 1)[0];
-    if (isServicesNick(nick) || target.startsWith('*')) return text;
+  // ⚠ Any recipient of a list (`NickServ,bob`) is enough.
+  for (const one of target.split(',')) {
+    if (channelReadings(one).length) continue;
+    if (isServicesNick(one.split('@', 1)[0]) || one.startsWith('*')) return text;
   }
+  const channels = channelReadings(target);
   if (level === 'spoiler') return outgoingMarkup(text, level);
   // The nicks a message here may name are not markup: `_bob_: hi`. A
   // STATUSMSG target (`@#chan`) is the channel, to some of it.

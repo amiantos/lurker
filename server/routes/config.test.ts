@@ -43,6 +43,15 @@ describe('GET /api/config', () => {
   });
 });
 
+// A client leaves `||spoiler||` for the server to hide only when it says it will
+// (#1610): a server before 2.9.0 ignores `markup` and would send it in the clear.
+describe('the markup flag', () => {
+  it('is on: this server reads markup on a send', async () => {
+    const res = await createAnonAgent(app).get('/api/config');
+    expect(res.body.features.markup).toBe(true);
+  });
+});
+
 describe('the bouncer flag', () => {
   // The pane is hidden without it; the port it would name stays behind auth.
   it('follows LURKER_BOUNCER_ENABLED, and is off in the hosted edition', async () => {

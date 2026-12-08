@@ -59,6 +59,8 @@ behind them, and the endpoints aren't mounted, so a toggle would do nothing.
 `linkPreviews` gates `chat.inline_media.enabled`, `chat.link_previews.enabled`,
 and the `/api/link-preview/*` endpoints. `dcc` says the instance runs DCC at all;
 each account also needs an admin's grant, which `GET /api/dcc/config` reports.
+`markup` (2.9.0) is not an operator's switch: it says the server reads `markup`
+on a send (§ Sending), which an older one ignores.
 
 Node edition disables `/api/api-tokens` and `/uploads/*` static serving;
 standalone has no `/api/node/*`. OAuth (§3.2) and `/mcp` work in both, but in
@@ -945,9 +947,11 @@ codes. Each level includes the one before:
 | `all`      | also `$b` `$i` `$u` `$s` `$m` toggles, `$r` reset, `$c4` `$c4,9` `$cred` `$c` colour            |
 
 Without the field, or with a value the server does not know, `text` goes out
-exactly as sent, which is what an older server does with every send. So a
-client that sends `markup` must send the text as typed and not rewrite it
-first; a client that rewrites spoilers itself sends no `markup`. Send `spoiler`
+exactly as sent, which is what a server before 2.9.0 does with every send. So
+check `features.markup` in `GET /api/config` first: where it is missing, hide
+`||spoiler||` yourself as before and send no `markup`, or the server sends the
+secret in the clear. Where it is on, send the text as typed and do not rewrite
+it first. Send `spoiler`
 for an ordinary message, the user's `input.auto_format` setting (`markdown` or
 `all`) when it is not `off`, `all` for `/format` and `spoiler` for `/plain`.
 The server leaves URLs, quoted lines (`> …`) and the nicks in the channel

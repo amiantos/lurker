@@ -239,7 +239,7 @@ describe('live events on a detached buffer', () => {
   it('primes a reply the open thread panel draws', async () => {
     const ws = await openSocket();
     channel(true);
-    useConfigStore().features = { linkPreviews: true, bouncer: false, dcc: false };
+    useConfigStore().features = { linkPreviews: true, bouncer: false, dcc: false, markup: false };
     useSettingsStore().values['chat.inline_media.enabled'] = true;
     useThreadsStore().view = {
       bufferId: 9,

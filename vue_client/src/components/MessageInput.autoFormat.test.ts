@@ -14,6 +14,7 @@ import { useNetworksStore } from '../stores/networks.js';
 import { useBuffersStore } from '../stores/buffers.js';
 import { useRecentBuffersStore } from '../stores/recentBuffers.js';
 import { useSettingsStore } from '../stores/settings.js';
+import { useConfigStore } from '../stores/config.js';
 import { socketSendWithAck } from '../composables/useSocket.js';
 import MessageInput from './MessageInput.vue';
 
@@ -41,6 +42,8 @@ function seed() {
   } as never;
   networks.activeKey = '7::#chan';
   useRecentBuffersStore().keys = ['7::#chan'];
+  // A server that reads `markup` (#1610); without it the composer rewrites the text itself.
+  useConfigStore().features.markup = true;
 }
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -113,6 +116,15 @@ describe('typed formatting in the composer', () => {
   it('/plain asks for spoilers alone, whatever the setting', async () => {
     autoFormat('all');
     expect(await send('/plain *a* $bb$b')).toMatchObject({ text: '*a* $bb$b', markup: 'spoiler' });
+  });
+
+  // An older server ignores `markup` and would send `||secret||` in the clear.
+  it('rewrites the text itself for a server that does not read markup', async () => {
+    useConfigStore().features.markup = false;
+    autoFormat('markdown');
+    const frame = await send('*a* ||secret||');
+    expect(frame?.text).toBe('\x1Da\x1D \x0314,14secret\x03');
+    expect(frame).not.toHaveProperty('markup');
   });
 
   // The split gate measures what the server will send, not what was typed:

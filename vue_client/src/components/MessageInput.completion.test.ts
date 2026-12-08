@@ -64,6 +64,8 @@ const CHANNELS = ['#apple', '#mango', '#zebra'];
 const MEMBERS = ['alice', 'alexis', 'bob', 'mallory', 'me'];
 
 function seedStores(activeTarget = '#zebra', recent: string[] = []) {
+  // A server that reads `markup` (#1610); without it the composer rewrites the text itself.
+  useConfigStore().features.markup = true;
   const networks = useNetworksStore();
   const buffers = useBuffersStore();
   const recentBuffers = useRecentBuffersStore();

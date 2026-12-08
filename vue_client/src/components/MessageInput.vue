@@ -711,6 +711,16 @@ function shrugBody(text: string): string {
 function chatBody(text: string, level: MarkupLevel = markupLevel.value): string {
   return outgoingMarkup(text, level, level === 'spoiler' ? [] : activeLiterals());
 }
+// The `text` and `markup` of a chat send's frame: the typed text and the ask.
+// ⚠ A server that does not advertise `features.markup` ignores the field and
+// would send `||secret||` in the clear, so for one of those (a rollback under a
+// cached client) the text is rewritten here, as it always used to be.
+function asked(
+  text: string,
+  level: MarkupLevel = markupLevel.value,
+): { text: string; markup?: MarkupLevel } {
+  return config.features.markup ? { text, markup: level } : { text: chatBody(text, level) };
+}
 // What an ordinary chat send asks the server to read: `||spoiler||` always, and typed formatting
 // as input.auto_format says. /format asks for everything, /plain for spoilers alone.
 const markupLevel = computed(() => autoMarkupLevel(settings.effective('input.auto_format')));
@@ -3183,8 +3193,7 @@ async function submit() {
     type: 'send',
     networkId,
     target,
-    text: wireText,
-    markup: markupLevel.value,
+    ...asked(wireText),
     ...(taken ? { replyTo: taken.reply.messageId } : {}),
   });
   if (!pending) {
@@ -4859,8 +4868,7 @@ function handleCommand(
           type: 'action',
           networkId,
           target,
-          text: argLine,
-          markup: markupLevel.value,
+          ...asked(argLine),
           ...(taken ? { replyTo: taken.reply.messageId } : {}),
         },
         argLine,
@@ -4915,15 +4923,11 @@ function handleCommand(
       const channel = statusmsgChannel(who, networks.states[networkId]?.modeSpec?.statusmsg ?? '');
       if (body) {
         if (
-          !ackedSend(
-            { type: 'send', networkId, target: who, text: body, markup: markupLevel.value },
-            body,
-            {
-              networkId,
-              target,
-              line,
-            },
-          )
+          !ackedSend({ type: 'send', networkId, target: who, ...asked(body) }, body, {
+            networkId,
+            target,
+            line,
+          })
         )
           return false;
         buffers.activate(networkId, channel ?? who);
@@ -5560,15 +5564,11 @@ function handleCommand(
         localInfo(networkId, target, 'usage: /notice <target> <text>');
         return true;
       }
-      return ackedSend(
-        { type: 'notice', networkId, target: who, text: body, markup: markupLevel.value },
-        body,
-        {
-          networkId,
-          target,
-          line,
-        },
-      );
+      return ackedSend({ type: 'notice', networkId, target: who, ...asked(body) }, body, {
+        networkId,
+        target,
+        line,
+      });
     }
     case 'slap': {
       // mIRC's classic: a CTCP ACTION with the canonical trout line, so it rides
@@ -5598,15 +5598,11 @@ function handleCommand(
         return true;
       }
       if (!argLine) return true;
-      return ackedSend(
-        { type: 'send', networkId, target, text: argLine, markup: markupLevel.value },
-        argLine,
-        {
-          networkId,
-          target,
-          line,
-        },
-      );
+      return ackedSend({ type: 'send', networkId, target, ...asked(argLine) }, argLine, {
+        networkId,
+        target,
+        line,
+      });
     }
     case 'format':
     case 'f':
@@ -5625,8 +5621,7 @@ function handleCommand(
           type: 'send',
           networkId,
           target,
-          text: argLine,
-          markup: verb === 'plain' ? 'spoiler' : 'all',
+          ...asked(argLine, verb === 'plain' ? 'spoiler' : 'all'),
           ...(taken ? { replyTo: taken.reply.messageId } : {}),
         },
         argLine,
@@ -5644,15 +5639,11 @@ function handleCommand(
         return true;
       }
       const shrugText = shrugBody(argLine);
-      return ackedSend(
-        { type: 'send', networkId, target, text: shrugText, markup: markupLevel.value },
-        shrugText,
-        {
-          networkId,
-          target,
-          line,
-        },
-      );
+      return ackedSend({ type: 'send', networkId, target, ...asked(shrugText) }, shrugText, {
+        networkId,
+        target,
+        line,
+      });
     }
     // Info/query commands. These already function via the raw fallback now that
     // unhandled server numerics surface in the server buffer (#269) — listing

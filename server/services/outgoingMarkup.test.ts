@@ -118,7 +118,7 @@ describe('markup on a send', () => {
   );
 
   // A service is also addressed as nick@server, and a bouncer's modules as *name.
-  it.each(['Q@CServe.quakenet.org', 'x@channels.undernet.org', '*status'])(
+  it.each(['Q@CServe.quakenet.org', 'x@channels.undernet.org', '*status', 'bob,NickServ'])(
     'never rewrites what goes to %s',
     async (target) => {
       const text = 'AUTH user _hunter2_ pa$board_';

@@ -18,7 +18,9 @@ const md = (text: string) => applyFormatMarkup(text, 'markdown');
 // Halloy's encoder tests (data/src/message/formatting/encode.rs, `internal_format`),
 // carried over. Where Lurker differs on purpose the case says how: `__x__`
 // underlines (Discord's dialect), colours are written as two digits, `<url>`
-// keeps its brackets, and `||spoiler||` belongs to applySpoilerMarkup.
+// keeps its brackets, and `||spoiler||` belongs to applySpoilerMarkup. Every
+// case of theirs is here but the ones for encodings Lurker does not have (one
+// markdown feature at a time).
 describe('applyFormatMarkup — Halloy’s cases', () => {
   it.each([
     ['_hello_', `${I}hello${I}`],
@@ -39,17 +41,27 @@ describe('applyFormatMarkup — Halloy’s cases', () => {
     ['<sebbu>', '<sebbu>'],
     ['<Cthon98> ********* see!', '<Cthon98> ********* see!'],
     [
-      'test escaping with *zero* \\*one\\* \\\\*two\\\\* backslashes',
-      `test escaping with ${I}zero${I} *one* \\*two\\* backslashes`,
+      'test escaping with *zero* \\*one\\* \\\\*two\\\\* \\\\\\*three\\\\\\* \\\\\\\\*four\\\\\\\\* backslashes',
+      `test escaping with ${I}zero${I} *one* \\*two\\* \\\\*three\\\\* \\\\\\*four\\\\\\* backslashes`,
     ],
     [
       'nicknames like \\, \\\\, \\\\\\ and \\\\\\\\ contain backslashes',
       'nicknames like \\, \\\\, \\\\\\ and \\\\\\\\ contain backslashes',
     ],
-    ['``foo`bar``', `${M}foo\`bar${M}`],
-    ['`` \\` `` wraps code', `${M}\\\`${M} wraps code`],
+    [
+      'Use `` \\` `` to wrap code, but only strip spaces if on` both` sides.',
+      `Use ${M}\\\`${M} to wrap code, but only strip spaces if on${M} both${M} sides.`,
+    ],
+    [
+      '``foo`bar``, ` foo `` bar `, `foo\\`bar`',
+      `${M}foo\`bar${M}, ${M}foo \`\` bar${M}, ${M}foo\\${M}bar\``,
+    ],
+    ['`foo``bar`` ```bar``', `\`foo${M}bar${M} \`\`\`bar\`\``],
     // The URL is never read, bracketed or bare. Halloy drops the brackets.
     ['<https://example.org/_with_underscores>', '<https://example.org/_with_underscores>'],
+    ['< <https://example.org/_with_underscores> >', '< <https://example.org/_with_underscores> >'],
+    // `<` is not markup here, so there is nothing for the backslash to escape.
+    ['\\<https://spec.commonmark.org/dingus/>', '\\<https://spec.commonmark.org/dingus/>'],
     ['`<https://in.code.org/>`', `${M}<https://in.code.org/>${M}`],
     [
       '$c1,0black on white $c2now blue on white$r$b BOLD $i BOLD AND ITALIC$r $ccode yo',
@@ -134,6 +146,14 @@ describe('applyFormatMarkup — markdown', () => {
   it('reads emphasis that ends on a URL, punctuation after it or not', () => {
     expect(md('*see https://x.org*.')).toBe(`${I}see https://x.org${I}.`);
     expect(md('(**https://x.org**)')).toBe(`(${B}https://x.org${B})`);
+  });
+
+  it('never reads a run in angle brackets', () => {
+    expect(all('<_bob_> said *hi* to <nick_> and <$b>')).toBe(
+      `<_bob_> said ${I}hi${I} to <nick_> and <$b>`,
+    );
+    // With a space in it, it is two comparisons, not a bracket.
+    expect(md('a < *b* > c')).toBe(`a < ${I}b${I} > c`);
   });
 
   it('never reads a quoted line', () => {
@@ -227,6 +247,15 @@ describe('applyFormatMarkup — with the spoiler pass after it', () => {
   it('leaves spoilers to it', () => {
     expect(wire('*a* ||b||')).toBe(`${I}a${I} ${C}14,14b${C}`);
     expect(wire('exit \\|| 1 \\|| 2')).toBe('exit || 1 || 2');
+  });
+
+  // \x0F or a colour inside the grey-on-grey run would end it mid-secret.
+  it('never lets a token show the rest of a spoiler', () => {
+    expect(wire('||secret $r still secret||')).toBe(`${C}14,14secret  still secret${C}`);
+    expect(wire('||a $c4 b $c c||')).toBe(`${C}14,14a  b  c${C}`);
+    expect(wire('$b||a $r b||')).toBe(`${B}${C}14,14a ${B} b${C}`);
+    // Outside one they are what they were.
+    expect(wire('||a|| $r b')).toBe(`${C}14,14a${C} ${R} b`);
   });
 
   it('keeps a `||` in code out of it', () => {

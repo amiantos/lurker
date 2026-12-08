@@ -9,6 +9,7 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
+import { useConfigStore } from '../stores/config.js';
 import { useNetworksStore } from '../stores/networks.js';
 import { useBuffersStore } from '../stores/buffers.js';
 import { useRecentBuffersStore } from '../stores/recentBuffers.js';
@@ -34,6 +35,8 @@ vi.mock('../api.js', () => ({
 let mounted: VueWrapper[] = [];
 
 function seed(aliases: Alias[]) {
+  // A server that reads `markup` (#1610); without it the composer rewrites the text itself.
+  useConfigStore().features.markup = true;
   const networks = useNetworksStore();
   const buffers = useBuffersStore();
   networks.networks = [{ id: 7, name: 'testnet' }] as never;

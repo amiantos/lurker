@@ -70,6 +70,7 @@ import { CircleArrowUpIcon, LoaderCircleIcon } from '@lucide/vue';
 import { threadKey, useThreadsStore } from '../stores/threads.js';
 import { useBuffersStore } from '../stores/buffers.js';
 import { useNetworksStore } from '../stores/networks.js';
+import { useConfigStore } from '../stores/config.js';
 import { useSettingsStore } from '../stores/settings.js';
 import { useToastsStore } from '../stores/toasts.js';
 import { useUploadsStore } from '../stores/uploads.js';
@@ -85,6 +86,7 @@ const threads = useThreadsStore();
 const buffers = useBuffersStore();
 const networks = useNetworksStore();
 const settings = useSettingsStore();
+const config = useConfigStore();
 const toasts = useToastsStore();
 const uploads = useUploadsStore();
 
@@ -365,8 +367,8 @@ async function submit(): Promise<void> {
     type: 'send',
     networkId: v.networkId,
     target: buf.target,
-    text: addressed,
-    markup,
+    // An older server ignores `markup`: send it the text already rewritten.
+    ...(config.features.markup ? { text: addressed, markup } : { text: wire }),
     replyTo: target.messageId,
   });
   if (!sent) {

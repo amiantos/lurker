@@ -8,6 +8,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
+import { useConfigStore } from '../stores/config.js';
 import ThreadComposer from './ThreadComposer.vue';
 import { useNetworksStore } from '../stores/networks.js';
 import { useBuffersStore } from '../stores/buffers.js';
@@ -42,6 +43,8 @@ function line(id: number, over: Record<string, unknown> = {}): ThreadMessage {
 }
 
 function seed(target = '#chan', root: ThreadMessage | null = line(1)) {
+  // A server that reads `markup` (#1610); without it the composer rewrites the text itself.
+  useConfigStore().features.markup = true;
   const networks = useNetworksStore();
   const buffers = useBuffersStore();
   networks.networks = [{ id: 1, name: 'testnet' }] as never;

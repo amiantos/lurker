@@ -20,7 +20,8 @@
 //     tighter still: joined to a word by punctuation (`__init__.py`) or with
 //     punctuation on both sides (`^_^`), it is text.
 //   - A delimiter with no partner on the same line is text.
-//   - A URL is never read, and neither is anything in `literals` (the nicks in
+//   - A URL is never read, nor a run in angle brackets (`<nick_>`), and
+//     neither is anything in `literals` (the nicks in
 //     the channel) or a nick addressed at the start of the line: `_bob_: hi`
 //     must not italicise bob.
 //   - A quoted line (`> …`) is never read: those are someone else's words.
@@ -29,7 +30,8 @@
 //     else is itself text, so a nick like `\o/` needs no care.
 //
 // A spoiler is a colour on the wire, so a `$c` colour ends where a spoiler
-// does: `$c4 red ||x|| not red`.
+// does (`$c4 red ||x|| not red`), and inside one `$c` is dropped and `$r` ends
+// the styles only: either would otherwise show the rest of the secret.
 //
 // ⚠ `||spoiler||` is not read here. applySpoilerMarkup owns it and runs AFTER
 // this pass (see outgoingMarkup); a `||` inside `code` is handed to it escaped.
@@ -133,7 +135,7 @@ type Item =
   | { kind: 'text'; s: string }
   | { kind: 'code'; s: string }
   | { kind: 'toggle'; style: Style }
-  | { kind: 'reset' }
+  | { kind: 'reset'; stylesOnly: boolean }
   | { kind: 'color'; fg: string | null; bg: string | null }
   | Delim;
 
@@ -151,6 +153,28 @@ function tokenize(s: string, tokens: boolean, literals: readonly string[]): Item
     // stay outside.
     guard(m.index, m.index + m[0].replace(/[*_~]+[.,;:!?)\]]*$/, '').length);
   }
+  // IRC writes a speaker as `<nick>`, and a pasted log line is full of them.
+  // Halloy leaves anything in angle brackets alone; so does this, for a run
+  // with no space in it.
+  for (const m of s.matchAll(/<[^\s<>]+>/g)) guard(m.index, m.index + m[0].length);
+  // ⚠ Where the line's spoilers are, as applySpoilerMarkup will pair them
+  // afterwards. A spoiler is a colour, so a reset or a colour written inside
+  // one would end it and show the rest of the secret to the whole channel.
+  const hidden: [number, number][] = [];
+  let spoilerOpen = -1;
+  for (let k = 0; k < s.length - 1; k++) {
+    if (s[k] === '\\' && s[k + 1] === '|' && s[k + 2] === '|') {
+      k += 2;
+    } else if (s[k] === '|' && s[k + 1] === '|') {
+      if (spoilerOpen === -1) spoilerOpen = k + 2;
+      else {
+        hidden.push([spoilerOpen, k]);
+        spoilerOpen = -1;
+      }
+      k += 1;
+    }
+  }
+  const inSpoiler = (at: number): boolean => hidden.some(([from, to]) => at >= from && at < to);
   // An address at the start of the line (`_bob_: hi`) is a nick whoever it is:
   // the member list does not hold someone who just left, and a reply puts
   // their nick there without being asked.
@@ -226,13 +250,17 @@ function tokenize(s: string, tokens: boolean, literals: readonly string[]): Item
         items.push({ kind: 'toggle', style: TOGGLE_TOKENS[t] });
         i += 2;
       } else if (t === 'r') {
-        items.push({ kind: 'reset' });
+        // Inside a spoiler it ends the styles and leaves the colour be.
+        items.push({ kind: 'reset', stylesOnly: inSpoiler(i) });
         i += 2;
       } else if (t === 'c') {
         // `$c` alone ends the colour.
         const fg = color(i + 2);
         const bg = fg && s[fg.end] === ',' ? color(fg.end + 1) : null;
-        items.push({ kind: 'color', fg: fg?.digits ?? null, bg: bg?.digits ?? null });
+        // Inside a spoiler a colour is read and dropped: it cannot be both.
+        if (!inSpoiler(i)) {
+          items.push({ kind: 'color', fg: fg?.digits ?? null, bg: bg?.digits ?? null });
+        }
         i = bg ? bg.end : fg ? fg.end : i + 2;
       } else {
         text('$');
@@ -438,8 +466,9 @@ function render(items: readonly Item[]): string {
         out += CODE[item.style];
         break;
       case 'reset':
+        if (item.stylesOnly) for (const style of on) out += CODE[style];
+        else out += RESET;
         on.clear();
-        out += RESET;
         break;
       case 'delim':
         for (const p of item.closes) close(p);
