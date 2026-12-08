@@ -126,6 +126,52 @@ describe('BufferList folding', () => {
     expect(rows()[2]).toBe('beta:');
   });
 
+  // Dragging a network's header reorders the networks (#1629).
+  describe('dragging a header', () => {
+    const list = () =>
+      wrapper!.findAllComponents({ name: 'draggable' }).find((d) => d.classes('networks'))!;
+    const drop = async (order: number[]) => {
+      const rows = list().props('list') as { id: number }[];
+      list().vm.$emit('start');
+      rows.splice(0, rows.length, ...order.map((id) => rows.find((r) => r.id === id)!));
+      list().vm.$emit('end');
+      await nextTick();
+      await nextTick();
+    };
+    const names = () => rows().map((r) => r.split(':')[0]);
+
+    it('sends the new order, and keeps it while the answer is on its way', async () => {
+      const networks = useNetworksStore();
+      const reorder = vi.fn<(ids: number[]) => Promise<void>>(() => new Promise(() => {}));
+      networks.reorder = reorder as never;
+      await drop([3, 1, 2]);
+      expect(reorder.mock.calls).toEqual([[[3, 1, 2]]]);
+      expect(names()).toEqual(['LURKER', 'gamma', 'alpha', 'beta']);
+    });
+
+    it('sends nothing for a header dropped where it was', async () => {
+      const reorder = vi.fn<(ids: number[]) => Promise<void>>(async () => {});
+      useNetworksStore().reorder = reorder as never;
+      await drop([1, 2, 3]);
+      expect(reorder).not.toHaveBeenCalled();
+    });
+
+    it('goes back to the store’s order when the server refuses', async () => {
+      useNetworksStore().reorder = (async () => {
+        throw new Error('409');
+      }) as never;
+      await drop([2, 1, 3]);
+      expect(names()).toEqual(['LURKER', 'alpha', 'beta', 'gamma']);
+    });
+
+    it('follows the store: a network added, one gone', async () => {
+      const networks = useNetworksStore();
+      networks.networks = [...networks.networks.slice(1), { id: 4, name: 'delta' }] as never;
+      await nextTick();
+      expect(names()).toEqual(['LURKER', 'beta', 'gamma', 'delta']);
+    });
+  });
+
   it('lists the one buffer you go into, and nothing more', async () => {
     useBuffersStore().buffers['2::#b1']!.unread = 3;
     await nextTick();
