@@ -123,6 +123,11 @@ describe('DesktopChat — thread panel', () => {
     expect(bell.classes()).not.toContain('highlighted');
     expect(bell.attributes('title')).toBe('Activity');
 
+    // An unread DM is not a row in the feed.
+    useBuffersStore().ensure(1, 'bob', 11).highlighted = 3;
+    await w.vm.$nextTick();
+    expect(bell.classes()).not.toContain('highlighted');
+
     useBuffersStore().ensure(1, '#elsewhere', 10).highlighted = 2;
     await w.vm.$nextTick();
     expect(bell.classes()).toContain('highlighted');

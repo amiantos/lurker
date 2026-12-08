@@ -53,11 +53,15 @@ export function useHighlightChip(): HighlightChip {
   // and on a phone the list is the whole screen. Not under the `off` gate:
   // that mode turns the counts down and keeps row colour as the cue, and this
   // is that colour.
+  //
+  // Channels only, unlike the chip: the bell is lit for what its feed lists,
+  // and an unread DM is not a row there.
   const label = computed(() => unreadLabel(count.value));
-  const waiting = computed(() => count.value > 0);
+  const inFeed = computed(() => buffers.channelHighlights);
+  const waiting = computed(() => inFeed.value > 0);
   const activityTitle = computed(() =>
     waiting.value
-      ? `Activity — ${label.value} highlight${count.value === 1 ? '' : 's'}`
+      ? `Activity — ${unreadLabel(inFeed.value)} highlight${inFeed.value === 1 ? '' : 's'}`
       : 'Activity',
   );
   return { count, label, show, waiting, activityTitle };
