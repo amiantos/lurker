@@ -20,6 +20,9 @@ import { stripFormatting, rawIndexForVisibleOffset } from './textMatch.js';
 /** Which captured value a compiled group holds, in left-to-right order. */
 type Slot = 'source' | 'nick' | 'message';
 
+/** The longest fixed source label a mark stores (#1620). */
+export const RELAY_SOURCE_MAX = 64;
+
 /** A relay-bot mark, as far as parsing goes. */
 export interface RelayMark {
   /** Custom envelope template; empty means the built-in formats. */

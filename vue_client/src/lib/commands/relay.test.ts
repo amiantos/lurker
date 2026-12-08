@@ -88,10 +88,40 @@ describe('parseRelayCommand', () => {
       });
     });
 
-    it('errors with no label, and on an option it does not have', () => {
+    it('errors with no label', () => {
       expect(parseRelayCommand('add webbot -source')).toMatchObject({ kind: 'error' });
       expect(parseRelayCommand('add -source')).toMatchObject({ kind: 'error' });
-      expect(parseRelayCommand('add -sauce WEB webbot')).toMatchObject({ kind: 'error' });
+      expect(parseRelayCommand('add -source WEB')).toMatchObject({ kind: 'error' });
+    });
+
+    // A forgotten label must not swallow the pattern's first word.
+    it('errors when the label is a piece of the pattern', () => {
+      for (const line of [
+        'add webbot -source <{nick}> {message}',
+        'add -source {nick}: {message}',
+        'add webbot -source "Web Chat <{nick}> {message}',
+      ]) {
+        expect(parseRelayCommand(line)).toMatchObject({ kind: 'error' });
+      }
+    });
+
+    it('errors on a label longer than the server stores', () => {
+      expect(parseRelayCommand(`add webbot -source ${'x'.repeat(64)}`)).toMatchObject({
+        kind: 'add',
+      });
+      expect(parseRelayCommand(`add webbot -source ${'x'.repeat(65)}`)).toMatchObject({
+        kind: 'error',
+      });
+    });
+
+    // A chained hop is named by the bot's text, which can open with a dash.
+    it('still takes a name that opens with a dash', () => {
+      expect(parseRelayCommand('add -Bridge- <{nick}> {message}')).toEqual({
+        kind: 'add',
+        nick: '-Bridge-',
+        pattern: '<{nick}> {message}',
+        source: '',
+      });
     });
   });
 

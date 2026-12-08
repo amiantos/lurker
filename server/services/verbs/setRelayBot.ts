@@ -5,6 +5,7 @@ import { registerVerb } from '../verbRegistry.js';
 import ircManager from '../ircManager.js';
 import { fanOutToUser } from '../wsHub.js';
 import { capText } from '../../utils/capText.js';
+import { RELAY_SOURCE_MAX } from '../../../shared/parseRelay.js';
 
 /** Authenticated caller context passed to every verb handler. */
 interface VerbContext {
@@ -33,7 +34,7 @@ registerVerb({
         type: 'string',
         description:
           'Optional fixed source label (e.g. "WEB") for a bot whose envelope names none. Empty string clears it; omit it to keep the stored one.',
-        maxLength: 64,
+        maxLength: RELAY_SOURCE_MAX,
       },
     },
     required: ['networkId', 'nick', 'marked'],
@@ -50,7 +51,8 @@ registerVerb({
     const pattern = capText(rawPattern, 512);
     // Absent is not empty: a client that predates the field re-marks without
     // it, and that must not wipe a source set from one that has it.
-    const source = typeof input.source === 'string' ? capText(input.source, 64) : undefined;
+    const source =
+      typeof input.source === 'string' ? capText(input.source, RELAY_SOURCE_MAX) : undefined;
     const saved = ircManager.setRelayBot(ctx.userId, networkId, nick, marked, pattern, source);
     const result = {
       networkId,
