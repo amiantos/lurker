@@ -228,21 +228,24 @@ describe('BufferList folding', () => {
   it('sorts nothing when a buffer only gains unread lines, or you change buffer', async () => {
     await nextTick();
     const compare = vi.spyOn(String.prototype, 'localeCompare');
-    const buffers = useBuffersStore();
-    buffers.buffers['1::#a1']!.unread = 3;
-    await nextTick();
-    buffers.buffers['3::#c2']!.highlighted = 1;
-    await nextTick();
-    useNetworksStore().activeKey = '3::#c1';
-    await nextTick();
-    expect(rows()).toEqual(['LURKER:', 'alpha: #a1 #a2', 'beta:', 'gamma: #c1 #c2']);
-    expect(compare).not.toHaveBeenCalled();
-    // A buffer opening is a change of order, and does sort.
-    buffers.buffers['1::#a0'] = { ...buffers.buffers['1::#a1']!, target: '#a0' } as never;
-    await nextTick();
-    expect(rows()[1]).toBe('alpha: #a0 #a1 #a2');
-    expect(compare).toHaveBeenCalled();
-    compare.mockRestore();
+    try {
+      const buffers = useBuffersStore();
+      buffers.buffers['1::#a1']!.unread = 3;
+      await nextTick();
+      buffers.buffers['3::#c2']!.highlighted = 1;
+      await nextTick();
+      useNetworksStore().activeKey = '3::#c1';
+      await nextTick();
+      expect(rows()).toEqual(['LURKER:', 'alpha: #a1 #a2', 'beta:', 'gamma: #c1 #c2']);
+      expect(compare).not.toHaveBeenCalled();
+      // A buffer opening is a change of order, and does sort.
+      buffers.buffers['1::#a0'] = { ...buffers.buffers['1::#a1']!, target: '#a0' } as never;
+      await nextTick();
+      expect(rows()[1]).toBe('alpha: #a0 #a1 #a2');
+      expect(compare).toHaveBeenCalled();
+    } finally {
+      compare.mockRestore();
+    }
   });
 
   it('lists the one buffer you go into, and nothing more', async () => {

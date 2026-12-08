@@ -21,9 +21,13 @@ import { useFavoritesStore } from '../src/stores/favorites.js';
 import { useCategoriesStore } from '../src/stores/categories.js';
 
 const q = new URLSearchParams(location.search);
-const NETS = Number(q.get('nets') ?? 6);
-const ROWS = Number(q.get('rows') ?? 60);
-const SECS = Number(q.get('secs') ?? 4);
+const num = (name: string, fallback: number, min: number) => {
+  const n = Number(q.get(name) || fallback);
+  return Number.isFinite(n) ? Math.max(min, Math.floor(n)) : fallback;
+};
+const NETS = num('nets', 6, 1);
+const ROWS = num('rows', 60, 4);
+const SECS = num('secs', 4, 1);
 const LABEL = q.get('label') ?? 'unlabelled';
 const VARIANT = q.get('variant') ?? 'base';
 const out = document.getElementById('out')!;
@@ -104,16 +108,29 @@ function seed(): void {
   networks.networks = nets as never;
   networks.states = states as never;
   usePinsStore().byNetwork = pins;
+  // Row `i` of network `n`, wrapped to the size of the list asked for: a
+  // small one still gets its favorites and categories.
   const entry = (n: number, i: number) => {
-    const target = Object.values(buffers.buffers).filter((b) => b.networkId === n)[i].target;
-    return { networkId: n, target, bufferId: ids.get(`${n}::${target}`)! };
+    const net = ((n - 1) % NETS) + 1;
+    const rows = Object.values(buffers.buffers).filter((b) => b.networkId === net);
+    const target = rows[1 + (i % (rows.length - 1))].target;
+    return { networkId: net, target, bufferId: ids.get(`${net}::${target}`)! };
   };
-  useFavoritesStore().apply([entry(1, 10), entry(1, 12), entry(2, 8), entry(2, 9)]);
+  // One home each: a row picked twice is filed once.
+  const taken = new Set<number>();
+  const fresh = (entries: ReturnType<typeof entry>[]) =>
+    entries.filter((e) => !taken.has(e.bufferId) && !!taken.add(e.bufferId));
+  useFavoritesStore().apply(fresh([entry(1, 10), entry(1, 12), entry(2, 8), entry(2, 9)]));
   useCategoriesStore().apply([
-    { id: 1, name: 'Work', collapsed: false, buffers: [entry(1, 20), entry(2, 21), entry(3, 22)] },
-    { id: 2, name: 'Play', collapsed: false, buffers: [entry(1, 30), entry(3, 31)] },
+    {
+      id: 1,
+      name: 'Work',
+      collapsed: false,
+      buffers: fresh([entry(1, 20), entry(2, 21), entry(3, 22)]),
+    },
+    { id: 2, name: 'Play', collapsed: false, buffers: fresh([entry(1, 30), entry(3, 31)]) },
   ]);
-  networks.activeKey = keys[5];
+  networks.activeKey = keys[Math.min(5, keys.length - 1)];
   buffers.activate = ((networkId: number, target: string) => {
     networks.activeKey = `${networkId}::${target}`;
   }) as never;
@@ -124,19 +141,23 @@ function seed(): void {
 // Drop every style rule whose selector uses :has(), to see what they cost.
 function dropHasRules(): number {
   let dropped = 0;
-  for (const sheet of document.styleSheets) {
-    let rules: CSSRuleList;
-    try {
-      rules = sheet.cssRules;
-    } catch {
-      continue;
-    }
-    for (let i = rules.length - 1; i >= 0; i--) {
-      const rule = rules[i];
+  // Into @media and the like too: the build wraps every :hover rule in one.
+  const sweep = (owner: { cssRules: CSSRuleList; deleteRule(i: number): void }) => {
+    for (let i = owner.cssRules.length - 1; i >= 0; i--) {
+      const rule = owner.cssRules[i];
       if (rule instanceof CSSStyleRule && rule.selectorText.includes(':has(')) {
-        sheet.deleteRule(i);
+        owner.deleteRule(i);
         dropped++;
+      } else if (rule instanceof CSSGroupingRule) {
+        sweep(rule);
       }
+    }
+  };
+  for (const sheet of document.styleSheets) {
+    try {
+      sweep(sheet);
+    } catch {
+      // A sheet from another origin can't be read.
     }
   }
   return dropped;
@@ -328,11 +349,11 @@ async function run(): Promise<void> {
     const buf = buffers.buffers[keys[rand(keys.length)]];
     buf.unread = buf.unread ? 0 : 1;
   });
-  await cost('unread-count', () => {
-    // A row already unread gets another line: its class does not change.
-    const buf = buffers.buffers[keys[3]];
-    buf.unread += 1;
-  });
+  // A row already unread gets another line: its class does not change.
+  const busy = buffers.buffers[keys[Math.min(3, keys.length - 1)]];
+  busy.unread = 1;
+  await nextTick();
+  await cost('unread-count', () => (busy.unread += 1));
   await cost('switch', () => (networks.activeKey = keys[rand(keys.length)]));
   await cost('noop', () => {});
 

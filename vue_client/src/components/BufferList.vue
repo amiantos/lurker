@@ -772,7 +772,7 @@ const placedUnpinnedByNet = computed(() => {
     const rows = (buffersByNet.value.get(net.id) ?? [])
       .filter((b) => !isServerBuffer(b) && !pinnedSet.has(b.target) && !isFavoriteBuf(b))
       .map((buf) => ({ buf, order: bufferOrder(buf), key: sortKey(buf.target) }))
-      .sort((a, b) => a.order - b.order || a.key.localeCompare(b.key))
+      .toSorted((a, b) => a.order - b.order || a.key.localeCompare(b.key))
       .map((r) => r.buf);
     out.set(net.id, rows);
   }

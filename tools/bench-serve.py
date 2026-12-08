@@ -18,7 +18,12 @@ def main() -> None:
 
     class Handler(http.server.SimpleHTTPRequestHandler):
         def do_POST(self):  # noqa: N802
-            body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            length = self.headers.get("Content-Length", "")
+            if self.path != "/report" or not length.isdigit():
+                self.send_response(404)
+                self.end_headers()
+                return
+            body = self.rfile.read(int(length))
             with open(results, "ab") as f:
                 f.write(body.replace(b"\n", b" ") + b"\n")
             self.send_response(204)
