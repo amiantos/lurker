@@ -555,6 +555,30 @@ describe('MessageList — replies to relayed lines', () => {
     expect(quoted.style.color).toBe('rgb(1, 2, 3)');
   });
 
+  // A relayed author is someone on another network, source tag or none: the
+  // colour set on the local alice is not theirs, in the row or in a quote.
+  it('gives a relayed author nothing of a local nick’s, with no source named', async () => {
+    markRelay('bridgebot');
+    const { p, r } = relayed('<alice> which branch?', 'this one');
+    const local = line('alice', 'the local alice');
+    const w = mountWith([p, r, local]);
+    const colour = (id: unknown, sel: string) =>
+      (rowOf(w, id as number).find(sel).element as HTMLElement).style.color;
+    const read = () => ({
+      row: colour(p.id, '.prefix .nick-ref'),
+      quote: colour(r.id, '.reply-quote .nick-ref'),
+      local: colour(local.id, '.prefix .nick-ref'),
+    });
+    const before = read();
+    useNetworksStore().applyUserMetadata(1, 'alice', { color: '#00ff00' });
+    await w.vm.$nextTick();
+    const after = read();
+    // The local alice takes her colour; the relayed one keeps the hashed one.
+    expect(after.local).not.toBe(before.local);
+    expect(after.row).toBe(before.row);
+    expect(after.quote).toBe(before.quote);
+  });
+
   it('quotes the envelope as it is when the bot isn’t marked', () => {
     const { p, r } = relayed('<alice> which branch?');
     const w = mountWith([p, r]);

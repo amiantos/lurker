@@ -112,6 +112,23 @@ describe('parseRelayCommand', () => {
       expect(parseRelayCommand(`add webbot -source ${'x'.repeat(65)}`)).toMatchObject({
         kind: 'error',
       });
+      // Counted as the server cuts it: an emoji is two.
+      expect(parseRelayCommand(`add webbot -source ${'😀'.repeat(32)}`)).toMatchObject({
+        kind: 'add',
+      });
+      expect(parseRelayCommand(`add webbot -source ${'😀'.repeat(33)}`)).toMatchObject({
+        kind: 'error',
+      });
+    });
+
+    // A template that really does open with the word is quoted.
+    it('takes a quoted pattern that opens with -source as the pattern', () => {
+      expect(parseRelayCommand('add webbot "-source <{nick}> {message}"')).toEqual({
+        kind: 'add',
+        nick: 'webbot',
+        source: '',
+        pattern: '-source <{nick}> {message}',
+      });
     });
 
     // A chained hop is named by the bot's text, which can open with a dash.

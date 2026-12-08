@@ -134,7 +134,7 @@
             :nick="headAuthor(row.m)"
             :network-id="buffer?.networkId ?? null"
             :self="row.m?.self"
-            :plain="!!row.m?.relaySource"
+            :plain="!!row.m?.relayBot"
             :mark="avatarMark(row.m)"
             :interactive="nickHead(row.m)"
             @click="onAvatarClick($event, row.m)"
@@ -163,7 +163,7 @@
                 :modes="authorModes(row.m)"
                 :show-prefix="showModePrefix"
                 :prefix="memberPrefix"
-                :plain="!!row.m?.relaySource"
+                :plain="!!row.m?.relayBot"
                 interactive
                 @click.stop.prevent="onNickMenu($event, row.m?.nick, row.m)"
               /><template v-else>{{ headCaption(row.m) }}</template></span
@@ -199,7 +199,7 @@
                   :modes="authorModes(row.m)"
                   :show-prefix="showModePrefix"
                   :prefix="memberPrefix"
-                  :plain="!!row.m?.relaySource"
+                  :plain="!!row.m?.relayBot"
                   interactive
                   @click.stop.prevent="onNickMenu($event, row.m?.nick, row.m)" /></template
               ><template v-else>{{
@@ -603,7 +603,8 @@ interface ChatMessage {
   // Relay-bot re-attribution (#277). When set, this row was authored by a nick
   // the user marked as a relay bot: `nick`/`text` have been swapped to the
   // embedded speaker, `relayBot` holds the bot's real nick (the actual IRC
-  // entity), and `relaySource` is the `[source]` tag when the envelope had one.
+  // entity), and `relaySource` is the source label when the line has one. A
+  // row is relayed when `relayBot` is set, source or no source.
   // These exist only on the per-render display clone, never on the stored row.
   relayBot?: string;
   relaySource?: string | null;
@@ -1190,7 +1191,7 @@ function time(iso: string | undefined): string {
 // from their metadata, or one set on them. Not on our own lines, and not on a
 // relayed author's: the zone would be that of whoever shares their nick here.
 function timeTitle(m: ChatMessage | undefined): string | undefined {
-  if (!m?.nick || m.self || m.relaySource) return undefined;
+  if (!m?.nick || m.self || m.relayBot) return undefined;
   if (m.type !== 'message' && m.type !== 'action' && m.type !== 'notice') return undefined;
   const zone = networks.metadataFor(buffer.value?.networkId, m.nick)?.tz;
   return zone
@@ -1472,7 +1473,7 @@ function authorModes(m: ChatMessage | undefined): string[] | undefined {
   // A relayed name isn't a channel member: a nicklist hit would be a
   // spelling coincidence decorating a visitor with a local `@`. Here, so
   // every layout's head agrees.
-  if (m.relaySource) return undefined;
+  if (m.relayBot) return undefined;
   const b = buffer.value;
   if (!b || !isChannelTarget(b.target)) return undefined;
   return nickMember(m.nick)?.modes;
@@ -2269,7 +2270,7 @@ function prefixStyle(m: ChatMessage | undefined): CSSProperties | null {
   if (m && nickRow(m)) {
     if (m.self) return { color: selfColor.value as string };
     // A relayed author is someone on another network (see NickRef's `plain`).
-    const c = nicks.color(m.nick ?? '', m.relaySource ? null : buffer.value?.networkId);
+    const c = nicks.color(m.nick ?? '', m.relayBot ? null : buffer.value?.networkId);
     return c ? { color: c } : null;
   }
   // System-buffer lines tied to a network (#355) color the network name with

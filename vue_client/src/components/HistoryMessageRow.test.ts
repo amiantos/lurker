@@ -242,8 +242,14 @@ describe('HistoryMessageRow — author time zone', () => {
     expect(title(w)).toBeUndefined();
     // Nor that person's colour: the relayed carol keeps her hashed one.
     const hashed = plain({ nick: 'carol', networkId: 2 });
-    expect((w.find('.body > .nick').element as HTMLElement).style.color).toBe(
-      (hashed.find('.body > .nick').element as HTMLElement).style.color,
-    );
+    const colour = (row: ReturnType<typeof mountRow>) =>
+      (row.find('.body > .nick').element as HTMLElement).style.color;
+    expect(colour(w)).toBe(colour(hashed));
+    // The same from a bridge that names no source: relayed all the same.
+    const bare = plain({ nick: 'bridgebot', text: '<carol> hi' });
+    expect(bare.find('.body > .nick').text()).toBe('carol');
+    expect(bare.find('.relay-via').exists()).toBe(false);
+    expect(title(bare)).toBeUndefined();
+    expect(colour(bare)).toBe(colour(hashed));
   });
 });

@@ -64,7 +64,8 @@ function peelSource(s: string): SourceOpt | null {
   if (!value || /^["']/.test(value) || /\{(source|nick|message)\}/.test(value)) {
     return { error: `-source needs a label. ${ADD_USAGE}` };
   }
-  if ([...value].length > RELAY_SOURCE_MAX) {
+  // Counted as the server's cap cuts it, in UTF-16 units.
+  if (value.length > RELAY_SOURCE_MAX) {
     return { error: `a -source label is ${RELAY_SOURCE_MAX} characters at most.` };
   }
   return { source: value, rest };

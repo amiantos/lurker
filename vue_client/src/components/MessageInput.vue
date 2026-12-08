@@ -3622,6 +3622,7 @@ function ackedSend(
 // /relay (#277) — mark, unmark, or list relay/bridge bots on this network. The
 // store writes go over WS and echo back through `relay-bot-updated`, so the
 // confirmation here is optimistic-but-authoritative just like /ignore.
+const RELAY_NOT_SENT = '/relay: not connected to the server, nothing changed.';
 function runRelay(argLine: string, networkId: number, target: string): boolean {
   const cmd = parseRelayCommand(argLine);
   if (cmd.kind === 'error') {
@@ -3642,7 +3643,10 @@ function runRelay(argLine: string, networkId: number, target: string): boolean {
     return true;
   }
   if (cmd.kind === 'add') {
-    relayBots.setRelay(networkId, cmd.nick, true, cmd.pattern, cmd.source);
+    if (!relayBots.setRelay(networkId, cmd.nick, true, cmd.pattern, cmd.source)) {
+      localInfo(networkId, target, RELAY_NOT_SENT);
+      return true;
+    }
     const detail = [cmd.source && `source: ${cmd.source}`, cmd.pattern && `pattern: ${cmd.pattern}`]
       .filter(Boolean)
       .join(', ');
@@ -3653,7 +3657,10 @@ function runRelay(argLine: string, networkId: number, target: string): boolean {
     );
     return true;
   }
-  relayBots.setRelay(networkId, cmd.nick, false);
+  if (!relayBots.setRelay(networkId, cmd.nick, false)) {
+    localInfo(networkId, target, RELAY_NOT_SENT);
+    return true;
+  }
   localInfo(networkId, target, `unmarked ${cmd.nick} as a relay bot.`);
   return true;
 }
