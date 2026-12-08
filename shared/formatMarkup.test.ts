@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { describe, it, expect } from 'vitest';
-import { applyFormatMarkup } from './formatMarkup.js';
-import { applySpoilerMarkup } from './spoilerMarkup.js';
+import { applyFormatMarkup, outgoingMarkup } from './formatMarkup.js';
 
 const B = '\x02';
 const I = '\x1D';
@@ -27,7 +26,7 @@ describe('applyFormatMarkup — Halloy’s cases', () => {
     // Halloy: bold.
     ['_hello_ there __friend__!!', `${I}hello${I} there ${U}friend${U}!!`],
     // Halloy: bold italic.
-    ['hello there ___friend___!!', `hello there ${U}${I}friend${I}${U}!!`],
+    ['hello there ___friend___!!', `hello there ${I}${U}friend${U}${I}!!`],
     ['hello there **_fri_end_**!!', `hello there ${B}${I}fri_end${I}${B}!!`],
     ['abc *** def *123* A _ B', `abc *** def ${I}123${I} A _ B`],
     ['does that show up as ******* for you too?', 'does that show up as ******* for you too?'],
@@ -66,13 +65,17 @@ describe('applyFormatMarkup — markdown', () => {
     expect(md('*a* **b** __c__ ~~d~~ `e`')).toBe(
       `${I}a${I} ${B}b${B} ${U}c${U} ${S}d${S} ${M}e${M}`,
     );
-    expect(md('***a***')).toBe(`${B}${I}a${I}${B}`);
+    expect(md('***a***')).toBe(`${I}${B}a${B}${I}`);
   });
 
   it.each([
     'check __init__.py and my_var_name',
     'snake_case_words and file_name.txt',
     '2 * 3 * 4',
+    '5*3 = 15 and 2*2 = 4',
+    'f**k this s**t',
+    '^_^ haha ^_^',
+    '>_< lol >_<',
     'a * b',
     'cost ~ 5 and ~/path',
     'one * two_',
@@ -113,11 +116,29 @@ describe('applyFormatMarkup — markdown', () => {
     expect(all('`*a* $b \\* <x>`')).toBe(`${M}*a* $b \\* <x>${M}`);
   });
 
-  it('is linear on a line of unclosed delimiters', () => {
-    const text = '*a '.repeat(2000);
-    const started = performance.now();
-    expect(md(text)).toBe(text);
-    expect(performance.now() - started).toBeLessThan(1000);
+  it('lets a run close two pairs at once', () => {
+    expect(md('**bold *both***')).toBe(`${B}bold ${I}both${I}${B}`);
+    expect(md('*it **both***')).toBe(`${I}it ${B}both${B}${I}`);
+  });
+
+  it('reads emphasis that ends on a URL, punctuation after it or not', () => {
+    expect(md('*see https://x.org*.')).toBe(`${I}see https://x.org${I}.`);
+    expect(md('(**https://x.org**)')).toBe(`(${B}https://x.org${B})`);
+  });
+
+  it('never reads a quoted line', () => {
+    expect(all('> <alice> use *args* and $subject\n*mine*')).toBe(
+      `> <alice> use *args* and $subject\n${I}mine${I}`,
+    );
+  });
+
+  // Quadratic here is seconds per keystroke, and the recursive version this
+  // replaced overflowed the stack: neither would finish inside the timeout.
+  it('is linear on a long line of unclosed delimiters', () => {
+    for (const unit of ['*a ', '{"_id":1,"_rev":2},', 'a_ *b ', '~~a ']) {
+      const text = unit.repeat(40000);
+      expect(md(text)).toBe(text);
+    }
   });
 });
 
@@ -125,6 +146,21 @@ describe('applyFormatMarkup — literals', () => {
   it('leaves a nick as typed where it stands alone', () => {
     expect(all('_bob_: hi *there*', ['_bob_'])).toBe(`_bob_: hi ${I}there${I}`);
     expect(all('hey _BOB_ and `tick`', ['_bob_', '`tick`'])).toBe('hey _BOB_ and `tick`');
+  });
+
+  // Someone who left is in no member list, and a reply addresses them anyway.
+  it('leaves a nick addressed at the start of the line, listed or not', () => {
+    expect(all('_bob_: *hi*')).toBe(`_bob_: ${I}hi${I}`);
+    expect(all('__bob__, `x`')).toBe(`__bob__, ${M}x${M}`);
+    // `*` is not a nick character, so this is emphasis.
+    expect(all('*sigh*, fine')).toBe(`${I}sigh${I}, fine`);
+    expect(all('_well_ then')).toBe(`${I}well${I} then`);
+  });
+
+  // 'İ'.toLowerCase() is two code units: a guard found in a lowercased copy
+  // lands one character late.
+  it('guards the right characters after a letter that grows when lowercased', () => {
+    expect(all('İ hello _bob_ there', ['_bob_'])).toBe('İ hello _bob_ there');
   });
 
   it('does not guard the middle of a longer word', () => {
@@ -151,13 +187,19 @@ describe('applyFormatMarkup — tokens', () => {
     expect(all('$c4,x')).toBe(`${C}04,x`);
   });
 
+  // The closing delimiter must not switch back on what a token switched off.
+  it('does not leave a style on when a token ends it inside a pair', () => {
+    expect(all('**a $b b** tail')).toBe(`${B}a ${B} b tail`);
+    expect(all('*a $r b* tail')).toBe(`${I}a ${R} b tail`);
+  });
+
   it('takes `$$` and `\\$` as a dollar, and any other `$` as itself', () => {
     expect(all('$$b \\$b costs $5 and $x')).toBe('$b $b costs $5 and $x');
   });
 });
 
 describe('applyFormatMarkup — with the spoiler pass after it', () => {
-  const wire = (text: string) => applySpoilerMarkup(all(text));
+  const wire = (text: string) => outgoingMarkup(text, 'all');
 
   it('leaves spoilers to it', () => {
     expect(wire('*a* ||b||')).toBe(`${I}a${I} ${C}14,14b${C}`);
@@ -166,5 +208,15 @@ describe('applyFormatMarkup — with the spoiler pass after it', () => {
 
   it('keeps a `||` in code out of it', () => {
     expect(wire('`a || b || c`')).toBe(`${M}a || b || c${M}`);
+  });
+});
+
+describe('outgoingMarkup', () => {
+  it('reads what the level asks for, and nothing without one', () => {
+    const text = '*a* $bb ||c||';
+    expect(outgoingMarkup(text, null)).toBe(text);
+    expect(outgoingMarkup(text, 'spoiler')).toBe(`*a* $bb ${C}14,14c${C}`);
+    expect(outgoingMarkup(text, 'markdown')).toBe(`${I}a${I} $bb ${C}14,14c${C}`);
+    expect(outgoingMarkup(text, 'all')).toBe(`${I}a${I} ${B}b ${C}14,14c${C}`);
   });
 });

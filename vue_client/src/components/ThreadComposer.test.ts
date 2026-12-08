@@ -88,7 +88,14 @@ describe('ThreadComposer', () => {
     const ta = await type('me too');
     await wrapper!.find('textarea').trigger('keydown', { key: 'Enter' });
     expect(sends()).toEqual([
-      { type: 'send', networkId: 1, target: '#chan', text: 'bob: me too', replyTo: 2 },
+      {
+        type: 'send',
+        networkId: 1,
+        target: '#chan',
+        text: 'bob: me too',
+        markup: 'spoiler',
+        replyTo: 2,
+      },
     ]);
     await wrapper!.vm.$nextTick();
     expect(ta.value).toBe('');

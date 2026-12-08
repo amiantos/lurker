@@ -918,10 +918,11 @@ describe('MessageInput command dispatch', () => {
   // click-to-reveal box when typed and literal pipes when sent through a command. Silent and
   // non-recoverable — the spoiler is on the wire before the user can see it didn't work.
   describe('||spoiler|| markup in commands (#652)', () => {
-    const OPEN = '\x0314,14';
-    const CLOSE = '\x03';
-
-    it('/me rewrites the spoiler in the ACTION body', async () => {
+    // The server does the rewriting (#1610; services/outgoingMarkup.ts has
+    // those tests). What the composer owes is to ASK: every chat send carries
+    // the typed text and `markup`, and a command that is not chat carries
+    // neither.
+    it('/me asks for its ACTION body to be read', async () => {
       seedStores('#zebra');
       const { el } = await mountComposer();
 
@@ -932,11 +933,12 @@ describe('MessageInput command dispatch', () => {
         type: 'action',
         networkId: 1,
         target: '#zebra',
-        text: `says ${OPEN}surprise${CLOSE}`,
+        text: 'says ||surprise||',
+        markup: 'spoiler',
       });
     });
 
-    it('/msg rewrites the spoiler, and never the recipient', async () => {
+    it('/msg asks for its body to be read, and never the recipient', async () => {
       seedStores('#zebra');
       const { el } = await mountComposer();
 
@@ -947,11 +949,12 @@ describe('MessageInput command dispatch', () => {
         type: 'send',
         networkId: 1,
         target: 'bob',
-        text: `${OPEN}surprise${CLOSE}`,
+        text: '||surprise||',
+        markup: 'spoiler',
       });
     });
 
-    it('/notice rewrites the spoiler in the NOTICE body', async () => {
+    it('/notice asks for its NOTICE body to be read', async () => {
       seedStores('#zebra');
       const { el } = await mountComposer();
 
@@ -962,11 +965,12 @@ describe('MessageInput command dispatch', () => {
         type: 'notice',
         networkId: 1,
         target: 'bob',
-        text: `${OPEN}surprise${CLOSE}`,
+        text: '||surprise||',
+        markup: 'spoiler',
       });
     });
 
-    it('/shrug rewrites the spoiler and keeps the kaomoji', async () => {
+    it('/shrug asks for its text to be read, kaomoji and all', async () => {
       seedStores('#zebra');
       const { el } = await mountComposer();
 
@@ -977,11 +981,12 @@ describe('MessageInput command dispatch', () => {
         type: 'send',
         networkId: 1,
         target: '#zebra',
-        text: `${OPEN}surprise${CLOSE} ¯\\_(ツ)_/¯`,
+        text: '||surprise|| ¯\\_(ツ)_/¯',
+        markup: 'spoiler',
       });
     });
 
-    // ⚠⚠ The reason the rewrite is opt-in per command rather than folded into ackedSend /
+    // ⚠⚠ The reason `markup` is opt-in per command rather than folded into ackedSend /
     // sendOrToast. These route a raw PRIVMSG to a service, and the body is usually
     // `identify <password>` — rewriting bytes headed for an auth handshake is a bug.
     it('/ns and /cs send their body VERBATIM', async () => {
@@ -1028,6 +1033,7 @@ describe('MessageInput command dispatch', () => {
         networkId: 1,
         target: 'bob',
         text: Array.from({ length: 150 }, () => 'a').join(' '),
+        markup: 'spoiler',
       });
     });
 
@@ -1049,11 +1055,11 @@ describe('MessageInput command dispatch', () => {
         networkId: 1,
         target: 'bob',
         text: 'hello world ',
+        markup: 'spoiler',
       });
     });
 
-    // A command with no `||` must be byte-identical to what it was before.
-    it('leaves a body without spoiler markup untouched', async () => {
+    it('sends a body with no markup in it the same way', async () => {
       seedStores('#zebra');
       const { el } = await mountComposer();
 
@@ -1065,6 +1071,7 @@ describe('MessageInput command dispatch', () => {
         networkId: 1,
         target: '#zebra',
         text: 'waves',
+        markup: 'spoiler',
       });
     });
   });

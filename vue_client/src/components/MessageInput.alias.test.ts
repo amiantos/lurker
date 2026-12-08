@@ -235,6 +235,7 @@ describe('running an alias', () => {
       networkId: 7,
       target: '#chan',
       text: 'be right back, bob',
+      markup: 'spoiler',
     });
   });
 

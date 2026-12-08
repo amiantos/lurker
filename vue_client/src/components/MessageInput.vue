@@ -324,11 +324,11 @@ import {
 } from '../utils/messageSplit.js';
 import { shouldRepinOnSend } from '../utils/sendScroll.js';
 import {
-  autoFormatOf,
+  autoMarkupLevel,
   markupLiterals,
   outgoingMarkup,
-  type AutoFormat,
-} from '../utils/formatMarkup.js';
+  type MarkupLevel,
+} from '../../../shared/formatMarkup.js';
 import { buildNickCandidates } from '../utils/nickCompletion.js';
 import { folderFor } from '../utils/foldName.js';
 import { formatShortcut } from '../utils/formatShortcut.js';
@@ -703,17 +703,23 @@ function shrugBody(text: string): string {
  * and to input history, so a failed send shows something the user can read and copy, and up-arrow
  * recalls `||…||` rather than raw control codes — the same split the plain path makes.
  *
- * Typed formatting (#1610) is read here too, as input.auto_format says. `/format` and `/plain`
- * pass their own `mode`: everything, and nothing.
+ * ⚠ The SERVER does the rewriting now (#1610): a chat send carries the typed text and `markup`,
+ * the level it asks the server to read (see `markupLevel`), and the server skips a services
+ * target itself. This function is only the measure: what the text will come to on the wire, for
+ * the split estimate and the flood gate. It is the server's own parser (shared/formatMarkup.ts).
  */
-function chatBody(text: string, mode: AutoFormat = autoFormat.value): string {
-  return outgoingMarkup(text, mode, mode === 'off' ? [] : activeLiterals());
+function chatBody(text: string, level: MarkupLevel = markupLevel.value): string {
+  return outgoingMarkup(text, level, level === 'spoiler' ? [] : activeLiterals());
 }
-const autoFormat = computed(() => autoFormatOf(settings.effective('input.auto_format')));
-// The nicks in the buffer the composer is on that typed formatting must leave alone.
+// What an ordinary chat send asks the server to read: `||spoiler||` always, and typed formatting
+// as input.auto_format says. /format asks for everything, /plain for spoilers alone.
+const markupLevel = computed(() => autoMarkupLevel(settings.effective('input.auto_format')));
+// The nicks in the buffer the composer is on, which typed formatting leaves alone. The server
+// guards them from its own member list; this keeps the measure the same.
 function activeLiterals(): string[] {
   const at = active.value;
-  return at ? markupLiterals(buffers.findByTarget(at.networkId, at.target)?.members) : [];
+  const members = at ? buffers.findByTarget(at.networkId, at.target)?.members : undefined;
+  return markupLiterals((members ?? []).map((m) => m.nick));
 }
 
 // Strip a leading slash command (/me, /msg <who>) so chunk counting reflects
@@ -781,7 +787,7 @@ function bodyForSplit(
   // /format and /plain are /say with the reading of typed formatting forced on, and off.
   if (cmd === 'format' || cmd === 'f')
     return { body: chatBody(m[2].trim(), 'all'), isAction: false };
-  if (cmd === 'plain') return { body: chatBody(m[2].trim(), 'off'), isAction: false };
+  if (cmd === 'plain') return { body: chatBody(m[2].trim(), 'spoiler'), isAction: false };
   if (cmd === 'msg' || cmd === 'query') {
     // /msg <who> <body...> — drop the recipient nick from the body. Split-and-rejoin rather than
     // slicing at the first space, because that is exactly what the send path does:
@@ -3164,23 +3170,21 @@ async function submit() {
 
   if (!sendable.value) return;
 
-  // Rewrite `||spoiler||`, and typed formatting where input.auto_format reads
-  // it, into IRC codes on the way out. History keeps the typed form
-  // (commitInput is given `raw`), so up-arrow round-trips the editable text
-  // rather than raw control codes.
-  const wireText = chatBody(
-    escapedSlash
-      ? raw.slice(1)
-      : quoted.body.startsWith('//')
-        ? quoted.quotes + quoted.body.slice(1)
-        : raw,
-  );
+  // The typed text goes as it is, with `markup`: the server rewrites
+  // `||spoiler||`, and typed formatting where input.auto_format reads it, into
+  // IRC codes (#1610).
+  const wireText = escapedSlash
+    ? raw.slice(1)
+    : quoted.body.startsWith('//')
+      ? quoted.quotes + quoted.body.slice(1)
+      : raw;
   const taken = takeReply();
   const pending = socketSendWithAck({
     type: 'send',
     networkId,
     target,
     text: wireText,
+    markup: markupLevel.value,
     ...(taken ? { replyTo: taken.reply.messageId } : {}),
   });
   if (!pending) {
@@ -4855,7 +4859,8 @@ function handleCommand(
           type: 'action',
           networkId,
           target,
-          text: chatBody(argLine),
+          text: argLine,
+          markup: markupLevel.value,
           ...(taken ? { replyTo: taken.reply.messageId } : {}),
         },
         argLine,
@@ -4910,11 +4915,15 @@ function handleCommand(
       const channel = statusmsgChannel(who, networks.states[networkId]?.modeSpec?.statusmsg ?? '');
       if (body) {
         if (
-          !ackedSend({ type: 'send', networkId, target: who, text: chatBody(body) }, body, {
-            networkId,
-            target,
-            line,
-          })
+          !ackedSend(
+            { type: 'send', networkId, target: who, text: body, markup: markupLevel.value },
+            body,
+            {
+              networkId,
+              target,
+              line,
+            },
+          )
         )
           return false;
         buffers.activate(networkId, channel ?? who);
@@ -5551,11 +5560,15 @@ function handleCommand(
         localInfo(networkId, target, 'usage: /notice <target> <text>');
         return true;
       }
-      return ackedSend({ type: 'notice', networkId, target: who, text: chatBody(body) }, body, {
-        networkId,
-        target,
-        line,
-      });
+      return ackedSend(
+        { type: 'notice', networkId, target: who, text: body, markup: markupLevel.value },
+        body,
+        {
+          networkId,
+          target,
+          line,
+        },
+      );
     }
     case 'slap': {
       // mIRC's classic: a CTCP ACTION with the canonical trout line, so it rides
@@ -5585,11 +5598,15 @@ function handleCommand(
         return true;
       }
       if (!argLine) return true;
-      return ackedSend({ type: 'send', networkId, target, text: chatBody(argLine) }, argLine, {
-        networkId,
-        target,
-        line,
-      });
+      return ackedSend(
+        { type: 'send', networkId, target, text: argLine, markup: markupLevel.value },
+        argLine,
+        {
+          networkId,
+          target,
+          line,
+        },
+      );
     }
     case 'format':
     case 'f':
@@ -5608,7 +5625,8 @@ function handleCommand(
           type: 'send',
           networkId,
           target,
-          text: chatBody(argLine, verb === 'plain' ? 'off' : 'all'),
+          text: argLine,
+          markup: verb === 'plain' ? 'spoiler' : 'all',
           ...(taken ? { replyTo: taken.reply.messageId } : {}),
         },
         argLine,
@@ -5626,11 +5644,15 @@ function handleCommand(
         return true;
       }
       const shrugText = shrugBody(argLine);
-      return ackedSend({ type: 'send', networkId, target, text: chatBody(shrugText) }, shrugText, {
-        networkId,
-        target,
-        line,
-      });
+      return ackedSend(
+        { type: 'send', networkId, target, text: shrugText, markup: markupLevel.value },
+        shrugText,
+        {
+          networkId,
+          target,
+          line,
+        },
+      );
     }
     // Info/query commands. These already function via the raw fallback now that
     // unhandled server numerics surface in the server buffer (#269) — listing

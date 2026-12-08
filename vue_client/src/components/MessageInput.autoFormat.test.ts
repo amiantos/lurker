@@ -23,9 +23,6 @@ vi.mock('../composables/useSocket.js', () => ({
   onSocketOpen: vi.fn<() => () => void>(() => () => {}),
 }));
 
-const B = '\x02';
-const I = '\x1D';
-
 let mounted: VueWrapper[] = [];
 
 function seed() {
@@ -81,50 +78,48 @@ describe('typed formatting in the composer', () => {
     mounted = [];
   });
 
-  it('is off by default: a message goes out as typed, spoilers aside', async () => {
-    expect((await send('*a* `b` $bc ||d||'))?.text).toBe('*a* `b` $bc \x0314,14d\x03');
-  });
-
-  it('/format reads markdown and tokens for one message', async () => {
-    expect(await send('/format *a* $bb$b')).toMatchObject({
-      type: 'send',
-      target: '#chan',
-      text: `${I}a${I} ${B}b${B}`,
+  // The text always goes as typed. What changes is what the server is asked
+  // to read in it.
+  it('asks for spoilers alone by default', async () => {
+    expect(await send('*a* `b` $bc ||d||')).toMatchObject({
+      text: '*a* `b` $bc ||d||',
+      markup: 'spoiler',
     });
   });
 
-  it('/f is /format', async () => {
-    expect((await send('/f **a**'))?.text).toBe(`${B}a${B}`);
-  });
-
-  it('markdown reads markdown and leaves tokens', async () => {
+  it('asks for what input.auto_format says', async () => {
     autoFormat('markdown');
-    expect((await send('*a* $bb$b'))?.text).toBe(`${I}a${I} $bb$b`);
+    expect(await send('*a* $bb$b')).toMatchObject({ text: '*a* $bb$b', markup: 'markdown' });
   });
 
-  it('all reads both', async () => {
+  it('asks for it on a /me too', async () => {
     autoFormat('all');
-    expect((await send('*a* $bb$b'))?.text).toBe(`${I}a${I} ${B}b${B}`);
+    expect(await send('/me *waves*')).toMatchObject({
+      type: 'action',
+      text: '*waves*',
+      markup: 'all',
+    });
   });
 
-  it('reads a /me too', async () => {
+  it.each(['/format', '/f'])('%s asks for everything, whatever the setting', async (verb) => {
+    expect(await send(`${verb} *a* $bb$b`)).toMatchObject({
+      type: 'send',
+      target: '#chan',
+      text: '*a* $bb$b',
+      markup: 'all',
+    });
+  });
+
+  it('/plain asks for spoilers alone, whatever the setting', async () => {
+    autoFormat('all');
+    expect(await send('/plain *a* $bb$b')).toMatchObject({ text: '*a* $bb$b', markup: 'spoiler' });
+  });
+
+  // The split gate measures what the server will send, not what was typed:
+  // 120 `**a**` are 600 bytes typed and 360 once the asterisks are codes.
+  it('measures a line as it will go out', async () => {
     autoFormat('markdown');
-    expect(await send('/me *waves*')).toMatchObject({ type: 'action', text: `${I}waves${I}` });
-  });
-
-  it('/plain sends one as typed', async () => {
-    autoFormat('all');
-    expect((await send('/plain *a* $bb$b'))?.text).toBe('*a* $bb$b');
-  });
-
-  // The nick is addressed, not italicised.
-  it('leaves a nick in the channel alone', async () => {
-    autoFormat('markdown');
-    expect((await send('_bob_: *hi*'))?.text).toBe(`_bob_: ${I}hi${I}`);
-  });
-
-  it('keeps the backslash in /shrug', async () => {
-    autoFormat('all');
-    expect((await send('/shrug *who knows*'))?.text).toBe(`${I}who knows${I} ¯\\_(ツ)_/¯`);
+    const line = Array.from({ length: 60 }, () => '**a**').join(' ');
+    expect(await send(line)).toMatchObject({ text: line });
   });
 });

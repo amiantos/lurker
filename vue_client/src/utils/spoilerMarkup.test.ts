@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { describe, it, expect } from 'vitest';
-import { applySpoilerMarkup } from './spoilerMarkup.js';
+import { applySpoilerMarkup } from '../../../shared/spoilerMarkup.js';
 import { splitTextByTokens } from './nickColor.js';
 
 // A spoiler on the wire is any run whose foreground and background match. We

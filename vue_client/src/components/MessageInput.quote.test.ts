@@ -228,7 +228,11 @@ describe('quoting a line', () => {
     expect(el.value).toBe('> <alice> the killer is ||bob||\n');
     await type(el, `${el.value}knew it`);
     await press(el, 'Enter');
-    expect(sent()[0].text).toBe('> <alice> the killer is \x0314,14bob\x03\nknew it');
+    // As typed, with the ask: the server hides it again (#1610).
+    expect(sent()[0]).toMatchObject({
+      text: '> <alice> the killer is ||bob||\nknew it',
+      markup: 'spoiler',
+    });
   });
 
   it('refuses to quote above a /command, which would go out as text', async () => {

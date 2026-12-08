@@ -78,7 +78,7 @@ import { insertWithPadding } from '../utils/insertAtCaret.js';
 import { socketSendWithAck } from '../composables/useSocket.js';
 import { privateTarget, replyTagsGoOut } from '../composables/useMessageActions.js';
 import { isImeKey } from '../composables/useImeSafeInput.js';
-import { autoFormatOf, markupLiterals, outgoingMarkup } from '../utils/formatMarkup.js';
+import { autoMarkupLevel, markupLiterals, outgoingMarkup } from '../../../shared/formatMarkup.js';
 import { chunkCountForSay, textBudgetFor } from '../utils/messageSplit.js';
 
 const threads = useThreadsStore();
@@ -345,11 +345,10 @@ async function submit(): Promise<void> {
   const own = target.self || networks.isOwnNick(v.networkId, target.nick);
   const addressed =
     own || !target.nick || privateTarget(buf.target) ? line : `${target.nick}: ${line}`;
-  const wire = outgoingMarkup(
-    addressed,
-    autoFormatOf(settings.effective('input.auto_format')),
-    markupLiterals(buf.members),
-  );
+  // The server rewrites the markup (#1610); `wire` is the measure of what it
+  // will come to, from the same parser.
+  const markup = autoMarkupLevel(settings.effective('input.auto_format'));
+  const wire = outgoingMarkup(addressed, markup, markupLiterals(buf.members.map((m) => m.nick)));
   // One PRIVMSG, or one draft/multiline batch: anything else leaves the thread.
   const net = networks.states[v.networkId];
   if (!net?.multilineLimits && chunkCountForSay(wire, textBudgetFor(net, buf.target)) > 1) {
@@ -366,7 +365,8 @@ async function submit(): Promise<void> {
     type: 'send',
     networkId: v.networkId,
     target: buf.target,
-    text: wire,
+    text: addressed,
+    markup,
     replyTo: target.messageId,
   });
   if (!sent) {

@@ -240,7 +240,7 @@ export const COMMANDS = [
   cmd(['format', 'f'], 'Messaging', 'say your text, with *markdown* and $b tokens formatted', {
     args: [text('text')],
   }),
-  cmd(['plain'], 'Messaging', 'say your text exactly as typed, whatever input.auto_format says', {
+  cmd(['plain'], 'Messaging', 'say your text as typed, whatever input.auto_format says', {
     args: [text('text')],
   }),
   cmd(['msg', 'query'], 'Messaging', 'open a DM and send', { args: [NICK, optText('text')] }),
