@@ -20,6 +20,7 @@ vi.mock('../composables/useSocket.js', async (importOriginal) => ({
 import { useNetworksStore } from '../stores/networks.js';
 import { useBuffersStore } from '../stores/buffers.js';
 import { useToastsStore } from '../stores/toasts.js';
+import { useFavoritesStore } from '../stores/favorites.js';
 import { useKeyboardShortcuts } from '../composables/useKeyboardShortcuts.js';
 import { socketSend } from '../composables/useSocket.js';
 import BufferList from './BufferList.vue';
@@ -220,6 +221,32 @@ describe('BufferList folding', () => {
       await nextTick();
       expect(names()).toEqual(['LURKER', 'beta', 'gamma', 'delta']);
     });
+  });
+
+  // The server spells a favorite its own way; under rfc1459 the local buffer
+  // can spell the same name with other brackets. One row, under FRIENDS.
+  it('lists a favorite once when the server spells it another way', async () => {
+    const networks = useNetworksStore();
+    networks.states[1] = { state: 'connected', casemapping: 'rfc1459' } as never;
+    useBuffersStore().buffers['1::nick{a}'] = {
+      id: 9,
+      networkId: 1,
+      target: 'nick{a}',
+      members: [],
+      messages: [],
+      unread: 0,
+      highlighted: 0,
+    } as never;
+    useFavoritesStore().apply([{ networkId: 1, target: 'Nick[a]', bufferId: 9 }]);
+    await nextTick();
+    await nextTick();
+    expect(rows()).toEqual([
+      'LURKER:',
+      'FRIENDS: nick{a}',
+      'alpha: #a1 #a2',
+      'beta:',
+      'gamma: #c1 #c2',
+    ]);
   });
 
   // A line arriving re-renders the list, and that must not rebuild it (#1619):

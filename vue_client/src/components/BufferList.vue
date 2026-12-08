@@ -409,6 +409,7 @@ import { useJoinChannelModal } from '../composables/useJoinChannelModal.js';
 import { unreadLabel } from '../utils/unreadLabel.js';
 import { isChannelTarget } from '../../../shared/channels.js';
 import { bufferSortKey } from '../utils/bufferOrder.js';
+import { foldName } from '../utils/foldName.js';
 import { closedNetworkRows, listedWhenFolded } from '../utils/networkFold.js';
 import { hidesMutedRow } from '../utils/mutedRows.js';
 import {
@@ -775,7 +776,7 @@ const duplicateFavoriteNames = computed(() => {
   // cross-network rows, and a name is ambiguous anywhere in it.
   const categoryRows = categoryViews.flatMap((c) => c.rows);
   for (const r of [...friendRows, ...favoriteChannelRows, ...categoryRows]) {
-    const k = r.buf.target.toLowerCase();
+    const k = foldName(r.networkId, r.buf.target);
     counts.set(k, (counts.get(k) || 0) + 1);
   }
   return new Set([...counts].filter(([, n]) => n > 1).map(([k]) => k));
@@ -804,7 +805,7 @@ const networkAbbrevs = computed(() => {
 // The network a section row is from, printed after its label when another row
 // there shares its name. Empty for none.
 function sectionHint(row: FavoriteRow): string {
-  if (!duplicateFavoriteNames.value.has(row.buf.target.toLowerCase())) return '';
+  if (!duplicateFavoriteNames.value.has(foldName(row.networkId, row.buf.target))) return '';
   return networkAbbrevs.value.get(row.networkId) || row.networkName;
 }
 const friendRows = reactive<FavoriteRow[]>([]);

@@ -5,6 +5,7 @@ import { defineStore } from 'pinia';
 import { socketSend } from '../composables/useSocket.js';
 import { idFor, useBuffersStore } from './buffers.js';
 import { isChannelTarget } from '../../../shared/channels.js';
+import { sameName } from '../utils/foldName.js';
 
 // Buffer favorites — the Friends/Contacts replacement. ONE per-user global
 // ordered list spanning networks; the sidebar renders it as two kind-filtered
@@ -21,19 +22,19 @@ export interface FavoriteEntry {
   bufferId: number;
 }
 
+function isEntry(e: FavoriteEntry, networkId: number | string, target: string): boolean {
+  return e.networkId === Number(networkId) && sameName(networkId, e.target, target);
+}
+
 export const useFavoritesStore = defineStore('favorites', {
   state: () => ({
     entries: [] as FavoriteEntry[],
   }),
   getters: {
-    isFavorite: (state) => (networkId: number | string, target: string) => {
-      const folded = target.toLowerCase();
-      return state.entries.some(
-        (e) => e.networkId === Number(networkId) && e.target.toLowerCase() === folded,
-      );
-    },
-    favoriteKeys: (state) =>
-      new Set(state.entries.map((e) => `${e.networkId}::${e.target.toLowerCase()}`)),
+    // Names are compared by the network's casemapping, never a bare
+    // lowercase: under rfc1459 `nick[a]` and `nick{a}` are one name.
+    isFavorite: (state) => (networkId: number | string, target: string) =>
+      state.entries.some((e) => isEntry(e, networkId, target)),
     // The two kind-filtered views of the one global list, in global order —
     // what the sidebar sections render and keyboard nav / the quick switcher
     // walk. Entries whose buffer hasn't materialized yet are skipped (they
@@ -61,6 +62,16 @@ export const useFavoritesStore = defineStore('favorites', {
         else friends.push(resolved);
       }
       return { friends, channels };
+    },
+    // `${networkId}::${lowercased target}` of every favorite: what the network
+    // groups leave out. From `sections`, so the name is the local buffer's
+    // own: an entry the server spells another way under the network's
+    // casemapping still matches its buffer, and is not listed twice.
+    favoriteKeys(): Set<string> {
+      const { friends, channels } = this.sections;
+      return new Set(
+        [...friends, ...channels].map((e) => `${e.networkId}::${e.target.toLowerCase()}`),
+      );
     },
     // The ready-made bufferOrder injection ({friends, channels, excludeKeys})
     // for keyboard nav and the quick switcher. One owner: assembling it
@@ -107,28 +118,18 @@ export const useFavoritesStore = defineStore('favorites', {
     // mirror honest in the gap.
     dropBuffer(networkId: number | string | null, target: string) {
       if (networkId == null) return;
-      const folded = target.toLowerCase();
-      this.entries = this.entries.filter(
-        (e) => !(e.networkId === Number(networkId) && e.target.toLowerCase() === folded),
-      );
+      this.entries = this.entries.filter((e) => !isEntry(e, networkId, target));
     },
     rekeyBuffer(networkId: number | string | null, from: string, to: string) {
       if (networkId == null) return;
-      const folded = from.toLowerCase();
       // Destination wins on a rename/merge collision (matching the buffers
       // store): if `to` is already a favorite, mapping `from` onto it would
       // duplicate the entry — drop the source instead. The server's follow-up
       // favorites-changed corrects ids either way.
       const toExists = this.isFavorite(networkId, to);
       this.entries = toExists
-        ? this.entries.filter(
-            (e) => !(e.networkId === Number(networkId) && e.target.toLowerCase() === folded),
-          )
-        : this.entries.map((e) =>
-            e.networkId === Number(networkId) && e.target.toLowerCase() === folded
-              ? { ...e, target: to }
-              : e,
-          );
+        ? this.entries.filter((e) => !isEntry(e, networkId, from))
+        : this.entries.map((e) => (isEntry(e, networkId, from) ? { ...e, target: to } : e));
     },
   },
 });
