@@ -18,6 +18,52 @@
         <div v-if="item.divider" class="divider" role="separator"></div>
         <div v-else-if="item.heading" class="heading" role="presentation">{{ item.heading }}</div>
         <div v-else-if="item.note" class="note" role="note">{{ item.note }}</div>
+        <!-- A row that opens a submenu: by hover where there is one, by click
+             or tap anywhere. -->
+        <button
+          v-else-if="item.submenu"
+          type="button"
+          class="item parent"
+          :class="{ open: sub?.index === i }"
+          role="menuitem"
+          aria-haspopup="menu"
+          :aria-expanded="sub?.index === i"
+          :disabled="item.disabled"
+          @click="toggleSub(i, $event)"
+          @pointerenter="onParentEnter(i, $event)"
+        >
+          <span v-if="item.icon" class="icon"><component :is="item.icon" /></span>
+          <span class="label">{{ item.label }}</span>
+          <span class="icon chevron"><ChevronRightIcon /></span>
+        </button>
+        <button
+          v-else
+          type="button"
+          class="item"
+          role="menuitem"
+          :disabled="item.disabled"
+          @click="activate(item)"
+          @pointerenter="onPlainEnter($event)"
+        >
+          <span v-if="item.icon" class="icon"><component :is="item.icon" /></span>
+          <span class="label">{{ item.label }}</span>
+        </button>
+      </template>
+    </div>
+    <div
+      v-if="state.open && sub"
+      ref="subEl"
+      class="context-menu submenu"
+      :style="{ left: `${sub.x}px`, top: `${sub.y}px` }"
+      role="menu"
+      @click.stop
+      @contextmenu.prevent
+      @pointerenter="cancelSubClose"
+    >
+      <template v-for="(item, i) in sub.items" :key="i">
+        <div v-if="item.divider" class="divider" role="separator"></div>
+        <div v-else-if="item.heading" class="heading" role="presentation">{{ item.heading }}</div>
+        <div v-else-if="item.note" class="note" role="note">{{ item.note }}</div>
         <button
           v-else
           type="button"
@@ -37,6 +83,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useContextMenu, type ContextMenuItem } from '../composables/useContextMenu.js';
+import { ChevronRightIcon } from '@lucide/vue';
 import { overlayOpened } from '../lib/overlayHistory.js';
 
 const menu = useContextMenu();
@@ -82,6 +129,68 @@ watch(
   },
 );
 
+// The open submenu: which row opened it, and where it sits. It opens beside
+// its row, on the side with room, and is clamped into the window like the
+// menu itself; on a narrow screen that lays it over the menu.
+const subEl = ref<HTMLElement | null>(null);
+const sub = ref<{ index: number; items: ContextMenuItem[]; x: number; y: number } | null>(null);
+let subCloseTimer: ReturnType<typeof setTimeout> | null = null;
+
+function cancelSubClose(): void {
+  if (subCloseTimer) clearTimeout(subCloseTimer);
+  subCloseTimer = null;
+}
+function closeSub(): void {
+  cancelSubClose();
+  sub.value = null;
+}
+async function openSub(index: number, rowEl: HTMLElement): Promise<void> {
+  cancelSubClose();
+  if (sub.value?.index === index) return;
+  const items = state.items[index]?.submenu;
+  if (!items?.length) return;
+  const row = rowEl.getBoundingClientRect();
+  sub.value = { index, items, x: row.right, y: row.top };
+  await nextTick();
+  const el = subEl.value;
+  if (!el || sub.value?.index !== index) return;
+  const rect = el.getBoundingClientRect();
+  const pad = 4;
+  // Its first row level with the row that opened it.
+  const inset = el.firstElementChild
+    ? el.firstElementChild.getBoundingClientRect().top - rect.top
+    : 0;
+  let x = row.right;
+  if (x + rect.width + pad > window.innerWidth) x = row.left - rect.width;
+  if (x + rect.width + pad > window.innerWidth) x = window.innerWidth - rect.width - pad;
+  if (x < pad) x = pad;
+  let y = row.top - inset;
+  if (y + rect.height + pad > window.innerHeight) y = window.innerHeight - rect.height - pad;
+  if (y < pad) y = pad;
+  sub.value = { index, items, x, y };
+}
+function toggleSub(index: number, e: MouseEvent): void {
+  if (sub.value?.index === index) closeSub();
+  else void openSub(index, e.currentTarget as HTMLElement);
+}
+// Hover opens it, for a mouse only: a touch's pointerenter is its tap, and the
+// click that follows would shut what this opened.
+function onParentEnter(index: number, e: PointerEvent): void {
+  if (e.pointerType !== 'mouse') return;
+  void openSub(index, e.currentTarget as HTMLElement);
+}
+// The pointer on another row puts the submenu away, after a moment: on its
+// way to the submenu it crosses the rows between.
+function onPlainEnter(e: PointerEvent): void {
+  if (e.pointerType !== 'mouse' || !sub.value || subCloseTimer) return;
+  subCloseTimer = setTimeout(closeSub, 250);
+}
+function inMenu(node: EventTarget | null): boolean {
+  return node instanceof Node && (!!menuEl.value?.contains(node) || !!subEl.value?.contains(node));
+}
+// A menu closed, or opened afresh over the last, starts with no submenu.
+watch([() => state.open, () => state.items], closeSub);
+
 function activate(item: ContextMenuItem): void {
   if (item.disabled) return;
   try {
@@ -107,7 +216,7 @@ function onWindowPointerDown(e: PointerEvent): void {
   // reached window), and the swallow must not wait for some later tap.
   swallowTap = false;
   if (!state.open) return;
-  if (menuEl.value && menuEl.value.contains(e.target as Node)) return;
+  if (inMenu(e.target)) return;
   if (e.pointerType === 'touch') {
     // The opening trigger is not spared: a message's trigger is its whole row,
     // and the nicks, links and chips inside it act on their own click.
@@ -128,7 +237,10 @@ function onWindowTouchEnd(e: TouchEvent): void {
   if (e.type === 'touchend' && e.cancelable) e.preventDefault();
 }
 function onWindowKey(e: KeyboardEvent): void {
-  if (state.open && e.key === 'Escape') menu.close();
+  if (!state.open || e.key !== 'Escape') return;
+  // Escape backs out one level.
+  if (sub.value) closeSub();
+  else menu.close();
 }
 // Close on a user-driven scroll gesture (wheel / touch drag) — the menu is
 // pinned to fixed cursor/anchor coords, so once the user scrolls the content
@@ -142,8 +254,7 @@ function onWindowUserScroll(e: Event): void {
   // e.target on a captured wheel/touchmove is normally the element under the
   // pointer, but guard the non-Node case (window/document) so contains() can't
   // throw. A non-Node target is never inside the menu, so fall through to close.
-  const t = e.target;
-  if (t instanceof Node && menuEl.value?.contains(t)) return;
+  if (inMenu(e.target)) return;
   menu.close();
 }
 function onWindowResize(): void {
@@ -193,6 +304,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', onWindowResize);
   window.removeEventListener('wheel', onWindowUserScroll, true);
   window.removeEventListener('touchmove', onWindowUserScroll, true);
+  cancelSubClose();
 });
 </script>
 
@@ -259,6 +371,18 @@ onBeforeUnmount(() => {
 .item:disabled {
   color: var(--fg-muted);
   cursor: default;
+}
+/* A row with a submenu: its chevron sits at the far edge, and the row stays
+   lit while its submenu is open. */
+.item.parent .chevron {
+  margin-inline-start: auto;
+  margin-inline-end: calc(-1 * var(--space-6));
+}
+.item.parent.open:not(:disabled) {
+  background: var(--bg-soft);
+}
+.submenu {
+  z-index: calc(var(--z-menu) + 1);
 }
 .icon {
   display: inline-flex;

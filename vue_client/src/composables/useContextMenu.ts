@@ -10,7 +10,7 @@ import { SquareCheckIcon, SquareIcon, type LucideIcon } from '@lucide/vue';
 // <ContextMenu /> at the app root (App.vue) — it reads from this state.
 //
 // Items shape:
-//   { label, onClick, icon?, disabled?, divider? }
+//   { label, onClick, icon?, disabled?, divider?, submenu? }
 // `icon` is a Lucide icon component (e.g. PinIcon from '@lucide/vue'); the menu
 // renders it in the row's icon slot. A `divider: true` item is rendered as a
 // separator line; other fields ignored.
@@ -27,6 +27,10 @@ export interface ContextMenuItem {
   // A non-interactive line of plain muted text, e.g. why the rows above are
   // disabled. Other fields ignored.
   note?: string;
+  // A second menu this row opens beside itself, for a list too long to sit
+  // in the menu (a buffer's categories). The row is not an action: `onClick`
+  // is ignored. One level deep; a submenu's own `submenu` is not read.
+  submenu?: ContextMenuItem[];
 }
 
 // A checkbox row: an on/off switch that keeps its label and shows its state

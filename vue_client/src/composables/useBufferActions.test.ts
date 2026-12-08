@@ -37,10 +37,10 @@ describe('useBufferActions', () => {
   describe('Category', () => {
     const block = (target: string) => {
       const items = useBufferActions().buildItems({ networkId: 1, target });
-      const from = items.findIndex((i) => i.heading === 'Category');
-      const rest = items.slice(from + 1);
-      const end = rest.findIndex((i) => i.divider || i.heading);
-      return rest.slice(0, end === -1 ? undefined : end);
+      const row = items.find((i) => i.label === 'Category')!;
+      // The row only opens the submenu.
+      expect(row.onClick).toBeUndefined();
+      return (row.submenu ?? []).filter((i) => !i.divider);
     };
     const sentLast = () => vi.mocked(socketSend).mock.calls.at(-1)?.[0];
 

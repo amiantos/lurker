@@ -144,30 +144,32 @@ export function useBufferActions(): BufferActionsAPI {
       );
     }
     // Custom categories (#1531): file it in one, take it out, or make one
-    // for it. Flat rows, one per category: the menu has no submenus.
+    // for it. In a submenu, so a long list of categories doesn't make a long
+    // menu of this one.
     const inCategory = categories.categoryOf(networkId, buf.target);
-    items.push({ divider: true }, { heading: 'Category' });
-    for (const category of categories.categories) {
+    const categoryItems: ContextMenuItem[] = categories.categories.map((category) => {
       const here = inCategory?.id === category.id;
-      items.push({
+      return {
         label: category.name,
         icon: here ? FolderCheckIcon : FolderIcon,
         disabled: here,
         onClick: () => categories.place(networkId, buf.target, category.id),
-      });
-    }
-    items.push({
+      };
+    });
+    if (categoryItems.length) categoryItems.push({ divider: true });
+    categoryItems.push({
       label: 'New Category…',
       icon: FolderPlusIcon,
       onClick: () => categories.openCreate({ networkId, target: buf.target }),
     });
     if (inCategory) {
-      items.push({
+      categoryItems.push({
         label: `Remove from ${inCategory.name}`,
         icon: FolderMinusIcon,
         onClick: () => categories.place(networkId, buf.target, null),
       });
     }
+    items.push({ divider: true }, { label: 'Category', icon: FolderIcon, submenu: categoryItems });
     // Notification "quietness" ladder (issue #359): channels get the full 4-rung
     // ladder (All / Highlights / Nothing / Muted), DMs the 3-rung one (no
     // "Highlights only" — every DM is already the signal).
