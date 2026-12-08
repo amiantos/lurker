@@ -27,6 +27,7 @@ Whichever you choose, the application is identical — this guide covers using i
 - [Getting Started](/guide/getting-started) — your first connection and channels.
 - [The Interface](/guide/interface) — buffers, DMs, and finding your way around.
 - [Slash Commands](/guide/slash-commands) — driving Lurker from the keyboard.
+- [Text Formatting](/guide/formatting) — bold, color and spoilers, by button, shortcut or typing.
 - [Notifications](/guide/notifications) — staying informed across devices.
 - [Files and Chat (DCC)](/guide/dcc) — receiving and sending files, XDCC bots, and direct chats.
 - [Encryption (E2E)](/guide/encryption) — end-to-end encrypted channels.

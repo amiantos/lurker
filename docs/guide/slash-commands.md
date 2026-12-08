@@ -86,28 +86,9 @@ a reason, a message. Escape puts it away until you start another command.
 
 ## Formatting as you type
 
-`/format <text>` (or `/f`) sends one message with its typed formatting turned
-into real formatting:
-
-- `*italic*` or `_italic_`
-- `**bold**`
-- `__underline__`
-- `~~strikethrough~~`
-- `` `monospace` ``; nothing inside the backticks is read
-- `$b` bold, `$i` italic, `$u` underline, `$s` strikethrough and `$m` monospace
-  each switch a style on, and off again. `$r` goes back to plain.
-- `$c4` colours the text, `$c4,9` adds a background, and `$c` ends the colour.
-  A colour is a number or a name: `$cred,lightgreen`.
-
-Put `\` in front of a character to send it as itself (`\*`), and `$$` for a
-plain `$`. Links, and the nicks of people in the channel, are never read.
-
-To have every message read this way, set **Settings › Input bar › Format
-typed markup** (`/set input.auto_format markdown`, or `all` to include the `$` codes).
-It is off to begin with, because code and file paths are full of `_` and
-backticks. While it is on, `/plain <text>` sends one message exactly as typed.
-
-`||spoiler||` hides text until it is clicked, and always works.
+`/format <text>` (or `/f`) sends one message with typed formatting such as
+`**bold**`, `_italic_` or `$c4red$c` turned into real formatting, and `/plain
+<text>` sends one exactly as typed. See [Text Formatting](/guide/formatting).
 
 ## Aliases
 
