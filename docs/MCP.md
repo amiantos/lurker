@@ -128,6 +128,12 @@ Send a PRIVMSG to a channel or peer. Returns
 comes back as a normal tool result (not a JSON-RPC error) so agents can
 branch on the value instead of catching.
 
+Optional `markup` reads markup in the text and sends it as IRC formatting:
+`"spoiler"` reads `||hidden||`; `"markdown"` also reads `*italic*`, `**bold**`,
+`__underline__`, `~~strike~~` and `` `monospace` ``; `"all"` also reads the `$b`
+`$i` `$u` `$s` `$m` `$r` and `$c` colour tokens. Without it the text is sent
+exactly as given. `send_action` and `send_notice` take it too.
+
 ### `send_action` _(read-write)_
 
 Send a CTCP ACTION (`/me ...`). Same shape and error semantics as

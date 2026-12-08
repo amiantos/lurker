@@ -38,6 +38,10 @@ router.get('/', (_req: Request, res: Response) => {
       // Whether this instance runs DCC at all (LURKER_DCC_ENABLED). Each account
       // still needs an admin's grant; GET /api/dcc/config says whether it has one.
       dcc: dccMasterEnabled(),
+      // Not a switch: this server reads `markup` on a send (#1610), which one
+      // before 2.9.0 ignores. A client that would otherwise leave `||spoiler||`
+      // for the server to hide checks here first.
+      markup: true,
     },
   });
 });

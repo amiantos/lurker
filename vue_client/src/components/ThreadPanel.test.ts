@@ -267,7 +267,7 @@ describe('ThreadPanel', () => {
   // notice, or any line with previews off stays plain text.
   it('unfurls links the way the message list does', async () => {
     seed();
-    useConfigStore().features = { linkPreviews: true, bouncer: false, dcc: false };
+    useConfigStore().features = { linkPreviews: true, bouncer: false, dcc: false, markup: false };
     useSettingsStore().values['chat.inline_media.enabled'] = true;
     const w = await mountAt('/buffer/9/thread/m1');
     const threads = useThreadsStore();
@@ -338,7 +338,7 @@ describe('ThreadPanel', () => {
     });
 
     it('follows when previews are switched on, cards already cached', async () => {
-      useConfigStore().features = { linkPreviews: true, bouncer: false, dcc: false };
+      useConfigStore().features = { linkPreviews: true, bouncer: false, dcc: false, markup: false };
       const { w, el } = await open('/buffer/9/thread/m1');
       Object.defineProperty(el, 'scrollHeight', { configurable: true, value: 900 });
       el.scrollTop = 600;

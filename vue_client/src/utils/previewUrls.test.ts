@@ -9,7 +9,7 @@ import {
   MAX_CARDS_PER_MESSAGE,
   MAX_MEDIA_PER_MESSAGE,
 } from './previewUrls.js';
-import { applySpoilerMarkup } from './spoilerMarkup.js';
+import { applySpoilerMarkup } from '../../../shared/spoilerMarkup.js';
 
 const BOTH = { inlineMedia: true, linkPreviews: true };
 const NEITHER = { inlineMedia: false, linkPreviews: false };

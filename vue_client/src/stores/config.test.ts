@@ -20,17 +20,27 @@ describe('config store features', () => {
   it('keeps every flag the server advertises', async () => {
     h.api.mockResolvedValue({
       edition: 'standalone',
-      features: { linkPreviews: true, bouncer: true, dcc: true },
+      features: { linkPreviews: true, bouncer: true, dcc: true, markup: true },
     });
     const config = useConfigStore();
     await config.fetch();
-    expect(config.features).toEqual({ linkPreviews: true, bouncer: true, dcc: true });
+    expect(config.features).toEqual({
+      linkPreviews: true,
+      bouncer: true,
+      dcc: true,
+      markup: true,
+    });
   });
 
   it('reads a flag the server leaves out as off', async () => {
     h.api.mockResolvedValue({ edition: 'standalone', features: {} });
     const config = useConfigStore();
     await config.fetch();
-    expect(config.features).toEqual({ linkPreviews: false, bouncer: false, dcc: false });
+    expect(config.features).toEqual({
+      linkPreviews: false,
+      bouncer: false,
+      dcc: false,
+      markup: false,
+    });
   });
 });

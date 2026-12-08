@@ -3,6 +3,7 @@
 
 import { registerVerb } from '../verbRegistry.js';
 import ircManager from '../ircManager.js';
+import { MARKUP_INPUT, markedUp } from '../outgoingMarkup.js';
 
 /** Authenticated caller context passed to every verb handler. */
 interface VerbContext {
@@ -24,6 +25,7 @@ registerVerb({
         description: 'A channel name like "#foo" or a peer nick.',
       },
       text: { type: 'string' },
+      markup: MARKUP_INPUT,
     },
     required: ['networkId', 'target', 'text'],
     additionalProperties: false,
@@ -33,7 +35,8 @@ registerVerb({
     const target = typeof input.target === 'string' ? input.target : '';
     const text = typeof input.text === 'string' ? input.text : '';
     if (!target || !text) return { ok: false, error: 'empty-target-or-text' };
-    const ok = ircManager.notice(ctx.userId, networkId, target, text);
+    const wire = markedUp(ctx.userId, networkId, target, text, input.markup);
+    const ok = ircManager.notice(ctx.userId, networkId, target, wire);
     return ok ? { ok: true } : { ok: false, error: 'not-connected' };
   },
 });

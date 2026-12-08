@@ -3,6 +3,7 @@
 
 import { registerVerb } from '../verbRegistry.js';
 import ircManager from '../ircManager.js';
+import { MARKUP_INPUT, markedUp } from '../outgoingMarkup.js';
 
 /** Authenticated caller context passed to every verb handler. */
 interface VerbContext {
@@ -29,6 +30,7 @@ registerVerb({
         description:
           'Optional. The id of a message in the same buffer (from recent_messages) that this answers, sent as an IRCv3 reply. Ignored where the network or the message cannot carry one; the text is sent either way.',
       },
+      markup: MARKUP_INPUT,
     },
     required: ['networkId', 'target', 'text'],
     additionalProperties: false,
@@ -39,7 +41,8 @@ registerVerb({
     const text = typeof input.text === 'string' ? input.text : '';
     if (!target || !text) return { ok: false, error: 'empty-target-or-text' };
     const replyTo = Number.isInteger(input.replyTo) ? (input.replyTo as number) : undefined;
-    const ok = ircManager.send(ctx.userId, networkId, target, text, { replyTo });
+    const wire = markedUp(ctx.userId, networkId, target, text, input.markup);
+    const ok = ircManager.send(ctx.userId, networkId, target, wire, { replyTo });
     return ok ? { ok: true } : { ok: false, error: 'not-connected' };
   },
 });

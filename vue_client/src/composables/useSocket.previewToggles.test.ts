@@ -57,7 +57,7 @@ const RouteView = defineComponent({
 
 function seed({ inlineMedia = false, linkPreviews = false } = {}) {
   setActivePinia(createPinia());
-  useConfigStore().features = { linkPreviews: true, bouncer: false, dcc: false };
+  useConfigStore().features = { linkPreviews: true, bouncer: false, dcc: false, markup: false };
   const settings = useSettingsStore();
   settings.values = {
     'chat.inline_media.enabled': inlineMedia,

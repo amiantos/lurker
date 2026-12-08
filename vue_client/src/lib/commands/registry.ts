@@ -237,6 +237,12 @@ export const COMMANDS = [
   // Messaging
   cmd(['me'], 'Messaging', 'emote in the current buffer', { args: [text('text')] }),
   cmd(['say'], 'Messaging', 'say your text in the current buffer', { args: [text('text')] }),
+  cmd(['format', 'f'], 'Messaging', 'say your text, with *markdown* and $b tokens formatted', {
+    args: [text('text')],
+  }),
+  cmd(['plain'], 'Messaging', 'say your text as typed, whatever input.auto_format says', {
+    args: [text('text')],
+  }),
   cmd(['msg', 'query'], 'Messaging', 'open a DM and send', { args: [NICK, optText('text')] }),
   cmd(['notice'], 'Messaging', 'send a NOTICE to a channel or nick', {
     args: [arg('tgt', 'nick'), text('text')],

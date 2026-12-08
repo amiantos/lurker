@@ -323,7 +323,12 @@ import {
   type MultilineLimits,
 } from '../utils/messageSplit.js';
 import { shouldRepinOnSend } from '../utils/sendScroll.js';
-import { applySpoilerMarkup } from '../utils/spoilerMarkup.js';
+import {
+  autoMarkupLevel,
+  markupLiterals,
+  outgoingMarkup,
+  type MarkupLevel,
+} from '../../../shared/formatMarkup.js';
 import { buildNickCandidates } from '../utils/nickCompletion.js';
 import { folderFor } from '../utils/foldName.js';
 import { formatShortcut } from '../utils/formatShortcut.js';
@@ -697,9 +702,34 @@ function shrugBody(text: string): string {
  * ⚠ Only the PAYLOAD is rewritten. Every caller still hands the TYPED text to `toastSendFailure`
  * and to input history, so a failed send shows something the user can read and copy, and up-arrow
  * recalls `||…||` rather than raw control codes — the same split the plain path makes.
+ *
+ * ⚠ The SERVER does the rewriting now (#1610): a chat send carries the typed text and `markup`,
+ * the level it asks the server to read (see `markupLevel`), and the server skips a services
+ * target itself. This function is only the measure: what the text will come to on the wire, for
+ * the split estimate and the flood gate. It is the server's own parser (shared/formatMarkup.ts).
  */
-function chatBody(text: string): string {
-  return applySpoilerMarkup(text);
+function chatBody(text: string, level: MarkupLevel = markupLevel.value): string {
+  return outgoingMarkup(text, level, level === 'spoiler' ? [] : activeLiterals());
+}
+// The `text` and `markup` of a chat send's frame: the typed text and the ask.
+// ⚠ A server that does not advertise `features.markup` ignores the field and
+// would send `||secret||` in the clear, so for one of those (a rollback under a
+// cached client) the text is rewritten here, as it always used to be.
+function asked(
+  text: string,
+  level: MarkupLevel = markupLevel.value,
+): { text: string; markup?: MarkupLevel } {
+  return config.features.markup ? { text, markup: level } : { text: chatBody(text, level) };
+}
+// What an ordinary chat send asks the server to read: `||spoiler||` always, and typed formatting
+// as input.auto_format says. /format asks for everything, /plain for spoilers alone.
+const markupLevel = computed(() => autoMarkupLevel(settings.effective('input.auto_format')));
+// The nicks in the buffer the composer is on, which typed formatting leaves alone. The server
+// guards them from its own member list; this keeps the measure the same.
+function activeLiterals(): string[] {
+  const at = active.value;
+  const members = at ? buffers.findByTarget(at.networkId, at.target)?.members : undefined;
+  return markupLiterals((members ?? []).map((m) => m.nick));
 }
 
 // Strip a leading slash command (/me, /msg <who>) so chunk counting reflects
@@ -720,8 +750,8 @@ function bodyForSplit(
   // pass through PRIVMSG and is subject to the splitter. Plain and //-escaped
   // messages also get the `||spoiler||` rewrite on send, so count the
   // post-rewrite bytes here or the split estimate drifts low.
-  if (raw.startsWith('//')) return { body: applySpoilerMarkup(raw.slice(1)), isAction: false };
-  if (raw[0] !== '/') return { body: applySpoilerMarkup(raw), isAction: false };
+  if (raw.startsWith('//')) return { body: chatBody(raw.slice(1)), isAction: false };
+  if (raw[0] !== '/') return { body: chatBody(raw), isAction: false };
   // An alias (#276) is gated as what it sends. It can run several commands; the
   // one with the most to say stands for it, since each is its own message.
   if (!expanded && aliases.find(raw.split(/\s/, 1)[0])) {
@@ -764,6 +794,10 @@ function bodyForSplit(
   if (cmd === 'shrug') return { body: chatBody(shrugBody(m[2])), isAction: false };
   // /say is a plain message with a verb in front. The send path trims the text.
   if (cmd === 'say') return { body: chatBody(m[2].trim()), isAction: false };
+  // /format and /plain are /say with the reading of typed formatting forced on, and off.
+  if (cmd === 'format' || cmd === 'f')
+    return { body: chatBody(m[2].trim(), 'all'), isAction: false };
+  if (cmd === 'plain') return { body: chatBody(m[2].trim(), 'spoiler'), isAction: false };
   if (cmd === 'msg' || cmd === 'query') {
     // /msg <who> <body...> — drop the recipient nick from the body. Split-and-rejoin rather than
     // slicing at the first space, because that is exactly what the send path does:
@@ -2434,7 +2468,7 @@ function dropReplyUnderQuote(): void {
 // lines meet the FLOOD modal like any three). An empty draft ends up as the
 // quote plus a newline, so the SPLIT chip says what the send will be before a
 // word is typed. The line is clipped to one wire line (lineBudget), measured
-// as it will go out (applySpoilerMarkup), or the quote alone would split.
+// as it will go out (chatBody), or the quote alone would split.
 //
 // Quote and Reply don't mix: a send carries one reply tag, and on a network
 // without draft/multiline it would ride the first wire line — the quote. So a
@@ -2455,9 +2489,7 @@ function quoteIntoDraft(source: QuoteSource): void {
     return;
   }
   cancelReply();
-  const line = quoteLineFor(source, lineBudget(undefined, false), (s) =>
-    byteLen(applySpoilerMarkup(s)),
-  );
+  const line = quoteLineFor(source, lineBudget(undefined, false), (s) => byteLen(chatBody(s)));
   const after = splitQuoteBlock(text.value);
   focusForReply(after.quotes + line + '\n' + after.body);
 }
@@ -3148,22 +3180,20 @@ async function submit() {
 
   if (!sendable.value) return;
 
-  // Rewrite `||spoiler||` into IRC spoiler codes on the way out. History keeps
-  // the typed `||…||` form (commitInput is given `raw`), so up-arrow
-  // round-trips the editable text rather than raw control codes.
-  const wireText = applySpoilerMarkup(
-    escapedSlash
-      ? raw.slice(1)
-      : quoted.body.startsWith('//')
-        ? quoted.quotes + quoted.body.slice(1)
-        : raw,
-  );
+  // The typed text goes as it is, with `markup`: the server rewrites
+  // `||spoiler||`, and typed formatting where input.auto_format reads it, into
+  // IRC codes (#1610).
+  const wireText = escapedSlash
+    ? raw.slice(1)
+    : quoted.body.startsWith('//')
+      ? quoted.quotes + quoted.body.slice(1)
+      : raw;
   const taken = takeReply();
   const pending = socketSendWithAck({
     type: 'send',
     networkId,
     target,
-    text: wireText,
+    ...asked(wireText),
     ...(taken ? { replyTo: taken.reply.messageId } : {}),
   });
   if (!pending) {
@@ -4838,7 +4868,7 @@ function handleCommand(
           type: 'action',
           networkId,
           target,
-          text: chatBody(argLine),
+          ...asked(argLine),
           ...(taken ? { replyTo: taken.reply.messageId } : {}),
         },
         argLine,
@@ -4893,7 +4923,7 @@ function handleCommand(
       const channel = statusmsgChannel(who, networks.states[networkId]?.modeSpec?.statusmsg ?? '');
       if (body) {
         if (
-          !ackedSend({ type: 'send', networkId, target: who, text: chatBody(body) }, body, {
+          !ackedSend({ type: 'send', networkId, target: who, ...asked(body) }, body, {
             networkId,
             target,
             line,
@@ -5534,7 +5564,7 @@ function handleCommand(
         localInfo(networkId, target, 'usage: /notice <target> <text>');
         return true;
       }
-      return ackedSend({ type: 'notice', networkId, target: who, text: chatBody(body) }, body, {
+      return ackedSend({ type: 'notice', networkId, target: who, ...asked(body) }, body, {
         networkId,
         target,
         line,
@@ -5568,11 +5598,37 @@ function handleCommand(
         return true;
       }
       if (!argLine) return true;
-      return ackedSend({ type: 'send', networkId, target, text: chatBody(argLine) }, argLine, {
+      return ackedSend({ type: 'send', networkId, target, ...asked(argLine) }, argLine, {
         networkId,
         target,
         line,
       });
+    }
+    case 'format':
+    case 'f':
+    case 'plain': {
+      // The text, said here, read for typed formatting whatever
+      // input.auto_format says (#1610): /format reads markdown and `$` tokens,
+      // /plain reads neither. Like a typed line, it can be the reply.
+      if (isServer.value) {
+        localInfo(networkId, target, `usage: /${verb} <text> — run inside a channel or DM`);
+        return true;
+      }
+      if (!argLine.trim()) return true;
+      const taken = takeReply();
+      const sent = ackedSend(
+        {
+          type: 'send',
+          networkId,
+          target,
+          ...asked(argLine, verb === 'plain' ? 'spoiler' : 'all'),
+          ...(taken ? { replyTo: taken.reply.messageId } : {}),
+        },
+        argLine,
+        { networkId, target, line, reply: taken },
+      );
+      if (!sent) giveBackReply(taken);
+      return sent;
     }
     case 'shrug': {
       // A plain message, not an ACTION: everywhere this convention comes from
@@ -5583,7 +5639,7 @@ function handleCommand(
         return true;
       }
       const shrugText = shrugBody(argLine);
-      return ackedSend({ type: 'send', networkId, target, text: chatBody(shrugText) }, shrugText, {
+      return ackedSend({ type: 'send', networkId, target, ...asked(shrugText) }, shrugText, {
         networkId,
         target,
         line,

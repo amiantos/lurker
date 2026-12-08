@@ -10,6 +10,7 @@ import type { MessageEvent } from '../db/messages.js';
 import type { PageUnit } from '../../shared/eventFilter.js';
 import { asPageUnit } from '../../shared/eventFilter.js';
 import { dccChatPeer, isChannelTarget, isDccChatTarget } from '../../shared/channels.js';
+import { markupLevelOf, type MarkupLevel } from '../../shared/formatMarkup.js';
 import { WS_CLOSE_SESSION_REVOKED } from '../../shared/wsCloseCodes.js';
 import { parseDraftReplyRef } from '../../shared/replies.js';
 import { WebSocketServer } from 'ws';
@@ -316,6 +317,13 @@ type WsPayload = Record<string, unknown>;
 // catch block, that is the crash the boundary exists to prevent.
 function frameType(msg: WsPayload): string {
   return typeof msg.type === 'string' ? msg.type : `<${typeof msg.type}>`;
+}
+
+// A send frame's `markup` (#1610), for the verb: what the client asked the
+// server to read in its text. A value this server does not know is no ask.
+function markupOf(value: unknown): { markup?: MarkupLevel } {
+  const level = markupLevelOf(value);
+  return level ? { markup: level } : {};
 }
 
 // How a client must fold a `backlog` frame's `events` into what it already
@@ -3588,6 +3596,7 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
               text: msg.text,
               // IRCv3 reply (#993): the id of the line this answers.
               ...(Number.isInteger(msg.replyTo) ? { replyTo: msg.replyTo } : {}),
+              ...markupOf(msg.markup),
             },
           ) as { ok: boolean; error?: string };
         } catch (err) {
@@ -3618,6 +3627,7 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
               networkId: msg.networkId,
               target: msg.target,
               text: msg.text,
+              ...markupOf(msg.markup),
             },
           ) as { ok: boolean; error?: string };
         } catch (err) {

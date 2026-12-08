@@ -84,6 +84,13 @@ a reason, a message. Escape puts it away until you start another command.
   picks one, `/avatars delete <set>` removes an upload. The sets live in
   Settings › Appearance › Avatars.
 
+## Formatting as you type
+
+`/format <text>` (or `/f`) sends one message with typed formatting such as
+`**bold**`, `_italic_` or `$c4red$c` turned into real formatting.
+`/plain <text>` sends one exactly as typed.
+See [Text Formatting](/guide/formatting).
+
 ## Aliases
 
 An alias is a command of your own: a name for one or more commands, with what you

@@ -20,6 +20,9 @@ export interface Features {
   bouncer: boolean;
   /** Whether this instance runs DCC at all (Settings' DCC pane). */
   dcc: boolean;
+  /** Whether the server reads `markup` on a send (#1610). Not an operator's
+   *  switch: every server from 2.9.0 does, and an older one ignores the field. */
+  markup: boolean;
 }
 
 // Shared in-flight fetch so concurrent callers — App.vue's boot fetch and the
@@ -34,7 +37,7 @@ export const useConfigStore = defineStore('config', {
     // ⚠ Defaults to OFF, unlike `edition`, which defaults to the fully-featured value. A fetch
     // failure must not conjure a feature the server may not have: guessing "on" here would show
     // the two settings and then have every resolve 404.
-    features: { linkPreviews: false, bouncer: false, dcc: false } as Features,
+    features: { linkPreviews: false, bouncer: false, dcc: false, markup: false } as Features,
     /** The instance's Jitsi Meet server for /jitsi, when an admin named one.
      *  From the `snapshot` frame, not /api/config: it is for signed-in users. */
     jitsiUrl: null as string | null,
@@ -60,6 +63,7 @@ export const useConfigStore = defineStore('config', {
             linkPreviews: data.features?.linkPreviews === true,
             bouncer: data.features?.bouncer === true,
             dcc: data.features?.dcc === true,
+            markup: data.features?.markup === true,
           };
           // Latch `checked` ONLY on success. A transient failure must not wedge
           // the session on the safe defaults — leaving it false lets the next

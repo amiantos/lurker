@@ -11,6 +11,7 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
+import { useConfigStore } from '../stores/config.js';
 import { useNetworksStore } from '../stores/networks.js';
 import { useBuffersStore } from '../stores/buffers.js';
 import { useRecentBuffersStore } from '../stores/recentBuffers.js';
@@ -42,6 +43,8 @@ const QUOTE = '> <alice> what time is it?';
 let mounted: VueWrapper[] = [];
 
 function seed() {
+  // A server that reads `markup` (#1610); without it the composer rewrites the text itself.
+  useConfigStore().features.markup = true;
   const networks = useNetworksStore();
   const buffers = useBuffersStore();
   networks.networks = [{ id: 1, name: 'testnet' }] as never;
@@ -228,7 +231,11 @@ describe('quoting a line', () => {
     expect(el.value).toBe('> <alice> the killer is ||bob||\n');
     await type(el, `${el.value}knew it`);
     await press(el, 'Enter');
-    expect(sent()[0].text).toBe('> <alice> the killer is \x0314,14bob\x03\nknew it');
+    // As typed, with the ask: the server hides it again (#1610).
+    expect(sent()[0]).toMatchObject({
+      text: '> <alice> the killer is ||bob||\nknew it',
+      markup: 'spoiler',
+    });
   });
 
   it('refuses to quote above a /command, which would go out as text', async () => {
