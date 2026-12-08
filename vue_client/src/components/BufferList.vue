@@ -308,7 +308,7 @@
           :delay="200"
           :delay-on-touch-only="true"
           :touch-start-threshold="5"
-          @start="dragging = true"
+          @start="onNetworkDragStart"
           @end="onNetworkDragEnd"
         >
           <template #item="{ element: net }">
@@ -518,16 +518,7 @@ let leftAtScrollTop = 0;
 </script>
 
 <script setup lang="ts">
-import {
-  computed,
-  nextTick,
-  onBeforeUnmount,
-  onMounted,
-  onUpdated,
-  reactive,
-  ref,
-  watch,
-} from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import draggable from 'vuedraggable';
 import { useNetworksStore, type Network, type PeerPresenceEntry } from '../stores/networks.js';
@@ -538,6 +529,7 @@ import { useDraftStore } from '../stores/drafts.js';
 import { usePinsStore } from '../stores/pins.js';
 import { useFavoritesStore, type FavoriteEntry } from '../stores/favorites.js';
 import { useCategoriesStore } from '../stores/categories.js';
+import { useToastsStore } from '../stores/toasts.js';
 import { useContextMenu, type ContextMenuItem } from '../composables/useContextMenu.js';
 import { useIgnoresStore } from '../stores/ignores.js';
 import { useSettingsStore } from '../stores/settings.js';
@@ -575,6 +567,7 @@ const drafts = useDraftStore();
 const pins = usePinsStore();
 const favorites = useFavoritesStore();
 const categories = useCategoriesStore();
+const toasts = useToastsStore();
 const contextMenu = useContextMenu();
 const ignores = useIgnoresStore();
 const settings = useSettingsStore();
@@ -980,15 +973,27 @@ watch(() => [favorites.entries, Object.keys(buffers.buffers)], syncFavorites, {
 });
 
 // The networks, mirrored for their drag (#1629): vuedraggable reorders this
-// array in place, and the store's is replaced whole by each answer.
+// array in place, and the store's is replaced whole by each answer. The
+// mirror holds still during a drag and while a dropped order is on its way
+// up: synced from the store then, the header would jump back for a round trip.
 const networkViews = reactive<Network[]>([]);
+let networkReorders = 0;
 function syncNetworks(): void {
-  if (dragging.value) return;
+  if (dragging.value || networkReorders > 0) return;
   networkViews.splice(0, networkViews.length, ...networks.networks);
 }
 // The list's own identity and its members': a network's fields are read
 // live through the same objects.
 watch(() => [...networks.networks], syncNetworks, { immediate: true });
+
+// The order a drag began with. Whether the drop moved anything is read
+// against this and not the store, which another device may reorder mid-drag:
+// a header put back where it was must not send the old order over theirs.
+let networkDragFrom: number[] = [];
+function onNetworkDragStart(): void {
+  dragging.value = true;
+  networkDragFrom = networkViews.map((n) => n.id);
+}
 
 // A network's header was dropped. The whole order goes up; a set that no
 // longer matches (a network added or deleted elsewhere mid-drag) is refused
@@ -996,12 +1001,24 @@ watch(() => [...networks.networks], syncNetworks, { immediate: true });
 async function onNetworkDragEnd(): Promise<void> {
   dragging.value = false;
   const ids = networkViews.map((n) => n.id);
-  const unmoved = ids.every((id, i) => id === networks.networks[i]?.id);
+  const moved = ids.some((id, i) => id !== networkDragFrom[i]);
   catchUpAfterDrag('networks');
-  if (unmoved) return;
+  if (!moved) {
+    // Nothing to send; take whatever the store learned during the drag.
+    syncNetworks();
+    return;
+  }
+  networkReorders++;
   try {
     await networks.reorder(ids);
-  } catch {
+  } catch (err) {
+    toasts.push({
+      kind: 'error',
+      title: 'Networks not reordered',
+      body: (err as { message?: string })?.message || 'could not save the order',
+    });
+  } finally {
+    networkReorders--;
     syncNetworks();
   }
 }
@@ -1409,6 +1426,7 @@ watch(
 );
 
 let resizeObserver: ResizeObserver | null = null;
+let rowObserver: MutationObserver | null = null;
 onMounted(() => {
   // Cold-mount path: when the sidebar re-expands or the page first loads,
   // bring the previously-selected buffer into its scrolloff zone without
@@ -1420,21 +1438,33 @@ onMounted(() => {
     scrollActiveIntoZone('auto');
   })();
   // Guard like MessageList does: ResizeObserver is missing in some SSR/test
-  // contexts. The onUpdated remeasure still covers content changes there.
+  // contexts.
   if (typeof ResizeObserver !== 'undefined' && scroller.value) {
     resizeObserver = new ResizeObserver(scheduleRecompute);
     resizeObserver.observe(scroller.value);
   }
+  // The rows changing is the cue to remeasure which unread ones are off
+  // screen. Watched in the DOM and not by onUpdated: the sections, categories
+  // and networks render inside draggable lists, whose rows re-render without
+  // this component updating. The bars themselves sit outside the scroller, so
+  // what recomputeEdges writes can't come back round.
+  if (typeof MutationObserver !== 'undefined' && scroller.value) {
+    rowObserver = new MutationObserver(scheduleRecompute);
+    rowObserver.observe(scroller.value, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['class'],
+    });
+  }
   recomputeEdges();
 });
-// The list re-renders on every unread-count change — that's the cue to
-// remeasure which unread rows are now off-screen. recomputeEdges only writes
-// refs, and same-value writes don't re-render, so this can't loop.
-onUpdated(scheduleRecompute);
 onBeforeUnmount(() => {
   leftAtScrollTop = scroller.value?.scrollTop ?? 0;
   resizeObserver?.disconnect();
   resizeObserver = null;
+  rowObserver?.disconnect();
+  rowObserver = null;
   if (rafId) cancelAnimationFrame(rafId);
 });
 </script>

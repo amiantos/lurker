@@ -19,6 +19,7 @@ vi.mock('../composables/useSocket.js', async (importOriginal) => ({
 
 import { useNetworksStore } from '../stores/networks.js';
 import { useBuffersStore } from '../stores/buffers.js';
+import { useToastsStore } from '../stores/toasts.js';
 import { useKeyboardShortcuts } from '../composables/useKeyboardShortcuts.js';
 import { socketSend } from '../composables/useSocket.js';
 import BufferList from './BufferList.vue';
@@ -162,6 +163,47 @@ describe('BufferList folding', () => {
       }) as never;
       await drop([2, 1, 3]);
       expect(names()).toEqual(['LURKER', 'alpha', 'beta', 'gamma']);
+      expect(useToastsStore().items.at(-1)).toMatchObject({
+        kind: 'error',
+        title: 'Networks not reordered',
+      });
+    });
+
+    it('a header put back does not send its old order over a newer one', async () => {
+      const networks = useNetworksStore();
+      const reorder = vi.fn<(ids: number[]) => Promise<void>>(async () => {});
+      networks.reorder = reorder as never;
+      list().vm.$emit('start');
+      // Mid-drag, another device reorders and adds a network.
+      const [a, b, c] = networks.networks;
+      networks.networks = [b, a, c, { id: 4, name: 'delta' }] as never;
+      await nextTick();
+      expect(names()).toEqual(['LURKER', 'alpha', 'beta', 'gamma']);
+      list().vm.$emit('end');
+      await nextTick();
+      expect(reorder).not.toHaveBeenCalled();
+      expect(names()).toEqual(['LURKER', 'beta', 'alpha', 'gamma', 'delta']);
+    });
+
+    it('holds the dropped order against the store until its answer lands', async () => {
+      const networks = useNetworksStore();
+      let answer!: () => void;
+      networks.reorder = ((ids: number[]) =>
+        new Promise<void>((resolve) => {
+          answer = () => {
+            networks.networks = ids.map((id) => networks.networks.find((n) => n.id === id)!);
+            resolve();
+          };
+        })) as never;
+      await drop([3, 1, 2]);
+      // Something else replaces the store's list first, in the old order.
+      networks.networks = [...networks.networks];
+      await nextTick();
+      expect(names()).toEqual(['LURKER', 'gamma', 'alpha', 'beta']);
+      answer();
+      await nextTick();
+      await nextTick();
+      expect(names()).toEqual(['LURKER', 'gamma', 'alpha', 'beta']);
     });
 
     it('follows the store: a network added, one gone', async () => {
