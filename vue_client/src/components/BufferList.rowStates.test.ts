@@ -130,22 +130,22 @@ describe('BufferList row states', () => {
       return i;
     };
     const order = [
-      '.channels li .label {\n  color: var(--buffer-name);',
-      '.channels li.muted .label {\n  color: var(--buffer-muted);',
+      '.channels li :deep(.label) {\n  color: var(--buffer-name);',
+      '.channels li.muted :deep(.label) {\n  color: var(--buffer-muted);',
       // The list's own muted colour, not the chat's: the list can have a
       // background of its own (look.color.buffer.bg) that --fg-muted was not
       // chosen for.
-      '.channels li.peer-away .label {\n  color: var(--buffer-muted);',
+      '.channels li.peer-away :deep(.label) {\n  color: var(--buffer-muted);',
       // A not-joined channel, an offline DM peer and a closed DCC chat: one
       // rule, one colour.
-      '.channels li.not-joined .label,\n.channels li.peer-offline .label,\n.channels li.dcc-closed .label {\n  color: var(--buffer-offline);\n  font-style: italic;',
-      '.channels li.unread .label {\n  color: var(--buffer-unread);',
-      '.channels li.highlighted .label {\n  color: var(--buffer-highlight);',
+      '.channels li.not-joined :deep(.label),\n.channels li.peer-offline :deep(.label),\n.channels li.dcc-closed :deep(.label) {\n  color: var(--buffer-offline);\n  font-style: italic;',
+      '.channels li.unread :deep(.label) {\n  color: var(--buffer-unread);',
+      '.channels li.highlighted :deep(.label) {\n  color: var(--buffer-highlight);',
     ].map(at);
     expect(order).toEqual([...order].toSorted((a, b) => a - b));
     // Nothing after them recolours a DM by its peer: unread shows on a DM as
     // it does on a channel.
-    expect(css.slice(order[order.length - 1])).not.toMatch(/peer-(away|offline) \.label/);
+    expect(css.slice(order[order.length - 1])).not.toMatch(/peer-(away|offline) (:deep\()?\.label/);
     // Headers (network names, section headings, LURKER) share one colour.
     expect(css).toMatch(/\.name \{\s*flex: 1;\s*color: var\(--buffer-header\);/);
     // The row itself is no longer faded: that took the tree guides with it.

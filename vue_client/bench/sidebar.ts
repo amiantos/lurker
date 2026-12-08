@@ -299,6 +299,24 @@ async function run(): Promise<void> {
   if (VARIANT === 'nohas') report.droppedHasRules = dropHasRules();
   await sleep(700);
 
+  // ?static=1: a fixed spread of row states and nothing else, for a
+  // screenshot to compare one build of the list against another.
+  if (q.get('static')) {
+    keys.forEach((key, i) => {
+      const buf = buffers.buffers[key];
+      if (i % 5 === 1) buf.unread = i;
+      if (i % 7 === 2) buf.highlighted = 1 + (i % 3);
+      if (i % 11 === 3) buf.joined = false;
+    });
+    const last = networks.networks[networks.networks.length - 1];
+    networks.states[last.id] = { state: 'disconnected' } as never;
+    networks.networks[Math.floor(NETS / 2)].collapsed = true;
+    useCategoriesStore().sectionCollapsed.friends = true;
+    await nextTick();
+    log('STATIC');
+    return;
+  }
+
   const scenarios: Record<string, unknown> = {};
   const step = async (name: string, fn: () => Promise<number[]>) => {
     log(`running ${name}…`);

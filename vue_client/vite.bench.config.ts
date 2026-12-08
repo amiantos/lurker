@@ -12,6 +12,18 @@ export default defineConfig({
   root: fileURLToPath(new URL('./bench', import.meta.url)),
   base: './',
   plugins: [vue()],
+  // BENCH_LIST=<file> builds the page over another copy of the list (an older
+  // one, say), to compare two builds side by side.
+  resolve: process.env.BENCH_LIST
+    ? {
+        alias: [
+          {
+            find: '../src/components/BufferList.vue',
+            replacement: fileURLToPath(new URL(process.env.BENCH_LIST, `file://${process.cwd()}/`)),
+          },
+        ],
+      }
+    : undefined,
   define: { APP_VERSION: JSON.stringify('bench') },
   build: {
     outDir: fileURLToPath(new URL('./bench-dist', import.meta.url)),

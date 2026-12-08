@@ -23,3 +23,15 @@ per scenario (4), `label`, `variant=nohas` (drops every `:has()` rule), and
   the mean of a batch of 20, so its p95 and max are of batches, not of single
   changes. `switch` moves the active key only.
 - `cost:*:layout`: the style and layout after it.
+
+## Checking a change draws the same list
+
+`?static=1` seeds a fixed spread of row states (unread, highlighted, parted, a
+disconnected network, a folded one) and runs nothing, for a screenshot.
+`BENCH_LIST=<path to another BufferList.vue>` builds the page over that copy of
+the list. Shoot both builds headless and compare the files:
+
+```sh
+git show main:vue_client/src/components/BufferList.vue > vue_client/src/components/BufferListOld.vue
+(cd vue_client && BENCH_LIST=src/components/BufferListOld.vue npx vite build -c vite.bench.config.ts)
+```
