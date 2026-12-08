@@ -297,6 +297,43 @@ describe('custom categories', () => {
     }
   });
 
+  it('folds FRIENDS and FAVORITES, for every session and the next one', async () => {
+    const a = await session(userId);
+    const b = await session(userId);
+    const sections = (s: Session) =>
+      s.frames.filter((f) => f.kind === 'categories-changed').at(-1)?.sections as
+        | Record<string, { collapsed: boolean }>
+        | undefined;
+    try {
+      expect(sections(a)).toEqual({
+        friends: { collapsed: false },
+        favorites: { collapsed: false },
+      });
+      await a.ask({ type: 'set-section-collapsed', section: 'favorites', collapsed: true });
+      await until(() => (b.count('categories-changed') > 1 ? true : undefined), 'echo to b');
+      const folded = { friends: { collapsed: false }, favorites: { collapsed: true } };
+      expect(sections(a)).toEqual(folded);
+      expect(sections(b)).toEqual(folded);
+      // A section that isn't one, and a fold with no value, write nothing.
+      a.ws.send(
+        JSON.stringify({ type: 'set-section-collapsed', section: 'networks', collapsed: true }),
+      );
+      a.ws.send(JSON.stringify({ type: 'set-section-collapsed', section: 'favorites' }));
+      await a.ask({ type: 'set-section-collapsed', section: 'friends', collapsed: true });
+      await a.ask({ type: 'set-section-collapsed', section: 'friends', collapsed: false });
+      const c = await session(userId);
+      expect(sections(c)).toEqual(folded);
+      c.ws.close();
+      // Another user's are their own.
+      const stranger = await session(otherUserId);
+      expect(sections(stranger)?.favorites).toEqual({ collapsed: false });
+      stranger.ws.close();
+    } finally {
+      a.ws.close();
+      b.ws.close();
+    }
+  });
+
   it('answers a filing it refuses, and one that changes nothing', async () => {
     const a = await session(userId);
     try {

@@ -24,7 +24,7 @@ import { useDraftStore, pendingReplyFrom } from '../stores/drafts.js';
 import { useChanlistStore } from '../stores/chanlist.js';
 import { usePinsStore } from '../stores/pins.js';
 import { useFavoritesStore, type FavoriteEntry } from '../stores/favorites.js';
-import { useCategoriesStore, type Category } from '../stores/categories.js';
+import { useCategoriesStore, type Category, type SectionFolds } from '../stores/categories.js';
 import { useNicklistCollapseStore } from '../stores/nicklistCollapse.js';
 import { useChannelNotifyStore } from '../stores/channelNotify.js';
 import { useE2eChannelsStore } from '../stores/e2eChannels.js';
@@ -1449,7 +1449,10 @@ function handleMessage(raw: string): void {
   }
   if (payload.kind === 'categories-changed') {
     // Custom categories (#1531), the same way: the whole state, every time.
-    useCategoriesStore().apply((payload.categories as Category[]) || []);
+    useCategoriesStore().apply(
+      (payload.categories as Category[]) || [],
+      payload.sections as SectionFolds | undefined,
+    );
     return;
   }
   if (payload.kind === 'network-collapsed-changed') {

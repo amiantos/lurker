@@ -12,7 +12,13 @@ import { useNavHistoryStore } from '../stores/navHistory.js';
 import { useRecentBuffersStore } from '../stores/recentBuffers.js';
 import { useSettingsStore } from '../stores/settings.js';
 import { socketSend } from './useSocket.js';
-import { categoryIdOfGroup, flattenBufferOrder, flattenUnreadOrder } from '../utils/bufferOrder.js';
+import {
+  categoryIdOfGroup,
+  FAVORITES_GROUP_ID,
+  flattenBufferOrder,
+  flattenUnreadOrder,
+  FRIENDS_GROUP_ID,
+} from '../utils/bufferOrder.js';
 import { hidesMutedRow } from '../utils/mutedRows.js';
 import { listedWhenFolded } from '../utils/networkFold.js';
 
@@ -133,15 +139,17 @@ export function useKeyboardShortcuts({
     const folded =
       categoryId != null
         ? !!categories.byId(categoryId)?.collapsed
-        : networks.isFolded(networkId) && entry.groupId === entry.networkId;
+        : entry.groupId === FRIENDS_GROUP_ID
+          ? categories.sectionCollapsed.friends
+          : entry.groupId === FAVORITES_GROUP_ID
+            ? categories.sectionCollapsed.favorites
+            : networks.isFolded(networkId) && entry.groupId === entry.networkId;
     const hideMuted = !!networks.networkById(networkId)?.hide_muted;
     if (!folded && !hideMuted) return false;
     const muted = ignores.bufferMutesUnread(entry.networkId, entry.target);
     const buf = buffers.byKey(entry.key);
     const highlighted = buf?.highlighted ?? 0;
     const active = entry.key === networks.activeKey;
-    // In its network's group or its category, not under FRIENDS / FAVORITES,
-    // which never fold.
     if (
       folded &&
       !listedWhenFolded({ highlighted, unread: (buf?.unread ?? 0) > 0 && !muted, active })

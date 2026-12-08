@@ -91,11 +91,32 @@
              server floats the sent subset and keeps unmentioned favorites'
              relative order, so reordering Friends never scrambles Favorites. -->
         <div v-for="section in favoriteSections" :key="section.name" class="net">
-          <div class="net-head section-head">
+          <!-- The header folds the section, as a category's does. -->
+          <div
+            class="net-head section-head category-head"
+            :title="section.collapsed ? `Expand ${section.name}` : `Collapse ${section.name}`"
+            @click="categories.setSectionCollapsed(section.id, !section.collapsed)"
+          >
             <span class="name">{{ section.name }}</span>
+            <div class="net-actions">
+              <button
+                type="button"
+                class="net-action net-fold"
+                :title="section.collapsed ? 'Expand section' : 'Collapse section'"
+                :aria-label="section.collapsed ? 'Expand section' : 'Collapse section'"
+                :aria-expanded="!section.collapsed"
+                @click.stop="onSectionFoldClick(section, $event)"
+                @contextmenu.stop.prevent
+              >
+                <ChevronRightIcon v-if="section.collapsed" />
+                <ChevronDownIcon v-else />
+              </button>
+            </div>
           </div>
           <draggable
-            :list="section.rows"
+            v-if="section.shown.length"
+            :list="section.shown"
+            :disabled="section.collapsed"
             item-key="key"
             tag="ul"
             class="channels"
@@ -891,11 +912,20 @@ const favoriteChannelRows = reactive<FavoriteRow[]>([]);
 // Only non-empty sections render — an empty `.net` div still carries padding
 // and the `.net + .net` separator, which would stack dead chrome above the
 // first network for everyone with no favorites (the default state).
+// `shown` is what the section lists: the mirror's own array when open (the
+// one a drag reorders); folded, what a folded network would list.
 const favoriteSections = computed(() =>
-  [
-    { name: 'FRIENDS', rows: friendRows },
-    { name: 'FAVORITES', rows: favoriteChannelRows },
-  ].filter((s) => s.rows.length > 0),
+  (
+    [
+      { id: 'friends', name: 'FRIENDS', rows: friendRows },
+      { id: 'favorites', name: 'FAVORITES', rows: favoriteChannelRows },
+    ] as const
+  )
+    .filter((s) => s.rows.length > 0)
+    .map((s) => {
+      const collapsed = categories.sectionCollapsed[s.id];
+      return { ...s, collapsed, shown: collapsed ? s.rows.filter(listedFolded) : s.rows };
+    }),
 );
 
 // A section's entries as rows: each resolved to its buffer, the ones whose
@@ -962,6 +992,22 @@ watch(() => [categories.categories, Object.keys(buffers.buffers)], syncCategorie
   immediate: true,
 });
 
+// Whether a folded section or category still lists this row.
+function listedFolded(row: FavoriteRow): boolean {
+  return listedWhenFolded({
+    highlighted: row.buf.highlighted,
+    unread: row.buf.unread > 0 && !isChannelMuted(row.buf),
+    active: isActive(row.networkId, row.buf.target),
+  });
+}
+function onSectionFoldClick(
+  section: { id: 'friends' | 'favorites'; collapsed: boolean },
+  e: MouseEvent,
+): void {
+  categories.setSectionCollapsed(section.id, !section.collapsed);
+  if (e.detail > 0) (e.currentTarget as HTMLElement | null)?.blur();
+}
+
 // What a category lists: every row when open; folded, what a folded network
 // would (utils/networkFold). The open list is the mirror's own array, which
 // is the one a drag reorders.
@@ -969,16 +1015,7 @@ const foldedCategoryRows = computed(() => {
   const out = new Map<number, FavoriteRow[]>();
   for (const cat of categoryViews) {
     if (!cat.collapsed) continue;
-    out.set(
-      cat.id,
-      cat.rows.filter((row) =>
-        listedWhenFolded({
-          highlighted: row.buf.highlighted,
-          unread: row.buf.unread > 0 && !isChannelMuted(row.buf),
-          active: isActive(row.networkId, row.buf.target),
-        }),
-      ),
-    );
+    out.set(cat.id, cat.rows.filter(listedFolded));
   }
   return out;
 });
@@ -1507,9 +1544,6 @@ onBeforeUnmount(() => {
 }
 /* FRIENDS/FAVORITES section labels are headings, not buttons — no server
    buffer behind them to open. */
-.net-head.section-head {
-  cursor: default;
-}
 /* A custom category's header (#1531) is a button: a click folds it. On a
    phone it keeps its menu button beside the chevron, where a network's is
    put away: iOS gives no long-press menu, and this is the only way to its

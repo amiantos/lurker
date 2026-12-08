@@ -644,6 +644,16 @@ function migrate() {
     CREATE INDEX IF NOT EXISTS idx_category_buffers_buffer
       ON category_buffers(buffer_id);
 
+    -- Whether a built-in sidebar section ('friends', 'favorites') is folded.
+    -- Sparse: no row is unfolded.
+    CREATE TABLE IF NOT EXISTS sidebar_sections (
+      user_id INTEGER NOT NULL,
+      section TEXT NOT NULL,
+      collapsed INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (user_id, section),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
     -- Per-buffer override of data.retention.lines
     -- (lurker-dev/RETENTION_PLAN.md). Sparse: a row exists only where the
     -- user set an override; max_lines 0 is an EXPLICIT "unlimited here"

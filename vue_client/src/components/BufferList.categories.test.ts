@@ -207,6 +207,34 @@ describe('BufferList custom categories', () => {
     expect(await down()).toBe('2::#meta');
   });
 
+  it('folds FAVORITES and FRIENDS the same way', async () => {
+    useFavoritesStore().apply([entry(2, '#ops'), entry(1, '#dev'), entry(1, 'alice')]);
+    useCategoriesStore().apply([]);
+    await nextTick();
+    expect(rows().slice(1, 3)).toEqual(['FRIENDS: alice', 'FAVORITES: #ops #dev']);
+
+    const head = (name: string) =>
+      wrapper!.findAll('.section-head').find((h) => h.find('.name').text() === name)!;
+    await head('FAVORITES').trigger('click');
+    expect(sent()).toEqual([
+      { type: 'set-section-collapsed', section: 'favorites', collapsed: true },
+    ]);
+    await nextTick();
+    // You are in #dev: it stays listed.
+    expect(rows().slice(1, 3)).toEqual(['FRIENDS: alice', 'FAVORITES: #dev']);
+
+    // Stepping down from alice walks past both folded rows, to alpha's #ops.
+    useNetworksStore().activeKey = '1::alice';
+    await nextTick();
+    expect(rows()[2]).toBe('FAVORITES:');
+    expect(await down()).toBe('1::#ops');
+
+    await head('FRIENDS').find('.net-fold').trigger('click');
+    await nextTick();
+    expect(rows()[1]).toBe('FRIENDS:');
+    expect(head('FRIENDS').find('.net-fold').attributes('aria-expanded')).toBe('false');
+  });
+
   it('opens Rename and Delete from the header’s menu button', async () => {
     await wrapper!.findAll('.category-menu')[0].trigger('click');
     const items = useContextMenu().state.items;

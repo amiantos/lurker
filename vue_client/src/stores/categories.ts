@@ -28,6 +28,10 @@ export interface Category {
   buffers: CategoryEntry[];
 }
 
+/** The built-in sections, which fold as a category does. */
+export type SidebarSection = 'friends' | 'favorites';
+export type SectionFolds = Partial<Record<SidebarSection, { collapsed?: boolean }>>;
+
 /** The longest name a category takes; the server cuts at the same length. */
 export const CATEGORY_NAME_MAX = 64;
 
@@ -42,6 +46,8 @@ interface NameEditor {
 export const useCategoriesStore = defineStore('categories', {
   state: () => ({
     categories: [] as Category[],
+    // Whether FRIENDS and FAVORITES are folded.
+    sectionCollapsed: { friends: false, favorites: false } as Record<SidebarSection, boolean>,
     editor: { open: false, renameId: null, place: null } as NameEditor,
   }),
   getters: {
@@ -88,7 +94,12 @@ export const useCategoriesStore = defineStore('categories', {
     },
   },
   actions: {
-    apply(categories: Category[]) {
+    apply(categories: Category[], sections?: SectionFolds) {
+      // Absent says nothing (an older frame): the folds stay as they are.
+      for (const section of ['friends', 'favorites'] as const) {
+        const collapsed = sections?.[section]?.collapsed;
+        if (typeof collapsed === 'boolean') this.sectionCollapsed[section] = collapsed;
+      }
       this.categories = Array.isArray(categories)
         ? categories.map((c) => ({
             id: c.id,
@@ -128,6 +139,11 @@ export const useCategoriesStore = defineStore('categories', {
       if (!socketSend({ type: 'set-category-collapsed', id, collapsed })) return;
       const category = this.byId(id);
       if (category) category.collapsed = collapsed;
+    },
+    // The same for FRIENDS or FAVORITES.
+    setSectionCollapsed(section: SidebarSection, collapsed: boolean) {
+      if (!socketSend({ type: 'set-section-collapsed', section, collapsed })) return;
+      this.sectionCollapsed[section] = collapsed;
     },
     /** File a buffer in a category; `null` takes it out of the one it is in. */
     place(networkId: number | string, target: string, categoryId: number | null): boolean {

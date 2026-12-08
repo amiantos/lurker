@@ -72,6 +72,42 @@ const setCollapsedStmt = db.prepare(
   `UPDATE buffer_categories SET collapsed = ? WHERE user_id = ? AND id = ?`,
 );
 
+// The built-in sections, FRIENDS and FAVORITES, fold too. They are not rows
+// of buffer_categories (they have no name to keep or order to hold), so their
+// fold has a table of its own.
+export const SIDEBAR_SECTIONS = ['friends', 'favorites'] as const;
+export type SidebarSection = (typeof SIDEBAR_SECTIONS)[number];
+export type SectionFolds = Record<SidebarSection, { collapsed: boolean }>;
+
+const sectionFoldsStmt = db.prepare(
+  `SELECT section, collapsed FROM sidebar_sections WHERE user_id = ?`,
+);
+const setSectionFoldStmt = db.prepare(
+  `INSERT INTO sidebar_sections (user_id, section, collapsed) VALUES (?, ?, ?)
+   ON CONFLICT (user_id, section) DO UPDATE SET collapsed = excluded.collapsed`,
+);
+
+export function isSidebarSection(value: unknown): value is SidebarSection {
+  return SIDEBAR_SECTIONS.includes(value as SidebarSection);
+}
+
+/** Which built-in sections the user has folded; every section is named. */
+export function listSectionFolds(userId: number): SectionFolds {
+  const out: SectionFolds = { friends: { collapsed: false }, favorites: { collapsed: false } };
+  for (const row of sectionFoldsStmt.all(userId) as Array<{ section: string; collapsed: number }>) {
+    if (isSidebarSection(row.section)) out[row.section] = { collapsed: !!row.collapsed };
+  }
+  return out;
+}
+
+export function setSectionCollapsed(
+  userId: number,
+  section: SidebarSection,
+  collapsed: boolean,
+): void {
+  setSectionFoldStmt.run(userId, section, collapsed ? 1 : 0);
+}
+
 const memberStmt = db.prepare(
   `SELECT category_id AS categoryId FROM category_buffers WHERE user_id = ? AND buffer_id = ?`,
 );

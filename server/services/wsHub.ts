@@ -110,6 +110,9 @@ import {
   deleteCategory,
   reorderCategories,
   setCategoryCollapsed,
+  setSectionCollapsed,
+  listSectionFolds,
+  isSidebarSection,
   setBufferCategory,
   uncategorizeBuffer,
   reorderCategoryBuffers,
@@ -1436,7 +1439,12 @@ export function favoritesChangedFrame(userId: number): WsPayload {
 // its buffers: one frame for the connect burst and for every change after it,
 // replaced wholesale as favorites-changed is.
 export function categoriesChangedFrame(userId: number): WsPayload {
-  return { kind: 'categories-changed', categories: listCategoriesForUser(userId) };
+  return {
+    kind: 'categories-changed',
+    categories: listCategoriesForUser(userId),
+    // The folds of the built-in sections ride along: the same kind of state.
+    sections: listSectionFolds(userId),
+  };
 }
 
 // Take a buffer out of its category and tell the user's devices. One home per
@@ -4344,6 +4352,13 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
         // A frame without the value says nothing; it must not unfold.
         if (typeof msg.id !== 'number' || typeof msg.collapsed !== 'boolean') break;
         setCategoryCollapsed(userId, msg.id, msg.collapsed);
+        fanOut(userId, categoriesChangedFrame(userId));
+        break;
+      }
+      case 'set-section-collapsed': {
+        // FRIENDS or FAVORITES, folded as a category is.
+        if (!isSidebarSection(msg.section) || typeof msg.collapsed !== 'boolean') break;
+        setSectionCollapsed(userId, msg.section, msg.collapsed);
         fanOut(userId, categoriesChangedFrame(userId));
         break;
       }

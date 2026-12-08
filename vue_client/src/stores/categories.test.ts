@@ -84,6 +84,23 @@ describe('categories store', () => {
     expect(store.byId(1)?.collapsed).toBe(true);
   });
 
+  it('takes the built-in sections’ folds from a frame that names them', () => {
+    const store = useCategoriesStore();
+    store.apply([], { favorites: { collapsed: true } });
+    expect(store.sectionCollapsed).toEqual({ friends: false, favorites: true });
+    // A frame without them says nothing.
+    store.apply([]);
+    store.apply([], {});
+    expect(store.sectionCollapsed.favorites).toBe(true);
+    store.setSectionCollapsed('friends', true);
+    expect(sent().at(-1)).toEqual({
+      type: 'set-section-collapsed',
+      section: 'friends',
+      collapsed: true,
+    });
+    expect(store.sectionCollapsed.friends).toBe(true);
+  });
+
   it('follows a buffer that closes or is renamed', () => {
     const store = useCategoriesStore();
     store.apply([cat(1, 'Work', ['#ops', 'alice']), cat(2, 'Play', ['bob'])]);

@@ -18,7 +18,8 @@ A tour of the Lurker window and how messages are organized.
   **New Category…** in a buffer's menu makes one and moves that buffer into
   it; the same menu moves a buffer between categories or takes it out. A
   buffer in a category is listed there and not under its network. Categories
-  sit below Favorites, fold like a network, and reorder by dragging their
+  sit below Favorites, fold like a network (Friends and Favorites fold
+  too), and reorder by dragging their
   names; the rows inside one drag too. A category's own menu renames or
   deletes it, and deleting one sends its buffers back to their networks.
   `/category` does all of this from the input.
