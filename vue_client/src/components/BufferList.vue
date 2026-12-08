@@ -1159,6 +1159,9 @@ function catchUpAfterDrag(dragged: 'pins' | 'favorites' | 'categories' | 'networ
   if (dragged !== 'favorites') syncFavorites();
   if (dragged !== 'categories') syncCategories();
   if (dragged !== 'networks') syncNetworks();
+  // And measure the unread bars again once the drop has settled: the rows
+  // slide into place (`animation`), and only their final spot counts.
+  setTimeout(scheduleRecompute, 200);
 }
 
 function onFavoriteDragEnd(rows: FavoriteRow[]): void {

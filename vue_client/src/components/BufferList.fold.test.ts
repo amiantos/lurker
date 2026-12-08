@@ -141,6 +141,14 @@ describe('BufferList folding', () => {
     };
     const names = () => rows().map((r) => r.split(':')[0]);
 
+    it('drags by the header only, and trades rows with no other list', () => {
+      const attrs = list().vm.$attrs as Record<string, unknown>;
+      expect(attrs.handle).toBe('.net-head');
+      expect(attrs.group).toEqual({ name: 'networks', pull: false, put: false });
+      // A touch has to rest on the header first: a swipe scrolls the list.
+      expect(attrs).toMatchObject({ delay: 200, 'delay-on-touch-only': true });
+    });
+
     it('sends the new order, and keeps it while the answer is on its way', async () => {
       const networks = useNetworksStore();
       const reorder = vi.fn<(ids: number[]) => Promise<void>>(() => new Promise(() => {}));
