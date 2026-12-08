@@ -19,5 +19,7 @@ per scenario (4), `label`, `variant=nohas` (drops every `:has()` rule), and
 - Frame scenarios (`idle`, `scroll`, `traffic`, …): the time between frames.
   A browser that keeps up shows 16.7 throughout, so read `>25ms`.
 - `cost:*:render`: what one store change costs in script, to `nextTick`.
-  This is the number that scales with the size of the list.
+  This is the number that scales with the size of the list. Each sample is
+  the mean of a batch of 20, so its p95 and max are of batches, not of single
+  changes. `switch` moves the active key only.
 - `cost:*:layout`: the style and layout after it.

@@ -239,7 +239,8 @@ async function rawStyleProbe(): Promise<number[]> {
   const costs: number[] = [];
   for (let i = 0; i < 150; i++) {
     const el = rows[rand(rows.length)];
-    el.classList.toggle('bench-flip');
+    // A class the sidebar's styles select on, so the invalidation is a real one.
+    el.classList.toggle('unread');
     const t0 = performance.now();
     void scroller.scrollHeight;
     el.getBoundingClientRect();
@@ -251,7 +252,9 @@ async function rawStyleProbe(): Promise<number[]> {
 
 // What one store change costs on the main thread: Vue's render and patch
 // (to nextTick), then style and layout (a forced read). Batches of 20, since
-// Safari and Firefox round performance.now() to a millisecond. In ms per op.
+// Safari and Firefox round performance.now() to a millisecond: each sample is
+// a batch's mean in ms per op, so the p95 and max here are of batches, and one
+// slow op in twenty does not show as a tail.
 async function costOf(
   change: (i: number) => void,
 ): Promise<{ render: number[]; layout: number[] }> {
@@ -354,6 +357,8 @@ async function run(): Promise<void> {
   busy.unread = 1;
   await nextTick();
   await cost('unread-count', () => (busy.unread += 1));
+  // The active key alone: what the list pays to move its selection. A real
+  // visit also clears the buffer's unread, which is the `unread` cost above.
   await cost('switch', () => (networks.activeKey = keys[rand(keys.length)]));
   await cost('noop', () => {});
 
