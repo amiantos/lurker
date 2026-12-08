@@ -107,7 +107,7 @@ describe('composer formatting — shortcuts', () => {
   it('inserts one code at the caret when nothing is selected', async () => {
     const el = await mountComposer();
     await typeAndSelect(el, 'one ', 4, 4);
-    await key(el, { key: 'X', ctrlKey: true, shiftKey: true });
+    await key(el, { key: 'X', metaKey: true, shiftKey: true });
     expect(el.value).toBe('one \x1e');
   });
 

@@ -9,20 +9,22 @@ function k(key: string, mods: Partial<ShortcutKey> = {}): ShortcutKey {
 }
 
 describe('formatShortcut', () => {
-  it('reads Ctrl+E as monospace off a Mac', () => {
-    expect(formatShortcut(k('e', { ctrlKey: true }), false)).toBe('monospace');
+  const KEYS = [
+    ['b', false, 'bold'],
+    ['i', false, 'italic'],
+    ['u', false, 'underline'],
+    ['e', false, 'monospace'],
+    ['X', true, 'strike'],
+  ] as const;
+
+  it.each(KEYS)('reads Ctrl+%s (shift %s) as %s off a Mac', (key, shiftKey, style) => {
+    expect(formatShortcut(k(key, { ctrlKey: true, shiftKey }), false)).toBe(style);
   });
 
-  it('leaves Ctrl+E to the text field on a Mac, where it is end of line', () => {
-    expect(formatShortcut(k('e', { ctrlKey: true }), true)).toBeNull();
-    expect(formatShortcut(k('e', { metaKey: true }), true)).toBe('monospace');
-  });
-
-  it('strikes on Shift+X with either modifier, on either platform', () => {
-    for (const isMac of [true, false]) {
-      expect(formatShortcut(k('X', { ctrlKey: true, shiftKey: true }), isMac)).toBe('strike');
-      expect(formatShortcut(k('X', { metaKey: true, shiftKey: true }), isMac)).toBe('strike');
-    }
+  // Ctrl+B is "back a character" there, Ctrl+E "end of line".
+  it.each(KEYS)('leaves Ctrl+%s to the text field on a Mac', (key, shiftKey, style) => {
+    expect(formatShortcut(k(key, { ctrlKey: true, shiftKey }), true)).toBeNull();
+    expect(formatShortcut(k(key, { metaKey: true, shiftKey }), true)).toBe(style);
   });
 
   it('needs a modifier, and not Alt', () => {
