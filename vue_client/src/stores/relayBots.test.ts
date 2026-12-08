@@ -17,8 +17,8 @@ const msg = (nick: string, text: string, over: Record<string, unknown> = {}) => 
   ...over,
 });
 
-function mark(networkId: number, nick: string, pattern = '') {
-  useRelayBotsStore().byKey[`${networkId}::${nick.toLowerCase()}`] = { nick, pattern };
+function mark(networkId: number, nick: string, pattern = '', source = '') {
+  useRelayBotsStore().byKey[`${networkId}::${nick.toLowerCase()}`] = { nick, pattern, source };
 }
 
 describe('relayBots.unwrap', () => {
@@ -60,6 +60,29 @@ describe('relayBots.unwrap', () => {
       nick: 'alice',
       text: 'hi',
     });
+  });
+
+  // #1620: a bot whose format names no platform takes the source its mark sets.
+  it('labels a sourceless envelope with the mark’s fixed source', () => {
+    mark(1, 'webbot', '[{nick}]: {message}', 'WEB');
+    expect(useRelayBotsStore().unwrap(1, msg('webbot', '[alice]: hi'))).toEqual({
+      source: 'WEB',
+      nick: 'alice',
+      text: 'hi',
+    });
+  });
+
+  it('carries the source through a snapshot and an update, and lists it', () => {
+    const relay = useRelayBotsStore();
+    relay.applySnapshot([{ networkId: 1, relayBots: [{ nick: 'a', pattern: '', source: 'WEB' }] }]);
+    relay.applyUpdate(1, 'b', true, '<{nick}> {message}', 'tg');
+    // A server that predates the field sends none.
+    relay.applyUpdate(1, 'c', true, '');
+    expect(relay.listForNetwork(1)).toEqual([
+      { nick: 'a', pattern: '', source: 'WEB' },
+      { nick: 'b', pattern: '<{nick}> {message}', source: 'tg' },
+      { nick: 'c', pattern: '', source: '' },
+    ]);
   });
 
   // #801: a relay of a relay lands on the person, but only through hops that

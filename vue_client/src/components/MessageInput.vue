@@ -3635,17 +3635,21 @@ function runRelay(argLine: string, networkId: number, target: string): boolean {
       return true;
     }
     localInfo(networkId, target, `relay bots (${list.length}):`);
-    for (const { nick, pattern } of list) {
-      localInfo(networkId, target, `  ${nick}${pattern ? `  — ${pattern}` : ''}`);
+    for (const { nick, pattern, source } of list) {
+      const detail = [source && `source: ${source}`, pattern].filter(Boolean).join('  ·  ');
+      localInfo(networkId, target, `  ${nick}${detail ? `  — ${detail}` : ''}`);
     }
     return true;
   }
   if (cmd.kind === 'add') {
-    relayBots.setRelay(networkId, cmd.nick, true, cmd.pattern);
+    relayBots.setRelay(networkId, cmd.nick, true, cmd.pattern, cmd.source);
+    const detail = [cmd.source && `source: ${cmd.source}`, cmd.pattern && `pattern: ${cmd.pattern}`]
+      .filter(Boolean)
+      .join(', ');
     localInfo(
       networkId,
       target,
-      `marked ${cmd.nick} as a relay bot${cmd.pattern ? ` (pattern: ${cmd.pattern})` : ''}.`,
+      `marked ${cmd.nick} as a relay bot${detail ? ` (${detail})` : ''}.`,
     );
     return true;
   }

@@ -443,7 +443,7 @@ describe('MessageList — replies to relayed lines', () => {
   });
 
   const markRelay = (nick: string) => {
-    useRelayBotsStore().byKey[`1::${nick.toLowerCase()}`] = { nick, pattern: '' };
+    useRelayBotsStore().byKey[`1::${nick.toLowerCase()}`] = { nick, pattern: '', source: '' };
   };
   const ignore = (mask: string) => {
     useIgnoresStore().global = [

@@ -547,7 +547,7 @@ export const EXPORT_TABLES = Object.freeze({
     scope: 'user_id',
     section: 'data',
     fkRekey: { user_id: 'users', network_id: 'networks' },
-    columns: ['user_id', 'network_id', 'nick', 'pattern', 'created_at'],
+    columns: ['user_id', 'network_id', 'nick', 'pattern', 'source', 'created_at'],
   },
 
   user_bookmarks: {

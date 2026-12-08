@@ -4490,6 +4490,7 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
               nick: msg.nick,
               marked: msg.marked,
               pattern: msg.pattern,
+              ...(typeof msg.source === 'string' ? { source: msg.source } : {}),
             },
           );
         } catch (_) {

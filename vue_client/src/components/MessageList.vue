@@ -1579,8 +1579,9 @@ function openRelayNickMenu(
 // The "via" affordance shown next to a re-attributed relay line (#277) in the
 // standard layout: the bracketed `[source]` tag at the head of the body (the
 // compact head prints the source beside the nick, unbracketed). Only rendered
-// when the envelope actually carried a source (the template gates on
-// relaySource), so a bare `<nick> message` relay
+// when the line has a source — one its envelope carried, or the fixed one set
+// on the bot's mark (#1620); the template gates on relaySource — so a bare
+// `<nick> message` relay from a bot with neither
 // shows no tag and the re-attributed nick just reads as the speaker. The title
 // (set in the template) still names the bot, so provenance is one hover away.
 function relayLabel(m: ChatMessage | undefined): string {

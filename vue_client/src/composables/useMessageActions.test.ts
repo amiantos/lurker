@@ -204,7 +204,7 @@ describe('useMessageActions', () => {
     // unwrapped: a bridge's text that only looks like an envelope (a reply with
     // its address stripped) is the bridge's own, and stays so.
     it('names the line as the row shows it, without unwrapping it again', () => {
-      useRelayBotsStore().byKey['1::bridge'] = { nick: 'bridge', pattern: '' };
+      useRelayBotsStore().byKey['1::bridge'] = { nick: 'bridge', pattern: '', source: '' };
       const actions = useMessageActions().buildActions(
         other({ nick: 'bridge', text: '<bob> hi', type: 'message' }),
       );
@@ -575,7 +575,7 @@ describe('copy quote (#1218)', () => {
   });
 
   it('copies the line as the row shows it, without unwrapping it again', () => {
-    useRelayBotsStore().byKey['1::bridge'] = { nick: 'bridge', pattern: '' };
+    useRelayBotsStore().byKey['1::bridge'] = { nick: 'bridge', pattern: '', source: '' };
     expect(copied(other({ nick: 'bridge', text: '<bob> hi', type: 'message' }))).toBe(
       '<bridge> <bob> hi',
     );

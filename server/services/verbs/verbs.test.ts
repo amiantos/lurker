@@ -638,6 +638,43 @@ describe('set_relay_bot', () => {
     );
   });
 
+  // #1620: a fixed source label, for a bot whose envelope names no platform.
+  it('stores a fixed source, keeps it when a call leaves it out, clears it on empty', async () => {
+    const { getRelayBot } = await import('../../db/relayBots.js');
+    const stored = () => getRelayBot({ userId: owner.id, networkId: net.id, nick: 'webbot' });
+    const base = { networkId: net.id, nick: 'webbot', marked: true };
+
+    const saved = callVerb('set_relay_bot', rwCtx(owner.id), {
+      ...base,
+      pattern: '[{nick}]: {message}',
+      source: ' WEB ',
+    });
+    expect(saved).toMatchObject({ marked: true, pattern: '[{nick}]: {message}', source: 'WEB' });
+    expect(stored()?.source).toBe('WEB');
+
+    // A client that predates the field re-marks without it.
+    const kept = callVerb('set_relay_bot', rwCtx(owner.id), { ...base, pattern: '' });
+    expect(kept).toMatchObject({ pattern: '', source: 'WEB' });
+
+    const cleared = callVerb('set_relay_bot', rwCtx(owner.id), {
+      ...base,
+      pattern: '',
+      source: '',
+    });
+    expect(cleared).toMatchObject({ marked: true, source: '' });
+    expect(stored()?.source).toBe('');
+
+    // Unmarking drops the row, source with it.
+    callVerb('set_relay_bot', rwCtx(owner.id), { ...base, source: 'WEB' });
+    expect(callVerb('set_relay_bot', rwCtx(owner.id), { ...base, marked: false })).toMatchObject({
+      marked: false,
+      source: '',
+    });
+    expect(callVerb('set_relay_bot', rwCtx(owner.id), { ...base, pattern: '' })).toMatchObject({
+      source: '',
+    });
+  });
+
   it('caps a long pattern without splitting an emoji (#1038)', () => {
     const saved = callVerb('set_relay_bot', rwCtx(owner.id), {
       networkId: net.id,

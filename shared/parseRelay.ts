@@ -20,9 +20,18 @@ import { stripFormatting, rawIndexForVisibleOffset } from './textMatch.js';
 /** Which captured value a compiled group holds, in left-to-right order. */
 type Slot = 'source' | 'nick' | 'message';
 
+/** A relay-bot mark, as far as parsing goes. */
+export interface RelayMark {
+  /** Custom envelope template; empty means the built-in formats. */
+  pattern?: string | null;
+  /** Fixed source label for a bot whose envelope carries none (#1620). */
+  source?: string | null;
+}
+
 /** Parsed envelope: the embedded speaker plus the platform tag, when present. */
 export interface RelayParse {
-  /** The `[source]` tag (e.g. "Discord"), or null when the template omits it. */
+  /** The `[source]` tag (e.g. "Discord"), or null when the template omits it
+   *  and the bot's mark sets no fixed one. */
   source: string | null;
   /** The embedded speaker's nick. Always non-empty on a successful parse. */
   nick: string;
@@ -182,28 +191,36 @@ const MAX_RELAY_DEPTH = 4;
  * and the defences available (demanding a `[source]` tag on every hop, say)
  * would break the plain `<nick> message` bridges this exists to read.
  *
- * `relayPattern` answers for a revealed nick: null/undefined when it carries no
- * mark, otherwise its custom template (`''` for the built-in formats) — i.e.
- * exactly what the relay-bot store already holds. The innermost speaker wins,
- * as does the innermost `[source]` tag actually present, so a chain that names
+ * `outer` is the mark on the bot that sent the line, and `markFor` answers for
+ * a revealed nick: null/undefined when it carries no mark, otherwise its mark —
+ * i.e. exactly what the relay-bot store already holds. The innermost speaker
+ * wins, as does the innermost source actually present, so a chain that names
  * the platform only on an outer hop keeps that name.
+ *
+ * A hop's source is the `{source}` its envelope carried, or failing that the
+ * fixed one its mark sets (#1620) — for a bot whose format names no platform.
  */
 export function parseRelayChain(
   body: string | null | undefined,
-  pattern: string | null | undefined,
-  relayPattern: (nick: string) => string | null | undefined,
+  outer: RelayMark,
+  markFor: (nick: string) => RelayMark | null | undefined,
 ): RelayParse | null {
-  let parsed = parseRelayMessage(body, pattern);
-  if (!parsed) return null;
+  const first = parseRelayMessage(body, outer.pattern);
+  if (!first) return null;
+  let parsed: RelayParse = { ...first, source: first.source ?? (outer.source || null) };
   for (let depth = 1; depth < MAX_RELAY_DEPTH; depth++) {
-    const innerPattern = relayPattern(parsed.nick);
-    if (innerPattern == null) break;
+    const inner = markFor(parsed.nick);
+    if (inner == null) break;
     // A hop that doesn't parse ends the chain where it stands: the marked bot
     // said something in its own voice (a join notice, a `/relay`-less line), and
     // that's still correctly attributed to it.
-    const next = parseRelayMessage(parsed.text, innerPattern);
+    const next = parseRelayMessage(parsed.text, inner.pattern);
     if (!next) break;
-    parsed = { source: next.source ?? parsed.source, nick: next.nick, text: next.text };
+    parsed = {
+      source: next.source ?? (inner.source || null) ?? parsed.source,
+      nick: next.nick,
+      text: next.text,
+    };
   }
   return parsed;
 }

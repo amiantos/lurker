@@ -101,7 +101,7 @@ describe('HistoryMessageRow — replies', () => {
 
   // #996: as in the timeline, a relayed line is quoted as the person in it.
   it('quotes a relay bot’s line as the person who said it', () => {
-    useRelayBotsStore().byKey['1::bridgebot'] = { nick: 'bridgebot', pattern: '' };
+    useRelayBotsStore().byKey['1::bridgebot'] = { nick: 'bridgebot', pattern: '', source: '' };
     const w = mountRow(
       reply({
         replyTo: {
@@ -116,7 +116,7 @@ describe('HistoryMessageRow — replies', () => {
 
   // The row itself reads as the timeline shows it, so it agrees with its quote.
   it('shows a relayed line as the person who said it', () => {
-    useRelayBotsStore().byKey['1::bridgebot'] = { nick: 'bridgebot', pattern: '' };
+    useRelayBotsStore().byKey['1::bridgebot'] = { nick: 'bridgebot', pattern: '', source: '' };
     const w = mountRow(
       reply({
         nick: 'bridgebot',
@@ -184,7 +184,7 @@ describe('HistoryMessageRow — replies', () => {
     } as never;
     useBuffersStore().ensure(1, '#chan', 9);
     useNetworksStore().activeKey = '1::#chan';
-    useRelayBotsStore().byKey['2::bridgebot'] = { nick: 'bridgebot', pattern: '' };
+    useRelayBotsStore().byKey['2::bridgebot'] = { nick: 'bridgebot', pattern: '', source: '' };
     const quoting = (nick: string) =>
       reply({
         networkId: 2,
@@ -235,7 +235,7 @@ describe('HistoryMessageRow — author time zone', () => {
   });
 
   it('has none for a relayed author: the zone belongs to whoever shares their nick here', () => {
-    useRelayBotsStore().byKey['1::bridgebot'] = { nick: 'bridgebot', pattern: '' };
+    useRelayBotsStore().byKey['1::bridgebot'] = { nick: 'bridgebot', pattern: '', source: '' };
     useNetworksStore().applyUserMetadata(1, 'carol', { tz: 'Asia/Tokyo', color: '#00ff00' });
     const w = plain({ nick: 'bridgebot', text: '[Discord] <carol> hi' });
     expect(w.find('.body > .nick').text()).toBe('carol');

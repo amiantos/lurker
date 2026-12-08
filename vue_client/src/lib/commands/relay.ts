@@ -10,17 +10,22 @@
 // line — a template such as `<{nick}> {message}` whose spaces are significant —
 // so we peel tokens by hand instead of tokenizeArgs, which would split and
 // de-quote it.
+//
+// `-source <label>` (#1620) gives a bot a fixed source label, for an envelope
+// that names no platform. It's read ahead of the nick or straight after it,
+// never from inside the pattern, which stays literal.
 
 export type RelayCommand =
   | { kind: 'list' }
-  | { kind: 'add'; nick: string; pattern: string }
+  | { kind: 'add'; nick: string; pattern: string; source: string }
   | { kind: 'remove'; nick: string }
   | { kind: 'error'; message: string };
 
 const ADD = new Set(['add', 'mark', 'set']);
 const REMOVE = new Set(['remove', 'rm', 'del', 'delete', 'unmark']);
 
-const USAGE = 'usage: /relay [list] · /relay add <nick> [pattern] · /relay remove <nick>';
+const ADD_USAGE = 'usage: /relay add <nick> [-source <label>] [pattern]';
+const USAGE = `usage: /relay [list] · ${ADD_USAGE.slice(7)} · /relay remove <nick>`;
 
 // Split off the first whitespace-delimited token, returning [token, remainder].
 // The remainder keeps its internal spacing (only the gap after the token is
@@ -42,6 +47,17 @@ function unquote(s: string): string {
   return s;
 }
 
+// A leading `-source <label>` (or `--source`), the label one word or a quoted
+// run. Returns null when `s` doesn't open with the option, and a null `source`
+// when the option is there with nothing after it.
+function peelSource(s: string): { source: string | null; rest: string } | null {
+  const [flag, after] = peel(s);
+  if (!/^--?source$/i.test(flag)) return null;
+  const quoted = /^(["'])(.*?)\1\s*([\s\S]*)$/.exec(after);
+  const [value, rest] = quoted ? [quoted[2].trim(), quoted[3]] : peel(after);
+  return { source: value || null, rest };
+}
+
 export function parseRelayCommand(argLine: string): RelayCommand {
   const trimmed = (argLine || '').trim();
   if (!trimmed) return { kind: 'list' };
@@ -52,9 +68,17 @@ export function parseRelayCommand(argLine: string): RelayCommand {
   if (verb === 'list' || verb === 'ls') return { kind: 'list' };
 
   if (ADD.has(verb)) {
-    const [nick, pattern] = peel(rest);
-    if (!nick) return { kind: 'error', message: 'usage: /relay add <nick> [pattern]' };
-    return { kind: 'add', nick, pattern: unquote(pattern.trim()) };
+    const lead = peelSource(rest);
+    const [nick, afterNick] = peel(lead ? lead.rest : rest);
+    const tail = lead ? null : peelSource(afterNick);
+    const opt = lead ?? tail;
+    if (opt && opt.source === null) {
+      return { kind: 'error', message: `-source needs a label. ${ADD_USAGE}` };
+    }
+    // A nick can't open with `-`, so this is an option we don't have.
+    if (!nick || nick.startsWith('-')) return { kind: 'error', message: ADD_USAGE };
+    const pattern = tail ? tail.rest : afterNick;
+    return { kind: 'add', nick, pattern: unquote(pattern.trim()), source: opt?.source ?? '' };
   }
 
   if (REMOVE.has(verb)) {

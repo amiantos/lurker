@@ -1486,7 +1486,13 @@ function handleMessage(raw: string): void {
   }
   if (payload.kind === 'relay-bot-updated') {
     const relayBots = useRelayBotsStore();
-    relayBots.applyUpdate(payload.networkId, payload.nick, !!payload.marked, payload.pattern || '');
+    relayBots.applyUpdate(
+      payload.networkId,
+      payload.nick,
+      !!payload.marked,
+      payload.pattern || '',
+      payload.source || '',
+    );
     return;
   }
   if (payload.kind === 'dcc-transfer') {

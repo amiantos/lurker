@@ -22,11 +22,13 @@ export interface RelayBotEntry {
   nick: string;
   /** Custom envelope template; empty string means "use the built-in defaults". */
   pattern: string;
+  /** Fixed source label for a bot whose envelope names none (#1620); empty is none. */
+  source: string;
 }
 
 export const useRelayBotsStore = defineStore('relayBots', {
   state: () => ({
-    // { [networkId::nicklower]: { nick, pattern } } — presence of a key IS the mark.
+    // { [networkId::nicklower]: { nick, pattern, source } } — presence of a key IS the mark.
     byKey: {} as Record<string, RelayBotEntry>,
   }),
   getters: {
@@ -59,22 +61,15 @@ export const useRelayBotsStore = defineStore('relayBots', {
         const mark = (n: string) => state.byKey[key(networkId, n)];
         const outer = mark(line.nick);
         if (!outer) return null;
-        return parseRelayChain(
-          line.text || line.redaction?.text || '',
-          outer.pattern || '',
-          (inner) => {
-            const m = mark(inner);
-            return m ? m.pattern || '' : null;
-          },
-        );
+        return parseRelayChain(line.text || line.redaction?.text || '', outer, mark);
       },
-    // [{ nick, pattern }] for a given network — drives `/relay list`. Uses the
-    // stored canonical nick for display, not the lowercased key.
+    // The marks on a given network — drives `/relay list`. Uses the stored
+    // canonical nick for display, not the lowercased key.
     listForNetwork: (state) => (networkId: number) => {
       const prefix = `${networkId}::`;
-      const out: Array<{ nick: string; pattern: string }> = [];
+      const out: RelayBotEntry[] = [];
       for (const [k, entry] of Object.entries(state.byKey)) {
-        if (k.startsWith(prefix)) out.push({ nick: entry.nick, pattern: entry.pattern });
+        if (k.startsWith(prefix)) out.push({ ...entry });
       }
       return out;
     },
@@ -86,24 +81,49 @@ export const useRelayBotsStore = defineStore('relayBots', {
         if (n?.networkId == null) continue;
         for (const entry of n.relayBots || []) {
           if (!entry?.nick) continue;
-          next[key(n.networkId, entry.nick)] = { nick: entry.nick, pattern: entry.pattern || '' };
+          next[key(n.networkId, entry.nick)] = {
+            nick: entry.nick,
+            pattern: entry.pattern || '',
+            source: entry.source || '',
+          };
         }
       }
       this.byKey = next;
     },
-    applyUpdate(networkId: number | string, nick: string, marked: boolean, pattern: string) {
+    applyUpdate(
+      networkId: number | string,
+      nick: string,
+      marked: boolean,
+      pattern: string,
+      source = '',
+    ) {
       if (!networkId || !nick) return;
       const k = key(networkId, nick);
       if (marked) {
         // `nick` here is the canonical casing echoed by the server.
-        this.byKey[k] = { nick, pattern: pattern || '' };
+        this.byKey[k] = { nick, pattern: pattern || '', source: source || '' };
       } else {
         delete this.byKey[k];
       }
     },
-    setRelay(networkId: number | string, nick: string, marked: boolean, pattern = '') {
+    // `source` left out says nothing about it (the menu's toggle); `/relay add`
+    // always states one, so re-adding a bot without `-source` clears it.
+    setRelay(
+      networkId: number | string,
+      nick: string,
+      marked: boolean,
+      pattern = '',
+      source?: string,
+    ) {
       if (!networkId || !nick) return;
-      socketSend({ type: 'set-relay-bot', networkId, nick, marked, pattern });
+      socketSend({
+        type: 'set-relay-bot',
+        networkId,
+        nick,
+        marked,
+        pattern,
+        ...(source === undefined ? {} : { source }),
+      });
     },
   },
 });

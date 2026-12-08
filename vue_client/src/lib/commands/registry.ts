@@ -517,13 +517,17 @@ export const COMMANDS = [
     usage: '/relay [list]',
     forms: [
       form([kw('list', 'ls')], 'the bots marked on this network'),
-      form([kw('add', 'mark', 'set'), NICK, optText('pattern')], 'mark a bot'),
+      form([kw('add', 'mark', 'set'), NICK, optText('pattern')], {
+        flags: [flag('-source', 'label', 'a source label for a bot that names none', ['--source'])],
+        summary: 'mark a bot',
+      }),
       form([kw('remove', 'rm', 'del', 'delete', 'unmark'), NICK], 'unmark a bot'),
     ],
     notes: [
       'e.g. /relay add relaybot   ·   /relay add bridge <{nick}> {message}   ·   /relay remove relaybot',
       'custom template mirrors the bot order with {source}/{nick}/{message} placeholders',
       'e.g. reversed: /relay add eyebot <{nick}> [{source}] {message}',
+      'no {source} in the bot format? name one: /relay add webbot -source WEB [{nick}]: {message}',
     ],
   }),
   cmd(['network', 'net'], 'App', 'manage networks; runs from the system buffer', {

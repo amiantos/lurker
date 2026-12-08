@@ -20,6 +20,7 @@ describe('parseRelayCommand', () => {
       kind: 'add',
       nick: 'relaybot',
       pattern: '',
+      source: '',
     });
   });
 
@@ -28,6 +29,7 @@ describe('parseRelayCommand', () => {
       kind: 'add',
       nick: 'bridge',
       pattern: '<{nick}> {message}',
+      source: '',
     });
   });
 
@@ -36,12 +38,71 @@ describe('parseRelayCommand', () => {
       kind: 'add',
       nick: 'bridge',
       pattern: '[{source}] <{nick}> {message}',
+      source: '',
+    });
+  });
+
+  // #1620: a fixed source label, for a bot whose format names no platform.
+  describe('-source', () => {
+    const webbot = { kind: 'add', nick: 'webbot', source: 'WEB' };
+
+    it('reads a label after the nick, with or without a pattern', () => {
+      expect(parseRelayCommand('add webbot -source WEB')).toEqual({ ...webbot, pattern: '' });
+      expect(parseRelayCommand('add webbot -source WEB [{nick}]: {message}')).toEqual({
+        ...webbot,
+        pattern: '[{nick}]: {message}',
+      });
+    });
+
+    it('reads it ahead of the nick, and spelled --source', () => {
+      expect(parseRelayCommand('add -source WEB webbot <{nick}> {message}')).toEqual({
+        ...webbot,
+        pattern: '<{nick}> {message}',
+      });
+      expect(parseRelayCommand('add webbot --source WEB')).toEqual({ ...webbot, pattern: '' });
+    });
+
+    it('keeps the label as typed, and takes a quoted one with spaces', () => {
+      expect(parseRelayCommand('add webbot -source web')).toMatchObject({ source: 'web' });
+      expect(parseRelayCommand('add webbot -source "Web Chat" <{nick}> {message}')).toEqual({
+        kind: 'add',
+        nick: 'webbot',
+        source: 'Web Chat',
+        pattern: '<{nick}> {message}',
+      });
+    });
+
+    it('still unquotes a quoted pattern after it', () => {
+      expect(parseRelayCommand('add webbot -source WEB "[{nick}]: {message}"')).toEqual({
+        ...webbot,
+        pattern: '[{nick}]: {message}',
+      });
+    });
+
+    it('leaves the word alone inside a pattern', () => {
+      expect(parseRelayCommand('add webbot <{nick}> -source {message}')).toEqual({
+        kind: 'add',
+        nick: 'webbot',
+        source: '',
+        pattern: '<{nick}> -source {message}',
+      });
+    });
+
+    it('errors with no label, and on an option it does not have', () => {
+      expect(parseRelayCommand('add webbot -source')).toMatchObject({ kind: 'error' });
+      expect(parseRelayCommand('add -source')).toMatchObject({ kind: 'error' });
+      expect(parseRelayCommand('add -sauce WEB webbot')).toMatchObject({ kind: 'error' });
     });
   });
 
   it('accepts mark/set as aliases for add', () => {
-    expect(parseRelayCommand('mark b')).toEqual({ kind: 'add', nick: 'b', pattern: '' });
-    expect(parseRelayCommand('set b')).toEqual({ kind: 'add', nick: 'b', pattern: '' });
+    expect(parseRelayCommand('mark b')).toEqual({
+      kind: 'add',
+      nick: 'b',
+      pattern: '',
+      source: '',
+    });
+    expect(parseRelayCommand('set b')).toEqual({ kind: 'add', nick: 'b', pattern: '', source: '' });
   });
 
   it('parses remove and its aliases', () => {
