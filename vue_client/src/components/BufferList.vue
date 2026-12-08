@@ -294,174 +294,194 @@
           </template>
         </draggable>
 
-        <div v-for="net in networks.networks" :key="net.id" class="net">
-          <div
-            class="net-head"
-            :class="netHeadClasses(net.id)"
-            :title="`Open ${net.name} server buffer`"
-            @click="selectNetHead(net)"
-            @contextmenu.prevent="
-              networkActions.onNetworkContextMenu(net, $event.clientX, $event.clientY)
-            "
-          >
-            <span class="indicator" :class="stateClass(net.id)"></span>
-            <span class="name">{{ net.name }}</span>
-            <span
-              v-if="serverHighlights(net.id) > 0 && showHighlightBadge"
-              class="badge highlight"
-              :title="`${serverHighlights(net.id)} highlight${serverHighlights(net.id) === 1 ? '' : 's'}`"
-            ></span>
-            <span v-if="netHeadCount(net.id) > 0" class="badge">{{
-              unreadLabel(netHeadCount(net.id))
-            }}</span>
-            <div class="net-actions">
-              <button
-                type="button"
-                class="net-action net-fold"
-                :title="isNetOpen(net.id) ? 'Collapse network' : 'Expand network'"
-                :aria-label="isNetOpen(net.id) ? 'Collapse network' : 'Expand network'"
-                :aria-expanded="isNetOpen(net.id)"
-                @click.stop="onFoldClick(net, $event)"
-                @contextmenu.stop.prevent
-              >
-                <ChevronDownIcon v-if="isNetOpen(net.id)" />
-                <ChevronRightIcon v-else />
-              </button>
-              <button
-                type="button"
-                class="net-action net-add"
-                :disabled="!isNetworkConnected(net)"
-                title="Add channel"
-                aria-label="Add channel"
-                @click.stop="joinChannelModal.open(net.id)"
-                @contextmenu.stop.prevent
-              >
-                <PlusIcon />
-              </button>
-              <button
-                type="button"
-                class="net-action"
-                title="Network options"
-                aria-label="Network options"
-                @click.stop="
-                  networkActions.openMenuFromButton(net, $event.currentTarget as Element)
+        <!-- The networks. Their headers drag to reorder them (#1629), as the
+             categories' do; the order is the one /network move writes. -->
+        <draggable
+          :list="networkViews"
+          item-key="id"
+          tag="div"
+          class="networks"
+          handle=".net-head"
+          :group="{ name: 'networks', pull: false, put: false }"
+          :animation="120"
+          ghost-class="drag-ghost"
+          :delay="200"
+          :delay-on-touch-only="true"
+          :touch-start-threshold="5"
+          @start="onNetworkDragStart"
+          @end="onNetworkDragEnd"
+        >
+          <template #item="{ element: net }">
+            <div class="net">
+              <div
+                class="net-head"
+                :class="netHeadClasses(net.id)"
+                :title="`Open ${net.name} server buffer`"
+                @click="selectNetHead(net)"
+                @contextmenu.prevent="
+                  networkActions.onNetworkContextMenu(net, $event.clientX, $event.clientY)
                 "
-                @contextmenu.stop.prevent
               >
-                <EllipsisVerticalIcon />
-              </button>
-            </div>
-          </div>
-
-          <!-- Touch delay (200ms, touch-only) so a quick swipe over the pinned
-             section scrolls the channel list instead of starting a reorder.
-             Press-and-hold still initiates drag — the iOS/Discord/Slack
-             reorder convention. touchStartThreshold cancels the pending drag
-             if the finger moves more than 5px during the delay, so scroll
-             intent is recognised early. Desktop mouse drag stays instant. -->
-          <draggable
-            v-if="isNetOpen(net.id) && (pinnedBufsByNet[net.id] || []).length"
-            :list="pinnedBufsByNet[net.id]"
-            item-key="target"
-            tag="ul"
-            class="channels pinned"
-            :animation="120"
-            ghost-class="drag-ghost"
-            :delay="200"
-            :delay-on-touch-only="true"
-            :touch-start-threshold="5"
-            @start="dragging = true"
-            @end="onPinDragEnd(net.id)"
-          >
-            <template #item="{ element: buf }">
-              <li
-                :class="rowClasses(buf, net.id)"
-                :title="dmTitle(buf)"
-                @click="select(net.id, buf.target)"
-                @contextmenu.prevent="onBufferContextMenu($event, buf)"
-              >
-                <span class="label">{{ labelFor(buf) }}</span>
+                <span class="indicator" :class="stateClass(net.id)"></span>
+                <span class="name">{{ net.name }}</span>
                 <span
-                  v-if="hasDraft(buf)"
-                  class="badge draft"
-                  title="unsent draft"
-                  aria-label="unsent draft"
-                  ><PencilIcon
-                /></span>
-                <span
-                  v-if="buf.highlighted > 0 && showHighlightBadge"
+                  v-if="serverHighlights(net.id) > 0 && showHighlightBadge"
                   class="badge highlight"
-                  :title="`${buf.highlighted} highlight${buf.highlighted === 1 ? '' : 's'}`"
+                  :title="`${serverHighlights(net.id)} highlight${serverHighlights(net.id) === 1 ? '' : 's'}`"
                 ></span>
-                <span v-if="displayCount(buf) > 0" class="badge">{{
-                  unreadLabel(displayCount(buf))
+                <span v-if="netHeadCount(net.id) > 0" class="badge">{{
+                  unreadLabel(netHeadCount(net.id))
                 }}</span>
-                <button
-                  v-if="!isServerBuffer(buf)"
-                  type="button"
-                  class="row-actions"
-                  title="Actions"
-                  aria-label="Buffer actions"
-                  @click.stop="onRowActionsClick($event, buf)"
-                  @contextmenu.stop.prevent
-                >
-                  <EllipsisVerticalIcon />
-                </button>
-              </li>
-            </template>
-          </draggable>
+                <div class="net-actions">
+                  <button
+                    type="button"
+                    class="net-action net-fold"
+                    :title="isNetOpen(net.id) ? 'Collapse network' : 'Expand network'"
+                    :aria-label="isNetOpen(net.id) ? 'Collapse network' : 'Expand network'"
+                    :aria-expanded="isNetOpen(net.id)"
+                    @click.stop="onFoldClick(net, $event)"
+                    @contextmenu.stop.prevent
+                  >
+                    <ChevronDownIcon v-if="isNetOpen(net.id)" />
+                    <ChevronRightIcon v-else />
+                  </button>
+                  <button
+                    type="button"
+                    class="net-action net-add"
+                    :disabled="!isNetworkConnected(net)"
+                    title="Add channel"
+                    aria-label="Add channel"
+                    @click.stop="joinChannelModal.open(net.id)"
+                    @contextmenu.stop.prevent
+                  >
+                    <PlusIcon />
+                  </button>
+                  <button
+                    type="button"
+                    class="net-action"
+                    title="Network options"
+                    aria-label="Network options"
+                    @click.stop="
+                      networkActions.openMenuFromButton(net, $event.currentTarget as Element)
+                    "
+                    @contextmenu.stop.prevent
+                  >
+                    <EllipsisVerticalIcon />
+                  </button>
+                </div>
+              </div>
 
-          <div
-            v-if="
-              isNetOpen(net.id) &&
-              (pinnedBufsByNet[net.id] || []).length &&
-              unpinnedBufs(net.id).length
-            "
-            class="pin-divider"
-            aria-hidden="true"
-          ></div>
-
-          <!-- Open: the unpinned rows. Folded: only the network's unread and
-               highlighted rows, and the one you are in. -->
-          <ul v-if="plainRows(net.id).length" class="channels">
-            <li
-              v-for="buf in plainRows(net.id)"
-              :key="buf.target"
-              :class="rowClasses(buf, net.id)"
-              :title="dmTitle(buf)"
-              @click="select(net.id, buf.target)"
-              @contextmenu.prevent="onBufferContextMenu($event, buf)"
-            >
-              <span class="label">{{ labelFor(buf) }}</span>
-              <span
-                v-if="hasDraft(buf)"
-                class="badge draft"
-                title="unsent draft"
-                aria-label="unsent draft"
-                ><PencilIcon
-              /></span>
-              <span
-                v-if="buf.highlighted > 0 && showHighlightBadge"
-                class="badge highlight"
-                :title="`${buf.highlighted} highlight${buf.highlighted === 1 ? '' : 's'}`"
-              ></span>
-              <span v-if="displayCount(buf) > 0" class="badge">{{
-                unreadLabel(displayCount(buf))
-              }}</span>
-              <button
-                v-if="!isServerBuffer(buf)"
-                type="button"
-                class="row-actions"
-                title="Actions"
-                aria-label="Buffer actions"
-                @click.stop="onRowActionsClick($event, buf)"
-                @contextmenu.stop.prevent
+              <!-- Touch delay (200ms, touch-only) so a quick swipe over the pinned
+                 section scrolls the channel list instead of starting a reorder.
+                 Press-and-hold still initiates drag — the iOS/Discord/Slack
+                 reorder convention. touchStartThreshold cancels the pending drag
+                 if the finger moves more than 5px during the delay, so scroll
+                 intent is recognised early. Desktop mouse drag stays instant. -->
+              <draggable
+                v-if="isNetOpen(net.id) && (pinnedBufsByNet[net.id] || []).length"
+                :list="pinnedBufsByNet[net.id]"
+                item-key="target"
+                tag="ul"
+                class="channels pinned"
+                :animation="120"
+                ghost-class="drag-ghost"
+                :delay="200"
+                :delay-on-touch-only="true"
+                :touch-start-threshold="5"
+                @start="dragging = true"
+                @end="onPinDragEnd(net.id)"
               >
-                <EllipsisVerticalIcon />
-              </button>
-            </li>
-          </ul>
-        </div>
+                <template #item="{ element: buf }">
+                  <li
+                    :class="rowClasses(buf, net.id)"
+                    :title="dmTitle(buf)"
+                    @click="select(net.id, buf.target)"
+                    @contextmenu.prevent="onBufferContextMenu($event, buf)"
+                  >
+                    <span class="label">{{ labelFor(buf) }}</span>
+                    <span
+                      v-if="hasDraft(buf)"
+                      class="badge draft"
+                      title="unsent draft"
+                      aria-label="unsent draft"
+                      ><PencilIcon
+                    /></span>
+                    <span
+                      v-if="buf.highlighted > 0 && showHighlightBadge"
+                      class="badge highlight"
+                      :title="`${buf.highlighted} highlight${buf.highlighted === 1 ? '' : 's'}`"
+                    ></span>
+                    <span v-if="displayCount(buf) > 0" class="badge">{{
+                      unreadLabel(displayCount(buf))
+                    }}</span>
+                    <button
+                      v-if="!isServerBuffer(buf)"
+                      type="button"
+                      class="row-actions"
+                      title="Actions"
+                      aria-label="Buffer actions"
+                      @click.stop="onRowActionsClick($event, buf)"
+                      @contextmenu.stop.prevent
+                    >
+                      <EllipsisVerticalIcon />
+                    </button>
+                  </li>
+                </template>
+              </draggable>
+
+              <div
+                v-if="
+                  isNetOpen(net.id) &&
+                  (pinnedBufsByNet[net.id] || []).length &&
+                  unpinnedBufs(net.id).length
+                "
+                class="pin-divider"
+                aria-hidden="true"
+              ></div>
+
+              <!-- Open: the unpinned rows. Folded: only the network's unread and
+                   highlighted rows, and the one you are in. -->
+              <ul v-if="plainRows(net.id).length" class="channels">
+                <li
+                  v-for="buf in plainRows(net.id)"
+                  :key="buf.target"
+                  :class="rowClasses(buf, net.id)"
+                  :title="dmTitle(buf)"
+                  @click="select(net.id, buf.target)"
+                  @contextmenu.prevent="onBufferContextMenu($event, buf)"
+                >
+                  <span class="label">{{ labelFor(buf) }}</span>
+                  <span
+                    v-if="hasDraft(buf)"
+                    class="badge draft"
+                    title="unsent draft"
+                    aria-label="unsent draft"
+                    ><PencilIcon
+                  /></span>
+                  <span
+                    v-if="buf.highlighted > 0 && showHighlightBadge"
+                    class="badge highlight"
+                    :title="`${buf.highlighted} highlight${buf.highlighted === 1 ? '' : 's'}`"
+                  ></span>
+                  <span v-if="displayCount(buf) > 0" class="badge">{{
+                    unreadLabel(displayCount(buf))
+                  }}</span>
+                  <button
+                    v-if="!isServerBuffer(buf)"
+                    type="button"
+                    class="row-actions"
+                    title="Actions"
+                    aria-label="Buffer actions"
+                    @click.stop="onRowActionsClick($event, buf)"
+                    @contextmenu.stop.prevent
+                  >
+                    <EllipsisVerticalIcon />
+                  </button>
+                </li>
+              </ul>
+            </div>
+          </template>
+        </draggable>
         <p v-if="!networks.networks.length" class="empty">
           No networks yet —
           <span class="empty-wide">add one with the + button.</span>
@@ -498,16 +518,7 @@ let leftAtScrollTop = 0;
 </script>
 
 <script setup lang="ts">
-import {
-  computed,
-  nextTick,
-  onBeforeUnmount,
-  onMounted,
-  onUpdated,
-  reactive,
-  ref,
-  watch,
-} from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import draggable from 'vuedraggable';
 import { useNetworksStore, type Network, type PeerPresenceEntry } from '../stores/networks.js';
@@ -518,6 +529,7 @@ import { useDraftStore } from '../stores/drafts.js';
 import { usePinsStore } from '../stores/pins.js';
 import { useFavoritesStore, type FavoriteEntry } from '../stores/favorites.js';
 import { useCategoriesStore } from '../stores/categories.js';
+import { useToastsStore } from '../stores/toasts.js';
 import { useContextMenu, type ContextMenuItem } from '../composables/useContextMenu.js';
 import { useIgnoresStore } from '../stores/ignores.js';
 import { useSettingsStore } from '../stores/settings.js';
@@ -555,6 +567,7 @@ const drafts = useDraftStore();
 const pins = usePinsStore();
 const favorites = useFavoritesStore();
 const categories = useCategoriesStore();
+const toasts = useToastsStore();
 const contextMenu = useContextMenu();
 const ignores = useIgnoresStore();
 const settings = useSettingsStore();
@@ -959,6 +972,57 @@ watch(() => [favorites.entries, Object.keys(buffers.buffers)], syncFavorites, {
   immediate: true,
 });
 
+// The networks, mirrored for their drag (#1629): vuedraggable reorders this
+// array in place, and the store's is replaced whole by each answer. The
+// mirror holds still during a drag and while a dropped order is on its way
+// up: synced from the store then, the header would jump back for a round trip.
+const networkViews = reactive<Network[]>([]);
+let networkReorders = 0;
+function syncNetworks(): void {
+  if (dragging.value || networkReorders > 0) return;
+  networkViews.splice(0, networkViews.length, ...networks.networks);
+}
+// The list's own identity and its members': a network's fields are read
+// live through the same objects.
+watch(() => [...networks.networks], syncNetworks, { immediate: true });
+
+// The order a drag began with. Whether the drop moved anything is read
+// against this and not the store, which another device may reorder mid-drag:
+// a header put back where it was must not send the old order over theirs.
+let networkDragFrom: number[] = [];
+function onNetworkDragStart(): void {
+  dragging.value = true;
+  networkDragFrom = networkViews.map((n) => n.id);
+}
+
+// A network's header was dropped. The whole order goes up; a set that no
+// longer matches (a network added or deleted elsewhere mid-drag) is refused
+// with the true list, which the store takes and this mirror follows.
+async function onNetworkDragEnd(): Promise<void> {
+  dragging.value = false;
+  const ids = networkViews.map((n) => n.id);
+  const moved = ids.some((id, i) => id !== networkDragFrom[i]);
+  catchUpAfterDrag('networks');
+  if (!moved) {
+    // Nothing to send; take whatever the store learned during the drag.
+    syncNetworks();
+    return;
+  }
+  networkReorders++;
+  try {
+    await networks.reorder(ids);
+  } catch (err) {
+    toasts.push({
+      kind: 'error',
+      title: 'Networks not reordered',
+      body: (err as { message?: string })?.message || 'could not save the order',
+    });
+  } finally {
+    networkReorders--;
+    syncNetworks();
+  }
+}
+
 // The custom categories (#1531), mirrored the same way: one stable array of
 // category views, each holding a stable array of rows, so vuedraggable's
 // references survive a re-sync. A view is matched to its category by id.
@@ -1090,10 +1154,14 @@ function onCategoryRowsDragEnd(cat: CategoryView): void {
 // was skipped by all of them. Once a drag ends, catch up every mirror but the
 // one just dragged: that one keeps its dropped order until its own echo, and
 // re-splicing it from the store would snap the row back for a round trip.
-function catchUpAfterDrag(dragged: 'pins' | 'favorites' | 'categories'): void {
+function catchUpAfterDrag(dragged: 'pins' | 'favorites' | 'categories' | 'networks'): void {
   if (dragged !== 'pins') syncPinned();
   if (dragged !== 'favorites') syncFavorites();
   if (dragged !== 'categories') syncCategories();
+  if (dragged !== 'networks') syncNetworks();
+  // And measure the unread bars again once the drop has settled: the rows
+  // slide into place (`animation`), and only their final spot counts.
+  setTimeout(scheduleRecompute, 200);
 }
 
 function onFavoriteDragEnd(rows: FavoriteRow[]): void {
@@ -1361,6 +1429,7 @@ watch(
 );
 
 let resizeObserver: ResizeObserver | null = null;
+let rowObserver: MutationObserver | null = null;
 onMounted(() => {
   // Cold-mount path: when the sidebar re-expands or the page first loads,
   // bring the previously-selected buffer into its scrolloff zone without
@@ -1372,21 +1441,33 @@ onMounted(() => {
     scrollActiveIntoZone('auto');
   })();
   // Guard like MessageList does: ResizeObserver is missing in some SSR/test
-  // contexts. The onUpdated remeasure still covers content changes there.
+  // contexts.
   if (typeof ResizeObserver !== 'undefined' && scroller.value) {
     resizeObserver = new ResizeObserver(scheduleRecompute);
     resizeObserver.observe(scroller.value);
   }
+  // The rows changing is the cue to remeasure which unread ones are off
+  // screen. Watched in the DOM and not by onUpdated: the sections, categories
+  // and networks render inside draggable lists, whose rows re-render without
+  // this component updating. The bars themselves sit outside the scroller, so
+  // what recomputeEdges writes can't come back round.
+  if (typeof MutationObserver !== 'undefined' && scroller.value) {
+    rowObserver = new MutationObserver(scheduleRecompute);
+    rowObserver.observe(scroller.value, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['class'],
+    });
+  }
   recomputeEdges();
 });
-// The list re-renders on every unread-count change — that's the cue to
-// remeasure which unread rows are now off-screen. recomputeEdges only writes
-// refs, and same-value writes don't re-render, so this can't loop.
-onUpdated(scheduleRecompute);
 onBeforeUnmount(() => {
   leftAtScrollTop = scroller.value?.scrollTop ?? 0;
   resizeObserver?.disconnect();
   resizeObserver = null;
+  rowObserver?.disconnect();
+  rowObserver = null;
   if (rafId) cancelAnimationFrame(rafId);
 });
 </script>
@@ -1492,10 +1573,11 @@ onBeforeUnmount(() => {
   padding: var(--space-2) 0 var(--space-3);
 }
 .net + .net,
-/* The categories sit in a wrapper of their own (they drag as a list), and the
-   rule carries across both of its edges. */
+/* The categories and the networks each sit in a wrapper of their own (they
+   drag as lists), and the rule carries across the wrappers' edges. */
 .net + .categories > .net:first-child,
-.categories + .net {
+.net + .networks > .net:first-child,
+.categories + .networks > .net:first-child {
   border-top: 1px solid var(--buffer-border);
   margin-top: var(--space-2);
 }

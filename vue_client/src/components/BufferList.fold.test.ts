@@ -19,6 +19,7 @@ vi.mock('../composables/useSocket.js', async (importOriginal) => ({
 
 import { useNetworksStore } from '../stores/networks.js';
 import { useBuffersStore } from '../stores/buffers.js';
+import { useToastsStore } from '../stores/toasts.js';
 import { useKeyboardShortcuts } from '../composables/useKeyboardShortcuts.js';
 import { socketSend } from '../composables/useSocket.js';
 import BufferList from './BufferList.vue';
@@ -124,6 +125,101 @@ describe('BufferList folding', () => {
     await nextTick();
     expect(useNetworksStore().activeKey).toBe('3::#c1');
     expect(rows()[2]).toBe('beta:');
+  });
+
+  // Dragging a network's header reorders the networks (#1629).
+  describe('dragging a header', () => {
+    const list = () =>
+      wrapper!.findAllComponents({ name: 'draggable' }).find((d) => d.classes('networks'))!;
+    const drop = async (order: number[]) => {
+      const rows = list().props('list') as { id: number }[];
+      list().vm.$emit('start');
+      rows.splice(0, rows.length, ...order.map((id) => rows.find((r) => r.id === id)!));
+      list().vm.$emit('end');
+      await nextTick();
+      await nextTick();
+    };
+    const names = () => rows().map((r) => r.split(':')[0]);
+
+    it('drags by the header only, and trades rows with no other list', () => {
+      const attrs = list().vm.$attrs as Record<string, unknown>;
+      expect(attrs.handle).toBe('.net-head');
+      expect(attrs.group).toEqual({ name: 'networks', pull: false, put: false });
+      // A touch has to rest on the header first: a swipe scrolls the list.
+      expect(attrs).toMatchObject({ delay: 200, 'delay-on-touch-only': true });
+    });
+
+    it('sends the new order, and keeps it while the answer is on its way', async () => {
+      const networks = useNetworksStore();
+      const reorder = vi.fn<(ids: number[]) => Promise<void>>(() => new Promise(() => {}));
+      networks.reorder = reorder as never;
+      await drop([3, 1, 2]);
+      expect(reorder.mock.calls).toEqual([[[3, 1, 2]]]);
+      expect(names()).toEqual(['LURKER', 'gamma', 'alpha', 'beta']);
+    });
+
+    it('sends nothing for a header dropped where it was', async () => {
+      const reorder = vi.fn<(ids: number[]) => Promise<void>>(async () => {});
+      useNetworksStore().reorder = reorder as never;
+      await drop([1, 2, 3]);
+      expect(reorder).not.toHaveBeenCalled();
+    });
+
+    it('goes back to the store’s order when the server refuses', async () => {
+      useNetworksStore().reorder = (async () => {
+        throw new Error('409');
+      }) as never;
+      await drop([2, 1, 3]);
+      expect(names()).toEqual(['LURKER', 'alpha', 'beta', 'gamma']);
+      expect(useToastsStore().items.at(-1)).toMatchObject({
+        kind: 'error',
+        title: 'Networks not reordered',
+      });
+    });
+
+    it('a header put back does not send its old order over a newer one', async () => {
+      const networks = useNetworksStore();
+      const reorder = vi.fn<(ids: number[]) => Promise<void>>(async () => {});
+      networks.reorder = reorder as never;
+      list().vm.$emit('start');
+      // Mid-drag, another device reorders and adds a network.
+      const [a, b, c] = networks.networks;
+      networks.networks = [b, a, c, { id: 4, name: 'delta' }] as never;
+      await nextTick();
+      expect(names()).toEqual(['LURKER', 'alpha', 'beta', 'gamma']);
+      list().vm.$emit('end');
+      await nextTick();
+      expect(reorder).not.toHaveBeenCalled();
+      expect(names()).toEqual(['LURKER', 'beta', 'alpha', 'gamma', 'delta']);
+    });
+
+    it('holds the dropped order against the store until its answer lands', async () => {
+      const networks = useNetworksStore();
+      let answer!: () => void;
+      networks.reorder = ((ids: number[]) =>
+        new Promise<void>((resolve) => {
+          answer = () => {
+            networks.networks = ids.map((id) => networks.networks.find((n) => n.id === id)!);
+            resolve();
+          };
+        })) as never;
+      await drop([3, 1, 2]);
+      // Something else replaces the store's list first, in the old order.
+      networks.networks = [...networks.networks];
+      await nextTick();
+      expect(names()).toEqual(['LURKER', 'gamma', 'alpha', 'beta']);
+      answer();
+      await nextTick();
+      await nextTick();
+      expect(names()).toEqual(['LURKER', 'gamma', 'alpha', 'beta']);
+    });
+
+    it('follows the store: a network added, one gone', async () => {
+      const networks = useNetworksStore();
+      networks.networks = [...networks.networks.slice(1), { id: 4, name: 'delta' }] as never;
+      await nextTick();
+      expect(names()).toEqual(['LURKER', 'beta', 'gamma', 'delta']);
+    });
   });
 
   it('lists the one buffer you go into, and nothing more', async () => {

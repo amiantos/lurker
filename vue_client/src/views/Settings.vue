@@ -59,7 +59,6 @@ import NotificationsPane from '../components/settings-panes/NotificationsPane.vu
 import HighlightsPane from '../components/settings-panes/HighlightsPane.vue';
 import IgnoresPane from '../components/settings-panes/IgnoresPane.vue';
 import AliasesPane from '../components/settings-panes/AliasesPane.vue';
-import NetworksPane from '../components/settings-panes/NetworksPane.vue';
 import AccountPane from '../components/settings-panes/AccountPane.vue';
 import ApiTokensPane from '../components/settings-panes/ApiTokensPane.vue';
 import AuthorizedAppsPane from '../components/settings-panes/AuthorizedAppsPane.vue';
@@ -104,7 +103,6 @@ const BESPOKE_PANES: Record<string, Component> = {
   highlights: HighlightsPane,
   ignores: IgnoresPane,
   aliases: AliasesPane,
-  networks: NetworksPane,
   bouncer: BouncerPane,
   dcc: DccPane,
   account: AccountPane,

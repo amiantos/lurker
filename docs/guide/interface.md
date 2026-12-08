@@ -10,6 +10,8 @@ A tour of the Lurker window and how messages are organized.
 
 - What a buffer is: channels, direct messages, and the system buffer.
 - The buffer list: pinning, rearranging, and unread indicators.
+- Reordering networks: drag a network's name up or down the list.
+  `/network move` does the same.
 - Folding a network: the chevron on a network's row folds it down to its
   name, until you unfold it the same way. A folded network still lists any
   channel or DM with unread lines or a highlight, and the one you are in.

@@ -47,8 +47,8 @@
     </p>
     <p class="muted small">
       Any other client attaches to one network at a time: sign in as
-      <code>{{ username }}/{{ exampleNetwork }}</code>, with the network’s name as it appears in
-      <RouterLink to="/settings/networks">Networks</RouterLink>.
+      <code>{{ username }}/{{ exampleNetwork }}</code>, with the network’s name as it appears in the
+      buffer list.
     </p>
     <p class="muted small">
       For the password, a

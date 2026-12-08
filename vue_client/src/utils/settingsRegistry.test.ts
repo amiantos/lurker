@@ -348,21 +348,26 @@ describe('pane structure', () => {
     ]);
   });
 
-  // Away and CTCP are each a pane of their own; the quit message is the one
-  // registry row in Networks, under the network list.
-  it('gives away and CTCP a pane each, and Networks the quit message', () => {
+  // Away and CTCP are each a pane of their own; the quit message sits in Chat,
+  // now that the sidebar does what the Networks pane did (#1629).
+  it('gives away and CTCP a pane each, and Chat the quit message', () => {
     const paneOf = (re: RegExp) => [
       ...new Set(REGISTRY.filter((o) => re.test(o.key)).map((o) => o.category)),
     ];
     expect(paneOf(/^away\./)).toEqual(['away']);
     expect(paneOf(/^ctcp\./)).toEqual(['ctcp']);
-    expect(inPane('networks').map((o) => o.key)).toEqual(['chat.quit_message']);
+    expect(REGISTRY.find((o) => o.key === 'chat.quit_message')).toMatchObject({
+      category: 'chat',
+      group: 'connection',
+    });
+    expect(cat('networks')).toBeUndefined();
     // Each has to exist in the sidebar, or its rows are unreachable.
-    for (const id of ['away', 'ctcp', 'networks']) expect(cat(id)).toBeTruthy();
+    for (const id of ['away', 'ctcp']) expect(cat(id)).toBeTruthy();
     expect([...new Set(inPane('chat').map((o) => o.group))]).toEqual([
       'composing',
       'viewing',
       'notices',
+      'connection',
     ]);
   });
 });
