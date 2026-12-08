@@ -132,7 +132,7 @@
               <BufferRow
                 :buf="row.buf"
                 :network-id="row.networkId"
-                :network-name="row.networkName"
+                cross-network
                 :hint="sectionHint(row)"
               />
             </template>
@@ -217,7 +217,7 @@
                   <BufferRow
                     :buf="row.buf"
                     :network-id="row.networkId"
-                    :network-name="row.networkName"
+                    cross-network
                     :hint="sectionHint(row)"
                   />
                 </template>

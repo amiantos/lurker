@@ -36,3 +36,4 @@ docs/.vitepress/cache/
 *.swp
 .claude/
 specs/
+vue_client/src/components/BufferListOld.vue

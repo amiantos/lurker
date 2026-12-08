@@ -18,6 +18,7 @@ per scenario (4), `label`, `variant=nohas` (drops every `:has()` rule), and
 
 - Frame scenarios (`idle`, `scroll`, `traffic`, …): the time between frames.
   A browser that keeps up shows 16.7 throughout, so read `>25ms`.
+- `mountMs`: mounting the whole list, five times, layout included.
 - `cost:*:render`: what one store change costs in script, to `nextTick`.
   This is the number that scales with the size of the list. Each sample is
   the mean of a batch of 20, so its p95 and max are of batches, not of single
@@ -32,6 +33,9 @@ disconnected network, a folded one) and runs nothing, for a screenshot.
 the list. Shoot both builds headless and compare the files:
 
 ```sh
-git show main:vue_client/src/components/BufferList.vue > vue_client/src/components/BufferListOld.vue
+git show <ref>:vue_client/src/components/BufferList.vue > vue_client/src/components/BufferListOld.vue
 (cd vue_client && BENCH_LIST=src/components/BufferListOld.vue npx vite build -c vite.bench.config.ts)
 ```
+
+The copy sits beside the list so its imports resolve; git ignores it. Delete
+it after, or lint and the type check read it.

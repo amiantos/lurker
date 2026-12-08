@@ -283,15 +283,26 @@ async function costOf(
 
 async function run(): Promise<void> {
   seed();
-  const app = createApp(BufferList);
-  app.use(pinia);
-  app.use(
-    createRouter({
-      history: createMemoryHistory(),
-      routes: [{ path: '/:p(.*)*', component: { render: () => null } }],
-    }),
-  );
-  app.mount('#sidebar');
+  // Mounting the list, style and layout included: what a phone pays each time
+  // it comes back to the list. Five times over, the last one kept mounted.
+  const host = document.getElementById('sidebar')!;
+  const mounts: number[] = [];
+  for (let i = 0; i < 5; i++) {
+    const app = createApp(BufferList);
+    app.use(pinia);
+    app.use(
+      createRouter({
+        history: createMemoryHistory(),
+        routes: [{ path: '/:p(.*)*', component: { render: () => null } }],
+      }),
+    );
+    const start = performance.now();
+    app.mount(host);
+    void host.offsetHeight;
+    mounts.push(performance.now() - start);
+    if (i < 4) app.unmount();
+  }
+  report.mountMs = mounts.map((ms) => Math.round(ms * 10) / 10);
   await sleep(300);
   scroller = document.querySelector('.buffer-list') as HTMLElement;
   report.domRows = scroller.querySelectorAll('.channels li').length;

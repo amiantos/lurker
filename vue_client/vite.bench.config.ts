@@ -4,6 +4,7 @@
 // Builds the standalone benchmark pages in bench/ (see bench/sidebar.ts) to
 // bench-dist/, to be served as static files: `npm run bench:build`.
 
+import { resolve } from 'path';
 import { fileURLToPath } from 'url';
 import { defineConfig } from 'vite';
 import vue from '@vitejs/plugin-vue';
@@ -19,7 +20,7 @@ export default defineConfig({
         alias: [
           {
             find: '../src/components/BufferList.vue',
-            replacement: fileURLToPath(new URL(process.env.BENCH_LIST, `file://${process.cwd()}/`)),
+            replacement: resolve(process.env.BENCH_LIST),
           },
         ],
       }
