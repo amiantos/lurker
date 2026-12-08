@@ -85,7 +85,7 @@ describe('flattenBufferOrder', () => {
     ]);
   });
 
-  it('excludeKeys matching is case-insensitive on the target', () => {
+  it("excludeKeys are buffer keys, in the buffer's own spelling", () => {
     const order = flattenBufferOrder({
       networks: [{ id: 1 }],
       buffers: makeBuffers({ '1': ['Bob'] }), // server-cased nick
@@ -93,7 +93,7 @@ describe('flattenBufferOrder', () => {
       favorites: {
         friends: [{ networkId: 1, target: 'Bob' }],
         channels: [],
-        excludeKeys: new Set(['1::bob']),
+        excludeKeys: new Set(['1::Bob']),
       },
     });
     // Only the friends-section Bob remains; the real-network one is excluded.

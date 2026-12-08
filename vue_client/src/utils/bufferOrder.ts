@@ -39,8 +39,9 @@ export interface FavoritesOrder {
     id: number;
     buffers: Array<{ networkId: string | number; target: string }>;
   }>;
-  // `${networkId}::${lowercased target}` keys of every favorite and every
-  // buffer in a category: the rows their network groups leave out.
+  // The buffer key (`${networkId}::${target}`, the buffer's own spelling) of
+  // every favorite and every buffer in a category: the rows their network
+  // groups leave out.
   excludeKeys: Set<string>;
 }
 
@@ -107,7 +108,7 @@ export function flattenBufferOrder({
   const out: BufferOrderEntry[] = [];
   const exclude = favorites?.excludeKeys;
   const isExcluded = (networkId: string | number, target: string): boolean =>
-    !!exclude && exclude.has(`${networkId}::${target.toLowerCase()}`);
+    !!exclude && exclude.has(`${networkId}::${target}`);
 
   // Favorites sections first (matches the sidebar): FRIENDS then FAVORITES.
   for (const dm of favorites?.friends || []) {

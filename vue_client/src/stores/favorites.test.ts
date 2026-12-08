@@ -41,8 +41,8 @@ describe('favorites store', () => {
     const store = seed('rfc1459');
     expect(store.sections.friends.map((e) => e.target)).toEqual(['Nick{a}']);
     expect(store.sections.channels.map((e) => e.target)).toEqual(['#Chan']);
-    // What the network group tests a buffer against: `${id}::${lowercased}`.
-    expect([...store.favoriteKeys].toSorted()).toEqual(['1::#chan', '1::nick{a}']);
+    // What the network group tests a buffer against: its own key.
+    expect([...store.favoriteKeys].toSorted()).toEqual(['1::#Chan', '1::Nick{a}']);
     expect(store.orderInjection.excludeKeys).toEqual(store.favoriteKeys);
   });
 
@@ -57,7 +57,22 @@ describe('favorites store', () => {
     const store = seed('ascii');
     expect(store.isFavorite(1, 'nick{a}')).toBe(false);
     expect(store.sections.friends).toEqual([]);
-    expect([...store.favoriteKeys]).toEqual(['1::#chan']);
+    expect([...store.favoriteKeys]).toEqual(['1::#Chan']);
+  });
+
+  // The server sends favorites-changed for a merge, not for a rename: the
+  // entry has to follow its buffer here.
+  it('keeps a favorite whose buffer is renamed to another spelling of its name', () => {
+    const store = seed('rfc1459');
+    store.rekeyBuffer(1, 'nick[a]', 'NICK{a}');
+    store.rekeyBuffer(1, '#chan', '#CHAN');
+    expect(store.entries.map((e) => e.target)).toEqual(['NICK{a}', '#CHAN']);
+  });
+
+  it('drops the source when its new name is already a favorite', () => {
+    const store = seed('rfc1459');
+    store.rekeyBuffer(1, '#chan', 'nick{a}');
+    expect(store.entries.map((e) => e.target)).toEqual(['nick[a]']);
   });
 
   it('drops and renames by the folded name', () => {

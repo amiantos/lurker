@@ -81,15 +81,13 @@ export const useCategoriesStore = defineStore('categories', {
         }),
       }));
     },
-    // `${networkId}::${lowercased target}` of every buffer in any category:
-    // what the network groups leave out. Keyed as favorites.favoriteKeys is,
-    // but from `sections`, so the name is the local buffer's own: an entry the
-    // server spells another way under the network's casemapping still matches.
+    // The buffer key of every buffer in any category: what the network groups
+    // leave out. Keyed as favorites.favoriteKeys is, from `sections`, so the
+    // name is the local buffer's own as it is spelled: an entry the server
+    // spells another way under the network's casemapping still matches.
     memberKeys(): Set<string> {
       return new Set(
-        this.sections.flatMap((c) =>
-          c.buffers.map((e) => `${e.networkId}::${e.target.toLowerCase()}`),
-        ),
+        this.sections.flatMap((c) => c.buffers.map((e) => `${e.networkId}::${e.target}`)),
       );
     },
   },

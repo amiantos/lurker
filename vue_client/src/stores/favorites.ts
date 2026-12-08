@@ -63,15 +63,14 @@ export const useFavoritesStore = defineStore('favorites', {
       }
       return { friends, channels };
     },
-    // `${networkId}::${lowercased target}` of every favorite: what the network
-    // groups leave out. From `sections`, so the name is the local buffer's
-    // own: an entry the server spells another way under the network's
-    // casemapping still matches its buffer, and is not listed twice.
+    // The buffer key (`${networkId}::${target}`) of every favorite: what the
+    // network groups leave out. From `sections`, so the name is the local
+    // buffer's own, as it is spelled: an entry the server spells another way
+    // under the network's casemapping still matches its buffer, and is not
+    // listed twice. Nothing is folded here, so nothing is folded wrongly.
     favoriteKeys(): Set<string> {
       const { friends, channels } = this.sections;
-      return new Set(
-        [...friends, ...channels].map((e) => `${e.networkId}::${e.target.toLowerCase()}`),
-      );
+      return new Set([...friends, ...channels].map((e) => `${e.networkId}::${e.target}`));
     },
     // The ready-made bufferOrder injection ({friends, channels, excludeKeys})
     // for keyboard nav and the quick switcher. One owner: assembling it
@@ -124,9 +123,12 @@ export const useFavoritesStore = defineStore('favorites', {
       if (networkId == null) return;
       // Destination wins on a rename/merge collision (matching the buffers
       // store): if `to` is already a favorite, mapping `from` onto it would
-      // duplicate the entry — drop the source instead. The server's follow-up
-      // favorites-changed corrects ids either way.
-      const toExists = this.isFavorite(networkId, to);
+      // duplicate the entry — drop the source instead. A rename the network
+      // folds to the same name finds no other entry, and is a rekey: the
+      // server sends favorites-changed for a merge, not for that.
+      const toExists = this.entries.some(
+        (e) => isEntry(e, networkId, to) && !isEntry(e, networkId, from),
+      );
       this.entries = toExists
         ? this.entries.filter((e) => !isEntry(e, networkId, from))
         : this.entries.map((e) => (isEntry(e, networkId, from) ? { ...e, target: to } : e));
