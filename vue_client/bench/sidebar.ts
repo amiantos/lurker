@@ -364,8 +364,8 @@ async function run(): Promise<void> {
     await sleep(300);
   };
 
-  // ?probe=switch: where a change of buffer spends its time. The same change
-  // made five ways, to tell the class change from the scroll that follows it.
+  // ?probe=switch: where a change of buffer spends its time. The class change
+  // by hand, then through the store, to rows in view and to any row.
   if (q.get('probe') === 'switch') {
     const lis = [...scroller.querySelectorAll('.channels li')];
     const probe = async (name: string, change: (i: number) => void) => {
@@ -392,13 +392,11 @@ async function run(): Promise<void> {
     if (q.get('only') === 'raw') {
       return finish();
     }
-    // Through the store, to rows in view: no scroll is needed.
+    // Through the store: the row's re-render and its class change. The list
+    // also scrolls the row into view, after this is timed, so the scroll is
+    // not in these numbers; `switching` in the full run has its frames.
     await probe('store-near', (i) => (networks.activeKey = near[i % near.length]));
-    // To any row: the list scrolls it into view, smoothly.
     await probe('store-far', () => (networks.activeKey = keys[rand(keys.length)]));
-    // And with the scroll taken out.
-    scroller.scrollTo = () => {};
-    await probe('store-far-noscroll', () => (networks.activeKey = keys[rand(keys.length)]));
     return finish();
   }
 
