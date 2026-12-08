@@ -101,6 +101,12 @@ export const BUFFER_SCOPED_TABLES: readonly BufferScopedTable[] = [
     note: 'buffer favorites (Friends/Contacts replacement); one global per-user order, born id-keyed at v19',
   },
   {
+    table: 'category_buffers',
+    status: 'buffer_id',
+    scope: ['user_id'],
+    note: 'which custom category a buffer is in (#1531); one per buffer, born id-keyed',
+  },
+  {
     table: 'nicklist_collapsed',
     status: 'buffer_id',
     scope: ['user_id'],

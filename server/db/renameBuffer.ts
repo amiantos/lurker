@@ -123,6 +123,12 @@ const adoptFavoriteStmt = db.prepare(
   `UPDATE OR IGNORE favorite_buffers SET buffer_id = ? WHERE buffer_id = ?`,
 );
 
+// categories (#1531): the same again. The survivor keeps its category; a
+// membership only the absorbed row had transfers.
+const adoptCategoryStmt = db.prepare(
+  `UPDATE OR IGNORE category_buffers SET buffer_id = ? WHERE buffer_id = ?`,
+);
+
 // view-state singletons: survivor's row wins, absorbed-only rows transfer.
 const adoptNicklistStmt = db.prepare(
   `UPDATE OR IGNORE nicklist_collapsed SET buffer_id = ? WHERE buffer_id = ?`,
@@ -204,6 +210,7 @@ export function absorbBufferRow(
   adoptReadsStmt.run(survivor.id, absorbed.id);
   adoptPinStmt.run(survivor.id, absorbed.id);
   adoptFavoriteStmt.run(survivor.id, absorbed.id);
+  adoptCategoryStmt.run(survivor.id, absorbed.id);
   adoptNicklistStmt.run(survivor.id, absorbed.id);
   adoptNotifyStmt.run(survivor.id, absorbed.id);
   adoptDraftStmt.run(survivor.id, absorbed.id);

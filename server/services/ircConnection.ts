@@ -68,6 +68,7 @@ import {
   kindForTarget,
 } from '../db/buffers.js';
 import { unfavoriteBuffer, isFavoriteDmPeer } from '../db/favoriteBuffers.js';
+import { uncategorizeBuffer } from '../db/categories.js';
 import { resolveBufferIdByNetwork } from '../db/bufferResolve.js';
 import { REDACTION_CAP } from '../../shared/redaction.js';
 import { addReaction, findReactionParent, removeReaction } from '../db/reactions.js';
@@ -7841,6 +7842,7 @@ export class IrcConnection {
     const canonical = canonicalChannelTarget(name, this.channels) ?? name;
     this.deleteChannel(name.toLowerCase());
     let favoritesChanged = false;
+    let categoriesChanged = false;
     try {
       if (forget && !hasMessageForTarget(this.network.id, canonical)) {
         // Unfavorite BEFORE the hard delete: letting the FK cascade take the
@@ -7849,6 +7851,8 @@ export class IrcConnection {
         // flag rides the channel-parted event so wsHub re-publishes the
         // authoritative list.
         favoritesChanged = unfavoriteBuffer(this.network.user_id, this.network.id, canonical);
+        // A category row cascades cleanly, but clients still hold it (#1531).
+        categoriesChanged = uncategorizeBuffer(this.network.user_id, this.network.id, canonical);
         deleteBuffer(this.network.user_id, this.network.id, canonical);
       } else {
         setBufferAutojoin(this.network.user_id, this.network.id, canonical, false);
@@ -7863,6 +7867,7 @@ export class IrcConnection {
       type: 'channel-parted',
       target: canonical,
       ...(favoritesChanged ? { favoritesChanged: true } : {}),
+      ...(categoriesChanged ? { categoriesChanged: true } : {}),
     });
   }
 
