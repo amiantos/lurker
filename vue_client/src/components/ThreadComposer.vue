@@ -78,7 +78,7 @@ import { insertWithPadding } from '../utils/insertAtCaret.js';
 import { socketSendWithAck } from '../composables/useSocket.js';
 import { privateTarget, replyTagsGoOut } from '../composables/useMessageActions.js';
 import { isImeKey } from '../composables/useImeSafeInput.js';
-import { applySpoilerMarkup } from '../utils/spoilerMarkup.js';
+import { autoFormatOf, markupLiterals, outgoingMarkup } from '../utils/formatMarkup.js';
 import { chunkCountForSay, textBudgetFor } from '../utils/messageSplit.js';
 
 const threads = useThreadsStore();
@@ -345,7 +345,11 @@ async function submit(): Promise<void> {
   const own = target.self || networks.isOwnNick(v.networkId, target.nick);
   const addressed =
     own || !target.nick || privateTarget(buf.target) ? line : `${target.nick}: ${line}`;
-  const wire = applySpoilerMarkup(addressed);
+  const wire = outgoingMarkup(
+    addressed,
+    autoFormatOf(settings.effective('input.auto_format')),
+    markupLiterals(buf.members),
+  );
   // One PRIVMSG, or one draft/multiline batch: anything else leaves the thread.
   const net = networks.states[v.networkId];
   if (!net?.multilineLimits && chunkCountForSay(wire, textBudgetFor(net, buf.target)) > 1) {

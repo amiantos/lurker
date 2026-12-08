@@ -2317,6 +2317,27 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
       'leaves just a space. Mid-line completions are unaffected.',
   },
 
+  // Typed formatting (#1610): whether an ordinary message is read for
+  // markdown, or markdown and `$` tokens, on its way out. Off by default: code
+  // and paths are full of `_` and backticks. /format reads one message
+  // whatever this says, and /plain reads none. `||spoiler||` is not part of
+  // it; that is always read.
+  {
+    key: 'input.auto_format',
+    label: 'Format typed markup',
+    category: 'input',
+    group: 'input-bar',
+    type: 'enum',
+    choices: ['off', 'markdown', 'all'],
+    choiceLabels: { off: 'Off', markdown: 'Markdown', all: 'Markdown and $ tokens' },
+    default: 'off',
+    description:
+      'Send *italic*, **bold**, __underline__, ~~strikethrough~~ and `monospace` as ' +
+      'formatting. "Markdown and $ tokens" also reads $b, $i, $u, $s, $m, $r and ' +
+      'colors like $c4 or $cred. Off, /format does it for one message; on, /plain ' +
+      'sends one as typed.',
+  },
+
   // Formatting.
   // Surfaces the mIRC palette popover for users who want to insert colour and
   // style codes (bold, italic, underline, strikethrough, monospace, reverse)

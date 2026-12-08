@@ -323,7 +323,12 @@ import {
   type MultilineLimits,
 } from '../utils/messageSplit.js';
 import { shouldRepinOnSend } from '../utils/sendScroll.js';
-import { applySpoilerMarkup } from '../utils/spoilerMarkup.js';
+import {
+  autoFormatOf,
+  markupLiterals,
+  outgoingMarkup,
+  type AutoFormat,
+} from '../utils/formatMarkup.js';
 import { buildNickCandidates } from '../utils/nickCompletion.js';
 import { folderFor } from '../utils/foldName.js';
 import { formatShortcut } from '../utils/formatShortcut.js';
@@ -697,9 +702,18 @@ function shrugBody(text: string): string {
  * ⚠ Only the PAYLOAD is rewritten. Every caller still hands the TYPED text to `toastSendFailure`
  * and to input history, so a failed send shows something the user can read and copy, and up-arrow
  * recalls `||…||` rather than raw control codes — the same split the plain path makes.
+ *
+ * Typed formatting (#1610) is read here too, as input.auto_format says. `/format` and `/plain`
+ * pass their own `mode`: everything, and nothing.
  */
-function chatBody(text: string): string {
-  return applySpoilerMarkup(text);
+function chatBody(text: string, mode: AutoFormat = autoFormat.value): string {
+  return outgoingMarkup(text, mode, mode === 'off' ? [] : activeLiterals());
+}
+const autoFormat = computed(() => autoFormatOf(settings.effective('input.auto_format')));
+// The nicks in the buffer the composer is on that typed formatting must leave alone.
+function activeLiterals(): string[] {
+  const at = active.value;
+  return at ? markupLiterals(buffers.findByTarget(at.networkId, at.target)?.members) : [];
 }
 
 // Strip a leading slash command (/me, /msg <who>) so chunk counting reflects
@@ -720,8 +734,8 @@ function bodyForSplit(
   // pass through PRIVMSG and is subject to the splitter. Plain and //-escaped
   // messages also get the `||spoiler||` rewrite on send, so count the
   // post-rewrite bytes here or the split estimate drifts low.
-  if (raw.startsWith('//')) return { body: applySpoilerMarkup(raw.slice(1)), isAction: false };
-  if (raw[0] !== '/') return { body: applySpoilerMarkup(raw), isAction: false };
+  if (raw.startsWith('//')) return { body: chatBody(raw.slice(1)), isAction: false };
+  if (raw[0] !== '/') return { body: chatBody(raw), isAction: false };
   // An alias (#276) is gated as what it sends. It can run several commands; the
   // one with the most to say stands for it, since each is its own message.
   if (!expanded && aliases.find(raw.split(/\s/, 1)[0])) {
@@ -764,6 +778,10 @@ function bodyForSplit(
   if (cmd === 'shrug') return { body: chatBody(shrugBody(m[2])), isAction: false };
   // /say is a plain message with a verb in front. The send path trims the text.
   if (cmd === 'say') return { body: chatBody(m[2].trim()), isAction: false };
+  // /format and /plain are /say with the reading of typed formatting forced on, and off.
+  if (cmd === 'format' || cmd === 'f')
+    return { body: chatBody(m[2].trim(), 'all'), isAction: false };
+  if (cmd === 'plain') return { body: chatBody(m[2].trim(), 'off'), isAction: false };
   if (cmd === 'msg' || cmd === 'query') {
     // /msg <who> <body...> — drop the recipient nick from the body. Split-and-rejoin rather than
     // slicing at the first space, because that is exactly what the send path does:
@@ -2434,7 +2452,7 @@ function dropReplyUnderQuote(): void {
 // lines meet the FLOOD modal like any three). An empty draft ends up as the
 // quote plus a newline, so the SPLIT chip says what the send will be before a
 // word is typed. The line is clipped to one wire line (lineBudget), measured
-// as it will go out (applySpoilerMarkup), or the quote alone would split.
+// as it will go out (chatBody), or the quote alone would split.
 //
 // Quote and Reply don't mix: a send carries one reply tag, and on a network
 // without draft/multiline it would ride the first wire line — the quote. So a
@@ -2455,9 +2473,7 @@ function quoteIntoDraft(source: QuoteSource): void {
     return;
   }
   cancelReply();
-  const line = quoteLineFor(source, lineBudget(undefined, false), (s) =>
-    byteLen(applySpoilerMarkup(s)),
-  );
+  const line = quoteLineFor(source, lineBudget(undefined, false), (s) => byteLen(chatBody(s)));
   const after = splitQuoteBlock(text.value);
   focusForReply(after.quotes + line + '\n' + after.body);
 }
@@ -3148,10 +3164,11 @@ async function submit() {
 
   if (!sendable.value) return;
 
-  // Rewrite `||spoiler||` into IRC spoiler codes on the way out. History keeps
-  // the typed `||…||` form (commitInput is given `raw`), so up-arrow
-  // round-trips the editable text rather than raw control codes.
-  const wireText = applySpoilerMarkup(
+  // Rewrite `||spoiler||`, and typed formatting where input.auto_format reads
+  // it, into IRC codes on the way out. History keeps the typed form
+  // (commitInput is given `raw`), so up-arrow round-trips the editable text
+  // rather than raw control codes.
+  const wireText = chatBody(
     escapedSlash
       ? raw.slice(1)
       : quoted.body.startsWith('//')
@@ -5573,6 +5590,32 @@ function handleCommand(
         target,
         line,
       });
+    }
+    case 'format':
+    case 'f':
+    case 'plain': {
+      // The text, said here, read for typed formatting whatever
+      // input.auto_format says (#1610): /format reads markdown and `$` tokens,
+      // /plain reads neither. Like a typed line, it can be the reply.
+      if (isServer.value) {
+        localInfo(networkId, target, `usage: /${verb} <text> — run inside a channel or DM`);
+        return true;
+      }
+      if (!argLine.trim()) return true;
+      const taken = takeReply();
+      const sent = ackedSend(
+        {
+          type: 'send',
+          networkId,
+          target,
+          text: chatBody(argLine, verb === 'plain' ? 'off' : 'all'),
+          ...(taken ? { replyTo: taken.reply.messageId } : {}),
+        },
+        argLine,
+        { networkId, target, line, reply: taken },
+      );
+      if (!sent) giveBackReply(taken);
+      return sent;
     }
     case 'shrug': {
       // A plain message, not an ACTION: everywhere this convention comes from
