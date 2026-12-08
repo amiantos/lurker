@@ -298,8 +298,17 @@ function apply(): void {
   user-select: none;
   touch-action: manipulation;
 }
-.style:hover {
-  color: var(--accent);
+/* Hover only where there is a pointer to hover with: a touch browser keeps
+   :hover on the last button tapped, and in a row that stays open that reads
+   as "this style is on". */
+@media (hover: hover) and (pointer: fine) {
+  .style:hover {
+    color: var(--accent);
+  }
+  .style.reverse:hover {
+    color: var(--bg);
+    background: var(--accent);
+  }
 }
 .style:focus-visible {
   outline: 1px solid var(--accent);
@@ -323,10 +332,6 @@ function apply(): void {
 .style.reverse {
   color: var(--bg);
   background: var(--fg-muted);
-}
-.style.reverse:hover {
-  color: var(--bg);
-  background: var(--accent);
 }
 .chip {
   width: 0.9em;

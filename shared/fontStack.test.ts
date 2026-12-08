@@ -49,7 +49,7 @@ describe('fontStack', () => {
 
 describe('monospaceRunStack', () => {
   it('keeps the UI font under a monospace base, so a custom one carries', () => {
-    expect(monospaceRunStack('monospace')).toBe('inherit');
+    expect(monospaceRunStack('monospace')).toBe('var(--mono)');
   });
 
   it('is the monospace stack under any other base', () => {
@@ -58,7 +58,10 @@ describe('monospaceRunStack', () => {
   });
 
   it('reads a value it does not know as the default, like fontStack', () => {
-    expect(monospaceRunStack('comic')).toBe('inherit');
-    expect(monospaceRunStack(undefined)).toBe('inherit');
+    expect(monospaceRunStack('comic')).toBe('var(--mono)');
+    expect(monospaceRunStack(undefined)).toBe('var(--mono)');
+    // An inherited key is not a base style.
+    expect(monospaceRunStack('constructor')).toBe('var(--mono)');
+    expect(fontStack('', 'constructor')).toBe(MONO);
   });
 });

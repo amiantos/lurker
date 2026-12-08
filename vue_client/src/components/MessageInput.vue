@@ -326,6 +326,7 @@ import { shouldRepinOnSend } from '../utils/sendScroll.js';
 import { applySpoilerMarkup } from '../utils/spoilerMarkup.js';
 import { buildNickCandidates } from '../utils/nickCompletion.js';
 import { folderFor } from '../utils/foldName.js';
+import { formatShortcut } from '../utils/formatShortcut.js';
 import { useDisplayNames } from '../composables/useDisplayNames.js';
 import { buildChannelCandidates } from '../utils/channelCompletion.js';
 import { parseAwayFlag } from '../utils/awayFlag.js';
@@ -1296,7 +1297,7 @@ const FMT_RESET = '\x0F';
 // flips state for whatever follows). Routes the new value through the same
 // cycling guard that nick completion uses so onInput doesn't reset history
 // nav or fire a typing notification mid-write.
-function wrapOrInsertFormatting(opening: string, closing: string): void {
+function wrapOrInsertFormatting(opening: string, closing: string, refocus = true): void {
   const el = inputEl.value;
   if (!el) return;
   const value = text.value;
@@ -1314,7 +1315,7 @@ function wrapOrInsertFormatting(opening: string, closing: string): void {
   queueMicrotask(() => {
     const e2 = inputEl.value;
     if (!e2) return;
-    e2.focus();
+    if (refocus) e2.focus();
     if (selected) {
       const s = start + opening.length;
       e2.setSelectionRange(s, s + selected.length);
@@ -1334,23 +1335,12 @@ function closeColorPicker() {
 // one tap, and the next one (or a colour) usually follows it.
 function onApplyStyle(style: FormatStyle): void {
   const code = FMT_STYLE[style];
-  wrapOrInsertFormatting(code, code);
-}
-
-// The style a formatting shortcut names: Cmd/Ctrl + B, I, U, E (monospace) and
-// Cmd/Ctrl + Shift + X (strikethrough). Reverse has none; the keys that would
-// suit it reload the page.
-// ⚠ On a Mac only Cmd counts for E: Ctrl+E there is the text field's own "end
-// of line".
-function formatShortcut(e: KeyboardEvent): FormatStyle | null {
-  if (!(e.metaKey || e.ctrlKey) || e.altKey) return null;
-  const key = e.key.toLowerCase();
-  if (e.shiftKey) return key === 'x' ? 'strike' : null;
-  if (key === 'b') return 'bold';
-  if (key === 'i') return 'italic';
-  if (key === 'u') return 'underline';
-  if (key === 'e' && !(isMac && !e.metaKey)) return 'monospace';
-  return null;
+  // ⚠ A style button worked from the keyboard keeps the focus: the picker is
+  // still open, and with the focus back in the textarea the next Enter would
+  // send the message instead of pressing the next style. A mouse or touch
+  // press never takes the focus (mousedown.prevent), so it stays in the text.
+  const inPicker = !!document.activeElement?.closest('.mirc-picker');
+  wrapOrInsertFormatting(code, code, !inPicker);
 }
 
 function onApplyColor(fg: string | null, bg: string | null): void {
@@ -1416,7 +1406,7 @@ function onKeydown(e: KeyboardEvent): void {
   // shortcut handler in useKeyboardShortcuts.js from seeing keys that map to
   // app-level actions when focus is in the input. Bare letters fall through
   // so the user can still type a literal 'b'.
-  const shortcutStyle = formatShortcut(e);
+  const shortcutStyle = formatShortcut(e, isMac);
   if (shortcutStyle) {
     e.preventDefault();
     e.stopPropagation();

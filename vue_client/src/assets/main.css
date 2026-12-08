@@ -60,8 +60,8 @@
 
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   /* A monospace run in a message (IRC \x11): rewritten live by useTheme from
-     look.font.base. The UI is monospace by default, so the run inherits. */
-  --monospace-run: inherit;
+     look.font.base. The UI is monospace by default, so the run is its font. */
+  --monospace-run: var(--mono);
   --font-size: 14px;
   --font-weight: 400;
   /* Compact-layout density (#1186): rewritten live by useTheme from

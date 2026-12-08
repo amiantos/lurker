@@ -567,8 +567,8 @@ export function parseIrcFormatting(text: string): IrcRun[] {
 }
 
 // The font-family of a \x11 monospace run. useTheme points the variable at a
-// monospace stack while the UI font is some other kind, and at `inherit` while
-// it is monospace already, so a custom monospace font is kept.
+// monospace stack while the UI font is some other kind, and at the UI font
+// while that is monospace already, so a custom monospace font is kept.
 export const MONOSPACE_RUN_FONT = 'var(--monospace-run)';
 
 export interface TextSegmentStyle {

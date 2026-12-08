@@ -150,6 +150,33 @@ describe('composer formatting — the picker row', () => {
     expect(el.value).toBe('\x02\x16one\x16\x02');
   });
 
+  // The row stays open, so a keyboard user pressing Enter on one style and
+  // then the next must still be in the picker: back in the textarea, the
+  // second Enter would send the message.
+  it('keeps the focus on a style button worked from the keyboard', async () => {
+    const el = await mountComposer();
+    await typeAndSelect(el, 'one', 0, 3);
+    const picker = mount(MircColorPicker, { props: { open: true }, attachTo: document.body });
+    mounted.push(picker);
+    const reverse = picker.find('.style.reverse').element as HTMLElement;
+    reverse.focus();
+    applyStyle('reverse');
+    await flush();
+    expect(el.value).toBe('\x16one\x16');
+    expect(document.activeElement).toBe(reverse);
+    // The wrapped word is still the selection for the next style.
+    expect([el.selectionStart, el.selectionEnd]).toEqual([1, 4]);
+  });
+
+  it('puts the focus in the text for a press that never took it', async () => {
+    const el = await mountComposer();
+    await typeAndSelect(el, 'one', 0, 3);
+    el.blur();
+    applyStyle('bold');
+    await flush();
+    expect(document.activeElement).toBe(el);
+  });
+
   it('has a button for each of the six, and each emits its style', async () => {
     const picker = mount(MircColorPicker, { props: { open: true } });
     mounted.push(picker);

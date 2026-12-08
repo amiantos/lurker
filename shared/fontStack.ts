@@ -23,9 +23,14 @@ export const DEFAULT_FONT_BASE = 'monospace';
 // choice of font; it is treated as none.
 const LEGACY_DEFAULT_FAMILY = FONT_BASE_STACKS.monospace;
 
+// An own key only: `constructor` is `in` every object.
+function knownBase(base: unknown): string {
+  return Object.hasOwn(FONT_BASE_STACKS, String(base)) ? String(base) : DEFAULT_FONT_BASE;
+}
+
 /** The font-family value for the two settings as stored. */
 export function fontStack(family: unknown, base: unknown): string {
-  const stack = FONT_BASE_STACKS[String(base)] ?? FONT_BASE_STACKS[DEFAULT_FONT_BASE];
+  const stack = FONT_BASE_STACKS[knownBase(base)];
   // A trailing comma (a half-typed list) would make the whole value invalid.
   const custom = String(family ?? '')
     .trim()
@@ -36,10 +41,10 @@ export function fontStack(family: unknown, base: unknown): string {
 
 /**
  * The font-family of a monospace run inside a message (IRC's \x11), for a base
- * style as stored. Under a monospace base the run keeps the UI's own font,
- * custom font included; under any other it takes the monospace stack.
+ * style as stored. Under a monospace base the run keeps the UI's own font
+ * (`--mono`), custom font included; under any other it takes the monospace
+ * stack.
  */
 export function monospaceRunStack(base: unknown): string {
-  const known = String(base) in FONT_BASE_STACKS ? String(base) : DEFAULT_FONT_BASE;
-  return known === 'monospace' ? 'inherit' : FONT_BASE_STACKS.monospace;
+  return knownBase(base) === 'monospace' ? 'var(--mono)' : FONT_BASE_STACKS.monospace;
 }
