@@ -488,6 +488,13 @@ async function run(): Promise<void> {
   // is drawn on the other.
   {
     const lines = [...scroller.querySelectorAll(':scope > .line[data-msg-id]')].slice(-40);
+    if (!lines.length) throw new Error('hover-row: no rows');
+    lines[0].dispatchEvent(
+      new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' }),
+    );
+    await nextTick();
+    // No bar is no hover in this browser (or the setting off): nothing to time.
+    if (!lines[0].querySelector('.row-actions')) throw new Error('hover-row: no bar was drawn');
     await cost('hover-row', (i) => {
       lines[i % lines.length].dispatchEvent(
         new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' }),

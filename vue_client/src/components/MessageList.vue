@@ -12,8 +12,9 @@
     @wheel="onWheel"
     @pointermove.passive="onListPointer"
     @pointerleave="onListPointerLeave"
-    @focusin="onListFocus"
-    @focusout="onListFocus"
+    @pointerdown.passive="onListPointerDown"
+    @focusin="onListFocusIn"
+    @focusout="onListFocusOut"
   >
     <!-- No "loading older…" notice. It would appear/disappear above the
          user's view during a history fetch, shifting scrollTop and either
@@ -731,8 +732,8 @@ const { isMobile, canHover } = useViewport();
 
 const actionItalic = computed(() => !!settings.effective('look.action.italic'));
 // Hover action bar toggle (#392). Off → the bar never renders and a left-click
-// on a message opens the action menu instead (onMessageRowClick). Always off on
-// touch via the CSS reveal media query, where tap opens the menu regardless.
+// on a message opens the action menu instead (onMessageRowClick). No bar on a
+// device with no hover either (barsOn), where a tap opens the menu regardless.
 const hoverActions = computed(() => !!settings.effective('look.message.hover_actions'));
 // Reply threads (#1225): in a channel with the setting on, replies stay out of
 // this list and open in the thread panel; a line that started one wears a
@@ -1499,6 +1500,12 @@ function rowIdAt(target: EventTarget | null): number | null {
 // Where the pointer last was, for when the list moves under it.
 let pointerX = -1;
 let pointerY = -1;
+// A finger on a screen that also has a mouse (a touch laptop) hovers nothing:
+// its tap opens the menu, as on a phone (onMessageRowClick).
+let lastPointerType = '';
+function onListPointerDown(e: PointerEvent) {
+  lastPointerType = e.pointerType;
+}
 function onListPointer(e: PointerEvent) {
   if (!barsOn.value || e.pointerType === 'touch') return;
   pointerX = e.clientX;
@@ -1510,11 +1517,11 @@ function onListPointerLeave() {
   pointerX = pointerY = -1;
   hoverRowId.value = null;
 }
-// A line arriving, or a scroll by wheel or key, moves the rows with the
-// pointer still. No pointer event says so; ask what is under it now.
+// A line arriving, a scroll by wheel or key, another buffer: the rows move
+// with the pointer still. No pointer event says so; ask what is under it now.
 let hoverFrame = 0;
-function hoverAfterScroll() {
-  if (hoverRowId.value == null || pointerX < 0 || hoverFrame) return;
+function hoverAfterMove() {
+  if (pointerX < 0 || hoverFrame) return;
   hoverFrame = requestAnimationFrame(() => {
     hoverFrame = 0;
     if (pointerX < 0 || !barsOn.value) return;
@@ -1527,13 +1534,18 @@ onBeforeUnmount(() => {
 });
 // The keyboard's focus alone: a click on a link focuses it too, and its row's
 // bar would stay up after the pointer left.
-function onListFocus() {
-  const at = document.activeElement;
-  const id =
-    barsOn.value && at && scroller.value?.contains(at) && at.matches(':focus-visible')
-      ? rowIdAt(at)
-      : null;
+function onListFocusIn(e: FocusEvent) {
+  const at = e.target as Element | null;
+  const id = barsOn.value && at?.matches(':focus-visible') ? rowIdAt(at) : null;
   if (id !== focusRowId.value) focusRowId.value = id;
+}
+// ⚠ Where the focus is going, not where it is: between the two events it is
+// nowhere, and a bar taken away then is gone before the Tab that was headed
+// for it lands.
+function onListFocusOut(e: FocusEvent) {
+  if (focusRowId.value != null && rowIdAt(e.relatedTarget) !== focusRowId.value) {
+    focusRowId.value = null;
+  }
 }
 
 // Click/tap → message action menu (#392). The entry point whenever the hover
@@ -1543,7 +1555,7 @@ function onListFocus() {
 // click and the bar is the affordance. Right-click is always left to the
 // browser's native menu (desktop users expect that).
 function onMessageRowClick(e: MouseEvent, m: ChatMessage | undefined | null): void {
-  if (canHover.value && hoverActions.value) return;
+  if (barsOn.value && lastPointerType !== 'touch') return;
   if (!eligibleForActions(m)) return;
   // Clicks on a link follow the link; clicks on a nick are handled by NickRef
   // (which stops propagation), so they never reach here.
@@ -2783,7 +2795,7 @@ let lastClientHeight = 0;
 function onScroll() {
   const el = scroller.value;
   if (!el) return;
-  hoverAfterScroll();
+  hoverAfterMove();
   const ch = el.clientHeight;
   if (ch !== lastClientHeight) {
     lastClientHeight = ch;
@@ -3219,6 +3231,10 @@ watch(
   async () => {
     // Another buffer, another set of nicks: its columns start from nothing.
     resetColumnFloors();
+    // And other rows: the ones in use were the old buffer's.
+    hoverRowId.value = null;
+    focusRowId.value = null;
+    hoverAfterMove();
     stickToBottom.value = true;
     unreadSeen = false;
     unreadExpired = false;
