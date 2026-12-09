@@ -46,11 +46,23 @@ key. One marked **(could not decrypt)** was cut short by the network on the
 way. A wrong key shows as garbled text: FiSH has no way to tell.
 
 Lurker does the encryption on your server, so your history, search and every
-device you use show the readable text. That includes an IRC client connected
-through the bouncer: it needs no FiSH plugin, and should not run one as well.
-From such a client the commands are the same (`/setkey #channel <key>`, or
-`/quote SETKEY #channel <key>` if the client has no such command), always with
-the channel or nick named. The keys are stored on the server too.
+device you use show the readable text. The keys are stored on the server too.
+
+### With the bouncer
+
+An IRC client connected through Lurker's bouncer needs no FiSH plugin. It is
+sent the readable text, and what it sends to a keyed channel or nick is
+encrypted on the way out. Set keys from that client with the same commands
+(`/setkey #channel <key>`, or `/quote SETKEY #channel <key>` if the client has
+no such command), always naming the channel or nick.
+
+::: warning Use FiSH in Lurker or in your client, not both
+If your client has a FiSH plugin, turn it off for networks you reach through
+Lurker, or leave the keys out of Lurker. With both on, a key exchange started
+by the plugin never completes (Lurker answers key exchanges itself), and the
+plugin sees lines that Lurker has already decrypted as unencrypted.
+:::
+
 FiSH keeps a conversation from being read by the IRC network and anyone
 watching it; it is not as strong as the end-to-end encryption above.
 
