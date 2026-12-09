@@ -61,8 +61,6 @@ export interface LogExportOptions {
   ignoreRules?: (networkId: number) => CompiledIgnoreRule[];
   // The relay-bot mark on a nick of a network, if it has one (/relay).
   relayMark?: (networkId: number, nick: string) => RelayMark | null | undefined;
-  // The line count, when the caller has already taken it (countLogLines).
-  total?: number;
   // Rows per page. Injectable so a test spans pages on a handful of rows (#820).
   pageSize?: number;
 }
@@ -106,13 +104,24 @@ function sourceIds(db: Database, bufferId: number): number[] {
   return [...draining.map((r) => r.id), bufferId];
 }
 
-/** How many stored lines an export of `buffers` will read (the progress
- *  denominator; the ones an ignore rule hides are read and not written). */
-export function countLogLines(db: Database, buffers: LogBuffer[]): number {
+/** Whether `buffers` hold any line at all: a probe per buffer, stopping at the first. */
+export function hasLogLines(db: Database, buffers: LogBuffer[]): boolean {
+  const stmt = db.prepare(`SELECT 1 FROM messages WHERE buffer_id = ? LIMIT 1`);
+  return buffers.some((b) => sourceIds(db, b.id).some((id) => stmt.get(id)));
+}
+
+/**
+ * How many stored lines an export of `buffers` will read (the progress
+ * denominator; the ones an ignore rule hides are read and not written). A
+ * count per buffer off its index, with the loop handed back between buffers:
+ * over a whole account it is a walk of the whole message index.
+ */
+export async function countLogLines(db: Database, buffers: LogBuffer[]): Promise<number> {
   const stmt = db.prepare(`SELECT COUNT(*) AS n FROM messages WHERE buffer_id = ?`);
   let total = 0;
   for (const b of buffers) {
     for (const id of sourceIds(db, b.id)) total += (stmt.get(id) as { n: number }).n;
+    await new Promise<void>((resolve) => setImmediate(resolve));
   }
   return total;
 }
@@ -456,29 +465,41 @@ export async function buildLogZip(
   const timeZone = logTimeZone(opts.timeZone);
   const ctx = logContext(opts, timeZone);
   const names = logFileNames(buffers);
-  const progress: Progress = {
-    processed: 0,
-    total: opts.total ?? countLogLines(db, buffers),
-    report: onProgress,
-  };
+  const progress: Progress = { processed: 0, total: 0, report: onProgress };
 
-  for (const buffer of buffers) {
-    const sources = sourceIds(db, buffer.id);
-    if (!sources.some((id) => anyStmt.get(id))) continue;
-    const reader: BufferReader = {
-      buffer,
-      // As the list has it: a conversation with a person, not the server buffer.
-      isDm: buffer.kind !== 'server' && !isChannelTarget(buffer.target),
-      ignoreRules: opts.ignoreRules?.(buffer.networkId) ?? [],
-      relayMark: (nick) => opts.relayMark?.(buffer.networkId, nick),
-    };
-    const header = logHeader(buffer, timeZone);
-    const lines = bufferLog(pageStmt, limit, sources, header, reader, ctx, progress);
-    archive.append(Readable.from(lines, { encoding: 'utf8' }), { name: names.get(buffer.id)! });
+  try {
+    // Raced with archiveDone, here and below: a destination that fails (a full
+    // disk) rejects it at once, and a rejection nothing is waiting on yet
+    // would take the process down.
+    progress.total = await Promise.race([countLogLines(db, buffers), archiveDone.then(() => 0)]);
+    onProgress?.(0, progress.total);
+
+    for (const buffer of buffers) {
+      const sources = sourceIds(db, buffer.id);
+      if (!sources.some((id) => anyStmt.get(id))) continue;
+      const reader: BufferReader = {
+        buffer,
+        // As the list has it: a conversation with a person, not the server buffer.
+        isDm: buffer.kind !== 'server' && !isChannelTarget(buffer.target),
+        ignoreRules: opts.ignoreRules?.(buffer.networkId) ?? [],
+        relayMark: (nick) => opts.relayMark?.(buffer.networkId, nick),
+      };
+      const header = logHeader(buffer, timeZone);
+      const lines = bufferLog(pageStmt, limit, sources, header, reader, ctx, progress);
+      // One entry at a time. Archiver starts every stream it is handed at
+      // once (it pipes each into a buffer of its own), so appending them all
+      // up front would have every buffer's first pages read and held together.
+      const written = new Promise<void>((resolve) => archive.once('entry', () => resolve()));
+      archive.append(Readable.from(lines, { encoding: 'utf8' }), { name: names.get(buffer.id)! });
+      await Promise.race([written, archiveDone]);
+    }
+
+    await Promise.all([archive.finalize(), archiveDone]);
+  } catch (err) {
+    // Stop reading: nothing is left to write to.
+    archive.abort();
+    throw err;
   }
-
-  await archive.finalize();
-  await archiveDone;
   onProgress?.(progress.processed, Math.max(progress.total, progress.processed));
   return progress.processed;
 }

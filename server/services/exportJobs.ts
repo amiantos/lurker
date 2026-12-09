@@ -39,7 +39,7 @@ import {
 import {
   buildLogFilename,
   buildLogZip,
-  countLogLines,
+  hasLogLines,
   listLogBuffers,
   logBufferLabel,
   type LogBuffer,
@@ -273,13 +273,14 @@ export function startLogExport(
 
   const buffers = listLogBuffers(db, userId, scope);
   if (buffers.length === 0) return { error: scope.kind === 'all' ? 'empty' : 'not_found' };
-  const total = countLogLines(db, buffers);
-  if (total === 0) return { error: 'empty' };
+  if (!hasLogLines(db, buffers)) return { error: 'empty' };
 
   ensureExportsDir();
   const { label, file } = describeLogScope(scope, buffers);
   const job = createLogExportJob(userId, scope.kind, label);
-  markRunning(job.id, total);
+  // The line count is the build's first step, not the request's: over a whole
+  // account it walks the message index, and is taken with yields (logExport).
+  markRunning(job.id, 0);
   const outPath = artifactPath(job.token);
   const filename = buildLogFilename(getUsername(userId), file);
   emit(userId, job.id);
@@ -302,7 +303,6 @@ export function startLogExport(
           showJoinAccount: !!settings['chat.show_join_account'],
           ignoreRules: (networkId) => ignoreRulesService.getCompiled(userId, networkId),
           relayMark: relayMarksFor(userId),
-          total,
           pageSize: opts.pageSize,
         },
         out,

@@ -201,7 +201,8 @@ describe('one buffer', () => {
     );
     expect(paged.get('Libera/#lurker.txt')).toBe(whole.get('Libera/#lurker.txt'));
     // Stored lines read: the one an ignore rule hides is read and not written.
-    expect(seen.map(([p]) => p)).toEqual([3, 6, 9, 9]);
+    // First the count, before any line is read.
+    expect(seen.map(([p]) => p)).toEqual([0, 3, 6, 9, 9]);
     expect(seen.every(([, total]) => total === 9)).toBe(true);
   });
 
@@ -315,9 +316,47 @@ describe('a network, and all of them', () => {
     expect([...bobs.keys()]).toEqual(['Libera/#lurker.txt']);
   });
 
-  it('counts the lines it will write', () => {
+  it('counts the stored lines it will read', async () => {
     const buffers = logs.listLogBuffers(db, alice.id, { kind: 'network', networkId: libera.id });
-    expect(logs.countLogLines(db, buffers)).toBe(12);
+    expect(await logs.countLogLines(db, buffers)).toBe(12);
+    expect(logs.hasLogLines(db, buffers)).toBe(true);
+    expect(logs.hasLogLines(db, [])).toBe(false);
+  });
+
+  // Archiver starts every stream it is handed at once, so the buffers are
+  // handed over one at a time: a later buffer's rows are not read while an
+  // earlier one is still being written.
+  it('reads one buffer at a time', async () => {
+    const starts: number[] = [];
+    const seen: number[] = [];
+    await exportLogs(
+      alice.id,
+      { kind: 'network', networkId: libera.id },
+      {
+        pageSize: 2,
+        // Asked once per buffer, as its reader is made.
+        ignoreRules: () => {
+          starts.push(seen.at(-1) ?? 0);
+          return [];
+        },
+      },
+      (processed) => seen.push(processed),
+    );
+    // #CASE (1 line), #a/b (1), #lurker (9), dave (1): each starts where the last ended.
+    expect(starts).toEqual([0, 1, 2, 11]);
+  });
+
+  it('fails, and stops reading, when the destination does', async () => {
+    const { Writable } = await import('stream');
+    const broken = new Writable({
+      write(_chunk, _encoding, callback) {
+        callback(new Error('disk full'));
+      },
+    });
+    const buffers = logs.listLogBuffers(db, alice.id, { kind: 'all' });
+    await expect(logs.buildLogZip(db, buffers, { pageSize: 1 }, broken)).rejects.toThrow(
+      'disk full',
+    );
   });
 });
 

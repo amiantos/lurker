@@ -342,8 +342,9 @@ export async function buildExportZip(
   };
   archive.append(JSON.stringify(manifest, null, 2), { name: 'manifest.json' });
 
-  await archive.finalize();
-  await archiveDone;
+  // Together: a destination that fails mid-finalize rejects archiveDone, and a
+  // rejection nothing is waiting on yet would take the process down.
+  await Promise.all([archive.finalize(), archiveDone]);
 }
 
 // The `.lurk` extension is just a renamed zip — yauzl reads it fine by
