@@ -6,8 +6,9 @@ server and no socket, so the same page runs in Safari, Chrome and Firefox.
     npm run bench:build
     python3 tools/bench-serve.py vue_client/bench-dist 8899 /tmp/bench.jsonl
 
-Then open `http://127.0.0.1:8899/sidebar.html?label=safari` in a browser, in
-a visible window (a background tab is throttled). The page prints its numbers
+Then open `http://127.0.0.1:8899/sidebar.html?label=safari` (or
+`messages.html`) in a browser, in a visible window (a background tab is
+throttled). The page prints its numbers
 and POSTs them to the collector, one line of JSON per run.
 
 ## sidebar.html
@@ -59,3 +60,33 @@ with the name as stored and in another case. Microseconds per call, called
 bare: a caller inside a computed also pays Vue for tracking what it reads.
 Keep the window in view: a browser slows a page it is not showing, and the
 rest of the bench waits on frames and timers that a hidden page barely gets.
+
+## messages.html
+
+The message list (#1639): two full buffers of seeded lines (text, links,
+joins, quits, actions), the same lines every run. Query: `rows` per buffer
+(500, the most a buffer holds), `previews=1`, `secs`, `label`, `only=a|b` to
+run some scenarios, and `profile=append|append-any|switch` (Chrome).
+
+With `previews=1` inline media and link previews are on. The page answers the
+preview resolver itself, with pictures it draws, so nothing leaves it and
+each image is still a real JPEG to decode.
+
+- `mountMs`: opening a full buffer from nothing, five times.
+- `switch`: going from one full buffer to the other.
+- `append`: one line of text into a full buffer with the reader at the bottom.
+  `append-scrolled-up` is the same from the middle of the history.
+- `burst-20`: twenty lines in one turn.
+- `preview-lands`: a preview arriving for a line already drawn.
+- `prepend-50`: a page of fifty older lines.
+- `idle`, `scroll`, `traffic`, `scroll+traffic`: the time between frames, with
+  a line every 100ms as the traffic.
+
+Each cost has three rows. `script` is the change to `nextTick`. The list
+measures its nick column after it draws, which makes the browser lay the rows
+out inside that time, so `of-which-layout` is the part of `script` spent in
+those reads (one mean for the run) and `layout` is only what was still left
+to do after.
+
+`hidden: true` in a report means the window left view during the run. Throw
+that run away.

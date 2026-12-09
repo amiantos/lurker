@@ -20,6 +20,7 @@ import { useBuffersStore } from '../src/stores/buffers.js';
 import { usePinsStore } from '../src/stores/pins.js';
 import { useFavoritesStore } from '../src/stores/favorites.js';
 import { useCategoriesStore } from '../src/stores/categories.js';
+import { breath, costOf, frame, rand, sleep, stats } from './lib.js';
 import { flattenBufferOrder } from '../src/utils/bufferOrder.js';
 import { sidebarSectionOrder } from '../src/utils/sidebarSections.js';
 
@@ -48,33 +49,6 @@ window.addEventListener('error', (e) => (report.errors as string[]).push(String(
 window.addEventListener('unhandledrejection', (e) =>
   (report.errors as string[]).push(`rejection: ${String(e.reason)}`),
 );
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const frame = () => new Promise<number>((r) => requestAnimationFrame(r));
-// A turn of the event loop with no frame and no timer: a window out of sight
-// gets no frames, and its timers come as rarely as once a minute.
-const breath = () =>
-  new Promise<void>((r) => {
-    const channel = new MessageChannel();
-    channel.port1.onmessage = () => r();
-    channel.port2.postMessage(0);
-  });
-
-function stats(xs: number[]) {
-  const s = [...xs].sort((a, b) => a - b);
-  const at = (p: number) => s[Math.min(s.length - 1, Math.floor(p * s.length))] ?? 0;
-  const round = (n: number) => Math.round(n * 100) / 100;
-  return {
-    n: s.length,
-    mean: round(s.reduce((a, b) => a + b, 0) / (s.length || 1)),
-    p50: round(at(0.5)),
-    p95: round(at(0.95)),
-    p99: round(at(0.99)),
-    max: round(s[s.length - 1] ?? 0),
-    over25: s.filter((x) => x > 25).length,
-    over50: s.filter((x) => x > 50).length,
-  };
-}
 
 // ---- seed -----------------------------------------------------------------
 
@@ -181,7 +155,6 @@ function dropRules(needles: string[]): number {
 // ---- scenarios ------------------------------------------------------------
 
 let scroller: HTMLElement;
-const rand = (n: number) => Math.floor(Math.random() * n);
 
 function traffic(): () => void {
   const fill = setInterval(() => {
@@ -265,36 +238,11 @@ async function rawStyleProbe(): Promise<number[]> {
   return costs;
 }
 
-// What one store change costs on the main thread: Vue's render and patch
-// (to nextTick), then style and layout (a forced read). Batches of 20, since
-// Safari and Firefox round performance.now() to a millisecond: each sample is
-// a batch's mean in ms per op, so the p95 and max here are of batches, and one
-// slow op in twenty does not show as a tail.
-async function costOf(
-  change: (i: number) => void,
-): Promise<{ render: number[]; layout: number[] }> {
-  const render: number[] = [];
-  const layout: number[] = [];
-  for (let batch = 0; batch < 15; batch++) {
-    let r = 0;
-    let l = 0;
-    for (let i = 0; i < 20; i++) {
-      const t0 = performance.now();
-      change(batch * 20 + i);
-      await nextTick();
-      const t1 = performance.now();
-      void scroller.scrollHeight;
-      scroller.firstElementChild?.getBoundingClientRect();
-      const t2 = performance.now();
-      r += t1 - t0;
-      l += t2 - t1;
-    }
-    render.push(r / 20);
-    layout.push(l / 20);
-    await frame();
-  }
-  return { render, layout };
-}
+// Style and layout of the list, forced.
+const readLayout = () => {
+  void scroller.scrollHeight;
+  scroller.firstElementChild?.getBoundingClientRect();
+};
 
 async function run(): Promise<void> {
   seed();
@@ -380,7 +328,7 @@ async function run(): Promise<void> {
     const lis = [...scroller.querySelectorAll('.channels li')];
     const probe = async (name: string, change: (i: number) => void) => {
       log(`running ${name}…`);
-      const c = await costOf(change);
+      const c = await costOf(change, readLayout);
       scenarios[`${name}:script(ms)`] = stats(c.render);
       scenarios[`${name}:layout(ms)`] = stats(c.layout);
       log(`  script ${JSON.stringify(stats(c.render))}`);
@@ -509,7 +457,7 @@ async function run(): Promise<void> {
   await sleep(200);
   const cost = async (name: string, change: (i: number) => void) => {
     log(`running cost:${name}…`);
-    const c = await costOf(change);
+    const c = await costOf(change, readLayout);
     scenarios[`cost:${name}:render(ms)`] = stats(c.render);
     scenarios[`cost:${name}:layout(ms)`] = stats(c.layout);
     log(`  render ${JSON.stringify(stats(c.render))}`);
