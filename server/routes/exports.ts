@@ -23,7 +23,13 @@ import multer from 'multer';
 import { requireAuth } from '../middleware/auth.js';
 import db from '../db/index.js';
 import { computeExportPreview } from '../services/exportService.js';
-import { startExport, toClientJob, exportArtifactPath } from '../services/exportJobs.js';
+import {
+  startExport,
+  startLogExport,
+  toClientJob,
+  exportArtifactPath,
+} from '../services/exportJobs.js';
+import type { LogScope } from '../services/logExport.js';
 import { getLatestJobForUser, getExportJobForUser, markDownloaded } from '../db/dataExports.js';
 import { importFromZipFile, ImportError } from '../services/importService.js';
 import ircManager from '../services/ircManager.js';
@@ -92,6 +98,64 @@ router.post('/', (req: Request, res: Response, next: NextFunction) => {
   }
 });
 
+// ---- chat logs as plain text (#1335) ----
+//
+// The same job lifecycle as the .lurk above, a kind of its own: a user can hold
+// one of each, progress comes on `log-export` frames, and the finished zip is
+// fetched from the same download route below.
+
+// The scope a request names, or null when it names none we know. Ids are only
+// shaped here; whether they are the caller's is startLogExport's to say.
+function parseLogScope(body: unknown): LogScope | null {
+  const b = (body ?? {}) as Record<string, unknown>;
+  if (b.scope === 'all') return { kind: 'all' };
+  if (b.scope === 'network' && Number.isInteger(b.networkId)) {
+    return { kind: 'network', networkId: b.networkId as number };
+  }
+  if (b.scope === 'buffer' && Number.isInteger(b.bufferId)) {
+    return { kind: 'buffer', bufferId: b.bufferId as number };
+  }
+  return null;
+}
+
+// GET /api/exports/logs/latest — the user's most recent logs export, any status.
+router.get('/logs/latest', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const job = getLatestJobForUser(req.user!.id, 'logs');
+    res.json({ job: job ? toClientJob(job) : null });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/exports/logs { scope: 'buffer' | 'network' | 'all', bufferId?,
+// networkId? } — start a logs export. `202 {job}`, or `200` with
+// alreadyRunning when one is in flight (the in-flight job, whatever its scope).
+// `404` when the buffer or network isn't the caller's, `409 nothing_to_export`
+// when the scope holds no line to write.
+router.post('/logs', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const scope = parseLogScope(req.body);
+    if (!scope) {
+      res.status(400).json({ error: 'bad scope', code: 'bad_scope' });
+      return;
+    }
+    const started = startLogExport(req.user!.id, scope);
+    if ('error' in started) {
+      if (started.error === 'not_found') {
+        res.status(404).json({ error: 'nothing by that id', code: 'not_found' });
+      } else {
+        res.status(409).json({ error: 'nothing to export', code: 'nothing_to_export' });
+      }
+      return;
+    }
+    const { job, alreadyRunning } = started;
+    res.status(alreadyRunning ? 200 : 202).json({ job: toClientJob(job), alreadyRunning });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // GET /api/exports/:id/download — stream a finished artifact. Authenticated +
 // ownership-checked; supports HTTP Range (via res.download → sendFile) so an
 // interrupted download resumes instead of restarting.
@@ -119,7 +183,8 @@ router.get('/:id/download', (req: Request, res: Response, next: NextFunction) =>
   // res.download sets Content-Disposition: attachment and an octet-stream
   // Content-Type for the unknown .lurk extension (so Safari won't try to
   // auto-unarchive it), and honors Range requests.
-  res.download(filePath, job.filename || 'lurker-export.lurk', (err) => {
+  const fallback = job.kind === 'logs' ? 'lurker-logs.zip' : 'lurker-export.lurk';
+  res.download(filePath, job.filename || fallback, (err) => {
     if (err) {
       // Client aborted or the file vanished mid-send; headers are likely out.
       if (!res.headersSent) next(err);

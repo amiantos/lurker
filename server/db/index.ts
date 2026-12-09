@@ -1931,6 +1931,15 @@ ensureColumn('push_subscriptions', 'transport', "TEXT NOT NULL DEFAULT 'webpush'
 // names no platform. Empty is "none", which is what every earlier mark has.
 ensureColumn('user_relay_bots', 'source', "TEXT NOT NULL DEFAULT ''");
 
+// #1335: a second kind of export, chat logs as plain text. `kind` is 'account'
+// (the .lurk archive, which every earlier row is) or 'logs'; a user holds one
+// job of each. `log_scope` is what a logs job covers ('buffer' | 'network' |
+// 'all') and `log_label` names it for the reader ("#lurker on Libera"): a
+// name as it was when asked for, never looked up again.
+ensureColumn('data_exports', 'kind', "TEXT NOT NULL DEFAULT 'account'");
+ensureColumn('data_exports', 'log_scope', 'TEXT');
+ensureColumn('data_exports', 'log_label', 'TEXT');
+
 // Schema versioning lets us retire one-shot recovery blocks once every
 // production DB has run through them. Bump SCHEMA_VERSION when adding a new
 // recovery block, and delete blocks for versions far enough in the past.

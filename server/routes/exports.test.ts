@@ -41,11 +41,16 @@ async function exportToBuffer(userId: number, includeMessages: boolean): Promise
   return Buffer.concat(chunks);
 }
 
-function waitForStatus(agent: LurkerTestAgent, want: string, timeoutMs = 5000): Promise<any> {
+function waitForStatus(
+  agent: LurkerTestAgent,
+  want: string,
+  timeoutMs = 5000,
+  latest = '/api/exports/latest',
+): Promise<any> {
   const started = Date.now();
   return new Promise((resolve, reject) => {
     const tick = async () => {
-      const res = await agent.get('/api/exports/latest');
+      const res = await agent.get(latest);
       const job = res.body.job;
       if (job && (job.status === want || job.status === 'error')) return resolve(job);
       if (Date.now() - started > timeoutMs) return reject(new Error(`timeout waiting for ${want}`));
@@ -171,6 +176,103 @@ describe('export job flow', () => {
     await waitForStatus(aliceAgent, 'done');
     const res = await bobAgent.get(`/api/exports/${jobId}/download`);
     expect(res.status).toBe(404);
+  });
+});
+
+describe('chat log export (#1335)', () => {
+  const waitForLogs = (agent: LurkerTestAgent) =>
+    waitForStatus(agent, 'done', 5000, '/api/exports/logs/latest');
+
+  async function generalBufferId(): Promise<number> {
+    const { resolveBufferIdByNetwork } = await import('../db/bufferResolve.js');
+    return resolveBufferIdByNetwork(aliceNet.id, '#general')!;
+  }
+
+  it('requires auth, and a scope it knows', async () => {
+    const anon = await createAnonAgent(app).post('/api/exports/logs').send({ scope: 'all' });
+    expect(anon.status).toBe(401);
+    for (const body of [{}, { scope: 'everything' }, { scope: 'buffer' }, { scope: 'network' }]) {
+      const res = await aliceAgent.post('/api/exports/logs').send(body);
+      expect(res.status).toBe(400);
+      expect(res.body.code).toBe('bad_scope');
+    }
+  });
+
+  it('builds one buffer’s log and serves it as a zip', async () => {
+    const bufferId = await generalBufferId();
+    const start = await aliceAgent.post('/api/exports/logs').send({ scope: 'buffer', bufferId });
+    expect(start.status).toBe(202);
+    expect(start.body.job.kind).toBe('logs');
+    expect(start.body.job.scope).toBe('buffer');
+    expect(start.body.job.scopeLabel).toBe('#general on libera');
+
+    const done = await waitForLogs(aliceAgent);
+    expect(done.id).toBe(start.body.job.id);
+    expect(done.processed).toBe(3);
+    expect(done.filename).toMatch(/^lurker-logs-exports-alice-#general-\d{8}\.zip$/);
+    // A week, where the .lurk (which holds passwords) keeps a day.
+    const days = (new Date(done.expiresAt).getTime() - Date.now()) / 86_400_000;
+    expect(days).toBeGreaterThan(6.9);
+    expect(days).toBeLessThan(7.1);
+
+    const dl = await aliceAgent
+      .get(`/api/exports/${done.id}/download`)
+      .buffer(true)
+      .parse((stream, cb) => {
+        const chunks: Buffer[] = [];
+        stream.on('data', (c: Buffer) => chunks.push(c));
+        stream.on('end', () => cb(null, Buffer.concat(chunks)));
+      });
+    expect(dl.status).toBe(200);
+    expect(dl.headers['content-disposition']).toMatch(/attachment/);
+    expect((dl.body as Buffer).slice(0, 2).toString()).toBe('PK');
+
+    const other = await bobAgent.get(`/api/exports/${done.id}/download`);
+    expect(other.status).toBe(404);
+  });
+
+  it('is a job of its own: neither kind replaces or reports as the other', async () => {
+    const account = await aliceAgent.post('/api/exports').send({ include_messages: false });
+    await waitForStatus(aliceAgent, 'done');
+    const logs = await aliceAgent
+      .post('/api/exports/logs')
+      .send({ scope: 'network', networkId: aliceNet.id });
+    expect(logs.body.job.scopeLabel).toBe('libera');
+    await waitForLogs(aliceAgent);
+
+    const latestAccount = (await aliceAgent.get('/api/exports/latest')).body.job;
+    const latestLogs = (await aliceAgent.get('/api/exports/logs/latest')).body.job;
+    expect(latestAccount.id).toBe(account.body.job.id);
+    expect(latestAccount.kind).toBe('account');
+    expect(latestLogs.id).toBe(logs.body.job.id);
+    // The .lurk outlived the logs build that finished after it.
+    const dl = await aliceAgent.get(`/api/exports/${latestAccount.id}/download`);
+    expect(dl.status).toBe(200);
+  });
+
+  it('keeps only the newest logs export', async () => {
+    const first = await aliceAgent.post('/api/exports/logs').send({ scope: 'all' });
+    await waitForLogs(aliceAgent);
+    const second = await aliceAgent.post('/api/exports/logs').send({ scope: 'all' });
+    expect(second.body.job.scopeLabel).toBe('all networks');
+    await waitForLogs(aliceAgent);
+    expect(second.body.job.id).not.toBe(first.body.job.id);
+    const gone = await aliceAgent.get(`/api/exports/${first.body.job.id}/download`);
+    expect(gone.status).toBe(404);
+  });
+
+  it('says so when the scope is not the caller’s, or holds nothing', async () => {
+    const bufferId = await generalBufferId();
+    const notMine = await bobAgent.post('/api/exports/logs').send({ scope: 'buffer', bufferId });
+    expect(notMine.status).toBe(404);
+    const notMyNet = await bobAgent
+      .post('/api/exports/logs')
+      .send({ scope: 'network', networkId: aliceNet.id });
+    expect(notMyNet.status).toBe(404);
+    const nothing = await bobAgent.post('/api/exports/logs').send({ scope: 'all' });
+    expect(nothing.status).toBe(409);
+    expect(nothing.body.code).toBe('nothing_to_export');
+    expect((await bobAgent.get('/api/exports/logs/latest')).body.job).toBeNull();
   });
 });
 

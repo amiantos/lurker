@@ -1108,6 +1108,8 @@ function handleMessage(raw: string): void {
 
   if (payload.kind === 'snapshot') {
     applySnapshot(payload.networks, payload.globalIgnores || []);
+    // An export that was building when the socket dropped: how it ended.
+    void useDataExportStore().resync();
     // Saved themes: the only live refresh is the themes-changed frame, which a
     // disconnected device never received, so every (re)connect restates them.
     // On the snapshot itself since #1464; an older server sends none and gets
@@ -1601,6 +1603,11 @@ function handleMessage(raw: string): void {
     // Background data-export progress / completion. The data settings pane
     // renders from this store; it stays current even when that pane is closed.
     useDataExportStore().apply(payload.job);
+    return;
+  }
+  if (payload.kind === 'log-export') {
+    // The same for a chat-log export (#1335), a job of its own.
+    useDataExportStore().applyLogs(payload.job);
     return;
   }
   if (payload.kind === 'upload-progress') {

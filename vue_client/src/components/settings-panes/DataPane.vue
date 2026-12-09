@@ -39,7 +39,8 @@
       <div v-else-if="readyJob" class="export-state">
         <p class="muted small">
           Export ready — {{ formatBytes(readyJob.byteSize || 0)
-          }}<span v-if="readyJob.includeMessages"> with message history</span>{{ expiryNote }}.
+          }}<span v-if="readyJob.includeMessages"> with message history</span
+          >{{ expiryNoteFor(readyJob) }}.
         </p>
         <div class="actions">
           <a class="btn-primary" :href="`/api/exports/${readyJob.id}/download`">download .lurk</a>
@@ -56,6 +57,42 @@
         Export failed: {{ failedJob.error || 'unknown error' }}.
       </p>
     </div>
+
+    <hr class="hl-sep" />
+
+    <!-- Chat logs as text (#1335): a job of its own beside the .lurk above,
+         built in the background the same way. One buffer is /export's. -->
+    <h3 class="subhead">chat logs</h3>
+    <p class="section-desc">
+      Your history as plain text: a zip with a file per buffer. For one buffer, type /export in it.
+    </p>
+    <p v-if="logError" class="error inline">{{ logError }}</p>
+    <div class="log-scope">
+      <select v-model="logScope" :disabled="logBuilding" aria-label="Which logs">
+        <option value="all">All networks</option>
+        <option v-for="n in networks.networks" :key="n.id" :value="String(n.id)">
+          {{ n.name }}
+        </option>
+      </select>
+      <button class="btn-secondary" :disabled="logBuilding" @click="onStartLogs">
+        prepare logs
+      </button>
+    </div>
+    <div v-if="logBuilding" class="export-state">
+      <p class="muted small">Preparing {{ logJob?.scopeLabel || 'logs' }}… {{ logProgress }}</p>
+    </div>
+    <div v-else-if="logReady" class="export-state">
+      <p class="muted small">
+        Logs ready — {{ logReady.scopeLabel || 'logs' }}, {{ formatBytes(logReady.byteSize || 0)
+        }}{{ expiryNoteFor(logReady) }}.
+      </p>
+      <div class="actions">
+        <a class="btn-primary" :href="exportDownloadUrl(logReady.id)">download .zip</a>
+      </div>
+    </div>
+    <p v-if="logFailed" class="error inline">
+      Logs failed: {{ logFailed.error || 'unknown error' }}.
+    </p>
 
     <hr class="hl-sep" />
 
@@ -185,7 +222,9 @@ import { ref, computed, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import { api, apiMultipart } from '../../api.js';
 import { resetSession } from '../../composables/useSessionReset.js';
-import { useDataExportStore } from '../../stores/dataExport.js';
+import { useDataExportStore, type ClientExportJob } from '../../stores/dataExport.js';
+import { useNetworksStore } from '../../stores/networks.js';
+import { exportDownloadUrl, startLogExport } from '../../lib/logExport.js';
 import { useSettingsStore } from '../../stores/settings.js';
 import { formatBytes } from '../../utils/formatBytes.js';
 import { uploadInChunks } from '../../lib/chunkedUpload.js';
@@ -225,14 +264,47 @@ const progressLabel = computed(() => {
   }
   return 'almost done';
 });
-const expiryNote = computed(() => {
-  const iso = readyJob.value?.expiresAt;
+// `, expires in ~5h`: a .lurk keeps a day, logs a week (so days past two).
+function expiryNoteFor(ready: ClientExportJob): string {
+  const iso = ready.expiresAt;
   if (!iso) return '';
   const ms = new Date(iso).getTime() - Date.now();
   if (!Number.isFinite(ms) || ms <= 0) return '';
   const hours = Math.round(ms / (60 * 60 * 1000));
+  if (hours >= 48) return `, expires in ~${Math.round(hours / 24)}d`;
   return hours >= 1 ? `, expires in ~${hours}h` : ', expires soon';
+}
+
+// Chat logs (#1335): the same lifecycle in its own slot, on `log-export` frames.
+const networks = useNetworksStore();
+const logScope = ref('all');
+const logError = ref('');
+const logJob = computed(() => exportStore.logJob);
+const logBuilding = computed(
+  () => logJob.value?.status === 'pending' || logJob.value?.status === 'running',
+);
+const logReady = computed(() => (logJob.value?.status === 'done' ? logJob.value : null));
+const logFailed = computed(() => (logJob.value?.status === 'error' ? logJob.value : null));
+const logProgress = computed(() => {
+  const j = logJob.value;
+  if (!j || j.total <= 0) return '';
+  const pct = Math.min(100, Math.round((j.processed / j.total) * 100));
+  return `${j.processed.toLocaleString()} / ${j.total.toLocaleString()} lines (${pct}%)`;
 });
+
+async function onStartLogs() {
+  logError.value = '';
+  try {
+    const started = await startLogExport(
+      logScope.value === 'all'
+        ? { scope: 'all' }
+        : { scope: 'network', networkId: Number(logScope.value) },
+    );
+    if ('empty' in started) logError.value = 'Nothing to export.';
+  } catch (e: any) {
+    logError.value = e.message || 'failed to start the logs export';
+  }
+}
 
 const fileInputEl = ref<HTMLInputElement | null>(null);
 const chosenFile = ref<File | null>(null);
@@ -291,6 +363,12 @@ onMounted(async () => {
     if (res.job) exportStore.apply(res.job);
   } catch {
     /* non-fatal — the pane just starts in the idle state */
+  }
+  try {
+    const res = await api('/api/exports/logs/latest');
+    if (res.job) exportStore.applyLogs(res.job);
+  } catch {
+    /* non-fatal, and a 404 on a server older than log exports */
   }
 });
 
@@ -560,7 +638,8 @@ async function onRetentionChange(key: string, raw: string) {
 .ret-row label {
   color: var(--fg);
 }
-.ret-row .editor-line {
+.ret-row .editor-line,
+.log-scope {
   display: flex;
   align-items: center;
   gap: var(--space-4);

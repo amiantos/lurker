@@ -10,11 +10,19 @@ import db from './index.js';
 import { capText } from '../utils/capText.js';
 
 export type ExportStatus = 'pending' | 'running' | 'done' | 'error';
+// 'account' is the .lurk archive; 'logs' is chat logs as plain text (#1335).
+// A user holds one job of each: every per-user lookup here takes the kind.
+export type ExportKind = 'account' | 'logs';
+export type LogExportScope = 'buffer' | 'network' | 'all';
 
 export interface ExportJob {
   id: number;
   user_id: number;
   status: ExportStatus;
+  kind: ExportKind;
+  // A logs job only: what it covers, and that named for the reader.
+  log_scope: LogExportScope | null;
+  log_label: string | null;
   include_messages: number;
   total_rows: number;
   processed_rows: number;
@@ -31,15 +39,27 @@ export interface ExportJob {
 }
 
 const insertStmt = db.prepare(`
-  INSERT INTO data_exports (user_id, status, include_messages, token)
-  VALUES (?, 'pending', ?, ?)
+  INSERT INTO data_exports (user_id, status, include_messages, token, kind, log_scope, log_label)
+  VALUES (?, 'pending', ?, ?, ?, ?, ?)
 `);
 
+// 24 bytes hex = 48 chars; unguessable on-disk filename. Auth + ownership
+// still gate the download endpoint — the token only keeps the path opaque.
+function newToken(): string {
+  return randomBytes(24).toString('hex');
+}
+
 export function createExportJob(userId: number, includeMessages: boolean): ExportJob {
-  // 24 bytes hex = 48 chars; unguessable on-disk filename. Auth + ownership
-  // still gate the download endpoint — the token only keeps the path opaque.
-  const token = randomBytes(24).toString('hex');
-  const res = insertStmt.run(userId, includeMessages ? 1 : 0, token);
+  const res = insertStmt.run(userId, includeMessages ? 1 : 0, newToken(), 'account', null, null);
+  return getExportJob(Number(res.lastInsertRowid))!;
+}
+
+export function createLogExportJob(
+  userId: number,
+  scope: LogExportScope,
+  scopeLabel: string,
+): ExportJob {
+  const res = insertStmt.run(userId, 1, newToken(), 'logs', scope, capText(scopeLabel, 200));
   return getExportJob(Number(res.lastInsertRowid))!;
 }
 
@@ -54,22 +74,28 @@ export function getExportJobForUser(id: number, userId: number): ExportJob | und
     | undefined;
 }
 
-/** An in-flight (pending/running) job for the user, if any — enforces one-at-a-time. */
-export function getActiveJobForUser(userId: number): ExportJob | undefined {
+/** An in-flight (pending/running) job of `kind` for the user, if any — enforces one-at-a-time. */
+export function getActiveJobForUser(
+  userId: number,
+  kind: ExportKind = 'account',
+): ExportJob | undefined {
   return db
     .prepare(
       `SELECT * FROM data_exports
-       WHERE user_id = ? AND status IN ('pending', 'running')
+       WHERE user_id = ? AND kind = ? AND status IN ('pending', 'running')
        ORDER BY id DESC LIMIT 1`,
     )
-    .get(userId) as ExportJob | undefined;
+    .get(userId, kind) as ExportJob | undefined;
 }
 
-/** The most recent job for the user (any status) — what the UI restores on load. */
-export function getLatestJobForUser(userId: number): ExportJob | undefined {
+/** The most recent job of `kind` for the user (any status) — what the UI restores on load. */
+export function getLatestJobForUser(
+  userId: number,
+  kind: ExportKind = 'account',
+): ExportJob | undefined {
   return db
-    .prepare('SELECT * FROM data_exports WHERE user_id = ? ORDER BY id DESC LIMIT 1')
-    .get(userId) as ExportJob | undefined;
+    .prepare('SELECT * FROM data_exports WHERE user_id = ? AND kind = ? ORDER BY id DESC LIMIT 1')
+    .get(userId, kind) as ExportJob | undefined;
 }
 
 export function markRunning(id: number, totalRows: number): void {
@@ -147,12 +173,18 @@ export function listInflightJobs(): ExportJob[] {
     .all() as ExportJob[];
 }
 
-/** Older completed jobs for a user, excluding `keepId` — superseded artifacts to clean up. */
-export function listSupersededDoneJobs(userId: number, keepId: number): ExportJob[] {
+/** Older completed jobs of `kind` for a user, excluding `keepId` — superseded
+ *  artifacts to clean up. A new .lurk leaves a logs export alone, and the
+ *  other way round. */
+export function listSupersededDoneJobs(
+  userId: number,
+  keepId: number,
+  kind: ExportKind,
+): ExportJob[] {
   return db
     .prepare(
       `SELECT * FROM data_exports
-       WHERE user_id = ? AND status = 'done' AND id <> ?`,
+       WHERE user_id = ? AND kind = ? AND status = 'done' AND id <> ?`,
     )
-    .all(userId, keepId) as ExportJob[];
+    .all(userId, kind, keepId) as ExportJob[];
 }

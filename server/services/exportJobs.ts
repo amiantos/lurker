@@ -8,6 +8,12 @@
 // this module updates the row, relays progress to the user's open tabs over the
 // WebSocket, and serves the lifecycle endpoints.
 //
+// Two kinds of job share all of it (#1335): 'account', that .lurk archive, and
+// 'logs', chat logs as a zip of text files (logExport.ts). A user holds one of
+// each at a time, each replaces only its own kind, and each reports on its own
+// WS frame (`export` / `log-export`) so a client that knows only the first
+// never takes a logs job for its archive.
+//
 // The build runs IN-PROCESS via buildExportZip, which streams messages in
 // keyset-paginated pages and yields to the event loop between them (see
 // exportService). That's what keeps it off the critical path without a worker
@@ -24,11 +30,30 @@ import fs from 'node:fs';
 import path from 'node:path';
 import db, { DATABASE_FILE } from '../db/index.js';
 import { fanOutToUser } from './wsHub.js';
-import { buildExportFilename, buildExportZip, countExportMessages } from './exportService.js';
+import {
+  buildExportFilename,
+  buildExportZip,
+  countExportMessages,
+  type ExportProgressFn,
+} from './exportService.js';
+import {
+  buildLogFilename,
+  buildLogZip,
+  hasLogLines,
+  listLogBuffers,
+  logBufferLabel,
+  type LogBuffer,
+  type LogScope,
+} from './logExport.js';
+import { effectiveSettings } from './settingsService.js';
+import ignoreRulesService from './ignoreRulesService.js';
+import { listForUserGrouped, type RelayBotResult } from '../db/relayBots.js';
+import { foldTargetFor } from '../db/buffers.js';
 import * as systemLog from './systemLog.js';
 import { sqliteUtcToIso } from '../utils/sqliteDatetime.js';
 import {
   createExportJob,
+  createLogExportJob,
   getExportJob,
   getActiveJobForUser,
   markRunning,
@@ -49,6 +74,9 @@ const EXPORTS_DIR = path.join(path.dirname(DATABASE_FILE), 'exports');
 // enough to re-download from another device, short enough that a file full of
 // decrypted network passwords doesn't linger.
 const TTL_HOURS = 24;
+// A logs export holds no credentials, only what was said, so it keeps for a
+// week: long enough to come back for from another device.
+const LOGS_TTL_HOURS = 7 * 24;
 const SWEEP_INTERVAL_MS = 60 * 60 * 1000;
 // WS fan-out is throttled to this cadence (the builder reports once per page);
 // status changes always emit immediately.
@@ -86,6 +114,9 @@ export function toClientJob(row: ExportJob): Record<string, unknown> {
   return {
     id: row.id,
     status: row.status,
+    kind: row.kind,
+    scope: row.log_scope,
+    scopeLabel: row.log_label,
     includeMessages: !!row.include_messages,
     total: row.total_rows,
     processed: row.processed_rows,
@@ -101,7 +132,10 @@ export function toClientJob(row: ExportJob): Record<string, unknown> {
 function emit(userId: number, jobId: number): void {
   const row = getExportJob(jobId);
   if (!row) return;
-  fanOutToUser(userId, { kind: 'export', job: toClientJob(row) });
+  fanOutToUser(userId, {
+    kind: row.kind === 'logs' ? 'log-export' : 'export',
+    job: toClientJob(row),
+  });
 }
 
 function relayProgress(jobId: number, userId: number, processed: number, total: number): void {
@@ -117,30 +151,27 @@ function relayProgress(jobId: number, userId: number, processed: number, total: 
 // traffic on the shared connection without holding a cursor open or starving
 // the loop. The artifact is 0600 — it carries decrypted network passwords and
 // is only handed back over the authenticated download endpoint.
+//
+// `write` is the kind's own builder: the .lurk archive, or the logs zip.
 async function runBuild(
   job: ExportJob,
-  opts: { userId: number; includeMessages: boolean; outPath: string; filename: string },
+  opts: { userId: number; outPath: string; filename: string; ttlHours: number },
+  write: (out: fs.WriteStream, onProgress: ExportProgressFn) => Promise<unknown>,
 ): Promise<void> {
   const out = fs.createWriteStream(opts.outPath, { mode: 0o600 });
   let failed = false;
   try {
-    await buildExportZip(
-      db,
-      opts.userId,
-      { includeMessages: opts.includeMessages },
-      out,
-      (processed, total) => relayProgress(job.id, opts.userId, processed, total),
-    );
+    await write(out, (processed, total) => relayProgress(job.id, opts.userId, processed, total));
     const byteSize = fs.statSync(opts.outPath).size;
     markDone(job.id, {
       filePath: opts.outPath,
       filename: opts.filename,
       byteSize,
-      ttlHours: TTL_HOURS,
+      ttlHours: opts.ttlHours,
     });
-    // Keep only the freshest export per user — delete the artifacts (and rows)
-    // of any earlier completed job.
-    for (const old of listSupersededDoneJobs(opts.userId, job.id)) {
+    // Keep only the freshest export of this kind per user — delete the
+    // artifacts (and rows) of any earlier completed job.
+    for (const old of listSupersededDoneJobs(opts.userId, job.id, job.kind)) {
       safeUnlink(old.file_path);
       deleteJob(old.id);
     }
@@ -186,7 +217,98 @@ export function startExport(
   emit(userId, job.id);
 
   // Fire-and-forget; runBuild owns all terminal state transitions + WS events.
-  void runBuild(getExportJob(job.id)!, { userId, includeMessages, outPath, filename });
+  void runBuild(
+    getExportJob(job.id)!,
+    { userId, outPath, filename, ttlHours: TTL_HOURS },
+    (out, onProgress) => buildExportZip(db, userId, { includeMessages }, out, onProgress),
+  );
+  return { job: getExportJob(job.id)!, alreadyRunning: false };
+}
+
+// What a logs job covers, named for its reader and for the file.
+function describeLogScope(scope: LogScope, buffers: LogBuffer[]): { label: string; file: string } {
+  const first = buffers[0]!;
+  if (scope.kind === 'buffer') {
+    const name = logBufferLabel(first);
+    return { label: `${name} on ${first.networkName}`, file: name };
+  }
+  if (scope.kind === 'network') return { label: first.networkName, file: first.networkName };
+  return { label: 'all networks', file: 'all' };
+}
+
+// The user's relay-bot marks (/relay) as a lookup by network and nick, folded
+// by the network's casemapping as the client's relayBots store folds them.
+function relayMarksFor(
+  userId: number,
+): (networkId: number, nick: string) => RelayBotResult | undefined {
+  const byNetwork = new Map<number, Map<string, RelayBotResult>>();
+  for (const [networkId, marks] of listForUserGrouped(userId)) {
+    const folded = new Map<string, RelayBotResult>();
+    for (const mark of marks) folded.set(foldTargetFor(networkId, mark.nick), mark);
+    byNetwork.set(networkId, folded);
+  }
+  return (networkId, nick) => {
+    const marks = byNetwork.get(networkId);
+    return marks?.size ? marks.get(foldTargetFor(networkId, nick)) : undefined;
+  };
+}
+
+export type StartLogExport =
+  | { job: ExportJob; alreadyRunning: boolean }
+  // The scope names nothing of the user's, or nothing in it has a line to write.
+  | { error: 'not_found' | 'empty' };
+
+/**
+ * Start a logs export (#1335) of one buffer, one network, or everything. One
+ * at a time per user, like startExport, and separate from it: a logs export
+ * and a .lurk can build side by side.
+ */
+export function startLogExport(
+  userId: number,
+  scope: LogScope,
+  opts: { pageSize?: number } = {},
+): StartLogExport {
+  const active = getActiveJobForUser(userId, 'logs');
+  if (active) return { job: active, alreadyRunning: true };
+
+  const buffers = listLogBuffers(db, userId, scope);
+  if (buffers.length === 0) return { error: scope.kind === 'all' ? 'empty' : 'not_found' };
+  if (!hasLogLines(db, buffers)) return { error: 'empty' };
+
+  ensureExportsDir();
+  const { label, file } = describeLogScope(scope, buffers);
+  const job = createLogExportJob(userId, scope.kind, label);
+  // The line count is the build's first step, not the request's: over a whole
+  // account it walks the message index, and is taken with yields (logExport).
+  markRunning(job.id, 0);
+  const outPath = artifactPath(job.token);
+  const filename = buildLogFilename(getUsername(userId), file);
+  emit(userId, job.id);
+
+  const settings = effectiveSettings(userId, [
+    'system.timezone',
+    'chat.show_event_host',
+    'chat.show_join_account',
+  ]);
+  void runBuild(
+    getExportJob(job.id)!,
+    { userId, outPath, filename, ttlHours: LOGS_TTL_HOURS },
+    (out, onProgress) =>
+      buildLogZip(
+        db,
+        buffers,
+        {
+          timeZone: settings['system.timezone'],
+          showEventHost: !!settings['chat.show_event_host'],
+          showJoinAccount: !!settings['chat.show_join_account'],
+          ignoreRules: (networkId) => ignoreRulesService.getCompiled(userId, networkId),
+          relayMark: relayMarksFor(userId),
+          pageSize: opts.pageSize,
+        },
+        out,
+        onProgress,
+      ),
+  );
   return { job: getExportJob(job.id)!, alreadyRunning: false };
 }
 

@@ -697,6 +697,14 @@ export const COMMANDS = [
     networkAgnostic: true,
     hidden: true,
   }),
+  cmd(['export'], 'App', 'download chat logs as text (also in Settings › Data)', {
+    forms: [
+      form([], 'the logs of this buffer'),
+      form([kw('network', 'net')], 'the logs of every buffer on this network'),
+      form([kw('all')], 'the logs of every network'),
+    ],
+    networkAgnostic: true,
+  }),
   cmd(['commands'], 'App', 'this list', { networkAgnostic: true }),
 ];
 

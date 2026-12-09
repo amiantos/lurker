@@ -19,6 +19,12 @@ export function isValidTimeZone(tz: unknown): tz is string {
 // Wall-clock parts (year/month/day/hour/minute/second) of `date` in the given
 // IANA timezone, or in the server's local zone when `timeZone` is falsy/invalid.
 export function wallClockParts(date: Date, timeZone: string | null): Record<string, string> {
+  return wallClockReader(timeZone)(date);
+}
+
+// wallClockParts for many dates in one zone (a text log stamps every line):
+// the formatter is built once, which is nearly all of what a single call costs.
+export function wallClockReader(timeZone: string | null): (date: Date) => Record<string, string> {
   const dtf = new Intl.DateTimeFormat('en-US', {
     ...(timeZone ? { timeZone } : {}),
     hour12: false,
@@ -29,12 +35,14 @@ export function wallClockParts(date: Date, timeZone: string | null): Record<stri
     minute: '2-digit',
     second: '2-digit',
   });
-  const out: Record<string, string> = {};
-  for (const p of dtf.formatToParts(date)) if (p.type !== 'literal') out[p.type] = p.value;
-  // Some locales render midnight as "24" instead of "00"; normalize so the
-  // offset math below doesn't blow up on Date.UTC.
-  if (out.hour === '24') out.hour = '00';
-  return out;
+  return (date) => {
+    const out: Record<string, string> = {};
+    for (const p of dtf.formatToParts(date)) if (p.type !== 'literal') out[p.type] = p.value;
+    // Some locales render midnight as "24" instead of "00"; normalize so the
+    // offset math below doesn't blow up on Date.UTC.
+    if (out.hour === '24') out.hour = '00';
+    return out;
+  };
 }
 
 export function tzOffsetMinutes(date: Date, timeZone: string | null): number {
