@@ -1542,7 +1542,10 @@ onBeforeUnmount(() => {
   background: none;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 80ms linear;
+  /* No fade, here or on a row's actions below. Starting an opacity transition
+     costs Safari a pass over the whole list (3-5ms at 1,440 rows, against
+     0.2ms without; Chrome and Firefox 0.1ms either way), and one starts on
+     every row the pointer crosses and every change of buffer (#1619). */
 }
 .net-action {
   padding: 0 var(--space-2);
@@ -1848,7 +1851,6 @@ onBeforeUnmount(() => {
      never reveals, and long-press on the row opens the same menu, so it must
      never be tappable in its own right. */
   pointer-events: none;
-  transition: opacity 80ms linear;
 }
 /* Reveal on select (active) or keyboard focus — works on every device. */
 .channels li.active :deep(.row-actions),

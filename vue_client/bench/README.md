@@ -39,3 +39,13 @@ git show <ref>:vue_client/src/components/BufferList.vue > vue_client/src/compone
 
 The copy sits beside the list so its imports resolve; git ignores it. Delete
 it after, or lint and the type check read it.
+
+## Finding the rule a cost comes from
+
+`?probe=switch` makes a change of buffer by hand (the `active` class alone) and
+through the store, to rows in view and to any row, and reports script and
+layout for each; `&only=raw` stops after the by-hand ones. The scroll that
+follows a change is not in these numbers. `?drop=a|b` deletes
+every rule whose selector holds one of the strings, and `?inject=<css>` adds a
+stylesheet after the app's. Dropping rules until a cost goes, then injecting
+them back a declaration at a time, is how the kebab's fade was found.

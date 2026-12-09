@@ -7,7 +7,8 @@
 // each frame took, and POSTs the numbers to /report on the origin it was
 // served from (tools/bench-serve.py), printing them on the page too.
 //
-// Query: ?nets=6&rows=60&label=safari&variant=base|nohas&secs=4
+// Query: ?nets=6&rows=60&label=safari&variant=base|nohas&secs=4, and
+// ?static=1, ?probe=switch[&only=raw], ?drop=a|b, ?inject=<css>: see README.md.
 
 import { createApp, nextTick } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
@@ -138,14 +139,18 @@ function seed(): void {
 
 // ---- variants -------------------------------------------------------------
 
-// Drop every style rule whose selector uses :has(), to see what they cost.
-function dropHasRules(): number {
+// Drop every style rule whose selector holds one of `needles`, to see what
+// those rules cost.
+function dropRules(needles: string[]): number {
   let dropped = 0;
   // Into @media and the like too: the build wraps every :hover rule in one.
   const sweep = (owner: { cssRules: CSSRuleList; deleteRule(i: number): void }) => {
     for (let i = owner.cssRules.length - 1; i >= 0; i--) {
       const rule = owner.cssRules[i];
-      if (rule instanceof CSSStyleRule && rule.selectorText.includes(':has(')) {
+      if (
+        rule instanceof CSSStyleRule &&
+        needles.some((needle) => rule.selectorText.includes(needle))
+      ) {
         owner.deleteRule(i);
         dropped++;
       } else if (rule instanceof CSSGroupingRule) {
@@ -307,7 +312,20 @@ async function run(): Promise<void> {
   scroller = document.querySelector('.buffer-list') as HTMLElement;
   report.domRows = scroller.querySelectorAll('.channels li').length;
   report.domNodes = document.querySelectorAll('*').length;
-  if (VARIANT === 'nohas') report.droppedHasRules = dropHasRules();
+  // ?drop=a|b drops every rule whose selector holds one of them, to find the
+  // rule a cost comes from. variant=nohas is drop=:has( by its old name.
+  const drop = (q.get('drop') ?? '').split('|').filter(Boolean);
+  if (VARIANT === 'nohas') drop.push(':has(');
+  if (drop.length) {
+    report.drop = drop;
+    report.droppedRules = dropRules(drop);
+  }
+  // ?inject=<css> adds a stylesheet after the app's, to try a rule out.
+  const inject = q.get('inject');
+  if (inject) {
+    report.inject = inject;
+    document.head.appendChild(document.createElement('style')).textContent = inject;
+  }
   await sleep(700);
 
   // ?static=1: a fixed spread of row states and nothing else, for a
@@ -329,12 +347,58 @@ async function run(): Promise<void> {
   }
 
   const scenarios: Record<string, unknown> = {};
+  const finish = async () => {
+    report.scenarios = scenarios;
+    log('\nDONE');
+    try {
+      await fetch('/report', { method: 'POST', body: JSON.stringify(report) });
+      log('reported');
+    } catch (err) {
+      log(`report failed: ${String(err)}`);
+    }
+  };
   const step = async (name: string, fn: () => Promise<number[]>) => {
     log(`running ${name}…`);
     scenarios[name] = stats(await fn());
     log(`  ${JSON.stringify(scenarios[name])}`);
     await sleep(300);
   };
+
+  // ?probe=switch: where a change of buffer spends its time. The class change
+  // by hand, then through the store, to rows in view and to any row.
+  if (q.get('probe') === 'switch') {
+    const lis = [...scroller.querySelectorAll('.channels li')];
+    const probe = async (name: string, change: (i: number) => void) => {
+      log(`running ${name}…`);
+      const c = await costOf(change);
+      scenarios[`${name}:script(ms)`] = stats(c.render);
+      scenarios[`${name}:layout(ms)`] = stats(c.layout);
+      log(`  script ${JSON.stringify(stats(c.render))}`);
+      log(`  layout ${JSON.stringify(stats(c.layout))}`);
+      await sleep(200);
+    };
+    const near = keys.slice(1, 12);
+    let last: Element | null = scroller.querySelector('.channels li.active');
+    const rawTo = (el: Element) => {
+      last?.classList.remove('active');
+      el.classList.add('active');
+      last = el;
+    };
+    // The class alone, by hand: no Vue, no scroll.
+    await probe('raw-far', () => rawTo(lis[rand(lis.length)]));
+    const nearLis = lis.slice(1, 11);
+    await probe('raw-near', (i) => rawTo(nearLis[i % nearLis.length]));
+    last?.classList.remove('active');
+    if (q.get('only') === 'raw') {
+      return finish();
+    }
+    // Through the store: the row's re-render and its class change. The list
+    // also scrolls the row into view, after this is timed, so the scroll is
+    // not in these numbers; `switching` in the full run has its frames.
+    await probe('store-near', (i) => (networks.activeKey = near[i % near.length]));
+    await probe('store-far', () => (networks.activeKey = keys[rand(keys.length)]));
+    return finish();
+  }
 
   await step('idle', () => frames(() => {}));
   await step('scroll', () => frames(scrollStep));
@@ -429,14 +493,7 @@ async function run(): Promise<void> {
     report.profile = { samples: trace.samples.length, self: topOf(self), total: topOf(total) };
   }
 
-  report.scenarios = scenarios;
-  log('\nDONE');
-  try {
-    await fetch('/report', { method: 'POST', body: JSON.stringify(report) });
-    log('reported');
-  } catch (err) {
-    log(`report failed: ${String(err)}`);
-  }
+  await finish();
 }
 
 run().catch(async (err) => {
