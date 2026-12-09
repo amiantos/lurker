@@ -32,7 +32,9 @@ export default defineConfig({
     // Readable function names in a profile.
     minify: false,
     rollupOptions: {
-      input: fileURLToPath(new URL('./bench/sidebar.html', import.meta.url)),
+      input: ['sidebar', 'messages'].map((page) =>
+        fileURLToPath(new URL(`./bench/${page}.html`, import.meta.url)),
+      ),
     },
   },
 });
