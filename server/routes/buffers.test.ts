@@ -186,13 +186,13 @@ describe('POST /api/buffers/merge (#1007)', () => {
     expect(buffers.getBuffer(aliceId, netId, '#fay')!.id).toBe(chan);
   });
 
-  it('refuses a channel the user is in', async () => {
+  it('refuses a channel the user is in, or is on the way into', async () => {
     const from = dm('#here');
     const into = dm('#there');
     const original = ircManager.getConnection.bind(ircManager);
     ircManager.getConnection = ((userId: number, networkId: number) =>
       userId === aliceId && networkId === netId
-        ? { isChannelJoined: (name: string) => name === '#here' }
+        ? { mayBeJoined: (name: string) => name === '#here' }
         : null) as typeof ircManager.getConnection;
     try {
       const res = await alice

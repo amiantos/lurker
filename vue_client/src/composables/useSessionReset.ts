@@ -23,6 +23,7 @@ import { useSheepStore } from '../stores/sheep.js';
 import { useAvatarSetsStore } from '../stores/avatarSets.js';
 import { useThreadsStore } from '../stores/threads.js';
 import { resetSocket } from './useSocket.js';
+import { useMergeBuffersStore } from '../stores/mergeBuffers.js';
 import { resetPresence } from './usePresence.js';
 import { resetScrollState } from './useScrollState.js';
 import { resetOnboarding } from './useOnboarding.js';
@@ -63,6 +64,7 @@ export function resetSession(): void {
   usePinsStore().$reset();
   useFavoritesStore().$reset();
   useCategoriesStore().$reset();
+  useMergeBuffersStore().$reset();
   // Instance policy is the same for everyone on the box, but the *fetched* flag
   // isn't — leaving it loaded would hand the next user a picker built from a
   // response fetched under someone else's session.

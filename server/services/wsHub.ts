@@ -1942,8 +1942,7 @@ export type MergeBuffersAnswer =
  *
  * Refused for a channel the user is in. The network still has them there, and
  * its next line would mint the buffer again under the name just merged away.
- * Membership is isChannelJoined and nothing else; with no connection there is
- * none.
+ * With no connection there is no membership.
  */
 export function mergeBuffersForUser(
   userId: number,
@@ -1953,7 +1952,9 @@ export function mergeBuffersForUser(
   const from = requireBufferForUser(userId, fromId);
   if (from?.networkId != null && from.kind === 'channel') {
     const conn = ircManager.getConnection(userId, from.networkId);
-    if (conn?.isChannelJoined(from.target)) return { ok: false, code: 'joined' };
+    // mayBeJoined, as closeBuffer: a JOIN still unanswered counts, or its
+    // echo would mint the buffer again, empty.
+    if (conn?.mayBeJoined(from.target)) return { ok: false, code: 'joined' };
   }
   const result = mergeBuffers(userId, fromId, intoId);
   if ('refused' in result) return { ok: false, code: result.refused };

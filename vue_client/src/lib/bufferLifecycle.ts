@@ -123,6 +123,7 @@ export function applyBufferRenamed(payload: {
   mergedFromBufferId?: number | null;
 }): void {
   const { networkId, from, to, bufferId, merged, mergedFromBufferId } = payload;
+  let followToSurvivor = false;
   if (merged) {
     // The absorbed row is identified by ID, never by which of from/to it sat
     // under: the frame's two producers orient the pair differently. A DM
@@ -135,6 +136,9 @@ export function applyBufferRenamed(payload: {
     const absorbedKey = mergedFromBufferId != null ? bufferKeyForId(mergedFromBufferId) : undefined;
     const absorbed = absorbedKey ? buffers.byKey(absorbedKey) : null;
     if (absorbed) {
+      // The reader was in the buffer that is going (a merge they asked for,
+      // #1007, from it or from another device): they follow its history.
+      followToSurvivor = useNetworksStore().activeKey === absorbedKey;
       bufferAbsorbed(absorbed.networkId, absorbed.target);
     } else {
       // Absorbed id unknown locally (optimistically-created row merged before
@@ -173,4 +177,5 @@ export function applyBufferRenamed(payload: {
     // merged latest slice exactly like a fresh-connect shell.
     buf.unseeded = true;
   }
+  if (followToSurvivor && networkId != null) buffers.activate(networkId, buf.target);
 }

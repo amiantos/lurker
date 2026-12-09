@@ -215,6 +215,10 @@ export function absorbBufferRow(
   survivor: { id: number; state: string },
   absorbed: { id: number; state: string },
   chunkRows?: number,
+  // False when the two rows name DIFFERENT conversations (a merge the user
+  // asked for, #1007): the survivor's autojoin flag and key are its own
+  // channel's, and the absorbed channel's say nothing about it.
+  sameConversation = true,
 ): { draftChanged: boolean } {
   const draftBefore = (draftBodyStmt.get(userId, survivor.id) as { body: string } | undefined)
     ?.body;
@@ -233,7 +237,9 @@ export function absorbBufferRow(
   adoptNotifyStmt.run(survivor.id, absorbed.id);
   adoptDraftStmt.run(survivor.id, absorbed.id);
   adoptThreadFollowsStmt.run(survivor.id, absorbed.id);
-  mergeChannelPropsStmt.run({ survivor: survivor.id, absorbed: absorbed.id });
+  if (sameConversation) {
+    mergeChannelPropsStmt.run({ survivor: survivor.id, absorbed: absorbed.id });
+  }
   // Visibility is the union: if either side was open, the merged buffer is.
   if (absorbed.state === 'open' && survivor.state !== 'open') setOpenStmt.run(survivor.id);
   // The absorbed row dies; its remaining satellites cascade with it (any
@@ -393,6 +399,18 @@ export interface MergeResult {
   rulesMoved: RuleScopeMoves;
 }
 
+// Only where the absorbed row has an override; a survivor with none takes it.
+const adoptRetentionStmt = db.prepare(`
+  INSERT INTO buffer_retention (user_id, buffer_id, max_lines)
+  SELECT user_id, @survivor, max_lines FROM buffer_retention WHERE buffer_id = @absorbed
+  ON CONFLICT (user_id, buffer_id) DO UPDATE SET
+    max_lines = CASE
+      WHEN buffer_retention.max_lines = 0 OR excluded.max_lines = 0 THEN 0
+      ELSE MAX(buffer_retention.max_lines, excluded.max_lines)
+    END,
+    updated_at = datetime('now')
+`);
+
 const mergeWork = db.transaction(
   (
     userId: number,
@@ -416,7 +434,13 @@ const mergeWork = db.transaction(
     const rulesMoved = moveRuleScopes(userId, networkId, from.target, into.target, (name) =>
       foldTargetFor(networkId, name),
     );
-    const { draftChanged } = absorbBufferRow(userId, networkId, into, from, chunkRows);
+    // The looser of the two history caps (0 is "keep everything"): the lines
+    // that were kept on purpose under one must not be trimmed by the other's.
+    adoptRetentionStmt.run({ survivor: into.id, absorbed: from.id });
+    const { draftChanged } = absorbBufferRow(userId, networkId, into, from, chunkRows, false);
+    // What is still draining shows under the name that stays, wherever a line
+    // of it is joined to its row for one (setDrainingNameStmt).
+    setDrainingNameStmt.run(into.target, into.id);
     return {
       networkId,
       bufferId: into.id,

@@ -77,7 +77,8 @@ const prompt = computed(() => merge.prompt);
 const mergeable = computed(() =>
   buffers.list.filter(isMergeable).toSorted((a, b) => a.target.localeCompare(b.target)),
 );
-// Only networks with two buffers that could be merged are worth offering.
+// Only networks with something to merge are worth offering. One buffer is
+// enough: the other may be a closed one, named with /merge.
 const networkChoices = computed(() =>
   networks.networks.filter((n) => mergeable.value.some((b) => b.networkId === n.id)),
 );
@@ -99,7 +100,15 @@ const typedMatch = computed(() => {
   if (!name) return null;
   return fromChoices.value.find((b) => sameName(b.networkId, b.target, name)) ?? null;
 });
-const typedOnly = computed(() => !!prompt.value.fromName && !typedMatch.value && !!into.value);
+// Offered as a closed buffer only when no open buffer on the network has the
+// name: the kept buffer itself, or one of the other kind, is not a choice.
+const typedOnly = computed(() => {
+  const name = prompt.value.fromName;
+  if (!name || !into.value) return false;
+  return !buffers.list.some(
+    (b) => b.networkId === into.value!.networkId && sameName(b.networkId, b.target, name),
+  );
+});
 const fromChoice = ref(
   typedMatch.value ? String(typedMatch.value.id) : prompt.value.fromName ? TYPED : '',
 );
@@ -107,9 +116,15 @@ const fromChoice = ref(
 // A choice that no longer fits what is kept is no choice.
 watch(networkId, () => {
   intoId.value = null;
-  fromChoice.value = '';
+  fromChoice.value = prompt.value.fromName ? TYPED : '';
 });
 watch(intoId, () => {
+  // The typed name is kept across a change of what stays: as the open buffer
+  // it names, or as itself.
+  if (typedMatch.value && (fromChoice.value === TYPED || fromChoice.value === '')) {
+    fromChoice.value = String(typedMatch.value.id);
+    return;
+  }
   if (fromChoice.value === TYPED && typedOnly.value) return;
   if (!fromChoices.value.some((b) => String(b.id) === fromChoice.value)) fromChoice.value = '';
 });

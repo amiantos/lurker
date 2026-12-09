@@ -352,6 +352,11 @@ describe('mergeBuffers: a merge the user asked for (#1007)', () => {
     ).toBe(idOf('jo'));
     // Not a buffer to merge again while it drains.
     expect(mergeBuffers(userId, fromId, idOf('jo'))).toEqual({ refused: 'not_found' });
+    // What is still draining shows under the name that stays: it is where a
+    // REDACT or a reaction on one of those lines is sent.
+    expect((db.prepare(`SELECT target FROM buffers WHERE id = ?`).get(fromId) as any).target).toBe(
+      'jo',
+    );
     drainMergesNow(2);
     expect(db.prepare(`SELECT 1 FROM buffers WHERE id = ?`).get(fromId)).toBeUndefined();
     expect(listMessages(networkId, 'jo', { limit: 50 }).map((m) => m.text)).toEqual([
@@ -362,6 +367,40 @@ describe('mergeBuffers: a merge the user asked for (#1007)', () => {
       'old 4',
       'new',
     ]);
+  });
+
+  it('leaves the channel that stays its own autojoin and key', () => {
+    for (const chan of ['#wasin', '#stays']) buffers.ensureOpen(userId, networkId, chan);
+    buffers.setAutojoin(userId, networkId, '#wasin', true);
+    buffers.setChannelKey(userId, networkId, '#wasin', 'hunter2');
+    buffers.setAutojoin(userId, networkId, '#stays', false);
+    mergeBuffers(userId, idOf('#wasin'), idOf('#stays'));
+    const row = db
+      .prepare(`SELECT autojoin, key FROM buffers WHERE id = ?`)
+      .get(idOf('#stays')) as { autojoin: number; key: string | null };
+    expect(row).toEqual({ autojoin: 0, key: null });
+  });
+
+  it('keeps the looser of the two history caps', async () => {
+    const retention = await import('./bufferRetention.js');
+    const merged = (from: number | null, into: number | null, n: number): number | null => {
+      const a = `ret${n}_`;
+      const b = `ret${n}`;
+      buffers.ensureOpen(userId, networkId, a);
+      buffers.ensureOpen(userId, networkId, b);
+      retention.setBufferRetention(userId, networkId, a, from);
+      retention.setBufferRetention(userId, networkId, b, into);
+      mergeBuffers(userId, idOf(a), idOf(b));
+      return retention.getBufferRetentionOverride(userId, idOf(b));
+    };
+    // 0 is "keep everything".
+    expect(merged(0, null, 1)).toBe(0);
+    expect(merged(0, 5000, 2)).toBe(0);
+    expect(merged(9000, 0, 3)).toBe(0);
+    expect(merged(9000, 5000, 4)).toBe(9000);
+    expect(merged(1000, 5000, 5)).toBe(5000);
+    expect(merged(null, 5000, 6)).toBe(5000);
+    expect(merged(null, null, 7)).toBeNull();
   });
 
   it('refuses what is not two conversations of one kind on one network', () => {
