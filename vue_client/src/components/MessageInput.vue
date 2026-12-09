@@ -211,6 +211,7 @@ import { isXdccPlaceholder } from '../../../shared/xdcc.js';
 import { jitsiRoomUrl } from '../../../shared/jitsi.js';
 import { bufferPeer } from '../lib/commands/ping.js';
 import { parseExportScope, type ExportScope } from '../lib/commands/export.js';
+import { parseFishCommand, withoutFishKey } from '../lib/commands/fish.js';
 import { isMergeable } from '../lib/mergeBuffers.js';
 import { useMergeBuffersStore } from '../stores/mergeBuffers.js';
 import {
@@ -2967,6 +2968,11 @@ function toastSendFailure(error: string, body: string): void {
   toasts.push({ title, body, kind: 'error', ttlMs: 8000 });
 }
 
+// What input history keeps in place of the line just run, when the line held
+// something that must not be stored (a FiSH key). Set by the command, taken by
+// commitInput.
+let historyKeeps: string | null = null;
+
 // Optimistically clear, but only AFTER we've confirmed the send actually
 // hit the wire. Anything we'd otherwise have lost (the typed text, the
 // history slot) is still recoverable via up-arrow if delivery later fails.
@@ -2978,6 +2984,9 @@ function commitInput(
 ): void {
   // The reply it went out as rides with the entry: recalled, it's a reply again.
   const reply = opts.reply ?? null;
+  // History is stored and sent to every device: never with a FiSH key in it.
+  raw = historyKeeps ?? withoutFishKey(raw);
+  historyKeeps = null;
   inputHistory.add(networkId, target, raw, reply);
   socketSend({
     type: 'input-history-add',
@@ -3174,6 +3183,7 @@ async function submit() {
     // against an empty list, `/quit` would be the built-in for someone whose
     // `/quit` is an alias, and their own commands would go to the server raw.
     if (!aliases.loaded && aliases.loading) await aliases.settled();
+    historyKeeps = null;
     const handled = await handleCommand(raw, networkId, target);
     if (!handled) return;
     // Taken first: a /me that went out as a reply carries it in its origin.
@@ -5033,6 +5043,36 @@ function handleCommand(
   if (verb === null) return sendRaw(networkId, target, line.slice(1), line);
 
   switch (verb) {
+    case 'setkey':
+    case 'delkey':
+    case 'showkey':
+    case 'keyx': {
+      // FiSH (#1607). The server holds the keys and answers in this buffer.
+      const here = networkId ? buffers.byKey(bufferKey(networkId, target)) : null;
+      // History keeps the command without its key, whatever was typed to get
+      // here (an alias, a key with spaces that is about to be refused).
+      if (verb === 'setkey') historyKeeps = withoutFishKey(`/setkey ${argLine}`);
+      const parsed = parseFishCommand(
+        verb,
+        argLine,
+        here && (here.kind === 'channel' || here.kind === 'dm') ? target : null,
+      );
+      if (!parsed.ok) {
+        localInfo(networkId, target, parsed.usage);
+        return true;
+      }
+      return sendOrToast(
+        {
+          type: 'fish',
+          action: parsed.action,
+          networkId,
+          target: parsed.target,
+          issuingTarget: target,
+          ...(parsed.key ? { key: parsed.key } : {}),
+        },
+        withoutFishKey(line),
+      );
+    }
     case 'e2e': {
       // RPE2E (#382). `export`/`import` move keyring material across the
       // client↔cell boundary, so they're handled here rather than via the

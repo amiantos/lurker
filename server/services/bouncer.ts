@@ -92,6 +92,8 @@ import { changedSettings } from './settingsService.js';
 import { CTCP_ANSWER_SETTINGS, ctcpAnsweredBySettings, ctcpVersionVia } from './ctcp.js';
 import { getNetworkAwayState, isAwayRow, listNetworkAwayStates } from '../db/networkAwayState.js';
 import { e2eManager } from './e2e/manager.js';
+import fishManager from './fish/manager.js';
+import { fishCommand, fishCommandArgs } from './fish/commands.js';
 import { contextKey, isChannelContext } from './e2e/context.js';
 import { APP_NAME, APP_VERSION } from '../utils/userAgent.js';
 import {
@@ -1061,6 +1063,11 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     this.write(`:${SERVER_NAME} NOTICE ${nick} :${clampToBudget(text, this.wireTextBudget())}`);
   }
 
+  private isOwnNick(nick: string): boolean {
+    const own = this.currentNick();
+    return !!own && foldTargetFor(this.networkId, nick) === foldTargetFor(this.networkId, own);
+  }
+
   private currentNick(): string | null {
     return this.conn?.currentNick || null;
   }
@@ -1686,7 +1693,15 @@ class BouncerSession implements MonitorHolder, ReplyClient {
       // subscribed to its key and can see its target; a reply to this
       // client's own query (owner === this) comes through whole.
       if (owner !== this && !this.wantsMetadataLine(event.line)) return;
-      const out = filterRelayLine(event.line);
+      const filtered = filterRelayLine(event.line);
+      if (!filtered) return;
+      // FiSH (#1607): this client is shown what a line says, as every other
+      // screen is, and never the key exchange Lurker answers itself.
+      const out = fishManager.relayLine(this.userId, this.networkId, filtered, (target, nick) =>
+        isChannelTarget(target)
+          ? target
+          : (conn.statusTarget(target)?.channel ?? (this.isOwnNick(nick) ? target : nick)),
+      );
       if (!out) return;
       // `out`, not event.line: irc-framework's raw line keeps its CRLF, which
       // would end up on the channel name.
@@ -2943,6 +2958,25 @@ class BouncerSession implements MonitorHolder, ReplyClient {
         // bound or control (it doesn't touch a specific upstream).
         this.handleBouncer(msg);
         return;
+      case 'SETKEY':
+      case 'DELKEY':
+      case 'SHOWKEY':
+      case 'KEYX': {
+        // FiSH (#1607). A client with no FiSH of its own sends `/setkey #chan
+        // key` on as a command it does not know; relayed, that is the key
+        // handed to the network. Lurker holds the keys: run here, answered
+        // to this client. The web app's screens learn of it from the manager.
+        // Above the liveConn() gate: a key is set with the network down too.
+        const parsed = fishCommandArgs(msg.command, msg.params, '');
+        if ('usage' in parsed) {
+          this.notice(parsed.usage);
+          return;
+        }
+        fishCommand(this.userId, this.networkId, parsed.action, parsed.name, parsed.key, (text) =>
+          this.notice(text),
+        );
+        return;
+      }
       case 'CHATHISTORY':
         // Answered locally from the message store — placed here so it works even
         // when the upstream is disconnected (a bouncer's whole point), bypassing
@@ -3423,8 +3457,19 @@ class BouncerSession implements MonitorHolder, ReplyClient {
       // or, for a line too long for the wire on a network with draft/multiline,
       // one per batch, the reassembled text the room sees. ircManager.send takes
       // the same gate (conn.outboundBatches), so the keys name what comes back.
-      const batches = kind === 'message' ? conn.outboundBatches(target, text) : null;
-      const echoes = batches ? batches.map(reassembleMultiline) : chunks;
+      // To a name with a FiSH key (#1607) what comes back is neither: the
+      // text cut to fit its ciphertext, a `+p ` taken off, or the client's own
+      // `+OK` line read.
+      const fishEchoes = ircManager.fishSelfTexts(
+        conn,
+        this.userId,
+        this.networkId,
+        target,
+        kind,
+        isAction ? body : text,
+      );
+      const batches = kind === 'message' && !fishEchoes ? conn.outboundBatches(target, text) : null;
+      const echoes = fishEchoes ?? (batches ? batches.map(reassembleMultiline) : chunks);
       const registered: string[] = [];
       if (!e2e) for (const echo of echoes) registered.push(this.registerEcho(kind, target, echo));
       // Each echo's clock starts when its line has gone, which behind a

@@ -142,6 +142,16 @@
                   class="only-you"
                   title="Sent to you privately. Nobody else in the channel saw it."
                   >(only visible to you)</span
+                ><span
+                  v-if="row.line.fishPlain"
+                  class="only-you"
+                  title="This buffer has a FiSH key, and this line was not encrypted."
+                  >(not encrypted)</span
+                ><span
+                  v-if="row.line.fishFailed"
+                  class="only-you"
+                  title="Encrypted with FiSH, and cut short on the way. It can't be read."
+                  >(could not decrypt)</span
                 ><template v-if="row.line.type === 'action'"
                   ><NickRef :nick="String(row.line.nick ?? '')" />{{ ' ' }}</template
                 ><MessageBody

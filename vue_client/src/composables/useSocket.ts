@@ -28,6 +28,7 @@ import { useCategoriesStore, type Category, type SectionFolds } from '../stores/
 import { useNicklistCollapseStore } from '../stores/nicklistCollapse.js';
 import { useChannelNotifyStore } from '../stores/channelNotify.js';
 import { useE2eChannelsStore } from '../stores/e2eChannels.js';
+import { useFishTargetsStore } from '../stores/fishTargets.js';
 import { useIgnoresStore } from '../stores/ignores.js';
 import { useNickNotesStore } from '../stores/nickNotes.js';
 import { useNickMetadataStore } from '../stores/nickMetadata.js';
@@ -1013,6 +1014,7 @@ function applySnapshot(snapshot: any[], globalIgnores: any[] = []): void {
   nicklistCollapse.applySnapshot(snapshot);
   channelNotify.applySnapshot(snapshot);
   useE2eChannelsStore().applySnapshot(snapshot);
+  useFishTargetsStore().applySnapshot(snapshot);
   ignores.applySnapshot(snapshot, globalIgnores);
   nickNotes.applySnapshot(snapshot);
   useNickMetadataStore().applySnapshot(snapshot);
@@ -1475,6 +1477,10 @@ function handleMessage(raw: string): void {
     channelNotify.applyChange(payload.networkId, payload.target, {
       notifyAlways: !!payload.notifyAlways,
     });
+    return;
+  }
+  if (payload.kind === 'fish-targets-changed') {
+    useFishTargetsStore().applyChange(payload.networkId, payload.targets);
     return;
   }
   if (payload.kind === 'e2e-channels-changed') {

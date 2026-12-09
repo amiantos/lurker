@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
+import { refoldFishKeys } from './fishKeys.js';
 import db from './index.js';
 import { foldTargetWith } from './casemapping.js';
 import type { Casemapping } from './casemapping.js';
@@ -174,5 +175,7 @@ export function refoldNetworkBuffers(
   // just re-read the old value, but this ordering keeps the cache unable to
   // ever run ahead of the database.
   invalidateCasemappingCache(networkId);
+  // FiSH keys are filed by folded name too (#1607).
+  refoldFishKeys(networkId);
   return merges;
 }

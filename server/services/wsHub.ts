@@ -20,6 +20,10 @@ import ircManager, { resolveAwayScope } from './ircManager.js';
 import type { IrcConnection } from './ircConnection.js';
 import { e2eManager } from './e2e/manager.js';
 import { cleartextE2eLeak } from './e2e/rawGuard.js';
+import fishManager from './fish/manager.js';
+import { fishCommand, fishCommandArgs } from './fish/commands.js';
+import { getChannelConfig as getE2eChannelConfig } from '../db/e2e.js';
+import { contextKey, isChannelContext } from './e2e/context.js';
 import { MAX_IMPORT_BYTES } from './e2e/portable.js';
 import settingsService, { cachedSetting, forgetCachedSettings } from './settingsService.js';
 import themesService from './themesService.js';
@@ -406,6 +410,7 @@ const CHANNEL_MODAL_VERBS: Record<
 // account shouldn't make (no PART goes out, since paused accounts hold no
 // connection, but the persisted join intent would still change).
 const PAUSED_BLOCKED_TYPES = new Set([
+  'fish',
   'send',
   'action',
   'notice',
@@ -1993,6 +1998,10 @@ export function mergeBuffersForUser(
     });
   }
 
+  // A FiSH key the gone name had goes to the one that stays, unless that has
+  // its own (#1607).
+  fishManager.rename(userId, networkId, result.from, result.to);
+
   // The watch on the nick that is gone goes with it; the one that stays is
   // watched if it is open now (it may have been closed until this).
   if (result.kind === 'dm') {
@@ -2247,6 +2256,88 @@ export function fanOutIgnoreList(userId: number, networkId: number | null): void
 // import): every tab gets the whole list again, as the snapshot's
 // `e2eChannels` carries it, and replaces its own (#422). The whole list and not
 // the one channel because an import can move any number of them at once.
+// FiSH keys (#1607): one of /setkey, /delkey, /showkey, /keyx, from the `fish`
+// verb or from a raw line (below). The answer is a status line in `issuing`,
+// on every screen, or on the asking one alone.
+function runFishCommand(
+  ws: LurkerWebSocket,
+  userId: number,
+  networkId: number,
+  action: string,
+  name: string,
+  rawKey: unknown,
+  issuing: string,
+): void {
+  fishCommand(userId, networkId, action, name, rawKey, (text, level, onlyAsker) => {
+    const evt = {
+      type: 'e2e',
+      level,
+      networkId,
+      target: issuing,
+      text,
+      time: new Date().toISOString(),
+      self: false,
+    } as unknown as MessageEvent;
+    const frame = { ...decorateMessage(userId, evt), kind: 'irc' };
+    if (onlyAsker) send(ws, frame);
+    else fanOut(userId, frame);
+  });
+}
+
+/**
+ * A raw line that is one of the FiSH commands: `SETKEY #chan secret`. That is
+ * what a client that has not learned them (an app, a tab from before the
+ * update) makes of `/setkey #chan secret`, and sent on it would hand the key
+ * to the IRC server. Run here instead; true when the line was one.
+ */
+function fishCommandFromRaw(
+  ws: LurkerWebSocket,
+  userId: number,
+  networkId: number,
+  line: string,
+  issuingTarget: string | undefined,
+): boolean {
+  const m = /^\s*(SETKEY|DELKEY|SHOWKEY|KEYX)(?:\s+(.*))?$/i.exec(line);
+  if (!m) return false;
+  // Typed in a channel or a DM, a name left out is that buffer's.
+  const here = issuingTarget && !issuingTarget.startsWith(':') ? issuingTarget : '';
+  const words = (m[2] ?? '').trim().split(/\s+/).filter(Boolean);
+  const parsed = fishCommandArgs(m[1]!, words, here);
+  if ('usage' in parsed) {
+    const evt = {
+      type: 'e2e',
+      level: 'warn',
+      networkId,
+      target: issuingTarget ?? `:server:${networkId}`,
+      text: parsed.usage,
+      time: new Date().toISOString(),
+      self: false,
+    } as unknown as MessageEvent;
+    send(ws, { ...decorateMessage(userId, evt), kind: 'irc' });
+    return true;
+  }
+  runFishCommand(
+    ws,
+    userId,
+    networkId,
+    parsed.action,
+    parsed.name,
+    parsed.key,
+    issuingTarget ?? parsed.name,
+  );
+  return true;
+}
+
+// The same for the names with a FiSH key (#1607): `/setkey`, `/delkey`, a key
+// exchange, or a key that followed a rename.
+fishManager.onTargetsChanged((userId, networkId) => {
+  fanOut(userId, {
+    kind: 'fish-targets-changed',
+    networkId,
+    targets: fishManager.targets(userId, networkId),
+  });
+});
+
 e2eManager.onChannelsChanged((userId, networkId) => {
   fanOut(userId, {
     kind: 'e2e-channels-changed',
@@ -3838,6 +3929,17 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
         }
         break;
       }
+      case 'fish': {
+        // FiSH keys (#1607): /setkey, /delkey, /showkey, /keyx. `target` is the
+        // name the key is for; the answer is a status line in `issuingTarget`,
+        // the buffer it was typed in.
+        const networkId = msg.networkId == null ? NaN : Number(msg.networkId);
+        const name = typeof msg.target === 'string' ? msg.target.trim() : '';
+        const issuing = typeof msg.issuingTarget === 'string' ? msg.issuingTarget : name;
+        if (!Number.isFinite(networkId) || networkId <= 0) break;
+        runFishCommand(ws, userId, networkId, String(msg.action), name, msg.key, issuing);
+        break;
+      }
       case 'ctcp': {
         // Outbound CTCP request (/ctcp <nick> <type> [args], /ping <nick>, #263).
         // The cell frames + sends it, echoes locally, and routes the reply back
@@ -3949,6 +4051,19 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
           networkId,
           ...e2eManager.importKeyring(userId, networkId, json),
         });
+        // An import can turn /e2e on for a channel that has a FiSH key. One
+        // scheme a channel (#1607): the key that is here stands.
+        for (const name of fishManager.targets(userId, networkId)) {
+          if (!isChannelContext(name)) continue;
+          if (!e2eManager.isChannelEnabled(userId, networkId, contextKey(name, ''))) continue;
+          e2eManager.setChannelConfig(
+            userId,
+            networkId,
+            name,
+            false,
+            getE2eChannelConfig(userId, networkId, name)?.mode ?? 'normal',
+          );
+        }
         break;
       }
       case 'join':
@@ -4050,6 +4165,17 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
         // raw() scrubs the line with a string replace; a number here threw.
         if (typeof msg.line !== 'string') {
           rejectField(ws, msg, 'line');
+          break;
+        }
+        if (
+          fishCommandFromRaw(
+            ws,
+            userId,
+            msg.networkId as number,
+            msg.line,
+            typeof msg.issuingTarget === 'string' ? msg.issuingTarget : undefined,
+          )
+        ) {
           break;
         }
         {

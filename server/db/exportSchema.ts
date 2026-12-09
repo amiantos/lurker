@@ -947,6 +947,11 @@ export const EXPORT_TABLES = Object.freeze({
     mode: 'skip',
     reason: 'E2E autotrust rules; part of the keyring, exported via /e2e export',
   },
+  fish_keys: {
+    mode: 'skip',
+    encryptedColumns: ['key_enc'],
+    reason: 'FiSH keys; cryptographic secrets, shown to their owner with /showkey',
+  },
   e2e_outgoing_recipients: {
     mode: 'skip',
     reason: 'E2E key-distribution bookkeeping; transient keyring state, exported via /e2e export',

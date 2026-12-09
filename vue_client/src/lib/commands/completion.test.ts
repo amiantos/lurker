@@ -158,7 +158,9 @@ describe('commands as candidates', () => {
   });
 
   it('never lists a hidden command, and still completes inside it', () => {
-    expect(values('/sh')).toEqual(['/shrug']);
+    // /sheep is the hidden one.
+    expect(values('/sh')).toEqual(['/shrug', '/showkey']);
+    expect(values('/she')).toEqual([]);
     expect(values('/sheep sc')).toEqual(['scale']);
   });
 

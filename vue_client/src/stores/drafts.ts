@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
+import { withoutFishKey } from '../lib/commands/fish.js';
 import { defineStore } from 'pinia';
 import { socketSendWithAck } from '../composables/useSocket.js';
 import type { PendingReply } from './replies.js';
@@ -391,7 +392,8 @@ export const useDraftStore = defineStore('drafts', {
         age: number;
       }[] = [];
       for (const [k, ref] of [...pending, ...unconfirmed]) {
-        const body = this.drafts[k] || '';
+        // As sendForBuffer: never with a FiSH key in it.
+        const body = withoutFishKey(this.drafts[k] || '');
         drafts.push({
           networkId: ref.networkId,
           target: ref.target,
@@ -467,7 +469,9 @@ export const useDraftStore = defineStore('drafts', {
       // text by typing time, as if another device had written it. The answer
       // sends whatever was typed meanwhile.
       if (inFlight.has(k)) return;
-      const body = this.drafts[k] || '';
+      // What is typed stays here whole; the copy the server stores and hands to
+      // other devices never has a FiSH key in it (#1607).
+      const body = withoutFishKey(this.drafts[k] || '');
       const reply = replyRef(this.replies[k]);
       const sent = version.get(k) ?? 0;
       const ack = socketSendWithAck(

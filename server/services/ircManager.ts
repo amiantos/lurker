@@ -84,6 +84,9 @@ import { unfavoriteBuffer } from '../db/favoriteBuffers.js';
 import { e2eManager } from './e2e/manager.js';
 import { contextKey, isChannelContext } from './e2e/context.js';
 import { e2eDbg } from './e2e/debug.js';
+import fishManager from './fish/manager.js';
+import type { FishKey } from '../db/fishKeys.js';
+import { splitAction, splitSay } from './messageSplit.js';
 import db from '../db/index.js';
 import { reactionSendTarget } from '../db/reactions.js';
 import { isDccChatTarget, dccChatPeer } from '../../shared/channels.js';
@@ -1066,6 +1069,42 @@ class IrcManager extends EventEmitter {
     // go out with the next send to any channel, as they did before #1149; an
     // E2E send drains them itself, ahead of its own chunks.
     conn.flushE2eRekeys();
+    // FiSH (#1607): to a name with a key the text goes as `+OK` lines, each
+    // its own message, cut so the ciphertext fits a line (it is longer than
+    // the text). No multiline batch: no other FiSH client would read one.
+    // Reply tags still go: FiSH hides what is said, and nothing else. With
+    // echo-message the echo is read back with the same key and adopted as the
+    // row (ircConnection.readFish), so only the other case publishes here.
+    const fish = this.fishOutgoing(conn, userId, networkId, target, text);
+    if (this.refuseUnreadableFishKey(conn, target, fish)) return false;
+    text = fish.text;
+    if (fish.key) {
+      const key = fish.key;
+      const adoptEcho = conn.echoActive();
+      const reply = this.replyFor(conn, userId, networkId, target, opts.replyTo);
+      this.fishChunks(conn, key, 'message', target, text).forEach((chunk, i) => {
+        const first = i === 0 && reply;
+        const row = () =>
+          conn.publish({
+            type: 'message',
+            target,
+            nick: conn.currentNick,
+            text: chunk,
+            kind: 'privmsg',
+            self: true,
+            fish: true,
+            ...(first ? { replyMsgid: reply.msgid } : {}),
+          });
+        conn.say(
+          target,
+          fishManager.encrypt(key, chunk),
+          first ? reply.tags : null,
+          lineHooks(opts.lineHooks, chunk, adoptEcho ? undefined : row),
+          chunk,
+        );
+      });
+      return true;
+    }
     // A compose that is more than one PRIVMSG rides draft/multiline batches
     // where the server supports the cap: several lines, or one line too long
     // for the wire, which goes as concat continuations instead of N independent
@@ -1089,7 +1128,9 @@ class IrcManager extends EventEmitter {
     // Our own copy is a reply only when the tags actually went out; with
     // echo-message the echo says so itself.
     const reply = this.replyFor(conn, userId, networkId, target, opts.replyTo);
-    const batches = conn.outboundBatches(target, text);
+    // No batch to a name with a key, even for a line sent in the clear there:
+    // its row is marked, and a batch's echo is put together elsewhere.
+    const batches = fish.keyed ? null : conn.outboundBatches(target, text);
     if (batches) {
       conn.sendMultiline(
         target,
@@ -1120,9 +1161,9 @@ class IrcManager extends EventEmitter {
           type: 'message',
           target,
           nick: conn.currentNick,
-          text: chunk,
           kind: 'privmsg',
           self: true,
+          ...fish.row(chunk),
           ...(first ? { replyMsgid: reply.msgid } : {}),
         });
       conn.say(
@@ -1133,6 +1174,106 @@ class IrcManager extends EventEmitter {
       );
     });
     return true;
+  }
+
+  // FiSH (#1607), for a line going to `target`: the key to send it under (null:
+  // it goes as it is), the text with a `+p ` escape taken off, whether the
+  // name has a key at all, and `row`: what our own row for a chunk of it says.
+  // That is the chunk, flagged as read; or, with no key in play, marked as in
+  // the clear where there is one. A line that is FiSH's already (a bouncer
+  // client doing its own) goes as it is and is stored as what it says, the way
+  // its echo would be read.
+  // `@#chan` is the channel, to some of it: the channel's key.
+  private fishOutgoing(
+    conn: IrcConnection,
+    userId: number,
+    networkId: number,
+    target: string,
+    text: string,
+  ): {
+    key: FishKey | null;
+    text: string;
+    keyed: boolean;
+    // The name has a key that can't be read: nothing is to go out.
+    unreadable?: true;
+    row: (chunk: string) => {
+      text: string;
+      fish?: true;
+      fishPlain?: true;
+      fishFailed?: true;
+    };
+  } {
+    const name = conn.statusTarget(target)?.channel ?? target;
+    const out = fishManager.outgoing(userId, networkId, name, text);
+    const keyed = !!out.key || fishManager.hasKey(userId, networkId, name);
+    const row = (chunk: string) => {
+      if (out.key) return { text: chunk, fish: true as const };
+      if (!keyed) return { text: chunk };
+      const read = fishManager.incoming(userId, networkId, name, chunk);
+      if (read.kind === 'decrypted') return { text: read.text, fish: true as const };
+      if (read.kind === 'failed') return { text: chunk, fishFailed: true as const };
+      return { text: chunk, fishPlain: true as const };
+    };
+    return { ...out, keyed, row };
+  }
+
+  // Says why nothing went, for a name whose FiSH key can't be read. Sent in the
+  // clear instead, the line would be the one thing the key was set to prevent.
+  private refuseUnreadableFishKey(
+    conn: IrcConnection,
+    target: string,
+    fish: { unreadable?: true },
+  ): boolean {
+    if (!fish.unreadable) return false;
+    conn.publishEphemeral({
+      type: 'e2e',
+      level: 'warn',
+      target,
+      text: `Not sent: the FiSH key for ${target} can’t be read. Set it again with /setkey, or remove it with /delkey.`,
+    });
+    return true;
+  }
+
+  // A text cut so each piece, encrypted, fits one line to `target`.
+  private fishChunks(
+    conn: IrcConnection,
+    key: FishKey,
+    kind: 'message' | 'action' | 'notice',
+    target: string,
+    text: string,
+  ): string[] {
+    const budget = conn.textBudget(
+      kind === 'notice' ? 'NOTICE' : 'PRIVMSG',
+      target,
+      kind === 'action',
+    );
+    const room = Math.max(fishManager.maxPlainBytes(key, budget), 8);
+    return kind === 'action' ? splitAction(text, room) : splitSay(text, room);
+  }
+
+  /**
+   * The text of each self row a line to `target` is published as, when the
+   * name has a FiSH key; null when it has none (the caller's own reckoning
+   * stands). For the bouncer, which names the echoes it owes a client by what
+   * comes back: here that is not what the client sent.
+   */
+  fishSelfTexts(
+    conn: IrcConnection,
+    userId: number,
+    networkId: number,
+    target: string,
+    kind: 'message' | 'action' | 'notice',
+    body: string,
+  ): string[] | null {
+    const fish = this.fishOutgoing(conn, userId, networkId, target, body);
+    if (fish.unreadable) return [];
+    if (!fish.keyed) return null;
+    const chunks = fish.key
+      ? this.fishChunks(conn, fish.key, kind, target, fish.text)
+      : kind === 'action'
+        ? conn.actionChunks(target, fish.text)
+        : conn.sayChunks(kind === 'notice' ? 'NOTICE' : 'PRIVMSG', target, fish.text);
+    return chunks.map((chunk) => fish.row(chunk).text);
   }
 
   // The msgid and tags for a reply to the user's line `messageId` in `target`,
@@ -1213,7 +1354,15 @@ class IrcManager extends EventEmitter {
     // Same echo-adoption gating as send() — see the comment there.
     const adoptEcho = conn.echoActive();
     const reply = this.replyFor(conn, userId, networkId, target, opts.replyTo);
-    const chunks = conn.actionChunks(target, text);
+    // FiSH (#1607): the text inside the CTCP is what is encrypted, as HexChat,
+    // ZNC and KVIrc write a /me.
+    const fish = this.fishOutgoing(conn, userId, networkId, target, text);
+    if (this.refuseUnreadableFishKey(conn, target, fish)) return false;
+    text = fish.text;
+    const key = fish.key;
+    const chunks = key
+      ? this.fishChunks(conn, key, 'action', target, text)
+      : conn.actionChunks(target, text);
     chunks.forEach((chunk, i) => {
       const first = i === 0 && reply;
       const row = () =>
@@ -1221,18 +1370,16 @@ class IrcManager extends EventEmitter {
           type: 'action',
           target,
           nick: conn.currentNick,
-          text: chunk,
           // Shape parity with the adopted echo, which stamps kind:'action'.
           kind: 'action',
           self: true,
+          ...fish.row(chunk),
           ...(first ? { replyMsgid: reply.msgid } : {}),
         });
-      conn.action(
-        target,
-        chunk,
-        first ? reply.tags : null,
-        lineHooks(opts.lineHooks, chunk, adoptEcho ? undefined : row),
-      );
+      const tags = first ? reply.tags : null;
+      const hooks = lineHooks(opts.lineHooks, chunk, adoptEcho ? undefined : row);
+      if (key) conn.action(target, fishManager.encrypt(key, chunk), tags, hooks, chunk);
+      else conn.action(target, chunk, tags, hooks);
     });
     return true;
   }
@@ -1269,7 +1416,13 @@ class IrcManager extends EventEmitter {
     if (!conn) return false;
     if (this.refuseCleartextOnE2eChannel(conn, userId, networkId, target, 'notice')) return true;
     const adoptEcho = conn.echoActive();
-    const chunks = conn.sayChunks('NOTICE', target, text);
+    const fish = this.fishOutgoing(conn, userId, networkId, target, text);
+    if (this.refuseUnreadableFishKey(conn, target, fish)) return false;
+    text = fish.text;
+    const key = fish.key;
+    const chunks = key
+      ? this.fishChunks(conn, key, 'notice', target, text)
+      : conn.sayChunks('NOTICE', target, text);
     for (const chunk of chunks) {
       // To a nick whose buffer it is not to be put in (#1174): the server
       // buffer, saying who it was for. Decided here, once, so a wait in the
@@ -1280,18 +1433,16 @@ class IrcManager extends EventEmitter {
           type: 'notice',
           target: moved?.target ?? target,
           nick: conn.currentNick,
-          text: moved?.text ?? chunk,
           kind: 'notice',
           self: true,
+          ...fish.row(chunk),
+          ...(moved ? { text: moved.text } : {}),
           ...(moved ? { sentTo: moved.sentTo, notable: moved.notable } : {}),
         });
       };
-      conn.notice(
-        target,
-        chunk,
-        lineHooks(opts.lineHooks, chunk, adoptEcho ? undefined : row),
-        moved,
-      );
+      const hooks = lineHooks(opts.lineHooks, chunk, adoptEcho ? undefined : row);
+      if (key) conn.notice(target, fishManager.encrypt(key, chunk), hooks, moved, chunk);
+      else conn.notice(target, chunk, hooks, moved);
     }
     return true;
   }
@@ -1730,6 +1881,8 @@ class IrcManager extends EventEmitter {
         channelNotify: notifyByNetwork.get(networkId) || {},
         // The E2E-enabled channels, so a client can mark them (#422).
         e2eChannels: e2eManager.enabledChannelNames(userId, networkId),
+        // The names with a FiSH key, channels and nicks (#1607).
+        fishTargets: fishManager.targets(userId, networkId),
         ignoredMasks: ignoresByNetwork.get(networkId) || [],
         nickNotes: notesByNetwork.get(networkId) || [],
         // What the user set on other people (#1449); a client lays it over

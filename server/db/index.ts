@@ -1240,6 +1240,26 @@ function migrate() {
     CREATE INDEX IF NOT EXISTS idx_e2e_recipients_handle
       ON e2e_outgoing_recipients(user_id, network_id, handle);
 
+    -- FiSH keys (#1607): one Blowfish key per channel or nick, as the user set
+    -- it (/setkey) or as a DH1080 exchange made it. Keyed by the name on the
+    -- wire, folded by the network's casemapping: a key for a nick needs no
+    -- buffer to exist. key_enc is a secretCrypto envelope (plaintext on a
+    -- self-host with no LURKER_SECRET_KEY). mode_open = 1 while a key made by
+    -- an exchange that named no mode may still follow the peer's first line.
+    CREATE TABLE IF NOT EXISTS fish_keys (
+      user_id INTEGER NOT NULL,
+      network_id INTEGER NOT NULL,
+      target TEXT NOT NULL,
+      target_folded TEXT NOT NULL,
+      key_enc TEXT NOT NULL,
+      mode TEXT NOT NULL CHECK (mode IN ('cbc', 'ecb')),
+      mode_open INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (user_id, network_id, target_folded),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (network_id) REFERENCES networks(id) ON DELETE CASCADE
+    );
+
     -- Configured uploaders (issue #510): a named instance of an upload driver
     -- with its settings filled in. scope 'instance' rows are admin-defined
     -- (secrets held server-side); 'user' rows are a user's own. config_json holds
