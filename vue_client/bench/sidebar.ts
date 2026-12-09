@@ -20,7 +20,17 @@ import { useBuffersStore } from '../src/stores/buffers.js';
 import { usePinsStore } from '../src/stores/pins.js';
 import { useFavoritesStore } from '../src/stores/favorites.js';
 import { useCategoriesStore } from '../src/stores/categories.js';
-import { breath, costOf, dropRules, frame, frameStats, rand, sleep, stats } from './lib.js';
+import {
+  breath,
+  costOf,
+  dropRules,
+  displayPeriod,
+  frame,
+  frameStats,
+  rand,
+  sleep,
+  stats,
+} from './lib.js';
 import { flattenBufferOrder } from '../src/utils/bufferOrder.js';
 import { sidebarSectionOrder } from '../src/utils/sidebarSections.js';
 
@@ -286,10 +296,17 @@ async function run(): Promise<void> {
       log(`report failed: ${String(err)}`);
     }
   };
-  const step = async (name: string, fn: () => Promise<number[]>) => {
+  // The display's period, read before the first frame scenario.
+  let period = 0;
+  // `kind`: the samples are the gaps between frames, or costs in ms.
+  const step = async (
+    name: string,
+    fn: () => Promise<number[]>,
+    kind: 'frames' | 'cost' = 'frames',
+  ) => {
     log(`running ${name}…`);
-    // The probes' samples are costs; the rest are the gaps between frames.
-    scenarios[name] = name.endsWith('(ms)') ? stats(await fn()) : frameStats(await fn());
+    if (kind === 'frames') period ||= report.period = await displayPeriod();
+    scenarios[name] = kind === 'frames' ? frameStats(await fn(), period) : stats(await fn());
     log(`  ${JSON.stringify(scenarios[name])}`);
     await sleep(300);
   };
@@ -417,13 +434,13 @@ async function run(): Promise<void> {
   });
   clearUnread();
   await sleep(200);
-  await step('layoutProbe(ms)', layoutProbe);
+  await step('layoutProbe(ms)', layoutProbe, 'cost');
   // With a third of the list unread: the edge measurement reads every one.
   keys.forEach((key, i) => (buffers.buffers[key].unread = i % 3 === 0 ? 2 : 0));
   await sleep(200);
-  await step('layoutProbe-busy(ms)', layoutProbe);
+  await step('layoutProbe-busy(ms)', layoutProbe, 'cost');
   await step('scroll-busy', () => frames(scrollStep));
-  await step('rawStyleProbe(ms)', rawStyleProbe);
+  await step('rawStyleProbe(ms)', rawStyleProbe, 'cost');
 
   clearUnread();
   await sleep(200);

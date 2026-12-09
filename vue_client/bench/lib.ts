@@ -33,20 +33,31 @@ export function stats(xs: number[]) {
   };
 }
 
-// The times between frames, and how many frames the run went without.
+// The display's period in ms, from a second of frames with nothing going on.
+// The whole stretch over its frames, not a median: Safari and Firefox give
+// whole milliseconds, and 17 for 16.67 hides five frames in a four-second
+// run. An idle page can still go without a frame or two, so a period within
+// 2% of a common rate is taken to be that rate.
+export async function displayPeriod(): Promise<number> {
+  const start = await frame();
+  let last = start;
+  for (let i = 0; i < 60; i++) last = await frame();
+  const mean = (last - start) / 60;
+  const rates = [30, 48, 50, 60, 72, 75, 90, 100, 120, 144, 165, 240, 360].map((hz) => 1000 / hz);
+  const near = rates.reduce((a, b) => (Math.abs(b - mean) < Math.abs(a - mean) ? b : a));
+  return Math.abs(near - mean) / near <= 0.02 ? near : mean;
+}
+
+// The times between frames, and how many frames the run went without, given
+// the display's period.
 // ⚠ `missed` is the number to read for "did it keep up". A frame's callback
 // can run late and the next one on time, with both frames shown: that is two
 // gaps of 30 and 3 where 17 and 17 were due, `over25` counts it, and nothing
-// was dropped. A dropped frame is one fewer callback in the same time.
-export function frameStats(xs: number[]) {
-  const s = stats(xs);
+// was dropped. A dropped frame is one fewer callback in the same time. Good
+// to one frame either way: the run's first or last callback can be a late one.
+export function frameStats(xs: number[], period: number) {
   const total = xs.reduce((a, b) => a + b, 0);
-  // The display's own period, not the median as read: Safari and Firefox
-  // give whole milliseconds, and 17 for 16.67 hides five frames in a run.
-  const rates = [60, 75, 90, 120, 144].map((hz) => 1000 / hz);
-  const near = rates.reduce((a, b) => (Math.abs(b - s.p50) < Math.abs(a - s.p50) ? b : a));
-  const period = Math.abs(near - s.p50) <= 0.6 ? near : s.p50;
-  return { ...s, missed: period > 0 ? Math.max(0, Math.round(total / period) - s.n) : 0 };
+  return { ...stats(xs), missed: Math.max(0, Math.round(total / period) - xs.length) };
 }
 
 // What one store change costs on the main thread: Vue's render and patch
