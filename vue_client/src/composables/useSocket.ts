@@ -5,7 +5,7 @@ import { getActivePinia } from 'pinia';
 import type { Ref } from 'vue';
 import { ref, onMounted, watch, effectScope } from 'vue';
 import { useNetworksStore } from '../stores/networks.js';
-import { useBuffersStore, resetNamesAsked, newestHeldId } from '../stores/buffers.js';
+import { useBuffersStore, resetNamesAsked } from '../stores/buffers.js';
 import { useAuthStore } from '../stores/auth.js';
 import type { AccountRestrictions } from '../../../shared/accountRestrictions.js';
 import { useSettingsStore } from '../stores/settings.js';
@@ -36,7 +36,6 @@ import { useWhoisStore } from '../stores/whois.js';
 import { useBookmarksStore } from '../stores/bookmarks.js';
 import { useReactionsStore } from '../stores/reactions.js';
 import { useRedactionsStore } from '../stores/redactions.js';
-import { useThreadsStore } from '../stores/threads.js';
 import { useDataExportStore } from '../stores/dataExport.js';
 import { useDccStore } from '../stores/dcc.js';
 import { useUploadsStore } from '../stores/uploads.js';
@@ -449,14 +448,10 @@ function applyEvent(event: any): boolean {
       // them here.
       const { news, shown } = take();
       if (!news) break;
-      // A reply joins its thread wherever that's on screen, and its first line's
-      // chip counts it (stores/threads, #1225).
-      const inPanel = !!event.replyTo?.root && useThreadsStore().applyLive(event);
       // A live message is the one case where growth is expected and harmless: it lands at the
       // bottom, where the list's existing stick-to-bottom logic follows it down. Only for a row
-      // that went in — a detached buffer draws it when it reattaches, and primes it then — or
-      // a reply the open thread panel just drew, whatever the buffer's list did with it.
-      if (shown || inPanel) primeEventPreviews([event]);
+      // that went in — a detached buffer draws it when it reattaches, and primes it then.
+      if (shown) primeEventPreviews([event]);
       // Speakers feeds tab-complete and the nick-picker. Our own messages
       // would just clutter our own suggestions, so they don't count as
       // "people who recently spoke here."
@@ -475,7 +470,6 @@ function applyEvent(event: any): boolean {
     }
     case 'notice':
       if (!take().news) break;
-      if (event.replyTo?.root) useThreadsStore().applyLive(event);
       notifyForEvent(event);
       break;
     // For events that carry an id AND mutate buffer state (member list,
@@ -974,15 +968,6 @@ function wirePreviewToggles(): void {
         for (const buf of Object.values(buffers.buffers)) {
           primeEventPreviews(buf.messages, buf.networkId, buf.target);
         }
-        // The open thread panel's lines, which needn't be in the buffer's loaded slice.
-        const view = useThreadsStore().view;
-        if (view) {
-          primeEventPreviews(
-            [...(view.root ? [view.root] : []), ...view.replies],
-            view.networkId,
-            view.target,
-          );
-        }
       },
     );
   });
@@ -1172,18 +1157,7 @@ function handleMessage(raw: string): void {
     useReactionsStore().noteFromEvents(payload.events, payload.networkId);
     useRedactionsStore().noteFromEvents(payload.events, payload.networkId);
     primeEventPreviews(payload.events, payload.networkId, payload.target);
-    // A gap-fill's replies count on their loaded first lines (stores/threads,
-    // #1225): the newest row held BEFORE the fill is the line between a replay
-    // and a reply the live path never saw.
-    const held =
-      payload.mode === 'append' && payload.networkId != null
-        ? useBuffersStore().findByTarget(payload.networkId, payload.target)
-        : null;
-    const heldMax = held ? newestHeldId(held.messages) : 0;
     applyBacklog(payload);
-    if (held && Array.isArray(payload.events)) {
-      useThreadsStore().noteGapFill(payload.events, heldMax);
-    }
     return;
   }
   if (payload.kind === 'history') {
@@ -1496,30 +1470,6 @@ function handleMessage(raw: string): void {
   if (payload.kind === 'reactions-sync') {
     useReactionsStore().applySync(payload);
     useRedactionsStore().applySync(payload);
-    return;
-  }
-  if (payload.kind === 'thread') {
-    // The thread panel's whole slice (stores/threads.ts, #1225). Decorated like
-    // a history page, so its rows seed what a page's would.
-    const rows = [
-      ...(payload.root ? [payload.root] : []),
-      ...(Array.isArray(payload.replies) ? payload.replies : []),
-    ];
-    if (payload.networkId != null) {
-      useBookmarksStore().noteFromEvents(rows, payload.networkId);
-      useReactionsStore().noteFromEvents(rows, payload.networkId);
-      useRedactionsStore().noteFromEvents(rows, payload.networkId);
-      primeEventPreviews(rows, payload.networkId, payload.target);
-    }
-    useThreadsStore().applyThread(payload);
-    return;
-  }
-  if (payload.kind === 'threads') {
-    useThreadsStore().applyList(payload);
-    return;
-  }
-  if (payload.kind === 'threads-changed') {
-    useThreadsStore().applyFollowed(payload.threads);
     return;
   }
   if (payload.kind === 'bookmark-updated') {

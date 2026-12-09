@@ -5,10 +5,10 @@
 //
 // A row is a grid of cells (time, nick, body), so the browser's own copy puts
 // each cell on a line of its own, leaves the nick off every line of an
-// author's run after the first, and takes reactions, previews and thread chips
-// along. So a copy that reaches across cells is written from the rows instead
-// of from the page: every row the selection touches, whole, one per line, as
-// IRC logs write them.
+// author's run after the first, and takes reactions and previews along. So a
+// copy that reaches across cells is written from the rows instead of from the
+// page: every row the selection touches, whole, one per line, as IRC logs
+// write them.
 //
 //   [12:04:05] <alice> what she said
 //   [12:04:07] <@dave> with mode prefixes shown (#1404)
@@ -152,7 +152,7 @@ export interface RowSelection {
 }
 
 // What a row's body holds besides the line's own words.
-const BODY_EXTRAS = '.reply-quote, .attachments, .reaction-row, .thread-chip, .time';
+const BODY_EXTRAS = '.reply-quote, .attachments, .reaction-row, .time';
 
 // Whether the selection is the row's whole text, taken the way a triple-click
 // takes it: from the start of the words on past their end, to wherever the

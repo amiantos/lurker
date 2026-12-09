@@ -217,7 +217,6 @@ export const EXPORT_TABLES = Object.freeze({
         '(bufferMergeDrain.ts), and such rows are not exported',
       unread_after_id: UNREAD_COUNT_SKIPPED,
       unread_count: UNREAD_COUNT_SKIPPED,
-      unread_replies: UNREAD_COUNT_SKIPPED,
       unread_fill_id: UNREAD_COUNT_SKIPPED,
     },
     // The +k channel key gates entry to the channel — same credential class as
@@ -684,14 +683,6 @@ export const EXPORT_TABLES = Object.freeze({
   // removed_at, and would restore every one as a reaction standing again — and
   // a bump would refuse the whole archive to it. What stays behind is only the
   // unreacts in bouncer history from before the move.
-  thread_follows: {
-    mode: 'skip',
-    reason:
-      'a read pointer into messages per reply thread (#1225); a data-only restore has no ' +
-      'messages to point into, and a follow comes back the moment the user posts or is ' +
-      'highlighted in the thread again',
-  },
-
   message_reactions: {
     mode: 'export',
     scope: 'via_network',

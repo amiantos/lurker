@@ -251,11 +251,9 @@ import type { SettingOption } from '../../../shared/settingsRegistry.js';
 import { useConfigStore } from '../stores/config.js';
 import { bufferKey, useBuffersStore, type BufferMessage } from '../stores/buffers.js';
 import { orderByTime } from '../lib/messageOrder.js';
-import { hiddenAsThreadReply } from '../lib/threadHide.js';
 import { useReactionsStore } from '../stores/reactions.js';
 import { useRedactionsStore } from '../stores/redactions.js';
 import { useRepliesStore } from '../stores/replies.js';
-import { requestThreadNav } from '../composables/useThreadNav.js';
 import type { PendingReply } from '../stores/replies.js';
 import {
   NOT_NICK_CHAR,
@@ -3443,9 +3441,9 @@ function randomRoomId(): string {
 // not the store's:
 //   - order is by time (orderByTime): a line fetched after the fact holds a
 //     newer id than the lines shown under it (#1290);
-//   - a line above the /clear marker, one an ignore rule hides, and a reply
-//     that lives in its thread panel (#1225) are in the store and not on
-//     screen, and a command typed at the screen must not land on one.
+//   - a line above the /clear marker and one an ignore rule hides are in
+//     the store and not on screen, and a command typed at the screen must
+//     not land on one.
 // ⚠ A hard hide added to renderRows belongs here too.
 function lastShownLine(
   networkId: number,
@@ -3455,7 +3453,6 @@ function lastShownLine(
   const buf = buffers.findByTarget(networkId, target);
   if (!buf) return undefined;
   const clearedBeforeId = buf.detached ? 0 : buf.clearedBeforeId || 0;
-  const threadsHere = settings.effective('chat.threads') === true && buf.kind === 'channel';
   const isDm = !isChannelTarget(target) && !target.startsWith(':server:');
   const messages = orderByTime(buf.messages);
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -3467,11 +3464,9 @@ function lastShownLine(
     // BufferMessage carries these as extra fields; the list reads them the
     // same way (its ChatMessage cast).
     const row = m as BufferMessage & {
-      replyTo?: { root?: string } | null;
       userhost?: string | null;
       text?: string;
     };
-    if (hiddenAsThreadReply(row, threadsHere)) continue;
     if (!m.self && m.nick) {
       const verdict = ignores.evaluate(networkId, {
         nick: m.nick,
@@ -5177,20 +5172,6 @@ function handleCommand(
       // Close the current buffer. For channels this also PARTs; for DMs it
       // just hides the buffer. Server pseudo-buffers can't be closed.
       return sendOrToast({ type: 'close-buffer', networkId, target }, line);
-    case 'threads':
-    case 'thread': {
-      // Reply threads (#1225): the panel's list for this buffer. A route, so
-      // the shell navigates (useThreadNav). The list works with the setting
-      // off too (the replies then also show inline); the button that opens it
-      // is only offered with it on.
-      const buf = buffers.byKey(bufferKey(networkId, target)) as { id?: number } | null;
-      if (buf?.id == null) {
-        localInfo(networkId, target, '/threads: this buffer has no threads to list.');
-        return true;
-      }
-      requestThreadNav({ kind: 'list', bufferId: buf.id });
-      return true;
-    }
     case 'clear': {
       // /clear            — hide everything currently in the buffer up to now;
       //                     a "cleared at …" divider and an undo affordance

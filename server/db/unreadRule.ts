@@ -47,24 +47,5 @@ export function countableSql(row: string, serverBuffer: string): string {
 export const serverBufferSql = (alias: string) =>
   `(substr(${alias ? `${alias}.` : ''}target, 1, ${SERVER_TARGET_PREFIX.length}) = '${SERVER_TARGET_PREFIX}')`;
 
-/**
- * Whether a countable row is one reply threads hide from the channel
- * (`chat.threads`, #1225): a reply that is not a highlight. A highlighted reply
- * (a rule matched, or it answers one of the user's lines) stays in the channel's
- * count because it is exactly what still pulls the user in.
- */
-export function hiddenReplySql(row: string): string {
-  const c = row ? `${row}.` : '';
-  return `(${c}reply_root_msgid IS NOT NULL AND ${c}matched_rule_id IS NULL AND ${c}reply_to_self = 0)`;
-}
-
 /** The message columns the rule reads: a change to any of them can move a count. */
-export const UNREAD_RULE_COLUMNS = [
-  'buffer_id',
-  'type',
-  'from_ignored',
-  'notable',
-  'reply_root_msgid',
-  'matched_rule_id',
-  'reply_to_self',
-] as const;
+export const UNREAD_RULE_COLUMNS = ['buffer_id', 'type', 'from_ignored', 'notable'] as const;

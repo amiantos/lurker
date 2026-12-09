@@ -7,9 +7,8 @@ import { useSettingsStore } from '../stores/settings.js';
 
 /**
  * Which lines' bodies go through MessageBody (text + inline media + link
- * previews) rather than straight to RenderSegments. The message list and the
- * thread panel (#1225) both ask; one gate, so the two never disagree about
- * which lines unfurl.
+ * previews) rather than straight to RenderSegments. One gate for whoever draws a line, so no two
+ * places disagree about which lines unfurl.
  */
 export function usePreviewBody() {
   const config = useConfigStore();

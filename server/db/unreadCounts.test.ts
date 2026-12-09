@@ -74,21 +74,20 @@ function pointer(target: string): number {
 interface Stored {
   afterId: number;
   count: number | null;
-  replies: number;
   fillId: number | null;
 }
 
 function stored(target: string): Stored {
   return db
     .prepare(
-      `SELECT unread_after_id AS afterId, unread_count AS count, unread_replies AS replies,
+      `SELECT unread_after_id AS afterId, unread_count AS count,
               unread_fill_id AS fillId FROM buffers WHERE id = ?`,
     )
     .get(bufferId(target)) as Stored;
 }
 
 // The slow way: every row past the pointer, judged in JS.
-function truth(target: string, after = pointer(target)): { count: number; replies: number } {
+function truth(target: string, after = pointer(target)): { count: number } {
   const server = target.startsWith(':server:');
   const rows = db
     .prepare(`SELECT * FROM messages WHERE buffer_id = ? AND id > ?`)
@@ -96,20 +95,12 @@ function truth(target: string, after = pointer(target)): { count: number; replie
     type: string;
     from_ignored: number;
     notable: number;
-    reply_root_msgid: string | null;
-    matched_rule_id: number | null;
-    reply_to_self: number;
   }>;
   const types = server ? ['message', 'action', 'notice', 'error'] : ['message', 'action', 'notice'];
   const counted = rows.filter(
     (r) => !r.from_ignored && types.includes(r.type) && (!server || r.notable === 1),
   );
-  return {
-    count: counted.length,
-    replies: counted.filter(
-      (r) => r.reply_root_msgid !== null && r.matched_rule_id === null && !r.reply_to_self,
-    ).length,
-  };
+  return { count: counted.length };
 }
 
 /** The stored count is whole, for the real pointer, and right. */
@@ -120,7 +111,7 @@ function expectExact(target: string): void {
   const want = truth(target);
   expect(unread.readUnreadCount(bufferId(target), pointer(target))).toEqual(want);
   const row = stored(target);
-  expect({ count: row.count, replies: row.replies, fillId: row.fillId }).toEqual({
+  expect({ count: row.count, fillId: row.fillId }).toEqual({
     ...want,
     fillId: null,
   });
@@ -145,20 +136,6 @@ describe('the triggers keep a counted buffer exact', () => {
     expectExact('#a');
   });
 
-  it('counts the replies threads hide, and not a highlighted one', () => {
-    say('#replies');
-    expectExact('#replies');
-    say('#replies', { replyRootMsgid: 'root-1', replyMsgid: 'root-1' });
-    say('#replies', { replyRootMsgid: 'root-1', replyMsgid: 'root-1', matchedRuleId: 7 });
-    say('#replies', { replyRootMsgid: 'root-1', replyMsgid: 'root-1', replyToSelf: true });
-    expect(stored('#replies')).toMatchObject({ count: 4, replies: 1 });
-    expectExact('#replies');
-    expect(messages.countUnread(netId, '#replies', pointer('#replies'))).toBe(4);
-    expect(
-      messages.countUnread(netId, '#replies', pointer('#replies'), { threadsHidden: true }),
-    ).toBe(3);
-  });
-
   it('applies the server buffer rule: errors count, status notices do not', () => {
     const target = `:server:${netId}`;
     say(target, { type: 'notice' });
@@ -168,8 +145,7 @@ describe('the triggers keep a counted buffer exact', () => {
     say(target, { type: 'notice' });
     expect(stored(target).count).toBe(3);
     expectExact(target);
-    // Threads are a channel feature: the server buffer never gives replies up.
-    expect(messages.countUnread(netId, target, pointer(target), { threadsHidden: true })).toBe(3);
+    expect(messages.countUnread(netId, target, pointer(target))).toBe(3);
   });
 
   it('follows rows deleted from under it (retention)', () => {
@@ -193,9 +169,9 @@ describe('the triggers keep a counted buffer exact', () => {
       bufferId('#into'),
       bufferId('#from'),
     );
-    expect(stored('#from')).toMatchObject({ count: 0, replies: 0 });
+    expect(stored('#from')).toMatchObject({ count: 0 });
     // All three arrive unread: #into's own pointer is what they are past.
-    expect(stored('#into')).toMatchObject({ count: 4, replies: 1 });
+    expect(stored('#into')).toMatchObject({ count: 4 });
     expectExact('#from');
     expectExact('#into');
   });
@@ -203,11 +179,12 @@ describe('the triggers keep a counted buffer exact', () => {
   it('follows a row whose standing changes after it is stored', () => {
     const id = say('#flip', { replyRootMsgid: 'r', matchedRuleId: 3 });
     expectExact('#flip');
-    expect(stored('#flip')).toMatchObject({ count: 1, replies: 0 });
+    expect(stored('#flip')).toMatchObject({ count: 1 });
+    // Nothing the rule reads: the count stays.
     db.prepare(`UPDATE messages SET matched_rule_id = NULL WHERE id = ?`).run(id);
-    expect(stored('#flip')).toMatchObject({ count: 1, replies: 1 });
+    expect(stored('#flip')).toMatchObject({ count: 1 });
     db.prepare(`UPDATE messages SET from_ignored = 1 WHERE id = ?`).run(id);
-    expect(stored('#flip')).toMatchObject({ count: 0, replies: 0 });
+    expect(stored('#flip')).toMatchObject({ count: 0 });
     // A redaction rewrites the text and nothing the rule reads.
     db.prepare(`UPDATE messages SET from_ignored = 0, text = NULL WHERE id = ?`).run(id);
     expectExact('#flip');
@@ -220,7 +197,7 @@ describe('the read pointer', () => {
     const last = say('#end');
     expectExact('#end');
     bufferReads.setReadState(userId, netId, '#end', last);
-    expect(stored('#end')).toMatchObject({ afterId: last, count: 0, replies: 0 });
+    expect(stored('#end')).toMatchObject({ afterId: last, count: 0 });
     say('#end');
     expect(stored('#end').count).toBe(1);
     expectExact('#end');
@@ -442,8 +419,8 @@ describe('a soak: random traffic, every buffer checked after every step', () => 
         const row = stored(each);
         if (row.count === null || row.fillId !== null) continue;
         const want = truth(each, row.afterId);
-        if (want.count !== row.count || want.replies !== row.replies) {
-          wrong.push({ step, each, want, got: { count: row.count, replies: row.replies } });
+        if (want.count !== row.count) {
+          wrong.push({ step, each, want, got: { count: row.count } });
         }
       }
       if (wrong.length) break;

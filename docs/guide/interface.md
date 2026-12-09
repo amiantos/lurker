@@ -47,14 +47,6 @@ A tour of the Lurker window and how messages are organized.
   and you can give a reason there. `/delete [reason]` does the same for the last
   thing you said. People on a client that doesn't understand deletion still see
   the line, so the arrow after _message deleted_ shows you what it said too.
-- **Reply threads** (Settings › Chat, experimental, off by default). With it on,
-  replies leave the channel: a line that was replied to shows `╰─ 3 replies 4m`
-  under it, and that opens the thread beside the channel (over it, on a phone)
-  with its own composer. A reply in a thread badges the channel only when it
-  mentions you or answers one of your lines, and the Threads button in the
-  header shows how many threads hold one; the chip turns accent when a thread
-  you're in has replies you haven't seen. The Threads button, or `/threads`,
-  lists the channel's threads.
 - Saved messages and user notes.
 - **Dimmed messages** at the foot of a buffer: yours, still to send. Lurker
   spaces out a long paste or a burst so the server doesn't drop the connection

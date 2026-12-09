@@ -12,7 +12,6 @@ import { useNetworksStore } from '../stores/networks.js';
 import { useBuffersStore } from '../stores/buffers.js';
 import { useRecentBuffersStore } from '../stores/recentBuffers.js';
 import { useRedactionsStore } from '../stores/redactions.js';
-import { useSettingsStore } from '../stores/settings.js';
 import { socketSend } from '../composables/useSocket.js';
 import MessageInput from './MessageInput.vue';
 
@@ -135,18 +134,6 @@ describe('/delete', () => {
     await run(el, '/delete');
     expect(sentRedacts()).toEqual([]);
     expect(lastLocal()).toContain('nothing of yours');
-  });
-
-  it('skips your reply that lives in a thread panel', async () => {
-    seed([
-      line(1, 'me', 'in the channel', { msgid: 'm1' }),
-      line(2, 'me', 'in a thread', { msgid: 'm2', replyTo: { root: 'r0' } }),
-    ]);
-    Object.assign(useBuffersStore().buffers[KEY]!, { kind: 'channel' });
-    useSettingsStore().values['chat.threads'] = true;
-    const el = await composer();
-    await run(el, '/delete');
-    expect(sentRedacts()).toEqual([{ type: 'redact', messageId: 1 }]);
   });
 
   it('says so when the network cannot delete', async () => {

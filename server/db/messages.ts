@@ -29,22 +29,8 @@ import {
   isServerTarget,
 } from './unreadRule.js';
 import { readUnreadCount } from './unreadCounts.js';
-import {
-  REPLY_EXCERPT_MAX,
-  REPLY_LINE_TYPES_SQL,
-  THREAD_MAX_REPLIES,
-} from '../../shared/replies.js';
-import type {
-  BufferThread,
-  DraftReply,
-  DraftReplyRef,
-  ReplyContext,
-  ReplyParent,
-  ThreadStats,
-} from '../../shared/replies.js';
-
-export { THREAD_MAX_REPLIES };
-export type { BufferThread };
+import { REPLY_EXCERPT_MAX, REPLY_LINE_TYPES_SQL } from '../../shared/replies.js';
+import type { DraftReply, DraftReplyRef, ReplyContext, ReplyParent } from '../../shared/replies.js';
 
 // Buffer identity is buffers.id as of schema 17: every predicate in this file
 // filters on `buffer_id`, and `target` is written at insert as an observation
@@ -90,9 +76,6 @@ interface MessageRow {
   // JSON object from the computed `reply_parent` column (REPLY_COL), NULL when
   // the msgid names no line we hold. Absent — not null — on reads without it.
   reply_parent?: string | null;
-  // JSON object from the computed `thread` column (THREAD_COL): the replies in
-  // the thread this line starts, NULL when none. Absent on reads without it.
-  thread?: string | null;
   // 0/1 from the computed `bookmarked` column — see BOOKMARKED_COL. Optional
   // because it exists only on the SELECTs that ask for it.
   bookmarked?: number;
@@ -152,10 +135,6 @@ export interface MessageEvent {
   // The stamp, not replyTo.parent — the parent can be gone or late, the stamp
   // is what every count and feed read.
   replyToSelf?: true;
-  // Replies in the thread this line starts (#1225, THREAD_COL): how many and
-  // when the newest arrived. Absent when none, like `bookmarked`, and on reads
-  // that don't count them — the timeline reads do, as for `replyTo`.
-  thread?: ThreadStats;
   // The line was deleted (#1013): `text` is null and this says when, by whom
   // and why. Absent on every other line, like `bookmarked`.
   redaction?: Redaction;
@@ -449,44 +428,10 @@ export const REPLY_COL = (alias: string) => `CASE WHEN ${alias}.reply_msgid IS N
     ORDER BY p.id DESC LIMIT 1
   ) END AS reply_parent`;
 
-// The thread a line started (#1225): how many replies name it as root
-// (reply_root_msgid), at any depth, and when the newest came — what the client
-// draws as "3 replies · 4m" under the line and opens the thread from. Replies
-// from someone ignored don't count (they mustn't be able to bump a counter on
-// your line). Only a chat line with a msgid that isn't itself a reply can
-// start a thread (replyRootFor roots at the top), so every other row costs the
-// CASE; a candidate costs one range on the reply-only partial index —
-// INDEXED BY because nothing runs ANALYZE. NULL, not an empty object, when
-// there are none, so rowToEvent can leave the field absent.
-//
-// ⚠ Timeline reads only, for the reason REPLY_COL gives: on a sorted read it
-// would run per candidate row.
-const THREAD_COL = (alias: string) => `CASE
-    WHEN ${alias}.msgid IS NULL OR ${alias}.reply_root_msgid IS NOT NULL
-      OR ${alias}.type NOT IN ${REPLY_LINE_TYPES_SQL} THEN NULL
-    ELSE (
-      SELECT json_object('replies', count(*), 'lastReplyTime', max(t.time))
-        FROM messages t INDEXED BY idx_messages_reply_root
-       WHERE t.buffer_id = ${alias}.buffer_id AND t.reply_root_msgid = ${alias}.msgid
-         AND t.from_ignored = 0
-      HAVING count(*) > 0
-    ) END AS thread`;
-
 // Everything a timeline read carries beside the row itself: the reader's
-// bookmark, the reactions on it, the line it answers, and the thread it starts.
+// bookmark, the reactions on it and the line it answers.
 const TIMELINE_COLS = (alias: string) =>
-  `${BOOKMARKED_COL(alias)}, ${REACTIONS_COL(alias)}, ${REPLY_COL(alias)}, ${THREAD_COL(alias)}`;
-
-function parseThreadCol(raw: string | null | undefined): ThreadStats | null {
-  if (!raw) return null;
-  try {
-    const t = JSON.parse(raw) as { replies: number; lastReplyTime: string | null };
-    if (!t.replies || !t.lastReplyTime) return null;
-    return { replies: t.replies, lastReplyTime: t.lastReplyTime };
-  } catch (_) {
-    return null;
-  }
-}
+  `${BOOKMARKED_COL(alias)}, ${REACTIONS_COL(alias)}, ${REPLY_COL(alias)}`;
 
 // The reply context for a row read with REPLY_COL. Only on reads that resolved
 // it (`reply_parent` present): a reply read without it would otherwise claim its
@@ -658,10 +603,6 @@ function rowToEvent(row: MessageRow): MessageEvent {
   if (row.reply_to_self === 1) event.replyToSelf = true;
   const replyTo = replyContextOf(row);
   if (replyTo) event.replyTo = replyTo;
-  // And the thread it starts (THREAD_COL): only the column may say so.
-  delete event.thread;
-  const thread = parseThreadCol(row.thread);
-  if (thread) event.thread = thread;
   // And whether it was deleted (#1013): the columns, never a stray key.
   delete event.redaction;
   const redaction = redactionOf(row);
@@ -1113,95 +1054,6 @@ export function listMessagesAround(
     hasMoreOlder: hasOlderThanById(bufferId, oldestId),
     hasMoreNewer: hasNewerThanById(bufferId, newestId),
   };
-}
-
-// ─── Reply threads (#1225) ──────────────────────────────────────────────────
-
-// A thread is read whole — the panel shows it top to bottom — so
-// THREAD_MAX_REPLIES (shared/replies.ts) only bounds the frame: past it the
-// NEWEST replies ship (what's being said now, and what the read pointer waits
-// on) and `truncated` says so. Far beyond any conversation; a bridge that
-// replies to everything can still get there.
-
-// Most threads one `threads` read lists for a buffer, newest activity first.
-export const THREADS_LIST_MAX = 50;
-
-const threadRootStmt = db.prepare(`
-  SELECT m.*, ${TIMELINE_COLS('m')} FROM messages m
-   WHERE m.network_id = (SELECT network_id FROM buffers WHERE id = ?)
-     AND m.msgid = ? AND +m.buffer_id = ? AND m.type IN ${REPLY_LINE_TYPES_SQL}
-   ORDER BY m.id DESC LIMIT 1
-`);
-
-// INDEXED BY: the reply-only partial index holds the thread in id order, and
-// nothing runs ANALYZE, so the planner could otherwise walk the buffer.
-const threadRepliesStmt = db.prepare(`
-  SELECT m.*, ${TIMELINE_COLS('m')} FROM messages m INDEXED BY idx_messages_reply_root
-   WHERE m.buffer_id = ? AND m.reply_root_msgid = ?
-   ORDER BY m.id DESC LIMIT ?
-`);
-
-/**
- * A reply thread in one buffer: the line that started it (found by msgid, the
- * newest copy, as REPLY_COL finds a parent) and every reply naming it as root,
- * oldest first (the newest `limit` of them), with the timeline columns. `root`
- * is null when we don't hold that line — retention took it, or it predates our
- * history — and the replies still come back. The caller owns the ownership
- * check on `bufferId`.
- */
-export function listThread(
-  bufferId: number,
-  rootMsgid: string,
-  limit = THREAD_MAX_REPLIES,
-): { root: MessageEvent | null; replies: MessageEvent[]; truncated: boolean } {
-  const rootRow = threadRootStmt.get(bufferId, rootMsgid, bufferId) as MessageRow | undefined;
-  const rows = threadRepliesStmt.all(bufferId, rootMsgid, limit + 1) as MessageRow[];
-  const truncated = rows.length > limit;
-  if (truncated) rows.length = limit;
-  return {
-    root: rootRow ? rowToEvent(rootRow) : null,
-    replies: rows.map(rowToEvent).toReversed(),
-    truncated,
-  };
-}
-
-// One pass over the buffer's replies, grouped by thread. The partial index
-// orders them (buffer, root), so each group is one run; the sort is over
-// threads, not lines. Replies from someone ignored don't count, as in
-// THREAD_COL. A thread whose every reply is ignored drops out.
-const bufferThreadsStmt = db.prepare(`
-  SELECT m.reply_root_msgid AS rootMsgid, count(*) AS replies,
-         max(m.id) AS lastReplyId, max(m.time) AS lastReplyTime
-    FROM messages m INDEXED BY idx_messages_reply_root
-   WHERE m.buffer_id = ? AND m.reply_root_msgid IS NOT NULL AND m.from_ignored = 0
-   GROUP BY m.reply_root_msgid
-   ORDER BY lastReplyId DESC
-   LIMIT ?
-`);
-
-// The root's excerpt: REPLY_PARENT_JSON's lookup, with the buffer scope the
-// reply quote applies. Not a line from someone ignored.
-const threadRootExcerptStmt = db.prepare(`
-  SELECT ${REPLY_PARENT_JSON} AS parent FROM messages p
-   WHERE p.network_id = (SELECT network_id FROM buffers WHERE id = ?)
-     AND p.msgid = ? AND +p.buffer_id = ? AND ${REPLY_PARENT_WHERE}
-   ORDER BY p.id DESC LIMIT 1
-`);
-
-/** The threads in a buffer, newest activity first: for the panel's list. */
-export function listBufferThreads(bufferId: number, limit = THREADS_LIST_MAX): BufferThread[] {
-  const rows = bufferThreadsStmt.all(bufferId, limit) as Array<{
-    rootMsgid: string;
-    replies: number;
-    lastReplyId: number;
-    lastReplyTime: string;
-  }>;
-  return rows.map((r) => {
-    const root = threadRootExcerptStmt.get(bufferId, r.rootMsgid, bufferId) as
-      | { parent: string }
-      | undefined;
-    return { ...r, root: root ? parseReplyParent(root.parent) : null };
-  });
 }
 
 // Cheap edge-exists probes for the around/before/after handlers. Using a
@@ -2232,17 +2084,6 @@ export function typeCountsForUnread(target: string, type: string): boolean {
 // only in the countable type set and whether the notability filter applies. Kept
 // as one body so the LIMIT-guard invariant (a bad cap must not become SQLite's
 // unbounded `LIMIT -1`) lives in exactly one place.
-// With reply threads on (`chat.threads`, #1225) a reply lives in its thread, not
-// the channel, so it counts toward the channel's badge only when it is a
-// highlight — a mention, or an answer to one of the user's lines — which is
-// exactly what still pulls the user in. The highlight count is unchanged, so
-// highlights never exceed unread.
-const THREADS_HIDDEN_SQL = `AND (reply_root_msgid IS NULL OR ${HIGHLIGHTED_SQL('messages')})`;
-
-export interface UnreadCountOptions {
-  threadsHidden?: boolean;
-}
-
 function countUnreadRows(
   networkId: number,
   target: string,
@@ -2250,7 +2091,6 @@ function countUnreadRows(
   typesSql: string,
   notableOnly: boolean,
   cap: number,
-  threadsHidden = false,
 ): number {
   const bufferId = resolveBufferIdByNetwork(networkId, target);
   if (bufferId === undefined) return 0;
@@ -2264,7 +2104,6 @@ function countUnreadRows(
              AND type IN ${typesSql}
              ${notableOnly ? 'AND notable = 1' : ''}
              AND from_ignored = 0
-             ${threadsHidden ? THREADS_HIDDEN_SQL : ''}
            ORDER BY id DESC
            LIMIT ?
          )`,
@@ -2278,37 +2117,22 @@ export function countNewer(
   target: string,
   afterId: number,
   cap = UNREAD_COUNT_CAP,
-  opts: UnreadCountOptions = {},
 ): number {
-  return countUnreadRows(
-    networkId,
-    target,
-    afterId,
-    COUNTABLE_TYPES_SQL,
-    false,
-    cap,
-    !!opts.threadsHidden,
-  );
+  return countUnreadRows(networkId, target, afterId, COUNTABLE_TYPES_SQL, false, cap);
 }
 
 // A buffer's unread count past `afterId`: the stored count when there is one
 // for that pointer (exact, however large), else the capped walk above while
-// the fill builds it (readUnreadCount queues that). With reply threads on, the
-// stored count gives up the replies the channel hides; the walk filters them.
-export function countUnread(
-  networkId: number,
-  target: string,
-  afterId: number,
-  opts: UnreadCountOptions = {},
-): number {
+// the fill builds it (readUnreadCount queues that).
+export function countUnread(networkId: number, target: string, afterId: number): number {
   const bufferId = resolveBufferIdByNetwork(networkId, target);
   if (bufferId === undefined) return 0;
   const server = isServerTarget(target);
   const stored = readUnreadCount(bufferId, afterId || 0);
-  if (stored) return stored.count - (!server && opts.threadsHidden ? stored.replies : 0);
+  if (stored) return stored.count;
   return server
     ? countServerBufferUnread(networkId, target, afterId)
-    : countNewer(networkId, target, afterId, undefined, opts);
+    : countNewer(networkId, target, afterId);
 }
 
 // Unread count for a `:server:` pseudo-buffer (#470). Differs from countNewer in

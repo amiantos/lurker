@@ -74,7 +74,6 @@ import { REDACTION_CAP } from '../../shared/redaction.js';
 import { addReaction, findReactionParent, removeReaction } from '../db/reactions.js';
 import { isValidReactionValue } from '../../shared/reactions.js';
 import { REPLY_LINE_TYPES, replyMsgidFromTags } from '../../shared/replies.js';
-import { noteThreadReply } from '../db/threadFollows.js';
 import type { ReplyContext } from '../../shared/replies.js';
 import { evaluateIgnores } from '../../shared/ignoreMatch.js';
 import * as chanlistDb from '../db/chanlist.js';
@@ -2070,7 +2069,8 @@ export class IrcConnection {
         const parent =
           bufferId === undefined ? null : findReplyParent(this.network.id, bufferId, replyMsgid);
         replyToSelf = !!parent?.self && !event.self;
-        // The top of its thread, for the thread panel (see db/index.ts).
+        // The line at the top of the chain of replies (see db/index.ts):
+        // retention keeps a reply with what it answers by it.
         replyRootMsgid = replyRootFor(this.network.id, bufferId, replyMsgid);
         replyTo = { msgid: replyMsgid, parent, root: replyRootMsgid };
       }
@@ -2141,29 +2141,6 @@ export class IrcConnection {
       if (replyTo) enriched.replyTo = replyTo;
       if (replyToSelf) enriched.replyToSelf = true;
       enriched.fromIgnored = fromIgnored;
-      // A reply can put its thread on the user's followed list (they posted,
-      // or were highlighted, or it's their thread), or change one already on
-      // it — flag it so wsHub sends every client the new list (#1225). Someone
-      // ignored never does. Only while the user keeps replies in threads, and
-      // only in a channel: with the setting off nothing reads a follow, and a
-      // pointer nothing moves would sit unread for as long as the lines last.
-      if (
-        replyRootMsgid &&
-        !fromIgnored &&
-        !isDmTargetName(event.target as string) &&
-        cachedSetting(this.network.user_id, 'chat.threads') === true
-      ) {
-        try {
-          const changed = noteThreadReply(this.network.user_id, bufferId, replyRootMsgid, {
-            id: Number(id),
-            self: !!event.self,
-            highlighted: matchedRuleId != null || replyToSelf,
-          });
-          if (changed) enriched.threadsChanged = true;
-        } catch (e) {
-          console.warn('[threads] follow-on-insert failed:', (e as Error)?.message || e);
-        }
-      }
     }
 
     this.onEvent(enriched);

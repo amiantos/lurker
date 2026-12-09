@@ -34,8 +34,6 @@ const routes: RouteRecordRaw[] = [
   // strip and browser history but can be turned off.) `/buffer/:id/members` is
   // the mobile member list (#200) — its own entry, so the platform back gesture
   // walks members → buffer → list one step at a time.
-  // `/buffer/:id/thread/:root` and `/buffer/:id/threads` (#1225) are a reply
-  // thread and the buffer's thread list, the same way.
   //
   // THREE RECORDS, not one record with aliases. An alias must declare the same
   // params as the record it aliases, so aliasing `/buffer/:id` onto `/` is
@@ -62,21 +60,14 @@ const routes: RouteRecordRaw[] = [
     component: chatShell,
     meta: { requiresAuth: true },
   },
-  // A reply thread in the buffer (#1225): `:root` is the msgid of the line
-  // that started it — a thread is named by that, not a row id, because we may
-  // not hold the line. The buffer stays the active one, as for members; the
-  // shell puts the thread panel up (useThreadRoute).
+  // Reply threads were removed in 2.9.0; a saved link to one opens its buffer.
   {
     path: '/buffer/:id/thread/:root',
-    name: 'buffer-thread',
-    component: chatShell,
-    meta: { requiresAuth: true },
+    redirect: (to) => ({ name: 'buffer', params: { id: to.params.id } }),
   },
   {
     path: '/buffer/:id/threads',
-    name: 'buffer-threads',
-    component: chatShell,
-    meta: { requiresAuth: true },
+    redirect: (to) => ({ name: 'buffer', params: { id: to.params.id } }),
   },
   {
     path: '/settings/:category?',

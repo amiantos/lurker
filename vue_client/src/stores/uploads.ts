@@ -236,11 +236,7 @@ export const useUploadsStore = defineStore('uploads', {
     async upload(
       file: File | Blob,
       filename: string | null = null,
-      // `insert: false` hands the URL back to the caller alone rather than to
-      // every composer listening (onInsertUrl): the thread panel's composer
-      // puts it in its own reply, not in the channel's draft. An avatar is
-      // never inserted.
-      { avatar = false, insert = !avatar }: { avatar?: boolean; insert?: boolean } = {},
+      { avatar = false }: { avatar?: boolean } = {},
     ) {
       // An account held off the uploaders (shared/accountRestrictions.ts). The
       // composer and status bar hide their buttons; this is the gate for every
@@ -287,7 +283,8 @@ export const useUploadsStore = defineStore('uploads', {
                 onSent: () => onProgress(100),
               })
             : await apiMultipart('/api/uploads', fd, { onProgress });
-        if (insert) emitInsert(result.url);
+        // An avatar's URL is the editor's, never a composer's.
+        if (!avatar) emitInsert(result.url);
         // Prepend the new row optimistically without a refetch. Prefer a remote
         // thumbnail URL the server returned (node edition stores thumbs on the
         // CDN); otherwise, for images, fall back to the local BLOB-serving route

@@ -7,9 +7,9 @@
 // The buffers store asks when a live line lands in the buffer being read: the
 // divider follows the tail unless there's a boundary on screen to keep. Only
 // the list can say whether there is one. A row past the read pointer can be
-// hidden there — an ignored sender, a reply the thread panel holds, a filtered
-// join — and a boundary with nothing visible under it isn't one: kept, it
-// lands over the next line that is visible, the user's own included.
+// hidden there — an ignored sender, a filtered join — and a boundary with
+// nothing visible under it isn't one: kept, it lands over the next line that
+// is visible, the user's own included.
 //
 // No answer (null) is not "no divider": opening a buffer clears it, and so does
 // the list unmounting (Settings, the mobile list or members screen), and the

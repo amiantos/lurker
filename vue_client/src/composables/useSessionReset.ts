@@ -21,7 +21,6 @@ import { useCategoriesStore } from '../stores/categories.js';
 import { useNetworkPresetsStore } from '../stores/networkPresets.js';
 import { useSheepStore } from '../stores/sheep.js';
 import { useAvatarSetsStore } from '../stores/avatarSets.js';
-import { useThreadsStore } from '../stores/threads.js';
 import { resetSocket } from './useSocket.js';
 import { useMergeBuffersStore } from '../stores/mergeBuffers.js';
 import { useFishTargetsStore } from '../stores/fishTargets.js';
@@ -77,9 +76,6 @@ export function resetSession(): void {
   // Uploaded avatar sets are the account's too; the bundled set's manifest
   // isn't, but refetching it is one cached request.
   useAvatarSetsStore().$reset();
-  // The followed reply threads (root excerpts included) and any open panel are
-  // the account's (#1225).
-  useThreadsStore().$reset();
   resetPresence();
   resetScrollState();
   // The event summaries the last account had opened (#1525).

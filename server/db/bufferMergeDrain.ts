@@ -161,8 +161,7 @@ const drainedListeners = new Set<(survivorId: number) => void>();
 /**
  * Be told when a buffer's merged history has all arrived. What was computed
  * from the buffer's rows while they were arriving (a count above a read
- * pointer further back than the first chunk, the followed threads) can be
- * served again then. Called after the last chunk's commit, never for a merge
+ * pointer further back than the first chunk) can be served again then. Called after the last chunk's commit, never for a merge
  * that fit in one. Returns the unsubscribe.
  */
 export function onMergeDrained(cb: (survivorId: number) => void): () => void {

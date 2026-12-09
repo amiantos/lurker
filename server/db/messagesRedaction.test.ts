@@ -197,28 +197,4 @@ describe('redactMessage', () => {
     expect(reactions.findReactionParent(network.id, line.bufferId, line.msgid)).toBeNull();
     expect(reactions.reactionSendTarget(user.id, line.id)).toBeNull();
   });
-
-  it('marks a deleted thread root as deleted in the buffer’s thread list', () => {
-    const { network } = seed();
-    const root = say(network.id, '#c', 'bob', 'thread starts here');
-    // The connection roots a reply before insert (replyRootFor); here by hand.
-    say(network.id, '#c', 'carol', 'bob: and continues', {
-      replyMsgid: root.msgid,
-      replyRootMsgid: root.msgid,
-    });
-    expect(messages.listBufferThreads(root.bufferId)[0]?.root).toMatchObject({
-      text: 'thread starts here',
-    });
-    messages.redactMessage({
-      networkId: network.id,
-      bufferId: root.bufferId,
-      msgid: root.msgid,
-      by: 'bob',
-      time: T,
-    });
-    expect(messages.listBufferThreads(root.bufferId)[0]?.root).toMatchObject({
-      text: '',
-      redacted: true,
-    });
-  });
 });

@@ -27,7 +27,6 @@ let bufferReads: typeof import('./bufferReads.js');
 let pinned: typeof import('./pinnedBuffers.js');
 let drafts: typeof import('./drafts.js');
 let reactions: typeof import('./reactions.js');
-let threads: typeof import('./threadFollows.js');
 let createNetwork: typeof import('./networks.js').createNetwork;
 let userId: number;
 let networkId: number;
@@ -86,7 +85,6 @@ beforeAll(async () => {
   pinned = await import('./pinnedBuffers.js');
   drafts = await import('./drafts.js');
   reactions = await import('./reactions.js');
-  threads = await import('./threadFollows.js');
   userId = createUser('drain-alice').id;
   networkId = createNetwork(userId, {
     name: 'libera',
@@ -414,8 +412,8 @@ describe('merges that meet a drain in progress', () => {
 });
 
 describe('a write that names a line not yet moved', () => {
-  // The oldest line of the absorbed buffer, with a msgid, a reply under it
-  // and the user following that thread: all of it older than the first chunk.
+  // The oldest line of the absorbed buffer, with a msgid and a reply under
+  // it: all of it older than the first chunk.
   function mergeWithOldThread(): { survivor: number; absorbed: number; root: number; to: string } {
     const { from, to } = pair();
     seedMany(from, 1);
@@ -440,7 +438,6 @@ describe('a write that names a line not yet moved', () => {
     seedMany(to, 12);
     const survivor = buffers.getBuffer(userId, networkId, from)!.id;
     const absorbed = buffers.getBuffer(userId, networkId, to)!.id;
-    threads.followThread(userId, absorbed, `root-${to}`, 0);
     renameBuffer(userId, networkId, from, to, CHUNK);
     expect(idsIn(absorbed)).toContain(root);
     return { survivor, absorbed, root, to };
@@ -470,20 +467,6 @@ describe('a write that names a line not yet moved', () => {
     // A reply to the reply roots where its parent does, not at the parent.
     expect(messages.replyRootFor(networkId, survivor, `reply-${to}`)).toBe(`root-${to}`);
     expect(messages.replySendMsgid(userId, networkId, to, root)).toBe(`root-${to}`);
-  });
-
-  it('a followed thread is not forgotten while its replies are on their way', () => {
-    const { survivor, to } = mergeWithOldThread();
-    // The list the merge's own follow-up builds: the thread has no reply in
-    // the survivor yet, which is how a thread retention took looks.
-    expect(threads.listFollowedThreads(userId).map((t) => t.rootMsgid)).not.toContain(`root-${to}`);
-    drain.drainMergesNow(CHUNK);
-    expect(
-      threads
-        .listFollowedThreads(userId)
-        .filter((t) => t.rootMsgid === `root-${to}`)
-        .map((t) => t.bufferId),
-    ).toEqual([survivor]);
   });
 
   it('a second rename mid-drain renames the draining row with the buffer', () => {

@@ -448,17 +448,9 @@
               :message="row.m"
               :interactive="row.m.type !== 'notice' && !row.m.e2e"
               @measured="repinAfterPreviewGrowth(true)"
-            /><!-- The thread this line started (#1225), with reply threads on: its
-                 replies are kept out of the list above, and this is the way in.
-                 --><ThreadChip
-              v-if="threadsHere && row.m?.thread && row.m.msgid"
-              :count="row.m.thread.replies"
-              :last-reply-time="row.m.thread.lastReplyTime"
-              :unread="threads.unreadFor(buffer?.id ?? -1, row.m.msgid)"
-              @open="openThreadAt(row.m)"
             /><!-- A deleted line's words, opened (#1593). Last in the body, under
-                 everything that sits beside the placeholder (the compact time, the
-                 thread chip), and a chain of its own. --><span
+                 everything that sits beside the placeholder (the compact
+                 time), and a chain of its own. --><span
               v-if="row.m?.revealedText != null"
               class="deleted-words"
               ><RenderSegments
@@ -527,13 +519,8 @@ import {
 import type { RenderSegment } from '../utils/nickColor.js';
 import ReplyQuote from './ReplyQuote.vue';
 import { ROWS_IN_USE } from './MessageRow.vue';
-import ThreadChip from './ThreadChip.vue';
-import { useThreadsStore } from '../stores/threads.js';
-import { requestThreadNav } from '../composables/useThreadNav.js';
-import { hiddenAsThreadReply } from '../lib/threadHide.js';
 import { parseUserHost } from '../utils/userhost.js';
 import { prefixOf, statusAudience } from '../utils/memberPrefix.js';
-import type { ThreadStats } from '../../../shared/replies.js';
 import {
   formatTimestamp,
   formatDuration,
@@ -662,10 +649,6 @@ interface ChatMessage {
   // IRCv3 reply (#993): the line this one answers, as the server resolved it by
   // msgid within the buffer — see shared/replies.ts.
   replyTo?: ReplyContext;
-  // The thread this line started (#1225): how many replies, and when the
-  // newest came. Kept live by stores/threads.applyLive. A thread is named by
-  // its first line's msgid.
-  thread?: ThreadStats;
   // The line was deleted (#1013): the server blanked its text and this says
   // who and when. On rows read back; a live deletion rides the redactions
   // store, which renderRows asks.
@@ -755,13 +738,6 @@ const actionItalic = computed(() => !!settings.effective('look.action.italic'));
 // on a message opens the action menu instead (onMessageRowClick). No bar on a
 // device with no hover either (barsOn), where a tap opens the menu regardless.
 const hoverActions = computed(() => !!settings.effective('look.message.hover_actions'));
-// Reply threads (#1225): in a channel with the setting on, replies stay out of
-// this list and open in the thread panel; a line that started one wears a
-// ThreadChip. A DM keeps every line.
-const threads = useThreadsStore();
-const threadsHere = computed(
-  () => settings.effective('chat.threads') === true && buffer.value?.kind === 'channel',
-);
 // The message whose action menu is open — set when a tap (touch) or, with the
 // hover bar toggled off, a click (desktop) opens it (onMessageRowClick). Gives
 // the row a `selected` background so users with no hover can see which message
@@ -1413,16 +1389,6 @@ const actionContext: MessageContext = {
   },
   onReply: (msg) => {
     if (!msg.nick) return;
-    // Reply threads on (#1225): the answer belongs in the thread, so Reply
-    // opens it with the caret in its composer — a line already in a thread
-    // (one stored before roots were tracked, shown inline) opens that thread,
-    // any other line starts its own. Only a line a reply tag can name; the
-    // rest keep the channel's Reply.
-    if (threadsHere.value && replyable(msg) && msg.msgid && buffer.value?.id != null) {
-      const root = (msg as ChatMessage).replyTo?.root;
-      threads.replyFromChannel(buffer.value.id, root ?? String(msg.msgid));
-      return;
-    }
     // A line with a msgid gets a real reply (#993): pending in the status bar,
     // sent with the next line. Either way the composer addresses them — that's
     // what a client without replies sees, and the reply line hides it for us.
@@ -2087,12 +2053,6 @@ const renderRows = computed((): RenderRow[] => {
         }) || replyToSelf;
     }
 
-    // Reply threads (#1225): a reply lives in its thread panel, not here. Only
-    // a row that names its root — one stored before roots were tracked still
-    // shows inline, with its quote. A hidden row stays in the store for jumps
-    // and bookmarks; the scroll watcher opens its thread when one lands on it.
-    if (hiddenAsThreadReply(m, threadsHere.value)) continue;
-
     // Parsed once and reused by the smart filter and the presence dividers
     // below — this is a string parse on every surviving row, so it should
     // happen exactly once.
@@ -2373,8 +2333,8 @@ watch(
 
 // Tell the buffers store whether the unread divider is on screen
 // (lib/unreadDivider): a live line keeps a boundary only when it is, and one
-// past the read pointer can be hidden here (an ignored sender, a thread reply,
-// a filtered join) with nothing visible under it. Unmounted, the list says
+// past the read pointer can be hidden here (an ignored sender, a filtered
+// join) with nothing visible under it. Unmounted, the list says
 // nothing, and the store goes back to its own rule.
 const drawsUnreadDivider = computed(() => renderRows.value.some((r) => r.divider === 'unread'));
 watch(
@@ -2636,13 +2596,6 @@ function onDocumentCopy(e: ClipboardEvent): void {
   e.preventDefault();
 }
 
-// The `╰─ N replies` under a line that started a thread (#1225).
-function openThreadAt(m: ChatMessage | undefined): void {
-  const buf = buffer.value;
-  if (!m?.msgid || !buf || buf.id == null) return;
-  requestThreadNav({ kind: 'thread', bufferId: buf.id, rootMsgid: String(m.msgid) });
-}
-
 // A jump landing on an event a summary folded (#1430): open that run, so the
 // line has a row to scroll to. False when no folded run holds the id.
 function openFoldedRun(id: number | string): boolean {
@@ -2651,24 +2604,6 @@ function openFoldedRun(id: number | string): boolean {
   );
   if (!run?.rows) return false;
   openRun(run.rows);
-  return true;
-}
-
-// A jump landing on a reply this list hides (reply threads on): open its
-// thread on that reply instead of scrolling to a row that isn't drawn. Asked
-// only once the row has failed to appear, so a reply shown inline (a
-// highlight) is simply scrolled to. False when the id is unknown here.
-function openHiddenReply(id: number | string): boolean {
-  const buf = buffer.value;
-  if (!threadsHere.value || !buf || buf.id == null) return false;
-  const m = messages.value.find((x) => x.id === Number(id)) as ChatMessage | undefined;
-  if (!m || !hiddenAsThreadReply(m, true)) return false;
-  requestThreadNav({
-    kind: 'thread',
-    bufferId: buf.id,
-    rootMsgid: String(m.replyTo!.root),
-    focusId: Number(id),
-  });
   return true;
 }
 
@@ -2898,9 +2833,7 @@ function maybeBumpNewBelow() {
       type: tail.type,
       isDm: !isChannelTarget(tail.target) && !tail.target.startsWith(':server:'),
     });
-  // Nor a reply the list keeps in its thread (#1225): nothing new is below.
-  const tailThreaded = !!tail && hiddenAsThreadReply(tail, threadsHere.value);
-  if (!tailIgnored && !tailThreaded && tail?.id != null) bumpNewBelow();
+  if (!tailIgnored && tail?.id != null) bumpNewBelow();
 }
 
 // Re-pin the viewport so the row with `anchorId` keeps its on-screen position
@@ -3057,7 +2990,7 @@ watch(previewRevision, () => void repinAfterPreviewGrowth());
 // route, so opening it destroys this component and the watcher, and the remount never sees the
 // flip. It now lives in useSocket, which outlives navigation — see `wirePreviewToggles`.
 
-// Which lines unfurl: the thread panel asks the same gate (usePreviewBody).
+// Which lines unfurl (usePreviewBody).
 const { previewBody } = usePreviewBody();
 
 // Watch the messages array shape so we can react to:
@@ -3557,14 +3490,11 @@ watch(
       if (!el) return;
       const target = el.querySelector(`[data-msg-id="${id}"]`);
       if (!target) {
-        // The slice may have landed since: a reply hidden by threads has no
-        // row to find, and never will.
         // Folded into a summary: open it and look again once it has drawn.
         if (openFoldedRun(id)) {
           requestAnimationFrame(tryScroll);
           return;
         }
-        if (openHiddenReply(id)) return;
         if (attempts++ < SCROLL_RETRY_FRAMES) requestAnimationFrame(tryScroll);
         return;
       }

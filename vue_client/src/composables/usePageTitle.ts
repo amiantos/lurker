@@ -23,8 +23,8 @@ import { pageTitle } from '../lib/pageTitle.js';
 //
 // Otherwise NOT activeKey: it lingers on the last-opened buffer while the user
 // sits on Settings or the phone's member list (see useViewedBuffer), and a title naming a
-// buffer that isn't on screen would be wrong. The members and thread routes
-// carry the same `:id` and so keep their buffer's title.
+// buffer that isn't on screen would be wrong. The members route
+// carries the same `:id` and so keeps its buffer's title.
 //
 // Reactive on the stores as well as the route, so a cold-start deep link picks
 // its title up when the snapshot lands, and a renamed network or a DM whose
