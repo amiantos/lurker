@@ -77,6 +77,8 @@ each preview has a JPEG of its own to decode.
   (`buffers.activate`).
 - `append`: one line of text into a full buffer with the reader at the bottom.
   `append-scrolled-up` is the same from the middle of the history.
+- `hover-row`: the pointer going from one row to the next, which moves the
+  hover bar.
 - `burst-20`: twenty lines in one turn.
 - `preview-lands`: a preview arriving for a line already drawn (`previews=1`
   only). One landing per sample, from the answer being let go to the row

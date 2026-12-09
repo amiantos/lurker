@@ -16,6 +16,12 @@ import { useNetworksStore } from '../stores/networks.js';
 import { useSettingsStore } from '../stores/settings.js';
 import { useRelayBotsStore } from '../stores/relayBots.js';
 
+// A desktop: the hover bar is drawn for the row under the pointer.
+vi.mock('../composables/useViewport.js', async () => {
+  const { ref } = await import('vue');
+  const state = { isMobile: ref(false), canHover: ref(true) };
+  return { useViewport: () => state };
+});
 vi.mock('../composables/useSocket.js', () => ({
   socketSend: vi.fn<() => boolean>(() => true),
   socketSendWithAck: vi.fn<() => null>(() => null),
@@ -143,5 +149,39 @@ describe('MessageList: what a change re-renders', () => {
     const seen = await settle();
     expect(seen).toContain(2);
     expect(seen).not.toContain(1);
+  });
+
+  // The hover bar (#1639): one, on the row in use, where every row had one.
+  const bars = () =>
+    [...host!.querySelectorAll('.row-actions')].map((bar) =>
+      Number((bar.closest('[data-msg-id]') as HTMLElement).dataset.msgId),
+    );
+  const pointAt = (id: number) =>
+    host!
+      .querySelector(`[data-msg-id="${id}"]`)!
+      .dispatchEvent(new Event('pointermove', { bubbles: true }));
+
+  it('draws a hover bar for the row under the pointer and no other', async () => {
+    expect(bars()).toEqual([]);
+    pointAt(2);
+    expect(await settle()).toEqual([2]);
+    expect(bars()).toEqual([2]);
+
+    // On to another row: those two rows draw, and nothing else does.
+    pointAt(4);
+    expect((await settle()).toSorted()).toEqual([2, 4]);
+    expect(bars()).toEqual([4]);
+
+    host!.querySelector('.message-list')!.dispatchEvent(new Event('pointerleave'));
+    expect(await settle()).toEqual([4]);
+    expect(bars()).toEqual([]);
+  });
+
+  it('draws no hover bar with the setting off', async () => {
+    useSettingsStore().values['look.message.hover_actions'] = false;
+    await settle();
+    pointAt(2);
+    await settle();
+    expect(bars()).toEqual([]);
   });
 });

@@ -10,6 +10,10 @@
     :class="{ compact: compactMode, avatars: showAvatars, 'nick-max': nickColumnMax > 0 }"
     @scroll="onScroll"
     @wheel="onWheel"
+    @pointermove.passive="onListPointer"
+    @pointerleave="onListPointerLeave"
+    @focusin="onListFocus"
+    @focusout="onListFocus"
   >
     <!-- No "loading older…" notice. It would appear/disappear above the
          user's view during a history fetch, shifting scrollTop and either
@@ -125,7 +129,7 @@
           >
         </span>
       </div>
-      <MessageRow v-else v-slot="{ row }" :row="entry">
+      <MessageRow v-else v-slot="{ row, active }" :row="entry" :id="entry.m?.id">
         <div
           class="line"
           :class="rowClass(row)"
@@ -449,7 +453,7 @@
             /></span>
           </span>
           <div
-            v-if="hoverActions && eligibleForActions(row.m)"
+            v-if="active && eligibleForActions(row.m)"
             class="row-actions"
             role="group"
             aria-label="Message actions"
@@ -483,7 +487,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
+import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount, provide } from 'vue';
 import type { CSSProperties, ComponentPublicInstance, ComputedRef } from 'vue';
 import { useNetworksStore, type AwayState } from '../stores/networks.js';
 import { useBuffersStore, type BufferMember } from '../stores/buffers.js';
@@ -507,6 +511,7 @@ import {
 } from '../composables/useScrollState.js';
 import type { RenderSegment } from '../utils/nickColor.js';
 import ReplyQuote from './ReplyQuote.vue';
+import { ROWS_IN_USE } from './MessageRow.vue';
 import ThreadChip from './ThreadChip.vue';
 import { useThreadsStore } from '../stores/threads.js';
 import { requestThreadNav } from '../composables/useThreadNav.js';
@@ -891,10 +896,20 @@ function scheduleAfterDraw() {
   });
 }
 // The floors are written to the list's own `style`: not news.
+// Nor is a hover bar coming or going, which changes no cell's width and
+// happens with every row the pointer crosses.
+function isBarNode(node: Node) {
+  return (
+    node.nodeType === Node.COMMENT_NODE || (node as Element).classList?.contains('row-actions')
+  );
+}
 function onListMutation(records: MutationRecord[]) {
-  if (records.some((r) => r.type !== 'attributes' || r.target !== scroller.value)) {
-    scheduleAfterDraw();
-  }
+  const news = (r: MutationRecord) =>
+    r.type === 'attributes'
+      ? r.target !== scroller.value
+      : r.type !== 'childList' ||
+        ![...r.addedNodes, ...r.removedNodes].every((node) => isBarNode(node));
+  if (records.some(news)) scheduleAfterDraw();
 }
 onMounted(() => {
   if (typeof MutationObserver === 'undefined' || !scroller.value) return;
@@ -1459,6 +1474,66 @@ function runAction(key: MessageActionKey, m: ChatMessage | undefined | null): vo
   if (!m) return;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   messageActions.run(key, m as any, actionContext);
+}
+
+// The hover bar is drawn for the row in use and no other (#1639). Every row
+// used to carry one, hidden: half of what a buffer cost to open. Two rows can
+// be in use at once: the one under the pointer, and the one the keyboard's
+// focus is in, so a bar being tabbed through stays while the pointer wanders.
+// MessageRow turns the two ids into each row's `active`.
+const hoverRowId = ref<number | null>(null);
+const focusRowId = ref<number | null>(null);
+provide(ROWS_IN_USE, { hover: hoverRowId, focus: focusRowId });
+const barsOn = computed(() => canHover.value && hoverActions.value);
+watch(barsOn, (on) => {
+  if (on) return;
+  hoverRowId.value = null;
+  focusRowId.value = null;
+});
+function rowIdAt(target: EventTarget | null): number | null {
+  const row = target instanceof Element ? target.closest('.line[data-msg-id]') : null;
+  if (!row || row.parentElement !== scroller.value) return null;
+  const id = Number((row as HTMLElement).dataset.msgId);
+  return Number.isFinite(id) ? id : null;
+}
+// Where the pointer last was, for when the list moves under it.
+let pointerX = -1;
+let pointerY = -1;
+function onListPointer(e: PointerEvent) {
+  if (!barsOn.value || e.pointerType === 'touch') return;
+  pointerX = e.clientX;
+  pointerY = e.clientY;
+  const id = rowIdAt(e.target);
+  if (id !== hoverRowId.value) hoverRowId.value = id;
+}
+function onListPointerLeave() {
+  pointerX = pointerY = -1;
+  hoverRowId.value = null;
+}
+// A line arriving, or a scroll by wheel or key, moves the rows with the
+// pointer still. No pointer event says so; ask what is under it now.
+let hoverFrame = 0;
+function hoverAfterScroll() {
+  if (hoverRowId.value == null || pointerX < 0 || hoverFrame) return;
+  hoverFrame = requestAnimationFrame(() => {
+    hoverFrame = 0;
+    if (pointerX < 0 || !barsOn.value) return;
+    const id = rowIdAt(document.elementFromPoint(pointerX, pointerY));
+    if (id !== hoverRowId.value) hoverRowId.value = id;
+  });
+}
+onBeforeUnmount(() => {
+  if (hoverFrame) cancelAnimationFrame(hoverFrame);
+});
+// The keyboard's focus alone: a click on a link focuses it too, and its row's
+// bar would stay up after the pointer left.
+function onListFocus() {
+  const at = document.activeElement;
+  const id =
+    barsOn.value && at && scroller.value?.contains(at) && at.matches(':focus-visible')
+      ? rowIdAt(at)
+      : null;
+  if (id !== focusRowId.value) focusRowId.value = id;
 }
 
 // Click/tap → message action menu (#392). The entry point whenever the hover
@@ -2708,6 +2783,7 @@ let lastClientHeight = 0;
 function onScroll() {
   const el = scroller.value;
   if (!el) return;
+  hoverAfterScroll();
   const ch = el.clientHeight;
   if (ch !== lastClientHeight) {
     lastClientHeight = ch;
@@ -3561,12 +3637,12 @@ watch(
    toolbar — same card treatment as the toast stack (bg + border + drop
    shadow) — anchored to the top-right of the line, floating just above it so
    the bar barely overlaps the top edge instead of covering the message text.
-   Desktop only: the build wraps every `:hover` rule in `@media (hover: hover)`
-   (#115), so on touch this reveal simply doesn't exist — the bar never shows
-   and the old sticky-:hover two-tap never fires. When the bar is hidden (touch,
-   or toggled off on desktop), the same actions are reached by clicking/tapping a
-   message — see onMessageRowClick; right-click stays the native browser menu.
-   The bar can also be turned off via look.message.hover_actions. */
+   Only the row in use has one at all (see hoverRowId in the script):
+   nothing here hides or reveals it. Desktop only: a device with no hover
+   draws none. Where there is no bar (touch, or toggled off on desktop with
+   look.message.hover_actions), the same actions are reached by
+   clicking/tapping a message — see onMessageRowClick; right-click stays the
+   native browser menu. */
 .row-actions {
   position: absolute;
   /* Sit the bar fully above the row, then nudge down a few px so its bottom
@@ -3583,20 +3659,7 @@ watch(
   border-radius: var(--radius-sm);
   box-shadow: var(--shadow-popover);
   padding: var(--space-1);
-  opacity: 0;
-  pointer-events: none;
   z-index: var(--z-base);
-}
-/* Keyboard a11y reveal stays unconditional so focus-within works everywhere.
-   The hover reveal below is authored plain; the build gates it behind
-   `@media (hover: hover)` (#115) so it never fires on touch. */
-.row-actions:focus-within {
-  opacity: 1;
-  pointer-events: auto;
-}
-.line:hover .row-actions {
-  opacity: 1;
-  pointer-events: auto;
 }
 .row-action {
   background: none;
