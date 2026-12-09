@@ -359,6 +359,7 @@ import type { Network } from '../stores/networks.js';
 import { useBuffersStore, type Buffer } from '../stores/buffers.js';
 import { connectionToggleFailed } from '../composables/useNetworkActions.js';
 import { SYSTEM_KEY } from '../lib/virtualBuffers.js';
+import { useRecentBuffersStore } from '../stores/recentBuffers.js';
 import { useSocket } from '../composables/useSocket.js';
 import ConnectionBanner from '../components/ConnectionBanner.vue';
 import { canDisconnect, useNetworksStore } from '../stores/networks.js';
@@ -765,7 +766,12 @@ watch(
       // from it (#1527); the system buffer otherwise.
       const left = networks.leftKey ? buffers.byKey(networks.leftKey) : null;
       if (left) buffers.activate(left.networkId, left.target);
-      else buffers.activate(null, SYSTEM_KEY);
+      else {
+        // Not a visit: without this the system buffer leads the quick switcher
+        // after the first click away from it (#1634).
+        useRecentBuffersStore().landOn(SYSTEM_KEY);
+        buffers.activate(null, SYSTEM_KEY);
+      }
     }
   },
   { immediate: true },

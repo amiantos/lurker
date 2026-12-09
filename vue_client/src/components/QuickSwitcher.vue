@@ -54,7 +54,7 @@ import { useNickColors } from '../composables/useNickColors.js';
 import { flattenBufferOrder, bufferSortKey } from '../utils/bufferOrder.js';
 import { matchSwitcherRows, smartSortRows } from '../utils/switcherSort.js';
 import { isChannelTarget } from '../../../shared/channels.js';
-import { VIRTUAL_BUFFERS, isVirtualKey } from '../lib/virtualBuffers.js';
+import { VIRTUAL_BUFFERS } from '../lib/virtualBuffers.js';
 import { isImeKey, useImeSafeInput } from '../composables/useImeSafeInput.js';
 import { XIcon } from '@lucide/vue';
 
@@ -169,10 +169,6 @@ const rows = computed<Row[]>(() => {
   const sort = (list: Row[]) =>
     smartSortRows(list, {
       recencyRank: (key) => {
-        // A virtual buffer is never a recent one here (#1634): the system
-        // buffer is where a page load starts, so it would otherwise lead the
-        // list, above the pinned and unread rows, after the first click away.
-        if (isVirtualKey(key)) return Infinity;
         const i = ranks.indexOf(key);
         return i === -1 ? Infinity : i;
       },

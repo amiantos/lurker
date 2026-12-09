@@ -14,6 +14,9 @@
 // for the virtual panes.
 export interface RecentBuffers {
   keys: string[]; // most-recent first
+  // A buffer the app opened by itself (the system buffer on page load), which
+  // is not a visit: see markLanding.
+  landing: string | null;
 }
 
 // Cap the retained recency trail. The switcher reads only the first few
@@ -23,7 +26,7 @@ export interface RecentBuffers {
 export const MAX_RECENT = 50;
 
 export function createRecentBuffers(): RecentBuffers {
-  return { keys: [] };
+  return { keys: [], landing: null };
 }
 
 // Record a visit to `key`: move it to the front (deduping any earlier mention),
@@ -31,12 +34,24 @@ export function createRecentBuffers(): RecentBuffers {
 // re-visiting the key already at the front is a no-op so a flush:'sync' watcher
 // firing on an unrelated activeKey settle doesn't churn the list.
 export function recordRecent(r: RecentBuffers, key: string): boolean {
+  if (key === r.landing) return false;
+  r.landing = null;
   if (r.keys[0] === key) return false;
   const existing = r.keys.indexOf(key);
   if (existing !== -1) r.keys.splice(existing, 1);
   r.keys.unshift(key);
   if (r.keys.length > MAX_RECENT) r.keys.length = MAX_RECENT;
   return true;
+}
+
+// Say that the app is about to open `key` by itself, with nobody having picked
+// it (#1634). Being put there is not a visit, so it is not recorded, or the
+// system buffer every page load starts on would lead the switcher after the
+// first click away. It holds until another buffer is recorded: coming back to
+// `key` after that is a visit like any other. Set before the activation, so it
+// doesn't matter whether the activeKey watcher or its seed sees the key first.
+export function markLanding(r: RecentBuffers, key: string): void {
+  r.landing = key;
 }
 
 // Recency rank of `key`: 0 = most recent, higher = older, Infinity = unvisited

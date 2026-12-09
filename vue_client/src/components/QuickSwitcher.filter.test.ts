@@ -141,9 +141,12 @@ describe('QuickSwitcher selection', () => {
 
   const selectedRow = (wrapper: VueWrapper) => wrapper.find('li.row.active .target').text();
 
-  it('keeps a visited system buffer below unread rows, with the read server rows', async () => {
-    // The page opens on the system buffer, so it is always a recent one.
-    useRecentBuffersStore().record(':system:');
+  it('does not list the system buffer as recent when the app opened it by itself', async () => {
+    // What a page load does: the system buffer opens, then the user clicks away.
+    const recent = useRecentBuffersStore();
+    recent.landOn(':system:');
+    recent.record(':system:');
+    recent.record('2::#debian');
     useBuffersStore().buffers['1::#soju'].unread = 2;
     const { wrapper } = await open('');
     expect(wrapper.findAll('li.row .target').map((n) => n.text())).toEqual([
@@ -154,6 +157,17 @@ describe('QuickSwitcher selection', () => {
       '#libreoffice',
       '#senpai',
     ]);
+  });
+
+  it('lists the system buffer first once the user has gone back to it', async () => {
+    const recent = useRecentBuffersStore();
+    recent.landOn(':system:');
+    recent.record(':system:');
+    recent.record('1::#soju');
+    recent.record(':system:');
+    recent.record('2::#debian');
+    const { wrapper } = await open('');
+    expect(selectedRow(wrapper)).toBe('[system]');
   });
 
   it('opens the system buffer with no network id', async () => {
