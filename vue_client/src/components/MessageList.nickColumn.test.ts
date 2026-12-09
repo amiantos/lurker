@@ -172,6 +172,21 @@ describe('MessageList — the nick column', () => {
     expect(floor(w)).toBe('95px');
   });
 
+  it('follows the bottom down when a name widens the column with no row drawn', async () => {
+    open('#chan', 9, [line('bob')]);
+    const w = (wrapper = mount(MessageList, { attachTo: document.body }));
+    await w.vm.$nextTick();
+    await w.vm.$nextTick();
+    const el = w.find('.message-list').element as HTMLElement;
+    Object.defineProperty(el, 'scrollHeight', { get: () => 900, configurable: true });
+
+    // A display name lands: the cell's text changes, and the lines rewrap.
+    tracks = '60px 140px';
+    (w.find('.prefix-text').element as HTMLElement).textContent = 'Robert the Long';
+    await vi.waitFor(() => expect(floor(w)).toBe('140px'));
+    expect(el.scrollTop).toBe(900);
+  });
+
   it('raises nothing while the list has no widths', async () => {
     // A list that is not laid out has no widths.
     tracks = '0px 0px';

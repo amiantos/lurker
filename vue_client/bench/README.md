@@ -90,7 +90,8 @@ Each cost has three rows. `script` is the change to `nextTick`. The list
 measures its time and nick columns after it draws, which makes the browser
 lay the rows out inside that time, so `of-which-layout` is the part of
 `script` spent in those reads (one mean for the run) and `layout` is only
-what was still left to do after.
+what was still left to do after. The list looks at its columns once more a frame
+later, off this clock; the frame scenarios hold that.
 
 `layout=modern` and `avatars=1` pick the other layout, and
 `set=key:value|key:value` any other setting. `drop` and `inject` work as on

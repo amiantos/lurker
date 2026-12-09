@@ -830,8 +830,9 @@ function markClippedNicks() {
 }
 
 function afterDraw() {
-  measureColumns();
+  const raised = measureColumns();
   markClippedNicks();
+  return raised;
 }
 
 // Raise the floors to what the rows need. A row's time cell fills its
@@ -845,7 +846,7 @@ function afterDraw() {
 // takes about 2ms to answer that for each row, and a buffer has 500.
 function measureColumns() {
   const el = scroller.value;
-  if (!el || compactMode.value) return;
+  if (!el || compactMode.value) return false;
   const cs = getComputedStyle(el);
   const font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
   if (font !== nickColumnFont) {
@@ -869,7 +870,9 @@ function measureColumns() {
   // Any difference at all: the floors are all that lines the rows up.
   if (nickFloor > nickColumnFloor || timeFloor > timeColumnFloor) {
     setColumnFloors(nickFloor, timeFloor);
+    return true;
   }
+  return false;
 }
 
 // A nick's cell can change width with no row drawn: a display name or a
@@ -881,15 +884,28 @@ function scheduleAfterDraw() {
   if (nickColumnFrame) return;
   nickColumnFrame = requestAnimationFrame(() => {
     nickColumnFrame = 0;
-    afterDraw();
+    // Wider columns rewrap the lines, and no draw is on its way to follow
+    // the bottom down as one does for a new line.
+    const el = scroller.value;
+    if (afterDraw() && el && stickToBottom.value) el.scrollTop = el.scrollHeight;
   });
+}
+// The floors are written to the list's own `style`: not news.
+function onListMutation(records: MutationRecord[]) {
+  if (records.some((r) => r.type !== 'attributes' || r.target !== scroller.value)) {
+    scheduleAfterDraw();
+  }
 }
 onMounted(() => {
   if (typeof MutationObserver === 'undefined' || !scroller.value) return;
-  nickColumnObserver = new MutationObserver(scheduleAfterDraw);
+  nickColumnObserver = new MutationObserver(onListMutation);
+  // `class` and `style` too: a name can turn bold or italic with its text
+  // unchanged.
   nickColumnObserver.observe(scroller.value, {
     childList: true,
     characterData: true,
+    attributes: true,
+    attributeFilter: ['class', 'style'],
     subtree: true,
   });
 });
