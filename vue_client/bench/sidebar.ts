@@ -8,7 +8,7 @@
 // served from (tools/bench-serve.py), printing them on the page too.
 //
 // Query: ?nets=6&rows=60&label=safari&variant=base|nohas&secs=4, and
-// ?static=1, ?probe=switch[&only=raw], ?drop=a|b, ?inject=<css>: see README.md.
+// ?static=1, ?probe=switch[&only=raw], ?probe=scans, ?drop=a|b, ?inject=<css>: see README.md.
 
 import { createApp, nextTick } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
@@ -20,6 +20,8 @@ import { useBuffersStore } from '../src/stores/buffers.js';
 import { usePinsStore } from '../src/stores/pins.js';
 import { useFavoritesStore } from '../src/stores/favorites.js';
 import { useCategoriesStore } from '../src/stores/categories.js';
+import { flattenBufferOrder } from '../src/utils/bufferOrder.js';
+import { sidebarSectionOrder } from '../src/utils/sidebarSections.js';
 
 const q = new URLSearchParams(location.search);
 const num = (name: string, fallback: number, min: number) => {
@@ -49,6 +51,14 @@ window.addEventListener('unhandledrejection', (e) =>
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const frame = () => new Promise<number>((r) => requestAnimationFrame(r));
+// A turn of the event loop with no frame and no timer: a window out of sight
+// gets no frames, and its timers come as rarely as once a minute.
+const breath = () =>
+  new Promise<void>((r) => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => r();
+    channel.port2.postMessage(0);
+  });
 
 function stats(xs: number[]) {
   const s = [...xs].sort((a, b) => a - b);
@@ -397,6 +407,71 @@ async function run(): Promise<void> {
     // not in these numbers; `switching` in the full run has its frames.
     await probe('store-near', (i) => (networks.activeKey = near[i % near.length]));
     await probe('store-far', () => (networks.activeKey = keys[rand(keys.length)]));
+    return finish();
+  }
+
+  // ?probe=scans: the other walks over every buffer, outside the list, in
+  // microseconds per call. Called bare: a caller inside a computed also pays
+  // Vue for tracking each buffer it reads.
+  if (q.get('probe') === 'scans') {
+    const time = async (name: string, op: (i: number) => unknown) => {
+      // Enough calls for a batch to span 20ms, where the clock has only
+      // millisecond steps. Sizing it warms the call up too.
+      let calls = 1;
+      for (;;) {
+        const t0 = performance.now();
+        for (let i = 0; i < calls; i++) op(i);
+        if (performance.now() - t0 >= 20 || calls >= 1 << 20) break;
+        calls *= 2;
+      }
+      const samples: number[] = [];
+      for (let batch = 0; batch < 15; batch++) {
+        const t0 = performance.now();
+        for (let i = 0; i < calls; i++) op(i);
+        samples.push(((performance.now() - t0) * 1000) / calls);
+        await breath();
+      }
+      scenarios[`${name}(us)`] = stats(samples);
+      log(`${name} x${calls} ${JSON.stringify(scenarios[`${name}(us)`])}`);
+    };
+    const pins = usePinsStore();
+    const anyBuf = () => buffers.buffers[keys[rand(keys.length)]];
+    // The app badge and the highlight chip: one highlight lands, the total is read.
+    await time('totalHighlights', () => {
+      anyBuf().highlighted += 1;
+      return buffers.totalHighlights;
+    });
+    // A channel's highlight: a DM's leaves this total as it was, unread.
+    const channels = keys.filter((key) => key.includes('::#'));
+    await time('channelHighlights', (i) => {
+      buffers.buffers[channels[i % channels.length]].highlighted += 1;
+      return buffers.channelHighlights;
+    });
+    // A step of keyboard navigation, and the quick switcher's list.
+    await time('flattenBufferOrder', () =>
+      flattenBufferOrder({
+        networks: networks.networks,
+        buffers,
+        pins,
+        favorites: sidebarSectionOrder(),
+      }),
+    );
+    // Threads, the page title and the route resolve a buffer by its id.
+    await time('byId', () => buffers.byId(1 + rand(nextId - 1)));
+    // A name in the server's spelling, then in another case: the second
+    // falls back to a walk. The names are picked before the clock starts.
+    const names = keys.map((key) => {
+      const { networkId, target } = buffers.buffers[key];
+      return { networkId, target, upper: target.toUpperCase() };
+    });
+    await time('findByTarget-exact', (i) => {
+      const n = names[i % names.length];
+      return buffers.findByTarget(n.networkId, n.target);
+    });
+    await time('findByTarget-folded', (i) => {
+      const n = names[i % names.length];
+      return buffers.findByTarget(n.networkId, n.upper);
+    });
     return finish();
   }
 

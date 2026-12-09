@@ -49,3 +49,13 @@ follows a change is not in these numbers. `?drop=a|b` deletes
 every rule whose selector holds one of the strings, and `?inject=<css>` adds a
 stylesheet after the app's. Dropping rules until a cost goes, then injecting
 them back a declaration at a time, is how the kebab's fade was found.
+
+## Walks over every buffer, outside the list
+
+`?probe=scans` times the other code that reads every buffer: the two highlight
+totals (the app badge and the Activity bell), `flattenBufferOrder` (keyboard
+navigation and the quick switcher), a buffer looked up by id, and `findByTarget`
+with the name as stored and in another case. Microseconds per call, called
+bare: a caller inside a computed also pays Vue for tracking what it reads.
+Keep the window in view: a browser slows a page it is not showing, and the
+rest of the bench waits on frames and timers that a hidden page barely gets.
