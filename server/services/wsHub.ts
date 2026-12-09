@@ -4773,6 +4773,30 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
         });
         break;
       }
+      // The experimental reply threads were removed in 2.9.0. A tab left open
+      // across the upgrade may still ask: answered empty, in the shapes it
+      // knows, so its panel is not left waiting; a read pointer is dropped.
+      case 'thread':
+        send(ws, {
+          kind: 'thread',
+          bufferId: typeof msg.bufferId === 'number' ? msg.bufferId : null,
+          rootMsgid: typeof msg.rootMsgid === 'string' ? msg.rootMsgid : null,
+          token: msg.token ?? null,
+          root: null,
+          replies: [],
+          truncated: false,
+        });
+        break;
+      case 'threads':
+        send(ws, {
+          kind: 'threads',
+          bufferId: typeof msg.bufferId === 'number' ? msg.bufferId : null,
+          token: msg.token ?? null,
+          threads: [],
+        });
+        break;
+      case 'thread-read':
+        break;
       case 'set-bookmark': {
         const messageId = Number(msg.messageId);
         if (!Number.isFinite(messageId) || messageId <= 0) break;

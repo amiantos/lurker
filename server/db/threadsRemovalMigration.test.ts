@@ -9,8 +9,9 @@ import Database from 'better-sqlite3';
 
 // Integration test for the schemaVersion-32 block: the experimental reply
 // threads (`chat.threads`) were removed in 2.9.0. The follows table and the
-// setting go; replies, their roots and every other setting stay. A database
-// that counted unread under the old triggers is recounted under the new.
+// setting go, and so does the unread counter's tally of hidden replies;
+// replies, their roots and every other setting stay. A database that counted
+// unread under the old triggers is recounted under the new.
 //
 // The fixture is the real schema with schema_version wound back to 31 and
 // what an upgrading instance has put back: the table, the column the old
@@ -61,15 +62,22 @@ beforeAll(async () => {
   setting.run('chat.threads', 'true');
   setting.run('look.font.size', '15');
 
-  // As 2.8 left it: the tally column, a stored count, and a trigger that
-  // writes the column.
+  // As 2.8 left it: the tally column, a stored count, and triggers that
+  // name the column (all three, as there: SQLite will not drop a column a
+  // trigger names).
   raw.exec(`ALTER TABLE buffers ADD COLUMN unread_replies INTEGER NOT NULL DEFAULT 0`);
-  raw.exec(`DROP TRIGGER messages_unread_ai`);
-  raw.exec(
-    `CREATE TRIGGER messages_unread_ai AFTER INSERT ON messages BEGIN
-       UPDATE buffers SET unread_count = unread_count + 1, unread_replies = unread_replies + 1
-        WHERE id = new.buffer_id AND unread_count IS NOT NULL; END`,
-  );
+  for (const [name, when, row, sign] of [
+    ['messages_unread_ai', 'INSERT', 'new', '+'],
+    ['messages_unread_ad', 'DELETE', 'old', '-'],
+    ['messages_unread_au', 'UPDATE', 'new', '+'],
+  ] as const) {
+    raw.exec(`DROP TRIGGER ${name}`);
+    raw.exec(
+      `CREATE TRIGGER ${name} AFTER ${when} ON messages BEGIN
+         UPDATE buffers SET unread_count = unread_count ${sign} 1, unread_replies = unread_replies ${sign} 1
+          WHERE id = ${row}.buffer_id AND unread_count IS NOT NULL; END`,
+    );
+  }
   raw.prepare(`UPDATE buffers SET unread_count = 2, unread_replies = 1 WHERE id = ?`).run(bufferId);
   raw.prepare(`UPDATE app_meta SET value = '31' WHERE key = 'schema_version'`).run();
   raw.close();
@@ -109,16 +117,28 @@ describe('schema 32: reply threads are removed', () => {
     expect(row).toEqual({ reply_msgid: 'q', reply_root_msgid: 'q' });
   });
 
-  it('rebuilds the unread triggers without the tally, and drops the old counts', async () => {
-    const trigger = db
-      .prepare(`SELECT sql FROM sqlite_master WHERE name = 'messages_unread_ai'`)
-      .get() as { sql: string };
-    expect(trigger.sql).not.toContain('unread_replies');
+  it('drops the tally column, rebuilds the triggers without it, and drops the old counts', async () => {
+    const columns = (db.prepare(`PRAGMA table_info(buffers)`).all() as { name: string }[]).map(
+      (c) => c.name,
+    );
+    expect(columns).not.toContain('unread_replies');
+    expect(columns).toContain('unread_count');
+    const triggers = db
+      .prepare(
+        `SELECT name, sql FROM sqlite_master WHERE name LIKE 'messages_unread_a_' ORDER BY name`,
+      )
+      .all() as { name: string; sql: string }[];
+    expect(triggers.map((t) => t.name)).toEqual([
+      'messages_unread_ad',
+      'messages_unread_ai',
+      'messages_unread_au',
+    ]);
+    for (const t of triggers) expect(t.sql).not.toContain('unread_replies');
     expect(
       db.prepare(`SELECT unread_count AS count FROM buffers WHERE id = ?`).get(bufferId),
     ).toEqual({ count: null });
 
-    // Counted again from the rows, on a database that still has the column.
+    // Counted again from the rows.
     const { readUnreadCount } = await import('./unreadCounts.js');
     expect(readUnreadCount(bufferId, 0)).toEqual({ count: 2 });
     db.prepare(

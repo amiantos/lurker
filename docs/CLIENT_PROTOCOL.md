@@ -772,7 +772,9 @@ not. (Absent on rows stored before roots were tracked.) Each reply's
 `replyTo.msgid` links the tree. The experimental reply threads built on it
 (the `chat.threads` setting, a line's `thread` counts, the `thread`, `threads`
 and `thread-read` verbs and the `threads-changed` frame) were removed in 2.9.0:
-the server sends none of them and ignores the verbs.
+nothing sends `threads-changed` or a `thread` count, `thread` and `threads`
+are answered empty (`root: null, replies: []`; `threads: []`) and `thread-read`
+is dropped. Don't send them from a new client.
 
 **A deleted line** (`draft/message-redaction`, #1013) keeps its row, author and
 time, with `text: null` and **`redaction: { by, reason?, time, text? }`**: who

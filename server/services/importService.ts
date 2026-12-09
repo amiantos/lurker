@@ -1146,6 +1146,11 @@ export async function importFromZipFile(
         // happens to re-run it. Idempotent and self-terminating, so calling it
         // here just converts whatever this import brought in.
         migrateSmartFilterToEventMode(db);
+        // Likewise `chat.threads`, from an archive taken before reply threads
+        // were removed (2.9.0): a row nothing reads, carried into every export.
+        db.prepare(`DELETE FROM user_settings WHERE user_id = ? AND key = 'chat.threads'`).run(
+          targetUserId,
+        );
       })();
     } catch (err) {
       resetImportedData(targetUserId);

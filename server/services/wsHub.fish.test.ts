@@ -270,3 +270,33 @@ describe('the removed /e2e verbs', () => {
     }
   });
 });
+
+// Reply threads were removed in 2.9.0 too. A tab left open across the upgrade
+// still asks; it is answered empty, in the shapes it knows.
+describe('the removed thread verbs', () => {
+  it('thread and threads are answered empty, and thread-read with nothing', async () => {
+    const a = await attach(alice);
+    try {
+      a.ws.send(JSON.stringify({ type: 'thread', bufferId: 7, rootMsgid: 'm1', token: 3 }));
+      a.ws.send(
+        JSON.stringify({ type: 'thread-read', bufferId: 7, rootMsgid: 'm1', messageId: 9 }),
+      );
+      a.ws.send(JSON.stringify({ type: 'threads', bufferId: 7, token: 4 }));
+      await until(() => a.heard.some((f) => f.kind === 'threads'));
+      expect(a.heard).toEqual([
+        {
+          kind: 'thread',
+          bufferId: 7,
+          rootMsgid: 'm1',
+          token: 3,
+          root: null,
+          replies: [],
+          truncated: false,
+        },
+        { kind: 'threads', bufferId: 7, token: 4, threads: [] },
+      ]);
+    } finally {
+      a.ws.close();
+    }
+  });
+});

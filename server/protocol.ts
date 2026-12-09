@@ -34,6 +34,10 @@
 // announces the version it speaks with `?v=<n>` on the /ws upgrade.
 
 // History:
+//   (still 2) Lurker 2.9.0 removed two experiments no native app used: RPE2E
+//      (`e2e`, `e2e-export`, `e2e-import`) and reply threads (`thread`,
+//      `threads`, `thread-read`). The verbs are still answered, with nothing
+//      in them, so no bump: see docs/CLIENT_PROTOCOL.md.
 //   2 (Lurker 2.7.0): the WS `search` command and its `search-result` frame are
 //      gone (#799); search is GET /api/search. See docs/MIGRATION_2_7.md.
 //   1: the first versioned protocol.

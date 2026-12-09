@@ -45,9 +45,8 @@ export function effectiveSettings(
 }
 
 // One setting, read once per user and kept until their settings change: for
-// paths that ask per event (the IRC insert path, a connect snapshot's
-// per-buffer unread counts) where effectiveSetting's table read per call adds
-// up. Cleared by the service's own writes below; a write made behind the
+// paths that ask per event (the IRC insert path) where effectiveSetting's
+// table read per call adds up. Cleared by the service's own writes below; a write made behind the
 // service (an import replaces user_settings directly) is covered by the hub
 // clearing it at every snapshot (forgetCachedSettings).
 const cached = new Map<number, Map<string, SettingValue | undefined>>();

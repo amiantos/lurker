@@ -239,7 +239,6 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import type { BufferLike } from '../composables/useBufferActions.js';
 import { useNetworksStore } from '../stores/networks.js';
-import { useSettingsStore } from '../stores/settings.js';
 import { useSocket } from '../composables/useSocket.js';
 import ConnectionBanner from '../components/ConnectionBanner.vue';
 import { useChatBootstrap } from '../composables/useChatBootstrap.js';

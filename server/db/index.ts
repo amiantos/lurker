@@ -3496,13 +3496,22 @@ if (schemaVersion < 31) {
 // schemaVersion 32: the experimental reply threads (`chat.threads`, #1225)
 // were removed in 2.9.0. The follows were read pointers into a panel that no
 // longer exists, and the setting names nothing. Replies themselves are
-// untouched, their roots included (retention reads those). The dead
-// `buffers.unread_replies` column stays on a database that has it: nothing
-// reads or writes it, and the triggers that did are rebuilt below.
+// untouched, their roots included (retention reads those).
+//
+// `buffers.unread_replies`, the tally of replies a channel hid, goes too.
+// SQLite refuses to drop a column a trigger names, so the unread triggers go
+// first; ensureUnreadTriggersCurrent, below, finds them missing, drops every
+// stored count and makes them again without the tally.
 if (schemaVersion < 32) {
   db.transaction(() => {
     db.exec(`DROP TABLE IF EXISTS thread_follows`);
     db.prepare(`DELETE FROM user_settings WHERE key = 'chat.threads'`).run();
+    if (columnExists('buffers', 'unread_replies')) {
+      for (const name of ['messages_unread_ai', 'messages_unread_ad', 'messages_unread_au']) {
+        db.exec(`DROP TRIGGER IF EXISTS ${name}`);
+      }
+      db.exec(`ALTER TABLE buffers DROP COLUMN unread_replies`);
+    }
   }).immediate();
 }
 
