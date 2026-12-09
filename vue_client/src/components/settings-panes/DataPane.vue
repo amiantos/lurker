@@ -96,6 +96,18 @@
 
     <hr class="hl-sep" />
 
+    <!-- Merge buffers (#1007): rare enough to live here, not in a buffer's menu. -->
+    <h3 class="subhead">merge buffers</h3>
+    <p class="section-desc">
+      Move one buffer's history into another: two DMs with the same person, a channel that changed
+      names. It can't be undone. In a buffer, /merge does the same.
+    </p>
+    <div class="actions">
+      <button class="btn-secondary" @click="mergeBuffers.openPrompt()">merge buffers…</button>
+    </div>
+
+    <hr class="hl-sep" />
+
     <h3 class="subhead">import</h3>
     <p class="section-desc">
       Imports replace nothing — the target account must be empty. Sign in to the new instance as a
@@ -224,6 +236,7 @@ import { api, apiMultipart } from '../../api.js';
 import { resetSession } from '../../composables/useSessionReset.js';
 import { useDataExportStore, type ClientExportJob } from '../../stores/dataExport.js';
 import { useNetworksStore } from '../../stores/networks.js';
+import { useMergeBuffersStore } from '../../stores/mergeBuffers.js';
 import { exportDownloadUrl, startLogExport } from '../../lib/logExport.js';
 import { useSettingsStore } from '../../stores/settings.js';
 import { formatBytes } from '../../utils/formatBytes.js';
@@ -242,6 +255,7 @@ interface ExportPreview {
 }
 
 const router = useRouter();
+const mergeBuffers = useMergeBuffersStore();
 
 const preview = ref<ExportPreview | null>(null);
 const exportError = ref('');

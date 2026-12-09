@@ -231,6 +231,36 @@ describe('applyBufferRenamed — the full frame contract', () => {
     expect(useChannelNotifyStore().byNetwork[NET]![ABSORBED]).toEqual({ notifyAlways: true });
   });
 
+  it('a reader in the buffer that was merged away follows into the one that stays', () => {
+    // A merge the user asked for (#1007), from the buffer that goes or from
+    // another device: they must not be left in no buffer at all.
+    useBuffersStore().ensure(NET, 'bob', 42);
+    useBuffersStore().ensure(NET, 'bob_', 99);
+    useNetworksStore().setActive(NET, 'bob_');
+    applyBufferRenamed({
+      networkId: NET,
+      from: 'bob_',
+      to: 'bob',
+      bufferId: 42,
+      merged: true,
+      mergedFromBufferId: 99,
+    });
+    expect(useNetworksStore().activeKey).toBe(`${NET}::bob`);
+
+    // And a reader somewhere else stays where they are.
+    useBuffersStore().ensure(NET, 'amy', 7);
+    useBuffersStore().ensure(NET, 'amy_', 8);
+    applyBufferRenamed({
+      networkId: NET,
+      from: 'amy_',
+      to: 'amy',
+      bufferId: 7,
+      merged: true,
+      mergedFromBufferId: 8,
+    });
+    expect(useNetworksStore().activeKey).toBe(`${NET}::bob`);
+  });
+
   it('refold orientation: the absorbed row is identified by id, never by `to`', () => {
     // The frame's OTHER producer (#707 casemapping refold) absorbs the FROM
     // row — the survivor already sits at `to` under its own name, no actual

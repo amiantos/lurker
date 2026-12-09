@@ -240,3 +240,226 @@ describe('merge keeps one home per buffer', () => {
     expect(filed()).toEqual(['gus_', 'hal_']);
   });
 });
+
+describe('mergeBuffers: a merge the user asked for (#1007)', () => {
+  let mergeBuffers: typeof import('./renameBuffer.js').mergeBuffers;
+  beforeAll(async () => {
+    ({ mergeBuffers } = await import('./renameBuffer.js'));
+  });
+
+  const idOf = (target: string, net = networkId) => buffers.getBuffer(userId, net, target)!.id;
+
+  it('folds one DM into another: the destination keeps its id and name', () => {
+    // Two rows for one person: the nick they left under, and the one they
+    // came back with.
+    buffers.ensureOpen(userId, networkId, 'lou_');
+    const oldMsg = seed('lou_', 'said as lou_');
+    bufferReads.setReadState(userId, networkId, 'lou_', oldMsg);
+    pinned.pinBuffer(userId, networkId, 'lou_');
+    drafts.upsertDraft(userId, networkId, 'lou_', 'half a thought');
+    buffers.ensureOpen(userId, networkId, 'lou');
+    const newMsg = seed('lou', 'said as lou');
+    const fromId = idOf('lou_');
+    const intoId = idOf('lou');
+
+    const result = mergeBuffers(userId, fromId, intoId);
+    expect(result).toMatchObject({
+      networkId,
+      bufferId: intoId,
+      mergedFromBufferId: fromId,
+      from: 'lou_',
+      to: 'lou',
+      kind: 'dm',
+      open: true,
+      // The destination had no draft, so it took the source's.
+      draftChanged: true,
+    });
+
+    expect(buffers.getBuffer(userId, networkId, 'lou_')).toBeUndefined();
+    expect(db.prepare(`SELECT 1 FROM buffers WHERE id = ?`).get(fromId)).toBeUndefined();
+    expect(idOf('lou')).toBe(intoId);
+    expect(listMessages(networkId, 'lou').map((m) => m.text)).toEqual([
+      'said as lou_',
+      'said as lou',
+    ]);
+    // The source's read pointer does not pull the destination's back, and
+    // its pin and draft come along.
+    expect(bufferReads.getReadState(userId, networkId, 'lou')).toBe(oldMsg);
+    expect(newMsg).toBeGreaterThan(oldMsg);
+    expect(pinned.listPinnedForUserNetwork(userId, networkId)).toContain('lou');
+    expect(drafts.getDraftForBuffer(userId, intoId)?.body).toBe('half a thought');
+  });
+
+  it('opens a closed destination when the source was open, and stays closed when both were', () => {
+    buffers.ensureOpen(userId, networkId, 'moe_');
+    seed('moe_', 'one');
+    buffers.ensureOpen(userId, networkId, 'moe');
+    seed('moe', 'two');
+    buffers.close(userId, networkId, 'moe');
+    const opened = mergeBuffers(userId, idOf('moe_'), idOf('moe'));
+    expect(opened).toMatchObject({ open: true });
+    expect(buffers.getBuffer(userId, networkId, 'moe')!.state).toBe('open');
+
+    for (const nick of ['ivy_', 'ivy']) {
+      buffers.ensureOpen(userId, networkId, nick);
+      seed(nick, 'x');
+      buffers.close(userId, networkId, nick);
+    }
+    const closed = mergeBuffers(userId, idOf('ivy_'), idOf('ivy'));
+    expect(closed).toMatchObject({ open: false });
+    expect(buffers.getBuffer(userId, networkId, 'ivy')!.state).toBe('closed');
+  });
+
+  it('moves a rule scoped to the gone name onto the one that stays', async () => {
+    const ignores = await import('./ignoredMasks.js');
+    for (const chan of ['#oldhome', '#newhome']) {
+      buffers.ensureOpen(userId, networkId, chan);
+      seed(chan, 'x');
+    }
+    ignores.addRule({
+      userId,
+      networkId,
+      rule: {
+        mask: '*!*@*',
+        channels: ['#oldhome'],
+        pattern: null,
+        patternKind: 'substr',
+        levels: ['NOUNREAD'],
+        isExcept: false,
+        expiresAt: null,
+      },
+    });
+    const result = mergeBuffers(userId, idOf('#oldhome'), idOf('#newhome'));
+    expect(result).toMatchObject({ kind: 'channel', rulesMoved: { ignore: [networkId] } });
+    expect(ignores.listRules({ userId, networkId }).map((r) => r.channels)).toContainEqual([
+      '#newhome',
+    ]);
+  });
+
+  it('leaves a long history to the background drain, and nothing is lost', async () => {
+    const { drainMergesNow } = await import('./bufferMergeDrain.js');
+    buffers.ensureOpen(userId, networkId, 'jo_');
+    for (let i = 0; i < 5; i++) seed('jo_', `old ${i}`);
+    buffers.ensureOpen(userId, networkId, 'jo');
+    seed('jo', 'new');
+    const fromId = idOf('jo_');
+    const result = mergeBuffers(userId, fromId, idOf('jo'), 2);
+    expect(result).toMatchObject({ mergedFromBufferId: fromId });
+    // The row stays behind, draining, out of every lookup by name or id.
+    expect(buffers.getBuffer(userId, networkId, 'jo_')).toBeUndefined();
+    expect(
+      (db.prepare(`SELECT merged_into FROM buffers WHERE id = ?`).get(fromId) as any).merged_into,
+    ).toBe(idOf('jo'));
+    // Not a buffer to merge again while it drains.
+    expect(mergeBuffers(userId, fromId, idOf('jo'))).toEqual({ refused: 'not_found' });
+    // What is still draining shows under the name that stays: it is where a
+    // REDACT or a reaction on one of those lines is sent.
+    expect((db.prepare(`SELECT target FROM buffers WHERE id = ?`).get(fromId) as any).target).toBe(
+      'jo',
+    );
+    drainMergesNow(2);
+    expect(db.prepare(`SELECT 1 FROM buffers WHERE id = ?`).get(fromId)).toBeUndefined();
+    expect(listMessages(networkId, 'jo', { limit: 50 }).map((m) => m.text)).toEqual([
+      'old 0',
+      'old 1',
+      'old 2',
+      'old 3',
+      'old 4',
+      'new',
+    ]);
+  });
+
+  it('leaves the channel that stays its own autojoin and key', () => {
+    for (const chan of ['#wasin', '#stays']) buffers.ensureOpen(userId, networkId, chan);
+    buffers.setAutojoin(userId, networkId, '#wasin', true);
+    buffers.setChannelKey(userId, networkId, '#wasin', 'hunter2');
+    buffers.setAutojoin(userId, networkId, '#stays', false);
+    mergeBuffers(userId, idOf('#wasin'), idOf('#stays'));
+    const row = db
+      .prepare(`SELECT autojoin, key FROM buffers WHERE id = ?`)
+      .get(idOf('#stays')) as { autojoin: number; key: string | null };
+    expect(row).toEqual({ autojoin: 0, key: null });
+  });
+
+  it('stores the history cap it is handed on the buffer that stays', async () => {
+    const retention = await import('./bufferRetention.js');
+    for (const nick of ['ret_', 'ret', 'ret2_', 'ret2'])
+      buffers.ensureOpen(userId, networkId, nick);
+    retention.setBufferRetention(userId, networkId, 'ret', 1000);
+    mergeBuffers(userId, idOf('ret_'), idOf('ret'), undefined, 0);
+    expect(retention.getBufferRetentionOverride(userId, idOf('ret'))).toBe(0);
+    // Handed none, the buffer's own stands.
+    retention.setBufferRetention(userId, networkId, 'ret2', 1000);
+    mergeBuffers(userId, idOf('ret2_'), idOf('ret2'));
+    expect(retention.getBufferRetentionOverride(userId, idOf('ret2'))).toBe(1000);
+  });
+
+  it('never hides a line that was showing: the earlier /clear marker, or none', () => {
+    const pair = (n: number, clearFrom: boolean, clearInto: boolean) => {
+      const a = `clr${n}_`;
+      const b = `clr${n}`;
+      buffers.ensureOpen(userId, networkId, a);
+      buffers.ensureOpen(userId, networkId, b);
+      const first = seed(b, 'into, early');
+      const second = seed(a, 'from, later');
+      if (clearInto)
+        bufferReads.setClearedState(userId, networkId, b, first, '2026-01-01T00:00:00Z');
+      if (clearFrom)
+        bufferReads.setClearedState(userId, networkId, a, second, '2026-02-02T00:00:00Z');
+      const result = mergeBuffers(userId, idOf(a), idOf(b));
+      const stored = bufferReads.getClearedState(userId, networkId, b);
+      expect('refused' in result ? null : result.cleared).toEqual(stored);
+      return { stored, first };
+    };
+    // Only the merged-away buffer was cleared, later than everything in the
+    // other: its marker would hide the survivor's whole history.
+    expect(pair(1, true, false).stored).toEqual({ clearedBeforeId: 0, clearedAt: null });
+    expect(pair(2, false, true).stored).toEqual({ clearedBeforeId: 0, clearedAt: null });
+    expect(pair(3, false, false).stored).toEqual({ clearedBeforeId: 0, clearedAt: null });
+    const both = pair(4, true, true);
+    expect(both.stored).toEqual({ clearedBeforeId: both.first, clearedAt: '2026-01-01T00:00:00Z' });
+  });
+
+  it('refuses what is not two conversations of one kind on one network', () => {
+    const otherNet = createNetwork(userId, {
+      name: 'oftc',
+      host: 'h',
+      port: 6697,
+      tls: true,
+      nick: 'a',
+    })!.id;
+    const stranger = createUser('rename-mallory').id;
+    const strangerNet = createNetwork(stranger, {
+      name: 'libera',
+      host: 'h',
+      port: 6697,
+      tls: true,
+      nick: 'm',
+    })!.id;
+    buffers.ensureOpen(userId, networkId, 'kim');
+    buffers.ensureOpen(userId, networkId, 'kim_');
+    buffers.ensureOpen(userId, networkId, '#kim');
+    buffers.ensureOpen(userId, otherNet, 'kim');
+    buffers.ensureOpen(stranger, strangerNet, 'kim');
+    const kim = idOf('kim');
+    const theirs = buffers.getBuffer(stranger, strangerNet, 'kim')!.id;
+    const server = buffers.ensureServerBuffer(networkId)!.id;
+
+    expect(mergeBuffers(userId, kim, kim)).toEqual({ refused: 'same_buffer' });
+    expect(mergeBuffers(userId, kim, 999_999)).toEqual({ refused: 'not_found' });
+    // Someone else's buffer is not found, in either seat.
+    expect(mergeBuffers(userId, theirs, kim)).toEqual({ refused: 'not_found' });
+    expect(mergeBuffers(userId, kim, theirs)).toEqual({ refused: 'not_found' });
+    expect(mergeBuffers(userId, idOf('kim', otherNet), kim)).toEqual({
+      refused: 'different_network',
+    });
+    expect(mergeBuffers(userId, idOf('#kim'), kim)).toEqual({ refused: 'kind' });
+    // The server buffer is no conversation, though it is a buffer of the network.
+    expect(mergeBuffers(userId, server, idOf('kim_'))).toEqual({ refused: 'kind' });
+    expect(mergeBuffers(userId, idOf('kim_'), server)).toEqual({ refused: 'kind' });
+    // Nothing above changed anything.
+    expect(idOf('kim')).toBe(kim);
+    expect(buffers.getBuffer(stranger, strangerNet, 'kim')!.id).toBe(theirs);
+    expect(buffers.getBuffer(userId, networkId, 'kim_')).toBeDefined();
+  });
+});

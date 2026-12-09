@@ -3,7 +3,7 @@
 
 import db from './index.js';
 import { foldTargetFor } from './buffers.js';
-import { resolveBuffer } from './bufferResolve.js';
+import { requireBufferForUser, resolveBuffer } from './bufferResolve.js';
 import { renumberFavorites } from './favoriteBuffers.js';
 import { moveRuleScopes, NO_RULE_SCOPE_MOVES, type RuleScopeMoves } from './ruleScopeRename.js';
 import {
@@ -215,6 +215,10 @@ export function absorbBufferRow(
   survivor: { id: number; state: string },
   absorbed: { id: number; state: string },
   chunkRows?: number,
+  // False when the two rows name DIFFERENT conversations (a merge the user
+  // asked for, #1007): the survivor's autojoin flag and key are its own
+  // channel's, and the absorbed channel's say nothing about it.
+  sameConversation = true,
 ): { draftChanged: boolean } {
   const draftBefore = (draftBodyStmt.get(userId, survivor.id) as { body: string } | undefined)
     ?.body;
@@ -233,7 +237,9 @@ export function absorbBufferRow(
   adoptNotifyStmt.run(survivor.id, absorbed.id);
   adoptDraftStmt.run(survivor.id, absorbed.id);
   adoptThreadFollowsStmt.run(survivor.id, absorbed.id);
-  mergeChannelPropsStmt.run({ survivor: survivor.id, absorbed: absorbed.id });
+  if (sameConversation) {
+    mergeChannelPropsStmt.run({ survivor: survivor.id, absorbed: absorbed.id });
+  }
   // Visibility is the union: if either side was open, the merged buffer is.
   if (absorbed.state === 'open' && survivor.state !== 'open') setOpenStmt.run(survivor.id);
   // The absorbed row dies; its remaining satellites cascade with it (any
@@ -361,4 +367,131 @@ export function renameBuffer(
 ): RenameResult | undefined {
   if (!to || !from) return undefined;
   return work.immediate(userId, networkId, from, to, chunkRows);
+}
+
+// --- merging two buffers on request (#1007) --------------------------------
+
+/** Why a requested merge was refused. */
+export type MergeRefusal =
+  // One of the two is not a buffer of the user's (or is one already draining).
+  | 'not_found'
+  | 'same_buffer'
+  | 'different_network'
+  // Only a channel into a channel, or a DM into a DM: the server and system
+  // buffers and DCC chats are not conversations to fold together.
+  | 'kind';
+
+export interface MergeResult {
+  networkId: number;
+  /** The buffer that was merged INTO: it keeps its id and its name. */
+  bufferId: number;
+  /** The buffer that is gone; clients must drop it. */
+  mergedFromBufferId: number;
+  /** The gone buffer's name, and the surviving one's. */
+  from: string;
+  to: string;
+  kind: 'channel' | 'dm';
+  draftChanged: boolean;
+  /** Whether the surviving buffer is open afterwards (the union of the two). */
+  open: boolean;
+  /** The surviving buffer's `/clear` marker afterwards (0 = none). */
+  cleared: { clearedBeforeId: number; clearedAt: string | null };
+  /** Rules that were scoped to the gone buffer's name and now name the
+   *  surviving one (#719), as on a rename. */
+  rulesMoved: RuleScopeMoves;
+}
+
+const setRetentionStmt = db.prepare(`
+  INSERT INTO buffer_retention (user_id, buffer_id, max_lines, updated_at)
+  VALUES (?, ?, ?, datetime('now'))
+  ON CONFLICT (user_id, buffer_id)
+  DO UPDATE SET max_lines = excluded.max_lines, updated_at = excluded.updated_at
+`);
+
+// A `/clear` marker is one message id per buffer, and ids are global, so the
+// later of two conversations' markers (what absorbBufferRow keeps, rightly,
+// for two rows of ONE conversation) would hide lines of the other that were
+// in plain view. Nothing that was showing is hidden by a requested merge: the
+// earlier of the two markers stands, and none when either had none.
+const clearMarkerStmt = db.prepare(
+  `SELECT cleared_before_message_id AS id, cleared_at AS at
+     FROM buffer_reads WHERE user_id = ? AND buffer_id = ?`,
+);
+const setClearMarkerStmt = db.prepare(
+  `UPDATE buffer_reads SET cleared_before_message_id = ?, cleared_at = ?
+    WHERE user_id = ? AND buffer_id = ?`,
+);
+type ClearMarker = { id: number | null; at: string | null } | undefined;
+
+const mergeWork = db.transaction(
+  (
+    userId: number,
+    fromId: number,
+    intoId: number,
+    chunkRows: number | undefined,
+    retentionLines: number | undefined,
+  ): MergeResult | { refused: MergeRefusal } => {
+    if (fromId === intoId) return { refused: 'same_buffer' };
+    const from = requireBufferForUser(userId, fromId);
+    const into = requireBufferForUser(userId, intoId);
+    if (!from || !into) return { refused: 'not_found' };
+    if (from.networkId == null || from.networkId !== into.networkId) {
+      return { refused: 'different_network' };
+    }
+    if (from.kind !== into.kind || (from.kind !== 'channel' && from.kind !== 'dm')) {
+      return { refused: 'kind' };
+    }
+    const networkId = from.networkId;
+    // What was scoped to the name that is going away follows the history to
+    // the one that stays: a mute on `bob_` is a mute on this conversation.
+    const rulesMoved = moveRuleScopes(userId, networkId, from.target, into.target, (name) =>
+      foldTargetFor(networkId, name),
+    );
+    if (retentionLines !== undefined) setRetentionStmt.run(userId, into.id, retentionLines);
+    const fromClear = clearMarkerStmt.get(userId, from.id) as ClearMarker;
+    const intoClear = clearMarkerStmt.get(userId, into.id) as ClearMarker;
+    const { draftChanged } = absorbBufferRow(userId, networkId, into, from, chunkRows, false);
+    const earlier =
+      fromClear?.id && intoClear?.id ? (fromClear.id < intoClear.id ? fromClear : intoClear) : null;
+    setClearMarkerStmt.run(earlier?.id ?? null, earlier?.at ?? null, userId, into.id);
+    // What is still draining shows under the name that stays, wherever a line
+    // of it is joined to its row for one (setDrainingNameStmt).
+    setDrainingNameStmt.run(into.target, into.id);
+    return {
+      networkId,
+      bufferId: into.id,
+      mergedFromBufferId: from.id,
+      from: from.target,
+      to: into.target,
+      kind: from.kind,
+      draftChanged,
+      open: into.state === 'open' || from.state === 'open',
+      cleared: { clearedBeforeId: earlier?.id ?? 0, clearedAt: earlier?.at ?? null },
+      rulesMoved,
+    };
+  },
+);
+
+/**
+ * Merge buffer `fromId` into buffer `intoId` because the user asked (#1007):
+ * two DMs with one person under two nicks, a channel that moved. `intoId`
+ * survives with its id and name; `fromId`'s history, read state, pin and the
+ * rest fold into it exactly as a rename onto an existing name folds them
+ * (absorbBufferRow), and its older history follows in the background when
+ * there is more than a chunk of it (#1307). It cannot be undone: the lines
+ * keep no record of which buffer they came from.
+ *
+ * One IMMEDIATE transaction, for renameBuffer's reason: it reads before it
+ * writes.
+ */
+export function mergeBuffers(
+  userId: number,
+  fromId: number,
+  intoId: number,
+  chunkRows?: number,
+  // A history cap to store on the surviving buffer, when its own would trim
+  // what the other kept (the caller resolves both: services/retentionLimits).
+  retentionLines?: number,
+): MergeResult | { refused: MergeRefusal } {
+  return mergeWork.immediate(userId, fromId, intoId, chunkRows, retentionLines);
 }

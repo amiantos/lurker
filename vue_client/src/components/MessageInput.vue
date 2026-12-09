@@ -211,6 +211,8 @@ import { isXdccPlaceholder } from '../../../shared/xdcc.js';
 import { jitsiRoomUrl } from '../../../shared/jitsi.js';
 import { bufferPeer } from '../lib/commands/ping.js';
 import { parseExportScope, type ExportScope } from '../lib/commands/export.js';
+import { isMergeable } from '../lib/mergeBuffers.js';
+import { useMergeBuffersStore } from '../stores/mergeBuffers.js';
 import {
   downloadExport,
   logExportSettled,
@@ -5223,6 +5225,17 @@ function handleCommand(
         return sendOrToast({ type: 'unclear-buffer', networkId, target }, line);
       }
       return sendOrToast({ type: 'clear-buffer', networkId, target }, line);
+    }
+    case 'merge': {
+      // /merge [nick|#chan] — fold another buffer's history into this one
+      // (#1007). Never done from here: it opens the form, which is the confirm.
+      const buf = networkId ? buffers.byKey(bufferKey(networkId, target)) : null;
+      useMergeBuffersStore().openPrompt({
+        networkId,
+        intoId: buf && isMergeable(buf) ? buf.id : null,
+        fromName: argLine.trim(),
+      });
+      return true;
     }
     case 'export': {
       // /export           — this buffer's logs as text (#1335)

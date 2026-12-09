@@ -344,6 +344,10 @@ export const COMMANDS = [
     args: [opt('#chan', 'channel')],
   }),
   cmd(['threads', 'thread'], 'Channels', 'the reply threads in this buffer'),
+  cmd(['merge'], 'Channels', "merge another buffer's history into this one, for good", {
+    args: [opt('nick|#chan', 'word')],
+    notes: ['opens a form to confirm; also in Settings › Data'],
+  }),
   cmd(['retention'], 'Channels', 'per-buffer history cap (no arg = show current)', {
     args: [choice(['off', 'default'], { label: 'n|off|default', optional: true })],
   }),
