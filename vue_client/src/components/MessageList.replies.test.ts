@@ -21,6 +21,12 @@ import * as jumpIntent from '../composables/useJumpIntent.js';
 import * as composerOverlay from '../composables/useComposerOverlay.js';
 import { useSettingsStore } from '../stores/settings.js';
 
+// A desktop: the hover bar is drawn for the row under the pointer.
+vi.mock('../composables/useViewport.js', async () => {
+  const { ref } = await import('vue');
+  const state = { isMobile: ref(false), canHover: ref(true) };
+  return { useViewport: () => state };
+});
 vi.mock('../composables/useSocket.js', () => ({
   socketSend: vi.fn<() => boolean>(() => true),
   socketSendWithAck: vi.fn<() => null>(() => null),
@@ -75,6 +81,13 @@ function mountWith(messages: Record<string, unknown>[], target = '#chan') {
 
 const rowOf = (w: VueWrapper, id: number) => w.find(`[data-msg-id="${id}"]`);
 type Row = ReturnType<typeof rowOf>;
+// The row with the pointer over it, which is what draws its hover bar.
+async function hovered(w: VueWrapper, id: number) {
+  const row = rowOf(w, id);
+  await row.trigger('pointermove');
+  return row;
+}
+
 // The message's own text: its body without the quote that opens it.
 const ownText = (row: Row) => {
   const quote = row.find('.reply-quote');
@@ -257,7 +270,7 @@ describe('MessageList — replies', () => {
   it('starts a reply from the Reply action on a line with a msgid', async () => {
     const p = line('alice', 'what time is it?', { msgid: 'm1' });
     const w = mountWith([p]);
-    const reply = rowOf(w, p.id)
+    const reply = (await hovered(w, p.id))
       .findAll('.row-actions button')
       .find((b) => b.attributes('title')?.startsWith('Reply'));
     expect(reply).toBeTruthy();
@@ -273,7 +286,7 @@ describe('MessageList — replies', () => {
   it('only addresses them when the line has no msgid to reply to', async () => {
     const p = line('alice', 'untagged network');
     const w = mountWith([p]);
-    const reply = rowOf(w, p.id)
+    const reply = (await hovered(w, p.id))
       .findAll('.row-actions button')
       .find((b) => b.attributes('title')?.startsWith('Reply'));
     await reply!.trigger('click');
@@ -281,8 +294,8 @@ describe('MessageList — replies', () => {
   });
 
   // #997: replying to yourself is a real reply with nobody to address.
-  const replyToSelfButton = (w: VueWrapper, id: number) =>
-    rowOf(w, id)
+  const replyToSelfButton = async (w: VueWrapper, id: number) =>
+    (await hovered(w, id))
       .findAll('.row-actions button')
       .find((b) => b.attributes('title') === 'Reply to yourself');
 
@@ -294,7 +307,7 @@ describe('MessageList — replies', () => {
     const w = mountWith([mine]);
     useNetworksStore().states[1].canReact = true;
     await w.vm.$nextTick();
-    const reply = replyToSelfButton(w, mine.id);
+    const reply = await replyToSelfButton(w, mine.id);
     expect(reply).toBeTruthy();
     await reply!.trigger('click');
     expect(useRepliesStore().forKey(KEY)).toMatchObject({
@@ -325,7 +338,7 @@ describe('MessageList — replies', () => {
       addressed: true,
     });
     await w.vm.$nextTick();
-    await replyToSelfButton(w, mine.id)!.trigger('click');
+    await (await replyToSelfButton(w, mine.id))!.trigger('click');
     expect(cancel).toHaveBeenCalledTimes(1);
     expect(useRepliesStore().forKey(KEY)).toMatchObject({ messageId: mine.id, self: true });
   });
@@ -338,7 +351,7 @@ describe('MessageList — replies', () => {
     useNetworksStore().states[1].canReact = true;
     useRepliesStore().start(KEY, { messageId: 1, nick: 'alice', type: 'message', text: 'is it?' });
     await w.vm.$nextTick();
-    await replyToSelfButton(w, mine.id)!.trigger('click');
+    await (await replyToSelfButton(w, mine.id))!.trigger('click');
     expect(cancel).not.toHaveBeenCalled();
   });
 
@@ -350,7 +363,7 @@ describe('MessageList — replies', () => {
     const w = mountWith([mine]);
     useNetworksStore().states[1].canReact = true;
     await w.vm.$nextTick();
-    const reply = replyToSelfButton(w, mine.id)!;
+    const reply = (await replyToSelfButton(w, mine.id))!;
     useBuffersStore().buffers[KEY].messages[0].msgid = undefined;
     await reply.trigger('click');
     expect(useRepliesStore().forKey(KEY)).toBeNull();
@@ -365,7 +378,7 @@ describe('MessageList — replies', () => {
     const w = mountWith([mine]);
     useNetworksStore().states[1].canReact = true;
     await w.vm.$nextTick();
-    const reply = replyToSelfButton(w, mine.id)!;
+    const reply = (await replyToSelfButton(w, mine.id))!;
     useNetworksStore().states[1].canReact = false;
     await reply.trigger('click');
     expect(useRepliesStore().forKey(KEY)).toBeNull();
@@ -376,7 +389,7 @@ describe('MessageList — replies', () => {
   it('still starts a reply to someone else when the tag can’t go out', async () => {
     const p = line('alice', 'what time is it?', { msgid: 'm1' });
     const w = mountWith([p]);
-    const reply = rowOf(w, p.id)
+    const reply = (await hovered(w, p.id))
       .findAll('.row-actions button')
       .find((b) => b.attributes('title') === 'Reply to alice');
     await reply!.trigger('click');
@@ -392,17 +405,17 @@ describe('MessageList — replies', () => {
     const tagged = line('alice', 'what time is it?', { msgid: 'm1', target: 'alice' });
     const untagged = line('alice', 'and where?', { target: 'alice' });
     const w = mountWith([tagged, untagged], 'alice');
-    const replyOn = (id: number) =>
-      rowOf(w, id)
+    const replyOn = async (id: number) =>
+      (await hovered(w, id))
         .findAll('.row-actions button')
         .find((b) => b.attributes('title') === 'Reply to alice');
     // Not while the network can't carry the tag, nor on a line with no msgid.
-    expect(replyOn(tagged.id)).toBeUndefined();
+    expect(await replyOn(tagged.id)).toBeUndefined();
     useNetworksStore().states[1].canReact = true;
     await w.vm.$nextTick();
-    expect(replyOn(untagged.id)).toBeUndefined();
+    expect(await replyOn(untagged.id)).toBeUndefined();
 
-    await replyOn(tagged.id)!.trigger('click');
+    await (await replyOn(tagged.id))!.trigger('click');
     expect(useRepliesStore().forKey('1::alice')).toMatchObject({
       messageId: tagged.id,
       nick: 'alice',
@@ -413,19 +426,22 @@ describe('MessageList — replies', () => {
   });
 
   // No reply tag would go out, and your own line has no address to fall back on.
-  it('offers no Reply on your own line when the network can’t carry it', () => {
+  it('offers no Reply on your own line when the network can’t carry it', async () => {
     const mine = line('me', 'the build is green', { msgid: 'm1' });
     const w = mountWith([mine]);
-    expect(replyToSelfButton(w, mine.id)).toBeUndefined();
+    expect(await replyToSelfButton(w, mine.id)).toBeUndefined();
+    // The bar is there; it is the Reply that is not.
+    expect(rowOf(w, mine.id).find('.row-actions').exists()).toBe(true);
   });
 
   // Without a msgid there's nothing a Reply could do on your own line.
-  it('offers no Reply on your own line without a msgid', () => {
+  it('offers no Reply on your own line without a msgid', async () => {
     const mine = line('me', 'untagged network');
     const w = mountWith([mine]);
-    const titles = rowOf(w, mine.id)
+    const titles = (await hovered(w, mine.id))
       .findAll('.row-actions button')
       .map((b) => b.attributes('title'));
+    expect(titles.length).toBeGreaterThan(0);
     expect(titles.some((t) => t?.startsWith('Reply'))).toBe(false);
   });
 });
@@ -479,8 +495,8 @@ describe('MessageList — replies to relayed lines', () => {
 
   // Quote and Copy quote (#1119, #1218) take the row as it reads: a relayed
   // line as the person inside the envelope.
-  const actionButton = (w: VueWrapper, id: number, title: string) =>
-    rowOf(w, id)
+  const actionButton = async (w: VueWrapper, id: number, title: string) =>
+    (await hovered(w, id))
       .findAll('.row-actions button')
       .find((b) => b.attributes('title') === title);
   function stubClipboard() {
@@ -495,9 +511,9 @@ describe('MessageList — replies to relayed lines', () => {
     const writeText = stubClipboard();
     const p = line('bridgebot', '<alice> which branch?');
     const w = mountWith([p]);
-    await actionButton(w, p.id, 'Quote alice')!.trigger('click');
+    await (await actionButton(w, p.id, 'Quote alice'))!.trigger('click');
     expect(quote).toHaveBeenCalledWith({ nick: 'alice', type: 'message', text: 'which branch?' });
-    await actionButton(w, p.id, 'Copy quote')!.trigger('click');
+    await (await actionButton(w, p.id, 'Copy quote'))!.trigger('click');
     expect(writeText).toHaveBeenCalledWith('<alice> which branch?');
   });
 
@@ -513,9 +529,9 @@ describe('MessageList — replies to relayed lines', () => {
     });
     const w = mountWith([p, r]);
     expect(ownText(rowOf(w, r.id))).toBe('<bob> hi');
-    await actionButton(w, r.id, 'Quote bridgebot')!.trigger('click');
+    await (await actionButton(w, r.id, 'Quote bridgebot'))!.trigger('click');
     expect(quote).toHaveBeenCalledWith({ nick: 'bridgebot', type: 'message', text: '<bob> hi' });
-    await actionButton(w, r.id, 'Copy quote')!.trigger('click');
+    await (await actionButton(w, r.id, 'Copy quote'))!.trigger('click');
     expect(writeText).toHaveBeenCalledWith('<bridgebot> <bob> hi');
   });
 

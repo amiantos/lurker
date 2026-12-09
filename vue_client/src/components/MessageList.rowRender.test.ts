@@ -16,6 +16,12 @@ import { useNetworksStore } from '../stores/networks.js';
 import { useSettingsStore } from '../stores/settings.js';
 import { useRelayBotsStore } from '../stores/relayBots.js';
 
+// A desktop: the hover bar is drawn for the row under the pointer.
+vi.mock('../composables/useViewport.js', async () => {
+  const { ref } = await import('vue');
+  const state = { isMobile: ref(false), canHover: ref(true) };
+  return { useViewport: () => state };
+});
 vi.mock('../composables/useSocket.js', () => ({
   socketSend: vi.fn<() => boolean>(() => true),
   socketSendWithAck: vi.fn<() => null>(() => null),
@@ -143,5 +149,90 @@ describe('MessageList: what a change re-renders', () => {
     const seen = await settle();
     expect(seen).toContain(2);
     expect(seen).not.toContain(1);
+  });
+
+  // The hover bar (#1639): one, on the row in use, where every row had one.
+  const bars = () =>
+    [...host!.querySelectorAll('.row-actions')].map((bar) =>
+      Number((bar.closest('[data-msg-id]') as HTMLElement).dataset.msgId),
+    );
+  const pointAt = (id: number) =>
+    host!
+      .querySelector(`[data-msg-id="${id}"]`)!
+      .dispatchEvent(new Event('pointermove', { bubbles: true }));
+
+  it('draws a hover bar for the row under the pointer and no other', async () => {
+    expect(bars()).toEqual([]);
+    pointAt(2);
+    expect(await settle()).toEqual([2]);
+    expect(bars()).toEqual([2]);
+
+    // On to another row: those two rows draw, and nothing else does.
+    pointAt(4);
+    expect((await settle()).toSorted()).toEqual([2, 4]);
+    expect(bars()).toEqual([4]);
+
+    host!.querySelector('.message-list')!.dispatchEvent(new Event('pointerleave'));
+    expect(await settle()).toEqual([4]);
+    expect(bars()).toEqual([]);
+  });
+
+  it('keeps the bar while the keyboard goes from the row into it', async () => {
+    useBuffersStore().pushMessage(line(6, 'carol', 'see https://example.com/page') as never);
+    await settle();
+    const link = host!.querySelector('[data-msg-id="6"] a') as HTMLElement;
+    vi.spyOn(link, 'matches').mockImplementation((sel) => sel === ':focus-visible');
+    link.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    await settle();
+    expect(bars()).toEqual([6]);
+
+    // Tab: the focus leaves the link for the bar's first button.
+    const button = host!.querySelector('[data-msg-id="6"] .row-actions button')!;
+    link.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: button }));
+    await settle();
+    expect(bars()).toEqual([6]);
+
+    // And out of the row altogether.
+    button.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
+    await settle();
+    expect(bars()).toEqual([]);
+  });
+
+  it('keeps a bar whose button is held down, wherever the pointer strays', async () => {
+    pointAt(2);
+    await settle();
+    const button = host!.querySelector('[data-msg-id="2"] .row-actions button')!;
+    button.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    pointAt(4);
+    await settle();
+    expect(bars()).toEqual([2]);
+    expect(host!.querySelector('[data-msg-id="2"] .row-actions button')).toBe(button);
+
+    window.dispatchEvent(new Event('pointerup'));
+    pointAt(4);
+    await settle();
+    expect(bars()).toEqual([4]);
+  });
+
+  it('starts over in another buffer', async () => {
+    pointAt(2);
+    await settle();
+    expect(bars()).toEqual([2]);
+    const buffers = useBuffersStore();
+    const other = buffers.ensure(1, '#other', 10);
+    other.messages = [
+      { ...line(2, 'bob', 'same id, another place'), bufferId: 10, target: '#other' },
+    ] as never;
+    useNetworksStore().activeKey = '1::#other';
+    await settle();
+    expect(bars()).toEqual([]);
+  });
+
+  it('draws no hover bar with the setting off', async () => {
+    useSettingsStore().values['look.message.hover_actions'] = false;
+    await settle();
+    pointAt(2);
+    await settle();
+    expect(bars()).toEqual([]);
   });
 });

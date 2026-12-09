@@ -16,6 +16,12 @@ import { useSettingsStore } from '../stores/settings.js';
 import { useThreadsStore } from '../stores/threads.js';
 import * as threadNav from '../composables/useThreadNav.js';
 
+// A desktop: the hover bar is drawn for the row under the pointer.
+vi.mock('../composables/useViewport.js', async () => {
+  const { ref } = await import('vue');
+  const state = { isMobile: ref(false), canHover: ref(true) };
+  return { useViewport: () => state };
+});
 vi.mock('../composables/useSocket.js', () => ({
   socketSend: vi.fn<() => boolean>(() => true),
   socketSendWithAck: vi.fn<() => null>(() => null),
@@ -66,6 +72,12 @@ function mountWith(
 }
 
 const rowOf = (w: VueWrapper, id: number) => w.find(`[data-msg-id="${id}"]`);
+// The row with the pointer over it, which is what draws its hover bar.
+async function hovered(w: VueWrapper, id: number) {
+  const row = rowOf(w, id);
+  await row.trigger('pointermove');
+  return row;
+}
 
 describe('MessageList — reply threads', () => {
   beforeEach(() => {
@@ -170,7 +182,7 @@ describe('MessageList — reply threads', () => {
     const w = mountWith([root], { threads: true });
     const nav = vi.spyOn(threadNav, 'requestThreadNav');
     const threads = useThreadsStore();
-    const btn = rowOf(w, root.id)
+    const btn = (await hovered(w, root.id))
       .findAll('.row-action')
       .find((b) => b.attributes('title')?.startsWith('Reply to '));
     expect(btn).toBeTruthy();
