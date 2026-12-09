@@ -16,7 +16,7 @@
     <form class="modal-form" @submit.prevent="confirm">
       <div class="body">
         <p v-if="quote" class="quote">{{ quote }}</p>
-        <label v-if="takesReason" class="field">
+        <label class="field">
           <span class="label-text">Reason</span>
           <input
             ref="inputEl"
@@ -45,18 +45,12 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import AppModal from './AppModal.vue';
 import { useRedactionsStore } from '../stores/redactions.js';
-import { useE2eChannelsStore } from '../stores/e2eChannels.js';
 import { blockImeEnter, useImeSafeInput } from '../composables/useImeSafeInput.js';
 import { socketSend } from '../composables/useSocket.js';
 import { stripFormatting } from '../../../shared/textMatch.js';
 
 const redactions = useRedactionsStore();
-const e2eChannels = useE2eChannelsStore();
 const prompt = computed(() => redactions.prompt);
-
-const takesReason = computed(
-  () => !e2eChannels.isEnabled(prompt.value.networkId, prompt.value.target),
-);
 
 // Whose line and what it says, as plain text: an op deleting someone else's
 // line should see the name, and colour codes are noise here.
@@ -75,7 +69,7 @@ const confirmEl = ref<HTMLButtonElement | null>(null);
 function confirm() {
   const id = prompt.value.messageId;
   if (id == null) return;
-  const given = takesReason.value ? reason.value.trim() : '';
+  const given = reason.value.trim();
   // The socket is down: stay open, with the reason, and say so.
   notSent.value = !socketSend({
     type: 'redact',

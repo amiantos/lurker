@@ -21,12 +21,11 @@
 //                      name is rewritten when that buffer is renamed or
 //                      merged (#719, ruleScopeRename.ts); a glob is not.
 //   - 'wire-context' — keyed by an IRC-side context string that only
-//                      COINCIDES with a buffer name sometimes. The e2e tables'
-//                      `channel` is the canonical case: it also holds
-//                      `@ident@host` DM pseudochannels (no buffer row exists
-//                      or should), the literal '@' from empty-handle call
-//                      sites, and peer-supplied names for channels this user
-//                      never joined. These live on the IRC side of the
+//                      COINCIDES with a buffer name sometimes. `fish_keys`
+//                      is the case: a key is for a name on the wire, and a
+//                      nick needs no buffer row to have one. (The RPE2E
+//                      tables, removed in 2.9.0, were the first of these.)
+//                      These live on the IRC side of the
 //                      name↔id boundary — like IrcConnection's in-memory maps
 //                      — and must NEVER grow a buffer_id (the drift test
 //                      enforces it). DM contexts are already rename-proof
@@ -137,52 +136,11 @@ export const BUFFER_SCOPED_TABLES: readonly BufferScopedTable[] = [
     note: 'reply threads the user is in, with a read pointer each (#1225); born buffer_id-keyed',
   },
   {
-    table: 'e2e_incoming_sessions',
-    status: 'wire-context',
-    targetColumn: 'channel',
-    caseInsensitive: true,
-    scope: ['user_id', 'network_id'],
-    note: 'RPE2E incoming session keys',
-  },
-  {
-    table: 'e2e_outgoing_sessions',
-    status: 'wire-context',
-    targetColumn: 'channel',
-    caseInsensitive: true,
-    scope: ['user_id', 'network_id'],
-    note: 'RPE2E outgoing session keys',
-  },
-  {
-    table: 'e2e_channel_config',
-    status: 'wire-context',
-    targetColumn: 'channel',
-    caseInsensitive: true,
-    scope: ['user_id', 'network_id'],
-    note: 'per-channel E2E enable/mode',
-  },
-  {
-    table: 'e2e_outgoing_recipients',
-    status: 'wire-context',
-    targetColumn: 'channel',
-    caseInsensitive: true,
-    scope: ['user_id', 'network_id'],
-    note: 'RPE2E first-sent bookkeeping',
-  },
-  {
     table: 'fish_keys',
     status: 'wire-context',
     targetColumn: 'target',
     scope: ['user_id', 'network_id'],
     note: 'FiSH keys, by the name on the wire: a nick needs no buffer to have one',
-  },
-  {
-    table: 'e2e_autotrust',
-    status: 'wire-context',
-    targetColumn: 'scope',
-    excludeValues: ['global'],
-    caseInsensitive: true,
-    scope: ['user_id', 'network_id'],
-    note: "auto-trust rule; scope is 'global' or a channel context string, never an id",
   },
   {
     table: 'highlight_rules',
@@ -210,10 +168,10 @@ export const PENDING_BUFFER_TABLES: readonly BufferScopedTable[] = BUFFER_SCOPED
  *
  * `channels` is in the list because leaving it out is precisely how
  * `highlight_rules.channels` and `ignored_masks.channels` stayed invisible to
- * an earlier version of this sweep: the singular `channel` matched the e2e
- * tables, the plural matched nothing. `scope` is here for `e2e_autotrust`,
- * which hid the same way — it names a buffer without using any word the list
- * knew about.
+ * an earlier version of this sweep: the singular `channel` matched, the
+ * plural matched nothing. `scope` is here because a table hid the same way
+ * (the since-removed `e2e_autotrust`): it named a buffer without using any
+ * word the list knew about.
  *
  * This is a heuristic and its limits are real: it cannot catch a column that
  * names the concept differently again — `instance_network.channels_json`

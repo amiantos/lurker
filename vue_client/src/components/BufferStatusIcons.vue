@@ -27,7 +27,6 @@ import { computed } from 'vue';
 import { BadgeCheckIcon, BellOffIcon, BellRingIcon, LockIcon, type LucideIcon } from '@lucide/vue';
 import { useBuffersStore, type Buffer } from '../stores/buffers.js';
 import { useChannelNotifyStore } from '../stores/channelNotify.js';
-import { useE2eChannelsStore } from '../stores/e2eChannels.js';
 import { useFishTargetsStore } from '../stores/fishTargets.js';
 import { useIgnoresStore } from '../stores/ignores.js';
 
@@ -35,7 +34,6 @@ const props = defineProps<{ buf: Buffer }>();
 
 const buffers = useBuffersStore();
 const channelNotify = useChannelNotifyStore();
-const e2eChannels = useE2eChannelsStore();
 const fishTargets = useFishTargetsStore();
 const ignores = useIgnoresStore();
 
@@ -52,9 +50,6 @@ const items = computed<StatusItem[]>(() => {
   const account = kind === 'dm' ? buffers.knownAccountFor(networkId, target) : null;
   if (account) {
     out.push({ key: 'account', icon: BadgeCheckIcon, label: `Logged in as ${account}` });
-  }
-  if (e2eChannels.isEnabled(networkId, target)) {
-    out.push({ key: 'e2e', icon: LockIcon, label: 'End-to-end encrypted' });
   }
   if (fishTargets.hasKey(networkId, target)) {
     out.push({ key: 'fish', icon: LockIcon, label: 'Encrypted with a FiSH key' });

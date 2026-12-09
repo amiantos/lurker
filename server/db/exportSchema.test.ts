@@ -210,28 +210,24 @@ describe('at-rest encryptedColumns', () => {
     );
 
     // The boot-backfill map covers exactly the tables that declare columns —
-    // including the skip-mode e2e keyring, which is re-sealed but never exported.
+    // including skip-mode FiSH keys, which are re-sealed but never exported.
     const map = encryptedColumnsByTable();
     expect(new Set(Object.keys(map))).toEqual(
       new Set(tablesWithEncryptedColumns().map(([t]) => t)),
     );
     expect(map.networks).toBeDefined();
     expect(map.buffers).toEqual(['key']);
-    expect(map.e2e_identity).toEqual(['privkey']);
+    expect(map.fish_keys).toEqual(['key_enc']);
   });
 
-  // The keyring's cryptographic secrets must NEVER land in the bulk export (only
-  // the dedicated /e2e export). They declare encryptedColumns solely to feed the
-  // boot backfill, so the ONLY thing keeping them out of the plaintext export is
-  // their skip mode — the generic decrypt loop fires for any export/partial
-  // table with encryptedColumns. Pin it: a flip to `export` would ship the
-  // identity private key as plaintext.
-  it('keeps the encrypted e2e keyring tables in skip mode (never bulk-exported)', () => {
+  // FiSH keys must never land in the bulk export. They declare
+  // encryptedColumns solely to feed the boot backfill, so the only thing
+  // keeping them out of the plaintext export is their skip mode: the generic
+  // decrypt loop fires for any export/partial table with encryptedColumns.
+  it('keeps FiSH keys in skip mode (never bulk-exported)', () => {
     const registry = EXPORT_TABLES as Record<string, { mode: string; encryptedColumns?: string[] }>;
-    for (const table of ['e2e_identity', 'e2e_incoming_sessions', 'e2e_outgoing_sessions']) {
-      expect(registry[table].encryptedColumns?.length).toBeGreaterThan(0);
-      expect(registry[table].mode).toBe('skip');
-    }
+    expect(registry.fish_keys!.encryptedColumns?.length).toBeGreaterThan(0);
+    expect(registry.fish_keys!.mode).toBe('skip');
   });
 });
 

@@ -7,8 +7,8 @@
 // so no cleartext secret lingers in the next Litestream backup.
 //
 // One generic pass replaces the three near-identical siblings that used to live
-// in db/networks.ts (networks, channels) and db/e2e.ts (identity + session
-// keys). Which columns to wrap is declared per-table as `encryptedColumns` in
+// in db/networks.ts (networks, channels) and the since-removed RPE2E
+// keyring. Which columns to wrap is declared per-table as `encryptedColumns` in
 // db/exportSchema.ts and surfaced here via encryptedColumnsByTable(), so adding
 // a newly-encrypted column needs no edit in this file.
 

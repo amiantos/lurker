@@ -6,7 +6,7 @@
 // these exercise the PLUMBING — does an inbound request auto-reply over NOTICE
 // and surface a status line; does an inbound reply route back to the issuing
 // buffer with a PING latency; does an outbound /ctcp frame + echo; do the flood
-// guard and self-echo / RPEE2E guards hold.
+// guard and the self-echo guard hold.
 
 // MUST be first — redirect DATABASE_PATH before the static imports below open
 // the real data/lurker.db.
@@ -132,17 +132,6 @@ describe('inbound CTCP request (auto-reply + surface)', () => {
     expect(publishEphemeral).not.toHaveBeenCalled();
   });
 
-  it('never treats an RPEE2E PRIVMSG as a standard CTCP query', () => {
-    const { conn, ctcpResponse, publishEphemeral } = harness();
-    conn.client.emit('ctcp request', {
-      nick: 'bob',
-      type: 'RPEE2E',
-      message: 'RPEE2E KEYREQ v=1 c=#x',
-    });
-    expect(ctcpResponse).not.toHaveBeenCalled();
-    expect(publishEphemeral).not.toHaveBeenCalled();
-  });
-
   it('rate-limits a flood of requests from one peer (per-peer limiter)', () => {
     const { conn, ctcpResponse } = harness();
     for (let i = 0; i < 10; i++) {
@@ -154,7 +143,7 @@ describe('inbound CTCP request (auto-reply + surface)', () => {
         message: 'VERSION',
       });
     }
-    // The shared e2e RateLimiter allows 3 per peer per 60s window, then backoff.
+    // The shared RateLimiter allows 3 per peer per 60s window, then backoff.
     expect(ctcpResponse).toHaveBeenCalledTimes(3);
   });
 
@@ -301,20 +290,6 @@ describe('inbound CTCP reply (route + latency)', () => {
       conn2.client.emit('ctcp response', { nick: 'bob', type: 'VERSION', message: 'VERSION ok' });
     }
     expect(lines2().filter((l) => l.text.includes('reply'))).toHaveLength(6);
-  });
-
-  it('does not surface a lowercase rpee2e NOTICE as a CTCP reply (#13)', () => {
-    const { conn, ctcpLines } = harness();
-    // Response types are raw-case; a lowercase rpee2e must route to the E2E path
-    // (which won't parse it), not surface a bogus "CTCP rpee2e reply" line.
-    conn.client.emit('ctcp response', {
-      nick: 'bob',
-      ident: 'b',
-      hostname: 'h',
-      type: 'rpee2e',
-      message: 'rpee2e KEYREQ v=1 c=#x',
-    });
-    expect(ctcpLines()).toHaveLength(0);
   });
 
   it('clears CTCP routing/limit state on socket close (#8)', () => {

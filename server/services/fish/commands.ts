@@ -8,8 +8,6 @@
 // the exchange work with the network down.
 
 import { isChannelTarget } from '../../../shared/channels.js';
-import { e2eManager } from '../e2e/manager.js';
-import { contextKey, isChannelContext } from '../e2e/context.js';
 import ircManager from '../ircManager.js';
 import fishManager from './manager.js';
 
@@ -54,13 +52,6 @@ export function fishCommand(
   switch (action) {
     case 'setkey': {
       const key = typeof rawKey === 'string' ? rawKey : '';
-      if (
-        isChannelContext(name) &&
-        e2eManager.isChannelEnabled(userId, networkId, contextKey(name, ''))
-      ) {
-        status(`${name} has /e2e on. Turn it off first: /e2e off ${name}`, 'warn');
-        break;
-      }
       const set = fishManager.setKey(userId, networkId, name, key);
       if (!set.ok) status(`FiSH key not set: ${set.reason}.`, 'warn');
       else {

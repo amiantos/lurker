@@ -14,7 +14,6 @@ import { createNetwork } from '../db/networks.js';
 import { getBuffer, ensureOpen, close as closeBuffer } from '../db/buffers.js';
 import { insertMessage, listMessages } from '../db/messages.js';
 import { addRule, listRules } from '../db/ignoredMasks.js';
-import { setChannelConfig } from '../db/e2e.js';
 import ignoreRulesService from './ignoreRulesService.js';
 import { CHANNEL_RENAME_CAP } from '../../shared/channelRename.js';
 
@@ -388,65 +387,6 @@ describe('an inbound RENAME (#858)', () => {
 
     expect(conn.unsendableTargets.has('#old')).toBe(false);
     expect(conn.unsendableTargets.has('#new')).toBe(true);
-  });
-
-  it('says so when the channel was encrypted, since the new name is not', () => {
-    const { network, read, joined, of } = makeConn();
-    joined('#old');
-    // Spelled as it was typed at `/e2e on`, not as the server spells it.
-    setChannelConfig(network.user_id, network.id, {
-      channel: '#OLD',
-      enabled: true,
-      mode: 'normal',
-    } as Parameters<typeof setChannelConfig>[2]);
-
-    read(':op!u@h RENAME #old #new');
-
-    expect(of('error')).toEqual([
-      expect.objectContaining({
-        target: '#new',
-        text: 'Encryption was on for #old and is off for #new. Type /e2e on to turn it back on.',
-      }),
-    ]);
-  });
-
-  it('says nothing when only the case changed: the config is still the channel’s', () => {
-    const { network, read, joined, of } = makeConn();
-    joined('#old');
-    setChannelConfig(network.user_id, network.id, {
-      channel: '#old',
-      enabled: true,
-      mode: 'normal',
-    } as Parameters<typeof setChannelConfig>[2]);
-
-    read(':op!u@h RENAME #old #OLD');
-
-    expect(of('error')).toEqual([]);
-  });
-
-  it('says nothing when the new name has encryption on already', () => {
-    const { network, read, joined, of } = makeConn();
-    joined('#old');
-    for (const channel of ['#old', '#new']) {
-      setChannelConfig(network.user_id, network.id, {
-        channel,
-        enabled: true,
-        mode: 'normal',
-      } as Parameters<typeof setChannelConfig>[2]);
-    }
-
-    read(':op!u@h RENAME #old #new');
-
-    expect(of('error')).toEqual([]);
-  });
-
-  it('and says nothing about encryption when there was none', () => {
-    const { read, joined, of } = makeConn();
-    joined('#old');
-
-    read(':op!u@h RENAME #old #new');
-
-    expect(of('error')).toEqual([]);
   });
 });
 

@@ -201,7 +201,6 @@ describe('subcommands', () => {
     expect(arg('/dcc chat b').kind).toBe('nick');
     expect(arg('/dcc close ').slots).toMatchObject([{ type: 'keyword', value: 'chat' }]);
     expect(arg('/dcc close chat b').kind).toBe('nick');
-    expect(values('/e2e autotrust ')).toEqual(['list', 'add', 'remove']);
     expect(completionContext('/dcc accept 3', 13)).toBeNull();
   });
 
@@ -246,7 +245,6 @@ describe('choices and live lists', () => {
     expect(values('/ignore bob noh')).toEqual(['NOHIGHLIGHT']);
     expect(values('/ignore bob JOINS pa')).toEqual(['PARTS']);
     expect(values('/theme use ')).toEqual(['light', 'dark']);
-    expect(values('/e2e on #chan q')).toEqual(['quiet']);
   });
 
   it('a live slot asks the composer, with what came before it', () => {
@@ -367,7 +365,7 @@ describe('options where the handler reads them', () => {
   it('other spellings are stepped over, not offered', () => {
     expect(arg('/ignore -net al').kind).toBe('nick');
     expect(values('/ignore -ne')).toEqual(['-network']);
-    expect(arg('/e2e hs al').kind).toBe('nick');
+    expect(arg('/xdcc list bo').kind).toBe('nick');
   });
 
   it('a quoted pattern and a two-word duration are one value each', () => {
@@ -385,11 +383,6 @@ describe('options where the handler reads them', () => {
     expect(values('/network add x -c')).toEqual(['-channel', '-cert']);
     expect(values('/network modify x -c')).toEqual([]);
     expect(values('/network modify x -pr')).toEqual(['-proxy']);
-  });
-
-  it('/e2e on completes a mode with the channel left out', () => {
-    expect(values('/e2e on q')).toEqual(['quiet']);
-    expect(values('/e2e on #chan q')).toEqual(['quiet']);
   });
 });
 

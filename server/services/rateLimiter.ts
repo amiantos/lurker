@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Per-peer rate limiter for RPE2E handshake traffic (a port of repartee's
-// handshake.rs RateLimiter, deferred from the crypto-core PR to the manager
-// layer where it belongs). Two limits:
+// Per-peer rate limiter for traffic a peer can make us answer: inbound CTCP
+// and FiSH key exchanges. Written for RPE2E's handshakes (removed in 2.9.0; a
+// port of repartee's handshake.rs RateLimiter), whose KEYREQ the limits are
+// still named for. Two limits:
 //   - outgoing: a minimum 30s gap between KEYREQs to the same peer, so we don't
 //     flood passive/offline nicks.
 //   - incoming: max 3 KEYREQs per peer per 60s; exceeding that drops the peer

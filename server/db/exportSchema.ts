@@ -39,8 +39,8 @@ export const EXPORT_FORMAT_VERSION = 2;
 //     (db/secretBackfill.ts, driven by encryptedColumnsByTable())
 // Encryption is a no-op (plaintext passthrough) unless LURKER_SECRET_KEY is
 // configured, so self-host is unaffected. Because the export/import loops only
-// touch exported tables, declaring encryptedColumns on a `skip` table (the e2e
-// keyring) feeds the boot backfill WITHOUT ever decrypting it into an export.
+// touch exported tables, declaring encryptedColumns on a `skip` table (FiSH
+// keys) feeds the boot backfill WITHOUT ever decrypting it into an export.
 //
 // This module is db-singleton-free so the worker-safe export builder can import
 // it without pulling the db connection into a worker thread's import graph;
@@ -903,58 +903,14 @@ export const EXPORT_TABLES = Object.freeze({
       "state reassigned by the target instance's admin, not portable user data",
   },
 
-  // RPE2E keyring (#382). Deliberately NOT in the bulk user data export. The
-  // export DECRYPTS at-rest secrets to plaintext for cross-instance portability
-  // (see exportService.ts) — so including these would drop the identity PRIVATE
-  // KEY into every routine "download my data" artifact. Unlike a rotatable IRC
-  // password, a leaked identity key lets someone impersonate you to every peer
-  // until you rotate it AND each peer re-verifies your new fingerprint — too
-  // high-consequence to bundle by default into an export most users take
-  // without even using E2E. Keyring portability is therefore a separate,
-  // explicitly-warned `/e2e export` (mirrors repartee's standalone keyring
-  // export) that MUST ship when E2E goes live, so migrating users keep their
-  // identity + trust pins rather than silently resetting them.
-  // The three e2e tables carrying sealed key material declare encryptedColumns
-  // so the boot backfill (secretBackfill.ts) re-seals any plaintext left from a
-  // keyless window — the same treatment networks/channels get. They stay
-  // `mode: 'skip'`, so this NEVER decrypts them into the bulk export; the keyring
-  // is exported only via the dedicated, explicitly-warned /e2e export.
-  e2e_identity: {
-    mode: 'skip',
-    encryptedColumns: ['privkey'],
-    reason:
-      'E2E identity private key; cryptographic secret, exported via the dedicated /e2e export',
-  },
-  e2e_peers: {
-    mode: 'skip',
-    reason: 'E2E peer TOFU pins; part of the keyring, exported via the dedicated /e2e export',
-  },
-  e2e_incoming_sessions: {
-    mode: 'skip',
-    encryptedColumns: ['sk'],
-    reason: 'E2E per-sender session keys; cryptographic secrets, exported via /e2e export',
-  },
-  e2e_outgoing_sessions: {
-    mode: 'skip',
-    encryptedColumns: ['sk'],
-    reason: 'E2E per-channel session keys; cryptographic secrets, exported via /e2e export',
-  },
-  e2e_channel_config: {
-    mode: 'skip',
-    reason: 'E2E per-channel encryption policy; part of the keyring, exported via /e2e export',
-  },
-  e2e_autotrust: {
-    mode: 'skip',
-    reason: 'E2E autotrust rules; part of the keyring, exported via /e2e export',
-  },
+  // Sealed key material declares encryptedColumns so the boot backfill
+  // (secretBackfill.ts) re-seals any plaintext left from a keyless window, the
+  // same treatment networks and channels get. `mode: 'skip'` keeps it out of
+  // the bulk export, which decrypts what it carries.
   fish_keys: {
     mode: 'skip',
     encryptedColumns: ['key_enc'],
     reason: 'FiSH keys; cryptographic secrets, shown to their owner with /showkey',
-  },
-  e2e_outgoing_recipients: {
-    mode: 'skip',
-    reason: 'E2E key-distribution bookkeeping; transient keyring state, exported via /e2e export',
   },
 });
 
@@ -967,7 +923,7 @@ export const ENCRYPTED_NETWORK_COLUMNS: readonly string[] = EXPORT_TABLES.networ
 
 // { table → encrypted columns } for every table that declares any, regardless of
 // export mode. Drives the boot backfill (secretBackfill.ts) so networks,
-// channels, and the e2e keyring are all re-sealed from one schema-derived map.
+// channels, and FiSH keys are all re-sealed from one schema-derived map.
 export function encryptedColumnsByTable(): Record<string, string[]> {
   const out: Record<string, string[]> = {};
   for (const [table, def] of Object.entries(EXPORT_TABLES)) {

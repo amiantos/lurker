@@ -60,8 +60,8 @@ export interface MessageLike {
 }
 
 // Whether the Reply action can make a real reply of this line: it needs the
-// msgid the reply names, and a channel or DM to send it in. Not an E2E line —
-// the server sends no reply tags on an encrypted channel — and not the
+// msgid the reply names, and a channel or DM to send it in. Not a line the old
+// /e2e encryption decrypted, whose msgid is its ciphertext's, and not the
 // :server: console or a =nick DCC chat, which aren't IRC targets. The server
 // re-checks all of it (replySendMsgid); this only decides what the action does.
 export function replyable(m: MessageLike): boolean {
@@ -110,10 +110,9 @@ export function redactionsGoOut(networkId: number | null | undefined): boolean {
 // which is who ergo lets delete. The network has the last word (a FAIL); this
 // only keeps the action off lines where it could do nothing.
 export function deletable(m: MessageLike): boolean {
-  // Not replyable(): that rule refuses an E2E line because a reply TAG would be
-  // cleartext about it, and a REDACT carries no content (its reason stays off
-  // the wire on an E2E channel — ircManager.redact). Your own encrypted line
-  // can go like any other.
+  // Not replyable(): that rule refuses a line the old /e2e encryption
+  // decrypted, and a REDACT names the msgid the network knows it by. Such a
+  // line can go like any other.
   // Nor a line the channel never saw (+channel-context, #1614).
   if (m.id == null || !m.msgid || m.redaction || m.private) return false;
   if (m.type !== 'message' && m.type !== 'action' && m.type !== 'notice') return false;

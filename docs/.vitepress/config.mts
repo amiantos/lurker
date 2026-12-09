@@ -48,7 +48,7 @@ export default defineConfig({
             { text: 'Text Formatting', link: '/guide/formatting' },
             { text: 'Notifications', link: '/guide/notifications' },
             { text: 'Files and Chat (DCC)', link: '/guide/dcc' },
-            { text: 'Encryption (E2E)', link: '/guide/encryption' },
+            { text: 'Encryption', link: '/guide/encryption' },
             { text: 'Coming from The Lounge', link: '/guide/from-thelounge' },
           ],
         },

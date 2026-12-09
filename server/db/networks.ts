@@ -347,7 +347,7 @@ export function deleteNetwork(id: number, userId: number): void {
 }
 
 // The at-rest backfill that wraps any plaintext secret columns once a key is
-// configured (networks, channels, and the e2e keyring) is now schema-driven and
+// configured (networks, channels, FiSH keys) is now schema-driven and
 // lives in db/secretBackfill.ts (backfillEncryptColumns), replacing the
 // per-table siblings that used to live here.
 

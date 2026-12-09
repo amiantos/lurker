@@ -18,13 +18,8 @@ import cookie from 'cookie';
 import cookieParser from 'cookie-parser';
 import ircManager, { resolveAwayScope } from './ircManager.js';
 import type { IrcConnection } from './ircConnection.js';
-import { e2eManager } from './e2e/manager.js';
-import { cleartextE2eLeak } from './e2e/rawGuard.js';
 import fishManager from './fish/manager.js';
 import { fishCommand, fishCommandArgs } from './fish/commands.js';
-import { getChannelConfig as getE2eChannelConfig } from '../db/e2e.js';
-import { contextKey, isChannelContext } from './e2e/context.js';
-import { MAX_IMPORT_BYTES } from './e2e/portable.js';
 import settingsService, { cachedSetting, forgetCachedSettings } from './settingsService.js';
 import themesService from './themesService.js';
 import avatarSetsService from './avatarSetsService.js';
@@ -2252,10 +2247,6 @@ export function fanOutIgnoreList(userId: number, networkId: number | null): void
   });
 }
 
-// A network's E2E-enabled channels changed (`/e2e on|off|mode`, a keyring
-// import): every tab gets the whole list again, as the snapshot's
-// `e2eChannels` carries it, and replaces its own (#422). The whole list and not
-// the one channel because an import can move any number of them at once.
 // FiSH keys (#1607): one of /setkey, /delkey, /showkey, /keyx, from the `fish`
 // verb or from a raw line (below). The answer is a status line in `issuing`,
 // on every screen, or on the asking one alone.
@@ -2335,14 +2326,6 @@ fishManager.onTargetsChanged((userId, networkId) => {
     kind: 'fish-targets-changed',
     networkId,
     targets: fishManager.targets(userId, networkId),
-  });
-});
-
-e2eManager.onChannelsChanged((userId, networkId) => {
-  fanOut(userId, {
-    kind: 'e2e-channels-changed',
-    networkId,
-    channels: e2eManager.enabledChannelNames(userId, networkId),
   });
 });
 
@@ -3902,31 +3885,22 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
         break;
       }
       case 'e2e': {
-        // RPE2E `/e2e …` command (#382). The connection runs the subcommand and
-        // publishes its own ephemeral status to the issuing buffer; we only need
-        // to tell the user when the network isn't connected (no connection = no
-        // place for that status to come from).
+        // RPE2E (#382) was removed in 2.9.0. A client that still has the
+        // command (an app, a tab from before the update) is told so where it
+        // typed it, and pointed at what took its place.
         const target = typeof msg.target === 'string' ? msg.target : '';
-        const args = typeof msg.args === 'string' ? msg.args : '';
-        // The system buffer carries networkId null; Number(null) → 0 would miss
-        // every connection and fan a frame out with networkId 0 that the client
-        // can't route (the client already gates /e2e on an active network, so
-        // this is defensive). Require a real network id (#382, review #7).
         const networkId = msg.networkId == null ? NaN : Number(msg.networkId);
         if (!Number.isFinite(networkId) || networkId <= 0) break;
-        const ok = ircManager.e2eCommand(userId, networkId, target, args);
-        if (!ok) {
-          const evt = {
-            type: 'e2e',
-            level: 'warn',
-            networkId,
-            target,
-            text: '/e2e: this network isn’t connected',
-            time: new Date().toISOString(),
-            self: false,
-          } as unknown as MessageEvent;
-          fanOut(userId, { ...decorateMessage(userId, evt), kind: 'irc' });
-        }
+        const evt = {
+          type: 'e2e',
+          level: 'warn',
+          networkId,
+          target,
+          text: '/e2e was removed in Lurker 2.9.0. For shared-key encryption, see /setkey (FiSH).',
+          time: new Date().toISOString(),
+          self: false,
+        } as unknown as MessageEvent;
+        send(ws, { ...decorateMessage(userId, evt), kind: 'irc' });
         break;
       }
       case 'fish': {
@@ -4009,63 +3983,16 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
         }
         break;
       }
-      case 'e2e-export': {
-        // Keyring portability (#382 follow-up). DB-backed via e2eManager — no live
-        // connection needed (unlike `case 'e2e'`). Reply to THIS socket only: the
-        // requesting tab turns the JSON into a file download, so a broadcast would
-        // make every open tab download. networkId ownership is enforced at the
-        // boundary above; reject the system-buffer (null/0) case here.
-        const networkId = msg.networkId == null ? NaN : Number(msg.networkId);
-        if (!Number.isFinite(networkId) || networkId <= 0) {
-          send(ws, {
-            kind: 'e2eExport',
-            ok: false,
-            reason: 'run /e2e export from a network buffer',
-          });
-          break;
-        }
-        send(ws, { kind: 'e2eExport', networkId, ...e2eManager.exportKeyring(userId, networkId) });
-        break;
-      }
-      case 'e2e-import': {
-        // Replace this network's keyring from an uploaded export. Validated +
-        // applied atomically by importKeyring; reply to the requesting socket.
-        const networkId = msg.networkId == null ? NaN : Number(msg.networkId);
-        const json = typeof msg.json === 'string' ? msg.json : '';
-        if (!Number.isFinite(networkId) || networkId <= 0) {
-          send(ws, {
-            kind: 'e2eImport',
-            ok: false,
-            reason: 'run /e2e import from a network buffer',
-          });
-          break;
-        }
-        // Reject an oversized payload at the boundary, before the parse/replace
-        // work (defence-in-depth; parseAndValidate guards the same limit too).
-        if (json.length > MAX_IMPORT_BYTES) {
-          send(ws, { kind: 'e2eImport', ok: false, reason: 'import file too large' });
-          break;
-        }
+      case 'e2e-export':
+      case 'e2e-import':
+        // Keyring portability went with RPE2E (2.9.0). Answered, so a client
+        // that asks is not left waiting.
         send(ws, {
-          kind: 'e2eImport',
-          networkId,
-          ...e2eManager.importKeyring(userId, networkId, json),
+          kind: msg.type === 'e2e-export' ? 'e2eExport' : 'e2eImport',
+          ok: false,
+          reason: '/e2e was removed in Lurker 2.9.0',
         });
-        // An import can turn /e2e on for a channel that has a FiSH key. One
-        // scheme a channel (#1607): the key that is here stands.
-        for (const name of fishManager.targets(userId, networkId)) {
-          if (!isChannelContext(name)) continue;
-          if (!e2eManager.isChannelEnabled(userId, networkId, contextKey(name, ''))) continue;
-          e2eManager.setChannelConfig(
-            userId,
-            networkId,
-            name,
-            false,
-            getE2eChannelConfig(userId, networkId, name)?.mode ?? 'normal',
-          );
-        }
         break;
-      }
       case 'join':
         // The channel reaches the case-folder and the key reaches encryptSecret;
         // neither takes a non-string, and this path has no verb to type it.
@@ -4181,18 +4108,6 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
         {
           const conn = ircManager.getConnection(userId, msg.networkId as number);
           if (!conn) break;
-          // `/quote PRIVMSG #secret :…` is the same silent cleartext leak the MCP
-          // send_raw verb refuses (#1116): nothing encrypts here and nothing echoes.
-          const leak = cleartextE2eLeak(userId, msg.networkId as number, msg.line);
-          if (leak) {
-            conn.publishEphemeral({
-              type: 'e2e',
-              level: 'warn',
-              target: leak.channel,
-              text: `a raw ${leak.command} isn't encrypted — not sent on this E2E channel`,
-            });
-            break;
-          }
           // Where it was typed, so an error that names no channel or nick can
           // be said there (#816).
           conn.raw(msg.line, 'user', {

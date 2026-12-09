@@ -30,7 +30,7 @@ Whichever you choose, the application is identical — this guide covers using i
 - [Text Formatting](/guide/formatting) — bold, color and spoilers, by button, shortcut or typing.
 - [Notifications](/guide/notifications) — staying informed across devices.
 - [Files and Chat (DCC)](/guide/dcc) — receiving and sending files, XDCC bots, and direct chats.
-- [Encryption (E2E)](/guide/encryption) — end-to-end encrypted channels.
+- [Encryption](/guide/encryption) — FiSH (Blowfish) keys for channels and DMs.
 - [Coming from The Lounge](/guide/from-thelounge) — keeping your nick colors.
 
 ::: info This guide is growing

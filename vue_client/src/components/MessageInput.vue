@@ -85,13 +85,6 @@
       @change="onFileSelected"
     />
     <input
-      ref="e2eImportInputEl"
-      type="file"
-      accept=".json,application/json"
-      class="file-hidden"
-      @change="onE2eImportFile"
-    />
-    <input
       ref="themeImportInputEl"
       type="file"
       accept=".json,application/json"
@@ -447,8 +440,6 @@ const inputEl = ref<HTMLTextAreaElement | null>(null);
 const formEl = ref<HTMLElement | null>(null);
 const fileInputEl = ref<HTMLInputElement | null>(null);
 const cameraInputEl = ref<HTMLInputElement | null>(null);
-const e2eImportInputEl = ref<HTMLInputElement | null>(null);
-const e2eImportNetworkId = ref<number | null>(null);
 const themeImportInputEl = ref<HTMLInputElement | null>(null);
 // Where `/theme import` was typed, for the answer once a file is chosen.
 let themeImportReply: ((msg: string) => void) | null = null;
@@ -2837,43 +2828,6 @@ function onFileSelected(e: Event): void {
   uploads.upload(file, file.name).catch(() => {});
 }
 
-// `/e2e import` flow: read the chosen export file, confirm (it's destructive and
-// can change the account identity), then ship the JSON for the cell to validate
-// and replace the keyring. The networkId is carried from the command invocation.
-function onE2eImportFile(e: Event): void {
-  const input = e.target as HTMLInputElement;
-  const file = input.files?.[0];
-  input.value = '';
-  const networkId = e2eImportNetworkId.value;
-  e2eImportNetworkId.value = null;
-  if (!file || networkId == null) return;
-  // Reject an oversized file before reading it (the server enforces the same cap;
-  // this just fails fast without freezing the tab on a huge/wrong file).
-  if (file.size > 4 * 1024 * 1024) {
-    toasts.push({
-      kind: 'error',
-      title: 'E2E import failed',
-      body: 'that file is too large to be a keyring export',
-    });
-    return;
-  }
-  const reader = new FileReader();
-  reader.onload = () => {
-    const json = String(reader.result ?? '');
-    const ok = window.confirm(
-      'Import E2E keyring?\n\n' +
-        'This REPLACES this network’s encryption keyring (peers, sessions, settings) ' +
-        'and resets your account identity on ALL networks. It cannot be undone.',
-    );
-    if (!ok) return;
-    sendOrToast({ type: 'e2e-import', networkId, json }, 'e2e import');
-  };
-  reader.onerror = () => {
-    toasts.push({ kind: 'error', title: 'E2E import failed', body: 'could not read the file' });
-  };
-  reader.readAsText(file);
-}
-
 // The second half of `/theme import` (#1507): the picker closed with a file.
 async function onThemeImportFile(e: Event): Promise<void> {
   const input = e.target as HTMLInputElement;
@@ -5072,24 +5026,6 @@ function handleCommand(
         },
         withoutFishKey(line),
       );
-    }
-    case 'e2e': {
-      // RPE2E (#382). `export`/`import` move keyring material across the
-      // client↔cell boundary, so they're handled here rather than via the
-      // server's buffer-oriented runE2eCommand: export downloads a file (never
-      // rendered — it holds the private key), import opens a file picker. Every
-      // other subcommand is a thin pass-through; the server parses it and
-      // publishes status back into this buffer (defaulting the channel).
-      const sub = (rest[0] || '').toLowerCase();
-      if (sub === 'export') {
-        return sendOrToast({ type: 'e2e-export', networkId }, line);
-      }
-      if (sub === 'import') {
-        e2eImportNetworkId.value = networkId;
-        e2eImportInputEl.value?.click();
-        return true;
-      }
-      return sendOrToast({ type: 'e2e', networkId, target, args: argLine }, line);
     }
     case 'relay':
       // Mark/unmark/list relay bots on this network (#277). Network-scoped: a

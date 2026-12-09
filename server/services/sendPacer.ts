@@ -15,7 +15,7 @@
 // under 10 s, and waits for the charge to decay otherwise. HexChat paces every
 // line the same way (server.c, tcp_send_queue); irssi sends five at once and
 // then one per 2.2 s, WeeChat one per 2 s. Five short lines go at once, then
-// one every 2 s; a REKEY burst or a long paste is spread out instead of killed.
+// one every 2 s; a long paste is spread out instead of killed.
 //
 // Not paced: anything written before registration (the registration burst,
 // which an engine re-attach's transport swallows and a server gives grace),
@@ -38,8 +38,7 @@
 // into a server that can take it.
 //
 // An item is a line, a thunk that makes its line(s) when its turn comes (a
-// REKEY to a nick resolved at send time, an E2E message encrypted at send
-// time), or a unit of lines that go back to back (a draft/multiline batch). A
+// line for a nick resolved at send time), or a unit of lines that go back to back (a draft/multiline batch). A
 // thunk may make further thunks, each run at its own turn. Every item can say
 // what to do when it is sent (`onSent`: every timer that waits on a reply
 // starts there, not at write), when it goes with its socket (`onDropped`: a
@@ -65,8 +64,7 @@
 // Three lanes, and order is absolute within each: `high` goes before `normal`
 // before `low` whenever a line waits at all. What the user wrote goes in the
 // order they wrote it (`normal`, the default: chat, CTCP, DCC, their own
-// commands, and every E2E line, since a REKEY is a NOTICE and the message
-// that needs it a PRIVMSG, and the one must reach the wire before the other).
+// commands).
 // What chat may not overtake goes first (`high`: the connect commands, the
 // autojoin, a nick change), so a message typed into a channel never overtakes
 // the JOIN that puts us there, nor the IDENTIFY before it. Lurker's own
@@ -86,7 +84,7 @@ const BASE_COST_MS = 2000;
 const COST_PER_100_BYTES_MS = 1000;
 /** How far ahead of real time the server's clock may run before a line waits. */
 export const BURST_BUDGET_MS = 10_000;
-/** The most keyed items (handshake replies) allowed to wait at once. */
+/** The most keyed items (automatic replies to a peer) allowed to wait at once. */
 const DEFAULT_MAX_KEYED = 20;
 /** Past the lanes altogether, and charged in full: see the header. */
 const IMMEDIATE = /^(?:@\S+ )?(?:PING|PONG|QUIT)\b/i;
@@ -140,8 +138,8 @@ export function batchCostMs(lines: readonly string[]): number {
 }
 
 /** One line to send, with what to do once it has gone, or if it never does.
- *  `text` may be made when the line goes (a REKEY to the nick its peer has
- *  then); null then sends nothing. */
+ *  `text` may be made when the line goes (to the nick its peer has then);
+ *  null then sends nothing. */
 export interface Line {
   text: string | (() => string | null);
   onSent?: (at: number) => void;
@@ -155,7 +153,7 @@ export interface WriteOptions {
   /** The lane the item waits in; `normal` unless said. */
   priority?: SendPriority;
   /** A keyed item replaces a queued item with the same key where it stands,
-   *  and at most `maxKeyed` keyed items wait: a handshake reply to a peer. */
+   *  and at most `maxKeyed` keyed items wait: an automatic reply to a peer. */
   key?: string;
   /** Asked when the line's turn comes; false sends nothing. */
   live?: () => boolean;

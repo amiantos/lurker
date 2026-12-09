@@ -206,7 +206,6 @@ const DCC_FLAGS = [
   flag('-passive', undefined, 'ask them to listen'),
   flag('-secure', undefined, 'over TLS'),
 ];
-const E2E_MODES = ['auto', 'normal', 'quiet'] as const;
 const NETWORK_FLAGS = [
   flag('-host', 'addr'),
   flag('-port', 'n'),
@@ -656,43 +655,6 @@ export const COMMANDS = [
   }),
   cmd(['keyx'], 'App', 'exchange a FiSH key with someone (DH1080)', {
     args: [opt('nick', 'nick')],
-  }),
-  cmd(['e2e'], 'App', 'end-to-end encryption for a channel (experimental; /e2e help)', {
-    usage: '/e2e <sub>',
-    forms: [
-      form(
-        [kw('on', 'enable'), opt('#chan', 'channel'), choice(E2E_MODES, { optional: true })],
-        'turn it on',
-      ),
-      // Here, the channel left out.
-      form([kw('on', 'enable'), choice(E2E_MODES)]),
-      form([kw('off', 'disable'), opt('#chan', 'channel')], 'turn it off'),
-      form([kw('mode'), choice(E2E_MODES)], 'how keys are exchanged'),
-      form([kw('handshake', 'hs'), NICK], 'exchange keys with someone'),
-      form([kw('accept'), NICK], 'accept a key request'),
-      form([kw('decline'), NICK], 'decline a key request'),
-      form([kw('revoke'), NICK], "stop trusting someone's key"),
-      form([kw('unrevoke'), NICK], 'trust it again'),
-      form([kw('reverify'), NICK], 'verify a changed key'),
-      form([kw('verify'), NICK], 'verify a key'),
-      form([kw('rotate'), opt('#chan', 'channel')], 'make a new channel key'),
-      form([kw('forget'), arg('nick|handle', 'nick')], {
-        flags: [flag('-all')],
-        summary: 'forget a peer',
-      }),
-      form([kw('fingerprint', 'fp')], 'your key fingerprint'),
-      form([kw('status')], 'where this buffer stands'),
-      form([kw('list')], { flags: [flag('-all')], summary: 'the peers you hold keys for' }),
-      form([kw('autotrust'), kw('list')], 'the autotrust rules'),
-      form(
-        [kw('autotrust'), kw('add'), arg('scope', 'word'), arg('pattern', 'word')],
-        'add an autotrust rule',
-      ),
-      form([kw('autotrust'), kw('remove'), arg('pattern', 'word')], 'remove an autotrust rule'),
-      form([kw('export')], 'download your keys'),
-      form([kw('import')], 'load keys from a file'),
-      form([kw('help')], 'the full reference'),
-    ],
   }),
   cmd(['sheep'], 'App', 'a sheep', {
     forms: [

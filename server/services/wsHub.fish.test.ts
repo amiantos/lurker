@@ -16,7 +16,6 @@ let server: http.Server;
 let url: string;
 let createSession: typeof import('../db/sessions.js').createSession;
 let fishManager: typeof import('./fish/manager.js').default;
-let e2eManager: typeof import('./e2e/manager.js').e2eManager;
 let getFishKey: typeof import('../db/fishKeys.js').getFishKey;
 let alice: number;
 let bob: number;
@@ -28,7 +27,6 @@ beforeAll(async () => {
   const { createNetwork } = await import('../db/networks.js');
   ({ createSession } = await import('../db/sessions.js'));
   fishManager = (await import('./fish/manager.js')).default;
-  ({ e2eManager } = await import('./e2e/manager.js'));
   ({ getFishKey } = await import('../db/fishKeys.js'));
   const { attachWsHub } = await import('./wsHub.js');
   alice = createUser('fish-ws-alice').id;
@@ -144,7 +142,7 @@ describe('the FiSH verb', () => {
     }
   });
 
-  it('refuses a key it has no use for, and a channel with /e2e on', async () => {
+  it('refuses a key it has no use for', async () => {
     const a = await attach(alice);
     try {
       fish(a.ws, { action: 'setkey', target: '#long', key: 'x'.repeat(57) });
@@ -152,11 +150,6 @@ describe('the FiSH verb', () => {
       expect(status(a.heard)[0]).toMatchObject({ level: 'warn' });
       expect(getFishKey(alice, networkId, '#long')).toBeNull();
 
-      e2eManager.setChannelConfig(alice, networkId, '#rpe', true, 'normal');
-      fish(a.ws, { action: 'setkey', target: '#rpe', key: 'k' });
-      await until(() => status(a.heard).length === 2);
-      expect(String(status(a.heard)[1]!.text)).toContain('/e2e off');
-      expect(getFishKey(alice, networkId, '#rpe')).toBeNull();
       expect(changes(a.heard)).toEqual([]);
     } finally {
       a.ws.close();
