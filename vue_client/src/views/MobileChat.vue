@@ -113,22 +113,6 @@
           </button>
         </template>
         <button
-          v-if="threadsOn && isChannel"
-          class="icon threads-btn"
-          :title="
-            threadHighlights > 0 ? `Threads — ${threadHighlights} with a new highlight` : 'Threads'
-          "
-          :aria-label="
-            threadHighlights > 0 ? `Threads — ${threadHighlights} with a new highlight` : 'Threads'
-          "
-          @click="goThreads"
-        >
-          <MessagesSquareIcon />
-          <span v-if="threadHighlights > 0" class="hl-chip" aria-hidden="true">{{
-            threadHighlights
-          }}</span>
-        </button>
-        <button
           v-if="isChannel"
           class="icon"
           title="Members"
@@ -148,8 +132,7 @@
           <EllipsisVerticalIcon />
         </button>
       </header>
-      <!-- The list screen has its dot in the bar; here and on the thread
-           screen, the other one with a composer, nothing else says the link is
+      <!-- The list screen has its dot in the bar; here nothing else says the link is
            down. -->
       <ConnectionBanner />
       <MessageList :pending-scroll-id="pendingScrollId" />
@@ -172,23 +155,6 @@
         <span class="title">{{ bufferLabel }} — members</span>
       </header>
       <MemberList />
-    </section>
-
-    <!-- Screen: a reply thread, or the buffer's thread list (#1225). This bar
-         heads it (the panel draws none on a screen). Back pops history, so a
-         thread opened from the list returns to the list and one opened from a
-         chip returns to the buffer; with no history, the buffer. -->
-    <section v-else-if="screen === 'thread' || screen === 'threads'" class="screen thread-screen">
-      <header class="bar">
-        <button class="icon back" title="Back" @click="goBufferFromMembers">
-          <ArrowLeftIcon />
-        </button>
-        <span class="title"
-          >{{ bufferLabel }} — {{ screen === 'thread' ? 'thread' : 'threads' }}</span
-        >
-      </header>
-      <ConnectionBanner />
-      <ThreadPanel screen />
     </section>
 
     <NetworkForm
@@ -287,9 +253,6 @@ import BufferList from '../components/BufferList.vue';
 import MessageList from '../components/MessageList.vue';
 import MessageInput from '../components/MessageInput.vue';
 import MemberList from '../components/MemberList.vue';
-import ThreadPanel from '../components/ThreadPanel.vue';
-import { useThreadsStore } from '../stores/threads.js';
-import { navigateThread, onThreadNav, requestThreadNav } from '../composables/useThreadNav.js';
 import type { MobileSubScreen } from '../utils/mobileScreen.js';
 import StatusBar from '../components/StatusBar.vue';
 import NetworkForm from '../components/NetworkForm.vue';
@@ -338,7 +301,6 @@ import {
   BookmarkIcon,
   EllipsisVerticalIcon,
   HashIcon,
-  MessagesSquareIcon,
   PlusIcon,
   SearchIcon,
   SettingsIcon,
@@ -423,11 +385,9 @@ const activeLacksId = computed(() => {
   return !!buf && buf.networkId != null && buf.id == null;
 });
 
-// Which of the buffer's sub-screens the route names (#200, #1225).
+// Which of the buffer's sub-screens the route names (#200).
 const subScreen = computed((): MobileSubScreen => {
   if (route.name === 'buffer-members') return 'members';
-  if (route.name === 'buffer-thread') return 'thread';
-  if (route.name === 'buffer-threads') return 'threads';
   return null;
 });
 const screen = computed(() =>
@@ -440,24 +400,6 @@ const screen = computed(() =>
   ),
 );
 
-// Reply threads (#1225): the panel is a screen here, and a route like the
-// members screen, so Back walks thread → buffer → list. Chips and the slash
-// command ask (useThreadNav); this shell navigates.
-const settings = useSettingsStore();
-const threadsOn = computed(() => settings.effective('chat.threads') === true);
-const offThreadNav = onThreadNav((nav) => navigateThread(router, nav));
-onBeforeUnmount(offThreadNav);
-
-// Threads here with a highlight the user hasn't seen: the badge on the button.
-const threadsStore = useThreadsStore();
-const threadHighlights = computed(() =>
-  threadsStore.highlightedThreadsFor((activeBuf.value as { id?: number } | null)?.id),
-);
-
-function goThreads() {
-  const buf = activeBuf.value as { id?: number } | null;
-  if (buf?.id != null) requestThreadNav({ kind: 'list', bufferId: buf.id });
-}
 const showBookmarks = ref(false);
 const channelModal = useChannelModal();
 // Its open state is module-level: leaving the chat view (a logout, say) must
@@ -791,10 +733,6 @@ useChatBootstrap({ onJump: onJumpToMessage });
   margin-left: -4px;
   gap: var(--space-2);
 }
-/* The Threads button carries the same chip (#1225): the same gap. */
-.icon.threads-btn {
-  gap: var(--space-2);
-}
 /* Highlight total for the buffer list this button returns to. Colored text on a
    tint of the same var rather than a solid fill: --buffer-highlight is
    user-themeable (look.color.buffer.highlight), so a fixed label color could
@@ -802,8 +740,7 @@ useChatBootstrap({ onJump: onJumpToMessage });
    keeps its contrast against it. Mixed against --bg (not transparent) so the
    pill is opaque: a see-through wash let the back arrow ghost through where the
    two overlap at larger font sizes. Matches DesktopChat's rail chip. */
-.icon.back .hl-chip,
-.icon.threads-btn .hl-chip {
+.icon.back .hl-chip {
   padding: 0 var(--space-2);
   border-radius: var(--radius-pill);
   font-size: 0.85em;
@@ -872,11 +809,6 @@ useChatBootstrap({ onJump: onJumpToMessage });
 
 /* Member list takes the rest of the height on its own screen. */
 .members-screen :deep(.members) {
-  flex: 1;
-  min-height: 0;
-}
-/* The thread panel likewise; its composer sits at the bottom of the screen. */
-.thread-screen :deep(.thread-panel) {
   flex: 1;
   min-height: 0;
 }

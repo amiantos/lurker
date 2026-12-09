@@ -14,9 +14,7 @@ import db from '../db/index.js';
 import { createUser } from '../db/users.js';
 import { createNetwork } from '../db/networks.js';
 import type { Network } from '../db/networks.js';
-import { countHighlightsNewer, listMessages, listThread, searchMessages } from '../db/messages.js';
-import { listFollowedThreads, markThreadRead } from '../db/threadFollows.js';
-import settingsService from './settingsService.js';
+import { countHighlightsNewer, listMessages, searchMessages } from '../db/messages.js';
 import type { MessageEvent } from '../db/messages.js';
 import { IrcConnection } from './ircConnection.js';
 
@@ -246,8 +244,8 @@ describe('receiving replies', () => {
   });
 });
 
-// The stored thread root (#993, for the thread panel): read straight off the
-// row; the wire's copy (replyTo.root) is checked under 'threads' below.
+// The stored root of a chain of replies (#993): read straight off the row;
+// the wire's copy (replyTo.root) is checked under 'the root on the wire' below.
 function rootOf(rig: Rig, target: string, text: string): string | null {
   const id = rowByText(rig, target, text).id;
   return (
@@ -316,157 +314,19 @@ describe('thread roots', () => {
   });
 });
 
-describe('threads (#1225)', () => {
-  // Following happens only while the user keeps replies in threads.
-  // Through the service, as a toggle is, so its per-user cache follows.
-  beforeAll(() => settingsService.update(userId, { 'chat.threads': true }));
-  afterAll(() => settingsService.reset(userId, 'chat.threads'));
-
-  // The rig's user follows threads across every test here; one buffer's worth.
-  function followed(rig: Rig, target: string) {
-    return listFollowedThreads(userId).filter(
-      (t) => t.networkId === rig.network.id && t.target === target,
-    );
-  }
-
-  it('every reply carries its root on the wire; the first line counts its replies', async () => {
+describe('the root on the wire', () => {
+  it('every reply carries its root, at any depth', async () => {
     const rig = await connect('thr1', ['#th1']);
     try {
-      const top = await peerSays(rig, 'alice', '#th1', 'thread starter');
+      const top = await peerSays(rig, 'alice', '#th1', 'starter');
       const r1 = await peerSays(rig, 'bob', '#th1', 'first', [`+draft/reply=${top}`]);
       await peerSays(rig, 'carol', '#th1', 'nested', [`+draft/reply=${r1}`]);
-      await peerSays(rig, 'dave', '#th1', 'unrelated');
 
       expect(rowByText(rig, '#th1', 'nested').replyTo?.root).toBe(top);
       expect(liveByText(rig, 'nested').replyTo).toMatchObject({ msgid: r1, root: top });
-      // Two replies at any depth; nothing on a reply or a plain line.
-      expect(rowByText(rig, '#th1', 'thread starter').thread).toEqual({
-        replies: 2,
-        lastReplyTime: rowByText(rig, '#th1', 'nested').time,
-      });
-      expect(rowByText(rig, '#th1', 'first')).not.toHaveProperty('thread');
-      expect(rowByText(rig, '#th1', 'unrelated')).not.toHaveProperty('thread');
-    } finally {
-      rig.conn.dispose();
-    }
-  });
-
-  it('reads a thread whole, oldest first — and without its first line when that’s gone', async () => {
-    const rig = await connect('thr2', ['#th2']);
-    try {
-      const top = await peerSays(rig, 'alice', '#th2', 'the question');
-      const r1 = await peerSays(rig, 'bob', '#th2', 'answer one', [`+draft/reply=${top}`]);
-      await peerSays(rig, 'dave', '#th2', 'meanwhile');
-      await peerSays(rig, 'carol', '#th2', 'answer two', [`+draft/reply=${r1}`]);
-      const bufferId = rowByText(rig, '#th2', 'the question').bufferId!;
-
-      const thread = listThread(bufferId, top);
-      expect(thread.root?.text).toBe('the question');
-      expect(thread.root?.thread?.replies).toBe(2);
-      expect(thread.replies.map((m) => m.text)).toEqual(['answer one', 'answer two']);
-      expect(thread.replies[1].replyTo?.parent?.text).toBe('answer one');
-      expect(thread.truncated).toBe(false);
-      // Past the limit, the newest replies ship: what's being said now.
-      const cut = listThread(bufferId, top, 1);
-      expect(cut.truncated).toBe(true);
-      expect(cut.replies.map((m) => m.text)).toEqual(['answer two']);
-
-      db.prepare('DELETE FROM messages WHERE id = ?').run(thread.root!.id);
-      const orphaned = listThread(bufferId, top);
-      expect(orphaned.root).toBeNull();
-      expect(orphaned.replies).toHaveLength(2);
-    } finally {
-      rig.conn.dispose();
-    }
-  });
-
-  it('follows a thread we post in, and says so on the live frame', async () => {
-    const rig = await connect('thr3', ['#th3']);
-    try {
-      const top = await peerSays(rig, 'alice', '#th3', 'open question');
-      await peerSays(rig, 'bob', '#th3', 'not us', [`+draft/reply=${top}`]);
-      // Other people talking in someone else's thread: not ours.
-      expect(followed(rig, '#th3')).toEqual([]);
-      expect(liveByText(rig, 'not us')).not.toHaveProperty('threadsChanged');
-
-      rig.conn.say('#th3', 'our two cents', { '+draft/reply': top });
-      await until(() => rows(rig, '#th3').some((m) => m.text === 'our two cents'), 5000, 'echo');
-      expect(liveByText(rig, 'our two cents').threadsChanged).toBe(true);
-      const [t] = followed(rig, '#th3');
-      expect(t).toMatchObject({ rootMsgid: top, unread: 0, highlighted: false });
-      expect(t.root).toMatchObject({ nick: 'alice', text: 'open question' });
-
-      // A reply after ours is unread, and changes the list.
-      await peerSays(rig, 'bob', '#th3', 'fair point', [`+draft/reply=${top}`]);
-      expect(liveByText(rig, 'fair point').threadsChanged).toBe(true);
-      expect(followed(rig, '#th3')[0].unread).toBe(1);
-      markThreadRead(userId, t.bufferId, top, rowByText(rig, '#th3', 'fair point').id);
-      expect(followed(rig, '#th3')[0].unread).toBe(0);
-    } finally {
-      rig.conn.dispose();
-    }
-  });
-
-  it('follows a thread that highlights us — by a rule or a reply to our line', async () => {
-    const rig = await connect('thr4', ['#th4', '#th4b']);
-    try {
-      const top = await peerSays(rig, 'alice', '#th4', 'lunch?');
-      await peerSays(rig, 'bob', '#th4', 'thr4 would know', [`+draft/reply=${top}`]);
-      expect(followed(rig, '#th4')).toMatchObject([{ rootMsgid: top, highlighted: true }]);
-
-      const mine = await weSay(rig, '#th4b', 'my idea');
-      await peerSays(rig, 'bob', '#th4b', 'love it', [`+draft/reply=${mine.msgid}`]);
-      expect(followed(rig, '#th4b')).toMatchObject([{ rootMsgid: mine.msgid, unread: 1 }]);
-    } finally {
-      rig.conn.dispose();
-    }
-  });
-
-  it('a thread we started is followed once anyone answers in it', async () => {
-    const rig = await connect('thr6', ['#th6']);
-    try {
-      const theirs = await peerSays(rig, 'alice', '#th6', 'hi all');
-      const mine = await weSay(rig, '#th6', 'a thread of our own');
-      // bob answering carol inside ours follows ours, though neither reply is
-      // to us or mentions us.
-      const r1 = await peerSays(rig, 'carol', '#th6', 'carol here', [`+draft/reply=${mine.msgid}`]);
-      await peerSays(rig, 'bob', '#th6', 'bob to carol', [`+draft/reply=${r1}`]);
-      expect(followed(rig, '#th6').map((t) => t.rootMsgid)).toEqual([mine.msgid]);
-      expect(theirs).toBeTruthy();
-    } finally {
-      rig.conn.dispose();
-    }
-  });
-
-  it('follows nothing with the setting off, or in a DM', async () => {
-    const rig = await connect('thr8', ['#th8']);
-    try {
-      settingsService.reset(userId, 'chat.threads');
-      const mine = await weSay(rig, '#th8', 'while off');
-      await peerSays(rig, 'bob', '#th8', 'thr8: still a reply', [`+draft/reply=${mine.msgid}`]);
-      expect(followed(rig, '#th8')).toEqual([]);
-      expect(liveByText(rig, 'thr8: still a reply')).not.toHaveProperty('threadsChanged');
-      settingsService.update(userId, { 'chat.threads': true });
-      // A DM reply that would follow in a channel (it names us) follows nothing:
-      // threads are a channel feature. The root still rides the wire there.
-      await peerSays(rig, 'bob', 'thr8', 'thr8: a dm reply', ['+draft/reply=dm-root']);
-      expect(followed(rig, 'bob')).toEqual([]);
-      expect(rowByText(rig, 'bob', 'thr8: a dm reply').replyTo?.root).toBe('dm-root');
-    } finally {
-      rig.conn.dispose();
-    }
-  });
-
-  it('never follows on a reply from someone ignored', async () => {
-    const rig = await connect('thr7', ['#th7']);
-    try {
-      const added = ignoreRulesService.add(userId, rig.network.id, maskToRuleInput('troll!*@*')!);
-      expect(added.ok).toBe(true);
-      const mine = await weSay(rig, '#th7', 'honest question');
-      await peerSays(rig, 'troll', '#th7', 'thr7: bait', [`+draft/reply=${mine.msgid}`]);
-      expect(followed(rig, '#th7')).toEqual([]);
-      // Nor bumps the count on our line.
-      expect(rowByText(rig, '#th7', 'honest question')).not.toHaveProperty('thread');
+      // In a DM too.
+      await peerSays(rig, 'bob', 'thr1', 'thr1: a dm reply', ['+draft/reply=dm-root']);
+      expect(rowByText(rig, 'bob', 'thr1: a dm reply').replyTo?.root).toBe('dm-root');
     } finally {
       rig.conn.dispose();
     }

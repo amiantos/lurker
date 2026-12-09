@@ -20,7 +20,7 @@ import ircManager, { resolveAwayScope } from './ircManager.js';
 import type { IrcConnection } from './ircConnection.js';
 import fishManager from './fish/manager.js';
 import { fishCommand, fishCommandArgs } from './fish/commands.js';
-import settingsService, { cachedSetting, forgetCachedSettings } from './settingsService.js';
+import settingsService, { forgetCachedSettings } from './settingsService.js';
 import themesService from './themesService.js';
 import avatarSetsService from './avatarSetsService.js';
 import highlightRulesService from './highlightRulesService.js';
@@ -50,12 +50,9 @@ import {
   maxIdForBuffer,
   maxMessageId,
   typeCountsForUnread,
-  listThread,
-  listBufferThreads,
   redactSendTarget,
   redactionsForMessages,
 } from '../db/messages.js';
-import { listFollowedThreads, markAllThreadsRead, markThreadRead } from '../db/threadFollows.js';
 import {
   listReadStateForUser,
   getReadState,
@@ -453,15 +450,6 @@ function effectiveSetting(userId: number, key: string): unknown {
   return (defaultsAsObject() as Record<string, unknown>)[key];
 }
 
-// Whether the user keeps replies in threads (`chat.threads`, #1225) — read by
-// computeUnreadFor, which runs once per buffer on a connect snapshot, so it
-// comes from the settings service's per-user cache (cleared on their next
-// settings change, and at every snapshot for a value written behind the
-// service's back, such as an import).
-function threadsHiddenFor(userId: number): boolean {
-  return cachedSetting(userId, 'chat.threads') === true;
-}
-
 // HH:MM (24h) into minutes-past-midnight, or null on a malformed value. The
 // quiet-hours settings are plain strings rather than integers so the UI can
 // use <input type="time"> directly without conversion juggling.
@@ -748,12 +736,7 @@ function computeUnreadFor(
   // The server pseudo-buffer applies a notability filter (#470): routine
   // Lurker-generated connection-status notices don't mark it unread, but errors,
   // inbound notices, and closed-buffer mirrors do. Channels/DMs count normally.
-  // With reply threads on, a channel's thread reply counts here only as a
-  // highlight (#1225, THREADS_HIDDEN_SQL): the channel hides it, its thread
-  // counts it. Threads are a channel feature: a DM keeps every line.
-  const unread = countUnread(nid, target, lastReadId, {
-    threadsHidden: !isDmTarget(target) && threadsHiddenFor(userId),
-  });
+  const unread = countUnread(nid, target, lastReadId);
   // A DM is inherently a mention of you, so — like the system buffer — every
   // unread line counts as a highlight. This lights the buffer-list row up in
   // the highlight color and shows the ● badge, surfacing unread DMs above
@@ -873,21 +856,6 @@ export function* eachUserBufferTarget(userId: number): Generator<UserBufferTarge
         }
       }
     }
-  }
-}
-
-// Every buffer's read-state again, for a change that moves the counts without
-// moving a pointer (the reply-threads setting, #1225). One frame per buffer,
-// the shape the live path sends.
-function rebroadcastAllReadState(userId: number): void {
-  for (const { networkId, target, bufferId } of eachUserBufferTarget(userId)) {
-    broadcastReadState(
-      userId,
-      networkId,
-      target,
-      getReadState(userId, networkId, target),
-      bufferId,
-    );
   }
 }
 
@@ -1479,20 +1447,9 @@ function fileBuffer(userId: number, msg: WsPayload, categoryId: number | null): 
   }
 }
 
-// The user's followed reply threads (#1225), whole — one frame shape for the
-// connect seed and every change after it (a thread followed, a reply in one,
-// read), like favorites-changed. The server does the counting so tabs agree.
-export function threadsChangedFrame(userId: number): WsPayload {
-  return { kind: 'threads-changed', threads: listFollowedThreads(userId) };
-}
-
-// The list is rebuilt (a few reads per follow) and fanned out whole, so a burst
-// of replies — a bridge answering in a thread the user is in — sends it once
-// per event-loop turn, not once per line.
-const threadsChangedPending = new Set<number>();
 // A large merge's history has all arrived (#1307, db/bufferMergeDrain.ts).
-// The read-state and thread list sent with the merge were counted over the
-// part that had: serve them again, now that they are right. Not another
+// The read-state sent with the merge was counted over the
+// part that had: serve it again, now that it is right. Not another
 // buffer-renamed: clients were told of the merge once.
 onMergeDrained((survivorId) => {
   const buf = getBufferById(survivorId);
@@ -1504,7 +1461,6 @@ onMergeDrained((survivorId) => {
     getReadState(buf.userId, buf.networkId, buf.target),
     buf.id,
   );
-  scheduleThreadsChanged(buf.userId);
 });
 
 // A deep buffer's unread count has been built (#1436, services/unreadFiller.ts).
@@ -1526,15 +1482,6 @@ onUnreadFilled((bufferId) => {
     buf.id,
   );
 });
-
-function scheduleThreadsChanged(userId: number): void {
-  if (threadsChangedPending.has(userId)) return;
-  threadsChangedPending.add(userId);
-  setImmediate(() => {
-    threadsChangedPending.delete(userId);
-    fanOut(userId, threadsChangedFrame(userId));
-  });
-}
 
 // Resolve a verb's optional id-form buffer address (docs/CLIENT_PROTOCOL §6):
 // a numeric `msg.bufferId` wins over `(networkId, target)` and is validated
@@ -2967,9 +2914,6 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
         fanOut(eventUserId, favoritesChangedFrame(eventUserId));
         // And a category membership (#1531), held by bufferId the same way.
         fanOut(eventUserId, categoriesChangedFrame(eventUserId));
-        // Same for the absorbed row's thread follows (#1225): they ride to the
-        // survivor's id, and clients key them by bufferId.
-        scheduleThreadsChanged(eventUserId);
         if (ev.draftChanged) {
           const draft = getDraftForBuffer(eventUserId, ev.bufferId);
           fanOut(eventUserId, {
@@ -3028,12 +2972,7 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
         ensureBufferExists(eventUserId, decorated.networkId, target);
       }
     }
-    // A reply changed the user's followed threads (ircConnection.persist) —
-    // a server-side fact for the frame below, not part of the row.
-    const threadsChanged = !!(decorated as { threadsChanged?: boolean }).threadsChanged;
-    delete (decorated as { threadsChanged?: boolean }).threadsChanged;
     fanOut(eventUserId, { ...decorated, kind: 'irc' });
-    if (threadsChanged) scheduleThreadsChanged(eventUserId);
     maybePush(eventUserId, decorated);
     // A friend coming online is a presence transition, not a message, so it
     // bypasses maybePush (no `notify`); push it on its own path.
@@ -3139,17 +3078,6 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
     const touchedAway =
       changes && ('away.auto.enabled' in changes || 'away.auto.delay_seconds' in changes);
     if (touchedAway) rescheduleAutoAway(userId);
-    // Reply threads on or off changes what every channel's unread counts
-    // (#1225, computeUnreadFor): recount them all, as a reconnect would.
-    const touchedThreads =
-      (changes && 'chat.threads' in changes) ||
-      (Array.isArray(resets) && resets.includes('chat.threads'));
-    if (touchedThreads) {
-      rebroadcastAllReadState(userId);
-      // And the followed list: with the setting off nothing publishes a follow's
-      // moving count, so turning it on serves the counts as they stand.
-      scheduleThreadsChanged(userId);
-    }
   });
 
   highlightRulesService.on('change', ({ userId }) => {
@@ -3562,8 +3490,6 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
     send(ws, favoritesChangedFrame(userId));
     // Custom categories (#1531), likewise.
     send(ws, categoriesChangedFrame(userId));
-    // Followed reply threads, the same way: one frame covers connect and after.
-    send(ws, threadsChangedFrame(userId));
     const readState = listReadStateForUser(userId);
     const clearedState = listClearedStateForUser(userId);
     // Walk the shared enumerator ONCE per snapshot and reuse it for both the live
@@ -4341,9 +4267,6 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
             broadcastReadState(userId, networkId, target, after);
           }
         }
-        // The reply threads the user is in have pointers of their own (#1225):
-        // "all" takes those to their newest reply too.
-        if (markAllThreadsRead(userId)) scheduleThreadsChanged(userId);
         break;
       }
       case 'input-history-add': {
@@ -4848,66 +4771,6 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
           reactions: Object.fromEntries(found),
           redactions: Object.fromEntries(deleted),
         });
-        break;
-      }
-      case 'thread': {
-        // A reply thread whole, for the thread panel (#1225): its first line
-        // and every reply, decorated like a history page. Answered to this
-        // socket only; `token` is echoed so a client can drop a superseded
-        // answer. A request that can't be resolved is answered empty, so the
-        // panel never waits on nothing.
-        const addr = verbBuffer(userId, msg);
-        const rootMsgid = typeof msg.rootMsgid === 'string' ? msg.rootMsgid : '';
-        if (!addr || addr.networkId == null || !rootMsgid) {
-          send(ws, {
-            kind: 'thread',
-            bufferId: typeof msg.bufferId === 'number' ? msg.bufferId : null,
-            rootMsgid: rootMsgid || null,
-            token: msg.token ?? null,
-            root: null,
-            replies: [],
-            truncated: false,
-          });
-          break;
-        }
-        const notifyAlways = bufferNotifyAlways(userId, addr.networkId, addr.target);
-        const thread = listThread(addr.bufferId, rootMsgid);
-        send(ws, {
-          kind: 'thread',
-          networkId: addr.networkId,
-          target: addr.target,
-          bufferId: addr.bufferId,
-          rootMsgid,
-          token: msg.token ?? null,
-          root: thread.root ? decorateMessage(userId, thread.root, notifyAlways) : null,
-          replies: thread.replies.map((e) => decorateMessage(userId, e, notifyAlways)),
-          truncated: thread.truncated,
-        });
-        break;
-      }
-      case 'threads': {
-        // The buffer's threads by last activity, for the panel's list (#1225).
-        const addr = verbBuffer(userId, msg);
-        if (!addr || addr.networkId == null) break;
-        send(ws, {
-          kind: 'threads',
-          networkId: addr.networkId,
-          target: addr.target,
-          bufferId: addr.bufferId,
-          token: msg.token ?? null,
-          threads: listBufferThreads(addr.bufferId),
-        });
-        break;
-      }
-      case 'thread-read': {
-        // The panel showed replies up to `messageId`. Only a followed thread
-        // has a pointer; the new list reaches every tab.
-        const addr = verbBuffer(userId, msg);
-        const messageId = Number(msg.messageId);
-        if (!addr || typeof msg.rootMsgid !== 'string' || !Number.isInteger(messageId)) break;
-        if (markThreadRead(userId, addr.bufferId, msg.rootMsgid, messageId)) {
-          scheduleThreadsChanged(userId);
-        }
         break;
       }
       case 'set-bookmark': {

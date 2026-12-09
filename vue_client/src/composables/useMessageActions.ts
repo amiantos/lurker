@@ -181,9 +181,8 @@ export interface MessageActionsAPI {
 }
 
 export interface MessageActionOptions {
-  // Actions a surface doesn't offer — the thread panel leaves Quote out, since
-  // a send from there already carries a reply tag (#1225). By key, so the bar
-  // and the menu drop the same thing however it's labelled.
+  // Actions a surface doesn't offer. By key, so the bar and the menu drop the
+  // same thing however it's labelled.
   exclude?: readonly MessageActionKey[];
 }
 

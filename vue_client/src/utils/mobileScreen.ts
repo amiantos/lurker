@@ -5,18 +5,17 @@
 // Kept free of Vue/store deps — like utils/navHistory — so the edge cases below
 // are unit-testable without standing up the whole shell.
 
-export type MobileScreen = 'list' | 'buffer' | 'members' | 'thread' | 'threads';
+export type MobileScreen = 'list' | 'buffer' | 'members';
 
-// The screen a buffer's sub-route names: its member list, one reply thread,
-// or its thread list (#1225). Null for the buffer itself.
-export type MobileSubScreen = 'members' | 'thread' | 'threads' | null;
+// The screen a buffer's sub-route names: its member list. Null for the buffer
+// itself.
+export type MobileSubScreen = 'members' | null;
 
 /**
  * `/` → list, `/buffer/<id>` → buffer, `/buffer/<id>/members` → members,
- * `/buffer/<id>/thread/<root>` → thread, `/buffer/<id>/threads` → threads,
  * `/system` → buffer (the app-scoped console).
  *
- * `sub` is the route NAME test (`buffer-members` and the thread routes), not a
+ * `sub` is the route NAME test (`buffer-members`), not a
  * path-suffix sniff — the screens are route records.
  *
  * This is DERIVED, never assigned. The shell used to keep it in a ref nudged

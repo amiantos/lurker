@@ -643,8 +643,6 @@ describe('uploads — favourites', () => {
     expect(uploads.recent).toEqual([]);
   });
 
-  // The thread panel's composer takes the URL itself: a pasted file there must
-  // not also land in the channel's draft.
   it('hands the URL to the caller alone with insert: false', async () => {
     const uploads = useUploadsStore();
     const heard = vi.fn<(url: string) => void>();

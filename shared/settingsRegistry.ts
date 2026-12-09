@@ -1581,18 +1581,6 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
     description: 'Let others see when you are typing. You still see theirs either way.',
   },
   {
-    key: 'chat.threads',
-    label: 'Reply threads (experimental)',
-    category: 'chat',
-    group: 'composing',
-    type: 'bool',
-    default: false,
-    description:
-      'Experimental. Replies leave the channel and open in a thread panel beside ' +
-      'it. A line with replies shows how many. A thread reply counts as unread only ' +
-      'when it mentions you or answers you.',
-  },
-  {
     key: 'chat.keep_position_on_send',
     label: 'Stay where you are when you send',
     category: 'chat',

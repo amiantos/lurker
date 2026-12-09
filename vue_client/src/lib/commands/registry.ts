@@ -342,7 +342,6 @@ export const COMMANDS = [
   cmd(['channel', 'chan'], 'Channels', 'open Channel Settings', {
     args: [opt('#chan', 'channel')],
   }),
-  cmd(['threads', 'thread'], 'Channels', 'the reply threads in this buffer'),
   cmd(['merge'], 'Channels', "merge another buffer's history into this one, for good", {
     args: [opt('nick|#chan', 'word')],
     notes: ['opens a form to confirm; also in Settings › Data'],

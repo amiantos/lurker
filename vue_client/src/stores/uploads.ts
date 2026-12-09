@@ -237,9 +237,7 @@ export const useUploadsStore = defineStore('uploads', {
       file: File | Blob,
       filename: string | null = null,
       // `insert: false` hands the URL back to the caller alone rather than to
-      // every composer listening (onInsertUrl): the thread panel's composer
-      // puts it in its own reply, not in the channel's draft. An avatar is
-      // never inserted.
+      // every composer listening (onInsertUrl). An avatar is never inserted.
       { avatar = false, insert = !avatar }: { avatar?: boolean; insert?: boolean } = {},
     ) {
       // An account held off the uploaders (shared/accountRestrictions.ts). The

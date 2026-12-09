@@ -16,8 +16,6 @@ describe('screenForRoute', () => {
     ['at /', undefined, null, true, 'list'],
     ['on a buffer', '7', null, true, 'buffer'],
     ['on its members list', '7', 'members', true, 'members'],
-    ['on one of its threads', '7', 'thread', true, 'thread'],
-    ['on its thread list', '7', 'threads', true, 'threads'],
   ])('%s', (_label, id, sub, active, expected) => {
     expect(screenForRoute(id, sub as MobileSubScreen, active as boolean)).toBe(expected);
   });
@@ -37,7 +35,6 @@ describe('screenForRoute', () => {
     // nothing in it looks like a broken app.
     expect(screenForRoute('7', null, false)).toBe('list');
     expect(screenForRoute('7', 'members', false)).toBe('list');
-    expect(screenForRoute('7', 'thread', false)).toBe('list');
   });
 
   it('falls back to the list when the active buffer goes away', () => {

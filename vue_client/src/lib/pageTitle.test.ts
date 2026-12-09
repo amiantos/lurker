@@ -23,9 +23,9 @@ describe('pageTitle', () => {
     );
   });
 
-  it('gives the members and thread routes their buffer title', () => {
+  it('gives the members route its buffer title', () => {
     const buf = { kind: 'channel', target: '#lurker' };
-    for (const name of ['buffer-members', 'buffer-thread', 'buffer-threads']) {
+    for (const name of ['buffer-members']) {
       expect(pageTitle(name, buf, 'Libera')).toBe('#lurker / Libera - Lurker');
     }
   });

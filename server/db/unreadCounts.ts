@@ -14,7 +14,7 @@
 // triggers, one above it is still to be walked.
 
 import db from './index.js';
-import { countableSql, hiddenReplySql, serverBufferSql } from './unreadRule.js';
+import { countableSql, serverBufferSql } from './unreadRule.js';
 
 /** Rows one statement may walk: the size of one fill chunk, and how far a read
  *  or a mark-read looks before leaving the buffer to the fill. */
@@ -23,8 +23,6 @@ export const UNREAD_WALK_ROWS = 2000;
 export interface UnreadCount {
   /** Countable rows past the read pointer. */
   count: number;
-  /** Of those, the replies `chat.threads` hides from the channel. */
-  replies: number;
 }
 
 interface CounterRow {
@@ -32,14 +30,13 @@ interface CounterRow {
   userId: number;
   afterId: number;
   count: number | null;
-  replies: number;
   fillId: number | null;
 }
 
 const rowStmt = db.prepare(`
   SELECT ${serverBufferSql('')} AS server, user_id AS userId,
          unread_after_id AS afterId, unread_count AS count,
-         unread_replies AS replies, unread_fill_id AS fillId
+         unread_fill_id AS fillId
     FROM buffers WHERE id = ?
 `);
 
@@ -52,16 +49,13 @@ const pointerStmt = db.prepare(`
 // One window of a buffer in id order: how many rows it walked, how many of
 // them count, and where it stopped. The LIMIT is on rows WALKED (membership
 // noise included), so a statement's cost is fixed however little of a buffer
-// counts. Rides idx_messages_buf_unread; only a countable row is fetched from
-// the table, for the reply columns (CASE, so the others never are).
+// counts. Rides idx_messages_buf_unread.
 const walkSql = (server: boolean) => {
   const countable = countableSql('', server ? '1' : '0');
   return `
-  SELECT COUNT(*) AS walked, COALESCE(SUM(c), 0) AS n, COALESCE(SUM(r), 0) AS r,
-         MAX(id) AS lastId
+  SELECT COUNT(*) AS walked, COALESCE(SUM(c), 0) AS n, MAX(id) AS lastId
     FROM (
-      SELECT id, ${countable} AS c,
-             CASE WHEN ${countable} THEN ${hiddenReplySql('')} ELSE 0 END AS r
+      SELECT id, ${countable} AS c
         FROM messages
        WHERE buffer_id = @bufferId AND id > @after AND id <= @upTo
        ORDER BY id ASC
@@ -74,7 +68,6 @@ const walkStmts = { channel: db.prepare(UNREAD_WALK_SQL), server: db.prepare(wal
 interface Walk {
   walked: number;
   n: number;
-  r: number;
   lastId: number | null;
 }
 
@@ -95,14 +88,13 @@ const complete = (w: Walk) => w.walked < walkRows;
 
 const storeStmt = db.prepare(`
   UPDATE buffers
-     SET unread_after_id = @afterId, unread_count = @count, unread_replies = @replies,
-         unread_fill_id = @fillId
+     SET unread_after_id = @afterId, unread_count = @count, unread_fill_id = @fillId
    WHERE id = @bufferId
 `);
 
-function store(bufferId: number, afterId: number, count: number, replies: number): UnreadCount {
-  storeStmt.run({ bufferId, afterId, count, replies, fillId: null });
-  return { count, replies };
+function store(bufferId: number, afterId: number, count: number): UnreadCount {
+  storeStmt.run({ bufferId, afterId, count, fillId: null });
+  return { count };
 }
 
 const known = (row: CounterRow) => row.count !== null && row.fillId === null;
@@ -156,7 +148,7 @@ export function resetUnreadFillQueueForTests(): void {
 // is the pointer itself, so the triggers apply nothing until the walk has
 // passed a row.
 function beginFill(bufferId: number, afterId: number): void {
-  storeStmt.run({ bufferId, afterId, count: 0, replies: 0, fillId: afterId });
+  storeStmt.run({ bufferId, afterId, count: 0, fillId: afterId });
   queueFill(bufferId);
 }
 
@@ -177,7 +169,6 @@ export function fillUnreadStep(bufferId: number): 'more' | 'done' | 'idle' {
     bufferId,
     afterId: row.afterId,
     count: row.count + w.n,
-    replies: row.replies + w.r,
     fillId: done ? null : w.lastId,
   });
   if (done) fillQueue.delete(bufferId);
@@ -198,14 +189,14 @@ export function readUnreadCount(bufferId: number, afterId: number): UnreadCount 
   const row = rowStmt.get(bufferId) as CounterRow | undefined;
   if (!row) return null;
   if (known(row) && row.afterId === afterId) {
-    return { count: row.count as number, replies: row.replies };
+    return { count: row.count as number };
   }
   if (row.fillId !== null) {
     queueFill(bufferId);
     return null;
   }
   const w = walk(row, bufferId, afterId, Number.MAX_SAFE_INTEGER);
-  if (complete(w)) return store(bufferId, afterId, w.n, w.r);
+  if (complete(w)) return store(bufferId, afterId, w.n);
   // Too long to count here. Whether there is anything to build depends on the
   // real pointer: a caller a tick behind it must not throw away a count that
   // is right.
@@ -237,12 +228,7 @@ export function advanceUnreadCount(bufferId: number, afterId: number): void {
     const w = walk(row, bufferId, row.afterId, afterId);
     if (!complete(w)) return false;
     // Never below zero: a count that drifted is corrected, not carried negative.
-    store(
-      bufferId,
-      afterId,
-      Math.max(0, (row.count as number) - w.n),
-      Math.max(0, row.replies - w.r),
-    );
+    store(bufferId, afterId, Math.max(0, (row.count as number) - w.n));
     return true;
   };
 
@@ -258,7 +244,6 @@ export function advanceUnreadCount(bufferId: number, afterId: number): void {
       bufferId,
       afterId,
       count: Math.max(0, row.count - w.n),
-      replies: Math.max(0, row.replies - w.r),
       fillId: row.fillId,
     });
     queueFill(bufferId);
@@ -269,7 +254,7 @@ export function advanceUnreadCount(bufferId: number, afterId: number): void {
   if (deep && movedOver()) return;
   const left = walk(row, bufferId, afterId, Number.MAX_SAFE_INTEGER);
   if (complete(left)) {
-    store(bufferId, afterId, left.n, left.r);
+    store(bufferId, afterId, left.n);
     return;
   }
   if (!deep && movedOver()) return;

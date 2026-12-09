@@ -13,7 +13,6 @@ import {
   SERVER_COUNTABLE_TYPES_SQL,
   UNREAD_RULE_COLUMNS,
   countableSql,
-  hiddenReplySql,
   serverBufferSql,
 } from './unreadRule.js';
 import {
@@ -863,25 +862,6 @@ function migrate() {
     -- The feed's partial index is idx_message_reactions_to_self_standing, below:
     -- it needs removed_at, which a table created here doesn't have yet.
 
-    -- Reply threads the user is part of (#1225, db/threadFollows.ts): a row
-    -- appears when they post in a thread, are highlighted in one, or someone
-    -- answers in a thread they started. The thread is its root msgid in the
-    -- buffer (messages.reply_root_msgid), not a row id, because the root may
-    -- be a line we never held. read_id is the newest reply the user has seen
-    -- in the thread panel — the thread's own unread, since sitting in the
-    -- channel reads the channel's pointer past replies the channel hides.
-    CREATE TABLE IF NOT EXISTS thread_follows (
-      user_id INTEGER NOT NULL,
-      buffer_id INTEGER NOT NULL,
-      root_msgid TEXT NOT NULL,
-      read_id INTEGER NOT NULL DEFAULT 0,
-      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-      PRIMARY KEY (user_id, buffer_id, root_msgid),
-      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-      FOREIGN KEY (buffer_id) REFERENCES buffers(id) ON DELETE CASCADE
-    );
-    CREATE INDEX IF NOT EXISTS idx_thread_follows_buffer ON thread_follows(buffer_id);
-
     -- Saved theme presets: per-user snapshots of the \`themed\` settings-registry
     -- keys (shared/settingsRegistry.ts), stored as one JSON object per theme.
     -- The built-in Dark/Light themes are code (shared/themePresets.ts), never
@@ -1672,14 +1652,15 @@ ensureColumn('messages', 'reply_to_self', 'INTEGER NOT NULL DEFAULT 0');
 // Its index, idx_messages_reply_self_buf (REPLY_INDEX_DDL), is built by
 // ensureHighlightIndexesCurrent further down: its payload columns
 // (from_ignored, notable) are added to the table after this point.
-// The top of a reply's thread: the root's msgid, set on every reply at insert
+// The top of a chain of replies: the root's msgid, set on every reply at insert
 // (its parent's root, or — when the parent has none, or isn't one we hold —
-// the parent's msgid). The line that started the thread stores nothing; it's
-// found by its own msgid. So a whole thread is its root row (idx_messages_msgid)
+// the parent's msgid). The line that started the chain stores nothing; it's
+// found by its own msgid. So a whole chain is its root row (idx_messages_msgid)
 // plus every row naming it here, and reply_msgid on each links the tree. Read
-// by the thread panel (listThread in db/messages.ts, db/threadFollows.ts).
+// by retention (db/retention.ts), which keeps a reply with what it answers.
+// (Written for the reply threads panel, removed in 2.9.0.)
 ensureColumn('messages', 'reply_root_msgid', 'TEXT');
-// A thread's replies in one range: (buffer, root). Partial — replies only.
+// A chain's replies in one range: (buffer, root). Partial — replies only.
 db.exec(`CREATE INDEX IF NOT EXISTS idx_messages_reply_root
          ON messages(buffer_id, reply_root_msgid)
          WHERE reply_root_msgid IS NOT NULL`);
@@ -1865,7 +1846,7 @@ ensureColumn('data_exports', 'log_label', 'TEXT');
 // Schema versioning lets us retire one-shot recovery blocks once every
 // production DB has run through them. Bump SCHEMA_VERSION when adding a new
 // recovery block, and delete blocks for versions far enough in the past.
-const SCHEMA_VERSION = 31;
+const SCHEMA_VERSION = 32;
 const schemaVersionRow = db
   .prepare(`SELECT value FROM app_meta WHERE key = 'schema_version'`)
   .get() as { value: string } | undefined;
@@ -3512,6 +3493,19 @@ if (schemaVersion < 31) {
   }).immediate();
 }
 
+// schemaVersion 32: the experimental reply threads (`chat.threads`, #1225)
+// were removed in 2.9.0. The follows were read pointers into a panel that no
+// longer exists, and the setting names nothing. Replies themselves are
+// untouched, their roots included (retention reads those). The dead
+// `buffers.unread_replies` column stays on a database that has it: nothing
+// reads or writes it, and the triggers that did are rebuilt below.
+if (schemaVersion < 32) {
+  db.transaction(() => {
+    db.exec(`DROP TABLE IF EXISTS thread_follows`);
+    db.prepare(`DELETE FROM user_settings WHERE key = 'chat.threads'`).run();
+  }).immediate();
+}
+
 // Issue #510: seed the uploader data model — instance x0/catbox rows +
 // per-user conversion of existing uploads.* settings (self-host), or a single
 // locked hosted uploader from env + allow_user_defined=0 (hosted). Behavior is
@@ -3658,7 +3652,6 @@ db.exec(
 //                    count (an import, a merge, an older build after a
 //                    rollback) reads as "not counted", never as a wrong number.
 //   unread_count     countable rows with id > unread_after_id. NULL: not counted.
-//   unread_replies   of those, the replies `chat.threads` hides (unreadRule.ts).
 //   unread_fill_id   set while a count is being built in chunks (see
 //                    unreadCounts.ts): the count then covers only ids up to it.
 //
@@ -3668,7 +3661,6 @@ db.exec(
 // count is dropped with them: a count kept under another rule is not this one.
 ensureColumn('buffers', 'unread_after_id', 'INTEGER NOT NULL DEFAULT 0');
 ensureColumn('buffers', 'unread_count', 'INTEGER');
-ensureColumn('buffers', 'unread_replies', 'INTEGER NOT NULL DEFAULT 0');
 ensureColumn('buffers', 'unread_fill_id', 'INTEGER');
 
 const UNREAD_TRIGGERS: Record<string, string> = (() => {
@@ -3677,8 +3669,7 @@ const UNREAD_TRIGGERS: Record<string, string> = (() => {
   // fill) inside the part already walked.
   const apply = (row: 'new' | 'old', sign: '+' | '-') => `
     UPDATE buffers
-       SET unread_count = unread_count ${sign} 1,
-           unread_replies = unread_replies ${sign} ${hiddenReplySql(row)}
+       SET unread_count = unread_count ${sign} 1
      WHERE id = ${row}.buffer_id
        AND unread_count IS NOT NULL
        AND ${row}.id > unread_after_id

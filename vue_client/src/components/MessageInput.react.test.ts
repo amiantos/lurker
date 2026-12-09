@@ -13,7 +13,6 @@ import { useBuffersStore } from '../stores/buffers.js';
 import { useRecentBuffersStore } from '../stores/recentBuffers.js';
 import { useRedactionsStore } from '../stores/redactions.js';
 import { useIgnoresStore } from '../stores/ignores.js';
-import { useSettingsStore } from '../stores/settings.js';
 import { socketSend } from '../composables/useSocket.js';
 import MessageInput from './MessageInput.vue';
 
@@ -143,18 +142,6 @@ describe('/react', () => {
         expiresAt: null,
       },
     ] as never;
-    const el = await composer();
-    await run(el, '/react 👍');
-    expect(sentReacts()).toEqual([{ type: 'react', messageId: 1, value: '👍', remove: false }]);
-  });
-
-  it('skips a reply that lives in a thread panel', async () => {
-    seed([
-      line(1, 'bob', 'in the channel', { msgid: 'm1' }),
-      line(2, 'carol', 'in a thread', { msgid: 'm2', replyTo: { root: 'r0' } }),
-    ]);
-    Object.assign(useBuffersStore().buffers[KEY]!, { kind: 'channel' });
-    useSettingsStore().values['chat.threads'] = true;
     const el = await composer();
     await run(el, '/react 👍');
     expect(sentReacts()).toEqual([{ type: 'react', messageId: 1, value: '👍', remove: false }]);

@@ -59,8 +59,10 @@ describe('stored unread count walks (#1436)', () => {
     )
       .map((r) => r.detail)
       .join(' | ');
+    // Covering: the rule reads only what the index carries, so no row is
+    // fetched from the table.
     expect(detail).toMatch(
-      /USING INDEX idx_messages_buf_unread \(buffer_id=\? AND id>\? AND id<\?\)/,
+      /USING COVERING INDEX idx_messages_buf_unread \(buffer_id=\? AND id>\? AND id<\?\)/,
     );
     expect(detail).not.toMatch(/TEMP B-TREE/);
   });
@@ -154,10 +156,10 @@ describe('highlight-count path', () => {
   });
 });
 
-describe('thread path', () => {
-  // A thread for the forum view (#993): every reply naming the root, as one
-  // range on the partial root index.
-  it('reads a thread’s replies as one range on the root index', () => {
+describe('reply root path', () => {
+  // Every reply naming a root, as one range on the partial root index
+  // (retention's probes).
+  it('reads a root’s replies as one range on the root index', () => {
     const detail = plan(
       `SELECT id FROM messages WHERE buffer_id = 1 AND reply_root_msgid = 'x' ORDER BY id`,
     );
