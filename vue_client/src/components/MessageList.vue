@@ -1487,7 +1487,8 @@ const focusRowId = ref<number | null>(null);
 provide(ROWS_IN_USE, { hover: hoverRowId, focus: focusRowId });
 const barsOn = computed(() => canHover.value && hoverActions.value);
 watch(barsOn, (on) => {
-  if (on) return;
+  // Turned on with the pointer already on a row: that row's.
+  if (on) return hoverAfterMove();
   hoverRowId.value = null;
   focusRowId.value = null;
 });
@@ -1503,28 +1504,48 @@ let pointerY = -1;
 // A finger on a screen that also has a mouse (a touch laptop) hovers nothing:
 // its tap opens the menu, as on a phone (onMessageRowClick).
 let lastPointerType = '';
+// A button of the bar held down. Its bar stays until the press ends, wherever
+// the pointer strays meanwhile: a bar taken away and drawn again is other
+// buttons, and the click would land on none.
+let barPressed = false;
 function onListPointerDown(e: PointerEvent) {
   lastPointerType = e.pointerType;
+  if (!(e.target as Element | null)?.closest?.('.row-actions')) return;
+  barPressed = true;
+  const done = () => {
+    window.removeEventListener('pointerup', done, true);
+    window.removeEventListener('pointercancel', done, true);
+    barPressed = false;
+    // After the click the press ends in.
+    hoverAfterMove();
+  };
+  window.addEventListener('pointerup', done, true);
+  window.addEventListener('pointercancel', done, true);
 }
 function onListPointer(e: PointerEvent) {
-  if (!barsOn.value || e.pointerType === 'touch') return;
+  if (e.pointerType === 'touch') return;
   pointerX = e.clientX;
   pointerY = e.clientY;
+  if (!barsOn.value || barPressed) return;
   const id = rowIdAt(e.target);
   if (id !== hoverRowId.value) hoverRowId.value = id;
 }
 function onListPointerLeave() {
   pointerX = pointerY = -1;
-  hoverRowId.value = null;
+  if (!barPressed) hoverRowId.value = null;
 }
 // A line arriving, a scroll by wheel or key, another buffer: the rows move
 // with the pointer still. No pointer event says so; ask what is under it now.
 let hoverFrame = 0;
 function hoverAfterMove() {
-  if (pointerX < 0 || hoverFrame) return;
+  if (hoverFrame || (pointerX < 0 && hoverRowId.value == null)) return;
   hoverFrame = requestAnimationFrame(() => {
     hoverFrame = 0;
-    if (pointerX < 0 || !barsOn.value) return;
+    if (barPressed) return;
+    if (pointerX < 0 || !barsOn.value) {
+      hoverRowId.value = null;
+      return;
+    }
     const id = rowIdAt(document.elementFromPoint(pointerX, pointerY));
     if (id !== hoverRowId.value) hoverRowId.value = id;
   });
@@ -2299,6 +2320,8 @@ const renderRows = computed((): RenderRow[] => {
 
 // After every draw: a wider nick may have widened the column.
 watch(renderRows, afterDraw, { flush: 'post' });
+// Rows drawn can be rows moved, with no scroll to say so.
+watch(renderRows, hoverAfterMove, { flush: 'post' });
 onMounted(afterDraw);
 // A font change draws no row, and a floor in the old font's pixels is wrong
 // from that moment.

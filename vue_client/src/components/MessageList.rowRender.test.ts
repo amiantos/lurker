@@ -198,6 +198,22 @@ describe('MessageList: what a change re-renders', () => {
     expect(bars()).toEqual([]);
   });
 
+  it('keeps a bar whose button is held down, wherever the pointer strays', async () => {
+    pointAt(2);
+    await settle();
+    const button = host!.querySelector('[data-msg-id="2"] .row-actions button')!;
+    button.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    pointAt(4);
+    await settle();
+    expect(bars()).toEqual([2]);
+    expect(host!.querySelector('[data-msg-id="2"] .row-actions button')).toBe(button);
+
+    window.dispatchEvent(new Event('pointerup'));
+    pointAt(4);
+    await settle();
+    expect(bars()).toEqual([4]);
+  });
+
   it('starts over in another buffer', async () => {
     pointAt(2);
     await settle();
