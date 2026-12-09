@@ -14,7 +14,7 @@ vi.mock('../composables/useSocket.js', () => ({ socketSend: vi.fn<() => boolean>
 import BufferStatusIcons from './BufferStatusIcons.vue';
 import { useBuffersStore, type Buffer } from '../stores/buffers.js';
 import { useChannelNotifyStore } from '../stores/channelNotify.js';
-import { useE2eChannelsStore } from '../stores/e2eChannels.js';
+import { useFishTargetsStore } from '../stores/fishTargets.js';
 import { useIgnoresStore } from '../stores/ignores.js';
 import { useNetworksStore } from '../stores/networks.js';
 
@@ -75,9 +75,10 @@ describe('BufferStatusIcons', () => {
     });
   });
 
-  it('marks an encrypted channel', () => {
-    useE2eChannelsStore().applySnapshot([{ networkId: 1, e2eChannels: ['#secret'] }]);
-    expect(labels(useBuffersStore().ensure(1, '#secret'))).toEqual(['End-to-end encrypted']);
+  it('marks a channel or nick that has a FiSH key', () => {
+    useFishTargetsStore().applySnapshot([{ networkId: 1, fishTargets: ['#secret', 'bob'] }]);
+    expect(labels(useBuffersStore().ensure(1, '#Secret'))).toEqual(['Encrypted with a FiSH key']);
+    expect(labels(useBuffersStore().ensure(1, 'bob'))).toEqual(['Encrypted with a FiSH key']);
     expect(labels(useBuffersStore().ensure(2, '#secret'))).toEqual([]);
   });
 
@@ -117,10 +118,10 @@ describe('BufferStatusIcons', () => {
   });
 
   it('shows every state that holds, encryption first', () => {
-    useE2eChannelsStore().applySnapshot([{ networkId: 1, e2eChannels: ['#all'] }]);
+    useFishTargetsStore().applySnapshot([{ networkId: 1, fishTargets: ['#all'] }]);
     useChannelNotifyStore().applyChange(1, '#all', { notifyAlways: true });
     expect(labels(useBuffersStore().ensure(1, '#all'))).toEqual([
-      'End-to-end encrypted',
+      'Encrypted with a FiSH key',
       'Always notify',
     ]);
   });

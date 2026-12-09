@@ -631,10 +631,10 @@ interface ChatMessage {
   // System-buffer lines (#355): the network this line is about, when any. The
   // prefix column resolves the network's current name from it.
   originNetworkId?: number | null;
-  // RPE2E (#382): this line rode the wire encrypted. Carried through from the
-  // server (extra JSON) for a future indicator — not rendered right now.
+  // A line RPE2E decrypted, before it was removed in 2.9.0. Still on old rows:
+  // its msgid is the ciphertext's, so it takes no reply or reaction.
   e2e?: boolean;
-  // Severity for `type: 'e2e'` status lines — drives the tag color.
+  // Severity for `type: 'e2e'` status lines (FiSH now): drives the tag color.
   level?: 'info' | 'warn';
   // Relay-bot re-attribution (#277). When set, this row was authored by a nick
   // the user marked as a relay bot: `nick`/`text` have been swapped to the
@@ -2485,8 +2485,8 @@ function prefixClass(m: ChatMessage | undefined) {
     'action-marker': m?.type === 'action',
     italic: m?.type === 'action' && actionItalic.value,
     self: m?.self,
-    // A warn-level E2E line (TOFU warning, refused send) colors its tag like an
-    // error; info-level stays the calm E2E color.
+    // A warn-level encryption status line (a refused key, a send not made)
+    // colors its tag like an error; info-level stays the calm color.
     'e2e-warn': m?.type === 'e2e' && m?.level === 'warn',
     // A warn-level CTCP line (e.g. "/ctcp: this network isn't connected") reads
     // as an error too; info-level stays muted (#263).
@@ -3868,8 +3868,8 @@ watch(
 .prefix.p-error {
   color: var(--event, var(--bad));
 }
-/* RPE2E status tag (#382): the calm "E2E" lock-green for info, error-red when a
-   line is a warning (TOFU change, refused send). */
+/* Encryption status tag (FiSH): the calm lock-green for info, error-red when
+   a line is a warning (a refused key, a send not made). */
 .prefix.p-e2e {
   color: var(--good);
 }

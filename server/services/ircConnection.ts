@@ -159,19 +159,12 @@ import {
 } from './messageSplit.js';
 import { DEFAULT_HOSTLEN, MAX_HOSTLEN, textBudget } from '../../shared/wireBudget.js';
 import type { MultilineLimits, MultilineWireMessage } from './messageSplit.js';
-import { e2eManager } from './e2e/manager.js';
-import { cleartextE2eLeak } from './e2e/rawGuard.js';
-import type { UserNotice } from './e2e/manager.js';
-import { contextKey, isChannelContext } from './e2e/context.js';
-import { CTCP_TAG, WIRE_PREFIX } from './e2e/constants.js';
-import { parseHandshake } from './e2e/handshake.js';
-import { e2eDbg } from './e2e/debug.js';
 import fishManager from './fish/manager.js';
 import { parseDh1080 } from './fish/dh1080.js';
-import { RateLimiter } from './e2e/rateLimiter.js';
+import { RateLimiter } from './rateLimiter.js';
 import { SendPacer } from './sendPacer.js';
 import { installStallAwarePingTimeout, STALL_LATE_MS } from './stallAwarePingTimeout.js';
-import type { Line, SendPriority, WriteOptions } from './sendPacer.js';
+import type { SendPriority, WriteOptions } from './sendPacer.js';
 import type { LineHooks } from './ircManager.js';
 import { planChannelRejoins } from './channelRejoins.js';
 import {
@@ -281,11 +274,6 @@ import {
   xdccPlaceholderName,
   xdccTrigger,
 } from '../../shared/xdcc.js';
-import {
-  getChannelConfig as getE2eChannelConfig,
-  listChannelConfigs as listE2eChannelConfigs,
-} from '../db/e2e.js';
-import type { ChannelMode } from '../db/e2e.js';
 import { randomBytes } from 'node:crypto';
 import {
   isChannelTarget,
@@ -528,8 +516,9 @@ const NON_PERSISTED_TYPES = new Set([
   'send-pending',
   'send-pending-done',
   'peer-presence',
-  // RPE2E status lines are transient echoes (like /help output), surfaced via
-  // publishEphemeral — never write them to history (#382).
+  // Encryption status lines (FiSH, #1607) are transient echoes, like /help
+  // output: never written to history. The type is named for RPE2E, which was
+  // removed in 2.9.0; the apps render it, so the name stays.
   'e2e',
   // CTCP request/reply notices are transient status, surfaced via
   // publishEphemeral — never persisted (#263).
@@ -817,11 +806,14 @@ function isDmTargetName(target: string | undefined | null): boolean {
 // (a wholly-skewed server just gets receive time, i.e. pre-#450 behavior).
 const MAX_FUTURE_TIME_SKEW_MS = 2 * 60_000;
 
-// Echo-correlation bounds for sentCiphertext (see noteSentCiphertext): 30s
-// mirrors the bouncer's pendingEcho prune window — an echo slower than that
-// is pathological — and the cap bounds a hostile/broken flood.
-const SENT_CIPHERTEXT_TTL_MS = 30_000;
-const SENT_CIPHERTEXT_MAX = 500;
+// A key exchange from a peer still on RPE2E (repartee, a Lurker before 2.9.0,
+// where it was removed). Nothing here answers one, and it is not a CTCP query
+// or reply either: dropped before the CTCP limiter, which FiSH's key exchange
+// shares, so a peer's REKEY burst can't spend what their /keyx needs.
+function isRpe2eCtcp(event: Record<string, unknown>): boolean {
+  return String(event.type).toUpperCase() === 'RPEE2E';
+}
+
 // The largest |ms| a Date can hold (ECMA-262 §21.4.1.1).
 const MAX_DATE_MS = 8.64e15;
 
@@ -896,42 +888,13 @@ function extractExtras(event: IrcEvent): Record<string, unknown> | null {
   // A line sent to us alone that is shown in a channel (+channel-context,
   // #1614): the channel never saw it.
   if (event.private) extras = { ...extras, private: true };
-  // RPE2E: persist the lock flag for message/action/notice so the indicator
-  // survives a reload and reaches late-attaching clients (round-trips through the
-  // `extra` JSON column → rowToEvent's Object.assign).
-  if (event.e2e) extras = { ...extras, e2e: true };
-  // FiSH (#1607), the same way: the line was read with the buffer's key, could
-  // not be, or came in the clear to a buffer that has one.
+  // FiSH (#1607): the line was read with the buffer's key, could not be, or
+  // came in the clear to a buffer that has one. Kept in the `extra` JSON
+  // column, so the mark survives a reload and reaches late-attaching clients.
   if (event.fish) extras = { ...extras, fish: true };
   if (event.fishFailed) extras = { ...extras, fishFailed: true };
   if (event.fishPlain) extras = { ...extras, fishPlain: true };
   return extras;
-}
-
-// The peer's server-stamped `ident@host` — the stable identity RPE2E keys
-// sessions/peers by (never the nick, which a peer can change at will). Returns
-// null when the event lacks an ident/host (server messages), in which case the
-// peer can't be matched to a keyring session.
-function buildE2eHandle(event: Record<string, unknown>): string | null {
-  const ident = ((event.ident as string) || '').trim();
-  const host = ((event.hostname as string) || '').trim();
-  if (!ident || !host) return null;
-  return `${ident}@${host}`;
-}
-
-// Map a `/e2e on` mode token to a keyring ChannelMode. `auto` auto-accepts
-// inbound handshakes; `quiet` ignores unsolicited ones; the safe default is
-// `normal` (prompt the user to /e2e accept). Unknown tokens fall back to normal.
-function parseE2eMode(token: string | undefined): ChannelMode {
-  switch ((token || '').toLowerCase()) {
-    case 'auto':
-    case 'auto-accept':
-      return 'auto-accept';
-    case 'quiet':
-      return 'quiet';
-    default:
-      return 'normal';
-  }
 }
 
 // Canonical nick!ident@hostname string used for client-side hostmask ignore
@@ -1219,9 +1182,6 @@ export class IrcConnection {
   // What clients were last told of each tracked peer's account (#646), by
   // lowercase nick, so a peer is only spoken of again when it changes.
   private toldPeerAccounts: Map<string, string>;
-  // Last time we surfaced an undecryptable-E2E hint per (channel,peer,kind), to
-  // collapse a multi-chunk message's per-chunk hints into one (#382). epoch ms.
-  private readonly e2eHintAt = new Map<string, number>();
   // Active DCC downloads (#270), keyed by dcc_transfers.id, so their sockets
   // aren't GC'd mid-transfer and can be cancelled on dispose.
   private readonly dccReceivers = new Map<number, DccReceiver>();
@@ -1506,12 +1466,6 @@ export class IrcConnection {
   // Whether the line being read is one the engine kept and delivered again
   // (EngineTransport.deliveringKept); false between lines.
   lineKept = false;
-  // Exact ciphertext lines we recently put on the wire for E2E sends, so the
-  // echo-message reflection of our OWN ciphertext is recognized by content —
-  // not by re-checking channel E2E state at echo time, which races /e2e off
-  // (state can flip in the send→echo RTT window and the optimistic plaintext
-  // row already exists either way). TTL-pruned; consumed on match.
-  sentCiphertext: Array<{ line: string; at: number }>;
   // Consecutive-adoption dedupe for our own msgid: a PRIVMSG to your OWN nick
   // arrives twice under echo-message (delivery copy + echo copy — ergo and
   // solanum both send both, with the same msgid), and both pass the self
@@ -1520,8 +1474,7 @@ export class IrcConnection {
   // Per-peer rate limiter for inbound CTCP (requests AND replies). Being
   // per-peer, one flooding peer can't make the cell spew NOTICEs, spam the
   // buffer, OR suppress CTCP from everyone else — it only exhausts its own
-  // bucket. Reuses the same limiter the E2E handshake path uses for the
-  // identical inbound-flood threat.
+  // bucket.
   ctcpLimiter: RateLimiter;
   // Every outbound line, in order, paced by what the server charges for them
   // (sendPacer.ts, #1149). `sendQueueWaiting` mirrors its depth for snapshots.
@@ -1977,7 +1930,6 @@ export class IrcConnection {
     this.multilineBatches = new Map();
     this.multilineBatchTags = new Map();
     this.lineArrivedAt = null;
-    this.sentCiphertext = [];
     this.lastAdoptedSelfMsgid = null;
     this.ctcpLimiter = new RateLimiter();
     this.ctcpOutstanding = new Map();
@@ -3196,7 +3148,6 @@ export class IrcConnection {
       this.batchedCtcpAnswerers.clear();
       // Echo-correlation state is per-socket: no echo can arrive for a line
       // sent on the dead socket.
-      this.sentCiphertext.length = 0;
       this.lastAdoptedSelfMsgid = null;
       // CTCP routing/limit state is per-socket: a stale outstanding entry would
       // mis-route a same-type reply on the new socket, and a drained limiter
@@ -3838,16 +3789,6 @@ export class IrcConnection {
         // find, and is stored).
         if (!this.echoActive() && !replay) return;
         if (!eventTarget || typeof eventMessage !== 'string') return;
-        // Our own E2E ciphertext coming back: the optimistic PLAINTEXT row
-        // (self, e2e) was already published at send time. Recognized by
-        // CONTENT (the exact lines ircManager's E2E branch registered when it
-        // wired them), not by re-checking channel E2E state — which races
-        // /e2e off inside the send→echo RTT window. A literal "+RPE2E01…" the
-        // user actually typed was never registered, so it still adopts as
-        // ordinary cleartext.
-        if (eventMessage.startsWith(WIRE_PREFIX) && this.consumeSentCiphertext(eventMessage)) {
-          return;
-        }
         // A PRIVMSG to your OWN nick arrives twice under echo-message (the
         // delivery copy AND the echo — ergo and solanum both send both, same
         // msgid). Adopt the first copy, drop the twin.
@@ -3962,134 +3903,17 @@ export class IrcConnection {
 
       const nick = eventNick || eventHostname || 'server';
 
-      // RPE2E: a `+RPE2E01` chunk on an encryption channel is decrypted to its
-      // plaintext (rendered with the flag) before persistence. A
-      // missing-key/rejected/replay outcome means we can't read it — never
-      // persist the raw ciphertext as a message; surface a transient hint
-      // instead, then fall through to presence tracking only.
-      let bodyText = eventMessage;
-      let e2eFlag = false;
-      // Only attempt decryption on a `+RPE2E01` line for a channel we've actually
-      // enabled E2E on. Without the `isChannelEnabled` gate, ANY peer (or griefer)
-      // sending `+RPE2E01 …` on any channel would make us drop the message and
-      // render a "could not decrypt" hint — and legit cleartext that happens to
-      // start with the magic prefix would be lost (#1). Off-channel + non-enabled
-      // lines fall through and publish as ordinary cleartext.
-      if (
-        typeof eventMessage === 'string' &&
-        eventMessage.startsWith(WIRE_PREFIX) &&
-        isChannelContext(eventTarget ?? '') &&
-        e2eManager.isChannelEnabled(
-          this.network.user_id,
-          this.network.id,
-          contextKey(eventTarget as string, ''),
-        )
-      ) {
-        const handle = buildE2eHandle(event);
-        const outcome = handle
-          ? e2eManager.decryptIncoming(
-              this.network.user_id,
-              this.network.id,
-              handle,
-              contextKey(eventTarget as string, handle),
-              eventMessage,
-            )
-          : ({ kind: 'missing-key' } as const);
-        e2eDbg(
-          () => `inbound +RPE2E01 on ${eventTarget} from ${eventNick} (${handle}): ${outcome.kind}`,
-        );
-        if (outcome.kind === 'plaintext') {
-          bodyText = outcome.text;
-          e2eFlag = true;
-        } else if (replay) {
-          // History (#1283): a line we could not read when it was said can't
-          // be read now, and it was missed already. No handshake, no hint.
-          return;
-        } else {
-          // A peer is talking to us encrypted on a channel we've enabled but have
-          // no session for yet — auto-initiate the handshake (rate-limited),
-          // matching repartee, so an encrypted channel "just works" once both
-          // sides turn it on, with no manual /e2e handshake. The KEYREQ goes back
-          // to the sender's nick as a CTCP NOTICE.
-          //
-          // Two questions for a sender the user ignores (#430). The KEYREQ is
-          // something we send them, so CTCPS or ALL stops it. The hint is about
-          // a channel line of theirs, so it shows only if that line would have.
-          const noKeyReq = !!eventNick && this.ctcpSenderIgnored(eventNick, event);
-          const lineHidden =
-            !!eventNick &&
-            this.ignoreHides(eventNick, event, {
-              target: eventTarget as string,
-              text: eventMessage,
-              type: 'message',
-              isDm: false,
-            });
-          let handshaking = false;
-          if (
-            outcome.kind === 'missing-key' &&
-            handle &&
-            eventNick &&
-            !noKeyReq &&
-            e2eManager.wouldAutoHandshake(this.network.user_id, this.network.id, handle)
-          ) {
-            // Built when it goes (#1149): the outgoing limiter is charged and
-            // the pending secret created then, not while it waits its turn.
-            const ctx = contextKey(eventTarget as string, handle);
-            const channel = eventTarget as string;
-            const peer = eventNick;
-            this.sendHandshakeThunk(
-              eventNick,
-              'KEYREQ',
-              ctx,
-              // Asked again as it goes: an ignore added while it waited counts.
-              () =>
-                this.ctcpSenderIgnored(peer, event)
-                  ? null
-                  : e2eManager.autoHandshakeBody(
-                      this.network.user_id,
-                      this.network.id,
-                      ctx,
-                      handle,
-                    ),
-              // To the nick the peer has when it goes, or the one they spoke
-              // as when the member list can't say (right after a restore).
-              () => this.nickForHandle(channel, handle),
-              // "Establishing…" was said at once, as before the queue. If no
-              // KEYREQ goes after all (the limiter charged meanwhile, the peer
-              // revoked, dropped with the socket), the manual hint instead.
-              () => {
-                if (!lineHidden) {
-                  this.surfaceE2eDecryptIssue(channel, peer, 'missing-key', false, true);
-                }
-              },
-            );
-            handshaking = true;
-          }
-          if (!lineHidden) {
-            this.surfaceE2eDecryptIssue(
-              eventTarget as string,
-              eventNick,
-              outcome.kind,
-              handshaking,
-            );
-          }
-          if (eventNick && !replay) this.markPeerEvent(eventNick, 'online');
-          return;
-        }
-      }
-
       const published = this.publish({
         type,
         target,
         nick,
-        text: bodyText,
+        text: eventMessage,
         kind: eventType,
         self: false,
         userhost: buildUserhost(event),
         time: event.time,
         msgid,
         replyMsgid,
-        ...(e2eFlag ? { e2e: true } : {}),
         ...fish,
         ...(target === eventTarget ? statusmsg : {}),
         ...(aside ? { private: true } : {}),
@@ -4121,7 +3945,7 @@ export class IrcConnection {
           type: 'notice',
           target: this.serverTarget(),
           nick,
-          text: bodyText,
+          text: eventMessage,
           kind: eventType,
           self: false,
           mirrored: true,
@@ -4177,88 +4001,26 @@ export class IrcConnection {
       if (id) this.flushMultiline(id);
     });
 
-    // RPE2E handshake transport (#382). irc-framework routes a NOTICE whose body
-    // is CTCP-framed (`\x01…\x01`) to 'ctcp response' with the inner body in
-    // `.message` (framing stripped) and the first word in `.type`. We claim only
-    // RPEE2E and hand the body to the manager, which returns the bodies to NOTICE
-    // straight back to the sender's nick (re-framed) plus an optional user notice.
+    // A CTCP reply: irc-framework routes a NOTICE whose body is CTCP-framed
+    // (`\x01…\x01`) to 'ctcp response', with the inner body in `.message` and
+    // the first word in `.type`.
     on('ctcp response', (event: Record<string, unknown>) => {
       // Under echo-message the server reflects our own CTCP-framed NOTICEs
-      // (RPE2E handshake replies, standard CTCP answers) back to us — without
-      // this guard our own KEYREQ/KEYRSP would re-enter handleHandshakeBody
-      // under our own handle. handleInboundCtcpReply has its own self guard,
-      // but the RPE2E branch below ran unguarded.
+      // back to us.
       if (this.isSelfNick(event.nick as string | undefined)) return;
-      e2eDbg(
-        () =>
-          `ctcp-response from ${event.nick}!${event.ident}@${event.hostname} type=${event.type} body=${String(event.message).slice(0, 140)}`,
-      );
-      // Response `event.type` is raw-case (the library uppercases request types
-      // but not response types), so compare case-insensitively — otherwise a
-      // lowercase `rpee2e` NOTICE would slip past and surface as a bogus CTCP
-      // reply line instead of routing to the E2E path.
-      // A receiver declining a file we offered (#1086).
+      // A receiver declining a file we offered (#1086). Response `event.type`
+      // is raw-case (the library uppercases request types, not response types).
       if (String(event.type).toUpperCase() === 'DCC' && this.handleDccRejectSend(event)) return;
-      if (String(event.type).toUpperCase() !== CTCP_TAG) {
-        // A standard CTCP reply (VERSION/PING/TIME/…) — someone answered a query
-        // we sent. Surface it; RPE2E claims only the RPEE2E tag.
-        this.handleInboundCtcpReply(event);
-        return;
-      }
-      const senderNick = (event.nick as string) || null;
-      const senderHandle = buildE2eHandle(event);
-      const body = event.message as string | undefined;
-      // A stable ident@host is the keyring identity, and we reply to the nick;
-      // without either we can't complete a handshake, so drop quietly.
-      if (!senderHandle || !senderNick || typeof body !== 'string') {
-        e2eDbg(() => `  dropped pre-dispatch: handle=${senderHandle} nick=${senderNick}`);
-        return;
-      }
-      // An ignored sender's KEYREQ gets no answer and raises no notice (#430),
-      // judged by the channel it asks about. Only a KEYREQ: a KEYRSP answers a
-      // handshake the user started, and a REKEY draws nothing and must not be
-      // lost, or their lines stop decrypting once the ignore ends.
-      let asked: ReturnType<typeof parseHandshake> = null;
-      try {
-        asked = parseHandshake(body);
-      } catch (_) {
-        /* the manager reports a malformed one */
-      }
-      const ignored = !!asked && this.ctcpSenderIgnored(senderNick, event, asked.msg.channel);
-      if (ignored && asked?.kind === 'KEYREQ') return;
-      const outcome = e2eManager.handleHandshakeBody(
-        this.network.user_id,
-        this.network.id,
-        senderHandle,
-        senderNick,
-        body,
-      );
-      e2eDbg(() =>
-        outcome
-          ? `  outcome: replies=${outcome.replies.length} notice=${outcome.notice?.text ?? '-'} channel=${outcome.channel ?? '-'}`
-          : `  outcome: null (parseHandshake returned not-RPEE2E)`,
-      );
-      if (!outcome) return; // not an RPEE2E message after all
-      for (const reply of outcome.replies) this.sendHandshakeReply(senderNick, reply);
-      // Their REKEY is taken in, quietly: a notice about it is theirs to raise
-      // at will. A KEYRSP's is about a handshake the user asked for.
-      if (outcome.notice && !(ignored && asked?.kind === 'REKEY')) {
-        this.surfaceE2eNotice(outcome.notice, outcome.channel);
-      }
+      if (isRpe2eCtcp(event)) return;
+      // A standard CTCP reply (VERSION/PING/TIME/…): someone answered a query
+      // we sent.
+      this.handleInboundCtcpReply(event);
     });
 
     // Inbound CTCP request (a peer probed us over PRIVMSG, e.g. VERSION/PING).
     // ACTION never reaches here — irc-framework emits it as an 'action' message.
     on('ctcp request', (event: Record<string, unknown>) => {
-      if (event.type === CTCP_TAG) {
-        // RPE2E rides NOTICE; an RPEE2E PRIVMSG is a misconfigured peer, not a
-        // real CTCP query. Log it for interop debugging and don't auto-answer.
-        e2eDbg(
-          () =>
-            `ctcp-REQUEST (PRIVMSG, not NOTICE!) from ${event.nick}!${event.ident}@${event.hostname} body=${String(event.message).slice(0, 140)}`,
-        );
-        return;
-      }
+      if (isRpe2eCtcp(event)) return;
       this.handleInboundCtcpRequest(event);
     });
 
@@ -6088,27 +5850,6 @@ export class IrcConnection {
     // A FiSH key is the channel's and goes with it (#1607): it is the same
     // room and the same people, who all still hold the key.
     fishManager.rename(this.network.user_id, this.network.id, from, to);
-    // Encryption is keyed by the channel's name on the wire (the e2e tables
-    // are wire contexts, db/bufferKeyedTables), so under the new name there
-    // is none until it is turned on again. Compared under the network's fold:
-    // the row is spelled the way `/e2e on` was typed, the line the way the
-    // server spells the channel.
-    // Said only when it is true of the new name: a rename that changes case
-    // alone keeps its config (the column ignores case), and a name that was
-    // encrypted before still is.
-    const encryptedAs = (name: string) => {
-      const folded = foldTargetFor(this.network.id, name);
-      return listE2eChannelConfigs(this.network.user_id, this.network.id).some(
-        (cfg) => cfg.enabled && foldTargetFor(this.network.id, cfg.channel) === folded,
-      );
-    };
-    const wasEncrypted = this.quietly(
-      () =>
-        encryptedAs(from) &&
-        !getE2eChannelConfig(this.network.user_id, this.network.id, to)?.enabled &&
-        !encryptedAs(to),
-      false,
-    );
     this.rekeyChannel(from, to);
     if (result?.renamed) {
       this.applyRuleScopeMoves(result.rulesMoved);
@@ -6133,13 +5874,6 @@ export class IrcConnection {
       target: to,
       text: `${by} renamed this channel from ${from} to ${to}${reason ? ` (${reason})` : ''}`,
     });
-    if (wasEncrypted) {
-      this.publish({
-        type: 'error',
-        target: to,
-        text: `Encryption was on for ${from} and is off for ${to}. Type /e2e on to turn it back on.`,
-      });
-    }
   }
 
   /** Move the live state of a channel to its new name: the membership entry
@@ -6191,7 +5925,6 @@ export class IrcConnection {
     const toLower = to.toLowerCase();
     moveIn(this.unsendableTargets, fromLower, toLower);
     moveKey(this.lastUserSendAt, fromLower, toLower);
-    moveKey(this.e2eHintAt, fromLower, toLower);
     moveKey(this.restoreQuiet, fromLower, toLower);
     moveIn(this.namesHeard, fromFolded, toFolded);
     moveKey(this.pendingBackfill, fromFolded, toFolded);
@@ -7558,11 +7291,6 @@ export class IrcConnection {
       // and the stale entry it leaves can only ever suppress a channel
       // attribution, which is the safe direction. It expires on its own window
       // and is cleared wholesale by resetSendState.
-      const hint = this.e2eHintAt.get(oldLower);
-      if (hint !== undefined) {
-        this.e2eHintAt.delete(oldLower);
-        this.e2eHintAt.set(newLower, hint);
-      }
       // MONITOR follows the person: untrack first so the shared-watch
       // refcount can't strand the old nick, then watch the new one — the
       // renamed DM's presence dot stays live instead of going stale until
@@ -9919,94 +9647,6 @@ export class IrcConnection {
     }
   }
 
-  // An E2E message, encrypted when its turn comes (#1149): the chunks carry a
-  // timestamp the receiver reads against a window, so a message queued behind
-  // a backlog is stamped when it goes, not when it was typed. One item, one
-  // msgid: the REKEYs a lazy rotation queues inside encryptOutgoing go out
-  // first, in this item's place, and the chunks follow, each paced. The
-  // ciphertext is noted as each chunk goes, so the message handler can
-  // recognise its echo; the send is noted with the last. E2E turned off while
-  // it waited is a "not sent", never a plaintext fallback.
-  // `row` publishes the sender's plaintext row, when the last chunk goes.
-  sayEncrypted(target: string, text: string, hooks?: LineHooks, row?: () => void): void {
-    const uid = this.network.user_id;
-    const nid = this.network.id;
-    const ctx = contextKey(target, '');
-    this.typingOver(target, false);
-    const held = this.holdSend(target, 'privmsg', text, row);
-    // Said once: by the encrypt step, or by the drop.
-    let reported = false;
-    // `why`: none for a socket lost, which the sender's hook is not given a
-    // reason for either.
-    const notSent = (why?: string) => {
-      if (reported) return;
-      reported = true;
-      held.dropped();
-      this.publish({
-        type: 'error',
-        target,
-        text: `not sent (${why ?? 'connection dropped'}): ${text}`,
-      });
-      hooks?.dropped?.(text, why);
-    };
-    this.sendPacer.write(
-      () => {
-        if (this.disposed) return null;
-        // Off by the time it goes: nothing is prepared, no key made, no REKEY
-        // queued for a channel the user has turned E2E off on.
-        if (e2eManager.checkOutgoing(uid, nid, ctx, text).kind === 'disabled') {
-          notSent('encryption is off');
-          return null;
-        }
-        // The key first: a pending rotation makes a new one and queues its
-        // REKEYs, which go ahead, each to the nick its peer has when it goes.
-        // The chunks are made only once the REKEYs have, so their timestamp
-        // is read inside the receiver's window however many there were.
-        if (!e2eManager.prepareOutgoing(uid, nid, ctx)) {
-          notSent('encryption failed: internal error');
-          return null;
-        }
-        const encrypt = () => {
-          if (this.disposed) return null;
-          const outcome = e2eManager.encryptOutgoing(uid, nid, ctx, text);
-          if (outcome.kind !== 'encrypted') {
-            notSent(
-              outcome.kind === 'error'
-                ? `encryption failed: ${outcome.reason}`
-                : 'encryption is off',
-            );
-            return null;
-          }
-          e2eDbg(() => `outbound ${target}: encrypted (${outcome.lines.length} line(s))`);
-          const last = outcome.lines.length - 1;
-          // Nothing to send is nothing to wait for.
-          if (last < 0) held.dropped();
-          return outcome.lines.map((line, i) => ({
-            text: this.wireLine('PRIVMSG', target, line),
-            onSent: () => {
-              this.noteSentCiphertext(line);
-              if (i === last) {
-                this.noteUserSend(target);
-                try {
-                  hooks?.sent?.(text);
-                } finally {
-                  held.sent();
-                }
-              }
-            },
-          }));
-        };
-        const rekeys: Line[] = this.e2eRekeyLines().map((r) => ({
-          text: r.build,
-          onDropped: r.onDropped,
-        }));
-        return [...rekeys, encrypt];
-      },
-      { target, onDropped: (why) => notSent(why) },
-    );
-    held.wrote();
-  }
-
   // Whether the server says it never disconnects a client for flooding
   // (#1320), from the tokens of one 005 line. Ergo advertises a bare
   // `SAFERATE`, soju the vendored `soju.im/SAFERATE` its spec names; Halloy
@@ -10211,8 +9851,8 @@ export class IrcConnection {
   }
 
   // A stable per-peer key for rate limiting inbound CTCP: the sender's
-  // ident@host when known, else the nick (lowercased). Mirrors how the E2E path
-  // keys peers, so a nick-churning flooder still maps to bounded state.
+  // ident@host when known, else the nick (lowercased), so a nick-churning
+  // flooder still maps to bounded state.
   // One line per backoff window per peer. The limiter's backoff is five minutes,
   // so re-warning on every dropped offer would just move the flood into the
   // user's buffer.
@@ -10433,7 +10073,7 @@ export class IrcConnection {
     }
     if (mode === 'private') {
       const evTarget = (event.target as string) || '';
-      if (isChannelContext(evTarget)) {
+      if (isChannelTarget(evTarget)) {
         this.surfaceCtcp(evTarget, text);
         return;
       }
@@ -11349,8 +10989,8 @@ export class IrcConnection {
   }
 
   // Whether the user's ignores cover CTCP from this sender (#430): what Lurker
-  // would send them on its own (the answer to a CTCP request, an E2E
-  // handshake), and the line saying they asked. A rule at CTCPS or ALL does, as
+  // would send them on its own (the answer to a CTCP request, a FiSH key
+  // exchange), and the line saying they asked. A rule at CTCPS or ALL does, as
   // irssi's CTCPS level stops its replies, and `-except` lifts it like any
   // other. Without this an ignored nick still drew a NOTICE with our client
   // version and clock, and a line in the server buffer, for every CTCP it cared
@@ -13301,600 +12941,6 @@ export class IrcConnection {
     this.surfaceCtcp(issuing, `→ CTCP ${t} to ${target}`);
   }
 
-  // --- RPE2E (#382) ----------------------------------------------------------
-
-  // A handshake reply (KEYREQ, KEYRSP) goes to the peer as a CTCP-framed
-  // NOTICE. It's protocol noise, so unlike notice() it never echoes into a
-  // buffer or touches presence/idle tracking. It goes through the queue like
-  // every line (#1149), keyed by peer, kind and channel: a newer one to the same
-  // peer for the same channel replaces a queued one rather than queueing a
-  // second, and a backlog of them is capped (the oldest goes), so a burst of
-  // KEYREQs (clones included) can't hold up everything else. A REKEY is not a
-  // reply and never keyed or capped: see flushE2eRekeys. Written whole, not
-  // through notice(), whose 350-byte split would cut a long one in two
-  // unframed halves.
-  sendHandshakeReply(nick: string, body: string): void {
-    if (this.disposed) return;
-    const words = body.split(' ');
-    const channel = words.find((w) => w.startsWith('c=')) ?? '';
-    const key = `${foldTargetFor(this.network.id, nick)} ${words[1] ?? ''} ${channel}`;
-    e2eDbg(() => `→ NOTICE ${nick}: ${body.slice(0, 140)}`);
-    this.sendPacer.write(this.handshakeLine(nick, body), {
-      key,
-      onDropped: () => e2eDbg(() => `handshake to ${nick} dropped before it was sent`),
-    });
-  }
-
-  // As sendHandshakeReply, for a body made when the line goes (the auto
-  // KEYREQ); `null` from `build` sends nothing. `to`, if given, names the nick
-  // when the line goes (the peer may have changed nick while it waited); null
-  // from it falls back to `nick`. `nothingSent` hears of a line that never
-  // went: no body, or dropped.
-  private sendHandshakeThunk(
-    nick: string,
-    kind: string,
-    channel: string,
-    build: () => string | null,
-    to?: () => string | null,
-    nothingSent?: () => void,
-  ): void {
-    if (this.disposed) return;
-    const key = `${foldTargetFor(this.network.id, nick)} ${kind} c=${channel}`;
-    this.sendPacer.write(
-      () => {
-        if (this.disposed) return null;
-        // The peer just spoke, so with no member list to resolve the handle
-        // by (right after a restore), the nick they spoke as.
-        const target = (to ? to() : null) ?? nick;
-        const body = build();
-        if (!body) {
-          nothingSent?.();
-          return null;
-        }
-        e2eDbg(() => `→ NOTICE ${target}: ${body.slice(0, 140)}`);
-        return this.handshakeLine(target, body);
-      },
-      {
-        key,
-        onDropped: () => {
-          e2eDbg(() => `handshake to ${nick} dropped before it was sent`);
-          nothingSent?.();
-        },
-      },
-    );
-  }
-
-  private handshakeLine(nick: string, body: string): string {
-    return `NOTICE ${nick} :\x01${body}\x01`;
-  }
-
-  // Surface a manager-emitted handshake notice (session established, TOFU
-  // warning, accept/enable prompt). Routed to the channel buffer it's about (so
-  // the prompt appears where the user is actually typing) when we're in that
-  // channel, else the server buffer. Ephemeral: status, not history.
-  surfaceE2eNotice(notice: UserNotice, channel?: string): void {
-    const inChannel = !!channel && this.isChannelJoined(channel);
-    this.publishEphemeral({
-      type: 'e2e',
-      level: notice.level,
-      target: inChannel ? (channel as string) : this.serverTarget(),
-      text: notice.text,
-    });
-  }
-
-  // An inbound `+RPE2E01` chunk we couldn't read. We never persist ciphertext as
-  // a message; instead drop a transient hint on the channel (silent for replays,
-  // which are just duplicates). A logical message over ~180 bytes arrives as N
-  // chunks, each its own undecryptable event — collapse the burst to ONE hint
-  // per (channel,peer,kind) within a short window so a long message can't spam N
-  // identical lines (#382, review #3).
-  surfaceE2eDecryptIssue(
-    channel: string,
-    nick: string | undefined,
-    kind: 'missing-key' | 'rejected' | 'replay' | 'cleartext',
-    handshaking = false,
-    // Said even inside the dedupe window: a correction of what was just said.
-    force = false,
-  ): void {
-    if (kind === 'replay' || kind === 'cleartext') return;
-    const who = nick || 'peer';
-    const key = `${channel.toLowerCase()}:${who.toLowerCase()}:${kind}`;
-    const now = Date.now();
-    if (!force && now - (this.e2eHintAt.get(key) ?? 0) < 5000) return;
-    // Bound the map (a churn of distinct peers shouldn't grow it forever).
-    if (this.e2eHintAt.size > 500) this.e2eHintAt.clear();
-    this.e2eHintAt.set(key, now);
-    const text =
-      kind === 'missing-key'
-        ? handshaking
-          ? `establishing an encrypted session with ${who}…`
-          : `encrypted message from ${who} — no session key yet (try /e2e handshake ${who})`
-        : `could not decrypt a message from ${who}`;
-    this.publishEphemeral({
-      type: 'e2e',
-      level: kind === 'missing-key' ? 'info' : 'warn',
-      target: channel,
-      text,
-    });
-  }
-
-  // The peer's `ident@host` from current channel membership (the JOIN/NAMES
-  // record), or null if they aren't a visible member or their host isn't known.
-  // This is how a user-typed nick maps to the stable keyring identity for
-  // /e2e accept|verify|revoke|reverify.
-  resolvePeerHandle(channel: string, nick: string): string | null {
-    const ch = this.channels.get(channel.toLowerCase());
-    const m = ch?.members.get(nick.toLowerCase());
-    if (!m || !m.user || !m.host) return null;
-    return `${m.user}@${m.host}`;
-  }
-
-  // The reverse of resolvePeerHandle: a peer's keyring handle (ident@host) → their
-  // CURRENT nick on `channel`, via channel membership. Needed because a REKEY is
-  // addressed to a handle but a NOTICE is sent to a nick. Null if they aren't a
-  // visible member (e.g. they left between handshake and rotation).
-  nickForHandle(channel: string, handle: string): string | null {
-    const ch = this.channels.get(channel.toLowerCase());
-    if (!ch) return null;
-    const want = handle.toLowerCase();
-    for (const m of ch.members.values()) {
-      if (m.user && m.host && `${m.user}@${m.host}`.toLowerCase() === want) return m.nick;
-    }
-    return null;
-  }
-
-  // Ship any REKEY CTCPs a lazy rotation queued during the just-completed send
-  // (see E2eManager.getOrGenerateOutgoingKey). Each goes out as a framed NOTICE to
-  // the recipient's current nick on the rotated channel; a recipient who has left
-  // is dropped (they re-handshake on next ciphertext if they return).
-  flushE2eRekeys(): void {
-    if (this.disposed) return;
-    for (const r of this.e2eRekeyLines()) this.sendPacer.write(r.build, { onDropped: r.onDropped });
-  }
-
-  // The queued REKEYs as queue items, in order, each resolving its nick when
-  // it goes: a peer who changed nick while the line waited gets it under the
-  // new one, and a peer who left gets nothing (#1149). Never keyed and never
-  // capped: a rotation's REKEYs are one ordered group, and the message
-  // encrypted under the new key is only readable by a peer who got theirs. One
-  // dropped with its socket goes back to the manager's queue for the next
-  // send: the session already has the new key, and a peer without it reports
-  // authentication failure, which nothing recovers from.
-  private e2eRekeyLines(): Array<{ build: () => string | null; onDropped: () => void }> {
-    const uid = this.network.user_id;
-    const nid = this.network.id;
-    const sends = e2eManager.takePendingRekeySends(uid, nid);
-    return sends.map((s) => ({
-      build: () => {
-        if (this.disposed) return null;
-        const nick = this.nickForHandle(s.channel, s.targetHandle);
-        if (!nick) {
-          e2eDbg(() => `rekey drop: no nick for ${s.targetHandle} on ${s.channel}`);
-          return null;
-        }
-        e2eDbg(() => `→ NOTICE ${nick}: ${s.body.slice(0, 140)}`);
-        return this.handshakeLine(nick, s.body);
-      },
-      onDropped: () => e2eManager.putBackRekeySend(uid, nid, s),
-    }));
-  }
-
-  // Dispatch a `/e2e …` subcommand. All output is ephemeral status routed to the
-  // issuing buffer; handshake/accept put real CTCP NOTICEs on the wire. Channels
-  // only this phase (#382) — DM contexts are rejected with a hint.
-  runE2eCommand(issuingTarget: string, argLine: string): void {
-    const uid = this.network.user_id;
-    const nid = this.network.id;
-    const info = (text: string, level: 'info' | 'warn' = 'info') =>
-      this.publishEphemeral({ type: 'e2e', level, target: issuingTarget, text });
-
-    const tokens = argLine
-      .trim()
-      .split(/\s+/)
-      .filter((t) => t.length > 0);
-    const sub = (tokens.shift() || 'help').toLowerCase();
-    // `#`-prefixed channels only — INCLUDING double-hash names like `##anime`
-    // (the `length > 1` guard rejects only a bare lone `#`, which would otherwise
-    // persist a junk config row; #382 review #6). Narrower than isChannelContext's
-    // `# & ! +`.
-    //
-    // ⚠⚠ The ORIGINAL reason for that gap is gone: it read "Lurker's message routing treats
-    // `&`/`!`/`+` targets as DMs, so they can never be E2E channels here", which #724 falsified —
-    // those targets now route as the channels they are. What keeps this `#`-only today is
-    // narrower and deliberate: these tokens are an `/e2e` ARGUMENT LINE that mixes channels,
-    // nicks and handle masks, and `nonChannel` below is derived by exclusion from this same
-    // test. Widening the prefix set would silently reclassify a mask like `+*!*@host` as a
-    // channel and drop it from the peer argument — a misparse with security consequences in the
-    // one subsystem where that matters most.
-    //
-    // ⚠ Known asymmetry this leaves, and the reason it is a follow-up rather than a shrug:
-    // `isChannelContext` (e2e/context.ts) and the inbound decrypt gate both accept `&local`, so
-    // such a channel can RECEIVE ciphertext it can never be configured to decrypt — `/e2e on`
-    // there answers "run this from a channel". Widening wants the arg grammar disambiguated
-    // first (positional, or an explicit `--channel`), not a wider prefix test.
-    const channelToken = tokens.find((t) => t.startsWith('#') && t.length > 1);
-    const nonChannel = tokens.filter((t) => !t.startsWith('#'));
-    // The channel an op targets: an explicit #arg wins, else the issuing buffer
-    // if it's a channel. null when neither is a channel.
-    const channel = channelToken ?? (issuingTarget.startsWith('#') ? issuingTarget : null);
-    const needChannel = (): string | null => {
-      if (!channel) {
-        info('/e2e: run this from a channel, or name one (e.g. /e2e on #chan)', 'warn');
-        return null;
-      }
-      return channel;
-    };
-    const peer = nonChannel[0];
-    const needPeer = (): string | null => {
-      if (!peer) {
-        info(`/e2e ${sub}: needs a nick (e.g. /e2e ${sub} alice)`, 'warn');
-        return null;
-      }
-      return peer;
-    };
-    const resolveOrWarn = (chan: string, nickOrHandle: string): string | null => {
-      // A literal ident@host (from a TOFU warning or /e2e list) is the keyring
-      // identity itself — use it as-is so you can act on a peer who has LEFT the
-      // channel (and so nick→handle resolution isn't required). A bare nick is
-      // still resolved against current channel membership.
-      if (nickOrHandle.includes('@')) return nickOrHandle;
-      const handle = this.resolvePeerHandle(chan, nickOrHandle);
-      if (!handle) {
-        info(
-          `couldn't resolve ${nickOrHandle} on ${chan} — pass their ident@host instead (see /e2e list -all)`,
-          'warn',
-        );
-      }
-      return handle;
-    };
-    // The accept/verify/revoke/reverify subcommands all need the same triple:
-    // a channel, a peer nick, and that nick resolved to its keyring handle. One
-    // helper collapses the repeated needChannel→needPeer→resolveOrWarn ladder
-    // (#382, review #12) — each warns + returns null on the first missing piece.
-    const chanNickHandle = (): { chan: string; nick: string; handle: string } | null => {
-      const chan = needChannel();
-      if (!chan) return null;
-      const nick = needPeer();
-      if (!nick) return null;
-      const handle = resolveOrWarn(chan, nick);
-      if (!handle) return null;
-      return { chan, nick, handle };
-    };
-
-    switch (sub) {
-      case 'on':
-      case 'enable': {
-        const chan = needChannel();
-        if (!chan) return;
-        const modeToken = nonChannel[0];
-        // A present-but-unknown mode token is a typo (e.g. `quite`) — reject it
-        // instead of silently falling back to `normal` and reporting success
-        // (parity with the validated `/e2e mode`). Absent token → default normal.
-        if (
-          modeToken !== undefined &&
-          !['auto', 'auto-accept', 'normal', 'quiet'].includes(modeToken.toLowerCase())
-        ) {
-          info(`/e2e on: unknown mode '${modeToken}' — use auto | normal | quiet`, 'warn');
-          return;
-        }
-        const mode = parseE2eMode(modeToken);
-        // One scheme a channel (#1607): a line can only be written one way.
-        if (fishManager.hasKey(uid, nid, chan)) {
-          info(`${chan} has a FiSH key. Remove it first: /delkey ${chan}`, 'warn');
-          return;
-        }
-        if (e2eManager.setChannelConfig(uid, nid, chan, true, mode)) {
-          info(
-            `encryption enabled on ${chan} (mode: ${mode}). Start a session: /e2e handshake <nick>`,
-          );
-        } else {
-          info(`failed to enable encryption on ${chan}`, 'warn');
-        }
-        return;
-      }
-      case 'off':
-      case 'disable': {
-        const chan = needChannel();
-        if (!chan) return;
-        const existing = getE2eChannelConfig(uid, nid, chan);
-        const mode: ChannelMode = existing?.mode ?? 'normal';
-        if (e2eManager.setChannelConfig(uid, nid, chan, false, mode)) {
-          info(`encryption disabled on ${chan}`);
-        } else {
-          info(`failed to disable encryption on ${chan}`, 'warn');
-        }
-        return;
-      }
-      case 'handshake':
-      case 'hs': {
-        const chan = needChannel();
-        if (!chan) return;
-        const nick = needPeer();
-        if (!nick) return;
-        const peerHandle = this.resolvePeerHandle(chan, nick) ?? undefined;
-        const body = e2eManager.buildKeyReq(uid, nid, chan, peerHandle);
-        if (!body) {
-          info(`couldn't build a handshake (is your identity available?)`, 'warn');
-          return;
-        }
-        this.sendHandshakeReply(nick, body);
-        info(`handshake sent to ${nick} on ${chan} — waiting for their key…`);
-        return;
-      }
-      case 'accept': {
-        const r = chanNickHandle();
-        if (!r) return;
-        const outcome = e2eManager.acceptPending(uid, nid, r.handle, r.chan);
-        for (const reply of outcome.replies) this.sendHandshakeReply(r.nick, reply);
-        if (outcome.notice) info(outcome.notice.text, outcome.notice.level);
-        else info(`accepted ${r.nick} — encrypted session set up on ${r.chan}`);
-        return;
-      }
-      case 'fingerprint':
-      case 'fp': {
-        const id = e2eManager.getIdentity(uid);
-        if (!id) {
-          info('your encryption identity is unavailable', 'warn');
-          return;
-        }
-        info(`your fingerprint: ${id.fingerprintHex}`);
-        info(`   verify words: ${id.sas}`);
-        return;
-      }
-      case 'verify': {
-        const r = chanNickHandle();
-        if (!r) return;
-        const me = e2eManager.getIdentity(uid);
-        const v = e2eManager.verifyInfo(uid, nid, r.handle);
-        if (!v) {
-          info(`no known encryption key for ${r.nick}`, 'warn');
-          return;
-        }
-        // Side-by-side so the user can read both out-of-band and compare, with the
-        // MitM remediation spelled out (mirrors repartee's verify block).
-        info(`verify ${r.nick} — compare BOTH out-of-band (call/Signal), then trust:`);
-        if (me) info(`   you:  ${me.fingerprintHex.slice(0, 16)}…  ${me.sas}`);
-        info(`   ${r.nick}:  ${v.fingerprintHex.slice(0, 16)}…  ${v.sas}  (${v.status})`);
-        info(
-          `   if they DON'T match, a MitM may be in progress — /e2e forget -all ${r.nick}`,
-          'warn',
-        );
-        return;
-      }
-      case 'revoke': {
-        const r = chanNickHandle();
-        if (!r) return;
-        const ok = e2eManager.revokePeer(uid, nid, r.handle);
-        info(
-          ok
-            ? `revoked ${r.nick} — they can't read your future messages`
-            : `nothing to revoke for ${r.nick}`,
-        );
-        return;
-      }
-      case 'unrevoke': {
-        const r = chanNickHandle();
-        if (!r) return;
-        const ok = e2eManager.unrevokePeer(uid, nid, r.handle);
-        info(ok ? `unrevoked ${r.nick} — trust restored` : `${r.nick} isn't revoked`);
-        return;
-      }
-      case 'rotate': {
-        const chan = needChannel();
-        if (!chan) return;
-        const ok = e2eManager.rotateChannel(uid, nid, chan);
-        info(
-          ok
-            ? `rotating ${chan}'s key — your trusted peers get the fresh key on your next message`
-            : `nothing to rotate on ${chan} (no encrypted session yet)`,
-        );
-        return;
-      }
-      case 'decline': {
-        const r = chanNickHandle();
-        if (!r) return;
-        const ok = e2eManager.declinePeer(uid, nid, r.handle, r.chan);
-        info(ok ? `declined ${r.nick} on ${r.chan}` : `nothing pending from ${r.nick}`);
-        return;
-      }
-      case 'reverify': {
-        const r = chanNickHandle();
-        if (!r) return;
-        const outcome = e2eManager.reverifyPeer(uid, nid, r.handle);
-        if (outcome.kind === 'applied') {
-          info(
-            outcome.change === 'fingerprint-changed'
-              ? `reverified ${r.nick}: key changed ${outcome.oldFpHex.slice(0, 16)}… → ${outcome.newFpHex.slice(0, 16)}…, now trusted`
-              : `reverified ${r.nick}: re-pinned their key under the new handle, now trusted`,
-          );
-        } else if (outcome.kind === 'cleared') {
-          info(`forgot ${outcome.cleared} record(s) for ${r.nick} — re-handshake to re-pin`);
-        } else {
-          info(`nothing to reverify for ${r.nick}`);
-        }
-        return;
-      }
-      case 'forget': {
-        // Accepts a nick OR a literal ident@host, so you can clear a peer who has
-        // LEFT the channel (the case nick→handle resolution can't reach). `-all`
-        // forgets them everywhere (drops the identity pin); without it, just this
-        // channel's session. Mirrors repartee's /e2e forget [-all].
-        const all = nonChannel.some((t) => t.toLowerCase() === '-all');
-        const target = nonChannel.find((t) => t.toLowerCase() !== '-all');
-        if (!target) {
-          info(
-            '/e2e forget [-all] <nick|handle> — pass the ident@host for a peer who left; -all clears every channel',
-            'warn',
-          );
-          return;
-        }
-        const handle = resolveOrWarn(channel ?? '', target);
-        if (!handle) return;
-        if (all) {
-          const cleared = e2eManager.forgetPeer(uid, nid, handle);
-          info(
-            cleared > 0
-              ? `forgot ${handle} everywhere — cleared ${cleared} record(s); re-handshake to start fresh`
-              : `nothing remembered for ${handle}`,
-          );
-        } else {
-          const chan = needChannel();
-          if (!chan) return;
-          const had = e2eManager.forgetPeerOnChannel(uid, nid, handle, chan);
-          info(
-            had
-              ? `forgot ${handle} on ${chan} — re-handshake to start fresh`
-              : `nothing remembered for ${handle} on ${chan} (try -all for the identity pin)`,
-          );
-        }
-        return;
-      }
-      case 'mode': {
-        const chan = needChannel();
-        if (!chan) return;
-        const token = (nonChannel[0] || '').toLowerCase();
-        if (!['auto', 'auto-accept', 'normal', 'quiet'].includes(token)) {
-          info(`/e2e mode <auto|normal|quiet>`, 'warn');
-          return;
-        }
-        const mode = parseE2eMode(token);
-        // Setting a mode turns /e2e on where it was not: the same one scheme
-        // a channel as `/e2e on` (#1607).
-        if (fishManager.hasKey(uid, nid, chan)) {
-          info(`${chan} has a FiSH key. Remove it first: /delkey ${chan}`, 'warn');
-          return;
-        }
-        if (e2eManager.setChannelMode(uid, nid, chan, mode)) {
-          info(`${chan} mode set to ${mode}`);
-        } else {
-          info(`failed to set mode on ${chan}`, 'warn');
-        }
-        return;
-      }
-      case 'list': {
-        if (nonChannel.some((t) => t.toLowerCase() === '-all')) {
-          const { peers, sessions } = e2eManager.listKeyring(uid, nid);
-          info(`E2E keyring — ${peers.length} peer(s), ${sessions.length} session(s)`);
-          if (!peers.length) info('   (no remembered peers)');
-          for (const p of peers) {
-            info(`   ${p.handle}  [${p.status}]  ${p.fingerprintHex.slice(0, 16)}…`);
-          }
-          for (const s of sessions) info(`   ${s.channel}  ${s.handle}  [${s.status}]`);
-          return;
-        }
-        const chan = needChannel();
-        if (!chan) return;
-        const peers = e2eManager.listChannelPeers(uid, nid, chan);
-        if (!peers.length) {
-          info(`${chan}: no trusted peers yet — /e2e accept <nick> after a handshake`);
-          return;
-        }
-        info(`${chan}: ${peers.length} trusted peer(s)`);
-        for (const p of peers) {
-          info(`   ${p.handle}  [${p.status}]  ${p.fingerprintHex.slice(0, 16)}…`);
-        }
-        return;
-      }
-      case 'autotrust': {
-        const op = (tokens[0] || '').toLowerCase();
-        if (op === 'list') {
-          const rules = e2eManager.listAutotrust(uid, nid);
-          if (!rules.length) {
-            info('no autotrust rules');
-            return;
-          }
-          info(`autotrust rules (${rules.length}):`);
-          for (const ru of rules) info(`   ${ru.scope}  ${ru.handlePattern}`);
-          return;
-        }
-        if (op === 'add') {
-          const scope = tokens[1];
-          const pattern = tokens[2];
-          if (!scope || !pattern) {
-            info('/e2e autotrust add <scope> <pattern>  (scope = global or #chan)', 'warn');
-            return;
-          }
-          // The matcher only honors scope='global' or scope=<#channel>
-          // (db/e2e.ts matchAutotrustStmt), so reject anything else up front
-          // rather than storing a rule that can never match (a dead rule the
-          // user is told was "added").
-          // ⚠ `#`-only on purpose (#724), but NOT for the reason it might look like:
-          // `matchAutotrustStmt` (db/e2e.ts) is `scope = 'global' OR scope = ?`, a prefix-agnostic
-          // exact match that would happily match `&local`. What makes a non-`#` scope dead is
-          // upstream — `effectiveMode` gates on `getChannelConfig(...).enabled`, and `/e2e on`
-          // above cannot enable a non-`#` channel. So this validator stays aligned with `/e2e on`;
-          // widen the two together, and look at the config gate rather than the SQL.
-          if (scope.toLowerCase() !== 'global' && !(scope.startsWith('#') && scope.length > 1)) {
-            info(
-              `/e2e autotrust add: scope must be 'global' or a #channel (got '${scope}')`,
-              'warn',
-            );
-            return;
-          }
-          info(
-            e2eManager.addAutotrust(uid, nid, scope, pattern)
-              ? `autotrust added: ${scope} ${pattern}`
-              : 'failed to add autotrust rule',
-            'info',
-          );
-          return;
-        }
-        if (op === 'remove') {
-          const pattern = tokens[1];
-          if (!pattern) {
-            info('/e2e autotrust remove <pattern>', 'warn');
-            return;
-          }
-          const removed = e2eManager.removeAutotrust(uid, nid, pattern);
-          info(
-            removed > 0
-              ? `removed ${removed} autotrust rule(s) matching ${pattern}`
-              : `no autotrust rule matching ${pattern}`,
-          );
-          return;
-        }
-        info('/e2e autotrust <list|add|remove>', 'warn');
-        return;
-      }
-      case 'status': {
-        const id = e2eManager.getIdentity(uid);
-        if (id) {
-          info(`your fingerprint: ${id.fingerprintHex}`);
-          info(`   verify words: ${id.sas}`);
-        } else {
-          info('encryption identity unavailable', 'warn');
-        }
-        if (channel) {
-          const st = e2eManager.channelStatus(uid, nid, channel);
-          info(
-            st?.enabled
-              ? `${channel}: encryption ON (mode: ${st.mode}, peers: ${st.peers})`
-              : `${channel}: encryption off`,
-          );
-        }
-        return;
-      }
-      case 'help':
-      case '?': {
-        for (const line of [
-          '/e2e commands:',
-          '   on [#chan] [auto|normal|quiet] · off [#chan] · mode <auto|normal|quiet>',
-          '   handshake <nick> · accept <nick> · decline <nick>',
-          '   revoke <nick> · unrevoke <nick> · reverify <nick> · rotate [#chan]',
-          '   forget [-all] <nick|handle> · verify <nick> · fingerprint',
-          '   status · list [-all]',
-          '   autotrust <list | add <scope> <pattern> | remove <pattern>>',
-          '   export (download keyring) · import (upload + replace keyring)',
-        ]) {
-          info(line);
-        }
-        return;
-      }
-      default:
-        info(`/e2e: unknown subcommand '${sub}' — try /e2e help`, 'warn');
-    }
-  }
-
   // --- IRCv3 draft/multiline (#381) ------------------------------------------
   // Send a multi-line compose as one logical message on servers that support
   // the cap pair (e.g. Ergo), and reassemble the same from peers, with a clean
@@ -14176,31 +13222,6 @@ export class IrcConnection {
       return null;
     }
     return `${tags}TOPIC ${channel} :${sealed}`;
-  }
-
-  // Register an E2E ciphertext line just written to the wire, so the message
-  // handler can recognize its echo BY CONTENT. Matching on content instead of
-  // re-checking channel E2E state at echo time closes the /e2e-off race: state
-  // can flip inside the send→echo RTT window, but the set of lines we sent
-  // cannot. TTL matches the bouncer's pendingEcho window; cap is a flood
-  // backstop (oldest dropped — worst case a stale echo is adopted as text,
-  // never lost).
-  noteSentCiphertext(line: string): void {
-    const now = Date.now();
-    const keep = this.sentCiphertext.filter((e) => now - e.at <= SENT_CIPHERTEXT_TTL_MS);
-    keep.push({ line, at: now });
-    if (keep.length > SENT_CIPHERTEXT_MAX) keep.splice(0, keep.length - SENT_CIPHERTEXT_MAX);
-    this.sentCiphertext = keep;
-  }
-
-  // True (and consumes the entry) iff `line` is a ciphertext line we recently
-  // sent. Consuming keeps a repeated identical ciphertext (can't happen — the
-  // wire format nonces every chunk — but cheap insurance) from matching twice.
-  consumeSentCiphertext(line: string): boolean {
-    const idx = this.sentCiphertext.findIndex((e) => e.line === line);
-    if (idx === -1) return false;
-    this.sentCiphertext.splice(idx, 1);
-    return true;
   }
 
   // Fold a DM name to the existing buffer row's casing so an echo/notice
@@ -15511,19 +14532,6 @@ export class IrcConnection {
           return;
         }
         try {
-          // A connect command is a raw line the user wrote, run on every
-          // (re)connect with no echo: the same silent cleartext leak the other
-          // raw doors refuse (#1116), repeated automatically.
-          const leak = cleartextE2eLeak(this.network.user_id, this.network.id, line);
-          if (leak) {
-            this.publishEphemeral({
-              type: 'e2e',
-              level: 'warn',
-              target: leak.channel,
-              text: `connect command: a raw ${leak.command} isn't encrypted — not sent on this E2E channel`,
-            });
-            continue;
-          }
           if (this.takeRawMonitor(line)) continue;
           // A METADATA * CLEAR here is the user's like any other (#1189).
           const onMetadataSent = this.noteRawMetadata(line, 'user');

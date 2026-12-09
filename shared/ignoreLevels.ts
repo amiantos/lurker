@@ -10,7 +10,7 @@
 // (NOHIGHLIGHT / NOUNREAD / NONOTIFY) are special (handled by the matcher, not
 // event-type tokens). CTCPS covers `ctcp-request`, which is no event at all:
 // it is what the server asks about before Lurker answers a sender on its own
-// (a CTCP reply, an E2E handshake), so nothing a client renders matches it
+// (a CTCP reply, a FiSH key exchange), so nothing a client renders matches it
 // (#430). Not `ctcp`, which is the type of Lurker's own CTCP status lines.
 export const LEVEL_DEFS: Record<string, { types: string[]; dm?: boolean }> = {
   PUBLIC: { types: ['message'], dm: false },

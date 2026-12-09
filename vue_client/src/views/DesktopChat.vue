@@ -526,7 +526,7 @@ const anyModalOpen = computed(
     showSwitcher.value ||
     showSearch.value ||
     showKbdHelp.value ||
-    // Its focus can sit on a button (no reason field on an E2E channel), where
+    // Its focus can sit on a button, where
     // a typed key would otherwise go to the composer behind it.
     redactions.prompt.open,
 );

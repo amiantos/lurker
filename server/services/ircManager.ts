@@ -81,9 +81,6 @@ import {
 } from '../db/relayBots.js';
 import type { RelayBotResult } from '../db/relayBots.js';
 import { unfavoriteBuffer } from '../db/favoriteBuffers.js';
-import { e2eManager } from './e2e/manager.js';
-import { contextKey, isChannelContext } from './e2e/context.js';
-import { e2eDbg } from './e2e/debug.js';
 import fishManager from './fish/manager.js';
 import type { FishKey } from '../db/fishKeys.js';
 import { splitAction, splitSay } from './messageSplit.js';
@@ -134,10 +131,6 @@ export interface AwayChange {
   origin?: unknown;
 }
 
-// RPE2E is wired for real IRC channels only in this phase (#382). DM
-// pseudochannels (`@ident@host`) need the peer's server-stamped handle resolved
-// at send time, which the outbound path doesn't have yet — they're a fast-follow.
-
 // The part of a network_away_state row the in-memory shape is made from.
 interface AwayStateRow {
   away_datetime: string | null;
@@ -174,7 +167,7 @@ function awayWhere(networks: Network[]): string {
  * it went (`sent`), or that it never will (`dropped`): lost with its socket,
  * or not sent by Lurker's own decision, which alone comes with a reason. The
  * text is the line's body as the sender's chunking cut it — what the bouncer
- * keys its echoes by — or, for an E2E message, the whole plaintext.
+ * keys its echoes by.
  */
 export interface LineHooks {
   sent?: (text: string) => void;
@@ -975,7 +968,7 @@ class IrcManager extends EventEmitter {
   // #993). The first line out carries the reply tags; a paste that splits is
   // several messages and only the first is the reply. Dropped silently where it
   // can't apply — a line from another buffer, one with no msgid, a network that
-  // can't carry the tags, an E2E channel — and the text goes out as written.
+  // can't carry the tags — and the text goes out as written.
   send(
     userId: number,
     networkId: number,
@@ -1009,66 +1002,10 @@ class IrcManager extends EventEmitter {
     // the ack, so the field and the synced draft are already cleared by the time
     // the failure lands; the body survives in the toast and in local up-arrow
     // history. Worth knowing, because this gate makes ok:false the ordinary
-    // outcome of any outage rather than a rarity. Gated ahead of the E2E branch
-    // below so a doomed send can't advance the ratchet or burn a rekey either.
+    // outcome of any outage rather than a rarity.
     const conn = this.writableConnection(userId, networkId);
     if (!conn) return false;
 
-    // RPE2E: on an encryption-enabled channel, transmit ciphertext chunks on the
-    // wire but show the SENDER the readable plaintext locally (one bubble, lock
-    // flag). The chunking is the manager's own, so this path bypasses the
-    // multiline/splitSay plumbing entirely. 'disabled' falls through to
-    // plaintext; 'error' must NOT fall through (that would leak cleartext on an
-    // E2E channel). Checked here, encrypted when the message's turn in the
-    // outbound queue comes (sayEncrypted, #1149): the timestamp in each chunk
-    // is read by the receiver against a window, and a message queued behind a
-    // backlog would otherwise be stamped before it was sent.
-    // A message to `@#chan` would go in the clear, past the channel's check.
-    if (
-      conn.statusTarget(target) &&
-      this.refuseCleartextOnE2eChannel(conn, userId, networkId, target, 'ranked')
-    ) {
-      return true;
-    }
-    if (isChannelContext(target)) {
-      const check = e2eManager.checkOutgoing(userId, networkId, contextKey(target, ''), text);
-      e2eDbg(() => `outbound ${target}: ${check.kind}`);
-      if (check.kind === 'error') {
-        conn.publishEphemeral({
-          type: 'e2e',
-          level: 'warn',
-          target,
-          text: `not sent — encryption failed: ${check.reason}`,
-        });
-        // Return false so the composer surfaces a send-failure toast and KEEPS
-        // the text (vs clearing it), instead of relying only on the easily-missed
-        // ephemeral line. This is leak-safe: the early return — not the boolean —
-        // is what prevents a cleartext fallthrough, and the client never retries
-        // a failed send as plaintext.
-        return false;
-      }
-      // No reply tags here: a tag is cleartext, and which line a message on an
-      // encrypted channel answers is itself something the wire shouldn't show.
-      if (check.kind === 'ok') {
-        conn.sayEncrypted(target, text, opts.lineHooks, () =>
-          conn.publish({
-            type: 'message',
-            target,
-            nick: conn.currentNick,
-            text,
-            kind: 'privmsg',
-            self: true,
-            e2e: true,
-          }),
-        );
-        return true;
-      }
-      // kind === 'disabled' → fall through to the normal plaintext send below.
-    }
-    // The REKEYs a handshake's rotation queued (E2eManager.buildKeyRspAndReciprocal)
-    // go out with the next send to any channel, as they did before #1149; an
-    // E2E send drains them itself, ahead of its own chunks.
-    conn.flushE2eRekeys();
     // FiSH (#1607): to a name with a key the text goes as `+OK` lines, each
     // its own message, cut so the ciphertext fits a line (it is longer than
     // the text). No multiline batch: no other FiSH client would read one.
@@ -1121,9 +1058,7 @@ class IrcManager extends EventEmitter {
     // the ircConnection message handler adopts that echo as the persisted self
     // row (real msgid + server time, #450) — so the optimistic publish below is
     // skipped or it would duplicate. Wire writes still happen unconditionally
-    // (say/sendMultiline own the noteUserSend/trackDmPeer side effects). The
-    // E2E branch above is exempt: its echo is ciphertext, so the plaintext self
-    // row can only come from here.
+    // (say/sendMultiline own the noteUserSend/trackDmPeer side effects).
     const adoptEcho = conn.echoActive();
     // Our own copy is a reply only when the tags actually went out; with
     // echo-message the echo says so itself.
@@ -1292,37 +1227,6 @@ class IrcManager extends EventEmitter {
     return tags ? { msgid, tags } : null;
   }
 
-  // On an E2E-enabled channel, /me actions and notices have no interoperable
-  // encrypted form: the RPE2E wire format carries only encrypted PRIVMSG bodies,
-  // and repartee likewise can't decrypt an encrypted ACTION/NOTICE. Rather than
-  // silently leak cleartext on a channel the user believes is encrypted, refuse
-  // the send and say so inline. Encrypted actions are a future protocol feature.
-  private refuseCleartextOnE2eChannel(
-    conn: IrcConnection,
-    userId: number,
-    networkId: number,
-    target: string,
-    kind: 'action' | 'notice' | 'reaction' | 'ranked',
-  ): boolean {
-    // `@#chan` is the channel, to some of it (STATUSMSG).
-    target = conn.statusTarget(target)?.channel ?? target;
-    if (!isChannelContext(target)) return false;
-    if (!e2eManager.isChannelEnabled(userId, networkId, contextKey(target, ''))) return false;
-    const what = {
-      action: '/me actions',
-      notice: 'notices',
-      reaction: 'reactions',
-      ranked: 'messages to one rank',
-    }[kind];
-    conn.publishEphemeral({
-      type: 'e2e',
-      level: 'warn',
-      target,
-      text: `${what} aren't encrypted yet — not sent on this E2E channel`,
-    });
-    return true;
-  }
-
   // `opts.replyTo` as for send(): a /me can answer a line too.
   action(
     userId: number,
@@ -1350,7 +1254,6 @@ class IrcManager extends EventEmitter {
     // Same phantom-send gate as send() — see the comment there (#809).
     const conn = this.writableConnection(userId, networkId);
     if (!conn) return false;
-    if (this.refuseCleartextOnE2eChannel(conn, userId, networkId, target, 'action')) return true;
     // Same echo-adoption gating as send() — see the comment there.
     const adoptEcho = conn.echoActive();
     const reply = this.replyFor(conn, userId, networkId, target, opts.replyTo);
@@ -1414,7 +1317,6 @@ class IrcManager extends EventEmitter {
     // Same phantom-send gate as send() — see the comment there (#809).
     const conn = this.writableConnection(userId, networkId);
     if (!conn) return false;
-    if (this.refuseCleartextOnE2eChannel(conn, userId, networkId, target, 'notice')) return true;
     const adoptEcho = conn.echoActive();
     const fish = this.fishOutgoing(conn, userId, networkId, target, text);
     if (this.refuseUnreadableFishKey(conn, target, fish)) return false;
@@ -1470,12 +1372,6 @@ class IrcManager extends EventEmitter {
     // connection object, and a TAGMSG written to it is dropped unseen (#809).
     const conn = this.writableConnection(userId, dest.networkId);
     if (!conn) return false;
-    // A reaction is a cleartext tag. On an E2E channel even one on a plaintext
-    // line (sent before /e2e on, or by a peer without it) would put "lol" on
-    // the wire in the clear — refused like /me and notices are.
-    if (this.refuseCleartextOnE2eChannel(conn, userId, dest.networkId, dest.target, 'reaction')) {
-      return false;
-    }
     return conn.sendReaction(dest.target, dest.msgid, value, remove);
   }
 
@@ -1490,25 +1386,7 @@ class IrcManager extends EventEmitter {
     if (!dest) return false;
     const conn = this.writableConnection(userId, dest.networkId);
     if (!conn) return false;
-    // The REDACT itself is a server command and carries no content; its
-    // reason would be cleartext on an E2E channel, so it stays off the wire.
-    const reasonOut =
-      isChannelContext(dest.target) &&
-      e2eManager.isChannelEnabled(userId, dest.networkId, contextKey(dest.target, ''))
-        ? null
-        : reason;
-    return conn.sendRedact(dest.target, dest.msgid, reasonOut);
-  }
-
-  // RPE2E command surface (#382). Dispatches a `/e2e …` subcommand on a live
-  // connection (handshakes/config/trust); the connection publishes its own
-  // ephemeral status output to the issuing buffer. Returns false only when the
-  // network isn't connected, so the WS layer can tell the user.
-  e2eCommand(userId: number, networkId: number, target: string, argLine: string): boolean {
-    const conn = this.getConnection(userId, networkId);
-    if (!conn) return false;
-    conn.runE2eCommand(target, argLine);
-    return true;
+    return conn.sendRedact(dest.target, dest.msgid, reason);
   }
 
   probePresence(userId: number, networkId: number, nick: string): boolean {
@@ -1879,8 +1757,9 @@ class IrcManager extends EventEmitter {
         collapsed: !!net?.collapsed,
         hideMuted: !!net?.hide_muted,
         channelNotify: notifyByNetwork.get(networkId) || {},
-        // The E2E-enabled channels, so a client can mark them (#422).
-        e2eChannels: e2eManager.enabledChannelNames(userId, networkId),
+        // Deprecated, always empty: the channels RPE2E was on for (#422),
+        // removed in 2.9.0. Still sent, for a client that reads it.
+        e2eChannels: [],
         // The names with a FiSH key, channels and nicks (#1607).
         fishTargets: fishManager.targets(userId, networkId),
         ignoredMasks: ignoresByNetwork.get(networkId) || [],

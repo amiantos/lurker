@@ -255,8 +255,8 @@ assertPushCredentials();
 warnVapidSubject();
 
 // Wrap any plaintext secret columns at rest now that the DB schema is ready and
-// before IRC connects — network secrets, +k channel keys, and the RPE2E keyring
-// (identity privkey + session keys), all driven by the encryptedColumns
+// before IRC connects — network secrets, +k channel keys and FiSH keys, all
+// driven by the encryptedColumns
 // declarations in db/exportSchema.ts. No-op unless LURKER_SECRET_KEY is
 // configured (hosted cells); self-host instances keep secrets in plaintext.
 const wrapped = backfillEncryptColumns();

@@ -12,7 +12,6 @@ import '../test-utils/isolateDb.js';
 import { describe, it, expect, vi, beforeAll, afterEach } from 'vitest';
 import { IrcConnection } from './ircConnection.js';
 import ircManager from './ircManager.js';
-import { e2eManager } from './e2e/manager.js';
 import { createUser } from '../db/users.js';
 import { createNetwork } from '../db/networks.js';
 import { listMessages } from '../db/messages.js';
@@ -187,52 +186,6 @@ describe('self-echo adoption in the message handler', () => {
     expect(publish.mock.calls[1][0]).toMatchObject({ type: 'action', kind: 'action', self: true });
   });
 
-  it('drops the echo of ciphertext we sent (the plaintext row was published at send time)', () => {
-    const { conn, publish } = makeReceiver();
-    enableEcho(conn);
-    conn.noteSentCiphertext('+RPE2E01 deadbeef');
-    conn.client.emit('message', {
-      nick: 'me',
-      target: '#enc',
-      type: 'privmsg',
-      message: '+RPE2E01 deadbeef',
-    });
-    expect(publish).not.toHaveBeenCalled();
-  });
-
-  it('drops sent ciphertext even after E2E was disabled in the send→echo window', () => {
-    // The gate matches by CONTENT, not channel state — /e2e off between the
-    // wire write and the echo must not turn our own ciphertext into an
-    // adopted cleartext row.
-    e2eManager.setChannelConfig(userId, networkId, '#racechan', true, 'normal');
-    const { conn, publish } = makeReceiver();
-    enableEcho(conn);
-    conn.noteSentCiphertext('+RPE2E01 racebytes');
-    e2eManager.setChannelConfig(userId, networkId, '#racechan', false, 'normal');
-    conn.client.emit('message', {
-      nick: 'me',
-      target: '#racechan',
-      type: 'privmsg',
-      message: '+RPE2E01 racebytes',
-    });
-    expect(publish).not.toHaveBeenCalled();
-  });
-
-  it('adopts a literal +RPE2E01 body we never sent as ciphertext (any channel)', () => {
-    const { conn, publish } = makeReceiver();
-    enableEcho(conn);
-    conn.client.emit('message', {
-      nick: 'me',
-      target: '#plain',
-      type: 'privmsg',
-      message: '+RPE2E01 not actually ciphertext',
-    });
-    expect(publish.mock.calls[0][0]).toMatchObject({
-      text: '+RPE2E01 not actually ciphertext',
-      self: true,
-    });
-  });
-
   it('adopts a self-DM exactly once — the delivery copy and echo copy share a msgid', () => {
     // /msg <own nick>: ergo and solanum both send the delivery line AND the
     // echo line, same msgid, both prefixed with our nick.
@@ -311,21 +264,6 @@ describe('self-echo adoption in the message handler', () => {
     conn.publishEphemeral = publishEphemeral;
     conn.client.emit('tagmsg', { nick: 'ME', target: '#chan', tags: { '+typing': 'active' } });
     expect(publishEphemeral).not.toHaveBeenCalled();
-  });
-
-  it('a self CTCP response echo never re-enters the E2E handshake', () => {
-    const conn = makeConn();
-    enableEcho(conn);
-    const handshake = vi.spyOn(e2eManager, 'handleHandshakeBody');
-    conn.client.emit('ctcp response', {
-      nick: 'ME',
-      ident: 'u',
-      hostname: 'h',
-      target: '#hs',
-      type: 'RPEE2E',
-      message: 'RPEE2E whatever',
-    });
-    expect(handshake).not.toHaveBeenCalled();
   });
 });
 
@@ -738,8 +676,6 @@ describe('ircManager optimistic-publish gating', () => {
       ownNoticeElsewhere: () => null,
       statusTarget: () => null,
       echoActive: () => true,
-      noteSentCiphertext: () => {},
-      flushE2eRekeys: () => {},
       // The send path splits through the connection's line budget (#1043).
       sayChunks: (_command: string, _target: string, text: string) => splitSay(text),
       actionChunks: (_target: string, text: string) => splitAction(text),
@@ -899,49 +835,6 @@ describe('ircManager optimistic-publish gating', () => {
     }
   });
 
-  // The gate sits AHEAD of the E2E branch, so a doomed send can't advance the
-  // ratchet or burn a queued rekey on a line that never leaves the process.
-  it('refuses an E2E send while not writable, without encrypting', () => {
-    e2eManager.setChannelConfig(userId, networkId, '#e2eoffline', true, 'normal');
-    const flushE2eRekeys = vi.fn<() => void>();
-    const { conn, say, sayEncrypted, publish } = fakeConn({
-      state: 'reconnecting',
-      flushE2eRekeys,
-    });
-    vi.spyOn(ircManager, 'getConnection').mockReturnValue(conn);
-    expect(ircManager.send(userId, networkId, '#e2eoffline', 'secret hello')).toBe(false);
-    expect(say).not.toHaveBeenCalled();
-    expect(publish).not.toHaveBeenCalled();
-    // ⚠⚠ This is the assertion that pins WHERE the gate sits. say/publish alone
-    // would still pass with the gate moved to just after the message is
-    // queued — and sayEncrypted is what advances the ratchet and drains the
-    // pending rekey queue when the message's turn comes (#1149).
-    expect(sayEncrypted).not.toHaveBeenCalled();
-    expect(flushE2eRekeys).not.toHaveBeenCalled();
-  });
-
-  it('the E2E branch keeps its optimistic plaintext publish even with echo active', () => {
-    e2eManager.setChannelConfig(userId, networkId, '#e2egate', true, 'normal');
-    const { conn, say, sayEncrypted, publish } = fakeConn();
-    vi.spyOn(ircManager, 'getConnection').mockReturnValue(conn);
-    ircManager.send(userId, networkId, '#e2egate', 'secret hello');
-    // The encrypted path (its wire is pinned in ircE2eWiring.test.ts), and
-    // exactly one readable self bubble locally.
-    expect(sayEncrypted).toHaveBeenCalledWith(
-      '#e2egate',
-      'secret hello',
-      undefined,
-      expect.any(Function),
-    );
-    expect(say).not.toHaveBeenCalled();
-    expect(publish).toHaveBeenCalledTimes(1);
-    expect(publish.mock.calls[0][0]).toMatchObject({
-      text: 'secret hello',
-      self: true,
-      e2e: true,
-    });
-  });
-
   // ⚠⚠ Who a self row is attributed TO, during a netsplit nick collision
   // (#972). The server SAVEs us to our UID, and irc-framework refuses to store
   // a digit-leading nick (client.js:266) — so its `user.nick` keeps our OLD
@@ -1000,27 +893,6 @@ describe('ircManager optimistic-publish gating', () => {
         for (const [event] of publish.mock.calls) {
           expect(event).toMatchObject({ type: c.type, self: true, nick: '042AAEL37' });
         }
-      } finally {
-        vi.restoreAllMocks();
-      }
-    });
-
-    // The E2E branch is its own publish site: it shows the sender the
-    // plaintext locally regardless of echo, so it needs its own case.
-    it('E2E', () => {
-      const { conn, publish } = fakeConn(COLLIDED);
-      vi.spyOn(ircManager, 'getConnection').mockReturnValue(conn);
-      // The branch is taken on the check; the encryption itself happens when
-      // the message's turn in the outbound queue comes (sayEncrypted, #1149).
-      vi.spyOn(e2eManager, 'checkOutgoing').mockReturnValue({ kind: 'ok' });
-      try {
-        ircManager.send(userId, networkId, '#gate', 'secret');
-        expect(publish).toHaveBeenCalledTimes(1);
-        expect(publish.mock.calls[0][0]).toMatchObject({
-          self: true,
-          e2e: true,
-          nick: '042AAEL37',
-        });
       } finally {
         vi.restoreAllMocks();
       }

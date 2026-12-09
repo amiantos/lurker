@@ -18,7 +18,6 @@ import {
 } from './ircConnection.js';
 import { BURST_BUDGET_MS, EMPTY_HOLD_MS } from './sendPacer.js';
 import type { ReplyClient } from './replyRouter.js';
-import { e2eManager } from './e2e/manager.js';
 import { createUser } from '../db/users.js';
 import { createNetwork } from '../db/networks.js';
 import db from '../db/index.js';
@@ -154,87 +153,6 @@ describe('resume on registration', () => {
     expect(lines).not.toContain('PRIVMSG #c :held');
     vi.advanceTimersByTime(2000);
     expect(lines).toContain('PRIVMSG #c :held');
-    conn.dispose();
-  });
-});
-
-describe('what is made at send time', () => {
-  it('addresses a REKEY to the nick the peer has when it goes', () => {
-    const { conn, lines } = backlog({ join: ['#x'], peers: ['carol'] });
-    vi.spyOn(e2eManager, 'takePendingRekeySends').mockReturnValue([
-      { channel: '#x', targetHandle: 'c@c.host', body: 'RPEE2E REKEY v=1 c=#x' },
-    ]);
-    conn.flushE2eRekeys();
-    conn.client.emit('nick', { nick: 'carol', new_nick: 'carol2', ident: 'c', hostname: 'c.host' });
-    vi.advanceTimersByTime(2000);
-    expect(lines.at(-1)).toBe('NOTICE carol2 :\u0001RPEE2E REKEY v=1 c=#x\u0001');
-    conn.dispose();
-  });
-
-  it('encrypts an E2E message when its turn comes, REKEYs first, and notes each chunk as it goes', () => {
-    const { conn, lines } = backlog({ join: ['#x'], peers: ['carol'] });
-    vi.spyOn(e2eManager, 'checkOutgoing').mockReturnValue({ kind: 'ok' });
-    const prepare = vi.spyOn(e2eManager, 'prepareOutgoing').mockReturnValue(true);
-    const encrypt = vi
-      .spyOn(e2eManager, 'encryptOutgoing')
-      .mockReturnValue({ kind: 'encrypted', lines: ['+RPE2E01 one', '+RPE2E01 two'] });
-    vi.spyOn(e2eManager, 'takePendingRekeySends').mockReturnValue([
-      { channel: '#x', targetHandle: 'c@c.host', body: 'RPEE2E REKEY v=1 c=#x' },
-    ]);
-    const sent: string[] = [];
-    conn.sayEncrypted('#x', 'secret', { sent: (t) => sent.push(t) });
-    expect(prepare).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(2000);
-    // The key is made and the REKEY goes; the chunks are made only after it.
-    expect(prepare).toHaveBeenCalledOnce();
-    expect(encrypt).not.toHaveBeenCalled();
-    expect(lines.slice(5)).toEqual(['NOTICE carol :\u0001RPEE2E REKEY v=1 c=#x\u0001']);
-    expect(conn.consumeSentCiphertext('+RPE2E01 one')).toBe(false);
-    vi.advanceTimersByTime(2000);
-    // Encrypted now, and the first chunk fits at once.
-    expect(encrypt).toHaveBeenCalledOnce();
-    expect(lines.at(-1)).toBe('PRIVMSG #x :+RPE2E01 one');
-    expect(conn.consumeSentCiphertext('+RPE2E01 one')).toBe(true);
-    expect(conn.consumeSentCiphertext('+RPE2E01 two')).toBe(false);
-    expect(sent).toEqual([]);
-    vi.advanceTimersByTime(2000);
-    expect(lines.at(-1)).toBe('PRIVMSG #x :+RPE2E01 two');
-    expect(conn.consumeSentCiphertext('+RPE2E01 two')).toBe(true);
-    expect(sent).toEqual(['secret']);
-    conn.dispose();
-  });
-
-  it('puts a REKEY dropped with its socket back for the next send', () => {
-    const { conn, lines } = backlog({ join: ['#x'], peers: ['carol'] });
-    const send = { channel: '#x', targetHandle: 'c@c.host', body: 'RPEE2E REKEY v=1 c=#x' };
-    vi.spyOn(e2eManager, 'takePendingRekeySends').mockReturnValue([send]);
-    const putBack = vi.spyOn(e2eManager, 'putBackRekeySend').mockImplementation(() => {});
-    conn.flushE2eRekeys();
-    // Still waiting its turn: the socket dies.
-    expect(lines).toHaveLength(5);
-    conn.client.emit('close');
-    expect(putBack).toHaveBeenCalledWith(1, 1, send);
-    conn.dispose();
-  });
-
-  it('reports an E2E message not sent when encryption is off by the time it goes', () => {
-    const { conn, lines, published } = backlog();
-    // Nothing is prepared for a channel that is off: no key made, no REKEY
-    // taken for it (review: a rotation while the message waited would have
-    // sent REKEYs for a channel the user had turned off).
-    const prepare = vi.spyOn(e2eManager, 'prepareOutgoing').mockReturnValue(true);
-    const rekeys = vi.spyOn(e2eManager, 'takePendingRekeySends').mockReturnValue([]);
-    vi.spyOn(e2eManager, 'encryptOutgoing').mockReturnValue({ kind: 'disabled' });
-    conn.sayEncrypted('#x', 'secret');
-    vi.advanceTimersByTime(2000);
-    expect(lines).toHaveLength(5);
-    expect(prepare).not.toHaveBeenCalled();
-    expect(rekeys).not.toHaveBeenCalled();
-    expect(published.at(-1)).toMatchObject({
-      type: 'error',
-      target: '#x',
-      text: 'not sent (encryption is off): secret',
-    });
     conn.dispose();
   });
 });
@@ -645,44 +563,6 @@ describe('lanes', () => {
     conn.dispose();
   });
 
-  it('an auto-KEYREQ that never goes says so: no body, or dropped', () => {
-    const { conn } = backlog();
-    type Thunk = (
-      n: string,
-      k: string,
-      c: string,
-      b: () => string | null,
-      to: undefined,
-      nothingSent: () => void,
-    ) => void;
-    const send = (conn as unknown as { sendHandshakeThunk: Thunk }).sendHandshakeThunk.bind(conn);
-    const said: string[] = [];
-    send(
-      'carol',
-      'KEYREQ',
-      '#x',
-      () => null,
-      undefined,
-      () => said.push('no body'),
-    );
-    vi.advanceTimersByTime(2000);
-    expect(said).toEqual(['no body']);
-    // Behind the budget again, so it waits, and goes with the socket.
-    conn.say('#c', 'one');
-    conn.say('#c', 'two');
-    send(
-      'dave',
-      'KEYREQ',
-      '#x',
-      () => 'RPEE2E KEYREQ v=1',
-      undefined,
-      () => said.push('dropped'),
-    );
-    conn.client.emit('close');
-    expect(said).toEqual(['no body', 'dropped']);
-    conn.dispose();
-  });
-
   it('a NOTICE or a /me never arms an XDCC request; a PRIVMSG does', () => {
     const { conn } = backlog();
     const arm = vi
@@ -698,32 +578,6 @@ describe('lanes', () => {
     conn.dispose();
   });
 
-  it('an auto-KEYREQ goes to the nick its peer has when it goes', () => {
-    const { conn, lines } = backlog();
-    let nick: string | null = 'carol';
-    (
-      conn as unknown as {
-        sendHandshakeThunk(
-          n: string,
-          k: string,
-          c: string,
-          b: () => string,
-          to: () => string | null,
-        ): void;
-      }
-    ).sendHandshakeThunk(
-      'carol',
-      'KEYREQ',
-      '#x',
-      () => 'RPEE2E KEYREQ v=1',
-      () => nick,
-    );
-    nick = 'carol2';
-    vi.advanceTimersByTime(2000);
-    expect(lines.at(-1)).toBe('NOTICE carol2 :\x01RPEE2E KEYREQ v=1\x01');
-    conn.dispose();
-  });
-
   it("Lurker's own MODE after a join waits behind what the user says", () => {
     const { conn, lines } = backlog();
     conn.client.user.nick = 'alice';
@@ -733,30 +587,6 @@ describe('lanes', () => {
     expect(lines.at(-1)).toBe('PRIVMSG #c :hi');
     vi.advanceTimersByTime(2000);
     expect(lines.at(-1)).toBe('MODE #x');
-    conn.dispose();
-  });
-});
-
-describe('handshake replies', () => {
-  it('caps the replies waiting, dropping the oldest, and never a REKEY', () => {
-    const peers = Array.from({ length: 25 }, (_, i) => `p${i}`);
-    const { conn, lines } = backlog({ join: ['#x'], peers });
-    for (let i = 0; i < 25; i++)
-      conn.sendHandshakeReply(`peer${i}`, `RPEE2E KEYRSP v=1 c=#x n=${i}`);
-    vi.spyOn(e2eManager, 'takePendingRekeySends').mockReturnValue(
-      peers.map((p) => ({
-        channel: '#x',
-        targetHandle: `${p[0]}@${p[0]}.host`,
-        body: `RPEE2E REKEY v=1 c=#x n=${p}`,
-      })),
-    );
-    conn.flushE2eRekeys();
-    vi.advanceTimersByTime(2000 * 60);
-    const replies = lines.filter((l) => l.includes('KEYRSP'));
-    const rekeys = lines.filter((l) => l.includes('REKEY'));
-    expect(replies).toHaveLength(20);
-    expect(replies[0]).toContain('peer5 ');
-    expect(rekeys).toHaveLength(25);
     conn.dispose();
   });
 });
@@ -1107,25 +937,17 @@ describe('a held message shows as pending (#1326)', () => {
     expect(onDropped.mock.calls).toEqual([['send queue cleared'], [undefined]]);
   });
 
-  it('gives a batch and an E2E message the same account: a reason only when taken back', () => {
+  it('gives a batch the same account: a reason only when taken back', () => {
     const { conn } = backlog();
     vi.spyOn(conn, 'multilineLimits').mockReturnValue({ maxBytes: 4096, maxLines: 100 });
     const dropped = vi.fn<(text: string, why?: string) => void>();
     conn.sendMultiline('#c', 'a\nb', null, { dropped });
-    conn.sayEncrypted('#x', 'secret', { dropped });
     conn.flushSendQueue();
-    expect(dropped.mock.calls).toEqual([
-      ['a\nb', 'send queue cleared'],
-      ['secret', 'send queue cleared'],
-    ]);
+    expect(dropped.mock.calls).toEqual([['a\nb', 'send queue cleared']]);
     dropped.mockClear();
     conn.sendMultiline('#c', 'c\nd', null, { dropped });
-    conn.sayEncrypted('#x', 'again', { dropped });
     conn.dispose();
-    expect(dropped.mock.calls).toEqual([
-      ['c\nd', undefined],
-      ['again', undefined],
-    ]);
+    expect(dropped.mock.calls).toEqual([['c\nd', undefined]]);
   });
 
   it('ends what was waiting for its echo when the connection is disposed', () => {

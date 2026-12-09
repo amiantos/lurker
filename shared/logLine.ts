@@ -71,9 +71,9 @@ export function eventMark(type: string): string {
     case 'chghost':
       return '--';
     case 'e2e':
-      // RPE2E status echoes get their own tag (not the generic "System") so the
-      // user can tell encryption lines apart at a glance (#382).
-      return 'E2E';
+      // An encryption status line. The type is named for RPE2E, removed in
+      // 2.9.0; what says these now is FiSH (#1607).
+      return 'FiSH';
     case 'ctcp':
       // CTCP request/reply/echo status lines get their own tag (#263).
       return 'CTCP';

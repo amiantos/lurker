@@ -36,9 +36,9 @@
 //   per client to the caps that client negotiated: the network speaks to Lurker
 //   with Lurker's caps, not the client's (see bouncerClientFilter.ts, which
 //   every line to a client passes through). Raw relay also means Lurker-level
-//   ignore rules and RPE2E decryption do NOT apply to live relay:
-//   an ignored sender is still visible in an attached client, and E2E channel
-//   traffic shows as ciphertext there (your own sends echo as plaintext).
+//   ignore rules do NOT apply to live relay: an ignored sender is still
+//   visible in an attached client. A FiSH line is the exception to "raw": it
+//   is relayed as what it says (fishManager.relayLine, #1607).
 // - A reply to a query (WHO, WHOIS, LIST, NAMES, MODE, …) goes only to whoever
 //   asked: this client, another one, the web app, or Lurker itself. The
 //   network's replies don't say, so each query waits its turn on the connection
@@ -91,10 +91,8 @@ import { setAttachedIrcClientCounter } from './attachedIrcClients.js';
 import { changedSettings } from './settingsService.js';
 import { CTCP_ANSWER_SETTINGS, ctcpAnsweredBySettings, ctcpVersionVia } from './ctcp.js';
 import { getNetworkAwayState, isAwayRow, listNetworkAwayStates } from '../db/networkAwayState.js';
-import { e2eManager } from './e2e/manager.js';
 import fishManager from './fish/manager.js';
 import { fishCommand, fishCommandArgs } from './fish/commands.js';
-import { contextKey, isChannelContext } from './e2e/context.js';
 import { APP_NAME, APP_VERSION } from '../utils/userAgent.js';
 import {
   loadOrCreateSelfSignedCert,
@@ -3271,7 +3269,7 @@ class BouncerSession implements MonitorHolder, ReplyClient {
   //
   // Reactions and typing take the web app's road, so they meet its rules
   // rather than a copy of them: ircManager.react (the line must be one we hold,
-  // never an E2E line or on an E2E channel, the network must carry the tags) and
+  // never a line the old /e2e decrypted, the network must carry the tags) and
   // ircManager.typing (a target that refused us, an offline DM peer).
   private handleClientTagmsg(conn: IrcConnection, msg: ParsedClientLine): void {
     if (!msg.clientTags) return;
@@ -3315,7 +3313,7 @@ class BouncerSession implements MonitorHolder, ReplyClient {
   // A client's REDACT on its way to the network (#1013): `REDACT <target>
   // <msgid> [:reason]`. The line it names is found in the buffer it was sent
   // to, then it takes the web app's road (ircManager.redact: a line we hold
-  // with a msgid, a writable connection, no reason on an E2E channel). The
+  // with a msgid, a writable connection). The
   // network's answer comes back through the relay — its REDACT to every client
   // that negotiated the cap, the web app included, and a FAIL to all of them,
   // since a REDACT isn't a query the reply router owns. A refusal here, before
@@ -3405,20 +3403,6 @@ class BouncerSession implements MonitorHolder, ReplyClient {
         this.relayRaw(conn, { ...msg, params: [target, this.outgoingCtcp(msg.command, text)] });
         continue;
       }
-      // /me actions and NOTICEs aren't encrypted yet, so ircManager refuses
-      // them on an E2E channel and reports success — tell the attached client
-      // instead of letting the send vanish with no feedback (a plain PRIVMSG
-      // is fine: ircManager.send encrypts it).
-      if (
-        (isAction || msg.command === 'NOTICE') &&
-        isChannelContext(target) &&
-        e2eManager.isChannelEnabled(this.userId, this.networkId, contextKey(target, ''))
-      ) {
-        this.notice(
-          `${isAction ? '/me actions' : 'Notices'} aren't encrypted yet — not sent on E2E channel ${target}`,
-        );
-        continue;
-      }
       // A reply goes the web app's way too (#483): named by the line it answers,
       // so ircManager puts on the tags the network allows, stores it as a reply
       // and echoes it as one to every client. Not a NOTICE: the web app has no
@@ -3447,12 +3431,6 @@ class BouncerSession implements MonitorHolder, ReplyClient {
         continue;
       }
       const kind = isAction ? 'action' : msg.command === 'PRIVMSG' ? 'message' : 'notice';
-      // On an E2E channel the self event carries the full body as ONE event,
-      // not one per wire chunk, so the chunks are not what comes back; an
-      // action or notice there is refused and echoes nothing.
-      const e2e =
-        isChannelName(target) &&
-        e2eManager.isChannelEnabled(this.userId, this.networkId, contextKey(target, ''));
       // Keyed by the self events ircManager will publish: one per wire chunk —
       // or, for a line too long for the wire on a network with draft/multiline,
       // one per batch, the reassembled text the room sees. ircManager.send takes
@@ -3471,12 +3449,12 @@ class BouncerSession implements MonitorHolder, ReplyClient {
       const batches = kind === 'message' && !fishEchoes ? conn.outboundBatches(target, text) : null;
       const echoes = fishEchoes ?? (batches ? batches.map(reassembleMultiline) : chunks);
       const registered: string[] = [];
-      if (!e2e) for (const echo of echoes) registered.push(this.registerEcho(kind, target, echo));
+      for (const echo of echoes) registered.push(this.registerEcho(kind, target, echo));
       // Each echo's clock starts when its line has gone, which behind a
       // backlog is later than now (#1149); a line dropped with its socket has
       // no echo coming.
       // One Lurker itself decided not to send (`why`: taken back from the
-      // queue on a kick or a /flushq, E2E off by its turn) is answered as a
+      // queue on a kick or a /flushq) is answered as a
       // server would answer it (#1330): this client's own line, so this
       // client alone, and once however many wire lines it was cut into.
       // Before the purge (#1322) a line after a kick drew the server's 404.
@@ -3507,7 +3485,6 @@ class BouncerSession implements MonitorHolder, ReplyClient {
           lineHooks,
         });
       } else if (msg.command === 'PRIVMSG') {
-        if (e2e) registered.push(this.registerEcho('message', target, text));
         accepted = ircManager.send(this.userId, this.networkId, target, text, {
           replyTo,
           lineHooks,

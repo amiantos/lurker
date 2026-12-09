@@ -186,7 +186,7 @@ as a highlight, even when it doesn't mention your nick.
   history, or from someone you ignore), the reply still shows, just without the quote.
   Replies you send start with `nick: ` too, so people on clients without reply support
   still see who you're answering. On a network whose `CLIENTTAGDENY` refuses the tag,
-  or on an E2E channel, the reply goes out as a plain message.
+  the reply goes out as a plain message.
   <br>`server/services/ircConnection.ts` (the `message` handler, `replyTags`),
   `server/db/messages.ts` (`replyContextOf`)
 - **Through ZNC, or on a network without `echo-message`,** a reply to one of your own
@@ -219,9 +219,7 @@ messages show up in the activity view beside your highlights. They don't ping yo
   when the network echoes it back, so what you see is what the network accepted. A
   network whose `CLIENTTAGDENY` refuses the tags gets no React button. A reaction is at
   most 64 characters (graphemes) and is dropped, not cut short, when longer.
-- You can't react to notices, or to messages on an E2E channel, where a reaction would
-  be cleartext about an encrypted line. Other people's reactions there still show,
-  read-only. New reactions from someone you ignore are dropped; ones they gave before
+- You can't react to notices. New reactions from someone you ignore are dropped; ones they gave before
   you ignored them stay. Reactions aren't replayed to bouncer clients yet (#991).
   <br>`server/services/ircConnection.ts` (the `tagmsg` handler, `sendReaction`)
 
@@ -310,15 +308,6 @@ Presence dots on DMs, without Lurker hammering the network with `WHOIS` polls.
   channel regulars.
   <br>`server/services/ircConnection.ts` (the constructor's `requestCap` calls)
 
-### End-to-end encryption can identify who it's talking to
-
-Lurker's optional E2E encryption keys off a stable `ident@host` identity rather than
-a nickname, since nicknames are trivially reassigned.
-
-- **`userhost-in-names`** — supplies that identity for everyone in a channel from
-  the moment you join. Without it there's nothing stable to pin a key to.
-  <br>`server/services/ircConnection.ts` (`buildE2eHandle`)
-
 ### A bot's private answer shows up where you asked
 
 Ask a bot something in a channel and it often answers you in private, which
@@ -391,8 +380,8 @@ Implementation notes worth knowing if you're writing against it:
   truncated** — matching soju, whose clients read the token and stay under it.
   History lines carry the network's own `msgid`, the one your client saw on the line
   live. A line has none if Lurker never stored one for it (the network didn't send
-  one, or the message predates Lurker keeping them), or if it's a decrypted E2E
-  message, whose ID belongs to the encrypted line. Message references are
+  one, or the message predates Lurker keeping them), or if it's a line the old `/e2e`
+  encryption decrypted, whose ID belongs to the encrypted line. Message references are
   `timestamp` only, as with soju.
   <br>`server/services/bouncer.ts` (`MAX_CHATHISTORY`, `handleChatHistory`)
 - A client that negotiates `draft/chathistory` gets no playback on attach, as with

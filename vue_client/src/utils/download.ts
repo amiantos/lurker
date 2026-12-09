@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // Trigger a browser "save as" for in-memory text (no server round-trip / HTTP
-// route). Used by the E2E keyring export so the private-key material lands in a
-// file the user controls rather than being rendered into the message view.
+// route). Used by theme export.
 export function downloadTextFile(filename: string, text: string, mime = 'application/json'): void {
   const url = URL.createObjectURL(new Blob([text], { type: mime }));
   const a = document.createElement('a');

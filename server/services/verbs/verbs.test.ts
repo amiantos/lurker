@@ -19,7 +19,6 @@ let createNetwork: typeof import('../../db/networks.js').createNetwork;
 let insertMessage: typeof import('../../db/messages.js').insertMessage;
 let callVerb: typeof import('../verbRegistry.js').callVerb;
 let ircManager: typeof import('../ircManager.js').default;
-let setChannelConfig: typeof import('../../db/e2e.js').setChannelConfig;
 
 let owner: User;
 let intruder: User;
@@ -34,7 +33,6 @@ beforeAll(async () => {
   await import('./index.js');
   ({ callVerb } = await import('../verbRegistry.js'));
   ircManager = (await import('../ircManager.js')).default;
-  ({ setChannelConfig } = await import('../../db/e2e.js'));
 
   owner = createUser('verbs-owner');
   intruder = createUser('verbs-intruder');
@@ -1436,133 +1434,6 @@ describe('agent control verbs', () => {
         ok: false,
         error: 'message-must-be-single-line',
       });
-    });
-  });
-  // send_raw is the escape hatch, so it is the one verb that can put cleartext
-  // on a channel the user believes is encrypted — ircManager.send encrypts and
-  // refuses to fall through on failure, conn.raw() does neither. There is also
-  // no local echo on this path, so the leak would be silent at BOTH ends. A
-  // sentence in the tool description is not an enforcement mechanism for a
-  // confidentiality property.
-  describe('send_raw on an E2E channel', () => {
-    it('refuses a PRIVMSG and names the verb that encrypts', () => {
-      setChannelConfig(owner.id, net.id, {
-        channel: '#secret',
-        enabled: true,
-        mode: 'normal',
-      });
-      const conn = live();
-      expect(
-        callVerb('send_raw', rwCtx(owner.id), {
-          networkId: net.id,
-          line: 'PRIVMSG #secret :the passphrase is hunter2',
-        }),
-      ).toEqual({ ok: false, error: 'e2e-channel-use-send-message' });
-      expect(conn.sent).toEqual([]);
-
-      // Case-insensitive on the command, and the extra-whitespace form still
-      // resolves to the same target.
-      expect(
-        callVerb('send_raw', rwCtx(owner.id), {
-          networkId: net.id,
-          line: 'privmsg   #secret   :hi',
-        }),
-      ).toEqual({ ok: false, error: 'e2e-channel-use-send-message' });
-      expect(conn.sent).toEqual([]);
-    });
-
-    // #1116: the guard once read "the first two words", so anything that moved the verb
-    // or named the channel another way went out in the clear.
-    it('reads past a tag block and a client-written prefix', () => {
-      setChannelConfig(owner.id, net.id, { channel: '#secret', enabled: true, mode: 'normal' });
-      const conn = live();
-      const refused = { ok: false, error: 'e2e-channel-use-send-message' };
-      const lines = [
-        '@+draft/reply=abc PRIVMSG #secret :plain',
-        '@label=x;time=2026-01-01T00:00:00.000Z privmsg #secret :plain',
-        ':me!u@h PRIVMSG #secret :plain',
-        '@+draft/reply=abc :me PRIVMSG #secret :plain',
-      ];
-      const got = lines.map((line) => [
-        line,
-        callVerb('send_raw', rwCtx(owner.id), { networkId: net.id, line }),
-      ]);
-      expect(got).toEqual(lines.map((line) => [line, refused]));
-      expect(conn.sent).toEqual([]);
-    });
-
-    it('refuses the other verbs the manager refuses in the clear: NOTICE and TAGMSG', () => {
-      setChannelConfig(owner.id, net.id, { channel: '#secret', enabled: true, mode: 'normal' });
-      const conn = live();
-      // Not "use send_message": a notice resent as a message is a different thing said.
-      const refused = { ok: false, error: 'e2e-channel-no-cleartext' };
-      const lines = ['NOTICE #secret :plain', '@+draft/react=👍;+draft/reply=abc TAGMSG #secret'];
-      const got = lines.map((line) => [
-        line,
-        callVerb('send_raw', rwCtx(owner.id), { networkId: net.id, line }),
-      ]);
-      expect(got).toEqual(lines.map((line) => [line, refused]));
-      expect(conn.sent).toEqual([]);
-    });
-
-    it('checks every channel in a comma list', () => {
-      setChannelConfig(owner.id, net.id, { channel: '#secret', enabled: true, mode: 'normal' });
-      const conn = live();
-      const refused = { ok: false, error: 'e2e-channel-use-send-message' };
-      const lines = [
-        'PRIVMSG #public,#secret :plain',
-        'PRIVMSG #secret,#public :plain',
-        'PRIVMSG bob,#public,,#secret :plain',
-      ];
-      const got = lines.map((line) => [
-        line,
-        callVerb('send_raw', rwCtx(owner.id), { networkId: net.id, line }),
-      ]);
-      expect(got).toEqual(lines.map((line) => [line, refused]));
-      expect(conn.sent).toEqual([]);
-      // A list with no E2E channel in it is still the user's to send.
-      expect(
-        callVerb('send_raw', rwCtx(owner.id), {
-          networkId: net.id,
-          line: 'PRIVMSG #public,bob :plain',
-        }),
-      ).toMatchObject({ ok: true });
-      expect(conn.sent).toEqual(['PRIVMSG #public,bob :plain']);
-    });
-
-    it('judges the line raw() will write: NUL stripped, case folded, STATUSMSG peeled', () => {
-      setChannelConfig(owner.id, net.id, { channel: '#secret', enabled: true, mode: 'normal' });
-      const conn = live();
-      const refused = { ok: false, error: 'e2e-channel-use-send-message' };
-      const lines = [
-        'PRIVMSG\u0000 #secret :plain',
-        'PRIVMSG #SECRET :plain',
-        'PRIVMSG @#secret :plain',
-      ];
-      const got = lines.map((line) => [
-        line,
-        callVerb('send_raw', rwCtx(owner.id), { networkId: net.id, line }),
-      ]);
-      expect(got).toEqual(lines.map((line) => [line, refused]));
-      expect(conn.sent).toEqual([]);
-    });
-
-    it('still allows non-PRIVMSG commands and other channels', () => {
-      setChannelConfig(owner.id, net.id, {
-        channel: '#secret',
-        enabled: true,
-        mode: 'normal',
-      });
-      const conn = live();
-      // Moderating an E2E channel is not a leak.
-      expect(
-        callVerb('send_raw', rwCtx(owner.id), { networkId: net.id, line: 'MODE #secret +o bob' }),
-      ).toMatchObject({ ok: true });
-      // A channel with no E2E config is unaffected.
-      expect(
-        callVerb('send_raw', rwCtx(owner.id), { networkId: net.id, line: 'PRIVMSG #open :hi' }),
-      ).toMatchObject({ ok: true });
-      expect(conn.sent).toEqual(['MODE #secret +o bob', 'PRIVMSG #open :hi']);
     });
   });
 });

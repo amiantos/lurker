@@ -17,7 +17,6 @@ vi.mock('../composables/useSocket.js', () => ({
 import { socketSend } from '../composables/useSocket.js';
 import DeleteMessageModal from './DeleteMessageModal.vue';
 import { useRedactionsStore } from '../stores/redactions.js';
-import { useE2eChannelsStore } from '../stores/e2eChannels.js';
 
 const NET = 1;
 let wrapper: VueWrapper | null = null;
@@ -108,16 +107,6 @@ describe('DeleteMessageModal', () => {
 
     expect(socketSend).not.toHaveBeenCalled();
     expect(useRedactionsStore().prompt.open).toBe(false);
-  });
-
-  it('has no reason field on an end-to-end encrypted channel', async () => {
-    // A reason would be cleartext there; the server drops it anyway.
-    useE2eChannelsStore().byNetwork = { [NET]: ['#chan'] };
-    const w = open();
-
-    expect(w.find('input').exists()).toBe(false);
-    await w.find('form').trigger('submit');
-    expect(socketSend).toHaveBeenCalledWith({ type: 'redact', messageId: 42 });
   });
 
   it("does not delete on the Enter that confirms an IME's candidate", async () => {

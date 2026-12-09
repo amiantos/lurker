@@ -19,7 +19,6 @@ import { listReactionsToUser, reactionSendTarget } from '../db/reactions.js';
 import { IrcConnection } from './ircConnection.js';
 import ignoreRulesService from './ignoreRulesService.js';
 import ircManager from './ircManager.js';
-import { e2eManager } from './e2e/manager.js';
 import { maskToRuleInput } from './ignoreRuleInput.js';
 import { FakeIrcd } from '../test-utils/fakeIrcd.js';
 import { until } from '../test-utils/until.js';
@@ -635,20 +634,5 @@ describe('ircManager.react', () => {
     vi.spyOn(ircManager, 'getConnection').mockReturnValue(conn);
     expect(ircManager.react(userId, id, '👍', false)).toBe(false);
     expect(sendReaction).not.toHaveBeenCalled();
-  });
-
-  // A reaction is a cleartext tag, so even a plaintext line on an E2E channel
-  // can't take one — it would put the reaction on the wire in the clear.
-  it('refuses on an E2E channel, and says so', () => {
-    const network = makeNetwork('mgr2');
-    const id = storedLine(network, '#secret');
-    const { conn, sendReaction, publishEphemeral } = stubConn();
-    vi.spyOn(ircManager, 'getConnection').mockReturnValue(conn);
-    vi.spyOn(e2eManager, 'isChannelEnabled').mockReturnValue(true);
-    expect(ircManager.react(userId, id, '👍', false)).toBe(false);
-    expect(sendReaction).not.toHaveBeenCalled();
-    expect(publishEphemeral).toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'e2e', level: 'warn', target: '#secret' }),
-    );
   });
 });

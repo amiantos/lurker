@@ -104,7 +104,7 @@ export class FailureThrottle {
   private readonly maxKeys: number;
 
   // `now` is injectable so tests can drive the clock without sleeping (mirrors
-  // services/e2e/rateLimiter.ts).
+  // services/rateLimiter.ts).
   constructor(
     private readonly cfg: FailureThrottleConfig,
     now: () => number = Date.now,

@@ -29,6 +29,8 @@ import {
   withCurrentSettingKeys,
 } from '../../shared/settingsRenames.js';
 import { foldBufferCase } from './foldBufferCase.js';
+import { foldTargetWith } from '../../shared/casemapping.js';
+import type { Casemapping } from '../../shared/casemapping.js';
 import { unthemeFontRendering } from './unthemeFontRendering.js';
 import {
   normalizeMessagesBufferIds,
@@ -1140,106 +1142,6 @@ function migrate() {
     CREATE INDEX IF NOT EXISTS idx_preview_cache_age
       ON preview_cache(backend, created_at);
 
-    -- RPE2E end-to-end-encryption keyring (issue #382). Secrets — the identity
-    -- private key and the session keys — are stored as secretCrypto envelopes
-    -- (TEXT, the same lk1.* at-rest scheme as network credentials); public
-    -- material (pubkeys, fingerprints) is BLOB with a length CHECK so a
-    -- truncated/corrupt restore fails loud here, not deep in crypto. The
-    -- identity is per-ACCOUNT (one keypair shared across a user's networks, so a
-    -- peer verifies the fingerprint once); everything else is scoped per (user,
-    -- network) since IRC handles and channels are network-specific. IRC-target
-    -- columns (handle / channel / scope / last_handle / last_nick) are
-    -- COLLATE NOCASE per house style — servers send inconsistent casing, so the
-    -- composite PKs dedupe and lookups fold case (the E2eManager still owns the
-    -- exact on-the-wire casing that goes into the AAD). See server/db/e2e.ts.
-    CREATE TABLE IF NOT EXISTS e2e_identity (
-      user_id INTEGER PRIMARY KEY,
-      pubkey BLOB NOT NULL CHECK (length(pubkey) = 32),
-      privkey TEXT NOT NULL,
-      fingerprint BLOB NOT NULL CHECK (length(fingerprint) = 16),
-      created_at INTEGER NOT NULL,
-      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-    );
-    CREATE TABLE IF NOT EXISTS e2e_peers (
-      user_id INTEGER NOT NULL,
-      network_id INTEGER NOT NULL,
-      fingerprint BLOB NOT NULL CHECK (length(fingerprint) = 16),
-      pubkey BLOB NOT NULL CHECK (length(pubkey) = 32),
-      last_handle TEXT COLLATE NOCASE,
-      last_nick TEXT COLLATE NOCASE,
-      first_seen INTEGER NOT NULL,
-      last_seen INTEGER NOT NULL,
-      global_status TEXT NOT NULL DEFAULT 'pending'
-        CHECK (global_status IN ('pending', 'trusted', 'revoked')),
-      PRIMARY KEY (user_id, network_id, fingerprint),
-      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-      FOREIGN KEY (network_id) REFERENCES networks(id) ON DELETE CASCADE
-    );
-    CREATE INDEX IF NOT EXISTS idx_e2e_peers_handle
-      ON e2e_peers(user_id, network_id, last_handle);
-    CREATE TABLE IF NOT EXISTS e2e_incoming_sessions (
-      user_id INTEGER NOT NULL,
-      network_id INTEGER NOT NULL,
-      handle TEXT NOT NULL COLLATE NOCASE,
-      channel TEXT NOT NULL COLLATE NOCASE,
-      fingerprint BLOB NOT NULL CHECK (length(fingerprint) = 16),
-      sk TEXT NOT NULL,
-      status TEXT NOT NULL DEFAULT 'pending'
-        CHECK (status IN ('pending', 'trusted', 'revoked')),
-      created_at INTEGER NOT NULL,
-      PRIMARY KEY (user_id, network_id, handle, channel),
-      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-      FOREIGN KEY (network_id) REFERENCES networks(id) ON DELETE CASCADE
-    );
-    CREATE INDEX IF NOT EXISTS idx_e2e_incoming_channel
-      ON e2e_incoming_sessions(user_id, network_id, channel);
-    CREATE TABLE IF NOT EXISTS e2e_outgoing_sessions (
-      user_id INTEGER NOT NULL,
-      network_id INTEGER NOT NULL,
-      channel TEXT NOT NULL COLLATE NOCASE,
-      sk TEXT NOT NULL,
-      created_at INTEGER NOT NULL,
-      pending_rotation INTEGER NOT NULL DEFAULT 0,
-      PRIMARY KEY (user_id, network_id, channel),
-      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-      FOREIGN KEY (network_id) REFERENCES networks(id) ON DELETE CASCADE
-    );
-    CREATE TABLE IF NOT EXISTS e2e_channel_config (
-      user_id INTEGER NOT NULL,
-      network_id INTEGER NOT NULL,
-      channel TEXT NOT NULL COLLATE NOCASE,
-      enabled INTEGER NOT NULL DEFAULT 0,
-      mode TEXT NOT NULL DEFAULT 'normal'
-        CHECK (mode IN ('auto-accept', 'normal', 'quiet')),
-      PRIMARY KEY (user_id, network_id, channel),
-      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-      FOREIGN KEY (network_id) REFERENCES networks(id) ON DELETE CASCADE
-    );
-    CREATE TABLE IF NOT EXISTS e2e_autotrust (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      user_id INTEGER NOT NULL,
-      network_id INTEGER NOT NULL,
-      scope TEXT NOT NULL COLLATE NOCASE,
-      handle_pattern TEXT NOT NULL,
-      created_at INTEGER NOT NULL,
-      UNIQUE (user_id, network_id, scope, handle_pattern),
-      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-      FOREIGN KEY (network_id) REFERENCES networks(id) ON DELETE CASCADE
-    );
-    CREATE TABLE IF NOT EXISTS e2e_outgoing_recipients (
-      user_id INTEGER NOT NULL,
-      network_id INTEGER NOT NULL,
-      channel TEXT NOT NULL COLLATE NOCASE,
-      handle TEXT NOT NULL COLLATE NOCASE,
-      fingerprint BLOB NOT NULL CHECK (length(fingerprint) = 16),
-      first_sent_at INTEGER NOT NULL,
-      PRIMARY KEY (user_id, network_id, channel, handle),
-      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-      FOREIGN KEY (network_id) REFERENCES networks(id) ON DELETE CASCADE
-    );
-    CREATE INDEX IF NOT EXISTS idx_e2e_recipients_handle
-      ON e2e_outgoing_recipients(user_id, network_id, handle);
-
     -- FiSH keys (#1607): one Blowfish key per channel or nick, as the user set
     -- it (/setkey) or as a DH1080 exchange made it. Keyed by the name on the
     -- wire, folded by the network's casemapping: a key for a nick needs no
@@ -1963,7 +1865,7 @@ ensureColumn('data_exports', 'log_label', 'TEXT');
 // Schema versioning lets us retire one-shot recovery blocks once every
 // production DB has run through them. Bump SCHEMA_VERSION when adding a new
 // recovery block, and delete blocks for versions far enough in the past.
-const SCHEMA_VERSION = 30;
+const SCHEMA_VERSION = 31;
 const schemaVersionRow = db
   .prepare(`SELECT value FROM app_meta WHERE key = 'schema_version'`)
   .get() as { value: string } | undefined;
@@ -3047,10 +2949,7 @@ ensureNoiseIndexCurrent();
 // The six per-buffer view-state tables (read pointers, input history, pins,
 // nicklist toggles, notify flags, drafts) rebuild onto (user_id, buffer_id)
 // keys and lose their name columns entirely; see normalizeBuffers.ts for the
-// bodies and the case-twin merge policies. The e2e tables deliberately do NOT
-// join them — their `channel` is an IRC-side crypto-context string (DM
-// pseudochannels, peer-supplied names), not a buffer reference; see
-// bufferKeyedTables.ts 'wire-context'.
+// bodies and the case-twin merge policies.
 //
 // Version + shape gated: the block re-runs harmlessly after a kill between
 // the transaction and the version bump (columnExists turns it into a no-op),
@@ -3542,6 +3441,75 @@ if (schemaVersion < 30) {
       `[db] font size, weight and smoothing left ${themes} saved theme(s); ${lifted} value(s) kept as settings`,
     );
   }
+}
+
+// v31: RPE2E (#382) was removed in 2.9.0, and its keyring goes with it. Seven
+// tables, no longer created above. Messages it decrypted are ordinary rows and
+// stay; only the keys, trust pins and per-channel settings are dropped, and
+// there is no way back to them.
+if (schemaVersion < 31) {
+  // One immediate transaction: it reads before it writes at boot, and the
+  // lines and the drops land together, so an upgrade stopped halfway neither
+  // says it twice nor leaves the settings behind unsaid.
+  db.transaction(() => {
+    // A channel that had /e2e on sends in the clear from here. Say so in it,
+    // once, before the settings that knew which channels those were are gone.
+    const hadConfig = db
+      .prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'e2e_channel_config'`)
+      .get();
+    if (hadConfig) {
+      const enabled = db
+        .prepare(
+          `SELECT c.user_id, c.network_id, c.channel, n.casemapping
+             FROM e2e_channel_config c
+             JOIN networks n ON n.id = c.network_id
+            WHERE c.enabled = 1`,
+        )
+        .all() as Array<{
+        user_id: number;
+        network_id: number;
+        channel: string;
+        casemapping: string | null;
+      }>;
+      // The config held the name as it was typed; the buffer is found by the
+      // network's own fold (`#room[` is `#room{` under rfc1459).
+      const buffer = db.prepare(
+        `SELECT id, target FROM buffers WHERE user_id = ? AND network_id = ? AND target_folded = ?`,
+      );
+      const say = db.prepare(
+        `INSERT INTO messages (buffer_id, network_id, target, time, type, text)
+         VALUES (?, ?, ?, ?, 'error', ?)`,
+      );
+      const now = new Date().toISOString();
+      const told = new Set<number>();
+      for (const c of enabled) {
+        const folded = foldTargetWith(c.casemapping as Casemapping | null, c.channel);
+        const b = buffer.get(c.user_id, c.network_id, folded) as
+          | { id: number; target: string }
+          | undefined;
+        if (!b || told.has(b.id)) continue;
+        told.add(b.id);
+        say.run(
+          b.id,
+          c.network_id,
+          b.target,
+          now,
+          '/e2e encryption was removed in Lurker 2.9.0. What you send here is no longer encrypted. See /setkey for FiSH keys.',
+        );
+      }
+    }
+    for (const table of [
+      'e2e_outgoing_recipients',
+      'e2e_autotrust',
+      'e2e_channel_config',
+      'e2e_outgoing_sessions',
+      'e2e_incoming_sessions',
+      'e2e_peers',
+      'e2e_identity',
+    ]) {
+      db.exec(`DROP TABLE IF EXISTS ${table}`);
+    }
+  }).immediate();
 }
 
 // Issue #510: seed the uploader data model — instance x0/catbox rows +

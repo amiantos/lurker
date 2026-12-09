@@ -505,7 +505,7 @@ describe('the CTCP limit', () => {
     for (let i = 0; i < 4; i++) ask(p, net, 'VERSION');
     await settle(p, net, acct, [c]);
 
-    // Three a minute from one peer (e2e/rateLimiter.ts). One more is neither
+    // Three a minute from one peer (rateLimiter.ts). One more is neither
     // answered nor sent on.
     expect(requests(c)).toEqual(['VERSION', 'VERSION', 'VERSION']);
     expect(replies(p)).toEqual([]);

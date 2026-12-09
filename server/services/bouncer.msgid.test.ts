@@ -6,7 +6,7 @@
 // real IrcConnection on the fake ircd, with the real bouncer in front of it. See
 // bouncerHarness.ts.
 
-import { describe, it, expect, beforeAll, afterAll, afterEach, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, afterEach, beforeEach } from 'vitest';
 import { setupTestDb } from '../test-utils/testApp.js';
 import { FakeIrcd } from '../test-utils/fakeIrcd.js';
 import { until } from '../test-utils/until.js';
@@ -20,7 +20,6 @@ let users: typeof import('../db/users.js');
 let networks: typeof import('../db/networks.js');
 let hashPassword: typeof import('./password.js').hashPassword;
 let messages: typeof import('../db/messages.js');
-let e2eManager: typeof import('./e2e/manager.js').e2eManager;
 let ignoreRulesService: typeof import('./ignoreRulesService.js').default;
 let maskToRuleInput: typeof import('./ignoreRuleInput.js').maskToRuleInput;
 let harness: import('../test-utils/bouncerHarness.js').Harness;
@@ -47,7 +46,6 @@ beforeAll(async () => {
   networks = await import('../db/networks.js');
   ({ hashPassword } = await import('./password.js'));
   messages = await import('../db/messages.js');
-  ({ e2eManager } = await import('./e2e/manager.js'));
   ignoreRulesService = (await import('./ignoreRulesService.js')).default;
   ({ maskToRuleInput } = await import('./ignoreRuleInput.js'));
   ircd = await FakeIrcd.start();
@@ -245,7 +243,7 @@ describe('reactions from an attached client', () => {
     );
   });
 
-  it('are refused for a line we do not hold, on an E2E channel, and on an encrypted line', async () => {
+  it('are refused for a line we do not hold, and on a line RPE2E decrypted', async () => {
     const live = await seedLive();
     const c = await attachIn(live, '#room');
     const msgid = ircd.say('bob', '#room', 'ship it?');
@@ -268,14 +266,8 @@ describe('reactions from an attached client', () => {
     // A target list names no buffer, so no line either.
     await refused(`@+draft/reply=${msgid};+draft/react=👍 TAGMSG #room,#other`, '#room,#other');
 
-    const spy = vi.spyOn(e2eManager, 'isChannelEnabled').mockReturnValue(true);
-    try {
-      await refused(`@+draft/reply=${msgid};+draft/react=👍 TAGMSG #room`, '#room');
-    } finally {
-      spy.mockRestore();
-    }
-
-    // A DM line that arrived encrypted: no channel to be E2E, the line itself is.
+    // A line RPE2E decrypted, from before it was removed (2.9.0): the msgid is
+    // its ciphertext's, which nobody else can match a reaction to.
     messages.insertMessage({
       networkId: live.networkId,
       target: 'bob',

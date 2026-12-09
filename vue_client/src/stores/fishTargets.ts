@@ -9,7 +9,7 @@ import { sameName } from '../utils/foldName.js';
 // network's names as `fishTargets`, and a `fish-targets-changed` frame replaces
 // one network's list whole after `/setkey`, `/delkey` or a key exchange.
 //
-// Not a bufferLifecycle participant, for e2eChannels' reason: a name here is a
+// Not a bufferLifecycle participant: a name here is a
 // key's, which outlives a closed buffer and needs none to exist.
 export const useFishTargetsStore = defineStore('fishTargets', {
   state: () => ({
