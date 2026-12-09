@@ -328,7 +328,7 @@ async function run(): Promise<void> {
     const lis = [...scroller.querySelectorAll('.channels li')];
     const probe = async (name: string, change: (i: number) => void) => {
       log(`running ${name}…`);
-      const c = await costOf(change, readLayout);
+      const c = await costOf(change, readLayout, { pause: frame });
       scenarios[`${name}:script(ms)`] = stats(c.render);
       scenarios[`${name}:layout(ms)`] = stats(c.layout);
       log(`  script ${JSON.stringify(stats(c.render))}`);
@@ -457,7 +457,7 @@ async function run(): Promise<void> {
   await sleep(200);
   const cost = async (name: string, change: (i: number) => void) => {
     log(`running cost:${name}…`);
-    const c = await costOf(change, readLayout);
+    const c = await costOf(change, readLayout, { pause: frame });
     scenarios[`cost:${name}:render(ms)`] = stats(c.render);
     scenarios[`cost:${name}:layout(ms)`] = stats(c.layout);
     log(`  render ${JSON.stringify(stats(c.render))}`);

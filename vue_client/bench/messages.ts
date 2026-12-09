@@ -26,7 +26,8 @@ const num = (name: string, fallback: number, min: number) => {
   const n = Number(q.get(name) || fallback);
   return Number.isFinite(n) ? Math.max(min, Math.floor(n)) : fallback;
 };
-const ROWS = num('rows', 500, 20);
+// 500 is the most a buffer holds: past it the first line in trims the rest.
+const ROWS = Math.min(500, num('rows', 500, 20));
 const SECS = num('secs', 4, 1);
 const PREVIEWS = q.get('previews') === '1';
 const LABEL = q.get('label') ?? 'unlabelled';
@@ -49,9 +50,10 @@ window.addEventListener('unhandledrejection', (e) =>
 
 // A run with the window out of view is not a measurement: the browser slows
 // the page and gives it no frames. Said in the report, not left to be guessed.
-report.hidden = document.visibilityState !== 'visible';
+report.hidden = false;
+let started = false;
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState !== 'visible') report.hidden = true;
+  if (document.visibilityState !== 'visible' && started && !report.done) report.hidden = true;
 });
 
 // Time spent inside reads of computed style, which is where the list forces
@@ -73,8 +75,8 @@ window.getComputedStyle = (el: Element, pseudo?: string | null) =>
 
 // Pictures made here, so nothing leaves the page: each a real JPEG the browser
 // has to decode.
-async function pictures(count: number): Promise<string[]> {
-  const urls: string[] = [];
+async function pictures(count: number): Promise<Blob[]> {
+  const blobs: Blob[] = [];
   for (let i = 0; i < count; i++) {
     const canvas = document.createElement('canvas');
     canvas.width = 1200;
@@ -90,12 +92,20 @@ async function pictures(count: number): Promise<string[]> {
       ctx.fillRect((dot * 97 + i * 53) % 1200, (dot * 61) % 800, 30, 30);
     }
     const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/jpeg', 0.85));
-    urls.push(URL.createObjectURL(blob!));
+    blobs.push(blob!);
   }
-  return urls;
+  return blobs;
 }
 
-let pics: string[] = [];
+let pics: Blob[] = [];
+// A URL of its own for each preview: a browser decodes a picture once per URL,
+// and a channel's links are not all the same picture.
+const picUrls = new Map<string, string>();
+const picFor = (url: string, n: number) => {
+  let made = picUrls.get(url);
+  if (!made) picUrls.set(url, (made = URL.createObjectURL(pics[n % pics.length])));
+  return made;
+};
 // Held answers, when a scenario wants to say when a preview lands.
 let hold = false;
 let held: (() => void)[] = [];
@@ -113,7 +123,7 @@ function previewFor(url: string) {
       url,
       status: 'ok',
       kind: 'image',
-      src: pics[n % pics.length],
+      src: picFor(url, n),
       thumbWidth: 1200,
       thumbHeight: 800,
       mime: 'image/jpeg',
@@ -128,7 +138,7 @@ function previewFor(url: string) {
     description:
       'The description a site gives of its page: a sentence or two of summary, long enough to wrap onto a second line in the card.',
     siteName: 'news.example',
-    thumb: pics[n % pics.length],
+    thumb: picFor(url, n),
     thumbWidth: 1200,
     thumbHeight: 800,
     expiresAt,
@@ -289,6 +299,9 @@ async function frames(each: (t: number) => void): Promise<number[]> {
 }
 
 async function run(): Promise<void> {
+  // A browser may load the page before it shows it: wait to be seen.
+  while (document.visibilityState !== 'visible') await sleep(50);
+  started = true;
   await seed();
   const host = document.getElementById('chat')!;
   // Opening a full buffer from nothing, style and layout included. Five times
@@ -320,9 +333,11 @@ async function run(): Promise<void> {
   report.images = scroller.querySelectorAll('img').length;
   log(`rows ${report.domRows}, nodes ${report.domNodes}, images ${report.images}`);
 
+  // On the report from the start: a failure late in the run keeps what ran.
   const scenarios: Record<string, unknown> = {};
+  report.scenarios = scenarios;
   const finish = async () => {
-    report.scenarios = scenarios;
+    report.done = true;
     log('\nDONE');
     try {
       await fetch('/report', { method: 'POST', body: JSON.stringify(report) });
@@ -375,7 +390,9 @@ async function run(): Promise<void> {
   // The same with the reader scrolled up into history.
   scroller.scrollTop = scroller.scrollHeight / 2;
   await sleep(150);
-  await cost('append-scrolled-up', () => push());
+  // 200 lines, not 300: each one in pushes one out at the top, and the reader
+  // must still be in the history at the end.
+  await cost('append-scrolled-up', () => push(), { batches: 10 });
   toBottom();
   await sleep(150);
   // Twenty lines in one turn, as a busy channel or a netsplit sends them.
@@ -395,12 +412,15 @@ async function run(): Promise<void> {
     const script: number[] = [];
     const layout: number[] = [];
     hold = true;
+    styleMs = 0;
+    let landing = 0;
     for (let i = 0; i < 20; i++) {
       push(i % 2 ? 'image' : 'page');
       await nextTick();
       readLayout();
       while (!held.length) await sleep(10);
       const before = previewRevision.value;
+      const style0 = styleMs;
       const t0 = performance.now();
       release();
       while (previewRevision.value === before) await breath();
@@ -409,8 +429,10 @@ async function run(): Promise<void> {
       readLayout();
       script.push(t1 - t0);
       layout.push(performance.now() - t1);
+      landing += styleMs - style0;
     }
     hold = false;
+    scenarios['preview-lands:of-which-layout(ms)'] = stats([landing / 20]);
     scenarios['preview-lands:script(ms)'] = stats(script);
     scenarios['preview-lands:layout(ms)'] = stats(layout);
     log(`  script ${JSON.stringify(stats(script))}`);
@@ -426,25 +448,41 @@ async function run(): Promise<void> {
     scroller.scrollTop = 0;
     await sleep(100);
     let older = Date.parse(String(hist.messages[0].time));
-    await cost(
-      'prepend-50',
-      async (i) => {
-        if (i % 8 === 0 && i) {
-          // Back to a short buffer, off the clock as far as one can be: the
-          // sample that follows is thrown away below.
-          hist.messages = hist.messages.slice(-100);
-          await nextTick();
-        }
-        const keep = clock;
-        older -= 50 * 60_000;
-        clock = older;
-        const page = Array.from({ length: 50 }, () => line('#hist'));
-        clock = keep;
-        primePreviews(texts(page), toggles);
-        buffers.prependHistory(1, '#hist', page as never, true, undefined);
-      },
-      { batches: 16, per: 1 },
-    );
+    log('running prepend-50…');
+    const script: number[] = [];
+    const layout: number[] = [];
+    styleMs = 0;
+    let paging = 0;
+    for (let i = 0; i < 16; i++) {
+      // Off the clock: back to a short buffer every eighth page, and the
+      // page's lines made.
+      if (i % 8 === 0 && i) {
+        hist.messages = hist.messages.slice(-100);
+        await nextTick();
+        readLayout();
+      }
+      const keep = clock;
+      older -= 50 * 60_000;
+      clock = older;
+      const page = Array.from({ length: 50 }, () => line('#hist'));
+      clock = keep;
+      const style0 = styleMs;
+      const t0 = performance.now();
+      primePreviews(texts(page), toggles);
+      buffers.prependHistory(1, '#hist', page as never, true, undefined);
+      await nextTick();
+      const t1 = performance.now();
+      readLayout();
+      script.push(t1 - t0);
+      layout.push(performance.now() - t1);
+      paging += styleMs - style0;
+      await breath();
+    }
+    scenarios['prepend-50:of-which-layout(ms)'] = stats([paging / 16]);
+    scenarios['prepend-50:script(ms)'] = stats(script);
+    scenarios['prepend-50:layout(ms)'] = stats(layout);
+    log(`  script ${JSON.stringify(stats(script))}`);
+    await settled();
     networks.activeKey = '1::#one';
     await nextTick();
     toBottom();
@@ -481,7 +519,7 @@ async function run(): Promise<void> {
     stop();
     return d;
   });
-  await step('scroll+traffic', async () => {
+  await step('scroll-traffic', async () => {
     const stop = traffic();
     const d = await frames(scrollStep);
     stop();

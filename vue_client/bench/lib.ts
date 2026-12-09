@@ -42,7 +42,11 @@ export function stats(xs: number[]) {
 export async function costOf(
   change: (i: number) => void | Promise<void>,
   read: () => void,
-  { batches = 15, per = 20 }: { batches?: number; per?: number } = {},
+  {
+    batches = 15,
+    per = 20,
+    pause = breath,
+  }: { batches?: number; per?: number; pause?: () => Promise<unknown> } = {},
 ): Promise<{ render: number[]; layout: number[] }> {
   const render: number[] = [];
   const layout: number[] = [];
@@ -61,7 +65,7 @@ export async function costOf(
     }
     render.push(r / per);
     layout.push(l / per);
-    await breath();
+    await pause();
   }
   return { render, layout };
 }
