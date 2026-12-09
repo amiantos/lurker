@@ -3,7 +3,7 @@
 
 import db from './index.js';
 import { foldTargetFor } from './buffers.js';
-import { resolveBuffer } from './bufferResolve.js';
+import { requireBufferForUser, resolveBuffer } from './bufferResolve.js';
 import { renumberFavorites } from './favoriteBuffers.js';
 import { moveRuleScopes, NO_RULE_SCOPE_MOVES, type RuleScopeMoves } from './ruleScopeRename.js';
 import {
@@ -361,4 +361,93 @@ export function renameBuffer(
 ): RenameResult | undefined {
   if (!to || !from) return undefined;
   return work.immediate(userId, networkId, from, to, chunkRows);
+}
+
+// --- merging two buffers on request (#1007) --------------------------------
+
+/** Why a requested merge was refused. */
+export type MergeRefusal =
+  // One of the two is not a buffer of the user's (or is one already draining).
+  | 'not_found'
+  | 'same_buffer'
+  | 'different_network'
+  // Only a channel into a channel, or a DM into a DM: the server and system
+  // buffers and DCC chats are not conversations to fold together.
+  | 'kind';
+
+export interface MergeResult {
+  networkId: number;
+  /** The buffer that was merged INTO: it keeps its id and its name. */
+  bufferId: number;
+  /** The buffer that is gone; clients must drop it. */
+  mergedFromBufferId: number;
+  /** The gone buffer's name, and the surviving one's. */
+  from: string;
+  to: string;
+  kind: 'channel' | 'dm';
+  draftChanged: boolean;
+  /** Whether the surviving buffer is open afterwards (the union of the two). */
+  open: boolean;
+  /** Rules that were scoped to the gone buffer's name and now name the
+   *  surviving one (#719), as on a rename. */
+  rulesMoved: RuleScopeMoves;
+}
+
+const mergeWork = db.transaction(
+  (
+    userId: number,
+    fromId: number,
+    intoId: number,
+    chunkRows: number | undefined,
+  ): MergeResult | { refused: MergeRefusal } => {
+    if (fromId === intoId) return { refused: 'same_buffer' };
+    const from = requireBufferForUser(userId, fromId);
+    const into = requireBufferForUser(userId, intoId);
+    if (!from || !into) return { refused: 'not_found' };
+    if (from.networkId == null || from.networkId !== into.networkId) {
+      return { refused: 'different_network' };
+    }
+    if (from.kind !== into.kind || (from.kind !== 'channel' && from.kind !== 'dm')) {
+      return { refused: 'kind' };
+    }
+    const networkId = from.networkId;
+    // What was scoped to the name that is going away follows the history to
+    // the one that stays: a mute on `bob_` is a mute on this conversation.
+    const rulesMoved = moveRuleScopes(userId, networkId, from.target, into.target, (name) =>
+      foldTargetFor(networkId, name),
+    );
+    const { draftChanged } = absorbBufferRow(userId, networkId, into, from, chunkRows);
+    return {
+      networkId,
+      bufferId: into.id,
+      mergedFromBufferId: from.id,
+      from: from.target,
+      to: into.target,
+      kind: from.kind,
+      draftChanged,
+      open: into.state === 'open' || from.state === 'open',
+      rulesMoved,
+    };
+  },
+);
+
+/**
+ * Merge buffer `fromId` into buffer `intoId` because the user asked (#1007):
+ * two DMs with one person under two nicks, a channel that moved. `intoId`
+ * survives with its id and name; `fromId`'s history, read state, pin and the
+ * rest fold into it exactly as a rename onto an existing name folds them
+ * (absorbBufferRow), and its older history follows in the background when
+ * there is more than a chunk of it (#1307). It cannot be undone: the lines
+ * keep no record of which buffer they came from.
+ *
+ * One IMMEDIATE transaction, for renameBuffer's reason: it reads before it
+ * writes.
+ */
+export function mergeBuffers(
+  userId: number,
+  fromId: number,
+  intoId: number,
+  chunkRows?: number,
+): MergeResult | { refused: MergeRefusal } {
+  return mergeWork.immediate(userId, fromId, intoId, chunkRows);
 }

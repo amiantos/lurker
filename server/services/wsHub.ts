@@ -85,6 +85,7 @@ import {
   foldTargetFor,
 } from '../db/buffers.js';
 import { getBufferById, resolveBuffer, requireBufferForUser } from '../db/bufferResolve.js';
+import { mergeBuffers, type MergeRefusal } from '../db/renameBuffer.js';
 import { onUnreadFilled } from './unreadFiller.js';
 import { onMergeDrained } from '../db/bufferMergeDrain.js';
 import { getDraftForBuffer } from '../db/drafts.js';
@@ -1924,6 +1925,80 @@ export function broadcastReadState(
     highlights: counts.highlights,
     highlightsCapped: counts.highlightsCapped,
   });
+}
+
+export type MergeBuffersAnswer =
+  | { ok: true; networkId: number; bufferId: number; from: string; to: string }
+  // `joined`: the buffer to merge away is a channel the user is in.
+  | { ok: false; code: MergeRefusal | 'joined' };
+
+/**
+ * Merge one of the user's buffers into another because they asked (#1007):
+ * `fromId` goes, `intoId` stays with its id and name and takes the history.
+ * The row work is db/renameBuffer.mergeBuffers; this is everything around it,
+ * which is what a DM's nick-follow does around its own merge
+ * (ircConnection.renameDmForNickChange): the compiled rule sets, the presence
+ * watch, and the `buffer-renamed` frame with its follow-ups.
+ *
+ * Refused for a channel the user is in. The network still has them there, and
+ * its next line would mint the buffer again under the name just merged away.
+ * Membership is isChannelJoined and nothing else; with no connection there is
+ * none.
+ */
+export function mergeBuffersForUser(
+  userId: number,
+  fromId: number,
+  intoId: number,
+): MergeBuffersAnswer {
+  const from = requireBufferForUser(userId, fromId);
+  if (from?.networkId != null && from.kind === 'channel') {
+    const conn = ircManager.getConnection(userId, from.networkId);
+    if (conn?.isChannelJoined(from.target)) return { ok: false, code: 'joined' };
+  }
+  const result = mergeBuffers(userId, fromId, intoId);
+  if ('refused' in result) return { ok: false, code: result.refused };
+  const { networkId } = result;
+
+  // Before the announcement: the hub re-serves the buffer's counts on it, and
+  // a mute that followed the history has to be in the compiled set by then.
+  for (const scope of result.rulesMoved.ignore) ignoreRulesService.invalidate(userId, scope);
+  if (result.rulesMoved.highlight) highlightRulesService.invalidate(userId);
+  // Both frames go the way a connection's would, through the one handler that
+  // owns them: `time` is the only thing a connection adds that it reads.
+  const announce = (event: Record<string, unknown>): void => {
+    ircManager.emit('event', { ...event, userId, networkId, time: new Date().toISOString() });
+  };
+  if (result.rulesMoved.ignore.length > 0) {
+    announce({
+      type: 'ignore-lists-moved',
+      target: `:server:${networkId}`,
+      scopes: result.rulesMoved.ignore,
+    });
+  }
+
+  // The watch on the nick that is gone goes with it; the one that stays is
+  // watched if it is open now (it may have been closed until this).
+  if (result.kind === 'dm') {
+    const conn = ircManager.getConnection(userId, networkId);
+    conn?.untrackDmPeer(result.from);
+    if (result.open) conn?.trackDmPeer(result.to);
+  }
+
+  // A closed survivor is never announced: clients hold no state for closed
+  // buffers, and a merged frame would have them draw one.
+  if (result.open) {
+    announce({
+      type: 'buffer-renamed',
+      target: result.to,
+      from: result.from,
+      to: result.to,
+      bufferId: result.bufferId,
+      merged: true,
+      mergedFromBufferId: result.mergedFromBufferId,
+      draftChanged: result.draftChanged,
+    });
+  }
+  return { ok: true, networkId, bufferId: result.bufferId, from: result.from, to: result.to };
 }
 
 /**

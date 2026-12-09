@@ -37,6 +37,7 @@ import localUploadsRouter from './routes/localUploads.js';
 import dccRouter from './routes/dcc.js';
 import draftsRouter from './routes/drafts.js';
 import { exportsRouter, importRouter } from './routes/exports.js';
+import buffersRouter from './routes/buffers.js';
 import apiTokensRouter from './routes/apiTokens.js';
 import configRouter from './routes/config.js';
 import aboutRouter from './routes/about.js';
@@ -119,6 +120,7 @@ export function buildApp(sessionSecret: string, options: BuildAppOptions = {}): 
   app.use('/api/network-presets', networkPresetsRouter);
   app.use('/api/settings', settingsRouter);
   app.use('/api/retention', retentionRouter);
+  app.use('/api/buffers', buffersRouter);
   app.use('/api/highlight-rules', highlightRulesRouter);
   app.use('/api/aliases', aliasesRouter);
   app.use('/api/highlights', highlightsRouter);

@@ -10,6 +10,9 @@
   </div>
   <ToastContainer />
   <ContextMenu />
+  <!-- Here, not in a view: /merge opens it from chat, Settings › Data from
+       settings (#1007). -->
+  <MergeBuffersModal v-if="mergeBuffers.prompt.open" />
   <SheepOverlay />
   <AttentionDebug v-if="attentionDebug" />
   <ViewportDebug v-if="viewportDebug" />
@@ -24,6 +27,8 @@ import { useTheme } from './composables/useTheme.js';
 import { usePageTitle } from './composables/usePageTitle.js';
 import ToastContainer from './components/ToastContainer.vue';
 import ContextMenu from './components/ContextMenu.vue';
+import MergeBuffersModal from './components/MergeBuffersModal.vue';
+import { useMergeBuffersStore } from './stores/mergeBuffers.js';
 import PausedBanner from './components/PausedBanner.vue';
 import SheepOverlay from './components/SheepOverlay.vue';
 import AttentionDebug from './components/AttentionDebug.vue';
@@ -32,6 +37,7 @@ import ViewportDebug from './components/ViewportDebug.vue';
 const auth = useAuthStore();
 const settings = useSettingsStore();
 const config = useConfigStore();
+const mergeBuffers = useMergeBuffersStore();
 
 // A readout of the idle tracker, for QA. In the browser console:
 //   localStorage.setItem('lurker.debug.attention', '1')   then reload.
