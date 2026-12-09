@@ -402,26 +402,42 @@ async function run(): Promise<void> {
     return finish();
   }
 
-  // ?probe=scans: the other walks over every buffer, outside the list. Each
-  // sample is the mean of 50 calls, in ms.
+  // ?probe=scans: the other walks over every buffer, outside the list, in
+  // microseconds per call. Called bare: a caller inside a computed also pays
+  // Vue for tracking each buffer it reads.
   if (q.get('probe') === 'scans') {
     const time = async (name: string, op: (i: number) => unknown) => {
+      // Enough calls for a batch to span 20ms, where the clock has only
+      // millisecond steps. Sizing it warms the call up too.
+      let calls = 1;
+      for (;;) {
+        const t0 = performance.now();
+        for (let i = 0; i < calls; i++) op(i);
+        if (performance.now() - t0 >= 20 || calls >= 1 << 20) break;
+        calls *= 2;
+      }
       const samples: number[] = [];
       for (let batch = 0; batch < 15; batch++) {
         const t0 = performance.now();
-        for (let i = 0; i < 50; i++) op(batch * 50 + i);
-        samples.push((performance.now() - t0) / 50);
-        await frame();
+        for (let i = 0; i < calls; i++) op(i);
+        samples.push(((performance.now() - t0) * 1000) / calls);
+        // A timer, not a frame: nothing here paints, and a window out of
+        // sight gets no frames.
+        await sleep(0);
       }
-      scenarios[`${name}(ms)`] = stats(samples);
-      log(`${name} ${JSON.stringify(scenarios[`${name}(ms)`])}`);
+      scenarios[`${name}(us)`] = stats(samples);
+      log(`${name} x${calls} ${JSON.stringify(scenarios[`${name}(us)`])}`);
     };
     const pins = usePinsStore();
     const anyBuf = () => buffers.buffers[keys[rand(keys.length)]];
     // The app badge and the highlight chip: one highlight lands, the total is read.
     await time('totalHighlights', () => {
       anyBuf().highlighted += 1;
-      return buffers.totalHighlights + buffers.channelHighlights;
+      return buffers.totalHighlights;
+    });
+    await time('channelHighlights', () => {
+      anyBuf().highlighted += 1;
+      return buffers.channelHighlights;
     });
     // A step of keyboard navigation, and the quick switcher's list.
     await time('flattenBufferOrder', () =>
@@ -430,7 +446,7 @@ async function run(): Promise<void> {
         buffers,
         pins,
         favorites: sidebarSectionOrder(),
-      } as never),
+      }),
     );
     // Threads, the page title and the route resolve a buffer by its id.
     await time('byId', () => buffers.byId(1 + rand(nextId - 1)));
