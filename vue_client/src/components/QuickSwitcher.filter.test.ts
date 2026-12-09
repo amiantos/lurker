@@ -95,6 +95,22 @@ describe('QuickSwitcher query matches network names', () => {
   it('still finds a channel by name alone', async () => {
     expect(await type('soju')).toEqual(['libera/#soju']);
   });
+
+  // #1634: the system buffer has no network, so the sidebar order the rows
+  // come from doesn't carry it.
+  it('finds the system buffer by name', async () => {
+    expect(await type('system')).toEqual(['Lurker/[system]']);
+  });
+
+  it('finds the system buffer by the app name', async () => {
+    expect(await type('lurk')).toEqual(['Lurker/[system]']);
+  });
+
+  it('lists the system buffer with no query, except from inside it', async () => {
+    expect(await type('')).toContain('Lurker/[system]');
+    useNetworksStore().activeKey = ':system:';
+    expect(await type('')).not.toContain('Lurker/[system]');
+  });
 });
 
 describe('QuickSwitcher selection', () => {
@@ -124,6 +140,41 @@ describe('QuickSwitcher selection', () => {
   }
 
   const selectedRow = (wrapper: VueWrapper) => wrapper.find('li.row.active .target').text();
+
+  it('does not list the system buffer as recent when the app opened it by itself', async () => {
+    // What a page load does: the system buffer opens, then the user clicks away.
+    const recent = useRecentBuffersStore();
+    recent.landOn(':system:');
+    recent.record(':system:');
+    recent.record('2::#debian');
+    useBuffersStore().buffers['1::#soju'].unread = 2;
+    const { wrapper } = await open('');
+    expect(wrapper.findAll('li.row .target').map((n) => n.text())).toEqual([
+      '#soju',
+      '[server]',
+      '[server]',
+      '[system]',
+      '#libreoffice',
+      '#senpai',
+    ]);
+  });
+
+  it('lists the system buffer first once the user has gone back to it', async () => {
+    const recent = useRecentBuffersStore();
+    recent.landOn(':system:');
+    recent.record(':system:');
+    recent.record('1::#soju');
+    recent.record(':system:');
+    recent.record('2::#debian');
+    const { wrapper } = await open('');
+    expect(selectedRow(wrapper)).toBe('[system]');
+  });
+
+  it('opens the system buffer with no network id', async () => {
+    const { input } = await open('system');
+    await input.trigger('keydown', { key: 'Enter' });
+    expect(activated).toEqual(['null:::system:']);
+  });
 
   it('stays on the highlighted row when an unread count reorders the list', async () => {
     // 'lib' lists #libreoffice, then libera's [server], #senpai, #soju.

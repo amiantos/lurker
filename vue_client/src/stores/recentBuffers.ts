@@ -2,7 +2,12 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { defineStore } from 'pinia';
-import { createRecentBuffers, recordRecent, recencyRank } from '../utils/recentBuffers.js';
+import {
+  createRecentBuffers,
+  markLanding,
+  recordRecent,
+  recencyRank,
+} from '../utils/recentBuffers.js';
 
 // Most-recently-used buffer list powering the quick switcher's smart sort
 // (#393). Client-only and in-memory, like its cousin navHistory (#309): both are
@@ -22,6 +27,10 @@ export const useRecentBuffersStore = defineStore('recentBuffers', {
     // The recording seam: the activeKey watcher calls this on every change.
     record(activeKey: string) {
       recordRecent(this, activeKey);
+    },
+    // Called before the app opens a buffer nobody picked: see markLanding.
+    landOn(activeKey: string) {
+      markLanding(this, activeKey);
     },
     // Lifecycle hooks (lib/bufferLifecycle.ts). Keys are activeKey strings.
     dropBuffer(networkId: number | string | null, target: string) {

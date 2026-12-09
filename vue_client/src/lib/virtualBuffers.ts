@@ -23,6 +23,9 @@ export const SYSTEM_KEY = ':system:';
 export interface VirtualBufferConfig {
   key: string;
   label: string;
+  // What the quick switcher shows in the name column, beside `label` where a
+  // network's name would be: `Lurker / [system]`.
+  switcherLabel: string;
   hasNicklist: boolean;
   hasInput: boolean;
 }
@@ -31,6 +34,7 @@ export const VIRTUAL_BUFFERS: Readonly<Record<string, VirtualBufferConfig>> = Ob
   [SYSTEM_KEY]: {
     key: SYSTEM_KEY,
     label: 'Lurker',
+    switcherLabel: '[system]',
     hasNicklist: false,
     hasInput: true,
   },

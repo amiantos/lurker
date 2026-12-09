@@ -4,6 +4,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   createRecentBuffers,
+  markLanding,
   recordRecent,
   recencyRank,
   MAX_RECENT,
@@ -66,5 +67,34 @@ describe('recencyRank', () => {
   it('returns Infinity for a buffer never visited this session', () => {
     const r = visiting('1::#a');
     expect(recencyRank(r, '1::#never')).toBe(Infinity);
+  });
+});
+
+describe('markLanding', () => {
+  it('does not record the buffer the app opened by itself', () => {
+    const r = createRecentBuffers();
+    markLanding(r, ':system:');
+    expect(recordRecent(r, ':system:')).toBe(false);
+    // The watcher's seed and the watcher itself can both see the key.
+    expect(recordRecent(r, ':system:')).toBe(false);
+    expect(r.keys).toEqual([]);
+  });
+
+  it('records a return to it after another buffer', () => {
+    const r = createRecentBuffers();
+    markLanding(r, ':system:');
+    recordRecent(r, ':system:');
+    recordRecent(r, '1::#a');
+    recordRecent(r, ':system:');
+    expect(r.keys).toEqual([':system:', '1::#a']);
+  });
+
+  it('leaves an earlier visit where it was', () => {
+    const r = createRecentBuffers();
+    recordRecent(r, ':system:');
+    recordRecent(r, '1::#a');
+    markLanding(r, ':system:');
+    recordRecent(r, ':system:');
+    expect(r.keys).toEqual(['1::#a', ':system:']);
   });
 });
