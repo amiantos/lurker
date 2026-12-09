@@ -18,7 +18,10 @@ per scenario (4), `label`, `variant=nohas` (drops every `:has()` rule), and
 `profile=unread|switch` (Chrome: self time by function, built unminified).
 
 - Frame scenarios (`idle`, `scroll`, `traffic`, …): the time between frames.
-  A browser that keeps up shows 16.7 throughout, so read `>25ms`.
+  Read `missed`: the frames the run went without, from the time it took and
+  the display's rate. `over25` counts late callbacks too, and a callback that
+  runs late with the next on time is two frames shown (Safari under traffic:
+  twenty-odd gaps over 25ms, and all 240 frames).
 - `mountMs`: mounting the whole list, five times, layout included.
 - `cost:*:render`: what one store change costs in script, to `nextTick`.
   This is the number that scales with the size of the list. Each sample is

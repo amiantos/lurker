@@ -20,7 +20,7 @@ import { useBuffersStore } from '../src/stores/buffers.js';
 import { usePinsStore } from '../src/stores/pins.js';
 import { useFavoritesStore } from '../src/stores/favorites.js';
 import { useCategoriesStore } from '../src/stores/categories.js';
-import { breath, costOf, dropRules, frame, rand, sleep, stats } from './lib.js';
+import { breath, costOf, dropRules, frame, frameStats, rand, sleep, stats } from './lib.js';
 import { flattenBufferOrder } from '../src/utils/bufferOrder.js';
 import { sidebarSectionOrder } from '../src/utils/sidebarSections.js';
 
@@ -288,7 +288,8 @@ async function run(): Promise<void> {
   };
   const step = async (name: string, fn: () => Promise<number[]>) => {
     log(`running ${name}…`);
-    scenarios[name] = stats(await fn());
+    // The probes' samples are costs; the rest are the gaps between frames.
+    scenarios[name] = name.endsWith('(ms)') ? stats(await fn()) : frameStats(await fn());
     log(`  ${JSON.stringify(scenarios[name])}`);
     await sleep(300);
   };

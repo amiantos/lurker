@@ -33,6 +33,22 @@ export function stats(xs: number[]) {
   };
 }
 
+// The times between frames, and how many frames the run went without.
+// ⚠ `missed` is the number to read for "did it keep up". A frame's callback
+// can run late and the next one on time, with both frames shown: that is two
+// gaps of 30 and 3 where 17 and 17 were due, `over25` counts it, and nothing
+// was dropped. A dropped frame is one fewer callback in the same time.
+export function frameStats(xs: number[]) {
+  const s = stats(xs);
+  const total = xs.reduce((a, b) => a + b, 0);
+  // The display's own period, not the median as read: Safari and Firefox
+  // give whole milliseconds, and 17 for 16.67 hides five frames in a run.
+  const rates = [60, 75, 90, 120, 144].map((hz) => 1000 / hz);
+  const near = rates.reduce((a, b) => (Math.abs(b - s.p50) < Math.abs(a - s.p50) ? b : a));
+  const period = Math.abs(near - s.p50) <= 0.6 ? near : s.p50;
+  return { ...s, missed: period > 0 ? Math.max(0, Math.round(total / period) - s.n) : 0 };
+}
+
 // What one store change costs on the main thread: Vue's render and patch
 // (to nextTick), then style and layout (`read` forces them). Each sample is
 // the mean of `per` changes, in ms per change. Safari and Firefox round
