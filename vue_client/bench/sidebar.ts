@@ -8,7 +8,7 @@
 // served from (tools/bench-serve.py), printing them on the page too.
 //
 // Query: ?nets=6&rows=60&label=safari&variant=base|nohas&secs=4, and
-// ?static=1, ?probe=switch[&only=raw], ?drop=a|b, ?inject=<css>: see README.md.
+// ?static=1, ?probe=switch[&only=raw], ?probe=scans, ?drop=a|b, ?inject=<css>: see README.md.
 
 import { createApp, nextTick } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
@@ -20,6 +20,8 @@ import { useBuffersStore } from '../src/stores/buffers.js';
 import { usePinsStore } from '../src/stores/pins.js';
 import { useFavoritesStore } from '../src/stores/favorites.js';
 import { useCategoriesStore } from '../src/stores/categories.js';
+import { flattenBufferOrder } from '../src/utils/bufferOrder.js';
+import { sidebarSectionOrder } from '../src/utils/sidebarSections.js';
 
 const q = new URLSearchParams(location.search);
 const num = (name: string, fallback: number, min: number) => {
@@ -397,6 +399,51 @@ async function run(): Promise<void> {
     // not in these numbers; `switching` in the full run has its frames.
     await probe('store-near', (i) => (networks.activeKey = near[i % near.length]));
     await probe('store-far', () => (networks.activeKey = keys[rand(keys.length)]));
+    return finish();
+  }
+
+  // ?probe=scans: the other walks over every buffer, outside the list. Each
+  // sample is the mean of 50 calls, in ms.
+  if (q.get('probe') === 'scans') {
+    const time = async (name: string, op: (i: number) => unknown) => {
+      const samples: number[] = [];
+      for (let batch = 0; batch < 15; batch++) {
+        const t0 = performance.now();
+        for (let i = 0; i < 50; i++) op(batch * 50 + i);
+        samples.push((performance.now() - t0) / 50);
+        await frame();
+      }
+      scenarios[`${name}(ms)`] = stats(samples);
+      log(`${name} ${JSON.stringify(scenarios[`${name}(ms)`])}`);
+    };
+    const pins = usePinsStore();
+    const anyBuf = () => buffers.buffers[keys[rand(keys.length)]];
+    // The app badge and the highlight chip: one highlight lands, the total is read.
+    await time('totalHighlights', () => {
+      anyBuf().highlighted += 1;
+      return buffers.totalHighlights + buffers.channelHighlights;
+    });
+    // A step of keyboard navigation, and the quick switcher's list.
+    await time('flattenBufferOrder', () =>
+      flattenBufferOrder({
+        networks: networks.networks,
+        buffers,
+        pins,
+        favorites: sidebarSectionOrder(),
+      } as never),
+    );
+    // Threads, the page title and the route resolve a buffer by its id.
+    await time('byId', () => buffers.byId(1 + rand(nextId - 1)));
+    // A name in the server's spelling, then in another case: the second
+    // falls back to a walk.
+    await time('findByTarget-exact', () => {
+      const b = anyBuf();
+      return buffers.findByTarget(b.networkId, b.target);
+    });
+    await time('findByTarget-folded', () => {
+      const b = anyBuf();
+      return buffers.findByTarget(b.networkId, b.target.toUpperCase());
+    });
     return finish();
   }
 

@@ -49,3 +49,10 @@ follows a change is not in these numbers. `?drop=a|b` deletes
 every rule whose selector holds one of the strings, and `?inject=<css>` adds a
 stylesheet after the app's. Dropping rules until a cost goes, then injecting
 them back a declaration at a time, is how the kebab's fade was found.
+
+## Walks over every buffer, outside the list
+
+`?probe=scans` times the other code that reads every buffer: the highlight
+totals behind the app badge, `flattenBufferOrder` (keyboard navigation and the
+quick switcher), a buffer looked up by id, and `findByTarget` with the name in
+another case. Milliseconds per call.
