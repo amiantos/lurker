@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { defineStore } from 'pinia';
+import { api } from '../api.js';
 
 // Mirror of the user's current/most-recent data-export job. Seeded from
 // GET /api/exports/latest when the data settings pane mounts, kept live by the
@@ -27,6 +28,20 @@ export interface ClientExportJob {
   downloadable: boolean;
 }
 
+const inFlight = (job: ClientExportJob | null): boolean =>
+  job?.status === 'pending' || job?.status === 'running';
+
+// Whether `next` is news about the job in a slot. Not an update for an older
+// job than the one tracked (a late progress frame after a rebuild), and not an
+// older word on the same one: the reply to the request that started a small
+// export can land after the frame that says it is done.
+function supersedes(next: ClientExportJob | null, held: ClientExportJob | null): boolean {
+  if (!next || !held) return true;
+  if (next.id !== held.id) return next.id > held.id;
+  if (!inFlight(held)) return !inFlight(next);
+  return !inFlight(next) || next.processed >= held.processed;
+}
+
 export const useDataExportStore = defineStore('dataExport', {
   state: () => ({
     job: null as ClientExportJob | null,
@@ -35,14 +50,28 @@ export const useDataExportStore = defineStore('dataExport', {
   }),
   actions: {
     apply(job: ClientExportJob | null) {
-      // Ignore an out-of-order update for an older job than the one we track
-      // (e.g. a late progress frame after the user kicked off a rebuild).
-      if (job && this.job && job.id < this.job.id) return;
-      this.job = job;
+      if (supersedes(job, this.job)) this.job = job;
     },
     applyLogs(job: ClientExportJob | null) {
-      if (job && this.logJob && job.id < this.logJob.id) return;
-      this.logJob = job;
+      if (supersedes(job, this.logJob)) this.logJob = job;
+    },
+    // Ask again about a job that was building when the socket went away: the
+    // frame that said how it ended (or the restart that ended it) reached
+    // nobody. Called on every snapshot; a request only while one is in flight.
+    async resync() {
+      const slots = [
+        { held: this.job, url: '/api/exports/latest', apply: this.apply },
+        { held: this.logJob, url: '/api/exports/logs/latest', apply: this.applyLogs },
+      ];
+      for (const { held, url, apply } of slots) {
+        if (!inFlight(held)) continue;
+        try {
+          const res = await api<{ job: ClientExportJob | null }>(url);
+          if (res.job) apply(res.job);
+        } catch {
+          /* the next snapshot asks again */
+        }
+      }
     },
     clear() {
       this.job = null;

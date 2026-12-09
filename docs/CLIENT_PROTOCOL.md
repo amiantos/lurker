@@ -2276,8 +2276,9 @@ buffer or network isn't the caller's; `409 nothing_to_export`). Progress comes
 on `log-export` frames, `GET /api/exports/logs/latest` returns the newest job,
 and the finished zip (a folder per network, a `.txt` per buffer) is fetched
 from the same `GET /api/exports/:id/download`. It is kept for 7 days, and a new
-one replaces it. Lines from ignored senders and the text of deleted messages
-are left out; times are in the user's `system.timezone`.
+one replaces it. It holds what the message list would show, in the list's
+order: lines the user's ignore rules hide are left out, as is the text of a
+deleted message. Times are in the user's `system.timezone`.
 
 ### Out of scope for third-party clients
 

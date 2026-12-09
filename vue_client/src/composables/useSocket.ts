@@ -1108,6 +1108,8 @@ function handleMessage(raw: string): void {
 
   if (payload.kind === 'snapshot') {
     applySnapshot(payload.networks, payload.globalIgnores || []);
+    // An export that was building when the socket dropped: how it ended.
+    void useDataExportStore().resync();
     // Saved themes: the only live refresh is the themes-changed frame, which a
     // disconnected device never received, so every (re)connect restates them.
     // On the snapshot itself since #1464; an older server sends none and gets

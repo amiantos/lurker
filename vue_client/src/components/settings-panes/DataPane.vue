@@ -67,7 +67,7 @@
       Your history as plain text: a zip with a file per buffer. For one buffer, type /export in it.
     </p>
     <p v-if="logError" class="error inline">{{ logError }}</p>
-    <div class="editor-line">
+    <div class="log-scope">
       <select v-model="logScope" :disabled="logBuilding" aria-label="Which logs">
         <option value="all">All networks</option>
         <option v-for="n in networks.networks" :key="n.id" :value="String(n.id)">
@@ -638,7 +638,8 @@ async function onRetentionChange(key: string, raw: string) {
 .ret-row label {
   color: var(--fg);
 }
-.ret-row .editor-line {
+.ret-row .editor-line,
+.log-scope {
   display: flex;
   align-items: center;
   gap: var(--space-4);

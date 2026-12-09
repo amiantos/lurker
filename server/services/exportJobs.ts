@@ -46,6 +46,9 @@ import {
   type LogScope,
 } from './logExport.js';
 import { effectiveSettings } from './settingsService.js';
+import ignoreRulesService from './ignoreRulesService.js';
+import { listForUserGrouped, type RelayBotResult } from '../db/relayBots.js';
+import { foldTargetFor } from '../db/buffers.js';
 import * as systemLog from './systemLog.js';
 import { sqliteUtcToIso } from '../utils/sqliteDatetime.js';
 import {
@@ -233,6 +236,23 @@ function describeLogScope(scope: LogScope, buffers: LogBuffer[]): { label: strin
   return { label: 'all networks', file: 'all' };
 }
 
+// The user's relay-bot marks (/relay) as a lookup by network and nick, folded
+// by the network's casemapping as the client's relayBots store folds them.
+function relayMarksFor(
+  userId: number,
+): (networkId: number, nick: string) => RelayBotResult | undefined {
+  const byNetwork = new Map<number, Map<string, RelayBotResult>>();
+  for (const [networkId, marks] of listForUserGrouped(userId)) {
+    const folded = new Map<string, RelayBotResult>();
+    for (const mark of marks) folded.set(foldTargetFor(networkId, mark.nick), mark);
+    byNetwork.set(networkId, folded);
+  }
+  return (networkId, nick) => {
+    const marks = byNetwork.get(networkId);
+    return marks?.size ? marks.get(foldTargetFor(networkId, nick)) : undefined;
+  };
+}
+
 export type StartLogExport =
   | { job: ExportJob; alreadyRunning: boolean }
   // The scope names nothing of the user's, or nothing in it has a line to write.
@@ -280,6 +300,9 @@ export function startLogExport(
           timeZone: settings['system.timezone'],
           showEventHost: !!settings['chat.show_event_host'],
           showJoinAccount: !!settings['chat.show_join_account'],
+          ignoreRules: (networkId) => ignoreRulesService.getCompiled(userId, networkId),
+          relayMark: relayMarksFor(userId),
+          total,
           pageSize: opts.pageSize,
         },
         out,

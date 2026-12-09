@@ -10,6 +10,7 @@ import yauzl from 'yauzl';
 import type { User } from '../db/users.js';
 import type { Network } from '../db/networks.js';
 import type { LogScope } from './logExport.js';
+import { compileIgnoreRules, type CompiledIgnoreRule } from '../../shared/ignoreMatch.js';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lurker-test-'));
 process.env.DATABASE_PATH = path.join(tmpDir, 'test.db');
@@ -25,6 +26,7 @@ let oftc: Network;
 let bobNet: Network;
 let lurkerId: number;
 let bobBufferId: number;
+let ignoreTroll: CompiledIgnoreRule[];
 
 // 18:04:05 in Chicago (UTC-6 in December), the next day in UTC.
 const T = '2026-12-10T00:04:05.000Z';
@@ -36,6 +38,18 @@ beforeAll(async () => {
   logs = await import('./logExport.js');
   const { createUser } = await import('../db/users.js');
   const { createNetwork } = await import('../db/networks.js');
+
+  ignoreTroll = compileIgnoreRules([
+    {
+      mask: 'troll!*@*',
+      channels: null,
+      pattern: null,
+      patternKind: 'substr',
+      levels: ['ALL'],
+      isExcept: false,
+      expiresAt: null,
+    },
+  ] as Parameters<typeof compileIgnoreRules>[0]);
 
   alice = createUser('logs-alice');
   bob = createUser('logs-bob');
@@ -62,7 +76,8 @@ beforeAll(async () => {
   }).bufferId;
   say(libera.id, '#lurker', { text: 'hello \x02there\x02', msgid: 'm1' }, 1);
   say(libera.id, '#lurker', { type: 'action', nick: 'dave', text: 'waves' }, 2);
-  say(libera.id, '#lurker', { nick: 'troll', text: 'ignore me', fromIgnored: true }, 3);
+  // Stored before anyone ignored troll: the rules as they stand now decide.
+  say(libera.id, '#lurker', { nick: 'troll', text: 'ignore me' }, 3);
   say(libera.id, '#lurker', { text: 'a secret', msgid: 'm2' }, 4);
   say(libera.id, '#lurker', { text: 'ops only', extra: { statusmsg: '@' } }, 5);
   say(libera.id, '#lurker', { type: 'nick', extra: { newNick: 'carol2' } }, 6);
@@ -126,7 +141,13 @@ async function exportLogs(
   const chunks: Buffer[] = [];
   sink.on('data', (c: Buffer) => chunks.push(c));
   const buffers = logs.listLogBuffers(db, userId, scope);
-  await logs.buildLogZip(db, buffers, { timeZone: 'America/Chicago', ...opts }, sink, onProgress);
+  await logs.buildLogZip(
+    db,
+    buffers,
+    { timeZone: 'America/Chicago', ignoreRules: () => ignoreTroll, ...opts },
+    sink,
+    onProgress,
+  );
   return readZip(Buffer.concat(chunks));
 }
 
@@ -140,7 +161,7 @@ describe('one buffer', () => {
         '[2026-12-09 18:04:05] --> carol joined',
         '[2026-12-09 18:04:06] <carol> hello there',
         '[2026-12-09 18:04:07] * dave waves',
-        // The ignored line is not here, and the deleted one keeps no words.
+        // troll's line is not here, and the deleted one keeps no words.
         '[2026-12-09 18:04:09] <carol> message deleted by dave: oops',
         '[2026-12-09 18:04:10] <carol:@#lurker> ops only',
         '[2026-12-09 18:04:11] -- carol is now carol2',
@@ -179,8 +200,89 @@ describe('one buffer', () => {
       (processed, total) => seen.push([processed, total]),
     );
     expect(paged.get('Libera/#lurker.txt')).toBe(whole.get('Libera/#lurker.txt'));
-    expect(seen.map(([p]) => p)).toEqual([3, 6, 8, 8]);
-    expect(seen.every(([, total]) => total === 8)).toBe(true);
+    // Stored lines read: the one an ignore rule hides is read and not written.
+    expect(seen.map(([p]) => p)).toEqual([3, 6, 9, 9]);
+    expect(seen.every(([, total]) => total === 9)).toBe(true);
+  });
+
+  it('hides by the ignore rules as they stand, and never the user’s own line', async () => {
+    const scope: LogScope = { kind: 'buffer', bufferId: lurkerId };
+    const none = await exportLogs(alice.id, scope, { ignoreRules: () => [] });
+    expect(none.get('Libera/#lurker.txt')).toContain('<troll> ignore me\n');
+
+    const own = messages.insertMessage({
+      networkId: oftc.id,
+      target: '#own',
+      time: at(0),
+      type: 'message',
+      nick: 'troll',
+      text: 'mine, under an ignored nick',
+      self: true,
+    }).bufferId;
+    const files = await exportLogs(alice.id, { kind: 'buffer', bufferId: own });
+    expect(files.get('OFTC/#own.txt')).toContain('<troll> mine, under an ignored nick\n');
+  });
+
+  it('writes lines by time, as the list shows them, not as they were stored (#1283)', async () => {
+    const say = (seconds: number, text: string, type = 'message') =>
+      messages.insertMessage({
+        networkId: oftc.id,
+        target: '#replay',
+        time: at(seconds),
+        type,
+        nick: 'carol',
+        text: type === 'join' ? null : text,
+      }).bufferId;
+    const bufferId = say(0, 'before the drop');
+    say(600, '', 'join');
+    // Fetched after the rejoin: stored last, said first.
+    say(300, 'while away');
+    say(301, 'still away');
+    say(601, 'back');
+    const files = await exportLogs(alice.id, { kind: 'buffer', bufferId }, { pageSize: 2 });
+    expect(files.get('OFTC/#replay.txt')!.split('\n').slice(1, -1)).toEqual([
+      '[2026-12-09 18:04:05] <carol> before the drop',
+      '[2026-12-09 18:09:05] <carol> while away',
+      '[2026-12-09 18:09:06] <carol> still away',
+      '[2026-12-09 18:14:05] --> carol joined',
+      '[2026-12-09 18:14:06] <carol> back',
+    ]);
+  });
+
+  it('names who a relay bot spoke for, as the list does', async () => {
+    const say = (nick: string, text: string, extra: Record<string, unknown> = {}) =>
+      messages.insertMessage({
+        networkId: oftc.id,
+        target: '#bridged',
+        time: at(0),
+        type: 'message',
+        nick,
+        text,
+        ...extra,
+      });
+    const bufferId = say('bridge', '[Discord] <erin> hi from afar').bufferId;
+    say('bridge', 'not an envelope');
+    say('bridge', '<frank> gone soon', { msgid: 'r1' });
+    say('carol', '<erin> quoting, not relaying');
+    messages.redactMessage({
+      networkId: oftc.id,
+      bufferId,
+      msgid: 'r1',
+      by: 'bridge',
+      time: at(1),
+    });
+    const files = await exportLogs(
+      alice.id,
+      { kind: 'buffer', bufferId },
+      { relayMark: (_networkId, nick) => (nick === 'bridge' ? { pattern: '', source: '' } : null) },
+    );
+    expect(files.get('OFTC/#bridged.txt')!.split('\n').slice(1, -1)).toEqual([
+      '[2026-12-09 18:04:05] <erin> [Discord] hi from afar',
+      '[2026-12-09 18:04:05] <bridge> not an envelope',
+      // The bot deleted it for frank: named by who sent it, so "by" no one.
+      '[2026-12-09 18:04:05] <frank> message deleted',
+      '[2026-12-09 18:04:05] <carol> <erin> quoting, not relaying',
+    ]);
   });
 
   it('is nothing for a buffer that is someone else’s', () => {
@@ -215,7 +317,7 @@ describe('a network, and all of them', () => {
 
   it('counts the lines it will write', () => {
     const buffers = logs.listLogBuffers(db, alice.id, { kind: 'network', networkId: libera.id });
-    expect(logs.countLogLines(db, buffers)).toBe(11);
+    expect(logs.countLogLines(db, buffers)).toBe(12);
   });
 });
 
@@ -237,6 +339,9 @@ describe('logFileNames', () => {
       buffer(5, 2, 'libera', '#chan'),
       buffer(6, 1, 'Libera', ':server:1'),
       buffer(7, 1, 'Libera', '..'),
+      buffer(8, 1, 'Libera', 'aux'),
+      buffer(9, 3, 'con', 'NUL.bak'),
+      buffer(10, 1, 'Libera', 'auxiliary'),
     ]);
     expect([...names.values()]).toEqual([
       'Libera/#Chan.txt',
@@ -246,40 +351,46 @@ describe('logFileNames', () => {
       'libera (2)/#chan.txt',
       'Libera/server.txt',
       'Libera/_.txt',
+      // Windows keeps these names for devices, whatever the extension.
+      'Libera/_aux.txt',
+      '_con/_NUL.bak.txt',
+      'Libera/auxiliary.txt',
     ]);
   });
 });
 
 describe('a merge still draining (#1307)', () => {
-  it('writes the absorbed row’s lines first, under the buffer they are moving to', async () => {
-    const old = messages.insertMessage({
-      networkId: oftc.id,
-      target: 'oldnick',
-      time: at(-60),
-      type: 'message',
-      nick: 'oldnick',
-      text: 'before the rename',
-    }).bufferId;
-    const kept = messages.insertMessage({
-      networkId: oftc.id,
-      target: 'newnick',
-      time: at(0),
-      type: 'message',
-      nick: 'newnick',
-      text: 'after it',
-    }).bufferId;
+  it('reads the absorbed row alongside the buffer it is moving to, each line once', async () => {
+    const say = (target: string, seconds: number, text: string) =>
+      messages.insertMessage({
+        networkId: oftc.id,
+        target,
+        time: at(seconds),
+        type: 'message',
+        nick: target,
+        text,
+      }).bufferId;
+    // Two rows for one person, each with lines from the same stretch of time.
+    const old = say('oldnick', 0, 'old 0');
+    const kept = say('newnick', 1, 'new 1');
+    for (const n of [2, 4, 6, 8]) say('oldnick', n, `old ${n}`);
+    for (const n of [3, 5, 7, 9]) say('newnick', n, `new ${n}`);
     db.prepare(`UPDATE buffers SET merged_into = ? WHERE id = ?`).run(kept, old);
     try {
-      const files = await exportLogs(alice.id, { kind: 'network', networkId: oftc.id });
-      expect([...files.keys()].sort()).toEqual(['OFTC/#debian.txt', 'OFTC/newnick.txt']);
-      expect(files.get('OFTC/newnick.txt')).toBe(
-        [
-          '--- newnick on OFTC, times in America/Chicago ---',
-          '[2026-12-09 18:03:05] <oldnick> before the rename',
-          '[2026-12-09 18:04:05] <newnick> after it',
-          '',
-        ].join('\n'),
-      );
+      const expected = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `${n % 2 ? 'new' : 'old'} ${n}`);
+      for (const pageSize of [2, 3, 100]) {
+        const files = await exportLogs(alice.id, { kind: 'buffer', bufferId: kept }, { pageSize });
+        expect([...files.keys()]).toEqual(['OFTC/newnick.txt']);
+        const said = files
+          .get('OFTC/newnick.txt')!
+          .split('\n')
+          .slice(1, -1)
+          .map((line) => line.replace(/^.*> /, ''));
+        expect(said, `page size ${pageSize}`).toEqual(expected);
+      }
+      // The absorbed row is not a buffer of its own.
+      const all = await exportLogs(alice.id, { kind: 'network', networkId: oftc.id });
+      expect([...all.keys()]).not.toContain('OFTC/oldnick.txt');
     } finally {
       db.prepare(`UPDATE buffers SET merged_into = NULL WHERE id = ?`).run(old);
     }
@@ -287,24 +398,17 @@ describe('a merge still draining (#1307)', () => {
 });
 
 describe('the page read', () => {
-  // In id order off the per-buffer index, with no sort: a sort would read the
-  // whole buffer before the LIMIT could stop it.
-  it('walks the per-buffer index without a sort', () => {
+  // In (time, id) order off the per-buffer time index, with no sort: a sort
+  // would read the whole buffer before the LIMIT could stop it.
+  it('walks the per-buffer time index without a sort', () => {
     const detail = (
-      db
-        .prepare(
-          `EXPLAIN QUERY PLAN
-           SELECT id, target, time, type, nick, text, userhost, extra,
-                  redacted_at, redacted_by, redact_reason
-           FROM messages
-           WHERE buffer_id = ? AND id > ? AND from_ignored = 0
-           ORDER BY id ASC LIMIT 2000`,
-        )
-        .all(1, 0) as Array<{ detail: string }>
+      db.prepare(`EXPLAIN QUERY PLAN ${logs.logPageSql(2000)}`).all(1, '', 0) as Array<{
+        detail: string;
+      }>
     )
       .map((r) => r.detail)
       .join(' | ');
-    expect(detail).toMatch(/USING INDEX idx_messages_buf_unread/);
+    expect(detail).toMatch(/USING INDEX idx_messages_buf_time \(buffer_id=\? AND time>\?\)/);
     expect(detail).not.toMatch(/TEMP B-TREE/);
   });
 });
