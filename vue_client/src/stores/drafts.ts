@@ -392,7 +392,8 @@ export const useDraftStore = defineStore('drafts', {
         age: number;
       }[] = [];
       for (const [k, ref] of [...pending, ...unconfirmed]) {
-        const body = this.drafts[k] || '';
+        // As sendForBuffer: never with a FiSH key in it.
+        const body = withoutFishKey(this.drafts[k] || '');
         drafts.push({
           networkId: ref.networkId,
           target: ref.target,

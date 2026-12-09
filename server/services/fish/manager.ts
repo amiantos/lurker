@@ -34,6 +34,12 @@ import { dh1080Secret, formatDh1080, generateDh1080, parseDh1080 } from './dh108
  *  convention). The prefix itself is not sent. */
 export const PLAIN_PREFIX = '+p ';
 
+// A line worth parsing in relayLine: almost none is.
+const RELAY_HINT = /(?:\+OK |mcps |DH1080_)/;
+// [@tags ][:nick!user@host ]COMMAND params :trailing
+const RELAY_LINE =
+  /^((?:@\S+ )?(?::([^\s!@]+)\S* )?)(PRIVMSG|NOTICE|TOPIC|332) (\S+(?: [^\s:]\S*)*) :?([\s\S]*)$/;
+
 /** How long our half of an exchange waits for theirs. */
 const KEYX_WAIT_MS = 5 * 60_000;
 
@@ -156,11 +162,49 @@ class FishManager {
     networkId: number,
     target: string,
     text: string,
-  ): { key: FishKey | null; text: string } {
+  ): { key: FishKey | null; text: string; unreadable?: true } {
     const key = this.getKey(userId, networkId, target);
-    if (!key || fishBody(text) !== null) return { key: null, text };
+    // A key that is there and can't be unsealed: the caller sends nothing,
+    // rather than in the clear to a name the user set a key for.
+    if (!key)
+      return this.hasKey(userId, networkId, target)
+        ? { key, text, unreadable: true }
+        : { key, text };
+    // FiSH's already, if it reads as FiSH under this key. The prefix alone
+    // says nothing: `+OK here it is` is someone's sentence, and is encrypted.
+    const body = fishBody(text);
+    if (body !== null && decryptFish(key.key, body) !== null) return { key: null, text };
     if (text.startsWith(PLAIN_PREFIX)) return { key: null, text: text.slice(PLAIN_PREFIX.length) };
     return { key, text };
+  }
+
+  /**
+   * An upstream line as an attached IRC client is to see it (the bouncer
+   * relays the network's own lines, not our rows): a PRIVMSG, /me, NOTICE,
+   * TOPIC or 332 that reads under the name's key, with its text in place of
+   * the ciphertext. Null for a private DH1080 NOTICE, which is ours to answer
+   * and no client's to see. Anything else comes back as it was.
+   */
+  relayLine(
+    userId: number,
+    networkId: number,
+    line: string,
+    keyName: (target: string, nick: string) => string,
+  ): string | null {
+    if (!RELAY_HINT.test(line)) return line;
+    const m = RELAY_LINE.exec(line);
+    if (!m) return line;
+    const [, head, nick, command, params, trailing] = m as unknown as string[];
+    const names = params!.split(' ');
+    const target = command === '332' ? names[names.length - 1]! : names[0]!;
+    const name = keyName(target, nick ?? '');
+    if (command === 'NOTICE' && name !== target && parseDh1080(trailing!)) return null;
+    // eslint-disable-next-line no-control-regex
+    const action = /^\u0001ACTION ([\s\S]*?)\u0001?$/.exec(trailing!);
+    const read = this.incoming(userId, networkId, name, action ? action[1]! : trailing!);
+    if (read.kind !== 'decrypted') return line;
+    const text = action ? `\u0001ACTION ${read.text}\u0001` : read.text;
+    return `${head}${command} ${params} :${text}`;
   }
 
   encrypt(key: FishKey, text: string): string {

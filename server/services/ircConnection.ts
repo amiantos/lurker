@@ -13758,6 +13758,12 @@ export class IrcConnection {
           return;
         }
         const mode = parseE2eMode(token);
+        // Setting a mode turns /e2e on where it was not: the same one scheme
+        // a channel as `/e2e on` (#1607).
+        if (fishManager.hasKey(uid, nid, chan)) {
+          info(`${chan} has a FiSH key. Remove it first: /delkey ${chan}`, 'warn');
+          return;
+        }
         if (e2eManager.setChannelMode(uid, nid, chan, mode)) {
           info(`${chan} mode set to ${mode}`);
         } else {
@@ -14146,11 +14152,23 @@ export class IrcConnection {
   // Null: not sent. Ciphertext is longer than the text, and one the network
   // cuts to its TOPICLEN is a topic nobody can read.
   private fishTopicLine(line: string): string | null {
-    const m = /^TOPIC (\S+) :(.+)$/i.exec(line);
+    // With client tags ahead of it, and a one-word topic without its colon:
+    // both are what a bouncer client's line can look like.
+    const m = /^((?:@\S+ +)?)TOPIC +(\S+) +(?::(.+)|([^\s:]\S*))$/i.exec(line);
     if (!m) return line;
-    const [, channel, topic] = m as unknown as [string, string, string];
+    const tags = m[1] ?? '';
+    const channel = m[2]!;
+    const topic = m[3] ?? m[4]!;
     const out = fishManager.outgoing(this.network.user_id, this.network.id, channel, topic);
-    if (!out.key) return `TOPIC ${channel} :${out.text}`;
+    if (out.unreadable) {
+      this.publish({
+        type: 'error',
+        target: channel,
+        text: `Topic not set: the FiSH key for ${channel} can’t be read. Set it again with /setkey.`,
+      });
+      return null;
+    }
+    if (!out.key) return `${tags}TOPIC ${channel} :${out.text}`;
     const sealed = fishManager.encrypt(out.key, out.text);
     const limit = Number(this.client.network?.supports?.('TOPICLEN'));
     if (Number.isFinite(limit) && limit > 0 && sealed.length > limit) {
@@ -14162,7 +14180,7 @@ export class IrcConnection {
       });
       return null;
     }
-    return `TOPIC ${channel} :${sealed}`;
+    return `${tags}TOPIC ${channel} :${sealed}`;
   }
 
   // Register an E2E ciphertext line just written to the wire, so the message

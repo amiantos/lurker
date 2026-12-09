@@ -21,6 +21,7 @@ import type { IrcConnection } from './ircConnection.js';
 import { e2eManager } from './e2e/manager.js';
 import { cleartextE2eLeak } from './e2e/rawGuard.js';
 import fishManager from './fish/manager.js';
+import { getChannelConfig as getE2eChannelConfig } from '../db/e2e.js';
 import { contextKey, isChannelContext } from './e2e/context.js';
 import { MAX_IMPORT_BYTES } from './e2e/portable.js';
 import settingsService, { cachedSetting, forgetCachedSettings } from './settingsService.js';
@@ -4096,6 +4097,19 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
           networkId,
           ...e2eManager.importKeyring(userId, networkId, json),
         });
+        // An import can turn /e2e on for a channel that has a FiSH key. One
+        // scheme a channel (#1607): the key that is here stands.
+        for (const name of fishManager.targets(userId, networkId)) {
+          if (!isChannelContext(name)) continue;
+          if (!e2eManager.isChannelEnabled(userId, networkId, contextKey(name, ''))) continue;
+          e2eManager.setChannelConfig(
+            userId,
+            networkId,
+            name,
+            false,
+            getE2eChannelConfig(userId, networkId, name)?.mode ?? 'normal',
+          );
+        }
         break;
       }
       case 'join':

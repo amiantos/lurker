@@ -1076,6 +1076,7 @@ class IrcManager extends EventEmitter {
     // echo-message the echo is read back with the same key and adopted as the
     // row (ircConnection.readFish), so only the other case publishes here.
     const fish = this.fishOutgoing(conn, userId, networkId, target, text);
+    if (this.refuseUnreadableFishKey(conn, target, fish)) return false;
     text = fish.text;
     if (fish.key) {
       const key = fish.key;
@@ -1193,6 +1194,8 @@ class IrcManager extends EventEmitter {
     key: FishKey | null;
     text: string;
     keyed: boolean;
+    // The name has a key that can't be read: nothing is to go out.
+    unreadable?: true;
     row: (chunk: string) => {
       text: string;
       fish?: true;
@@ -1212,6 +1215,23 @@ class IrcManager extends EventEmitter {
       return { text: chunk, fishPlain: true as const };
     };
     return { ...out, keyed, row };
+  }
+
+  // Says why nothing went, for a name whose FiSH key can't be read. Sent in the
+  // clear instead, the line would be the one thing the key was set to prevent.
+  private refuseUnreadableFishKey(
+    conn: IrcConnection,
+    target: string,
+    fish: { unreadable?: true },
+  ): boolean {
+    if (!fish.unreadable) return false;
+    conn.publishEphemeral({
+      type: 'e2e',
+      level: 'warn',
+      target,
+      text: `Not sent: the FiSH key for ${target} can’t be read. Set it again with /setkey, or remove it with /delkey.`,
+    });
+    return true;
   }
 
   // A text cut so each piece, encrypted, fits one line to `target`.
@@ -1246,6 +1266,7 @@ class IrcManager extends EventEmitter {
     body: string,
   ): string[] | null {
     const fish = this.fishOutgoing(conn, userId, networkId, target, body);
+    if (fish.unreadable) return [];
     if (!fish.keyed) return null;
     const chunks = fish.key
       ? this.fishChunks(conn, fish.key, kind, target, fish.text)
@@ -1336,6 +1357,7 @@ class IrcManager extends EventEmitter {
     // FiSH (#1607): the text inside the CTCP is what is encrypted, as HexChat,
     // ZNC and KVIrc write a /me.
     const fish = this.fishOutgoing(conn, userId, networkId, target, text);
+    if (this.refuseUnreadableFishKey(conn, target, fish)) return false;
     text = fish.text;
     const key = fish.key;
     const chunks = key
@@ -1395,6 +1417,7 @@ class IrcManager extends EventEmitter {
     if (this.refuseCleartextOnE2eChannel(conn, userId, networkId, target, 'notice')) return true;
     const adoptEcho = conn.echoActive();
     const fish = this.fishOutgoing(conn, userId, networkId, target, text);
+    if (this.refuseUnreadableFishKey(conn, target, fish)) return false;
     text = fish.text;
     const key = fish.key;
     const chunks = key

@@ -199,6 +199,17 @@ describe('sending to a name with a key', () => {
     expect(said(wire[0]!)!.text).toBe(theirs);
   });
 
+  it('encrypts a sentence that only begins like FiSH', () => {
+    const { wire } = live();
+    fishManager.setKey(1, 1, '#room', 'sekrit');
+    for (const text of ['+OK here is the secret', 'mcps secret plans']) {
+      wire.length = 0;
+      ircManager.send(1, 1, '#room', text);
+      expect(wire[0]).not.toContain('secret');
+      expect(decryptFish('sekrit', fishBody(said(wire[0]!)!.text)!)?.text).toBe(text);
+    }
+  });
+
   it('stores such a line as what it says, with no echo to read it from', () => {
     const { rows } = live();
     fishManager.setKey(1, 1, '#room', 'sekrit');
@@ -353,6 +364,16 @@ describe('topics', () => {
     // No key, no limit of ours.
     conn.raw(`TOPIC #other :${'x'.repeat(70)}`, 'user');
     expect(wire).toHaveLength(2);
+  });
+
+  it('encrypts a one-word topic sent without its colon, and one with tags', () => {
+    const { conn, wire } = live();
+    fishManager.setKey(1, 1, '#room', 'sekrit');
+    conn.raw('TOPIC #room secret', 'user');
+    conn.raw('@+draft/x=1 TOPIC #room :two words', 'user');
+    expect(wire.join('\n')).not.toMatch(/secret|two words/);
+    expect(wire[0]).toMatch(/^TOPIC #room :\+OK \*/);
+    expect(wire[1]).toMatch(/^@\+draft\/x=1 TOPIC #room :\+OK \*/);
   });
 
   it('a topic that arrives encrypted is shown as what it says', () => {
@@ -532,5 +553,59 @@ describe('a key that can’t be kept or read', () => {
       message: encryptFish('sekrit', 'cbc', 'hi'),
     });
     expect(rows).toHaveLength(1);
+
+    // And nothing goes out in the clear to a name the user set a key for.
+    const { wire, notes } = live();
+    expect(ircManager.send(1, 1, '#room', 'hello')).toBe(false);
+    ircManager.action(1, 1, '#room', 'waves');
+    ircManager.notice(1, 1, '#room', 'psst');
+    live().conn.raw('TOPIC #room :a topic', 'user');
+    expect(wire).toEqual([]);
+    expect(notes[0]).toMatchObject({ level: 'warn', target: '#room' });
+  });
+});
+
+describe('what an attached IRC client is relayed', () => {
+  const key = (target: string, nick: string) => (target.startsWith('#') ? target : nick);
+  const relay = (line: string) => fishManager.relayLine(1, 1, line, key);
+
+  it('is the text, for a line that reads under the name’s key', () => {
+    fishManager.setKey(1, 1, '#room', 'sekrit');
+    fishManager.setKey(1, 1, 'bob', 'ours');
+    const c = (t: string, k = 'sekrit') => encryptFish(k, 'cbc', t);
+    expect(relay(`@time=x :bob!b@h PRIVMSG #room :${c('hi all')}`)).toBe(
+      '@time=x :bob!b@h PRIVMSG #room :hi all',
+    );
+    expect(relay(`:bob!b@h PRIVMSG alice :${c('psst', 'ours')}`)).toBe(
+      ':bob!b@h PRIVMSG alice :psst',
+    );
+    expect(relay(`:bob!b@h PRIVMSG #room :\u0001ACTION ${c('waves')}\u0001`)).toBe(
+      ':bob!b@h PRIVMSG #room :\u0001ACTION waves\u0001',
+    );
+    expect(relay(`:bob!b@h TOPIC #room :${c('the topic')}`)).toBe(
+      ':bob!b@h TOPIC #room :the topic',
+    );
+    expect(relay(`:irc.test 332 alice #room :${c('the topic')}`)).toBe(
+      ':irc.test 332 alice #room :the topic',
+    );
+  });
+
+  it('is the line as it came, for everything else', () => {
+    fishManager.setKey(1, 1, '#room', 'sekrit');
+    for (const line of [
+      ':bob!b@h PRIVMSG #room :plain talk',
+      `:bob!b@h PRIVMSG #other :${encryptFish('sekrit', 'cbc', 'no key here')}`,
+      ':bob!b@h PRIVMSG #room :+OK not really',
+      ':bob!b@h JOIN #room',
+      ':irc.test 353 alice = #room :alice bob',
+    ]) {
+      expect(relay(line)).toBe(line);
+    }
+  });
+
+  it('is nothing, for the key exchange Lurker answers itself', () => {
+    const init = fishManager.beginKeyx(2, 2, 'alice');
+    expect(relay(`:bob!b@h NOTICE alice :${init}`)).toBeNull();
+    expect(relay(`:bob!b@h NOTICE #room :${init}`)).toBe(`:bob!b@h NOTICE #room :${init}`);
   });
 });
