@@ -1,0 +1,147 @@
+// @vitest-environment happy-dom
+// Copyright (c) 2026 Brad Root
+// SPDX-License-Identifier: MPL-2.0
+
+// What re-renders when the message list changes (#1639). A row is a
+// component (MessageRow) so that a line arriving draws its own row: the
+// list's render grew with the length of the buffer, and was paid for every
+// line.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createPinia, setActivePinia } from 'pinia';
+import { createApp, nextTick, type App } from 'vue';
+import MessageList from './MessageList.vue';
+import { useBuffersStore } from '../stores/buffers.js';
+import { useNetworksStore } from '../stores/networks.js';
+import { useSettingsStore } from '../stores/settings.js';
+import { useRelayBotsStore } from '../stores/relayBots.js';
+
+vi.mock('../composables/useSocket.js', () => ({
+  socketSend: vi.fn<() => boolean>(() => true),
+  socketSendWithAck: vi.fn<() => null>(() => null),
+  onSocketOpen: vi.fn<() => () => void>(() => () => {}),
+}));
+
+function line(id: number, nick: string, text: string, extra: Record<string, unknown> = {}) {
+  return {
+    id,
+    networkId: 1,
+    bufferId: 9,
+    target: '#chan',
+    type: 'message',
+    nick,
+    text,
+    // A minute apart: no row is the continuation of the one above it.
+    time: new Date(Date.UTC(2026, 9, 8, 12, id, 0)).toISOString(),
+    ...extra,
+  };
+}
+
+let app: App | null = null;
+let host: HTMLElement | null = null;
+// The id of each message row that re-rendered since the last look, and the
+// list itself by name.
+let updated: (number | string)[] = [];
+
+const settle = async () => {
+  await nextTick();
+  await nextTick();
+  const seen = updated;
+  updated = [];
+  return seen;
+};
+
+describe('MessageList: what a change re-renders', () => {
+  beforeEach(async () => {
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const networks = useNetworksStore();
+    networks.networks = [{ id: 1, name: 'testnet' }] as never;
+    networks.states = { 1: { nick: 'me', state: 'connected', peerPresence: {} } } as never;
+    useRelayBotsStore().applyUpdate(1, 'bridge', true, '');
+    const b = useBuffersStore().ensure(1, '#chan', 9);
+    b.messages = [
+      line(1, 'alice', 'one'),
+      line(2, 'bob', 'two'),
+      // A relayed line and a reply: both are drawn from a copy of the row.
+      line(3, 'bridge', '[irc] <carol> three'),
+      line(4, 'bob', 'alice: four', {
+        replyTo: {
+          msgid: 'parent',
+          parent: {
+            id: 1,
+            nick: 'alice',
+            type: 'message',
+            text: 'one',
+            userhost: null,
+            self: false,
+          },
+        },
+      }),
+      line(5, 'alice', 'five'),
+    ] as never;
+    b.members = [
+      { nick: 'alice', modes: [], away: false },
+      { nick: 'bob', modes: [], away: false },
+    ] as never;
+    b.joined = true;
+    b.hasMoreOlder = false;
+    b.lastReadId = 999;
+    networks.activeKey = '1::#chan';
+    // Mounted by Vue itself: under @vue/test-utils a component given a slot
+    // draws again whenever its parent does, which is the thing counted here.
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    app = createApp(MessageList);
+    app.use(pinia);
+    app.mixin({
+      updated(this: { $options: { __name?: string }; $props: { row?: { m?: { id?: number } } } }) {
+        const name = this.$options.__name;
+        if (name === 'MessageRow') updated.push(this.$props.row?.m?.id ?? '?');
+        else if (name === 'MessageList') updated.push('list');
+      },
+    });
+    app.mount(host);
+    await settle();
+  });
+  afterEach(() => {
+    app?.unmount();
+    host?.remove();
+    app = null;
+  });
+
+  const rowText = (id: number) => host!.querySelector(`[data-msg-id="${id}"]`)!.textContent;
+
+  it('draws a line that arrives and none of the rows above it', async () => {
+    useBuffersStore().pushMessage(line(6, 'carol', 'six') as never);
+    const seen = await settle();
+    expect(rowText(6)).toContain('six');
+    expect(seen.filter((id) => id !== 'list')).toEqual([]);
+  });
+
+  it('draws again only the row whose message changed', async () => {
+    const b = useBuffersStore().byKey('1::#chan')!;
+    b.messages[1].text = 'two, edited';
+    const seen = await settle();
+    expect(rowText(2)).toContain('two, edited');
+    expect(seen.filter((id) => id !== 'list')).toEqual([2]);
+  });
+
+  it('draws every row again when a setting they read changes', async () => {
+    const before = host!.querySelector('[data-msg-id="1"] .time')!.textContent;
+    useSettingsStore().values['look.buffer.time_format'] = '%H:%M:%S';
+    const seen = await settle();
+    expect(host!.querySelector('[data-msg-id="1"] .time')!.textContent).not.toBe(before);
+    expect(seen.filter((id) => id !== 'list').toSorted()).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  it('draws a row again when a member it names changes rank', async () => {
+    useSettingsStore().values['look.nick.show_mode_prefix'] = true;
+    await settle();
+    const b = useBuffersStore().byKey('1::#chan')!;
+    (b.members as { nick: string; modes: string[] }[])[1].modes = ['o'];
+    const seen = await settle();
+    expect(seen).toContain(2);
+    expect(seen).not.toContain(1);
+  });
+});

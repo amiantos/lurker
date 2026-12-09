@@ -28,42 +28,51 @@
     <p v-if="initialLoading" class="notice empty">Loading messages…</p>
     <p v-else-if="!messages.length" class="notice empty">No messages yet.</p>
     <p v-else-if="!renderRows.length" class="notice empty">No messages to show.</p>
-    <template v-for="row in renderRows" :key="row.key">
-      <div v-if="row.divider === 'unread'" :ref="setUnreadDividerEl" class="notice unread-divider">
+    <!-- A message row is a MessageRow, with a render of its own (#1639), and
+         nothing inside one may name `entry`: see that component.
+         ⚠ No comment between the branches of the chain below. Vue's dev build
+         keeps it, wraps the branch after it in a fragment it will not
+         optimise, and every row then draws again whenever the list does. -->
+    <template v-for="entry in renderRows" :key="entry.key">
+      <div
+        v-if="entry.divider === 'unread'"
+        :ref="setUnreadDividerEl"
+        class="notice unread-divider"
+      >
         <span class="notice-label">unread</span>
       </div>
-      <div v-else-if="row.divider === 'away'" class="notice presence-divider">
+      <div v-else-if="entry.divider === 'away'" class="notice presence-divider">
         <span class="notice-label"
-          >away<template v-if="row.awayMessage">: {{ row.awayMessage }}</template></span
+          >away<template v-if="entry.awayMessage">: {{ entry.awayMessage }}</template></span
         >
       </div>
-      <div v-else-if="row.divider === 'back'" class="notice presence-divider">
+      <div v-else-if="entry.divider === 'back'" class="notice presence-divider">
         <span class="notice-label"
-          >back (gone {{ formatDuration(row.awayAt ?? '', row.backAt ?? '') }})</span
+          >back (gone {{ formatDuration(entry.awayAt ?? '', entry.backAt ?? '') }})</span
         >
       </div>
-      <div v-else-if="row.divider === 'date'" class="notice date-divider">
-        <span class="notice-label">{{ row.dateStr }}</span>
+      <div v-else-if="entry.divider === 'date'" class="notice date-divider">
+        <span class="notice-label">{{ entry.dateStr }}</span>
       </div>
-      <div v-else-if="row.divider === 'cleared'" class="notice cleared-divider">
+      <div v-else-if="entry.divider === 'cleared'" class="notice cleared-divider">
         <span class="notice-label"
-          >cleared {{ formatDateTime(row.clearedAt ?? '') }}
+          >cleared {{ formatDateTime(entry.clearedAt ?? '') }}
           <button type="button" class="cleared-undo" @click="onUnclearClick">
             Show earlier messages
           </button></span
         >
       </div>
       <div
-        v-else-if="row.consolidation"
+        v-else-if="entry.consolidation"
         class="line type-cons"
-        :class="{ 'cont-time': row.continuationTime }"
-        :data-cons-first-id="row.firstId ?? null"
-        :data-cons-last-id="row.lastId ?? null"
+        :class="{ 'cont-time': entry.continuationTime }"
+        :data-cons-first-id="entry.firstId ?? null"
+        :data-cons-last-id="entry.lastId ?? null"
       >
-        <span class="time">{{ row.continuationTime ? '' : time(row.time) }}</span>
+        <span class="time">{{ entry.continuationTime ? '' : time(entry.time) }}</span>
         <span class="prefix p-cons">--</span>
         <span class="body meta-body">
-          <template v-for="(g, gi) in row.groups" :key="gi"
+          <template v-for="(g, gi) in entry.groups" :key="gi"
             ><template v-if="gi > 0">; </template
             ><template v-for="(item, ii) in g.visible" :key="ii"
               ><template v-if="ii > 0">{{
@@ -100,46 +109,46 @@
           ><button
             type="button"
             class="cons-toggle"
-            :aria-expanded="!!row.expanded"
+            :aria-expanded="!!entry.expanded"
             aria-label="Each event"
-            :title="row.expanded ? 'Hide each event' : 'Show each event'"
-            @click="toggleRun(row, $event)"
+            :title="entry.expanded ? 'Hide each event' : 'Show each event'"
+            @click="toggleRun(entry, $event)"
           >
             <component
-              :is="row.expanded ? ChevronDownIcon : ChevronRightIcon"
+              :is="entry.expanded ? ChevronDownIcon : ChevronRightIcon"
               aria-hidden="true"
             /></button
           ><!-- Compact: the time follows the text, as on every compact row. --><span
-            v-if="compactMode && !row.continuationTime"
+            v-if="compactMode && !entry.continuationTime"
             class="time trailing"
-            >{{ time(row.time) }}</span
+            >{{ time(entry.time) }}</span
           >
         </span>
       </div>
-      <div
-        v-else
-        class="line"
-        :class="rowClass(row)"
-        :data-msg-id="row.m?.id ?? null"
-        @click="onMessageRowClick($event, row.m)"
-      >
-        <template v-if="compactHead(row.m)">
-          <!-- The author's avatar (#607), in the gutter every row reserves
+      <MessageRow v-else v-slot="{ row }" :row="entry">
+        <div
+          class="line"
+          :class="rowClass(row)"
+          :data-msg-id="row.m?.id ?? null"
+          @click="onMessageRowClick($event, row.m)"
+        >
+          <template v-if="compactHead(row.m)">
+            <!-- The author's avatar (#607), in the gutter every row reserves
                while avatars are on; only the run's first row draws one. A
                notice's or the server's is a placeholder (a megaphone, a
                server) with no menu: see NickAvatar. -->
-          <NickAvatar
-            v-if="showAvatars && !row.continuationAuthor"
-            class="avatar"
-            :nick="headAuthor(row.m)"
-            :network-id="buffer?.networkId ?? null"
-            :self="row.m?.self"
-            :plain="!!row.m?.relayBot"
-            :mark="avatarMark(row.m)"
-            :interactive="nickHead(row.m)"
-            @click="onAvatarClick($event, row.m)"
-          />
-          <!-- Compact-mode headed rows (`headed`): who spoke and a timestamp
+            <NickAvatar
+              v-if="showAvatars && !row.continuationAuthor"
+              class="avatar"
+              :nick="headAuthor(row.m)"
+              :network-id="buffer?.networkId ?? null"
+              :self="row.m?.self"
+              :plain="!!row.m?.relayBot"
+              :mark="avatarMark(row.m)"
+              :interactive="nickHead(row.m)"
+              @click="onAvatarClick($event, row.m)"
+            />
+            <!-- Compact-mode headed rows (`headed`): who spoke and a timestamp
              on a head line above the body. The head is omitted entirely on
              author continuations so a run of same-author lines reads as one
              block under one time; continuation rows show no time. A nick's
@@ -152,96 +161,98 @@
              (the server's hostname, Lurker's own `lurker` and `DCC` status
              lines), and a display-name or avatar lookup on one would dress a
              status line as whoever holds that nick. -->
-          <div v-if="!row.continuationAuthor" class="head">
-            <span
-              class="prefix"
-              :class="prefixClass(row.m)"
-              :style="nickHead(row.m) ? null : headStyle(row.m)"
-              ><NickRef
-                v-if="nickHead(row.m)"
-                :nick="row.m?.nick ?? ''"
-                :modes="authorModes(row.m)"
-                :show-prefix="showModePrefix"
-                :prefix="memberPrefix"
-                :plain="!!row.m?.relayBot"
-                interactive
-                @click.stop.prevent="onNickMenu($event, row.m?.nick, row.m)"
-              /><template v-else>{{ headCaption(row.m) }}</template></span
-            >
-            <!-- Where the relayed speaker is from, beside the name it qualifies
-                 (as the iOS app places it), muted and unbracketed; the bot
-                 itself is the tooltip. -->
-            <span
-              v-if="row.m?.relaySource"
-              class="relay-source"
-              :title="'Relayed via ' + row.m.relayBot"
-              >{{ row.m.relaySource }}</span
-            >
-            <span class="time" :title="timeTitle(row.m)">{{ time(row.m?.time) }}</span>
-          </div>
-        </template>
-        <template v-else>
-          <span class="time" :title="timeTitle(row.m)">{{
-            row.continuationTime ? '' : time(row.m?.time)
-          }}</span>
-          <span
-            class="prefix"
-            :class="prefixClass(row.m)"
-            :style="row.continuationAuthor || row.m?.type === 'message' ? null : prefixStyle(row.m)"
-            ><!-- The cell's text in a box of its own, so a maximum nick column
-                 (#1405) can cut it short. The `+` after it is the mark that
-                 says so: a character of its own, shown on the cells that
-                 were cut, in the last of the characters they are allowed. --><span
-              class="prefix-text"
-              ><template v-if="row.m?.type === 'message' && !row.continuationAuthor"
+            <div v-if="!row.continuationAuthor" class="head">
+              <span
+                class="prefix"
+                :class="prefixClass(row.m)"
+                :style="nickHead(row.m) ? null : headStyle(row.m)"
                 ><NickRef
+                  v-if="nickHead(row.m)"
                   :nick="row.m?.nick ?? ''"
                   :modes="authorModes(row.m)"
                   :show-prefix="showModePrefix"
                   :prefix="memberPrefix"
                   :plain="!!row.m?.relayBot"
                   interactive
-                  @click.stop.prevent="onNickMenu($event, row.m?.nick, row.m)" /></template
-              ><template v-else>{{
-                row.continuationAuthor ? '' : prefixText(row.m)
-              }}</template></span
-            ><span v-if="nickColumnMax > 0" class="prefix-more" aria-hidden="true">+</span></span
-          >
-        </template>
-        <!-- One body for both layouts: the per-type chain below is the only
+                  @click.stop.prevent="onNickMenu($event, row.m?.nick, row.m)"
+                /><template v-else>{{ headCaption(row.m) }}</template></span
+              >
+              <!-- Where the relayed speaker is from, beside the name it qualifies
+                 (as the iOS app places it), muted and unbracketed; the bot
+                 itself is the tooltip. -->
+              <span
+                v-if="row.m?.relaySource"
+                class="relay-source"
+                :title="'Relayed via ' + row.m.relayBot"
+                >{{ row.m.relaySource }}</span
+              >
+              <span class="time" :title="timeTitle(row.m)">{{ time(row.m?.time) }}</span>
+            </div>
+          </template>
+          <template v-else>
+            <span class="time" :title="timeTitle(row.m)">{{
+              row.continuationTime ? '' : time(row.m?.time)
+            }}</span>
+            <span
+              class="prefix"
+              :class="prefixClass(row.m)"
+              :style="
+                row.continuationAuthor || row.m?.type === 'message' ? null : prefixStyle(row.m)
+              "
+              ><!-- The cell's text in a box of its own, so a maximum nick column
+                 (#1405) can cut it short. The `+` after it is the mark that
+                 says so: a character of its own, shown on the cells that
+                 were cut, in the last of the characters they are allowed. --><span
+                class="prefix-text"
+                ><template v-if="row.m?.type === 'message' && !row.continuationAuthor"
+                  ><NickRef
+                    :nick="row.m?.nick ?? ''"
+                    :modes="authorModes(row.m)"
+                    :show-prefix="showModePrefix"
+                    :prefix="memberPrefix"
+                    :plain="!!row.m?.relayBot"
+                    interactive
+                    @click.stop.prevent="onNickMenu($event, row.m?.nick, row.m)" /></template
+                ><template v-else>{{
+                  row.continuationAuthor ? '' : prefixText(row.m)
+                }}</template></span
+              ><span v-if="nickColumnMax > 0" class="prefix-more" aria-hidden="true">+</span></span
+            >
+          </template>
+          <!-- One body for both layouts: the per-type chain below is the only
              copy, so a compact head sits over exactly what the standard
              prefix sits beside. -->
-        <span class="body" :class="bodyClass(row.m)">
-          <!-- IRCv3 reply (#993): the line this one answers, as the body's first
+          <span class="body" :class="bodyClass(row.m)">
+            <!-- IRCv3 reply (#993): the line this one answers, as the body's first
                  line — part of the message, so it doesn't break the author's run. -->
-          <ReplyQuote
-            v-if="row.m?.replyTo && !row.replyContinued"
-            :parent="row.replyParent ?? null"
-            :network-id="buffer?.networkId ?? null"
-            @jump="onReplyContextClick"
-          />
-          <!-- A line sent to a rank of the channel alone (STATUSMSG, #1408). On
+            <ReplyQuote
+              v-if="row.m?.replyTo && !row.replyContinued"
+              :parent="row.replyParent ?? null"
+              :network-id="buffer?.networkId ?? null"
+              @jump="onReplyContextClick"
+            />
+            <!-- A line sent to a rank of the channel alone (STATUSMSG, #1408). On
                  every line of a run: each says who could read it. -->
-          <span
-            v-if="row.m?.statusmsg"
-            class="status-to"
-            :title="statusAudience(row.m.statusmsg, memberPrefix)"
-            >{{ row.m.statusmsg }}{{ row.m.target }}</span
-          >
-          <!-- Sent to the user alone and shown in this channel
+            <span
+              v-if="row.m?.statusmsg"
+              class="status-to"
+              :title="statusAudience(row.m.statusmsg, memberPrefix)"
+              >{{ row.m.statusmsg }}{{ row.m.target }}</span
+            >
+            <!-- Sent to the user alone and shown in this channel
                  (+channel-context, #1614). -->
-          <span
-            v-if="row.m?.private"
-            class="status-to"
-            title="Sent to you privately. Nobody else in the channel saw it."
-            >(only visible to you)</span
-          >
-          <span
-            v-if="row.m?.relaySource && !row.continuationAuthor && !compactHead(row.m)"
-            class="relay-via"
-            :title="'Relayed via ' + row.m.relayBot"
-            >[{{ relayLabel(row.m) }}]</span
-          ><!-- ⚠⚠ FIRST in the chain, and RenderSegments is now the `v-else-if` behind it.
+            <span
+              v-if="row.m?.private"
+              class="status-to"
+              title="Sent to you privately. Nobody else in the channel saw it."
+              >(only visible to you)</span
+            >
+            <span
+              v-if="row.m?.relaySource && !row.continuationAuthor && !compactHead(row.m)"
+              class="relay-via"
+              :title="'Relayed via ' + row.m.relayBot"
+              >[{{ relayLabel(row.m) }}]</span
+            ><!-- ⚠⚠ FIRST in the chain, and RenderSegments is now the `v-else-if` behind it.
                  MessageBody is a strictly narrower case (message|action, previews live, text
                  that could hold a link) than `hasInlineText`, so the order is what makes the
                  two mutually exclusive — reversed, every previewable message would render its
@@ -249,157 +260,159 @@
                  note where MessageAttachments used to sit, a few branches down.
                  The one thing ahead of it: a deleted line's placeholder (#1013), which is
                  the whole body of a line that has no words left to preview. --><template
-            v-if="row.m?.redaction"
-            ><span class="deleted">{{
-              redactionLabel(row.m.redaction, row.m.relayBot ?? row.m.nick)
-            }}</span
-            ><!-- What it said (#1593), for the reader who asks: the chevron the
+              v-if="row.m?.redaction"
+              ><span class="deleted">{{
+                redactionLabel(row.m.redaction, row.m.relayBot ?? row.m.nick)
+              }}</span
+              ><!-- What it said (#1593), for the reader who asks: the chevron the
                  consolidated runs use. Only where the words were kept. --><button
-              v-if="row.m.redaction.text"
-              type="button"
-              class="cons-toggle"
-              :aria-expanded="row.m.revealedText != null"
-              aria-label="What it said"
-              :title="row.m.revealedText != null ? 'Hide what it said' : 'Show what it said'"
-              @click.stop="toggleDeleted(row.m, $event)"
+                v-if="row.m.redaction.text"
+                type="button"
+                class="cons-toggle"
+                :aria-expanded="row.m.revealedText != null"
+                aria-label="What it said"
+                :title="row.m.revealedText != null ? 'Hide what it said' : 'Show what it said'"
+                @click.stop="toggleDeleted(row.m, $event)"
+              >
+                <component
+                  :is="row.m.revealedText != null ? ChevronDownIcon : ChevronRightIcon"
+                  aria-hidden="true"
+                /></button></template
+            ><MessageBody
+              v-else-if="previewBody(row.m)"
+              :text="row.m?.text"
+              :segments="textSegments(row.m)"
+              :self-color="selfColor"
+              :network-id="buffer?.networkId ?? null"
+              interactive-nicks
+              :blockquotes="row.m?.type === 'message'"
+              @nick-click="onMentionMenu"
+              @measured="repinAfterPreviewGrowth(true)"
+            /><RenderSegments
+              v-else-if="hasInlineText(row.m)"
+              :segments="textSegments(row.m)"
+              :self-color="selfColor"
+              :network-id="buffer?.networkId ?? null"
+              interactive-nicks
+              :blockquotes="row.m?.type === 'message'"
+              @nick-click="onMentionMenu"
+            />
+            <template v-else-if="row.m?.type === 'join'"
+              ><NickRef
+                :nick="row.m.nick ?? ''"
+                interactive
+                @click.stop.prevent="onNickMenu($event, row.m?.nick, row.m)"
+              />{{ joinAccountSuffix(row.m) }}{{ eventHostSuffix(row.m) }} joined</template
             >
-              <component
-                :is="row.m.revealedText != null ? ChevronDownIcon : ChevronRightIcon"
-                aria-hidden="true"
-              /></button></template
-          ><MessageBody
-            v-else-if="previewBody(row.m)"
-            :text="row.m?.text"
-            :segments="textSegments(row.m)"
-            :self-color="selfColor"
-            :network-id="buffer?.networkId ?? null"
-            interactive-nicks
-            :blockquotes="row.m?.type === 'message'"
-            @nick-click="onMentionMenu"
-            @measured="repinAfterPreviewGrowth(true)"
-          /><RenderSegments
-            v-else-if="hasInlineText(row.m)"
-            :segments="textSegments(row.m)"
-            :self-color="selfColor"
-            :network-id="buffer?.networkId ?? null"
-            interactive-nicks
-            :blockquotes="row.m?.type === 'message'"
-            @nick-click="onMentionMenu"
-          />
-          <template v-else-if="row.m?.type === 'join'"
-            ><NickRef
-              :nick="row.m.nick ?? ''"
-              interactive
-              @click.stop.prevent="onNickMenu($event, row.m?.nick, row.m)"
-            />{{ joinAccountSuffix(row.m) }}{{ eventHostSuffix(row.m) }} joined</template
-          >
-          <template v-else-if="row.m?.type === 'part'"
-            ><NickRef
-              :nick="row.m.nick ?? ''"
-              interactive
-              @click.stop.prevent="onNickMenu($event, row.m?.nick, row.m)"
-            />{{ eventHostSuffix(row.m) }} left<template v-if="row.m.text">
-              (<LinkedText :text="row.m.text" />)</template
-            ></template
-          >
-          <template v-else-if="row.m?.type === 'quit'"
-            ><NickRef
-              :nick="row.m.nick ?? ''"
-              interactive
-              @click.stop.prevent="onNickMenu($event, row.m?.nick, row.m)"
-            />{{ eventHostSuffix(row.m) }} quit<template v-if="row.m.text">
-              (<LinkedText :text="row.m.text" />)</template
-            ></template
-          >
-          <template v-else-if="row.m?.type === 'chghost'"
-            ><NickRef
-              :nick="row.m.nick ?? ''"
-              interactive
-              @click.stop.prevent="onNickMenu($event, row.m?.nick, row.m)"
-            />{{ eventHostSuffix(row.m) }} changed host to {{ chghostMask(row.m) }}</template
-          >
-          <template v-else-if="row.m?.type === 'kick'"
-            ><NickRef
-              :nick="row.m.kicked ?? ''"
-              interactive
-              @click.stop.prevent="onNickMenu($event, row.m?.kicked)"
-            />
-            kicked by
-            <NickRef
-              :nick="row.m.nick ?? ''"
-              interactive
-              @click.stop.prevent="onNickMenu($event, row.m?.nick, row.m)"
-            /><template v-if="row.m.text"> (<LinkedText :text="row.m.text" />)</template></template
-          >
-          <template v-else-if="row.m?.type === 'invite'"
-            ><NickRef
-              :nick="row.m.nick ?? ''"
-              interactive
-              @click.stop.prevent="onNickMenu($event, row.m?.nick, row.m)" />
-            invited
-            <NickRef
-              :nick="row.m.invited ?? ''"
-              interactive
-              @click.stop.prevent="onNickMenu($event, row.m?.invited)"
-          /></template>
-          <template v-else-if="row.m?.type === 'nick'"
-            ><NickRef
-              :nick="row.m.nick ?? ''"
-              interactive
-              @click.stop.prevent="onNickMenu($event, row.m?.nick, row.m)"
-            />
-            is now
-            <NickRef
-              :nick="row.m.newNick ?? ''"
-              interactive
-              @click.stop.prevent="onNickMenu($event, row.m?.newNick, row.m)"
-            />{{ eventHostSuffix(row.m) }}</template
-          >
-          <template v-else-if="row.m?.type === 'mode'"
-            ><NickRef
-              :nick="row.m.nick ?? ''"
-              interactive
-              @click.stop.prevent="onNickMenu($event, row.m?.nick, row.m)"
-            /><template v-for="(seg, si) in describeMode(row.m.modes, row.m.text)" :key="si"
-              ><template v-if="seg.t === 'nick'"
-                ><NickRef
-                  :nick="seg.nick"
-                  interactive
-                  @click.stop.prevent="onNickMenu($event, seg.nick)" /></template
-              ><template v-else>{{ seg.text }}</template></template
-            ></template
-          >
-          <template v-else-if="row.m?.type === 'topic'"
-            >topic set by
-            <NickRef
-              :nick="row.m.nick ?? ''"
-              interactive
-              @click.stop.prevent="onNickMenu($event, row.m?.nick, row.m)" /><template
-              v-if="row.m.text"
-              >: <LinkedText :text="row.m.text" /></template
-          ></template>
-          <template
-            v-else-if="
-              row.m?.type === 'motd' ||
-              row.m?.type === 'system' ||
-              row.m?.type === 'e2e' ||
-              row.m?.type === 'ctcp' ||
-              row.m?.type === 'dcc'
-            "
-            ><LinkedText :text="row.m.text ?? ''"
-          /></template>
-          <template v-else-if="row.m?.type === 'error'"
-            ><LinkedText :text="row.m.text ?? ''"
-          /></template>
-          <!-- Compact: an unheaded row keeps its time by its text, where a head keeps
+            <template v-else-if="row.m?.type === 'part'"
+              ><NickRef
+                :nick="row.m.nick ?? ''"
+                interactive
+                @click.stop.prevent="onNickMenu($event, row.m?.nick, row.m)"
+              />{{ eventHostSuffix(row.m) }} left<template v-if="row.m.text">
+                (<LinkedText :text="row.m.text" />)</template
+              ></template
+            >
+            <template v-else-if="row.m?.type === 'quit'"
+              ><NickRef
+                :nick="row.m.nick ?? ''"
+                interactive
+                @click.stop.prevent="onNickMenu($event, row.m?.nick, row.m)"
+              />{{ eventHostSuffix(row.m) }} quit<template v-if="row.m.text">
+                (<LinkedText :text="row.m.text" />)</template
+              ></template
+            >
+            <template v-else-if="row.m?.type === 'chghost'"
+              ><NickRef
+                :nick="row.m.nick ?? ''"
+                interactive
+                @click.stop.prevent="onNickMenu($event, row.m?.nick, row.m)"
+              />{{ eventHostSuffix(row.m) }} changed host to {{ chghostMask(row.m) }}</template
+            >
+            <template v-else-if="row.m?.type === 'kick'"
+              ><NickRef
+                :nick="row.m.kicked ?? ''"
+                interactive
+                @click.stop.prevent="onNickMenu($event, row.m?.kicked)"
+              />
+              kicked by
+              <NickRef
+                :nick="row.m.nick ?? ''"
+                interactive
+                @click.stop.prevent="onNickMenu($event, row.m?.nick, row.m)"
+              /><template v-if="row.m.text">
+                (<LinkedText :text="row.m.text" />)</template
+              ></template
+            >
+            <template v-else-if="row.m?.type === 'invite'"
+              ><NickRef
+                :nick="row.m.nick ?? ''"
+                interactive
+                @click.stop.prevent="onNickMenu($event, row.m?.nick, row.m)" />
+              invited
+              <NickRef
+                :nick="row.m.invited ?? ''"
+                interactive
+                @click.stop.prevent="onNickMenu($event, row.m?.invited)"
+            /></template>
+            <template v-else-if="row.m?.type === 'nick'"
+              ><NickRef
+                :nick="row.m.nick ?? ''"
+                interactive
+                @click.stop.prevent="onNickMenu($event, row.m?.nick, row.m)"
+              />
+              is now
+              <NickRef
+                :nick="row.m.newNick ?? ''"
+                interactive
+                @click.stop.prevent="onNickMenu($event, row.m?.newNick, row.m)"
+              />{{ eventHostSuffix(row.m) }}</template
+            >
+            <template v-else-if="row.m?.type === 'mode'"
+              ><NickRef
+                :nick="row.m.nick ?? ''"
+                interactive
+                @click.stop.prevent="onNickMenu($event, row.m?.nick, row.m)"
+              /><template v-for="(seg, si) in describeMode(row.m.modes, row.m.text)" :key="si"
+                ><template v-if="seg.t === 'nick'"
+                  ><NickRef
+                    :nick="seg.nick"
+                    interactive
+                    @click.stop.prevent="onNickMenu($event, seg.nick)" /></template
+                ><template v-else>{{ seg.text }}</template></template
+              ></template
+            >
+            <template v-else-if="row.m?.type === 'topic'"
+              >topic set by
+              <NickRef
+                :nick="row.m.nick ?? ''"
+                interactive
+                @click.stop.prevent="onNickMenu($event, row.m?.nick, row.m)" /><template
+                v-if="row.m.text"
+                >: <LinkedText :text="row.m.text" /></template
+            ></template>
+            <template
+              v-else-if="
+                row.m?.type === 'motd' ||
+                row.m?.type === 'system' ||
+                row.m?.type === 'e2e' ||
+                row.m?.type === 'ctcp' ||
+                row.m?.type === 'dcc'
+              "
+              ><LinkedText :text="row.m.text ?? ''"
+            /></template>
+            <template v-else-if="row.m?.type === 'error'"
+              ><LinkedText :text="row.m.text ?? ''"
+            /></template>
+            <!-- Compact: an unheaded row keeps its time by its text, where a head keeps
                  it by the caption — nothing sits at the right edge. After the chain's last
                  branch (see the note below), so it starts a chain of its own. --><span
-            v-if="compactMode && !compactHead(row.m) && !row.continuationTime"
-            class="time trailing"
-            :title="timeTitle(row.m)"
-            >{{ time(row.m?.time) }}</span
-          >
-          <!-- ⚠ Attachments used to be mounted HERE, outside the chain, and the reason is
+              v-if="compactMode && !compactHead(row.m) && !row.continuationTime"
+              class="time trailing"
+              :title="timeTitle(row.m)"
+              >{{ time(row.m?.time) }}</span
+            >
+            <!-- ⚠ Attachments used to be mounted HERE, outside the chain, and the reason is
                  worth keeping: a `v-if` sitting between RenderSegments and the first
                  `v-else-if` re-parents the ENTIRE event chain (join/part/quit/kick/…) onto
                  that element's condition instead of `hasInlineText`. The output stayed
@@ -409,53 +422,54 @@
                  every event row from an edit site giving no hint the two were connected.
                  They now render inside MessageBody, which IS the chain's first branch, so the
                  hazard is gone rather than avoided. -->
-          <!-- After the chain's LAST branch, so it starts a chain of its own and
+            <!-- After the chain's LAST branch, so it starts a chain of its own and
                  re-parents nothing (see the note above). A deleted line's
                  reactions came down with it (#1013). --><ReactionRow
-            v-if="row.m && reactable(row.m) && !row.m.redaction"
-            :message="row.m"
-            :interactive="row.m.type !== 'notice' && !row.m.e2e"
-            @measured="repinAfterPreviewGrowth(true)"
-          /><!-- The thread this line started (#1225), with reply threads on: its
+              v-if="row.m && reactable(row.m) && !row.m.redaction"
+              :message="row.m"
+              :interactive="row.m.type !== 'notice' && !row.m.e2e"
+              @measured="repinAfterPreviewGrowth(true)"
+            /><!-- The thread this line started (#1225), with reply threads on: its
                  replies are kept out of the list above, and this is the way in.
                  --><ThreadChip
-            v-if="threadsHere && row.m?.thread && row.m.msgid"
-            :count="row.m.thread.replies"
-            :last-reply-time="row.m.thread.lastReplyTime"
-            :unread="threads.unreadFor(buffer?.id ?? -1, row.m.msgid)"
-            @open="openThreadAt(row.m)"
-          /><!-- A deleted line's words, opened (#1593). Last in the body, under
+              v-if="threadsHere && row.m?.thread && row.m.msgid"
+              :count="row.m.thread.replies"
+              :last-reply-time="row.m.thread.lastReplyTime"
+              :unread="threads.unreadFor(buffer?.id ?? -1, row.m.msgid)"
+              @open="openThreadAt(row.m)"
+            /><!-- A deleted line's words, opened (#1593). Last in the body, under
                  everything that sits beside the placeholder (the compact time, the
                  thread chip), and a chain of its own. --><span
-            v-if="row.m?.revealedText != null"
-            class="deleted-words"
-            ><RenderSegments
-              :segments="revealedSegments(row.m)"
-              :self-color="selfColor"
-              :network-id="buffer?.networkId ?? null"
-          /></span>
-        </span>
-        <div
-          v-if="hoverActions && eligibleForActions(row.m)"
-          class="row-actions"
-          role="group"
-          aria-label="Message actions"
-        >
-          <button
-            v-for="a in actionsFor(row.m)"
-            :key="a.key"
-            type="button"
-            class="row-action"
-            :class="{ active: a.active }"
-            :title="a.label"
-            :aria-label="a.label"
-            @click.stop="runAction(a.key, row.m)"
-            @contextmenu.stop.prevent
+              v-if="row.m?.revealedText != null"
+              class="deleted-words"
+              ><RenderSegments
+                :segments="revealedSegments(row.m)"
+                :self-color="selfColor"
+                :network-id="buffer?.networkId ?? null"
+            /></span>
+          </span>
+          <div
+            v-if="hoverActions && eligibleForActions(row.m)"
+            class="row-actions"
+            role="group"
+            aria-label="Message actions"
           >
-            <component :is="a.icon" />
-          </button>
+            <button
+              v-for="a in actionsFor(row.m)"
+              :key="a.key"
+              type="button"
+              class="row-action"
+              :class="{ active: a.active }"
+              :title="a.label"
+              :aria-label="a.label"
+              @click.stop="runAction(a.key, row.m)"
+              @contextmenu.stop.prevent
+            >
+              <component :is="a.icon" />
+            </button>
+          </div>
         </div>
-      </div>
+      </MessageRow>
     </template>
   </div>
   <IgnoreModal
@@ -520,6 +534,7 @@ import NickRef from './NickRef.vue';
 import NickAvatar from './NickAvatar.vue';
 import LinkedText from './LinkedText.vue';
 import RenderSegments from './RenderSegments.vue';
+import MessageRow from './MessageRow.vue';
 import MessageBody from './MessageBody.vue';
 import { previewRevision } from '../composables/useLinkPreview.js';
 import { usePreviewBody } from '../composables/usePreviewBody.js';
@@ -675,6 +690,8 @@ interface RenderRow {
   continuationTime?: boolean;
   // A NOHIGHLIGHT ignore rule matched — suppress the highlight tint (#301).
   nohilight?: boolean;
+  // The row whose action menu is open.
+  selected?: boolean;
   // A highlight rule matched — server stamp (m.matched) OR live client eval
   // (#349), so a freshly added rule tints scrollback without a reload.
   highlight?: boolean;
@@ -1183,7 +1200,7 @@ function time(iso: string | undefined): string {
   const t = formatTimestamp(iso ?? '', (tsFormat.value as string) ?? '');
   const dateFmt = compactDateFormat.value;
   if (!t || !dateFmt || !iso) return t;
-  if (formatDate(iso) === formatDate(new Date().toISOString())) return t;
+  if (formatDate(iso) === today.value) return t;
   return `${formatTimestamp(iso, dateFmt)} ${t}`;
 }
 
@@ -1219,7 +1236,7 @@ function rowClass(row: RenderRow) {
     highlight: !!row.highlight && !row.nohilight,
     'cont-author': !!row.continuationAuthor,
     'cont-time': !!row.continuationTime,
-    selected: m?.id != null && m.id === selectedMessageId.value,
+    selected: !!row.selected,
   };
 }
 
@@ -1680,7 +1697,21 @@ const awayState = computed((): AwayState | null => {
 // disappear without needing a new message to trigger renderRows.
 const PRESENCE_MARKER_TTL_MS = 30 * 60 * 1000;
 const now = ref(Date.now());
+// The day it is, for the rows that say theirs when it is another (`time`).
+// Reactive, since a row draws again only when something it read changes.
+const today = computed(() => formatDate(new Date(now.value).toISOString()));
 let nowTimer: ReturnType<typeof setInterval> | null = null;
+// The day turns on time, not up to a minute late: a line just after midnight
+// would be dated as another day's, and yesterday's as today's.
+let midnightTimer: ReturnType<typeof setTimeout> | null = null;
+function armMidnight() {
+  const next = new Date();
+  next.setHours(24, 0, 0, 50);
+  midnightTimer = setTimeout(() => {
+    now.value = Date.now();
+    armMidnight();
+  }, next.getTime() - Date.now());
+}
 
 // Striped row types — chat-shaped events that receive .line.alt zebra striping.
 // System events (join/part/quit/nick/mode/topic/etc.) are never striped, so
@@ -1692,6 +1723,24 @@ const STRIPED_TYPES = new Set(['message', 'action', 'notice']);
 // Keep transformed rows stable across appends, so their segment cache and child
 // props can be reused. Weak keys follow the lifetime of the stored message.
 const displayByMessage = new WeakMap<ChatMessage, ChatMessage>();
+
+// The message rows of the draw before, by key: see the end of renderRows.
+let rowsBefore = new Map<string | number, RenderRow>();
+function sameFields(a: object, b: object): boolean {
+  const keys = Object.keys(b);
+  return (
+    Object.keys(a).length === keys.length &&
+    keys.every((key) => (a as Record<string, unknown>)[key] === (b as Record<string, unknown>)[key])
+  );
+}
+// A reply's quoted line is made anew each pass when it is a relayed or a
+// deleted one (useReplyQuote), so it is the same by what it holds.
+function sameRow(a: RenderRow, b: RenderRow): boolean {
+  const { replyParent: quoteA, ...restA } = a;
+  const { replyParent: quoteB, ...restB } = b;
+  if (!sameFields(restA, restB)) return false;
+  return quoteA === quoteB || (!!quoteA && !!quoteB && sameFields(quoteA, quoteB));
+}
 
 // One-pass walk over messages to (a) decide which rows the smart filter
 // should hide and (b) tag rows with alt-row striping.
@@ -2091,6 +2140,21 @@ const renderRows = computed((): RenderRow[] => {
       formatTime: (iso) => time(iso),
     });
   }
+  // A row that came out as it did the draw before is that draw's own object,
+  // so its MessageRow has nothing new to draw (#1639).
+  const kept = new Map<string | number, RenderRow>();
+  // Read here and carried on its row: read by each row, opening a menu would
+  // draw every one of them.
+  const selectedId = selectedMessageId.value;
+  for (let i = 0; i < final.length; i++) {
+    const row = final[i];
+    if (!row.m) continue;
+    if (selectedId != null && row.m.id === selectedId) row.selected = true;
+    const before = rowsBefore.get(row.key);
+    if (before && sameRow(before, row)) final[i] = before;
+    kept.set(row.key, final[i]);
+  }
+  rowsBefore = kept;
   return final;
 });
 
@@ -3178,8 +3242,11 @@ onMounted(() => {
   nowTimer = setInterval(() => {
     now.value = Date.now();
   }, 60_000);
+  armMidnight();
   document.addEventListener('copy', onDocumentCopy);
   stopAttention = onAttentionChange((attended) => {
+    // A tab that slept through midnight wakes on the right day.
+    if (attended) now.value = Date.now();
     if (attended) void nextTick(checkUnreadOnReturn);
   });
 });
@@ -3199,6 +3266,7 @@ onBeforeUnmount(() => {
     unreadObserver = null;
   }
   clearUnreadExpiry();
+  if (midnightTimer) clearTimeout(midnightTimer);
   if (nowTimer) {
     clearInterval(nowTimer);
     nowTimer = null;
