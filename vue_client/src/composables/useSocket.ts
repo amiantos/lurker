@@ -1603,6 +1603,11 @@ function handleMessage(raw: string): void {
     useDataExportStore().apply(payload.job);
     return;
   }
+  if (payload.kind === 'log-export') {
+    // The same for a chat-log export (#1335), a job of its own.
+    useDataExportStore().applyLogs(payload.job);
+    return;
+  }
   if (payload.kind === 'upload-progress') {
     // The server narrating the half of an upload the browser can't see: the
     // pipeline, then the server→provider send (#545). The store drops frames whose

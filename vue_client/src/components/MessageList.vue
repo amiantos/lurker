@@ -578,6 +578,7 @@ import { setUnreadDividerShown } from '../lib/unreadDivider.js';
 import { expandedRuns, runKeys } from '../composables/expandedRuns.js';
 import { orderByTime } from '../lib/messageOrder.js';
 import { logLine, rowsInSelection, trimBlankEdges, type LogContext } from '../lib/copyLog.js';
+import { eventMark } from '../../../shared/logLine.js';
 import {
   ChevronDownIcon,
   ChevronRightIcon,
@@ -2403,39 +2404,15 @@ function prefixText(m: ChatMessage | undefined): string {
       return '*';
     case 'notice':
       return `-${m.nick ?? ''}-`;
-    case 'join':
-      return '-->';
-    case 'part':
-    case 'quit':
-    case 'kick':
-      return '<--';
-    case 'nick':
-    case 'mode':
-    case 'topic':
-    case 'motd':
-    case 'invite':
-    case 'chghost':
-      return '--';
     case 'system':
       // System-buffer log lines (#355). Tied to a network → that network's
       // current name; other app-level lines (away/back, server lifecycle,
       // node, …) → "System".
       return systemNetworkName(m) ?? 'System';
-    case 'e2e':
-      // RPE2E status echoes get their own tag (not the generic "System") so the
-      // user can tell encryption lines apart at a glance (#382).
-      return 'E2E';
-    case 'ctcp':
-      // CTCP request/reply/echo status lines get their own tag (#263).
-      return 'CTCP';
-    case 'dcc':
-      // What happened to a DCC transfer or the XDCC queue, kept in the peer's
-      // DM (#1085).
-      return 'DCC';
-    case 'error':
-      return '!!';
     default:
-      return '';
+      // Every other event's mark (`-->`, `--`, `!!`, the E2E / CTCP / DCC tags)
+      // is the one a text log writes too.
+      return eventMark(m.type);
   }
 }
 

@@ -210,6 +210,13 @@ import { parseXdccCommand } from '../lib/commands/xdcc.js';
 import { isXdccPlaceholder } from '../../../shared/xdcc.js';
 import { jitsiRoomUrl } from '../../../shared/jitsi.js';
 import { bufferPeer } from '../lib/commands/ping.js';
+import { parseExportScope, type ExportScope } from '../lib/commands/export.js';
+import {
+  downloadExport,
+  logExportSettled,
+  startLogExport,
+  type LogExportRequest,
+} from '../lib/logExport.js';
 import { parseRename } from '../lib/commands/rename.js';
 import {
   ownMetadataRefusal,
@@ -3273,6 +3280,60 @@ function localInfo(networkId: number | null, target: string, lineText: string): 
   });
 }
 
+// `/export` (#1335): ask the server for the logs, say so here, and hand the
+// zip to the browser when it is built. The build can take minutes on a large
+// history; it also waits in Settings › Data, which is where a tab that was
+// reloaded meanwhile finds it.
+async function exportLogs(
+  scope: ExportScope,
+  networkId: number | null,
+  target: string,
+): Promise<void> {
+  const say = (line: string) => localInfo(networkId, target, line);
+  let request: LogExportRequest;
+  if (scope === 'all') {
+    request = { scope };
+  } else if (!networkId) {
+    // The system buffer: no network, and not chat.
+    say('export: nothing to export here. /export all takes every network.');
+    return;
+  } else if (scope === 'network') {
+    request = { scope, networkId };
+  } else {
+    const buf = buffers.byKey(bufferKey(networkId, target)) as { id?: number } | null;
+    if (buf?.id == null) {
+      say('export: nothing to export in this buffer');
+      return;
+    }
+    request = { scope, bufferId: buf.id };
+  }
+  try {
+    const started = await startLogExport(request);
+    if ('empty' in started) {
+      say('export: nothing to export');
+      return;
+    }
+    if ('busy' in started) {
+      say(`export: still preparing ${started.busy.scopeLabel ?? 'another export'}`);
+      return;
+    }
+    const label = started.job.scopeLabel ?? 'logs';
+    say(`export: preparing ${label}…`);
+    const ended = await logExportSettled(started.job.id);
+    if (ended.id !== started.job.id) return;
+    if (ended.status === 'error') {
+      say(`export: failed: ${ended.error || 'unknown error'}`);
+      return;
+    }
+    say(
+      `export: ${label} ready (${formatBytes(ended.byteSize || 0)}), kept 7 days in Settings › Data`,
+    );
+    downloadExport(ended.id);
+  } catch (e) {
+    say(`export: ${(e as Error).message || 'could not start'}`);
+  }
+}
+
 // "*zzz*  [global]  NICKS  #chan  [except]" — the rule's dimensions, no index.
 // `global` tags rules that apply on every network (vs. this network's own).
 function summarizeIgnoreEntry(entry: IgnoreEntry, global = false): string {
@@ -5162,6 +5223,18 @@ function handleCommand(
         return sendOrToast({ type: 'unclear-buffer', networkId, target }, line);
       }
       return sendOrToast({ type: 'clear-buffer', networkId, target }, line);
+    }
+    case 'export': {
+      // /export           — this buffer's logs as text (#1335)
+      // /export network   — every buffer on this network
+      // /export all       — every network
+      const scope = parseExportScope(argLine);
+      if (!scope) {
+        localInfo(networkId, target, 'usage: /export [network|all]');
+        return true;
+      }
+      void exportLogs(scope, networkId, target);
+      return true;
     }
     case 'retention': {
       // /retention           — what's kept in THIS buffer, and why
