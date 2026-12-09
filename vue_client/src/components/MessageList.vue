@@ -761,17 +761,33 @@ const stickToBottom = ref(true);
 // (#1405), and while a buffer is open it only ever grows. A column that also
 // shrank would rewrap every line each time the widest nick's row left the
 // loaded window, and again when that nick next spoke. This is the widest the
-// column has been for this buffer, in px, handed back to the grid as its
+// column has been for this buffer, in px, handed back to the rows as its
 // floor (--nick-col-floor); 0 is no floor yet. Written to the element by
 // hand, not bound: a bound style would draw the whole list a second time for
 // every buffer opened, to add one property.
+//
+// The floors are also what lines the rows' columns up (#1639). Each row is a
+// grid of its own, its time and nick columns no narrower than the floors, and
+// the floors are the widest of each that any row has needed
+// (measureColumns). The rows were subgrids of the list once, and the list's
+// own tracks did this; Safari laid every row out again for each line added.
 let nickColumnFloor = 0;
-function setNickColumnFloor(px: number) {
-  nickColumnFloor = px;
+let timeColumnFloor = 0;
+function setColumnFloors(nickFloor: number, timeFloor: number) {
+  nickColumnFloor = nickFloor;
+  timeColumnFloor = timeFloor;
   const el = scroller.value;
   if (!el) return;
-  if (px > 0) el.style.setProperty('--nick-col-floor', `${px}px`);
-  else el.style.removeProperty('--nick-col-floor');
+  for (const [name, px] of [
+    ['--nick-col-floor', nickFloor],
+    ['--time-col-floor', timeFloor],
+  ] as const) {
+    if (px > 0) el.style.setProperty(name, `${px}px`);
+    else el.style.removeProperty(name);
+  }
+}
+function resetColumnFloors() {
+  if (nickColumnFloor !== 0 || timeColumnFloor !== 0) setColumnFloors(0, 0);
 }
 // The font the floor was measured in: pixels from another size mean nothing.
 let nickColumnFont = '';
@@ -814,26 +830,49 @@ function markClippedNicks() {
 }
 
 function afterDraw() {
-  measureNickColumn();
+  const raised = measureColumns();
   markClippedNicks();
+  return raised;
 }
 
-function measureNickColumn() {
+// Raise the floors to what the rows need. A row's time cell fills its
+// column, which is the floor or the time's own width, whichever is more; its
+// nick cell is as wide as its own text and sits at the column's end. So the
+// two boxes say what the row needs. Every row at every look: a cell can
+// change width in ways nothing here hears of (text zoom, a late font), and
+// once the list is laid out a box costs next to nothing to read. Every read
+// before the one write, so the pass costs one layout.
+// ⚠ The cells' boxes, not the row's resolved `grid-template-columns`: Firefox
+// takes about 2ms to answer that for each row, and a buffer has 500.
+function measureColumns() {
   const el = scroller.value;
-  if (!el || compactMode.value) return;
+  if (!el || compactMode.value) return false;
   const cs = getComputedStyle(el);
   const font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
   if (font !== nickColumnFont) {
     nickColumnFont = font;
-    // Drop the stale floor; the read below is of the column it leaves.
-    if (nickColumnFloor !== 0) setNickColumnFloor(0);
+    // Drop the stale floors; the reads below are of the columns they leave.
+    resetColumnFloors();
   }
-  // The grid's resolved tracks: time, nick, text. A phone's width has two
-  // and no floor to keep.
-  const tracks = (cs.gridTemplateColumns ?? '').split(' ');
-  if (tracks.length !== 3) return;
-  const width = parseFloat(tracks[1]);
-  if (Number.isFinite(width) && width > nickColumnFloor + 0.5) setNickColumnFloor(width);
+  let nickFloor = nickColumnFloor;
+  let timeFloor = timeColumnFloor;
+  for (const row of el.querySelectorAll(':scope > .line')) {
+    const timeCell = row.firstElementChild;
+    const nickCell = timeCell?.nextElementSibling;
+    if (!timeCell?.classList.contains('time') || !nickCell?.classList.contains('prefix')) continue;
+    // A list that is not laid out (its pane hidden) has no widths, and
+    // raises nothing.
+    const nickWidth = nickCell.getBoundingClientRect().width;
+    const timeWidth = timeCell.getBoundingClientRect().width;
+    if (timeWidth > timeFloor) timeFloor = timeWidth;
+    if (nickWidth > nickFloor) nickFloor = nickWidth;
+  }
+  // Any difference at all: the floors are all that lines the rows up.
+  if (nickFloor > nickColumnFloor || timeFloor > timeColumnFloor) {
+    setColumnFloors(nickFloor, timeFloor);
+    return true;
+  }
+  return false;
 }
 
 // A nick's cell can change width with no row drawn: a display name or a
@@ -845,15 +884,28 @@ function scheduleAfterDraw() {
   if (nickColumnFrame) return;
   nickColumnFrame = requestAnimationFrame(() => {
     nickColumnFrame = 0;
-    afterDraw();
+    // Wider columns rewrap the lines, and no draw is on its way to follow
+    // the bottom down as one does for a new line.
+    const el = scroller.value;
+    if (afterDraw() && el && stickToBottom.value) el.scrollTop = el.scrollHeight;
   });
+}
+// The floors are written to the list's own `style`: not news.
+function onListMutation(records: MutationRecord[]) {
+  if (records.some((r) => r.type !== 'attributes' || r.target !== scroller.value)) {
+    scheduleAfterDraw();
+  }
 }
 onMounted(() => {
   if (typeof MutationObserver === 'undefined' || !scroller.value) return;
-  nickColumnObserver = new MutationObserver(scheduleAfterDraw);
+  nickColumnObserver = new MutationObserver(onListMutation);
+  // `class` and `style` too: a name can turn bold or italic with its text
+  // unchanged.
   nickColumnObserver.observe(scroller.value, {
     childList: true,
     characterData: true,
+    attributes: true,
+    attributeFilter: ['class', 'style'],
     subtree: true,
   });
 });
@@ -1655,7 +1707,7 @@ const collapseTimestampsEnabled = computed(
 
 // look.message.layout: traditional / modern. Modern is `compact` in this
 // file's own names (its classes, this computed), from before the layouts were
-// renamed; the settings moved, the code did not. Compact swaps the 3-column subgrid
+// renamed; the settings moved, the code did not. Compact swaps the three-column rows
 // for a two-line stack (head: who + time, body below) on headed rows
 // (`headed`); actions and activity events stay single-line. A mobile-width
 // viewport is always compact: the grid does not fit a phone.
@@ -2126,7 +2178,7 @@ const renderRows = computed((): RenderRow[] => {
   // Per-row display collapsing (nick + timestamp dedupe). Runs over the same
   // row shape consolidateRows emits and tags rows in place — the template
   // checks row.continuationAuthor / row.continuationTime to render empty
-  // prefix/time cells (subgrid stays aligned).
+  // prefix/time cells (the columns stay aligned).
   if (effectiveCollapseAuthors.value || effectiveCollapseTimestamps.value) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     collapseDisplay(final as any, {
@@ -2173,11 +2225,17 @@ watch(
   () => void nextTick(afterDraw),
   { flush: 'post' },
 );
+// Another way of writing the time: the widest it has been was in the old one.
+// Flushed before the rows draw, so they are measured in the new one.
+watch(tsFormat, () => {
+  resetColumnFloors();
+  void nextTick(afterDraw);
+});
 // New limits: the widest the column has been was under the old ones.
 watch(
   () => [nickColumnMin.value, nickColumnMax.value],
   () => {
-    setNickColumnFloor(0);
+    resetColumnFloors();
     void nextTick(afterDraw);
   },
   { flush: 'post' },
@@ -3083,8 +3141,8 @@ watch(
 watch(
   () => networks.activeKey,
   async () => {
-    // Another buffer, another set of nicks: its column starts from nothing.
-    setNickColumnFloor(0);
+    // Another buffer, another set of nicks: its columns start from nothing.
+    resetColumnFloors();
     stickToBottom.value = true;
     unreadSeen = false;
     unreadExpired = false;
@@ -3200,6 +3258,8 @@ function onScrollerResize() {
   const el = scroller.value;
   if (!el) return;
   lastClientHeight = el.clientHeight;
+  // A list shown after being hidden had no widths to measure until now.
+  scheduleAfterDraw();
   if (!stickToBottom.value) return;
   el.scrollTop = el.scrollHeight;
 }
@@ -3413,8 +3473,9 @@ watch(
 
 <style scoped>
 /* WeeChat-style 3-column layout: time | nick | body, with column 2 sized to
-   the widest nick currently visible. Each .line is a subgrid row, so the
-   columns line up across every message in the pane.
+   the widest nick drawn. Each .line is a grid of its own with the same two
+   floors under its first columns (see .line), so the columns line up across
+   every message in the pane.
 
    Gaps come from per-cell padding (column-gap is 0) so we can put a thin
    vertical separator centered between the nick and body columns. */
@@ -3431,20 +3492,11 @@ watch(
      manually with a known-stable anchor (the OLD first message). */
   overflow-anchor: none;
   /* The side margin is each ROW's padding, not the list's, so a row's hover
-     and highlight backgrounds paint edge to edge (a subgrid row's padding is
-     taken up by the shared first and last tracks, so columns stay aligned). */
+     and highlight backgrounds paint edge to edge. */
   padding: var(--space-2) 0;
   display: grid;
-  /* The nick column fits the widest nick drawn (#1405), so the widest sits
-     one character from the time. --nick-col-floor is the widest it has been
-     while this buffer is open (measureNickColumn): it grows and never
-     shrinks, so lines are not rewrapped as nicks come and go.
-     --nick-col-min is the reader's own floor under it
-     (look.message.traditional.nick_column_min). */
-  grid-template-columns:
-    max-content
-    minmax(max(var(--nick-col-floor, 0px), var(--nick-col-min, 0px)), max-content)
-    minmax(0, 1fr);
+  /* One column: each row is a grid of its own (see .line). */
+  grid-template-columns: minmax(0, 1fr);
   grid-auto-rows: min-content;
   align-content: start;
   column-gap: 0;
@@ -3455,7 +3507,21 @@ watch(
 .line {
   display: grid;
   grid-column: 1 / -1;
-  grid-template-columns: subgrid;
+  /* time | nick | text. The nick column fits the widest nick drawn (#1405),
+     so the widest sits one character from the time. --nick-col-floor is the
+     widest it has been while this buffer is open (measureColumns): it grows
+     and never shrinks, so lines are not rewrapped as nicks come and go.
+     --nick-col-min is the reader's own floor under it
+     (look.message.traditional.nick_column_min). --time-col-floor is the
+     same for the time.
+     ⚠ Not `subgrid`, which is what this was: every row's columns line up
+     because every row has the same two floors, and a row wider than them
+     raises them. Safari lays every subgrid row out again for each row added
+     (#1639). */
+  grid-template-columns:
+    minmax(var(--time-col-floor, 0px), max-content)
+    minmax(max(var(--nick-col-floor, 0px), var(--nick-col-min, 0px)), max-content)
+    minmax(0, 1fr);
   align-items: baseline;
   position: relative;
   padding-inline: var(--space-6);
@@ -3848,8 +3914,11 @@ watch(
    its head-line layout, and the bare `.time { display: none }` would
    otherwise hide the time inside compact's head element. */
 @media (max-width: 768px) {
-  .message-list:not(.compact) {
-    grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  /* ⚠ Not reached today: at this width the list is always compact
+     (useViewport's isMobile is this same query). Kept as the fallback it
+     was. */
+  .message-list:not(.compact) .line {
+    grid-template-columns: minmax(min(var(--nick-col-floor, 0px), 40%), max-content) minmax(0, 1fr);
   }
   .message-list:not(.compact) .line,
   .message-list:not(.compact) > .notice {
@@ -3873,7 +3942,7 @@ watch(
    outer scroller and per-line layout change; the scroll/history machinery
    is untouched. */
 .message-list.compact {
-  /* Single content column — the 3-col subgrid alignment goes away. */
+  /* Single content column: the rows' three aligned columns go away. */
   grid-template-columns: minmax(0, 1fr);
   /* Density is the user's (#1186): useTheme writes these three from
      look.message.modern.* — the line height here, the group gap and the

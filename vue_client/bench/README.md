@@ -87,10 +87,26 @@ each preview has a JPEG of its own to decode.
   a line every 100ms as the traffic.
 
 Each cost has three rows. `script` is the change to `nextTick`. The list
-measures its nick column after it draws, which makes the browser lay the rows
-out inside that time, so `of-which-layout` is the part of `script` spent in
-those reads (one mean for the run) and `layout` is only what was still left
-to do after.
+measures its time and nick columns after it draws, which makes the browser
+lay the rows out inside that time, so `of-which-layout` is the part of
+`script` spent in those reads (one mean for the run) and `layout` is only
+what was still left to do after. The list looks at its columns once more a frame
+later, off this clock; the frame scenarios hold that.
+
+`layout=modern` and `avatars=1` pick the other layout, and
+`set=key:value|key:value` any other setting. `drop` and `inject` work as on
+the sidebar page. `?probe=layout` puts a copy of the last row in by hand and
+lays the list out, with no Vue in it: what the browser alone charges for one
+more row.
+
+`?static=1` draws the buffer and runs nothing, for a screenshot (`top=<px>`
+scrolls it there, `width=<px>` sizes the pane). To compare two builds of the
+list, build the page over the other copy:
+
+```sh
+git show main:vue_client/src/components/MessageList.vue > vue_client/src/components/MessageListOld.vue
+(cd vue_client && BENCH_MESSAGES=src/components/MessageListOld.vue npx vite build -c vite.bench.config.ts)
+```
 
 `hidden: true` in a report means the window left view during the run. Throw
 that run away.

@@ -13,18 +13,29 @@ export default defineConfig({
   root: fileURLToPath(new URL('./bench', import.meta.url)),
   base: './',
   plugins: [vue()],
-  // BENCH_LIST=<file> builds the page over another copy of the list (an older
-  // one, say), to compare two builds side by side.
-  resolve: process.env.BENCH_LIST
-    ? {
-        alias: [
-          {
-            find: '../src/components/BufferList.vue',
-            replacement: resolve(process.env.BENCH_LIST),
-          },
-        ],
-      }
-    : undefined,
+  // BENCH_LIST=<file> builds the sidebar page over another copy of the buffer
+  // list (an older one, say), to compare two builds side by side.
+  // BENCH_MESSAGES=<file> does the same for the message list.
+  resolve: {
+    alias: [
+      ...(process.env.BENCH_LIST
+        ? [
+            {
+              find: '../src/components/BufferList.vue',
+              replacement: resolve(process.env.BENCH_LIST),
+            },
+          ]
+        : []),
+      ...(process.env.BENCH_MESSAGES
+        ? [
+            {
+              find: '../src/components/MessageList.vue',
+              replacement: resolve(process.env.BENCH_MESSAGES),
+            },
+          ]
+        : []),
+    ],
+  },
   define: { APP_VERSION: JSON.stringify('bench') },
   build: {
     outDir: fileURLToPath(new URL('./bench-dist', import.meta.url)),

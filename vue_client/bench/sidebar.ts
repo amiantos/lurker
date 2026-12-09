@@ -20,7 +20,7 @@ import { useBuffersStore } from '../src/stores/buffers.js';
 import { usePinsStore } from '../src/stores/pins.js';
 import { useFavoritesStore } from '../src/stores/favorites.js';
 import { useCategoriesStore } from '../src/stores/categories.js';
-import { breath, costOf, frame, rand, sleep, stats } from './lib.js';
+import { breath, costOf, dropRules, frame, rand, sleep, stats } from './lib.js';
 import { flattenBufferOrder } from '../src/utils/bufferOrder.js';
 import { sidebarSectionOrder } from '../src/utils/sidebarSections.js';
 
@@ -122,35 +122,6 @@ function seed(): void {
 }
 
 // ---- variants -------------------------------------------------------------
-
-// Drop every style rule whose selector holds one of `needles`, to see what
-// those rules cost.
-function dropRules(needles: string[]): number {
-  let dropped = 0;
-  // Into @media and the like too: the build wraps every :hover rule in one.
-  const sweep = (owner: { cssRules: CSSRuleList; deleteRule(i: number): void }) => {
-    for (let i = owner.cssRules.length - 1; i >= 0; i--) {
-      const rule = owner.cssRules[i];
-      if (
-        rule instanceof CSSStyleRule &&
-        needles.some((needle) => rule.selectorText.includes(needle))
-      ) {
-        owner.deleteRule(i);
-        dropped++;
-      } else if (rule instanceof CSSGroupingRule) {
-        sweep(rule);
-      }
-    }
-  };
-  for (const sheet of document.styleSheets) {
-    try {
-      sweep(sheet);
-    } catch {
-      // A sheet from another origin can't be read.
-    }
-  }
-  return dropped;
-}
 
 // ---- scenarios ------------------------------------------------------------
 
