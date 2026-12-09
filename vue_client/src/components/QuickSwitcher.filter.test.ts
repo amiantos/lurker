@@ -141,6 +141,21 @@ describe('QuickSwitcher selection', () => {
 
   const selectedRow = (wrapper: VueWrapper) => wrapper.find('li.row.active .target').text();
 
+  it('keeps a visited system buffer below unread rows, with the read server rows', async () => {
+    // The page opens on the system buffer, so it is always a recent one.
+    useRecentBuffersStore().record(':system:');
+    useBuffersStore().buffers['1::#soju'].unread = 2;
+    const { wrapper } = await open('');
+    expect(wrapper.findAll('li.row .target').map((n) => n.text())).toEqual([
+      '#soju',
+      '[server]',
+      '[server]',
+      '[system]',
+      '#libreoffice',
+      '#senpai',
+    ]);
+  });
+
   it('opens the system buffer with no network id', async () => {
     const { input } = await open('system');
     await input.trigger('keydown', { key: 'Enter' });
