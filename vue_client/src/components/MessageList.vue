@@ -118,7 +118,7 @@
               :is="entry.expanded ? ChevronDownIcon : ChevronRightIcon"
               aria-hidden="true"
             /></button
-          ><!-- Compact: the time follows the text, as on every compact entry. --><span
+          ><!-- Compact: the time follows the text, as on every compact row. --><span
             v-if="compactMode && !entry.continuationTime"
             class="time trailing"
             >{{ time(entry.time) }}</span
@@ -690,6 +690,8 @@ interface RenderRow {
   continuationTime?: boolean;
   // A NOHIGHLIGHT ignore rule matched — suppress the highlight tint (#301).
   nohilight?: boolean;
+  // The row whose action menu is open.
+  selected?: boolean;
   // A highlight rule matched — server stamp (m.matched) OR live client eval
   // (#349), so a freshly added rule tints scrollback without a reload.
   highlight?: boolean;
@@ -1234,7 +1236,7 @@ function rowClass(row: RenderRow) {
     highlight: !!row.highlight && !row.nohilight,
     'cont-author': !!row.continuationAuthor,
     'cont-time': !!row.continuationTime,
-    selected: m?.id != null && m.id === selectedMessageId.value,
+    selected: !!row.selected,
   };
 }
 
@@ -1699,6 +1701,17 @@ const now = ref(Date.now());
 // Reactive, since a row draws again only when something it read changes.
 const today = computed(() => formatDate(new Date(now.value).toISOString()));
 let nowTimer: ReturnType<typeof setInterval> | null = null;
+// The day turns on time, not up to a minute late: a line just after midnight
+// would be dated as another day's, and yesterday's as today's.
+let midnightTimer: ReturnType<typeof setTimeout> | null = null;
+function armMidnight() {
+  const next = new Date();
+  next.setHours(24, 0, 0, 50);
+  midnightTimer = setTimeout(() => {
+    now.value = Date.now();
+    armMidnight();
+  }, next.getTime() - Date.now());
+}
 
 // Striped row types — chat-shaped events that receive .line.alt zebra striping.
 // System events (join/part/quit/nick/mode/topic/etc.) are never striped, so
@@ -1711,15 +1724,26 @@ const STRIPED_TYPES = new Set(['message', 'action', 'notice']);
 // props can be reused. Weak keys follow the lifetime of the stored message.
 const displayByMessage = new WeakMap<ChatMessage, ChatMessage>();
 
-// One-pass walk over messages to (a) decide which rows the smart filter
-// should hide and (b) tag rows with alt-row striping.
 // The message rows of the draw before, by key: see the end of renderRows.
 let rowsBefore = new Map<string | number, RenderRow>();
+function sameFields(a: object, b: object): boolean {
+  const keys = Object.keys(b);
+  return (
+    Object.keys(a).length === keys.length &&
+    keys.every((key) => (a as Record<string, unknown>)[key] === (b as Record<string, unknown>)[key])
+  );
+}
+// A reply's quoted line is made anew each pass when it is a relayed or a
+// deleted one (useReplyQuote), so it is the same by what it holds.
 function sameRow(a: RenderRow, b: RenderRow): boolean {
-  const keys = Object.keys(b) as (keyof RenderRow)[];
-  return Object.keys(a).length === keys.length && keys.every((key) => a[key] === b[key]);
+  const { replyParent: quoteA, ...restA } = a;
+  const { replyParent: quoteB, ...restB } = b;
+  if (!sameFields(restA, restB)) return false;
+  return quoteA === quoteB || (!!quoteA && !!quoteB && sameFields(quoteA, quoteB));
 }
 
+// One-pass walk over messages to (a) decide which rows the smart filter
+// should hide and (b) tag rows with alt-row striping.
 const renderRows = computed((): RenderRow[] => {
   const list = messages.value;
   const buf = buffer.value;
@@ -2119,9 +2143,13 @@ const renderRows = computed((): RenderRow[] => {
   // A row that came out as it did the draw before is that draw's own object,
   // so its MessageRow has nothing new to draw (#1639).
   const kept = new Map<string | number, RenderRow>();
+  // Read here and carried on its row: read by each row, opening a menu would
+  // draw every one of them.
+  const selectedId = selectedMessageId.value;
   for (let i = 0; i < final.length; i++) {
     const row = final[i];
     if (!row.m) continue;
+    if (selectedId != null && row.m.id === selectedId) row.selected = true;
     const before = rowsBefore.get(row.key);
     if (before && sameRow(before, row)) final[i] = before;
     kept.set(row.key, final[i]);
@@ -3214,8 +3242,11 @@ onMounted(() => {
   nowTimer = setInterval(() => {
     now.value = Date.now();
   }, 60_000);
+  armMidnight();
   document.addEventListener('copy', onDocumentCopy);
   stopAttention = onAttentionChange((attended) => {
+    // A tab that slept through midnight wakes on the right day.
+    if (attended) now.value = Date.now();
     if (attended) void nextTick(checkUnreadOnReturn);
   });
 });
@@ -3235,6 +3266,7 @@ onBeforeUnmount(() => {
     unreadObserver = null;
   }
   clearUnreadExpiry();
+  if (midnightTimer) clearTimeout(midnightTimer);
   if (nowTimer) {
     clearInterval(nowTimer);
     nowTimer = null;
