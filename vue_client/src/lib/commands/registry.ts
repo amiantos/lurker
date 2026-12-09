@@ -646,6 +646,17 @@ export const COMMANDS = [
     args: [arg('name', 'alias')],
     networkAgnostic: true,
   }),
+  cmd(['setkey'], 'App', 'set a FiSH (Blowfish) key: what you send there is encrypted', {
+    args: [opt('#chan|nick', 'word'), arg('key', 'word')],
+    notes: ['ecb:<key> for the older mode; +p before a line sends it in the clear'],
+  }),
+  cmd(['delkey'], 'App', 'remove a FiSH key', { args: [opt('#chan|nick', 'word')] }),
+  cmd(['showkey'], 'App', 'show a FiSH key (to this screen only)', {
+    args: [opt('#chan|nick', 'word')],
+  }),
+  cmd(['keyx'], 'App', 'exchange a FiSH key with someone (DH1080)', {
+    args: [opt('nick', 'nick')],
+  }),
   cmd(['e2e'], 'App', 'end-to-end encryption for a channel (experimental; /e2e help)', {
     usage: '/e2e <sub>',
     forms: [

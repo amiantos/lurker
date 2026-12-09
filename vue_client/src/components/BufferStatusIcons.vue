@@ -28,6 +28,7 @@ import { BadgeCheckIcon, BellOffIcon, BellRingIcon, LockIcon, type LucideIcon } 
 import { useBuffersStore, type Buffer } from '../stores/buffers.js';
 import { useChannelNotifyStore } from '../stores/channelNotify.js';
 import { useE2eChannelsStore } from '../stores/e2eChannels.js';
+import { useFishTargetsStore } from '../stores/fishTargets.js';
 import { useIgnoresStore } from '../stores/ignores.js';
 
 const props = defineProps<{ buf: Buffer }>();
@@ -35,6 +36,7 @@ const props = defineProps<{ buf: Buffer }>();
 const buffers = useBuffersStore();
 const channelNotify = useChannelNotifyStore();
 const e2eChannels = useE2eChannelsStore();
+const fishTargets = useFishTargetsStore();
 const ignores = useIgnoresStore();
 
 interface StatusItem {
@@ -53,6 +55,9 @@ const items = computed<StatusItem[]>(() => {
   }
   if (e2eChannels.isEnabled(networkId, target)) {
     out.push({ key: 'e2e', icon: LockIcon, label: 'End-to-end encrypted' });
+  }
+  if (fishTargets.hasKey(networkId, target)) {
+    out.push({ key: 'fish', icon: LockIcon, label: 'Encrypted with a FiSH key' });
   }
   if (channelNotify.notifyAlways(networkId, target)) {
     out.push({ key: 'notify', icon: BellRingIcon, label: 'Always notify' });

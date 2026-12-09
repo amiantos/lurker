@@ -252,6 +252,20 @@
               title="Sent to you privately. Nobody else in the channel saw it."
               >(only visible to you)</span
             >
+            <!-- FiSH (#1607): a line in the clear where there is a key, and one
+                 that could not be read with it. -->
+            <span
+              v-if="row.m?.fishPlain"
+              class="status-to"
+              title="This buffer has a FiSH key, and this line was not encrypted."
+              >(not encrypted)</span
+            >
+            <span
+              v-if="row.m?.fishFailed"
+              class="status-to"
+              title="Encrypted with FiSH, and cut short on the way. It can't be read."
+              >(could not decrypt)</span
+            >
             <span
               v-if="row.m?.relaySource && !row.continuationAuthor && !compactHead(row.m)"
               class="relay-via"
@@ -635,6 +649,11 @@ interface ChatMessage {
   statusmsg?: string;
   // Sent to the user alone and shown in a channel (+channel-context, #1614).
   private?: boolean;
+  // FiSH (#1607): read with the buffer's key; in the clear where there is a
+  // key; encrypted and unreadable (cut short).
+  fish?: boolean;
+  fishPlain?: boolean;
+  fishFailed?: boolean;
   // MODE rows: the message's change list, each entry carrying the class the
   // server stamped on it (`prefix` / `list` / `chan`). The browser never sees
   // ISUPPORT, so `kind` is the only way to tell op churn from a ban — see

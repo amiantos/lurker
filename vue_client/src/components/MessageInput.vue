@@ -211,6 +211,7 @@ import { isXdccPlaceholder } from '../../../shared/xdcc.js';
 import { jitsiRoomUrl } from '../../../shared/jitsi.js';
 import { bufferPeer } from '../lib/commands/ping.js';
 import { parseExportScope, type ExportScope } from '../lib/commands/export.js';
+import { parseFishCommand, withoutFishKey, type FishAction } from '../lib/commands/fish.js';
 import { isMergeable } from '../lib/mergeBuffers.js';
 import { useMergeBuffersStore } from '../stores/mergeBuffers.js';
 import {
@@ -2978,6 +2979,8 @@ function commitInput(
 ): void {
   // The reply it went out as rides with the entry: recalled, it's a reply again.
   const reply = opts.reply ?? null;
+  // History is stored and sent to every device: never with a FiSH key in it.
+  raw = withoutFishKey(raw);
   inputHistory.add(networkId, target, raw, reply);
   socketSend({
     type: 'input-history-add',
@@ -5033,6 +5036,33 @@ function handleCommand(
   if (verb === null) return sendRaw(networkId, target, line.slice(1), line);
 
   switch (verb) {
+    case 'setkey':
+    case 'delkey':
+    case 'showkey':
+    case 'keyx': {
+      // FiSH (#1607). The server holds the keys and answers in this buffer.
+      const here = networkId ? buffers.byKey(bufferKey(networkId, target)) : null;
+      const parsed = parseFishCommand(
+        cmd as FishAction,
+        argLine,
+        here && (here.kind === 'channel' || here.kind === 'dm') ? target : null,
+      );
+      if (!parsed.ok) {
+        localInfo(networkId, target, parsed.usage);
+        return true;
+      }
+      return sendOrToast(
+        {
+          type: 'fish',
+          action: parsed.action,
+          networkId,
+          target: parsed.target,
+          issuingTarget: target,
+          ...(parsed.key ? { key: parsed.key } : {}),
+        },
+        withoutFishKey(line),
+      );
+    }
     case 'e2e': {
       // RPE2E (#382). `export`/`import` move keyring material across the
       // client↔cell boundary, so they're handled here rather than via the

@@ -21,6 +21,34 @@ that speak the same protocol.
 
 - Exporting and importing your keys to use encrypted channels on another device.
 
+## FiSH (Blowfish) keys
+
+FiSH is the older shared-key encryption that mIRC, HexChat, irssi and WeeChat
+users already have keys for. Everyone in a channel sets the same key, and what
+they say there goes over the network as `+OK` followed by ciphertext.
+
+- `/setkey <key>` sets the key for the buffer you are in, and
+  `/setkey #channel <key>` or `/setkey nick <key>` for another. From then on
+  what you send there is encrypted, `/me`, notices and the topic included, and
+  what others send is shown decrypted. The buffer gets a lock.
+- `/delkey` removes it. `/showkey` shows it, on the screen you typed it on only.
+- `/keyx nick` agrees a key with one person without either of you typing one
+  (DH1080). If they start it, Lurker answers by itself and tells you.
+- Start a line with `+p ` to send that one line unencrypted.
+
+Two modes exist, and clients differ on which is the default. Lurker sends CBC
+and reads both. If someone on an older setup can't read you, set the key as
+`/setkey ecb:<key>`.
+
+A line marked **(not encrypted)** arrived in the clear in a buffer that has a
+key. One marked **(could not decrypt)** was cut short by the network on the
+way. A wrong key shows as garbled text: FiSH has no way to tell.
+
+Lurker does the encryption on your server, so your history, search and every
+device you use show the readable text. The keys are stored on the server too.
+FiSH keeps a conversation from being read by the IRC network and anyone
+watching it; it is not as strong as the end-to-end encryption above.
+
 ## See also
 
 - [The Interface](/guide/interface)
