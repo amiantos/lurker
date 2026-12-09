@@ -73,7 +73,8 @@ preview resolver itself, with pictures it draws, so nothing leaves it and
 each preview has a JPEG of its own to decode.
 
 - `mountMs`: opening a full buffer from nothing, five times.
-- `switch`: going from one full buffer to the other.
+- `switch`: going from one full buffer to the other, as a click does
+  (`buffers.activate`).
 - `append`: one line of text into a full buffer with the reader at the bottom.
   `append-scrolled-up` is the same from the middle of the history.
 - `burst-20`: twenty lines in one turn.
@@ -81,7 +82,7 @@ each preview has a JPEG of its own to decode.
   only). One landing per sample, from the answer being let go to the row
   drawn, so it holds the turns of the event loop the answer takes to arrive,
   and Safari and Firefox give it in whole milliseconds.
-- `prepend-50`: a page of fifty older lines.
+- `prepend-50`: a page of fifty older lines above a full buffer.
 - `idle`, `scroll`, `traffic`, `scroll-traffic`: the time between frames, with
   a line every 100ms as the traffic.
 

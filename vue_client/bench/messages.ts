@@ -60,13 +60,15 @@ document.addEventListener('visibilitychange', () => {
 // layout after it draws (its nick column measurement): the part of a change's
 // script time that is the browser laying the rows out.
 let styleMs = 0;
+// Only inside a timed window: the list looks again a frame later, off the clock.
+let onClock = false;
 const realComputedStyle = window.getComputedStyle.bind(window);
 window.getComputedStyle = (el: Element, pseudo?: string | null) =>
   new Proxy(realComputedStyle(el, pseudo), {
     get(target, key) {
       const t0 = performance.now();
       const value = Reflect.get(target, key);
-      styleMs += performance.now() - t0;
+      if (onClock) styleMs += performance.now() - t0;
       return typeof value === 'function' ? value.bind(target) : value;
     },
   });
@@ -154,8 +156,10 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   if (!url.includes('/api/')) return realFetch(input, init);
   if (!url.includes('/api/link-preview/resolve')) return new Response('{}', { status: 200 });
   const { urls } = JSON.parse(String(init?.body ?? '{}')) as { urls: string[] };
+  // The answer is made before it is held: making it is the server's work.
+  const answer = new Response(JSON.stringify({ previews: urls.map(previewFor) }), { status: 200 });
   if (hold) await new Promise<void>((r) => held.push(r));
-  return new Response(JSON.stringify({ previews: urls.map(previewFor) }), { status: 200 });
+  return answer;
 };
 
 // ---- seed -----------------------------------------------------------------
@@ -207,7 +211,7 @@ function line(target: string, kind: Kind = 'any'): Line {
     networkId: 1,
     target,
     nick,
-    userhost: `${nick}@host.example`,
+    userhost: `${nick}!~${nick}@host.example`,
     time: new Date(clock).toISOString(),
   };
   const roll = kind === 'any' ? next(100) : -1;
@@ -319,6 +323,9 @@ async function run(): Promise<void> {
     await settled();
     const start = performance.now();
     app.mount(host);
+    // The list goes to the bottom a tick after it mounts: that is on the clock.
+    await nextTick();
+    await nextTick();
     void host.offsetHeight;
     mounts.push(performance.now() - start);
     if (i < 4) app.unmount();
@@ -355,7 +362,17 @@ async function run(): Promise<void> {
     if (!wanted(name)) return;
     log(`running ${name}…`);
     styleMs = 0;
-    const c = await costOf(change, readLayout, shape);
+    const c = await costOf(
+      (i) => {
+        onClock = true;
+        return change(i);
+      },
+      () => {
+        onClock = false;
+        readLayout();
+      },
+      shape,
+    );
     // Of the script time: a mean alone, since it is summed over the run.
     const ops = (shape?.batches ?? 15) * (shape?.per ?? 20);
     scenarios[`${name}:of-which-layout(ms)`] = stats([styleMs / ops]);
@@ -373,14 +390,11 @@ async function run(): Promise<void> {
   };
 
   // Going from one full buffer to another: the list stays, its rows change.
-  await cost(
-    'switch',
-    (i) => {
-      networks.activeKey = i % 2 ? '1::#one' : '1::#two';
-    },
-    { batches: 20, per: 1 },
-  );
-  networks.activeKey = '1::#one';
+  await cost('switch', (i) => buffers.activate(1, i % 2 ? '#one' : '#two'), {
+    batches: 20,
+    per: 1,
+  });
+  buffers.activate(1, '#one');
   await nextTick();
   toBottom();
   await sleep(100);
@@ -421,11 +435,13 @@ async function run(): Promise<void> {
       while (!held.length) await sleep(10);
       const before = previewRevision.value;
       const style0 = styleMs;
+      onClock = true;
       const t0 = performance.now();
       release();
       while (previewRevision.value === before) await breath();
       await nextTick();
       const t1 = performance.now();
+      onClock = false;
       readLayout();
       script.push(t1 - t0);
       layout.push(performance.now() - t1);
@@ -441,49 +457,49 @@ async function run(): Promise<void> {
 
   // A page of 50 older lines arriving above what is held.
   if (wanted('prepend-50')) {
-    const hist = fill('#hist', 3, 100);
-    networks.activeKey = '1::#hist';
+    const hist = fill('#hist', 3, ROWS);
+    buffers.activate(1, '#hist');
     await nextTick();
     await settled();
-    scroller.scrollTop = 0;
-    await sleep(100);
     let older = Date.parse(String(hist.messages[0].time));
     log('running prepend-50…');
     const script: number[] = [];
     const layout: number[] = [];
     styleMs = 0;
-    let paging = 0;
     for (let i = 0; i < 16; i++) {
-      // Off the clock: back to a short buffer every eighth page, and the
-      // page's lines made.
-      if (i % 8 === 0 && i) {
-        hist.messages = hist.messages.slice(-100);
-        await nextTick();
-        readLayout();
-      }
+      // Off the clock: back to a full buffer with the reader at its top, and
+      // the page's lines made.
+      if (i) hist.messages = hist.messages.slice(-ROWS);
+      await nextTick();
+      scroller.scrollTop = 0;
+      readLayout();
+      await sleep(30);
       const keep = clock;
       older -= 50 * 60_000;
       clock = older;
       const page = Array.from({ length: 50 }, () => line('#hist'));
       clock = keep;
-      const style0 = styleMs;
+      onClock = true;
       const t0 = performance.now();
       primePreviews(texts(page), toggles);
       buffers.prependHistory(1, '#hist', page as never, true, undefined);
+      // The list puts the reader back on their row a tick after it draws.
+      await nextTick();
       await nextTick();
       const t1 = performance.now();
+      onClock = false;
       readLayout();
       script.push(t1 - t0);
       layout.push(performance.now() - t1);
-      paging += styleMs - style0;
       await breath();
     }
+    const paging = styleMs;
     scenarios['prepend-50:of-which-layout(ms)'] = stats([paging / 16]);
     scenarios['prepend-50:script(ms)'] = stats(script);
     scenarios['prepend-50:layout(ms)'] = stats(layout);
     log(`  script ${JSON.stringify(stats(script))}`);
     await settled();
-    networks.activeKey = '1::#one';
+    buffers.activate(1, '#one');
     await nextTick();
     toBottom();
     await sleep(150);
@@ -536,7 +552,7 @@ async function run(): Promise<void> {
     await sleep(150);
     const profiler = new Profiler({ sampleInterval: 1, maxBufferSize: 200000 });
     for (let i = 0; i < (what === 'switch' ? 30 : 300); i++) {
-      if (what === 'switch') networks.activeKey = i % 2 ? '1::#one' : '1::#two';
+      if (what === 'switch') buffers.activate(1, i % 2 ? '#one' : '#two');
       else push(what === 'append-any' ? 'any' : 'text');
       await nextTick();
       readLayout();
