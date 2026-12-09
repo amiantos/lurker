@@ -19,7 +19,7 @@ import { useBuffersStore } from '../src/stores/buffers.js';
 import { useSettingsStore } from '../src/stores/settings.js';
 import { useConfigStore } from '../src/stores/config.js';
 import { primePreviews, previewRevision } from '../src/composables/useLinkPreview.js';
-import { breath, costOf, frame, sleep, stats } from './lib.js';
+import { breath, costOf, dropRules, frame, sleep, stats } from './lib.js';
 
 const q = new URLSearchParams(location.search);
 const num = (name: string, fallback: number, min: number) => {
@@ -72,6 +72,15 @@ window.getComputedStyle = (el: Element, pseudo?: string | null) =>
       return typeof value === 'function' ? value.bind(target) : value;
     },
   });
+// The list measures its columns from its cells' boxes, which lays the rows out
+// just as a style read does.
+const realRect = Element.prototype.getBoundingClientRect;
+Element.prototype.getBoundingClientRect = function (this: Element) {
+  const t0 = performance.now();
+  const rect = realRect.call(this);
+  if (onClock) styleMs += performance.now() - t0;
+  return rect;
+};
 
 // ---- the server's side of previews ----------------------------------------
 
@@ -259,6 +268,24 @@ async function seed(): Promise<void> {
   useConfigStore().features.linkPreviews = PREVIEWS;
   settings.values['chat.inline_media.enabled'] = PREVIEWS;
   settings.values['chat.link_previews.enabled'] = PREVIEWS;
+  // ?layout=modern, ?avatars=1: the other ways the list draws its rows.
+  if (q.get('layout')) settings.values['look.message.layout'] = q.get('layout')!;
+  if (q.get('avatars')) settings.values['look.message.avatars'] = true;
+  report.layout = q.get('layout') ?? 'traditional';
+  // ?set=key:value|key:value: any other setting, a number or true/false
+  // read as one.
+  for (const pair of (q.get('set') ?? '').split('|').filter(Boolean)) {
+    const at = pair.indexOf(':');
+    const raw = pair.slice(at + 1);
+    settings.values[pair.slice(0, at)] =
+      raw === 'true'
+        ? true
+        : raw === 'false'
+          ? false
+          : raw !== '' && !Number.isNaN(Number(raw))
+            ? Number(raw)
+            : raw;
+  }
   settings.loaded = true;
   networks.networks = [{ id: 1, name: 'bench', collapsed: false }] as never;
   networks.states = {
@@ -308,6 +335,7 @@ async function run(): Promise<void> {
   started = true;
   await seed();
   const host = document.getElementById('chat')!;
+  if (q.get('width')) host.style.width = `${num('width', 900, 200)}px`;
   // Opening a full buffer from nothing, style and layout included. Five times
   // over, the last one kept mounted.
   const mounts: number[] = [];
@@ -353,6 +381,59 @@ async function run(): Promise<void> {
       log(`report failed: ${String(err)}`);
     }
   };
+  // ?static=1: the buffer drawn and nothing run, for a screenshot to compare
+  // one build of the list against another. ?top=<px> scrolls it there first.
+  if (q.get('static')) {
+    if (q.get('top')) scroller.scrollTop = Number(q.get('top'));
+    await sleep(200);
+    // No numbers on the page: two builds' screenshots are compared as files.
+    out.textContent = 'STATIC';
+    return;
+  }
+
+  // ?drop=a|b and ?inject=<css>, as on the sidebar page: to find the rule a
+  // cost comes from.
+  const drop = (q.get('drop') ?? '').split('|').filter(Boolean);
+  if (drop.length) {
+    report.drop = drop;
+    report.droppedRules = dropRules(drop);
+  }
+  const inject = q.get('inject');
+  if (inject) {
+    report.inject = inject;
+    document.head.appendChild(document.createElement('style')).textContent = inject;
+  }
+  if (drop.length || inject) await sleep(300);
+
+  // ?probe=layout: a row put in by hand and the list laid out, with no Vue in
+  // it. What the browser alone charges for one more row.
+  if (q.get('probe') === 'layout') {
+    const last = scroller.querySelector('.line:last-of-type') as HTMLElement;
+    const style = getComputedStyle(scroller);
+    const lay = () => {
+      void style.gridTemplateColumns;
+      void scroller.scrollHeight;
+    };
+    const samples: number[] = [];
+    for (let batch = 0; batch < 15; batch++) {
+      let total = 0;
+      for (let i = 0; i < 10; i++) {
+        const row = last.cloneNode(true) as HTMLElement;
+        lay();
+        const t0 = performance.now();
+        scroller.appendChild(row);
+        lay();
+        total += performance.now() - t0;
+        row.remove();
+      }
+      samples.push(total / 10);
+      await breath();
+    }
+    scenarios['raw-append:layout(ms)'] = stats(samples);
+    log(`raw-append ${JSON.stringify(stats(samples))}`);
+    return finish();
+  }
+
   const wanted = (name: string) => !ONLY.length || ONLY.includes(name);
   const cost = async (
     name: string,

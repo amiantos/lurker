@@ -69,3 +69,32 @@ export async function costOf(
   }
   return { render, layout };
 }
+
+// Drop every style rule whose selector holds one of `needles`, to see what
+// those rules cost.
+export function dropRules(needles: string[]): number {
+  let dropped = 0;
+  // Into @media and the like too: the build wraps every :hover rule in one.
+  const sweep = (owner: { cssRules: CSSRuleList; deleteRule(i: number): void }) => {
+    for (let i = owner.cssRules.length - 1; i >= 0; i--) {
+      const rule = owner.cssRules[i];
+      if (
+        rule instanceof CSSStyleRule &&
+        needles.some((needle) => rule.selectorText.includes(needle))
+      ) {
+        owner.deleteRule(i);
+        dropped++;
+      } else if (rule instanceof CSSGroupingRule) {
+        sweep(rule);
+      }
+    }
+  };
+  for (const sheet of document.styleSheets) {
+    try {
+      sweep(sheet);
+    } catch {
+      // A sheet from another origin can't be read.
+    }
+  }
+  return dropped;
+}

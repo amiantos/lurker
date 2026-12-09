@@ -4,8 +4,8 @@
 
 // The traditional layout's nick column (#1405): as wide as the widest nick
 // drawn, and grow-only while a buffer is open. happy-dom lays nothing out, so
-// the grid's resolved tracks are stubbed; what is under test is what the list
-// does with them.
+// the widths of a row's time and nick cells are stubbed; what is under test
+// is what the list does with them.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
@@ -54,6 +54,8 @@ function open(target: string, bufferId: number, messages: Record<string, unknown
   return b;
 }
 
+const timeFloor = (w: VueWrapper) =>
+  (w.find('.message-list').element as HTMLElement).style.getPropertyValue('--time-col-floor');
 const floor = (w: VueWrapper) =>
   (w.find('.message-list').element as HTMLElement).style.getPropertyValue('--nick-col-floor');
 
@@ -65,8 +67,11 @@ describe('MessageList — the nick column in the stylesheet', () => {
 
   it("floors the column at the measured width or the reader's minimum, and nothing wider", () => {
     expect(css).toContain(
-      'grid-template-columns: max-content minmax(max(var(--nick-col-floor, 0px), var(--nick-col-min, 0px)), max-content) minmax(0, 1fr);',
+      'grid-template-columns: minmax(var(--time-col-floor, 0px), max-content) minmax(max(var(--nick-col-floor, 0px), var(--nick-col-min, 0px)), max-content) minmax(0, 1fr);',
     );
+    // A row is a grid of its own: Safari lays every subgrid row out again
+    // for each row added (#1639).
+    expect(css).not.toContain('grid-template-columns: subgrid');
     expect(css).not.toMatch(/minmax\(\d+ch, max-content\)/);
   });
 
@@ -97,13 +102,21 @@ describe('MessageList — the nick column', () => {
       const cs = real(el);
       if (!el.classList.contains('message-list')) return cs;
       return new Proxy(cs, {
-        get: (target, prop) =>
-          prop === 'gridTemplateColumns'
-            ? tracks
-            : prop === 'fontSize'
-              ? fontSize
-              : Reflect.get(target, prop),
+        get: (target, prop) => (prop === 'fontSize' ? fontSize : Reflect.get(target, prop)),
       });
+    });
+    // A row's cells as the stubbed layout draws them: `tracks` is the time
+    // cell's width, then the nick cell's.
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: Element,
+    ) {
+      const [time, nick] = tracks.split(' ').map((px) => parseFloat(px));
+      const width = this.classList.contains('time')
+        ? time
+        : this.classList.contains('prefix')
+          ? nick
+          : 0;
+      return { width, height: 0, top: 0, left: 0, right: width, bottom: 0, x: 0, y: 0 } as DOMRect;
     });
     const networks = useNetworksStore();
     networks.networks = [{ id: 1, name: 'testnet' }] as never;
@@ -131,6 +144,46 @@ describe('MessageList — the nick column', () => {
     b.messages = [...b.messages.slice(0, 1), line('carol')] as never;
     await w.vm.$nextTick();
     expect(floor(w)).toBe('140px');
+  });
+
+  it('keeps the widest the time column has been too', async () => {
+    const b = open('#chan', 9, [line('bob')]);
+    const w = (wrapper = mount(MessageList, { attachTo: document.body }));
+    await w.vm.$nextTick();
+    expect(timeFloor(w)).toBe('60px');
+
+    tracks = '75px 80px 385px';
+    b.messages = [...b.messages, line('carol')] as never;
+    await w.vm.$nextTick();
+    expect(timeFloor(w)).toBe('75px');
+  });
+
+  it('looks at a row once', async () => {
+    const b = open('#chan', 9, [line('bob'), line('carol')]);
+    const w = (wrapper = mount(MessageList, { attachTo: document.body }));
+    await w.vm.$nextTick();
+    const read = () =>
+      vi
+        .mocked(Element.prototype.getBoundingClientRect)
+        .mock.contexts.filter((el) => (el as Element).classList.contains('prefix')).length;
+    const before = read();
+    b.messages = [...b.messages, line('dave')] as never;
+    await w.vm.$nextTick();
+    expect(read() - before).toBe(1);
+  });
+
+  it('leaves a row it could not measure for the next look', async () => {
+    // A list that is not laid out has no widths.
+    tracks = '0px 0px';
+    const b = open('#chan', 9, [line('bob')]);
+    const w = (wrapper = mount(MessageList, { attachTo: document.body }));
+    await w.vm.$nextTick();
+    expect(floor(w)).toBe('');
+
+    tracks = '60px 80px 400px';
+    b.messages = [...b.messages, line('carol')] as never;
+    await w.vm.$nextTick();
+    expect(floor(w)).toBe('80px');
   });
 
   it('starts over in another buffer', async () => {
