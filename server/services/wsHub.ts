@@ -86,6 +86,7 @@ import {
 } from '../db/buffers.js';
 import { getBufferById, resolveBuffer, requireBufferForUser } from '../db/bufferResolve.js';
 import { mergeBuffers, type MergeRefusal } from '../db/renameBuffer.js';
+import { effectiveRetentionLines } from './retentionLimits.js';
 import { onUnreadFilled } from './unreadFiller.js';
 import { onMergeDrained } from '../db/bufferMergeDrain.js';
 import { getDraftForBuffer } from '../db/drafts.js';
@@ -1954,9 +1955,24 @@ export function mergeBuffersForUser(
     const conn = ircManager.getConnection(userId, from.networkId);
     // mayBeJoined, as closeBuffer: a JOIN still unanswered counts, or its
     // echo would mint the buffer again, empty.
-    if (conn?.mayBeJoined(from.target)) return { ok: false, code: 'joined' };
+    // And a PART still unanswered: until its echo the channel goes on
+    // delivering, and the echo itself is a line filed under that name.
+    if (conn?.mayBeJoined(from.target) || conn?.isLeaving(from.target)) {
+      return { ok: false, code: 'joined' };
+    }
   }
-  const result = mergeBuffers(userId, fromId, intoId);
+  // The looser of the two history caps as they are ENFORCED (an override, or
+  // the account's setting; 0 keeps everything): lines one buffer kept on
+  // purpose must not be trimmed by the other's cap. Stored on the survivor
+  // only when its own cap is the tighter one.
+  let retentionLines: number | undefined;
+  if (from) {
+    const kept = effectiveRetentionLines(userId, from.id);
+    const own = effectiveRetentionLines(userId, intoId);
+    const looser = kept === 0 || own === 0 ? 0 : Math.max(kept, own);
+    if (looser !== own) retentionLines = looser;
+  }
+  const result = mergeBuffers(userId, fromId, intoId, undefined, retentionLines);
   if ('refused' in result) return { ok: false, code: result.refused };
   const { networkId } = result;
 
@@ -1997,6 +2013,15 @@ export function mergeBuffersForUser(
       merged: true,
       mergedFromBufferId: result.mergedFromBufferId,
       draftChanged: result.draftChanged,
+    });
+    // The merge can have moved or lifted the survivor's `/clear` marker, and
+    // no other frame carries one.
+    fanOutToUser(userId, {
+      kind: 'buffer-cleared',
+      networkId,
+      target: result.to,
+      bufferId: result.bufferId,
+      ...result.cleared,
     });
   }
   return { ok: true, networkId, bufferId: result.bufferId, from: result.from, to: result.to };

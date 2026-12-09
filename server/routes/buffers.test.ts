@@ -162,6 +162,39 @@ describe('POST /api/buffers/merge (#1007)', () => {
     );
   });
 
+  it('keeps the looser of the two history caps, as they are enforced', async () => {
+    const retention = await import('../db/bufferRetention.js');
+    const { setUserSetting, deleteUserSetting } = await import('../db/settings.js');
+    let n = 0;
+    const merged = async (from: number | null, into: number | null): Promise<number | null> => {
+      n += 1;
+      const a = dm(`cap${n}_`);
+      const b = dm(`cap${n}`);
+      retention.setBufferRetentionById(aliceId, a, from);
+      retention.setBufferRetentionById(aliceId, b, into);
+      const res = await alice.post('/api/buffers/merge').send({ fromBufferId: a, intoBufferId: b });
+      expect(res.status).toBe(200);
+      return retention.getBufferRetentionOverride(aliceId, b);
+    };
+    try {
+      // The account keeps everything: a capped survivor would trim what the
+      // other buffer kept by inheriting.
+      setUserSetting(aliceId, 'data.retention.lines', 0);
+      expect(await merged(null, 1000)).toBe(0);
+      // And a capped buffer merged into one that keeps everything caps nothing.
+      expect(await merged(1000, null)).toBeNull();
+      setUserSetting(aliceId, 'data.retention.lines', 5000);
+      expect(await merged(0, null)).toBe(0);
+      expect(await merged(9000, null)).toBe(9000);
+      expect(await merged(9000, 20000)).toBe(20000);
+      expect(await merged(null, 1000)).toBe(5000);
+      expect(await merged(1000, null)).toBeNull();
+      expect(await merged(null, null)).toBeNull();
+    } finally {
+      deleteUserSetting(aliceId, 'data.retention.lines');
+    }
+  });
+
   it('refuses with a code, and changes nothing', async () => {
     const fay = dm('fay');
     const chan = dm('#fay');
@@ -192,7 +225,10 @@ describe('POST /api/buffers/merge (#1007)', () => {
     const original = ircManager.getConnection.bind(ircManager);
     ircManager.getConnection = ((userId: number, networkId: number) =>
       userId === aliceId && networkId === netId
-        ? { mayBeJoined: (name: string) => name === '#here' }
+        ? {
+            mayBeJoined: (name: string) => name === '#here',
+            isLeaving: (name: string) => name === '#leaving',
+          }
         : null) as typeof ircManager.getConnection;
     try {
       const res = await alice
@@ -200,6 +236,12 @@ describe('POST /api/buffers/merge (#1007)', () => {
         .send({ fromBufferId: from, intoBufferId: into });
       expect([res.status, res.body.code]).toEqual([409, 'joined']);
       expect(buffers.getBuffer(aliceId, netId, '#here')!.id).toBe(from);
+      // A PART still unanswered: the channel goes on delivering until its echo.
+      const leaving = dm('#leaving');
+      const mid = await alice
+        .post('/api/buffers/merge')
+        .send({ fromBufferId: leaving, intoBufferId: into });
+      expect([mid.status, mid.body.code]).toEqual([409, 'joined']);
       // The other way round is fine: the channel they are in is the one that stays.
       const ok = await alice
         .post('/api/buffers/merge')

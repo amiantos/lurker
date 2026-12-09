@@ -394,22 +394,34 @@ export interface MergeResult {
   draftChanged: boolean;
   /** Whether the surviving buffer is open afterwards (the union of the two). */
   open: boolean;
+  /** The surviving buffer's `/clear` marker afterwards (0 = none). */
+  cleared: { clearedBeforeId: number; clearedAt: string | null };
   /** Rules that were scoped to the gone buffer's name and now name the
    *  surviving one (#719), as on a rename. */
   rulesMoved: RuleScopeMoves;
 }
 
-// Only where the absorbed row has an override; a survivor with none takes it.
-const adoptRetentionStmt = db.prepare(`
-  INSERT INTO buffer_retention (user_id, buffer_id, max_lines)
-  SELECT user_id, @survivor, max_lines FROM buffer_retention WHERE buffer_id = @absorbed
-  ON CONFLICT (user_id, buffer_id) DO UPDATE SET
-    max_lines = CASE
-      WHEN buffer_retention.max_lines = 0 OR excluded.max_lines = 0 THEN 0
-      ELSE MAX(buffer_retention.max_lines, excluded.max_lines)
-    END,
-    updated_at = datetime('now')
+const setRetentionStmt = db.prepare(`
+  INSERT INTO buffer_retention (user_id, buffer_id, max_lines, updated_at)
+  VALUES (?, ?, ?, datetime('now'))
+  ON CONFLICT (user_id, buffer_id)
+  DO UPDATE SET max_lines = excluded.max_lines, updated_at = excluded.updated_at
 `);
+
+// A `/clear` marker is one message id per buffer, and ids are global, so the
+// later of two conversations' markers (what absorbBufferRow keeps, rightly,
+// for two rows of ONE conversation) would hide lines of the other that were
+// in plain view. Nothing that was showing is hidden by a requested merge: the
+// earlier of the two markers stands, and none when either had none.
+const clearMarkerStmt = db.prepare(
+  `SELECT cleared_before_message_id AS id, cleared_at AS at
+     FROM buffer_reads WHERE user_id = ? AND buffer_id = ?`,
+);
+const setClearMarkerStmt = db.prepare(
+  `UPDATE buffer_reads SET cleared_before_message_id = ?, cleared_at = ?
+    WHERE user_id = ? AND buffer_id = ?`,
+);
+type ClearMarker = { id: number | null; at: string | null } | undefined;
 
 const mergeWork = db.transaction(
   (
@@ -417,6 +429,7 @@ const mergeWork = db.transaction(
     fromId: number,
     intoId: number,
     chunkRows: number | undefined,
+    retentionLines: number | undefined,
   ): MergeResult | { refused: MergeRefusal } => {
     if (fromId === intoId) return { refused: 'same_buffer' };
     const from = requireBufferForUser(userId, fromId);
@@ -434,10 +447,13 @@ const mergeWork = db.transaction(
     const rulesMoved = moveRuleScopes(userId, networkId, from.target, into.target, (name) =>
       foldTargetFor(networkId, name),
     );
-    // The looser of the two history caps (0 is "keep everything"): the lines
-    // that were kept on purpose under one must not be trimmed by the other's.
-    adoptRetentionStmt.run({ survivor: into.id, absorbed: from.id });
+    if (retentionLines !== undefined) setRetentionStmt.run(userId, into.id, retentionLines);
+    const fromClear = clearMarkerStmt.get(userId, from.id) as ClearMarker;
+    const intoClear = clearMarkerStmt.get(userId, into.id) as ClearMarker;
     const { draftChanged } = absorbBufferRow(userId, networkId, into, from, chunkRows, false);
+    const earlier =
+      fromClear?.id && intoClear?.id ? (fromClear.id < intoClear.id ? fromClear : intoClear) : null;
+    setClearMarkerStmt.run(earlier?.id ?? null, earlier?.at ?? null, userId, into.id);
     // What is still draining shows under the name that stays, wherever a line
     // of it is joined to its row for one (setDrainingNameStmt).
     setDrainingNameStmt.run(into.target, into.id);
@@ -450,6 +466,7 @@ const mergeWork = db.transaction(
       kind: from.kind,
       draftChanged,
       open: into.state === 'open' || from.state === 'open',
+      cleared: { clearedBeforeId: earlier?.id ?? 0, clearedAt: earlier?.at ?? null },
       rulesMoved,
     };
   },
@@ -472,6 +489,9 @@ export function mergeBuffers(
   fromId: number,
   intoId: number,
   chunkRows?: number,
+  // A history cap to store on the surviving buffer, when its own would trim
+  // what the other kept (the caller resolves both: services/retentionLimits).
+  retentionLines?: number,
 ): MergeResult | { refused: MergeRefusal } {
-  return mergeWork.immediate(userId, fromId, intoId, chunkRows);
+  return mergeWork.immediate(userId, fromId, intoId, chunkRows, retentionLines);
 }

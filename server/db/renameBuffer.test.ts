@@ -381,26 +381,43 @@ describe('mergeBuffers: a merge the user asked for (#1007)', () => {
     expect(row).toEqual({ autojoin: 0, key: null });
   });
 
-  it('keeps the looser of the two history caps', async () => {
+  it('stores the history cap it is handed on the buffer that stays', async () => {
     const retention = await import('./bufferRetention.js');
-    const merged = (from: number | null, into: number | null, n: number): number | null => {
-      const a = `ret${n}_`;
-      const b = `ret${n}`;
+    for (const nick of ['ret_', 'ret', 'ret2_', 'ret2'])
+      buffers.ensureOpen(userId, networkId, nick);
+    retention.setBufferRetention(userId, networkId, 'ret', 1000);
+    mergeBuffers(userId, idOf('ret_'), idOf('ret'), undefined, 0);
+    expect(retention.getBufferRetentionOverride(userId, idOf('ret'))).toBe(0);
+    // Handed none, the buffer's own stands.
+    retention.setBufferRetention(userId, networkId, 'ret2', 1000);
+    mergeBuffers(userId, idOf('ret2_'), idOf('ret2'));
+    expect(retention.getBufferRetentionOverride(userId, idOf('ret2'))).toBe(1000);
+  });
+
+  it('never hides a line that was showing: the earlier /clear marker, or none', () => {
+    const pair = (n: number, clearFrom: boolean, clearInto: boolean) => {
+      const a = `clr${n}_`;
+      const b = `clr${n}`;
       buffers.ensureOpen(userId, networkId, a);
       buffers.ensureOpen(userId, networkId, b);
-      retention.setBufferRetention(userId, networkId, a, from);
-      retention.setBufferRetention(userId, networkId, b, into);
-      mergeBuffers(userId, idOf(a), idOf(b));
-      return retention.getBufferRetentionOverride(userId, idOf(b));
+      const first = seed(b, 'into, early');
+      const second = seed(a, 'from, later');
+      if (clearInto)
+        bufferReads.setClearedState(userId, networkId, b, first, '2026-01-01T00:00:00Z');
+      if (clearFrom)
+        bufferReads.setClearedState(userId, networkId, a, second, '2026-02-02T00:00:00Z');
+      const result = mergeBuffers(userId, idOf(a), idOf(b));
+      const stored = bufferReads.getClearedState(userId, networkId, b);
+      expect('refused' in result ? null : result.cleared).toEqual(stored);
+      return { stored, first };
     };
-    // 0 is "keep everything".
-    expect(merged(0, null, 1)).toBe(0);
-    expect(merged(0, 5000, 2)).toBe(0);
-    expect(merged(9000, 0, 3)).toBe(0);
-    expect(merged(9000, 5000, 4)).toBe(9000);
-    expect(merged(1000, 5000, 5)).toBe(5000);
-    expect(merged(null, 5000, 6)).toBe(5000);
-    expect(merged(null, null, 7)).toBeNull();
+    // Only the merged-away buffer was cleared, later than everything in the
+    // other: its marker would hide the survivor's whole history.
+    expect(pair(1, true, false).stored).toEqual({ clearedBeforeId: 0, clearedAt: null });
+    expect(pair(2, false, true).stored).toEqual({ clearedBeforeId: 0, clearedAt: null });
+    expect(pair(3, false, false).stored).toEqual({ clearedBeforeId: 0, clearedAt: null });
+    const both = pair(4, true, true);
+    expect(both.stored).toEqual({ clearedBeforeId: both.first, clearedAt: '2026-01-01T00:00:00Z' });
   });
 
   it('refuses what is not two conversations of one kind on one network', () => {
