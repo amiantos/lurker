@@ -14,6 +14,7 @@ services:
   lurker:
     image: ghcr.io/amiantos/lurker:latest
     container_name: lurker
+    restart: unless-stopped
     ports:
       - '8015:8015'
     volumes:
@@ -85,4 +86,3 @@ services:
       # where the container itself sees cleartext. Flip on only if you serve
       # Lurker over true end-to-end HTTPS.
       # - COOKIE_SECURE=true
-    restart: unless-stopped
