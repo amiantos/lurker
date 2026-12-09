@@ -51,6 +51,14 @@ window.addEventListener('unhandledrejection', (e) =>
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const frame = () => new Promise<number>((r) => requestAnimationFrame(r));
+// A turn of the event loop with no frame and no timer: a window out of sight
+// gets no frames, and its timers come as rarely as once a minute.
+const breath = () =>
+  new Promise<void>((r) => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => r();
+    channel.port2.postMessage(0);
+  });
 
 function stats(xs: number[]) {
   const s = [...xs].sort((a, b) => a - b);
@@ -421,9 +429,7 @@ async function run(): Promise<void> {
         const t0 = performance.now();
         for (let i = 0; i < calls; i++) op(i);
         samples.push(((performance.now() - t0) * 1000) / calls);
-        // A timer, not a frame: nothing here paints, and a window out of
-        // sight gets no frames.
-        await sleep(0);
+        await breath();
       }
       scenarios[`${name}(us)`] = stats(samples);
       log(`${name} x${calls} ${JSON.stringify(scenarios[`${name}(us)`])}`);
@@ -435,8 +441,10 @@ async function run(): Promise<void> {
       anyBuf().highlighted += 1;
       return buffers.totalHighlights;
     });
-    await time('channelHighlights', () => {
-      anyBuf().highlighted += 1;
+    // A channel's highlight: a DM's leaves this total as it was, unread.
+    const channels = keys.filter((key) => key.includes('::#'));
+    await time('channelHighlights', (i) => {
+      buffers.buffers[channels[i % channels.length]].highlighted += 1;
       return buffers.channelHighlights;
     });
     // A step of keyboard navigation, and the quick switcher's list.
@@ -451,14 +459,18 @@ async function run(): Promise<void> {
     // Threads, the page title and the route resolve a buffer by its id.
     await time('byId', () => buffers.byId(1 + rand(nextId - 1)));
     // A name in the server's spelling, then in another case: the second
-    // falls back to a walk.
-    await time('findByTarget-exact', () => {
-      const b = anyBuf();
-      return buffers.findByTarget(b.networkId, b.target);
+    // falls back to a walk. The names are picked before the clock starts.
+    const names = keys.map((key) => {
+      const { networkId, target } = buffers.buffers[key];
+      return { networkId, target, upper: target.toUpperCase() };
     });
-    await time('findByTarget-folded', () => {
-      const b = anyBuf();
-      return buffers.findByTarget(b.networkId, b.target.toUpperCase());
+    await time('findByTarget-exact', (i) => {
+      const n = names[i % names.length];
+      return buffers.findByTarget(n.networkId, n.target);
+    });
+    await time('findByTarget-folded', (i) => {
+      const n = names[i % names.length];
+      return buffers.findByTarget(n.networkId, n.upper);
     });
     return finish();
   }

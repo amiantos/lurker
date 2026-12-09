@@ -57,4 +57,5 @@ totals (the app badge and the Activity bell), `flattenBufferOrder` (keyboard
 navigation and the quick switcher), a buffer looked up by id, and `findByTarget`
 with the name as stored and in another case. Microseconds per call, called
 bare: a caller inside a computed also pays Vue for tracking what it reads.
-Keep the window in view: a browser slows a page it is not showing.
+Keep the window in view: a browser slows a page it is not showing, and the
+rest of the bench waits on frames and timers that a hidden page barely gets.
