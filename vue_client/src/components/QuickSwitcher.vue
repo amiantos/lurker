@@ -54,11 +54,13 @@ import { useNickColors } from '../composables/useNickColors.js';
 import { flattenBufferOrder, bufferSortKey } from '../utils/bufferOrder.js';
 import { matchSwitcherRows, smartSortRows } from '../utils/switcherSort.js';
 import { isChannelTarget } from '../../../shared/channels.js';
+import { SYSTEM_KEY, VIRTUAL_BUFFERS } from '../lib/virtualBuffers.js';
 import { isImeKey, useImeSafeInput } from '../composables/useImeSafeInput.js';
 import { XIcon } from '@lucide/vue';
 
 interface Row {
-  networkId: string | number;
+  // null for the app-scoped system buffer, which has no network.
+  networkId: string | number | null;
   target: string;
   networkName: string;
   label: string;
@@ -117,7 +119,21 @@ const allRows = computed<Row[]>(() => {
     pins,
     favorites: sidebarSectionOrder(),
   });
-  return order.map((entry) => {
+  // The system buffer leads, as its LURKER row does in the sidebar. It has no
+  // network, so it isn't in the sidebar order: its row is built here, named for
+  // the app where a network's name would be.
+  const system: Row = {
+    networkId: null,
+    target: SYSTEM_KEY,
+    networkName: VIRTUAL_BUFFERS[SYSTEM_KEY].label,
+    label: '[system]',
+    unread: buffers.byKey(SYSTEM_KEY)?.unread || 0,
+    style: null,
+    key: SYSTEM_KEY,
+    pinned: false,
+    sortKey: bufferSortKey(SYSTEM_KEY),
+  };
+  const networkRows = order.map((entry): Row => {
     const net = netById(entry.networkId);
     const buf = buffers.byKey(entry.key);
     const isServer = isServerTarget(entry.target as string);
@@ -133,6 +149,7 @@ const allRows = computed<Row[]>(() => {
       sortKey: bufferSortKey(entry.target as string),
     };
   });
+  return [system, ...networkRows];
 });
 
 const rows = computed<Row[]>(() => {

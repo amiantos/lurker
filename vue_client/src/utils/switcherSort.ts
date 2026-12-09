@@ -58,7 +58,7 @@ export function smartSortRows<T extends SwitcherItem>(rows: T[], opts: SmartSort
 }
 
 export interface SwitcherMatchable {
-  // What the row shows: the channel / DM name, or '[server]'.
+  // What the row shows: the channel / DM name, '[server]' or '[system]'.
   label: string;
   networkName: string;
 }
