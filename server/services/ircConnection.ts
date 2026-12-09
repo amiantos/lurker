@@ -166,6 +166,8 @@ import { contextKey, isChannelContext } from './e2e/context.js';
 import { CTCP_TAG, WIRE_PREFIX } from './e2e/constants.js';
 import { parseHandshake } from './e2e/handshake.js';
 import { e2eDbg } from './e2e/debug.js';
+import fishManager from './fish/manager.js';
+import { parseDh1080 } from './fish/dh1080.js';
 import { RateLimiter } from './e2e/rateLimiter.js';
 import { SendPacer } from './sendPacer.js';
 import { installStallAwarePingTimeout, STALL_LATE_MS } from './stallAwarePingTimeout.js';
@@ -898,6 +900,11 @@ function extractExtras(event: IrcEvent): Record<string, unknown> | null {
   // survives a reload and reaches late-attaching clients (round-trips through the
   // `extra` JSON column → rowToEvent's Object.assign).
   if (event.e2e) extras = { ...extras, e2e: true };
+  // FiSH (#1607), the same way: the line was read with the buffer's key, could
+  // not be, or came in the clear to a buffer that has one.
+  if (event.fish) extras = { ...extras, fish: true };
+  if (event.fishFailed) extras = { ...extras, fishFailed: true };
+  if (event.fishPlain) extras = { ...extras, fishPlain: true };
   return extras;
 }
 
@@ -3766,6 +3773,11 @@ export class IrcConnection {
         this.accumulateMultiline(event);
         return;
       }
+      // FiSH (#1607): a `+OK` line under a name with a key is read here, once,
+      // and `event.message` becomes what was said, so everything below (the
+      // ignore list, highlights, the adoption of our own echo) sees the text.
+      const fish = this.readFish(event, replay);
+      if (fish === null) return;
       const me = this.currentNick;
       const eventNick = event.nick as string | undefined;
       const eventTarget = event.target as string | undefined;
@@ -3860,6 +3872,7 @@ export class IrcConnection {
           time: event.time,
           msgid: replay && !this.echoActive() ? undefined : msgid,
           replyMsgid,
+          ...fish,
           ...statusmsg,
           ...replayFlags,
         });
@@ -4077,6 +4090,7 @@ export class IrcConnection {
         msgid,
         replyMsgid,
         ...(e2eFlag ? { e2e: true } : {}),
+        ...fish,
         ...(target === eventTarget ? statusmsg : {}),
         ...(aside ? { private: true } : {}),
         ...(replayAlso ? { replayAlso } : {}),
@@ -4895,7 +4909,15 @@ export class IrcConnection {
 
     on('topic', (event: Record<string, unknown>) => {
       const eventChannel = event.channel as string;
-      const eventTopic = event.topic as string | undefined;
+      // A topic set by a FiSH client is encrypted like a line (#1607): the
+      // live TOPIC and the 332 at a join alike. Left as it came when it can't
+      // be read.
+      const rawTopic = event.topic as string | undefined;
+      const readTopic =
+        typeof rawTopic === 'string'
+          ? fishManager.incoming(this.network.user_id, this.network.id, eventChannel, rawTopic)
+          : null;
+      const eventTopic = readTopic?.kind === 'decrypted' ? readTopic.text : rawTopic;
       // Replayed from history: the row; the 332 at the rejoin has the topic
       // as it is now (storeReplayedEvent).
       const replayRef = this.replayBatchRef(event);
@@ -6060,6 +6082,9 @@ export class IrcConnection {
       console.warn('[rename] channel rename failed:', (e as Error)?.message || e);
       return;
     }
+    // A FiSH key is the channel's and goes with it (#1607): it is the same
+    // room and the same people, who all still hold the key.
+    fishManager.rename(this.network.user_id, this.network.id, from, to);
     // Encryption is keyed by the channel's name on the wire (the e2e tables
     // are wire contexts, db/bufferKeyedTables), so under the new name there
     // is none until it is turned on again. Compared under the network's fold:
@@ -7542,6 +7567,8 @@ export class IrcConnection {
       this.untrackDmPeer(oldNick);
       this.trackDmPeer(newNick);
     }
+    // A FiSH key is its peer's, under whichever nick (#1607).
+    fishManager.rename(this.network.user_id, this.network.id, oldNick, newNick);
     // Before the announcement: wsHub re-serves the DM's counts on it, and a
     // mute that followed the buffer has to be in the compiled set by then.
     this.applyRuleScopeMoves(result.rulesMoved);
@@ -9671,18 +9698,27 @@ export class IrcConnection {
   // `hooks.onSent` runs when the line has gone; `hooks.onDropped` when it never
   // will: lost with its socket (#1149), or taken back from the queue (#1322),
   // which alone comes with a reason.
-  say(target: string, text: string, tags?: Record<string, string> | null, hooks?: SendHooks): void {
+  // `shown`: what the user's row says, when it is not what goes on the wire
+  // (a line encrypted with FiSH, #1607). The same on action() and notice().
+  say(
+    target: string,
+    text: string,
+    tags?: Record<string, string> | null,
+    hooks?: SendHooks,
+    shown: string = text,
+  ): void {
     if (isDmTargetName(target)) this.trackDmPeer(target);
-    this.writeUserLine('PRIVMSG', target, text, tags, 'privmsg', text, hooks, true);
+    this.writeUserLine('PRIVMSG', target, text, tags, 'privmsg', shown, hooks, true);
   }
   action(
     target: string,
     text: string,
     tags?: Record<string, string> | null,
     hooks?: SendHooks,
+    shown: string = text,
   ): void {
     if (isDmTargetName(target)) this.trackDmPeer(target);
-    this.writeUserLine('PRIVMSG', target, `\x01ACTION ${text}\x01`, tags, 'action', text, hooks);
+    this.writeUserLine('PRIVMSG', target, `\x01ACTION ${text}\x01`, tags, 'action', shown, hooks);
   }
   notice(
     target: string,
@@ -9690,13 +9726,14 @@ export class IrcConnection {
     hooks?: SendHooks,
     // Where its row goes, decided once: the caller's own row uses the same.
     moved: MovedNotice | null = this.ownNoticeElsewhere(target, text),
+    shown: string = text,
   ): void {
     // Unlike say/action we don't trackDmPeer here: outgoing NOTICEs mirror the
     // inbound rule (NOTICEs don't establish a tracked DM peer), so notice-ing a
     // service or bot doesn't spin up presence tracking for it.
     // Its row may be the server buffer's (#1174): a wait shown where the row
     // will be, with the row's text, is the one the echo ends.
-    this.writeUserLine('NOTICE', target, text, null, 'notice', text, hooks, false, moved);
+    this.writeUserLine('NOTICE', target, text, null, 'notice', shown, hooks, false, moved);
   }
 
   // One line of the user's. When it goes the send is noted (so a rejection
@@ -13540,6 +13577,11 @@ export class IrcConnection {
           return;
         }
         const mode = parseE2eMode(modeToken);
+        // One scheme a channel (#1607): a line can only be written one way.
+        if (fishManager.hasKey(uid, nid, chan)) {
+          info(`${chan} has a FiSH key. Remove it first: /delkey ${chan}`, 'warn');
+          return;
+        }
         if (e2eManager.setChannelConfig(uid, nid, chan, true, mode)) {
           info(
             `encryption enabled on ${chan} (mode: ${mode}). Start a session: /e2e handshake <nick>`,
@@ -14024,6 +14066,72 @@ export class IrcConnection {
     if (!this.client.connected) return false;
     const cap = this.client.network?.cap as { enabled?: string[] } | undefined;
     return !!cap?.enabled?.includes('echo-message');
+  }
+
+  // FiSH (#1607), for one incoming PRIVMSG, /me or NOTICE. Returns what the
+  // row is flagged with, having put the plaintext in `event.message` when the
+  // line was read; null when the line was a key exchange and is dealt with.
+  //
+  // The key is the channel's, or a DM's peer's: on our own echo that is who it
+  // was sent to, on anyone else's line who sent it.
+  private readFish(
+    event: Record<string, unknown>,
+    replay: boolean,
+  ): { fish?: true; fishFailed?: true; fishPlain?: true } | null {
+    const nick = event.nick as string | undefined;
+    const target = event.target as string | undefined;
+    const message = event.message;
+    if (!nick || !target || typeof message !== 'string') return {};
+    const uid = this.network.user_id;
+    const nid = this.network.id;
+    const self = this.isSelfNick(nick);
+    const inChannel = isChannelTarget(target);
+    if (event.type === 'notice' && !inChannel && !self && !replay && parseDh1080(message)) {
+      // Someone the user ignores gets no answer, and no key: their NOTICE
+      // goes on as any other of theirs does.
+      if (this.ctcpSenderIgnored(nick, event)) return {};
+      // An answer costs a modular exponentiation and a row: bounded per peer.
+      if (!this.ctcpLimiter.allowIncoming(this.ctcpPeerKey(event))) return null;
+      const outcome = fishManager.handleKeyx(uid, nid, nick, message);
+      if (outcome.kind === 'keyed') {
+        if (outcome.reply) this.raw(`NOTICE ${nick} :${outcome.reply}`, 'lurker');
+        const mode = outcome.modeOpen ? '' : ` (${outcome.mode.toUpperCase()})`;
+        this.publishEphemeral({
+          type: 'e2e',
+          level: 'info',
+          target: this.canonicalDmTarget(nick),
+          text: `FiSH key exchanged with ${nick}${mode}. Messages with them are encrypted.`,
+        });
+      } else if (outcome.kind === 'refused') {
+        this.publishEphemeral({
+          type: 'e2e',
+          level: 'warn',
+          target: this.canonicalDmTarget(nick),
+          text: `FiSH key exchange with ${nick} failed: ${outcome.reason}.`,
+        });
+      }
+      return null;
+    }
+    const read = fishManager.incoming(uid, nid, inChannel || self ? target : nick, message);
+    if (read.kind === 'decrypted') {
+      event.message = read.text;
+      return { fish: true };
+    }
+    if (read.kind === 'failed') return { fishFailed: true };
+    return read.keyed ? { fishPlain: true } : {};
+  }
+
+  // A TOPIC being set on a channel with a FiSH key goes out encrypted, as a
+  // FiSH client sends it (#1607). Here, in raw(), because that is the one
+  // place a topic goes through: /topic and the set_topic verb both write the
+  // line. A bare `TOPIC #chan` asks, and `TOPIC #chan :` clears: neither has
+  // text to encrypt.
+  private fishTopicLine(line: string): string {
+    const m = /^TOPIC (\S+) :(.+)$/i.exec(line);
+    if (!m) return line;
+    const [, channel, topic] = m as unknown as [string, string, string];
+    const out = fishManager.outgoing(this.network.user_id, this.network.id, channel, topic);
+    return `TOPIC ${channel} :${out.key ? fishManager.encrypt(out.key, out.text) : out.text}`;
   }
 
   // Register an E2E ciphertext line just written to the wire, so the message
@@ -14639,7 +14747,7 @@ export class IrcConnection {
     // alike — rather than scrubbing each interpolated string at its source.
     // Matching control chars is the whole point, so the lint rule is moot here.
     // eslint-disable-next-line no-control-regex
-    const clean = line.replace(/[\u000d\u000a\u0000]/g, '');
+    const clean = this.fishTopicLine(line.replace(/[\u000d\u000a\u0000]/g, ''));
     if (this.takeRawMonitor(clean)) return;
     const onMetadataSent = this.noteRawMetadata(clean, asker);
     // A raw JOIN/PART changes membership just as join()/part() do, and nothing

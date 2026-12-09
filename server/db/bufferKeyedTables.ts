@@ -169,6 +169,13 @@ export const BUFFER_SCOPED_TABLES: readonly BufferScopedTable[] = [
     note: 'RPE2E first-sent bookkeeping',
   },
   {
+    table: 'fish_keys',
+    status: 'wire-context',
+    targetColumn: 'target',
+    scope: ['user_id', 'network_id'],
+    note: 'FiSH keys, by the name on the wire: a nick needs no buffer to have one',
+  },
+  {
     table: 'e2e_autotrust',
     status: 'wire-context',
     targetColumn: 'scope',

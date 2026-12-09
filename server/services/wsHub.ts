@@ -20,6 +20,8 @@ import ircManager, { resolveAwayScope } from './ircManager.js';
 import type { IrcConnection } from './ircConnection.js';
 import { e2eManager } from './e2e/manager.js';
 import { cleartextE2eLeak } from './e2e/rawGuard.js';
+import fishManager from './fish/manager.js';
+import { contextKey, isChannelContext } from './e2e/context.js';
 import { MAX_IMPORT_BYTES } from './e2e/portable.js';
 import settingsService, { cachedSetting, forgetCachedSettings } from './settingsService.js';
 import themesService from './themesService.js';
@@ -406,6 +408,7 @@ const CHANNEL_MODAL_VERBS: Record<
 // account shouldn't make (no PART goes out, since paused accounts hold no
 // connection, but the persisted join intent would still change).
 const PAUSED_BLOCKED_TYPES = new Set([
+  'fish',
   'send',
   'action',
   'notice',
@@ -1993,6 +1996,10 @@ export function mergeBuffersForUser(
     });
   }
 
+  // A FiSH key the gone name had goes to the one that stays, unless that has
+  // its own (#1607).
+  fishManager.rename(userId, networkId, result.from, result.to);
+
   // The watch on the nick that is gone goes with it; the one that stays is
   // watched if it is open now (it may have been closed until this).
   if (result.kind === 'dm') {
@@ -2247,6 +2254,16 @@ export function fanOutIgnoreList(userId: number, networkId: number | null): void
 // import): every tab gets the whole list again, as the snapshot's
 // `e2eChannels` carries it, and replaces its own (#422). The whole list and not
 // the one channel because an import can move any number of them at once.
+// The same for the names with a FiSH key (#1607): `/setkey`, `/delkey`, a key
+// exchange, or a key that followed a rename.
+fishManager.onTargetsChanged((userId, networkId) => {
+  fanOut(userId, {
+    kind: 'fish-targets-changed',
+    networkId,
+    targets: fishManager.targets(userId, networkId),
+  });
+});
+
 e2eManager.onChannelsChanged((userId, networkId) => {
   fanOut(userId, {
     kind: 'e2e-channels-changed',
@@ -3835,6 +3852,82 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
             self: false,
           } as unknown as MessageEvent;
           fanOut(userId, { ...decorateMessage(userId, evt), kind: 'irc' });
+        }
+        break;
+      }
+      case 'fish': {
+        // FiSH keys (#1607): /setkey, /delkey, /showkey, /keyx. Keys are the
+        // server's to hold, so all but the exchange work with the network
+        // down. `target` is the name the key is for; the answer is a status
+        // line in `issuingTarget`, the buffer it was typed in.
+        const networkId = msg.networkId == null ? NaN : Number(msg.networkId);
+        const name = typeof msg.target === 'string' ? msg.target.trim() : '';
+        const issuing = typeof msg.issuingTarget === 'string' ? msg.issuingTarget : name;
+        if (!Number.isFinite(networkId) || networkId <= 0 || !name || /\s/.test(name)) break;
+        const status = (text: string, level: 'info' | 'warn' = 'info', onlyHere = false) => {
+          const evt = {
+            type: 'e2e',
+            level,
+            networkId,
+            target: issuing,
+            text,
+            time: new Date().toISOString(),
+            self: false,
+          } as unknown as MessageEvent;
+          const frame = { ...decorateMessage(userId, evt), kind: 'irc' };
+          if (onlyHere) send(ws, frame);
+          else fanOut(userId, frame);
+        };
+        switch (msg.action) {
+          case 'setkey': {
+            const key = typeof msg.key === 'string' ? msg.key : '';
+            if (
+              isChannelContext(name) &&
+              e2eManager.isChannelEnabled(userId, networkId, contextKey(name, ''))
+            ) {
+              status(`${name} has /e2e on. Turn it off first: /e2e off ${name}`, 'warn');
+              break;
+            }
+            const set = fishManager.setKey(userId, networkId, name, key);
+            if (!set.ok) status(`FiSH key not set: ${set.reason}.`, 'warn');
+            else {
+              status(
+                `FiSH key set for ${name} (${set.mode.toUpperCase()}). What you send there is encrypted.`,
+              );
+            }
+            break;
+          }
+          case 'delkey':
+            status(
+              fishManager.delKey(userId, networkId, name)
+                ? `FiSH key removed for ${name}. What you send there is no longer encrypted.`
+                : `${name} has no FiSH key.`,
+            );
+            break;
+          case 'showkey': {
+            // To this socket alone: a key is not for every open screen.
+            const key = fishManager.getKey(userId, networkId, name);
+            status(
+              key ? `FiSH key for ${name}: ${key.mode}:${key.key}` : `${name} has no FiSH key.`,
+              'info',
+              true,
+            );
+            break;
+          }
+          case 'keyx': {
+            if (isChannelTarget(name)) {
+              status('A key exchange is with one person: /keyx <nick>', 'warn');
+              break;
+            }
+            const conn = ircManager.writableConnection(userId, networkId);
+            if (!conn) {
+              status('/keyx: this network isn’t connected', 'warn');
+              break;
+            }
+            conn.raw(`NOTICE ${name} :${fishManager.beginKeyx(userId, networkId, name)}`, 'lurker');
+            status(`FiSH key exchange sent to ${name}. Waiting for their client to answer.`);
+            break;
+          }
         }
         break;
       }
