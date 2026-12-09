@@ -22,7 +22,7 @@ per scenario (4), `label`, `variant=nohas` (drops every `:has()` rule), and
   the display's rate. `over25` counts late callbacks too, and a callback that
   runs late with the next on time is two frames shown (Safari under traffic:
   twenty-odd gaps over 25ms, and all 240 frames). `period` in the report is the
-  display's, read from a second of idle frames before the first scenario.
+  display's, read from idle frames before the first scenario.
 - `mountMs`: mounting the whole list, five times, layout included.
 - `cost:*:render`: what one store change costs in script, to `nextTick`.
   This is the number that scales with the size of the list. Each sample is
