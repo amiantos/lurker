@@ -15,7 +15,8 @@
 // is only when a query finds it by name).
 
 export interface SwitcherItem {
-  // `${networkId}::${target}` — both the row identity and the recency lookup key.
+  // `${networkId}::${target}`, or a bare sentinel (`:system:`) for a virtual
+  // buffer — both the row identity and the recency lookup key.
   key: string;
   pinned: boolean;
   unread: number;

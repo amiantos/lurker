@@ -54,7 +54,7 @@ import { useNickColors } from '../composables/useNickColors.js';
 import { flattenBufferOrder, bufferSortKey } from '../utils/bufferOrder.js';
 import { matchSwitcherRows, smartSortRows } from '../utils/switcherSort.js';
 import { isChannelTarget } from '../../../shared/channels.js';
-import { SYSTEM_KEY, VIRTUAL_BUFFERS } from '../lib/virtualBuffers.js';
+import { VIRTUAL_BUFFERS } from '../lib/virtualBuffers.js';
 import { isImeKey, useImeSafeInput } from '../composables/useImeSafeInput.js';
 import { XIcon } from '@lucide/vue';
 
@@ -119,20 +119,20 @@ const allRows = computed<Row[]>(() => {
     pins,
     favorites: sidebarSectionOrder(),
   });
-  // The system buffer leads, as its LURKER row does in the sidebar. It has no
-  // network, so it isn't in the sidebar order: its row is built here, named for
-  // the app where a network's name would be.
-  const system: Row = {
+  // Virtual buffers (the system buffer) have no network, so they aren't in the
+  // sidebar order: their rows are built from the registry, named for the app
+  // where a network's name would be. Where they land is the sort's business.
+  const virtualRows = Object.values(VIRTUAL_BUFFERS).map((v): Row => ({
     networkId: null,
-    target: SYSTEM_KEY,
-    networkName: VIRTUAL_BUFFERS[SYSTEM_KEY].label,
-    label: '[system]',
-    unread: buffers.byKey(SYSTEM_KEY)?.unread || 0,
+    target: v.key,
+    networkName: v.label,
+    label: v.switcherLabel,
+    unread: buffers.byKey(v.key)?.unread || 0,
     style: null,
-    key: SYSTEM_KEY,
+    key: v.key,
     pinned: false,
-    sortKey: bufferSortKey(SYSTEM_KEY),
-  };
+    sortKey: bufferSortKey(v.key),
+  }));
   const networkRows = order.map((entry): Row => {
     const net = netById(entry.networkId);
     const buf = buffers.byKey(entry.key);
@@ -149,7 +149,7 @@ const allRows = computed<Row[]>(() => {
       sortKey: bufferSortKey(entry.target as string),
     };
   });
-  return [system, ...networkRows];
+  return [...virtualRows, ...networkRows];
 });
 
 const rows = computed<Row[]>(() => {

@@ -86,7 +86,8 @@ describe('QuickSwitcher filter under IME composition', () => {
     const { wrapper, el } = await mountSwitcher();
     // Sanity: with no query this is the alt-tab view, so the active buffer
     // (#apple) is dropped for a reason unrelated to the filter, and the
-    // network's own server row rides along from flattenBufferOrder.
+    // network's own server row rides along from flattenBufferOrder, as does
+    // the system buffer's.
     expect(labels(wrapper)).toEqual(['[server]', '[system]', '#mango', '#zebra']);
 
     await composeWord(el, 'zeb');
