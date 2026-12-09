@@ -113,8 +113,8 @@ describe('registry accuracy (registry → schema)', () => {
   });
 
   it("keeps 'wire-context' tables on the IRC side of the boundary", () => {
-    // These key on protocol context strings (e2e `@ident@host` pseudochannels,
-    // peer-supplied channel names), which only sometimes coincide with buffer
+    // These key on protocol context strings (a nick or a channel a FiSH
+    // key is for), which only sometimes coincide with buffer
     // names — a buffer_id here would be a category error. If one legitimately
     // needs normalizing someday, that is a design decision to record in the
     // registry, not a column to slip in.

@@ -229,3 +229,44 @@ describe('the FiSH verb', () => {
     }
   });
 });
+
+// RPE2E was removed in 2.9.0. A client that still has it is answered, on its
+// own socket, and nothing is sent to the network.
+describe('the removed /e2e verbs', () => {
+  it('e2e is answered with a status line, on the asking socket only', async () => {
+    const a = await attach(alice);
+    const other = await attach(alice);
+    try {
+      a.ws.send(JSON.stringify({ type: 'e2e', networkId, target: '#typed', args: 'on' }));
+      await until(() => status(a.heard).length === 1);
+      expect(status(a.heard)[0]).toMatchObject({ level: 'warn', target: '#typed', networkId });
+      expect(String(status(a.heard)[0]!.text)).toContain('removed in Lurker 2.9.0');
+
+      // With no network named there is nowhere to say it.
+      a.ws.send(JSON.stringify({ type: 'e2e', target: '#typed', args: 'on' }));
+      // Typed in the web client, which no longer has the command: a raw line.
+      a.ws.send(JSON.stringify({ type: 'raw', networkId, line: 'e2e on', issuingTarget: '#raw' }));
+      await until(() => status(a.heard).length === 2);
+      expect(status(a.heard)[1]).toMatchObject({ target: '#raw' });
+      expect(status(other.heard)).toEqual([]);
+    } finally {
+      a.ws.close();
+      other.ws.close();
+    }
+  });
+
+  it('e2e-export and e2e-import are answered as failed', async () => {
+    const a = await attach(alice);
+    try {
+      a.ws.send(JSON.stringify({ type: 'e2e-export', networkId }));
+      a.ws.send(JSON.stringify({ type: 'e2e-import', networkId, json: '{}' }));
+      await until(() => a.heard.filter((f) => String(f.kind).startsWith('e2e')).length === 2);
+      expect(a.heard.filter((f) => String(f.kind).startsWith('e2e'))).toEqual([
+        { kind: 'e2eExport', ok: false, reason: '/e2e was removed in Lurker 2.9.0' },
+        { kind: 'e2eImport', ok: false, reason: '/e2e was removed in Lurker 2.9.0' },
+      ]);
+    } finally {
+      a.ws.close();
+    }
+  });
+});

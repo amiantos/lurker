@@ -62,7 +62,13 @@ beforeAll(async () => {
     )
     .run(buffer, JSON.stringify({ e2e: true }));
   // The shapes don't matter to a DROP; that the tables hold data does.
+  raw
+    .prepare(
+      `INSERT INTO buffers (user_id, network_id, target, target_folded, kind) VALUES (1, 1, '#plain', '#plain', 'channel')`,
+    )
+    .run();
   for (const table of TABLES) {
+    if (table === 'e2e_channel_config') continue;
     raw.exec(
       `CREATE TABLE ${table} (user_id INTEGER NOT NULL, network_id INTEGER, channel TEXT, body TEXT)`,
     );
@@ -72,6 +78,14 @@ beforeAll(async () => {
       )
       .run();
   }
+  // On for #room (spelled as it was typed), off for #plain.
+  raw.exec(
+    `CREATE TABLE e2e_channel_config (user_id INTEGER NOT NULL, network_id INTEGER NOT NULL,
+       channel TEXT NOT NULL COLLATE NOCASE, enabled INTEGER NOT NULL DEFAULT 0, mode TEXT NOT NULL DEFAULT 'normal')`,
+  );
+  raw.exec(
+    `INSERT INTO e2e_channel_config (user_id, network_id, channel, enabled) VALUES (1, 1, '#ROOM', 1), (1, 1, '#plain', 0), (1, 1, '#gone', 1)`,
+  );
   raw.exec(
     `CREATE INDEX idx_e2e_incoming_channel ON e2e_incoming_sessions(user_id, network_id, channel)`,
   );
@@ -97,8 +111,17 @@ describe('schema 31: the RPE2E keyring is dropped', () => {
     expect(tableNames(db).filter((n) => n.includes('e2e'))).toEqual([]);
   });
 
+  it('says so, once, in each channel it was on for and holds a buffer of', () => {
+    const said = db
+      .prepare(`SELECT target, text FROM messages WHERE type = 'error' ORDER BY id`)
+      .all() as Array<{ target: string; text: string }>;
+    expect(said.map((r) => r.target)).toEqual(['#room']);
+    expect(said[0]!.text).toContain('no longer encrypted');
+    expect(said[0]!.text).toContain('/setkey');
+  });
+
   it('keeps the lines it had decrypted', () => {
-    const row = db.prepare(`SELECT text, extra FROM messages WHERE target = '#room'`).get() as {
+    const row = db.prepare(`SELECT text, extra FROM messages WHERE type = 'message'`).get() as {
       text: string;
       extra: string;
     };

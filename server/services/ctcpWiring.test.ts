@@ -132,6 +132,30 @@ describe('inbound CTCP request (auto-reply + surface)', () => {
     expect(publishEphemeral).not.toHaveBeenCalled();
   });
 
+  it('never treats an RPEE2E PRIVMSG as a CTCP query, nor charges the limiter for it', () => {
+    const { conn, ctcpResponse, publishEphemeral } = harness();
+    for (let i = 0; i < 10; i++) {
+      conn.client.emit('ctcp request', {
+        nick: 'bob',
+        ident: 'b',
+        hostname: 'h',
+        type: 'RPEE2E',
+        message: 'RPEE2E REKEY v=1 c=#x',
+      });
+    }
+    expect(ctcpResponse).not.toHaveBeenCalled();
+    expect(publishEphemeral).not.toHaveBeenCalled();
+    // Their real query is still answered.
+    conn.client.emit('ctcp request', {
+      nick: 'bob',
+      ident: 'b',
+      hostname: 'h',
+      type: 'VERSION',
+      message: 'VERSION',
+    });
+    expect(ctcpResponse).toHaveBeenCalledTimes(1);
+  });
+
   it('rate-limits a flood of requests from one peer (per-peer limiter)', () => {
     const { conn, ctcpResponse } = harness();
     for (let i = 0; i < 10; i++) {
@@ -290,6 +314,22 @@ describe('inbound CTCP reply (route + latency)', () => {
       conn2.client.emit('ctcp response', { nick: 'bob', type: 'VERSION', message: 'VERSION ok' });
     }
     expect(lines2().filter((l) => l.text.includes('reply'))).toHaveLength(6);
+  });
+
+  it('does not surface an RPEE2E NOTICE as a CTCP reply, in any case', () => {
+    const { conn, ctcpLines } = harness();
+    // A peer still on RPE2E (removed in 2.9.0) sends its key exchange as CTCP.
+    // Response types are raw-case.
+    for (const type of ['rpee2e', 'RPEE2E']) {
+      conn.client.emit('ctcp response', {
+        nick: 'bob',
+        ident: 'b',
+        hostname: 'h',
+        type,
+        message: `${type} KEYREQ v=1 c=#x`,
+      });
+    }
+    expect(ctcpLines()).toHaveLength(0);
   });
 
   it('clears CTCP routing/limit state on socket close (#8)', () => {

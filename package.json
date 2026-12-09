@@ -36,7 +36,6 @@
   ],
   "license": "MPL-2.0",
   "dependencies": {
-    "@scure/bip39": "^2.4.0",
     "@simplewebauthn/server": "^14.1.0",
     "archiver": "^8.0.0",
     "better-sqlite3": "^12.11.1",

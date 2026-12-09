@@ -806,9 +806,14 @@ function isDmTargetName(target: string | undefined | null): boolean {
 // (a wholly-skewed server just gets receive time, i.e. pre-#450 behavior).
 const MAX_FUTURE_TIME_SKEW_MS = 2 * 60_000;
 
-// Echo-correlation bounds for sentCiphertext (see noteSentCiphertext): 30s
-// mirrors the bouncer's pendingEcho prune window — an echo slower than that
-// is pathological — and the cap bounds a hostile/broken flood.
+// A key exchange from a peer still on RPE2E (repartee, a Lurker before 2.9.0,
+// where it was removed). Nothing here answers one, and it is not a CTCP query
+// or reply either: dropped before the CTCP limiter, which FiSH's key exchange
+// shares, so a peer's REKEY burst can't spend what their /keyx needs.
+function isRpe2eCtcp(event: Record<string, unknown>): boolean {
+  return String(event.type).toUpperCase() === 'RPEE2E';
+}
+
 // The largest |ms| a Date can hold (ECMA-262 §21.4.1.1).
 const MAX_DATE_MS = 8.64e15;
 
@@ -4006,6 +4011,7 @@ export class IrcConnection {
       // A receiver declining a file we offered (#1086). Response `event.type`
       // is raw-case (the library uppercases request types, not response types).
       if (String(event.type).toUpperCase() === 'DCC' && this.handleDccRejectSend(event)) return;
+      if (isRpe2eCtcp(event)) return;
       // A standard CTCP reply (VERSION/PING/TIME/…): someone answered a query
       // we sent.
       this.handleInboundCtcpReply(event);
@@ -4014,6 +4020,7 @@ export class IrcConnection {
     // Inbound CTCP request (a peer probed us over PRIVMSG, e.g. VERSION/PING).
     // ACTION never reaches here — irc-framework emits it as an 'action' message.
     on('ctcp request', (event: Record<string, unknown>) => {
+      if (isRpe2eCtcp(event)) return;
       this.handleInboundCtcpRequest(event);
     });
 

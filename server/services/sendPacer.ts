@@ -84,7 +84,7 @@ const BASE_COST_MS = 2000;
 const COST_PER_100_BYTES_MS = 1000;
 /** How far ahead of real time the server's clock may run before a line waits. */
 export const BURST_BUDGET_MS = 10_000;
-/** The most keyed items (automatic replies to a peer) allowed to wait at once. */
+/** The most keyed items allowed to wait at once. */
 const DEFAULT_MAX_KEYED = 20;
 /** Past the lanes altogether, and charged in full: see the header. */
 const IMMEDIATE = /^(?:@\S+ )?(?:PING|PONG|QUIT)\b/i;
@@ -153,7 +153,8 @@ export interface WriteOptions {
   /** The lane the item waits in; `normal` unless said. */
   priority?: SendPriority;
   /** A keyed item replaces a queued item with the same key where it stands,
-   *  and at most `maxKeyed` keyed items wait: an automatic reply to a peer. */
+   *  and at most `maxKeyed` keyed items wait. Nothing sends one since RPE2E's
+   *  handshake replies were removed (2.9.0); CTCP and FiSH answers go unkeyed. */
   key?: string;
   /** Asked when the line's turn comes; false sends nothing. */
   live?: () => boolean;

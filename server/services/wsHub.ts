@@ -2281,6 +2281,26 @@ function runFishCommand(
  * update) makes of `/setkey #chan secret`, and sent on it would hand the key
  * to the IRC server. Run here instead; true when the line was one.
  */
+// RPE2E was removed in 2.9.0: whoever still asks for it is told so, on the
+// screen that asked and where they typed it.
+function sayE2eRemoved(
+  ws: LurkerWebSocket,
+  userId: number,
+  networkId: number,
+  target: string,
+): void {
+  const evt = {
+    type: 'e2e',
+    level: 'warn',
+    networkId,
+    target,
+    text: '/e2e was removed in Lurker 2.9.0. For shared-key encryption, see /setkey (FiSH).',
+    time: new Date().toISOString(),
+    self: false,
+  } as unknown as MessageEvent;
+  send(ws, { ...decorateMessage(userId, evt), kind: 'irc' });
+}
+
 function fishCommandFromRaw(
   ws: LurkerWebSocket,
   userId: number,
@@ -3888,19 +3908,9 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
         // RPE2E (#382) was removed in 2.9.0. A client that still has the
         // command (an app, a tab from before the update) is told so where it
         // typed it, and pointed at what took its place.
-        const target = typeof msg.target === 'string' ? msg.target : '';
         const networkId = msg.networkId == null ? NaN : Number(msg.networkId);
         if (!Number.isFinite(networkId) || networkId <= 0) break;
-        const evt = {
-          type: 'e2e',
-          level: 'warn',
-          networkId,
-          target,
-          text: '/e2e was removed in Lurker 2.9.0. For shared-key encryption, see /setkey (FiSH).',
-          time: new Date().toISOString(),
-          self: false,
-        } as unknown as MessageEvent;
-        send(ws, { ...decorateMessage(userId, evt), kind: 'irc' });
+        sayE2eRemoved(ws, userId, networkId, typeof msg.target === 'string' ? msg.target : '');
         break;
       }
       case 'fish': {
@@ -4092,6 +4102,19 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
         // raw() scrubs the line with a string replace; a number here threw.
         if (typeof msg.line !== 'string') {
           rejectField(ws, msg, 'line');
+          break;
+        }
+        // `/e2e` typed in a client that no longer has the command arrives as
+        // a raw line. It is answered here and not sent: the network would
+        // only say it knows no such command.
+        if (/^\s*e2e(\s|$)/i.test(msg.line)) {
+          const typedIn = typeof msg.issuingTarget === 'string' ? msg.issuingTarget : '';
+          sayE2eRemoved(
+            ws,
+            userId,
+            msg.networkId as number,
+            typedIn.startsWith(':') ? '' : typedIn,
+          );
           break;
         }
         if (

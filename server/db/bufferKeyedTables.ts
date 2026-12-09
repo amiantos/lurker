@@ -28,10 +28,8 @@
 //                      These live on the IRC side of the
 //                      name↔id boundary — like IrcConnection's in-memory maps
 //                      — and must NEVER grow a buffer_id (the drift test
-//                      enforces it). DM contexts are already rename-proof
-//                      (host-keyed); a channel rename starting a fresh crypto
-//                      context is correct, not a bug (the channel is told
-//                      encryption is off under its new name, #858).
+//                      enforces it). A key follows a rename by the manager's
+//                      own hand (fishManager.rename), not the sweep's.
 //
 // The companion test introspects the live schema in BOTH directions, so this
 // list cannot silently drift from reality (its predecessor did exactly that:
