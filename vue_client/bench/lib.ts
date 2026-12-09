@@ -33,6 +33,40 @@ export function stats(xs: number[]) {
   };
 }
 
+// The display's period in ms, from frames with nothing going on. The whole
+// of a stretch over its frames, not a median: Safari and Firefox give whole
+// milliseconds, and 17 for 16.67 hides five frames in a four-second run.
+// Three stretches and the shortest kept: a frame gone without only ever
+// makes a stretch longer. Then a period within 2% of a common rate is taken
+// to be that rate.
+// ⚠ 59.94Hz reads as 60: a second of whole milliseconds cannot tell them
+// apart. That is one frame a quarter of a minute, so nothing at the default
+// `secs`, and about four `missed` that are not at `secs=60`.
+export async function displayPeriod(): Promise<number> {
+  let mean = Infinity;
+  for (let stretch = 0; stretch < 3; stretch++) {
+    const start = await frame();
+    let last = start;
+    for (let i = 0; i < 40; i++) last = await frame();
+    mean = Math.min(mean, (last - start) / 40);
+  }
+  const rates = [30, 48, 50, 60, 72, 75, 90, 100, 120, 144, 165, 240, 360].map((hz) => 1000 / hz);
+  const near = rates.reduce((a, b) => (Math.abs(b - mean) < Math.abs(a - mean) ? b : a));
+  return Math.abs(near - mean) / near <= 0.02 ? near : mean;
+}
+
+// The times between frames, and how many frames the run went without, given
+// the display's period.
+// ⚠ `missed` is the number to read for "did it keep up". A frame's callback
+// can run late and the next one on time, with both frames shown: that is two
+// gaps of 30 and 3 where 17 and 17 were due, `over25` counts it, and nothing
+// was dropped. A dropped frame is one fewer callback in the same time. Good
+// to one frame either way: the run's first or last callback can be a late one.
+export function frameStats(xs: number[], period: number) {
+  const total = xs.reduce((a, b) => a + b, 0);
+  return { ...stats(xs), missed: Math.max(0, Math.round(total / period) - xs.length) };
+}
+
 // What one store change costs on the main thread: Vue's render and patch
 // (to nextTick), then style and layout (`read` forces them). Each sample is
 // the mean of `per` changes, in ms per change. Safari and Firefox round

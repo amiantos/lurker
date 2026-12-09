@@ -19,7 +19,16 @@ import { useBuffersStore } from '../src/stores/buffers.js';
 import { useSettingsStore } from '../src/stores/settings.js';
 import { useConfigStore } from '../src/stores/config.js';
 import { primePreviews, previewRevision } from '../src/composables/useLinkPreview.js';
-import { breath, costOf, dropRules, frame, sleep, stats } from './lib.js';
+import {
+  breath,
+  costOf,
+  displayPeriod,
+  dropRules,
+  frame,
+  frameStats,
+  sleep,
+  stats,
+} from './lib.js';
 
 const q = new URLSearchParams(location.search);
 const num = (name: string, fallback: number, min: number) => {
@@ -607,6 +616,8 @@ async function run(): Promise<void> {
   }
 
   // Frames: these need the window in view.
+  // The display's period, read before the first frame scenario.
+  let period = 0;
   const step = async (name: string, fn: () => Promise<number[]>) => {
     if (!wanted(name)) return;
     if (document.visibilityState !== 'visible') {
@@ -614,7 +625,8 @@ async function run(): Promise<void> {
       return;
     }
     log(`running ${name}…`);
-    scenarios[name] = stats(await fn());
+    period ||= report.period = await displayPeriod();
+    scenarios[name] = frameStats(await fn(), period);
     log(`  ${JSON.stringify(scenarios[name])}`);
     await sleep(300);
   };
