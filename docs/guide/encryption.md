@@ -46,7 +46,11 @@ key. One marked **(could not decrypt)** was cut short by the network on the
 way. A wrong key shows as garbled text: FiSH has no way to tell.
 
 Lurker does the encryption on your server, so your history, search and every
-device you use show the readable text. The keys are stored on the server too.
+device you use show the readable text. That includes an IRC client connected
+through the bouncer: it needs no FiSH plugin, and should not run one as well.
+From such a client the commands are the same (`/setkey #channel <key>`, or
+`/quote SETKEY #channel <key>` if the client has no such command), always with
+the channel or nick named. The keys are stored on the server too.
 FiSH keeps a conversation from being read by the IRC network and anyone
 watching it; it is not as strong as the end-to-end encryption above.
 

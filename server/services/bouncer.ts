@@ -93,6 +93,7 @@ import { CTCP_ANSWER_SETTINGS, ctcpAnsweredBySettings, ctcpVersionVia } from './
 import { getNetworkAwayState, isAwayRow, listNetworkAwayStates } from '../db/networkAwayState.js';
 import { e2eManager } from './e2e/manager.js';
 import fishManager from './fish/manager.js';
+import { fishCommand, fishCommandArgs } from './fish/commands.js';
 import { contextKey, isChannelContext } from './e2e/context.js';
 import { APP_NAME, APP_VERSION } from '../utils/userAgent.js';
 import {
@@ -2957,6 +2958,25 @@ class BouncerSession implements MonitorHolder, ReplyClient {
         // bound or control (it doesn't touch a specific upstream).
         this.handleBouncer(msg);
         return;
+      case 'SETKEY':
+      case 'DELKEY':
+      case 'SHOWKEY':
+      case 'KEYX': {
+        // FiSH (#1607). A client with no FiSH of its own sends `/setkey #chan
+        // key` on as a command it does not know; relayed, that is the key
+        // handed to the network. Lurker holds the keys: run here, answered
+        // to this client. The web app's screens learn of it from the manager.
+        // Above the liveConn() gate: a key is set with the network down too.
+        const parsed = fishCommandArgs(msg.command, msg.params, '');
+        if ('usage' in parsed) {
+          this.notice(parsed.usage);
+          return;
+        }
+        fishCommand(this.userId, this.networkId, parsed.action, parsed.name, parsed.key, (text) =>
+          this.notice(text),
+        );
+        return;
+      }
       case 'CHATHISTORY':
         // Answered locally from the message store — placed here so it works even
         // when the upstream is disconnected (a bouncer's whole point), bypassing
