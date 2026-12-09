@@ -29,6 +29,8 @@ import {
   withCurrentSettingKeys,
 } from '../../shared/settingsRenames.js';
 import { foldBufferCase } from './foldBufferCase.js';
+import { foldTargetWith } from '../../shared/casemapping.js';
+import type { Casemapping } from '../../shared/casemapping.js';
 import { unthemeFontRendering } from './unthemeFontRendering.js';
 import {
   normalizeMessagesBufferIds,
@@ -3446,51 +3448,68 @@ if (schemaVersion < 30) {
 // stay; only the keys, trust pins and per-channel settings are dropped, and
 // there is no way back to them.
 if (schemaVersion < 31) {
-  // A channel that had /e2e on sends in the clear from here. Say so in it,
-  // once, before the settings that knew which channels those were are gone.
-  const hadConfig = db
-    .prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'e2e_channel_config'`)
-    .get();
-  if (hadConfig) {
-    db.transaction(() => {
-      const channels = db
+  // One immediate transaction: it reads before it writes at boot, and the
+  // lines and the drops land together, so an upgrade stopped halfway neither
+  // says it twice nor leaves the settings behind unsaid.
+  db.transaction(() => {
+    // A channel that had /e2e on sends in the clear from here. Say so in it,
+    // once, before the settings that knew which channels those were are gone.
+    const hadConfig = db
+      .prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'e2e_channel_config'`)
+      .get();
+    if (hadConfig) {
+      const enabled = db
         .prepare(
-          `SELECT b.id AS buffer_id, b.network_id, b.target
+          `SELECT c.user_id, c.network_id, c.channel, n.casemapping
              FROM e2e_channel_config c
-             JOIN buffers b
-               ON b.user_id = c.user_id
-              AND b.network_id = c.network_id
-              AND b.target = c.channel COLLATE NOCASE
+             JOIN networks n ON n.id = c.network_id
             WHERE c.enabled = 1`,
         )
-        .all() as Array<{ buffer_id: number; network_id: number; target: string }>;
+        .all() as Array<{
+        user_id: number;
+        network_id: number;
+        channel: string;
+        casemapping: string | null;
+      }>;
+      // The config held the name as it was typed; the buffer is found by the
+      // network's own fold (`#room[` is `#room{` under rfc1459).
+      const buffer = db.prepare(
+        `SELECT id, target FROM buffers WHERE user_id = ? AND network_id = ? AND target_folded = ?`,
+      );
       const say = db.prepare(
         `INSERT INTO messages (buffer_id, network_id, target, time, type, text)
          VALUES (?, ?, ?, ?, 'error', ?)`,
       );
       const now = new Date().toISOString();
-      for (const c of channels) {
+      const told = new Set<number>();
+      for (const c of enabled) {
+        const folded = foldTargetWith(c.casemapping as Casemapping | null, c.channel);
+        const b = buffer.get(c.user_id, c.network_id, folded) as
+          | { id: number; target: string }
+          | undefined;
+        if (!b || told.has(b.id)) continue;
+        told.add(b.id);
         say.run(
-          c.buffer_id,
+          b.id,
           c.network_id,
-          c.target,
+          b.target,
           now,
           '/e2e encryption was removed in Lurker 2.9.0. What you send here is no longer encrypted. See /setkey for FiSH keys.',
         );
       }
-    })();
-  }
-  for (const table of [
-    'e2e_outgoing_recipients',
-    'e2e_autotrust',
-    'e2e_channel_config',
-    'e2e_outgoing_sessions',
-    'e2e_incoming_sessions',
-    'e2e_peers',
-    'e2e_identity',
-  ]) {
-    db.exec(`DROP TABLE IF EXISTS ${table}`);
-  }
+    }
+    for (const table of [
+      'e2e_outgoing_recipients',
+      'e2e_autotrust',
+      'e2e_channel_config',
+      'e2e_outgoing_sessions',
+      'e2e_incoming_sessions',
+      'e2e_peers',
+      'e2e_identity',
+    ]) {
+      db.exec(`DROP TABLE IF EXISTS ${table}`);
+    }
+  }).immediate();
 }
 
 // Issue #510: seed the uploader data model — instance x0/catbox rows +
