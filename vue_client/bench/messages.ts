@@ -271,11 +271,11 @@ async function seed(): Promise<void> {
   // ?layout=modern, ?avatars=1: the other ways the list draws its rows.
   if (q.get('layout')) settings.values['look.message.layout'] = q.get('layout')!;
   if (q.get('avatars')) settings.values['look.message.avatars'] = true;
-  report.layout = q.get('layout') ?? 'traditional';
   // ?set=key:value|key:value: any other setting, a number or true/false
   // read as one.
   for (const pair of (q.get('set') ?? '').split('|').filter(Boolean)) {
     const at = pair.indexOf(':');
+    if (at < 1) throw new Error(`set: no value in "${pair}"`);
     const raw = pair.slice(at + 1);
     settings.values[pair.slice(0, at)] =
       raw === 'true'
@@ -286,6 +286,7 @@ async function seed(): Promise<void> {
             ? Number(raw)
             : raw;
   }
+  report.layout = String(settings.effective('look.message.layout'));
   settings.loaded = true;
   networks.networks = [{ id: 1, name: 'bench', collapsed: false }] as never;
   networks.states = {
@@ -408,7 +409,8 @@ async function run(): Promise<void> {
   // ?probe=layout: a row put in by hand and the list laid out, with no Vue in
   // it. What the browser alone charges for one more row.
   if (q.get('probe') === 'layout') {
-    const last = scroller.querySelector('.line:last-of-type') as HTMLElement;
+    const last = [...scroller.querySelectorAll(':scope > .line')].at(-1) as HTMLElement | undefined;
+    if (!last) throw new Error('probe=layout: no row to copy');
     const style = getComputedStyle(scroller);
     const lay = () => {
       void style.gridTemplateColumns;

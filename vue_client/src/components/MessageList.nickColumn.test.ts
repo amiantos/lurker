@@ -158,21 +158,21 @@ describe('MessageList — the nick column', () => {
     expect(timeFloor(w)).toBe('75px');
   });
 
-  it('looks at a row once', async () => {
-    const b = open('#chan', 9, [line('bob'), line('carol')]);
+  it('catches a row that grew with nothing drawn', async () => {
+    const b = open('#chan', 9, [line('bob')]);
     const w = (wrapper = mount(MessageList, { attachTo: document.body }));
     await w.vm.$nextTick();
-    const read = () =>
-      vi
-        .mocked(Element.prototype.getBoundingClientRect)
-        .mock.contexts.filter((el) => (el as Element).classList.contains('prefix')).length;
-    const before = read();
-    b.messages = [...b.messages, line('dave')] as never;
+    expect(floor(w)).toBe('80px');
+
+    // Text zoom, a late font: the rows are wider and nothing said so. The
+    // next look, whatever it is for, finds them.
+    tracks = '60px 95px';
+    b.messages = [...b.messages] as never;
     await w.vm.$nextTick();
-    expect(read() - before).toBe(1);
+    expect(floor(w)).toBe('95px');
   });
 
-  it('leaves a row it could not measure for the next look', async () => {
+  it('raises nothing while the list has no widths', async () => {
     // A list that is not laid out has no widths.
     tracks = '0px 0px';
     const b = open('#chan', 9, [line('bob')]);

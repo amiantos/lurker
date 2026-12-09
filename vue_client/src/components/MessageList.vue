@@ -773,25 +773,20 @@ const stickToBottom = ref(true);
 // own tracks did this; Safari laid every row out again for each line added.
 let nickColumnFloor = 0;
 let timeColumnFloor = 0;
-function setColumnFloors(nick: number, time: number) {
-  nickColumnFloor = nick;
-  timeColumnFloor = time;
+function setColumnFloors(nickFloor: number, timeFloor: number) {
+  nickColumnFloor = nickFloor;
+  timeColumnFloor = timeFloor;
   const el = scroller.value;
   if (!el) return;
   for (const [name, px] of [
-    ['--nick-col-floor', nick],
-    ['--time-col-floor', time],
+    ['--nick-col-floor', nickFloor],
+    ['--time-col-floor', timeFloor],
   ] as const) {
     if (px > 0) el.style.setProperty(name, `${px}px`);
     else el.style.removeProperty(name);
   }
 }
-// The rows whose columns the floors already hold. A row is looked at once,
-// and again if what it draws changes (see the observer below).
-let measuredRows = new WeakSet<Element>();
-// No floors, and every row to be looked at again.
 function resetColumnFloors() {
-  measuredRows = new WeakSet();
   if (nickColumnFloor !== 0 || timeColumnFloor !== 0) setColumnFloors(0, 0);
 }
 // The font the floor was measured in: pixels from another size mean nothing.
@@ -839,11 +834,13 @@ function afterDraw() {
   markClippedNicks();
 }
 
-// Raise the floors to what the rows not yet looked at need. A row's time
-// cell fills its column, which is the floor or the time's own width,
-// whichever is more; its nick cell is as wide as its own text and sits at the
-// column's end. So the two boxes say what the row needs. Every read before
-// the one write, so the pass costs one layout.
+// Raise the floors to what the rows need. A row's time cell fills its
+// column, which is the floor or the time's own width, whichever is more; its
+// nick cell is as wide as its own text and sits at the column's end. So the
+// two boxes say what the row needs. Every row at every look: a cell can
+// change width in ways nothing here hears of (text zoom, a late font), and
+// once the list is laid out a box costs next to nothing to read. Every read
+// before the one write, so the pass costs one layout.
 // ⚠ The cells' boxes, not the row's resolved `grid-template-columns`: Firefox
 // takes about 2ms to answer that for each row, and a buffer has 500.
 function measureColumns() {
@@ -856,41 +853,28 @@ function measureColumns() {
     // Drop the stale floors; the reads below are of the columns they leave.
     resetColumnFloors();
   }
-  let nick = nickColumnFloor;
-  let time = timeColumnFloor;
+  let nickFloor = nickColumnFloor;
+  let timeFloor = timeColumnFloor;
   for (const row of el.querySelectorAll(':scope > .line')) {
-    if (measuredRows.has(row)) continue;
     const timeCell = row.firstElementChild;
     const nickCell = timeCell?.nextElementSibling;
     if (!timeCell?.classList.contains('time') || !nickCell?.classList.contains('prefix')) continue;
+    // A list that is not laid out (its pane hidden) has no widths, and
+    // raises nothing.
     const nickWidth = nickCell.getBoundingClientRect().width;
-    // A nick cell always has its padding. No width at all is a list that is
-    // not laid out (its pane hidden): leave the row for the next look.
-    if (!(nickWidth > 0)) continue;
-    // No time column in a narrow window that is not a phone's: its cells
-    // are not drawn, and have no width.
     const timeWidth = timeCell.getBoundingClientRect().width;
-    measuredRows.add(row);
-    if (timeWidth > time) time = timeWidth;
-    if (nickWidth > nick) nick = nickWidth;
+    if (timeWidth > timeFloor) timeFloor = timeWidth;
+    if (nickWidth > nickFloor) nickFloor = nickWidth;
   }
-  if (nick > nickColumnFloor + 0.5 || time > timeColumnFloor + 0.5) {
-    setColumnFloors(Math.max(nick, nickColumnFloor), Math.max(time, timeColumnFloor));
+  // Any difference at all: the floors are all that lines the rows up.
+  if (nickFloor > nickColumnFloor || timeFloor > timeColumnFloor) {
+    setColumnFloors(nickFloor, timeFloor);
   }
 }
 
 // A nick's cell can change width with no row drawn: a display name or a
 // member's rank arriving after the lines did. Those are changes inside the
-// list's own DOM, so watch that, and look again once per frame at most, at
-// the rows that changed.
-function onListMutation(records: MutationRecord[]) {
-  for (const record of records) {
-    const node = record.target;
-    const row = (node instanceof Element ? node : node.parentElement)?.closest('.line');
-    if (row) measuredRows.delete(row);
-  }
-  scheduleAfterDraw();
-}
+// list's own DOM, so watch that, and look again once per frame at most.
 let nickColumnObserver: MutationObserver | null = null;
 let nickColumnFrame = 0;
 function scheduleAfterDraw() {
@@ -902,7 +886,7 @@ function scheduleAfterDraw() {
 }
 onMounted(() => {
   if (typeof MutationObserver === 'undefined' || !scroller.value) return;
-  nickColumnObserver = new MutationObserver(onListMutation);
+  nickColumnObserver = new MutationObserver(scheduleAfterDraw);
   nickColumnObserver.observe(scroller.value, {
     childList: true,
     characterData: true,
@@ -1707,7 +1691,7 @@ const collapseTimestampsEnabled = computed(
 
 // look.message.layout: traditional / modern. Modern is `compact` in this
 // file's own names (its classes, this computed), from before the layouts were
-// renamed; the settings moved, the code did not. Compact swaps the 3-column subgrid
+// renamed; the settings moved, the code did not. Compact swaps the three-column rows
 // for a two-line stack (head: who + time, body below) on headed rows
 // (`headed`); actions and activity events stay single-line. A mobile-width
 // viewport is always compact: the grid does not fit a phone.
@@ -3258,6 +3242,8 @@ function onScrollerResize() {
   const el = scroller.value;
   if (!el) return;
   lastClientHeight = el.clientHeight;
+  // A list shown after being hidden had no widths to measure until now.
+  scheduleAfterDraw();
   if (!stickToBottom.value) return;
   el.scrollTop = el.scrollHeight;
 }
@@ -3912,6 +3898,9 @@ watch(
    its head-line layout, and the bare `.time { display: none }` would
    otherwise hide the time inside compact's head element. */
 @media (max-width: 768px) {
+  /* ⚠ Not reached today: at this width the list is always compact
+     (useViewport's isMobile is this same query). Kept as the fallback it
+     was. */
   .message-list:not(.compact) .line {
     grid-template-columns: minmax(min(var(--nick-col-floor, 0px), 40%), max-content) minmax(0, 1fr);
   }
@@ -3937,7 +3926,7 @@ watch(
    outer scroller and per-line layout change; the scroll/history machinery
    is untouched. */
 .message-list.compact {
-  /* Single content column — the 3-col subgrid alignment goes away. */
+  /* Single content column: the rows' three aligned columns go away. */
   grid-template-columns: minmax(0, 1fr);
   /* Density is the user's (#1186): useTheme writes these three from
      look.message.modern.* — the line height here, the group gap and the
