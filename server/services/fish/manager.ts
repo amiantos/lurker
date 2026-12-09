@@ -27,6 +27,7 @@ import {
   parseFishKey,
   type FishMode,
 } from './codec.js';
+import { isEncrypted } from '../../utils/secretCrypto.js';
 import { dh1080Secret, formatDh1080, generateDh1080, parseDh1080 } from './dh1080.js';
 
 /** Typed ahead of a line to send it in the clear in a keyed buffer (Quassel's
@@ -47,6 +48,8 @@ export type FishIncoming =
 export type FishKeyxOutcome =
   // Nothing of ours to do with it (not a DH1080 line).
   | { kind: 'none' }
+  // An INIT from a nick that already has a key: not answered.
+  | { kind: 'held' }
   // Theirs was no good; nothing stored.
   | { kind: 'refused'; reason: string }
   // A key now stands. `reply`: the FINISH to send back, when theirs was an INIT.
@@ -94,7 +97,15 @@ class FishManager {
 
   getKey(userId: number, networkId: number, target: string): FishKey | null {
     if (!this.hasKey(userId, networkId, target)) return null;
-    return getFishKey(userId, networkId, target);
+    // A row that can't be unsealed (the instance's secret key was changed) is
+    // no key. This is asked inside irc-framework's listeners, where a throw
+    // ends the process.
+    try {
+      return getFishKey(userId, networkId, target);
+    } catch (err) {
+      console.warn(`[fish] key for network ${networkId} unreadable:`, (err as Error).message);
+      return null;
+    }
   }
 
   /** The names with a key on this network, as given. */
@@ -111,6 +122,9 @@ class FishManager {
   ): { ok: true; mode: FishMode } | { ok: false; reason: string } {
     const parsed = parseFishKey(input);
     if (!parsed.ok) return parsed;
+    // The at-rest wrapper passes through anything that already looks sealed,
+    // and would then fail to unseal it on every read.
+    if (isEncrypted(parsed.key)) return { ok: false, reason: 'that key can’t be stored' };
     setFishKey(userId, networkId, target, parsed.key, parsed.mode);
     this.forget(userId, networkId);
     return { ok: true, mode: parsed.mode };
@@ -162,16 +176,23 @@ class FishManager {
   /**
    * A line that arrived under the name `keyTarget` (the channel, or a DM's
    * peer). A key made by an exchange that named no mode takes the mode of the
-   * first line read with it: ZNC and KVIrc say nothing and then speak CBC.
+   * first line of THEIRS read with it (`fromPeer`: live, and not our own
+   * echo): ZNC and KVIrc say nothing and then speak CBC.
    */
-  incoming(userId: number, networkId: number, keyTarget: string, text: string): FishIncoming {
+  incoming(
+    userId: number,
+    networkId: number,
+    keyTarget: string,
+    text: string,
+    fromPeer = false,
+  ): FishIncoming {
     const key = this.getKey(userId, networkId, keyTarget);
     // HexChat ends an encrypted /me with a space ahead of the closing \x01.
     const body = fishBody(text)?.trimEnd() ?? null;
     if (!key || !body) return { kind: 'plain', keyed: !!key };
     const plain = decryptFish(key.key, body);
     if (!plain) return { kind: 'failed' };
-    if (key.modeOpen) setFishKeyMode(userId, networkId, keyTarget, plain.mode);
+    if (key.modeOpen && fromPeer) setFishKeyMode(userId, networkId, keyTarget, plain.mode);
     return { kind: 'decrypted', text: plain.text };
   }
 
@@ -199,6 +220,10 @@ class FishManager {
     if (!msg) return { kind: 'none' };
     const pk = this.pendingKey(userId, networkId, nick);
     if (msg.kind === 'init') {
+      // A key that stands is not replaced because someone asked: whoever holds
+      // the nick could swap a key the two agreed elsewhere for one of their
+      // own, with nobody watching. The user answers with /keyx.
+      if (this.hasKey(userId, networkId, nick)) return { kind: 'held' };
       const pair = generateDh1080();
       const key = dh1080Secret(pair.secret, msg.publicKey);
       if (!key) return { kind: 'refused', reason: 'their key was not valid' };

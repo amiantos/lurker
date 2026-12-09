@@ -40,6 +40,11 @@ describe('withoutFishKey', () => {
     expect(withoutFishKey('/setkey secret')).toBe('/setkey ');
     expect(withoutFishKey('/SETKEY #chan cbc:secret ')).toBe('/SETKEY #chan ');
     expect(withoutFishKey('/setkey')).toBe('/setkey');
+    // A key with spaces is refused, and still was typed: none of it is kept.
+    expect(withoutFishKey('/setkey #chan my secret key')).toBe('/setkey ');
+    // Half typed, as a draft is.
+    expect(withoutFishKey('/setkey #chan hunt')).toBe('/setkey #chan ');
+    expect(withoutFishKey('/setkey hunt')).toBe('/setkey ');
     expect(withoutFishKey('/delkey #chan')).toBe('/delkey #chan');
     expect(withoutFishKey('how do I /setkey secret')).toBe('how do I /setkey secret');
   });

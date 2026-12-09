@@ -191,6 +191,31 @@ describe('the FiSH verb', () => {
     }
   });
 
+  it('a raw SETKEY line, from a client that never learned the command, is run here', async () => {
+    const a = await attach(alice);
+    try {
+      a.ws.send(
+        JSON.stringify({ type: 'raw', networkId, issuingTarget: '#typed', line: 'SETKEY rawkey1' }),
+      );
+      a.ws.send(
+        JSON.stringify({
+          type: 'raw',
+          networkId,
+          issuingTarget: '#typed',
+          line: 'setkey erin rawkey2',
+        }),
+      );
+      await until(() => status(a.heard).length === 2);
+      expect(getFishKey(alice, networkId, '#typed')!.key).toBe('rawkey1');
+      expect(getFishKey(alice, networkId, 'erin')!.key).toBe('rawkey2');
+      a.ws.send(JSON.stringify({ type: 'raw', networkId, line: 'DELKEY' }));
+      await until(() => status(a.heard).length === 3);
+      expect(status(a.heard)[2]).toMatchObject({ level: 'warn' });
+    } finally {
+      a.ws.close();
+    }
+  });
+
   it('is refused on a network that is someone else’s', async () => {
     const a = await attach(alice);
     try {

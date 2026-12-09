@@ -1081,8 +1081,7 @@ class IrcManager extends EventEmitter {
       const key = fish.key;
       const adoptEcho = conn.echoActive();
       const reply = this.replyFor(conn, userId, networkId, target, opts.replyTo);
-      const room = fishManager.maxPlainBytes(key, conn.textBudget('PRIVMSG', target));
-      splitSay(text, Math.max(room, 8)).forEach((chunk, i) => {
+      this.fishChunks(conn, key, 'message', target, text).forEach((chunk, i) => {
         const first = i === 0 && reply;
         const row = () =>
           conn.publish({
@@ -1128,7 +1127,9 @@ class IrcManager extends EventEmitter {
     // Our own copy is a reply only when the tags actually went out; with
     // echo-message the echo says so itself.
     const reply = this.replyFor(conn, userId, networkId, target, opts.replyTo);
-    const batches = conn.outboundBatches(target, text);
+    // No batch to a name with a key, even for a line sent in the clear there:
+    // its row is marked, and a batch's echo is put together elsewhere.
+    const batches = fish.keyed ? null : conn.outboundBatches(target, text);
     if (batches) {
       conn.sendMultiline(
         target,
@@ -1146,7 +1147,6 @@ class IrcManager extends EventEmitter {
                 text: echo,
                 kind: 'privmsg',
                 self: true,
-                ...fish.plain,
                 ...(i === 0 && reply ? { replyMsgid: reply.msgid } : {}),
               }),
       );
@@ -1160,10 +1160,9 @@ class IrcManager extends EventEmitter {
           type: 'message',
           target,
           nick: conn.currentNick,
-          text: chunk,
           kind: 'privmsg',
           self: true,
-          ...fish.plain,
+          ...fish.row(chunk),
           ...(first ? { replyMsgid: reply.msgid } : {}),
         });
       conn.say(
@@ -1177,8 +1176,12 @@ class IrcManager extends EventEmitter {
   }
 
   // FiSH (#1607), for a line going to `target`: the key to send it under (null:
-  // it goes as it is), the text with a `+p ` escape taken off, and the flag
-  // our own row carries when the line goes in the clear to a name with a key.
+  // it goes as it is), the text with a `+p ` escape taken off, whether the
+  // name has a key at all, and `row`: what our own row for a chunk of it says.
+  // That is the chunk, flagged as read; or, with no key in play, marked as in
+  // the clear where there is one. A line that is FiSH's already (a bouncer
+  // client doing its own) goes as it is and is stored as what it says, the way
+  // its echo would be read.
   // `@#chan` is the channel, to some of it: the channel's key.
   private fishOutgoing(
     conn: IrcConnection,
@@ -1186,11 +1189,70 @@ class IrcManager extends EventEmitter {
     networkId: number,
     target: string,
     text: string,
-  ): { key: FishKey | null; text: string; plain: { fishPlain?: true } } {
+  ): {
+    key: FishKey | null;
+    text: string;
+    keyed: boolean;
+    row: (chunk: string) => {
+      text: string;
+      fish?: true;
+      fishPlain?: true;
+      fishFailed?: true;
+    };
+  } {
     const name = conn.statusTarget(target)?.channel ?? target;
     const out = fishManager.outgoing(userId, networkId, name, text);
-    const keyed = !out.key && fishManager.hasKey(userId, networkId, name);
-    return { ...out, plain: keyed ? { fishPlain: true } : {} };
+    const keyed = !!out.key || fishManager.hasKey(userId, networkId, name);
+    const row = (chunk: string) => {
+      if (out.key) return { text: chunk, fish: true as const };
+      if (!keyed) return { text: chunk };
+      const read = fishManager.incoming(userId, networkId, name, chunk);
+      if (read.kind === 'decrypted') return { text: read.text, fish: true as const };
+      if (read.kind === 'failed') return { text: chunk, fishFailed: true as const };
+      return { text: chunk, fishPlain: true as const };
+    };
+    return { ...out, keyed, row };
+  }
+
+  // A text cut so each piece, encrypted, fits one line to `target`.
+  private fishChunks(
+    conn: IrcConnection,
+    key: FishKey,
+    kind: 'message' | 'action' | 'notice',
+    target: string,
+    text: string,
+  ): string[] {
+    const budget = conn.textBudget(
+      kind === 'notice' ? 'NOTICE' : 'PRIVMSG',
+      target,
+      kind === 'action',
+    );
+    const room = Math.max(fishManager.maxPlainBytes(key, budget), 8);
+    return kind === 'action' ? splitAction(text, room) : splitSay(text, room);
+  }
+
+  /**
+   * The text of each self row a line to `target` is published as, when the
+   * name has a FiSH key; null when it has none (the caller's own reckoning
+   * stands). For the bouncer, which names the echoes it owes a client by what
+   * comes back: here that is not what the client sent.
+   */
+  fishSelfTexts(
+    conn: IrcConnection,
+    userId: number,
+    networkId: number,
+    target: string,
+    kind: 'message' | 'action' | 'notice',
+    body: string,
+  ): string[] | null {
+    const fish = this.fishOutgoing(conn, userId, networkId, target, body);
+    if (!fish.keyed) return null;
+    const chunks = fish.key
+      ? this.fishChunks(conn, fish.key, kind, target, fish.text)
+      : kind === 'action'
+        ? conn.actionChunks(target, fish.text)
+        : conn.sayChunks(kind === 'notice' ? 'NOTICE' : 'PRIVMSG', target, fish.text);
+    return chunks.map((chunk) => fish.row(chunk).text);
   }
 
   // The msgid and tags for a reply to the user's line `messageId` in `target`,
@@ -1277,10 +1339,7 @@ class IrcManager extends EventEmitter {
     text = fish.text;
     const key = fish.key;
     const chunks = key
-      ? splitAction(
-          text,
-          Math.max(fishManager.maxPlainBytes(key, conn.textBudget('PRIVMSG', target, true)), 8),
-        )
+      ? this.fishChunks(conn, key, 'action', target, text)
       : conn.actionChunks(target, text);
     chunks.forEach((chunk, i) => {
       const first = i === 0 && reply;
@@ -1289,11 +1348,10 @@ class IrcManager extends EventEmitter {
           type: 'action',
           target,
           nick: conn.currentNick,
-          text: chunk,
           // Shape parity with the adopted echo, which stamps kind:'action'.
           kind: 'action',
           self: true,
-          ...(key ? { fish: true } : fish.plain),
+          ...fish.row(chunk),
           ...(first ? { replyMsgid: reply.msgid } : {}),
         });
       const tags = first ? reply.tags : null;
@@ -1340,10 +1398,7 @@ class IrcManager extends EventEmitter {
     text = fish.text;
     const key = fish.key;
     const chunks = key
-      ? splitSay(
-          text,
-          Math.max(fishManager.maxPlainBytes(key, conn.textBudget('NOTICE', target)), 8),
-        )
+      ? this.fishChunks(conn, key, 'notice', target, text)
       : conn.sayChunks('NOTICE', target, text);
     for (const chunk of chunks) {
       // To a nick whose buffer it is not to be put in (#1174): the server
@@ -1355,10 +1410,10 @@ class IrcManager extends EventEmitter {
           type: 'notice',
           target: moved?.target ?? target,
           nick: conn.currentNick,
-          text: moved?.text ?? chunk,
           kind: 'notice',
           self: true,
-          ...(key ? { fish: true } : fish.plain),
+          ...fish.row(chunk),
+          ...(moved ? { text: moved.text } : {}),
           ...(moved ? { sentTo: moved.sentTo, notable: moved.notable } : {}),
         });
       };

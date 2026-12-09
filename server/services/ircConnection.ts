@@ -4895,6 +4895,9 @@ export class IrcConnection {
         this.markPeerEvent(eventNick, 'offline');
         this.markPeerEvent(eventNewNick, 'online');
         this.rekeyCtcpOutstanding(eventNick, eventNewNick);
+        // A FiSH key is its peer's, under whichever nick (#1607), and needs
+        // no DM to exist: here, for every rename, not with the DM's.
+        fishManager.rename(this.network.user_id, this.network.id, eventNick, eventNewNick);
         this.renameDmForNickChange(eventNick, eventNewNick, userhost, event.time);
         if (heardAccount && this.trackedPeers.has(newLower)) {
           this.heardAccounts.set(newLower, heardAccount);
@@ -7567,8 +7570,6 @@ export class IrcConnection {
       this.untrackDmPeer(oldNick);
       this.trackDmPeer(newNick);
     }
-    // A FiSH key is its peer's, under whichever nick (#1607).
-    fishManager.rename(this.network.user_id, this.network.id, oldNick, newNick);
     // Before the announcement: wsHub re-serves the DM's counts on it, and a
     // mute that followed the buffer has to be in the compiled set by then.
     this.applyRuleScopeMoves(result.rulesMoved);
@@ -14086,7 +14087,9 @@ export class IrcConnection {
     const nid = this.network.id;
     const self = this.isSelfNick(nick);
     const inChannel = isChannelTarget(target);
-    if (event.type === 'notice' && !inChannel && !self && !replay && parseDh1080(message)) {
+    if (event.type === 'notice' && !inChannel && !replay && parseDh1080(message)) {
+      // The echo of our own half (echo-message): not a line to keep.
+      if (self) return null;
       // Someone the user ignores gets no answer, and no key: their NOTICE
       // goes on as any other of theirs does.
       if (this.ctcpSenderIgnored(nick, event)) return {};
@@ -14102,6 +14105,13 @@ export class IrcConnection {
           target: this.canonicalDmTarget(nick),
           text: `FiSH key exchanged with ${nick}${mode}. Messages with them are encrypted.`,
         });
+      } else if (outcome.kind === 'held') {
+        this.publishEphemeral({
+          type: 'e2e',
+          level: 'warn',
+          target: this.canonicalDmTarget(nick),
+          text: `${nick} asked to exchange a new FiSH key, and already has one here. To replace it: /keyx ${nick}`,
+        });
       } else if (outcome.kind === 'refused') {
         this.publishEphemeral({
           type: 'e2e',
@@ -14112,7 +14122,13 @@ export class IrcConnection {
       }
       return null;
     }
-    const read = fishManager.incoming(uid, nid, inChannel || self ? target : nick, message);
+    const read = fishManager.incoming(
+      uid,
+      nid,
+      inChannel || self ? target : nick,
+      message,
+      !self && !replay,
+    );
     if (read.kind === 'decrypted') {
       event.message = read.text;
       return { fish: true };
@@ -14126,12 +14142,27 @@ export class IrcConnection {
   // place a topic goes through: /topic and the set_topic verb both write the
   // line. A bare `TOPIC #chan` asks, and `TOPIC #chan :` clears: neither has
   // text to encrypt.
-  private fishTopicLine(line: string): string {
+  //
+  // Null: not sent. Ciphertext is longer than the text, and one the network
+  // cuts to its TOPICLEN is a topic nobody can read.
+  private fishTopicLine(line: string): string | null {
     const m = /^TOPIC (\S+) :(.+)$/i.exec(line);
     if (!m) return line;
     const [, channel, topic] = m as unknown as [string, string, string];
     const out = fishManager.outgoing(this.network.user_id, this.network.id, channel, topic);
-    return `TOPIC ${channel} :${out.key ? fishManager.encrypt(out.key, out.text) : out.text}`;
+    if (!out.key) return `TOPIC ${channel} :${out.text}`;
+    const sealed = fishManager.encrypt(out.key, out.text);
+    const limit = Number(this.client.network?.supports?.('TOPICLEN'));
+    if (Number.isFinite(limit) && limit > 0 && sealed.length > limit) {
+      const room = fishManager.maxPlainBytes(out.key, limit);
+      this.publish({
+        type: 'error',
+        target: channel,
+        text: `Topic not set: encrypted, it is longer than this network allows. About ${room} characters fit.`,
+      });
+      return null;
+    }
+    return `TOPIC ${channel} :${sealed}`;
   }
 
   // Register an E2E ciphertext line just written to the wire, so the message
@@ -14748,6 +14779,7 @@ export class IrcConnection {
     // Matching control chars is the whole point, so the lint rule is moot here.
     // eslint-disable-next-line no-control-regex
     const clean = this.fishTopicLine(line.replace(/[\u000d\u000a\u0000]/g, ''));
+    if (clean === null) return;
     if (this.takeRawMonitor(clean)) return;
     const onMetadataSent = this.noteRawMetadata(clean, asker);
     // A raw JOIN/PART changes membership just as join()/part() do, and nothing

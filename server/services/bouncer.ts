@@ -3423,8 +3423,19 @@ class BouncerSession implements MonitorHolder, ReplyClient {
       // or, for a line too long for the wire on a network with draft/multiline,
       // one per batch, the reassembled text the room sees. ircManager.send takes
       // the same gate (conn.outboundBatches), so the keys name what comes back.
-      const batches = kind === 'message' ? conn.outboundBatches(target, text) : null;
-      const echoes = batches ? batches.map(reassembleMultiline) : chunks;
+      // To a name with a FiSH key (#1607) what comes back is neither: the
+      // text cut to fit its ciphertext, a `+p ` taken off, or the client's own
+      // `+OK` line read.
+      const fishEchoes = ircManager.fishSelfTexts(
+        conn,
+        this.userId,
+        this.networkId,
+        target,
+        kind,
+        isAction ? body : text,
+      );
+      const batches = kind === 'message' && !fishEchoes ? conn.outboundBatches(target, text) : null;
+      const echoes = fishEchoes ?? (batches ? batches.map(reassembleMultiline) : chunks);
       const registered: string[] = [];
       if (!e2e) for (const echo of echoes) registered.push(this.registerEcho(kind, target, echo));
       // Each echo's clock starts when its line has gone, which behind a

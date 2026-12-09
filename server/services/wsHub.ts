@@ -2254,6 +2254,125 @@ export function fanOutIgnoreList(userId: number, networkId: number | null): void
 // import): every tab gets the whole list again, as the snapshot's
 // `e2eChannels` carries it, and replaces its own (#422). The whole list and not
 // the one channel because an import can move any number of them at once.
+// FiSH keys (#1607): one of /setkey, /delkey, /showkey, /keyx, from the `fish`
+// verb or from a raw line (below). Keys are the server's to hold, so all but
+// the exchange work with the network down.
+function runFishCommand(
+  ws: LurkerWebSocket,
+  userId: number,
+  networkId: number,
+  action: string,
+  name: string,
+  rawKey: unknown,
+  issuing: string,
+): void {
+  if (!name || /\s/.test(name)) return;
+  const status = (text: string, level: 'info' | 'warn' = 'info', onlyHere = false) => {
+    const evt = {
+      type: 'e2e',
+      level,
+      networkId,
+      target: issuing,
+      text,
+      time: new Date().toISOString(),
+      self: false,
+    } as unknown as MessageEvent;
+    const frame = { ...decorateMessage(userId, evt), kind: 'irc' };
+    if (onlyHere) send(ws, frame);
+    else fanOut(userId, frame);
+  };
+  switch (action) {
+    case 'setkey': {
+      const key = typeof rawKey === 'string' ? rawKey : '';
+      if (
+        isChannelContext(name) &&
+        e2eManager.isChannelEnabled(userId, networkId, contextKey(name, ''))
+      ) {
+        status(`${name} has /e2e on. Turn it off first: /e2e off ${name}`, 'warn');
+        break;
+      }
+      const set = fishManager.setKey(userId, networkId, name, key);
+      if (!set.ok) status(`FiSH key not set: ${set.reason}.`, 'warn');
+      else {
+        status(
+          `FiSH key set for ${name} (${set.mode.toUpperCase()}). What you send there is encrypted.`,
+        );
+      }
+      break;
+    }
+    case 'delkey':
+      status(
+        fishManager.delKey(userId, networkId, name)
+          ? `FiSH key removed for ${name}. What you send there is no longer encrypted.`
+          : `${name} has no FiSH key.`,
+      );
+      break;
+    case 'showkey': {
+      // To this socket alone: a key is not for every open screen.
+      const key = fishManager.getKey(userId, networkId, name);
+      status(
+        key ? `FiSH key for ${name}: ${key.mode}:${key.key}` : `${name} has no FiSH key.`,
+        'info',
+        true,
+      );
+      break;
+    }
+    case 'keyx': {
+      if (isChannelTarget(name)) {
+        status('A key exchange is with one person: /keyx <nick>', 'warn');
+        break;
+      }
+      const conn = ircManager.writableConnection(userId, networkId);
+      if (!conn) {
+        status('/keyx: this network isn’t connected', 'warn');
+        break;
+      }
+      conn.raw(`NOTICE ${name} :${fishManager.beginKeyx(userId, networkId, name)}`, 'lurker');
+      status(`FiSH key exchange sent to ${name}. Waiting for their client to answer.`);
+      break;
+    }
+  }
+}
+
+/**
+ * A raw line that is one of the FiSH commands: `SETKEY #chan secret`. That is
+ * what a client that has not learned them (an app, a tab from before the
+ * update) makes of `/setkey #chan secret`, and sent on it would hand the key
+ * to the IRC server. Run here instead; true when the line was one.
+ */
+function fishCommandFromRaw(
+  ws: LurkerWebSocket,
+  userId: number,
+  networkId: number,
+  line: string,
+  issuingTarget: string | undefined,
+): boolean {
+  const m = /^\s*(SETKEY|DELKEY|SHOWKEY|KEYX)(?:\s+(.*))?$/i.exec(line);
+  if (!m) return false;
+  const action = m[1]!.toLowerCase();
+  const words = (m[2] ?? '').trim().split(/\s+/).filter(Boolean);
+  // Typed in a channel or a DM, a name left out is that buffer's.
+  const here = issuingTarget && !issuingTarget.startsWith(':') ? issuingTarget : '';
+  const takesKey = action === 'setkey';
+  const key = takesKey ? words.pop() : undefined;
+  const name = words.length === 1 ? words[0]! : words.length === 0 ? here : '';
+  if (!name || (takesKey && !key)) {
+    const evt = {
+      type: 'e2e',
+      level: 'warn',
+      networkId,
+      target: issuingTarget ?? `:server:${networkId}`,
+      text: `usage: /${action} ${takesKey ? '[#chan|nick] <key>' : '[#chan|nick]'}`,
+      time: new Date().toISOString(),
+      self: false,
+    } as unknown as MessageEvent;
+    send(ws, { ...decorateMessage(userId, evt), kind: 'irc' });
+    return true;
+  }
+  runFishCommand(ws, userId, networkId, action, name, key, issuingTarget ?? name);
+  return true;
+}
+
 // The same for the names with a FiSH key (#1607): `/setkey`, `/delkey`, a key
 // exchange, or a key that followed a rename.
 fishManager.onTargetsChanged((userId, networkId) => {
@@ -3856,79 +3975,14 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
         break;
       }
       case 'fish': {
-        // FiSH keys (#1607): /setkey, /delkey, /showkey, /keyx. Keys are the
-        // server's to hold, so all but the exchange work with the network
-        // down. `target` is the name the key is for; the answer is a status
-        // line in `issuingTarget`, the buffer it was typed in.
+        // FiSH keys (#1607): /setkey, /delkey, /showkey, /keyx. `target` is the
+        // name the key is for; the answer is a status line in `issuingTarget`,
+        // the buffer it was typed in.
         const networkId = msg.networkId == null ? NaN : Number(msg.networkId);
         const name = typeof msg.target === 'string' ? msg.target.trim() : '';
         const issuing = typeof msg.issuingTarget === 'string' ? msg.issuingTarget : name;
-        if (!Number.isFinite(networkId) || networkId <= 0 || !name || /\s/.test(name)) break;
-        const status = (text: string, level: 'info' | 'warn' = 'info', onlyHere = false) => {
-          const evt = {
-            type: 'e2e',
-            level,
-            networkId,
-            target: issuing,
-            text,
-            time: new Date().toISOString(),
-            self: false,
-          } as unknown as MessageEvent;
-          const frame = { ...decorateMessage(userId, evt), kind: 'irc' };
-          if (onlyHere) send(ws, frame);
-          else fanOut(userId, frame);
-        };
-        switch (msg.action) {
-          case 'setkey': {
-            const key = typeof msg.key === 'string' ? msg.key : '';
-            if (
-              isChannelContext(name) &&
-              e2eManager.isChannelEnabled(userId, networkId, contextKey(name, ''))
-            ) {
-              status(`${name} has /e2e on. Turn it off first: /e2e off ${name}`, 'warn');
-              break;
-            }
-            const set = fishManager.setKey(userId, networkId, name, key);
-            if (!set.ok) status(`FiSH key not set: ${set.reason}.`, 'warn');
-            else {
-              status(
-                `FiSH key set for ${name} (${set.mode.toUpperCase()}). What you send there is encrypted.`,
-              );
-            }
-            break;
-          }
-          case 'delkey':
-            status(
-              fishManager.delKey(userId, networkId, name)
-                ? `FiSH key removed for ${name}. What you send there is no longer encrypted.`
-                : `${name} has no FiSH key.`,
-            );
-            break;
-          case 'showkey': {
-            // To this socket alone: a key is not for every open screen.
-            const key = fishManager.getKey(userId, networkId, name);
-            status(
-              key ? `FiSH key for ${name}: ${key.mode}:${key.key}` : `${name} has no FiSH key.`,
-              'info',
-              true,
-            );
-            break;
-          }
-          case 'keyx': {
-            if (isChannelTarget(name)) {
-              status('A key exchange is with one person: /keyx <nick>', 'warn');
-              break;
-            }
-            const conn = ircManager.writableConnection(userId, networkId);
-            if (!conn) {
-              status('/keyx: this network isn’t connected', 'warn');
-              break;
-            }
-            conn.raw(`NOTICE ${name} :${fishManager.beginKeyx(userId, networkId, name)}`, 'lurker');
-            status(`FiSH key exchange sent to ${name}. Waiting for their client to answer.`);
-            break;
-          }
-        }
+        if (!Number.isFinite(networkId) || networkId <= 0) break;
+        runFishCommand(ws, userId, networkId, String(msg.action), name, msg.key, issuing);
         break;
       }
       case 'ctcp': {
@@ -4143,6 +4197,17 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
         // raw() scrubs the line with a string replace; a number here threw.
         if (typeof msg.line !== 'string') {
           rejectField(ws, msg, 'line');
+          break;
+        }
+        if (
+          fishCommandFromRaw(
+            ws,
+            userId,
+            msg.networkId as number,
+            msg.line,
+            typeof msg.issuingTarget === 'string' ? msg.issuingTarget : undefined,
+          )
+        ) {
           break;
         }
         {

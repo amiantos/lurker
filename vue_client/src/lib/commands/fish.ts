@@ -44,11 +44,15 @@ export function parseFishCommand(
 }
 
 /**
- * A typed line as input history keeps it. History is stored on the server and
- * sent to every device, and a key has no business there: `/setkey` is kept
- * without it.
+ * A typed line as input history and the synced draft keep it. Both are stored
+ * on the server and sent to every device, and a key has no business there:
+ * `/setkey` is kept without it.
  */
 export function withoutFishKey(line: string): string {
-  const m = /^(\/setkey)(\s+\S+)?\s+\S+\s*$/i.exec(line);
-  return m ? `${m[1]}${m[2] ?? ''} ` : line;
+  const m = /^(\/setkey)\s+(.*)$/is.exec(line);
+  if (!m) return line;
+  const words = m[2]!.trim().split(/\s+/).filter(Boolean);
+  // Two words are a name and a key. Any other count and there is no telling
+  // which is the key: none is kept.
+  return words.length === 2 ? `${m[1]} ${words[0]} ` : `${m[1]} `;
 }

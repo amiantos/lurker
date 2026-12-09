@@ -199,6 +199,33 @@ describe('sending to a name with a key', () => {
     expect(said(wire[0]!)!.text).toBe(theirs);
   });
 
+  it('stores such a line as what it says, with no echo to read it from', () => {
+    const { rows } = live();
+    fishManager.setKey(1, 1, '#room', 'sekrit');
+    ircManager.send(1, 1, '#room', encryptFish('sekrit', 'ecb', 'from hexchat'));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ text: 'from hexchat', fish: true });
+    expect(rows[0]).not.toHaveProperty('fishPlain');
+  });
+
+  it('tells the bouncer what comes back, which is not what its client sent', () => {
+    const { conn } = live();
+    const texts = (target: string, body: string) =>
+      ircManager.fishSelfTexts(conn, 1, 1, target, 'message', body);
+    expect(texts('#room', 'hi')).toBeNull();
+    fishManager.setKey(1, 1, '#room', 'sekrit');
+    expect(texts('#room', '+p in the clear')).toEqual(['in the clear']);
+    expect(texts('#room', encryptFish('sekrit', 'cbc', 'theirs'))).toEqual(['theirs']);
+    const long = 'word '.repeat(90).trim();
+    const cut = texts('#room', long)!;
+    expect(cut.length).toBeGreaterThan(1);
+    expect(cut.join(' ')).toBe(long);
+    // What it names is what a send publishes.
+    const { rows } = live();
+    ircManager.send(1, 1, '#room', long);
+    expect(rows.map((r) => r.text)).toEqual(cut);
+  });
+
   it('a DM’s key is the peer’s nick', () => {
     const { wire } = live();
     fishManager.setKey(1, 1, 'bob', 'sekrit');
@@ -313,6 +340,21 @@ describe('topics', () => {
     expect(wire.slice(1)).toEqual(['TOPIC #room', 'TOPIC #room :', 'TOPIC #open :plain topic']);
   });
 
+  it('a topic too long once encrypted is refused, not left for the network to cut', () => {
+    const { conn, wire, rows } = live();
+    fishManager.setKey(1, 1, '#room', 'sekrit');
+    const network = conn.client.network as unknown as { supports: (k: string) => unknown };
+    vi.spyOn(network, 'supports').mockImplementation((k) => (k === 'TOPICLEN' ? 80 : undefined));
+    conn.raw(`TOPIC #room :${'x'.repeat(70)}`, 'user');
+    expect(wire).toEqual([]);
+    expect(rows.at(-1)).toMatchObject({ type: 'error', target: '#room' });
+    conn.raw('TOPIC #room :short', 'user');
+    expect(wire).toHaveLength(1);
+    // No key, no limit of ours.
+    conn.raw(`TOPIC #other :${'x'.repeat(70)}`, 'user');
+    expect(wire).toHaveLength(2);
+  });
+
   it('a topic that arrives encrypted is shown as what it says', () => {
     const { conn, rows } = live();
     fishManager.setKey(1, 1, '#room', 'sekrit');
@@ -399,6 +441,44 @@ describe('DH1080 key exchange', () => {
     expect(getFishKey(1, 1, 'bob')).toMatchObject({ mode: 'cbc', modeOpen: false });
   });
 
+  it('the mode is settled by their line, not by our own echo', () => {
+    const { conn, wire, rows } = live();
+    const init = fishManager.beginKeyx(2, 2, 'alice').replace(/ CBC$/, '');
+    conn.client.emit('message', notice(init));
+    // We speak first, in ECB, and the network echoes it.
+    vi.spyOn(conn, 'echoActive').mockReturnValue(true);
+    ircManager.send(1, 1, 'bob', 'me first');
+    conn.client.emit('message', {
+      nick: 'alice',
+      ident: 'a',
+      hostname: 'h',
+      target: 'bob',
+      type: 'privmsg',
+      message: said(wire[1]!)!.text,
+    });
+    expect(rows.at(-1)).toMatchObject({ text: 'me first', fish: true });
+    expect(getFishKey(1, 1, 'bob')).toMatchObject({ mode: 'ecb', modeOpen: true });
+  });
+
+  it('does not replace a key that stands because someone asked', () => {
+    const { conn, wire, notes } = live();
+    fishManager.setKey(1, 1, 'bob', 'agreed-in-person');
+    conn.client.emit('message', notice(fishManager.beginKeyx(2, 2, 'alice')));
+    expect(wire).toEqual([]);
+    expect(getFishKey(1, 1, 'bob')!.key).toBe('agreed-in-person');
+    expect(notes.at(-1)).toMatchObject({ level: 'warn', target: 'bob' });
+    expect(String(notes.at(-1)!.text)).toContain('/keyx bob');
+  });
+
+  it('the echo of our own half is not a line to keep', () => {
+    const { conn, wire, rows } = live();
+    conn.client.emit('message', notice(fishManager.beginKeyx(2, 2, 'alice')));
+    const ours = said(wire[0]!, 'NOTICE')!.text;
+    conn.client.emit('message', notice(ours, { nick: 'alice', ident: 'a', target: 'bob' }));
+    expect(rows).toEqual([]);
+    expect(wire).toHaveLength(1);
+  });
+
   it('is not answered in a channel, or from history', () => {
     const { conn, wire } = live();
     const init = fishManager.beginKeyx(2, 2, 'alice');
@@ -419,5 +499,38 @@ describe('a key follows its conversation', () => {
     expect(fishManager.rename(1, 1, 'bob_away', 'carol')).toBe(false);
     expect(getFishKey(1, 1, 'carol')!.key).toBe('hers');
     expect(fishManager.hasKey(1, 1, 'bob_away')).toBe(false);
+  });
+
+  it('on a nick change, with no DM open: a key needs no buffer', () => {
+    const { conn } = live();
+    fishManager.setKey(1, 1, 'dora', 'sekrit');
+    conn.client.emit('nick', { nick: 'dora', new_nick: 'dora_', ident: 'd', hostname: 'h' });
+    expect(fishManager.hasKey(1, 1, 'dora')).toBe(false);
+    expect(getFishKey(1, 1, 'dora_')!.key).toBe('sekrit');
+  });
+});
+
+describe('a key that can’t be kept or read', () => {
+  it('one shaped like the at-rest wrapper is refused', () => {
+    expect(fishManager.setKey(1, 1, '#room', 'lk1.deadbeef.AAAA').ok).toBe(false);
+    expect(fishManager.hasKey(1, 1, '#room')).toBe(false);
+  });
+
+  it('a stored key that won’t unseal is no key, and no throw in a listener', async () => {
+    const { conn, rows } = live();
+    fishManager.setKey(1, 1, '#room', 'sekrit');
+    const { default: db } = await import('../db/index.js');
+    db.prepare("UPDATE fish_keys SET key_enc = 'lk1.deadbeef.AAAA' WHERE user_id = 1").run();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(fishManager.getKey(1, 1, '#room')).toBeNull();
+    conn.client.emit('message', {
+      nick: 'bob',
+      ident: 'b',
+      hostname: 'h',
+      target: '#room',
+      type: 'privmsg',
+      message: encryptFish('sekrit', 'cbc', 'hi'),
+    });
+    expect(rows).toHaveLength(1);
   });
 });
