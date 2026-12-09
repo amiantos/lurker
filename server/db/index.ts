@@ -3493,7 +3493,7 @@ if (schemaVersion < 31) {
   }).immediate();
 }
 
-// schemaVersion 32: the experimental reply threads (`chat.threads`, #1225)
+// Schema 32: the experimental reply threads (`chat.threads`, #1225)
 // were removed in 2.9.0. The follows were read pointers into a panel that no
 // longer exists, and the setting names nothing. Replies themselves are
 // untouched, their roots included (retention reads those).
@@ -3502,17 +3502,29 @@ if (schemaVersion < 31) {
 // SQLite refuses to drop a column a trigger names, so the unread triggers go
 // first; ensureUnreadTriggersCurrent, below, finds them missing, drops every
 // stored count and makes them again without the tally.
-if (schemaVersion < 32) {
-  db.transaction(() => {
-    db.exec(`DROP TABLE IF EXISTS thread_follows`);
-    db.prepare(`DELETE FROM user_settings WHERE key = 'chat.threads'`).run();
-    if (columnExists('buffers', 'unread_replies')) {
-      for (const name of ['messages_unread_ai', 'messages_unread_ad', 'messages_unread_au']) {
-        db.exec(`DROP TRIGGER IF EXISTS ${name}`);
+//
+// Gated on what the database holds, not on the version: a 2.8 build run
+// against it after a rollback makes the table and the column again (and can
+// save the setting) without lowering the version, and the next upgrade must
+// take them out again.
+{
+  const staleFollows = tableExists('thread_follows');
+  const staleTally = columnExists('buffers', 'unread_replies');
+  const staleSetting = !!db
+    .prepare(`SELECT 1 FROM user_settings WHERE key = 'chat.threads' LIMIT 1`)
+    .get();
+  if (staleFollows || staleTally || staleSetting) {
+    db.transaction(() => {
+      db.exec(`DROP TABLE IF EXISTS thread_follows`);
+      db.prepare(`DELETE FROM user_settings WHERE key = 'chat.threads'`).run();
+      if (columnExists('buffers', 'unread_replies')) {
+        for (const name of ['messages_unread_ai', 'messages_unread_ad', 'messages_unread_au']) {
+          db.exec(`DROP TRIGGER IF EXISTS ${name}`);
+        }
+        db.exec(`ALTER TABLE buffers DROP COLUMN unread_replies`);
       }
-      db.exec(`ALTER TABLE buffers DROP COLUMN unread_replies`);
-    }
-  }).immediate();
+    }).immediate();
+  }
 }
 
 // Issue #510: seed the uploader data model — instance x0/catbox rows +
