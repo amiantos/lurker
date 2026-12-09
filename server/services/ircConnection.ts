@@ -14109,14 +14109,9 @@ export class IrcConnection {
           type: 'e2e',
           level: 'info',
           target: this.canonicalDmTarget(nick),
-          text: `FiSH key exchanged with ${nick}${mode}. Messages with them are encrypted.`,
-        });
-      } else if (outcome.kind === 'held') {
-        this.publishEphemeral({
-          type: 'e2e',
-          level: 'warn',
-          target: this.canonicalDmTarget(nick),
-          text: `${nick} asked to exchange a new FiSH key, and already has one here. To replace it: /keyx ${nick}`,
+          text: outcome.replaced
+            ? `${nick} exchanged a new FiSH key${mode}. It replaces the one you had for them.`
+            : `FiSH key exchanged with ${nick}${mode}. Messages with them are encrypted.`,
         });
       } else if (outcome.kind === 'refused') {
         this.publishEphemeral({

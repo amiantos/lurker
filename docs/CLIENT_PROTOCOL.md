@@ -1840,9 +1840,8 @@ What a client can do with it:
 
 `/keyx` is DH1080: two NOTICEs, after which both ends hold a key for each
 other's nick. The server answers a peer's request unasked, as every FiSH client
-does, and says so with an `e2e` status line. It does not answer an ignored
-sender, or a nick that already has a key: that one gets a status line naming
-`/keyx <nick>`, so a key agreed elsewhere is never replaced unseen.
+does, and says so with an `e2e` status line, which also says when the new key
+replaced one the nick already had. It does not answer an ignored sender.
 
 A client that does not know the commands sends `/setkey #chan key` as a `raw`
 line. The server runs a raw `SETKEY`, `DELKEY`, `SHOWKEY` or `KEYX` as the verb

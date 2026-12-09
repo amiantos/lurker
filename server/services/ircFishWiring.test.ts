@@ -481,14 +481,15 @@ describe('DH1080 key exchange', () => {
     expect(getFishKey(1, 1, 'bob')).toMatchObject({ mode: 'ecb', modeOpen: true });
   });
 
-  it('does not replace a key that stands because someone asked', () => {
+  it('answers a nick that already has a key, and says the key was replaced', () => {
     const { conn, wire, notes } = live();
-    fishManager.setKey(1, 1, 'bob', 'agreed-in-person');
+    fishManager.setKey(1, 1, 'bob', 'the-old-one');
     conn.client.emit('message', notice(fishManager.beginKeyx(2, 2, 'alice')));
-    expect(wire).toEqual([]);
-    expect(getFishKey(1, 1, 'bob')!.key).toBe('agreed-in-person');
-    expect(notes.at(-1)).toMatchObject({ level: 'warn', target: 'bob' });
-    expect(String(notes.at(-1)!.text)).toContain('/keyx bob');
+    const reply = said(wire[0]!, 'NOTICE')!;
+    fishManager.handleKeyx(2, 2, 'alice', reply.text);
+    expect(getFishKey(1, 1, 'bob')!.key).toBe(getFishKey(2, 2, 'alice')!.key);
+    expect(notes.at(-1)).toMatchObject({ level: 'info', target: 'bob' });
+    expect(String(notes.at(-1)!.text)).toContain('replaces');
   });
 
   it('the echo of our own half is not a line to keep', () => {

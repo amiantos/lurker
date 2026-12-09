@@ -54,12 +54,10 @@ export type FishIncoming =
 export type FishKeyxOutcome =
   // Nothing of ours to do with it (not a DH1080 line).
   | { kind: 'none' }
-  // An INIT from a nick that already has a key: not answered.
-  | { kind: 'held' }
   // Theirs was no good; nothing stored.
   | { kind: 'refused'; reason: string }
   // A key now stands. `reply`: the FINISH to send back, when theirs was an INIT.
-  | { kind: 'keyed'; mode: FishMode; modeOpen: boolean; reply?: string };
+  | { kind: 'keyed'; mode: FishMode; modeOpen: boolean; reply?: string; replaced?: boolean };
 
 class FishManager {
   // The names with a key, folded, per `${userId}:${networkId}`: the question
@@ -264,10 +262,10 @@ class FishManager {
     if (!msg) return { kind: 'none' };
     const pk = this.pendingKey(userId, networkId, nick);
     if (msg.kind === 'init') {
-      // A key that stands is not replaced because someone asked: whoever holds
-      // the nick could swap a key the two agreed elsewhere for one of their
-      // own, with nobody watching. The user answers with /keyx.
-      if (this.hasKey(userId, networkId, nick)) return { kind: 'held' };
+      // Answered whether or not the nick has a key, as every FiSH client
+      // does: a peer that exchanges anew each session expects it. `replaced`
+      // is for the status line, the one sign that a key was swapped.
+      const replaced = this.hasKey(userId, networkId, nick);
       const pair = generateDh1080();
       const key = dh1080Secret(pair.secret, msg.publicKey);
       if (!key) return { kind: 'refused', reason: 'their key was not valid' };
@@ -280,6 +278,7 @@ class FishManager {
         kind: 'keyed',
         mode,
         modeOpen: !msg.cbc,
+        replaced,
         reply: formatDh1080('finish', pair.publicKey, msg.cbc),
       };
     }

@@ -33,8 +33,8 @@ they say there goes over the network as `+OK` followed by ciphertext.
   what others send is shown decrypted. The buffer gets a lock.
 - `/delkey` removes it. `/showkey` shows it, on the screen you typed it on only.
 - `/keyx nick` agrees a key with one person without either of you typing one
-  (DH1080). If they start it, Lurker answers by itself and tells you, unless
-  you already have a key for them: then it asks you to run `/keyx` yourself.
+  (DH1080). If they start it, Lurker answers by itself and tells you, and
+  says so when the new key replaced one you already had for them.
 - Start a line with `+p ` to send that one line unencrypted.
 
 Two modes exist, and clients differ on which is the default. Lurker sends CBC
