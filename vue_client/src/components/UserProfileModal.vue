@@ -151,7 +151,7 @@
     <footer class="modal-footer">
       <!-- Primary actions only. Send DM is meaningless on yourself and while the
            peer is offline (a DM would bounce), so it's hidden then. Everything
-           else (Ignore, relay-bot toggle, Refresh) lives in the More menu so the
+           else (Ignore, relay-bot toggle, Copy whois, Refresh) lives in the More menu so the
            footer never crowds or wraps. -->
       <button
         v-if="!isOffline && !isSelf"
@@ -207,6 +207,7 @@ import { is12Hour, timeInZone } from '../utils/timeZone.js';
 import { useNow } from '../composables/useNow.js';
 import { splitChannelToken } from '../utils/memberPrefix.js';
 import { formattingSegments } from '../utils/nickColor.js';
+import { stripFormatting } from '../../../shared/textMatch.js';
 import RenderSegments from './RenderSegments.vue';
 import { isPeerAway, isPeerOffline, isPeerOnline } from '../utils/peerPresence.js';
 import {
@@ -361,7 +362,7 @@ const chips = computed<Chip[]>(() => {
 // certificate fingerprints, the "special" lines, country, ASN, and any line an
 // ircd adds that irc-framework has no field for (`other`). The profile's WHOIS
 // is kept out of the server buffer, so this is the only place they show.
-const alsoLines = computed(() => {
+const alsoText = computed(() => {
   const w = whois.value;
   if (!w) return [];
   const list = (v: unknown): string[] =>
@@ -374,7 +375,35 @@ const alsoLines = computed(() => {
     ...list(w.country),
     ...list(w.asn),
     ...list(w.other),
-  ].map((line) => formattingSegments(line));
+  ];
+});
+const alsoLines = computed(() => alsoText.value.map((line) => formattingSegments(line)));
+
+// The whois as text to paste elsewhere (#1661): the rows above that the server
+// told us, in their order, one to a line. Not what is ours (the note, a relay
+// mark) or theirs by metadata. Empty until a reply with someone in it lands.
+const whoisText = computed(() => {
+  const w = whois.value;
+  if (!w || isNotFound.value) return '';
+  const server = [w.server, w.server_info ? `(${w.server_info})` : ''].filter(Boolean).join(' ');
+  const flags = chips.value.filter((c) => c.label !== 'Relay bot').map((c) => c.label);
+  const rows: Array<[string, string]> = [
+    ['Real name', (w.real_name as string) || ''],
+    ['Hostmask', hostmask.value],
+    ['Connected from', actualHost.value],
+    ['Account', (w.account as string) || ''],
+    ['Server', server],
+    ['Away', (w.away as string) || ''],
+    ['Idle', idleLabel.value],
+    ['Signed on', signonLabel.value],
+    ...alsoText.value.map((line): [string, string] => ['Also', line]),
+    ['Channels', ((w.channels as string) || '').trim()],
+    ['Flags', flags.join(', ')],
+  ];
+  const lines = rows
+    .filter(([, value]) => value)
+    .map(([label, value]) => `${label}: ${stripFormatting(value)}`);
+  return lines.length ? [props.nick, ...lines].join('\n') : '';
 });
 
 const idleLabel = computed(() => {
@@ -528,6 +557,9 @@ function openMoreMenu(e: MouseEvent) {
       onClick: () => onSetRelay(!marked),
     });
   }
+  if (whoisText.value) {
+    items.push({ label: 'Copy whois', icon: CopyIcon, onClick: copyWhois });
+  }
   items.push({ label: 'Refresh', icon: RefreshCwIcon, onClick: onRefresh });
   const btn = e.currentTarget as Element | null;
   if (btn) {
@@ -561,6 +593,12 @@ function copyHostmask() {
   // Best-effort: writeText returns a rejected promise when permissions are
   // denied (and the clipboard API itself can be missing on older browsers),
   // so swallow both paths quietly — copy isn't load-bearing.
+  navigator.clipboard?.writeText(text).catch(() => {});
+}
+
+function copyWhois() {
+  const text = whoisText.value;
+  if (!text) return;
   navigator.clipboard?.writeText(text).catch(() => {});
 }
 </script>

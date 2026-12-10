@@ -1269,6 +1269,13 @@ WHOIS are kept out of `:server:`. Only an error (a 401) is still said there.
 Send it only once the screen shows every field below, `other` included, and
 only for `WHOIS <nick>`: one nick, no server argument. Anything else ignores it.
 
+A `profile` WHOIS goes to the network as `WHOIS <nick> <nick>`, which asks the
+nick's own server and so brings `idle` and `logon` for a user on another server.
+The client still sends `WHOIS <nick>`. Where the network refuses that form (a
+402 for a nick nobody has, a 263 where it is paced), the server asks again in
+the plain form and says nothing of the refusal, so the client sees one
+`whois_result` either way.
+
 **The `whois` object is passed through from irc-framework verbatim**, which
 aggregates RPL_WHOIS\* (311/312/317/319/330/…) and emits once at
 RPL_ENDOFWHOIS. The server does not reshape it, so the field names are

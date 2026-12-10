@@ -25,6 +25,7 @@ vi.mock('../composables/useSocket.js', () => ({
 import { useWhoisStore } from '../stores/whois.js';
 import { useNetworksStore } from '../stores/networks.js';
 import { useNickMetadataStore } from '../stores/nickMetadata.js';
+import { useContextMenu } from '../composables/useContextMenu.js';
 import UserProfileModal from './UserProfileModal.vue';
 
 const NET = 1;
@@ -219,5 +220,60 @@ describe('UserProfileModal — the rest of the whois', () => {
   it('counts as details on its own', () => {
     useWhoisStore().applyResult(NET, { nick: 'bob', other: ['is a ghost'] });
     expect(also(open('bob'))).toEqual(['is a ghost']);
+  });
+});
+
+// #1661: the whois as text, from the More menu.
+describe('UserProfileModal — copy whois', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    useContextMenu().close();
+  });
+
+  const moreItems = async (w: ReturnType<typeof open>) => {
+    await w.find('button[title="More actions"]').trigger('click');
+    return useContextMenu().state.items;
+  };
+
+  it('copies the rows the server gave, one to a line, without formatting codes', async () => {
+    const writeText = vi.fn<(text: string) => Promise<void>>(() => Promise.resolve());
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    useWhoisStore().applyResult(NET, {
+      nick: 'bob',
+      ident: 'u',
+      hostname: 'h.test',
+      real_name: '\x02Bob\x02 Example',
+      account: 'bobacct',
+      server: 'irc.example.test',
+      server_info: 'Example Server',
+      idle: 125,
+      channels: '@#ops #chat ',
+      secure: true,
+      other: ['is logged in from 2 sessions'],
+    });
+    const items = await moreItems(open('bob'));
+    items.find((i) => i.label === 'Copy whois')?.onClick?.();
+    expect(writeText).toHaveBeenCalledWith(
+      [
+        'bob',
+        'Real name: Bob Example',
+        'Hostmask: bob!u@h.test',
+        'Account: bobacct',
+        'Server: irc.example.test (Example Server)',
+        'Idle: 2m',
+        'Also: is logged in from 2 sessions',
+        'Channels: @#ops #chat',
+        'Flags: TLS',
+      ].join('\n'),
+    );
+    vi.unstubAllGlobals();
+  });
+
+  it('is not offered with no reply, or for a nick that is not there', async () => {
+    const labels = async (nick: string) => (await moreItems(open(nick))).map((i) => i.label);
+    expect(await labels('nobody')).not.toContain('Copy whois');
+    useContextMenu().close();
+    useWhoisStore().applyResult(NET, { nick: 'ghost', error: 'not_found' });
+    expect(await labels('ghost')).not.toContain('Copy whois');
   });
 });
