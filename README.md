@@ -14,7 +14,7 @@ Lurker is a delightful self-hosted IRC bouncer and client with a retro aesthetic
 # Features
 
 - **Always-on and multi-user.** Each invited user connects to their own set of IRC networks, and Lurker stays connected when they're away. Admins can restrict which networks users can connect to, and make channel recommendations for newcomers.
-- **Modern conveniences & power user features.** Peer presence, automatic nick regain, join/part summarization, smart nickname completion, cross-client message drafts, bookmarks, user notes, a powerful highlight & ignore system, reactions, replies, avatars, message redaction, custom buffer categories, FiSH (Blowfish) encryption, command aliases, and more.
+- **Modern conveniences & power user features.** Peer presence, automatic nick regain, join/part summarization, smart nickname completion, cross-client message drafts, bookmarks, user notes, a powerful highlight & ignore system, reactions, replies, avatars, message redaction, custom buffer categories, FiSH (Blowfish) encryption, command aliases, IRCv3 features, and more.
 - **Full search.** Search your message history, filter by nick, channel, or network; and jump to any message instantly, no matter how old it is.
 - **Image uploads.** Paste an image into the input box, and Lurker optimizes it, anonymizes it, and uploads it to local storage, S3, Zipline, Chibisafe, or external services like x0.at or catbox.moe.
 - **Customizable UI.** The beautiful retro terminal-style PWA interface has 90+ settings to customize it how you want. Pick between a traditional IRC experience, or something a bit more modern. Find more themes at [themes.lurker.chat](https://themes.lurker.chat).
