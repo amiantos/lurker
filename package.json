@@ -68,7 +68,7 @@
     "@types/ws": "^8.18.2",
     "@types/yauzl": "^3.4.0",
     "@vitest/coverage-v8": "^5.1.2",
-    "concurrently": "^10.0.7",
+    "concurrently": "^10.1.0",
     "happy-dom": "^21.0.4",
     "oxfmt": "^0.81.0",
     "oxlint": "^1.96.0",
