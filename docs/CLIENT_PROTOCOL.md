@@ -1272,8 +1272,8 @@ only for `WHOIS <nick>`: one nick, no server argument. Anything else ignores it.
 A `profile` WHOIS goes to the network as `WHOIS <nick> <nick>`, which asks the
 nick's own server and so brings `idle` and `logon` for a user on another server.
 The client still sends `WHOIS <nick>`. Where the network refuses that form (a
-402 for a nick nobody has, a 263 where it is paced), the server asks again in
-the plain form and says nothing of the refusal, so the client sees one
+402 for a nick nobody has, a 263 where it is paced) or never answers it, the
+server asks again in the plain form and says nothing of the refusal, so the client sees one
 `whois_result` either way.
 
 **The `whois` object is passed through from irc-framework verbatim**, which

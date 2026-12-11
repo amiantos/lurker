@@ -13869,19 +13869,24 @@ export class IrcConnection {
               this.whoisOther.delete(profileKey);
               this.whoisRaw.delete(profileKey);
             }
+            if (!remote) return;
             // Two answers the doubled form draws that the plain one doesn't.
             // A 402 is how most ircds say the nick is nobody, since it names
             // a server there, and no 318 follows it. A 263 is solanum pacing
             // WHOIS across servers, for everyone on that server at once. The
             // plain form is asked instead, and the refusal is not said.
-            if (remote && how === 'error' && (by === '402' || by === '263')) {
-              this.lineWhoisFallback = true;
-              if (by === '263') {
-                if (this.whoisFellBack.size >= 50) this.whoisFellBack.clear();
-                this.whoisFellBack.add(profileKey);
-              }
-              this.raw(typed, asker, { ...opts, plainWhois: true });
+            const refused = how === 'error' && (by === '402' || by === '263');
+            // A 263 names no nick, so with two WHOIS out it ends the older.
+            // The one it was for then ends at its bare 318, no 401 before it.
+            const paced = how === 'replied' && this.replies.endedEmpty;
+            // And a server that never answers: ours can, without the idle.
+            if (!refused && !paced && how !== 'timeout') return;
+            if (how !== 'timeout') this.lineWhoisFallback = true;
+            if (by === '263' || paced) {
+              if (this.whoisFellBack.size >= 50) this.whoisFellBack.clear();
+              this.whoisFellBack.add(profileKey);
             }
+            this.raw(typed, asker, { ...opts, plainWhois: true });
           }
         : undefined,
       onSent: () => {

@@ -1569,7 +1569,10 @@ describe('refused-message handler routing (#283)', () => {
     hit.conn.client.emit('whois', { nick: 'Alice', ident: '~a' });
     expect(hit.results[0].raw).toEqual(WHOIS_ALICE);
     const miss = whoisLinesFor(
-      [':irc.example.test 318 nick ghost :End of /WHOIS list.'],
+      [
+        ':irc.example.test 401 nick ghost :No such nick/channel',
+        ':irc.example.test 318 nick ghost :End of /WHOIS list.',
+      ],
       'WHOIS ghost',
       true,
     );
@@ -1676,6 +1679,42 @@ describe('refused-message handler routing (#283)', () => {
     emitRaw(conn, ':irc.example.test 318 nick alice :End of /WHOIS list.');
     conn.client.emit('whois', { nick: 'alice', error: 'not_found' });
     expect(results).toHaveLength(2);
+  });
+
+  // A 263 names no nick: with two WHOIS out it ends the older one.
+  it('asks again plain for the nick a 263 was for when another WHOIS is out', () => {
+    const { conn, results, said } = whoisLinesFor([], 'WHOIS alice', true);
+    conn.raw('WHOIS bob', 'user', { profile: true });
+    emitRaw(conn, ':irc.example.test 263 nick WHOIS :This command could not be completed');
+    emitRaw(conn, ':irc.example.test 318 nick bob :End of /WHOIS list.');
+    conn.client.emit('whois', { nick: 'bob', error: 'not_found' });
+    expect(results).toEqual([]);
+    expect(said()).toEqual([]);
+    expect(sentLines(conn)).toEqual([
+      'WHOIS alice alice',
+      'WHOIS bob bob',
+      'WHOIS alice',
+      'WHOIS bob',
+    ]);
+    emitRaw(conn, ':irc.example.test 311 nick bob ~b host.test * :Bob');
+    emitRaw(conn, ':irc.example.test 318 nick bob :End of /WHOIS list.');
+    conn.client.emit('whois', { nick: 'bob', ident: '~b' });
+    expect(results).toHaveLength(1);
+    expect(results[0]).toMatchObject({ nick: 'bob', ident: '~b' });
+  });
+
+  it('asks again plain when the doubled WHOIS is never answered', () => {
+    vi.useFakeTimers();
+    try {
+      const { conn } = whoisLinesFor([], 'WHOIS alice', true);
+      vi.advanceTimersByTime(10 * 60_000);
+      expect(sentLines(conn)).toEqual(['WHOIS alice alice', 'WHOIS alice']);
+      // The plain form unanswered is not asked a third time.
+      vi.advanceTimersByTime(10 * 60_000);
+      expect(sentLines(conn)).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   // InspIRCd and ergo answer the doubled form as they do the plain one.
