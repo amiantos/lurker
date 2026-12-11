@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { describe, it, expect } from 'vitest';
-import { formatTimestamp } from './timestamp.js';
+import { formatDateTime, formatTimestamp } from './timestamp.js';
 
 // formatTimestamp reads d.getHours() (local time). Passing a date-time string
 // with no timezone designator makes the JS engine parse it as local time, so
@@ -62,5 +62,24 @@ describe('formatTimestamp guards', () => {
     // literal letter that collides with a token is still replaced. Pinned here
     // so the behavior reads as intentional rather than a bug.
     expect(formatTimestamp('2026-05-21T13:05:00', 'at h:mm')).toBe('pmt 1:05');
+  });
+});
+
+describe('formatDateTime clock', () => {
+  // Local wall time, so the hour reads the same in any test timezone.
+  const iso = new Date(2026, 11, 11, 15, 4).toISOString();
+
+  it('prints a 24-hour time when asked', () => {
+    const out = formatDateTime(iso, false);
+    expect(out).toContain('15:04');
+    expect(out).not.toMatch(/[ap]\.?m/i);
+  });
+
+  it('prints a 12-hour time when asked', () => {
+    expect(formatDateTime(iso, true)).toMatch(/3:04\s*PM/i);
+  });
+
+  it('prints midnight as 00, not 24', () => {
+    expect(formatDateTime(new Date(2026, 11, 11, 0, 4).toISOString(), false)).toContain('00:04');
   });
 });

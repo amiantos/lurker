@@ -255,13 +255,8 @@ const meta = computed(() => networks.metadataFor(props.networkId, props.nick));
 const displayNameSegments = computed(() => formattingSegments(meta.value?.displayName ?? ''));
 // Their clock now (#1450), where a time zone is known: theirs, or one set on them.
 const now = useNow();
-const localTime = computed(() =>
-  timeInZone(
-    now.value,
-    meta.value?.tz,
-    is12Hour(settings.effective('look.buffer.time_format') as string),
-  ),
-);
+const hour12 = computed(() => is12Hour(settings.effective('look.buffer.time_format') as string));
+const localTime = computed(() => timeInZone(now.value, meta.value?.tz, hour12.value));
 
 const selfNick = computed(() => networks.states[props.networkId]?.nick ?? null);
 const isSelf = computed(
@@ -419,7 +414,7 @@ const signonLabel = computed(() => {
   if (logon == null) return '';
   const n = Number(logon);
   if (!Number.isFinite(n)) return '';
-  return formatDateTime(new Date(n * 1000).toISOString());
+  return formatDateTime(new Date(n * 1000).toISOString(), hour12.value);
 });
 
 // irc-framework hands `channels` back as a single string of prefix+name
