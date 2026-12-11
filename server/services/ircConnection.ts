@@ -9038,14 +9038,14 @@ export class IrcConnection {
   }
 
   // A line of a profile's WHOIS as it arrived, without message tags. Bounded
-  // as noteWhoisOther is.
+  // against a reply that never ends, far past any real one.
   private noteWhoisRaw(nick: string | undefined, line: string): void {
     const text = line.replace(/[\r\n]+$/, '').replace(/^@\S* +/, '');
     if (!nick || !text) return;
     if (this.whoisRaw.size >= 50) this.whoisRaw.clear();
     const key = foldTargetFor(this.network.id, nick);
     const lines = this.whoisRaw.get(key) ?? [];
-    if (lines.length < 100) lines.push(text);
+    if (lines.length < 1000) lines.push(text);
     this.whoisRaw.set(key, lines);
   }
 
