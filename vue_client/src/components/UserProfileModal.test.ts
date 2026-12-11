@@ -256,37 +256,18 @@ describe('UserProfileModal — copy whois', () => {
     return useContextMenu().state.items;
   };
 
-  it('copies the rows the server gave, one to a line, without formatting codes', async () => {
+  it('copies the reply as the network sent it', async () => {
     const writeText = vi.fn<(text: string) => Promise<void>>(() => Promise.resolve());
     vi.stubGlobal('navigator', { clipboard: { writeText } });
-    useWhoisStore().applyResult(NET, {
-      nick: 'bob',
-      ident: 'u',
-      hostname: 'h.test',
-      real_name: '\x02Bob\x02 Example',
-      account: 'bobacct',
-      server: 'irc.example.test',
-      server_info: 'Example Server',
-      idle: 125,
-      channels: '@#ops #chat ',
-      secure: true,
-      other: ['is logged in from 2 sessions'],
-    });
+    const raw = [
+      ':irc.example.test 311 me bob u h.test * :\x02Bob\x02 Example',
+      ':irc.example.test 317 me bob 125 1700000000 :seconds idle, signon time',
+      ':irc.example.test 318 me bob :End of /WHOIS list.',
+    ];
+    useWhoisStore().applyResult(NET, { nick: 'bob', ident: 'u', hostname: 'h.test', raw });
     const items = await moreItems(open('bob'));
     items.find((i) => i.label === 'Copy whois')?.onClick?.();
-    expect(writeText).toHaveBeenCalledWith(
-      [
-        'bob',
-        'Real name: Bob Example',
-        'Hostmask: bob!u@h.test',
-        'Account: bobacct',
-        'Server: irc.example.test (Example Server)',
-        'Idle: 2m',
-        'Also: is logged in from 2 sessions',
-        'Channels: @#ops #chat',
-        'Flags: TLS',
-      ].join('\n'),
-    );
+    expect(writeText).toHaveBeenCalledWith(raw.join('\n'));
     vi.unstubAllGlobals();
   });
 
@@ -294,7 +275,11 @@ describe('UserProfileModal — copy whois', () => {
     const labels = async (nick: string) => (await moreItems(open(nick))).map((i) => i.label);
     expect(await labels('nobody')).not.toContain('Copy whois');
     useContextMenu().close();
-    useWhoisStore().applyResult(NET, { nick: 'ghost', error: 'not_found' });
+    useWhoisStore().applyResult(NET, {
+      nick: 'ghost',
+      error: 'not_found',
+      raw: [':irc.example.test 318 me ghost :End of /WHOIS list.'],
+    });
     expect(await labels('ghost')).not.toContain('Copy whois');
   });
 });

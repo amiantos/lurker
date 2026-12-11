@@ -207,7 +207,6 @@ import { is12Hour, timeInZone } from '../utils/timeZone.js';
 import { useNow } from '../composables/useNow.js';
 import { splitChannelToken } from '../utils/memberPrefix.js';
 import { formattingSegments } from '../utils/nickColor.js';
-import { stripFormatting } from '../../../shared/textMatch.js';
 import RenderSegments from './RenderSegments.vue';
 import { isPeerAway, isPeerOffline, isPeerOnline } from '../utils/peerPresence.js';
 import {
@@ -374,31 +373,13 @@ const alsoText = computed(() => {
 });
 const alsoLines = computed(() => alsoText.value.map((line) => formattingSegments(line)));
 
-// The whois as text to paste elsewhere (#1661): the rows above that the server
-// told us, in their order, one to a line. Not what is ours (the note, a relay
-// mark) or theirs by metadata. Empty until a reply with someone in it lands.
+// The whois as the network sent it (#1661), to paste elsewhere: the reply's
+// own lines, which the server passes along as `raw`. Empty until a reply with
+// someone in it lands.
 const whoisText = computed(() => {
-  const w = whois.value;
-  if (!w || isNotFound.value) return '';
-  const server = [w.server, w.server_info ? `(${w.server_info})` : ''].filter(Boolean).join(' ');
-  const flags = chips.value.filter((c) => c.label !== 'Relay bot').map((c) => c.label);
-  const rows: Array<[string, string]> = [
-    ['Real name', (w.real_name as string) || ''],
-    ['Hostmask', hostmask.value],
-    ['Connected from', actualHost.value],
-    ['Account', (w.account as string) || ''],
-    ['Server', server],
-    ['Away', (w.away as string) || ''],
-    ['Idle', idleLabel.value],
-    ['Signed on', signonLabel.value],
-    ...alsoText.value.map((line): [string, string] => ['Also', line]),
-    ['Channels', ((w.channels as string) || '').trim()],
-    ['Flags', flags.join(', ')],
-  ];
-  const lines = rows
-    .filter(([, value]) => value)
-    .map(([label, value]) => `${label}: ${stripFormatting(value)}`);
-  return lines.length ? [props.nick, ...lines].join('\n') : '';
+  const raw = whois.value?.raw;
+  if (isNotFound.value || !Array.isArray(raw)) return '';
+  return raw.filter((line) => typeof line === 'string').join('\n');
 });
 
 const idleLabel = computed(() => {

@@ -1554,11 +1554,30 @@ describe('refused-message handler routing (#283)', () => {
         nick: 'Alice',
         ident: '~a',
         other: ['2 is logged in from sessions', 'is hiding somewhere'],
+        // Every line as it came, for copying (#1661).
+        raw: WHOIS_ALICE,
       },
     ]);
     // Taken once.
     conn.client.emit('whois', { nick: 'Alice' });
     expect(results[1]).toEqual({ nick: 'Alice' });
+  });
+
+  it('passes a profile WHOIS along raw without its message tags, and not for a miss', () => {
+    const tagged = WHOIS_ALICE.map((line) => `@time=2026-12-11T00:00:00.000Z ${line}`);
+    const hit = whoisLinesFor(tagged, 'WHOIS alice', true);
+    hit.conn.client.emit('whois', { nick: 'Alice', ident: '~a' });
+    expect(hit.results[0].raw).toEqual(WHOIS_ALICE);
+    const miss = whoisLinesFor(
+      [':irc.example.test 318 nick ghost :End of /WHOIS list.'],
+      'WHOIS ghost',
+      true,
+    );
+    miss.conn.client.emit('whois', { nick: 'ghost', error: 'not_found' });
+    expect(miss.results).toEqual([{ nick: 'ghost', error: 'not_found' }]);
+    // The next reply for that nick does not start with the miss's end line.
+    miss.conn.client.emit('whois', { nick: 'ghost', ident: 'g' });
+    expect(miss.results[1]).toEqual({ nick: 'ghost', ident: 'g' });
   });
 
   // The mark is the query's, not the nick's: a typed WHOIS of the same nick

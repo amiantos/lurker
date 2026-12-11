@@ -40,6 +40,8 @@ export interface WhoisData {
   idle?: number;
   logon?: number;
   error?: string;
+  // The reply's lines as the network sent them, on a profile WHOIS.
+  raw?: string[];
   [key: string]: unknown;
 }
 

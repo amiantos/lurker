@@ -1439,6 +1439,9 @@ export class IrcConnection {
   // has no field for, by folded nick, until its 318: they ride the
   // whois_result as `other`.
   whoisOther = new Map<string, string[]>();
+  // Every line of that reply as the network sent it, less its message tags,
+  // by folded nick until its 318: the whois_result's `raw`, for copying.
+  whoisRaw = new Map<string, string[]>();
   // Folded nicks whose `WHOIS nick nick` drew a 263 and was asked again plain.
   // The 318 after that 263 makes irc-framework report nobody there, which the
   // 'whois' handler drops.
@@ -2655,6 +2658,7 @@ export class IrcConnection {
         ) {
           this.noteWhoisOther(msg?.params ?? []);
         }
+        this.noteWhoisRaw(msg?.params?.[1], event.line);
         return;
       }
       // NAMES replies are denied because a joined channel's nicklist is where
@@ -3121,6 +3125,7 @@ export class IrcConnection {
       this.multilineBatches.clear();
       this.multilineBatchTags.clear();
       this.whoisOther.clear();
+      this.whoisRaw.clear();
       this.whoisFellBack.clear();
       // Nobody is present now; the records stay as last known (#1246) and
       // the next registration's SYNCs refresh those still there (#607).
@@ -5181,12 +5186,18 @@ export class IrcConnection {
       // The 318 closing a `WHOIS nick nick` the server refused as too soon
       // (263): the plain form is already out, and its answer is the one shown.
       const fellBack = this.whoisFellBack.delete(otherKey);
-      if (fellBack && event.error && this.replies.lineTag === PROFILE_WHOIS_REMOTE) return;
+      if (fellBack && event.error && this.replies.lineTag === PROFILE_WHOIS_REMOTE) {
+        this.whoisRaw.delete(otherKey);
+        return;
+      }
       const other = this.whoisOther.get(otherKey);
       this.whoisOther.delete(otherKey);
+      // Nothing to copy from a miss: its 401 went to the server buffer.
+      const raw = event.error ? undefined : this.whoisRaw.get(otherKey);
+      this.whoisRaw.delete(otherKey);
       this.publishEphemeral({
         type: 'whois_result',
-        whois: other ? { ...event, other } : event,
+        whois: { ...event, ...(other ? { other } : {}), ...(raw ? { raw } : {}) },
       });
     });
 
@@ -9024,6 +9035,18 @@ export class IrcConnection {
     const lines = this.whoisOther.get(key) ?? [];
     if (lines.length < 50) lines.push(text);
     this.whoisOther.set(key, lines);
+  }
+
+  // A line of a profile's WHOIS as it arrived, without message tags. Bounded
+  // as noteWhoisOther is.
+  private noteWhoisRaw(nick: string | undefined, line: string): void {
+    const text = line.replace(/[\r\n]+$/, '').replace(/^@\S* +/, '');
+    if (!nick || !text) return;
+    if (this.whoisRaw.size >= 50) this.whoisRaw.clear();
+    const key = foldTargetFor(this.network.id, nick);
+    const lines = this.whoisRaw.get(key) ?? [];
+    if (lines.length < 100) lines.push(text);
+    this.whoisRaw.set(key, lines);
   }
 
   // A server line naming the in-flight step's channel: retire the reply it is,
@@ -13842,7 +13865,10 @@ export class IrcConnection {
       onEnd: profileKey
         ? (how, by) => {
             // No 'whois' event is coming to take what a reply that timed out left.
-            if (how === 'timeout') this.whoisOther.delete(profileKey);
+            if (how === 'timeout') {
+              this.whoisOther.delete(profileKey);
+              this.whoisRaw.delete(profileKey);
+            }
             // Two answers the doubled form draws that the plain one doesn't.
             // A 402 is how most ircds say the nick is nobody, since it names
             // a server there, and no 318 follows it. A 263 is solanum pacing
