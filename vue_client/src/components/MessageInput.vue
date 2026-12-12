@@ -301,7 +301,7 @@ import { parseIgnoreArgs } from '../../../shared/parseIgnore.js';
 import { parseHighlightArgs } from '../../../shared/parseHighlight.js';
 import { highlightRuleDetailParts } from '../utils/highlightFormat.js';
 import { joinMeta } from '../utils/metaLine.js';
-import { userDate } from '../utils/userClock.js';
+import { userDate, userDateTime } from '../utils/userClock.js';
 import {
   ACCEPTED_FILE_TYPES,
   CAMERA_CAPTURE_TYPES,
@@ -3310,7 +3310,7 @@ function summarizeIgnoreEntry(entry: IgnoreEntry, global = false): string {
     parts.push(entry.patternKind === 'regex' ? `/${entry.pattern}/` : `"${entry.pattern}"`);
   }
   if (entry.isExcept) parts.push('[except]');
-  if (entry.expiresAt) parts.push(`(expires ${entry.expiresAt})`);
+  if (entry.expiresAt) parts.push(`(expires ${userDateTime(entry.expiresAt) || entry.expiresAt})`);
   return parts.join('  ');
 }
 
