@@ -151,7 +151,7 @@
     <footer class="modal-footer">
       <!-- Primary actions only. Send DM is meaningless on yourself and while the
            peer is offline (a DM would bounce), so it's hidden then. Everything
-           else (Ignore, relay-bot toggle, Refresh) lives in the More menu so the
+           else (Ignore, relay-bot toggle, Copy whois, Refresh) lives in the More menu so the
            footer never crowds or wraps. -->
       <button
         v-if="!isOffline && !isSelf"
@@ -254,13 +254,8 @@ const meta = computed(() => networks.metadataFor(props.networkId, props.nick));
 const displayNameSegments = computed(() => formattingSegments(meta.value?.displayName ?? ''));
 // Their clock now (#1450), where a time zone is known: theirs, or one set on them.
 const now = useNow();
-const localTime = computed(() =>
-  timeInZone(
-    now.value,
-    meta.value?.tz,
-    is12Hour(settings.effective('look.buffer.time_format') as string),
-  ),
-);
+const hour12 = computed(() => is12Hour(settings.effective('look.buffer.time_format') as string));
+const localTime = computed(() => timeInZone(now.value, meta.value?.tz, hour12.value));
 
 const selfNick = computed(() => networks.states[props.networkId]?.nick ?? null);
 const isSelf = computed(
@@ -361,7 +356,7 @@ const chips = computed<Chip[]>(() => {
 // certificate fingerprints, the "special" lines, country, ASN, and any line an
 // ircd adds that irc-framework has no field for (`other`). The profile's WHOIS
 // is kept out of the server buffer, so this is the only place they show.
-const alsoLines = computed(() => {
+const alsoText = computed(() => {
   const w = whois.value;
   if (!w) return [];
   const list = (v: unknown): string[] =>
@@ -374,7 +369,17 @@ const alsoLines = computed(() => {
     ...list(w.country),
     ...list(w.asn),
     ...list(w.other),
-  ].map((line) => formattingSegments(line));
+  ];
+});
+const alsoLines = computed(() => alsoText.value.map((line) => formattingSegments(line)));
+
+// The whois as the network sent it (#1661), to paste elsewhere: the reply's
+// own lines, which the server passes along as `raw`. Empty until a reply with
+// someone in it lands.
+const whoisText = computed(() => {
+  const raw = whois.value?.raw;
+  if (isNotFound.value || !Array.isArray(raw)) return '';
+  return raw.filter((line) => typeof line === 'string').join('\n');
 });
 
 const idleLabel = computed(() => {
@@ -390,7 +395,7 @@ const signonLabel = computed(() => {
   if (logon == null) return '';
   const n = Number(logon);
   if (!Number.isFinite(n)) return '';
-  return formatDateTime(new Date(n * 1000).toISOString());
+  return formatDateTime(new Date(n * 1000).toISOString(), hour12.value);
 });
 
 // irc-framework hands `channels` back as a single string of prefix+name
@@ -528,6 +533,9 @@ function openMoreMenu(e: MouseEvent) {
       onClick: () => onSetRelay(!marked),
     });
   }
+  if (whoisText.value) {
+    items.push({ label: 'Copy whois', icon: CopyIcon, onClick: copyWhois });
+  }
   items.push({ label: 'Refresh', icon: RefreshCwIcon, onClick: onRefresh });
   const btn = e.currentTarget as Element | null;
   if (btn) {
@@ -561,6 +569,12 @@ function copyHostmask() {
   // Best-effort: writeText returns a rejected promise when permissions are
   // denied (and the clipboard API itself can be missing on older browsers),
   // so swallow both paths quietly — copy isn't load-bearing.
+  navigator.clipboard?.writeText(text).catch(() => {});
+}
+
+function copyWhois() {
+  const text = whoisText.value;
+  if (!text) return;
   navigator.clipboard?.writeText(text).catch(() => {});
 }
 </script>

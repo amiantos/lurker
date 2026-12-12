@@ -23,8 +23,10 @@ vi.mock('../composables/useSocket.js', () => ({
 }));
 
 import { useWhoisStore } from '../stores/whois.js';
+import { useSettingsStore } from '../stores/settings.js';
 import { useNetworksStore } from '../stores/networks.js';
 import { useNickMetadataStore } from '../stores/nickMetadata.js';
+import { useContextMenu } from '../composables/useContextMenu.js';
 import UserProfileModal from './UserProfileModal.vue';
 
 const NET = 1;
@@ -219,5 +221,65 @@ describe('UserProfileModal — the rest of the whois', () => {
   it('counts as details on its own', () => {
     useWhoisStore().applyResult(NET, { nick: 'bob', other: ['is a ghost'] });
     expect(also(open('bob'))).toEqual(['is a ghost']);
+  });
+});
+
+// #1661: the sign-on time keeps the clock of the message timestamps.
+describe('UserProfileModal — sign-on clock', () => {
+  beforeEach(() => setActivePinia(createPinia()));
+
+  const logon = Math.floor(new Date(2026, 11, 11, 15, 4).getTime() / 1000);
+  const signedOn = (format: string) => {
+    useSettingsStore().values['look.buffer.time_format'] = format;
+    useWhoisStore().applyResult(NET, { nick: 'bob', logon });
+    return open('bob').text();
+  };
+
+  it('is 24-hour under a 24-hour timestamp format', () => {
+    expect(signedOn('HH:mm:ss')).toContain('15:04');
+  });
+
+  it('is 12-hour under a 12-hour timestamp format', () => {
+    expect(signedOn('h:mm a')).toMatch(/3:04\s*PM/i);
+  });
+});
+
+// #1661: the whois as text, from the More menu.
+describe('UserProfileModal — copy whois', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    useContextMenu().close();
+  });
+
+  const moreItems = async (w: ReturnType<typeof open>) => {
+    await w.find('button[title="More actions"]').trigger('click');
+    return useContextMenu().state.items;
+  };
+
+  it('copies the reply as the network sent it', async () => {
+    const writeText = vi.fn<(text: string) => Promise<void>>(() => Promise.resolve());
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    const raw = [
+      ':irc.example.test 311 me bob u h.test * :\x02Bob\x02 Example',
+      ':irc.example.test 317 me bob 125 1700000000 :seconds idle, signon time',
+      ':irc.example.test 318 me bob :End of /WHOIS list.',
+    ];
+    useWhoisStore().applyResult(NET, { nick: 'bob', ident: 'u', hostname: 'h.test', raw });
+    const items = await moreItems(open('bob'));
+    items.find((i) => i.label === 'Copy whois')?.onClick?.();
+    expect(writeText).toHaveBeenCalledWith(raw.join('\n'));
+    vi.unstubAllGlobals();
+  });
+
+  it('is not offered with no reply, or for a nick that is not there', async () => {
+    const labels = async (nick: string) => (await moreItems(open(nick))).map((i) => i.label);
+    expect(await labels('nobody')).not.toContain('Copy whois');
+    useContextMenu().close();
+    useWhoisStore().applyResult(NET, {
+      nick: 'ghost',
+      error: 'not_found',
+      raw: [':irc.example.test 318 me ghost :End of /WHOIS list.'],
+    });
+    expect(await labels('ghost')).not.toContain('Copy whois');
   });
 });

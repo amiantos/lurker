@@ -65,7 +65,8 @@ export type Written = SendHandle;
  *  pass through (a `lurker` asker's lane is `low` unless said), and how the
  *  query ended, if the line is one. */
 export type SendOptions = Pick<WriteOptions, 'onSent' | 'onDropped' | 'priority' | 'unpaced'> & {
-  onEnd?: (how: QueryEnd) => void;
+  /** `by` is the numeric that ended it, when an error did. */
+  onEnd?: (how: QueryEnd, by?: string) => void;
   /** The asker's own mark on this query, read back as `lineTag`. */
   tag?: string;
 };
@@ -290,7 +291,7 @@ interface Query extends Spec {
   onSent: ((at: number) => void) | undefined;
   onDropped: (() => void) | undefined;
   priority: SendPriority | undefined;
-  onEnd: ((how: QueryEnd) => void) | undefined;
+  onEnd: ((how: QueryEnd, by?: string) => void) | undefined;
   tag: string | undefined;
   /** Past the send queue's clock (sendPacer.ts): the replies pace this one. */
   unpaced: boolean | undefined;
@@ -663,7 +664,7 @@ export class ReplyRouter {
     for (const query of this.wire) {
       if (!query.sent) continue;
       if (!this.isErrorFor(query, command, params)) continue;
-      this.finish(query, this.endAfterError(query), 'error');
+      this.finish(query, this.endAfterError(query), 'error', command);
       return query.asker ?? 'nobody';
     }
     return undefined;
@@ -671,9 +672,9 @@ export class ReplyRouter {
 
   // Take the query off the wire. If a line may still follow its end, it keeps a
   // claim on the next line, and what waits for it keeps waiting until then.
-  private finish(query: Query, wants: string | null, how: QueryEnd): void {
+  private finish(query: Query, wants: string | null, how: QueryEnd, by?: string): void {
     this.takeOffWire(query);
-    query.onEnd?.(how);
+    query.onEnd?.(how, by);
     if (!wants) {
       this.releaseWaiting();
       return;

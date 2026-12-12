@@ -1554,11 +1554,33 @@ describe('refused-message handler routing (#283)', () => {
         nick: 'Alice',
         ident: '~a',
         other: ['2 is logged in from sessions', 'is hiding somewhere'],
+        // Every line as it came, for copying (#1661).
+        raw: WHOIS_ALICE,
       },
     ]);
     // Taken once.
     conn.client.emit('whois', { nick: 'Alice' });
     expect(results[1]).toEqual({ nick: 'Alice' });
+  });
+
+  it('passes a profile WHOIS along raw without its message tags, and not for a miss', () => {
+    const tagged = WHOIS_ALICE.map((line) => `@time=2026-12-11T00:00:00.000Z ${line}`);
+    const hit = whoisLinesFor(tagged, 'WHOIS alice', true);
+    hit.conn.client.emit('whois', { nick: 'Alice', ident: '~a' });
+    expect(hit.results[0].raw).toEqual(WHOIS_ALICE);
+    const miss = whoisLinesFor(
+      [
+        ':irc.example.test 401 nick ghost :No such nick/channel',
+        ':irc.example.test 318 nick ghost :End of /WHOIS list.',
+      ],
+      'WHOIS ghost',
+      true,
+    );
+    miss.conn.client.emit('whois', { nick: 'ghost', error: 'not_found' });
+    expect(miss.results).toEqual([{ nick: 'ghost', error: 'not_found' }]);
+    // The next reply for that nick does not start with the miss's end line.
+    miss.conn.client.emit('whois', { nick: 'ghost', ident: 'g' });
+    expect(miss.results[1]).toEqual({ nick: 'ghost', ident: 'g' });
   });
 
   // The mark is the query's, not the nick's: a typed WHOIS of the same nick
@@ -1599,6 +1621,115 @@ describe('refused-message handler routing (#283)', () => {
       true,
     );
     expect(miss.said()).toEqual(['ghost No such nick/channel']);
+  });
+
+  // #1661: the profile's WHOIS asks the nick's own server, for the idle time.
+  const sentLines = (conn: ReturnType<typeof makeConn>) =>
+    (conn.client.raw as ReturnType<typeof vi.fn>).mock.calls.map(([line]) => line);
+
+  it('sends a profile WHOIS as `WHOIS nick nick`, and any other as typed', () => {
+    const profile = whoisLinesFor(WHOIS_ALICE, 'WHOIS alice', true);
+    expect(sentLines(profile.conn)).toEqual(['WHOIS alice alice']);
+    expect(profile.said()).toEqual([]);
+    const typed = whoisLinesFor([], 'WHOIS alice', false);
+    expect(sentLines(typed.conn)).toEqual(['WHOIS alice']);
+    const several = whoisLinesFor([], 'WHOIS alice,bob', true);
+    expect(sentLines(several.conn)).toEqual(['WHOIS alice,bob']);
+  });
+
+  // Most ircds read the first `ghost` as a server and say only this.
+  it('asks again plain when the doubled WHOIS draws a 402, and says the miss once', () => {
+    const { conn, results, said } = whoisLinesFor(
+      [':irc.example.test 402 nick ghost :No such server'],
+      'WHOIS ghost',
+      true,
+    );
+    expect(sentLines(conn)).toEqual(['WHOIS ghost ghost', 'WHOIS ghost']);
+    expect(said()).toEqual([]);
+    expect(conn.publish).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'error' }));
+    emitRaw(conn, ':irc.example.test 401 nick ghost :No such nick/channel');
+    emitRaw(conn, ':irc.example.test 318 nick ghost :End of /WHOIS list.');
+    conn.client.emit('whois', { nick: 'ghost', error: 'not_found' });
+    expect(said()).toEqual(['ghost No such nick/channel']);
+    expect(results).toEqual([{ nick: 'ghost', error: 'not_found' }]);
+    // Once: the plain form's own miss is not asked a third time.
+    expect(sentLines(conn)).toHaveLength(2);
+  });
+
+  // solanum paces WHOIS across servers, then ends it as if nobody were there.
+  it('asks again plain on a 263, and drops the empty reply that ends it', () => {
+    const { conn, results, said } = whoisLinesFor(
+      [':irc.example.test 263 nick WHOIS :This command could not be completed'],
+      'WHOIS alice',
+      true,
+    );
+    expect(sentLines(conn)).toEqual(['WHOIS alice alice', 'WHOIS alice']);
+    emitRaw(conn, ':irc.example.test 318 nick alice :End of /WHOIS list.');
+    // irc-framework's event at that 318, as for a nick nobody has.
+    conn.client.emit('whois', { nick: 'alice', error: 'not_found' });
+    expect(results).toEqual([]);
+    for (const line of WHOIS_ALICE) emitRaw(conn, line);
+    conn.client.emit('whois', { nick: 'Alice', ident: '~a' });
+    expect(said()).toEqual([]);
+    expect(results).toHaveLength(1);
+    expect(results[0]).toMatchObject({ nick: 'Alice', ident: '~a' });
+    // The plain form's own miss is one to show.
+    conn.raw('WHOIS alice', 'user', { profile: true });
+    emitRaw(conn, ':irc.example.test 401 nick alice :No such nick/channel');
+    emitRaw(conn, ':irc.example.test 318 nick alice :End of /WHOIS list.');
+    conn.client.emit('whois', { nick: 'alice', error: 'not_found' });
+    expect(results).toHaveLength(2);
+  });
+
+  // A 263 names no nick: with two WHOIS out it ends the older one.
+  it('asks again plain for the nick a 263 was for when another WHOIS is out', () => {
+    const { conn, results, said } = whoisLinesFor([], 'WHOIS alice', true);
+    conn.raw('WHOIS bob', 'user', { profile: true });
+    emitRaw(conn, ':irc.example.test 263 nick WHOIS :This command could not be completed');
+    emitRaw(conn, ':irc.example.test 318 nick bob :End of /WHOIS list.');
+    conn.client.emit('whois', { nick: 'bob', error: 'not_found' });
+    expect(results).toEqual([]);
+    expect(said()).toEqual([]);
+    expect(sentLines(conn)).toEqual([
+      'WHOIS alice alice',
+      'WHOIS bob bob',
+      'WHOIS alice',
+      'WHOIS bob',
+    ]);
+    emitRaw(conn, ':irc.example.test 311 nick bob ~b host.test * :Bob');
+    emitRaw(conn, ':irc.example.test 318 nick bob :End of /WHOIS list.');
+    conn.client.emit('whois', { nick: 'bob', ident: '~b' });
+    expect(results).toHaveLength(1);
+    expect(results[0]).toMatchObject({ nick: 'bob', ident: '~b' });
+  });
+
+  it('asks again plain when the doubled WHOIS is never answered', () => {
+    vi.useFakeTimers();
+    try {
+      const { conn } = whoisLinesFor([], 'WHOIS alice', true);
+      vi.advanceTimersByTime(10 * 60_000);
+      expect(sentLines(conn)).toEqual(['WHOIS alice alice', 'WHOIS alice']);
+      // The plain form unanswered is not asked a third time.
+      vi.advanceTimersByTime(10 * 60_000);
+      expect(sentLines(conn)).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // InspIRCd and ergo answer the doubled form as they do the plain one.
+  it('takes a 401 and 318 for the doubled WHOIS as the miss, with no second ask', () => {
+    const { conn, results } = whoisLinesFor(
+      [
+        ':irc.example.test 401 nick ghost :No such nick/channel',
+        ':irc.example.test 318 nick ghost :End of /WHOIS list.',
+      ],
+      'WHOIS ghost',
+      true,
+    );
+    conn.client.emit('whois', { nick: 'ghost', error: 'not_found' });
+    expect(sentLines(conn)).toEqual(['WHOIS ghost ghost']);
+    expect(results).toEqual([{ nick: 'ghost', error: 'not_found' }]);
   });
 
   it('leaves a topic for a channel we are not in to the server buffer', () => {
