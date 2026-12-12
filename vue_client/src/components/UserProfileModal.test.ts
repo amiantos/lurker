@@ -221,3 +221,25 @@ describe('UserProfileModal — the rest of the whois', () => {
     expect(also(open('bob'))).toEqual(['is a ghost']);
   });
 });
+
+// "Is this me" folds the way the network does, as the whois cache does.
+describe('UserProfileModal — own nick', () => {
+  beforeEach(() => setActivePinia(createPinia()));
+
+  const footer = (casemapping: string, nick: string) => {
+    useNetworksStore().states[NET] = { state: 'connected', nick: 'Me[x]', casemapping } as never;
+    return open(nick).find('.modal-footer');
+  };
+
+  it('knows its own nick in another rfc1459 spelling', () => {
+    const f = footer('rfc1459', 'me{x}');
+    expect(f.find('button[title="Edit your profile"]').exists()).toBe(true);
+    expect(f.find('button[title="Send DM"]').exists()).toBe(false);
+  });
+
+  it('takes that spelling for someone else on an ascii network', () => {
+    const f = footer('ascii', 'me{x}');
+    expect(f.find('button[title="Edit your profile"]').exists()).toBe(false);
+    expect(f.find('button[title="Send DM"]').exists()).toBe(true);
+  });
+});
