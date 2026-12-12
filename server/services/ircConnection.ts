@@ -1410,6 +1410,10 @@ export class IrcConnection {
   // server buffer and nowhere else, with the text it has there. Read by
   // sayWhereAsked; cleared with replyOwner.
   lineServerError: { command: string; params: string[]; text: string } | null = null;
+  // This line refused the profile's `WHOIS nick nick` and the plain form has
+  // gone out in its place (see raw()): the line is said nowhere. Cleared with
+  // replyOwner.
+  lineWhoisFallback = false;
   // The raw listener's decisions for CTCP requests inside a batch, in arrival
   // order per batch reference. irc-framework runs a batch's lines only when it
   // ends, after ctcpAnswerer is cleared, so each request's handler takes its
@@ -1435,6 +1439,13 @@ export class IrcConnection {
   // has no field for, by folded nick, until its 318: they ride the
   // whois_result as `other`.
   whoisOther = new Map<string, string[]>();
+  // Every line of that reply as the network sent it, less its message tags,
+  // by folded nick until its 318: the whois_result's `raw`, for copying.
+  whoisRaw = new Map<string, string[]>();
+  // Folded nicks whose `WHOIS nick nick` drew a 263 and was asked again plain.
+  // The 318 after that 263 makes irc-framework report nobody there, which the
+  // 'whois' handler drops.
+  whoisFellBack = new Set<string>();
   // The caller-ID accept list being read back (#206): nicks from each
   // RPL_ACCEPTLIST (281), said once at RPL_ENDOFACCEPT (282). Cleared on
   // socket close, so a 281 with no end can't carry into the next connection.
@@ -2323,6 +2334,7 @@ export class IrcConnection {
         this.ctcpFromIgnored = false;
         this.lineCommand = null;
         this.lineServerError = null;
+        this.lineWhoisFallback = false;
       });
       // A ban-classified ERROR is only believed if it's the link's LAST line
       // (#651). Every server line passes through here, and for the ban line
@@ -2342,6 +2354,7 @@ export class IrcConnection {
       this.lineCommand = rawCommand;
       // Lines of one read run back to back, with no microtask between them.
       this.lineServerError = null;
+      this.lineWhoisFallback = false;
       // Who this line is for, before anything reads it (see replyOwner).
       this.replyOwner = this.replies.noteServerLine(
         event.line.replace(/[\r\n]+$/, ''),
@@ -2631,9 +2644,12 @@ export class IrcConnection {
       // server buffer never showed (a WHOIS's metadata, 760). An error (401,
       // 402) is still said. Any other WHOIS prints as it always has: an MCP
       // caller reads it here, and a typed `/quote WHOIS` opens no profile.
+      // The 402 or 263 that refused its `WHOIS nick nick` is not said: the
+      // plain form asked in its place answers for it (see raw()).
+      if (this.lineWhoisFallback) return;
       if (
         this.replyOwner === 'user' &&
-        this.replies.lineTag === PROFILE_WHOIS &&
+        isProfileWhoisTag(this.replies.lineTag) &&
         (!isErrorNumeric(rawCommand) || WHOIS_MODELLED_NUMERICS.has(rawCommand))
       ) {
         if (
@@ -2642,6 +2658,7 @@ export class IrcConnection {
         ) {
           this.noteWhoisOther(msg?.params ?? []);
         }
+        this.noteWhoisRaw(msg?.params?.[1], event.line);
         return;
       }
       // NAMES replies are denied because a joined channel's nicklist is where
@@ -3108,6 +3125,8 @@ export class IrcConnection {
       this.multilineBatches.clear();
       this.multilineBatchTags.clear();
       this.whoisOther.clear();
+      this.whoisRaw.clear();
+      this.whoisFellBack.clear();
       // Nobody is present now; the records stay as last known (#1246) and
       // the next registration's SYNCs refresh those still there (#607).
       this.markAllMetadataAbsent();
@@ -5164,11 +5183,21 @@ export class IrcConnection {
       // A bouncer client's /whois is its own, not the profile modal's (#931).
       if (!this.replyForUser()) return;
       const otherKey = foldTargetFor(this.network.id, String(event.nick));
+      // The 318 closing a `WHOIS nick nick` the server refused as too soon
+      // (263): the plain form is already out, and its answer is the one shown.
+      const fellBack = this.whoisFellBack.delete(otherKey);
+      if (fellBack && event.error && this.replies.lineTag === PROFILE_WHOIS_REMOTE) {
+        this.whoisRaw.delete(otherKey);
+        return;
+      }
       const other = this.whoisOther.get(otherKey);
       this.whoisOther.delete(otherKey);
+      // Nothing to copy from a miss: its 401 went to the server buffer.
+      const raw = event.error ? undefined : this.whoisRaw.get(otherKey);
+      this.whoisRaw.delete(otherKey);
       this.publishEphemeral({
         type: 'whois_result',
-        whois: other ? { ...event, other } : event,
+        whois: { ...event, ...(other ? { other } : {}), ...(raw ? { raw } : {}) },
       });
     });
 
@@ -5232,6 +5261,8 @@ export class IrcConnection {
       const tag = (event?.error as string) || 'irc error';
       const reason = event?.reason as string | undefined;
       const eventNick = event?.nick as string | undefined;
+      // The 402 that refused the profile's `WHOIS nick nick` (see raw()).
+      if (this.lineWhoisFallback) return;
       // The ERROR a network closes the link with, after a quit the user asked
       // for: the server buffer already says "Disconnected" (announceOwnQuit),
       // and this is no error.
@@ -9004,6 +9035,18 @@ export class IrcConnection {
     const lines = this.whoisOther.get(key) ?? [];
     if (lines.length < 50) lines.push(text);
     this.whoisOther.set(key, lines);
+  }
+
+  // A line of a profile's WHOIS as it arrived, without message tags. Bounded
+  // against a reply that never ends, far past any real one.
+  private noteWhoisRaw(nick: string | undefined, line: string): void {
+    const text = line.replace(/[\r\n]+$/, '').replace(/^@\S* +/, '');
+    if (!nick || !text) return;
+    if (this.whoisRaw.size >= 50) this.whoisRaw.clear();
+    const key = foldTargetFor(this.network.id, nick);
+    const lines = this.whoisRaw.get(key) ?? [];
+    if (lines.length < 1000) lines.push(text);
+    this.whoisRaw.set(key, lines);
   }
 
   // A server line naming the in-flight step's channel: retire the reply it is,
@@ -13776,10 +13819,12 @@ export class IrcConnection {
 
   // `opts.issuingTarget`: the buffer the user typed this in, when the client
   // said (the `raw` frame's `issuingTarget`), for sayWhereAsked.
+  // `opts.profile`: a WHOIS the asker shows itself. `opts.plainWhois` is this
+  // method's own, for the plain form it falls back to.
   raw(
     line: string,
     asker: Asker = 'user',
-    opts: { issuingTarget?: string; profile?: boolean } = {},
+    opts: { issuingTarget?: string; profile?: boolean; plainWhois?: boolean } = {},
   ): void {
     // Strip CR/LF/NUL before the line hits the socket. irc-framework's
     // writeLine appends its own \r\n and writes verbatim, so any embedded
@@ -13789,8 +13834,15 @@ export class IrcConnection {
     // alike — rather than scrubbing each interpolated string at its source.
     // Matching control chars is the whole point, so the lint rule is moot here.
     // eslint-disable-next-line no-control-regex
-    const clean = this.fishTopicLine(line.replace(/[\u000d\u000a\u0000]/g, ''));
-    if (clean === null) return;
+    const typed = this.fishTopicLine(line.replace(/[\u000d\u000a\u0000]/g, ''));
+    if (typed === null) return;
+    // A WHOIS of one nick that the asker shows itself goes out as `WHOIS nick
+    // nick` (#1661), which asks the nick's own server and so brings the idle
+    // and signon times a remote user's WHOIS leaves out.
+    const profileNick =
+      asker === 'user' && opts.profile ? /^WHOIS +([^ ,]+) *$/i.exec(typed)?.[1] : undefined;
+    const remote = !!profileNick && !opts.plainWhois;
+    const clean = remote ? `WHOIS ${profileNick} ${profileNick}` : typed;
     if (this.takeRawMonitor(clean)) return;
     const onMetadataSent = this.noteRawMetadata(clean, asker);
     // A raw JOIN/PART changes membership just as join()/part() do, and nothing
@@ -13807,15 +13859,34 @@ export class IrcConnection {
     // A WHOIS of one nick that the asker shows itself: the router hands the
     // mark back with each line of its reply, so two of the same nick in flight
     // are each known for what they are.
-    const profileNick =
-      asker === 'user' && opts.profile ? /^WHOIS +([^ ,]+) *$/i.exec(clean)?.[1] : undefined;
     const profileKey = profileNick ? foldTargetFor(this.network.id, profileNick) : null;
     this.replies.send(asker, clean, undefined, {
-      tag: profileKey ? PROFILE_WHOIS : undefined,
-      // No 'whois' event is coming to take what a reply that timed out left.
+      tag: profileKey ? (remote ? PROFILE_WHOIS_REMOTE : PROFILE_WHOIS) : undefined,
       onEnd: profileKey
-        ? (how) => {
-            if (how === 'timeout') this.whoisOther.delete(profileKey);
+        ? (how, by) => {
+            // No 'whois' event is coming to take what a reply that timed out left.
+            if (how === 'timeout') {
+              this.whoisOther.delete(profileKey);
+              this.whoisRaw.delete(profileKey);
+            }
+            if (!remote) return;
+            // Two answers the doubled form draws that the plain one doesn't.
+            // A 402 is how most ircds say the nick is nobody, since it names
+            // a server there, and no 318 follows it. A 263 is solanum pacing
+            // WHOIS across servers, for everyone on that server at once. The
+            // plain form is asked instead, and the refusal is not said.
+            const refused = how === 'error' && (by === '402' || by === '263');
+            // A 263 names no nick, so with two WHOIS out it ends the older.
+            // The one it was for then ends at its bare 318, no 401 before it.
+            const paced = how === 'replied' && this.replies.endedEmpty;
+            // And a server that never answers: ours can, without the idle.
+            if (!refused && !paced && how !== 'timeout') return;
+            if (how !== 'timeout') this.lineWhoisFallback = true;
+            if (by === '263' || paced) {
+              if (this.whoisFellBack.size >= 50) this.whoisFellBack.clear();
+              this.whoisFellBack.add(profileKey);
+            }
+            this.raw(typed, asker, { ...opts, plainWhois: true });
           }
         : undefined,
       onSent: () => {
@@ -14777,6 +14848,11 @@ export function nickRefusalText(command: string, nick: string, reason: string): 
 // The mark on a WHOIS the asker shows itself (`profile` on the WS `raw`
 // command): the reply router hands it back with each line of the reply.
 const PROFILE_WHOIS = 'profile-whois';
+// The same, sent as `WHOIS nick nick`.
+const PROFILE_WHOIS_REMOTE = 'profile-whois-remote';
+function isProfileWhoisTag(tag: string | null): boolean {
+  return tag === PROFILE_WHOIS || tag === PROFILE_WHOIS_REMOTE;
+}
 
 // The WHOIS numerics irc-framework reads into its 'whois' event
 // (commands/handlers/user.js). Any other line of a WHOIS reply is one an ircd
