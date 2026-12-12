@@ -264,7 +264,10 @@ const localTime = computed(() =>
 );
 
 const selfNick = computed(() => networks.states[props.networkId]?.nick ?? null);
-const isSelf = computed(() => sameName(props.networkId, selfNick.value, props.nick));
+// Lowercased first, as the whois store's key is.
+const isSelf = computed(() =>
+  sameName(props.networkId, selfNick.value?.toLowerCase(), props.nick.toLowerCase()),
+);
 
 const peer = computed(() => networks.peerFor(props.networkId, props.nick));
 const awayMessage = computed(() => {

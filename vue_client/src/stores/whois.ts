@@ -17,8 +17,11 @@ import { foldName } from '../utils/foldName.js';
 // the modal triggers a fresh `whois` and re-renders when the result arrives.
 // Keyed by the network's own fold: the reply names the nick as the server
 // spells it, which under rfc1459 can be `foo[m]` for a `foo{m}` we asked about.
+// Lowercased first, as this always was: ergo declares ascii and still folds
+// `Élan` to `élan`, and a cache asked afresh on every open loses nothing by
+// joining two spellings a stricter server would keep apart.
 function key(networkId: number | string, nick: string) {
-  return `${networkId}::${foldName(networkId, nick || '')}`;
+  return `${networkId}::${foldName(networkId, (nick || '').toLowerCase())}`;
 }
 
 export interface WhoisData {

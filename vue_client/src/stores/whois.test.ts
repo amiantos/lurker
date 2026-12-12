@@ -115,6 +115,16 @@ describe('whois store — in-flight tracking', () => {
     expect(store.entryFor(NET, 'foo{m}')?.data.ident).toBe('f');
   });
 
+  // ergo declares ascii and folds non-ASCII letters all the same.
+  it('still joins a non-ASCII nick with its other case on an ascii network', () => {
+    useNetworksStore().applyCasemapping({ networkId: NET, casemapping: 'ascii' });
+    const store = useWhoisStore();
+    store.openViewer(NET, 'élan');
+    store.applyResult(NET, { nick: 'Élan', ident: 'e' });
+    expect(store.refreshingKey).toBeNull();
+    expect(store.entryFor(NET, 'élan')?.data.ident).toBe('e');
+  });
+
   it('keeps those spellings apart on an ascii network', () => {
     useNetworksStore().applyCasemapping({ networkId: NET, casemapping: 'ascii' });
     const store = useWhoisStore();
