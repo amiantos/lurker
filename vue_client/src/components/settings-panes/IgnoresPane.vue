@@ -217,6 +217,7 @@ import { useIgnoresStore, type IgnoreEntryWithNetwork } from '../../stores/ignor
 import IconButton from '../IconButton.vue';
 import FormModal from '../FormModal.vue';
 import type { IgnoreRule } from '../../utils/ignoreMatch.js';
+import { userDateTime } from '../../utils/userClock.js';
 import { durationToExpiry, type IgnorePatternKind } from '../../../../shared/parseIgnore.js';
 import { CANONICAL_ORDER } from '../../../../shared/ignoreLevels.js';
 import { PenIcon, TrashIcon } from '@lucide/vue';
@@ -266,8 +267,7 @@ function describe(entry: IgnoreEntryWithNetwork): string {
 }
 
 function formatWhen(iso: string): string {
-  const t = Date.parse(iso);
-  return Number.isNaN(t) ? iso : new Date(t).toLocaleString();
+  return userDateTime(iso) || iso;
 }
 
 // Global group first (networkId null), then per-network groups sorted by name.

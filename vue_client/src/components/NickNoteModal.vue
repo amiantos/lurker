@@ -37,7 +37,7 @@
 import { computed, onMounted, ref } from 'vue';
 import AppModal from './AppModal.vue';
 import { useNickNotesStore } from '../stores/nickNotes.js';
-import { formatDateTime } from '../utils/timestamp.js';
+import { userDateTime } from '../utils/userClock.js';
 import { useImeSafeInput } from '../composables/useImeSafeInput.js';
 
 const props = defineProps<{
@@ -55,7 +55,7 @@ const draft = ref(initial.value);
 const onDraftInput = useImeSafeInput(draft);
 const dirty = computed(() => draft.value !== initial.value);
 const hasExistingNote = computed(() => !!entry.value?.note);
-const formattedUpdatedAt = computed(() => formatDateTime(entry.value?.updatedAt ?? ''));
+const formattedUpdatedAt = computed(() => userDateTime(entry.value?.updatedAt ?? ''));
 
 function confirm() {
   if (!dirty.value) return;

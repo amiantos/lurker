@@ -27,7 +27,7 @@
           <span class="value note">
             <span class="note-body">{{ noteText }}</span>
             <span v-if="noteUpdatedAt" class="muted">
-              Updated {{ formatDateTime(noteUpdatedAt) }}
+              Updated {{ userDateTime(noteUpdatedAt) }}
             </span>
           </span>
           <span class="btn-bar">
@@ -172,7 +172,7 @@ import RenderSegments from './RenderSegments.vue';
 import { useNetworksStore } from '../stores/networks.js';
 import { useNickMetadataStore } from '../stores/nickMetadata.js';
 import { useNickNotesStore } from '../stores/nickNotes.js';
-import { formatDateTime } from '../utils/timestamp.js';
+import { userDateTime } from '../utils/userClock.js';
 import { useSettingsStore } from '../stores/settings.js';
 import { useNow } from '../composables/useNow.js';
 import { useNickColors } from '../composables/useNickColors.js';
