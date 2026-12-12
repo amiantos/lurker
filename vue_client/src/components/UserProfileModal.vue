@@ -205,6 +205,7 @@ import { socketSend } from '../composables/useSocket.js';
 import { formatDateTime } from '../utils/timestamp.js';
 import { is12Hour, timeInZone } from '../utils/timeZone.js';
 import { useNow } from '../composables/useNow.js';
+import { sameName } from '../utils/foldName.js';
 import { splitChannelToken } from '../utils/memberPrefix.js';
 import { formattingSegments } from '../utils/nickColor.js';
 import RenderSegments from './RenderSegments.vue';
@@ -263,9 +264,7 @@ const localTime = computed(() =>
 );
 
 const selfNick = computed(() => networks.states[props.networkId]?.nick ?? null);
-const isSelf = computed(
-  () => !!selfNick.value && selfNick.value.toLowerCase() === props.nick.toLowerCase(),
-);
+const isSelf = computed(() => sameName(props.networkId, selfNick.value, props.nick));
 
 const peer = computed(() => networks.peerFor(props.networkId, props.nick));
 const awayMessage = computed(() => {

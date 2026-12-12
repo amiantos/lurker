@@ -12,6 +12,7 @@ vi.mock('../composables/useSocket.js', () => ({
 
 import { socketSend } from '../composables/useSocket.js';
 import { useWhoisStore } from './whois.js';
+import { useNetworksStore } from './networks.js';
 
 const send = vi.mocked(socketSend);
 
@@ -101,6 +102,25 @@ describe('whois store — in-flight tracking', () => {
     store.openViewer(NET, 'FartBoy');
     store.applyResult(NET, { nick: 'fartboy', error: 'not_found' });
     expect(store.refreshingKey).toBeNull();
+  });
+
+  // Under rfc1459 `[ \\ ] ^` are the upper case of `{ | } ~`, and the reply
+  // spells the nick the server's way.
+  it("matches the reply by the network's casemapping", () => {
+    useNetworksStore().applyCasemapping({ networkId: NET, casemapping: 'rfc1459' });
+    const store = useWhoisStore();
+    store.openViewer(NET, 'foo{m}');
+    store.applyResult(NET, { nick: 'Foo[m]', ident: 'f' });
+    expect(store.refreshingKey).toBeNull();
+    expect(store.entryFor(NET, 'foo{m}')?.data.ident).toBe('f');
+  });
+
+  it('keeps those spellings apart on an ascii network', () => {
+    useNetworksStore().applyCasemapping({ networkId: NET, casemapping: 'ascii' });
+    const store = useWhoisStore();
+    store.applyResult(NET, { nick: 'Foo[m]', ident: 'f' });
+    expect(store.entryFor(NET, 'foo{m}')).toBeNull();
+    expect(store.entryFor(NET, 'foo[m]')?.data.ident).toBe('f');
   });
 });
 
