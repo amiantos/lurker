@@ -5,8 +5,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { useViewport } from '../composables/useViewport.js';
 import { useSettingsStore } from '../stores/settings.js';
-import { formatDateTime } from './timestamp.js';
-import { userDateTime } from './userClock.js';
+import { formatDateTime, formatLocaleDate, formatTimeOfDay } from './timestamp.js';
+import { userDate, userDateTime } from './userClock.js';
 
 describe('userDateTime', () => {
   beforeEach(() => setActivePinia(createPinia()));
@@ -25,7 +25,24 @@ describe('userDateTime', () => {
 
   it("is the locale's clock where the timestamps show no hour", () => {
     useSettingsStore().values['look.buffer.time_format'] = '';
-    expect(userDateTime(iso)).toBe(formatDateTime(iso));
+    expect(userDateTime(iso)).toBe(`2026-12-11 ${formatTimeOfDay(iso)}`);
+  });
+
+  it('puts the date in the date format, before the time', () => {
+    expect(userDateTime(iso)).toMatch(/^2026-12-11 15:04$/);
+    useSettingsStore().values['look.buffer.date_format'] = 'DD/MM/YYYY';
+    expect(userDateTime(iso)).toMatch(/^11\/12\/2026 15:04$/);
+  });
+
+  it("is the locale's date and time with no date format", () => {
+    useSettingsStore().values['look.buffer.date_format'] = '';
+    expect(userDateTime(iso)).toBe(formatDateTime(iso, false));
+  });
+
+  // The server's SQLite stamps carry no zone and are UTC.
+  it('reads a zoneless server stamp as UTC', () => {
+    const stamp = iso.replace('T', ' ').replace(/\.\d+Z$/, '');
+    expect(userDateTime(stamp)).toBe(userDateTime(iso));
   });
 
   it("follows the modern layout's format while that layout is on", () => {
@@ -50,5 +67,24 @@ describe('userDateTime', () => {
 
   it('gives nothing for a time that does not parse', () => {
     expect(userDateTime('soon')).toBe('');
+    expect(userDate('soon')).toBe('');
+  });
+});
+
+describe('userDate', () => {
+  beforeEach(() => setActivePinia(createPinia()));
+
+  const iso = new Date(2026, 11, 11, 15, 4).toISOString();
+
+  it('is the date format, YYYY-MM-DD by default', () => {
+    expect(userDate(iso)).toBe('2026-12-11');
+    useSettingsStore().values['look.buffer.date_format'] = 'DD.MM.YYYY';
+    expect(userDate(iso)).toBe('11.12.2026');
+  });
+
+  it("is the locale's date with no date format", () => {
+    useSettingsStore().values['look.buffer.date_format'] = '';
+    expect(userDate(iso)).toBe(formatLocaleDate(iso));
+    expect(userDate(iso)).toContain('2026');
   });
 });

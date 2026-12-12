@@ -169,8 +169,7 @@ import { useBuffersStore } from '../stores/buffers.js';
 import { useNetworksStore } from '../stores/networks.js';
 import { onIrcEvent, onSocketOpen, socketSendWithAck } from '../composables/useSocket.js';
 import { blockImeEnter } from '../composables/useImeSafeInput.js';
-import { formatDate } from '../utils/timestamp.js';
-import { userDateTime } from '../utils/userClock.js';
+import { userDate, userDateTime } from '../utils/userClock.js';
 import {
   LIST_NAMES,
   liveRow,
@@ -277,7 +276,7 @@ const topicMeta = computed(() => {
   return [by ? `Set by ${by}` : 'Set', at ? userDateTime(at) : ''].filter(Boolean).join(' · ');
 });
 const createdLabel = computed(() =>
-  buffer.value?.createdAt ? `Created ${formatDate(buffer.value.createdAt)}` : '',
+  buffer.value?.createdAt ? `Created ${userDate(buffer.value.createdAt)}` : '',
 );
 
 // ─── Modes ──────────────────────────────────────────────────────────────────

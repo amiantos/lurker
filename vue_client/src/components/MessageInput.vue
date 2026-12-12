@@ -301,6 +301,7 @@ import { parseIgnoreArgs } from '../../../shared/parseIgnore.js';
 import { parseHighlightArgs } from '../../../shared/parseHighlight.js';
 import { highlightRuleDetailParts } from '../utils/highlightFormat.js';
 import { joinMeta } from '../utils/metaLine.js';
+import { userDate } from '../utils/userClock.js';
 import {
   ACCEPTED_FILE_TYPES,
   CAMERA_CAPTURE_TYPES,
@@ -4710,9 +4711,7 @@ async function runNetworkCert(
       `${net.name}'s client certificate can't be read — it blocks connecting; /network cert ${net.name} remove`,
     );
   }
-  reply(
-    `${net.name} client certificate — expires ${new Date(stored.validTo).toLocaleDateString()}`,
-  );
+  reply(`${net.name} client certificate — expires ${userDate(stored.validTo)}`);
   printFingerprints(stored, reply);
 }
 
