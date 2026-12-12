@@ -222,7 +222,7 @@ function openNote(): void {
 // What the other person set themselves: "theirs", for Reset and Hide.
 const wire = computed(() => networks.wireMetadataFor(props.networkId, props.nick));
 const palette = computed(() => settings.effective('look.nick.colors') as string[]);
-const hour12 = computed(() => userHour12() ?? false);
+const hour12 = computed(() => userHour12() ?? null);
 
 function theirs(key: NickMetadataKey): boolean {
   const w = wire.value;
@@ -284,7 +284,7 @@ const localTime = computed(() =>
   new Intl.DateTimeFormat(undefined, {
     hour: 'numeric',
     minute: '2-digit',
-    hourCycle: hour12.value ? 'h12' : 'h23',
+    ...(hour12.value === null ? {} : { hourCycle: hour12.value ? 'h12' : 'h23' }),
   }).format(now.value),
 );
 

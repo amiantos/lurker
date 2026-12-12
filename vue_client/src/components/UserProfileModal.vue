@@ -254,7 +254,7 @@ const meta = computed(() => networks.metadataFor(props.networkId, props.nick));
 const displayNameSegments = computed(() => formattingSegments(meta.value?.displayName ?? ''));
 // Their clock now (#1450), where a time zone is known: theirs, or one set on them.
 const now = useNow();
-const hour12 = computed(() => userHour12() ?? false);
+const hour12 = computed(() => userHour12() ?? null);
 const localTime = computed(() => timeInZone(now.value, meta.value?.tz, hour12.value));
 
 const selfNick = computed(() => networks.states[props.networkId]?.nick ?? null);

@@ -10,8 +10,9 @@ import { normalizeTimeZone } from '../../../shared/metadataKeys.js';
 // buffer asks for the same few zones on every row.
 const formatters = new Map<string, Intl.DateTimeFormat | null>();
 
-function formatterFor(zone: string, hour12: boolean): Intl.DateTimeFormat | null {
-  const key = `${hour12 ? 12 : 24}|${zone}`;
+// `hour12` null is the locale's own clock: the user's format names no hour.
+function formatterFor(zone: string, hour12: boolean | null): Intl.DateTimeFormat | null {
+  const key = `${hour12 === null ? 'locale' : hour12 ? 12 : 24}|${zone}`;
   let fmt = formatters.get(key);
   if (fmt === undefined) {
     try {
@@ -21,7 +22,7 @@ function formatterFor(zone: string, hour12: boolean): Intl.DateTimeFormat | null
         hour: 'numeric',
         minute: '2-digit',
         // Not `hour12: false`, which some engines print midnight as 24:00 for.
-        hourCycle: hour12 ? 'h12' : 'h23',
+        ...(hour12 === null ? {} : { hourCycle: hour12 ? ('h12' as const) : ('h23' as const) }),
       });
     } catch {
       // A zone the server's runtime knows and this browser doesn't.
@@ -44,7 +45,7 @@ export function is12Hour(format: string | null | undefined): boolean {
 export function timeInZone(
   when: string | number | Date | null | undefined,
   zone: string | null | undefined,
-  hour12 = false,
+  hour12: boolean | null = false,
 ): string | null {
   if (!zone || when == null || when === '') return null;
   const date = when instanceof Date ? when : new Date(when);
@@ -60,7 +61,7 @@ export function timeInZone(
 export function timeInTypedZone(
   when: string | number | Date,
   typed: string | null | undefined,
-  hour12 = false,
+  hour12: boolean | null = false,
 ): string | null {
   const zone = normalizeTimeZone(typed);
   return zone ? timeInZone(when, zone, hour12) : null;
@@ -71,7 +72,7 @@ export function theirTimeTitle(
   name: string,
   when: string | number | Date | null | undefined,
   zone: string | null | undefined,
-  hour12 = false,
+  hour12: boolean | null = false,
 ): string | undefined {
   const time = timeInZone(when, zone, hour12);
   return time ? `${name}'s time: ${time} (${zone})` : undefined;

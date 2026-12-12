@@ -321,7 +321,7 @@ const zones = knownTimeZones();
 // under the field it was just picked into.
 const zoneOptions = computed(() => zonesBut(zones, form[TZ]));
 const deviceZone = deviceTimeZone();
-const zoneTime = computed(() => timeInTypedZone(now.value, form[TZ], userHour12() ?? false));
+const zoneTime = computed(() => timeInTypedZone(now.value, form[TZ], userHour12() ?? null));
 // A value the server would drop is not sent: Save waits for a real one. Only
 // a field that was touched counts: a colour saved by an older version as any
 // text (`/metadata set color red`) must not hold every other field's Save.
