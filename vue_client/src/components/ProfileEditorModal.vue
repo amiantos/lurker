@@ -231,13 +231,8 @@ import { useNickColors } from '../composables/useNickColors.js';
 import { useNow } from '../composables/useNow.js';
 import { useSettingsStore } from '../stores/settings.js';
 import { formattingSegments } from '../utils/nickColor.js';
-import {
-  deviceTimeZone,
-  is12Hour,
-  knownTimeZones,
-  timeInTypedZone,
-  zonesBut,
-} from '../utils/timeZone.js';
+import { deviceTimeZone, knownTimeZones, timeInTypedZone, zonesBut } from '../utils/timeZone.js';
+import { userHour12 } from '../utils/userClock.js';
 import { toHex } from '../lib/color.js';
 import { resolveCssColor } from '../lib/cssColor.js';
 import { ownMetadataRefusal } from '../lib/commands/metadata.js';
@@ -326,13 +321,7 @@ const zones = knownTimeZones();
 // under the field it was just picked into.
 const zoneOptions = computed(() => zonesBut(zones, form[TZ]));
 const deviceZone = deviceTimeZone();
-const zoneTime = computed(() =>
-  timeInTypedZone(
-    now.value,
-    form[TZ],
-    is12Hour(settings.effective('look.buffer.time_format') as string),
-  ),
-);
+const zoneTime = computed(() => timeInTypedZone(now.value, form[TZ], userHour12() ?? false));
 // A value the server would drop is not sent: Save waits for a real one. Only
 // a field that was touched counts: a colour saved by an older version as any
 // text (`/metadata set color red`) must not hold every other field's Save.

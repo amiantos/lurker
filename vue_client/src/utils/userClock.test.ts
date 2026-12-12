@@ -3,6 +3,7 @@
 
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
+import { useViewport } from '../composables/useViewport.js';
 import { useSettingsStore } from '../stores/settings.js';
 import { formatDateTime } from './timestamp.js';
 import { userDateTime } from './userClock.js';
@@ -34,6 +35,17 @@ describe('userDateTime', () => {
     expect(userDateTime(iso)).toMatch(/3:04\s*PM/i);
     settings.values['look.message.layout'] = 'traditional';
     expect(userDateTime(iso)).toContain('15:04');
+  });
+
+  it("follows the modern layout's format at phone width, whatever the layout", () => {
+    const { isMobile } = useViewport();
+    isMobile.value = true;
+    try {
+      useSettingsStore().values['look.buffer.time_format_modern'] = 'h:mm a';
+      expect(userDateTime(iso)).toMatch(/3:04\s*PM/i);
+    } finally {
+      isMobile.value = false;
+    }
   });
 
   it('gives nothing for a time that does not parse', () => {
