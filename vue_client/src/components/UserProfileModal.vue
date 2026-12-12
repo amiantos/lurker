@@ -202,8 +202,8 @@ import { useNetworksStore } from '../stores/networks.js';
 import { useSettingsStore } from '../stores/settings.js';
 import { useBuffersStore } from '../stores/buffers.js';
 import { socketSend } from '../composables/useSocket.js';
-import { userDateTime, userHour12 } from '../utils/userClock.js';
-import { timeInZone } from '../utils/timeZone.js';
+import { userDateTime } from '../utils/userClock.js';
+import { is12Hour, timeInZone } from '../utils/timeZone.js';
 import { useNow } from '../composables/useNow.js';
 import { splitChannelToken } from '../utils/memberPrefix.js';
 import { formattingSegments } from '../utils/nickColor.js';
@@ -254,7 +254,7 @@ const meta = computed(() => networks.metadataFor(props.networkId, props.nick));
 const displayNameSegments = computed(() => formattingSegments(meta.value?.displayName ?? ''));
 // Their clock now (#1450), where a time zone is known: theirs, or one set on them.
 const now = useNow();
-const hour12 = computed(() => userHour12());
+const hour12 = computed(() => is12Hour(settings.effective('look.buffer.time_format') as string));
 const localTime = computed(() => timeInZone(now.value, meta.value?.tz, hour12.value));
 
 const selfNick = computed(() => networks.states[props.networkId]?.nick ?? null);

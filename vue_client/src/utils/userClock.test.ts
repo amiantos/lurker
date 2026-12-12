@@ -4,6 +4,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { useSettingsStore } from '../stores/settings.js';
+import { formatDateTime } from './timestamp.js';
 import { userDateTime } from './userClock.js';
 
 describe('userDateTime', () => {
@@ -21,8 +22,17 @@ describe('userDateTime', () => {
     expect(userDateTime(iso)).toMatch(/3:04\s*PM/i);
   });
 
-  it('is 24-hour where the timestamp column is hidden', () => {
+  it("is the locale's clock where the timestamps show no hour", () => {
     useSettingsStore().values['look.buffer.time_format'] = '';
+    expect(userDateTime(iso)).toBe(formatDateTime(iso));
+  });
+
+  it("follows the modern layout's format while that layout is on", () => {
+    const settings = useSettingsStore();
+    settings.values['look.message.layout'] = 'modern';
+    settings.values['look.buffer.time_format_modern'] = 'h:mm a';
+    expect(userDateTime(iso)).toMatch(/3:04\s*PM/i);
+    settings.values['look.message.layout'] = 'traditional';
     expect(userDateTime(iso)).toContain('15:04');
   });
 
