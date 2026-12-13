@@ -3070,16 +3070,25 @@ watch(
     // isn't measurable (e.g. a history prepend landed in the same flush and put
     // an unseen row at the front), leave scrollTop alone rather than let the
     // prepend-style fallback over-scroll and jump the view.
-    if (appended && firstChanged && !stickToBottom.value && !isDetached && newFirstId != null) {
+    //
+    // The detached downward pager is the same shape at a larger size (#1666):
+    // a page of newer rows on a full ring evicts a page of older ones, and
+    // unpinned that throws the reader a page ahead, onto the bottom edge,
+    // where the pager fires again — all the way down to the live tail. Its
+    // reader is pinned whatever stickToBottom says: the bottom of a slice is
+    // not the live tail, and reaching it is what asks for the page.
+    if (appended && firstChanged && (isDetached || !stickToBottom.value) && newFirstId != null) {
       // The traditional layout anchors on the row at the top of the view, not
       // the new front one: a nick that widens the nick column (#1405) rewraps
       // the lines between the two, and only the nearer row accounts for those.
       // Unless that row is the one being evicted: then the new front row, as
-      // before.
-      const top = compactMode.value ? null : topVisibleMessageId(el);
+      // before. A pager page does the same in either layout: its new front row
+      // is often one that draws no row of its own (a folded join, a hidden
+      // line), and a miss there costs the whole page, not one row.
+      const top = compactMode.value && !isDetached ? null : topVisibleMessageId(el);
       const anchorId = top != null && top !== oldFirstId ? top : newFirstId;
       await pinAnchorRow(el, anchorId, false);
-      maybeBumpNewBelow();
+      if (!isDetached) maybeBumpNewBelow();
       ensureViewportFilled();
       return;
     }
@@ -3147,6 +3156,24 @@ watch(
     awaitingSlice.value = detached && !!buffer.value?.unseeded;
   },
   { flush: 'sync' },
+);
+
+// Back on live: land on the live tail. The rows watcher does this only for a
+// reply it reads as a wholesale replace, and a reader who paged down to the
+// present already holds the tail (#1666): the reply then only changes rows
+// above them, often dropping some, and the scroll was left wherever the
+// browser's clamp put it — in Safari, a blank pane until the next scroll.
+// After that watcher has placed the scroll, as below.
+watch(
+  () => !!buffer.value?.detached,
+  async (now, was) => {
+    if (now || !was) return;
+    stickToBottom.value = true;
+    setStuckToBottom(true);
+    await nextTick();
+    await nextTick();
+    scrollToBottom();
+  },
 );
 
 // The backlog is in, whatever shape it landed in: the rows watcher judges the
