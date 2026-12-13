@@ -188,6 +188,27 @@ describe('network msgids', () => {
     expect(msgidOf(echo)).toBe(row.msgid);
   });
 
+  // Tags kept with the user's own line (chat.message_tags: ones the network
+  // put on its echo) are on the copy the bouncer writes, as they are on the
+  // line history gives back.
+  it("the user's own line keeps its tags live and from history", async () => {
+    const live = await seedLive();
+    const c = await attachIn(live, '#room');
+    const conn = ircManager.getConnection(live.userId, live.networkId)!;
+    conn.publish({
+      type: 'message',
+      target: '#room',
+      nick: conn.currentNick,
+      text: 'tagged words',
+      self: true,
+      tags: { 'bridge.example/host': 'a b' },
+    });
+    const echo = await c.waitFor((l) => l.includes('PRIVMSG #room :tagged words'));
+    expect(echo).toContain('bridge.example/host=a\\sb');
+    await stored(live, 'tagged words');
+    expect(await fromHistory(c, '#room', 'tagged words')).toContain('bridge.example/host=a\\sb');
+  });
+
   // The network's echo carries the tags, but the bouncer drops it for the copy it
   // writes itself — which has to say it's a reply too, or the client shows it
   // threaded only once it reads the line back from CHATHISTORY.

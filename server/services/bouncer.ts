@@ -3573,6 +3573,7 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     time: string | null,
     msgid?: string,
     replyMsgid?: string,
+    kept: Array<[string, string]> = [],
   ): void {
     if (this.closed) return;
     this.prunePendingEcho();
@@ -3600,8 +3601,8 @@ class BouncerSession implements MonitorHolder, ReplyClient {
       time: time ?? undefined,
       msgid,
       // A reply says so here as it does in CHATHISTORY, or a client shows it
-      // threaded only after a reload.
-      clientTags: replyMsgid ? replyTags(replyMsgid) : undefined,
+      // threaded only after a reload. The tags kept with the line, likewise.
+      clientTags: [...(replyMsgid ? replyTags(replyMsgid) : []), ...kept],
     };
     for (const line of this.messageLines(head, bodies, tags)) {
       this.write(line);
@@ -3946,8 +3947,9 @@ function dispatchIrcEvent(event: Record<string, unknown>): void {
   const replyTo = event.replyTo as { msgid?: unknown } | undefined;
   const replyMsgid =
     !event.e2e && typeof replyTo?.msgid === 'string' && replyTo.msgid ? replyTo.msgid : undefined;
+  const kept = storedTags(event.tags);
   for (const session of set) {
-    session.deliverSelfEcho(type, target, text, time, msgid, replyMsgid);
+    session.deliverSelfEcho(type, target, text, time, msgid, replyMsgid, kept);
   }
 }
 
