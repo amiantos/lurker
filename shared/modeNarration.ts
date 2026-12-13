@@ -222,10 +222,14 @@ function withoutKeyParam(text: string): string {
  * @param modes the row's parsed change list, each stamped with its `kind`.
  * @param rawText the row's raw `text`, used only when there is no parsed list
  *   at all — backlog old enough to predate it.
+ * @param words false for a reader who turned the sentences off
+ *   (`chat.mode_words`, #1656): a single change is then written as a message
+ *   of several always is, `set +v alice`.
  */
 export function describeMode(
   modes: readonly ModeChange[] | null | undefined,
   rawText?: string | null,
+  words = true,
 ): ModeSegment[] {
   const list = (modes ?? []).filter((m) => m && m.mode);
 
@@ -241,7 +245,7 @@ export function describeMode(
     ];
   }
 
-  if (list.length > 1) return rawSegments(list);
+  if (list.length > 1 || !words) return rawSegments(list);
 
   const only = list[0];
   const sign = only.mode.startsWith('-') ? '-' : '+';

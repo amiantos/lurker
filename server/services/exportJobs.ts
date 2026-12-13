@@ -289,6 +289,7 @@ export function startLogExport(
     'system.timezone',
     'chat.show_event_host',
     'chat.show_join_account',
+    'chat.mode_words',
   ]);
   void runBuild(
     getExportJob(job.id)!,
@@ -301,6 +302,7 @@ export function startLogExport(
           timeZone: settings['system.timezone'],
           showEventHost: !!settings['chat.show_event_host'],
           showJoinAccount: !!settings['chat.show_join_account'],
+          modeWords: settings['chat.mode_words'] !== false,
           ignoreRules: (networkId) => ignoreRulesService.getCompiled(userId, networkId),
           relayMark: relayMarksFor(userId),
           pageSize: opts.pageSize,

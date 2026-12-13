@@ -141,6 +141,17 @@ describe('logLine', () => {
     expect(out).toBe('[12:04:05] -- op gave op to dave (+o)');
   });
 
+  it('writes a mode change as its letters when the words are turned off', () => {
+    const off = ctx({ modeWords: false });
+    const out = line(
+      { type: 'mode', nick: 'op', modes: [{ mode: '+o', param: 'dave', kind: 'prefix' }] as never },
+      off,
+    );
+    expect(out).toBe('[12:04:05] -- op set +o dave');
+    const groups: ConsolidationGroup[] = [{ kind: 'limitSet', visible: [], hidden: 0, value: '5' }];
+    expect(logLine({ consolidation: true, groups, time: T }, off)).toBe('[12:04:05] -- +l 5');
+  });
+
   it('writes a folded run of events in the list’s words', () => {
     const groups: ConsolidationGroup[] = [
       { kind: 'joined', visible: [{ nick: 'a' }, { nick: 'b' }, { nick: 'c' }], hidden: 0 },

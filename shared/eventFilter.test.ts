@@ -95,6 +95,7 @@ describe('tier resolution', () => {
       'chat.consolidate_max_names',
       'chat.show_event_host',
       'chat.show_join_account',
+      'chat.mode_words',
       'chat.smart_filter_delay',
       'chat.smart_filter_join',
       'chat.smart_filter_quit',

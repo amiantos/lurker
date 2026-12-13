@@ -9,7 +9,10 @@ import type { ConsolidationGroup } from '../../../shared/consolidate.js';
 // The words for a run's user limit. Here and not in the shared module because
 // a summary's wording is each client's own, and here and not in the list
 // because a copied log says it the same way.
-export function limitPhrase(g: ConsolidationGroup): string {
+//
+// With `words` off (chat.mode_words, #1656) it is the mode itself: `+l 50`.
+export function limitPhrase(g: ConsolidationGroup, words = true): string {
+  if (!words) return g.kind === 'limitRemoved' ? '-l' : g.value ? `+l ${g.value}` : '+l';
   if (g.kind === 'limitRemoved') return 'user limit removed';
   return g.value ? `user limit set to ${g.value}` : 'user limit set';
 }
@@ -34,8 +37,18 @@ const MODE_VERBS: Record<string, [string, string]> = {
 // "briefly" and one that came back says "again", the way joinedAndLeft and
 // reconnected do: read as its end state alone, "-o then +o" came out as "was
 // deopped" for someone who finished the run with op.
-export function modePhrase(g: ConsolidationGroup): string {
+//
+// With `words` off (chat.mode_words, #1656) the run's changes are written as
+// modes, first and last: ` +o`, ` -o`, ` +o-o` for a pair that cancelled out,
+// ` -o+o` for one that came back.
+export function modePhrase(g: ConsolidationGroup, words = true): string {
   const letter = g.letter ?? '';
+  if (!words) {
+    if (g.kind === 'modeGranted') return ` +${letter}`;
+    if (g.kind === 'modeBriefly') return ` +${letter}-${letter}`;
+    if (g.kind === 'modeRegranted') return ` -${letter}+${letter}`;
+    return ` -${letter}`;
+  }
   const be = g.visible.length + g.hidden !== 1 ? ' were ' : ' was ';
   const verb = MODE_VERBS[letter];
   const given = verb ? verb[0] : `given +${letter}`;

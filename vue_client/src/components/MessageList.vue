@@ -108,9 +108,9 @@
             ><template v-else-if="g.kind === 'joinedAndLeft'"> joined briefly</template
             ><template v-else-if="g.kind === 'rehosted'"> changed host</template
             ><template v-else-if="g.kind === 'limitSet' || g.kind === 'limitRemoved'">{{
-              limitPhrase(g)
+              limitPhrase(g, modeWords)
             }}</template
-            ><template v-else-if="g.letter">{{ modePhrase(g) }}</template></template
+            ><template v-else-if="g.letter">{{ modePhrase(g, modeWords) }}</template></template
           ><button
             type="button"
             class="cons-toggle"
@@ -392,7 +392,9 @@
                 :nick="row.m.nick ?? ''"
                 interactive
                 @click.stop.prevent="onNickMenu($event, row.m?.nick, row.m)"
-              /><template v-for="(seg, si) in describeMode(row.m.modes, row.m.text)" :key="si"
+              /><template
+                v-for="(seg, si) in describeMode(row.m.modes, row.m.text, modeWords)"
+                :key="si"
                 ><template v-if="seg.t === 'nick'"
                   ><NickRef
                     :nick="seg.nick"
@@ -1781,6 +1783,8 @@ const consolidateMaxNames = computed(
 
 const showEventHost = computed(() => !!settings.effective('chat.show_event_host'));
 const showJoinAccount = computed(() => !!settings.effective('chat.show_join_account'));
+// Mode changes as sentences, or as their letters alone (#1656).
+const modeWords = computed(() => settings.effective('chat.mode_words') !== false);
 
 const collapseAuthorsEnabled = computed(
   () => !!settings.effective('look.message.collapse_authors'),
@@ -2544,7 +2548,10 @@ const logContext: LogContext<ChatMessage> = {
   hostSuffix: eventHostSuffix,
   accountSuffix: joinAccountSuffix,
   newMask: chghostMask,
-  modePhrase,
+  get modeWords() {
+    return modeWords.value;
+  },
+  modePhrase: (g) => modePhrase(g, modeWords.value),
 };
 
 function onDocumentCopy(e: ClipboardEvent): void {

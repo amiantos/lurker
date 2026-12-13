@@ -116,6 +116,23 @@ describe('describeMode — the fallbacks', () => {
     expect(say([chan('+m'), chan('+l', '50'), prefix('+v', 'carol')])).toBe(' set +mlv 50 carol');
   });
 
+  it('writes a single change the same way with the words turned off (#1656)', () => {
+    const letters = (modes: ModeChange[]) =>
+      describeMode(modes, null, false)
+        .map((s: ModeSegment) => (s.t === 'nick' ? s.nick : s.text))
+        .join('');
+    expect(letters([prefix('+v', 'carol')])).toBe(' set +v carol');
+    expect(letters([list('-b', '*!*@host')])).toBe(' set -b *!*@host');
+    expect(letters([chan('+l', '50')])).toBe(' set +l 50');
+    expect(letters([chan('+m')])).toBe(' set +m');
+    // The member is still a nick, and the key still withheld.
+    expect(describeMode([prefix('+v', 'carol')], null, false)).toContainEqual({
+      t: 'nick',
+      nick: 'carol',
+    });
+    expect(letters([chan('+k', 'hunter2')])).toBe(' set +k');
+  });
+
   it('withholds the key in the multi-change form too', () => {
     // The row's raw `text` is the wire form and carries the key, which is why
     // this rebuilds from the parsed list instead of reusing it.

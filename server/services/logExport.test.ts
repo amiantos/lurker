@@ -89,6 +89,17 @@ beforeAll(async () => {
   );
   // A key a network could send that only the columns may say.
   say(libera.id, '#lurker', { text: 'still here', extra: { redaction: { by: 'x', time: T } } }, 8);
+  say(
+    libera.id,
+    '#lurker',
+    {
+      type: 'mode',
+      nick: 'dave',
+      text: '+v carol',
+      extra: { modes: [{ mode: '+v', param: 'carol', kind: 'prefix' }] },
+    },
+    10,
+  );
   messages.redactMessage({
     networkId: libera.id,
     bufferId: lurkerId,
@@ -167,6 +178,7 @@ describe('one buffer', () => {
         '[2026-12-09 18:04:11] -- carol is now carol2',
         '[2026-12-09 18:04:12] <-- eve kicked by dave (bye)',
         '[2026-12-09 18:04:13] <carol> still here',
+        '[2026-12-09 18:04:15] -- dave gave voice to carol (+v)',
         '',
       ].join('\n'),
     );
@@ -181,6 +193,15 @@ describe('one buffer', () => {
     expect(files.get('Libera/#lurker.txt')).toContain(
       '--> carol [carol_acct] (c@example.org) joined\n',
     );
+  });
+
+  it('writes a mode change as its letters when the words are turned off', async () => {
+    const files = await exportLogs(
+      alice.id,
+      { kind: 'buffer', bufferId: lurkerId },
+      { modeWords: false },
+    );
+    expect(files.get('Libera/#lurker.txt')).toContain('-- dave set +v carol\n');
   });
 
   it('falls back to the server’s zone when the setting holds none', async () => {
@@ -202,8 +223,8 @@ describe('one buffer', () => {
     expect(paged.get('Libera/#lurker.txt')).toBe(whole.get('Libera/#lurker.txt'));
     // Stored lines read: the one an ignore rule hides is read and not written.
     // First the count, before any line is read.
-    expect(seen.map(([p]) => p)).toEqual([0, 3, 6, 9, 9]);
-    expect(seen.every(([, total]) => total === 9)).toBe(true);
+    expect(seen.map(([p]) => p)).toEqual([0, 3, 6, 9, 10, 10]);
+    expect(seen.every(([, total]) => total === 10)).toBe(true);
   });
 
   it('hides by the ignore rules as they stand, and never the user’s own line', async () => {
@@ -318,7 +339,7 @@ describe('a network, and all of them', () => {
 
   it('counts the stored lines it will read', async () => {
     const buffers = logs.listLogBuffers(db, alice.id, { kind: 'network', networkId: libera.id });
-    expect(await logs.countLogLines(db, buffers)).toBe(12);
+    expect(await logs.countLogLines(db, buffers)).toBe(13);
     expect(logs.hasLogLines(db, buffers)).toBe(true);
     expect(logs.hasLogLines(db, [])).toBe(false);
   });
@@ -342,8 +363,8 @@ describe('a network, and all of them', () => {
       },
       (processed) => seen.push(processed),
     );
-    // #CASE (1 line), #a/b (1), #lurker (9), dave (1): each starts where the last ended.
-    expect(starts).toEqual([0, 1, 2, 11]);
+    // #CASE (1 line), #a/b (1), #lurker (10), dave (1): each starts where the last ended.
+    expect(starts).toEqual([0, 1, 2, 12]);
   });
 
   it('fails, and stops reading, when the destination does', async () => {
