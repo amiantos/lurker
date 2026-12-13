@@ -3980,6 +3980,7 @@ export class IrcConnection {
           kind: eventType,
           self: false,
           mirrored: true,
+          ...(metadata ? { tags: metadata } : {}),
           ...(aside ? { private: true } : {}),
           // Server time yes, msgid no — the msgid names the REAL copy in the
           // home buffer; a react/reply lookup must never resolve to the mirror.
