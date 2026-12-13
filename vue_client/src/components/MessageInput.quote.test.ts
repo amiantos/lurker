@@ -26,6 +26,10 @@ import {
 import { useComposing } from '../composables/useComposing.js';
 import { socketSendWithAck } from '../composables/useSocket.js';
 import MessageInput from './MessageInput.vue';
+vi.mock('../api.js', async (original) => ({
+  ...(await original<typeof import('../api.js')>()),
+  api: async () => ({ uploaders: [], selectedId: null }),
+}));
 
 type AckResult = { ok: boolean; error?: string };
 

@@ -162,6 +162,10 @@
     <Teleport to="body">
       <LongMessageUploadModal
         v-if="longMessageModalOpen"
+        :file-name="pendingFile?.name"
+        :uploader-label="pendingUploader?.label"
+        :expiration="pendingUploader?.config?.expiration?.trim()"
+        :expiration-options="pendingUploader?.expirationOptions"
         :content="longMessageContent"
         :chunks="longMessageChunks"
         :multiline="longMessageMultiline"
@@ -239,6 +243,7 @@ import {
   themeNameFromFileName,
 } from '../../../shared/themeFile.js';
 import { formatColumns } from '../lib/commands/output.js';
+import type { Uploader } from '../utils/uploaders.js';
 import { api } from '../api.js';
 import {
   REGISTRY,
@@ -669,6 +674,9 @@ let pendingSplitConfirm = false;
 // user either uploads the body as a .txt (URL inserted into the input,
 // replacing the typed message) or cancels to fall through to the existing
 // send-again override flow on the next Send press.
+const pendingFile = ref<File>();
+const pendingUploader = ref<Uploader>();
+let checkingUploader = false;
 const longMessageModalOpen = ref(false);
 const longMessageContent = ref('');
 const longMessageChunks = ref(0);
@@ -2799,9 +2807,7 @@ function onPaste(e: ClipboardEvent): void {
     limits.open();
     return;
   }
-  uploads.upload(file).catch(() => {
-    /* failure visible via status bar */
-  });
+  void prepareUpload(file);
 }
 
 function onPickFile() {
@@ -2824,7 +2830,7 @@ function onFileSelected(e: Event): void {
     limits.open();
     return;
   }
-  uploads.upload(file, file.name).catch(() => {});
+  void prepareUpload(file);
 }
 
 // The second half of `/theme import` (#1507): the picker closed with a file.
@@ -2868,7 +2874,7 @@ function onDrop(e: DragEvent): void {
     return;
   }
   if (!isUploadableType(file.type, file.name)) return;
-  uploads.upload(file, file.name).catch(() => {});
+  void prepareUpload(file);
 }
 
 defineExpose({
@@ -3012,6 +3018,7 @@ function commitInput(
 }
 
 async function submit() {
+  if (checkingUploader || pendingFile.value) return;
   resetCompletion();
   closeUsage();
   // A dismissal is for the command it was made on, not the next one of its name.
@@ -3087,7 +3094,7 @@ async function submit() {
         longMessageContent.value = raw;
         longMessageChunks.value = count;
         longMessageMultiline.value = multiline;
-        longMessageModalOpen.value = true;
+        void prepareUpload();
       } else {
         // 2 messages: the cheap toast confirmation — uploading would be
         // overkill for a two-message send.
@@ -3200,8 +3207,46 @@ async function submit() {
   }
 }
 
-async function onLongMessageConfirm() {
+async function prepareUpload(file?: File) {
+  if (checkingUploader || longMessageModalOpen.value || uploads.current) return;
+  const key = networks.activeKey;
+  checkingUploader = true;
+  try {
+    const { uploaders, selectedId } = await api('/api/uploaders');
+    if (key !== networks.activeKey) return;
+    const selected = uploaders.find(
+      (u: Uploader) => u.id === selectedId && u.editable && u.expirationOptions?.length,
+    );
+    if (file && !selected) {
+      void uploads.upload(file).catch(() => {});
+      return;
+    }
+    pendingUploader.value = selected;
+    pendingFile.value = file;
+    longMessageModalOpen.value = true;
+  } catch {
+    if (!file) pendingSplitConfirm = false;
+    toasts.push({
+      title: 'Could not check upload settings',
+      body: 'Please try again.',
+      kind: 'error',
+      ttlMs: 6000,
+    });
+  } finally {
+    checkingUploader = false;
+  }
+}
+
+async function onLongMessageConfirm(expiration?: string) {
   if (longMessageUploading.value) return;
+  // Keep the destination seen in the prompt even if another tab changes the default.
+  const options = { uploaderId: pendingUploader.value?.id, expiration };
+  if (pendingFile.value) {
+    const file = pendingFile.value;
+    onLongMessageCancel();
+    void uploads.upload(file, file.name, options).catch(() => {});
+    return;
+  }
   const snapshot = longMessageContent.value;
   longMessageUploading.value = true;
   // Clear input first so the URL emitted by the upload pipeline lands in an
@@ -3210,7 +3255,7 @@ async function onLongMessageConfirm() {
   // there, so the clear has to happen before the upload completes.
   text.value = '';
   try {
-    await uploads.uploadText(snapshot);
+    await uploads.uploadText(snapshot, 'message.txt', options);
     longMessageModalOpen.value = false;
     // The input is short again (just the URL), so the gate is no longer
     // tripped — clear the override flag so the user's next Send goes
@@ -3226,6 +3271,7 @@ async function onLongMessageConfirm() {
 }
 
 function onLongMessageCancel() {
+  pendingFile.value = undefined;
   longMessageModalOpen.value = false;
   // pendingSplitConfirm was set when the modal opened, so a subsequent
   // Send press goes through via the existing send-again override path.

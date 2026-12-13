@@ -427,9 +427,41 @@ describe('zipline provider', () => {
     // Raw token, NOT "Bearer …" — Zipline's middleware decrypts the header verbatim.
     expect(cap.headers!.authorization).toBe('ziptok');
     expect(cap.headers!['User-Agent']).toMatch(/^Lurker\//);
+    expect(cap.headers).not.toHaveProperty('X-Zipline-Deletes-At');
     expect(filePart(cap, 'file').filename).toBe('x.png');
     // The upstream /u/ view path is rewritten to /raw/ on the way out (#589).
     expect(result.url).toBe('https://zl.test/raw/x.png');
+  });
+
+  it('sets the deletion header only when this uploader specifies a duration', async () => {
+    const cap = capturePost();
+    postResponse = {
+      status: 200,
+      headers: {},
+      text: JSON.stringify({ files: [{ url: 'https://zl.test/u/log.txt' }] }),
+    };
+    const upload = (expiration: string) =>
+      zipline.upload(
+        src([1]),
+        { filename: 'log.txt', mime: 'text/plain' },
+        { url: 'https://zl.test', token: 't', expiration },
+      );
+    await upload(' 7d ');
+    expect(cap.headers!['X-Zipline-Deletes-At']).toBe('7d');
+    await upload('  ');
+    expect(cap.headers).not.toHaveProperty('X-Zipline-Deletes-At');
+  });
+
+  it('refuses an invalid stored duration before uploading', async () => {
+    const cap = capturePost();
+    await expect(
+      zipline.upload(
+        src([1]),
+        { filename: 'x.png', mime: 'image/png' },
+        { url: 'https://zl.test', token: 't', expiration: '7d\r\nOther: value' },
+      ),
+    ).rejects.toMatchObject({ code: 'PROVIDER_CONFIG' });
+    expect(cap.url).toBeNull();
   });
 
   it('accepts the v3 response shape (files as URL strings)', async () => {

@@ -15,6 +15,11 @@ import { useRecentBuffersStore } from '../stores/recentBuffers.js';
 import { useAuthStore } from '../stores/auth.js';
 import { useUploadsStore } from '../stores/uploads.js';
 import { useAccountLimits } from '../composables/useAccountLimits.js';
+import { api } from '../api.js';
+vi.mock('../api.js', async (original) => ({
+  ...(await original<typeof import('../api.js')>()),
+  api: vi.fn<() => Promise<unknown>>(async () => ({ uploaders: [], selectedId: null })),
+}));
 import MessageInput from './MessageInput.vue';
 
 vi.mock('../composables/useSocket.js', () => ({
@@ -102,4 +107,48 @@ describe('a composer held from uploading', () => {
     expect(useAccountLimits().isOpen.value).toBe(false);
     expect(upload).toHaveBeenCalledTimes(1);
   });
+});
+
+it('confirms an upload with provider-defined choices and resets one-off expiration on the next paste', async () => {
+  seed(true);
+  const upload = vi.spyOn(useUploadsStore(), 'upload').mockResolvedValue(undefined as never);
+  const wrapper = await composer();
+  for (const duration of ['7d', '']) {
+    vi.mocked(api).mockResolvedValueOnce({
+      selectedId: 4,
+      uploaders: [
+        {
+          id: 4,
+          driver: 'fixture',
+          editable: true,
+          expirationOptions: [
+            ['24h', '24 hours'],
+            ['7d', '7 days'],
+          ],
+          config: { expiration: '24h' },
+        },
+      ],
+    });
+    const file = png();
+    wrapper.find('textarea').element.dispatchEvent(pasteEvent(file));
+    await flush();
+    expect(upload).not.toHaveBeenCalled();
+    const select = document.querySelector<HTMLSelectElement>('.expiry select')!;
+    expect(select.selectedOptions[0].textContent).toContain('24 hours');
+    expect(Array.from(select.options, (option) => option.value)).toEqual(['', '24h', '7d']);
+    if (duration) {
+      select.value = duration;
+      select.dispatchEvent(new Event('change'));
+      await flush();
+    }
+    const button = document.activeElement as HTMLButtonElement;
+    expect(button.textContent?.trim()).toBe('Upload');
+    button.click();
+    await flush();
+    expect(upload).toHaveBeenCalledWith(file, file.name, {
+      uploaderId: 4,
+      expiration: duration || undefined,
+    });
+    upload.mockClear();
+  }
 });
