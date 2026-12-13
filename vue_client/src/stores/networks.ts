@@ -326,6 +326,8 @@ export const useNetworksStore = defineStore('networks', {
     // Whether a `=nick` buffer (or a bare peer nick) has a live DCC session.
     // The DCC counterpart to peerFor, and deliberately independent of the IRC
     // link's state: the chat keeps working while the network is down.
+    // Lowercased, not folded by casemapping: the server keys its DCC sessions
+    // that way, and the two have to agree on which `=nick` a session is.
     isDccChatLive:
       (state) =>
       (networkId: number | string, target: string): boolean => {

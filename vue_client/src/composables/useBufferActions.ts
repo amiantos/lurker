@@ -21,6 +21,7 @@ import {
 import type { ContextMenuItem } from './useContextMenu.js';
 import { useBuffersStore } from '../stores/buffers.js';
 import { useNetworksStore } from '../stores/networks.js';
+import { sameNameLoose } from '../utils/foldName.js';
 import { usePinsStore } from '../stores/pins.js';
 import { useCategoriesStore } from '../stores/categories.js';
 import { useFavoritesStore } from '../stores/favorites.js';
@@ -213,8 +214,7 @@ export function useBufferActions(): BufferActionsAPI {
       // peer is the nick, as for the profile above. Not on a DM with yourself:
       // the server ignores its own offer, leaving a `=nick` buffer and a
       // listener waiting on nobody. Same self test as the member list's.
-      const selfNick = networks.states[networkId]?.nick;
-      if (!selfNick || selfNick.toLowerCase() !== peerNick.toLowerCase()) {
+      if (!sameNameLoose(networkId, networks.states[networkId]?.nick, peerNick)) {
         items.push(...dccActionItems(networkId, peerNick));
       }
     }

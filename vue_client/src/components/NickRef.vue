@@ -19,6 +19,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useNetworksStore } from '../stores/networks.js';
+import { sameNameLoose } from '../utils/foldName.js';
 import { useBuffersStore } from '../stores/buffers.js';
 import { useSettingsStore } from '../stores/settings.js';
 import { useNickColors } from '../composables/useNickColors.js';
@@ -89,18 +90,12 @@ const glyphClass = computed(() =>
     : prefixClass(props.modes, props.prefix),
 );
 
-const selfLower = computed(() => {
-  const key = networks.activeKey;
-  if (!key) return null;
-  const buf = buffers.byKey(key);
-  const sn = buf && buf.networkId != null ? networks.states[buf.networkId]?.nick : null;
-  return sn ? sn.toLowerCase() : null;
-});
-
 const isSelf = computed(() => {
   if (props.self !== undefined) return props.self;
-  const sl = selfLower.value;
-  return !!(sl && props.nick && props.nick.toLowerCase() === sl);
+  const key = networks.activeKey;
+  const buf = key ? buffers.byKey(key) : null;
+  const own = buf?.networkId != null ? networks.states[buf.networkId]?.nick : null;
+  return sameNameLoose(buf?.networkId, own, props.nick);
 });
 
 const style = computed(() => {

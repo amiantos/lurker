@@ -63,3 +63,18 @@ export function sameName(
   if (!a || !b) return false;
   return a === b || foldName(networkId, a) === foldName(networkId, b);
 }
+
+/**
+ * sameName, or the same but for letter case. For telling one name from another
+ * where a miss costs more than a false match (is this me, is this the channel
+ * I have open): ergo declares `CASEMAPPING=ascii` and still folds `Élan` to
+ * `élan`, which the declared fold alone keeps apart. Not for keying anything.
+ */
+export function sameNameLoose(
+  networkId: number | string | null | undefined,
+  a: string | null | undefined,
+  b: string | null | undefined,
+): boolean {
+  if (!a || !b) return false;
+  return sameName(networkId, a, b) || a.toLowerCase() === b.toLowerCase();
+}
