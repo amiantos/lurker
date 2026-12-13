@@ -713,17 +713,13 @@ Common fields on every **persisted** event (`db/messages.ts` `rowToEvent` +
 plus type-specific extras (`newNick`, `kicked`, `modes`, `members`, …).
 **Ephemeral** event types (§7.2) carry no `id`.
 
-On messages, actions and notices, `tags` is an optional map of strings. It carries
-[IRCv3](https://ircv3.net/specs/extensions/message-tags) vendor tags with a dotted
-domain (such as `+bridge.example/avatar` or `bridge.example/class`) and
-`draft/relaymsg` or `relaymsg`. Keys are lowercased, the leading `+` is preserved,
-and values are unescaped. A valueless tag has the empty string as its value.
-Treat these values as untrusted input. In particular, a client can set its own
-`+` tags, so they cannot prove identity or privileges.
-
-The map is absent when there are no matching tags. History includes tags stored
-with the message, except on redacted lines. Existing rows are unchanged. Keep
-using `time`, `msgid` and `replyTo` for their respective fields.
+`tags`, on messages, actions and notices, is a map of the line's
+[IRCv3](https://ircv3.net/specs/extensions/message-tags) vendor tags
+(`+bridge.example/avatar`, `bridge.example/class`) and `relaymsg` /
+`draft/relaymsg`, kept only while the user has `chat.message_tags` on (off by
+default). Keys are lowercased and keep their `+`; values are unescaped, `""` for
+a tag without one. Absent when the line has none. Untrusted: anyone can set a
+`+` tag on their own line.
 
 **`time` is IRCv3 server-time** where the network offers it (the `@time=` tag),
 receive time otherwise. Far-future stamps (> ~2 min ahead) fall back to receive

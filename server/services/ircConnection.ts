@@ -2454,7 +2454,7 @@ export class IrcConnection {
                 CHANNEL_CONTEXT_TAGS.filter((name) => tags[name]).map((name) => [name, tags[name]]),
               )
             : undefined;
-          const metadata = messageTags(tags);
+          const metadata = this.keptTags(tags);
           if (time || msgid || reply || context || metadata) {
             if (this.multilineBatchTags.size >= 100) this.multilineBatchTags.clear();
             this.multilineBatchTags.set(msg.params[0].slice(1), {
@@ -3769,7 +3769,7 @@ export class IrcConnection {
       const msgid = tags?.msgid || tags?.['draft/msgid'] || undefined;
       // IRCv3 reply (#993): the msgid this line answers, if it's a reply.
       const replyMsgid = replyMsgidFromTags(tags);
-      const metadata = messageTags(tags);
+      const metadata = this.keptTags(tags);
       const targetIsChannel = isChannelTarget(eventTarget);
       // Sent to a rank of the channel alone (`@#chan`): irc-framework takes
       // the prefix off the target and hands it over as `group` (#1408).
@@ -13140,6 +13140,13 @@ export class IrcConnection {
     });
   }
 
+  // The vendor and relay tags to keep with a line: none unless the user asked
+  // for them (chat.message_tags), so nobody stores tags they have no use for.
+  private keptTags(tags?: Record<string, string>): Record<string, string> | undefined {
+    if (cachedSetting(this.network.user_id, 'chat.message_tags') !== true) return;
+    return messageTags(tags);
+  }
+
   private onChathistoryLine(command: string, params: string[], tags: Record<string, string>): void {
     if (command === 'BATCH') {
       const ref = params[0] ?? '';
@@ -13474,7 +13481,8 @@ export class IrcConnection {
       if (batchTags) {
         this.multilineBatchTags.delete(id);
         let tags = event.tags as Record<string, string> | undefined;
-        if (batchTags.metadata) tags = { ...batchTags.metadata, ...tags };
+        // The message's own tags ride the BATCH line, so its values win.
+        if (batchTags.metadata) tags = { ...tags, ...batchTags.metadata };
         if (batchTags.msgid && !tags?.msgid && !tags?.['draft/msgid']) {
           tags = { ...tags, msgid: batchTags.msgid };
         }

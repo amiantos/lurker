@@ -1737,6 +1737,21 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
       "uses Lurker's version and project URL.",
   },
 
+  // Vendor and relay tags (`+bridge.example/avatar`, `relaymsg`) kept with each
+  // line as `tags`, for userscripts and other clients: Lurker shows none of
+  // them. Off by default, so only someone with a use for them stores them.
+  {
+    key: 'chat.message_tags',
+    label: 'Keep custom message tags',
+    category: 'chat',
+    group: 'connection',
+    type: 'bool',
+    default: false,
+    description:
+      'Store the extra tags bridges and some networks attach to messages, for ' +
+      'userscripts and other clients to read. Lurker does not show them.',
+  },
+
   // ─── Away ────────────────────────────────────────────────────────────────
   {
     key: 'away.all_networks',

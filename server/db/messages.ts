@@ -608,10 +608,7 @@ function rowToEvent(row: MessageRow): MessageEvent {
   // And whether it was deleted (#1013): the columns, never a stray key.
   delete event.redaction;
   const redaction = redactionOf(row);
-  if (redaction) {
-    event.redaction = redaction;
-    delete event.tags;
-  }
+  if (redaction) event.redaction = redaction;
   return event;
 }
 

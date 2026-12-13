@@ -9,12 +9,12 @@
 
 // MUST be first: isolate the DB before ircConnection pulls in db/index.js.
 import '../test-utils/isolateDb.js';
-import { describe, it, expect, vi, beforeAll, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import { IrcConnection } from './ircConnection.js';
 import ircManager from './ircManager.js';
 import { createUser } from '../db/users.js';
 import { createNetwork } from '../db/networks.js';
-import { listMessages, redactMessage } from '../db/messages.js';
+import { listMessages } from '../db/messages.js';
 import { ensureOpen } from '../db/buffers.js';
 import { partitionMultiline, splitAction, splitSay } from './messageSplit.js';
 import settingsService from './settingsService.js';
@@ -105,8 +105,24 @@ function makeReceiver(): { conn: IrcConnection; publish: ReturnType<typeof vi.fn
   return { conn, publish };
 }
 
-describe('IRCv3 message tags', () => {
-  it('keeps vendor and relay tags on a live line and its history row until redaction', () => {
+describe('IRCv3 message tags (chat.message_tags)', () => {
+  beforeEach(() => settingsService.update(userId, { 'chat.message_tags': true }));
+  afterEach(() => settingsService.reset(userId, 'chat.message_tags'));
+
+  it('keeps none unless the setting is on', () => {
+    settingsService.reset(userId, 'chat.message_tags');
+    const { conn, publish } = makeReceiver();
+    conn.client.emit('message', {
+      nick: 'alice',
+      type: 'privmsg',
+      target: '#tags',
+      message: 'hi',
+      tags: { '+bridge.example/title': 'Two words', relaymsg: 'bridge' },
+    });
+    expect(publish.mock.calls[0][0]).not.toHaveProperty('tags');
+  });
+
+  it('keeps vendor and relay tags on a live line and its history row', () => {
     const receive = vi.fn<(event: unknown) => void>();
     const conn = makeConn(receive);
     const tags = {
@@ -129,14 +145,6 @@ describe('IRCv3 message tags', () => {
     expect(receive).toHaveBeenCalledWith(expect.objectContaining(expected));
     const [row] = listMessages(networkId, '#tags');
     expect(row).toEqual(expect.objectContaining(expected));
-    redactMessage({
-      networkId,
-      bufferId: row.bufferId!,
-      msgid: 'tagged',
-      by: 'alice',
-      time: row.time,
-    });
-    expect(listMessages(networkId, '#tags')[0]).not.toHaveProperty('tags');
   });
 
   it('omits the map for a line with only standard tags', () => {
