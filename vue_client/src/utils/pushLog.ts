@@ -5,7 +5,7 @@
 // client was visible". Shared by Settings → Notifications (own rows) and
 // Admin → Notifications (everyone's, plus the paste-into-a-bug-report dump).
 
-import { formatDateTime } from './timestamp.js';
+import { userDateTime } from './userClock.js';
 
 export interface PushLogRow {
   id: number;
@@ -127,6 +127,6 @@ export function clientLabel(ua: string | null | undefined): string {
 }
 
 export function clientText(c: LiveClient): string {
-  const since = c.connectedAt ? `since ${formatDateTime(c.connectedAt)}` : '';
+  const since = c.connectedAt ? `since ${userDateTime(c.connectedAt)}` : '';
   return `${clientLabel(c.userAgent)} — ${c.visible ? 'visible' : 'in the background'} ${since}`.trim();
 }

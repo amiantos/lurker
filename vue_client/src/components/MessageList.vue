@@ -61,7 +61,7 @@
       </div>
       <div v-else-if="entry.divider === 'cleared'" class="notice cleared-divider">
         <span class="notice-label"
-          >cleared {{ formatDateTime(entry.clearedAt ?? '') }}
+          >cleared {{ userDateTime(entry.clearedAt ?? '') }}
           <button type="button" class="cleared-undo" @click="onUnclearClick">
             Show earlier messages
           </button></span
@@ -521,14 +521,9 @@ import ReplyQuote from './ReplyQuote.vue';
 import { ROWS_IN_USE } from './MessageRow.vue';
 import { parseUserHost } from '../utils/userhost.js';
 import { prefixOf, statusAudience } from '../utils/memberPrefix.js';
-import {
-  formatTimestamp,
-  formatDuration,
-  formatDate,
-  formatDateTime,
-  formatDayLabel,
-} from '../utils/timestamp.js';
+import { formatTimestamp, formatDuration, formatDate, formatDayLabel } from '../utils/timestamp.js';
 import { is12Hour, theirTimeTitle } from '../utils/timeZone.js';
+import { userDateTime } from '../utils/userClock.js';
 import { consolidateRows, limitPhrase, modePhrase } from '../utils/consolidate.js';
 import { historyCountBy } from '../lib/historyPaging.js';
 import type { ConsolidationGroup, NickEntry, RenameEntry } from '../../../shared/consolidate.js';

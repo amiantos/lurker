@@ -202,9 +202,10 @@ import { useNetworksStore } from '../stores/networks.js';
 import { useSettingsStore } from '../stores/settings.js';
 import { useBuffersStore } from '../stores/buffers.js';
 import { socketSend } from '../composables/useSocket.js';
-import { formatDateTime } from '../utils/timestamp.js';
-import { is12Hour, timeInZone } from '../utils/timeZone.js';
+import { userDateTime, userHour12 } from '../utils/userClock.js';
+import { timeInZone } from '../utils/timeZone.js';
 import { useNow } from '../composables/useNow.js';
+import { sameName } from '../utils/foldName.js';
 import { splitChannelToken } from '../utils/memberPrefix.js';
 import { formattingSegments } from '../utils/nickColor.js';
 import RenderSegments from './RenderSegments.vue';
@@ -254,12 +255,13 @@ const meta = computed(() => networks.metadataFor(props.networkId, props.nick));
 const displayNameSegments = computed(() => formattingSegments(meta.value?.displayName ?? ''));
 // Their clock now (#1450), where a time zone is known: theirs, or one set on them.
 const now = useNow();
-const hour12 = computed(() => is12Hour(settings.effective('look.buffer.time_format') as string));
+const hour12 = computed(() => userHour12() ?? null);
 const localTime = computed(() => timeInZone(now.value, meta.value?.tz, hour12.value));
 
 const selfNick = computed(() => networks.states[props.networkId]?.nick ?? null);
-const isSelf = computed(
-  () => !!selfNick.value && selfNick.value.toLowerCase() === props.nick.toLowerCase(),
+// Lowercased first, as the whois store's key is.
+const isSelf = computed(() =>
+  sameName(props.networkId, selfNick.value?.toLowerCase(), props.nick.toLowerCase()),
 );
 
 const peer = computed(() => networks.peerFor(props.networkId, props.nick));
@@ -395,7 +397,7 @@ const signonLabel = computed(() => {
   if (logon == null) return '';
   const n = Number(logon);
   if (!Number.isFinite(n)) return '';
-  return formatDateTime(new Date(n * 1000).toISOString(), hour12.value);
+  return userDateTime(new Date(n * 1000).toISOString());
 });
 
 // irc-framework hands `channels` back as a single string of prefix+name

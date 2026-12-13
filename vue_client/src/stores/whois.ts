@@ -4,6 +4,7 @@
 import { defineStore } from 'pinia';
 import { socketSend } from '../composables/useSocket.js';
 import { dccChatPeer } from '../../../shared/channels.js';
+import { foldName } from '../utils/foldName.js';
 
 // Cache of the most recent `whois_result` for each (network, nick), plus the
 // open/close state for the UserProfileModal. The modal mounts once at the top
@@ -14,8 +15,13 @@ import { dccChatPeer } from '../../../shared/channels.js';
 // The store does NOT persist whois data across page reloads — IRC presence
 // is volatile and a stale cache is more misleading than no cache. On open
 // the modal triggers a fresh `whois` and re-renders when the result arrives.
+// Keyed by the network's own fold: the reply names the nick as the server
+// spells it, which under rfc1459 can be `foo[m]` for a `foo{m}` we asked about.
+// Lowercased first, as this always was: ergo declares ascii and still folds
+// `Élan` to `élan`, and a cache asked afresh on every open loses nothing by
+// joining two spellings a stricter server would keep apart.
 function key(networkId: number | string, nick: string) {
-  return `${networkId}::${(nick || '').toLowerCase()}`;
+  return `${networkId}::${foldName(networkId, (nick || '').toLowerCase())}`;
 }
 
 export interface WhoisData {

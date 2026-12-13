@@ -51,7 +51,7 @@
         </li>
       </ul>
       <div class="actions">
-        <span class="muted small">Refreshed {{ formatDateTime(stats.generatedAt) }}.</span>
+        <span class="muted small">Refreshed {{ userDateTime(stats.generatedAt) }}.</span>
         <button :disabled="refreshing" @click="load(true)">
           {{ refreshing ? 'refreshing…' : 'refresh now' }}
         </button>
@@ -64,7 +64,7 @@
 import { ref, computed, onMounted } from 'vue';
 import { api } from '../../api.js';
 import { formatBytes } from '../../utils/formatBytes.js';
-import { formatDateTime } from '../../utils/timestamp.js';
+import { userDateTime } from '../../utils/userClock.js';
 
 type CeilingState = 'set' | 'none' | 'invalid';
 

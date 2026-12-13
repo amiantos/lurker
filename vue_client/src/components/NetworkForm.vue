@@ -327,6 +327,7 @@ import { reactive, ref, computed, watch } from 'vue';
 import AppModal from './AppModal.vue';
 import NetworkPicker from './NetworkPicker.vue';
 import { useNetworksStore, type ClientCertInfo, type Network } from '../stores/networks.js';
+import { userDate } from '../utils/userClock.js';
 import { useConfigStore } from '../stores/config.js';
 import { partsFromPem } from '../../../shared/clientCertPem.js';
 import {
@@ -490,9 +491,7 @@ const certUnusable = computed(() => !!cert.value && 'unusable' in cert.value);
 // The readable variant, or null — `v-if="cert"` can't narrow the union in a
 // template, and an attached-but-unparseable certificate has no digests to show.
 const certInfo = computed(() => (cert.value && !('unusable' in cert.value) ? cert.value : null));
-const certExpiry = computed(() =>
-  certInfo.value ? new Date(certInfo.value.validTo).toLocaleDateString() : '',
-);
+const certExpiry = computed(() => (certInfo.value ? userDate(certInfo.value.validTo) : ''));
 
 async function runCertAction(action: () => Promise<void>): Promise<void> {
   certBusy.value = true;

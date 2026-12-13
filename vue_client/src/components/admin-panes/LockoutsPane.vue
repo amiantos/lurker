@@ -31,7 +31,7 @@
           {{ l.address }}
           <span class="source-tag">{{ l.source }}</span>
         </span>
-        <span class="last-seen">lifts at {{ formatDateTime(l.liftsAt) }}</span>
+        <span class="last-seen">lifts at {{ userDateTime(l.liftsAt) }}</span>
       </li>
     </ul>
     <p v-else-if="loaded" class="muted small">No addresses are locked out.</p>
@@ -50,7 +50,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue';
 import { useAdminStore } from '../../stores/admin.js';
-import { formatDateTime } from '../../utils/timestamp.js';
+import { userDateTime } from '../../utils/userClock.js';
 
 const adminStore = useAdminStore();
 const policy = computed(() => adminStore.loginLockoutPolicy);
