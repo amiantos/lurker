@@ -2206,7 +2206,8 @@ const renderRows = computed((): RenderRow[] => {
         !!prev.self === !!m.self &&
         prev.relaySource === mDisplay.relaySource &&
         (prev.relayBot ?? '') === (mDisplay.relayBot ?? '') &&
-        (prev.nick ?? '').toLowerCase() === (mDisplay.nick ?? '').toLowerCase() &&
+        ((prev.nick ?? '') === (mDisplay.nick ?? '') ||
+          sameName(buffer.value?.networkId, prev.nick, mDisplay.nick)) &&
         deltaMs >= 0 &&
         deltaMs <= collapseAuthorsWindowMs.value;
     }

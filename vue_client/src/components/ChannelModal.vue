@@ -170,6 +170,7 @@ import { useNetworksStore } from '../stores/networks.js';
 import { onIrcEvent, onSocketOpen, socketSendWithAck } from '../composables/useSocket.js';
 import { blockImeEnter } from '../composables/useImeSafeInput.js';
 import { formatDate, formatDateTime } from '../utils/timestamp.js';
+import { sameName } from '../utils/foldName.js';
 import {
   LIST_NAMES,
   liveRow,
@@ -209,7 +210,7 @@ const modeRowsSeen = ref<ModeRowLike[]>([]);
 const errorsSeen = ref<{ text: string; at: number }[]>([]);
 const stopListening = onIrcEvent((event) => {
   if (event.networkId !== props.networkId) return;
-  if (String(event.target ?? '').toLowerCase() !== props.target.toLowerCase()) return;
+  if (!sameName(props.networkId, String(event.target ?? ''), props.target)) return;
   if (event.type === 'mode') modeRowsSeen.value.push(event as ModeRowLike);
   else if (event.type === 'error') {
     errorsSeen.value.push({ text: String(event.text ?? ''), at: Date.now() });
@@ -220,8 +221,10 @@ onBeforeUnmount(stopListening);
 // ─── Who may do what ────────────────────────────────────────────────────────
 
 const selfModes = computed<string[]>(() => {
-  const nick = networks.states[props.networkId]?.nick?.toLowerCase();
-  const me = nick ? buffer.value?.members.find((m) => m.nick.toLowerCase() === nick) : undefined;
+  const nick = networks.states[props.networkId]?.nick;
+  const me = nick
+    ? buffer.value?.members.find((m) => sameName(props.networkId, m.nick, nick))
+    : undefined;
   return me?.modes ?? [];
 });
 const prefix = computed(() => networks.prefixFor(props.networkId));
@@ -318,7 +321,7 @@ function lastKeyChange(seenRows: readonly ModeRowLike[]): string | null | undefi
 const configKey = computed(() => {
   const network = networks.networks.find((n) => n.id === props.networkId);
   const channels = (network?.channels ?? []) as { name: string; key?: string | null }[];
-  return channels.find((c) => c.name.toLowerCase() === props.target.toLowerCase())?.key ?? null;
+  return channels.find((c) => sameName(props.networkId, c.name, props.target))?.key ?? null;
 });
 const storedKey = computed(() => {
   const fromLive = lastKeyChange(modeRowsSeen.value);

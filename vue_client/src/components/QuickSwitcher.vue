@@ -104,8 +104,7 @@ function netById(id: string | number) {
 
 function dmStyle(networkId: string | number, target: string): { color: string } | null {
   if (!isDmTarget(target)) return null;
-  const selfNick = networks.states[networkId]?.nick;
-  if (selfNick && target.toLowerCase() === selfNick.toLowerCase()) return null;
+  if (networks.isOwnNick(Number(networkId), target)) return null;
   const c = nicks.color(target, networkId);
   return c ? { color: c } : null;
 }

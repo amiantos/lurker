@@ -41,6 +41,16 @@ describe('NickRef — your own nick', () => {
     expect(colour({ nick: 'alice' })).not.toBe(SELF);
   });
 
+  // The guess folds as the network does: under rfc1459 `me[x]` is `ME{X}`.
+  it('knows your nick in another spelling of the network’s casemapping', () => {
+    const networks = useNetworksStore();
+    networks.states = { 1: { nick: 'me[x]', state: 'connected', casemapping: 'rfc1459' } } as never;
+    expect(colour({ nick: 'ME{X}' })).toBe(SELF);
+    networks.states = { 1: { nick: 'me[x]', state: 'connected', casemapping: 'ascii' } } as never;
+    expect(colour({ nick: 'me{x}' })).not.toBe(SELF);
+    expect(colour({ nick: 'ME[X]' })).toBe(SELF);
+  });
+
   it('takes the caller’s word when told', () => {
     // Your line under another network's nick.
     expect(colour({ nick: 'me_', self: true })).toBe(SELF);

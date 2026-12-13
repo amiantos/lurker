@@ -213,8 +213,7 @@ export function useBufferActions(): BufferActionsAPI {
       // peer is the nick, as for the profile above. Not on a DM with yourself:
       // the server ignores its own offer, leaving a `=nick` buffer and a
       // listener waiting on nobody. Same self test as the member list's.
-      const selfNick = networks.states[networkId]?.nick;
-      if (!selfNick || selfNick.toLowerCase() !== peerNick.toLowerCase()) {
+      if (!networks.isOwnNick(Number(networkId), peerNick)) {
         items.push(...dccActionItems(networkId, peerNick));
       }
     }

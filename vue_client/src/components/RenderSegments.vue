@@ -175,8 +175,7 @@ function onLinkClick(event: MouseEvent, url: string): void {
 function openChannel(channel: string): void {
   const nid = props.networkId;
   if (nid == null) return;
-  const lower = channel.toLowerCase();
-  const existing = buffers.forNetwork(nid).find((b) => b.target.toLowerCase() === lower);
+  const existing = buffers.findByTarget(nid, channel);
   if (existing) {
     buffers.activate(nid, existing.target);
     return;

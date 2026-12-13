@@ -108,8 +108,7 @@ const fromMetadata = computed(() => !!meta.value?.avatarUrl && !failed.value);
 
 const isSelf = computed(() => {
   if (props.self !== undefined) return props.self;
-  const own = props.networkId != null ? networks.states[props.networkId]?.nick : null;
-  return !!own && !!props.nick && own.toLowerCase() === props.nick.toLowerCase();
+  return networks.isOwnNick(props.networkId, props.nick);
 });
 const color = computed(() => {
   if (isSelf.value) return nicks.selfColorOn(props.networkId);

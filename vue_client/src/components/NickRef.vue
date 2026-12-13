@@ -89,18 +89,11 @@ const glyphClass = computed(() =>
     : prefixClass(props.modes, props.prefix),
 );
 
-const selfLower = computed(() => {
-  const key = networks.activeKey;
-  if (!key) return null;
-  const buf = buffers.byKey(key);
-  const sn = buf && buf.networkId != null ? networks.states[buf.networkId]?.nick : null;
-  return sn ? sn.toLowerCase() : null;
-});
-
 const isSelf = computed(() => {
   if (props.self !== undefined) return props.self;
-  const sl = selfLower.value;
-  return !!(sl && props.nick && props.nick.toLowerCase() === sl);
+  const key = networks.activeKey;
+  const buf = key ? buffers.byKey(key) : null;
+  return networks.isOwnNick(buf?.networkId, props.nick);
 });
 
 const style = computed(() => {
