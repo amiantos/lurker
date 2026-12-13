@@ -57,6 +57,7 @@ import tls from 'tls';
 import fs from 'fs';
 import { StringDecoder } from 'node:string_decoder';
 import ircManager from './ircManager.js';
+import { messageTags } from './ircConnection.js';
 import type { IrcConnection } from './ircConnection.js';
 import * as systemLog from './systemLog.js';
 import { findUserById } from '../db/users.js';
@@ -881,6 +882,15 @@ function replyTags(msgid: string): Array<[string, string]> {
     ['+draft/reply', msgid],
     ['+reply', msgid],
   ];
+}
+
+// The vendor and relay tags kept with a line (chat.message_tags), as tag
+// pairs. Through the filter that kept them: a row's JSON is not trusted to
+// hold only names a tag block can carry.
+function storedTags(tags: unknown): Array<[string, string]> {
+  if (!tags || typeof tags !== 'object') return [];
+  const kept = messageTags(tags as Record<string, string>) ?? {};
+  return Object.entries(kept).filter(([, value]) => typeof value === 'string');
 }
 
 class BouncerSession implements MonitorHolder, ReplyClient {
@@ -2850,7 +2860,11 @@ class BouncerSession implements MonitorHolder, ReplyClient {
             batchRef: opts.batchRef,
             // A reply names the line it answers, as its sender tagged it (#991) —
             // not on an E2E line, whose parent history replays without a msgid.
-            clientTags: row.replyMsgid && !row.e2e ? replyTags(row.replyMsgid) : undefined,
+            // Then the tags kept with the line, which a live one came with.
+            clientTags: [
+              ...(row.replyMsgid && !row.e2e ? replyTags(row.replyMsgid) : []),
+              ...storedTags(row.tags),
+            ],
           },
           aside ? channelContextTags(bufferTarget) : undefined,
         ),

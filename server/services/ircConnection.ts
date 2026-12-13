@@ -850,7 +850,7 @@ function isHistoryReplayBatch(batchType: string | undefined): boolean {
 // Keep bridge metadata together under tags. A vendor namespace is a domain,
 // optionally prefixed with + for client-only tags. Leave transport tags (batch,
 // label, etc.) and fields we already interpret out of the stored message.
-function messageTags(tags?: Record<string, string>): Record<string, string> | undefined {
+export function messageTags(tags?: Record<string, string>): Record<string, string> | undefined {
   if (!tags) return;
   let kept: Record<string, string> | undefined;
   for (const key of Object.keys(tags)) {
