@@ -3086,7 +3086,17 @@ watch(
       // is often one that draws no row of its own (a folded join, a hidden
       // line), and a miss there costs the whole page, not one row.
       const top = compactMode.value && !isDetached ? null : topVisibleMessageId(el);
-      const anchorId = top != null && top !== oldFirstId ? top : newFirstId;
+      // A page evicts far more than one row, and a folded run can put the row
+      // at the top of the view hundreds of rows back, among them. So the
+      // anchor has to be a row that is both kept and drawn.
+      const held = (id: number | null | undefined): id is number =>
+        id != null && stored.value.some((m) => m.id === id);
+      const drawn = (id: number | null | undefined): id is number =>
+        id != null && el.querySelector(`[data-msg-id="${id}"]`) != null;
+      let anchorId = held(top) ? top : newFirstId;
+      if (isDetached && !drawn(anchorId)) {
+        anchorId = stored.value.find((m) => drawn(m.id))?.id ?? anchorId;
+      }
       await pinAnchorRow(el, anchorId, false);
       if (!isDetached) maybeBumpNewBelow();
       ensureViewportFilled();
@@ -3158,16 +3168,19 @@ watch(
   { flush: 'sync' },
 );
 
-// Back on live: land on the live tail. The rows watcher does this only for a
-// reply it reads as a wholesale replace, and a reader who paged down to the
-// present already holds the tail (#1666): the reply then only changes rows
-// above them, often dropping some, and the scroll was left wherever the
-// browser's clamp put it — in Safari, a blank pane until the next scroll.
-// After that watcher has placed the scroll, as below.
+// Back on live with nothing new below: land on the live tail. The rows watcher
+// does this only for a reply it reads as a wholesale replace, and a reader who
+// paged down to the present already holds the tail (#1666): the reply then only
+// changes rows above them, often dropping some, and the scroll was left
+// wherever the browser's clamp put it — in Safari, a blank pane until the next
+// scroll. A reply that does bring lines below the held tail is an append, and
+// the rows watcher holds the reader's place and counts them. After that
+// watcher has placed the scroll, as below.
 watch(
-  () => !!buffer.value?.detached,
-  async (now, was) => {
-    if (now || !was) return;
+  [() => !!buffer.value?.detached, () => stored.value[stored.value.length - 1]?.id],
+  async ([detached, lastId], [wasDetached, oldLastId]) => {
+    if (detached || !wasDetached) return;
+    if (lastId !== oldLastId && !stickToBottom.value) return;
     stickToBottom.value = true;
     setStuckToBottom(true);
     await nextTick();
