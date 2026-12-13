@@ -49,6 +49,9 @@ describe('NickRef — your own nick', () => {
     networks.states = { 1: { nick: 'me[x]', state: 'connected', casemapping: 'ascii' } } as never;
     expect(colour({ nick: 'me{x}' })).not.toBe(SELF);
     expect(colour({ nick: 'ME[X]' })).toBe(SELF);
+    // ergo declares ascii and folds non-ASCII letters all the same.
+    networks.states = { 1: { nick: 'Älice', state: 'connected', casemapping: 'ascii' } } as never;
+    expect(colour({ nick: 'älice' })).toBe(SELF);
   });
 
   it('takes the caller’s word when told', () => {

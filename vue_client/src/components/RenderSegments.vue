@@ -81,6 +81,7 @@ import type { RenderSegment } from '../utils/nickColor.js';
 import { segmentInlineStyle, segmentHasStyle } from '../utils/nickColor.js';
 import { quoteBlocks } from '../utils/replyText.js';
 import { useBuffersStore } from '../stores/buffers.js';
+import { sameNameLoose } from '../utils/foldName.js';
 import { useSettingsStore } from '../stores/settings.js';
 import { useMircPalette } from '../composables/useNickColors.js';
 import { useMediaViewer } from '../composables/useMediaViewer.js';
@@ -175,7 +176,9 @@ function onLinkClick(event: MouseEvent, url: string): void {
 function openChannel(channel: string): void {
   const nid = props.networkId;
   if (nid == null) return;
-  const existing = buffers.findByTarget(nid, channel);
+  const existing =
+    buffers.findByTarget(nid, channel) ??
+    buffers.forNetwork(nid).find((b) => sameNameLoose(nid, b.target, channel));
   if (existing) {
     buffers.activate(nid, existing.target);
     return;

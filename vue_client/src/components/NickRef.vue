@@ -19,6 +19,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useNetworksStore } from '../stores/networks.js';
+import { sameNameLoose } from '../utils/foldName.js';
 import { useBuffersStore } from '../stores/buffers.js';
 import { useSettingsStore } from '../stores/settings.js';
 import { useNickColors } from '../composables/useNickColors.js';
@@ -93,7 +94,8 @@ const isSelf = computed(() => {
   if (props.self !== undefined) return props.self;
   const key = networks.activeKey;
   const buf = key ? buffers.byKey(key) : null;
-  return networks.isOwnNick(buf?.networkId, props.nick);
+  const own = buf?.networkId != null ? networks.states[buf.networkId]?.nick : null;
+  return sameNameLoose(buf?.networkId, own, props.nick);
 });
 
 const style = computed(() => {

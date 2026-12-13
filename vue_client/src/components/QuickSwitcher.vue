@@ -44,6 +44,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch, nextTick } from 'vue';
 import { useNetworksStore } from '../stores/networks.js';
+import { sameNameLoose } from '../utils/foldName.js';
 import { useBackCloses } from '../composables/useBackCloses.js';
 import { unreadLabel } from '../utils/unreadLabel.js';
 import { useBuffersStore } from '../stores/buffers.js';
@@ -104,7 +105,7 @@ function netById(id: string | number) {
 
 function dmStyle(networkId: string | number, target: string): { color: string } | null {
   if (!isDmTarget(target)) return null;
-  if (networks.isOwnNick(Number(networkId), target)) return null;
+  if (sameNameLoose(networkId, networks.states[networkId]?.nick, target)) return null;
   const c = nicks.color(target, networkId);
   return c ? { color: c } : null;
 }

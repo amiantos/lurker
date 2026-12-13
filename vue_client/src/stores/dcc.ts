@@ -22,7 +22,6 @@ import { formatBytes } from '../utils/formatBytes.js';
 import { useConfigStore } from './config.js';
 import { useToastsStore } from './toasts.js';
 import { useBuffersStore } from './buffers.js';
-import { sameName } from '../utils/foldName.js';
 
 export { describePacks } from '../../../shared/xdcc.js';
 
@@ -223,7 +222,7 @@ export function samePeer(networkId: number | null, a: string, b: string): boolea
     const db = buffers.findDm(networkId, b);
     if (da && db) return da === db;
   }
-  return sameName(networkId, a, b);
+  return a.toLowerCase() === b.toLowerCase();
 }
 
 // Bytes per second over recent progress frames, and the time left at that

@@ -2206,8 +2206,9 @@ const renderRows = computed((): RenderRow[] => {
         !!prev.self === !!m.self &&
         prev.relaySource === mDisplay.relaySource &&
         (prev.relayBot ?? '') === (mDisplay.relayBot ?? '') &&
-        ((prev.nick ?? '') === (mDisplay.nick ?? '') ||
-          sameName(buffer.value?.networkId, prev.nick, mDisplay.nick)) &&
+        // A relayed author's name is the far platform's, not this network's.
+        ((prev.nick ?? '').toLowerCase() === (mDisplay.nick ?? '').toLowerCase() ||
+          (!mDisplay.relaySource && sameName(buffer.value?.networkId, prev.nick, mDisplay.nick))) &&
         deltaMs >= 0 &&
         deltaMs <= collapseAuthorsWindowMs.value;
     }

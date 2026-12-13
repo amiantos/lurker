@@ -5,7 +5,7 @@ import type { ComputedRef } from 'vue';
 import { computed } from 'vue';
 import { useNetworksStore } from '../stores/networks.js';
 import { useBuffersStore } from '../stores/buffers.js';
-import { sameName } from '../utils/foldName.js';
+import { sameNameLoose } from '../utils/foldName.js';
 import { prefixOf } from '../utils/memberPrefix.js';
 import { isChannelTarget } from '../../../shared/channels.js';
 
@@ -37,7 +37,7 @@ export function useSelfLabel(): SelfLabelState {
     if (!buf || buf.networkId == null || !isChannelTarget(buf.target)) return '';
     const nick = networks.states[buf.networkId]?.nick;
     if (!nick) return '';
-    const me = buf.members.find((m) => sameName(buf.networkId, m.nick, nick));
+    const me = buf.members.find((m) => sameNameLoose(buf.networkId, m.nick, nick));
     return prefixOf(me?.modes ?? [], networks.prefixFor(buf.networkId));
   });
 

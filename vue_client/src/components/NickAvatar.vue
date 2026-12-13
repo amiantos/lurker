@@ -54,6 +54,7 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { MegaphoneIcon, ServerIcon } from '@lucide/vue';
 import { useNetworksStore } from '../stores/networks.js';
+import { sameNameLoose } from '../utils/foldName.js';
 import { useAvatarSetsStore } from '../stores/avatarSets.js';
 import { useNickColors } from '../composables/useNickColors.js';
 import { useDisplayNames } from '../composables/useDisplayNames.js';
@@ -108,7 +109,8 @@ const fromMetadata = computed(() => !!meta.value?.avatarUrl && !failed.value);
 
 const isSelf = computed(() => {
   if (props.self !== undefined) return props.self;
-  return networks.isOwnNick(props.networkId, props.nick);
+  const own = props.networkId != null ? networks.states[props.networkId]?.nick : null;
+  return sameNameLoose(props.networkId, own, props.nick);
 });
 const color = computed(() => {
   if (isSelf.value) return nicks.selfColorOn(props.networkId);
