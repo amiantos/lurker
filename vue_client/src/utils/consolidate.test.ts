@@ -46,3 +46,20 @@ describe('limitPhrase', () => {
     );
   });
 });
+
+describe('with the words turned off (#1656)', () => {
+  it('writes a folded change as its mode, first and last', () => {
+    expect(modePhrase(group('modeGranted', 'o'), false)).toBe(' +o');
+    expect(modePhrase(group('modeRevoked', 'v', 2), false)).toBe(' -v');
+    expect(modePhrase(group('modeBriefly', 'v'), false)).toBe(' +v-v');
+    expect(modePhrase(group('modeRegranted', 'a'), false)).toBe(' -a+a');
+  });
+
+  it('writes the user limit as its mode', () => {
+    expect(limitPhrase({ kind: 'limitSet', visible: [], hidden: 0, value: '407' }, false)).toBe(
+      '+l 407',
+    );
+    expect(limitPhrase({ kind: 'limitSet', visible: [], hidden: 0 }, false)).toBe('+l');
+    expect(limitPhrase({ kind: 'limitRemoved', visible: [], hidden: 0 }, false)).toBe('-l');
+  });
+});

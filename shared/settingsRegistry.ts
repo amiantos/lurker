@@ -1486,6 +1486,21 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
       'Show the services (NickServ) account beside the nick on join lines, on ' +
       'networks with extended-join. Not shown in summary lines.',
   },
+  // One wording for mode changes was the rule (#1586); this is the way out of
+  // it for a reader who wants the letters alone (#1656). On the tier and not on
+  // consolidation: it words the single lines and the summary's both.
+  {
+    key: 'chat.mode_words',
+    label: 'Describe mode changes in words',
+    category: 'events',
+    group: 'consolidate',
+    type: 'bool',
+    default: true,
+    dependsOn: EVENTS_VISIBLE,
+    description:
+      'Show a mode change as a sentence, such as "gave voice to alice (+v)". ' +
+      'Turned off, it reads "set +v alice", and summary lines use the letters too.',
+  },
 
   // ─── Smart filter tuning (join/part/quit/nick/mode noise) ─────────────
   // Last of the three Events groups, and the narrowest — it only does anything

@@ -71,7 +71,8 @@ function consolidationBody<M extends LogMessage>(
             : (item as NickEntry).nick;
       });
       if (g.hidden > 0) out += `, and ${g.hidden} ${g.hidden === 1 ? 'other' : 'others'}`;
-      if (g.kind === 'limitSet' || g.kind === 'limitRemoved') return limitPhrase(g);
+      if (g.kind === 'limitSet' || g.kind === 'limitRemoved')
+        return limitPhrase(g, ctx.modeWords !== false);
       return out + (GROUP_WORDS[g.kind] ?? (g.letter ? ctx.modePhrase(g) : ''));
     })
     .join('; ');

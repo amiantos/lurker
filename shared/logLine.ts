@@ -51,6 +51,8 @@ export interface LogLineContext<M extends LogMessage> {
   hostSuffix(m: M): string;
   accountSuffix(m: M): string;
   newMask(m: M): string;
+  // chat.mode_words: false writes a mode change as its letters. Absent is on.
+  modeWords?: boolean;
 }
 
 // The mark an event line opens with, where the message list puts a nick. Empty
@@ -142,7 +144,7 @@ function eventBody<M extends LogMessage>(m: M, ctx: LogLineContext<M>): string {
     case 'mode':
       return (
         nick +
-        describeMode(m.modes, m.text)
+        describeMode(m.modes, m.text, ctx.modeWords !== false)
           .map((seg) => (seg.t === 'nick' ? seg.nick : seg.text))
           .join('')
       );

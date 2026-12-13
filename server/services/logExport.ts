@@ -56,6 +56,8 @@ export interface LogExportOptions {
   // ` (user@host)` and ` [account]` the list would.
   showEventHost?: boolean;
   showJoinAccount?: boolean;
+  // chat.mode_words: false writes a mode change as its letters, as the list does.
+  modeWords?: boolean;
   // The user's ignore rules for a network, as they stand (globals included):
   // the list hides by these at render time, and so does a log.
   ignoreRules?: (networkId: number) => CompiledIgnoreRule[];
@@ -347,6 +349,7 @@ function logContext(opts: LogExportOptions, timeZone: string): LogLineContext<Se
       const host = m.newHost || '';
       return ident && host ? `${ident}@${host}` : host || ident;
     },
+    modeWords: opts.modeWords,
   };
 }
 
