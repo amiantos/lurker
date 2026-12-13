@@ -791,6 +791,17 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
       'ss a A (hh and h are 12-hour, a and A are am/pm). Empty hides the column.',
   },
   {
+    key: 'look.buffer.date_format',
+    label: 'Date format',
+    category: 'appearance',
+    group: 'timestamps',
+    type: 'string',
+    default: 'YYYY-MM-DD',
+    description:
+      'Format of dates outside the message list: topics, ban lists, notes, search ' +
+      "results. Tokens: YYYY MM DD. Empty uses your browser's date format.",
+  },
+  {
     key: 'look.buffer.time_format_modern',
     label: 'Modern-layout timestamp format',
     category: 'appearance',

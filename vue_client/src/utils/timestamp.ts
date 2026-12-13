@@ -133,6 +133,33 @@ export function formatDateTime(iso: string, hour12?: boolean): string {
   return dateTimeFormatter(hour12).format(t);
 }
 
+// The time of day alone, in the locale's shape, on the clock asked for (as
+// formatDateTime's). Takes what parseServerTimestamp does.
+const DTF_TIME = new Map<boolean | undefined, Intl.DateTimeFormat>();
+export function formatTimeOfDay(iso: string, hour12?: boolean): string {
+  if (!iso) return '';
+  const t = parseServerTimestamp(iso);
+  if (!Number.isFinite(t)) return '';
+  let fmt = DTF_TIME.get(hour12);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat(undefined, {
+      timeStyle: 'short',
+      ...(hour12 === undefined ? {} : { hourCycle: hour12 ? 'h12' : 'h23' }),
+    });
+    DTF_TIME.set(hour12, fmt);
+  }
+  return fmt.format(t);
+}
+
+// The calendar date alone, in the locale's medium form ("Dec 11, 2026").
+const DTF_DATE = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
+export function formatLocaleDate(iso: string): string {
+  if (!iso) return '';
+  const t = parseServerTimestamp(iso);
+  if (!Number.isFinite(t)) return '';
+  return DTF_DATE.format(t);
+}
+
 // Format an interval between two ISO timestamps for the back-from-away
 // divider ("back (gone 1h 23m)"). Sub-minute durations round up to "1m"
 // instead of showing "0m" since the divider would otherwise look broken on

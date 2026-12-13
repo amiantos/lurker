@@ -78,7 +78,8 @@ import type { CSSProperties } from 'vue';
 import { useNetworksStore } from '../stores/networks.js';
 import { useSettingsStore } from '../stores/settings.js';
 import { useNickColors } from '../composables/useNickColors.js';
-import { formatTimestamp, formatDate } from '../utils/timestamp.js';
+import { formatTimestamp } from '../utils/timestamp.js';
+import { userDate } from '../utils/userClock.js';
 import { is12Hour, theirTimeTitle } from '../utils/timeZone.js';
 import LinkedText from './LinkedText.vue';
 import ReplyQuote from './ReplyQuote.vue';
@@ -191,7 +192,7 @@ const time = computed(() => {
   const iso = props.message.time ?? '';
   const t = formatTimestamp(iso, fmt);
   if (fmt && /YYYY/.test(fmt)) return t;
-  const d = formatDate(iso);
+  const d = userDate(iso);
   if (!d) return t;
   return t ? `${d} ${t}` : d;
 });

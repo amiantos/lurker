@@ -169,7 +169,7 @@ import { useBuffersStore } from '../stores/buffers.js';
 import { useNetworksStore } from '../stores/networks.js';
 import { onIrcEvent, onSocketOpen, socketSendWithAck } from '../composables/useSocket.js';
 import { blockImeEnter } from '../composables/useImeSafeInput.js';
-import { formatDate, formatDateTime } from '../utils/timestamp.js';
+import { userDate, userDateTime } from '../utils/userClock.js';
 import {
   LIST_NAMES,
   liveRow,
@@ -273,10 +273,10 @@ const topicMeta = computed(() => {
   const by = buffer.value?.topicSetBy;
   const at = buffer.value?.topicSetAt;
   if (!topic.value || (!by && !at)) return '';
-  return [by ? `Set by ${by}` : 'Set', at ? formatDateTime(at) : ''].filter(Boolean).join(' · ');
+  return [by ? `Set by ${by}` : 'Set', at ? userDateTime(at) : ''].filter(Boolean).join(' · ');
 });
 const createdLabel = computed(() =>
-  buffer.value?.createdAt ? `Created ${formatDate(buffer.value.createdAt)}` : '',
+  buffer.value?.createdAt ? `Created ${userDate(buffer.value.createdAt)}` : '',
 );
 
 // ─── Modes ──────────────────────────────────────────────────────────────────
@@ -597,7 +597,7 @@ function removeEntry(mask: string) {
 }
 
 function entryMeta(entry: ListEntry): string {
-  return [entry.setBy ? `by ${entry.setBy}` : '', entry.setAt ? formatDateTime(entry.setAt) : '']
+  return [entry.setBy ? `by ${entry.setBy}` : '', entry.setAt ? userDateTime(entry.setAt) : '']
     .filter(Boolean)
     .join(' · ');
 }

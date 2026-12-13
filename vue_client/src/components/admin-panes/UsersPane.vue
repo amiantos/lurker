@@ -81,7 +81,7 @@
           <span
             v-if="u.recoveryExpiresAt"
             class="recovery-tag"
-            :title="`recovery link issued, unused, expires ${u.recoveryExpiresAt}`"
+            :title="`recovery link issued, unused, expires ${userDateTime(u.recoveryExpiresAt ?? '') || u.recoveryExpiresAt}`"
           >
             recovery pending
           </span>
@@ -238,6 +238,7 @@
 </template>
 
 <script setup lang="ts">
+import { userDateTime } from '../../utils/userClock.js';
 import { ref, computed, onMounted } from 'vue';
 import { useAuthStore } from '../../stores/auth.js';
 import { useAdminStore } from '../../stores/admin.js';

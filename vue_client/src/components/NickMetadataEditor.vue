@@ -27,7 +27,7 @@
           <span class="value note">
             <span class="note-body">{{ noteText }}</span>
             <span v-if="noteUpdatedAt" class="muted">
-              Updated {{ formatDateTime(noteUpdatedAt) }}
+              Updated {{ userDateTime(noteUpdatedAt) }}
             </span>
           </span>
           <span class="btn-bar">
@@ -172,13 +172,13 @@ import RenderSegments from './RenderSegments.vue';
 import { useNetworksStore } from '../stores/networks.js';
 import { useNickMetadataStore } from '../stores/nickMetadata.js';
 import { useNickNotesStore } from '../stores/nickNotes.js';
-import { formatDateTime } from '../utils/timestamp.js';
+import { userDateTime, userHour12 } from '../utils/userClock.js';
 import { useSettingsStore } from '../stores/settings.js';
 import { useNow } from '../composables/useNow.js';
 import { useNickColors } from '../composables/useNickColors.js';
 import { blockImeEnter, imeSafeValue } from '../composables/useImeSafeInput.js';
 import { formattingSegments } from '../utils/nickColor.js';
-import { is12Hour, knownTimeZones, timeInTypedZone, zonesBut } from '../utils/timeZone.js';
+import { knownTimeZones, timeInTypedZone, zonesBut } from '../utils/timeZone.js';
 import {
   METADATA_COLOR_KEY as COLOR,
   METADATA_TZ_KEY as TZ,
@@ -222,7 +222,7 @@ function openNote(): void {
 // What the other person set themselves: "theirs", for Reset and Hide.
 const wire = computed(() => networks.wireMetadataFor(props.networkId, props.nick));
 const palette = computed(() => settings.effective('look.nick.colors') as string[]);
-const hour12 = computed(() => is12Hour(settings.effective('look.buffer.time_format') as string));
+const hour12 = computed(() => userHour12() ?? null);
 
 function theirs(key: NickMetadataKey): boolean {
   const w = wire.value;
@@ -284,7 +284,7 @@ const localTime = computed(() =>
   new Intl.DateTimeFormat(undefined, {
     hour: 'numeric',
     minute: '2-digit',
-    hourCycle: hour12.value ? 'h12' : 'h23',
+    ...(hour12.value === null ? {} : { hourCycle: hour12.value ? 'h12' : 'h23' }),
   }).format(now.value),
 );
 

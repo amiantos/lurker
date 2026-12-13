@@ -26,6 +26,17 @@ describe('timeInZone', () => {
     expect(clock(timeInZone('2026-07-01T12:00:00Z', 'Europe/Berlin', true))).toMatch(/2:00.PM/i);
   });
 
+  // No hour in the user's format: the locale's clock, whichever that is.
+  it("uses the locale's clock when given none", () => {
+    const own = new Intl.DateTimeFormat(undefined, {
+      timeZone: 'Europe/Berlin',
+      weekday: 'short',
+      hour: 'numeric',
+      minute: '2-digit',
+    }).format(new Date('2026-07-01T12:00:00Z'));
+    expect(timeInZone('2026-07-01T12:00:00Z', 'Europe/Berlin', null)).toBe(own);
+  });
+
   it('is nothing for a zone or a time it cannot use', () => {
     expect(timeInZone('2026-07-01T12:00:00Z', 'Mars/Olympus_Mons')).toBeNull();
     expect(timeInZone('2026-07-01T12:00:00Z', '')).toBeNull();
