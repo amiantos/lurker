@@ -326,21 +326,21 @@ export const useNetworksStore = defineStore('networks', {
     // Whether a `=nick` buffer (or a bare peer nick) has a live DCC session.
     // The DCC counterpart to peerFor, and deliberately independent of the IRC
     // link's state: the chat keeps working while the network is down.
+    // Lowercased, not folded by casemapping: the server keys its DCC sessions
+    // that way, and the two have to agree on which `=nick` a session is.
     isDccChatLive:
       (state) =>
       (networkId: number | string, target: string): boolean => {
-        const net = state.states[networkId];
-        const peer = foldTargetWith(net?.casemapping, dccChatPeer(target));
-        return (net?.dccChats ?? []).some((n) => foldTargetWith(net?.casemapping, n) === peer);
+        const peer = dccChatPeer(target).toLowerCase();
+        return (state.states[networkId]?.dccChats ?? []).some((n) => n.toLowerCase() === peer);
       },
     // Whether the current or last session with that peer was over TLS (#1157).
     wasDccChatSecure:
       (state) =>
       (networkId: number | string, target: string): boolean => {
-        const net = state.states[networkId];
-        const peer = foldTargetWith(net?.casemapping, dccChatPeer(target));
-        return (net?.dccSecureChats ?? []).some(
-          (n) => foldTargetWith(net?.casemapping, n) === peer,
+        const peer = dccChatPeer(target).toLowerCase();
+        return (state.states[networkId]?.dccSecureChats ?? []).some(
+          (n) => n.toLowerCase() === peer,
         );
       },
     // Whether that live session is over TLS (#1157).
@@ -514,9 +514,7 @@ export const useNetworksStore = defineStore('networks', {
         // remember of ended ones (#1157), unless the snapshot shows a plain
         // session with that peer now.
         const has = (list: string[] | undefined, nick: string) =>
-          (list ?? []).some(
-            (n) => foldTargetWith(snap.casemapping, n) === foldTargetWith(snap.casemapping, nick),
-          );
+          (list ?? []).some((n) => n.toLowerCase() === nick.toLowerCase());
         const remembered = (this.states[snap.networkId]?.dccSecureChats ?? []).filter(
           (n) => !has(snap.dccSecureChats, n) && !has(snap.dccChats, n),
         );
@@ -644,10 +642,9 @@ export const useNetworksStore = defineStore('networks', {
     applyDccChatState(networkId: number | string, nick: string, live: boolean, secure = false) {
       if (!networkId || !nick) return;
       const existing = this.states[networkId] || { networkId: Number(networkId), channels: [] };
-      const fold = (n: string) => foldTargetWith(existing.casemapping, n);
-      const folded = fold(nick);
-      const others = (existing.dccChats ?? []).filter((n) => fold(n) !== folded);
-      const otherSecure = (existing.dccSecureChats ?? []).filter((n) => fold(n) !== folded);
+      const lower = nick.toLowerCase();
+      const others = (existing.dccChats ?? []).filter((n) => n.toLowerCase() !== lower);
+      const otherSecure = (existing.dccSecureChats ?? []).filter((n) => n.toLowerCase() !== lower);
       // An ended session keeps its kind on record; a new one sets it.
       const secureChats = !live
         ? (existing.dccSecureChats ?? [])

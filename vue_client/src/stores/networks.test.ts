@@ -91,20 +91,6 @@ describe('DCC chat state — secure sessions', () => {
     expect(s.isDccChatSecure(1, '=alice')).toBe(false);
   });
 
-  // A peer is one peer in any spelling the network folds together.
-  it('matches a peer by the network’s casemapping', () => {
-    const s = useNetworksStore();
-    s.states[1] = { networkId: 1, channels: [], casemapping: 'rfc1459' } as never;
-    s.applyDccChatState(1, 'bob[m]', true, true);
-    expect(s.isDccChatLive(1, '=BOB{M}')).toBe(true);
-    expect(s.isDccChatSecure(1, '=BOB{M}')).toBe(true);
-    s.applyDccChatState(1, 'Bob{m}', false);
-    expect(s.states[1]!.dccChats).toEqual([]);
-    s.states[2] = { networkId: 2, channels: [], casemapping: 'ascii' } as never;
-    s.applyDccChatState(2, 'bob[m]', true);
-    expect(s.isDccChatLive(2, '=bob{m}')).toBe(false);
-  });
-
   // The lock is for a live session; the memory of its kind outlives it, so
   // the "not connected" line can suggest the same kind again.
   it('remembers an ended session was secure, until a plain one replaces it', () => {
