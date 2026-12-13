@@ -119,6 +119,8 @@ export interface MessageEvent {
   // IRCv3 server-assigned message id (#450). Only set when the network supplied
   // one — absent (not null) otherwise, so untagged backlogs don't grow a field.
   msgid?: string;
+  // IRCv3 vendor and relay tags, as decoded by irc-framework.
+  tags?: Record<string, string>;
   // Whether the owning user has saved this line. Absent (not `false`) when they
   // haven't, on the same reasoning as `msgid`: almost no row is bookmarked, and
   // a false on every row is pure wire weight. See BOOKMARKED_COL.
@@ -606,7 +608,10 @@ function rowToEvent(row: MessageRow): MessageEvent {
   // And whether it was deleted (#1013): the columns, never a stray key.
   delete event.redaction;
   const redaction = redactionOf(row);
-  if (redaction) event.redaction = redaction;
+  if (redaction) {
+    event.redaction = redaction;
+    delete event.tags;
+  }
   return event;
 }
 

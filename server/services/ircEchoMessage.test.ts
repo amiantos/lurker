@@ -14,7 +14,7 @@ import { IrcConnection } from './ircConnection.js';
 import ircManager from './ircManager.js';
 import { createUser } from '../db/users.js';
 import { createNetwork } from '../db/networks.js';
-import { listMessages } from '../db/messages.js';
+import { listMessages, redactMessage } from '../db/messages.js';
 import { ensureOpen } from '../db/buffers.js';
 import { partitionMultiline, splitAction, splitSay } from './messageSplit.js';
 import settingsService from './settingsService.js';
@@ -104,6 +104,67 @@ function makeReceiver(): { conn: IrcConnection; publish: ReturnType<typeof vi.fn
   conn.publish = publish;
   return { conn, publish };
 }
+
+describe('IRCv3 message tags', () => {
+  it('keeps vendor and relay tags on a live line and its history row until redaction', () => {
+    const receive = vi.fn<(event: unknown) => void>();
+    const conn = makeConn(receive);
+    const tags = {
+      'draft/relaymsg': 'bridge',
+      '+bridge.example/title': 'Two words',
+      'bridge.example/badge': '',
+    };
+    conn.client.emit('message', {
+      nick: 'alice',
+      type: 'privmsg',
+      target: '#tags',
+      message: 'hi',
+      tags: { ...tags, msgid: 'tagged', label: 'request', batch: 'a', '+draft/reply': 'parent' },
+    });
+    const expected = {
+      tags,
+      msgid: 'tagged',
+      replyTo: expect.objectContaining({ msgid: 'parent' }),
+    };
+    expect(receive).toHaveBeenCalledWith(expect.objectContaining(expected));
+    const [row] = listMessages(networkId, '#tags');
+    expect(row).toEqual(expect.objectContaining(expected));
+    redactMessage({
+      networkId,
+      bufferId: row.bufferId!,
+      msgid: 'tagged',
+      by: 'alice',
+      time: row.time,
+    });
+    expect(listMessages(networkId, '#tags')[0]).not.toHaveProperty('tags');
+  });
+
+  it('omits the map for a line with only standard tags', () => {
+    const { conn, publish } = makeReceiver();
+    conn.client.emit('message', {
+      nick: 'alice',
+      type: 'notice',
+      target: '#tags',
+      message: 'hi',
+      tags: { msgid: 'plain', account: 'alice', '+reply': 'parent', 'draft/msgid': 'plain' },
+    });
+    expect(publish.mock.calls[0][0]).not.toHaveProperty('tags');
+  });
+
+  it('preserves metadata on a self echo without changing the sender', () => {
+    const { conn, publish } = makeReceiver();
+    enableEcho(conn);
+    const tags = { '+bridge.example/nick': 'someone' };
+    conn.client.emit('message', {
+      nick: 'me',
+      type: 'action',
+      target: '#tags',
+      message: 'waves',
+      tags,
+    });
+    expect(publish.mock.calls[0][0]).toMatchObject({ nick: 'me', self: true, tags });
+  });
+});
 
 describe('echoActive()', () => {
   it('is false on a bare connection and true once the cap is ACKed', () => {

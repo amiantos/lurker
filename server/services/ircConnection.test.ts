@@ -3756,6 +3756,19 @@ describe('IRCv3 draft/multiline (#381)', () => {
       });
     });
 
+    it('carries vendor tags from a multiline batch with first-fragment values taking precedence', () => {
+      const { conn, publish } = makeReceiver();
+      conn.client.emit('raw', {
+        from_server: true,
+        line: '@+bridge.example/title=Two\\swords;bridge.example/rank=old :alice!a@h BATCH +bt draft/multiline #chan',
+      });
+      conn.client.emit('message', fragment('bt', 'hi', { tags: { 'bridge.example/rank': 'new' } }));
+      conn.client.emit('batch end draft/multiline', { id: 'bt' });
+      expect(publish.mock.calls[0][0]).toMatchObject({
+        tags: { '+bridge.example/title': 'Two words', 'bridge.example/rank': 'new' },
+      });
+    });
+
     // IRCv3 reply (#993): a multiline reply's +reply rides the BATCH line, like
     // its msgid — the fragments carry only the batch ref.
     it('carries a +reply from the BATCH line onto the reassembled message', () => {
