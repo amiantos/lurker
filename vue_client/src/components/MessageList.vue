@@ -3180,7 +3180,11 @@ watch(
   [() => !!buffer.value?.detached, () => stored.value[stored.value.length - 1]?.id],
   async ([detached, lastId], [wasDetached, oldLastId]) => {
     if (detached || !wasDetached) return;
-    if (lastId !== oldLastId && !stickToBottom.value) return;
+    // Nor a reader who scrolled away while the reply was on its way. Measured
+    // now, before the reply's rows are drawn, at the pager's own reach.
+    const el = scroller.value;
+    const atEdge = !!el && el.scrollHeight - el.scrollTop - el.clientHeight <= 80;
+    if (!stickToBottom.value && (lastId !== oldLastId || !atEdge)) return;
     stickToBottom.value = true;
     setStuckToBottom(true);
     await nextTick();
