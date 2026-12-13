@@ -38,6 +38,7 @@ import { stubCtcpRequest } from '../test-utils/ctcpStub.js';
 import type { MonitorHolder } from './monitorList.js';
 import { createIdentdServer, unregisterIdent } from './identd.js';
 import connectScheduler from './connectScheduler.js';
+import { forgetCachedSettings } from './settingsService.js';
 import { getRecent } from './systemLog.js';
 import { countNotableNewer } from '../db/systemMessages.js';
 import { unixSecondsToIso } from '../utils/unixTime.js';
@@ -3754,6 +3755,23 @@ describe('IRCv3 draft/multiline (#381)', () => {
         text: 'line one\nline two',
         self: false,
       });
+    });
+
+    it('carries vendor tags from a multiline batch, the BATCH line winning over a fragment', () => {
+      setUserSetting(1, 'chat.message_tags', true);
+      forgetCachedSettings(1);
+      const { conn, publish } = makeReceiver();
+      conn.client.emit('raw', {
+        from_server: true,
+        line: '@+bridge.example/title=Two\\swords;bridge.example/rank=old :alice!a@h BATCH +bt draft/multiline #chan',
+      });
+      conn.client.emit('message', fragment('bt', 'hi', { tags: { 'bridge.example/rank': 'new' } }));
+      conn.client.emit('batch end draft/multiline', { id: 'bt' });
+      expect(publish.mock.calls[0][0]).toMatchObject({
+        tags: { '+bridge.example/title': 'Two words', 'bridge.example/rank': 'old' },
+      });
+      deleteUserSetting(1, 'chat.message_tags');
+      forgetCachedSettings(1);
     });
 
     // IRCv3 reply (#993): a multiline reply's +reply rides the BATCH line, like

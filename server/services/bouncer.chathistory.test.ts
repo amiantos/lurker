@@ -787,6 +787,34 @@ describe('replies and reactions in history', () => {
     ]);
   });
 
+  // Tags kept with a line (chat.message_tags) come back as a live line has
+  // them. Only what the filter that kept them would keep: not a stray name.
+  it('replays the tags kept with a line, on its first line', async () => {
+    const tags = { '+bridge.example/title': 'Two words', relaymsg: 'bridge', 'bad name': 'x' };
+    const rows = [{ s: 1, msgid: 't1', text: 'one\ntwo', extra: { tags } }];
+    const tagged = await history(
+      'rr10',
+      '#r',
+      rows,
+      [],
+      'CHATHISTORY LATEST #r * 100',
+      HISTORY_CAPS,
+    );
+    expect(tagged.lines).toEqual([
+      `@batch=${tagged.ref};time=${at(1)};msgid=t1;+bridge.example/title=Two\\swords;relaymsg=bridge :bob!u@h PRIVMSG #r :one`,
+      `@batch=${tagged.ref};time=${at(1)} :bob!u@h PRIVMSG #r :two`,
+    ]);
+    const plain = await history(
+      'rr11',
+      '#r',
+      rows,
+      [],
+      'CHATHISTORY LATEST #r * 100',
+      'sasl batch server-time draft/chathistory',
+    );
+    expect(plain.lines.some((l) => l.includes('bridge.example'))).toBe(false);
+  });
+
   it('replays a line sent to the user alone as it came: to their nick, naming the channel (#1614)', async () => {
     const { lines, ref } = await history(
       'rr9',

@@ -847,6 +847,24 @@ function isHistoryReplayBatch(batchType: string | undefined): boolean {
   );
 }
 
+// Keep bridge metadata together under tags. A vendor namespace is a domain,
+// optionally prefixed with + for client-only tags. Leave transport tags (batch,
+// label, etc.) and fields we already interpret out of the stored message.
+export function messageTags(tags?: Record<string, string>): Record<string, string> | undefined {
+  if (!tags) return;
+  let kept: Record<string, string> | undefined;
+  for (const key of Object.keys(tags)) {
+    if (
+      key === 'draft/relaymsg' ||
+      key === 'relaymsg' ||
+      /^\+?[a-z0-9-]+(?:\.[a-z0-9-]+)+\/[a-z0-9-]+$/i.test(key)
+    ) {
+      (kept ??= {})[key] = tags[key];
+    }
+  }
+  return kept;
+}
+
 function extractExtras(event: IrcEvent): Record<string, unknown> | null {
   let extras: Record<string, unknown> | null = null;
   switch (event.type) {
@@ -884,6 +902,7 @@ function extractExtras(event: IrcEvent): Record<string, unknown> | null {
   if (event.type === 'notice' && event.sentTo) extras = { sentTo: event.sentTo };
   // A line sent to a rank of the channel alone (`@#chan`, #1408): which.
   if (event.statusmsg) extras = { ...extras, statusmsg: event.statusmsg };
+  if (event.tags) extras = { ...extras, tags: event.tags };
   // A line sent to us alone that is shown in a channel (+channel-context,
   // #1614): the channel never saw it.
   if (event.private) extras = { ...extras, private: true };
@@ -1433,7 +1452,13 @@ export class IrcConnection {
   // socket close with multilineBatches so an unopened batch can't leak.
   multilineBatchTags: Map<
     string,
-    { time?: string; msgid?: string; reply?: string; context?: Record<string, string> }
+    {
+      time?: string;
+      msgid?: string;
+      reply?: string;
+      context?: Record<string, string>;
+      metadata?: Record<string, string>;
+    }
   >;
   // Lines of a WHOIS the profile asked for (PROFILE_WHOIS) that irc-framework
   // has no field for, by folded nick, until its 318: they ride the
@@ -2429,9 +2454,16 @@ export class IrcConnection {
                 CHANNEL_CONTEXT_TAGS.filter((name) => tags[name]).map((name) => [name, tags[name]]),
               )
             : undefined;
-          if (time || msgid || reply || context) {
+          const metadata = this.keptTags(tags);
+          if (time || msgid || reply || context || metadata) {
             if (this.multilineBatchTags.size >= 100) this.multilineBatchTags.clear();
-            this.multilineBatchTags.set(msg.params[0].slice(1), { time, msgid, reply, context });
+            this.multilineBatchTags.set(msg.params[0].slice(1), {
+              time,
+              msgid,
+              reply,
+              context,
+              metadata,
+            });
           }
         }
       }
@@ -3737,6 +3769,7 @@ export class IrcConnection {
       const msgid = tags?.msgid || tags?.['draft/msgid'] || undefined;
       // IRCv3 reply (#993): the msgid this line answers, if it's a reply.
       const replyMsgid = replyMsgidFromTags(tags);
+      const metadata = this.keptTags(tags);
       const targetIsChannel = isChannelTarget(eventTarget);
       // Sent to a rank of the channel alone (`@#chan`): irc-framework takes
       // the prefix off the target and hands it over as `group` (#1408).
@@ -3809,6 +3842,7 @@ export class IrcConnection {
           time: event.time,
           msgid: replay && !this.echoActive() ? undefined : msgid,
           replyMsgid,
+          ...(metadata ? { tags: metadata } : {}),
           ...fish,
           ...statusmsg,
           ...replayFlags,
@@ -3910,6 +3944,7 @@ export class IrcConnection {
         time: event.time,
         msgid,
         replyMsgid,
+        ...(metadata ? { tags: metadata } : {}),
         ...fish,
         ...(target === eventTarget ? statusmsg : {}),
         ...(aside ? { private: true } : {}),
@@ -3945,6 +3980,7 @@ export class IrcConnection {
           kind: eventType,
           self: false,
           mirrored: true,
+          ...(metadata ? { tags: metadata } : {}),
           ...(aside ? { private: true } : {}),
           // Server time yes, msgid no — the msgid names the REAL copy in the
           // home buffer; a react/reply lookup must never resolve to the mirror.
@@ -13105,6 +13141,13 @@ export class IrcConnection {
     });
   }
 
+  // The vendor and relay tags to keep with a line: none unless the user asked
+  // for them (chat.message_tags), so nobody stores tags they have no use for.
+  private keptTags(tags?: Record<string, string>): Record<string, string> | undefined {
+    if (cachedSetting(this.network.user_id, 'chat.message_tags') !== true) return;
+    return messageTags(tags);
+  }
+
   private onChathistoryLine(command: string, params: string[], tags: Record<string, string>): void {
     if (command === 'BATCH') {
       const ref = params[0] ?? '';
@@ -13439,6 +13482,8 @@ export class IrcConnection {
       if (batchTags) {
         this.multilineBatchTags.delete(id);
         let tags = event.tags as Record<string, string> | undefined;
+        // The message's own tags ride the BATCH line, so its values win.
+        if (batchTags.metadata) tags = { ...tags, ...batchTags.metadata };
         if (batchTags.msgid && !tags?.msgid && !tags?.['draft/msgid']) {
           tags = { ...tags, msgid: batchTags.msgid };
         }

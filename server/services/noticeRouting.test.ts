@@ -306,6 +306,19 @@ describe('NOTICE routing (#439)', () => {
     );
   });
 
+  // The mirror is the copy the reader sees, so it carries the kept tags too.
+  it('keeps the tags on the mirror (chat.message_tags)', () => {
+    settingsService.update(1, { 'chat.message_tags': true });
+    const { conn, publish } = harness();
+    closeBuffer(1, 1, 'NickServ');
+    const tags = { '+bridge.example/title': 'Two words' };
+    emitNotice(conn, { nick: 'NickServ', target: 'alice', message: 'hi', tags });
+    expect(publish).toHaveBeenCalledWith(
+      expect.objectContaining({ target: ':server:1', mirrored: true, tags }),
+    );
+    settingsService.reset(1, 'chat.message_tags');
+  });
+
   it('does not mirror an ignored sender into the server buffer', () => {
     const { conn, publish } = harness();
     closeBuffer(1, 1, 'IgnTroll');

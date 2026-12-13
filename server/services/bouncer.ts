@@ -57,6 +57,7 @@ import tls from 'tls';
 import fs from 'fs';
 import { StringDecoder } from 'node:string_decoder';
 import ircManager from './ircManager.js';
+import { messageTags } from './ircConnection.js';
 import type { IrcConnection } from './ircConnection.js';
 import * as systemLog from './systemLog.js';
 import { findUserById } from '../db/users.js';
@@ -881,6 +882,15 @@ function replyTags(msgid: string): Array<[string, string]> {
     ['+draft/reply', msgid],
     ['+reply', msgid],
   ];
+}
+
+// The vendor and relay tags kept with a line (chat.message_tags), as tag
+// pairs. Through the filter that kept them: a row's JSON is not trusted to
+// hold only names a tag block can carry.
+function storedTags(tags: unknown): Array<[string, string]> {
+  if (!tags || typeof tags !== 'object') return [];
+  const kept = messageTags(tags as Record<string, string>) ?? {};
+  return Object.entries(kept).filter(([, value]) => typeof value === 'string');
 }
 
 class BouncerSession implements MonitorHolder, ReplyClient {
@@ -2850,7 +2860,11 @@ class BouncerSession implements MonitorHolder, ReplyClient {
             batchRef: opts.batchRef,
             // A reply names the line it answers, as its sender tagged it (#991) —
             // not on an E2E line, whose parent history replays without a msgid.
-            clientTags: row.replyMsgid && !row.e2e ? replyTags(row.replyMsgid) : undefined,
+            // Then the tags kept with the line, which a live one came with.
+            clientTags: [
+              ...(row.replyMsgid && !row.e2e ? replyTags(row.replyMsgid) : []),
+              ...storedTags(row.tags),
+            ],
           },
           aside ? channelContextTags(bufferTarget) : undefined,
         ),
@@ -3559,6 +3573,7 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     time: string | null,
     msgid?: string,
     replyMsgid?: string,
+    kept: Array<[string, string]> = [],
   ): void {
     if (this.closed) return;
     this.prunePendingEcho();
@@ -3586,8 +3601,8 @@ class BouncerSession implements MonitorHolder, ReplyClient {
       time: time ?? undefined,
       msgid,
       // A reply says so here as it does in CHATHISTORY, or a client shows it
-      // threaded only after a reload.
-      clientTags: replyMsgid ? replyTags(replyMsgid) : undefined,
+      // threaded only after a reload. The tags kept with the line, likewise.
+      clientTags: [...(replyMsgid ? replyTags(replyMsgid) : []), ...kept],
     };
     for (const line of this.messageLines(head, bodies, tags)) {
       this.write(line);
@@ -3932,8 +3947,9 @@ function dispatchIrcEvent(event: Record<string, unknown>): void {
   const replyTo = event.replyTo as { msgid?: unknown } | undefined;
   const replyMsgid =
     !event.e2e && typeof replyTo?.msgid === 'string' && replyTo.msgid ? replyTo.msgid : undefined;
+  const kept = storedTags(event.tags);
   for (const session of set) {
-    session.deliverSelfEcho(type, target, text, time, msgid, replyMsgid);
+    session.deliverSelfEcho(type, target, text, time, msgid, replyMsgid, kept);
   }
 }
 

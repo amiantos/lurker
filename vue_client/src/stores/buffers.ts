@@ -213,6 +213,7 @@ export interface SpeakerEntry {
 }
 
 export interface BufferMessage {
+  tags?: Record<string, string>;
   id?: number | null;
   // null for the app-scoped system buffer (issue #355), which carries no
   // network; a real id for every IRC buffer.

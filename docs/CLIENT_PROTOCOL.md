@@ -699,6 +699,7 @@ Common fields on every **persisted** event (`db/messages.ts` `rowToEvent` +
   matched, matchedRuleId,             // highlight decoration
   fromIgnored, notifyAlways, notify,
   msgid?,                             // IRCv3 server message id, when supplied
+  tags?,                              // IRCv3 vendor and relay tags (see below)
   replay?,                            // true on a line fetched after the fact (§9.3)
   bookmarked?,                        // true when you've saved this line
   reactions?,                         // IRCv3 reactions standing on this line
@@ -711,6 +712,14 @@ Common fields on every **persisted** event (`db/messages.ts` `rowToEvent` +
 
 plus type-specific extras (`newNick`, `kicked`, `modes`, `members`, …).
 **Ephemeral** event types (§7.2) carry no `id`.
+
+`tags`, on messages, actions and notices, is a map of the line's
+[IRCv3](https://ircv3.net/specs/extensions/message-tags) vendor tags
+(`+bridge.example/avatar`, `bridge.example/class`) and `relaymsg` /
+`draft/relaymsg`, kept only while the user has `chat.message_tags` on (off by
+default). Keys are lowercased and keep their `+`; values are unescaped, `""` for
+a tag without one. Absent when the line has none. Untrusted: anyone can set a
+`+` tag on their own line.
 
 **`time` is IRCv3 server-time** where the network offers it (the `@time=` tag),
 receive time otherwise. Far-future stamps (> ~2 min ahead) fall back to receive
