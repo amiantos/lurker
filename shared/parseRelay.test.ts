@@ -251,6 +251,19 @@ describe('compileRelayTemplate', () => {
     expect(compileRelayTemplate('{message} only')).toBeNull();
   });
 
+  it('rejects a template that repeats a placeholder', () => {
+    expect(compileRelayTemplate('{source}{source} <{nick}> {message}')).toBeNull();
+    expect(compileRelayTemplate('<{nick}> <{nick}> {message}')).toBeNull();
+    expect(compileRelayTemplate('<{nick}> {message} {message}')).toBeNull();
+  });
+
+  it('answers at once for a line a repeated-placeholder template would grind on', () => {
+    const template = `${'{source}'.repeat(8)}-{nick} {message}`;
+    const started = Date.now();
+    expect(parseRelayMessage('a'.repeat(400), template)).toBeNull();
+    expect(Date.now() - started).toBeLessThan(500);
+  });
+
   it('treats regex metacharacters in the template as literals', () => {
     // The `.` and `*` are literal here, so a real `.*` in the body must match
     // them verbatim rather than acting as a wildcard.

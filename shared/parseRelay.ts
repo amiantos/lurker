@@ -74,7 +74,7 @@ const cache = new Map<string, Compiled | null>();
 /**
  * Compile a relay template into an anchored regex plus the slot order of its
  * capture groups. Returns null when the template lacks the required `{nick}` /
- * `{message}` placeholders or produces an invalid regex.
+ * `{message}` placeholders, repeats a placeholder, or produces an invalid regex.
  */
 export function compileRelayTemplate(template: string): Compiled | null {
   if (cache.has(template)) return cache.get(template) ?? null;
@@ -94,7 +94,14 @@ export function compileRelayTemplate(template: string): Compiled | null {
     last = m.index + m[0].length;
   }
   out += escapeLiteral(template.slice(last));
-  if (!slots.includes('nick') || !slots.includes('message')) {
+  // A placeholder used twice is refused: side-by-side lazy groups backtrack
+  // exponentially on a line that doesn't match, and log export runs this on
+  // the server.
+  if (
+    !slots.includes('nick') ||
+    !slots.includes('message') ||
+    new Set(slots).size !== slots.length
+  ) {
     cache.set(template, null);
     return null;
   }
