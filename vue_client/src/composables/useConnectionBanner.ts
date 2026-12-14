@@ -2,17 +2,22 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { computed, effectScope, readonly, ref, watch, type EffectScope, type Ref } from 'vue';
-import { connected, everConnected } from './useSocket.js';
+import { connected, everConnected, openFailures } from './useSocket.js';
 import { useAuthStore } from '../stores/auth.js';
 
 // What ConnectionBanner says, and when. One state for the whole page, not one
 // per banner: the banner is mounted per screen, and a screen opened five
 // minutes into an outage must show it at once, not sit out a grace of its own.
-export type ConnectionTrouble = 'offline' | 'connecting' | 'reconnecting';
+export type ConnectionTrouble = 'offline' | 'connecting' | 'reconnecting' | 'blocked';
 
 // The apps' value. Long enough to swallow a normal connect and a brief blip,
 // short enough that a real outage is named almost at once.
 export const CONNECTION_GRACE_MS = 600;
+
+// How many first attempts fail before "Connecting…" gives way to the reason
+// (#1681). With the reconnect backoff that is about three seconds of refusals,
+// or half a minute of attempts that time out.
+export const BLOCKED_AFTER_FAILURES = 3;
 
 // navigator.onLine is only trustworthy when it says no: true means a network
 // interface is up, not that anything answers.
@@ -57,7 +62,10 @@ function start(): void {
       // out its grace while nobody was looking.
       if (!visible.value) return null;
       if (!online.value) return 'offline';
-      return everConnected.value ? 'reconnecting' : 'connecting';
+      if (everConnected.value) return 'reconnecting';
+      // Never opened, and not for want of trying: the page and REST got
+      // through and the WebSocket does not, which is a proxy's doing.
+      return openFailures.value >= BLOCKED_AFTER_FAILURES ? 'blocked' : 'connecting';
     });
     // Keyed on "should it be up at all": a change of words while the grace
     // runs must not start the grace over, and once up the box rewords in

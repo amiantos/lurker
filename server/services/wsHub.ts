@@ -148,6 +148,12 @@ import { SESSION_COOKIE, loadBearerCredential } from '../middleware/auth.js';
 import { PROTOCOL_VERSION, MIN_PROTOCOL_VERSION } from '../protocol.js';
 import { instanceJitsiUrl } from '../db/instanceSettings.js';
 import { isAllowedBrowserOrigin } from '../utils/corsOrigins.js';
+import {
+  createUpgradeRefusalLog,
+  originRefusal,
+  versionRefusal,
+  SESSION_REFUSAL,
+} from '../utils/upgradeRefusalLog.js';
 import { callVerb } from './verbRegistry.js';
 import { timeSyncWork } from './syncWork.js';
 
@@ -3192,11 +3198,14 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
     });
   });
 
+  // #1682: each refusal below says why on the console, once per quiet window.
+  const logRefusal = createUpgradeRefusalLog();
   httpServer.on('upgrade', (req: IncomingMessage, socket: Socket, head: Buffer) => {
     if (!req.url || !req.url.startsWith('/ws')) return;
     // #574: reject a cross-site browser upgrade before we touch auth or the DB.
     // Native clients send no Origin and pass; same-origin/allowlisted pass.
     if (!isAllowedUpgradeOrigin(req)) {
+      logRefusal(403, originRefusal(req));
       socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
       socket.destroy();
       return;
@@ -3207,12 +3216,14 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
     // any native build predating the handshake speaks today's protocol.
     const clientVersion = parseProtocolParam(req.url);
     if (clientVersion !== null && clientVersion < MIN_PROTOCOL_VERSION) {
+      logRefusal(426, versionRefusal(clientVersion));
       socket.write('HTTP/1.1 426 Upgrade Required\r\n\r\n');
       socket.destroy();
       return;
     }
     const auth = authenticateUpgrade(req, sessionSecret);
     if (!auth) {
+      logRefusal(401, SESSION_REFUSAL);
       socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
       socket.destroy();
       return;

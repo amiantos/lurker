@@ -20,8 +20,14 @@ let server: http.Server;
 let userId: number;
 let createSession: typeof import('../db/sessions.js').createSession;
 let url: string;
+// Every console.warn of the file, for the refusal lines (#1682). Swapped by
+// hand, not spied: a refusal is logged once per quiet window, so the line may
+// belong to an earlier test, and a spy's calls are cleared between tests.
+const warned: string[] = [];
+const realWarn = console.warn;
 
 beforeAll(async () => {
+  console.warn = (...args: unknown[]) => void warned.push(args.join(' '));
   const { createUser } = await import('../db/users.js');
   ({ createSession } = await import('../db/sessions.js'));
   const { attachWsHub } = await import('./wsHub.js');
@@ -43,6 +49,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
+  console.warn = realWarn;
   server.close();
   testDb.cleanup();
 });
@@ -147,5 +154,25 @@ describe('/ws upgrade', () => {
 
   it('refuses an upgrade with an unknown bearer token', async () => {
     await expect(connect({ Authorization: 'Bearer not-a-real-token' })).rejects.toThrow(/401/);
+  });
+
+  // #1682: a refusal used to leave the log empty.
+  it('logs why it refused a session, once', async () => {
+    await expect(connect({})).rejects.toThrow(/401/);
+    await expect(connect({})).rejects.toThrow(/401/);
+    expect(warned.filter((line) => line.includes('/ws upgrade refused (401)'))).toEqual([
+      '[wsHub] /ws upgrade refused (401): no valid session',
+    ]);
+  });
+
+  it('logs the values it compared when it refuses an Origin', async () => {
+    const { token } = createSession(userId);
+    await expect(
+      connect({ Authorization: `Bearer ${token}`, Origin: 'https://chat.example.com' }),
+    ).rejects.toThrow(/403/);
+    const line = warned.find((l) => l.includes('/ws upgrade refused (403)'));
+    expect(line).toContain('Origin "https://chat.example.com"');
+    expect(line).toMatch(/Host "127\.0\.0\.1:\d+"/);
+    expect(line).toContain('X-Forwarded-Host (not sent)');
   });
 });
