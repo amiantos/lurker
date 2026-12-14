@@ -8,6 +8,7 @@ const actions = (): ListBarMenuActions => ({
   shares: vi.fn<() => void>(),
   dcc: vi.fn<() => void>(),
   addNetwork: vi.fn<() => void>(),
+  editList: vi.fn<() => void>(),
   admin: vi.fn<() => void>(),
 });
 const labels = (state: Parameters<typeof listBarMenuItems>[0]) =>
@@ -15,7 +16,11 @@ const labels = (state: Parameters<typeof listBarMenuItems>[0]) =>
 
 describe('the buffer-list bar menu (#1484)', () => {
   it('always offers shares and add network', () => {
-    expect(labels({ dcc: false, dccPending: 0, admin: false })).toEqual(['Shares', 'Add network']);
+    expect(labels({ dcc: false, dccPending: 0, admin: false })).toEqual([
+      'Shares',
+      'Add network',
+      'Edit list',
+    ]);
   });
 
   it('adds DCC and the admin panel for the accounts that have them', () => {
@@ -23,6 +28,7 @@ describe('the buffer-list bar menu (#1484)', () => {
       'Shares',
       'DCC',
       'Add network',
+      'Edit list',
       'Admin panel',
     ]);
   });

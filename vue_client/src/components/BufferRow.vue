@@ -39,12 +39,20 @@
     >
       <EllipsisVerticalIcon />
     </button>
+    <span
+      v-if="grip"
+      class="drag-grip row-grip"
+      aria-hidden="true"
+      @click.stop
+      @contextmenu.stop.prevent
+      ><GripVerticalIcon
+    /></span>
   </li>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import { EllipsisVerticalIcon, PencilIcon } from '@lucide/vue';
+import { EllipsisVerticalIcon, GripVerticalIcon, PencilIcon } from '@lucide/vue';
 import { useNetworksStore } from '../stores/networks.js';
 import { useBuffersStore, type Buffer } from '../stores/buffers.js';
 import { useDraftStore } from '../stores/drafts.js';
@@ -70,6 +78,9 @@ const props = defineProps<{
   // And the network's short form, printed after the label when two rows
   // there share a name. Empty for none.
   hint?: string;
+  // The list is in its edit mode and this row is one that drags: it shows
+  // the grip a finger drags it by.
+  grip?: boolean;
 }>();
 
 const networks = useNetworksStore();

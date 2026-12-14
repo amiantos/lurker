@@ -54,6 +54,18 @@
           </button>
           <button
             type="button"
+            class="net-action net-edit"
+            :class="{ 'touch-seen': touchSeen }"
+            :title="listEditMode ? 'Done editing' : 'Edit the list'"
+            :aria-label="listEditMode ? 'Done editing' : 'Edit the list'"
+            :aria-pressed="listEditMode"
+            @click.stop="listEditMode = !listEditMode"
+            @contextmenu.stop.prevent
+          >
+            <PencilLineIcon />
+          </button>
+          <button
+            type="button"
             class="net-action net-settings"
             title="Settings"
             aria-label="Settings"
@@ -76,11 +88,17 @@
       </div>
     </div>
 
+    <!-- The edit mode says it is on, and how to leave (#1658). -->
+    <div v-if="listEditMode" class="edit-bar">
+      <span class="edit-hint">Drag <GripVerticalIcon aria-hidden="true" /> to reorder</span>
+      <span class="btn-bar"><button type="button" @click="listEditMode = false">Done</button></span>
+    </div>
+
     <div class="buffer-list-scroll">
       <nav
         ref="scroller"
         class="buffer-list"
-        :class="{ 'unread-bold': unreadBold }"
+        :class="{ 'unread-bold': unreadBold, editing: listEditMode }"
         @scroll="scheduleRecompute"
       >
         <!-- FRIENDS / FAVORITES: two kind-filtered views of the one global
@@ -122,9 +140,8 @@
             class="channels"
             :animation="120"
             ghost-class="drag-ghost"
-            :delay="200"
-            :delay-on-touch-only="true"
-            :touch-start-threshold="5"
+            :filter="dragFilter"
+            :prevent-on-filter="false"
             @start="dragging = true"
             @end="onFavoriteDragEnd(section.rows)"
           >
@@ -134,6 +151,7 @@
                 :network-id="row.networkId"
                 cross-network
                 :hint="sectionHint(row)"
+                :grip="listEditMode && !section.collapsed"
               />
             </template>
           </draggable>
@@ -155,9 +173,8 @@
           :group="{ name: 'categories', pull: false, put: false }"
           :animation="120"
           ghost-class="drag-ghost"
-          :delay="200"
-          :delay-on-touch-only="true"
-          :touch-start-threshold="5"
+          :filter="dragFilter"
+          :prevent-on-filter="false"
           @start="dragging = true"
           @end="onCategoryDragEnd"
         >
@@ -194,6 +211,14 @@
                     <EllipsisVerticalIcon />
                   </button>
                 </div>
+                <span
+                  v-if="listEditMode"
+                  class="drag-grip head-grip"
+                  aria-hidden="true"
+                  @click.stop
+                  @contextmenu.stop.prevent
+                  ><GripVerticalIcon
+                /></span>
               </div>
               <!-- One list for both states: folded, it holds only the rows a
                    folded category lists, and does not drag. -->
@@ -207,9 +232,8 @@
                 :disabled="cat.collapsed"
                 :animation="120"
                 ghost-class="drag-ghost"
-                :delay="200"
-                :delay-on-touch-only="true"
-                :touch-start-threshold="5"
+                :filter="dragFilter"
+                :prevent-on-filter="false"
                 @start="dragging = true"
                 @end="onCategoryRowsDragEnd(cat)"
               >
@@ -219,6 +243,7 @@
                     :network-id="row.networkId"
                     cross-network
                     :hint="sectionHint(row)"
+                    :grip="listEditMode && !cat.collapsed"
                   />
                 </template>
               </draggable>
@@ -237,9 +262,8 @@
           :group="{ name: 'networks', pull: false, put: false }"
           :animation="120"
           ghost-class="drag-ghost"
-          :delay="200"
-          :delay-on-touch-only="true"
-          :touch-start-threshold="5"
+          :filter="dragFilter"
+          :prevent-on-filter="false"
           @start="onNetworkDragStart"
           @end="onNetworkDragEnd"
         >
@@ -301,14 +325,19 @@
                     <EllipsisVerticalIcon />
                   </button>
                 </div>
+                <span
+                  v-if="listEditMode"
+                  class="drag-grip head-grip"
+                  aria-hidden="true"
+                  @click.stop
+                  @contextmenu.stop.prevent
+                  ><GripVerticalIcon
+                /></span>
               </div>
 
-              <!-- Touch delay (200ms, touch-only) so a quick swipe over the pinned
-                 section scrolls the channel list instead of starting a reorder.
-                 Press-and-hold still initiates drag — the iOS/Discord/Slack
-                 reorder convention. touchStartThreshold cancels the pending drag
-                 if the finger moves more than 5px during the delay, so scroll
-                 intent is recognised early. Desktop mouse drag stays instant. -->
+              <!-- A finger drags a row only in the list's edit mode, by its grip
+                 (lib/listEditMode): a swipe over the pinned section scrolls the
+                 list, and a hold opens the menu. A mouse drags at once. -->
               <draggable
                 v-if="isNetOpen(net.id) && (pinnedBufsByNet[net.id] || []).length"
                 :list="pinnedBufsByNet[net.id]"
@@ -317,14 +346,13 @@
                 class="channels pinned"
                 :animation="120"
                 ghost-class="drag-ghost"
-                :delay="200"
-                :delay-on-touch-only="true"
-                :touch-start-threshold="5"
+                :filter="dragFilter"
+                :prevent-on-filter="false"
                 @start="dragging = true"
                 @end="onPinDragEnd(net.id)"
               >
                 <template #item="{ element: buf }">
-                  <BufferRow :buf="buf" :network-id="net.id" />
+                  <BufferRow :buf="buf" :network-id="net.id" :grip="listEditMode" />
                 </template>
               </draggable>
 
@@ -390,6 +418,7 @@ let leftAtScrollTop = 0;
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import draggable from 'vuedraggable';
+import { listEditMode, isTouchPress, touchSeen } from '../lib/listEditMode.js';
 import BufferRow from './BufferRow.vue';
 import { useNetworksStore, type Network } from '../stores/networks.js';
 import { useBuffersStore, type Buffer } from '../stores/buffers.js';
@@ -416,6 +445,7 @@ import {
   ChevronRightIcon,
   ChevronsLeftIcon,
   EllipsisVerticalIcon,
+  GripVerticalIcon,
   PencilLineIcon,
   PlusIcon,
   SettingsIcon,
@@ -425,6 +455,28 @@ import {
 
 const networks = useNetworksStore();
 const buffers = useBuffersStore();
+
+// What Sortable is told about a press (#1658): which ones start no drag. A
+// mouse is never refused, in the mode or out of it, and drags as it always
+// has. A finger is refused outside the edit mode, and in it anywhere but on a
+// grip. The press refused is left alone to scroll, tap or open the menu
+// (prevent-on-filter is off).
+//
+// A filter and not a change of Sortable's handle: the handle is one for every
+// pointer, and a mouse would lose the header and the row body in the mode.
+const dragFilter = (evt: Event): boolean => {
+  if (!isTouchPress(evt)) return false;
+  // A finger has been at the list: the LURKER row shows the way into the mode
+  // from here on, whatever the browser says of its pointers.
+  touchSeen.value = true;
+  if (!listEditMode.value) return true;
+  const target = evt.target;
+  return !(target instanceof Element && target.closest('.drag-grip'));
+};
+// The mode is a moment of this list: a phone leaving the list screen ends it.
+onBeforeUnmount(() => {
+  listEditMode.value = false;
+});
 const pins = usePinsStore();
 const favorites = useFavoritesStore();
 const categories = useCategoriesStore();
@@ -1480,24 +1532,16 @@ onBeforeUnmount(() => {
 }
 /* FRIENDS/FAVORITES section labels are headings, not buttons — no server
    buffer behind them to open. */
-/* A custom category's header (#1531) is a button: a click folds it. On a
-   phone it keeps its menu button beside the chevron, where a network's is
-   put away: iOS gives no long-press menu, and this is the only way to its
-   Rename and Delete there. */
+/* A custom category's header (#1531) is a button: a click folds it. A phone
+   puts its menu button away as it does a network's, and shows it in the
+   list's edit mode (#1658): iOS gives no long-press menu, and that is the
+   way to its Rename and Delete there. */
 /* Any touch screen, a tablet in the desktop layout included: nothing there
    hovers or selects a category's header to reveal its buttons. */
 @media (hover: none) {
   .category-head .net-actions {
     opacity: 1;
     pointer-events: auto;
-  }
-}
-@media (max-width: 768px) {
-  .net:not(.system-net) .category-head .net-action.category-menu {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 48px;
   }
 }
 /* Cross-network disambiguation on section rows: rides INSIDE the label, right
@@ -1877,6 +1921,77 @@ onBeforeUnmount(() => {
 @media (max-width: 768px) {
   .channels :deep(.row-actions) {
     display: none;
+  }
+}
+
+/* The edit mode (#1658). A grip at the end of everything that drags, in the
+   row's flow, wide enough for a thumb, and the buttons that sat there put
+   away. touch-action: a finger on the grip drags the row and does not scroll
+   the list. */
+.edit-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-5);
+  border-bottom: 1px solid var(--border);
+  color: var(--buffer-muted);
+}
+.edit-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.buffer-list :deep(.drag-grip) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  align-self: stretch;
+  min-width: 48px;
+  margin-inline-start: auto;
+  margin-inline-end: calc(-1 * var(--space-5));
+  color: var(--buffer-muted);
+  cursor: grab;
+  touch-action: none;
+}
+/* What sat at the end steps aside for the grip: a row's kebab, a header's
+   fold and add. A category's menu stays, before the grip, on every screen: it
+   is the one way to Rename and Delete where there is no long press, and a
+   phone shows it nowhere else. */
+.buffer-list.editing :deep(.row-actions),
+.buffer-list.editing .net:not(.system-net) .net-action:not(.category-menu) {
+  display: none;
+}
+.buffer-list.editing .net:not(.system-net) .net-actions {
+  position: static;
+  transform: none;
+  margin: 0;
+}
+.buffer-list.editing .net:not(.system-net) .category-head .net-actions {
+  opacity: 1;
+  pointer-events: auto;
+  align-self: stretch;
+}
+.buffer-list.editing .net:not(.system-net) .category-head .net-action.category-menu {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 48px;
+}
+/* The way in from the LURKER row: only where there is a finger to need it,
+   which is a screen that says it has one, or any screen once a finger has
+   pressed the list (some touch screens report no coarse pointer). A phone has
+   it in the list bar's menu. */
+.system-net .net-edit {
+  display: none;
+}
+.system-net .net-edit.touch-seen {
+  display: inline-flex;
+}
+@media (any-pointer: coarse) {
+  .system-net .net-edit {
+    display: inline-flex;
   }
 }
 

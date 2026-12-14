@@ -25,6 +25,11 @@ A tour of the Lurker window and how messages are organized.
   names; the rows inside one drag too. A category's own menu renames or
   deletes it, and deleting one sends its buffers back to their networks.
   `/category` does all of this from the input.
+- On a touch screen: nothing in the list drags until you turn on **Edit
+  list**, in the ⋮ menu above the list on a phone, or the pencil on the
+  LURKER row on a tablet. Then each network, category and pinned or favorite
+  row shows a grip to drag it by, a category shows its menu, and **Done**
+  ends it. A mouse drags without it.
 - **Hide Muted Channels**, in a network's menu, leaves that network's muted
   channels and DMs out of the list until they have a highlight. Pinned and
   favorited ones stay, and the quick switcher still finds them.
