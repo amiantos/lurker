@@ -78,6 +78,8 @@ function mountCompact(opts: { keepSettings?: boolean } = {}) {
     { ...message(17, '', 7, 10), type: 'motd' },
     { ...message(18, '', 7, 20), type: 'error' },
     { ...message(19, '', 7, 30), type: 'motd' },
+    // A relayed line whose source is shorter than the label's shrink floor.
+    { ...message(20, 'erin', 8), relayBot: 'bridge', relaySource: 'Web' },
   ] as never;
   b.joined = true;
   b.hasMoreOlder = false;
@@ -154,9 +156,21 @@ describe('MessageList — compact head timestamp', () => {
     const source = el.querySelector(':scope > .head .relay-source');
     expect(source?.textContent).toBe('github');
     expect(source?.getAttribute('title')).toBe('Relayed via bridge');
+    // It can be squeezed to four characters and no further.
+    expect((source as HTMLElement).style.minWidth).toBe('4ch');
     expect(el.querySelector(':scope > .body .relay-via')).toBeNull();
     // No mode glyph on the visitor, though a local dave holds op.
     expect(el.querySelector(':scope > .head .mode-glyph')).toBeNull();
+  });
+
+  // A fixed 4ch floor padded `Web` out to four, a gap ahead of the time.
+  it('never holds a short source wider than it is', () => {
+    mountCompact();
+    const source = wrapper!
+      .find('[data-msg-id="20"]')
+      .element.querySelector<HTMLElement>(':scope > .head .relay-source');
+    expect(source?.textContent).toBe('Web');
+    expect(source?.style.minWidth).toBe('3ch');
   });
 
   it('never folds a local nick into a bridged one’s run, or the reverse', () => {
