@@ -120,6 +120,11 @@ function chatLine<M extends LogMessage>(m: M, ctx: LogLineContext<M>): string {
   // To a rank of the channel alone, as irssi writes it: `<nick:@#chan>`.
   const to = m.statusmsg ? `:${m.statusmsg}${m.target ?? ''}` : '';
   const aside = m.private ? '(only visible to you) ' : '';
+  // A relayed /me (#1684) names its source ahead of the speaker, where the
+  // list draws it: `* [Discord] alice waves`.
+  if (m.type === 'action' && source) {
+    return `${open}${source}${m.nick ?? ''}${to}${close} ${aside}${text}`.trimEnd();
+  }
   return `${open}${rank}${m.nick ?? ''}${to}${close} ${aside}${source}${text}`.trimEnd();
 }
 

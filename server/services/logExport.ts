@@ -278,15 +278,17 @@ function hiddenByIgnore(row: LogRowSql, reader: BufferReader): boolean {
 }
 
 // A marked relay bot's line as the person it spoke for (the client's
-// relayBots.unwrap): a plain message, not the user's own, whose text is an
-// envelope. A deleted one is read by the words it had, and only for the name.
+// relayBots.unwrap): a message or /me, not the user's own, whose text is an
+// envelope. A /me the bot spelled out in a message becomes the action it
+// relays. A deleted one is read by the words it had, and only for the name.
 function unwrapRelay(row: LogRowSql, m: ServerLogMessage, reader: BufferReader): void {
-  if (row.type !== 'message' || row.self || !row.nick) return;
+  if ((row.type !== 'message' && row.type !== 'action') || row.self || !row.nick) return;
   const outer = reader.relayMark(row.nick);
   if (!outer) return;
   const parsed = parseRelayChain(row.text || row.redacted_text || '', outer, reader.relayMark);
   if (!parsed) return;
   m.relayBot = row.nick;
+  if (parsed.action) m.type = 'action';
   m.nick = parsed.nick;
   m.relaySource = parsed.source;
   if (!m.redaction) m.text = parsed.text;

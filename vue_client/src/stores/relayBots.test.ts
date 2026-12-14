@@ -47,17 +47,42 @@ describe('relayBots.unwrap', () => {
     expect(relay.unwrap(1, msg('bridgebot', 'reconnected to Discord'))).toBeNull();
   });
 
-  // Relays bridge speech as PRIVMSG; a notice or /me keeps its own rendering,
-  // and your own line is never someone else's envelope.
-  it('reads only a plain message from someone else', () => {
+  // A notice keeps its own rendering, and your own line is never someone
+  // else's envelope.
+  it('reads only a message or /me from someone else', () => {
     mark(1, 'bridgebot');
     mark(1, 'me');
     const relay = useRelayBotsStore();
     expect(relay.unwrap(1, msg('bridgebot', '<alice> hi', { type: 'notice' }))).toBeNull();
-    expect(relay.unwrap(1, msg('bridgebot', '<alice> hi', { type: 'action' }))).toBeNull();
     expect(relay.unwrap(1, msg('me', '<alice> hi', { self: true }))).toBeNull();
     expect(relay.unwrap(null, msg('bridgebot', '<alice> hi'))).toBeNull();
     expect(relay.unwrap(1, msg('bridgebot', '<alice> hi'))).not.toBeNull();
+  });
+
+  it('reads a relayed /me, sent as an action or spelled out in a message (#1684)', () => {
+    mark(1, 'bridgebot');
+    mark(1, 'tg', 'tg: {nick}: {message}');
+    const relay = useRelayBotsStore();
+    // A real action with the usual envelope inside (matterbridge).
+    expect(
+      relay.unwrap(1, msg('bridgebot', '[Discord] <alice> waves', { type: 'action' })),
+    ).toEqual({ source: 'Discord', nick: 'alice', text: 'waves', action: true });
+    // Spelled out in a message (PyLink, Limnoria).
+    expect(relay.unwrap(1, msg('bridgebot', '[rizon] * alice waves'))).toEqual({
+      source: 'rizon',
+      nick: 'alice',
+      text: 'waves',
+      action: true,
+    });
+    // The bot's own /me is no envelope, and speech stays speech.
+    expect(relay.unwrap(1, msg('bridgebot', 'reconnects', { type: 'action' }))).toBeNull();
+    expect(relay.unwrap(1, msg('bridgebot', '<alice> hi'))?.action).toBeUndefined();
+    // A bot with its own speech template still spells a /me the common way.
+    expect(relay.unwrap(1, msg('tg', '* alice waves'))).toMatchObject({
+      nick: 'alice',
+      action: true,
+    });
+    expect(relay.unwrap(1, msg('tg', 'tg: alice: hi'))?.action).toBeUndefined();
   });
 
   it('uses the bot’s own template', () => {

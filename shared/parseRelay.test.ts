@@ -7,6 +7,7 @@ import {
   parseRelayChain,
   compileRelayTemplate,
   DEFAULT_RELAY_TEMPLATES,
+  type RelayMark,
 } from './parseRelay.js';
 
 describe('parseRelayMessage — default formats', () => {
@@ -159,6 +160,61 @@ describe('parseRelayMessage — whitespace ahead of the envelope (#1694)', () =>
   it('still leaves a space-led line with no envelope alone', () => {
     expect(parseRelayMessage('     <-- holding this space', template)).toBeNull();
     expect(parseRelayMessage('     <-- holding this space')).toBeNull();
+  });
+});
+
+describe('parseRelayMessage — a relayed /me spelled out in a message (#1684)', () => {
+  it('reads `[source] * nick text` and `* nick text` as actions', () => {
+    expect(parseRelayMessage('[rizon] * amiantos is testing something...')).toEqual({
+      source: 'rizon',
+      nick: 'amiantos',
+      text: 'is testing something...',
+      action: true,
+    });
+    expect(parseRelayMessage('* alice@oftc waves')).toEqual({
+      source: null,
+      nick: 'alice@oftc',
+      text: 'waves',
+      action: true,
+    });
+  });
+
+  it('reads PyLink’s bold source and keeps the action’s own formatting', () => {
+    expect(parseRelayMessage('\x02[net]\x02 * alice \x1dwaves\x1d')).toEqual({
+      source: 'net',
+      nick: 'alice',
+      text: '\x1dwaves\x1d',
+      action: true,
+    });
+  });
+
+  it('tries them behind a custom speech template too', () => {
+    expect(parseRelayMessage('* alice waves', '{nick}: {message}')).toMatchObject({
+      nick: 'alice',
+      action: true,
+    });
+    expect(parseRelayMessage('alice: * waves', '{nick}: {message}')).toEqual({
+      source: null,
+      nick: 'alice',
+      text: '* waves',
+    });
+  });
+
+  it('leaves speech that only mentions a star as speech', () => {
+    expect(parseRelayMessage('[rizon] <alice> * bob waves')).toEqual({
+      source: 'rizon',
+      nick: 'alice',
+      text: '* bob waves',
+    });
+    // The shortest envelope wins: the speech form ends first here, though the
+    // action form fits too with a stretched source.
+    expect(parseRelayMessage('[rizon] <alice> [x] * bob waves')).toEqual({
+      source: 'rizon',
+      nick: 'alice',
+      text: '[x] * bob waves',
+    });
+    expect(parseRelayMessage('* alone')).toBeNull();
+    expect(parseRelayMessage('*bold* claim here')).toBeNull();
   });
 });
 
@@ -362,6 +418,14 @@ describe('parseRelayChain — chained bridges (#801)', () => {
       nick: 'alice',
       text: 'hey',
     });
+  });
+
+  it('keeps a /me an action through a second bridge (#1684)', () => {
+    // An outer relay spelling out the inner bridge's own action.
+    const marks = new Map<string, RelayMark>([['mbridge', {}]]);
+    expect(
+      parseRelayChain('[rizon] * mbridge [discord] <alice> waves', {}, (n) => marks.get(n)),
+    ).toEqual({ source: 'discord', nick: 'alice', text: 'waves', action: true });
   });
 
   it('ends the chain where a marked hop speaks in its own voice', () => {

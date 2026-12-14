@@ -62,6 +62,7 @@ export function useReplyQuote() {
     if (parent && relayed) {
       parent = {
         ...parent,
+        ...(relayed.action ? { type: 'action' } : {}),
         nick: relayed.nick,
         text: relayed.text,
         // The stored `self` is the bot's line; the person is you when they

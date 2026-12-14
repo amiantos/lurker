@@ -2151,9 +2151,9 @@ const renderRows = computed((): RenderRow[] => {
     // and the body all key off the clone, so a relayed user gets their own
     // colour and consecutive lines from the same person collapse naturally.
     // Highlights/ignores ran above on the raw line — the bot's full text is a
-    // superset of the embedded text, so a ping inside it still fires. Restricted
-    // to plain messages: relays bridge speech as PRIVMSG, and action/notice
-    // re-attribution would tangle with their special body rendering.
+    // superset of the embedded text, so a ping inside it still fires. Speech
+    // and /me only (#1684), never a notice; a /me the bot spelled out in a
+    // message (`[source] * nick waves`) is drawn as the action it relays.
     // A deleted line (#1013), read back that way or deleted while on screen.
     // Network lines only: the system buffer's rows have an id space of their
     // own.
@@ -2169,6 +2169,7 @@ const renderRows = computed((): RenderRow[] => {
       if (parsed) {
         mDisplay = {
           ...m,
+          ...(parsed.action ? { type: 'action' } : {}),
           nick: parsed.nick,
           text: parsed.text,
           relayBot: m.nick,
