@@ -10,7 +10,8 @@
   client draws its floating boxes.
 
   It takes no room and no touches: the slot has no height and the messages
-  scroll under the box.
+  scroll under the box. The one exception is the box that says the connection
+  can't open at all, which carries a link and so takes touches.
 -->
 
 <template>
@@ -18,7 +19,12 @@
     <Transition name="drop">
       <div v-if="shown" class="box" :class="trouble">
         <span class="dot" aria-hidden="true"></span>
-        {{ WORDS[trouble] }}
+        <span>
+          {{ WORDS[trouble] }}
+          <a v-if="trouble === 'blocked'" :href="PROXY_GUIDE" target="_blank" rel="noopener"
+            >Setup guide</a
+          >
+        </span>
       </div>
     </Transition>
   </div>
@@ -31,7 +37,13 @@ const WORDS: Record<ConnectionTrouble, string> = {
   offline: 'No internet connection',
   connecting: 'Connecting…',
   reconnecting: 'Reconnecting…',
+  // The browser hides the handshake's status from the page, so this can't tell
+  // a refused upgrade (the Host check) from one the proxy never forwarded. It
+  // names both.
+  blocked:
+    "The live connection won't open. Check that your reverse proxy forwards WebSockets and the Host header.",
 };
+const PROXY_GUIDE = 'https://docs.lurker.chat/SELF_HOSTING#alternative-any-reverse-proxy';
 
 const { shown, trouble } = useConnectionBanner();
 </script>
@@ -72,8 +84,13 @@ const { shown, trouble } = useConnectionBanner();
   border-radius: var(--radius-pill);
   background: var(--warn);
 }
-.box.offline .dot {
+.box.offline .dot,
+.box.blocked .dot {
   background: var(--bad);
+}
+.box.blocked {
+  pointer-events: auto;
+  text-align: start;
 }
 .drop-enter-active,
 .drop-leave-active {

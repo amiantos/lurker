@@ -14,11 +14,13 @@ import { createPinia, setActivePinia } from 'pinia';
 const socket = vi.hoisted(() => ({
   connected: { value: false },
   everConnected: { value: false },
+  openFailures: { value: 0 },
 }));
 vi.mock('../composables/useSocket.js', async () => {
   const { ref } = await import('vue');
   socket.connected = ref(false);
   socket.everConnected = ref(false);
+  socket.openFailures = ref(0);
   return socket;
 });
 
@@ -53,6 +55,7 @@ describe('ConnectionBanner', () => {
     vi.useFakeTimers();
     socket.connected.value = false;
     socket.everConnected.value = false;
+    socket.openFailures.value = 0;
     onLine = true;
     hidden = false;
     Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => onLine });
@@ -83,6 +86,35 @@ describe('ConnectionBanner', () => {
     expect(words(w)).toBeNull();
     await vi.advanceTimersByTimeAsync(1);
     expect(words(w)).toBe('Connecting…');
+  });
+
+  it('names the proxy once the first connection has failed to open three times', async () => {
+    const w = banner();
+    socket.openFailures.value = 2;
+    await vi.advanceTimersByTimeAsync(600);
+    expect(words(w)).toBe('Connecting…');
+    socket.openFailures.value = 3;
+    await nextTick();
+    expect(words(w)).toContain("The live connection won't open.");
+    expect(w.find('.box').classes()).toContain('blocked');
+    const link = w.find('.box a');
+    expect(link.attributes('href')).toBe(
+      'https://docs.lurker.chat/SELF_HOSTING#alternative-any-reverse-proxy',
+    );
+    expect(link.attributes('target')).toBe('_blank');
+    // It opened after all.
+    socket.connected.value = true;
+    await nextTick();
+    expect(words(w)).toBeNull();
+  });
+
+  it('a session that has connected before never gets the proxy box', async () => {
+    socket.everConnected.value = true;
+    socket.openFailures.value = 9;
+    const w = banner();
+    await vi.advanceTimersByTimeAsync(600);
+    expect(words(w)).toBe('Reconnecting…');
+    expect(w.find('.box a').exists()).toBe(false);
   });
 
   it('says "Reconnecting…" after a drop, and goes at once when the link is back', async () => {

@@ -109,6 +109,12 @@ export const connected = ref(false);
 // from "Reconnecting…" (ConnectionBanner). The session's, not the page's, so
 // resetSocket clears it.
 export const everConnected = ref(false);
+// Attempts in a row that failed before opening, in a session that has had no
+// connection yet (#1681). Past a few, the cause is not a blip: the server
+// answers REST, since the user is signed in, and refuses or never sees the
+// upgrade. ConnectionBanner says so. Attempts made off screen or offline are
+// not counted: the OS or the network failed those.
+export const openFailures = ref(0);
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 // Consecutive failed reconnect attempts, driving the backoff below. Deliberately
 // NOT reset when a socket opens — only once one has survived RECONNECT_STABLE_MS,
@@ -316,6 +322,16 @@ function armLivenessProbe(fresh = false): void {
 function retireSocket(closeSocket = true): { lostInBackground: boolean; livedMs: number } {
   const lostInBackground = socketLostInBackground();
   const livedMs = socketOpenedAt === null ? 0 : Date.now() - socketOpenedAt;
+  if (
+    socket &&
+    socketOpenedAt === null &&
+    !everConnected.value &&
+    !socketStartedHidden &&
+    !pageHidden() &&
+    navigator.onLine !== false
+  ) {
+    openFailures.value += 1;
+  }
   if (socketOpenedAt !== null) lastLossInBackground = lostInBackground;
   else if (!pageHidden()) lastLossInBackground = false;
   socketOpenedAt = null;
@@ -1562,6 +1578,7 @@ function open() {
     () => {
       connected.value = true;
       everConnected.value = true;
+      openFailures.value = 0;
       // A new socket has been handed no member list yet; what this tab asked
       // for on the last one does not count (buffers.ensureMembers).
       resetNamesAsked();
@@ -1742,6 +1759,7 @@ export function resetSocket(): void {
   }
   connected.value = false;
   everConnected.value = false;
+  openFailures.value = 0;
   // A teardown ends the session (sign-out, or an explicit reset) — whatever
   // backoff the last outage had built up shouldn't be inherited by the next
   // sign-in's first reconnect.
