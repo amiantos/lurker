@@ -110,6 +110,50 @@ describe('parseRelayMessage — custom templates', () => {
   });
 });
 
+describe('parseRelayMessage — whitespace ahead of the envelope (#1694)', () => {
+  const template = '[ {source} ] ({nick}): {message}';
+
+  it('matches a custom template when the bot opens its line with a space', () => {
+    expect(parseRelayMessage(' [ Web ] (alice): hello', template)).toEqual({
+      source: 'Web',
+      nick: 'alice',
+      text: 'hello',
+    });
+  });
+
+  it('matches the built-in formats behind leading whitespace', () => {
+    expect(parseRelayMessage('  [Discord] <alice> hi')).toEqual({
+      source: 'Discord',
+      nick: 'alice',
+      text: 'hi',
+    });
+    expect(parseRelayMessage('\t<alice> hi')?.nick).toBe('alice');
+  });
+
+  it("keeps the relayed message's own leading spaces", () => {
+    const parsed = parseRelayMessage(' [ Web ] (alice):      <-- holding this space', template);
+    expect(parsed?.text).toBe('     <-- holding this space');
+  });
+
+  it('leaves a {source} at the head of the template without the leading space', () => {
+    expect(parseRelayMessage(' Web (alice): hi', '{source} ({nick}): {message}')).toEqual({
+      source: 'Web',
+      nick: 'alice',
+      text: 'hi',
+    });
+  });
+
+  it("recovers the message's formatting behind a coloured, space-led envelope", () => {
+    const parsed = parseRelayMessage(' \x0304[ Web ]\x03 (alice): \x02bold\x02', template);
+    expect(parsed).toEqual({ source: 'Web', nick: 'alice', text: '\x02bold\x02' });
+  });
+
+  it('still leaves a space-led line with no envelope alone', () => {
+    expect(parseRelayMessage('     <-- holding this space', template)).toBeNull();
+    expect(parseRelayMessage('     <-- holding this space')).toBeNull();
+  });
+});
+
 describe('parseRelayMessage — reversed layout (nick before source)', () => {
   // Real ##videogames bot that posts `<nick> [source] message` — the reverse of
   // our default — plus a stray colour code and fancy unicode/emoji in the body.

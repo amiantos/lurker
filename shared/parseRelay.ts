@@ -100,7 +100,11 @@ export function compileRelayTemplate(template: string): Compiled | null {
   }
   let compiled: Compiled | null;
   try {
-    compiled = { re: new RegExp(`^${out}$`), slots };
+    // Whitespace ahead of the envelope is skipped (#1694): a bot that opens its
+    // lines with a space still matches, and a stored template is trimmed, so no
+    // template could spell that space out. The message's own spacing sits after
+    // the envelope, inside `{message}`, and is kept.
+    compiled = { re: new RegExp(`^\\s*${out}$`), slots };
   } catch {
     compiled = null;
   }
