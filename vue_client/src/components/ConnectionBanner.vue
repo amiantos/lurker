@@ -21,7 +21,11 @@
         <span class="dot" aria-hidden="true"></span>
         <span>
           {{ WORDS[trouble] }}
-          <a v-if="trouble === 'blocked'" :href="PROXY_GUIDE" target="_blank" rel="noopener"
+          <a
+            v-if="trouble === 'blocked'"
+            :href="PROXY_GUIDE"
+            target="_blank"
+            rel="noopener noreferrer"
             >Setup guide</a
           >
         </span>

@@ -22,14 +22,17 @@ function shown(value: string | string[] | undefined): string {
 }
 
 // The origin check failed. The three values it compared are the whole
-// diagnosis for a proxy that rewrites Host, so the line carries them.
+// diagnosis for a proxy that rewrites Host, so the line carries them. The
+// advice is conditional on purpose: the same line is logged for the cross-site
+// attempt the check exists to stop, and CORS_ORIGIN is the REST allowlist too.
 export function originRefusal(req: IncomingMessage): string {
   const { origin, host } = req.headers;
   return (
     `Origin ${shown(origin)} matches neither Host ${shown(host)} nor ` +
     `X-Forwarded-Host ${shown(req.headers['x-forwarded-host'])}, and is not in CORS_ORIGIN. ` +
-    `Behind a reverse proxy, forward the browser's Host (or send X-Forwarded-Host), ` +
-    `or set CORS_ORIGIN to the address Lurker is loaded at. ${SELF_HOSTING_URL}`
+    `If that Origin is the address you load Lurker at, your reverse proxy is not forwarding ` +
+    `the browser's Host: forward it (or send X-Forwarded-Host), or set CORS_ORIGIN to that ` +
+    `address. ${SELF_HOSTING_URL} If it is another site, this refusal is the check working.`
   );
 }
 
@@ -70,7 +73,7 @@ export function createUpgradeRefusalLog(
       if (!saidFull) {
         saidFull = true;
         warn(
-          '[wsHub] /ws upgrade refused: more refusals than this log will list, the rest omitted',
+          `[wsHub] /ws upgrade refused: over ${REFUSAL_MAX_DISTINCT} different refusals in ten minutes, the rest are not listed`,
         );
       }
       return;

@@ -103,7 +103,7 @@ describe('createUpgradeRefusalLog', () => {
     const { log, lines, advance } = harness();
     for (let i = 0; i < REFUSAL_MAX_DISTINCT + 500; i++) log(403, `origin ${i}`);
     expect(lines).toHaveLength(REFUSAL_MAX_DISTINCT + 1);
-    expect(lines.at(-1)).toContain('the rest omitted');
+    expect(lines.at(-1)).toContain('the rest are not listed');
     // The window passes: it lists again.
     advance(REFUSAL_QUIET_MS);
     log(403, 'later');
