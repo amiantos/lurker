@@ -55,6 +55,7 @@
           <button
             type="button"
             class="net-action net-edit"
+            :class="{ 'touch-seen': touchSeen }"
             :title="listEditMode ? 'Done editing' : 'Edit the list'"
             :aria-label="listEditMode ? 'Done editing' : 'Edit the list'"
             :aria-pressed="listEditMode"
@@ -211,7 +212,12 @@
                     <EllipsisVerticalIcon />
                   </button>
                 </div>
-                <span v-if="listEditMode" class="drag-grip head-grip" aria-hidden="true"
+                <span
+                  v-if="listEditMode"
+                  class="drag-grip head-grip"
+                  aria-hidden="true"
+                  @click.stop
+                  @contextmenu.stop.prevent
                   ><GripVerticalIcon
                 /></span>
               </div>
@@ -321,7 +327,12 @@
                     <EllipsisVerticalIcon />
                   </button>
                 </div>
-                <span v-if="listEditMode" class="drag-grip head-grip" aria-hidden="true"
+                <span
+                  v-if="listEditMode"
+                  class="drag-grip head-grip"
+                  aria-hidden="true"
+                  @click.stop
+                  @contextmenu.stop.prevent
                   ><GripVerticalIcon
                 /></span>
               </div>
@@ -410,7 +421,7 @@ let leftAtScrollTop = 0;
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import draggable from 'vuedraggable';
-import { listEditMode, isTouchPress } from '../lib/listEditMode.js';
+import { listEditMode, isTouchPress, touchSeen } from '../lib/listEditMode.js';
 import BufferRow from './BufferRow.vue';
 import { useNetworksStore, type Network } from '../stores/networks.js';
 import { useBuffersStore, type Buffer } from '../stores/buffers.js';
@@ -452,8 +463,17 @@ const buffers = useBuffersStore();
 // finger starts no drag, and the press is left alone to scroll, tap or open
 // the menu (prevent-on-filter is off). In the mode a row drags by its grip;
 // the header lists name theirs in the template, with the mouse's handle.
-const dragFilter = (evt: Event): boolean => !listEditMode.value && isTouchPress(evt);
-const rowHandle = computed(() => (listEditMode.value ? '.row-grip' : undefined));
+const dragFilter = (evt: Event): boolean => {
+  if (!isTouchPress(evt)) return false;
+  // A finger has been at the list: the LURKER row shows the way into the mode
+  // from here on, whatever the browser says of its pointers.
+  touchSeen.value = true;
+  return !listEditMode.value;
+};
+// Empty outside the mode, not undefined: Sortable reads an undefined option as
+// a question and keeps the grip as the handle, and no mouse could drag a row
+// once the mode had been on.
+const rowHandle = computed(() => (listEditMode.value ? '.row-grip' : ''));
 // The mode is a moment of this list: a phone leaving the list screen ends it.
 onBeforeUnmount(() => {
   listEditMode.value = false;
@@ -1960,10 +1980,15 @@ onBeforeUnmount(() => {
   justify-content: center;
   min-width: 48px;
 }
-/* The way in from the LURKER row: only where there is a finger to need it. A
-   phone has it in the list bar's menu. */
+/* The way in from the LURKER row: only where there is a finger to need it,
+   which is a screen that says it has one, or any screen once a finger has
+   pressed the list (some touch screens report no coarse pointer). A phone has
+   it in the list bar's menu. */
 .system-net .net-edit {
   display: none;
+}
+.system-net .net-edit.touch-seen {
+  display: inline-flex;
 }
 @media (any-pointer: coarse) {
   .system-net .net-edit {

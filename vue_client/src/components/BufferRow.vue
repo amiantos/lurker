@@ -39,7 +39,14 @@
     >
       <EllipsisVerticalIcon />
     </button>
-    <span v-if="grip" class="drag-grip row-grip" aria-hidden="true"><GripVerticalIcon /></span>
+    <span
+      v-if="grip"
+      class="drag-grip row-grip"
+      aria-hidden="true"
+      @click.stop
+      @contextmenu.stop.prevent
+      ><GripVerticalIcon
+    /></span>
   </li>
 </template>
 

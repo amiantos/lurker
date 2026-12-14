@@ -171,6 +171,13 @@ describe('BufferList folding', () => {
       await wrapper!.find('.edit-bar button').trigger('click');
       expect(listEditMode.value).toBe(false);
       expect(attrs().handle).toBe('.net-head');
+      // Sortable keeps an option it is handed undefined for: every list is
+      // handed a handle, or none at all.
+      for (const d of wrapper!.findAllComponents({ name: 'draggable' })) {
+        expect(d.vm.$attrs.handle).not.toBeUndefined();
+      }
+      // The finger that pressed shows the way into the mode.
+      expect(wrapper!.find('.net-edit').classes()).toContain('touch-seen');
     });
 
     it('sends the new order, and keeps it while the answer is on its way', async () => {

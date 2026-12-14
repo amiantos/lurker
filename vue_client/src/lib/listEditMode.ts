@@ -17,6 +17,10 @@ import { ref } from 'vue';
 
 export const listEditMode = ref(false);
 
+// A finger has pressed the list on this page. Where the browser reports no
+// coarse pointer, this is what shows the way into the mode.
+export const touchSeen = ref(false);
+
 // A press that came from a finger. Sortable listens for pointer events where
 // it trusts them and touch events elsewhere (Safari).
 export function isTouchPress(evt: Event): boolean {
