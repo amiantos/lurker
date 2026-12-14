@@ -24,6 +24,7 @@ import { useFavoritesStore } from '../stores/favorites.js';
 import { useKeyboardShortcuts } from '../composables/useKeyboardShortcuts.js';
 import { socketSend } from '../composables/useSocket.js';
 import BufferList from './BufferList.vue';
+import { reorderMode } from '../lib/reorderMode.js';
 
 let wrapper: VueWrapper | null = null;
 
@@ -146,8 +147,30 @@ describe('BufferList folding', () => {
       const attrs = list().vm.$attrs as Record<string, unknown>;
       expect(attrs.handle).toBe('.net-head');
       expect(attrs.group).toEqual({ name: 'networks', pull: false, put: false });
-      // A touch has to rest on the header first: a swipe scrolls the list.
-      expect(attrs).toMatchObject({ delay: 200, 'delay-on-touch-only': true });
+    });
+
+    // #1658: a hold-to-drag fought with scrolling and with the long-press menu.
+    it('drags for a finger only in the reorder mode, and then by the grip', async () => {
+      const touch = { type: 'pointerdown', pointerType: 'touch' } as unknown as Event;
+      const mouse = { type: 'pointerdown', pointerType: 'mouse' } as unknown as Event;
+      const attrs = () => list().vm.$attrs as Record<string, unknown>;
+      const filter = () => attrs().filter as (evt: Event) => boolean;
+      expect(filter()(touch)).toBe(true);
+      expect(filter()(mouse)).toBe(false);
+      // The press is left to scroll, tap or open the menu.
+      expect(attrs()['prevent-on-filter']).toBe(false);
+      expect(wrapper!.find('.head-grip').exists()).toBe(false);
+      expect(wrapper!.find('.reorder-bar').exists()).toBe(false);
+
+      reorderMode.value = true;
+      await nextTick();
+      expect(filter()(touch)).toBe(false);
+      expect(attrs().handle).toBe('.head-grip');
+      expect(wrapper!.findAll('.net-head .head-grip').length).toBeGreaterThan(0);
+
+      await wrapper!.find('.reorder-bar button').trigger('click');
+      expect(reorderMode.value).toBe(false);
+      expect(attrs().handle).toBe('.net-head');
     });
 
     it('sends the new order, and keeps it while the answer is on its way', async () => {

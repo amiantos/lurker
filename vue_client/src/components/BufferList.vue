@@ -54,6 +54,17 @@
           </button>
           <button
             type="button"
+            class="net-action net-reorder"
+            :title="reorderMode ? 'Done reordering' : 'Reorder the list'"
+            :aria-label="reorderMode ? 'Done reordering' : 'Reorder the list'"
+            :aria-pressed="reorderMode"
+            @click.stop="reorderMode = !reorderMode"
+            @contextmenu.stop.prevent
+          >
+            <ArrowUpDownIcon />
+          </button>
+          <button
+            type="button"
             class="net-action net-settings"
             title="Settings"
             aria-label="Settings"
@@ -76,11 +87,17 @@
       </div>
     </div>
 
+    <!-- The reorder mode says it is on, and how to leave (#1658). -->
+    <div v-if="reorderMode" class="reorder-bar">
+      <span class="reorder-hint">Drag <GripVerticalIcon aria-hidden="true" /> to reorder</span>
+      <span class="btn-bar"><button type="button" @click="reorderMode = false">Done</button></span>
+    </div>
+
     <div class="buffer-list-scroll">
       <nav
         ref="scroller"
         class="buffer-list"
-        :class="{ 'unread-bold': unreadBold }"
+        :class="{ 'unread-bold': unreadBold, reordering: reorderMode }"
         @scroll="scheduleRecompute"
       >
         <!-- FRIENDS / FAVORITES: two kind-filtered views of the one global
@@ -122,9 +139,9 @@
             class="channels"
             :animation="120"
             ghost-class="drag-ghost"
-            :delay="200"
-            :delay-on-touch-only="true"
-            :touch-start-threshold="5"
+            :handle="rowHandle"
+            :filter="dragFilter"
+            :prevent-on-filter="false"
             @start="dragging = true"
             @end="onFavoriteDragEnd(section.rows)"
           >
@@ -134,6 +151,7 @@
                 :network-id="row.networkId"
                 cross-network
                 :hint="sectionHint(row)"
+                :grip="reorderMode && !section.collapsed"
               />
             </template>
           </draggable>
@@ -151,13 +169,12 @@
           item-key="id"
           tag="div"
           class="categories"
-          handle=".category-head"
+          :handle="reorderMode ? '.head-grip' : '.category-head'"
           :group="{ name: 'categories', pull: false, put: false }"
           :animation="120"
           ghost-class="drag-ghost"
-          :delay="200"
-          :delay-on-touch-only="true"
-          :touch-start-threshold="5"
+          :filter="dragFilter"
+          :prevent-on-filter="false"
           @start="dragging = true"
           @end="onCategoryDragEnd"
         >
@@ -170,6 +187,9 @@
                 @contextmenu.prevent="onCategoryContextMenu($event, cat)"
               >
                 <span class="name">{{ cat.name }}</span>
+                <span v-if="reorderMode" class="drag-grip head-grip" aria-hidden="true"
+                  ><GripVerticalIcon
+                /></span>
                 <div class="net-actions">
                   <button
                     type="button"
@@ -207,9 +227,9 @@
                 :disabled="cat.collapsed"
                 :animation="120"
                 ghost-class="drag-ghost"
-                :delay="200"
-                :delay-on-touch-only="true"
-                :touch-start-threshold="5"
+                :handle="rowHandle"
+                :filter="dragFilter"
+                :prevent-on-filter="false"
                 @start="dragging = true"
                 @end="onCategoryRowsDragEnd(cat)"
               >
@@ -219,6 +239,7 @@
                     :network-id="row.networkId"
                     cross-network
                     :hint="sectionHint(row)"
+                    :grip="reorderMode && !cat.collapsed"
                   />
                 </template>
               </draggable>
@@ -233,13 +254,12 @@
           item-key="id"
           tag="div"
           class="networks"
-          handle=".net-head"
+          :handle="reorderMode ? '.head-grip' : '.net-head'"
           :group="{ name: 'networks', pull: false, put: false }"
           :animation="120"
           ghost-class="drag-ghost"
-          :delay="200"
-          :delay-on-touch-only="true"
-          :touch-start-threshold="5"
+          :filter="dragFilter"
+          :prevent-on-filter="false"
           @start="onNetworkDragStart"
           @end="onNetworkDragEnd"
         >
@@ -264,6 +284,9 @@
                 <span v-if="netHeadCount(net.id) > 0" class="badge">{{
                   unreadLabel(netHeadCount(net.id))
                 }}</span>
+                <span v-if="reorderMode" class="drag-grip head-grip" aria-hidden="true"
+                  ><GripVerticalIcon
+                /></span>
                 <div class="net-actions">
                   <button
                     type="button"
@@ -303,12 +326,9 @@
                 </div>
               </div>
 
-              <!-- Touch delay (200ms, touch-only) so a quick swipe over the pinned
-                 section scrolls the channel list instead of starting a reorder.
-                 Press-and-hold still initiates drag — the iOS/Discord/Slack
-                 reorder convention. touchStartThreshold cancels the pending drag
-                 if the finger moves more than 5px during the delay, so scroll
-                 intent is recognised early. Desktop mouse drag stays instant. -->
+              <!-- A finger drags a row only in the reorder mode, by its grip
+                 (lib/reorderMode): a swipe over the pinned section scrolls the
+                 list, and a hold opens the menu. A mouse drags at once. -->
               <draggable
                 v-if="isNetOpen(net.id) && (pinnedBufsByNet[net.id] || []).length"
                 :list="pinnedBufsByNet[net.id]"
@@ -317,14 +337,14 @@
                 class="channels pinned"
                 :animation="120"
                 ghost-class="drag-ghost"
-                :delay="200"
-                :delay-on-touch-only="true"
-                :touch-start-threshold="5"
+                :handle="rowHandle"
+                :filter="dragFilter"
+                :prevent-on-filter="false"
                 @start="dragging = true"
                 @end="onPinDragEnd(net.id)"
               >
                 <template #item="{ element: buf }">
-                  <BufferRow :buf="buf" :network-id="net.id" />
+                  <BufferRow :buf="buf" :network-id="net.id" :grip="reorderMode" />
                 </template>
               </draggable>
 
@@ -390,6 +410,7 @@ let leftAtScrollTop = 0;
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import draggable from 'vuedraggable';
+import { reorderMode, isTouchPress } from '../lib/reorderMode.js';
 import BufferRow from './BufferRow.vue';
 import { useNetworksStore, type Network } from '../stores/networks.js';
 import { useBuffersStore, type Buffer } from '../stores/buffers.js';
@@ -412,10 +433,12 @@ import { bufferSortKey } from '../utils/bufferOrder.js';
 import { closedNetworkRows, listedWhenFolded } from '../utils/networkFold.js';
 import { hidesMutedRow } from '../utils/mutedRows.js';
 import {
+  ArrowUpDownIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   ChevronsLeftIcon,
   EllipsisVerticalIcon,
+  GripVerticalIcon,
   PencilLineIcon,
   PlusIcon,
   SettingsIcon,
@@ -425,6 +448,17 @@ import {
 
 const networks = useNetworksStore();
 const buffers = useBuffersStore();
+
+// What Sortable is told about a press (#1658). Outside the reorder mode a
+// finger starts no drag, and the press is left alone to scroll, tap or open
+// the menu (prevent-on-filter is off). In the mode a row drags by its grip;
+// the header lists name theirs in the template, with the mouse's handle.
+const dragFilter = (evt: Event): boolean => !reorderMode.value && isTouchPress(evt);
+const rowHandle = computed(() => (reorderMode.value ? '.row-grip' : undefined));
+// The mode is a moment of this list: a phone leaving the list screen ends it.
+onBeforeUnmount(() => {
+  reorderMode.value = false;
+});
 const pins = usePinsStore();
 const favorites = useFavoritesStore();
 const categories = useCategoriesStore();
@@ -1877,6 +1911,52 @@ onBeforeUnmount(() => {
 @media (max-width: 768px) {
   .channels :deep(.row-actions) {
     display: none;
+  }
+}
+
+/* The reorder mode (#1658). A grip at the end of everything that drags, in the
+   row's flow, wide enough for a thumb, and the buttons that sat there put
+   away. touch-action: a finger on the grip drags the row and does not scroll
+   the list. */
+.reorder-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-5);
+  border-bottom: 1px solid var(--border);
+  color: var(--buffer-muted);
+}
+.reorder-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.buffer-list :deep(.drag-grip) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  align-self: stretch;
+  min-width: 48px;
+  margin-inline-start: auto;
+  margin-inline-end: calc(-1 * var(--space-5));
+  color: var(--buffer-muted);
+  cursor: grab;
+  touch-action: none;
+}
+.buffer-list.reordering :deep(.row-actions),
+.buffer-list.reordering .net:not(.system-net) .net-actions {
+  display: none;
+}
+/* The way in from the LURKER row: only where there is a finger to need it. A
+   phone has it in the list bar's menu. */
+.system-net .net-reorder {
+  display: none;
+}
+@media (any-pointer: coarse) {
+  .system-net .net-reorder {
+    display: inline-flex;
   }
 }
 

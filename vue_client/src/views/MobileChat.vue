@@ -241,6 +241,7 @@ import type { BufferLike } from '../composables/useBufferActions.js';
 import { useNetworksStore } from '../stores/networks.js';
 import { useSocket } from '../composables/useSocket.js';
 import ConnectionBanner from '../components/ConnectionBanner.vue';
+import { reorderMode } from '../lib/reorderMode.js';
 import { useChatBootstrap } from '../composables/useChatBootstrap.js';
 import { pushBuffer } from '../composables/useBufferRoute.js';
 import { useActiveBuffer } from '../composables/useActiveBuffer.js';
@@ -466,6 +467,7 @@ function openListMenu() {
       shares: () => (auth.canUpload ? (showUploads.value = true) : limits.open()),
       dcc: () => dcc.open(),
       addNetwork: openAddNetwork,
+      reorder: () => (reorderMode.value = true),
       admin: () => void router.push('/admin'),
     },
   );
