@@ -122,7 +122,7 @@
             class="channels"
             :animation="120"
             ghost-class="drag-ghost"
-            :delay="200"
+            :delay="DRAG_HOLD_MS"
             :delay-on-touch-only="true"
             :touch-start-threshold="5"
             @start="dragging = true"
@@ -155,7 +155,7 @@
           :group="{ name: 'categories', pull: false, put: false }"
           :animation="120"
           ghost-class="drag-ghost"
-          :delay="200"
+          :delay="DRAG_HOLD_MS"
           :delay-on-touch-only="true"
           :touch-start-threshold="5"
           @start="dragging = true"
@@ -207,7 +207,7 @@
                 :disabled="cat.collapsed"
                 :animation="120"
                 ghost-class="drag-ghost"
-                :delay="200"
+                :delay="DRAG_HOLD_MS"
                 :delay-on-touch-only="true"
                 :touch-start-threshold="5"
                 @start="dragging = true"
@@ -237,7 +237,7 @@
           :group="{ name: 'networks', pull: false, put: false }"
           :animation="120"
           ghost-class="drag-ghost"
-          :delay="200"
+          :delay="DRAG_HOLD_MS"
           :delay-on-touch-only="true"
           :touch-start-threshold="5"
           @start="onNetworkDragStart"
@@ -303,7 +303,7 @@
                 </div>
               </div>
 
-              <!-- Touch delay (200ms, touch-only) so a quick swipe over the pinned
+              <!-- Touch delay (DRAG_HOLD_MS, touch-only) so a swipe over the pinned
                  section scrolls the channel list instead of starting a reorder.
                  Press-and-hold still initiates drag — the iOS/Discord/Slack
                  reorder convention. touchStartThreshold cancels the pending drag
@@ -317,7 +317,7 @@
                 class="channels pinned"
                 :animation="120"
                 ghost-class="drag-ghost"
-                :delay="200"
+                :delay="DRAG_HOLD_MS"
                 :delay-on-touch-only="true"
                 :touch-start-threshold="5"
                 @start="dragging = true"
@@ -422,6 +422,11 @@ import {
   ShieldCogIcon,
   TrashIcon,
 } from '@lucide/vue';
+
+// How long a finger rests on a row before a reorder starts (#1658). The usual
+// long-press: at 200 a thumb that paused before scrolling picked the row up.
+// Touch only; a mouse drags at once.
+const DRAG_HOLD_MS = 500;
 
 const networks = useNetworksStore();
 const buffers = useBuffersStore();

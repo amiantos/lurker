@@ -147,7 +147,7 @@ describe('BufferList folding', () => {
       expect(attrs.handle).toBe('.net-head');
       expect(attrs.group).toEqual({ name: 'networks', pull: false, put: false });
       // A touch has to rest on the header first: a swipe scrolls the list.
-      expect(attrs).toMatchObject({ delay: 200, 'delay-on-touch-only': true });
+      expect(attrs).toMatchObject({ delay: 500, 'delay-on-touch-only': true });
     });
 
     it('sends the new order, and keeps it while the answer is on its way', async () => {
