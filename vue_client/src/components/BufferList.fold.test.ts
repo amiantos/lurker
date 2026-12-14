@@ -24,7 +24,7 @@ import { useFavoritesStore } from '../stores/favorites.js';
 import { useKeyboardShortcuts } from '../composables/useKeyboardShortcuts.js';
 import { socketSend } from '../composables/useSocket.js';
 import BufferList from './BufferList.vue';
-import { reorderMode } from '../lib/reorderMode.js';
+import { listEditMode } from '../lib/listEditMode.js';
 
 let wrapper: VueWrapper | null = null;
 
@@ -150,7 +150,7 @@ describe('BufferList folding', () => {
     });
 
     // #1658: a hold-to-drag fought with scrolling and with the long-press menu.
-    it('drags for a finger only in the reorder mode, and then by the grip', async () => {
+    it('drags for a finger only in the edit mode, and then by the grip', async () => {
       const touch = { type: 'pointerdown', pointerType: 'touch' } as unknown as Event;
       const mouse = { type: 'pointerdown', pointerType: 'mouse' } as unknown as Event;
       const attrs = () => list().vm.$attrs as Record<string, unknown>;
@@ -160,16 +160,16 @@ describe('BufferList folding', () => {
       // The press is left to scroll, tap or open the menu.
       expect(attrs()['prevent-on-filter']).toBe(false);
       expect(wrapper!.find('.head-grip').exists()).toBe(false);
-      expect(wrapper!.find('.reorder-bar').exists()).toBe(false);
+      expect(wrapper!.find('.edit-bar').exists()).toBe(false);
 
-      reorderMode.value = true;
+      listEditMode.value = true;
       await nextTick();
       expect(filter()(touch)).toBe(false);
       expect(attrs().handle).toBe('.head-grip');
       expect(wrapper!.findAll('.net-head .head-grip').length).toBeGreaterThan(0);
 
-      await wrapper!.find('.reorder-bar button').trigger('click');
-      expect(reorderMode.value).toBe(false);
+      await wrapper!.find('.edit-bar button').trigger('click');
+      expect(listEditMode.value).toBe(false);
       expect(attrs().handle).toBe('.net-head');
     });
 

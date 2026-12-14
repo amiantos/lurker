@@ -7,7 +7,7 @@
 // These are the folded ones, as the menu's rows. A fixed split, not a measured
 // one, so the bar is the same on every phone and for every account.
 
-import { ArchiveIcon, ArrowUpDownIcon, PlusIcon, ShareIcon, ShieldCogIcon } from '@lucide/vue';
+import { ArchiveIcon, PencilLineIcon, PlusIcon, ShareIcon, ShieldCogIcon } from '@lucide/vue';
 import type { ContextMenuItem } from '../composables/useContextMenu.js';
 
 export interface ListBarMenuState {
@@ -24,7 +24,7 @@ export interface ListBarMenuActions {
   shares: () => void;
   dcc: () => void;
   addNetwork: () => void;
-  reorder: () => void;
+  editList: () => void;
   admin: () => void;
 }
 
@@ -52,8 +52,9 @@ export function listBarMenuItems(
     });
   }
   items.push({ label: 'Add network', icon: PlusIcon, onClick: actions.addNetwork });
-  // The list's reorder mode (#1658): a finger drags nothing outside it.
-  items.push({ label: 'Reorder', icon: ArrowUpDownIcon, onClick: actions.reorder });
+  // The list's edit mode (#1658): a finger drags nothing outside it, and a
+  // category's menu is there.
+  items.push({ label: 'Edit list', icon: PencilLineIcon, onClick: actions.editList });
   if (state.admin) {
     items.push({ label: 'Admin panel', icon: ShieldCogIcon, onClick: actions.admin });
   }

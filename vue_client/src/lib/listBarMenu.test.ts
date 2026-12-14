@@ -8,7 +8,7 @@ const actions = (): ListBarMenuActions => ({
   shares: vi.fn<() => void>(),
   dcc: vi.fn<() => void>(),
   addNetwork: vi.fn<() => void>(),
-  reorder: vi.fn<() => void>(),
+  editList: vi.fn<() => void>(),
   admin: vi.fn<() => void>(),
 });
 const labels = (state: Parameters<typeof listBarMenuItems>[0]) =>
@@ -19,7 +19,7 @@ describe('the buffer-list bar menu (#1484)', () => {
     expect(labels({ dcc: false, dccPending: 0, admin: false })).toEqual([
       'Shares',
       'Add network',
-      'Reorder',
+      'Edit list',
     ]);
   });
 
@@ -28,7 +28,7 @@ describe('the buffer-list bar menu (#1484)', () => {
       'Shares',
       'DCC',
       'Add network',
-      'Reorder',
+      'Edit list',
       'Admin panel',
     ]);
   });

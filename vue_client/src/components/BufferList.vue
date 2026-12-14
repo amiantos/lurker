@@ -54,14 +54,14 @@
           </button>
           <button
             type="button"
-            class="net-action net-reorder"
-            :title="reorderMode ? 'Done reordering' : 'Reorder the list'"
-            :aria-label="reorderMode ? 'Done reordering' : 'Reorder the list'"
-            :aria-pressed="reorderMode"
-            @click.stop="reorderMode = !reorderMode"
+            class="net-action net-edit"
+            :title="listEditMode ? 'Done editing' : 'Edit the list'"
+            :aria-label="listEditMode ? 'Done editing' : 'Edit the list'"
+            :aria-pressed="listEditMode"
+            @click.stop="listEditMode = !listEditMode"
             @contextmenu.stop.prevent
           >
-            <ArrowUpDownIcon />
+            <PencilLineIcon />
           </button>
           <button
             type="button"
@@ -87,17 +87,17 @@
       </div>
     </div>
 
-    <!-- The reorder mode says it is on, and how to leave (#1658). -->
-    <div v-if="reorderMode" class="reorder-bar">
-      <span class="reorder-hint">Drag <GripVerticalIcon aria-hidden="true" /> to reorder</span>
-      <span class="btn-bar"><button type="button" @click="reorderMode = false">Done</button></span>
+    <!-- The edit mode says it is on, and how to leave (#1658). -->
+    <div v-if="listEditMode" class="edit-bar">
+      <span class="edit-hint">Drag <GripVerticalIcon aria-hidden="true" /> to reorder</span>
+      <span class="btn-bar"><button type="button" @click="listEditMode = false">Done</button></span>
     </div>
 
     <div class="buffer-list-scroll">
       <nav
         ref="scroller"
         class="buffer-list"
-        :class="{ 'unread-bold': unreadBold, reordering: reorderMode }"
+        :class="{ 'unread-bold': unreadBold, editing: listEditMode }"
         @scroll="scheduleRecompute"
       >
         <!-- FRIENDS / FAVORITES: two kind-filtered views of the one global
@@ -151,7 +151,7 @@
                 :network-id="row.networkId"
                 cross-network
                 :hint="sectionHint(row)"
-                :grip="reorderMode && !section.collapsed"
+                :grip="listEditMode && !section.collapsed"
               />
             </template>
           </draggable>
@@ -169,7 +169,7 @@
           item-key="id"
           tag="div"
           class="categories"
-          :handle="reorderMode ? '.head-grip' : '.category-head'"
+          :handle="listEditMode ? '.head-grip' : '.category-head'"
           :group="{ name: 'categories', pull: false, put: false }"
           :animation="120"
           ghost-class="drag-ghost"
@@ -187,9 +187,6 @@
                 @contextmenu.prevent="onCategoryContextMenu($event, cat)"
               >
                 <span class="name">{{ cat.name }}</span>
-                <span v-if="reorderMode" class="drag-grip head-grip" aria-hidden="true"
-                  ><GripVerticalIcon
-                /></span>
                 <div class="net-actions">
                   <button
                     type="button"
@@ -214,6 +211,9 @@
                     <EllipsisVerticalIcon />
                   </button>
                 </div>
+                <span v-if="listEditMode" class="drag-grip head-grip" aria-hidden="true"
+                  ><GripVerticalIcon
+                /></span>
               </div>
               <!-- One list for both states: folded, it holds only the rows a
                    folded category lists, and does not drag. -->
@@ -239,7 +239,7 @@
                     :network-id="row.networkId"
                     cross-network
                     :hint="sectionHint(row)"
-                    :grip="reorderMode && !cat.collapsed"
+                    :grip="listEditMode && !cat.collapsed"
                   />
                 </template>
               </draggable>
@@ -254,7 +254,7 @@
           item-key="id"
           tag="div"
           class="networks"
-          :handle="reorderMode ? '.head-grip' : '.net-head'"
+          :handle="listEditMode ? '.head-grip' : '.net-head'"
           :group="{ name: 'networks', pull: false, put: false }"
           :animation="120"
           ghost-class="drag-ghost"
@@ -284,9 +284,6 @@
                 <span v-if="netHeadCount(net.id) > 0" class="badge">{{
                   unreadLabel(netHeadCount(net.id))
                 }}</span>
-                <span v-if="reorderMode" class="drag-grip head-grip" aria-hidden="true"
-                  ><GripVerticalIcon
-                /></span>
                 <div class="net-actions">
                   <button
                     type="button"
@@ -324,10 +321,13 @@
                     <EllipsisVerticalIcon />
                   </button>
                 </div>
+                <span v-if="listEditMode" class="drag-grip head-grip" aria-hidden="true"
+                  ><GripVerticalIcon
+                /></span>
               </div>
 
-              <!-- A finger drags a row only in the reorder mode, by its grip
-                 (lib/reorderMode): a swipe over the pinned section scrolls the
+              <!-- A finger drags a row only in the list's edit mode, by its grip
+                 (lib/listEditMode): a swipe over the pinned section scrolls the
                  list, and a hold opens the menu. A mouse drags at once. -->
               <draggable
                 v-if="isNetOpen(net.id) && (pinnedBufsByNet[net.id] || []).length"
@@ -344,7 +344,7 @@
                 @end="onPinDragEnd(net.id)"
               >
                 <template #item="{ element: buf }">
-                  <BufferRow :buf="buf" :network-id="net.id" :grip="reorderMode" />
+                  <BufferRow :buf="buf" :network-id="net.id" :grip="listEditMode" />
                 </template>
               </draggable>
 
@@ -410,7 +410,7 @@ let leftAtScrollTop = 0;
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import draggable from 'vuedraggable';
-import { reorderMode, isTouchPress } from '../lib/reorderMode.js';
+import { listEditMode, isTouchPress } from '../lib/listEditMode.js';
 import BufferRow from './BufferRow.vue';
 import { useNetworksStore, type Network } from '../stores/networks.js';
 import { useBuffersStore, type Buffer } from '../stores/buffers.js';
@@ -433,7 +433,6 @@ import { bufferSortKey } from '../utils/bufferOrder.js';
 import { closedNetworkRows, listedWhenFolded } from '../utils/networkFold.js';
 import { hidesMutedRow } from '../utils/mutedRows.js';
 import {
-  ArrowUpDownIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   ChevronsLeftIcon,
@@ -449,15 +448,15 @@ import {
 const networks = useNetworksStore();
 const buffers = useBuffersStore();
 
-// What Sortable is told about a press (#1658). Outside the reorder mode a
+// What Sortable is told about a press (#1658). Outside the edit mode a
 // finger starts no drag, and the press is left alone to scroll, tap or open
 // the menu (prevent-on-filter is off). In the mode a row drags by its grip;
 // the header lists name theirs in the template, with the mouse's handle.
-const dragFilter = (evt: Event): boolean => !reorderMode.value && isTouchPress(evt);
-const rowHandle = computed(() => (reorderMode.value ? '.row-grip' : undefined));
+const dragFilter = (evt: Event): boolean => !listEditMode.value && isTouchPress(evt);
+const rowHandle = computed(() => (listEditMode.value ? '.row-grip' : undefined));
 // The mode is a moment of this list: a phone leaving the list screen ends it.
 onBeforeUnmount(() => {
-  reorderMode.value = false;
+  listEditMode.value = false;
 });
 const pins = usePinsStore();
 const favorites = useFavoritesStore();
@@ -1514,24 +1513,16 @@ onBeforeUnmount(() => {
 }
 /* FRIENDS/FAVORITES section labels are headings, not buttons — no server
    buffer behind them to open. */
-/* A custom category's header (#1531) is a button: a click folds it. On a
-   phone it keeps its menu button beside the chevron, where a network's is
-   put away: iOS gives no long-press menu, and this is the only way to its
-   Rename and Delete there. */
+/* A custom category's header (#1531) is a button: a click folds it. A phone
+   puts its menu button away as it does a network's, and shows it in the
+   list's edit mode (#1658): iOS gives no long-press menu, and that is the
+   way to its Rename and Delete there. */
 /* Any touch screen, a tablet in the desktop layout included: nothing there
    hovers or selects a category's header to reveal its buttons. */
 @media (hover: none) {
   .category-head .net-actions {
     opacity: 1;
     pointer-events: auto;
-  }
-}
-@media (max-width: 768px) {
-  .net:not(.system-net) .category-head .net-action.category-menu {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 48px;
   }
 }
 /* Cross-network disambiguation on section rows: rides INSIDE the label, right
@@ -1914,11 +1905,11 @@ onBeforeUnmount(() => {
   }
 }
 
-/* The reorder mode (#1658). A grip at the end of everything that drags, in the
+/* The edit mode (#1658). A grip at the end of everything that drags, in the
    row's flow, wide enough for a thumb, and the buttons that sat there put
    away. touch-action: a finger on the grip drags the row and does not scroll
    the list. */
-.reorder-bar {
+.edit-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1927,7 +1918,7 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid var(--border);
   color: var(--buffer-muted);
 }
-.reorder-hint {
+.edit-hint {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
@@ -1945,17 +1936,37 @@ onBeforeUnmount(() => {
   cursor: grab;
   touch-action: none;
 }
-.buffer-list.reordering :deep(.row-actions),
-.buffer-list.reordering .net:not(.system-net) .net-actions {
+/* What sat at the end steps aside for the grip: a row's kebab, a header's
+   fold and add. A category's menu stays, before the grip, on every screen: it
+   is the one way to Rename and Delete where there is no long press, and a
+   phone shows it nowhere else. */
+.buffer-list.editing :deep(.row-actions),
+.buffer-list.editing .net:not(.system-net) .net-action:not(.category-menu) {
   display: none;
+}
+.buffer-list.editing .net:not(.system-net) .net-actions {
+  position: static;
+  transform: none;
+  margin: 0;
+}
+.buffer-list.editing .net:not(.system-net) .category-head .net-actions {
+  opacity: 1;
+  pointer-events: auto;
+  align-self: stretch;
+}
+.buffer-list.editing .net:not(.system-net) .category-head .net-action.category-menu {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 48px;
 }
 /* The way in from the LURKER row: only where there is a finger to need it. A
    phone has it in the list bar's menu. */
-.system-net .net-reorder {
+.system-net .net-edit {
   display: none;
 }
 @media (any-pointer: coarse) {
-  .system-net .net-reorder {
+  .system-net .net-edit {
     display: inline-flex;
   }
 }

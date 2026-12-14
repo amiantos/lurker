@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { describe, expect, it } from 'vitest';
-import { isTouchPress } from './reorderMode.js';
+import { isTouchPress } from './listEditMode.js';
 
 const press = (type: string, pointerType?: string) => ({ type, pointerType }) as unknown as Event;
 

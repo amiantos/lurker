@@ -71,7 +71,7 @@ const props = defineProps<{
   // And the network's short form, printed after the label when two rows
   // there share a name. Empty for none.
   hint?: string;
-  // The list is in its reorder mode and this row is one that drags: it shows
+  // The list is in its edit mode and this row is one that drags: it shows
   // the grip a finger drags it by.
   grip?: boolean;
 }>();
