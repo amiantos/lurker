@@ -200,6 +200,15 @@ describe('parseRelayMessage — a relayed /me spelled out in a message (#1684)',
     });
   });
 
+  it('never overrules a custom template that fits', () => {
+    expect(
+      parseRelayMessage('* [Discord] alice: hello there', '* [{source}] {nick}: {message}'),
+    ).toEqual({ source: 'Discord', nick: 'alice', text: 'hello there' });
+    expect(
+      parseRelayMessage('[mc] * Steve » hello world', '[{source}] * {nick} » {message}'),
+    ).toEqual({ source: 'mc', nick: 'Steve', text: 'hello world' });
+  });
+
   it('leaves speech that only mentions a star as speech', () => {
     expect(parseRelayMessage('[rizon] <alice> * bob waves')).toEqual({
       source: 'rizon',

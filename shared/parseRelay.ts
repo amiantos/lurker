@@ -155,11 +155,12 @@ export function parseRelayMessage(
   const stripped = stripFormatting(body);
   const custom = (customPattern || '').trim();
   const speech = custom ? [custom] : DEFAULT_RELAY_TEMPLATES;
-  // Every format is tried and the shortest envelope wins, the earlier format on
-  // a tie. `{source}` may hold a `]`, so a longer line can fit a format by
-  // stretching it: `[rizon] * bot [discord] <alice> hi` fits the bracketed
-  // speech form with everything up to `discord` as its source. The format
-  // that ends its envelope first is the one the bot wrote.
+  // Among the built-in formats every one is tried and the shortest envelope
+  // wins, the earlier format on a tie. `{source}` may hold a `]`, so a longer
+  // line can fit a format by stretching it: `[rizon] * bot [discord] <alice>
+  // hi` fits the bracketed speech form with everything up to `discord` as its
+  // source. The format that ends its envelope first is the one the bot wrote.
+  // A bot's own template is the user's word: where it fits, it is the answer.
   let best: RelayParse | null = null;
   let bestStart = Infinity;
   for (const template of [...speech, ...DEFAULT_RELAY_ACTION_TEMPLATES]) {
@@ -194,10 +195,12 @@ export function parseRelayMessage(
         span[1] === stripped.length ? body.length : rawIndexForVisibleOffset(body, span[1]);
       displayText = body.slice(rawIndexForVisibleOffset(body, span[0]), end);
     }
+    const parsed: RelayParse = { source, nick, text: displayText };
+    if (template === custom) return parsed;
     const start = span?.[0] ?? Infinity;
     if (best && start >= bestStart) continue;
-    best = { source, nick, text: displayText };
-    if (!speech.includes(template)) best.action = true;
+    if (!speech.includes(template)) parsed.action = true;
+    best = parsed;
     bestStart = start;
   }
   return best;

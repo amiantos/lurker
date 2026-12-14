@@ -308,7 +308,7 @@ describe('one buffer', () => {
       // The bot deleted it for frank: named by who sent it, so "by" no one.
       '[2026-12-09 18:04:05] <frank> message deleted',
       '[2026-12-09 18:04:05] <carol> <erin> quoting, not relaying',
-      '[2026-12-09 18:04:05] * [Discord] erin waves',
+      '[2026-12-09 18:04:05] * erin [Discord] waves',
       '[2026-12-09 18:04:05] * frank shrugs',
       '[2026-12-09 18:04:05] * bridge reconnects',
     ]);

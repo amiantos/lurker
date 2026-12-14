@@ -51,7 +51,11 @@ describe('MessageList: a relayed /me', () => {
       line(4, 'bridge', 'reconnects', 'action'),
       line(5, 'bridge', '[rizon] <alice> * not an action'),
     ] as never;
-    b.members = [{ nick: 'bridge', modes: [], away: false }] as never;
+    // A local carol@oftc is nobody the bridge spoke for.
+    b.members = [
+      { nick: 'bridge', modes: [], away: false },
+      { nick: 'carol@oftc', modes: ['o'], away: false },
+    ] as never;
     b.joined = true;
     b.hasMoreOlder = false;
     b.lastReadId = 999;
@@ -73,12 +77,23 @@ describe('MessageList: a relayed /me', () => {
   };
 
   it('draws a spelled-out /me as the speaker’s action', () => {
-    expect(row(1)).toEqual({ prefix: '*', source: '[rizon]', body: '[rizon]alice waves' });
+    // The speaker, then where they are from: `alice [rizon] waves`.
+    expect(row(1)).toEqual({ prefix: '*', source: '[rizon]', body: 'alice [rizon]waves' });
     expect(row(3)).toEqual({ prefix: '*', source: null, body: 'carol@oftc nods' });
   });
 
   it('draws a real action with the envelope inside as the speaker’s', () => {
-    expect(row(2)).toEqual({ prefix: '*', source: '[discord]', body: '[discord]bob shrugs' });
+    expect(row(2)).toEqual({ prefix: '*', source: '[discord]', body: 'bob [discord]shrugs' });
+  });
+
+  // The name is the relay's, not a channel member's: drawn as a relayed
+  // speaker's is, with the relay's own menu behind it.
+  it('draws the speaker as a relayed name, apart from the words', () => {
+    const el = wrapper!.find('[data-msg-id="3"]').element;
+    const name = el.querySelector('.body .nick-ref');
+    expect(name?.textContent).toBe('carol@oftc');
+    // The local carol@oftc holds op; the relayed one shows no rank.
+    expect(name?.querySelector('.mode-glyph')).toBeNull();
   });
 
   it('leaves the bot’s own action, and speech that opens with a star, as they are', () => {
