@@ -148,6 +148,14 @@ describe('parseRelayMessage — whitespace ahead of the envelope (#1694)', () =>
     expect(parsed).toEqual({ source: 'Web', nick: 'alice', text: '\x02bold\x02' });
   });
 
+  it('keeps the leading spaces of a message the template opens with', () => {
+    expect(parseRelayMessage('   indented art -- alice', '{message} -- {nick}')).toEqual({
+      source: null,
+      nick: 'alice',
+      text: '   indented art',
+    });
+  });
+
   it('still leaves a space-led line with no envelope alone', () => {
     expect(parseRelayMessage('     <-- holding this space', template)).toBeNull();
     expect(parseRelayMessage('     <-- holding this space')).toBeNull();

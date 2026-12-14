@@ -102,9 +102,10 @@ export function compileRelayTemplate(template: string): Compiled | null {
   try {
     // Whitespace ahead of the envelope is skipped (#1694): a bot that opens its
     // lines with a space still matches, and a stored template is trimmed, so no
-    // template could spell that space out. The message's own spacing sits after
-    // the envelope, inside `{message}`, and is kept.
-    compiled = { re: new RegExp(`^\\s*${out}$`), slots };
+    // template could spell that space out. Not when the template opens with
+    // `{message}`: there the leading spaces are the message's own, and kept.
+    const lead = template.startsWith('{message}') ? '' : '\\s*';
+    compiled = { re: new RegExp(`^${lead}${out}$`), slots };
   } catch {
     compiled = null;
   }
