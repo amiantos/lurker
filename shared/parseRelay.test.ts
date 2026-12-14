@@ -224,6 +224,19 @@ describe('parseRelayMessage — mIRC formatting', () => {
     });
   });
 
+  it('recovers the message when the template has text after it', () => {
+    expect(parseRelayMessage('<alice> hello!', '<{nick}> {message}!')?.text).toBe('hello');
+    expect(parseRelayMessage('<alice> "\x02hi\x02 there"', '<{nick}> "{message}"')?.text).toBe(
+      '\x02hi\x02 there',
+    );
+  });
+
+  it("keeps the formatting of a message that isn't last in the template", () => {
+    expect(parseRelayMessage('\x02loud\x02 words -- alice', '{message} -- {nick}')?.text).toBe(
+      '\x02loud\x02 words',
+    );
+  });
+
   it('preserves message colour codes after the envelope', () => {
     const raw = '<\x0307relaybot\x03> \x0304red\x03 and \x0309green\x03';
     expect(parseRelayMessage(raw)).toEqual({

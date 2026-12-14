@@ -112,7 +112,7 @@ export function compileRelayTemplate(template: string): Compiled | null {
     // template could spell that space out. Not when the template opens with
     // `{message}`: there the leading spaces are the message's own, and kept.
     const lead = template.startsWith('{message}') ? '' : '\\s*';
-    compiled = { re: new RegExp(`^${lead}${out}$`), slots };
+    compiled = { re: new RegExp(`^${lead}${out}$`, 'd'), slots };
   } catch {
     compiled = null;
   }
@@ -148,25 +148,29 @@ export function parseRelayMessage(
     let source: string | null = null;
     let nick = '';
     let text = '';
+    let span: [number, number] | undefined;
     compiled.slots.forEach((slot, i) => {
       const value = match[i + 1] ?? '';
       if (slot === 'source') source = value;
       else if (slot === 'nick') nick = value;
-      else text = value;
+      else {
+        text = value;
+        span = match.indices?.[i + 1];
+      }
     });
     // Drop any channel-membership prefix the bot carried into the nick, so the
     // speaker reads as `FAST`, not `+FAST` — and so Reply/Copy target the real
     // nick.
     nick = nick.replace(MEMBER_PREFIX_RE, '');
     if (!nick) continue;
-    // Recover the message's original formatting. {message} is the trailing group
-    // in every sane template, so its stripped form is a suffix of `stripped` —
-    // map that suffix's start back into the raw body and slice. (A custom
-    // template that puts {message} elsewhere falls back to the plain text.)
+    // Recover the message's original formatting: map where {message} matched in
+    // the stripped text back onto the raw body and slice. A message that runs
+    // to the end of the line takes the rest of the body, closing codes and all.
     let displayText = text;
-    if (compiled.slots[compiled.slots.length - 1] === 'message') {
-      const rawStart = rawIndexForVisibleOffset(body, stripped.length - text.length);
-      displayText = body.slice(rawStart);
+    if (span) {
+      const end =
+        span[1] === stripped.length ? body.length : rawIndexForVisibleOffset(body, span[1]);
+      displayText = body.slice(rawIndexForVisibleOffset(body, span[0]), end);
     }
     return { source, nick, text: displayText };
   }

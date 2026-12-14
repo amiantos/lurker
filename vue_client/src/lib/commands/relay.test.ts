@@ -173,6 +173,19 @@ describe('parseRelayCommand', () => {
     expect(parseRelayCommand('remove')).toMatchObject({ kind: 'error' });
   });
 
+  it('errors on a pattern the matcher would refuse', () => {
+    expect(parseRelayCommand('add bot hello there')).toMatchObject({ kind: 'error' });
+    expect(parseRelayCommand('add bot <{nick}> says')).toMatchObject({ kind: 'error' });
+    expect(parseRelayCommand('add bot {source}{source} <{nick}> {message}')).toMatchObject({
+      kind: 'error',
+    });
+    expect(parseRelayCommand('add bot [ {source} ] ({nick}): {message}')).toMatchObject({
+      kind: 'add',
+      pattern: '[ {source} ] ({nick}): {message}',
+    });
+    expect(parseRelayCommand('add bot')).toMatchObject({ kind: 'add', pattern: '' });
+  });
+
   it('errors on an unknown subcommand', () => {
     const out = parseRelayCommand('frobnicate bot');
     expect(out.kind).toBe('error');
