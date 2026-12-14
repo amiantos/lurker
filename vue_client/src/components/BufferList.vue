@@ -140,7 +140,6 @@
             class="channels"
             :animation="120"
             ghost-class="drag-ghost"
-            :handle="rowHandle"
             :filter="dragFilter"
             :prevent-on-filter="false"
             @start="dragging = true"
@@ -170,7 +169,7 @@
           item-key="id"
           tag="div"
           class="categories"
-          :handle="listEditMode ? '.head-grip' : '.category-head'"
+          handle=".category-head"
           :group="{ name: 'categories', pull: false, put: false }"
           :animation="120"
           ghost-class="drag-ghost"
@@ -233,7 +232,6 @@
                 :disabled="cat.collapsed"
                 :animation="120"
                 ghost-class="drag-ghost"
-                :handle="rowHandle"
                 :filter="dragFilter"
                 :prevent-on-filter="false"
                 @start="dragging = true"
@@ -260,7 +258,7 @@
           item-key="id"
           tag="div"
           class="networks"
-          :handle="listEditMode ? '.head-grip' : '.net-head'"
+          handle=".net-head"
           :group="{ name: 'networks', pull: false, put: false }"
           :animation="120"
           ghost-class="drag-ghost"
@@ -348,7 +346,6 @@
                 class="channels pinned"
                 :animation="120"
                 ghost-class="drag-ghost"
-                :handle="rowHandle"
                 :filter="dragFilter"
                 :prevent-on-filter="false"
                 @start="dragging = true"
@@ -459,21 +456,23 @@ import {
 const networks = useNetworksStore();
 const buffers = useBuffersStore();
 
-// What Sortable is told about a press (#1658). Outside the edit mode a
-// finger starts no drag, and the press is left alone to scroll, tap or open
-// the menu (prevent-on-filter is off). In the mode a row drags by its grip;
-// the header lists name theirs in the template, with the mouse's handle.
+// What Sortable is told about a press (#1658): which ones start no drag. A
+// mouse is never refused, in the mode or out of it, and drags as it always
+// has. A finger is refused outside the edit mode, and in it anywhere but on a
+// grip. The press refused is left alone to scroll, tap or open the menu
+// (prevent-on-filter is off).
+//
+// A filter and not a change of Sortable's handle: the handle is one for every
+// pointer, and a mouse would lose the header and the row body in the mode.
 const dragFilter = (evt: Event): boolean => {
   if (!isTouchPress(evt)) return false;
   // A finger has been at the list: the LURKER row shows the way into the mode
   // from here on, whatever the browser says of its pointers.
   touchSeen.value = true;
-  return !listEditMode.value;
+  if (!listEditMode.value) return true;
+  const target = evt.target;
+  return !(target instanceof Element && target.closest('.drag-grip'));
 };
-// Empty outside the mode, not undefined: Sortable reads an undefined option as
-// a question and keeps the grip as the handle, and no mouse could drag a row
-// once the mode had been on.
-const rowHandle = computed(() => (listEditMode.value ? '.row-grip' : ''));
 // The mode is a moment of this list: a phone leaving the list screen ends it.
 onBeforeUnmount(() => {
   listEditMode.value = false;

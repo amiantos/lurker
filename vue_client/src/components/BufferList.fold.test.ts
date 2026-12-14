@@ -151,31 +151,36 @@ describe('BufferList folding', () => {
 
     // #1658: a hold-to-drag fought with scrolling and with the long-press menu.
     it('drags for a finger only in the edit mode, and then by the grip', async () => {
-      const touch = { type: 'pointerdown', pointerType: 'touch' } as unknown as Event;
-      const mouse = { type: 'pointerdown', pointerType: 'mouse' } as unknown as Event;
-      const attrs = () => list().vm.$attrs as Record<string, unknown>;
-      const filter = () => attrs().filter as (evt: Event) => boolean;
-      expect(filter()(touch)).toBe(true);
-      expect(filter()(mouse)).toBe(false);
-      // The press is left to scroll, tap or open the menu.
-      expect(attrs()['prevent-on-filter']).toBe(false);
+      const press = (pointerType: string, target: Element) =>
+        ({ type: 'pointerdown', pointerType, target }) as unknown as Event;
+      const lists = () => wrapper!.findAllComponents({ name: 'draggable' });
+      // Every list that drags, not the networks' alone.
+      const refused = (evt: Event) =>
+        lists().map((d) => (d.vm.$attrs.filter as (evt: Event) => boolean)(evt));
+      const head = wrapper!.find('.networks .net-head').element;
+      expect(lists().length).toBeGreaterThan(0);
+      expect(refused(press('touch', head)).every(Boolean)).toBe(true);
+      expect(refused(press('mouse', head)).some(Boolean)).toBe(false);
+      for (const d of lists()) {
+        // The press is left to scroll, tap or open the menu.
+        expect(d.vm.$attrs['prevent-on-filter']).toBe(false);
+      }
       expect(wrapper!.find('.head-grip').exists()).toBe(false);
       expect(wrapper!.find('.edit-bar').exists()).toBe(false);
 
       listEditMode.value = true;
       await nextTick();
-      expect(filter()(touch)).toBe(false);
-      expect(attrs().handle).toBe('.head-grip');
-      expect(wrapper!.findAll('.net-head .head-grip').length).toBeGreaterThan(0);
+      const grip = wrapper!.find('.net-head .head-grip').element;
+      // A finger drags by the grip, and still not by the header.
+      expect(refused(press('touch', grip)).some(Boolean)).toBe(false);
+      expect(refused(press('touch', head)).every(Boolean)).toBe(true);
+      // A mouse drags by the header as it did, mode or no mode.
+      expect(refused(press('mouse', head)).some(Boolean)).toBe(false);
+      expect(list().vm.$attrs.handle).toBe('.net-head');
 
       await wrapper!.find('.edit-bar button').trigger('click');
       expect(listEditMode.value).toBe(false);
-      expect(attrs().handle).toBe('.net-head');
-      // Sortable keeps an option it is handed undefined for: every list is
-      // handed a handle, or none at all.
-      for (const d of wrapper!.findAllComponents({ name: 'draggable' })) {
-        expect(d.vm.$attrs.handle).not.toBeUndefined();
-      }
+      expect(wrapper!.find('.head-grip').exists()).toBe(false);
       // The finger that pressed shows the way into the mode.
       expect(wrapper!.find('.net-edit').classes()).toContain('touch-seen');
     });
