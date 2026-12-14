@@ -8,6 +8,8 @@
     <PausedBanner v-if="auth.isPaused" />
     <RouterView />
   </div>
+  <!-- The connection can't open at all (#1681): said over every route. -->
+  <ConnectionBanner blocked-only />
   <ToastContainer />
   <ContextMenu />
   <!-- Here, not in a view: /merge opens it from chat, Settings › Data from
@@ -26,6 +28,7 @@ import { useConfigStore } from './stores/config.js';
 import { useTheme } from './composables/useTheme.js';
 import { usePageTitle } from './composables/usePageTitle.js';
 import ToastContainer from './components/ToastContainer.vue';
+import ConnectionBanner from './components/ConnectionBanner.vue';
 import ContextMenu from './components/ContextMenu.vue';
 import MergeBuffersModal from './components/MergeBuffersModal.vue';
 import { useMergeBuffersStore } from './stores/mergeBuffers.js';

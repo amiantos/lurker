@@ -27,10 +27,6 @@ const shown = ref(false);
 // What it last said, kept through the exit so the words don't go before the
 // box does.
 const lastTrouble = ref<ConnectionTrouble>('connecting');
-// The box is up and says the connection can't open. A screen that leaves the
-// box out because a status light stands in for it mounts it for this one: a
-// light can't say why, and this is the state with something to act on.
-const blocked = computed(() => shown.value && lastTrouble.value === 'blocked');
 let grace: ReturnType<typeof setTimeout> | null = null;
 let scope: EffectScope | null = null;
 
@@ -97,10 +93,9 @@ function start(): void {
 export function useConnectionBanner(): {
   shown: Readonly<Ref<boolean>>;
   trouble: Readonly<Ref<ConnectionTrouble>>;
-  blocked: Readonly<Ref<boolean>>;
 } {
   start();
-  return { shown: readonly(shown), trouble: readonly(lastTrouble), blocked };
+  return { shown: readonly(shown), trouble: readonly(lastTrouble) };
 }
 
 // Test hook: forget everything, as a fresh page would.

@@ -46,8 +46,6 @@
           <EllipsisVerticalIcon />
         </button>
       </header>
-      <!-- The dot in the bar can't say why a connection won't open at all (#1681). -->
-      <ConnectionBanner v-if="connectionBlocked" />
       <div class="bufferlist-wrap" @click="onBufferListClick">
         <BufferList />
       </div>
@@ -243,7 +241,6 @@ import type { BufferLike } from '../composables/useBufferActions.js';
 import { useNetworksStore } from '../stores/networks.js';
 import { useSocket } from '../composables/useSocket.js';
 import ConnectionBanner from '../components/ConnectionBanner.vue';
-import { useConnectionBanner } from '../composables/useConnectionBanner.js';
 import { useChatBootstrap } from '../composables/useChatBootstrap.js';
 import { pushBuffer } from '../composables/useBufferRoute.js';
 import { useActiveBuffer } from '../composables/useActiveBuffer.js';
@@ -328,7 +325,6 @@ const backTitle = computed(() =>
     : 'Back',
 );
 const { connected } = useSocket();
-const { blocked: connectionBlocked } = useConnectionBanner();
 const { keyboardOpen } = useVisualViewport();
 const {
   active,

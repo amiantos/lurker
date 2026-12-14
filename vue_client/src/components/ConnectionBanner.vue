@@ -10,14 +10,19 @@
   client draws its floating boxes.
 
   It takes no room and no touches: the slot has no height and the messages
-  scroll under the box. The one exception is the box that says the connection
-  can't open at all, which carries a link and so takes touches.
+  scroll under the box.
+
+  The box that says the connection can't open at all (#1681) is the app's, not
+  a screen's: App mounts one with `blocked-only`, over every route and modal,
+  since a fresh install meets this state inside the first-run flow and a
+  screen's status light can't say why. That box carries a link, so it takes
+  touches. A screen's own banner leaves that state to it.
 -->
 
 <template>
-  <div class="connection-banner" role="status">
+  <div class="connection-banner" :class="{ app: blockedOnly }" role="status">
     <Transition name="drop">
-      <div v-if="shown" class="box" :class="trouble">
+      <div v-if="mine" class="box" :class="trouble">
         <span class="dot" aria-hidden="true"></span>
         <span>
           {{ WORDS[trouble] }}
@@ -35,7 +40,10 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue';
 import { useConnectionBanner, type ConnectionTrouble } from '../composables/useConnectionBanner.js';
+
+const props = defineProps<{ blockedOnly?: boolean }>();
 
 const WORDS: Record<ConnectionTrouble, string> = {
   offline: 'No internet connection',
@@ -50,6 +58,7 @@ const WORDS: Record<ConnectionTrouble, string> = {
 const PROXY_GUIDE = 'https://docs.lurker.chat/SELF_HOSTING#alternative-any-reverse-proxy';
 
 const { shown, trouble } = useConnectionBanner();
+const mine = computed(() => shown.value && (trouble.value === 'blocked') === !!props.blockedOnly);
 </script>
 
 <style scoped>
@@ -62,6 +71,14 @@ const { shown, trouble } = useConnectionBanner();
   padding: 0 var(--space-6);
   z-index: var(--z-raised);
   pointer-events: none;
+}
+/* The app's: over whatever is on screen, the first-run modal included. */
+.connection-banner.app {
+  position: fixed;
+  top: env(safe-area-inset-top, 0px);
+  left: 0;
+  right: 0;
+  z-index: var(--z-toast);
 }
 /* The card the message hover bar and the toasts are: background, border,
    drop shadow, square corners. A flex item, not absolutely placed, so it can

@@ -249,9 +249,8 @@
 
     <MessageList ref="messageListRef" :pending-scroll-id="pendingScrollId" />
     <MemberList v-if="showMembers && hasNicklist" />
-    <!-- Collapsing the list takes the LURKER row's status light with it. And
-         the light can't say why a connection won't open at all (#1681). -->
-    <ConnectionBanner v-if="!showChannels || connectionBlocked" class="connection-slot" />
+    <!-- Collapsing the list takes the LURKER row's status light with it. -->
+    <ConnectionBanner v-if="!showChannels" class="connection-slot" />
     <StatusBar />
     <MessageInput v-if="hasInput" ref="messageInputRef" />
 
@@ -344,7 +343,6 @@ import { SYSTEM_KEY } from '../lib/virtualBuffers.js';
 import { useRecentBuffersStore } from '../stores/recentBuffers.js';
 import { useSocket } from '../composables/useSocket.js';
 import ConnectionBanner from '../components/ConnectionBanner.vue';
-import { useConnectionBanner } from '../composables/useConnectionBanner.js';
 import { canDisconnect, useNetworksStore } from '../stores/networks.js';
 import { useChatBootstrap } from '../composables/useChatBootstrap.js';
 import { useActiveBuffer } from '../composables/useActiveBuffer.js';
@@ -425,7 +423,6 @@ const buffers = useBuffersStore();
 // status light reads the exported `connected` ref directly). Without this call
 // the socket never opens: red status light + no buffers (#355 regression).
 useSocket();
-const { blocked: connectionBlocked } = useConnectionBanner();
 
 const {
   active,

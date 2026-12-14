@@ -32,9 +32,10 @@ let wrapper: VueWrapper | null = null;
 let onLine = true;
 let hidden = false;
 
-function banner(): VueWrapper {
+function banner(props: { blockedOnly?: boolean } = {}): VueWrapper {
   wrapper = mount(ConnectionBanner, {
     attachTo: document.body,
+    props,
   });
   return wrapper;
 }
@@ -88,13 +89,15 @@ describe('ConnectionBanner', () => {
     expect(words(w)).toBe('Connecting…');
   });
 
-  it('names the proxy once the first connection has failed to open three times', async () => {
-    const w = banner();
+  it("the app's box names the proxy once the first connection has failed three times", async () => {
+    const w = banner({ blockedOnly: true });
     socket.openFailures.value = 2;
     await vi.advanceTimersByTimeAsync(600);
-    expect(words(w)).toBe('Connecting…');
+    // "Connecting…" is a screen's to say.
+    expect(words(w)).toBeNull();
     socket.openFailures.value = 3;
     await nextTick();
+    expect(w.find('.connection-banner').classes()).toContain('app');
     expect(words(w)).toContain("The live connection won't open.");
     expect(w.find('.box').classes()).toContain('blocked');
     const link = w.find('.box a');
@@ -108,13 +111,26 @@ describe('ConnectionBanner', () => {
     expect(words(w)).toBeNull();
   });
 
+  it("a screen's banner leaves that state to the app's box", async () => {
+    const w = banner();
+    socket.openFailures.value = 2;
+    await vi.advanceTimersByTimeAsync(600);
+    expect(words(w)).toBe('Connecting…');
+    socket.openFailures.value = 3;
+    await nextTick();
+    expect(words(w)).toBeNull();
+  });
+
   it('a session that has connected before never gets the proxy box', async () => {
     socket.everConnected.value = true;
     socket.openFailures.value = 9;
-    const w = banner();
+    const app = banner({ blockedOnly: true });
     await vi.advanceTimersByTimeAsync(600);
+    expect(words(app)).toBeNull();
+    app.unmount();
+    const w = banner();
+    await nextTick();
     expect(words(w)).toBe('Reconnecting…');
-    expect(w.find('.box a').exists()).toBe(false);
   });
 
   it('says "Reconnecting…" after a drop, and goes at once when the link is back', async () => {
