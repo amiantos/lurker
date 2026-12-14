@@ -188,6 +188,7 @@
               <span
                 v-if="row.m?.relaySource"
                 class="relay-source"
+                :style="{ minWidth: relaySourceFloor(row.m.relaySource) }"
                 :title="'Relayed via ' + row.m.relayBot"
                 >{{ row.m.relaySource }}</span
               >
@@ -1747,6 +1748,13 @@ function openRelayNickMenu(
 // (set in the template) still names the bot, so provenance is one hover away.
 function relayLabel(m: ChatMessage | undefined): string {
   return m?.relaySource || '';
+}
+
+// How narrow a modern head may squeeze a source label: four characters, or the
+// whole label when it's shorter. As a fixed CSS floor, 4ch padded `Web` out to
+// four and left a gap ahead of the time.
+function relaySourceFloor(source: string): string {
+  return `${Math.min(4, [...source].length)}ch`;
 }
 
 // A coloured nick mention inside message text (emitted by RenderSegments). The
@@ -3896,11 +3904,12 @@ watch(
 /* Compact: the source sits in the head beside the nick instead (see the
    template); it qualifies the name, so it reads as part of the name line.
    A bridge can hand over any length of source, so on a narrow head it gives
-   way before the nick does (shrinks twice as readily, then ellipsis). */
+   way before the nick does (shrinks twice as readily, then ellipsis). How far
+   it can shrink is set per label in the template (relaySourceFloor): a fixed
+   floor here would pad a label shorter than it. */
 .message-list.compact .line > .head .relay-source {
   color: var(--fg-muted);
   flex-shrink: 2;
-  min-width: 4ch;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

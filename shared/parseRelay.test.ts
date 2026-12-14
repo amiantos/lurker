@@ -110,6 +110,58 @@ describe('parseRelayMessage — custom templates', () => {
   });
 });
 
+describe('parseRelayMessage — whitespace ahead of the envelope (#1694)', () => {
+  const template = '[ {source} ] ({nick}): {message}';
+
+  it('matches a custom template when the bot opens its line with a space', () => {
+    expect(parseRelayMessage(' [ Web ] (alice): hello', template)).toEqual({
+      source: 'Web',
+      nick: 'alice',
+      text: 'hello',
+    });
+  });
+
+  it('matches the built-in formats behind leading whitespace', () => {
+    expect(parseRelayMessage('  [Discord] <alice> hi')).toEqual({
+      source: 'Discord',
+      nick: 'alice',
+      text: 'hi',
+    });
+    expect(parseRelayMessage('\t<alice> hi')?.nick).toBe('alice');
+  });
+
+  it("keeps the relayed message's own leading spaces", () => {
+    const parsed = parseRelayMessage(' [ Web ] (alice):      <-- holding this space', template);
+    expect(parsed?.text).toBe('     <-- holding this space');
+  });
+
+  it('leaves a {source} at the head of the template without the leading space', () => {
+    expect(parseRelayMessage(' Web (alice): hi', '{source} ({nick}): {message}')).toEqual({
+      source: 'Web',
+      nick: 'alice',
+      text: 'hi',
+    });
+  });
+
+  it("recovers the message's formatting behind a coloured, space-led envelope", () => {
+    const parsed = parseRelayMessage(' \x0304[ Web ]\x03 (alice): \x02bold\x02', template);
+    expect(parsed).toEqual({ source: 'Web', nick: 'alice', text: '\x02bold\x02' });
+  });
+
+  it('keeps the leading spaces of a message the template opens with', () => {
+    expect(parseRelayMessage('   indented art -- alice', '{message} -- {nick}')).toEqual({
+      source: null,
+      nick: 'alice',
+      text: '   indented art',
+    });
+  });
+
+  it('still leaves a space-led line with no envelope alone', () => {
+    expect(parseRelayMessage('     <-- holding this space', template)).toBeNull();
+    expect(parseRelayMessage('     <-- holding this space')).toBeNull();
+  });
+});
+
 describe('parseRelayMessage — reversed layout (nick before source)', () => {
   // Real ##videogames bot that posts `<nick> [source] message` — the reverse of
   // our default — plus a stray colour code and fancy unicode/emoji in the body.
@@ -172,6 +224,19 @@ describe('parseRelayMessage — mIRC formatting', () => {
     });
   });
 
+  it('recovers the message when the template has text after it', () => {
+    expect(parseRelayMessage('<alice> hello!', '<{nick}> {message}!')?.text).toBe('hello');
+    expect(parseRelayMessage('<alice> "\x02hi\x02 there"', '<{nick}> "{message}"')?.text).toBe(
+      '\x02hi\x02 there',
+    );
+  });
+
+  it("keeps the formatting of a message that isn't last in the template", () => {
+    expect(parseRelayMessage('\x02loud\x02 words -- alice', '{message} -- {nick}')?.text).toBe(
+      '\x02loud\x02 words',
+    );
+  });
+
   it('preserves message colour codes after the envelope', () => {
     const raw = '<\x0307relaybot\x03> \x0304red\x03 and \x0309green\x03';
     expect(parseRelayMessage(raw)).toEqual({
@@ -197,6 +262,19 @@ describe('compileRelayTemplate', () => {
   it('rejects a template missing {nick} or {message}', () => {
     expect(compileRelayTemplate('<{nick}> static')).toBeNull();
     expect(compileRelayTemplate('{message} only')).toBeNull();
+  });
+
+  it('rejects a template that repeats a placeholder', () => {
+    expect(compileRelayTemplate('{source}{source} <{nick}> {message}')).toBeNull();
+    expect(compileRelayTemplate('<{nick}> <{nick}> {message}')).toBeNull();
+    expect(compileRelayTemplate('<{nick}> {message} {message}')).toBeNull();
+  });
+
+  it('answers at once for a line a repeated-placeholder template would grind on', () => {
+    const template = `${'{source}'.repeat(8)}-{nick} {message}`;
+    const started = Date.now();
+    expect(parseRelayMessage('a'.repeat(400), template)).toBeNull();
+    expect(Date.now() - started).toBeLessThan(500);
   });
 
   it('treats regex metacharacters in the template as literals', () => {

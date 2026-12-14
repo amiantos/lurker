@@ -15,7 +15,7 @@
 // that names no platform. It's read ahead of the nick or straight after it,
 // never from inside the pattern, which stays literal.
 
-import { RELAY_SOURCE_MAX } from '../../../../shared/parseRelay.js';
+import { RELAY_SOURCE_MAX, compileRelayTemplate } from '../../../../shared/parseRelay.js';
 
 export type RelayCommand =
   | { kind: 'list' }
@@ -93,7 +93,12 @@ export function parseRelayCommand(argLine: string): RelayCommand {
     if (tail && 'error' in tail) return { kind: 'error', message: tail.error };
     const pattern = tail ? tail.rest : afterNick;
     const source = (lead ?? tail)?.source ?? '';
-    return { kind: 'add', nick, pattern: unquote(pattern.trim()), source };
+    const template = unquote(pattern.trim());
+    // Say so now: a template the matcher refuses would save and never match.
+    if (template.trim() && !compileRelayTemplate(template.trim())) {
+      return { kind: 'error', message: 'a pattern needs {nick} and {message}, each used once.' };
+    }
+    return { kind: 'add', nick, pattern: template, source };
   }
 
   if (REMOVE.has(verb)) {
