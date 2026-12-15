@@ -267,8 +267,24 @@
               title="Encrypted with FiSH, and cut short on the way. It can't be read."
               >(could not decrypt)</span
             >
-            <span
-              v-if="row.m?.relaySource && !row.continuationAuthor && !compactHead(row.m)"
+            <!-- A relayed /me (#1684): its speaker, then where they are from —
+               `alice [Web] waves`. The name is no channel member's, so it is
+               drawn here, plain and with the relay's own menu, and kept out
+               of the body's nick pass. --><template v-if="relayedAction(row.m)"
+              ><NickRef
+                :nick="row.m?.nick ?? ''"
+                plain
+                interactive
+                @click.stop.prevent="onNickMenu($event, row.m?.nick, row.m)"
+              />{{ ' '
+              }}<span
+                v-if="row.m?.relaySource && !compactHead(row.m)"
+                class="relay-via"
+                :title="'Relayed via ' + row.m.relayBot"
+                >[{{ relayLabel(row.m) }}]</span
+              ></template
+            ><span
+              v-else-if="row.m?.relaySource && !row.continuationAuthor && !compactHead(row.m)"
               class="relay-via"
               :title="'Relayed via ' + row.m.relayBot"
               >[{{ relayLabel(row.m) }}]</span
@@ -1753,6 +1769,12 @@ function relayLabel(m: ChatMessage | undefined): string {
 // How narrow a modern head may squeeze a source label: four characters, or the
 // whole label when it's shorter. As a fixed CSS floor, 4ch padded `Web` out to
 // four and left a gap ahead of the time.
+// A marked bot's /me, drawn as the speaker's (#1684), while it has words to
+// show: a deleted one is its placeholder, as any deleted action is.
+function relayedAction(m: ChatMessage | undefined): boolean {
+  return m?.type === 'action' && !!m.relayBot && !m.redaction;
+}
+
 function relaySourceFloor(source: string): string {
   return `${Math.min(4, [...source].length)}ch`;
 }
@@ -2151,9 +2173,9 @@ const renderRows = computed((): RenderRow[] => {
     // and the body all key off the clone, so a relayed user gets their own
     // colour and consecutive lines from the same person collapse naturally.
     // Highlights/ignores ran above on the raw line — the bot's full text is a
-    // superset of the embedded text, so a ping inside it still fires. Restricted
-    // to plain messages: relays bridge speech as PRIVMSG, and action/notice
-    // re-attribution would tangle with their special body rendering.
+    // superset of the embedded text, so a ping inside it still fires. Speech
+    // and /me only (#1684), never a notice; a /me the bot spelled out in a
+    // message (`[source] * nick waves`) is drawn as the action it relays.
     // A deleted line (#1013), read back that way or deleted while on screen.
     // Network lines only: the system buffer's rows have an id space of their
     // own.
@@ -2169,6 +2191,7 @@ const renderRows = computed((): RenderRow[] => {
       if (parsed) {
         mDisplay = {
           ...m,
+          ...(parsed.action ? { type: 'action' } : {}),
           nick: parsed.nick,
           text: parsed.text,
           relayBot: m.nick,
@@ -2510,8 +2533,9 @@ function textSegments(m: ChatMessage | undefined): RenderSegment[] {
   let segments = segmentsByMessage.get(m);
   if (!segments) {
     segments = computed(() => {
-      // An action's body includes its author, unlike a plain message.
-      const text = m.type === 'action' ? `${m.nick} ${m.text || ''}` : m.text || '';
+      // An action's body includes its author, unlike a plain message. Not a
+      // relayed one's: the template draws that name (see relayedAction).
+      const text = m.type === 'action' && !m.relayBot ? `${m.nick} ${m.text || ''}` : m.text || '';
       return nicks.splitText(
         text,
         nickSet.value,
@@ -2533,12 +2557,15 @@ function revealedSegments(m: ChatMessage): RenderSegment[] {
   if (!segments) {
     segments = computed(() => {
       const words = m.revealedText ?? '';
-      return nicks.splitText(
-        m.type === 'action' ? `${m.nick} ${words}` : words,
+      const actor = m.type === 'action' && !m.relayBot;
+      const split = nicks.splitText(
+        actor ? `${m.nick} ${words}` : words,
         nickSet.value,
         selfLower.value,
         buffer.value?.networkId,
       ) as RenderSegment[];
+      // A relayed /me names its speaker as plain words: no member's colour.
+      return m.type === 'action' && m.relayBot ? [{ text: `${m.nick} ` }, ...split] : split;
     });
     revealedByMessage.set(m, segments);
   }

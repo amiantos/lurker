@@ -59,9 +59,10 @@ export const useRelayBotsStore = defineStore('relayBots', {
       return (networkId: number | string, nick: string) => !!this.markOf(networkId, nick);
     },
     // A line as the speaker inside its envelope, or null when it isn't one: not
-    // a plain message from a marked bot (relays bridge speech as PRIVMSG, and a
-    // notice or /me has its own rendering; never your own line), or its text
-    // isn't an envelope. Chained bridges (#801): keeps unwrapping while the
+    // a message or /me from a marked bot (never a notice, never your own
+    // line), or its text isn't an envelope. A relayed /me comes back with
+    // `action` set (#1684), whether the bot sent a real one with its envelope
+    // inside or spelled it out in a message (`[source] * nick waves`). Chained bridges (#801): keeps unwrapping while the
     // speaker a hop reveals is itself a marked bot, so a relay of a relay lands
     // on the person who spoke rather than on the bridge in between. Everything
     // that shows a relayed line reads it through this — the timeline's rows,
@@ -80,11 +81,13 @@ export const useRelayBotsStore = defineStore('relayBots', {
           redaction?: { text?: string } | null;
         },
       ): RelayParse | null => {
-        if (networkId == null || line.type !== 'message' || line.self || !line.nick) return null;
+        if (networkId == null || line.self || !line.nick) return null;
+        if (line.type !== 'message' && line.type !== 'action') return null;
         const mark = (n: string) => this.markOf(networkId, n);
         const outer = mark(line.nick);
         if (!outer) return null;
-        return parseRelayChain(line.text || line.redaction?.text || '', outer, mark);
+        const parsed = parseRelayChain(line.text || line.redaction?.text || '', outer, mark);
+        return parsed && line.type === 'action' ? { ...parsed, action: true } : parsed;
       };
     },
     // The marks on a given network — drives `/relay list`, each under the nick

@@ -101,6 +101,9 @@ describe('logLine', () => {
     expect(line({ nick: 'dave', text: 'pushed', relaySource: 'github' })).toBe(
       '[12:04:05] <dave> [github] pushed',
     );
+    expect(line({ type: 'action', nick: 'dave', text: 'waves', relaySource: 'github' })).toBe(
+      '[12:04:05] * dave [github] waves',
+    );
     expect(
       line({ nick: 'alice', text: '', redaction: { by: 'op', time: T, reason: 'spam' } }),
     ).toBe('[12:04:05] <alice> message deleted by op: spam');

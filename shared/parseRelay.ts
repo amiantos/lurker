@@ -40,6 +40,8 @@ export interface RelayParse {
   nick: string;
   /** The actual message text, with the envelope stripped. */
   text: string;
+  /** Set when the envelope framed a `/me` (#1684): `[source] * nick waves`. */
+  action?: boolean;
 }
 
 // Channel-membership prefix glyphs (PREFIX in ISUPPORT): owner ~, admin &, op @,
@@ -54,6 +56,17 @@ const MEMBER_PREFIX_RE = /^[~&@%+]+/;
 // prefix a platform tag. A marked bot whose format matches neither needs a
 // custom template.
 export const DEFAULT_RELAY_TEMPLATES = ['[{source}] <{nick}> {message}', '<{nick}> {message}'];
+
+// A relayed `/me`, as the bridges that spell it out in an ordinary message
+// frame it (#1684): PyLink's `[net] * nick waves`, Limnoria's `* nick@net
+// waves`. Tried after the message formats, a custom one included, since a bot
+// keeps this shape whatever it does with speech. A bridge that sends a real
+// ACTION with its usual envelope inside (matterbridge) needs none of this: that
+// line parses as a message does, and is an action already.
+export const DEFAULT_RELAY_ACTION_TEMPLATES = [
+  '[{source}] * {nick} {message}',
+  '* {nick} {message}',
+];
 
 const PLACEHOLDER = /\{(source|nick|message)\}/g;
 
@@ -125,6 +138,8 @@ export function compileRelayTemplate(template: string): Compiled | null {
  * custom template to override the built-in formats; an empty/whitespace pattern
  * falls back to {@link DEFAULT_RELAY_TEMPLATES}. Returns null when no template
  * matches (the caller then renders the line unchanged, attributed to the bot).
+ * A line that fits one of {@link DEFAULT_RELAY_ACTION_TEMPLATES} instead comes
+ * back with `action` set.
  */
 export function parseRelayMessage(
   body: string | null | undefined,
@@ -139,8 +154,16 @@ export function parseRelayMessage(
   // the raw body.
   const stripped = stripFormatting(body);
   const custom = (customPattern || '').trim();
-  const templates = custom ? [custom] : DEFAULT_RELAY_TEMPLATES;
-  for (const template of templates) {
+  const speech = custom ? [custom] : DEFAULT_RELAY_TEMPLATES;
+  // Among the built-in formats every one is tried and the shortest envelope
+  // wins, the earlier format on a tie. `{source}` may hold a `]`, so a longer
+  // line can fit a format by stretching it: `[rizon] * bot [discord] <alice>
+  // hi` fits the bracketed speech form with everything up to `discord` as its
+  // source. The format that ends its envelope first is the one the bot wrote.
+  // A bot's own template is the user's word: where it fits, it is the answer.
+  let best: RelayParse | null = null;
+  let bestStart = Infinity;
+  for (const template of [...speech, ...DEFAULT_RELAY_ACTION_TEMPLATES]) {
     const compiled = compileRelayTemplate(template);
     if (!compiled) continue;
     const match = compiled.re.exec(stripped);
@@ -172,9 +195,15 @@ export function parseRelayMessage(
         span[1] === stripped.length ? body.length : rawIndexForVisibleOffset(body, span[1]);
       displayText = body.slice(rawIndexForVisibleOffset(body, span[0]), end);
     }
-    return { source, nick, text: displayText };
+    const parsed: RelayParse = { source, nick, text: displayText };
+    if (template === custom) return parsed;
+    const start = span?.[0] ?? Infinity;
+    if (best && start >= bestStart) continue;
+    if (!speech.includes(template)) parsed.action = true;
+    best = parsed;
+    bestStart = start;
   }
-  return null;
+  return best;
 }
 
 /**
@@ -239,6 +268,8 @@ export function parseRelayChain(
       source: next.source ?? (inner.source || null) ?? parsed.source,
       nick: next.nick,
       text: next.text,
+      // An action stays one however many bridges carried it.
+      ...(parsed.action || next.action ? { action: true } : {}),
     };
   }
   return parsed;

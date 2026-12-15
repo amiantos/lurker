@@ -286,6 +286,10 @@ describe('one buffer', () => {
     say('bridge', 'not an envelope');
     say('bridge', '<frank> gone soon', { msgid: 'r1' });
     say('carol', '<erin> quoting, not relaying');
+    // A /me, spelled out in a message and sent as a real action (#1684).
+    say('bridge', '[Discord] * erin waves');
+    say('bridge', '<frank> shrugs', { type: 'action' });
+    say('bridge', 'reconnects', { type: 'action' });
     messages.redactMessage({
       networkId: oftc.id,
       bufferId,
@@ -304,6 +308,9 @@ describe('one buffer', () => {
       // The bot deleted it for frank: named by who sent it, so "by" no one.
       '[2026-12-09 18:04:05] <frank> message deleted',
       '[2026-12-09 18:04:05] <carol> <erin> quoting, not relaying',
+      '[2026-12-09 18:04:05] * erin [Discord] waves',
+      '[2026-12-09 18:04:05] * frank shrugs',
+      '[2026-12-09 18:04:05] * bridge reconnects',
     ]);
   });
 

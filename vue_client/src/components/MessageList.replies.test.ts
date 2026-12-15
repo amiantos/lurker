@@ -535,6 +535,16 @@ describe('MessageList — replies to relayed lines', () => {
     expect(writeText).toHaveBeenCalledWith('<bridgebot> <bob> hi');
   });
 
+  // A relayed /me (#1684) is quoted as the action it is, in the order the
+  // timeline reads: the speaker, then where they are from.
+  it('quotes a relayed /me as the person’s action', () => {
+    markRelay('bridgebot');
+    const { p, r } = relayed('[Discord] * alice waves');
+    const w = mountWith([p, r]);
+    expect(rowOf(w, r.id).find('.reply-text').text()).toBe('* alice [Discord] waves');
+    expect(ownText(rowOf(w, r.id))).toBe('the release one');
+  });
+
   it('quotes the person, not the bridge, and drops the address that names her', () => {
     markRelay('bridgebot');
     const { p, r } = relayed('[Discord] <alice> which branch?');
