@@ -3405,10 +3405,13 @@ function scrollDividerIntoView() {
     target.scrollIntoView({ block: 'center', behavior: 'instant' });
     const el = scroller.value;
     const key = networks.activeKey;
+    const pending = props.pendingScrollId;
     if (el) {
+      // Until they go somewhere else: another buffer, a message, the tail.
       holdCentred(
         el,
-        () => networks.activeKey === key,
+        () =>
+          networks.activeKey === key && props.pendingScrollId === pending && !stickToBottom.value,
         () => el.querySelector('.unread-divider') as HTMLElement | null,
       );
     }
@@ -3427,21 +3430,26 @@ function openAtUnread(): void {
   const buf = buffer.value;
   if (!buf || buf.openedAtUnread || !settings.loaded) return;
   if (!isAttended() || unhydrated() || !buf.messages.length) return;
+  // The marker is older than the rows held, so the jump fetches a slice
+  // around it, and cannot while a page is on its way: ask again when it is in.
+  const standIn = unreadIsStandIn();
+  if (standIn && buf.loadingHistory) return;
   buf.openedAtUnread = true;
   if (!settings.effective('chat.open_at_unread')) return;
   // Not a detached slice: that is a jump to somewhere else already.
   if (buf.detached || unreadSeen || !unreadDividerEl) return;
-  if (unreadIsStandIn()) {
-    // The marker is older than the rows held, so the jump fetches a slice
-    // around it. Not into lines they cleared, which a slice shows again, and
-    // not while a page is on its way: the jump would settle for the stand-in.
-    const after = unreadDrawnAfter.value ?? 0;
-    if (buf.loadingHistory || (buf.clearedBeforeId || 0) >= after) return;
-  }
+  // Not into lines they cleared, which a slice shows again.
+  if (standIn && (buf.clearedBeforeId || 0) >= (unreadDrawnAfter.value ?? 0)) return;
   unreadJumpInstant = true;
   requestScrollToUnread();
 }
 watch(() => settings.loaded, openAtUnread);
+watch(
+  () => !!buffer.value?.loadingHistory,
+  (loading) => {
+    if (!loading && buffer.value && !buffer.value.openedAtUnread) void nextTick(openAtUnread);
+  },
+);
 
 // StatusBar's "Jump to unread" click increments scrollToUnreadToken.
 //
@@ -3468,12 +3476,15 @@ watch(scrollToUnreadToken, async () => {
   // for. The button is still there.
   if (unreadJumpInstant && dividerPinnedToTop && buf.hasMoreOlder && buf.loadingHistory) {
     unreadJumpInstant = false;
+    // Asked again when that page is in.
+    buf.openedAtUnread = false;
     return;
   }
   if (dividerPinnedToTop && buf.networkId != null && buf.hasMoreOlder && !buf.loadingHistory) {
     stickToBottom.value = false;
     setStuckToBottom(false);
     const wantKey = networks.activeKey;
+    const wantPending = props.pendingScrollId;
     buffers.loadAround(buf.networkId, buf.target, dividerAfterId);
     // loadAround rolls loadingHistory back to false synchronously if the send
     // failed (offline) — nothing will land to drive the scroll, and there's no
@@ -3495,6 +3506,8 @@ watch(scrollToUnreadToken, async () => {
         // Bail if the user switched buffers while the slice was in flight —
         // the scroller now belongs to a different buffer.
         if (networks.activeKey !== wantKey) return;
+        // Or asked for a message meanwhile: that jump has the list now.
+        if (props.pendingScrollId !== wantPending) return;
         await nextTick();
         scrollDividerIntoView();
       },
