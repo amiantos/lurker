@@ -534,6 +534,7 @@ import { useViewport } from '../composables/useViewport.js';
 import {
   setStuckToBottom,
   bumpNewBelow,
+  requestScrollToUnread,
   resetScrollState,
   setUnreadAnchor,
   useScrollState,
@@ -1023,6 +1024,9 @@ const { scrollToBottomToken, scrollToUnreadToken } = useScrollState();
 let unreadDividerEl: HTMLElement | null = null;
 let unreadObserver: IntersectionObserver | null = null;
 let unreadSeen = false;
+// openAtUnread: asked and settled this visit; its jump lands without a glide.
+let openedAtUnread = false;
+let unreadJumpInstant = false;
 // The marker moved while nobody was at this client: it is a new absence's, and
 // nobody has seen it (checkUnreadOnReturn).
 let unreadMovedAway = false;
@@ -3252,6 +3256,7 @@ watch(
       // still, on these rows.
       if (!unreadSeen) unreadJudged = false;
       judgeUnread();
+      openAtUnread();
       ensureViewportFilled();
       return;
     }
@@ -3321,6 +3326,7 @@ watch(unhydrated, async (now, was) => {
   await nextTick();
   await nextTick();
   judgeUnread();
+  openAtUnread();
 });
 
 // A message of ours began to wait: follow it down, as a live row is followed.
@@ -3355,10 +3361,13 @@ watch(
       !!buffer.value?.detached && !!buffer.value.unseeded && !!buffer.value.loadingHistory;
     unreadPutOff = unhydrated();
     resetScrollState();
+    openedAtUnread = false;
+    unreadJumpInstant = false;
     await nextTick();
     scrollToBottom();
     seedUnreadSeen();
     ensureViewportFilled();
+    openAtUnread();
   },
   { immediate: true },
 );
@@ -3390,7 +3399,24 @@ function scrollDividerIntoView() {
   if (!target) return;
   stickToBottom.value = false;
   setStuckToBottom(false);
-  target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  // A buffer that opens at its marker (openAtUnread) is simply there.
+  target.scrollIntoView({ block: 'center', behavior: unreadJumpInstant ? 'instant' : 'smooth' });
+  unreadJumpInstant = false;
+}
+
+// chat.open_at_unread (#1692): a buffer opens at its unread marker, which is
+// the "Jump to unread" button pressed for them, once a visit. Asked at entry
+// and again when a backlog lands, and settled the first time the buffer has
+// its rows: a marker that turns up later in the visit is the button's.
+// Not a detached slice: that is a jump to somewhere else already.
+function openAtUnread(): void {
+  if (openedAtUnread || !settings.effective('chat.open_at_unread')) return;
+  const buf = buffer.value;
+  if (!buf || !isAttended() || unhydrated() || !buf.messages.length) return;
+  openedAtUnread = true;
+  if (buf.detached || unreadSeen || !unreadDividerEl) return;
+  unreadJumpInstant = true;
+  requestScrollToUnread();
 }
 
 // StatusBar's "Jump to unread" click increments scrollToUnreadToken.

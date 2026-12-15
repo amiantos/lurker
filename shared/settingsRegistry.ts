@@ -1647,6 +1647,19 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
       'Open links to images, video, audio and .txt files in a viewer instead of a ' +
       'new tab. Cmd/Ctrl-click always opens a new tab.',
   },
+  // Off by default: opening at the newest line is what a buffer has always
+  // done. On, it is the "Jump to unread" button pressed for you (#1692).
+  {
+    key: 'chat.open_at_unread',
+    label: 'Open at the unread marker',
+    category: 'chat',
+    group: 'viewing',
+    type: 'bool',
+    default: false,
+    description:
+      'Open a buffer at its first unread line instead of the newest. Its lines ' +
+      'are still marked read when you open it.',
+  },
 
   // ─── Inline media & link previews ─────────────────────────────────────
   //
