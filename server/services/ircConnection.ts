@@ -1462,6 +1462,7 @@ export class IrcConnection {
       reply?: string;
       context?: Record<string, string>;
       metadata?: Record<string, string>;
+      relayBot?: string;
     }
   >;
   // Lines of a WHOIS the profile asked for (PROFILE_WHOIS) that irc-framework
@@ -2465,7 +2466,10 @@ export class IrcConnection {
               )
             : undefined;
           const metadata = this.keptTags(tags);
-          if (time || msgid || reply || context || metadata) {
+          // A multiline RELAYMSG (#1700) names its bot here too, and that is
+          // read whatever chat.message_tags keeps.
+          const relayBot = tags['draft/relaymsg'] || tags.relaymsg || undefined;
+          if (time || msgid || reply || context || metadata || relayBot) {
             if (this.multilineBatchTags.size >= 100) this.multilineBatchTags.clear();
             this.multilineBatchTags.set(msg.params[0].slice(1), {
               time,
@@ -2473,6 +2477,7 @@ export class IrcConnection {
               reply,
               context,
               metadata,
+              relayBot,
             });
           }
         }
@@ -3944,7 +3949,8 @@ export class IrcConnection {
       const nick = eventNick || eventHostname || 'server';
       // IRCv3 draft/relaymsg (#1700): a bridge speaking under a relayed name.
       // The stored nick stays the one the network sent (`alice/web`); `relay`
-      // says who that is and which bot carried it.
+      // says who that is and which bot carried it. Only on a network that
+      // advertises the capability: its value is what reserves the separator.
       const relay =
         type === 'notice'
           ? null
@@ -13514,6 +13520,9 @@ export class IrcConnection {
         }
         if (batchTags.context && !channelContextTag(tags)) {
           tags = { ...tags, ...batchTags.context };
+        }
+        if (batchTags.relayBot && !tags?.['draft/relaymsg'] && !tags?.relaymsg) {
+          tags = { ...tags, 'draft/relaymsg': batchTags.relayBot };
         }
         event = {
           ...event,

@@ -173,6 +173,27 @@ describe('HistoryMessageRow — replies', () => {
     expect(other.style.color).not.toBe('rgb(1, 2, 3)');
   });
 
+  // IRCv3 RELAYMSG (#1700): the server named the speaker and the bot. A name
+  // on the far side is anyone's to take, so it is never you.
+  it('shows a RELAYMSG line as its speaker, and never as you', () => {
+    const SELF = 'rgb(1, 2, 3)';
+    useSettingsStore().values = { 'look.nick.self_color': SELF } as never;
+    useNetworksStore().states = { 1: { nick: 'me', state: 'connected' } } as never;
+    const w = mountRow(
+      reply({
+        nick: 'me/web',
+        text: 'the release one',
+        replyTo: undefined,
+        relay: { bot: 'ergobridge', nick: 'me', source: 'web' },
+      }),
+    );
+    const name = w.find('.body > .nick');
+    expect(name.text()).toBe('me');
+    expect((name.element as HTMLElement).style.color).not.toBe(SELF);
+    expect(w.find('.text .relay-via').text()).toBe('[web]');
+    expect(w.find('.text .relay-via').attributes('title')).toBe('Relayed via ergobridge');
+  });
+
   // A relayed you is judged on the row's network, not the open buffer's.
   it('colours a relayed you by the row’s own network', () => {
     const SELF = 'rgb(1, 2, 3)';

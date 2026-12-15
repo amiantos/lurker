@@ -3,7 +3,7 @@
 
 // IRCv3 draft/relaymsg (#1700): a bridge bot speaking under a relayed name.
 // The server sends the line from a nick that holds one of its reserved
-// separators (`alice/web`, ergo's default is `/`), which no real nick can, and
+// separators (`alice/web`; ergo reserves `/`), which no real nick can, and
 // tags it with the bot that relayed it. Nothing to mark and no envelope to
 // parse: the network itself says who spoke, and through whom.
 
@@ -15,7 +15,9 @@ import type { RelayedBy } from '../../shared/parseRelay.js';
 /**
  * A line's relayed speaker, or null when it isn't a RELAYMSG: no tag, or a nick
  * without a separator (a server that tags something else). `separators` is the
- * value of the network's `draft/relaymsg` capability; `/` when it gave none.
+ * value of the network's `draft/relaymsg` capability. A network that named
+ * none has reserved nothing: a `/` in a nick there may be a real user's, so
+ * nothing is read into it (a default is not a statement).
  */
 export function relayedBy(
   nick: string | null | undefined,
@@ -23,9 +25,8 @@ export function relayedBy(
   separators?: string | null,
 ): RelayedBy | null {
   const bot = tags?.['draft/relaymsg'] || tags?.relaymsg;
-  if (!bot || !nick) return null;
-  const reserved = separators || '/';
-  const at = [...nick].findIndex((ch) => reserved.includes(ch));
+  if (!bot || !nick || !separators) return null;
+  const at = [...nick].findIndex((ch) => separators.includes(ch));
   // A separator with a name on each side of it: `/web` and `alice/` name no one.
   const chars = [...nick];
   if (at <= 0 || at === chars.length - 1) return null;

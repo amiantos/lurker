@@ -26,11 +26,16 @@ describe('relayedBy', () => {
     });
   });
 
-  it('uses the separators the network reserves, `/` when it names none', () => {
+  it('uses the separators the network reserves', () => {
     expect(relayedBy('alice|web', tag, '|/')).toMatchObject({ nick: 'alice', source: 'web' });
     expect(relayedBy('alice|web', tag, '/')).toBeNull();
-    expect(relayedBy('alice/web', tag, '')).toMatchObject({ nick: 'alice' });
-    expect(relayedBy('alice/web', tag)).toMatchObject({ nick: 'alice' });
+  });
+
+  // A network that reserved no separator has not said a `/` nick is relayed.
+  it('reads nothing into a nick where the network named no separators', () => {
+    expect(relayedBy('alice/web', tag, '')).toBeNull();
+    expect(relayedBy('alice/web', tag)).toBeNull();
+    expect(relayedBy('alice/web', tag, null)).toBeNull();
   });
 
   it('is nothing without the tag, or without a name on both sides', () => {
