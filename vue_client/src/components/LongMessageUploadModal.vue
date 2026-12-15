@@ -28,6 +28,13 @@
     </p>
     <pre class="preview">{{ fileName || content }}</pre>
     <p v-if="uploaderLabel" class="desc">Upload to {{ uploaderLabel }}</p>
+    <label v-if="linkDomains?.length" class="expiry link-domain">
+      Link domain
+      <select v-model="domain" :disabled="uploading" @change="primaryBtn?.focus()">
+        <option value="">Default ({{ linkDomains[0] }})</option>
+        <option v-for="name in linkDomains.slice(1)" :key="name" :value="name">{{ name }}</option>
+      </select>
+    </label>
     <label v-if="expirationOptions?.length" class="expiry">
       Delete after
       <select v-model="choice" :disabled="uploading" @change="primaryBtn?.focus()">
@@ -52,7 +59,7 @@
         type="button"
         class="btn-primary"
         :disabled="uploading"
-        @click="$emit('confirm', choice || undefined)"
+        @click="$emit('confirm', choice || undefined, domain || undefined)"
       >
         {{ uploading ? 'Uploading…' : fileName ? 'Upload' : 'Upload as .txt' }}
       </button>
@@ -68,6 +75,7 @@ withDefaults(
   defineProps<{
     fileName?: string;
     uploaderLabel?: string;
+    linkDomains?: string[];
     expirationOptions?: [value: string, label: string][];
     expiration?: string;
     content: string;
@@ -81,9 +89,10 @@ withDefaults(
   },
 );
 
-defineEmits<{ confirm: [expiration?: string]; cancel: [] }>();
+defineEmits<{ confirm: [expiration?: string, linkDomain?: string]; cancel: [] }>();
 
 const choice = ref('');
+const domain = ref('');
 
 const primaryBtn = ref<HTMLButtonElement | null>(null);
 
@@ -103,6 +112,7 @@ onMounted(() => {
   margin-bottom: var(--space-6);
 }
 .expiry select {
+  max-width: 100%;
   background: var(--bg-soft);
   color: inherit;
   font: inherit;

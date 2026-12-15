@@ -301,11 +301,11 @@ describe('DELETE /api/uploaders/:id', () => {
   });
 });
 
-it('overrides a personal Zipline expiration for one file only', async () => {
+it('overrides a personal Zipline domain and expiration for one file only', async () => {
   const { createServer } = await import('node:http');
   const seen: unknown[] = [];
   const endpoint = createServer((req, res) => {
-    seen.push(req.headers['x-zipline-deletes-at']);
+    seen.push([req.headers['x-zipline-deletes-at'], req.headers['x-zipline-domain']]);
     req.resume();
     res.end(JSON.stringify({ files: [{ url: 'https://example.test/u/file.txt' }] }));
   });
@@ -316,19 +316,35 @@ it('overrides a personal Zipline expiration for one file only', async () => {
     const created = await agent.post('/api/uploaders').send({
       driver: 'zipline',
       label: 'Test Zipline',
-      values: { url: 'http://127.0.0.1:' + address.port, token: 'dummy', expiration: '24h' },
+      values: {
+        url: 'http://127.0.0.1:' + address.port,
+        token: 'dummy',
+        expiration: '24h',
+        linkDomains: 'files.test, ALT.test, files.test',
+      },
     });
     expect(created.status).toBe(201);
-    for (const value of ['invalid', '8d', '7d', null]) {
+    expect(created.body.linkDomains).toEqual(['files.test', 'alt.test']);
+    for (const [value, domain, status] of [
+      ['invalid', '', 400],
+      ['8d', '', 400],
+      ['', 'other.test', 400],
+      ['7d', 'alt.test', 200],
+      ['', '', 200],
+    ] as const) {
       const request = agent.post('/api/uploads').field('uploaderId', String(created.body.id));
       if (value) request.field('expiration', value);
+      if (domain) request.field('linkDomain', domain);
       const result = await request.attach('image', Buffer.from('test'), {
         filename: 'note.txt',
         contentType: 'text/plain',
       });
-      expect(result.status).toBe(value && value !== '7d' ? 400 : 200);
+      expect(result.status).toBe(status);
     }
-    expect(seen).toEqual(['7d', '24h']);
+    expect(seen).toEqual([
+      ['7d', 'alt.test'],
+      ['24h', 'files.test'],
+    ]);
   } finally {
     endpoint.close();
   }
@@ -347,6 +363,14 @@ it('withholds expiration choices and rejects overrides for a shared uploader', a
   const shared = list.body.uploaders.find((u: { id: number }) => u.id === id);
   expect(shared.editable).toBe(false);
   expect(shared.expirationOptions).toBeUndefined();
+  expect(shared.linkDomains).toBeUndefined();
+  const rejected = await agent
+    .post('/api/uploads')
+    .field('uploaderId', String(id))
+    .field('linkDomain', 'files.test')
+    .attach('image', Buffer.from('test'), { filename: 'note.txt', contentType: 'text/plain' });
+  expect(rejected.status).toBe(400);
+  expect(rejected.body.error).toContain('does not allow link domain overrides');
   const result = await agent
     .post('/api/uploads')
     .field('uploaderId', String(id))

@@ -56,6 +56,15 @@ export const configSchema: ConfigField[] = [
       'Your Zipline user token — copy it from the Zipline dashboard. Sent as the authorization header.',
   },
   {
+    key: 'linkDomains',
+    label: 'Link domains',
+    type: 'string',
+    required: false,
+    default: '',
+    description:
+      'Comma-separated hostnames configured in Zipline, e.g. files.example.com, images.example.com. The first is the default. Leave blank to use Zipline’s default.',
+  },
+  {
     key: 'expiration',
     label: 'File expiration',
     type: 'string',
@@ -66,9 +75,26 @@ export const configSchema: ConfigField[] = [
   },
 ];
 
+export function linkDomains({ linkDomains = '' }: { linkDomains?: string }): string[] {
+  return [
+    ...new Set(
+      linkDomains
+        .split(',')
+        .map((domain) => domain.trim().toLowerCase())
+        .filter(Boolean),
+    ),
+  ];
+}
+
 // A saved uploader needs a duration relative to each upload. An absolute date
 // would eventually be in the past for every new file.
 export function validateConfig(values: Record<string, string>): string | null {
+  const label = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+  for (const domain of linkDomains(values)) {
+    if (domain.length > 253 || !domain.split('.').every((part) => label.test(part))) {
+      return 'Link domains must be hostnames without a scheme, port or path.';
+    }
+  }
   const expiration = values.expiration?.trim();
   if (expiration && !/^[1-9]\d*[mhdw]$/.test(expiration)) {
     return 'File expiration must be a positive duration such as 30m, 12h, 7d or 2w.';
@@ -107,7 +133,7 @@ export function toRawUrl(url: string): string {
 export async function upload(
   source: UploadSource,
   { filename, mime, onProgress }: UploadMeta,
-  config: { url?: string; token?: string; expiration?: string } = {},
+  config: { url?: string; token?: string; expiration?: string; linkDomains?: string } = {},
 ): Promise<UploadResult> {
   if (!config.url) {
     throw Object.assign(new Error('zipline uploader requires a url'), { code: 'PROVIDER_CONFIG' });
@@ -119,11 +145,14 @@ export async function upload(
   }
 
   const expiration = config.expiration?.trim() ?? '';
-  const error = validateConfig({ expiration });
+  const error = validateConfig({ expiration, linkDomains: config.linkDomains ?? '' });
   if (error) throw Object.assign(new Error(error), { code: 'PROVIDER_CONFIG' });
   const headers: Record<string, string> = { authorization: config.token, 'User-Agent': USER_AGENT };
   if (expiration) headers['X-Zipline-Deletes-At'] = expiration;
 
+  // Zipline picks randomly from a comma-separated header. Send just the chosen name.
+  const [domain] = linkDomains(config);
+  if (domain) headers['X-Zipline-Domain'] = domain;
   const base = config.url.replace(/\/+$/, '');
   const resp = await postMultipart(
     `${base}/api/upload`,

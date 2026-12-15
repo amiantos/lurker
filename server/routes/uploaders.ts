@@ -102,11 +102,13 @@ function projectForUser(row: UploaderConfigRow, userId: number) {
   // name to pick, nothing more.
   if (!isOwnedBy(row, userId)) return base;
   const detail = toDetail(row);
+  const driver = getDriver(row.driver);
   return {
     ...base,
     config: detail.config,
     secretsSet: detail.secretsSet,
-    expirationOptions: getDriver(row.driver)?.capabilities.expirationOptions,
+    expirationOptions: driver?.capabilities.expirationOptions,
+    linkDomains: driver?.linkDomains?.(detail.config),
   };
 }
 

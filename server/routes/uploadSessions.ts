@@ -100,6 +100,7 @@ router.post('/:id/complete', async (req: Request, res: Response, next: NextFunct
             claimedMime: row.mime ?? 'application/octet-stream',
             originalName: row.filename,
             requestedUploaderId: row.uploader_id,
+            linkDomain: (req.body as { linkDomain?: unknown } | undefined)?.linkDomain,
             expiration: (req.body as { expiration?: unknown } | undefined)?.expiration,
             progressToken: typeof tokenRaw === 'string' && tokenRaw ? capText(tokenRaw, 64) : null,
             chunked: true,

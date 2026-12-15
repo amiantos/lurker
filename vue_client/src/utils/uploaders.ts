@@ -51,6 +51,7 @@ export interface UploaderDraft {
 
 /** One configured uploader, as the user-facing API projects it. */
 export interface Uploader {
+  linkDomains?: string[];
   expirationOptions?: [value: string, label: string][];
   id: number;
   driver: string;

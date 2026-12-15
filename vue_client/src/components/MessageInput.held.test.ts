@@ -110,7 +110,7 @@ describe('a composer held from uploading', () => {
   });
 });
 
-it('confirms an upload with provider-defined choices and resets one-off expiration on the next paste', async () => {
+it('confirms an upload with provider-defined choices and resets one-off domain and expiration on the next paste', async () => {
   seed(true);
   const upload = vi.spyOn(useUploadsStore(), 'upload').mockResolvedValue(undefined as never);
   const wrapper = await composer();
@@ -126,6 +126,7 @@ it('confirms an upload with provider-defined choices and resets one-off expirati
             ['24h', '24 hours'],
             ['7d', '7 days'],
           ],
+          linkDomains: ['files.test', 'alt.test'],
           config: { expiration: '24h' },
         },
       ],
@@ -134,10 +135,14 @@ it('confirms an upload with provider-defined choices and resets one-off expirati
     wrapper.find('textarea').element.dispatchEvent(pasteEvent(file));
     await flush();
     expect(upload).not.toHaveBeenCalled();
-    const select = document.querySelector<HTMLSelectElement>('.expiry select')!;
+    const domain = document.querySelector<HTMLSelectElement>('.link-domain select')!;
+    expect(domain.selectedOptions[0].textContent).toContain('files.test');
+    const select = document.querySelector<HTMLSelectElement>('.expiry:not(.link-domain) select')!;
     expect(select.selectedOptions[0].textContent).toContain('24 hours');
     expect(Array.from(select.options, (option) => option.value)).toEqual(['', '24h', '7d']);
     if (duration) {
+      domain.value = 'alt.test';
+      domain.dispatchEvent(new Event('change'));
       select.value = duration;
       select.dispatchEvent(new Event('change'));
       await flush();
@@ -149,6 +154,7 @@ it('confirms an upload with provider-defined choices and resets one-off expirati
     expect(upload).toHaveBeenCalledWith(file, file.name, {
       uploaderId: 4,
       expiration: duration || undefined,
+      linkDomain: duration ? 'alt.test' : undefined,
     });
     upload.mockClear();
   }

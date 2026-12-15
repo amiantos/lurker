@@ -238,9 +238,10 @@ export const useUploadsStore = defineStore('uploads', {
       filename: string | null = null,
       {
         avatar = false,
+        linkDomain,
         expiration,
         uploaderId,
-      }: { avatar?: boolean; expiration?: string; uploaderId?: number } = {},
+      }: { avatar?: boolean; linkDomain?: string; expiration?: string; uploaderId?: number } = {},
     ) {
       // An account held off the uploaders (shared/accountRestrictions.ts). The
       // composer and status bar hide their buttons; this is the gate for every
@@ -255,6 +256,7 @@ export const useUploadsStore = defineStore('uploads', {
       // reads it.
       fd.append('progressToken', token);
       if (uploaderId != null) fd.append('uploaderId', String(uploaderId));
+      if (linkDomain) fd.append('linkDomain', linkDomain);
       if (expiration) fd.append('expiration', expiration);
       if (avatar) fd.append('purpose', 'avatar');
       fd.append('image', file, name);
@@ -286,6 +288,7 @@ export const useUploadsStore = defineStore('uploads', {
                 filename: name,
                 progressToken: token,
                 uploaderId,
+                linkDomain,
                 expiration,
                 onProgress,
                 onSent: () => onProgress(100),
@@ -383,7 +386,7 @@ export const useUploadsStore = defineStore('uploads', {
     async uploadText(
       content: string,
       filename = 'message.txt',
-      options: { uploaderId?: number; expiration?: string } = {},
+      options: { uploaderId?: number; linkDomain?: string; expiration?: string } = {},
     ) {
       // Long-message → .txt upload. Wrap the text in a Blob so it can ride
       // the same multipart endpoint as image uploads; the server branches on

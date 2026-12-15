@@ -17,6 +17,7 @@ export interface ChunkedUploadOptions {
   filename: string;
   /** Rides to complete, for the server's processing progress frames. */
   progressToken?: string;
+  linkDomain?: string;
   expiration?: string;
   uploaderId?: number;
   /** Bytes the server holds, plus the chunk in flight, as 0–100. */
@@ -153,7 +154,11 @@ async function finish<T>(
       try {
         return await api<T>(`${url}/complete`, {
           method: 'POST',
-          body: { progressToken: opts.progressToken, expiration: opts.expiration },
+          body: {
+            progressToken: opts.progressToken,
+            expiration: opts.expiration,
+            linkDomain: opts.linkDomain,
+          },
           signal: AbortSignal.timeout(COMPLETE_MS),
         });
       } catch (err) {

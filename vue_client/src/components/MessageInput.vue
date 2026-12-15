@@ -164,6 +164,7 @@
         v-if="longMessageModalOpen"
         :file-name="pendingFile?.name"
         :uploader-label="pendingUploader?.label"
+        :link-domains="pendingUploader?.linkDomains"
         :expiration="pendingUploader?.config?.expiration?.trim()"
         :expiration-options="pendingUploader?.expirationOptions"
         :content="longMessageContent"
@@ -3215,7 +3216,8 @@ async function prepareUpload(file?: File) {
     const { uploaders, selectedId } = await api('/api/uploaders');
     if (key !== networks.activeKey) return;
     const selected = uploaders.find(
-      (u: Uploader) => u.id === selectedId && u.editable && u.expirationOptions?.length,
+      (u: Uploader) =>
+        u.id === selectedId && u.editable && (u.expirationOptions?.length || u.linkDomains?.length),
     );
     if (file && !selected) {
       void uploads.upload(file).catch(() => {});
@@ -3237,10 +3239,10 @@ async function prepareUpload(file?: File) {
   }
 }
 
-async function onLongMessageConfirm(expiration?: string) {
+async function onLongMessageConfirm(expiration?: string, linkDomain?: string) {
   if (longMessageUploading.value) return;
   // Keep the destination seen in the prompt even if another tab changes the default.
-  const options = { uploaderId: pendingUploader.value?.id, expiration };
+  const options = { uploaderId: pendingUploader.value?.id, expiration, linkDomain };
   if (pendingFile.value) {
     const file = pendingFile.value;
     onLongMessageCancel();

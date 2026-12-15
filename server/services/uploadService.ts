@@ -83,6 +83,7 @@ export interface UploadInput {
   requestedUploaderId: number | null;
   progressToken: string | null;
   expiration?: unknown;
+  linkDomain?: unknown;
   /** Arrived in chunks (#650): no proxy limit applied to the file, so none
    *  caps it here. */
   chunked?: boolean;
@@ -163,21 +164,35 @@ export async function processUpload(input: UploadInput): Promise<UploadOutput> {
   }
 
   let driverConfig = resolved.driverConfig;
-  if (input.expiration !== undefined) {
+  if (input.expiration !== undefined || input.linkDomain !== undefined) {
     const row = getUploaderConfig(resolved.configId);
-    if (
-      input.avatar ||
-      !resolved.driver.capabilities.expirationOptions?.length ||
-      row?.scope !== 'user' ||
-      row.owner_user_id !== input.userId
-    ) {
-      throw new UploadRequestError(400, 'This uploader does not allow expiration overrides');
+    if (input.avatar || row?.scope !== 'user' || row.owner_user_id !== input.userId) {
+      throw new UploadRequestError(
+        400,
+        input.linkDomain !== undefined
+          ? 'This uploader does not allow link domain overrides'
+          : 'This uploader does not allow expiration overrides',
+      );
     }
-    const expiration = typeof input.expiration === 'string' ? input.expiration.trim() : '';
-    if (!resolved.driver.capabilities.expirationOptions.some(([value]) => value === expiration)) {
-      throw new UploadRequestError(400, 'Unsupported file expiration');
+    if (input.linkDomain !== undefined) {
+      const domain = input.linkDomain;
+      if (
+        typeof domain !== 'string' ||
+        !resolved.driver.linkDomains?.(driverConfig).includes(domain)
+      ) {
+        throw new UploadRequestError(400, 'Unsupported link domain');
+      }
+      driverConfig = { ...driverConfig, linkDomains: domain };
     }
-    driverConfig = { ...driverConfig, expiration };
+    if (input.expiration !== undefined) {
+      const expiration = typeof input.expiration === 'string' ? input.expiration.trim() : '';
+      if (
+        !resolved.driver.capabilities.expirationOptions?.some(([value]) => value === expiration)
+      ) {
+        throw new UploadRequestError(400, 'Unsupported file expiration');
+      }
+      driverConfig = { ...driverConfig, expiration };
+    }
     const error = resolved.driver.validateConfig?.(driverConfig);
     if (error) throw new UploadRequestError(400, error);
   }

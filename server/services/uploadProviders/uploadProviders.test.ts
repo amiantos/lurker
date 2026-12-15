@@ -428,6 +428,7 @@ describe('zipline provider', () => {
     expect(cap.headers!.authorization).toBe('ziptok');
     expect(cap.headers!['User-Agent']).toMatch(/^Lurker\//);
     expect(cap.headers).not.toHaveProperty('X-Zipline-Deletes-At');
+    expect(cap.headers).not.toHaveProperty('X-Zipline-Domain');
     expect(filePart(cap, 'file').filename).toBe('x.png');
     // The upstream /u/ view path is rewritten to /raw/ on the way out (#589).
     expect(result.url).toBe('https://zl.test/raw/x.png');
@@ -450,6 +451,25 @@ describe('zipline provider', () => {
     expect(cap.headers!['X-Zipline-Deletes-At']).toBe('7d');
     await upload('  ');
     expect(cap.headers).not.toHaveProperty('X-Zipline-Deletes-At');
+  });
+
+  it.each([
+    'https://files.test',
+    'files.test/path',
+    'name@files.test',
+    'bad..test',
+    'files.test:443',
+    'a.test\r\nOther: value',
+  ])('rejects invalid stored link domains (%s)', async (domain) => {
+    const cap = capturePost();
+    await expect(
+      zipline.upload(
+        src([1]),
+        { filename: 'x.png', mime: 'image/png' },
+        { url: 'https://zl.test', token: 't', linkDomains: 'files.test,' + domain },
+      ),
+    ).rejects.toMatchObject({ code: 'PROVIDER_CONFIG' });
+    expect(cap.url).toBeNull();
   });
 
   it('refuses an invalid stored duration before uploading', async () => {
