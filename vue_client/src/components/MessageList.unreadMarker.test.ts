@@ -163,7 +163,8 @@ describe('MessageList — the unread marker across a visit (#1697)', () => {
     const before = marker(w).element.nextElementSibling?.getAttribute('data-msg-id');
 
     await attend(false, w);
-    expect(b.dividerAfterId).toBe(10);
+    // The store's boundary is the read pointer now; the list holds the old one.
+    expect(b.dividerAfterId).toBe(40);
     expect(marker(w).exists()).toBe(true);
     await attend(true, w);
     expect(marker(w).exists()).toBe(true);
@@ -204,5 +205,46 @@ describe('MessageList — the unread marker across a visit (#1697)', () => {
     dividerTop = 900;
     await attend(true, w);
     expect(unreadAnchor.value).toBe('down');
+  });
+
+  it('keeps the marker when the line that lands is one the list does not draw', async () => {
+    dividerTop = 200;
+    const { buffers, w } = open();
+    await settle(w);
+    report();
+    await attend(false, w);
+    // A user mode change is never drawn.
+    buffers.pushMessage({ ...line(41), type: 'usermode' } as never);
+    await settle(w);
+    expect(marker(w).exists()).toBe(true);
+    expect(marker(w).element.nextElementSibling?.getAttribute('data-msg-id')).toBe('11');
+  });
+
+  it('moves the marker for lines that land by a reconnect after they are back', async () => {
+    dividerTop = 200;
+    const { b, w } = open();
+    await settle(w);
+    report();
+    const { unreadAnchor } = useScrollState();
+    await attend(false, w);
+    await attend(true, w);
+    // The catch-up, appended with someone here.
+    b.messages = [...b.messages, line(41), line(42)] as never;
+    dividerTop = 900;
+    await settle(w);
+    expect(marker(w).element.nextElementSibling?.getAttribute('data-msg-id')).toBe('41');
+    expect(unreadAnchor.value).toBe('down');
+  });
+
+  it('does not count a marker standing in for one older than the rows held', async () => {
+    dividerTop = 200;
+    const { b, w } = open();
+    b.hasMoreOlder = true;
+    b.oldestId = 1;
+    b.dividerAfterId = 0.5; // older than every row held
+    await settle(w);
+    report();
+    const { unreadAnchor } = useScrollState();
+    expect(unreadAnchor.value).toBe('up');
   });
 });

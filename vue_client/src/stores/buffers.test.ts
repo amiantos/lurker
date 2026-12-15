@@ -516,9 +516,8 @@ describe('the active buffer with nobody at the client', () => {
     expect(buf.lastReadId).toBe(11);
   });
 
-  // A second absence in the same sitting gets its own divider, not the
-  // first's. It moves when a line lands for it, and not before.
-  it('moves the divider to the read pointer when a line lands in a new absence', () => {
+  // A second absence in the same sitting gets its own divider, not the first's.
+  it('moves the divider to the read pointer each time they leave', () => {
     const { store, buf } = sittingIn();
     setAttendedForTests(false);
     store.pauseReading();
@@ -531,37 +530,36 @@ describe('the active buffer with nobody at the client', () => {
 
     setAttendedForTests(false);
     store.pauseReading();
-    // Looking away takes nothing off the screen.
-    expect(buf.dividerAfterId).toBe(11);
-    expect(unreadDividerShown('1::#chan')).toBe(true);
-    store.pushMessage(chanLine(14));
     expect(buf.dividerAfterId).toBe(13);
     expect(unreadDividerShown('1::#chan')).toBe(null);
-    // And once: the rest of that absence falls under the same divider.
-    store.pushMessage(chanLine(15));
+    // The one on screen is kept for the list to go on drawing (#1697).
+    expect(buf.dividerHeldId).toBe(11);
+    store.pushMessage(chanLine(14));
     expect(buf.dividerAfterId).toBe(13);
   });
 
-  it('keeps the divider through an absence nothing landed in', () => {
+  it('holds the divider that is on screen, not one the list stopped drawing', () => {
     const { store, buf } = sittingIn();
+    setUnreadDividerShown('1::#chan', true);
+    buf.dividerAfterId = 5;
     setAttendedForTests(false);
     store.pauseReading();
-    store.pushMessage(chanLine(12));
-    setAttendedForTests(true);
-    store.resumeReading();
-    setUnreadDividerShown('1::#chan', true);
+    expect(buf.dividerHeldId).toBe(5);
     expect(buf.dividerAfterId).toBe(11);
 
-    // Away and back, with nothing new: it is where it was.
-    setAttendedForTests(false);
-    store.pauseReading();
+    // Back and away again with nothing new: the list draws the held one, not
+    // the store's, and it stays the held one.
     setAttendedForTests(true);
     store.resumeReading();
-    expect(buf.dividerAfterId).toBe(11);
-    expect(unreadDividerShown('1::#chan')).toBe(true);
-    // A line read as it lands does not move it either: they are here.
-    store.pushMessage(chanLine(13));
-    expect(buf.dividerAfterId).toBe(11);
+    setUnreadDividerShown('1::#chan', false);
+    setAttendedForTests(false);
+    store.pauseReading();
+    expect(buf.dividerHeldId).toBe(5);
+
+    // Leaving the buffer drops both.
+    store.leaveActive();
+    expect(buf.dividerAfterId).toBeNull();
+    expect(buf.dividerHeldId).toBeNull();
   });
 
   it('does not mark a buffer read that is activated with nobody here', () => {

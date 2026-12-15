@@ -697,6 +697,10 @@ interface RenderRow {
   key: string | number;
   // Divider row
   divider?: string;
+  // An unread divider: the boundary it marks, and whether it is the one held
+  // from before an absence (buffers.pauseReading).
+  after?: number;
+  held?: boolean;
   dateStr?: string;
   awayMessage?: string;
   awayAt?: string;
@@ -1053,7 +1057,8 @@ function evaluateUnread(entry: IntersectionObserverEntry): void {
     return;
   }
   unreadJudged = true;
-  if (entry.isIntersecting) {
+  const standIn = unreadIsStandIn();
+  if (entry.isIntersecting && !standIn) {
     unreadSeen = true;
     setUnreadAnchor(null);
     return;
@@ -1067,7 +1072,7 @@ function evaluateUnread(entry: IntersectionObserverEntry): void {
   }
   const top = entry.boundingClientRect.top;
   const rootTop = entry.rootBounds?.top ?? scroller.value?.getBoundingClientRect().top ?? 0;
-  setUnreadAnchor(top < rootTop ? 'up' : 'down');
+  setUnreadAnchor(standIn || top < rootTop ? 'up' : 'down');
 }
 
 // At buffer entry the IntersectionObserver hasn't delivered its first callback
@@ -1077,6 +1082,8 @@ function evaluateUnread(entry: IntersectionObserverEntry): void {
 // right after the entry scroll settles, so a marker that was on screen when you
 // arrived counts as seen even if it scrolls away a moment later.
 function seedUnreadSeen(): void {
+  // As evaluateUnread: nobody here has seen anything.
+  if (!isAttended()) return;
   if (unhydrated()) {
     unreadPutOff = true;
     return;
@@ -1086,7 +1093,7 @@ function seedUnreadSeen(): void {
   if (!el || !divider) return;
   const er = el.getBoundingClientRect();
   const dr = divider.getBoundingClientRect();
-  if (dr.bottom > er.top && dr.top < er.bottom) {
+  if (dr.bottom > er.top && dr.top < er.bottom && !unreadIsStandIn()) {
     unreadJudged = true;
     unreadSeen = true;
     setUnreadAnchor(null);
@@ -1111,13 +1118,14 @@ function judgeUnread(): void {
   unreadPutOff = false;
   const er = el.getBoundingClientRect();
   const dr = divider.getBoundingClientRect();
-  if (dr.bottom > er.top && dr.top < er.bottom) {
+  const standIn = unreadIsStandIn();
+  if (dr.bottom > er.top && dr.top < er.bottom && !standIn) {
     unreadSeen = true;
     setUnreadAnchor(null);
     return;
   }
   if (unreadSeen) return;
-  setUnreadAnchor(dr.top < er.top ? 'up' : 'down');
+  setUnreadAnchor(standIn || dr.top < er.top ? 'up' : 'down');
 }
 
 // Someone is back at this client (useAttention). Lines that landed while they
@@ -1150,24 +1158,22 @@ function setUnreadDividerEl(el: Element | ComponentPublicInstance | null): void 
 
 const buffer = computed(() => (networks.activeKey ? buffers.byKey(networks.activeKey) : null));
 
-// The marker moved under a reader (a new absence's first line took it to the
-// read pointer, buffers.pushMessage). Scrolled up, with the old marker above
-// their view, the rows they were reading would rise by its height: the list
-// turns the browser's own scroll anchoring off (see `overflow-anchor`). Hold
-// the row at the top of the view where it is. Not at the tail, which follows
-// the bottom, and not across a buffer switch, which lays the list out anew.
-watch(
-  [() => networks.activeKey, () => buffer.value?.dividerAfterId ?? null],
-  ([key, after], [prevKey, prevAfter]) => {
-    if (key !== prevKey || after === prevAfter || after == null || prevAfter == null) return;
-    if (!isAttended()) unreadMovedAway = true;
-    const el = scroller.value;
-    if (!el || stickToBottom.value) return;
-    const anchorId = topVisibleMessageId(el);
-    if (anchorId != null) void pinAnchorRow(el, anchorId, false);
-  },
-  { flush: 'pre' },
+// The boundary the unread marker is drawn for, null when none is: the store's
+// (dividerAfterId) or the one held from before an absence.
+const unreadDrawnAfter = computed<number | null>(
+  () => renderRows.value.find((r) => r.divider === 'unread')?.after ?? null,
 );
+// The marker on screen is standing in for one older than the rows held: it is
+// drawn above the first of them, and seeing it there is not seeing the place
+// it marks (the jump fetches that).
+function unreadIsStandIn(): boolean {
+  const buf = buffer.value;
+  const after = unreadDrawnAfter.value;
+  return (
+    !!buf && after != null && !!buf.hasMoreOlder && buf.oldestId != null && buf.oldestId > after
+  );
+}
+
 // The store holds a buffer's rows in id order, the order they were stored
 // in and the one its paging cursors and unread boundary are kept in. Shown
 // by time (lib/messageOrder): a line fetched after the fact (`replay`, a gap
@@ -1978,6 +1984,11 @@ const renderRows = computed((): RenderRow[] => {
   // yet, or pointer at 0 = brand-new buffer where every message is "first
   // time you're seeing this").
   let dividerInserted = dividerAfterId === 0;
+  // The marker as it stood when nobody was left at this client
+  // (buffers.pauseReading). It is drawn where it was until a row is shown
+  // past the new boundary, and gives way to that one then.
+  const heldAfterId = buf?.dividerHeldId || 0;
+  let heldIdx = heldAfterId > 0 && heldAfterId < dividerAfterId ? -1 : null;
 
   // /clear marker. Filter is suppressed while the buffer is detached — a
   // search/highlight jump shows context around its anchor regardless of the
@@ -2185,8 +2196,12 @@ const renderRows = computed((): RenderRow[] => {
     // the snapshot. Tolerates the exact-id row being filtered out: we just
     // pick the next surviving row past the boundary.
     if (!dividerInserted && m.id != null && Number(m.id) > dividerAfterId) {
-      out.push({ divider: 'unread', key: 'unread-divider' });
+      if (heldIdx != null && heldIdx >= 0) out.splice(heldIdx, 1);
+      out.push({ divider: 'unread', key: 'unread-divider', after: dividerAfterId });
       dividerInserted = true;
+    } else if (heldIdx === -1 && m.id != null && Number(m.id) > heldAfterId) {
+      heldIdx = out.length;
+      out.push({ divider: 'unread', key: 'unread-divider', after: heldAfterId, held: true });
     }
     // Relay-bot re-attribution (#277). If this line's author is a nick the user
     // marked as a relay/bridge bot, parse its `[source] <nick> message` envelope
@@ -2391,7 +2406,37 @@ watch(
 // past the read pointer can be hidden here (an ignored sender, a filtered
 // join) with nothing visible under it. Unmounted, the list says
 // nothing, and the store goes back to its own rule.
-const drawsUnreadDivider = computed(() => renderRows.value.some((r) => r.divider === 'unread'));
+// The marker moved under a reader: a line landed for a new absence's marker,
+// and the one held from before (buffers.pauseReading) gave way to it. Scrolled
+// up, with the old marker above their view, the rows they were reading would
+// rise by its height: the list turns the browser's own scroll anchoring off
+// (see `overflow-anchor`). Hold the row at the top of the view where it is.
+// Not at the tail, which follows the bottom, and not across a buffer switch,
+// which lays the list out anew. And it is a marker nobody has seen: the
+// visit's seen state starts over, now or when they are back.
+watch(
+  [() => networks.activeKey, () => unreadDrawnAfter.value],
+  ([key, after], [prevKey, prevAfter]) => {
+    if (key !== prevKey || after === prevAfter || after == null || prevAfter == null) return;
+    if (isAttended()) {
+      unreadSeen = false;
+      unreadJudged = false;
+      void nextTick(judgeUnread);
+    } else {
+      unreadMovedAway = true;
+    }
+    const el = scroller.value;
+    if (!el || stickToBottom.value) return;
+    const anchorId = topVisibleMessageId(el);
+    if (anchorId != null) void pinAnchorRow(el, anchorId, false);
+  },
+  { flush: 'pre' },
+);
+
+// Not the one held from before an absence: the store asks about its own.
+const drawsUnreadDivider = computed(() =>
+  renderRows.value.some((r) => r.divider === 'unread' && !r.held),
+);
 watch(
   () => [networks.activeKey, drawsUnreadDivider.value] as const,
   ([key, on]) => {
@@ -3197,6 +3242,9 @@ watch(
       stickToBottom.value = true;
       resetScrollState();
       scrollToBottom();
+      // The reset took the button down. A marker not yet seen is owed it
+      // still, on these rows.
+      if (!unreadSeen) unreadJudged = false;
       judgeUnread();
       ensureViewportFilled();
       return;
@@ -3352,7 +3400,7 @@ watch(scrollToUnreadToken, async () => {
   await nextTick();
   if (!scroller.value) return;
   const buf = buffer.value;
-  const dividerAfterId = buf?.dividerAfterId || 0;
+  const dividerAfterId = unreadDrawnAfter.value ?? (buf?.dividerAfterId || 0);
   const dividerPinnedToTop =
     dividerAfterId > 0 &&
     buf != null &&
