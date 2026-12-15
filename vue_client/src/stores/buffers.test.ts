@@ -461,6 +461,7 @@ describe('the active buffer with nobody at the client', () => {
   it('leaves a live line unread, under the divider', () => {
     const { store, buf } = sittingIn();
     setAttendedForTests(false);
+    store.pauseReading();
     store.pushMessage(chanLine(12));
     store.pushMessage(chanLine(13));
     expect(markReads()).toEqual([]);
@@ -531,8 +532,34 @@ describe('the active buffer with nobody at the client', () => {
     store.pauseReading();
     expect(buf.dividerAfterId).toBe(13);
     expect(unreadDividerShown('1::#chan')).toBe(null);
+    // The one on screen is kept for the list to go on drawing (#1697).
+    expect(buf.dividerHeldId).toBe(11);
     store.pushMessage(chanLine(14));
     expect(buf.dividerAfterId).toBe(13);
+  });
+
+  it('holds the divider that is on screen, not one the list stopped drawing', () => {
+    const { store, buf } = sittingIn();
+    setUnreadDividerShown('1::#chan', true);
+    buf.dividerAfterId = 5;
+    setAttendedForTests(false);
+    store.pauseReading();
+    expect(buf.dividerHeldId).toBe(5);
+    expect(buf.dividerAfterId).toBe(11);
+
+    // Back and away again with nothing new: the list draws the held one, not
+    // the store's, and it stays the held one.
+    setAttendedForTests(true);
+    store.resumeReading();
+    setUnreadDividerShown('1::#chan', false);
+    setAttendedForTests(false);
+    store.pauseReading();
+    expect(buf.dividerHeldId).toBe(5);
+
+    // Leaving the buffer drops both.
+    store.leaveActive();
+    expect(buf.dividerAfterId).toBeNull();
+    expect(buf.dividerHeldId).toBeNull();
   });
 
   it('does not mark a buffer read that is activated with nobody here', () => {

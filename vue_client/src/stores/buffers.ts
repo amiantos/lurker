@@ -275,6 +275,10 @@ export interface Buffer {
   highlightsCapped: boolean;
   lastReadId: number;
   dividerAfterId: number | null;
+  // Where the divider was drawn when nobody was left at this client
+  // (pauseReading). The list goes on drawing it there until a line it shows
+  // lands past dividerAfterId: looking away takes nothing off the screen.
+  dividerHeldId?: number | null;
   // /clear marker. Render-time filter hides messages with id <= clearedBeforeId
   // (0 = no clear). clearedAt is the wall-clock time the user issued /clear,
   // shown in the "cleared at …" divider; null when no clear is in effect.
@@ -1717,11 +1721,17 @@ export const useBuffersStore = defineStore('buffers', {
     // the active buffer the way switching away does: the divider drops to the
     // read pointer, so whatever lands from here on falls under it. Without
     // this a divider drawn for one absence would stay put through the next.
+    // The one on screen is not taken away for it, though: the list keeps
+    // drawing it where it was (dividerHeldId) until a line lands for the new
+    // one, however that line arrives.
     pauseReading() {
       const networks = useNetworksStore();
       const key = networks.activeKey;
       const buf = key ? this.buffers[key] : null;
       if (!key || !buf || buf.dividerAfterId == null) return;
+      // Only one the list is drawing at dividerAfterId. Otherwise the held
+      // one, if any, is still what is on screen.
+      if (unreadDividerShown(key) === true) buf.dividerHeldId = buf.dividerAfterId;
       buf.dividerAfterId = buf.lastReadId || 0;
       setUnreadDividerShown(key, null);
     },
@@ -1762,6 +1772,7 @@ export const useBuffersStore = defineStore('buffers', {
       const prev = this.buffers[key];
       if (!prev) return;
       prev.dividerAfterId = null;
+      prev.dividerHeldId = null;
       if (!opts.keepCounts) {
         prev.unread = 0;
         prev.highlighted = 0;
@@ -1829,6 +1840,7 @@ export const useBuffersStore = defineStore('buffers', {
       // duration of the visit (cleared on switch-away).
       if (buf.dividerAfterId == null) {
         buf.dividerAfterId = buf.lastReadId || 0;
+        buf.dividerHeldId = null;
         // A new visit: what the list said about the last one doesn't hold.
         setUnreadDividerShown(newKey, null);
       }
