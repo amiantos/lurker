@@ -728,7 +728,9 @@ names the bot in a tag. `nick` stays as sent; `relay.nick` (`alice`) and
 `relay.source` (`web`) are that nick split at the network's first reserved
 separator, and `relay.bot` is the bridge. Draw it as a marked relay bot's line
 is drawn, with `relay.nick` as the author, and no mark is needed. Kept whatever
-`chat.message_tags` says. Absent on every other line.
+`chat.message_tags` says. Absent on every other line. A reply's
+`replyTo.parent` carries the answered line's `relay` the same way. A relayed
+name is never the user, whatever nick it spells, and offers no relay mark.
 
 **`time` is IRCv3 server-time** where the network offers it (the `@time=` tag),
 receive time otherwise. Far-future stamps (> ~2 min ahead) fall back to receive

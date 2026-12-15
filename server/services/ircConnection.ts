@@ -1860,6 +1860,12 @@ export class IrcConnection {
     // the channel"), which would be stored as chat, and a reaction as "x
     // sent a TAGMSG". No-op where the network doesn't offer it.
     this.client.requestCap('draft/event-playback');
+    // draft/relaymsg (IRCv3, #1700): a bridge's lines under relayed names
+    // (`alice/web`), each tagged with the bot that sent it (relayedBy). Ergo
+    // tags them for anyone with message-tags; a network may keep the tag for
+    // clients that asked. Lurker reads it and never sends RELAYMSG. No-op
+    // where the network doesn't offer it.
+    this.client.requestCap('draft/relaymsg');
     // draft/channel-rename (#858) is NOT asked for here: whether it may be
     // depends on the engine, which has not said hello yet when this runs. See
     // wantChannelRenameCap.

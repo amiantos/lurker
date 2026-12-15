@@ -545,6 +545,52 @@ describe('MessageList — replies to relayed lines', () => {
     expect(ownText(rowOf(w, r.id))).toBe('the release one');
   });
 
+  // IRCv3 RELAYMSG (#1700): the parent rides the reply with what the network
+  // said of it, and is quoted as the timeline draws it. The address another
+  // client wrote names the nick the line was sent under.
+  it('quotes a RELAYMSG line as its speaker and drops either address', () => {
+    const relay = { bot: 'ergobridge', nick: 'alice', source: 'web' };
+    const reply = (text: string) => {
+      const p = { ...line('alice/web', 'which branch?', { msgid: 'm1' }), relay };
+      const r = line('bob', text, {
+        replyTo: {
+          msgid: 'm1',
+          parent: { ...parent({ id: p.id, nick: 'alice/web', text: 'which branch?' }), relay },
+        },
+      });
+      return { p, r };
+    };
+    for (const text of ['alice/web: the release one', 'alice: the release one']) {
+      const { p, r } = reply(text);
+      const w = mountWith([p, r]);
+      expect(rowOf(w, r.id).find('.reply-text').text()).toBe('<alice> [web] which branch?');
+      expect(rowOf(w, r.id).find('.reply-relay').attributes('title')).toBe(
+        'Relayed via ergobridge',
+      );
+      expect(ownText(rowOf(w, r.id))).toBe('the release one');
+      w.unmount();
+    }
+  });
+
+  // A name on the far side of a RELAYMSG bridge is anyone's to take: never you.
+  it('does not colour a RELAYMSG speaker with your nick as you', () => {
+    useSettingsStore().values = { 'look.nick.self_color': 'rgb(1, 2, 3)' } as never;
+    const relay = { bot: 'ergobridge', nick: 'me', source: 'web' };
+    const p = { ...line('me/web', 'which branch?', { msgid: 'm1' }), relay };
+    const r = line('bob', 'this one', {
+      replyTo: {
+        msgid: 'm1',
+        parent: { ...parent({ id: p.id, nick: 'me/web', text: 'which branch?' }), relay },
+      },
+    });
+    const w = mountWith([p, r]);
+    const rowNick = rowOf(w, p.id).find('.prefix .nick-ref').element as HTMLElement;
+    const quoted = rowOf(w, r.id).find('.reply-quote .nick-ref').element as HTMLElement;
+    expect(rowNick.textContent).toBe('me');
+    expect(rowNick.style.color).not.toBe('rgb(1, 2, 3)');
+    expect(quoted.style.color).not.toBe('rgb(1, 2, 3)');
+  });
+
   it('quotes the person, not the bridge, and drops the address that names her', () => {
     markRelay('bridgebot');
     const { p, r } = relayed('[Discord] <alice> which branch?');

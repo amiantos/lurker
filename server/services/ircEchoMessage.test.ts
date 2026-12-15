@@ -177,6 +177,36 @@ describe('IRCv3 message tags (chat.message_tags)', () => {
       expect(rows[0]).not.toHaveProperty('tags');
     });
 
+    it('asks the network for the capability, and quotes the speaker in a reply', () => {
+      const receive = vi.fn<(event: unknown) => void>();
+      const conn = makeConn(receive);
+      expect(conn.client.request_extra_caps).toContain('draft/relaymsg');
+      relayed(conn, { target: '#quoted', tags: { 'draft/relaymsg': 'bridge', msgid: 'rq1' } });
+      conn.client.emit('message', {
+        nick: 'bob',
+        type: 'privmsg',
+        target: '#quoted',
+        message: 'alice/web: hi',
+        tags: { msgid: 'rq2', '+reply': 'rq1' },
+      });
+      const parent = expect.objectContaining({ nick: 'alice/web', relay });
+      expect(receive).toHaveBeenCalledWith(
+        expect.objectContaining({ replyTo: expect.objectContaining({ parent }) }),
+      );
+      const [, reply] = listMessages(networkId, '#quoted');
+      expect(reply.replyTo).toEqual(expect.objectContaining({ parent }));
+      // A line that is no RELAYMSG line quotes with no `relay` at all.
+      conn.client.emit('message', {
+        nick: 'carol',
+        type: 'privmsg',
+        target: '#quoted',
+        message: 'bob: and you',
+        tags: { msgid: 'rq3', '+reply': 'rq2' },
+      });
+      const last = listMessages(networkId, '#quoted')[2];
+      expect((last.replyTo as { parent: object }).parent).not.toHaveProperty('relay');
+    });
+
     it('is not read into a line without the tag, a notice, or a nick with no separator', () => {
       const { conn, publish } = makeReceiver();
       relayed(conn, { tags: {} });

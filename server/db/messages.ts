@@ -30,6 +30,7 @@ import {
 } from './unreadRule.js';
 import { readUnreadCount } from './unreadCounts.js';
 import { REPLY_EXCERPT_MAX, REPLY_LINE_TYPES_SQL } from '../../shared/replies.js';
+import { relayedByOf } from '../../shared/parseRelay.js';
 import type { DraftReply, DraftReplyRef, ReplyContext, ReplyParent } from '../../shared/replies.js';
 
 // Buffer identity is buffers.id as of schema 17: every predicate in this file
@@ -361,10 +362,20 @@ export const HIGHLIGHTED_SQL = (alias: string) =>
 // two; the buffer check then filters those. Chat lines only (a reaction's
 // TAGMSG was never stored as one), and not a line from someone ignored when it
 // arrived — quoting them would put their words back on screen.
+// A RELAYMSG line's `relay` out of its `extra` (#1700), for the quote to name
+// the speaker as the timeline does; NULL on every other row. The same row the
+// rest of the object reads, so no further seek. Nested CASE, not AND: SQLite
+// evaluates json_extract even where json_valid is false, and json() throws on
+// a `relay` that is not an object.
+const RELAY_OF_EXTRA = (col: string) =>
+  `json(CASE WHEN json_valid(${col}) THEN
+        CASE WHEN json_type(${col}, '$.relay') = 'object' THEN json_extract(${col}, '$.relay') END
+      END)`;
 const REPLY_PARENT_JSON = `json_object(
       'id', p.id, 'nick', p.nick, 'type', p.type,
       'text', substr(p.text, 1, ${REPLY_EXCERPT_MAX}), 'userhost', p.userhost,
-      'self', p.self, 'redacted', p.redacted_at IS NOT NULL
+      'self', p.self, 'redacted', p.redacted_at IS NOT NULL,
+      'relay', ${RELAY_OF_EXTRA('p.extra')}
     )`;
 const REPLY_PARENT_WHERE = `p.type IN ${REPLY_LINE_TYPES_SQL}
       AND p.from_ignored = 0`;
@@ -459,9 +470,10 @@ export function replyContextOf(row: {
 function parseReplyParent(raw: string | null | undefined): ReplyParent | null {
   if (!raw) return null;
   try {
-    const p = JSON.parse(raw) as Omit<ReplyParent, 'self' | 'redacted'> & {
+    const p = JSON.parse(raw) as Omit<ReplyParent, 'self' | 'redacted' | 'relay'> & {
       self: number;
       redacted?: number;
+      relay?: unknown;
     };
     const parent: ReplyParent = {
       id: p.id,
@@ -472,6 +484,8 @@ function parseReplyParent(raw: string | null | undefined): ReplyParent | null {
       self: p.self === 1,
     };
     if (p.redacted === 1) parent.redacted = true;
+    const relay = relayedByOf(p.relay);
+    if (relay) parent.relay = relay;
     return parent;
   } catch (_) {
     return null;
