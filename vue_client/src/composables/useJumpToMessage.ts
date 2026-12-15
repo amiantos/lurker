@@ -90,6 +90,9 @@ export function useJumpToMessage({ pendingScrollId, afterActivate }: JumpToMessa
     // in-memory scroll fast path and stranding the message-landed watch on a
     // null buffer. findByTarget folds to the canonical buffer activate() opened.
     const buf = buffers.findByTarget(networkId, target) as any;
+    // This visit opens at the message asked for, not at its unread marker
+    // (chat.open_at_unread).
+    if (buf) buf.openedAtUnread = true;
     const hasMessage = buf?.messages?.some((m: any) => m.id === messageId);
     // A row at or below the /clear marker is loaded but filtered out at
     // render time. Detaching the buffer suppresses the filter — no fetch

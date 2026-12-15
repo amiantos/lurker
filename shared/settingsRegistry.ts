@@ -1656,9 +1656,7 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
     group: 'viewing',
     type: 'bool',
     default: false,
-    description:
-      'Open a buffer at its first unread line instead of the newest. Its lines ' +
-      'are still marked read when you open it.',
+    description: 'Open a buffer at its first unread line instead of the newest.',
   },
 
   // ─── Inline media & link previews ─────────────────────────────────────
