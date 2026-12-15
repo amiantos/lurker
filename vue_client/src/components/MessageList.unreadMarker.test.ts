@@ -200,6 +200,8 @@ describe('MessageList — the unread marker across a visit (#1697)', () => {
     expect(b.dividerAfterId).toBe(40);
     expect(marker(w).element.nextElementSibling?.getAttribute('data-msg-id')).toBe('41');
     expect(w.findAll('.unread-divider')).toHaveLength(1);
+    // The held one is retired: it does not come back if line 41 goes.
+    expect(b.dividerHeldId).toBeNull();
 
     // Back, with the new marker below the view: nobody has seen this one.
     dividerTop = 900;

@@ -2196,7 +2196,10 @@ const renderRows = computed((): RenderRow[] => {
     // the snapshot. Tolerates the exact-id row being filtered out: we just
     // pick the next surviving row past the boundary.
     if (!dividerInserted && m.id != null && Number(m.id) > dividerAfterId) {
+      // Either way the held one is done: rows are in time order, and a
+      // replayed line can put this boundary ahead of that one.
       if (heldIdx != null && heldIdx >= 0) out.splice(heldIdx, 1);
+      heldIdx = null;
       out.push({ divider: 'unread', key: 'unread-divider', after: dividerAfterId });
       dividerInserted = true;
     } else if (heldIdx === -1 && m.id != null && Number(m.id) > heldAfterId) {
@@ -2441,6 +2444,9 @@ watch(
   () => [networks.activeKey, drawsUnreadDivider.value] as const,
   ([key, on]) => {
     if (key) setUnreadDividerShown(key, on);
+    // The held marker has given way. It does not come back if the row that
+    // took it is hidden later (an ignore, a slice of history).
+    if (on && buffer.value) buffer.value.dividerHeldId = null;
   },
   { immediate: true },
 );
