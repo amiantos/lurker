@@ -3,7 +3,7 @@
 
 import { defineStore } from 'pinia';
 import { socketSend } from '../composables/useSocket.js';
-import { parseRelayChain, type RelayParse } from '../../../shared/parseRelay.js';
+import { parseRelayChain, relayedByOf, type RelayParse } from '../../../shared/parseRelay.js';
 import { foldName, folderFor } from '../utils/foldName.js';
 
 // Per-(network, nick) relay-bot marks (#277). A marked nick is a relay / bridge
@@ -58,6 +58,9 @@ export const useRelayBotsStore = defineStore('relayBots', {
     isRelay() {
       return (networkId: number | string, nick: string) => !!this.markOf(networkId, nick);
     },
+    // A RELAYMSG line (#1700) is read first, from what the server stored with
+    // it: it comes back with `bot` set, the nick it was sent under being the
+    // speaker's relayed name and not the bot's.
     // A line as the speaker inside its envelope, or null when it isn't one: not
     // a message or /me from a marked bot (never a notice, never your own
     // line), or its text isn't an envelope. A relayed /me comes back with
@@ -79,10 +82,24 @@ export const useRelayBotsStore = defineStore('relayBots', {
           // these still say who the relay was speaking for. Read here, so
           // every view that unwraps names the same person.
           redaction?: { text?: string } | null;
+          // What the network said of a RELAYMSG line (#1700).
+          relay?: unknown;
         },
       ): RelayParse | null => {
         if (networkId == null || line.self || !line.nick) return null;
         if (line.type !== 'message' && line.type !== 'action') return null;
+        // A RELAYMSG line (#1700) needs no mark and has no envelope: the
+        // network named the speaker and the bot, and the text is theirs whole.
+        const relayed = relayedByOf(line.relay);
+        if (relayed) {
+          return {
+            source: relayed.source || null,
+            nick: relayed.nick,
+            text: line.text || line.redaction?.text || '',
+            bot: relayed.bot,
+            ...(line.type === 'action' ? { action: true } : {}),
+          };
+        }
         const mark = (n: string) => this.markOf(networkId, n);
         const outer = mark(line.nick);
         if (!outer) return null;

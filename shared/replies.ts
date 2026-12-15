@@ -5,6 +5,8 @@
 // message row in, shared by the server (which resolves it) and the client
 // (which draws the line above the reply).
 
+import type { RelayedBy } from './parseRelay.js';
+
 // The line types a reply can answer — the ones
 // that are stored as lines someone said. Everything that finds a parent or a
 // thread root by msgid filters on this, so they agree about what a root is.
@@ -32,6 +34,9 @@ export interface ReplyParent {
   // "message deleted" rather than "unavailable" — the line is still there to
   // jump to. Absent otherwise.
   redacted?: true;
+  // The answered line was a RELAYMSG line (#1700): who spoke, and through
+  // which bot. `nick` stays as the network sent it. Absent otherwise.
+  relay?: RelayedBy;
 }
 
 // The answered line as a client quotes it: when it came through a marked relay

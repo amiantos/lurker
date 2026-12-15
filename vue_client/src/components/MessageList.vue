@@ -178,6 +178,7 @@
                   :show-prefix="showModePrefix"
                   :prefix="memberPrefix"
                   :plain="!!row.m?.relayBot"
+                  :self="relaySelf(row.m)"
                   interactive
                   @click.stop.prevent="onNickMenu($event, row.m?.nick, row.m)"
                 /><template v-else>{{ headCaption(row.m) }}</template></span
@@ -217,6 +218,7 @@
                     :show-prefix="showModePrefix"
                     :prefix="memberPrefix"
                     :plain="!!row.m?.relayBot"
+                    :self="relaySelf(row.m)"
                     interactive
                     @click.stop.prevent="onNickMenu($event, row.m?.nick, row.m)" /></template
                 ><template v-else>{{
@@ -274,6 +276,7 @@
               ><NickRef
                 :nick="row.m?.nick ?? ''"
                 plain
+                :self="relaySelf(row.m)"
                 interactive
                 @click.stop.prevent="onNickMenu($event, row.m?.nick, row.m)"
               />{{ ' '
@@ -1692,7 +1695,15 @@ function onNickMenu(e: MouseEvent, nick: string | undefined, m?: ChatMessage): v
   // not a real IRC user, so the full member menu (DM, ignore, kick, ban) is
   // meaningless. Give it a trimmed menu aimed at the relayed nick instead.
   if (m?.relayBot && nick && buffer.value.networkId != null) {
-    openRelayNickMenu(nick, m.relayBot, buffer.value.networkId, e.clientX, e.clientY, trigger);
+    openRelayNickMenu(
+      nick,
+      m.relayBot,
+      buffer.value.networkId,
+      e.clientX,
+      e.clientY,
+      trigger,
+      !!m.relay,
+    );
     return;
   }
   if (!nick) return;
@@ -1715,6 +1726,9 @@ function openRelayNickMenu(
   x: number,
   y: number,
   triggerEl: Element | null = null,
+  // A RELAYMSG line (#1700): the network named this speaker, so there is no
+  // chain to follow and a mark on the name would land on whoever holds it.
+  named = false,
 ): void {
   const marked = relayBots.isRelay(networkId, nick);
   const items: ContextMenuItem[] = [
@@ -1751,7 +1765,12 @@ function openRelayNickMenu(
       onClick: () => whois.openViewer(networkId, bot),
     },
   ];
-  contextMenu.open(items, x, y, triggerEl);
+  contextMenu.open(
+    named ? items.filter((item) => item.icon !== SatelliteDishIcon) : items,
+    x,
+    y,
+    triggerEl,
+  );
 }
 
 // The "via" affordance shown next to a re-attributed relay line (#277) in the
@@ -1766,15 +1785,23 @@ function relayLabel(m: ChatMessage | undefined): string {
   return m?.relaySource || '';
 }
 
-// How narrow a modern head may squeeze a source label: four characters, or the
-// whole label when it's shorter. As a fixed CSS floor, 4ch padded `Web` out to
-// four and left a gap ahead of the time.
+// Whether a row's author is the user, where the name alone must not decide:
+// a RELAYMSG name (#1700) is anyone's to take on the far side, so it is never
+// you. Undefined leaves it to the name, as for every other row, a marked
+// bot's included (a bridge echoing you back is you).
+function relaySelf(m: ChatMessage | undefined): boolean | undefined {
+  return m?.relay ? false : undefined;
+}
+
 // A marked bot's /me, drawn as the speaker's (#1684), while it has words to
 // show: a deleted one is its placeholder, as any deleted action is.
 function relayedAction(m: ChatMessage | undefined): boolean {
   return m?.type === 'action' && !!m.relayBot && !m.redaction;
 }
 
+// How narrow a modern head may squeeze a source label: four characters, or the
+// whole label when it's shorter. As a fixed CSS floor, 4ch padded `Web` out to
+// four and left a gap ahead of the time.
 function relaySourceFloor(source: string): string {
   return `${Math.min(4, [...source].length)}ch`;
 }
@@ -2194,7 +2221,7 @@ const renderRows = computed((): RenderRow[] => {
           ...(parsed.action ? { type: 'action' } : {}),
           nick: parsed.nick,
           text: parsed.text,
-          relayBot: m.nick,
+          relayBot: parsed.bot ?? m.nick,
           relaySource: parsed.source,
         };
         if (deletedWords != null) deletedWords = parsed.text;

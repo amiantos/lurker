@@ -700,6 +700,7 @@ Common fields on every **persisted** event (`db/messages.ts` `rowToEvent` +
   fromIgnored, notifyAlways, notify,
   msgid?,                             // IRCv3 server message id, when supplied
   tags?,                              // IRCv3 vendor and relay tags (see below)
+  relay?,                             // { bot, nick, source }: an IRCv3 RELAYMSG line (see below)
   replay?,                            // true on a line fetched after the fact (§9.3)
   bookmarked?,                        // true when you've saved this line
   reactions?,                         // IRCv3 reactions standing on this line
@@ -720,6 +721,16 @@ plus type-specific extras (`newNick`, `kicked`, `modes`, `members`, …).
 default). Keys are lowercased and keep their `+`; values are unescaped, `""` for
 a tag without one. Absent when the line has none. Untrusted: anyone can set a
 `+` tag on their own line.
+
+`relay`, on messages and actions, marks a line a bridge sent with IRCv3
+`draft/relaymsg`: the network delivers it from a relayed nick (`alice/web`) and
+names the bot in a tag. `nick` stays as sent; `relay.nick` (`alice`) and
+`relay.source` (`web`) are that nick split at the network's first reserved
+separator, and `relay.bot` is the bridge. Draw it as a marked relay bot's line
+is drawn, with `relay.nick` as the author, and no mark is needed. Kept whatever
+`chat.message_tags` says. Absent on every other line. A reply's
+`replyTo.parent` carries the answered line's `relay` the same way. A relayed
+name is never the user, whatever nick it spells, and offers no relay mark.
 
 **`time` is IRCv3 server-time** where the network offers it (the `@time=` tag),
 receive time otherwise. Far-future stamps (> ~2 min ahead) fall back to receive

@@ -97,6 +97,7 @@ import connectScheduler from './connectScheduler.js';
 import restoreGate from './restoreGate.js';
 import type { RestoreSlot } from './restoreGate.js';
 import { envInt as reconnectEnvInt } from '../utils/envInt.js';
+import { relayedBy } from '../utils/relayMsg.js';
 import { decideStamp } from './insertDecisions.js';
 import * as systemLog from './systemLog.js';
 import {
@@ -903,6 +904,9 @@ function extractExtras(event: IrcEvent): Record<string, unknown> | null {
   // A line sent to a rank of the channel alone (`@#chan`, #1408): which.
   if (event.statusmsg) extras = { ...extras, statusmsg: event.statusmsg };
   if (event.tags) extras = { ...extras, tags: event.tags };
+  // A RELAYMSG line (#1700): who spoke and through which bot. Kept whatever
+  // chat.message_tags says: this one Lurker shows.
+  if (event.relay) extras = { ...extras, relay: event.relay };
   // A line sent to us alone that is shown in a channel (+channel-context,
   // #1614): the channel never saw it.
   if (event.private) extras = { ...extras, private: true };
@@ -1458,6 +1462,7 @@ export class IrcConnection {
       reply?: string;
       context?: Record<string, string>;
       metadata?: Record<string, string>;
+      relayBot?: string;
     }
   >;
   // Lines of a WHOIS the profile asked for (PROFILE_WHOIS) that irc-framework
@@ -1856,6 +1861,12 @@ export class IrcConnection {
     // the channel"), which would be stored as chat, and a reaction as "x
     // sent a TAGMSG". No-op where the network doesn't offer it.
     this.client.requestCap('draft/event-playback');
+    // draft/relaymsg (IRCv3, #1700): a bridge's lines under relayed names
+    // (`alice/web`), each tagged with the bot that sent it (relayedBy). Ergo
+    // tags them for anyone with message-tags; a network may keep the tag for
+    // clients that asked. Lurker reads it and never sends RELAYMSG. No-op
+    // where the network doesn't offer it.
+    this.client.requestCap('draft/relaymsg');
     // draft/channel-rename (#858) is NOT asked for here: whether it may be
     // depends on the engine, which has not said hello yet when this runs. See
     // wantChannelRenameCap.
@@ -2455,7 +2466,10 @@ export class IrcConnection {
               )
             : undefined;
           const metadata = this.keptTags(tags);
-          if (time || msgid || reply || context || metadata) {
+          // A multiline RELAYMSG (#1700) names its bot here too, and that is
+          // read whatever chat.message_tags keeps.
+          const relayBot = tags['draft/relaymsg'] || tags.relaymsg || undefined;
+          if (time || msgid || reply || context || metadata || relayBot) {
             if (this.multilineBatchTags.size >= 100) this.multilineBatchTags.clear();
             this.multilineBatchTags.set(msg.params[0].slice(1), {
               time,
@@ -2463,6 +2477,7 @@ export class IrcConnection {
               reply,
               context,
               metadata,
+              relayBot,
             });
           }
         }
@@ -3932,12 +3947,25 @@ export class IrcConnection {
       }
 
       const nick = eventNick || eventHostname || 'server';
+      // IRCv3 draft/relaymsg (#1700): a bridge speaking under a relayed name.
+      // The stored nick stays the one the network sent (`alice/web`); `relay`
+      // says who that is and which bot carried it. Only on a network that
+      // advertises the capability: its value is what reserves the separator.
+      const relay =
+        type === 'notice'
+          ? null
+          : relayedBy(
+              eventNick,
+              tags,
+              this.client.network.cap.available?.get('draft/relaymsg') as string | undefined,
+            );
 
       const published = this.publish({
         type,
         target,
         nick,
         text: eventMessage,
+        ...(relay ? { relay } : {}),
         kind: eventType,
         self: false,
         userhost: buildUserhost(event),
@@ -13492,6 +13520,9 @@ export class IrcConnection {
         }
         if (batchTags.context && !channelContextTag(tags)) {
           tags = { ...tags, ...batchTags.context };
+        }
+        if (batchTags.relayBot && !tags?.['draft/relaymsg'] && !tags?.relaymsg) {
+          tags = { ...tags, 'draft/relaymsg': batchTags.relayBot };
         }
         event = {
           ...event,

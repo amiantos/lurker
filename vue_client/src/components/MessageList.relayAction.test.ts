@@ -13,6 +13,7 @@ import MessageList from './MessageList.vue';
 import { useBuffersStore } from '../stores/buffers.js';
 import { useNetworksStore } from '../stores/networks.js';
 import { useRelayBotsStore } from '../stores/relayBots.js';
+import { useContextMenu } from '../composables/useContextMenu.js';
 
 vi.mock('../composables/useSocket.js', () => ({
   socketSend: vi.fn<() => boolean>(() => true),
@@ -50,6 +51,15 @@ describe('MessageList: a relayed /me', () => {
       line(3, 'bridge', '* carol@oftc nods'),
       line(4, 'bridge', 'reconnects', 'action'),
       line(5, 'bridge', '[rizon] <alice> * not an action'),
+      // IRCv3 RELAYMSG (#1700): from an unmarked bot, named by the server.
+      {
+        ...line(6, 'dana/web', 'hello'),
+        relay: { bot: 'ergobridge', nick: 'dana', source: 'web' },
+      },
+      {
+        ...line(7, 'dana/web', 'waves', 'action'),
+        relay: { bot: 'ergobridge', nick: 'dana', source: 'web' },
+      },
     ] as never;
     // A local carol@oftc is nobody the bridge spoke for.
     b.members = [
@@ -63,6 +73,7 @@ describe('MessageList: a relayed /me', () => {
     wrapper = mount(MessageList, { attachTo: document.body });
   });
   afterEach(() => {
+    useContextMenu().close();
     wrapper?.unmount();
     wrapper = null;
   });
@@ -94,6 +105,33 @@ describe('MessageList: a relayed /me', () => {
     expect(name?.textContent).toBe('carol@oftc');
     // The local carol@oftc holds op; the relayed one shows no rank.
     expect(name?.querySelector('.mode-glyph')).toBeNull();
+  });
+
+  it('draws a RELAYMSG line as its speaker, with no mark on the bot (#1700)', () => {
+    expect(row(6)).toEqual({ prefix: 'dana', source: '[web]', body: '[web]hello' });
+    expect(row(7)).toEqual({ prefix: '*', source: '[web]', body: 'dana [web]waves' });
+    const via = wrapper!.find('[data-msg-id="6"]').element.querySelector('.relay-via');
+    expect(via?.getAttribute('title')).toBe('Relayed via ergobridge');
+  });
+
+  // A marked bot's speaker can be another bridge, so its menu offers the
+  // mark. The network named a RELAYMSG speaker: a mark there would land on
+  // whoever holds that name on IRC.
+  it('offers no relay mark on a RELAYMSG speaker', async () => {
+    const menu = useContextMenu();
+    const labels = async (id: number) => {
+      menu.close();
+      await wrapper!.find(`[data-msg-id="${id}"] .nick-ref`).trigger('click');
+      return menu.state.items.map((item) => item.label).filter(Boolean);
+    };
+    expect(await labels(5)).toEqual([
+      'Reply to alice',
+      'Copy Nickname',
+      'Mark relay bot',
+      'View Profile…',
+    ]);
+    expect(await labels(6)).toEqual(['Reply to dana', 'Copy Nickname', 'View Profile…']);
+    expect(await labels(7)).toEqual(['Reply to dana', 'Copy Nickname', 'View Profile…']);
   });
 
   it('leaves the bot’s own action, and speech that opens with a star, as they are', () => {

@@ -42,6 +42,26 @@ export interface RelayParse {
   text: string;
   /** Set when the envelope framed a `/me` (#1684): `[source] * nick waves`. */
   action?: boolean;
+  /** The bot that carried the line, when it isn't the line's own nick: a
+   *  RELAYMSG line (#1700) is sent under the speaker's relayed name. */
+  bot?: string;
+}
+
+/** What a network says of a RELAYMSG line (#1700): stored with it as `relay`. */
+export interface RelayedBy {
+  bot: string;
+  nick: string;
+  source: string;
+}
+
+/** A RELAYMSG line's `relay`, checked: it comes back out of stored JSON. */
+export function relayedByOf(value: unknown): RelayedBy | null {
+  const r = value as Partial<RelayedBy> | null | undefined;
+  if (!r || typeof r !== 'object') return null;
+  if (typeof r.bot !== 'string' || typeof r.nick !== 'string' || typeof r.source !== 'string') {
+    return null;
+  }
+  return r.bot && r.nick ? { bot: r.bot, nick: r.nick, source: r.source } : null;
 }
 
 // Channel-membership prefix glyphs (PREFIX in ISUPPORT): owner ~, admin &, op @,

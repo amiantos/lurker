@@ -147,6 +147,130 @@ describe('IRCv3 message tags (chat.message_tags)', () => {
     expect(row).toEqual(expect.objectContaining(expected));
   });
 
+  // IRCv3 draft/relaymsg (#1700): who spoke and through which bot is kept
+  // with the line whatever the tags setting says, since Lurker shows it.
+  describe('a RELAYMSG line', () => {
+    const relayed = (conn: IrcConnection, extra: Record<string, unknown> = {}) =>
+      conn.client.emit('message', {
+        nick: 'alice/web',
+        type: 'privmsg',
+        target: '#relayed',
+        message: 'hello from the web',
+        tags: { 'draft/relaymsg': 'bridge', msgid: `r${Math.random()}` },
+        ...extra,
+      });
+    const relay = { bot: 'bridge', nick: 'alice', source: 'web' };
+    // The network's `draft/relaymsg=<separators>`: what reserves them.
+    const reserve = (conn: IrcConnection, separators: string | null = '/') => {
+      const { available } = (
+        conn.client as unknown as { network: { cap: { available: Map<string, string> } } }
+      ).network.cap;
+      if (separators == null) available.delete('draft/relaymsg');
+      else available.set('draft/relaymsg', separators);
+      return conn;
+    };
+
+    it('names the speaker and the bot, on the live line and its history row', () => {
+      settingsService.reset(userId, 'chat.message_tags');
+      const receive = vi.fn<(event: unknown) => void>();
+      const conn = reserve(makeConn(receive));
+      relayed(conn);
+      relayed(conn, { type: 'action', message: 'waves' });
+      // The nick stays as the network sent it.
+      expect(receive).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'message', nick: 'alice/web', relay }),
+      );
+      expect(receive).toHaveBeenCalledWith(expect.objectContaining({ type: 'action', relay }));
+      const rows = listMessages(networkId, '#relayed');
+      expect(rows.map((r) => r.relay)).toEqual([relay, relay]);
+      expect(rows[0]).not.toHaveProperty('tags');
+    });
+
+    it('asks the network for the capability, and quotes the speaker in a reply', () => {
+      const receive = vi.fn<(event: unknown) => void>();
+      const conn = reserve(makeConn(receive));
+      expect(conn.client.request_extra_caps).toContain('draft/relaymsg');
+      relayed(conn, { target: '#quoted', tags: { 'draft/relaymsg': 'bridge', msgid: 'rq1' } });
+      conn.client.emit('message', {
+        nick: 'bob',
+        type: 'privmsg',
+        target: '#quoted',
+        message: 'alice/web: hi',
+        tags: { msgid: 'rq2', '+reply': 'rq1' },
+      });
+      const parent = expect.objectContaining({ nick: 'alice/web', relay });
+      expect(receive).toHaveBeenCalledWith(
+        expect.objectContaining({ replyTo: expect.objectContaining({ parent }) }),
+      );
+      const [, reply] = listMessages(networkId, '#quoted');
+      expect(reply.replyTo).toEqual(expect.objectContaining({ parent }));
+      // A line that is no RELAYMSG line quotes with no `relay` at all.
+      conn.client.emit('message', {
+        nick: 'carol',
+        type: 'privmsg',
+        target: '#quoted',
+        message: 'bob: and you',
+        tags: { msgid: 'rq3', '+reply': 'rq2' },
+      });
+      const last = listMessages(networkId, '#quoted')[2];
+      expect((last.replyTo as { parent: object }).parent).not.toHaveProperty('relay');
+    });
+
+    it('is not read into a line without the tag, a notice, or a nick with no separator', () => {
+      const { conn, publish } = makeReceiver();
+      reserve(conn);
+      relayed(conn, { tags: {} });
+      relayed(conn, { type: 'notice' });
+      relayed(conn, { nick: 'alice' });
+      for (const [event] of publish.mock.calls) expect(event).not.toHaveProperty('relay');
+      expect(publish).toHaveBeenCalledTimes(3);
+    });
+
+    it('splits at the separators the network reserves', () => {
+      const { conn, publish } = makeReceiver();
+      reserve(conn, '|');
+      relayed(conn, { nick: 'alice|web' });
+      relayed(conn, { nick: 'alice/web' });
+      expect(publish.mock.calls[0][0]).toHaveProperty('relay', relay);
+      expect(publish.mock.calls[1][0]).not.toHaveProperty('relay');
+    });
+
+    // A default is not a statement: with no separators named, a `/` in a nick
+    // is not known to be reserved, whatever the tag says.
+    it('reads nothing where the network advertises no separators', () => {
+      const { conn, publish } = makeReceiver();
+      reserve(conn, null);
+      relayed(conn);
+      reserve(conn, '');
+      relayed(conn);
+      for (const [event] of publish.mock.calls) expect(event).not.toHaveProperty('relay');
+      expect(publish).toHaveBeenCalledTimes(2);
+    });
+
+    it('reads the bot off a multiline batch’s opening line', () => {
+      settingsService.reset(userId, 'chat.message_tags');
+      const { conn, publish } = makeReceiver();
+      reserve(conn);
+      conn.client.emit('raw', {
+        from_server: true,
+        line: '@msgid=rm-ml;draft/relaymsg=bridge :alice/web!u@h BATCH +rm1 draft/multiline #relayed',
+      });
+      const fragment = (message: string) => ({
+        nick: 'alice/web',
+        target: '#relayed',
+        type: 'privmsg',
+        message,
+        batch: { id: 'rm1', type: 'draft/multiline' },
+      });
+      conn.client.emit('message', fragment('part one'));
+      conn.client.emit('message', fragment('part two'));
+      conn.client.emit('batch end draft/multiline', { id: 'rm1' });
+      expect(publish).toHaveBeenCalledTimes(1);
+      expect(publish.mock.calls[0][0]).toMatchObject({ text: 'part one\npart two', relay });
+      expect(publish.mock.calls[0][0]).not.toHaveProperty('tags');
+    });
+  });
+
   it('omits the map for a line with only standard tags', () => {
     const { conn, publish } = makeReceiver();
     conn.client.emit('message', {

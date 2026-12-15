@@ -29,7 +29,12 @@ import {
 import type { ModeChange } from '../../shared/modes.js';
 import type { Redaction } from '../../shared/redaction.js';
 import { evaluateIgnores, type CompiledIgnoreRule } from '../../shared/ignoreMatch.js';
-import { parseRelayChain, type RelayMark } from '../../shared/parseRelay.js';
+import {
+  parseRelayChain,
+  relayedByOf,
+  type RelayMark,
+  type RelayedBy,
+} from '../../shared/parseRelay.js';
 import { isChannelTarget } from '../../shared/channels.js';
 import { parseUserHost } from '../../shared/userhost.js';
 import { isValidTimeZone, wallClockReader } from '../utils/timeZone.js';
@@ -201,6 +206,8 @@ interface LogRowSql {
 }
 
 interface ServerLogMessage extends LogMessage {
+  // What the network said of a RELAYMSG line (#1700).
+  relay?: RelayedBy;
   userhost: string | null;
   account?: string;
   newIdent?: string;
@@ -246,6 +253,8 @@ function rowToLogMessage(row: LogRowSql): ServerLogMessage {
   if (newIdent) m.newIdent = newIdent;
   const newHost = str(extra.newHost);
   if (newHost) m.newHost = newHost;
+  const relay = relayedByOf(extra.relay);
+  if (relay) m.relay = relay;
   // The words a deleted line had are kept on the row (#1593) and stay there.
   if (row.redacted_at) {
     const redaction: Redaction = { by: row.redacted_by ?? '', time: row.redacted_at };
@@ -283,6 +292,13 @@ function hiddenByIgnore(row: LogRowSql, reader: BufferReader): boolean {
 // relays. A deleted one is read by the words it had, and only for the name.
 function unwrapRelay(row: LogRowSql, m: ServerLogMessage, reader: BufferReader): void {
   if ((row.type !== 'message' && row.type !== 'action') || row.self || !row.nick) return;
+  // A RELAYMSG line (#1700): the network named the speaker; the text is whole.
+  if (m.relay) {
+    m.relayBot = m.relay.bot;
+    m.nick = m.relay.nick;
+    m.relaySource = m.relay.source || null;
+    return;
+  }
   const outer = reader.relayMark(row.nick);
   if (!outer) return;
   const parsed = parseRelayChain(row.text || row.redacted_text || '', outer, reader.relayMark);

@@ -58,6 +58,9 @@ export function useReplyQuote() {
     if (parent && !parent.redacted && redactions.get({ id: parent.id })) {
       parent = { ...parent, text: '', redacted: true };
     }
+    // The nick the answered line was sent under: a client that knows nothing
+    // of relays addresses its reply to that (`alice/web: `).
+    const sentAs = parent?.nick;
     const relayed = parent ? relayBots.unwrap(networkId, parent) : null;
     if (parent && relayed) {
       parent = {
@@ -67,8 +70,10 @@ export function useReplyQuote() {
         text: relayed.text,
         // The stored `self` is the bot's line; the person is you when they
         // carry your nick on the line's network (a bridge echoing you back).
-        self: networks.isOwnNick(networkId, relayed.nick),
-        relayBot: parent.nick,
+        // Through a bot the user marked, that is: a RELAYMSG name (#1700) is
+        // anyone's to take on the far side, and nobody opted into it.
+        self: !relayed.bot && networks.isOwnNick(networkId, relayed.nick),
+        relayBot: relayed.bot ?? parent.nick,
         relaySource: relayed.source,
       };
     }
@@ -77,6 +82,9 @@ export function useReplyQuote() {
       const stripped = stripReplyAddress(text, parent.nick);
       text =
         stripped === text && parent.relayBot ? stripReplyAddress(text, parent.relayBot) : stripped;
+      if (text === line.text && sentAs && sentAs !== parent.nick) {
+        text = stripReplyAddress(text, sentAs);
+      }
     }
     return { parent, text };
   }

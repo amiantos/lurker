@@ -156,8 +156,9 @@ const line = computed(() => {
     type: relayed.action ? 'action' : m.type,
     // You, echoed back through the bridge, on the row's own network — not the
     // open buffer's.
-    self: networks.isOwnNick(m.networkId, relayed.nick),
-    relayBot: m.nick,
+    // A marked bot's, that is: a RELAYMSG name (#1700) is anyone's to take.
+    self: !relayed.bot && networks.isOwnNick(m.networkId, relayed.nick),
+    relayBot: relayed.bot ?? m.nick,
     relaySource: relayed.source,
   };
 });
