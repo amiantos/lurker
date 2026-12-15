@@ -157,7 +157,7 @@ const line = computed(() => {
     // You, echoed back through the bridge, on the row's own network — not the
     // open buffer's.
     self: networks.isOwnNick(m.networkId, relayed.nick),
-    relayBot: m.nick,
+    relayBot: relayed.bot ?? m.nick,
     relaySource: relayed.source,
   };
 });

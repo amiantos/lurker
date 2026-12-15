@@ -68,7 +68,7 @@ export function useReplyQuote() {
         // The stored `self` is the bot's line; the person is you when they
         // carry your nick on the line's network (a bridge echoing you back).
         self: networks.isOwnNick(networkId, relayed.nick),
-        relayBot: parent.nick,
+        relayBot: relayed.bot ?? parent.nick,
         relaySource: relayed.source,
       };
     }

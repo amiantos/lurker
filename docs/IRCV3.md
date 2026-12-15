@@ -490,6 +490,18 @@ Implementation notes worth knowing if you're writing against it:
 
 ---
 
+### A bridge's users speak for themselves
+
+Some networks let a bridge bot speak under a relayed name instead of wrapping
+every line in its own envelope.
+
+- **`draft/relaymsg`** delivers a relayed line from a nick like `alice/web` and
+  tags it with the bot that sent it. Lurker shows the line as `alice`, labelled
+  `web`, with the bot a hover away, exactly as it shows a marked relay bot's
+  lines, and with nothing to mark. Lurker reads the tag and never sends
+  `RELAYMSG` itself.
+  <br>`server/utils/relayMsg.ts` (`relayedBy`)
+
 ## Reference table
 
 Capability names as they appear on [ircv3.net](https://ircv3.net/software/clients).
@@ -512,6 +524,7 @@ attaching to Lurker.
 | `+draft/react`, `+draft/unreact`                     |   ✅   |    —    |
 | `+reply`, `+draft/reply`                             |   ✅   |    —    |
 | `+channel-context`, `+draft/channel-context` (read)  |   ✅   |    —    |
+| `draft/relaymsg` (read)                              |   ✅   |    —    |
 | `draft/message-redaction`                            |   ✅   |   ✅    |
 | `draft/channel-rename`                               |   ✅   |   ✅    |
 | `draft/chathistory`                                  |   ✅   |   ✅    |

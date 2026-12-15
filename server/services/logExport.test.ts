@@ -290,6 +290,10 @@ describe('one buffer', () => {
     say('bridge', '[Discord] * erin waves');
     say('bridge', '<frank> shrugs', { type: 'action' });
     say('bridge', 'reconnects', { type: 'action' });
+    // IRCv3 RELAYMSG (#1700): the network named the speaker, no mark needed.
+    const by = { bot: 'ergobridge', nick: 'gina', source: 'web' };
+    say('gina/web', '<erin> quoted, whole', { extra: { relay: by } });
+    say('gina/web', 'nods', { type: 'action', extra: { relay: by } });
     messages.redactMessage({
       networkId: oftc.id,
       bufferId,
@@ -311,6 +315,8 @@ describe('one buffer', () => {
       '[2026-12-09 18:04:05] * erin [Discord] waves',
       '[2026-12-09 18:04:05] * frank shrugs',
       '[2026-12-09 18:04:05] * bridge reconnects',
+      '[2026-12-09 18:04:05] <gina> [web] <erin> quoted, whole',
+      '[2026-12-09 18:04:05] * gina [web] nods',
     ]);
   });
 

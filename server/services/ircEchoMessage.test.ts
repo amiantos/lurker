@@ -147,6 +147,57 @@ describe('IRCv3 message tags (chat.message_tags)', () => {
     expect(row).toEqual(expect.objectContaining(expected));
   });
 
+  // IRCv3 draft/relaymsg (#1700): who spoke and through which bot is kept
+  // with the line whatever the tags setting says, since Lurker shows it.
+  describe('a RELAYMSG line', () => {
+    const relayed = (conn: IrcConnection, extra: Record<string, unknown> = {}) =>
+      conn.client.emit('message', {
+        nick: 'alice/web',
+        type: 'privmsg',
+        target: '#relayed',
+        message: 'hello from the web',
+        tags: { 'draft/relaymsg': 'bridge', msgid: `r${Math.random()}` },
+        ...extra,
+      });
+    const relay = { bot: 'bridge', nick: 'alice', source: 'web' };
+
+    it('names the speaker and the bot, on the live line and its history row', () => {
+      settingsService.reset(userId, 'chat.message_tags');
+      const receive = vi.fn<(event: unknown) => void>();
+      const conn = makeConn(receive);
+      relayed(conn);
+      relayed(conn, { type: 'action', message: 'waves' });
+      // The nick stays as the network sent it.
+      expect(receive).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'message', nick: 'alice/web', relay }),
+      );
+      expect(receive).toHaveBeenCalledWith(expect.objectContaining({ type: 'action', relay }));
+      const rows = listMessages(networkId, '#relayed');
+      expect(rows.map((r) => r.relay)).toEqual([relay, relay]);
+      expect(rows[0]).not.toHaveProperty('tags');
+    });
+
+    it('is not read into a line without the tag, a notice, or a nick with no separator', () => {
+      const { conn, publish } = makeReceiver();
+      relayed(conn, { tags: {} });
+      relayed(conn, { type: 'notice' });
+      relayed(conn, { nick: 'alice' });
+      for (const [event] of publish.mock.calls) expect(event).not.toHaveProperty('relay');
+      expect(publish).toHaveBeenCalledTimes(3);
+    });
+
+    it('splits at the separators the network reserves', () => {
+      const { conn, publish } = makeReceiver();
+      (
+        conn.client as unknown as { network: { cap: { available: Map<string, string> } } }
+      ).network.cap.available.set('draft/relaymsg', '|');
+      relayed(conn, { nick: 'alice|web' });
+      relayed(conn, { nick: 'alice/web' });
+      expect(publish.mock.calls[0][0]).toHaveProperty('relay', relay);
+      expect(publish.mock.calls[1][0]).not.toHaveProperty('relay');
+    });
+  });
+
   it('omits the map for a line with only standard tags', () => {
     const { conn, publish } = makeReceiver();
     conn.client.emit('message', {

@@ -50,6 +50,15 @@ describe('MessageList: a relayed /me', () => {
       line(3, 'bridge', '* carol@oftc nods'),
       line(4, 'bridge', 'reconnects', 'action'),
       line(5, 'bridge', '[rizon] <alice> * not an action'),
+      // IRCv3 RELAYMSG (#1700): from an unmarked bot, named by the server.
+      {
+        ...line(6, 'dana/web', 'hello'),
+        relay: { bot: 'ergobridge', nick: 'dana', source: 'web' },
+      },
+      {
+        ...line(7, 'dana/web', 'waves', 'action'),
+        relay: { bot: 'ergobridge', nick: 'dana', source: 'web' },
+      },
     ] as never;
     // A local carol@oftc is nobody the bridge spoke for.
     b.members = [
@@ -94,6 +103,13 @@ describe('MessageList: a relayed /me', () => {
     expect(name?.textContent).toBe('carol@oftc');
     // The local carol@oftc holds op; the relayed one shows no rank.
     expect(name?.querySelector('.mode-glyph')).toBeNull();
+  });
+
+  it('draws a RELAYMSG line as its speaker, with no mark on the bot (#1700)', () => {
+    expect(row(6)).toEqual({ prefix: 'dana', source: '[web]', body: '[web]hello' });
+    expect(row(7)).toEqual({ prefix: '*', source: '[web]', body: 'dana [web]waves' });
+    const via = wrapper!.find('[data-msg-id="6"]').element.querySelector('.relay-via');
+    expect(via?.getAttribute('title')).toBe('Relayed via ergobridge');
   });
 
   it('leaves the bot’s own action, and speech that opens with a star, as they are', () => {

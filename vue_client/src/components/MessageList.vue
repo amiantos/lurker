@@ -2194,7 +2194,7 @@ const renderRows = computed((): RenderRow[] => {
           ...(parsed.action ? { type: 'action' } : {}),
           nick: parsed.nick,
           text: parsed.text,
-          relayBot: m.nick,
+          relayBot: parsed.bot ?? m.nick,
           relaySource: parsed.source,
         };
         if (deletedWords != null) deletedWords = parsed.text;

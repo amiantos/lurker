@@ -97,6 +97,7 @@ import connectScheduler from './connectScheduler.js';
 import restoreGate from './restoreGate.js';
 import type { RestoreSlot } from './restoreGate.js';
 import { envInt as reconnectEnvInt } from '../utils/envInt.js';
+import { relayedBy } from '../utils/relayMsg.js';
 import { decideStamp } from './insertDecisions.js';
 import * as systemLog from './systemLog.js';
 import {
@@ -903,6 +904,9 @@ function extractExtras(event: IrcEvent): Record<string, unknown> | null {
   // A line sent to a rank of the channel alone (`@#chan`, #1408): which.
   if (event.statusmsg) extras = { ...extras, statusmsg: event.statusmsg };
   if (event.tags) extras = { ...extras, tags: event.tags };
+  // A RELAYMSG line (#1700): who spoke and through which bot. Kept whatever
+  // chat.message_tags says: this one Lurker shows.
+  if (event.relay) extras = { ...extras, relay: event.relay };
   // A line sent to us alone that is shown in a channel (+channel-context,
   // #1614): the channel never saw it.
   if (event.private) extras = { ...extras, private: true };
@@ -3932,12 +3936,24 @@ export class IrcConnection {
       }
 
       const nick = eventNick || eventHostname || 'server';
+      // IRCv3 draft/relaymsg (#1700): a bridge speaking under a relayed name.
+      // The stored nick stays the one the network sent (`alice/web`); `relay`
+      // says who that is and which bot carried it.
+      const relay =
+        type === 'notice'
+          ? null
+          : relayedBy(
+              eventNick,
+              tags,
+              this.client.network.cap.available?.get('draft/relaymsg') as string | undefined,
+            );
 
       const published = this.publish({
         type,
         target,
         nick,
         text: eventMessage,
+        ...(relay ? { relay } : {}),
         kind: eventType,
         self: false,
         userhost: buildUserhost(event),

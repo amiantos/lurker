@@ -85,6 +85,32 @@ describe('relayBots.unwrap', () => {
     expect(relay.unwrap(1, msg('tg', 'tg: alice: hi'))?.action).toBeUndefined();
   });
 
+  // IRCv3 draft/relaymsg (#1700): the server stored who spoke and through
+  // which bot. No mark, no envelope.
+  it('reads a RELAYMSG line from what the server stored with it', () => {
+    const relay = useRelayBotsStore();
+    const by = { bot: 'bridge', nick: 'alice', source: 'web' };
+    expect(relay.unwrap(1, msg('alice/web', '<bob> said this', { relay: by }))).toEqual({
+      source: 'web',
+      nick: 'alice',
+      // Whole: a quoted `<bob>` in it is alice's words, not a second relay.
+      text: '<bob> said this',
+      bot: 'bridge',
+    });
+    expect(relay.unwrap(1, msg('alice/web', 'waves', { type: 'action', relay: by }))).toEqual({
+      source: 'web',
+      nick: 'alice',
+      text: 'waves',
+      bot: 'bridge',
+      action: true,
+    });
+    // Not a notice, not your own line, and not a `relay` that isn't one.
+    expect(relay.unwrap(1, msg('alice/web', 'hi', { type: 'notice', relay: by }))).toBeNull();
+    expect(relay.unwrap(1, msg('alice/web', 'hi', { self: true, relay: by }))).toBeNull();
+    expect(relay.unwrap(1, msg('alice/web', 'hi', { relay: { bot: 'bridge' } }))).toBeNull();
+    expect(relay.unwrap(1, msg('alice/web', 'hi', { relay: 'bridge' }))).toBeNull();
+  });
+
   it('uses the bot’s own template', () => {
     mark(1, 'tg', '{nick}: {message}');
     expect(useRelayBotsStore().unwrap(1, msg('tg', 'alice: hi'))).toMatchObject({
