@@ -1676,6 +1676,9 @@ the user has seen — the server MAX-clamps, so re-sending stale ids is safe.
 Mark on focus-**in** and on live messages while focused (focus-out marking
 loses the tab-close race). The unread divider is client policy: snapshot
 `lastReadId` when the buffer becomes active and pin it until switch-away.
+The web client moves it within a visit only when a line lands while nobody is
+at the client (hidden or idle), to sit above that line; it never removes it
+because the user looked away.
 App badge = Σ `highlights` across buffers; recompute on every `read-state`
 (a push notification can only _revise_ the OS badge, your client must correct
 it when the user actually reads). An IRC client attached through the bouncer

@@ -1010,17 +1010,18 @@ const { scrollToBottomToken, scrollToUnreadToken } = useScrollState();
 // Unread-divider visibility tracking. The divider is pinned for the whole
 // visit (dividerAfterId snapshot). The "Jump to unread" button exists to catch
 // the case where you land in a channel and the marker is off-screen, so it
-// surfaces only while the marker has neither been seen nor timed out this
-// visit, and auto-retires UNREAD_BUTTON_TTL_MS after it first appears so it
-// doesn't linger obnoxiously (#246). All of seen/expired/element reset on
-// buffer switch. An IntersectionObserver on the (single) divider element
+// surfaces only while the marker has not been seen this visit, and stays until
+// it is (#1697: it used to retire after five seconds, #246, which was sooner
+// than people reached for it; the apps never timed theirs). Seen/element reset
+// on buffer switch. An IntersectionObserver on the (single) divider element
 // drives setUnreadAnchor: off-screen-and-unseen surfaces the button with an
 // up/down arrow, on-screen clears it and flips unreadSeen.
 let unreadDividerEl: HTMLElement | null = null;
 let unreadObserver: IntersectionObserver | null = null;
 let unreadSeen = false;
-let unreadExpired = false;
-let unreadExpiryTimer: ReturnType<typeof setTimeout> | null = null;
+// The marker moved while nobody was at this client: it is a new absence's, and
+// nobody has seen it (checkUnreadOnReturn).
+let unreadMovedAway = false;
 // The marker's place has been looked at this visit, with the buffer's own
 // lines in the list. Not before: a buffer opened as a shell shows the few live
 // lines that reached it since connect until its backlog lands, and the marker
@@ -1041,27 +1042,6 @@ const awaitingSlice = ref(false);
 // A judgment was put off for a shell's lines this visit.
 let unreadPutOff = false;
 
-// The button earns its keep in the first moments after you land in a channel
-// and can't see the marker; if you don't jump then, you probably won't — so it
-// gets a few seconds in the sun, then retires for the rest of the visit (#246).
-const UNREAD_BUTTON_TTL_MS = 5000;
-
-function startUnreadExpiry(): void {
-  if (unreadExpiryTimer || unreadExpired) return;
-  unreadExpiryTimer = setTimeout(() => {
-    unreadExpiryTimer = null;
-    unreadExpired = true;
-    setUnreadAnchor(null);
-  }, UNREAD_BUTTON_TTL_MS);
-}
-
-function clearUnreadExpiry(): void {
-  if (unreadExpiryTimer) {
-    clearTimeout(unreadExpiryTimer);
-    unreadExpiryTimer = null;
-  }
-}
-
 function evaluateUnread(entry: IntersectionObserverEntry): void {
   // Nobody is at this client: a divider that mounts in view has not been seen
   // by anyone. checkUnreadOnReturn settles it when they come back.
@@ -1075,21 +1055,19 @@ function evaluateUnread(entry: IntersectionObserverEntry): void {
   unreadJudged = true;
   if (entry.isIntersecting) {
     unreadSeen = true;
-    clearUnreadExpiry();
     setUnreadAnchor(null);
     return;
   }
-  // Off-screen. Stay quiet once the marker has been seen this visit OR the
-  // button has already had its run — new messages shoving the divider off the
-  // top (while you read the live tail) must not re-summon it (#246).
-  if (unreadSeen || unreadExpired) {
+  // Off-screen. Stay quiet once the marker has been seen this visit — new
+  // messages shoving the divider off the top (while you read the live tail)
+  // must not re-summon it (#246).
+  if (unreadSeen) {
     setUnreadAnchor(null);
     return;
   }
   const top = entry.boundingClientRect.top;
   const rootTop = entry.rootBounds?.top ?? scroller.value?.getBoundingClientRect().top ?? 0;
   setUnreadAnchor(top < rootTop ? 'up' : 'down');
-  startUnreadExpiry();
 }
 
 // At buffer entry the IntersectionObserver hasn't delivered its first callback
@@ -1111,7 +1089,6 @@ function seedUnreadSeen(): void {
   if (dr.bottom > er.top && dr.top < er.bottom) {
     unreadJudged = true;
     unreadSeen = true;
-    clearUnreadExpiry();
     setUnreadAnchor(null);
   }
 }
@@ -1136,23 +1113,23 @@ function judgeUnread(): void {
   const dr = divider.getBoundingClientRect();
   if (dr.bottom > er.top && dr.top < er.bottom) {
     unreadSeen = true;
-    clearUnreadExpiry();
     setUnreadAnchor(null);
     return;
   }
-  if (unreadSeen || unreadExpired) return;
+  if (unreadSeen) return;
   setUnreadAnchor(dr.top < er.top ? 'up' : 'down');
-  startUnreadExpiry();
 }
 
 // Someone is back at this client (useAttention). Lines that landed while they
 // were gone drew a divider nobody saw, and may have pushed it off screen, so
-// the visit's seen/expired state starts over and the button gets its run.
+// the visit's seen state starts over and the button is offered again. Only
+// then: a marker that sat through the absence where it was (nothing landed)
+// is the one they have already seen, or already been offered.
 function checkUnreadOnReturn(): void {
+  if (unreadJudged && !unreadMovedAway) return;
+  unreadMovedAway = false;
   unreadSeen = false;
-  unreadExpired = false;
   unreadJudged = false;
-  clearUnreadExpiry();
   judgeUnread();
 }
 
@@ -1172,6 +1149,25 @@ function setUnreadDividerEl(el: Element | ComponentPublicInstance | null): void 
 }
 
 const buffer = computed(() => (networks.activeKey ? buffers.byKey(networks.activeKey) : null));
+
+// The marker moved under a reader (a new absence's first line took it to the
+// read pointer, buffers.pushMessage). Scrolled up, with the old marker above
+// their view, the rows they were reading would rise by its height: the list
+// turns the browser's own scroll anchoring off (see `overflow-anchor`). Hold
+// the row at the top of the view where it is. Not at the tail, which follows
+// the bottom, and not across a buffer switch, which lays the list out anew.
+watch(
+  [() => networks.activeKey, () => buffer.value?.dividerAfterId ?? null],
+  ([key, after], [prevKey, prevAfter]) => {
+    if (key !== prevKey || after === prevAfter || after == null || prevAfter == null) return;
+    if (!isAttended()) unreadMovedAway = true;
+    const el = scroller.value;
+    if (!el || stickToBottom.value) return;
+    const anchorId = topVisibleMessageId(el);
+    if (anchorId != null) void pinAnchorRow(el, anchorId, false);
+  },
+  { flush: 'pre' },
+);
 // The store holds a buffer's rows in id order, the order they were stored
 // in and the one its paging cursors and unread boundary are kept in. Shown
 // by time (lib/messageOrder): a line fetched after the fact (`replay`, a gap
@@ -3299,12 +3295,11 @@ watch(
     hoverAfterMove();
     stickToBottom.value = true;
     unreadSeen = false;
-    unreadExpired = false;
+    unreadMovedAway = false;
     unreadJudged = false;
     awaitingSlice.value =
       !!buffer.value?.detached && !!buffer.value.unseeded && !!buffer.value.loadingHistory;
     unreadPutOff = unhydrated();
-    clearUnreadExpiry();
     resetScrollState();
     await nextTick();
     scrollToBottom();
@@ -3479,7 +3474,6 @@ onBeforeUnmount(() => {
     unreadObserver.disconnect();
     unreadObserver = null;
   }
-  clearUnreadExpiry();
   if (midnightTimer) clearTimeout(midnightTimer);
   if (nowTimer) {
     clearInterval(nowTimer);

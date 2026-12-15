@@ -275,6 +275,9 @@ export interface Buffer {
   highlightsCapped: boolean;
   lastReadId: number;
   dividerAfterId: number | null;
+  // The divider is the last absence's (pauseReading): the next line to land
+  // with nobody here moves it to the read pointer, to sit above that line.
+  dividerStale?: boolean;
   // /clear marker. Render-time filter hides messages with id <= clearedBeforeId
   // (0 = no clear). clearedAt is the wall-clock time the user issued /clear,
   // shown in the "cleared at …" divider; null when no clear is in effect.
@@ -764,6 +767,15 @@ export const useBuffersStore = defineStore('buffers', {
         // with no marker and nothing to jump to. The latest reply marks the
         // tail read when it lands.
         const awaitingBacklog = buf.unseeded || (prevMaxId === 0 && buf.hasMoreOlder);
+        // The first line of a new absence: the divider leaves where the last
+        // one drew it and drops to the read pointer, so this line and what
+        // follows fall under it. Not before one lands: a divider is only
+        // taken away to be drawn again, never because someone looked away.
+        if (isActive && !isAttended() && buf.dividerStale && buf.dividerAfterId != null) {
+          buf.dividerStale = false;
+          buf.dividerAfterId = buf.lastReadId || 0;
+          setUnreadDividerShown(bufferKey(buf.networkId, buf.target), null);
+        }
         if (isActive && isAttended() && !awaitingBacklog) {
           // While the user is sitting in this buffer, keep the divider
           // tracking the bottom UNLESS there's already an unread boundary
@@ -1713,17 +1725,17 @@ export const useBuffersStore = defineStore('buffers', {
     unclearBuffer(networkId: number | string, target: string) {
       socketSend({ type: 'unclear-buffer', networkId, target, bufferId: idFor(networkId, target) });
     },
-    // Nobody is at this client any more (useAttention). That ends the visit to
-    // the active buffer the way switching away does: the divider drops to the
-    // read pointer, so whatever lands from here on falls under it. Without
-    // this a divider drawn for one absence would stay put through the next.
+    // Nobody is at this client any more (useAttention). The divider stays
+    // where it is: looking away takes nothing off the screen. It is only
+    // marked as the last absence's, so the first line to land while they are
+    // gone moves it (pushMessage) and a divider drawn for one absence does
+    // not stay put through the next.
     pauseReading() {
       const networks = useNetworksStore();
       const key = networks.activeKey;
       const buf = key ? this.buffers[key] : null;
       if (!key || !buf || buf.dividerAfterId == null) return;
-      buf.dividerAfterId = buf.lastReadId || 0;
-      setUnreadDividerShown(key, null);
+      buf.dividerStale = true;
     },
     // Someone is back at this client (useAttention). Lines that landed in the
     // active buffer while nobody was here were left unread; they are on screen
@@ -1734,6 +1746,9 @@ export const useBuffersStore = defineStore('buffers', {
       const key = networks.activeKey;
       const buf = key ? this.buffers[key] : null;
       if (!key || !buf) return;
+      // Nothing landed while they were gone, or the divider has moved for
+      // what did: either way it is this sitting's again.
+      buf.dividerStale = false;
       // Only a buffer whose lines are on screen. activeKey lingers on the
       // Settings route and the phone's member list; the system console draws its own
       // list and never registers as viewed, so it is taken at its word.
@@ -1762,6 +1777,7 @@ export const useBuffersStore = defineStore('buffers', {
       const prev = this.buffers[key];
       if (!prev) return;
       prev.dividerAfterId = null;
+      prev.dividerStale = false;
       if (!opts.keepCounts) {
         prev.unread = 0;
         prev.highlighted = 0;
