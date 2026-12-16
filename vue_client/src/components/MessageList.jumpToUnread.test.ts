@@ -341,4 +341,53 @@ describe('MessageList — jump to unread on a buffer opened before its backlog (
     expect(socketSend).toHaveBeenCalledWith(expect.objectContaining({ mode: 'latest' }));
     expect(into).not.toHaveBeenCalled();
   });
+
+  it('is not undone by the pager at the foot of the rows it is about to replace', async () => {
+    const { b, w } = await pageOnItsWay();
+    const token = b.pendingHistoryToken;
+    useBuffersStore().prependHistory(1, '#chan', [line(130)] as never, true, undefined);
+    await settle(w);
+    // Without layout, the top of the list is its bottom too.
+    await w.find('.message-list').trigger('scroll');
+    await new Promise((r) => setTimeout(r, 200)); // the pagers' debounce
+    expect(socketSend).not.toHaveBeenCalledWith(expect.objectContaining({ mode: 'latest' }));
+    expect(b.pendingHistoryToken).toBe(token);
+  });
+
+  it('takes the list over from a jump to a message still holding it', async () => {
+    const { b, w } = openShell(Array.from({ length: 30 }, (_, i) => 5 + i));
+    b.unseeded = false;
+    b.oldestId = 5;
+    b.hasMoreOlder = false;
+    b.loadingHistory = false;
+    dividerTop = 2000;
+    await settle(w);
+    // Every row is off centre, always, so a hold scrolls each frame it lives.
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.classList.contains('message-list') ? rect(0, 500) : rect(2000, 20);
+    });
+    const el = w.find('.message-list').element;
+    const held: string[] = [];
+    vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      held.push(this.dataset.msgId ?? 'marker');
+      el.scrollTop += 1;
+    });
+    const frames = async () => {
+      for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+    };
+    await w.setProps({ pendingScrollId: 20 });
+    await frames();
+    expect(held.filter((h) => h === '20').length).toBeGreaterThan(1);
+
+    requestScrollToUnread();
+    await settle(w);
+    held.length = 0;
+    await frames();
+    expect(held.length).toBeGreaterThan(0);
+    expect(new Set(held)).toEqual(new Set(['marker']));
+  });
 });

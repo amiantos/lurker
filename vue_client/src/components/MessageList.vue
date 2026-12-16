@@ -2794,7 +2794,6 @@ function requestNewerHistory() {
   if (!buf) return;
   if (buf.networkId == null) return;
   if (!buf.detached || !buf.hasMoreNewer || buf.loadingHistory) return;
-  if (buf.pendingHistoryToken != null) return; // as requestMoreHistory
   if (buf.target.startsWith(':server:')) return;
   const afterId = buf.newestId ?? buf.messages[buf.messages.length - 1]?.id;
   if (!afterId) return;
@@ -2824,6 +2823,9 @@ function maybeRequestNewer() {
   if (el.scrollHeight - el.scrollTop - el.clientHeight > 80) return;
   const buf = buffer.value;
   if (!buf || buf.networkId == null || !buf.detached || buf.loadingHistory) return;
+  // A jump's slice is on its way (requestMoreHistory): going back to the
+  // present from the rows it is about to replace would take its place.
+  if (buf.pendingHistoryToken != null) return;
   if (buf.target.startsWith(':server:')) return;
   if (buf.hasMoreNewer) {
     requestNewerHistory();
@@ -3710,7 +3712,11 @@ const SCROLL_HOLD_MS = 1200;
 // Don't fight sub-pixel noise, do fix a row that has moved meaningfully.
 const SCROLL_DRIFT_PX = 8;
 
+// One at a time: the newest jump's, or two would pull the list between them.
+let lastHold = 0;
+
 function holdCentred(el: HTMLElement, still: () => boolean, find: () => HTMLElement | null): void {
+  const hold = ++lastHold;
   const until = performance.now() + SCROLL_HOLD_MS;
   let released = false;
   // The moment the user takes over, stop — being dragged back to a row you're
@@ -3737,7 +3743,7 @@ function holdCentred(el: HTMLElement, still: () => boolean, find: () => HTMLElem
   const tick = () => {
     // el.isConnected: the scroller can be unmounted mid-hold (buffer switch,
     // screen change) — stop instead of measuring detached rects to deadline.
-    if (released || !still() || !el.isConnected) return finish();
+    if (released || hold !== lastHold || !still() || !el.isConnected) return finish();
     if (!node || !node.isConnected) node = find();
     if (node) {
       const rect = node.getBoundingClientRect();
