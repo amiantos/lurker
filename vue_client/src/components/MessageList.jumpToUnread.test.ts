@@ -261,4 +261,133 @@ describe('MessageList — jump to unread on a buffer opened before its backlog (
     expect(w.text()).toContain('line 160');
     expect(b.detached).toBe(false);
   });
+
+  // A buffer whose marker is older than its rows, with an older page asked for.
+  async function pageOnItsWay() {
+    const { b, w } = openShell(Array.from({ length: 30 }, (_, i) => 131 + i));
+    b.unseeded = false;
+    b.oldestId = 131;
+    b.loadingHistory = true;
+    await settle(w);
+    const into = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {});
+    vi.mocked(socketSend).mockClear();
+    requestScrollToUnread();
+    await settle(w);
+    return { b, w, into };
+  }
+  const slice = (token: number | null, anchorId: number, from: number) => ({
+    token,
+    anchorId,
+    events: Array.from({ length: 40 }, (_, i) => line(from + i)),
+    hasMoreOlder: false,
+    hasMoreNewer: true,
+  });
+
+  it('fetches the marker with a page on its way, and lands on it without a glide', async () => {
+    const { b, w, into } = await pageOnItsWay();
+    expect(socketSend).toHaveBeenCalledWith(
+      expect.objectContaining({ mode: 'around', anchorId: 10, nearest: true }),
+    );
+    // The page lands first. Not the top of that: the marker is not there.
+    const buffers = useBuffersStore();
+    buffers.prependHistory(1, '#chan', [line(130)] as never, true, undefined);
+    await settle(w);
+    await settle(w);
+    expect(into).not.toHaveBeenCalled();
+    // Nor another page, which would be joined to the slice's rows.
+    expect(socketSend).not.toHaveBeenCalledWith(expect.objectContaining({ before: 130 }));
+
+    buffers.applyAroundSlice(1, '#chan', slice(b.pendingHistoryToken, 10, 50));
+    await settle(w);
+    await settle(w);
+    expect(into).toHaveBeenCalledWith({ block: 'center', behavior: 'instant' });
+    expect(w.text()).toContain('line 50');
+  });
+
+  it('drops the button on landing, where the stand-in was in view too', async () => {
+    dividerTop = 40;
+    const { b, w } = await pageOnItsWay();
+    report();
+    const { unreadAnchor } = useScrollState();
+    expect(unreadAnchor.value).toBe('up');
+    useBuffersStore().applyAroundSlice(1, '#chan', slice(b.pendingHistoryToken, 10, 50));
+    await settle(w);
+    await settle(w);
+    // No report(): the marker was in view and is in view.
+    expect(unreadAnchor.value).toBeNull();
+  });
+
+  it('leaves the list to a jump to a message asked for since', async () => {
+    const { b, w, into } = await pageOnItsWay();
+    const buffers = useBuffersStore();
+    const stale = b.pendingHistoryToken;
+    buffers.loadAround(1, '#chan', 60);
+    await settle(w);
+    buffers.applyAroundSlice(1, '#chan', slice(stale, 10, 11));
+    buffers.applyAroundSlice(1, '#chan', slice(b.pendingHistoryToken, 60, 50));
+    await settle(w);
+    await settle(w);
+    expect(w.text()).toContain('line 50');
+    expect(into).not.toHaveBeenCalled();
+  });
+
+  it('leaves the list to the way back to the present', async () => {
+    const { b, w, into } = await pageOnItsWay();
+    const buffers = useBuffersStore();
+    buffers.returnToPresent(1, '#chan');
+    buffers.applyAroundSlice(1, '#chan', slice(b.pendingHistoryToken, 10, 50));
+    await settle(w);
+    await settle(w);
+    expect(socketSend).toHaveBeenCalledWith(expect.objectContaining({ mode: 'latest' }));
+    expect(into).not.toHaveBeenCalled();
+  });
+
+  it('is not undone by the pager at the foot of the rows it is about to replace', async () => {
+    const { b, w } = await pageOnItsWay();
+    const token = b.pendingHistoryToken;
+    useBuffersStore().prependHistory(1, '#chan', [line(130)] as never, true, undefined);
+    await settle(w);
+    // Without layout, the top of the list is its bottom too.
+    await w.find('.message-list').trigger('scroll');
+    await new Promise((r) => setTimeout(r, 200)); // the pagers' debounce
+    expect(socketSend).not.toHaveBeenCalledWith(expect.objectContaining({ mode: 'latest' }));
+    expect(b.pendingHistoryToken).toBe(token);
+  });
+
+  it('takes the list over from a jump to a message still holding it', async () => {
+    const { b, w } = openShell(Array.from({ length: 30 }, (_, i) => 5 + i));
+    b.unseeded = false;
+    b.oldestId = 5;
+    b.hasMoreOlder = false;
+    b.loadingHistory = false;
+    dividerTop = 2000;
+    await settle(w);
+    // Every row is off centre, always, so a hold scrolls each frame it lives.
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.classList.contains('message-list') ? rect(0, 500) : rect(2000, 20);
+    });
+    const el = w.find('.message-list').element;
+    const held: string[] = [];
+    vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      held.push(this.dataset.msgId ?? 'marker');
+      el.scrollTop += 1;
+    });
+    const frames = async () => {
+      for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+    };
+    await w.setProps({ pendingScrollId: 20 });
+    await frames();
+    expect(held.filter((h) => h === '20').length).toBeGreaterThan(1);
+
+    requestScrollToUnread();
+    await settle(w);
+    held.length = 0;
+    await frames();
+    expect(held.length).toBeGreaterThan(0);
+    expect(new Set(held)).toEqual(new Set(['marker']));
+  });
 });
