@@ -24,23 +24,19 @@ import { readerPlace } from '../lib/readerPlace.js';
 import { isChannelTarget, isDccChatTarget } from '../../../shared/channels.js';
 import { foldName, folderFor, sameName } from '../utils/foldName.js';
 
-const MAX_PER_BUFFER = 500;
-// The most rows one INCREMENTAL merge (prepend/append) may take from a single
-// page. Deliberately well under MAX_PER_BUFFER, so a merge can never evict the
-// rows the reader is looking at.
+export const MAX_PER_BUFFER = 500;
+// The most rows an older page may add at once.
 //
 // `countBy:'renderable'` makes this reachable: a page is sized in rows that
 // render standalone, and the presence churn rides along with them, so one page
-// can legitimately be several times the ring. Merging it wholesale would drop
-// the entire held slice — appendHistory would leave nothing of the previous
-// tail, MessageList would read both ends changing as a wholesale replace
-// (`MessageList.vue:1644`), and a detached reader's scrollTop would be left
-// pointing at content that no longer exists.
+// can legitimately be several times the ring.
 //
 // Nothing is lost by trimming: we keep the end ADJACENT to what we already
 // hold, so the slice stays contiguous and the pager fetches the remainder on
-// the next scroll — which is why a trim forces the matching hasMore flag true
-// regardless of what the server reported for the full page.
+// the next scroll — which is why a trim forces `hasMoreOlder` true regardless
+// of what the server reported for the full page.
+//
+// A newer page is taken whole: see appendHistory.
 const MAX_MERGE_ROWS = 250;
 const MAX_SPEAKERS = 128;
 
@@ -430,6 +426,31 @@ function localRows(buf: Buffer): BufferMessage[] {
   return buf.pagedAway ? [...buf.messages.filter((m) => m.id == null), ...held] : held;
 }
 
+// The first row can be a command's output, which has no id. Pages are asked for
+// from the oldest row that has one.
+function oldestHeldId(messages: BufferMessage[]): number | null {
+  return messages.find((m) => m.id != null)?.id ?? null;
+}
+
+// What the list on screen says about dropping rows to add this many.
+function readerPlaceFor(buf: Buffer, adding: number): ReturnType<typeof readerPlace> {
+  const over = buf.messages.length + adding - MAX_PER_BUFFER;
+  return readerPlace(bufferKey(buf.networkId, buf.target), over);
+}
+
+// How many of the oldest rows to drop to add this many.
+function ringDrop(buf: Buffer, adding: number, place: ReturnType<typeof readerPlace>): number {
+  const over = buf.messages.length + adding - MAX_PER_BUFFER;
+  if (over <= 0) return 0;
+  if (place === 'fine') return over;
+  let drop = 0;
+  if (typeof place === 'number') {
+    const last = Math.min(over, buf.messages.length);
+    while (drop < last && (buf.messages[drop].id ?? 0) < place) drop++;
+  }
+  return drop;
+}
+
 /** A jump's slice shows lines from before a /clear; the buffer's own view does not. */
 export function ignoresClear(buf: { detached?: boolean; pagedAway?: boolean }): boolean {
   return !!buf.detached && !buf.pagedAway;
@@ -805,34 +826,30 @@ export const useBuffersStore = defineStore('buffers', {
       // so it can skip unread/highlight side effects too.
       if (event.id != null && event.id <= prevMaxId) return 'replay';
       const over = buf.messages.length + 1 - MAX_PER_BUFFER;
-      let keepOldest = false;
-      if (over > 0) {
-        if (buf.loadingHistory) {
-          // An older page is on its way, asked for from the row the ring would
-          // drop now: it would land with a hole under it. The next line can.
-          keepOldest = true;
-        } else {
-          // The oldest rows may be the ones being read (#1711). Leave them, and
-          // let this line wait at the live tail instead. Not a command's echo,
-          // which has no id and is there to be seen now.
-          const place = readerPlace(bufferKey(buf.networkId, buf.target), over);
-          if (place === 'away' && canPageNewer(buf) && event.id != null) {
-            pageAway(buf);
-            return this.pushLive(event);
-          }
-          keepOldest = place !== 'fine';
+      let drop = 0;
+      // Not with an older page on its way, asked for from the row the ring would
+      // drop now: it would land with a hole under it. The next line can.
+      if (over > 0 && !buf.loadingHistory) {
+        // The oldest rows may be the ones being read (#1711). Leave them, and
+        // let this line wait at the live tail instead. Not a command's echo,
+        // which has no id and is there to be seen now.
+        const place = readerPlaceFor(buf, 1);
+        if (place === 'away' && canPageNewer(buf) && event.id != null) {
+          pageAway(buf);
+          return this.pushLive(event);
         }
+        drop = ringDrop(buf, 1, place);
       }
       buf.messages.push(event);
-      if (over > 0 && !keepOldest) {
-        buf.messages.splice(0, over);
+      if (drop > 0) {
+        buf.messages.splice(0, drop);
         // The ring just evicted the rows `oldestId` pointed at. Leaving the cursor stale
         // makes the next upward page ask for `before: <an id we no longer hold>`
         // and prepend a slice that isn't contiguous with what's on screen — a
         // silent hole between the two, with nothing to signal it. Re-anchor on
         // what survived, and re-arm the pager: there is now provably more older
         // history than we hold.
-        buf.oldestId = buf.messages[0]?.id ?? buf.oldestId;
+        buf.oldestId = oldestHeldId(buf.messages) ?? buf.oldestId;
         buf.hasMoreOlder = true;
       }
       if (buf.oldestId == null && event.id != null) buf.oldestId = event.id;
@@ -975,9 +992,9 @@ export const useBuffersStore = defineStore('buffers', {
           buf.messages = filtered.slice(-MAX_PER_BUFFER);
           buf.hasMoreOlder = opts.hasMoreOlder ?? filtered.length >= 50;
         } else if (fresh.length > 0) {
-          const combined = [...buf.messages, ...fresh];
-          buf.messages =
-            combined.length > MAX_PER_BUFFER ? combined.slice(-MAX_PER_BUFFER) : combined;
+          const drop = ringDrop(buf, fresh.length, readerPlaceFor(buf, fresh.length));
+          buf.messages = [...buf.messages, ...fresh].slice(drop);
+          if (drop > 0) buf.hasMoreOlder = true;
         }
       }
       // Track shell state independently of messages.length. Real backlog content
@@ -989,7 +1006,7 @@ export const useBuffersStore = defineStore('buffers', {
       // to fetch the real backlog on open.
       if (filtered.length > 0) buf.unseeded = false;
       else if (existingMaxId === 0 || buf.unseeded) buf.unseeded = buf.hasMoreOlder;
-      buf.oldestId = buf.messages[0]?.id ?? null;
+      buf.oldestId = oldestHeldId(buf.messages);
       if (speakers !== undefined) this.seedSpeakers(networkId, target, speakers);
       if (readState) this.applyReadState(networkId, target, readState);
       if (typeof joined === 'boolean') buf.joined = joined;
@@ -1044,11 +1061,31 @@ export const useBuffersStore = defineStore('buffers', {
       buf.messages = buf.messages.slice(0, keep);
       buf.newestId = newestHeldId(buf.messages) || buf.newestId;
     },
-    // Symmetric to prependHistory but appends. Used by the 'after' mode
-    // pager that fires while detached when the user scrolls toward the
-    // bottom edge of the loaded slice. The MAX_PER_BUFFER cap evicts from
-    // the OLDER edge — the user is reading downward, so the newer rows are
-    // the ones we want to keep resident.
+    // The same for a newer page: the oldest rows go, up to the one the list
+    // says has to stay, well above the screen.
+    releaseOldest(networkId: number | string | null, target: string, keepFromId: number) {
+      const buf = this.buffers[bufferKey(networkId, target)];
+      // At the live tail the ring does this, a line at a time (pushLive).
+      if (!buf?.detached) return;
+      const at = buf.messages.findIndex((m) => m.id === keepFromId);
+      const drop = Math.min(at, buf.messages.length - MAX_PER_BUFFER);
+      if (drop <= 0) return;
+      buf.messages = buf.messages.slice(drop);
+      buf.oldestId = oldestHeldId(buf.messages) ?? buf.oldestId;
+      // Whatever the pager thought before, there is more above now.
+      buf.hasMoreOlder = true;
+    },
+    // Symmetric to prependHistory but appends. Used by the 'after' mode pager
+    // that fires while detached when the user scrolls toward the bottom edge of
+    // the loaded slice. It grows past the ring, and releaseOldest takes the
+    // rows no longer near the reader. Evicting here, by count, took rows off
+    // the screen: where joins and parts fold, 500 rows can draw five lines, and
+    // a reader left with less than a screen is at both edges at once, where the
+    // two pagers undo each other.
+    //
+    // The whole page, however many rows: the server sized it in lines that
+    // draw, and part of one can be a single run of joins that adds nothing to
+    // scroll to.
     appendHistory(
       networkId: number | string,
       target: string,
@@ -1064,21 +1101,10 @@ export const useBuffersStore = defineStore('buffers', {
       const fresh = events.filter(
         (e) => (e.id == null || !existing.has(e.id)) && e.type !== 'away' && e.type !== 'back',
       );
-      // Keep the OLDEST rows of an oversized page — the ones adjacent to our
-      // tail — so the merged slice stays contiguous and the reader's context
-      // survives the ring's eviction.
-      const trimmed = fresh.length > MAX_MERGE_ROWS;
-      const page = trimmed ? fresh.slice(0, MAX_MERGE_ROWS) : fresh;
-      const combined = [...buf.messages, ...page];
-      const evictedOlder = combined.length > MAX_PER_BUFFER;
-      buf.messages = evictedOlder ? combined.slice(combined.length - MAX_PER_BUFFER) : combined;
-      buf.oldestId = buf.messages[0]?.id ?? buf.oldestId;
+      buf.messages = [...buf.messages, ...fresh];
+      buf.oldestId = oldestHeldId(buf.messages) ?? buf.oldestId;
       buf.newestId = buf.messages[buf.messages.length - 1]?.id ?? buf.newestId;
-      buf.hasMoreNewer = trimmed || !!hasMoreNewer;
-      // We just evicted rows off the old edge, so there is provably more older
-      // history than we hold — whatever the pager thought before. Re-arming it
-      // here is what keeps the eviction from reading as "start of buffer".
-      if (evictedOlder) buf.hasMoreOlder = true;
+      buf.hasMoreNewer = !!hasMoreNewer;
       buf.loadingHistory = false;
       if (speakers !== undefined) this.seedSpeakers(networkId, target, speakers);
       this.payReturn(buf);
