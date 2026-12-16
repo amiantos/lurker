@@ -691,8 +691,8 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
     default: true,
     description:
       'Show the action bar (reply, quote, copy, bookmark, ignore) when hovering a ' +
-      'message. Off, click a message for the same actions as a menu. Touch devices ' +
-      'always use the menu.',
+      'message. Right-click a message for the same actions as a menu; with this off, ' +
+      'a plain click opens it too. Touch devices always use the menu.',
   },
 
   // ─── Traditional layout: the nick column (#1405) ──────────────────────
