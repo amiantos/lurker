@@ -1025,8 +1025,8 @@ const { scrollToBottomToken, scrollToUnreadToken } = useScrollState();
 let unreadDividerEl: HTMLElement | null = null;
 let unreadObserver: IntersectionObserver | null = null;
 let unreadSeen = false;
-// openAtUnread's jump lands without a glide.
-let unreadJumpInstant = false;
+// The jump asked for is openAtUnread's, not the button's.
+let unreadJumpOpening = false;
 // The marker moved while nobody was at this client: it is a new absence's, and
 // nobody has seen it (checkUnreadOnReturn).
 let unreadMovedAway = false;
@@ -2750,6 +2750,9 @@ function requestMoreHistory() {
   const buf = buffer.value;
   if (!buf) return;
   if (!buf.hasMoreOlder || buf.loadingHistory) return;
+  // A jump's slice is on its way, though an older page that was too has landed
+  // and cleared the flag: another would be joined to rows it is not next to.
+  if (buf.pendingHistoryToken != null) return;
   if (buf.target.startsWith(':server:')) return;
   const before = buf.oldestId ?? buf.messages[0]?.id;
   // Without an anchor id, the server interprets `before` as "latest" and
@@ -2820,6 +2823,9 @@ function maybeRequestNewer() {
   if (el.scrollHeight - el.scrollTop - el.clientHeight > 80) return;
   const buf = buffer.value;
   if (!buf || buf.networkId == null || !buf.detached || buf.loadingHistory) return;
+  // A jump's slice is on its way (requestMoreHistory): going back to the
+  // present from the rows it is about to replace would take its place.
+  if (buf.pendingHistoryToken != null) return;
   if (buf.target.startsWith(':server:')) return;
   if (buf.hasMoreNewer) {
     requestNewerHistory();
@@ -3407,7 +3413,7 @@ watch(
       !!buffer.value?.detached && !!buffer.value.unseeded && !!buffer.value.loadingHistory;
     unreadPutOff = unhydrated();
     resetScrollState();
-    unreadJumpInstant = false;
+    unreadJumpOpening = false;
     // Mounted again on a buffer left scrolled back past the ring (the phone's
     // member screen, Settings): the list opens at the bottom, and the bottom
     // of that slice is nowhere in particular. Go to the present.
@@ -3452,26 +3458,24 @@ function scrollDividerIntoView() {
   if (!target) return;
   stickToBottom.value = false;
   setStuckToBottom(false);
-  // A buffer that opens at its marker (openAtUnread) is simply there, and is
-  // kept there while the rows above it settle, as a jump to a message is.
-  if (unreadJumpInstant) {
-    unreadJumpInstant = false;
-    target.scrollIntoView({ block: 'center', behavior: 'instant' });
-    const el = scroller.value;
-    const key = networks.activeKey;
-    const pending = props.pendingScrollId;
-    if (el) {
-      // Until they go somewhere else: another buffer, a message, the tail.
-      holdCentred(
-        el,
-        () =>
-          networks.activeKey === key && props.pendingScrollId === pending && !stickToBottom.value,
-        () => el.querySelector('.unread-divider') as HTMLElement | null,
-      );
-    }
-    return;
-  }
-  target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  // There at once, and kept there while the rows above it settle, as a jump to
+  // a message is. Not a glide: anything that holds the reader's place writes
+  // scrollTop (a link preview landing, an older page), and that stops a glide
+  // wherever it had got to, well short of the marker.
+  target.scrollIntoView({ block: 'center', behavior: 'instant' });
+  // The observer has nothing to say when the stand-in was in view before: in
+  // view then, in view now.
+  seedUnreadSeen();
+  const el = scroller.value;
+  const key = networks.activeKey;
+  const pending = props.pendingScrollId;
+  if (!el) return;
+  // Until they go somewhere else: another buffer, a message, the tail.
+  holdCentred(
+    el,
+    () => networks.activeKey === key && props.pendingScrollId === pending && !stickToBottom.value,
+    () => el.querySelector('.unread-divider') as HTMLElement | null,
+  );
 }
 
 // chat.open_at_unread (#1692): a buffer opens at its unread marker, which is
@@ -3494,7 +3498,7 @@ function openAtUnread(): void {
   if (buf.detached || unreadSeen || !unreadDividerEl) return;
   // Not into lines they cleared, which a slice shows again.
   if (standIn && (buf.clearedBeforeId || 0) >= (unreadDrawnAfter.value ?? 0)) return;
-  unreadJumpInstant = true;
+  unreadJumpOpening = true;
   requestScrollToUnread();
 }
 watch(() => settings.loaded, openAtUnread);
@@ -3514,7 +3518,13 @@ watch(
 // the history pager, and stalls before reaching the seam (issue #216). In that
 // case fetch a slice centered on the boundary first — the same loadAround path
 // jump-to-message uses — then center the real divider once it lands.
+//
+// With an older page on its way too: scrolling up to look for the marker asks
+// for one, so that is a usual time to press it. Its reply comes first, and the
+// slice then replaces every row.
 watch(scrollToUnreadToken, async () => {
+  const opening = unreadJumpOpening;
+  unreadJumpOpening = false;
   await nextTick();
   if (!scroller.value) return;
   const buf = buffer.value;
@@ -3525,52 +3535,46 @@ watch(scrollToUnreadToken, async () => {
     buf.networkId != null &&
     buf.oldestId != null &&
     buf.oldestId > dividerAfterId;
-  // Opening at the marker (openAtUnread) with a page already on its way: the
-  // slice cannot be asked for, and the stand-in is not worth leaving the tail
-  // for. The button is still there.
-  if (unreadJumpInstant && dividerPinnedToTop && buf.hasMoreOlder && buf.loadingHistory) {
-    unreadJumpInstant = false;
-    // Asked again when that page is in.
+  if (!dividerPinnedToTop || buf.networkId == null || !buf.hasMoreOlder) {
+    scrollDividerIntoView();
+    return;
+  }
+  // Opening at the marker (openAtUnread) with a page already on its way: not
+  // something they asked for, so it can wait. Asked again when that page is in.
+  if (opening && buf.loadingHistory) {
     buf.openedAtUnread = false;
     return;
   }
-  if (dividerPinnedToTop && buf.networkId != null && buf.hasMoreOlder && !buf.loadingHistory) {
-    stickToBottom.value = false;
-    setStuckToBottom(false);
-    const wantKey = networks.activeKey;
-    const wantPending = props.pendingScrollId;
-    // The marker is a place: its line may be gone to retention, and then it is
-    // the oldest unread line left that is wanted.
-    buffers.loadAround(buf.networkId, buf.target, dividerAfterId, { nearest: true });
-    // loadAround rolls loadingHistory back to false synchronously if the send
-    // failed (offline) — nothing will land to drive the scroll, and there's no
-    // more history to pull, so fall back to centering the top-pinned divider so
-    // the click still has a visible effect.
-    if (!buf.loadingHistory) {
-      scrollDividerIntoView();
-      return;
-    }
-    // applyAroundSlice clears loadingHistory when the around response replaces
-    // buf.messages; that false transition is our "slice landed" signal (more
-    // reliable than messages.length, which can be unchanged when both the live
-    // window and the slice sit at MAX_PER_BUFFER).
-    const stop = watch(
-      () => buf.loadingHistory,
-      async (loading) => {
-        if (loading) return;
-        stop();
-        // Bail if the user switched buffers while the slice was in flight —
-        // the scroller now belongs to a different buffer.
-        if (networks.activeKey !== wantKey) return;
-        // Or asked for a message meanwhile: that jump has the list now.
-        if (props.pendingScrollId !== wantPending) return;
-        await nextTick();
-        scrollDividerIntoView();
-      },
-    );
+  stickToBottom.value = false;
+  setStuckToBottom(false);
+  const wantKey = networks.activeKey;
+  const wantPending = props.pendingScrollId;
+  // The marker is a place: its line may be gone to retention, and then it is
+  // the oldest unread line left that is wanted.
+  const token = buffers.loadAround(buf.networkId, buf.target, dividerAfterId, { nearest: true });
+  // Offline: nothing will land to drive the scroll, so centre the top-pinned
+  // divider, and the click still has a visible effect.
+  if (token == null) {
+    scrollDividerIntoView();
     return;
   }
-  scrollDividerIntoView();
+  // Our token, not loadingHistory: that is also cleared by a page that was
+  // already on its way (as in useJumpToMessage). Only our slice clears the
+  // token, and a newer request (another jump, the way back to the present)
+  // puts its own there: the list is that one's then.
+  const stop = watch(
+    () => buf.pendingHistoryToken,
+    async (pending) => {
+      if (pending === token) return;
+      stop();
+      if (pending != null) return;
+      await nextTick();
+      // Not if they switched buffers while the slice was in flight (the
+      // scroller belongs to another one now), or went to a message held here.
+      if (networks.activeKey !== wantKey || props.pendingScrollId !== wantPending) return;
+      scrollDividerIntoView();
+    },
+  );
 });
 
 // Anything that shrinks MessageList's clientHeight (iOS soft keyboard sliding
@@ -3708,7 +3712,11 @@ const SCROLL_HOLD_MS = 1200;
 // Don't fight sub-pixel noise, do fix a row that has moved meaningfully.
 const SCROLL_DRIFT_PX = 8;
 
+// One at a time: the newest jump's, or two would pull the list between them.
+let lastHold = 0;
+
 function holdCentred(el: HTMLElement, still: () => boolean, find: () => HTMLElement | null): void {
+  const hold = ++lastHold;
   const until = performance.now() + SCROLL_HOLD_MS;
   let released = false;
   // The moment the user takes over, stop — being dragged back to a row you're
@@ -3735,7 +3743,7 @@ function holdCentred(el: HTMLElement, still: () => boolean, find: () => HTMLElem
   const tick = () => {
     // el.isConnected: the scroller can be unmounted mid-hold (buffer switch,
     // screen change) — stop instead of measuring detached rects to deadline.
-    if (released || !still() || !el.isConnected) return finish();
+    if (released || hold !== lastHold || !still() || !el.isConnected) return finish();
     if (!node || !node.isConnected) node = find();
     if (node) {
       const rect = node.getBoundingClientRect();
