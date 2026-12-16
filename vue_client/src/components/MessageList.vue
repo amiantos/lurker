@@ -2750,6 +2750,9 @@ function requestMoreHistory() {
   const buf = buffer.value;
   if (!buf) return;
   if (!buf.hasMoreOlder || buf.loadingHistory) return;
+  // A jump's slice is on its way, though an older page that was too has landed
+  // and cleared the flag: another would be joined to rows it is not next to.
+  if (buf.pendingHistoryToken != null) return;
   if (buf.target.startsWith(':server:')) return;
   const before = buf.oldestId ?? buf.messages[0]?.id;
   // Without an anchor id, the server interprets `before` as "latest" and
@@ -2791,6 +2794,7 @@ function requestNewerHistory() {
   if (!buf) return;
   if (buf.networkId == null) return;
   if (!buf.detached || !buf.hasMoreNewer || buf.loadingHistory) return;
+  if (buf.pendingHistoryToken != null) return; // as requestMoreHistory
   if (buf.target.startsWith(':server:')) return;
   const afterId = buf.newestId ?? buf.messages[buf.messages.length - 1]?.id;
   if (!afterId) return;
@@ -3457,6 +3461,9 @@ function scrollDividerIntoView() {
   // scrollTop (a link preview landing, an older page), and that stops a glide
   // wherever it had got to, well short of the marker.
   target.scrollIntoView({ block: 'center', behavior: 'instant' });
+  // The observer has nothing to say when the stand-in was in view before: in
+  // view then, in view now.
+  seedUnreadSeen();
   const el = scroller.value;
   const key = networks.activeKey;
   const pending = props.pendingScrollId;
@@ -3509,20 +3516,13 @@ watch(
 // the history pager, and stalls before reaching the seam (issue #216). In that
 // case fetch a slice centered on the boundary first — the same loadAround path
 // jump-to-message uses — then center the real divider once it lands.
-watch(scrollToUnreadToken, async (press) => {
+//
+// With an older page on its way too: scrolling up to look for the marker asks
+// for one, so that is a usual time to press it. Its reply comes first, and the
+// slice then replaces every row.
+watch(scrollToUnreadToken, async () => {
   const opening = unreadJumpOpening;
   unreadJumpOpening = false;
-  const wantKey = networks.activeKey;
-  const wantPending = props.pendingScrollId;
-  const wantBottom = scrollToBottomToken.value;
-  // Still what they want, in a list still here: not another buffer since, nor a
-  // message (that jump has the list now), the present, or the button again.
-  const wanted = () =>
-    !!scroller.value &&
-    networks.activeKey === wantKey &&
-    props.pendingScrollId === wantPending &&
-    scrollToBottomToken.value === wantBottom &&
-    scrollToUnreadToken.value === press;
   await nextTick();
   if (!scroller.value) return;
   const buf = buffer.value;
@@ -3533,60 +3533,46 @@ watch(scrollToUnreadToken, async (press) => {
     buf.networkId != null &&
     buf.oldestId != null &&
     buf.oldestId > dividerAfterId;
-  // Opening at the marker (openAtUnread) with a page already on its way: the
-  // slice cannot be asked for, and the stand-in is not worth leaving the tail
-  // for. The button is still there.
-  if (opening && dividerPinnedToTop && buf.hasMoreOlder && buf.loadingHistory) {
-    // Asked again when that page is in.
+  if (!dividerPinnedToTop || buf.networkId == null || !buf.hasMoreOlder) {
+    scrollDividerIntoView();
+    return;
+  }
+  // Opening at the marker (openAtUnread) with a page already on its way: not
+  // something they asked for, so it can wait. Asked again when that page is in.
+  if (opening && buf.loadingHistory) {
     buf.openedAtUnread = false;
     return;
   }
-  // The button, pressed with a page on its way: the same, once that is in.
-  // Scrolling up to look for the marker is what asks for a page, so this is
-  // the usual way to press it, not a rare one.
-  if (dividerPinnedToTop && buf.hasMoreOlder && buf.loadingHistory) {
-    const stop = watch(
-      () => buf.loadingHistory,
-      async (loading) => {
-        if (loading) return;
-        stop();
-        await nextTick();
-        if (wanted()) requestScrollToUnread();
-      },
-    );
+  stickToBottom.value = false;
+  setStuckToBottom(false);
+  const wantKey = networks.activeKey;
+  const wantPending = props.pendingScrollId;
+  // The marker is a place: its line may be gone to retention, and then it is
+  // the oldest unread line left that is wanted.
+  const token = buffers.loadAround(buf.networkId, buf.target, dividerAfterId, { nearest: true });
+  // Offline: nothing will land to drive the scroll, so centre the top-pinned
+  // divider, and the click still has a visible effect.
+  if (token == null) {
+    scrollDividerIntoView();
     return;
   }
-  if (dividerPinnedToTop && buf.networkId != null && buf.hasMoreOlder) {
-    stickToBottom.value = false;
-    setStuckToBottom(false);
-    // The marker is a place: its line may be gone to retention, and then it is
-    // the oldest unread line left that is wanted.
-    buffers.loadAround(buf.networkId, buf.target, dividerAfterId, { nearest: true });
-    // loadAround rolls loadingHistory back to false synchronously if the send
-    // failed (offline) — nothing will land to drive the scroll, and there's no
-    // more history to pull, so fall back to centering the top-pinned divider so
-    // the click still has a visible effect.
-    if (!buf.loadingHistory) {
+  // Our token, not loadingHistory: that is also cleared by a page that was
+  // already on its way (as in useJumpToMessage). Only our slice clears the
+  // token, and a newer request (another jump, the way back to the present)
+  // puts its own there: the list is that one's then.
+  const stop = watch(
+    () => buf.pendingHistoryToken,
+    async (pending) => {
+      if (pending === token) return;
+      stop();
+      if (pending != null) return;
+      await nextTick();
+      // Not if they switched buffers while the slice was in flight (the
+      // scroller belongs to another one now), or went to a message held here.
+      if (networks.activeKey !== wantKey || props.pendingScrollId !== wantPending) return;
       scrollDividerIntoView();
-      return;
-    }
-    // applyAroundSlice clears loadingHistory when the around response replaces
-    // buf.messages; that false transition is our "slice landed" signal (more
-    // reliable than messages.length, which can be unchanged when both the live
-    // window and the slice sit at MAX_PER_BUFFER).
-    const stop = watch(
-      () => buf.loadingHistory,
-      async (loading) => {
-        if (loading) return;
-        stop();
-        if (!wanted()) return;
-        await nextTick();
-        scrollDividerIntoView();
-      },
-    );
-    return;
-  }
-  scrollDividerIntoView();
+    },
+  );
 });
 
 // Anything that shrinks MessageList's clientHeight (iOS soft keyboard sliding

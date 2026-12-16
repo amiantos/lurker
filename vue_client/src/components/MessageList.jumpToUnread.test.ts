@@ -17,7 +17,6 @@ import { useNetworksStore } from '../stores/networks.js';
 import { useBuffersStore } from '../stores/buffers.js';
 import {
   useScrollState,
-  requestScrollToBottom,
   requestScrollToUnread,
   resetScrollState,
 } from '../composables/useScrollState.js';
@@ -263,52 +262,83 @@ describe('MessageList — jump to unread on a buffer opened before its backlog (
     expect(b.detached).toBe(false);
   });
 
-  it('asks for the marker once the page on its way is in, and lands without a glide', async () => {
+  // A buffer whose marker is older than its rows, with an older page asked for.
+  async function pageOnItsWay() {
     const { b, w } = openShell(Array.from({ length: 30 }, (_, i) => 131 + i));
     b.unseeded = false;
     b.oldestId = 131;
+    b.loadingHistory = true;
     await settle(w);
     const into = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {});
     vi.mocked(socketSend).mockClear();
-    b.loadingHistory = true;
     requestScrollToUnread();
     await settle(w);
-    // Not the top of what is held: that is not where the marker belongs.
-    expect(into).not.toHaveBeenCalled();
-    expect(socketSend).not.toHaveBeenCalled();
+    return { b, w, into };
+  }
+  const slice = (token: number | null, anchorId: number, from: number) => ({
+    token,
+    anchorId,
+    events: Array.from({ length: 40 }, (_, i) => line(from + i)),
+    hasMoreOlder: false,
+    hasMoreNewer: true,
+  });
 
-    b.loadingHistory = false;
-    await settle(w);
-    await settle(w);
+  it('fetches the marker with a page on its way, and lands on it without a glide', async () => {
+    const { b, w, into } = await pageOnItsWay();
     expect(socketSend).toHaveBeenCalledWith(
       expect.objectContaining({ mode: 'around', anchorId: 10, nearest: true }),
     );
-    useBuffersStore().applyAroundSlice(1, '#chan', {
-      token: b.pendingHistoryToken,
-      anchorId: 10,
-      events: Array.from({ length: 40 }, (_, i) => line(50 + i)),
-      hasMoreOlder: false,
-      hasMoreNewer: true,
-    });
+    // The page lands first. Not the top of that: the marker is not there.
+    const buffers = useBuffersStore();
+    buffers.prependHistory(1, '#chan', [line(130)] as never, true, undefined);
+    await settle(w);
+    await settle(w);
+    expect(into).not.toHaveBeenCalled();
+    // Nor another page, which would be joined to the slice's rows.
+    expect(socketSend).not.toHaveBeenCalledWith(expect.objectContaining({ before: 130 }));
+
+    buffers.applyAroundSlice(1, '#chan', slice(b.pendingHistoryToken, 10, 50));
     await settle(w);
     await settle(w);
     expect(into).toHaveBeenCalledWith({ block: 'center', behavior: 'instant' });
     expect(w.text()).toContain('line 50');
   });
 
-  it('drops a jump waiting on a page when they go to the present instead', async () => {
-    const { b, w } = openShell(Array.from({ length: 30 }, (_, i) => 131 + i));
-    b.unseeded = false;
-    b.oldestId = 131;
-    await settle(w);
-    b.loadingHistory = true;
-    vi.mocked(socketSend).mockClear();
-    requestScrollToUnread();
-    await settle(w);
-    requestScrollToBottom();
-    b.loadingHistory = false;
+  it('drops the button on landing, where the stand-in was in view too', async () => {
+    dividerTop = 40;
+    const { b, w } = await pageOnItsWay();
+    report();
+    const { unreadAnchor } = useScrollState();
+    expect(unreadAnchor.value).toBe('up');
+    useBuffersStore().applyAroundSlice(1, '#chan', slice(b.pendingHistoryToken, 10, 50));
     await settle(w);
     await settle(w);
-    expect(socketSend).not.toHaveBeenCalledWith(expect.objectContaining({ mode: 'around' }));
+    // No report(): the marker was in view and is in view.
+    expect(unreadAnchor.value).toBeNull();
+  });
+
+  it('leaves the list to a jump to a message asked for since', async () => {
+    const { b, w, into } = await pageOnItsWay();
+    const buffers = useBuffersStore();
+    const stale = b.pendingHistoryToken;
+    buffers.loadAround(1, '#chan', 60);
+    await settle(w);
+    buffers.applyAroundSlice(1, '#chan', slice(stale, 10, 11));
+    buffers.applyAroundSlice(1, '#chan', slice(b.pendingHistoryToken, 60, 50));
+    await settle(w);
+    await settle(w);
+    expect(w.text()).toContain('line 50');
+    expect(into).not.toHaveBeenCalled();
+  });
+
+  it('leaves the list to the way back to the present', async () => {
+    const { b, w, into } = await pageOnItsWay();
+    const buffers = useBuffersStore();
+    buffers.returnToPresent(1, '#chan');
+    buffers.applyAroundSlice(1, '#chan', slice(b.pendingHistoryToken, 10, 50));
+    await settle(w);
+    await settle(w);
+    expect(socketSend).toHaveBeenCalledWith(expect.objectContaining({ mode: 'latest' }));
+    expect(into).not.toHaveBeenCalled();
   });
 });
