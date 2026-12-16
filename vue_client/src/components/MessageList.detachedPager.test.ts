@@ -304,19 +304,21 @@ describe('MessageList — the detached downward pager', () => {
       await w.find('.message-list').trigger('scroll');
       expect(useScrollState().stuckToBottom.value).toBe(true);
       tallRows(b, el, 1);
-      for (let id = 701; id <= 1400; id++) buffers.pushLive(join(id) as never);
-      expect(b.messages).toHaveLength(1200);
+      for (let id = 701; id <= 800; id++) buffers.pushLive(join(id) as never);
+      expect(b.messages).toHaveLength(600);
       expect(b.detached).toBe(false);
       await settle(w);
 
       // Up to a point: one line of a run that never ends is enough.
-      for (let id = 1401; id <= 3300; id++) buffers.pushLive(join(id) as never);
+      b.messages.push(...(joins(801, 2190) as never[]));
+      for (let id = 2191; id <= 2210; id++) buffers.pushLive(join(id) as never);
       expect(b.messages).toHaveLength(2000);
-      expect(b.messages.at(-1)!.id).toBe(3300);
+      expect(b.messages.at(-1)!.id).toBe(2210);
+      expect(b.messages[0].id).toBe(211);
 
       // Older pages on top of it go in one, not a row a line.
-      b.messages.unshift(...(Array.from({ length: 250 }, (_, i) => join(1051 + i)) as never[]));
-      buffers.pushLive(join(3301) as never);
+      b.messages.unshift(...(joins(1, 210) as never[]));
+      buffers.pushLive(join(2211) as never);
       expect(b.messages).toHaveLength(2000);
     });
 
