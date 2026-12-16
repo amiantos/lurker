@@ -166,6 +166,69 @@ function resolveExistingKey(
   return null;
 }
 
+// Live read-sync throttle (#1721). A burst of lines in the open buffer would send
+// one mark-read each, which trips the server's inbound message-rate limit. So the
+// first goes at once, then at most one per interval with the newest id, and the
+// last one always goes out (on a timer, or at once when the page is hidden). The
+// server only ever moves the read pointer forward, so skipped ids are safe.
+const READ_SYNC_INTERVAL_MS = 1000;
+type ReadSyncFrame = {
+  type: 'mark-read';
+  bufferId?: number;
+  networkId: number | string | null;
+  target: string;
+  messageId: number;
+};
+type ReadSync = {
+  at: number;
+  pending: ReadSyncFrame | null;
+  timer: ReturnType<typeof setTimeout> | null;
+};
+const readSyncs = new WeakMap<object, ReadSync>();
+const readSyncsPending = new Set<ReadSync>();
+
+function sendPendingReadSync(s: ReadSync): void {
+  if (s.timer != null) clearTimeout(s.timer);
+  s.timer = null;
+  if (!s.pending) return;
+  if (!socketSend(s.pending)) {
+    // Socket down: keep the frame and retry each interval, so the last
+    // mark-read still goes out once the socket is back.
+    s.timer = setTimeout(() => sendPendingReadSync(s), READ_SYNC_INTERVAL_MS);
+    return;
+  }
+  s.pending = null;
+  s.at = Date.now();
+  readSyncsPending.delete(s);
+}
+
+function queueReadSync(buf: object, frame: ReadSyncFrame): void {
+  let s = readSyncs.get(buf);
+  if (!s) readSyncs.set(buf, (s = { at: -Infinity, pending: null, timer: null }));
+  const wait = s.at + READ_SYNC_INTERVAL_MS - Date.now();
+  if (wait <= 0 && s.timer == null && socketSend(frame)) {
+    s.at = Date.now();
+    return;
+  }
+  s.pending = frame;
+  readSyncsPending.add(s);
+  if (s.timer == null) {
+    const state = s;
+    s.timer = setTimeout(() => sendPendingReadSync(state), Math.max(0, wait));
+  }
+}
+
+// Closing or hiding the page must not leave a trailing mark-read behind.
+if (typeof window !== 'undefined') {
+  const flushAll = () => {
+    for (const s of readSyncsPending) sendPendingReadSync(s);
+  };
+  window.addEventListener('pagehide', flushAll);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushAll();
+  });
+}
+
 function typingKey(networkId: number | string | null, target: string, nick: string) {
   return `${networkId}::${target}::${nick.toLowerCase()}`;
 }
@@ -903,10 +966,11 @@ export const useBuffersStore = defineStore('buffers', {
           // message (rather than only on switch-away) means a tab close,
           // reload, or dropped socket while the user is reading still
           // leaves the buffer fully marked read. Server clamps with MAX(),
-          // so this is idempotent and safe under reorder.
+          // so this is idempotent and safe under reorder. Coalesced so a
+          // burst doesn't send one frame per line (#1721, queueReadSync).
           if (event.id > buf.lastReadId) {
             buf.lastReadId = event.id;
-            socketSend({
+            queueReadSync(buf, {
               type: 'mark-read',
               bufferId: buf.id,
               networkId: buf.networkId,
@@ -1987,6 +2051,9 @@ export const useBuffersStore = defineStore('buffers', {
     dropVisitState(key: string, opts: { keepCounts?: boolean } = {}) {
       const prev = this.buffers[key];
       if (!prev) return;
+      // Leaving the buffer: send its coalesced mark-read now, not on the timer.
+      const pendingSync = readSyncs.get(prev);
+      if (pendingSync) sendPendingReadSync(pendingSync);
       prev.dividerAfterId = null;
       prev.dividerHeldId = null;
       prev.openedAtUnread = false;
