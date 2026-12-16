@@ -1512,6 +1512,51 @@ describe('scroll position on send (#628)', () => {
     expect(reattach).not.toHaveBeenCalled();
   });
 
+  it('keeps the place of a reader scrolled back past the ring, with the setting on', async () => {
+    // Not a jump (#1711): the reader the setting is for.
+    const { buffers } = seedStores('#zebra');
+    Object.assign(buffers.buffers['1::#zebra'], { detached: true, pagedAway: true });
+    keepPosition(true);
+    allowSend();
+    const reattach = vi.spyOn(buffers, 'reattachToLive').mockReturnValue(true);
+    const { el } = await mountComposer();
+
+    await type(el, 'hello');
+    const before = token();
+    await enter(el);
+
+    expect(token()).toBe(before);
+    expect(reattach).not.toHaveBeenCalled();
+    expect(socketSendWithAck).toHaveBeenCalledWith(expect.objectContaining({ text: 'hello' }));
+  });
+
+  it('owes the return when a send from past the ring meets a page in flight', async () => {
+    const { buffers } = seedStores('#zebra');
+    const buf = buffers.buffers['1::#zebra'];
+    Object.assign(buf, { detached: true, pagedAway: true, loadingHistory: true });
+    allowSend();
+    const { el } = await mountComposer();
+
+    await type(el, 'hello');
+    await enter(el);
+
+    expect(buf.returnOwed).toBe(true);
+  });
+
+  it('goes to the present for a command run from past the ring', async () => {
+    // Its output waits there (#1711).
+    const { buffers } = seedStores('#zebra');
+    Object.assign(buffers.buffers['1::#zebra'], { detached: true, pagedAway: true });
+    const reattach = vi.spyOn(buffers, 'reattachToLive').mockReturnValue(true);
+    const { el } = await mountComposer();
+
+    await type(el, '/commands');
+    await enter(el);
+
+    expect(reattach).toHaveBeenCalledWith(1, '#zebra');
+    expect(buffers.buffers['1::#zebra'].heldLocal?.length).toBeGreaterThan(0);
+  });
+
   it('stays put when the rejoin request could not go out', async () => {
     // reattachToLive returns false while another history page is in flight. The
     // buffer is still detached and the message still isn't loaded, so scrolling

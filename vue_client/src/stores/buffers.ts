@@ -19,6 +19,7 @@ import { seenEventCursor } from '../lib/seenEventCursor.js';
 import { SYSTEM_KEY } from '../lib/virtualBuffers.js';
 import { setUnreadDividerShown, unreadDividerShown } from '../lib/unreadDivider.js';
 import { historyCountBy } from '../lib/historyPaging.js';
+import { readerPlace } from '../lib/readerPlace.js';
 import { isChannelTarget, isDccChatTarget } from '../../../shared/channels.js';
 import { foldName, folderFor, sameName } from '../utils/foldName.js';
 
@@ -300,6 +301,17 @@ export interface Buffer {
   speakers: Record<string, SpeakerEntry>;
   detached: boolean;
   liveDuringDetach: number;
+  // Detached by scrolling back past the ring (#1711), not by a jump: what is
+  // held is the same view, less its newest rows. So the /clear filter still
+  // applies (ignoresClear), and a reconnect leaves the reader where they are.
+  pagedAway?: boolean;
+  // Rows with no id (a command's output) that came while pagedAway, or were let
+  // go with the newest. They can't be fetched, so they are kept here and shown
+  // with the next live tail.
+  heldLocal?: BufferMessage[];
+  // The return to the present was asked for while a page was loading, and goes
+  // out when that page is in (returnToPresent).
+  returnOwed?: boolean;
   pendingHistoryToken: number | null;
   pendingRefetch: boolean;
   // Set when the server shipped this buffer as an unhydrated SHELL (a backlog
@@ -361,6 +373,36 @@ function noteLiveTail(buf: Buffer): void {
   for (let i = buf.messages.length - 1; i >= 0 && !tail; i--) tail = buf.messages[i].id ?? 0;
   const floor = buf.networkId == null ? 0 : seenEventCursor();
   buf.liveTailId = Math.max(buf.liveTailId ?? 0, tail || floor);
+}
+
+// Whether a buffer can be detached at all: its newer rows have to be there to
+// page back in. The system console and the server buffers have no such pager.
+function canPageNewer(buf: Buffer): boolean {
+  return buf.networkId != null && !buf.target.startsWith(':server:');
+}
+
+// The reader has scrolled back further than the ring reaches: from here on the
+// buffer holds a slice of history, and live lines wait for the return.
+function pageAway(buf: Buffer): void {
+  if (!buf.detached) {
+    noteLiveTail(buf);
+    buf.detached = true;
+    buf.pagedAway = true;
+    buf.liveDuringDetach = 0;
+  }
+  buf.newestId = newestHeldId(buf.messages) || buf.newestId;
+  buf.hasMoreNewer = true;
+}
+
+// The rows only this client has, which no fetch brings back: a command's output.
+function localRows(buf: Buffer): BufferMessage[] {
+  const held = buf.heldLocal ?? [];
+  return buf.pagedAway ? [...buf.messages.filter((m) => m.id == null), ...held] : held;
+}
+
+/** A jump's slice shows lines from before a /clear; the buffer's own view does not. */
+export function ignoresClear(buf: { detached?: boolean; pagedAway?: boolean }): boolean {
+  return !!buf.detached && !buf.pagedAway;
 }
 
 function makeBuffer(networkId: number | string | null, target: string): Buffer {
@@ -719,6 +761,7 @@ export const useBuffersStore = defineStore('buffers', {
         // badge so the StatusBar "Return to present" button can hint that
         // fresh activity has happened.
         buf.liveDuringDetach += 1;
+        if (buf.pagedAway && event.id == null) (buf.heldLocal ??= []).push(event);
         // A line fetched after the fact (`replay`, a history backfill) says
         // nothing about what its sender is doing now.
         if (!event.replay) clearSpeakerTyping(buf, event.nick);
@@ -730,13 +773,29 @@ export const useBuffersStore = defineStore('buffers', {
       // with an event we already saw live). Drop it — and signal the caller
       // so it can skip unread/highlight side effects too.
       if (event.id != null && event.id <= prevMaxId) return 'replay';
+      const over = buf.messages.length + 1 - MAX_PER_BUFFER;
+      let keepOldest = false;
+      if (over > 0) {
+        if (buf.loadingHistory) {
+          // An older page is on its way, asked for from the row the ring would
+          // drop now: it would land with a hole under it. The next line can.
+          keepOldest = true;
+        } else {
+          // The oldest rows may be the ones being read (#1711). Leave them, and
+          // let this line wait at the live tail instead. Not a command's echo,
+          // which has no id and is there to be seen now.
+          const place = readerPlace(bufferKey(buf.networkId, buf.target), over);
+          if (place === 'away' && canPageNewer(buf) && event.id != null) {
+            pageAway(buf);
+            return this.pushLive(event);
+          }
+          keepOldest = place !== 'fine';
+        }
+      }
       buf.messages.push(event);
-      if (buf.messages.length > MAX_PER_BUFFER) {
-        buf.messages.splice(0, buf.messages.length - MAX_PER_BUFFER);
-        // The ring just evicted the rows `oldestId` pointed at — reachable
-        // whenever paging up has grown the buffer past the cap, since
-        // prependHistory doesn't trim (the reader is walking backwards; the ring
-        // is re-imposed here, on the next live line). Leaving the cursor stale
+      if (over > 0 && !keepOldest) {
+        buf.messages.splice(0, over);
+        // The ring just evicted the rows `oldestId` pointed at. Leaving the cursor stale
         // makes the next upward page ask for `before: <an id we no longer hold>`
         // and prepend a slice that isn't contiguous with what's on screen — a
         // silent hole between the two, with nothing to signal it. Re-anchor on
@@ -932,6 +991,27 @@ export const useBuffersStore = defineStore('buffers', {
       buf.loadingHistory = false;
       buf.unseeded = false;
       if (speakers !== undefined) this.seedSpeakers(networkId, target, speakers);
+      this.payReturn(buf);
+    },
+    // The other half of an older page (#1711): prependHistory grows the buffer
+    // past the ring, and the list, once it has put the reader back in place,
+    // says how far down rows have to stay: a row well below the screen. The
+    // newest ones past that go, and the downward pager fetches them again on
+    // the way back. Left over the ring instead, the next live line cut the
+    // buffer back from the OLD end, out from under the reader.
+    releaseNewest(networkId: number | string | null, target: string, keepThroughId: number) {
+      const buf = this.buffers[bufferKey(networkId, target)];
+      if (!buf || !canPageNewer(buf) || buf.messages.length <= MAX_PER_BUFFER) return;
+      const at = buf.messages.findIndex((m) => m.id === keepThroughId);
+      if (at < 0) return;
+      const keep = Math.max(MAX_PER_BUFFER, at + 1);
+      if (buf.messages.length <= keep) return;
+      // Before the rows go: it notes the live tail from them.
+      pageAway(buf);
+      const local = buf.messages.slice(keep).filter((m) => m.id == null);
+      if (local.length) buf.heldLocal = [...local, ...(buf.heldLocal ?? [])];
+      buf.messages = buf.messages.slice(0, keep);
+      buf.newestId = newestHeldId(buf.messages) || buf.newestId;
     },
     // Symmetric to prependHistory but appends. Used by the 'after' mode
     // pager that fires while detached when the user scrolls toward the
@@ -970,6 +1050,7 @@ export const useBuffersStore = defineStore('buffers', {
       if (evictedOlder) buf.hasMoreOlder = true;
       buf.loadingHistory = false;
       if (speakers !== undefined) this.seedSpeakers(networkId, target, speakers);
+      this.payReturn(buf);
     },
     // Flip the buffer into detached mode without fetching a slice. Used by
     // jump-to-message when the target row is already loaded but filtered out
@@ -980,6 +1061,8 @@ export const useBuffersStore = defineStore('buffers', {
     // it does after a real jump.
     detachForJump(networkId: number | string, target: string) {
       const buf = ensureBuffer(this, networkId, target);
+      buf.pagedAway = false;
+      buf.returnOwed = false;
       if (buf.detached) return;
       noteLiveTail(buf);
       buf.detached = true;
@@ -1004,8 +1087,11 @@ export const useBuffersStore = defineStore('buffers', {
       const buf = ensureBuffer(this, networkId, target);
       const token = nextHistoryToken();
       const wasDetached = buf.detached;
+      const wasPagedAway = buf.pagedAway;
       if (!wasDetached) noteLiveTail(buf);
       buf.detached = true;
+      buf.pagedAway = false;
+      buf.returnOwed = false;
       buf.pendingHistoryToken = token;
       buf.loadingHistory = true;
       const sent = socketSend({
@@ -1027,6 +1113,7 @@ export const useBuffersStore = defineStore('buffers', {
         buf.loadingHistory = false;
         buf.pendingHistoryToken = null;
         buf.detached = wasDetached;
+        buf.pagedAway = wasPagedAway;
         return null;
       }
       return token;
@@ -1057,6 +1144,18 @@ export const useBuffersStore = defineStore('buffers', {
       buf.hasMoreNewer = win.trimmedNewer || !!payload.hasMoreNewer;
       buf.pendingHistoryToken = null;
       buf.loadingHistory = false;
+      this.payReturn(buf);
+    },
+    // Leave a detached slice for the present, for certain: reattachToLive sends
+    // nothing while a page is loading or the socket is down, so then the return
+    // is owed, and happens when that page is in or the socket is back.
+    returnToPresent(networkId: number | string, target: string): void {
+      const buf = this.findByTarget(networkId, target);
+      if (!buf?.detached) return;
+      buf.returnOwed = !this.reattachToLive(networkId, buf.target);
+    },
+    payReturn(buf: Buffer): void {
+      if (buf.returnOwed && buf.networkId != null) this.returnToPresent(buf.networkId, buf.target);
     },
     // Snap back to the live tail. Sent by the StatusBar "Return to present"
     // button. Same token discipline as loadAround — detached stays true
@@ -1124,6 +1223,9 @@ export const useBuffersStore = defineStore('buffers', {
     failInFlightHistory() {
       for (const buf of Object.values(this.buffers)) {
         if (buf.loadingHistory || buf.pendingHistoryToken != null) {
+          // With a token, what it was waiting for is the present (a jump is not
+          // pagedAway): still owed.
+          if (buf.pagedAway && buf.pendingHistoryToken != null) buf.returnOwed = true;
           buf.loadingHistory = false;
           buf.pendingHistoryToken = null;
         }
@@ -1203,15 +1305,17 @@ export const useBuffersStore = defineStore('buffers', {
       const filtered = (payload.events || []).filter(
         (e: BufferMessage) => e.type !== 'away' && e.type !== 'back',
       );
-      buf.messages = filtered.slice(-MAX_PER_BUFFER);
+      const all = [...filtered, ...localRows(buf)];
+      buf.heldLocal = undefined;
+      buf.messages = all.slice(-MAX_PER_BUFFER);
       // The ring dropped rows off the old edge. `payload.hasMoreOlder` was
       // computed by the server against the WHOLE slice it sent, so honoring a
       // `false` here would strand the pager on history we evicted ourselves —
       // and countBy:'renderable' can legitimately make a slice bigger than the
       // ring (a netsplit's worth of noise rides along with the page).
-      const evictedOlder = filtered.length > buf.messages.length;
+      const evictedOlder = all.length > buf.messages.length;
       buf.oldestId = buf.messages[0]?.id ?? null;
-      buf.newestId = buf.messages[buf.messages.length - 1]?.id ?? null;
+      buf.newestId = newestHeldId(buf.messages) || null;
       // A token-matched latest reply is TERMINAL hydration even when every row
       // filtered out client-side (a legacy away/back tail can blank the whole
       // slice). Honoring the server's hasMoreOlder on an empty slice would
@@ -1224,6 +1328,8 @@ export const useBuffersStore = defineStore('buffers', {
       buf.hasMoreOlder = filtered.length > 0 ? evictedOlder || !!payload.hasMoreOlder : false;
       buf.hasMoreNewer = false;
       buf.detached = false;
+      buf.pagedAway = false;
+      buf.returnOwed = false;
       buf.liveDuringDetach = 0;
       buf.pendingHistoryToken = null;
       buf.loadingHistory = false;
@@ -1243,8 +1349,7 @@ export const useBuffersStore = defineStore('buffers', {
       // Nor for a buffer left before its reply landed (the phone's list, a
       // click elsewhere): nobody saw these lines.
       const stillIn = useNetworksStore().activeKey === bufferKey(buf.networkId, buf.target);
-      const lastMsg = buf.messages[buf.messages.length - 1];
-      const lastId = lastMsg?.id ?? 0;
+      const lastId = newestHeldId(buf.messages);
       if (lastId > buf.lastReadId && stillIn && isAttended()) {
         buf.lastReadId = lastId;
         socketSend({
@@ -1268,7 +1373,10 @@ export const useBuffersStore = defineStore('buffers', {
     ) {
       const buf = this.buffers[bufferKey(networkId, target)];
       if (!buf || !buf.detached) return;
+      if (wipeMessages) buf.heldLocal = localRows(buf);
       buf.detached = false;
+      buf.pagedAway = false;
+      buf.returnOwed = false;
       buf.liveDuringDetach = 0;
       buf.pendingHistoryToken = null;
       buf.hasMoreNewer = false;
@@ -1681,8 +1789,18 @@ export const useBuffersStore = defineStore('buffers', {
         Object.prototype.hasOwnProperty.call(payload ?? {}, 'clearedBeforeId') ||
         Object.prototype.hasOwnProperty.call(payload ?? {}, 'clearedAt')
       ) {
-        buf.clearedBeforeId = Number(payload?.clearedBeforeId) || 0;
-        buf.clearedAt = payload?.clearedAt || null;
+        this.moveClearMarker(buf, payload);
+      }
+    },
+    // A buffer scrolled back past the ring still filters by the marker, so a
+    // /clear hides every row it holds, and an unclear puts old rows above the
+    // reader. Either way what is left to show is the present.
+    moveClearMarker(buf: Buffer, payload: any) {
+      const was = buf.clearedBeforeId;
+      buf.clearedBeforeId = Number(payload?.clearedBeforeId) || 0;
+      buf.clearedAt = payload?.clearedAt || null;
+      if (buf.pagedAway && buf.clearedBeforeId !== was && buf.networkId != null) {
+        this.returnToPresent(buf.networkId, buf.target);
       }
     },
     // Dedicated dispatch for the `buffer-cleared` fan-out (both set-clear and
@@ -1691,8 +1809,7 @@ export const useBuffersStore = defineStore('buffers', {
     applyClearedState(networkId: number | string, target: string, payload: any) {
       const buf = ensureBuffer(this, networkId, target);
       const wasCleared = buf.clearedBeforeId > 0;
-      buf.clearedBeforeId = Number(payload?.clearedBeforeId) || 0;
-      buf.clearedAt = payload?.clearedAt || null;
+      this.moveClearMarker(buf, payload);
       // UNCLEAR resets the buffer to the latest chat, it doesn't excavate.
       // Whatever hidden rows accumulated in memory during the cleared state
       // (up to a full page from before the clear) would otherwise all render

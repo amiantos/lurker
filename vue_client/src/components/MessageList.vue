@@ -519,7 +519,7 @@
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount, provide } from 'vue';
 import type { CSSProperties, ComponentPublicInstance, ComputedRef } from 'vue';
 import { useNetworksStore, type AwayState } from '../stores/networks.js';
-import { useBuffersStore, type BufferMember } from '../stores/buffers.js';
+import { ignoresClear, useBuffersStore, type BufferMember } from '../stores/buffers.js';
 import { useSettingsStore } from '../stores/settings.js';
 import { useIgnoresStore } from '../stores/ignores.js';
 import { useReplyQuote } from '../composables/useReplyQuote.js';
@@ -594,6 +594,7 @@ import type { ReplyContext, ReplyParent } from '../../../shared/replies.js';
 import { useRepliesStore } from '../stores/replies.js';
 import { emitJumpIntent } from '../composables/useJumpIntent.js';
 import { setUnreadDividerShown } from '../lib/unreadDivider.js';
+import { setReaderPlace } from '../lib/readerPlace.js';
 import { expandedRuns, runKeys } from '../composables/expandedRuns.js';
 import { orderByTime } from '../lib/messageOrder.js';
 import { logLine, rowsInSelection, trimBlankEdges, type LogContext } from '../lib/copyLog.js';
@@ -1998,8 +1999,8 @@ const renderRows = computed((): RenderRow[] => {
   // marker, so the user can peek without losing their fresh slate. clearedAt
   // gating means a buffer with no active clear emits no divider; we still
   // run the loop normally.
-  const clearedBeforeId = buf?.detached ? 0 : buf?.clearedBeforeId || 0;
-  const clearedAt = buf?.detached ? null : buf?.clearedAt || null;
+  const clearedBeforeId = !buf || ignoresClear(buf) ? 0 : buf.clearedBeforeId || 0;
+  const clearedAt = !buf || ignoresClear(buf) ? null : buf.clearedAt || null;
   let clearedInserted = !clearedAt;
   const pushClearedDivider = () => {
     if (!clearedAt) return;
@@ -2765,9 +2766,10 @@ function requestMoreHistory() {
   // URL) in one frame. Stop at the boundary; unclearing re-enables paging
   // through the normal scroll path. Detached views ignore the clear filter
   // (jump-to-message must land on its row), so they page freely.
-  if (!buf.detached && buf.clearedBeforeId > 0 && Number(before) <= buf.clearedBeforeId) return;
+  if (!ignoresClear(buf) && buf.clearedBeforeId > 0 && Number(before) <= buf.clearedBeforeId)
+    return;
   buffers.setLoadingHistory(buf.networkId, buf.target, true);
-  socketSend({
+  const sent = socketSend({
     type: 'history',
     networkId: buf.networkId,
     target: buf.target,
@@ -2775,6 +2777,8 @@ function requestMoreHistory() {
     limit: 100,
     countBy: historyCountBy(),
   });
+  // No socket, no reply to clear the flag.
+  if (!sent) buffers.setLoadingHistory(buf.networkId, buf.target, false);
 }
 
 // Detached-only downward pager. Fires when the user scrolls toward the
@@ -2791,7 +2795,7 @@ function requestNewerHistory() {
   const afterId = buf.newestId ?? buf.messages[buf.messages.length - 1]?.id;
   if (!afterId) return;
   buffers.setLoadingHistory(buf.networkId, buf.target, true);
-  socketSend({
+  const sent = socketSend({
     type: 'history',
     mode: 'after',
     networkId: buf.networkId,
@@ -2800,6 +2804,7 @@ function requestNewerHistory() {
     limit: 100,
     countBy: historyCountBy(),
   });
+  if (!sent) buffers.setLoadingHistory(buf.networkId, buf.target, false);
 }
 
 function maybeRequestHistory() {
@@ -2908,7 +2913,7 @@ function scrollToBottom() {
 watch(
   () => buffer.value?.clearedBeforeId,
   async (next, prev) => {
-    if ((prev ?? 0) > 0 && (next ?? 0) === 0 && !buffer.value?.detached) {
+    if ((prev ?? 0) > 0 && (next ?? 0) === 0 && buffer.value && !ignoresClear(buffer.value)) {
       stickToBottom.value = true;
       setStuckToBottom(true);
       await nextTick();
@@ -3100,6 +3105,39 @@ function topVisibleMessageId(el: HTMLElement): number | null {
   return null;
 }
 
+// How much has to be drawn above or below the reader for rows past it to come
+// and go unnoticed. In screens, not rows: a hundred folded joins draw one line.
+const ROOM_SCREENS = 2;
+
+// The newest row drawn from the top of the list to well below the screen: the
+// store can drop every row after it. Newest by id, not by place: a line fetched
+// after the fact is drawn by its time, above older ids (#1290). None when there
+// isn't that much below.
+function newestNearReader(el: HTMLElement): number | null {
+  const edge = el.getBoundingClientRect().bottom + el.clientHeight * ROOM_SCREENS;
+  let node = el.lastElementChild;
+  if (!node || node.getBoundingClientRect().top <= edge) return null;
+  while (node && node.getBoundingClientRect().top > edge) node = node.previousElementSibling;
+  let newest = 0;
+  for (; node; node = node.previousElementSibling) {
+    const { msgId, consLastId } = (node as HTMLElement).dataset;
+    newest = Math.max(newest, Number(msgId ?? consLastId) || 0);
+  }
+  return newest || null;
+}
+
+// The store asks before the ring drops rows for a live line (lib/readerPlace).
+// One row a line is nothing to a reader with a couple of screens above them;
+// closer to the top than that, or with a whole page going, it is their place.
+const dropReaderPlace = setReaderPlace((key, evicting) => {
+  const el = scroller.value;
+  if (!el || key !== networks.activeKey || stickToBottom.value) return 'fine';
+  const room = el.clientHeight * ROOM_SCREENS;
+  if (evicting <= 1 && el.scrollTop >= room) return 'fine';
+  return el.scrollHeight - el.scrollTop - el.clientHeight > room ? 'away' : 'hold';
+});
+onBeforeUnmount(dropReaderPlace);
+
 watch(previewRevision, () => void repinAfterPreviewGrowth());
 
 // ⚠ The re-prime-on-toggle watcher used to live here and could not work: Settings is a separate
@@ -3159,7 +3197,16 @@ watch(
       // (#1405), and the lines between the old first row and the reader's
       // rewrap with it.
       const anchorId = (compactMode.value ? null : topVisibleMessageId(el)) ?? oldFirstId;
+      const key = networks.activeKey;
       await pinAnchorRow(el, anchorId, true);
+      // Back in place, so it is known what they can see: past the ring, rows
+      // go from the far end (#1711). Nothing on screen moves for it. Not for a
+      // page that only filled the view of someone at the tail.
+      const buf = buffer.value;
+      if (buf && networks.activeKey === key && !stickToBottom.value) {
+        const keepThrough = newestNearReader(el);
+        if (keepThrough != null) buffers.releaseNewest(buf.networkId, buf.target, keepThrough);
+      }
       // A shell's backlog lands as a prepend when its newest line is one the
       // shell already held.
       judgeUnread();
@@ -3361,6 +3408,13 @@ watch(
     unreadPutOff = unhydrated();
     resetScrollState();
     unreadJumpInstant = false;
+    // Mounted again on a buffer left scrolled back past the ring (the phone's
+    // member screen, Settings): the list opens at the bottom, and the bottom
+    // of that slice is nowhere in particular. Go to the present.
+    const left = buffer.value;
+    if (left?.pagedAway && left.networkId != null) {
+      buffers.returnToPresent(left.networkId, left.target);
+    }
     await nextTick();
     scrollToBottom();
     seedUnreadSeen();

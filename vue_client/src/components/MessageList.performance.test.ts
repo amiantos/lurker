@@ -77,7 +77,10 @@ describe('MessageList — incremental text parsing', () => {
     await nextTick();
     const original = segments(400);
     split.mockClear();
+    // With no layout the view never fills, so the list has asked for an older
+    // page, and the ring holds still while one is on its way.
     for (let id = 501; id <= 503; id++) {
+      useBuffersStore().setLoadingHistory(1, '#chan', false);
       useBuffersStore().pushMessage(line(id));
       await nextTick();
       expect(wrapper.find(`[data-msg-id="${id}"] .body`).text()).toBe(`alice: line ${id}`);

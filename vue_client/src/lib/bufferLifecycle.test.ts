@@ -367,3 +367,17 @@ describe('applyBufferRenamed — the full frame contract', () => {
     expect(useBuffersStore().buffers[`${NET}::#foo{bar}`]?.id).toBe(42);
   });
 });
+
+describe('a merge into a buffer scrolled back past the ring (#1711)', () => {
+  it.each([
+    [true, 0],
+    [false, 1],
+  ])('refetches it, and leaves a jump alone (pagedAway %s)', (pagedAway, left) => {
+    const buf = useBuffersStore().ensure(NET, 'bob', 50);
+    buf.messages = [{ id: 5, networkId: NET, target: 'bob', type: 'message' }];
+    buf.detached = true;
+    buf.pagedAway = pagedAway;
+    applyBufferRenamed({ networkId: NET, from: 'bobby', to: 'bob', bufferId: 50, merged: true });
+    expect(useBuffersStore().findByTarget(NET, 'bob')!.messages).toHaveLength(left);
+  });
+});

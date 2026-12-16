@@ -14,6 +14,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import MessageList from './MessageList.vue';
 import { useNetworksStore } from '../stores/networks.js';
 import { useBuffersStore } from '../stores/buffers.js';
+import { socketSend } from '../composables/useSocket.js';
 
 vi.mock('../composables/useSocket.js', () => ({
   socketSend: vi.fn<() => boolean>(() => true),
@@ -143,6 +144,133 @@ describe('MessageList — the detached downward pager', () => {
       reattach(b, 4, 6);
       await settle(w);
       expect(el.scrollTop).toBe(300);
+    });
+  });
+
+  describe('scrolling back past the ring (#1711)', () => {
+    async function scrolledUp() {
+      const b = useBuffersStore().ensure(1, '#chan', 9);
+      b.messages = lines(201, 700) as never;
+      b.oldestId = 201;
+      b.joined = true;
+      b.hasMoreOlder = true;
+      b.lastReadId = 999;
+      useNetworksStore().activeKey = '1::#chan';
+      const w = (wrapper = mount(MessageList, { attachTo: document.body }));
+      await settle(w);
+      const el = w.find('.message-list').element as HTMLElement;
+      Object.defineProperty(el, 'scrollHeight', { get: () => 9000, configurable: true });
+      Object.defineProperty(el, 'clientHeight', { get: () => 500, configurable: true });
+      el.scrollTop = 10;
+      b.loadingHistory = false; // asked for while there was no layout
+      return { b, w, el };
+    }
+
+    // Every row this many px tall, below a 500px screen showing row 201 at its top.
+    function rowsTall(px: number) {
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+        this: HTMLElement,
+      ) {
+        const id = Number(this.dataset.msgId ?? this.dataset.consLastId);
+        return (id ? { top: (id - 201) * px } : { top: 0, bottom: 500 }) as DOMRect;
+      });
+    }
+
+    it('drops the newest rows for an older page, not the page', async () => {
+      const { b, w } = await scrolledUp();
+      rowsTall(20);
+      await w.find('.message-list').trigger('wheel', { deltaY: -10 });
+      useBuffersStore().prependHistory(1, '#chan', lines(101, 200) as never, true, undefined);
+      await settle(w);
+      expect(b.messages).toHaveLength(500);
+      expect(b.messages[0].id).toBe(101);
+      expect(b.detached).toBe(true);
+      useBuffersStore().pushLive(line(701) as never);
+      expect(b.messages[0].id).toBe(101);
+    });
+
+    it('keeps a line fetched late, drawn on screen among older ids', async () => {
+      const { b, w } = await scrolledUp();
+      // Row 640 is the newest of the drawn rows near the reader.
+      const at = (id: number) => (id === 640 ? 205 : id);
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+        this: HTMLElement,
+      ) {
+        const id = Number(this.dataset.msgId);
+        return (id ? { top: (at(id) - 201) * 20 } : { top: 0, bottom: 500 }) as DOMRect;
+      });
+      const late = { ...line(640), time: line(205).time };
+      b.messages = b.messages.map((m) => (m.id === 640 ? late : m)) as never;
+      await settle(w);
+      await w.find('.message-list').trigger('wheel', { deltaY: -10 });
+      useBuffersStore().prependHistory(1, '#chan', lines(101, 200) as never, true, undefined);
+      await settle(w);
+      expect(b.detached).toBe(true);
+      expect(b.messages[b.messages.length - 1].id).toBe(640);
+    });
+
+    it('drops nothing when what is below hardly draws', async () => {
+      const { b, w } = await scrolledUp();
+      rowsTall(1); // joins folded into a few lines: one screen for 500 rows
+      await w.find('.message-list').trigger('wheel', { deltaY: -10 });
+      useBuffersStore().prependHistory(1, '#chan', lines(101, 200) as never, true, undefined);
+      await settle(w);
+      expect(b.messages).toHaveLength(600);
+      expect(b.detached).toBe(false);
+    });
+
+    it('is not left loading by a page that could not be sent', async () => {
+      const { b, w } = await scrolledUp();
+      vi.mocked(socketSend).mockClear().mockReturnValue(false);
+      vi.useFakeTimers();
+      try {
+        const list = w.find('.message-list');
+        await list.trigger('scroll');
+        await list.trigger('scroll');
+        vi.advanceTimersByTime(200);
+      } finally {
+        vi.useRealTimers();
+        vi.mocked(socketSend).mockReturnValue(true);
+      }
+      expect(socketSend).toHaveBeenCalledWith(expect.objectContaining({ type: 'history' }));
+      expect(b.loadingHistory).toBe(false);
+    });
+
+    it('leaves the tail to a reader who is at it', async () => {
+      const { b, w } = await scrolledUp();
+      rowsTall(20);
+      useBuffersStore().prependHistory(1, '#chan', lines(101, 200) as never, true, undefined);
+      await settle(w);
+      expect(b.messages[b.messages.length - 1].id).toBe(700);
+      expect(b.detached).toBe(false);
+    });
+
+    it('keeps the rows near the top of the view when a live line lands', async () => {
+      const { b, w, el } = await scrolledUp();
+      await w.find('.message-list').trigger('wheel', { deltaY: -10 });
+      useBuffersStore().pushLive(line(701) as never);
+      expect(b.messages[0].id).toBe(201);
+      expect(b.detached).toBe(true);
+
+      // Nor when the newest rows are just below as well: it all stays.
+      b.detached = false;
+      b.pagedAway = false;
+      b.loadingHistory = false;
+      Object.defineProperty(el, 'scrollHeight', { get: () => 900, configurable: true });
+      useBuffersStore().pushLive(line(702) as never);
+      expect(b.messages[0].id).toBe(201);
+      expect(b.detached).toBe(false);
+      b.messages = lines(201, 700) as never;
+      Object.defineProperty(el, 'scrollHeight', { get: () => 9000, configurable: true });
+
+      // Further down there is room for the ring to turn.
+      b.detached = false;
+      b.pagedAway = false;
+      b.loadingHistory = false;
+      el.scrollTop = 5000;
+      useBuffersStore().pushLive(line(702) as never);
+      expect(b.messages[0].id).toBe(202);
+      expect(b.detached).toBe(false);
     });
   });
 });
