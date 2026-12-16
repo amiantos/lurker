@@ -534,6 +534,7 @@ import { useViewport } from '../composables/useViewport.js';
 import {
   setStuckToBottom,
   bumpNewBelow,
+  requestScrollToUnread,
   resetScrollState,
   setUnreadAnchor,
   useScrollState,
@@ -1023,6 +1024,8 @@ const { scrollToBottomToken, scrollToUnreadToken } = useScrollState();
 let unreadDividerEl: HTMLElement | null = null;
 let unreadObserver: IntersectionObserver | null = null;
 let unreadSeen = false;
+// openAtUnread's jump lands without a glide.
+let unreadJumpInstant = false;
 // The marker moved while nobody was at this client: it is a new absence's, and
 // nobody has seen it (checkUnreadOnReturn).
 let unreadMovedAway = false;
@@ -3252,6 +3255,7 @@ watch(
       // still, on these rows.
       if (!unreadSeen) unreadJudged = false;
       judgeUnread();
+      openAtUnread();
       ensureViewportFilled();
       return;
     }
@@ -3321,6 +3325,7 @@ watch(unhydrated, async (now, was) => {
   await nextTick();
   await nextTick();
   judgeUnread();
+  openAtUnread();
 });
 
 // A message of ours began to wait: follow it down, as a live row is followed.
@@ -3355,9 +3360,12 @@ watch(
       !!buffer.value?.detached && !!buffer.value.unseeded && !!buffer.value.loadingHistory;
     unreadPutOff = unhydrated();
     resetScrollState();
+    unreadJumpInstant = false;
     await nextTick();
     scrollToBottom();
     seedUnreadSeen();
+    // Before the viewport is filled: a page on its way is a reason not to.
+    openAtUnread();
     ensureViewportFilled();
   },
   { immediate: true },
@@ -3390,8 +3398,58 @@ function scrollDividerIntoView() {
   if (!target) return;
   stickToBottom.value = false;
   setStuckToBottom(false);
+  // A buffer that opens at its marker (openAtUnread) is simply there, and is
+  // kept there while the rows above it settle, as a jump to a message is.
+  if (unreadJumpInstant) {
+    unreadJumpInstant = false;
+    target.scrollIntoView({ block: 'center', behavior: 'instant' });
+    const el = scroller.value;
+    const key = networks.activeKey;
+    const pending = props.pendingScrollId;
+    if (el) {
+      // Until they go somewhere else: another buffer, a message, the tail.
+      holdCentred(
+        el,
+        () =>
+          networks.activeKey === key && props.pendingScrollId === pending && !stickToBottom.value,
+        () => el.querySelector('.unread-divider') as HTMLElement | null,
+      );
+    }
+    return;
+  }
   target.scrollIntoView({ block: 'center', behavior: 'smooth' });
 }
+
+// chat.open_at_unread (#1692): a buffer opens at its unread marker, which is
+// the "Jump to unread" button pressed for them, once a visit. Asked at entry,
+// when a backlog lands, when the settings load and when someone comes back to
+// the client, and settled (on the buffer: the list remounts within a visit)
+// the first time someone is here and the buffer has its rows. A marker that
+// turns up later in the visit is the button's.
+function openAtUnread(): void {
+  const buf = buffer.value;
+  if (!buf || buf.openedAtUnread || !settings.loaded) return;
+  if (!isAttended() || unhydrated() || !buf.messages.length) return;
+  // The marker is older than the rows held, so the jump fetches a slice
+  // around it, and cannot while a page is on its way: ask again when it is in.
+  const standIn = unreadIsStandIn();
+  if (standIn && buf.loadingHistory) return;
+  buf.openedAtUnread = true;
+  if (!settings.effective('chat.open_at_unread')) return;
+  // Not a detached slice: that is a jump to somewhere else already.
+  if (buf.detached || unreadSeen || !unreadDividerEl) return;
+  // Not into lines they cleared, which a slice shows again.
+  if (standIn && (buf.clearedBeforeId || 0) >= (unreadDrawnAfter.value ?? 0)) return;
+  unreadJumpInstant = true;
+  requestScrollToUnread();
+}
+watch(() => settings.loaded, openAtUnread);
+watch(
+  () => !!buffer.value?.loadingHistory,
+  (loading) => {
+    if (!loading && buffer.value && !buffer.value.openedAtUnread) void nextTick(openAtUnread);
+  },
+);
 
 // StatusBar's "Jump to unread" click increments scrollToUnreadToken.
 //
@@ -3413,10 +3471,20 @@ watch(scrollToUnreadToken, async () => {
     buf.networkId != null &&
     buf.oldestId != null &&
     buf.oldestId > dividerAfterId;
+  // Opening at the marker (openAtUnread) with a page already on its way: the
+  // slice cannot be asked for, and the stand-in is not worth leaving the tail
+  // for. The button is still there.
+  if (unreadJumpInstant && dividerPinnedToTop && buf.hasMoreOlder && buf.loadingHistory) {
+    unreadJumpInstant = false;
+    // Asked again when that page is in.
+    buf.openedAtUnread = false;
+    return;
+  }
   if (dividerPinnedToTop && buf.networkId != null && buf.hasMoreOlder && !buf.loadingHistory) {
     stickToBottom.value = false;
     setStuckToBottom(false);
     const wantKey = networks.activeKey;
+    const wantPending = props.pendingScrollId;
     buffers.loadAround(buf.networkId, buf.target, dividerAfterId);
     // loadAround rolls loadingHistory back to false synchronously if the send
     // failed (offline) — nothing will land to drive the scroll, and there's no
@@ -3438,6 +3506,8 @@ watch(scrollToUnreadToken, async () => {
         // Bail if the user switched buffers while the slice was in flight —
         // the scroller now belongs to a different buffer.
         if (networks.activeKey !== wantKey) return;
+        // Or asked for a message meanwhile: that jump has the list now.
+        if (props.pendingScrollId !== wantPending) return;
         await nextTick();
         scrollDividerIntoView();
       },
@@ -3510,7 +3580,12 @@ onMounted(() => {
   stopAttention = onAttentionChange((attended) => {
     // A tab that slept through midnight wakes on the right day.
     if (attended) now.value = Date.now();
-    if (attended) void nextTick(checkUnreadOnReturn);
+    if (attended) {
+      void nextTick(() => {
+        checkUnreadOnReturn();
+        openAtUnread();
+      });
+    }
   });
 });
 
@@ -3577,7 +3652,7 @@ const SCROLL_HOLD_MS = 1200;
 // Don't fight sub-pixel noise, do fix a row that has moved meaningfully.
 const SCROLL_DRIFT_PX = 8;
 
-function holdCentred(el: HTMLElement, target: HTMLElement, id: number | string): void {
+function holdCentred(el: HTMLElement, still: () => boolean, find: () => HTMLElement | null): void {
   const until = performance.now() + SCROLL_HOLD_MS;
   let released = false;
   // The moment the user takes over, stop — being dragged back to a row you're
@@ -3600,14 +3675,12 @@ function holdCentred(el: HTMLElement, target: HTMLElement, id: number | string):
   // re-render actually replaces it — which isConnected detects. Without the
   // cache every frame of the hold pays an attribute-selector scan over the
   // whole slice even when nothing is drifting (the common case).
-  let node: HTMLElement | null = target;
+  let node: HTMLElement | null = find();
   const tick = () => {
     // el.isConnected: the scroller can be unmounted mid-hold (buffer switch,
     // screen change) — stop instead of measuring detached rects to deadline.
-    if (released || props.pendingScrollId !== id || !el.isConnected) return finish();
-    if (!node || !node.isConnected) {
-      node = el.querySelector(`[data-msg-id="${id}"]`) as HTMLElement | null;
-    }
+    if (released || !still() || !el.isConnected) return finish();
+    if (!node || !node.isConnected) node = find();
     if (node) {
       const rect = node.getBoundingClientRect();
       const box = el.getBoundingClientRect();
@@ -3663,7 +3736,11 @@ watch(
       target.scrollIntoView({ block: 'center', behavior: 'auto' });
       target.classList.add('scroll-target');
       setTimeout(() => target.classList.remove('scroll-target'), 1500);
-      holdCentred(el, target as HTMLElement, id);
+      holdCentred(
+        el,
+        () => props.pendingScrollId === id,
+        () => el.querySelector(`[data-msg-id="${id}"]`) as HTMLElement | null,
+      );
     };
     tryScroll();
   },

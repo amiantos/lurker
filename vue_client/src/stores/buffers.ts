@@ -279,6 +279,11 @@ export interface Buffer {
   // (pauseReading). The list goes on drawing it there until a line it shows
   // lands past dividerAfterId: looking away takes nothing off the screen.
   dividerHeldId?: number | null;
+  // chat.open_at_unread has been asked and settled for this visit
+  // (MessageList.openAtUnread). Here and not in the list: the list is
+  // unmounted and mounted again within a visit (the phone's member screen,
+  // Settings), and must not jump a second time.
+  openedAtUnread?: boolean;
   // /clear marker. Render-time filter hides messages with id <= clearedBeforeId
   // (0 = no clear). clearedAt is the wall-clock time the user issued /clear,
   // shown in the "cleared at …" divider; null when no clear is in effect.
@@ -1773,6 +1778,7 @@ export const useBuffersStore = defineStore('buffers', {
       if (!prev) return;
       prev.dividerAfterId = null;
       prev.dividerHeldId = null;
+      prev.openedAtUnread = false;
       if (!opts.keepCounts) {
         prev.unread = 0;
         prev.highlighted = 0;
@@ -1841,6 +1847,7 @@ export const useBuffersStore = defineStore('buffers', {
       if (buf.dividerAfterId == null) {
         buf.dividerAfterId = buf.lastReadId || 0;
         buf.dividerHeldId = null;
+        buf.openedAtUnread = false;
         // A new visit: what the list said about the last one doesn't hold.
         setUnreadDividerShown(newKey, null);
       }

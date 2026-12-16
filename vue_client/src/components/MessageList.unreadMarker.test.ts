@@ -14,6 +14,7 @@ import MessageList from './MessageList.vue';
 import { useBuffersStore } from '../stores/buffers.js';
 import { useNetworksStore } from '../stores/networks.js';
 import { resetScrollState, useScrollState } from '../composables/useScrollState.js';
+import { useSettingsStore } from '../stores/settings.js';
 
 const attention = vi.hoisted(() => ({
   attended: true,
@@ -248,5 +249,94 @@ describe('MessageList — the unread marker across a visit (#1697)', () => {
     report();
     const { unreadAnchor } = useScrollState();
     expect(unreadAnchor.value).toBe('up');
+  });
+
+  describe('opening at the marker (chat.open_at_unread, #1692)', () => {
+    it('jumps to a marker that is off screen on entry, once', async () => {
+      useSettingsStore().values = { 'chat.open_at_unread': true } as never;
+      useSettingsStore().loaded = true;
+      dividerTop = -3000;
+      const { scrollToUnreadToken } = useScrollState();
+      const before = scrollToUnreadToken.value;
+      const { b, w } = open();
+      await settle(w);
+      await settle(w);
+      expect(scrollToUnreadToken.value).toBe(before + 1);
+      // A backlog replaced later in the visit does not jump again.
+      b.messages = Array.from({ length: 40 }, (_, i) => line(101 + i)) as never;
+      await settle(w);
+      await settle(w);
+      expect(scrollToUnreadToken.value).toBe(before + 1);
+    });
+
+    it('stays at the newest line when the marker is already in view', async () => {
+      useSettingsStore().values = { 'chat.open_at_unread': true } as never;
+      useSettingsStore().loaded = true;
+      dividerTop = 200;
+      const { scrollToUnreadToken } = useScrollState();
+      const before = scrollToUnreadToken.value;
+      const { w } = open();
+      await settle(w);
+      await settle(w);
+      expect(scrollToUnreadToken.value).toBe(before);
+    });
+
+    it('does not jump again when the list is mounted again in the same visit', async () => {
+      useSettingsStore().values = { 'chat.open_at_unread': true } as never;
+      useSettingsStore().loaded = true;
+      dividerTop = -3000;
+      const { scrollToUnreadToken } = useScrollState();
+      const before = scrollToUnreadToken.value;
+      const { w } = open();
+      await settle(w);
+      await settle(w);
+      expect(scrollToUnreadToken.value).toBe(before + 1);
+      // The phone's member screen and back.
+      w.unmount();
+      wrapper = mount(MessageList, { attachTo: document.body });
+      await settle(wrapper);
+      await settle(wrapper);
+      expect(scrollToUnreadToken.value).toBe(before + 1);
+    });
+
+    it('waits for the settings, and for someone to be here', async () => {
+      useSettingsStore().values = { 'chat.open_at_unread': true } as never;
+      dividerTop = -3000;
+      attention.attended = false;
+      const { scrollToUnreadToken } = useScrollState();
+      const before = scrollToUnreadToken.value;
+      const { w } = open();
+      await settle(w);
+      useSettingsStore().loaded = true;
+      await settle(w);
+      expect(scrollToUnreadToken.value).toBe(before);
+      await attend(true, w);
+      await settle(w);
+      expect(scrollToUnreadToken.value).toBe(before + 1);
+    });
+
+    it('leaves a visit that came for a message where it is', async () => {
+      useSettingsStore().values = { 'chat.open_at_unread': true } as never;
+      useSettingsStore().loaded = true;
+      dividerTop = -3000;
+      const { scrollToUnreadToken } = useScrollState();
+      const before = scrollToUnreadToken.value;
+      const { b, w } = open();
+      b.openedAtUnread = true; // as useJumpToMessage leaves it
+      await settle(w);
+      await settle(w);
+      expect(scrollToUnreadToken.value).toBe(before);
+    });
+
+    it('does nothing with the setting off', async () => {
+      useSettingsStore().loaded = true;
+      dividerTop = -3000;
+      const { scrollToUnreadToken } = useScrollState();
+      const before = scrollToUnreadToken.value;
+      const { w } = open();
+      await settle(w);
+      await settle(w);
+      expect(scrollToUnreadToken.value).toBe(before);
+    });
   });
 });
