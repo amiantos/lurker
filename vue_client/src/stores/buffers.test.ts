@@ -1620,6 +1620,35 @@ describe('oversized history pages vs the in-memory ring', () => {
       expect(buf.messages).toHaveLength(500);
     });
 
+    it('asks the list about the rows a reconnect brings, too', () => {
+      const store = useBuffersStore();
+      const buf = seed(store, 500);
+      drop = setReaderPlace(() => 'hold');
+      for (let id = 501; id <= 1200; id++) store.pushLive(row(id));
+      buf.hasMoreOlder = false; // all there is
+      const gap = (id: number) =>
+        store.replaceBacklog(1, '#a', [row(id)] as never, undefined, undefined, undefined);
+      gap(1201);
+      expect(buf.messages).toHaveLength(1201);
+      expect(buf.hasMoreOlder).toBe(false);
+      drop = setReaderPlace(() => 'fine');
+      gap(1202);
+      expect(buf.messages).toHaveLength(500);
+      expect(buf.hasMoreOlder).toBe(true);
+    });
+
+    it("pages from the oldest row with an id, not past a command's output", () => {
+      const store = useBuffersStore();
+      const buf = seed(store, 500);
+      drop = setReaderPlace(() => 'hold');
+      store.pushLive({ ...row(0), id: undefined } as never);
+      for (let id = 501; id <= 998; id++) store.pushLive(row(id));
+      drop = setReaderPlace(() => 'fine');
+      store.pushLive(row(999));
+      expect(buf.messages[0].id).toBeUndefined();
+      expect(buf.oldestId).toBe(501);
+    });
+
     const pagedAway = (store: ReturnType<typeof useBuffersStore>) => {
       const buf = seed(store, 500);
       store.prependHistory(1, '#a', older(200), true, undefined);

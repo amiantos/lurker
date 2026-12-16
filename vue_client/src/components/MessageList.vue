@@ -10,6 +10,7 @@
     :class="{ compact: compactMode, avatars: showAvatars, 'nick-max': nickColumnMax > 0 }"
     @scroll="onScroll"
     @wheel="onWheel"
+    @touchstart.passive="onTouchStart"
     @touchmove.passive="onTouchMove"
     @pointermove.passive="onListPointer"
     @pointerleave="onListPointerLeave"
@@ -2919,20 +2920,29 @@ function onScroll() {
 // scroll event firing, the watcher resumes on nextTick before onScroll has
 // run, and reads a stale stickToBottom=true — snapping the user back.
 function onWheel(e: WheelEvent) {
-  if (e.deltaY < 0) {
-    stickToBottom.value = false;
-    setStuckToBottom(false);
-    ensureViewportFilled();
-  }
+  if (e.deltaY < 0) reachUp();
 }
 
-// The same for a finger on a list too short to scroll: no scroll event follows.
-function onTouchMove() {
+// The reader is going up: let go of the tail. With as many rows held as the tail
+// may have, the list has stopped asking for older ones (tailIsFull), and may be
+// too short for a scroll to ask, so this does.
+function reachUp() {
   const el = scroller.value;
-  if (!el || el.scrollHeight > el.clientHeight || !tailIsFull()) return;
+  if (el && el.scrollTop <= 80 && tailIsFull()) requestMoreHistory();
   stickToBottom.value = false;
   setStuckToBottom(false);
-  ensureViewportFilled();
+}
+
+// The same for a finger pulling down on such a list. Not for any other touch: in
+// a list too short to scroll, no scroll would put the reader back at the tail.
+let touchFromY: number | null = null;
+function onTouchStart(e: TouchEvent) {
+  touchFromY = e.touches?.[0]?.clientY ?? null;
+}
+function onTouchMove(e: TouchEvent) {
+  const y = e.touches?.[0]?.clientY;
+  if (y == null || touchFromY == null || y - touchFromY < 10) return;
+  if (tailIsFull() && buffer.value?.hasMoreOlder) reachUp();
 }
 
 function scrollToBottom() {
@@ -3194,6 +3204,12 @@ async function settleNewerPage(el: HTMLElement) {
     await nextTick();
     if (networks.activeKey !== key) return;
   }
+  // Still at the foot, they go on following it: the page can be the last one,
+  // and what comes next is the present.
+  if (el.scrollHeight - el.scrollTop - el.clientHeight < 30) {
+    stickToBottom.value = true;
+    setStuckToBottom(true);
+  }
   maybeRequestNewer();
 }
 
@@ -3310,10 +3326,13 @@ watch(
       ensureViewportFilled();
       return;
     }
+    // Not by the first row: a line fetched after the fact is drawn by its time
+    // (#1290), and can stay first while the rows after it go.
+    const dropped = firstChanged || newLen <= prevLen;
     // The store let go of rows far above the reader (settleNewerPage). They are
     // gone from above the screen and nothing else changed, so the list's own
     // height will do where every row on screen is folded and none is an anchor.
-    if (!!buffer.value?.detached && firstChanged && !lastChanged && !grew && oldLastId != null) {
+    if (!!buffer.value?.detached && newLen < prevLen && !lastChanged && oldLastId != null) {
       await pinAnchorRow(el, topVisibleMessageId(el) ?? -1, true);
       return;
     }
@@ -3347,24 +3366,23 @@ watch(
     // where the pager fires again — all the way down to the live tail. Its
     // reader is pinned whatever stickToBottom says: the bottom of a slice is
     // not the live tail, and reaching it is what asks for the page.
-    if (appended && firstChanged && (isDetached || !stickToBottom.value) && newFirstId != null) {
-      // The traditional layout anchors on the row at the top of the view, not
-      // the new front one: a nick that widens the nick column (#1405) rewraps
-      // the lines between the two, and only the nearer row accounts for those.
-      // Unless that row is the one being evicted: then the new front row, as
-      // before. A pager page does the same in either layout: its new front row
-      // is often one that draws no row of its own (a folded join, a hidden
-      // line), and a miss there costs the whole page, not one row.
-      const top = compactMode.value && !isDetached ? null : topVisibleMessageId(el);
-      // A page evicts far more than one row, and a folded run can put the row
-      // at the top of the view hundreds of rows back, among them. So the
-      // anchor has to be a row that is both kept and drawn.
+    if (appended && dropped && (isDetached || !stickToBottom.value) && newFirstId != null) {
+      // On the row at the top of the view, not the new front one: a nick that
+      // widens the nick column (#1405) rewraps the lines between the two, and
+      // only the nearer row accounts for those. And the new front row is often
+      // one that draws no row of its own (a folded join, a hidden line), where
+      // a miss costs all that went: a page's worth, or the hundreds a live line
+      // can let go of at once.
+      const top = topVisibleMessageId(el);
+      // A folded run can put the row at the top of the view hundreds of rows
+      // back, among the ones that went. So the anchor has to be a row that is
+      // both kept and drawn.
       const held = (id: number | null | undefined): id is number =>
         id != null && stored.value.some((m) => m.id === id);
       const drawn = (id: number | null | undefined): id is number =>
         id != null && el.querySelector(`[data-msg-id="${id}"]`) != null;
       let anchorId = held(top) ? top : newFirstId;
-      if (isDetached && !drawn(anchorId)) {
+      if (!drawn(anchorId)) {
         anchorId = stored.value.find((m) => drawn(m.id))?.id ?? anchorId;
       }
       await pinAnchorRow(el, anchorId, false);
@@ -3378,7 +3396,7 @@ watch(
     // nick column (#1405), which rewraps the lines above the reader too, so
     // hold the row at the top of their view where it is. The modern layout
     // has no such column, and is left as it was.
-    if (appended && !firstChanged && !replaced && !stickToBottom.value && !compactMode.value) {
+    if (appended && !dropped && !replaced && !stickToBottom.value && !compactMode.value) {
       const anchorId = topVisibleMessageId(el);
       if (anchorId != null) await pinAnchorRow(el, anchorId, false);
       else await nextTick();
@@ -3545,6 +3563,7 @@ watch(compactMode, async () => {
 // Watching the token (rather than wiring a callback) keeps the composable
 // stateless and avoids leaking refs to MessageList's DOM out of the component.
 watch(scrollToBottomToken, async () => {
+  lastHold++; // a jump still centring its line lets go of it
   await nextTick();
   stickToBottom.value = true;
   setStuckToBottom(true);
@@ -3782,10 +3801,7 @@ function scrollByPage(direction: number) {
   const el = scroller.value;
   if (!el) return;
   const delta = Math.max(el.clientHeight - 40, 80) * (direction < 0 ? -1 : 1);
-  if (direction < 0) {
-    stickToBottom.value = false;
-    setStuckToBottom(false);
-  }
+  if (direction < 0) reachUp();
   el.scrollBy({ top: delta, behavior: 'smooth' });
 }
 

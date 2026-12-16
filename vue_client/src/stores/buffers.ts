@@ -426,6 +426,31 @@ function localRows(buf: Buffer): BufferMessage[] {
   return buf.pagedAway ? [...buf.messages.filter((m) => m.id == null), ...held] : held;
 }
 
+// The first row can be a command's output, which has no id. Pages are asked for
+// from the oldest row that has one.
+function oldestHeldId(messages: BufferMessage[]): number | null {
+  return messages.find((m) => m.id != null)?.id ?? null;
+}
+
+// What the list on screen says about dropping rows to add this many.
+function readerPlaceFor(buf: Buffer, adding: number): ReturnType<typeof readerPlace> {
+  const over = buf.messages.length + adding - MAX_PER_BUFFER;
+  return readerPlace(bufferKey(buf.networkId, buf.target), over);
+}
+
+// How many of the oldest rows to drop to add this many.
+function ringDrop(buf: Buffer, adding: number, place: ReturnType<typeof readerPlace>): number {
+  const over = buf.messages.length + adding - MAX_PER_BUFFER;
+  if (over <= 0) return 0;
+  if (place === 'fine') return over;
+  let drop = 0;
+  if (typeof place === 'number') {
+    const last = Math.min(over, buf.messages.length);
+    while (drop < last && (buf.messages[drop].id ?? 0) < place) drop++;
+  }
+  return drop;
+}
+
 /** A jump's slice shows lines from before a /clear; the buffer's own view does not. */
 export function ignoresClear(buf: { detached?: boolean; pagedAway?: boolean }): boolean {
   return !!buf.detached && !buf.pagedAway;
@@ -808,15 +833,12 @@ export const useBuffersStore = defineStore('buffers', {
         // The oldest rows may be the ones being read (#1711). Leave them, and
         // let this line wait at the live tail instead. Not a command's echo,
         // which has no id and is there to be seen now.
-        const place = readerPlace(bufferKey(buf.networkId, buf.target), over);
+        const place = readerPlaceFor(buf, 1);
         if (place === 'away' && canPageNewer(buf) && event.id != null) {
           pageAway(buf);
           return this.pushLive(event);
         }
-        if (place === 'fine') drop = over;
-        else if (typeof place === 'number') {
-          while (drop < over && (buf.messages[drop].id ?? 0) < place) drop++;
-        }
+        drop = ringDrop(buf, 1, place);
       }
       buf.messages.push(event);
       if (drop > 0) {
@@ -827,7 +849,7 @@ export const useBuffersStore = defineStore('buffers', {
         // silent hole between the two, with nothing to signal it. Re-anchor on
         // what survived, and re-arm the pager: there is now provably more older
         // history than we hold.
-        buf.oldestId = buf.messages[0]?.id ?? buf.oldestId;
+        buf.oldestId = oldestHeldId(buf.messages) ?? buf.oldestId;
         buf.hasMoreOlder = true;
       }
       if (buf.oldestId == null && event.id != null) buf.oldestId = event.id;
@@ -970,9 +992,9 @@ export const useBuffersStore = defineStore('buffers', {
           buf.messages = filtered.slice(-MAX_PER_BUFFER);
           buf.hasMoreOlder = opts.hasMoreOlder ?? filtered.length >= 50;
         } else if (fresh.length > 0) {
-          const combined = [...buf.messages, ...fresh];
-          buf.messages =
-            combined.length > MAX_PER_BUFFER ? combined.slice(-MAX_PER_BUFFER) : combined;
+          const drop = ringDrop(buf, fresh.length, readerPlaceFor(buf, fresh.length));
+          buf.messages = [...buf.messages, ...fresh].slice(drop);
+          if (drop > 0) buf.hasMoreOlder = true;
         }
       }
       // Track shell state independently of messages.length. Real backlog content
@@ -984,7 +1006,7 @@ export const useBuffersStore = defineStore('buffers', {
       // to fetch the real backlog on open.
       if (filtered.length > 0) buf.unseeded = false;
       else if (existingMaxId === 0 || buf.unseeded) buf.unseeded = buf.hasMoreOlder;
-      buf.oldestId = buf.messages[0]?.id ?? null;
+      buf.oldestId = oldestHeldId(buf.messages);
       if (speakers !== undefined) this.seedSpeakers(networkId, target, speakers);
       if (readState) this.applyReadState(networkId, target, readState);
       if (typeof joined === 'boolean') buf.joined = joined;
@@ -1049,7 +1071,7 @@ export const useBuffersStore = defineStore('buffers', {
       const drop = Math.min(at, buf.messages.length - MAX_PER_BUFFER);
       if (drop <= 0) return;
       buf.messages = buf.messages.slice(drop);
-      buf.oldestId = buf.messages.find((m) => m.id != null)?.id ?? buf.oldestId;
+      buf.oldestId = oldestHeldId(buf.messages) ?? buf.oldestId;
       // Whatever the pager thought before, there is more above now.
       buf.hasMoreOlder = true;
     },
@@ -1080,7 +1102,7 @@ export const useBuffersStore = defineStore('buffers', {
         (e) => (e.id == null || !existing.has(e.id)) && e.type !== 'away' && e.type !== 'back',
       );
       buf.messages = [...buf.messages, ...fresh];
-      buf.oldestId = buf.messages[0]?.id ?? buf.oldestId;
+      buf.oldestId = oldestHeldId(buf.messages) ?? buf.oldestId;
       buf.newestId = buf.messages[buf.messages.length - 1]?.id ?? buf.newestId;
       buf.hasMoreNewer = !!hasMoreNewer;
       buf.loadingHistory = false;

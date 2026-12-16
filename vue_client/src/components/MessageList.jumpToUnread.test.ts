@@ -17,6 +17,7 @@ import { useNetworksStore } from '../stores/networks.js';
 import { useBuffersStore } from '../stores/buffers.js';
 import {
   useScrollState,
+  requestScrollToBottom,
   requestScrollToUnread,
   resetScrollState,
 } from '../composables/useScrollState.js';
@@ -389,6 +390,16 @@ describe('MessageList — jump to unread on a buffer opened before its backlog (
     await frames();
     expect(held.length).toBeGreaterThan(0);
     expect(new Set(held)).toEqual(new Set(['marker']));
+
+    // And none once they go back to the present.
+    await w.setProps({ pendingScrollId: 21 });
+    await frames();
+    expect(held).toContain('21');
+    requestScrollToBottom();
+    await settle(w);
+    held.length = 0;
+    await frames();
+    expect(held).toEqual([]);
   });
 
   it('goes on centring the marker when the list grows after running out of room', async () => {
