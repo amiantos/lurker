@@ -17,6 +17,7 @@ import { useNetworksStore } from '../stores/networks.js';
 import { useBuffersStore } from '../stores/buffers.js';
 import {
   useScrollState,
+  requestScrollToBottom,
   requestScrollToUnread,
   resetScrollState,
 } from '../composables/useScrollState.js';
@@ -260,5 +261,54 @@ describe('MessageList — jump to unread on a buffer opened before its backlog (
     await settle(w);
     expect(w.text()).toContain('line 160');
     expect(b.detached).toBe(false);
+  });
+
+  it('asks for the marker once the page on its way is in, and lands without a glide', async () => {
+    const { b, w } = openShell(Array.from({ length: 30 }, (_, i) => 131 + i));
+    b.unseeded = false;
+    b.oldestId = 131;
+    await settle(w);
+    const into = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {});
+    vi.mocked(socketSend).mockClear();
+    b.loadingHistory = true;
+    requestScrollToUnread();
+    await settle(w);
+    // Not the top of what is held: that is not where the marker belongs.
+    expect(into).not.toHaveBeenCalled();
+    expect(socketSend).not.toHaveBeenCalled();
+
+    b.loadingHistory = false;
+    await settle(w);
+    await settle(w);
+    expect(socketSend).toHaveBeenCalledWith(
+      expect.objectContaining({ mode: 'around', anchorId: 10, nearest: true }),
+    );
+    useBuffersStore().applyAroundSlice(1, '#chan', {
+      token: b.pendingHistoryToken,
+      anchorId: 10,
+      events: Array.from({ length: 40 }, (_, i) => line(50 + i)),
+      hasMoreOlder: false,
+      hasMoreNewer: true,
+    });
+    await settle(w);
+    await settle(w);
+    expect(into).toHaveBeenCalledWith({ block: 'center', behavior: 'instant' });
+    expect(w.text()).toContain('line 50');
+  });
+
+  it('drops a jump waiting on a page when they go to the present instead', async () => {
+    const { b, w } = openShell(Array.from({ length: 30 }, (_, i) => 131 + i));
+    b.unseeded = false;
+    b.oldestId = 131;
+    await settle(w);
+    b.loadingHistory = true;
+    vi.mocked(socketSend).mockClear();
+    requestScrollToUnread();
+    await settle(w);
+    requestScrollToBottom();
+    b.loadingHistory = false;
+    await settle(w);
+    await settle(w);
+    expect(socketSend).not.toHaveBeenCalledWith(expect.objectContaining({ mode: 'around' }));
   });
 });

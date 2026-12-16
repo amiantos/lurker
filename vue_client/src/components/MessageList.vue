@@ -1025,8 +1025,8 @@ const { scrollToBottomToken, scrollToUnreadToken } = useScrollState();
 let unreadDividerEl: HTMLElement | null = null;
 let unreadObserver: IntersectionObserver | null = null;
 let unreadSeen = false;
-// openAtUnread's jump lands without a glide.
-let unreadJumpInstant = false;
+// The jump asked for is openAtUnread's, not the button's.
+let unreadJumpOpening = false;
 // The marker moved while nobody was at this client: it is a new absence's, and
 // nobody has seen it (checkUnreadOnReturn).
 let unreadMovedAway = false;
@@ -3407,7 +3407,7 @@ watch(
       !!buffer.value?.detached && !!buffer.value.unseeded && !!buffer.value.loadingHistory;
     unreadPutOff = unhydrated();
     resetScrollState();
-    unreadJumpInstant = false;
+    unreadJumpOpening = false;
     // Mounted again on a buffer left scrolled back past the ring (the phone's
     // member screen, Settings): the list opens at the bottom, and the bottom
     // of that slice is nowhere in particular. Go to the present.
@@ -3452,26 +3452,21 @@ function scrollDividerIntoView() {
   if (!target) return;
   stickToBottom.value = false;
   setStuckToBottom(false);
-  // A buffer that opens at its marker (openAtUnread) is simply there, and is
-  // kept there while the rows above it settle, as a jump to a message is.
-  if (unreadJumpInstant) {
-    unreadJumpInstant = false;
-    target.scrollIntoView({ block: 'center', behavior: 'instant' });
-    const el = scroller.value;
-    const key = networks.activeKey;
-    const pending = props.pendingScrollId;
-    if (el) {
-      // Until they go somewhere else: another buffer, a message, the tail.
-      holdCentred(
-        el,
-        () =>
-          networks.activeKey === key && props.pendingScrollId === pending && !stickToBottom.value,
-        () => el.querySelector('.unread-divider') as HTMLElement | null,
-      );
-    }
-    return;
-  }
-  target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  // There at once, and kept there while the rows above it settle, as a jump to
+  // a message is. Not a glide: anything that holds the reader's place writes
+  // scrollTop (a link preview landing, an older page), and that stops a glide
+  // wherever it had got to, well short of the marker.
+  target.scrollIntoView({ block: 'center', behavior: 'instant' });
+  const el = scroller.value;
+  const key = networks.activeKey;
+  const pending = props.pendingScrollId;
+  if (!el) return;
+  // Until they go somewhere else: another buffer, a message, the tail.
+  holdCentred(
+    el,
+    () => networks.activeKey === key && props.pendingScrollId === pending && !stickToBottom.value,
+    () => el.querySelector('.unread-divider') as HTMLElement | null,
+  );
 }
 
 // chat.open_at_unread (#1692): a buffer opens at its unread marker, which is
@@ -3494,7 +3489,7 @@ function openAtUnread(): void {
   if (buf.detached || unreadSeen || !unreadDividerEl) return;
   // Not into lines they cleared, which a slice shows again.
   if (standIn && (buf.clearedBeforeId || 0) >= (unreadDrawnAfter.value ?? 0)) return;
-  unreadJumpInstant = true;
+  unreadJumpOpening = true;
   requestScrollToUnread();
 }
 watch(() => settings.loaded, openAtUnread);
@@ -3514,7 +3509,20 @@ watch(
 // the history pager, and stalls before reaching the seam (issue #216). In that
 // case fetch a slice centered on the boundary first — the same loadAround path
 // jump-to-message uses — then center the real divider once it lands.
-watch(scrollToUnreadToken, async () => {
+watch(scrollToUnreadToken, async (press) => {
+  const opening = unreadJumpOpening;
+  unreadJumpOpening = false;
+  const wantKey = networks.activeKey;
+  const wantPending = props.pendingScrollId;
+  const wantBottom = scrollToBottomToken.value;
+  // Still what they want, in a list still here: not another buffer since, nor a
+  // message (that jump has the list now), the present, or the button again.
+  const wanted = () =>
+    !!scroller.value &&
+    networks.activeKey === wantKey &&
+    props.pendingScrollId === wantPending &&
+    scrollToBottomToken.value === wantBottom &&
+    scrollToUnreadToken.value === press;
   await nextTick();
   if (!scroller.value) return;
   const buf = buffer.value;
@@ -3528,17 +3536,29 @@ watch(scrollToUnreadToken, async () => {
   // Opening at the marker (openAtUnread) with a page already on its way: the
   // slice cannot be asked for, and the stand-in is not worth leaving the tail
   // for. The button is still there.
-  if (unreadJumpInstant && dividerPinnedToTop && buf.hasMoreOlder && buf.loadingHistory) {
-    unreadJumpInstant = false;
+  if (opening && dividerPinnedToTop && buf.hasMoreOlder && buf.loadingHistory) {
     // Asked again when that page is in.
     buf.openedAtUnread = false;
     return;
   }
-  if (dividerPinnedToTop && buf.networkId != null && buf.hasMoreOlder && !buf.loadingHistory) {
+  // The button, pressed with a page on its way: the same, once that is in.
+  // Scrolling up to look for the marker is what asks for a page, so this is
+  // the usual way to press it, not a rare one.
+  if (dividerPinnedToTop && buf.hasMoreOlder && buf.loadingHistory) {
+    const stop = watch(
+      () => buf.loadingHistory,
+      async (loading) => {
+        if (loading) return;
+        stop();
+        await nextTick();
+        if (wanted()) requestScrollToUnread();
+      },
+    );
+    return;
+  }
+  if (dividerPinnedToTop && buf.networkId != null && buf.hasMoreOlder) {
     stickToBottom.value = false;
     setStuckToBottom(false);
-    const wantKey = networks.activeKey;
-    const wantPending = props.pendingScrollId;
     // The marker is a place: its line may be gone to retention, and then it is
     // the oldest unread line left that is wanted.
     buffers.loadAround(buf.networkId, buf.target, dividerAfterId, { nearest: true });
@@ -3559,11 +3579,7 @@ watch(scrollToUnreadToken, async () => {
       async (loading) => {
         if (loading) return;
         stop();
-        // Bail if the user switched buffers while the slice was in flight —
-        // the scroller now belongs to a different buffer.
-        if (networks.activeKey !== wantKey) return;
-        // Or asked for a message meanwhile: that jump has the list now.
-        if (props.pendingScrollId !== wantPending) return;
+        if (!wanted()) return;
         await nextTick();
         scrollDividerIntoView();
       },
