@@ -88,6 +88,15 @@ describe('/delete', () => {
     mounted = [];
   });
 
+  it('deletes nothing while the newest lines are not loaded (#1711)', async () => {
+    seed([line(1, 'me', 'an old one', { msgid: 'a' })]);
+    const buf = useBuffersStore().buffers[KEY]!;
+    Object.assign(buf, { detached: true, pagedAway: true, hasMoreNewer: true });
+    await run(await composer(), '/delete');
+    expect(sentRedacts()).toHaveLength(0);
+    expect(buf.heldLocal?.[0]?.text).toMatch(/Try again/);
+  });
+
   it('sends a redact for the last line you said, with the reason', async () => {
     seed([
       line(1, 'me', 'first', { msgid: 'm1' }),

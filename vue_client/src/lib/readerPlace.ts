@@ -6,8 +6,14 @@
 // the list knows when the oldest are the ones being read. The mounted list
 // answers; with none mounted nobody is reading, and the ring does as it likes.
 
-/** Would dropping this many of the buffer's oldest rows take them from under its reader? */
-export type ReaderPlace = (key: string, evicting: number) => boolean;
+/**
+ * What dropping this many of the buffer's oldest rows would do to its reader:
+ *   'fine' — nothing they would notice.
+ *   'away' — take the rows they are reading; they are far from the newest ones,
+ *            so those can wait instead.
+ *   'hold' — take the rows they are reading, with the newest close below too.
+ */
+export type ReaderPlace = (key: string, evicting: number) => 'fine' | 'away' | 'hold';
 
 let place: ReaderPlace | null = null;
 
@@ -19,6 +25,6 @@ export function setReaderPlace(fn: ReaderPlace): () => void {
   };
 }
 
-export function readerNeedsOldest(key: string, evicting: number): boolean {
-  return place?.(key, evicting) ?? false;
+export function readerPlace(key: string, evicting: number): ReturnType<ReaderPlace> {
+  return place?.(key, evicting) ?? 'fine';
 }

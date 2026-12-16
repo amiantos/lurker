@@ -1600,8 +1600,9 @@ function open() {
         for (const buf of buffers.list) {
           // Except one its reader scrolled back into (#1711): replaceBacklog
           // leaves a detached slice alone, and the rows it misses are below
-          // it, where the pager fetches them on the way down.
-          if (buf.pagedAway && buf.hasMoreNewer) continue;
+          // it, where the pager fetches them on the way down. Not when they had
+          // already asked for the present.
+          if (buf.pagedAway && buf.hasMoreNewer && !buf.returnOwed) continue;
           if (buf.detached) {
             buffers.clearDetached(buf.networkId, buf.target, { wipeMessages: true });
           }

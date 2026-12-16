@@ -2971,7 +2971,15 @@ function commitInput(
   // a command's clothes (/me, /slap, /shrug, /jitsi, …) are messages, not
   // commands; the caller tells them apart by whether the command actually put
   // something on the wire, not by the verb.
+  //
+  // Except from a buffer scrolled back past the ring (#1711), which is still
+  // the live view to whoever is in it: its output waits at the present
+  // (heldLocal), so go there.
+  const onScreen = networks.activeKey ? buffers.byKey(networks.activeKey) : null;
   if (!opts.isChatMessage) {
+    if (onScreen?.pagedAway && onScreen.networkId != null) {
+      buffers.returnToPresent(onScreen.networkId, onScreen.target);
+    }
     requestScrollToBottom();
     return;
   }
@@ -2986,7 +2994,10 @@ function commitInput(
   // this decides what happens to the list on screen, and a `/msg nick text` has
   // already activated the DM by the time we get here. That new buffer is never
   // detached, so switching to it still lands at the bottom.
-  const onScreen = networks.activeKey ? buffers.byKey(networks.activeKey) : null;
+  const keepPosition = settings.effective('chat.keep_position_on_send') === true;
+  // Scrolled back past the ring (#1711) is the case the setting is for, not a
+  // jump: stay, and "Return" counts the sent line.
+  if (keepPosition && onScreen?.pagedAway) return;
   const detached = !!onScreen?.detached;
   if (detached) {
     // Sending from a detached slice returns to live, the same way the status
@@ -3005,7 +3016,7 @@ function commitInput(
     if (!rejoined) return;
   }
   const repin = shouldRepinOnSend({
-    keepPosition: settings.effective('chat.keep_position_on_send') === true,
+    keepPosition,
     detached,
   });
   if (repin) requestScrollToBottom();
@@ -3484,11 +3495,25 @@ function lastShownLine(
   return undefined;
 }
 
+// Scrolled back past the ring (#1711), the newest lines aren't held, and the
+// last one that is would be some old line. Say so; the command itself brings
+// the newest back (commitInput), so a second go finds the right one.
+function newestNotHeld(networkId: number, target: string): boolean {
+  if (!buffers.findByTarget(networkId, target)?.pagedAway) return false;
+  localInfo(
+    networkId,
+    target,
+    "you were scrolled back, so the newest lines weren't loaded. Try again",
+  );
+  return true;
+}
+
 function runDelete(argLine: string, networkId: number, target: string, line: string): boolean {
   if (!tagSupport(networks.states[networkId]).redact) {
     localInfo(networkId, target, "this network can't delete messages");
     return true;
   }
+  if (newestNotHeld(networkId, target)) return true;
   const own = lastShownLine(networkId, target, (m) => !!m.self && !redactions.get(m));
   if (!own) {
     localInfo(networkId, target, 'nothing of yours here to delete');
@@ -3520,6 +3545,7 @@ function runReact(argLine: string, networkId: number, target: string, line: stri
     localInfo(networkId, target, "this network can't carry reactions right now");
     return true;
   }
+  if (newestNotHeld(networkId, target)) return true;
   // The last line someone else said — and if THAT one can't take a reaction,
   // say why rather than quietly reaching back to an older line the user never
   // meant (an e2e run, a trailing notice, a line with no msgid).

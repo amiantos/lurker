@@ -167,6 +167,11 @@ export function applyBufferRenamed(payload: {
   // Learn/confirm the id under the new key (also heals the case where the
   // rename raced ahead of the burst and we never knew the id).
   if (typeof bufferId === 'number' && networkId != null) buffers.ensure(networkId, to, bufferId);
+  // Scrolled back past the ring (#1711) is this buffer's own view, not a jump:
+  // the other history belongs among its rows too.
+  if (merged && buf.pagedAway) {
+    buffers.clearDetached(buf.networkId, buf.target, { wipeMessages: true });
+  }
   if (merged && !buf.detached) {
     buf.messages = [];
     buf.oldestId = null;

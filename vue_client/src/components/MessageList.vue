@@ -2769,7 +2769,7 @@ function requestMoreHistory() {
   if (!ignoresClear(buf) && buf.clearedBeforeId > 0 && Number(before) <= buf.clearedBeforeId)
     return;
   buffers.setLoadingHistory(buf.networkId, buf.target, true);
-  socketSend({
+  const sent = socketSend({
     type: 'history',
     networkId: buf.networkId,
     target: buf.target,
@@ -2777,6 +2777,8 @@ function requestMoreHistory() {
     limit: 100,
     countBy: historyCountBy(),
   });
+  // No socket, no reply to clear the flag.
+  if (!sent) buffers.setLoadingHistory(buf.networkId, buf.target, false);
 }
 
 // Detached-only downward pager. Fires when the user scrolls toward the
@@ -2793,7 +2795,7 @@ function requestNewerHistory() {
   const afterId = buf.newestId ?? buf.messages[buf.messages.length - 1]?.id;
   if (!afterId) return;
   buffers.setLoadingHistory(buf.networkId, buf.target, true);
-  socketSend({
+  const sent = socketSend({
     type: 'history',
     mode: 'after',
     networkId: buf.networkId,
@@ -2802,6 +2804,7 @@ function requestNewerHistory() {
     limit: 100,
     countBy: historyCountBy(),
   });
+  if (!sent) buffers.setLoadingHistory(buf.networkId, buf.target, false);
 }
 
 function maybeRequestHistory() {
@@ -2910,7 +2913,7 @@ function scrollToBottom() {
 watch(
   () => buffer.value?.clearedBeforeId,
   async (next, prev) => {
-    if ((prev ?? 0) > 0 && (next ?? 0) === 0 && !buffer.value?.detached) {
+    if ((prev ?? 0) > 0 && (next ?? 0) === 0 && buffer.value && !ignoresClear(buffer.value)) {
       stickToBottom.value = true;
       setStuckToBottom(true);
       await nextTick();
@@ -3102,15 +3105,22 @@ function topVisibleMessageId(el: HTMLElement): number | null {
   return null;
 }
 
-// The last row any of which is on screen; a folded run answers with its last.
-function lastVisibleMessageId(el: HTMLElement): number | null {
-  const bottom = el.getBoundingClientRect().bottom;
+// How much has to be drawn above or below the reader for rows past it to come
+// and go unnoticed. In screens, not rows: a hundred folded joins draw one line.
+const ROOM_SCREENS = 2;
+
+// The first row far enough below the screen to be the last one held; a folded
+// run answers with its last. None when there isn't that much below.
+function firstRowWellBelow(el: HTMLElement): number | null {
+  const edge = el.getBoundingClientRect().bottom + el.clientHeight * ROOM_SCREENS;
+  let found: number | null = null;
   for (let node = el.lastElementChild; node; node = node.previousElementSibling) {
+    if (node.getBoundingClientRect().top <= edge) break;
     const { msgId, consLastId } = (node as HTMLElement).dataset;
     const id = Number(msgId ?? consLastId);
-    if (id > 0 && node.getBoundingClientRect().top < bottom) return id;
+    if (id > 0) found = id;
   }
-  return null;
+  return found;
 }
 
 // The store asks before the ring drops rows for a live line (lib/readerPlace).
@@ -3118,8 +3128,10 @@ function lastVisibleMessageId(el: HTMLElement): number | null {
 // closer to the top than that, or with a whole page going, it is their place.
 const dropReaderPlace = setReaderPlace((key, evicting) => {
   const el = scroller.value;
-  if (!el || key !== networks.activeKey || stickToBottom.value) return false;
-  return evicting > 1 || el.scrollTop < el.clientHeight * 2;
+  if (!el || key !== networks.activeKey || stickToBottom.value) return 'fine';
+  const room = el.clientHeight * ROOM_SCREENS;
+  if (evicting <= 1 && el.scrollTop >= room) return 'fine';
+  return el.scrollHeight - el.scrollTop - el.clientHeight > room ? 'away' : 'hold';
 });
 onBeforeUnmount(dropReaderPlace);
 
@@ -3189,7 +3201,8 @@ watch(
       // page that only filled the view of someone at the tail.
       const buf = buffer.value;
       if (buf && networks.activeKey === key && !stickToBottom.value) {
-        buffers.releaseNewest(buf.networkId, buf.target, lastVisibleMessageId(el) ?? oldFirstId);
+        const keepThrough = firstRowWellBelow(el);
+        if (keepThrough != null) buffers.releaseNewest(buf.networkId, buf.target, keepThrough);
       }
       // A shell's backlog lands as a prepend when its newest line is one the
       // shell already held.
@@ -3397,7 +3410,7 @@ watch(
     // of that slice is nowhere in particular. Go to the present.
     const left = buffer.value;
     if (left?.pagedAway && left.networkId != null) {
-      buffers.reattachToLive(left.networkId, left.target);
+      buffers.returnToPresent(left.networkId, left.target);
     }
     await nextTick();
     scrollToBottom();
