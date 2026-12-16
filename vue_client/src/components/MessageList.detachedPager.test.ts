@@ -189,6 +189,26 @@ describe('MessageList — the detached downward pager', () => {
       expect(b.messages[0].id).toBe(101);
     });
 
+    it('keeps a line fetched late, drawn on screen among older ids', async () => {
+      const { b, w } = await scrolledUp();
+      // Row 640 is the newest of the drawn rows near the reader.
+      const at = (id: number) => (id === 640 ? 205 : id);
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+        this: HTMLElement,
+      ) {
+        const id = Number(this.dataset.msgId);
+        return (id ? { top: (at(id) - 201) * 20 } : { top: 0, bottom: 500 }) as DOMRect;
+      });
+      const late = { ...line(640), time: line(205).time };
+      b.messages = b.messages.map((m) => (m.id === 640 ? late : m)) as never;
+      await settle(w);
+      await w.find('.message-list').trigger('wheel', { deltaY: -10 });
+      useBuffersStore().prependHistory(1, '#chan', lines(101, 200) as never, true, undefined);
+      await settle(w);
+      expect(b.detached).toBe(true);
+      expect(b.messages[b.messages.length - 1].id).toBe(640);
+    });
+
     it('drops nothing when what is below hardly draws', async () => {
       const { b, w } = await scrolledUp();
       rowsTall(1); // joins folded into a few lines: one screen for 500 rows

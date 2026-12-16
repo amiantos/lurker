@@ -3109,18 +3109,21 @@ function topVisibleMessageId(el: HTMLElement): number | null {
 // and go unnoticed. In screens, not rows: a hundred folded joins draw one line.
 const ROOM_SCREENS = 2;
 
-// The first row far enough below the screen to be the last one held; a folded
-// run answers with its last. None when there isn't that much below.
-function firstRowWellBelow(el: HTMLElement): number | null {
+// The newest row drawn from the top of the list to well below the screen: the
+// store can drop every row after it. Newest by id, not by place: a line fetched
+// after the fact is drawn by its time, above older ids (#1290). None when there
+// isn't that much below.
+function newestNearReader(el: HTMLElement): number | null {
   const edge = el.getBoundingClientRect().bottom + el.clientHeight * ROOM_SCREENS;
-  let found: number | null = null;
-  for (let node = el.lastElementChild; node; node = node.previousElementSibling) {
-    if (node.getBoundingClientRect().top <= edge) break;
+  let node = el.lastElementChild;
+  if (!node || node.getBoundingClientRect().top <= edge) return null;
+  while (node && node.getBoundingClientRect().top > edge) node = node.previousElementSibling;
+  let newest = 0;
+  for (; node; node = node.previousElementSibling) {
     const { msgId, consLastId } = (node as HTMLElement).dataset;
-    const id = Number(msgId ?? consLastId);
-    if (id > 0) found = id;
+    newest = Math.max(newest, Number(msgId ?? consLastId) || 0);
   }
-  return found;
+  return newest || null;
 }
 
 // The store asks before the ring drops rows for a live line (lib/readerPlace).
@@ -3201,7 +3204,7 @@ watch(
       // page that only filled the view of someone at the tail.
       const buf = buffer.value;
       if (buf && networks.activeKey === key && !stickToBottom.value) {
-        const keepThrough = firstRowWellBelow(el);
+        const keepThrough = newestNearReader(el);
         if (keepThrough != null) buffers.releaseNewest(buf.networkId, buf.target, keepThrough);
       }
       // A shell's backlog lands as a prepend when its newest line is one the

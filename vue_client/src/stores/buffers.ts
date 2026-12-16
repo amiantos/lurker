@@ -305,8 +305,9 @@ export interface Buffer {
   // held is the same view, less its newest rows. So the /clear filter still
   // applies (ignoresClear), and a reconnect leaves the reader where they are.
   pagedAway?: boolean;
-  // Rows with no id (a command's output) that came while pagedAway. They can't
-  // be fetched, so they are kept here and shown on the return.
+  // Rows with no id (a command's output) that came while pagedAway, or were let
+  // go with the newest. They can't be fetched, so they are kept here and shown
+  // with the next live tail.
   heldLocal?: BufferMessage[];
   // The return to the present was asked for while a page was loading, and goes
   // out when that page is in (returnToPresent).
@@ -391,6 +392,12 @@ function pageAway(buf: Buffer): void {
   }
   buf.newestId = newestHeldId(buf.messages) || buf.newestId;
   buf.hasMoreNewer = true;
+}
+
+// The rows only this client has, which no fetch brings back: a command's output.
+function localRows(buf: Buffer): BufferMessage[] {
+  const held = buf.heldLocal ?? [];
+  return buf.pagedAway ? [...buf.messages.filter((m) => m.id == null), ...held] : held;
 }
 
 /** A jump's slice shows lines from before a /clear; the buffer's own view does not. */
@@ -1001,6 +1008,8 @@ export const useBuffersStore = defineStore('buffers', {
       if (buf.messages.length <= keep) return;
       // Before the rows go: it notes the live tail from them.
       pageAway(buf);
+      const local = buf.messages.slice(keep).filter((m) => m.id == null);
+      if (local.length) buf.heldLocal = [...local, ...(buf.heldLocal ?? [])];
       buf.messages = buf.messages.slice(0, keep);
       buf.newestId = newestHeldId(buf.messages) || buf.newestId;
     },
@@ -1138,18 +1147,15 @@ export const useBuffersStore = defineStore('buffers', {
       this.payReturn(buf);
     },
     // Leave a detached slice for the present, for certain: reattachToLive sends
-    // nothing while a page is loading, so then the return is owed, and goes out
-    // when that page is in.
+    // nothing while a page is loading or the socket is down, so then the return
+    // is owed, and happens when that page is in or the socket is back.
     returnToPresent(networkId: number | string, target: string): void {
       const buf = this.findByTarget(networkId, target);
       if (!buf?.detached) return;
-      if (buf.loadingHistory) buf.returnOwed = true;
-      else this.reattachToLive(networkId, buf.target);
+      buf.returnOwed = !this.reattachToLive(networkId, buf.target);
     },
     payReturn(buf: Buffer): void {
-      if (!buf.returnOwed) return;
-      buf.returnOwed = false;
-      if (buf.detached && buf.networkId != null) this.reattachToLive(buf.networkId, buf.target);
+      if (buf.returnOwed && buf.networkId != null) this.returnToPresent(buf.networkId, buf.target);
     },
     // Snap back to the live tail. Sent by the StatusBar "Return to present"
     // button. Same token discipline as loadAround — detached stays true
@@ -1217,6 +1223,9 @@ export const useBuffersStore = defineStore('buffers', {
     failInFlightHistory() {
       for (const buf of Object.values(this.buffers)) {
         if (buf.loadingHistory || buf.pendingHistoryToken != null) {
+          // With a token, what it was waiting for is the present (a jump is not
+          // pagedAway): still owed.
+          if (buf.pagedAway && buf.pendingHistoryToken != null) buf.returnOwed = true;
           buf.loadingHistory = false;
           buf.pendingHistoryToken = null;
         }
@@ -1296,7 +1305,7 @@ export const useBuffersStore = defineStore('buffers', {
       const filtered = (payload.events || []).filter(
         (e: BufferMessage) => e.type !== 'away' && e.type !== 'back',
       );
-      const all = buf.heldLocal?.length ? [...filtered, ...buf.heldLocal] : filtered;
+      const all = [...filtered, ...localRows(buf)];
       buf.heldLocal = undefined;
       buf.messages = all.slice(-MAX_PER_BUFFER);
       // The ring dropped rows off the old edge. `payload.hasMoreOlder` was
@@ -1364,10 +1373,10 @@ export const useBuffersStore = defineStore('buffers', {
     ) {
       const buf = this.buffers[bufferKey(networkId, target)];
       if (!buf || !buf.detached) return;
+      if (wipeMessages) buf.heldLocal = localRows(buf);
       buf.detached = false;
       buf.pagedAway = false;
       buf.returnOwed = false;
-      buf.heldLocal = undefined;
       buf.liveDuringDetach = 0;
       buf.pendingHistoryToken = null;
       buf.hasMoreNewer = false;

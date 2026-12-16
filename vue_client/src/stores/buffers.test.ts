@@ -1631,6 +1631,40 @@ describe('oversized history pages vs the in-memory ring', () => {
       expect(buf.loadingHistory).toBe(true);
     });
 
+    it('owes a return the socket took with it, or could not send', () => {
+      const store = useBuffersStore();
+      const buf = pagedAway(store);
+      store.returnToPresent(1, '#a');
+      expect(buf.returnOwed).toBe(false);
+      store.failInFlightHistory();
+      expect(buf.returnOwed).toBe(true);
+
+      buf.returnOwed = false;
+      store.setLoadingHistory(1, '#a', true); // a page, not the present
+      store.failInFlightHistory();
+      expect(buf.returnOwed).toBe(false);
+
+      vi.mocked(socketSend).mockReturnValue(false);
+      store.returnToPresent(1, '#a');
+      expect(buf.returnOwed).toBe(true);
+    });
+
+    it('keeps local rows let go with the newest, across a buffer switch too', () => {
+      const store = useBuffersStore();
+      const buf = seed(store, 500);
+      const said = { networkId: 1, target: '#a', type: 'motd', text: 'usage' };
+      store.pushLive(said as never);
+      store.prependHistory(1, '#a', older(200), true, undefined);
+      store.releaseNewest(1, '#a', 20);
+      expect(buf.messages.some((m) => m.id == null)).toBe(false);
+
+      store.clearDetached(1, '#a', { wipeMessages: true });
+      expect(buf.messages).toHaveLength(0);
+      store.reattachToLive(1, '#a');
+      store.applyLatestReplace(1, '#a', { token: buf.pendingHistoryToken, events: [row(501)] });
+      expect(buf.messages.map((m) => m.text ?? m.id)).toEqual([501, 'usage']);
+    });
+
     it('forgets an owed return when a jump comes after it', () => {
       const store = useBuffersStore();
       pagedAway(store);

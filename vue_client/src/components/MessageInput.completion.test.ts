@@ -1530,6 +1530,19 @@ describe('scroll position on send (#628)', () => {
     expect(socketSendWithAck).toHaveBeenCalledWith(expect.objectContaining({ text: 'hello' }));
   });
 
+  it('owes the return when a send from past the ring meets a page in flight', async () => {
+    const { buffers } = seedStores('#zebra');
+    const buf = buffers.buffers['1::#zebra'];
+    Object.assign(buf, { detached: true, pagedAway: true, loadingHistory: true });
+    allowSend();
+    const { el } = await mountComposer();
+
+    await type(el, 'hello');
+    await enter(el);
+
+    expect(buf.returnOwed).toBe(true);
+  });
+
   it('goes to the present for a command run from past the ring', async () => {
     // Its output waits there (#1711).
     const { buffers } = seedStores('#zebra');

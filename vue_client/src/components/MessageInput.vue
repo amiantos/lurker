@@ -2972,14 +2972,18 @@ function commitInput(
   // commands; the caller tells them apart by whether the command actually put
   // something on the wire, not by the verb.
   //
-  // Except from a buffer scrolled back past the ring (#1711), which is still
-  // the live view to whoever is in it: its output waits at the present
-  // (heldLocal), so go there.
+  // A buffer scrolled back past the ring (#1711) is still the live view to
+  // whoever is in it, not a jump. So a command does return from there, its
+  // output waits at the present (heldLocal), and a send follows the setting.
   const onScreen = networks.activeKey ? buffers.byKey(networks.activeKey) : null;
+  const keepPosition = settings.effective('chat.keep_position_on_send') === true;
+  if (onScreen?.pagedAway && onScreen.networkId != null) {
+    if (opts.isChatMessage && keepPosition) return;
+    buffers.returnToPresent(onScreen.networkId, onScreen.target);
+    requestScrollToBottom();
+    return;
+  }
   if (!opts.isChatMessage) {
-    if (onScreen?.pagedAway && onScreen.networkId != null) {
-      buffers.returnToPresent(onScreen.networkId, onScreen.target);
-    }
     requestScrollToBottom();
     return;
   }
@@ -2994,10 +2998,6 @@ function commitInput(
   // this decides what happens to the list on screen, and a `/msg nick text` has
   // already activated the DM by the time we get here. That new buffer is never
   // detached, so switching to it still lands at the bottom.
-  const keepPosition = settings.effective('chat.keep_position_on_send') === true;
-  // Scrolled back past the ring (#1711) is the case the setting is for, not a
-  // jump: stay, and "Return" counts the sent line.
-  if (keepPosition && onScreen?.pagedAway) return;
   const detached = !!onScreen?.detached;
   if (detached) {
     // Sending from a detached slice returns to live, the same way the status
