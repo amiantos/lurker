@@ -2061,6 +2061,48 @@ describe('applyAroundSlice — a jump the server has nothing for', () => {
     expect(buf.pagedAway).toBe(true);
     expect(buf.hasMoreNewer).toBe(true);
   });
+
+  // What can happen while the reply is out that makes the old rows no place to
+  // go back to. Each goes to the present instead.
+  type Opened = ReturnType<typeof open>;
+  it.each<[string, (o: Opened) => void, (o: Opened) => void]>([
+    ['Return was pressed', () => {}, ({ store }) => store.returnToPresent(1, '#p')],
+    [
+      'the newest rows were let go',
+      ({ buf }) => {
+        buf.messages = Array.from({ length: 600 }, (_, i) => line(i + 1));
+      },
+      ({ store }) => store.releaseNewest(1, '#p', 100),
+    ],
+    [
+      'a backlog frame brought newer rows',
+      () => {},
+      ({ store }) => store.replaceBacklog(1, '#p', [line(95)], undefined, null, true),
+    ],
+    [
+      '/clear hid a scrolled-back slice',
+      ({ buf }) => Object.assign(buf, { detached: true, pagedAway: true, hasMoreNewer: true }),
+      ({ store }) => store.applyClearedState(1, '#p', { clearedBeforeId: 99, clearedAt: 'x' }),
+    ],
+    [
+      'it was already returning',
+      ({ store, buf }) => {
+        buf.detached = true;
+        store.returnToPresent(1, '#p');
+      },
+      () => {},
+    ],
+  ])('goes to the present when %s', async (_name, setUp, meanwhile) => {
+    const opened = open();
+    setUp(opened);
+    const token = opened.store.loadAround(1, '#p', 5);
+    meanwhile(opened);
+    vi.mocked(socketSend).mockClear();
+    opened.store.applyAroundSlice(1, '#p', miss(token));
+    await nextTick();
+    expect(socketSend).toHaveBeenCalledWith(expect.objectContaining({ mode: 'latest' }));
+    expect(opened.buf.returnOwed).toBe(false);
+  });
 });
 
 describe('speakers across a rename', () => {
