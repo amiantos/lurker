@@ -3539,7 +3539,9 @@ watch(scrollToUnreadToken, async () => {
     setStuckToBottom(false);
     const wantKey = networks.activeKey;
     const wantPending = props.pendingScrollId;
-    buffers.loadAround(buf.networkId, buf.target, dividerAfterId);
+    // The marker is a place: its line may be gone to retention, and then it is
+    // the oldest unread line left that is wanted.
+    buffers.loadAround(buf.networkId, buf.target, dividerAfterId, { nearest: true });
     // loadAround rolls loadingHistory back to false synchronously if the send
     // failed (offline) — nothing will land to drive the scroll, and there's no
     // more history to pull, so fall back to centering the top-pinned divider so

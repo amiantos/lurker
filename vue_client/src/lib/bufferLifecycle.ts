@@ -172,6 +172,8 @@ export function applyBufferRenamed(payload: {
   if (merged && buf.pagedAway) {
     buffers.clearDetached(buf.networkId, buf.target, { wipeMessages: true });
   }
+  // A jump is out: if it finds nothing, these rows are not to be gone back to.
+  if (merged && buf.beforeJump) buf.beforeJump.toPresent = true;
   if (merged && !buf.detached) {
     buf.messages = [];
     buf.oldestId = null;
