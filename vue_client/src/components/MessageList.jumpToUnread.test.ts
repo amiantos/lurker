@@ -390,4 +390,30 @@ describe('MessageList — jump to unread on a buffer opened before its backlog (
     expect(held.length).toBeGreaterThan(0);
     expect(new Set(held)).toEqual(new Set(['marker']));
   });
+
+  it('goes on centring the marker when the list grows after running out of room', async () => {
+    const { b, w } = openShell(Array.from({ length: 30 }, (_, i) => 5 + i));
+    b.unseeded = false;
+    b.oldestId = 5;
+    b.hasMoreOlder = false;
+    b.loadingHistory = false;
+    dividerTop = 400; // off centre, in a list with nowhere to scroll
+    await settle(w);
+    const el = w.find('.message-list').element as HTMLElement;
+    let tall = 500;
+    Object.defineProperty(el, 'scrollHeight', { get: () => tall, configurable: true });
+    const into = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {});
+    const frames = async () => {
+      for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+    };
+    requestScrollToUnread();
+    await settle(w);
+    await frames();
+    const tries = into.mock.calls.length;
+    await frames();
+    expect(into.mock.calls.length).toBe(tries); // no room: not every frame
+    tall = 900;
+    await frames();
+    expect(into.mock.calls.length).toBe(tries + 1);
+  });
 });

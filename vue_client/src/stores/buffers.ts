@@ -24,7 +24,7 @@ import { readerPlace } from '../lib/readerPlace.js';
 import { isChannelTarget, isDccChatTarget } from '../../../shared/channels.js';
 import { foldName, folderFor, sameName } from '../utils/foldName.js';
 
-const MAX_PER_BUFFER = 500;
+export const MAX_PER_BUFFER = 500;
 // The most rows an older page may add at once.
 //
 // `countBy:'renderable'` makes this reachable: a page is sized in rows that
@@ -801,27 +801,26 @@ export const useBuffersStore = defineStore('buffers', {
       // so it can skip unread/highlight side effects too.
       if (event.id != null && event.id <= prevMaxId) return 'replay';
       const over = buf.messages.length + 1 - MAX_PER_BUFFER;
-      let keepOldest = false;
-      if (over > 0) {
-        if (buf.loadingHistory) {
-          // An older page is on its way, asked for from the row the ring would
-          // drop now: it would land with a hole under it. The next line can.
-          keepOldest = true;
-        } else {
-          // The oldest rows may be the ones being read (#1711). Leave them, and
-          // let this line wait at the live tail instead. Not a command's echo,
-          // which has no id and is there to be seen now.
-          const place = readerPlace(bufferKey(buf.networkId, buf.target), over);
-          if (place === 'away' && canPageNewer(buf) && event.id != null) {
-            pageAway(buf);
-            return this.pushLive(event);
-          }
-          keepOldest = place !== 'fine';
+      let drop = 0;
+      // Not with an older page on its way, asked for from the row the ring would
+      // drop now: it would land with a hole under it. The next line can.
+      if (over > 0 && !buf.loadingHistory) {
+        // The oldest rows may be the ones being read (#1711). Leave them, and
+        // let this line wait at the live tail instead. Not a command's echo,
+        // which has no id and is there to be seen now.
+        const place = readerPlace(bufferKey(buf.networkId, buf.target), over);
+        if (place === 'away' && canPageNewer(buf) && event.id != null) {
+          pageAway(buf);
+          return this.pushLive(event);
+        }
+        if (place === 'fine') drop = over;
+        else if (typeof place === 'number') {
+          while (drop < over && (buf.messages[drop].id ?? 0) < place) drop++;
         }
       }
       buf.messages.push(event);
-      if (over > 0 && !keepOldest) {
-        buf.messages.splice(0, over);
+      if (drop > 0) {
+        buf.messages.splice(0, drop);
         // The ring just evicted the rows `oldestId` pointed at. Leaving the cursor stale
         // makes the next upward page ask for `before: <an id we no longer hold>`
         // and prepend a slice that isn't contiguous with what's on screen — a

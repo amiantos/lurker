@@ -1605,6 +1605,21 @@ describe('oversized history pages vs the in-memory ring', () => {
       expect(buf.detached).toBe(false);
     });
 
+    it('drops rows for a live line only up to the one that has to stay', () => {
+      const store = useBuffersStore();
+      const buf = seed(store, 500);
+      drop = setReaderPlace(() => 3);
+      for (let id = 501; id <= 510; id++) expect(store.pushLive(row(id))).toBe('shown');
+      expect(buf.messages[0].id).toBe(3);
+      expect(buf.oldestId).toBe(3);
+      expect(buf.messages).toHaveLength(508);
+      expect(buf.hasMoreOlder).toBe(true);
+      // And back to the ring once there is room above.
+      drop = setReaderPlace(() => 400);
+      store.pushLive(row(511));
+      expect(buf.messages).toHaveLength(500);
+    });
+
     const pagedAway = (store: ReturnType<typeof useBuffersStore>) => {
       const buf = seed(store, 500);
       store.prependHistory(1, '#a', older(200), true, undefined);

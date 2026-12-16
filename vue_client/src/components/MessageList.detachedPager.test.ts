@@ -14,6 +14,8 @@ import { createPinia, setActivePinia } from 'pinia';
 import MessageList from './MessageList.vue';
 import { useNetworksStore } from '../stores/networks.js';
 import { useBuffersStore } from '../stores/buffers.js';
+import { useScrollState } from '../composables/useScrollState.js';
+import { previewRevision } from '../composables/useLinkPreview.js';
 import { socketSend } from '../composables/useSocket.js';
 
 vi.mock('../composables/useSocket.js', () => ({
@@ -268,9 +270,92 @@ describe('MessageList — the detached downward pager', () => {
       b.pagedAway = false;
       b.loadingHistory = false;
       el.scrollTop = 5000;
+      await settle(w);
+      tallRows(b, el, 20);
       useBuffersStore().pushLive(line(702) as never);
       expect(b.messages[0].id).toBe(202);
       expect(b.detached).toBe(false);
+    });
+
+    // As laid out: every row `px` tall, scrolled by what the list is.
+    function tallRows(b: { messages: { id?: number | null }[] }, el: HTMLElement, px: number) {
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+        this: HTMLElement,
+      ) {
+        if (this === el) return { top: 0, bottom: 500, left: 0, width: 100 } as DOMRect;
+        const first = b.messages[0].id as number;
+        const top = ((Number(this.dataset.msgId) || first - 1) - first) * px - el.scrollTop;
+        return { top, bottom: top + px } as DOMRect;
+      });
+    }
+
+    it('keeps what fills the screen at the live tail, however many joins it takes', async () => {
+      const { b, w, el } = await scrolledUp();
+      const buffers = useBuffersStore();
+      // Pinned, 500 rows drawing less than two screens above the reader.
+      Object.defineProperty(el, 'scrollHeight', { get: () => 600, configurable: true });
+      el.scrollTop = 100;
+      await w.find('.message-list').trigger('scroll');
+      await w.find('.message-list').trigger('scroll');
+      expect(useScrollState().stuckToBottom.value).toBe(true);
+      tallRows(b, el, 1);
+      for (let id = 701; id <= 1400; id++) buffers.pushLive(line(id) as never);
+      expect(b.messages).toHaveLength(1200);
+      expect(b.detached).toBe(false);
+      await settle(w);
+
+      // Up to a point: one line of a run that never ends is enough.
+      for (let id = 1401; id <= 3300; id++) buffers.pushLive(line(id) as never);
+      expect(b.messages).toHaveLength(2000);
+      expect(b.messages.at(-1)!.id).toBe(3300);
+
+      // Older pages on top of it go in one, not a row a line.
+      b.messages.unshift(...(Array.from({ length: 250 }, (_, i) => line(1051 + i)) as never[]));
+      buffers.pushLive(line(3301) as never);
+      expect(b.messages).toHaveLength(2000);
+    });
+
+    it('holding its limit at the live tail, asks for older lines only for a reader', async () => {
+      const { b, w, el } = await scrolledUp();
+      // 2000 joins in one line: nothing to scroll.
+      Object.defineProperty(el, 'scrollHeight', { get: () => 500, configurable: true });
+      el.scrollTop = 0;
+      b.messages = lines(701, 2700) as never;
+      b.oldestId = 701;
+      b.hasMoreOlder = true;
+      b.loadingHistory = false;
+      await settle(w);
+      const older = () =>
+        vi.mocked(socketSend).mock.calls.filter(([m]) => (m as { before?: number }).before);
+      const list = w.find('.message-list');
+      for (const act of ['wheel', 'touchmove']) {
+        b.loadingHistory = false;
+        vi.useFakeTimers();
+        try {
+          await list.trigger('scroll');
+          await list.trigger('scroll');
+          vi.mocked(socketSend).mockClear();
+          vi.advanceTimersByTime(200);
+        } finally {
+          vi.useRealTimers();
+        }
+        expect(useScrollState().stuckToBottom.value).toBe(true);
+        expect(older()).toHaveLength(0);
+        await list.trigger(act, { deltaY: -10 });
+        expect(older()).toHaveLength(1);
+      }
+    });
+
+    it('drops only what is well above the live tail, in one burst or many', async () => {
+      const { b, w, el } = await scrolledUp();
+      const buffers = useBuffersStore();
+      Object.defineProperty(el, 'scrollHeight', { get: () => 2000, configurable: true });
+      el.scrollTop = 1500;
+      await w.find('.message-list').trigger('scroll');
+      await w.find('.message-list').trigger('scroll');
+      tallRows(b, el, 4); // two screens above is row 326
+      for (let id = 701; id <= 1400; id++) buffers.pushLive(line(id) as never);
+      expect(b.messages[0].id).toBe(325);
     });
   });
 
@@ -328,6 +413,31 @@ describe('MessageList — the detached downward pager', () => {
       // The 250 rows that went stood 5000px tall.
       expect(el.scrollTop).toBe(4500);
       expect(newer()).toHaveLength(0);
+    });
+
+    it('does not follow the foot of the list down when a preview lands after a page', async () => {
+      const { w, el } = await atFoot(1, 0);
+      // At the foot of the rows held, which is where the page is asked for.
+      await w.find('.message-list').trigger('scroll'); // takes in the new height
+      await w.find('.message-list').trigger('scroll');
+      expect(useScrollState().stuckToBottom.value).toBe(true);
+      useBuffersStore().appendHistory(1, '#chan', lines(701, 1300) as never, true, undefined);
+      await settle(w);
+      previewRevision.value++;
+      await settle(w);
+      expect(el.scrollTop).toBe(0);
+      expect(useScrollState().stuckToBottom.value).toBe(false);
+    });
+
+    it('does not take the foot of a slice for the live tail when a preview lands', async () => {
+      const { w, el } = await atFoot(1, 0);
+      await w.find('.message-list').trigger('scroll');
+      await w.find('.message-list').trigger('scroll');
+      expect(useScrollState().stuckToBottom.value).toBe(true);
+      const follow = vi.spyOn(el, 'scrollTop', 'set');
+      previewRevision.value++;
+      await settle(w);
+      expect(follow).not.toHaveBeenCalled();
     });
 
     it('asks again when a page leaves the reader at the foot of the list', async () => {

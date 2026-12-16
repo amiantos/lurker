@@ -10,6 +10,7 @@
     :class="{ compact: compactMode, avatars: showAvatars, 'nick-max': nickColumnMax > 0 }"
     @scroll="onScroll"
     @wheel="onWheel"
+    @touchmove.passive="onTouchMove"
     @pointermove.passive="onListPointer"
     @pointerleave="onListPointerLeave"
     @pointerdown.passive="onListPointerDown"
@@ -519,7 +520,12 @@
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount, provide } from 'vue';
 import type { CSSProperties, ComponentPublicInstance, ComputedRef } from 'vue';
 import { useNetworksStore, type AwayState } from '../stores/networks.js';
-import { ignoresClear, useBuffersStore, type BufferMember } from '../stores/buffers.js';
+import {
+  ignoresClear,
+  MAX_PER_BUFFER,
+  useBuffersStore,
+  type BufferMember,
+} from '../stores/buffers.js';
 import { useSettingsStore } from '../stores/settings.js';
 import { useIgnoresStore } from '../stores/ignores.js';
 import { useReplyQuote } from '../composables/useReplyQuote.js';
@@ -2810,10 +2816,23 @@ function requestNewerHistory() {
   if (!sent) buffers.setLoadingHistory(buf.networkId, buf.target, false);
 }
 
+// The most rows to hold for a reader at the live tail. The ring alone can leave
+// them less than a screen where joins fold; but where nothing else goes by, all
+// of it is one line, and a full screen never comes.
+const MAX_AT_TAIL = MAX_PER_BUFFER + 1500;
+
+// Holding that many, the list doesn't ask for more by itself: the next live line
+// would drop the page again. A reader who scrolls up is not at the tail, and
+// gets it.
+function tailIsFull(): boolean {
+  const buf = buffer.value;
+  return !!buf && !buf.detached && stickToBottom.value && buf.messages.length >= MAX_AT_TAIL;
+}
+
 function maybeRequestHistory() {
   const el = scroller.value;
   if (!el) return;
-  if (el.scrollTop > 80) return;
+  if (el.scrollTop > 80 || tailIsFull()) return;
   requestMoreHistory();
 }
 
@@ -2848,7 +2867,7 @@ function maybeRequestNewer() {
 function ensureViewportFilled() {
   const el = scroller.value;
   if (!el) return;
-  if (el.scrollHeight > el.clientHeight) return;
+  if (el.scrollHeight > el.clientHeight || tailIsFull()) return;
   requestMoreHistory();
 }
 
@@ -2903,7 +2922,17 @@ function onWheel(e: WheelEvent) {
   if (e.deltaY < 0) {
     stickToBottom.value = false;
     setStuckToBottom(false);
+    ensureViewportFilled();
   }
+}
+
+// The same for a finger on a list too short to scroll: no scroll event follows.
+function onTouchMove() {
+  const el = scroller.value;
+  if (!el || el.scrollHeight > el.clientHeight || !tailIsFull()) return;
+  stickToBottom.value = false;
+  setStuckToBottom(false);
+  ensureViewportFilled();
 }
 
 function scrollToBottom() {
@@ -3032,8 +3061,11 @@ async function pinAnchorRow(el: HTMLElement, anchorId: number, useHeightFallback
 async function repinAfterPreviewGrowth(afterGrowth = false) {
   const el = scroller.value;
   if (!el) return;
-  if (afterGrowth && !stickToBottom.value) return;
-  if (stickToBottom.value) {
+  // The foot of a slice of history is not the live tail: more is on its way
+  // below it, and the growth may be down there.
+  const following = stickToBottom.value && !buffer.value?.detached;
+  if (afterGrowth && !following) return;
+  if (following) {
     // A reader at the live tail wants to follow the growth down, same as a live append.
     await nextTick();
     scrollToBottom();
@@ -3165,14 +3197,32 @@ async function settleNewerPage(el: HTMLElement) {
   maybeRequestNewer();
 }
 
+// What the list on screen says can go, until it is drawn again: a netsplit's
+// worth of lines lands between two draws.
+let nearReader: { oldest: number | null } | null = null;
+
 // The store asks before the ring drops rows for a live line (lib/readerPlace).
-// One row a line is nothing to a reader with a couple of screens above them;
-// closer to the top than that, or with a whole page going, it is their place.
-const dropReaderPlace = setReaderPlace((key, evicting) => {
+// Rows well above the screen can go, for a reader at the live tail too: by count
+// alone the ring left them less than a screen where joins fold, the pager asked
+// for the rows back, and the next join dropped them again.
+const dropReaderPlace = setReaderPlace((key) => {
   const el = scroller.value;
-  if (!el || key !== networks.activeKey || stickToBottom.value) return 'fine';
+  if (!el || key !== networks.activeKey || !el.clientHeight) return 'fine';
+  if (!nearReader) {
+    nearReader = { oldest: oldestNearReader(el) };
+    void nextTick(() => (nearReader = null));
+  }
+  const held = buffer.value?.messages ?? [];
+  let keepFrom = nearReader.oldest ?? 0;
+  if (stickToBottom.value) {
+    // The line about to land counts too.
+    const over = held.length + 1 - MAX_AT_TAIL;
+    if (over > 0) keepFrom = Math.max(keepFrom, held[over].id ?? 0);
+  }
+  if (keepFrom > (held.find((m) => m.id != null)?.id ?? 0)) return keepFrom;
+  if (stickToBottom.value) return 'hold';
+  // Scrolled up, with their own place next to go.
   const room = el.clientHeight * ROOM_SCREENS;
-  if (evicting <= 1 && el.scrollTop >= room) return 'fine';
   return el.scrollHeight - el.scrollTop - el.clientHeight > room ? 'away' : 'hold';
 });
 onBeforeUnmount(dropReaderPlace);
@@ -3225,6 +3275,14 @@ watch(
       (lastChanged && oldTailPresent) ||
       (grew && !firstChanged) ||
       (lastChanged && oldLastId == null && newLen >= prevLen);
+    // A newer page has landed under a reader at the foot of a slice, so they are
+    // not at the foot any more, and no scroll says so. Left as pinned, a link
+    // preview landing in the page took them down past all of it. Not while the
+    // present is what is on its way (returnToPresent): that they do follow.
+    if (appended && buffer.value?.detached && buffer.value.pendingHistoryToken == null) {
+      stickToBottom.value = false;
+      setStuckToBottom(false);
+    }
     // Pure prepend: anchor by element ID so re-flow from changing column
     // widths or differing message heights doesn't drift the math. With the
     // loading notice gone from the template, the OLD DOM and NEW DOM share
@@ -3783,6 +3841,8 @@ function holdCentred(el: HTMLElement, still: () => boolean, find: () => HTMLElem
   // cache every frame of the hold pays an attribute-selector scan over the
   // whole slice even when nothing is drifting (the common case).
   let node: HTMLElement | null = find();
+  // The list's height when it last had no more room to centre in.
+  let stuckAt = -1;
   const tick = () => {
     // el.isConnected: the scroller can be unmounted mid-hold (buffer switch,
     // screen change) — stop instead of measuring detached rects to deadline.
@@ -3793,15 +3853,19 @@ function holdCentred(el: HTMLElement, still: () => boolean, find: () => HTMLElem
       const box = el.getBoundingClientRect();
       const drift = rect.top + rect.height / 2 - (box.top + box.height / 2);
       if (Math.abs(drift) > SCROLL_DRIFT_PX) {
-        // Give up once the scroller stops moving. A target within half a
-        // viewport of either end of the slice can never BE centred — scrollTop
-        // clamps — so the drift check stays true forever and this would force a
+        // Don't push once the scroller stops moving. A target within half a
+        // viewport of either end of the slice can't BE centred — scrollTop
+        // clamps — so the drift check stays true and this would force a
         // style+layout pass every frame for the full hold, on exactly the large
         // slices that motivated it. Jumping to the oldest or newest message in
-        // a buffer hits this every time.
-        const before = el.scrollTop;
-        node.scrollIntoView({ block: 'center', behavior: 'auto' });
-        if (el.scrollTop === before) return finish();
+        // a buffer hits this every time. Until the list changes height: on a
+        // tall screen a slice of folded joins is short, the pages that fill it
+        // come in above the target, and left alone it slid to the foot.
+        if (el.scrollHeight !== stuckAt) {
+          const before = el.scrollTop;
+          node.scrollIntoView({ block: 'center', behavior: 'auto' });
+          stuckAt = el.scrollTop === before ? el.scrollHeight : -1;
+        }
       }
     }
     if (performance.now() < until) requestAnimationFrame(tick);

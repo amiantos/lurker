@@ -7,13 +7,16 @@
 // answers; with none mounted nobody is reading, and the ring does as it likes.
 
 /**
- * What dropping this many of the buffer's oldest rows would do to its reader:
+ * What dropping the buffer's oldest rows would do to its reader, when this many
+ * are over the ring:
  *   'fine' — nothing they would notice.
+ *   an id  — nothing, up to that row: it and the ones after it have to stay.
+ *            Not a count, as 500 folded joins can draw five lines.
  *   'away' — take the rows they are reading; they are far from the newest ones,
  *            so those can wait instead.
  *   'hold' — take the rows they are reading, with the newest close below too.
  */
-export type ReaderPlace = (key: string, evicting: number) => 'fine' | 'away' | 'hold';
+export type ReaderPlace = (key: string, evicting: number) => 'fine' | 'away' | 'hold' | number;
 
 let place: ReaderPlace | null = null;
 
