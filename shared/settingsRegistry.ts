@@ -1630,6 +1630,18 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
       'default, or meet.jit.si.',
   },
 
+  // Off by default: opening at the newest line is what a buffer has always
+  // done. On, it is the "Jump to unread" button pressed for you (#1692).
+  {
+    key: 'chat.open_at_unread',
+    label: 'Open at the unread marker',
+    category: 'chat',
+    group: 'viewing',
+    type: 'bool',
+    default: false,
+    description: 'Open a buffer at its first unread line instead of the newest.',
+  },
+
   // ─── Inline media viewer ──────────────────────────────────────────────
   {
     // ⚠ The key still says `image_modal` even though the viewer now plays video and
@@ -1646,17 +1658,6 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
     description:
       'Open links to images, video, audio and .txt files in a viewer instead of a ' +
       'new tab. Cmd/Ctrl-click always opens a new tab.',
-  },
-  // Off by default: opening at the newest line is what a buffer has always
-  // done. On, it is the "Jump to unread" button pressed for you (#1692).
-  {
-    key: 'chat.open_at_unread',
-    label: 'Open at the unread marker',
-    category: 'chat',
-    group: 'viewing',
-    type: 'bool',
-    default: false,
-    description: 'Open a buffer at its first unread line instead of the newest.',
   },
 
   // ─── Inline media & link previews ─────────────────────────────────────
