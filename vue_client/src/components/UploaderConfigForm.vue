@@ -50,6 +50,13 @@
         <span class="field-desc">{{ field.description }}</span>
       </label>
 
+      <label v-if="domains.length > 1">
+        <span>Default link domain</span>
+        <select :value="domains[0]" :disabled="busy" @change="chooseDomain">
+          <option v-for="name in domains" :key="name" :value="name">{{ name }}</option>
+        </select>
+      </label>
+
       <p v-if="error" class="form-error">{{ error }}</p>
     </div>
 
@@ -115,6 +122,23 @@ const values = ref<Record<string, string>>(
 // to it) rather than the one still sitting in the preedit.
 function onFieldInput(key: string, e: Event) {
   values.value[key] = imeSafeValue(e);
+}
+
+// The first hostname is the saved default, including for older clients.
+const domains = computed(() => [
+  ...new Set(
+    (values.value.linkDomains ?? '')
+      .split(',')
+      .map((name) => name.trim().toLowerCase())
+      .filter(Boolean),
+  ),
+]);
+
+function chooseDomain(event: Event) {
+  const selected = (event.target as HTMLSelectElement).value;
+  values.value.linkDomains = [selected, ...domains.value.filter((name) => name !== selected)].join(
+    ', ',
+  );
 }
 
 const incomplete = computed(() =>
