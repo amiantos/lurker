@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
+import { nextTick } from 'vue';
 import { defineStore } from 'pinia';
 import { useNetworksStore } from './networks.js';
 import { useToastsStore } from './toasts.js';
@@ -312,6 +313,9 @@ export interface Buffer {
   // The return to the present was asked for while a page was loading, and goes
   // out when that page is in (returnToPresent).
   returnOwed?: boolean;
+  // What the buffer was when a jump was asked for, to go back to if the server
+  // has nothing there (applyAroundSlice).
+  beforeJump?: { detached: boolean; pagedAway: boolean };
   pendingHistoryToken: number | null;
   pendingRefetch: boolean;
   // Set when the server shipped this buffer as an unhydrated SHELL (a backlog
@@ -499,7 +503,8 @@ export function windowAroundAnchor(
   max: number,
 ): { events: BufferMessage[]; trimmedOlder: boolean; trimmedNewer: boolean } {
   if (events.length <= max) return { events, trimmedOlder: false, trimmedNewer: false };
-  const idx = typeof anchorId === 'number' ? events.findIndex((e) => e.id === anchorId) : -1;
+  // At or after: a `nearest` slice has a place in it for the anchor, not the row.
+  const idx = typeof anchorId === 'number' ? events.findIndex((e) => (e.id ?? 0) >= anchorId) : -1;
   // Anchor not in the slice (or not told what it is) — nothing to centre on, so
   // the newest rows are as good a choice as any.
   if (idx === -1) return { events: events.slice(-max), trimmedOlder: true, trimmedNewer: false };
@@ -1082,12 +1087,17 @@ export const useBuffersStore = defineStore('buffers', {
       networkId: number | string,
       target: string,
       anchorId: number,
-      halfLimit = 100,
+      { halfLimit = 100, nearest = false } = {},
     ): number | null {
       const buf = ensureBuffer(this, networkId, target);
       const token = nextHistoryToken();
+      // A second jump before the first one's reply goes back to where that began.
+      const inFlight = buf.detached && buf.pendingHistoryToken != null;
       const wasDetached = buf.detached;
-      const wasPagedAway = buf.pagedAway;
+      const wasPagedAway = !!buf.pagedAway;
+      if (!inFlight || !buf.beforeJump) {
+        buf.beforeJump = { detached: wasDetached, pagedAway: wasPagedAway };
+      }
       if (!wasDetached) noteLiveTail(buf);
       buf.detached = true;
       buf.pagedAway = false;
@@ -1101,6 +1111,7 @@ export const useBuffersStore = defineStore('buffers', {
         target,
         bufferId: buf.id,
         anchorId,
+        ...(nearest ? { nearest } : {}),
         token,
         limit: halfLimit,
         countBy: historyCountBy(),
@@ -1114,6 +1125,7 @@ export const useBuffersStore = defineStore('buffers', {
         buf.pendingHistoryToken = null;
         buf.detached = wasDetached;
         buf.pagedAway = wasPagedAway;
+        buf.beforeJump = undefined;
         return null;
       }
       return token;
@@ -1127,6 +1139,26 @@ export const useBuffersStore = defineStore('buffers', {
       const filtered = (payload.events || []).filter(
         (e: BufferMessage) => e.type !== 'away' && e.type !== 'back',
       );
+      const before = buf.beforeJump;
+      buf.beforeJump = undefined;
+      // Nothing there: the line is gone, to retention most likely. That says
+      // nothing about the rows held, so they stay. Installing the empty slice
+      // blanked the buffer, and the pager then threw the reader to the present.
+      if (!filtered.length) {
+        buf.pendingHistoryToken = null;
+        buf.loadingHistory = false;
+        if (before?.detached) {
+          buf.pagedAway = before.pagedAway;
+          this.payReturn(buf);
+        } else if (buf.messages.length && !buf.unseeded && !buf.liveDuringDetach) {
+          buf.detached = false;
+        } else {
+          // Never loaded, or lines were held back meanwhile: fetch the tail.
+          // A tick later, so who asked sees their request end, not this one's.
+          void nextTick(() => this.returnToPresent(networkId, target));
+        }
+        return;
+      }
       // Centred on the anchor, NOT `slice(-MAX)`. An `around` window is
       // symmetrical about the anchor by construction (the server sends up to
       // halfLimit either side), and a busy channel's noise easily pushes it past
@@ -1330,6 +1362,7 @@ export const useBuffersStore = defineStore('buffers', {
       buf.detached = false;
       buf.pagedAway = false;
       buf.returnOwed = false;
+      buf.beforeJump = undefined;
       buf.liveDuringDetach = 0;
       buf.pendingHistoryToken = null;
       buf.loadingHistory = false;
@@ -1377,6 +1410,7 @@ export const useBuffersStore = defineStore('buffers', {
       buf.detached = false;
       buf.pagedAway = false;
       buf.returnOwed = false;
+      buf.beforeJump = undefined;
       buf.liveDuringDetach = 0;
       buf.pendingHistoryToken = null;
       buf.hasMoreNewer = false;

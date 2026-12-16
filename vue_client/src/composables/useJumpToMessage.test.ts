@@ -149,6 +149,28 @@ describe('useJumpToMessage', () => {
     expect(pendingScrollId.value).toBe(null);
   });
 
+  it('says so, and keeps the buffer, when the message is gone', async () => {
+    const store = useBuffersStore();
+    const buf = store.ensure(NET, '#chan');
+    buf.messages = [{ id: 200, networkId: NET, target: '#chan', type: 'message' }];
+    const jump = useJumpToMessage({ pendingScrollId: ref<number | null>(null) });
+    jump({ networkId: NET, target: '#chan', messageId: 100 });
+    // A line lands meanwhile, so the tail is fetched again: that request must
+    // not pass for a newer jump and swallow the notice.
+    store.pushLive({ id: 201, networkId: NET, target: '#chan', type: 'message' });
+    store.applyAroundSlice(NET, '#chan', {
+      token: buf.pendingHistoryToken,
+      events: [],
+      anchorMissing: true,
+    });
+    await nextTick();
+    await nextTick();
+    expect(buf.messages).toHaveLength(1);
+    expect(h.push).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'Couldn’t load that message' }),
+    );
+  });
+
   it('shows a "Buffer is closed" notice instead of jumping into a closed buffer', () => {
     const pendingScrollId = ref<number | null>(null);
     const jump = useJumpToMessage({ pendingScrollId });
