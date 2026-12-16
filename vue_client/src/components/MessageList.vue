@@ -1529,7 +1529,7 @@ let barPressed = false;
 function onListPointerDown(e: PointerEvent) {
   lastPointerType = e.pointerType;
   // A right click, or the Mac's Control-click.
-  selectedAtPress = e.button === 2 || e.ctrlKey ? listSelection() !== null : null;
+  selectedAtPress = e.button === 2 || e.ctrlKey ? onSelection(e.clientX, e.clientY) : null;
   if (!(e.target as Element | null)?.closest?.('.row-actions')) return;
   barPressed = true;
   const done = () => {
@@ -1623,14 +1623,31 @@ function onMessageRowClick(e: MouseEvent, m: ChatMessage | undefined | null): vo
 //
 // ⚠ Selected when the button went down, not now: on a Mac the right click itself
 // selects the word under the pointer before `contextmenu` is sent, so asking
-// here would find a selection every time. Null when no such press came first
-// (the keyboard's menu key).
+// here would find a selection every time. And under the pointer, not anywhere:
+// the browser's menu over a link leaves the link selected, and every right-click
+// after it would be the browser's too. Null when no such press came first (the
+// keyboard's menu key).
 let selectedAtPress: boolean | null = null;
+// Set while a right-click opens a nick's menu: see onNickMenu.
+let nickRightClick = false;
 let browserMenu = false;
 function listSelection(): Selection | null {
   const sel = window.getSelection();
   if (!sel || sel.isCollapsed || !sel.rangeCount || !scroller.value) return null;
   return sel.getRangeAt(0).intersectsNode(scroller.value) ? sel : null;
+}
+function onSelection(x: number, y: number): boolean {
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed) return false;
+  // The boxes are the text's own; this much more closes the gap between lines.
+  const gap = 3;
+  for (let i = 0; i < sel.rangeCount; i++) {
+    for (const box of sel.getRangeAt(i).getClientRects()) {
+      if (x < box.left || x > box.right) continue;
+      if (y >= box.top - gap && y <= box.bottom + gap) return true;
+    }
+  }
+  return false;
 }
 // Settles whose menu it is, ahead of the row's handler, and takes the nicks: one
 // place for every line that prints one, folded joins included.
@@ -1646,6 +1663,7 @@ function onListContextMenu(e: MouseEvent): void {
   e.stopPropagation();
   listSelection()?.removeAllRanges();
   // Its left-click menu, by way of its own click handler.
+  nickRightClick = true;
   nick.dispatchEvent(
     new MouseEvent('click', {
       bubbles: true,
@@ -1654,12 +1672,13 @@ function onListContextMenu(e: MouseEvent): void {
       clientY: e.clientY,
     }),
   );
+  nickRightClick = false;
 }
 function onMessageRowContextMenu(e: MouseEvent, m: ChatMessage | undefined | null): void {
   if (browserMenu || !eligibleForActions(m)) return;
   e.preventDefault();
-  // The word the click itself picked, which would stay lit behind the menu. The
-  // user's own selection never gets here: that is the browser's menu.
+  // The word the click itself picked, which would stay lit behind the menu. A
+  // selection elsewhere goes too, as it does with any click off it.
   listSelection()?.removeAllRanges();
   selectedMessageId.value = m?.id ?? null;
   // No trigger: a second right-click moves the menu instead of toggling it.
@@ -1756,7 +1775,8 @@ function onNickMenu(e: MouseEvent, nick: string | undefined, m?: ChatMessage): v
   if (!buffer.value) return;
   // Nicks open on left-click, so pass the clicked element as the trigger:
   // re-clicking the same name toggles its menu closed, like the kebab menus.
-  const trigger = (e.currentTarget as Element | null) ?? null;
+  // A right-click passes none, so a second one moves the menu (as in MemberList).
+  const trigger = nickRightClick ? null : ((e.currentTarget as Element | null) ?? null);
   // Relay virtual speaker (#277): the displayed author is the embedded speaker,
   // not a real IRC user, so the full member menu (DM, ignore, kick, ban) is
   // meaningless. Give it a trimmed menu aimed at the relayed nick instead.

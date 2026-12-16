@@ -59,6 +59,8 @@ function select(el: Element): void {
   sel.removeAllRanges();
   sel.addRange(range);
 }
+// No layout here: the selection's box is wherever a test puts it.
+let selectionBox = new DOMRect(0, 0, 0, 0);
 const selected = () => !window.getSelection()!.isCollapsed;
 
 // The press, what the browser does between the two, and the menu event. True
@@ -69,7 +71,13 @@ async function rightClick(
 ): Promise<boolean> {
   const touch = pointerType === 'touch';
   el.dispatchEvent(
-    new PointerEvent('pointerdown', { bubbles: true, button: touch ? 0 : 2, pointerType }),
+    new PointerEvent('pointerdown', {
+      bubbles: true,
+      button: touch ? 0 : 2,
+      pointerType,
+      clientX: x,
+      clientY: y,
+    }),
   );
   await settle();
   between();
@@ -87,6 +95,10 @@ async function rightClick(
 
 describe('MessageList: right-click', () => {
   beforeEach(async () => {
+    selectionBox = new DOMRect(40, 50, 40, 20);
+    vi.spyOn(Range.prototype, 'getClientRects').mockImplementation(
+      () => [selectionBox] as unknown as DOMRectList,
+    );
     const pinia = createPinia();
     setActivePinia(pinia);
     const networks = useNetworksStore();
@@ -114,6 +126,7 @@ describe('MessageList: right-click', () => {
     await settle();
   });
   afterEach(() => {
+    vi.restoreAllMocks();
     menu.close();
     window.getSelection()?.removeAllRanges();
     app?.unmount();
@@ -157,6 +170,14 @@ describe('MessageList: right-click', () => {
     expect(await rightClick(body(1))).toBe(true);
     expect(menu.state.open).toBe(false);
     expect(selected()).toBe(true);
+  });
+
+  // Such as the link the browser's own menu leaves selected on a Mac.
+  it('opens away from what is selected, and drops the selection', async () => {
+    select(row(2).querySelector('a')!);
+    expect(await rightClick(body(1), { x: 50, y: 200 })).toBe(false);
+    expect(menu.state.open).toBe(true);
+    expect(selected()).toBe(false);
   });
 
   // Safari and Chrome on a Mac, before they send `contextmenu`.
@@ -210,6 +231,29 @@ describe('MessageList: right-click', () => {
       expect(labels()).toContain('Copy Nickname');
       menu.close();
       await settle();
+    }
+  });
+
+  it("moves a nick's menu with a second right-click, or after a left click", async () => {
+    const nick = row(1).querySelector('.nick-ref.interactive')!;
+    const left = () =>
+      document.querySelector<HTMLElement>('.context-menu')?.style.left ?? 'no menu';
+    await rightClick(nick);
+    await rightClick(nick, { x: 70 });
+    expect(left()).toBe('70px');
+    menu.close();
+    await settle();
+    nick.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 10, clientY: 10 }));
+    await settle();
+    expect(left()).toBe('10px');
+    await rightClick(nick, { x: 90 });
+    expect(left()).toBe('90px');
+    // The left click still toggles.
+    menu.close();
+    for (const open of [true, false]) {
+      nick.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await settle();
+      expect(menu.state.open).toBe(open);
     }
   });
 
