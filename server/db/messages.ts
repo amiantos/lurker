@@ -1039,6 +1039,10 @@ export function listMessagesAround(
   // and nothing else, so on a channel back from a netsplit an event-counted
   // window is the same near-blank screenful the feature exists to remove.
   countBy: PageUnit = 'event',
+  // The anchor is a place, not a line to find (a read marker): when its row is
+  // gone, to retention most likely, the window is the rows either side of where
+  // it was. The lookup above it is still by buffer, so nothing leaks.
+  nearest = false,
 ):
   | { events: MessageEvent[]; hasMoreOlder: boolean; hasMoreNewer: boolean }
   | { events: []; hasMoreOlder: false; hasMoreNewer: false; anchorMissing: true } {
@@ -1051,7 +1055,7 @@ export function listMessagesAround(
             `SELECT *, ${TIMELINE_COLS('messages')} FROM messages WHERE id = ? AND buffer_id = ?`,
           )
           .get(anchorId, bufferId) as MessageRow | undefined);
-  if (bufferId === undefined || !anchorRow) {
+  if (bufferId === undefined || (!anchorRow && !nearest)) {
     return { events: [], hasMoreOlder: false, hasMoreNewer: false, anchorMissing: true };
   }
   const older = listMessagesCountedById(bufferId, countBy, {
@@ -1062,7 +1066,10 @@ export function listMessagesAround(
     afterId: anchorId,
     limit: halfLimit,
   });
-  const events = [...older, rowToEvent(anchorRow), ...newer];
+  const events = [...older, ...(anchorRow ? [rowToEvent(anchorRow)] : []), ...newer];
+  if (!events.length) {
+    return { events: [], hasMoreOlder: false, hasMoreNewer: false, anchorMissing: true };
+  }
   const oldestId = events[0].id as number;
   const newestId = events[events.length - 1].id as number;
   return {

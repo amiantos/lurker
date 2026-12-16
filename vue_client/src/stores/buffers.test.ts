@@ -1959,7 +1959,14 @@ describe('windowAroundAnchor — trimming an around slice', () => {
     }
   });
 
-  it('falls back to the newest rows when the anchor is absent', () => {
+  it('centres on the place of an anchor whose row is gone', () => {
+    const events = Array.from({ length: 963 }, (_, i) => ev(i + 1)).filter((e) => e.id !== 300);
+    const ids = windowAroundAnchor(events, 300, 500).events.map((e: any) => e.id);
+    expect(ids).toContain(299);
+    expect(ids).toContain(301);
+  });
+
+  it('falls back to the newest rows when every row is older than the anchor', () => {
     const r = run(963, 99999, 500);
     expect(r.events).toHaveLength(500);
     expect(r.events[r.events.length - 1].id).toBe(963);
@@ -1999,6 +2006,102 @@ describe('applyAroundSlice — the anchor survives the ring', () => {
     expect(ids.indexOf(250528)).toBeGreaterThan(100);
     expect(buf.hasMoreOlder).toBe(true);
     expect(buf.hasMoreNewer).toBe(true);
+  });
+});
+
+describe('applyAroundSlice — a jump the server has nothing for', () => {
+  const line = (id: number) => ({ id, networkId: 1, target: '#p', type: 'message' });
+  const open = () => {
+    vi.mocked(socketSend).mockReturnValue(true);
+    const store = useBuffersStore();
+    const buf = store.ensure(1, '#p', 48);
+    buf.messages = [line(90), line(91)];
+    buf.oldestId = 90;
+    return { store, buf };
+  };
+  const miss = (token: number | null) => ({
+    token,
+    anchorId: 5,
+    events: [],
+    hasMoreOlder: false,
+    hasMoreNewer: false,
+    anchorMissing: true,
+  });
+
+  it('keeps the rows, live as they were', () => {
+    const { store, buf } = open();
+    store.applyAroundSlice(1, '#p', miss(store.loadAround(1, '#p', 5)));
+    expect(buf.messages.map((m) => m.id)).toEqual([90, 91]);
+    expect(buf.detached).toBe(false);
+    expect(buf.hasMoreOlder).toBe(true);
+    expect(buf.loadingHistory).toBe(false);
+    expect(store.pushLive(line(92))).toBe('shown');
+  });
+
+  it('fetches the tail when a line was held back meanwhile', async () => {
+    const { store, buf } = open();
+    const token = store.loadAround(1, '#p', 5);
+    expect(store.pushLive(line(92))).toBe('detached');
+    vi.mocked(socketSend).mockClear();
+    store.applyAroundSlice(1, '#p', miss(token));
+    await nextTick();
+    expect(buf.messages).toHaveLength(2);
+    expect(socketSend).toHaveBeenCalledWith(expect.objectContaining({ mode: 'latest' }));
+  });
+
+  it('leaves a slice it was asked for from as it was', () => {
+    const { store, buf } = open();
+    Object.assign(buf, { detached: true, pagedAway: true, hasMoreNewer: true });
+    const first = store.loadAround(1, '#p', 5);
+    const second = store.loadAround(1, '#p', 6);
+    store.applyAroundSlice(1, '#p', miss(first)); // superseded
+    store.applyAroundSlice(1, '#p', miss(second));
+    expect(buf.messages).toHaveLength(2);
+    expect(buf.detached).toBe(true);
+    expect(buf.pagedAway).toBe(true);
+    expect(buf.hasMoreNewer).toBe(true);
+  });
+
+  // What can happen while the reply is out that makes the old rows no place to
+  // go back to. Each goes to the present instead.
+  type Opened = ReturnType<typeof open>;
+  it.each<[string, (o: Opened) => void, (o: Opened) => void]>([
+    ['Return was pressed', () => {}, ({ store }) => store.returnToPresent(1, '#p')],
+    [
+      'the newest rows were let go',
+      ({ buf }) => {
+        buf.messages = Array.from({ length: 600 }, (_, i) => line(i + 1));
+      },
+      ({ store }) => store.releaseNewest(1, '#p', 100),
+    ],
+    [
+      'a backlog frame brought newer rows',
+      () => {},
+      ({ store }) => store.replaceBacklog(1, '#p', [line(95)], undefined, null, true),
+    ],
+    [
+      '/clear hid a scrolled-back slice',
+      ({ buf }) => Object.assign(buf, { detached: true, pagedAway: true, hasMoreNewer: true }),
+      ({ store }) => store.applyClearedState(1, '#p', { clearedBeforeId: 99, clearedAt: 'x' }),
+    ],
+    [
+      'it was already returning',
+      ({ store, buf }) => {
+        buf.detached = true;
+        store.returnToPresent(1, '#p');
+      },
+      () => {},
+    ],
+  ])('goes to the present when %s', async (_name, setUp, meanwhile) => {
+    const opened = open();
+    setUp(opened);
+    const token = opened.store.loadAround(1, '#p', 5);
+    meanwhile(opened);
+    vi.mocked(socketSend).mockClear();
+    opened.store.applyAroundSlice(1, '#p', miss(token));
+    await nextTick();
+    expect(socketSend).toHaveBeenCalledWith(expect.objectContaining({ mode: 'latest' }));
+    expect(opened.buf.returnOwed).toBe(false);
   });
 });
 

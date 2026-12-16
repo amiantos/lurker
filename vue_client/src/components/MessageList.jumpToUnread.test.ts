@@ -15,7 +15,12 @@ import { createPinia, setActivePinia } from 'pinia';
 import MessageList from './MessageList.vue';
 import { useNetworksStore } from '../stores/networks.js';
 import { useBuffersStore } from '../stores/buffers.js';
-import { useScrollState, resetScrollState } from '../composables/useScrollState.js';
+import {
+  useScrollState,
+  requestScrollToUnread,
+  resetScrollState,
+} from '../composables/useScrollState.js';
+import { socketSend } from '../composables/useSocket.js';
 
 vi.mock('../composables/useSocket.js', () => ({
   socketSend: vi.fn<() => boolean>(() => true),
@@ -229,5 +234,31 @@ describe('MessageList — jump to unread on a buffer opened before its backlog (
     dividerTop = -50;
     report();
     expect(unreadAnchor.value).toBeNull();
+  });
+
+  it('jumps to the place of a marker whose line is gone, and never to an empty list', async () => {
+    const { b, w } = openShell(Array.from({ length: 30 }, (_, i) => 131 + i));
+    b.unseeded = false;
+    b.loadingHistory = false;
+    b.oldestId = 131;
+    await settle(w);
+    b.loadingHistory = false; // without layout it always reaches for an older page
+    vi.mocked(socketSend).mockClear();
+    requestScrollToUnread();
+    await settle(w);
+    expect(socketSend).toHaveBeenCalledWith(
+      expect.objectContaining({ mode: 'around', anchorId: 10, nearest: true }),
+    );
+
+    // An older server has nothing to say about a line it doesn't hold.
+    useBuffersStore().applyAroundSlice(1, '#chan', {
+      token: b.pendingHistoryToken,
+      anchorId: 10,
+      events: [],
+      anchorMissing: true,
+    });
+    await settle(w);
+    expect(w.text()).toContain('line 160');
+    expect(b.detached).toBe(false);
   });
 });

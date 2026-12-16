@@ -1221,6 +1221,32 @@ describe('listMessagesAround', () => {
     expect(slice.events).toEqual([]);
   });
 
+  it('finds the place of a pruned anchor when asked for the nearest rows', () => {
+    const user = createUser('around-nearest');
+    const net = createNetwork(user.id, {
+      name: 'n',
+      host: 'h',
+      port: 6697,
+      tls: true,
+      nick: 'around-nearest',
+    });
+    const ids = Array.from({ length: 10 }, (_, i) => chat(net!.id, '#a', 'alice', `m${i}`).id);
+    const around = (anchorId: number, target = '#a') =>
+      listMessagesAround(net!.id, target, anchorId, 2, 'event', true);
+
+    db.prepare('DELETE FROM messages WHERE id = ?').run(ids[5]);
+    expect(around(ids[5]).events.map((e) => e.id)).toEqual([ids[3], ids[4], ids[6], ids[7]]);
+
+    // Everything up to the read marker gone: the oldest line left comes first.
+    db.prepare('DELETE FROM messages WHERE id <= ?').run(ids[5]);
+    const slice = around(ids[2]);
+    expect(slice.events.map((e) => e.id)).toEqual([ids[6], ids[7]]);
+    expect(slice.hasMoreOlder).toBe(false);
+    expect(slice.hasMoreNewer).toBe(true);
+
+    expect((around(ids[2], '#empty') as { anchorMissing?: boolean }).anchorMissing).toBe(true);
+  });
+
   it('refuses to lift a row out of a buffer the caller did not name', () => {
     // Anchor exists in #a but the caller asks for it scoped to #b. The
     // (network_id, target) guard on the anchor lookup is the access boundary

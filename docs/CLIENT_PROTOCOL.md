@@ -1372,11 +1372,17 @@ them is past the limit, so their old lines can outlive the plain lines around
 them; but nothing is kept further back than twice the limit, replied to or not,
 except bookmarks, which are never deleted. Do not treat a message id
 you once fetched as permanently fetchable: an `around` jump to it can come
-back `anchorMissing`, a `before` page can return fewer rows with
+back `anchorMissing` (empty: keep the rows you hold), a `before` page can return fewer rows with
 `hasMoreOlder:false` earlier than history "should" end, and on the IRC
 bouncer surface an empty CHATHISTORY batch can mean pruned as well as
 never-existed. None of these are distinguishable from history that never
 existed — cache accordingly.
+
+To jump to a _place_ rather than a line, the read marker above all, send
+`nearest: true` with `around`. If the anchor's row is gone, the reply is the
+window around where it was, so with everything before it pruned it starts at the
+oldest line left. `anchorMissing` then means only that the buffer holds nothing.
+Servers before 2.9.1 ignore the field.
 
 ### Member lists arrive with the first hydration
 
