@@ -45,7 +45,9 @@ import {
   bufferNeedsHydration,
   windowAroundAnchor,
   resetNamesAsked,
+  ignoresClear,
 } from './buffers.js';
+import { setReaderPlace } from '../lib/readerPlace.js';
 import { useSettingsStore } from './settings.js';
 import { socketSend } from '../composables/useSocket.js';
 import { setAttendedForTests } from '../composables/useAttention.js';
@@ -1502,6 +1504,82 @@ describe('oversized history pages vs the in-memory ring', () => {
     expect(buf.oldestId).not.toBe(staleOldest);
     expect(buf.oldestId).toBe(buf.messages[0].id); // the cursor tracks what survived
     expect(buf.hasMoreOlder).toBe(true);
+  });
+
+  describe('a reader scrolled back past the ring (#1711)', () => {
+    let drop: (() => void) | null = null;
+    afterEach(() => {
+      drop?.();
+      drop = null;
+    });
+    const older = (n: number) => Array.from({ length: n }, (_, i) => row(i - n + 1));
+
+    it('lets the newest rows go, and holds live lines back', () => {
+      const store = useBuffersStore();
+      const buf = seed(store, 500);
+      store.prependHistory(1, '#a', older(200), true, undefined);
+      store.releaseNewest(1, '#a', 20);
+
+      expect(buf.messages).toHaveLength(500);
+      expect(buf.messages[0].id).toBe(-199); // the page just asked for
+      expect(buf.newestId).toBe(300);
+      expect(buf.hasMoreNewer).toBe(true);
+      expect(buf.detached).toBe(true);
+
+      expect(store.pushLive(row(501))).toBe('detached');
+      expect(buf.messages).toHaveLength(500);
+      expect(buf.liveDuringDetach).toBe(1);
+      // What was let go is not news when it is heard of again.
+      expect(store.pushLive(row(450))).toBe('replay');
+    });
+
+    it('never lets go of rows on screen', () => {
+      const store = useBuffersStore();
+      const buf = seed(store, 500);
+      store.prependHistory(1, '#a', older(200), true, undefined);
+      store.releaseNewest(1, '#a', 350); // a folded run can reach that far
+      expect(buf.newestId).toBe(450);
+    });
+
+    it('leaves a buffer within the ring alone', () => {
+      const store = useBuffersStore();
+      const buf = seed(store, 300);
+      store.prependHistory(1, '#a', older(200), true, undefined);
+      store.releaseNewest(1, '#a', 1);
+      expect(buf.messages).toHaveLength(500);
+      expect(buf.detached).toBe(false);
+    });
+
+    it('does not evict the rows being read for a live line', () => {
+      const store = useBuffersStore();
+      const buf = seed(store, 500);
+      drop = setReaderPlace(() => true);
+      expect(store.pushLive(row(501))).toBe('detached');
+      expect(buf.messages[0].id).toBe(1);
+      expect(buf.newestId).toBe(500);
+      expect(buf.hasMoreNewer).toBe(true);
+    });
+
+    it('does not evict the row an older page was asked for from', () => {
+      const store = useBuffersStore();
+      const buf = seed(store, 500);
+      store.setLoadingHistory(1, '#a', true);
+      expect(store.pushLive(row(501))).toBe('shown');
+      expect(buf.messages[0].id).toBe(1);
+      store.setLoadingHistory(1, '#a', false);
+      store.pushLive(row(502));
+      expect(buf.messages).toHaveLength(500);
+    });
+
+    it('keeps the /clear filter, until a jump', () => {
+      const store = useBuffersStore();
+      const buf = seed(store, 500);
+      store.prependHistory(1, '#a', older(200), true, undefined);
+      store.releaseNewest(1, '#a', 20);
+      expect(ignoresClear(buf)).toBe(false);
+      store.detachForJump(1, '#a');
+      expect(ignoresClear(buf)).toBe(true);
+    });
   });
 });
 

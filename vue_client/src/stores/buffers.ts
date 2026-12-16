@@ -19,6 +19,7 @@ import { seenEventCursor } from '../lib/seenEventCursor.js';
 import { SYSTEM_KEY } from '../lib/virtualBuffers.js';
 import { setUnreadDividerShown, unreadDividerShown } from '../lib/unreadDivider.js';
 import { historyCountBy } from '../lib/historyPaging.js';
+import { readerNeedsOldest } from '../lib/readerPlace.js';
 import { isChannelTarget, isDccChatTarget } from '../../../shared/channels.js';
 import { foldName, folderFor, sameName } from '../utils/foldName.js';
 
@@ -300,6 +301,10 @@ export interface Buffer {
   speakers: Record<string, SpeakerEntry>;
   detached: boolean;
   liveDuringDetach: number;
+  // Detached by scrolling back past the ring (#1711), not by a jump: what is
+  // held is the same view, less its newest rows. So the /clear filter still
+  // applies (ignoresClear), and a reconnect leaves the reader where they are.
+  pagedAway?: boolean;
   pendingHistoryToken: number | null;
   pendingRefetch: boolean;
   // Set when the server shipped this buffer as an unhydrated SHELL (a backlog
@@ -361,6 +366,33 @@ function noteLiveTail(buf: Buffer): void {
   for (let i = buf.messages.length - 1; i >= 0 && !tail; i--) tail = buf.messages[i].id ?? 0;
   const floor = buf.networkId == null ? 0 : seenEventCursor();
   buf.liveTailId = Math.max(buf.liveTailId ?? 0, tail || floor);
+}
+
+// Rows kept below the last one on screen when a reader's newest are let go.
+const KEEP_BELOW_READER = 100;
+
+// Whether a buffer can be detached at all: its newer rows have to be there to
+// page back in. The system console and the server buffers have no such pager.
+function canPageNewer(buf: Buffer): boolean {
+  return buf.networkId != null && !buf.target.startsWith(':server:');
+}
+
+// The reader has scrolled back further than the ring reaches: from here on the
+// buffer holds a slice of history, and live lines wait for the return.
+function pageAway(buf: Buffer): void {
+  if (!buf.detached) {
+    noteLiveTail(buf);
+    buf.detached = true;
+    buf.pagedAway = true;
+    buf.liveDuringDetach = 0;
+  }
+  buf.newestId = newestHeldId(buf.messages) || buf.newestId;
+  buf.hasMoreNewer = true;
+}
+
+/** A jump's slice shows lines from before a /clear; the buffer's own view does not. */
+export function ignoresClear(buf: { detached?: boolean; pagedAway?: boolean }): boolean {
+  return !!buf.detached && !buf.pagedAway;
 }
 
 function makeBuffer(networkId: number | string | null, target: string): Buffer {
@@ -730,13 +762,28 @@ export const useBuffersStore = defineStore('buffers', {
       // with an event we already saw live). Drop it — and signal the caller
       // so it can skip unread/highlight side effects too.
       if (event.id != null && event.id <= prevMaxId) return 'replay';
+      const over = buf.messages.length + 1 - MAX_PER_BUFFER;
+      let keepOldest = false;
+      if (over > 0) {
+        if (buf.loadingHistory) {
+          // An older page is on its way, asked for from the row the ring would
+          // drop now: it would land with a hole under it. The next line can.
+          keepOldest = true;
+        } else if (readerNeedsOldest(bufferKey(buf.networkId, buf.target), over)) {
+          // The oldest rows are the ones being read (#1711). Leave them, and
+          // let this line wait at the live tail instead. Not a command's echo,
+          // which has no id and could not be fetched later.
+          if (canPageNewer(buf) && event.id != null) {
+            pageAway(buf);
+            return this.pushLive(event);
+          }
+          keepOldest = true;
+        }
+      }
       buf.messages.push(event);
-      if (buf.messages.length > MAX_PER_BUFFER) {
-        buf.messages.splice(0, buf.messages.length - MAX_PER_BUFFER);
-        // The ring just evicted the rows `oldestId` pointed at — reachable
-        // whenever paging up has grown the buffer past the cap, since
-        // prependHistory doesn't trim (the reader is walking backwards; the ring
-        // is re-imposed here, on the next live line). Leaving the cursor stale
+      if (over > 0 && !keepOldest) {
+        buf.messages.splice(0, over);
+        // The ring just evicted the rows `oldestId` pointed at. Leaving the cursor stale
         // makes the next upward page ask for `before: <an id we no longer hold>`
         // and prepend a slice that isn't contiguous with what's on screen — a
         // silent hole between the two, with nothing to signal it. Re-anchor on
@@ -933,6 +980,24 @@ export const useBuffersStore = defineStore('buffers', {
       buf.unseeded = false;
       if (speakers !== undefined) this.seedSpeakers(networkId, target, speakers);
     },
+    // The other half of an older page (#1711): prependHistory grows the buffer
+    // past the ring, and the list, once it has put the reader back in place,
+    // says which row is the last on screen. The newest rows go, well below it,
+    // and the downward pager fetches them again on the way back. Left over the
+    // ring instead, the next live line cut the buffer back from the OLD end,
+    // out from under the reader.
+    releaseNewest(networkId: number | string | null, target: string, lastSeenId: number) {
+      const buf = this.buffers[bufferKey(networkId, target)];
+      if (!buf || !canPageNewer(buf) || buf.messages.length <= MAX_PER_BUFFER) return;
+      const at = buf.messages.findIndex((m) => m.id === lastSeenId);
+      if (at < 0) return;
+      const keep = Math.max(MAX_PER_BUFFER, at + 1 + KEEP_BELOW_READER);
+      if (buf.messages.length <= keep) return;
+      // Before the rows go: it notes the live tail from them.
+      pageAway(buf);
+      buf.messages = buf.messages.slice(0, keep);
+      buf.newestId = newestHeldId(buf.messages) || buf.newestId;
+    },
     // Symmetric to prependHistory but appends. Used by the 'after' mode
     // pager that fires while detached when the user scrolls toward the
     // bottom edge of the loaded slice. The MAX_PER_BUFFER cap evicts from
@@ -980,6 +1045,7 @@ export const useBuffersStore = defineStore('buffers', {
     // it does after a real jump.
     detachForJump(networkId: number | string, target: string) {
       const buf = ensureBuffer(this, networkId, target);
+      buf.pagedAway = false;
       if (buf.detached) return;
       noteLiveTail(buf);
       buf.detached = true;
@@ -1004,8 +1070,10 @@ export const useBuffersStore = defineStore('buffers', {
       const buf = ensureBuffer(this, networkId, target);
       const token = nextHistoryToken();
       const wasDetached = buf.detached;
+      const wasPagedAway = buf.pagedAway;
       if (!wasDetached) noteLiveTail(buf);
       buf.detached = true;
+      buf.pagedAway = false;
       buf.pendingHistoryToken = token;
       buf.loadingHistory = true;
       const sent = socketSend({
@@ -1027,6 +1095,7 @@ export const useBuffersStore = defineStore('buffers', {
         buf.loadingHistory = false;
         buf.pendingHistoryToken = null;
         buf.detached = wasDetached;
+        buf.pagedAway = wasPagedAway;
         return null;
       }
       return token;
@@ -1224,6 +1293,7 @@ export const useBuffersStore = defineStore('buffers', {
       buf.hasMoreOlder = filtered.length > 0 ? evictedOlder || !!payload.hasMoreOlder : false;
       buf.hasMoreNewer = false;
       buf.detached = false;
+      buf.pagedAway = false;
       buf.liveDuringDetach = 0;
       buf.pendingHistoryToken = null;
       buf.loadingHistory = false;
@@ -1269,6 +1339,7 @@ export const useBuffersStore = defineStore('buffers', {
       const buf = this.buffers[bufferKey(networkId, target)];
       if (!buf || !buf.detached) return;
       buf.detached = false;
+      buf.pagedAway = false;
       buf.liveDuringDetach = 0;
       buf.pendingHistoryToken = null;
       buf.hasMoreNewer = false;
@@ -1701,6 +1772,11 @@ export const useBuffersStore = defineStore('buffers', {
       // exists, and let the ordinary scroll pager re-fetch on demand. Local
       // trim only — no refetch — so the multi-tab fan-out costs nothing.
       // Detached views ignore the clear filter entirely and keep their slice.
+      // One scrolled back past the ring does not, and a /clear hides all of it:
+      // what is left to show is the present.
+      if (!wasCleared && buf.clearedBeforeId > 0 && buf.pagedAway) {
+        this.reattachToLive(networkId, target);
+      }
       if (wasCleared && buf.clearedBeforeId === 0 && !buf.detached) {
         const KEEP = 200; // one standard backlog page (server's latest slice)
         if (buf.messages.length > KEEP) {

@@ -88,6 +88,7 @@ import {
   connected,
 } from './useSocket.js';
 import { useAuthStore } from '../stores/auth.js';
+import { useBuffersStore } from '../stores/buffers.js';
 
 const RouteView = defineComponent({
   setup() {
@@ -129,6 +130,28 @@ describe('reconnect on return to the page', () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
     resetPreviewToggleWiring();
+  });
+
+  it('keeps the place of a reader scrolled back past the ring, and not a jump', async () => {
+    const ws = await signedInSocket();
+    const buffers = useBuffersStore();
+    const slice = (target: string, pagedAway: boolean) => {
+      const b = buffers.ensure(1, target);
+      b.messages = [
+        { id: 5, networkId: 1, target, type: 'message', nick: 'a', text: 'x' },
+      ] as never;
+      b.detached = true;
+      b.hasMoreNewer = true;
+      b.pagedAway = pagedAway;
+      return b;
+    };
+    const paged = slice('#paged', true);
+    const jumped = slice('#jumped', false);
+    ws.accept();
+    expect(paged.messages).toHaveLength(1);
+    expect(paged.detached).toBe(true);
+    expect(jumped.messages).toHaveLength(0);
+    expect(jumped.detached).toBe(false);
   });
 
   it('a socket the OS killed in the background does not escalate the backoff', async () => {

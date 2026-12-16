@@ -145,4 +145,61 @@ describe('MessageList — the detached downward pager', () => {
       expect(el.scrollTop).toBe(300);
     });
   });
+
+  describe('scrolling back past the ring (#1711)', () => {
+    async function scrolledUp() {
+      const b = useBuffersStore().ensure(1, '#chan', 9);
+      b.messages = lines(201, 700) as never;
+      b.oldestId = 201;
+      b.joined = true;
+      b.hasMoreOlder = true;
+      b.lastReadId = 999;
+      useNetworksStore().activeKey = '1::#chan';
+      const w = (wrapper = mount(MessageList, { attachTo: document.body }));
+      await settle(w);
+      const el = w.find('.message-list').element as HTMLElement;
+      Object.defineProperty(el, 'scrollHeight', { get: () => 9000, configurable: true });
+      Object.defineProperty(el, 'clientHeight', { get: () => 500, configurable: true });
+      el.scrollTop = 10;
+      b.loadingHistory = false; // asked for while there was no layout
+      return { b, w, el };
+    }
+
+    it('drops the newest rows for an older page, not the page', async () => {
+      const { b, w } = await scrolledUp();
+      await w.find('.message-list').trigger('wheel', { deltaY: -10 });
+      useBuffersStore().prependHistory(1, '#chan', lines(101, 200) as never, true, undefined);
+      await settle(w);
+      expect(b.messages).toHaveLength(500);
+      expect(b.messages[0].id).toBe(101);
+      expect(b.detached).toBe(true);
+      useBuffersStore().pushLive(line(701) as never);
+      expect(b.messages[0].id).toBe(101);
+    });
+
+    it('leaves the tail to a reader who is at it', async () => {
+      const { b, w } = await scrolledUp();
+      useBuffersStore().prependHistory(1, '#chan', lines(101, 200) as never, true, undefined);
+      await settle(w);
+      expect(b.messages[b.messages.length - 1].id).toBe(700);
+      expect(b.detached).toBe(false);
+    });
+
+    it('keeps the rows near the top of the view when a live line lands', async () => {
+      const { b, w, el } = await scrolledUp();
+      await w.find('.message-list').trigger('wheel', { deltaY: -10 });
+      useBuffersStore().pushLive(line(701) as never);
+      expect(b.messages[0].id).toBe(201);
+      expect(b.detached).toBe(true);
+
+      // Further down there is room for the ring to turn.
+      b.detached = false;
+      b.pagedAway = false;
+      b.loadingHistory = false;
+      el.scrollTop = 5000;
+      useBuffersStore().pushLive(line(702) as never);
+      expect(b.messages[0].id).toBe(202);
+      expect(b.detached).toBe(false);
+    });
+  });
 });

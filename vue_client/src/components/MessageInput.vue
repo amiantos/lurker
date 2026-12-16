@@ -249,7 +249,7 @@ import {
 } from '../utils/settingsRegistry.js';
 import type { SettingOption } from '../../../shared/settingsRegistry.js';
 import { useConfigStore } from '../stores/config.js';
-import { bufferKey, useBuffersStore, type BufferMessage } from '../stores/buffers.js';
+import { bufferKey, ignoresClear, useBuffersStore, type BufferMessage } from '../stores/buffers.js';
 import { orderByTime } from '../lib/messageOrder.js';
 import { useReactionsStore } from '../stores/reactions.js';
 import { useRedactionsStore } from '../stores/redactions.js';
@@ -3453,7 +3453,7 @@ function lastShownLine(
 ): BufferMessage | undefined {
   const buf = buffers.findByTarget(networkId, target);
   if (!buf) return undefined;
-  const clearedBeforeId = buf.detached ? 0 : buf.clearedBeforeId || 0;
+  const clearedBeforeId = ignoresClear(buf) ? 0 : buf.clearedBeforeId || 0;
   const isDm = !isChannelTarget(target) && !target.startsWith(':server:');
   const messages = orderByTime(buf.messages);
   for (let i = messages.length - 1; i >= 0; i--) {
