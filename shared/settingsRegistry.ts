@@ -1975,6 +1975,16 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
       'value above the ceiling counts as it.',
   },
   {
+    key: 'uploads.prompt',
+    label: 'Ask before each upload',
+    category: 'uploads',
+    group: 'pipeline',
+    type: 'bool',
+    default: false,
+    description:
+      'Show available options before uploading a file. Leave off to use the uploader’s saved defaults.',
+  },
+  {
     key: 'uploads.paste.enabled',
     label: 'Upload pasted files',
     category: 'uploads',

@@ -3209,6 +3209,17 @@ async function submit() {
 
 async function prepareUpload(file?: File) {
   if (checkingUploader || longMessageModalOpen.value || uploads.current) return;
+  if (settings.effective('uploads.prompt') !== true) {
+    if (file) {
+      void uploads.upload(file).catch(() => {});
+    } else {
+      // The flood warning still needs consent before turning a draft into a file.
+      pendingUploader.value = undefined;
+      pendingFile.value = undefined;
+      longMessageModalOpen.value = true;
+    }
+    return;
+  }
   const key = networks.activeKey;
   checkingUploader = true;
   try {
