@@ -66,7 +66,7 @@ export const configSchema: ConfigField[] = [
   },
   {
     key: 'expiration',
-    label: 'File expiration',
+    label: 'Default file expiration',
     type: 'string',
     required: false,
     default: '',

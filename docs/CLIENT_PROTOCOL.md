@@ -1976,6 +1976,10 @@ the choice to Zipline. Send one advertised hostname as `linkDomain` with the
 file or at chunk completion to override it once. Only personal uploads accept
 an override. The upload endpoint and credentials stay the same.
 
+The web composer uses saved uploader defaults unless the user enables
+`uploads.prompt` in Settings → Uploads. The long-message warning still asks
+before uploading a draft as a text file.
+
 **File expiration.** An editable uploader returned by `GET /api/uploaders`
 may include `expirationOptions`, a list of `[value, label]` pairs such as
 `["7d", "7 days"]`. Send one advertised value as `expiration` with the file

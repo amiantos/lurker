@@ -13,6 +13,7 @@ import { useNetworksStore } from '../stores/networks.js';
 import { useBuffersStore } from '../stores/buffers.js';
 import { useRecentBuffersStore } from '../stores/recentBuffers.js';
 import { useAuthStore } from '../stores/auth.js';
+import { useSettingsStore } from '../stores/settings.js';
 import { useUploadsStore } from '../stores/uploads.js';
 import { useToastsStore } from '../stores/toasts.js';
 import { useAccountLimits } from '../composables/useAccountLimits.js';
@@ -113,6 +114,7 @@ describe('a composer held from uploading', () => {
 it('confirms an upload with provider-defined choices and resets one-off domain and expiration on the next paste', async () => {
   seed(true);
   const upload = vi.spyOn(useUploadsStore(), 'upload').mockResolvedValue(undefined as never);
+  useSettingsStore().values['uploads.prompt'] = true;
   const wrapper = await composer();
   for (const duration of ['7d', '']) {
     vi.mocked(api).mockResolvedValueOnce({
@@ -160,7 +162,52 @@ it('confirms an upload with provider-defined choices and resets one-off domain a
   }
 });
 
+describe('saved upload defaults', () => {
+  it('uses the saved defaults without fetching options for paste, drop and file selection', async () => {
+    seed(true);
+    expect(useSettingsStore().effective('uploads.prompt')).toBe(false);
+    const upload = vi.spyOn(useUploadsStore(), 'upload').mockResolvedValue(undefined as never);
+    const wrapper = await composer();
+    const el = wrapper.get('textarea').element;
+    vi.mocked(api).mockClear();
+    const file = png();
+    el.dispatchEvent(pasteEvent(file));
+    el.dispatchEvent(dropEvent(file));
+    const input = wrapper.get('input[type="file"]');
+    Object.defineProperty(input.element, 'files', { value: [file] });
+    await input.trigger('change');
+    await flush();
+    expect(api).not.toHaveBeenCalled();
+    expect(upload.mock.calls).toEqual([[file], [file], [file]]);
+    expect(document.querySelector('.expiry')).toBeNull();
+  });
+
+  it('still asks before uploading a long draft as text', async () => {
+    seed(true);
+    const upload = vi.spyOn(useUploadsStore(), 'uploadText').mockResolvedValue(undefined as never);
+    const wrapper = await composer();
+    const input = wrapper.get('textarea');
+    const draft = 'first\nsecond\nthird';
+    await input.setValue(draft);
+    vi.mocked(api).mockClear();
+    await input.trigger('keydown', { key: 'Enter' });
+    await flush();
+    expect(api).not.toHaveBeenCalled();
+    expect(upload).not.toHaveBeenCalled();
+    expect(document.querySelector('.expiry')).toBeNull();
+    const button = document.activeElement as HTMLButtonElement;
+    expect(button.textContent?.trim()).toBe('Upload as .txt');
+    button.click();
+    await flush();
+    expect(upload).toHaveBeenCalledExactlyOnceWith(draft, 'message.txt', {});
+  });
+});
+
 describe('upload confirmation', () => {
+  beforeEach(() => {
+    useSettingsStore().values['uploads.prompt'] = true;
+  });
+
   const uploader = {
     selectedId: 7,
     uploaders: [{ id: 7, label: 'Photos', editable: true, expirationOptions: [['1h', '1 hour']] }],
