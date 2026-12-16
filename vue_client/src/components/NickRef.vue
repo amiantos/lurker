@@ -41,9 +41,9 @@ const props = withDefaults(
     prefix?: readonly PrefixMode[] | null;
     // Pointer affordance for clickable nicks (#238). The click handler is
     // attached by the consumer and reaches the root span via Vue's attribute
-    // fallthrough — this prop only drives the cursor styling. Nicks open their
-    // menu on left-click/tap only; right-click is left to the browser so the
-    // text stays selectable for copy/paste (#426).
+    // fallthrough — this prop only drives the cursor styling. In the
+    // message list a right-click opens the same menu (#1710), unless text is
+    // selected: that is the browser's, for copying (#426).
     interactive?: boolean;
     // Whether this is the user's own nick, when the caller knows (a reply's
     // quote carries it). Otherwise guessed from the open buffer's network nick —

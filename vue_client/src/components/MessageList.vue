@@ -10,9 +10,12 @@
     :class="{ compact: compactMode, avatars: showAvatars, 'nick-max': nickColumnMax > 0 }"
     @scroll="onScroll"
     @wheel="onWheel"
+    @touchstart.passive="onTouchStart"
+    @touchmove.passive="onTouchMove"
     @pointermove.passive="onListPointer"
     @pointerleave="onListPointerLeave"
     @pointerdown.passive="onListPointerDown"
+    @contextmenu.capture="onListContextMenu"
     @focusin="onListFocusIn"
     @focusout="onListFocusOut"
   >
@@ -136,6 +139,7 @@
           :class="rowClass(row)"
           :data-msg-id="row.m?.id ?? null"
           @click="onMessageRowClick($event, row.m)"
+          @contextmenu="onMessageRowContextMenu($event, row.m)"
         >
           <template v-if="compactHead(row.m)">
             <!-- The author's avatar (#607), in the gutter every row reserves
@@ -519,7 +523,12 @@
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount, provide } from 'vue';
 import type { CSSProperties, ComponentPublicInstance, ComputedRef } from 'vue';
 import { useNetworksStore, type AwayState } from '../stores/networks.js';
-import { ignoresClear, useBuffersStore, type BufferMember } from '../stores/buffers.js';
+import {
+  ignoresClear,
+  MAX_PER_BUFFER,
+  useBuffersStore,
+  type BufferMember,
+} from '../stores/buffers.js';
 import { useSettingsStore } from '../stores/settings.js';
 import { useIgnoresStore } from '../stores/ignores.js';
 import { useReplyQuote } from '../composables/useReplyQuote.js';
@@ -1519,6 +1528,8 @@ let lastPointerType = '';
 let barPressed = false;
 function onListPointerDown(e: PointerEvent) {
   lastPointerType = e.pointerType;
+  // A right click, or the Mac's Control-click.
+  selectedAtPress = e.button === 2 || e.ctrlKey ? onSelection(e.clientX, e.clientY) : null;
   if (!(e.target as Element | null)?.closest?.('.row-actions')) return;
   barPressed = true;
   const done = () => {
@@ -1580,10 +1591,8 @@ function onListFocusOut(e: FocusEvent) {
 
 // Click/tap → message action menu (#392). The entry point whenever the hover
 // action bar isn't doing the job: always on touch (no hover), and on desktop
-// when the bar is toggled off — otherwise there'd be no way to reach the actions
-// there. When the bar IS on (desktop default), a left-click stays a plain text
-// click and the bar is the affordance. Right-click is always left to the
-// browser's native menu (desktop users expect that).
+// when the bar is toggled off. When the bar IS on (desktop default), a left-click
+// stays a plain text click. A right-click opens the same menu either way (below).
 function onMessageRowClick(e: MouseEvent, m: ChatMessage | undefined | null): void {
   if (barsOn.value && lastPointerType !== 'touch') return;
   if (!eligibleForActions(m)) return;
@@ -1607,9 +1616,81 @@ function onMessageRowClick(e: MouseEvent, m: ChatMessage | undefined | null): vo
   );
 }
 
+// Right-click → our menu (#1710): the nick's on a nick, the message's anywhere
+// else on its line. The browser keeps its own over selected text (copy, look
+// up), over a link or media (copy link, save image), and on touch, where a long
+// press is how text gets selected.
+//
+// ⚠ Selected when the button went down, not now: on a Mac the right click itself
+// selects the word under the pointer before `contextmenu` is sent, so asking
+// here would find a selection every time. And under the pointer, not anywhere:
+// the browser's menu over a link leaves the link selected, and every right-click
+// after it would be the browser's too. Null when no such press came first (the
+// keyboard's menu key).
+let selectedAtPress: boolean | null = null;
+// Set while a right-click opens a nick's menu: see onNickMenu.
+let nickRightClick = false;
+let browserMenu = false;
+function listSelection(): Selection | null {
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || !sel.rangeCount || !scroller.value) return null;
+  return sel.getRangeAt(0).intersectsNode(scroller.value) ? sel : null;
+}
+function onSelection(x: number, y: number): boolean {
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed) return false;
+  // The boxes are the text's own; this much more closes the gap between lines.
+  const gap = 3;
+  for (let i = 0; i < sel.rangeCount; i++) {
+    for (const box of sel.getRangeAt(i).getClientRects()) {
+      if (x < box.left || x > box.right) continue;
+      if (y >= box.top - gap && y <= box.bottom + gap) return true;
+    }
+  }
+  return false;
+}
+// Settles whose menu it is, ahead of the row's handler, and takes the nicks: one
+// place for every line that prints one, folded joins included.
+function onListContextMenu(e: MouseEvent): void {
+  const selected = selectedAtPress ?? listSelection() !== null;
+  selectedAtPress = null;
+  const at = e.target instanceof Element ? e.target : null;
+  const nick = at?.closest('.nick-ref.interactive, .msg-nick, .nick-avatar.interactive');
+  const touch = ((e as PointerEvent).pointerType || lastPointerType) === 'touch';
+  browserMenu = touch || selected || (!nick && !!at?.closest('a, img, video, audio'));
+  // Ours may still be up: a press on the line that opened it doesn't close it.
+  if (browserMenu) contextMenu.close();
+  if (browserMenu || !nick) return;
+  e.preventDefault();
+  e.stopPropagation();
+  listSelection()?.removeAllRanges();
+  // Its left-click menu, by way of its own click handler.
+  nickRightClick = true;
+  nick.dispatchEvent(
+    new MouseEvent('click', {
+      bubbles: true,
+      cancelable: true,
+      clientX: e.clientX,
+      clientY: e.clientY,
+    }),
+  );
+  nickRightClick = false;
+}
+function onMessageRowContextMenu(e: MouseEvent, m: ChatMessage | undefined | null): void {
+  if (browserMenu || !eligibleForActions(m)) return;
+  e.preventDefault();
+  // The word the click itself picked, which would stay lit behind the menu. A
+  // selection elsewhere goes too, as it does with any click off it.
+  listSelection()?.removeAllRanges();
+  selectedMessageId.value = m?.id ?? null;
+  // No trigger: a second right-click moves the menu instead of toggling it.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  messageActions.openMenu(m as any, actionContext, e.clientX, e.clientY);
+}
+
 // ─── Nick interactivity (#238) + mode-prefix glyph (#376) ──────────────────
-// Message-list nicks behave exactly like their nicklist entry: a tap (or
-// right-click / long-press) opens the shared member-action menu — Reply, Copy
+// Message-list nicks behave exactly like their nicklist entry: a tap or
+// right-click opens the shared member-action menu — Reply, Copy
 // Nickname, whois, DM, note, ignore, and op-gated kick/ban/op/voice.
 // The menu and ignore modal are owned here, mirroring MemberList's pattern.
 const memberActions = useMemberActions();
@@ -1696,7 +1777,8 @@ function onNickMenu(e: MouseEvent, nick: string | undefined, m?: ChatMessage): v
   if (!buffer.value) return;
   // Nicks open on left-click, so pass the clicked element as the trigger:
   // re-clicking the same name toggles its menu closed, like the kebab menus.
-  const trigger = (e.currentTarget as Element | null) ?? null;
+  // A right-click passes none, so a second one moves the menu (as in MemberList).
+  const trigger = nickRightClick ? null : ((e.currentTarget as Element | null) ?? null);
   // Relay virtual speaker (#277): the displayed author is the embedded speaker,
   // not a real IRC user, so the full member menu (DM, ignore, kick, ban) is
   // meaningless. Give it a trimmed menu aimed at the relayed nick instead.
@@ -2810,10 +2892,23 @@ function requestNewerHistory() {
   if (!sent) buffers.setLoadingHistory(buf.networkId, buf.target, false);
 }
 
+// The most rows to hold for a reader at the live tail. The ring alone can leave
+// them less than a screen where joins fold; but where nothing else goes by, all
+// of it is one line, and a full screen never comes.
+const MAX_AT_TAIL = MAX_PER_BUFFER + 1500;
+
+// Holding that many, the list doesn't ask for more by itself: the next live line
+// would drop the page again. A reader who scrolls up is not at the tail, and
+// gets it.
+function tailIsFull(): boolean {
+  const buf = buffer.value;
+  return !!buf && !buf.detached && stickToBottom.value && buf.messages.length >= MAX_AT_TAIL;
+}
+
 function maybeRequestHistory() {
   const el = scroller.value;
   if (!el) return;
-  if (el.scrollTop > 80) return;
+  if (el.scrollTop > 80 || tailIsFull()) return;
   requestMoreHistory();
 }
 
@@ -2848,7 +2943,7 @@ function maybeRequestNewer() {
 function ensureViewportFilled() {
   const el = scroller.value;
   if (!el) return;
-  if (el.scrollHeight > el.clientHeight) return;
+  if (el.scrollHeight > el.clientHeight || tailIsFull()) return;
   requestMoreHistory();
 }
 
@@ -2900,10 +2995,29 @@ function onScroll() {
 // scroll event firing, the watcher resumes on nextTick before onScroll has
 // run, and reads a stale stickToBottom=true — snapping the user back.
 function onWheel(e: WheelEvent) {
-  if (e.deltaY < 0) {
-    stickToBottom.value = false;
-    setStuckToBottom(false);
-  }
+  if (e.deltaY < 0) reachUp();
+}
+
+// The reader is going up: let go of the tail. With as many rows held as the tail
+// may have, the list has stopped asking for older ones (tailIsFull), and may be
+// too short for a scroll to ask, so this does.
+function reachUp() {
+  const el = scroller.value;
+  if (el && el.scrollTop <= 80 && tailIsFull()) requestMoreHistory();
+  stickToBottom.value = false;
+  setStuckToBottom(false);
+}
+
+// The same for a finger pulling down on such a list. Not for any other touch: in
+// a list too short to scroll, no scroll would put the reader back at the tail.
+let touchFromY: number | null = null;
+function onTouchStart(e: TouchEvent) {
+  touchFromY = e.touches?.[0]?.clientY ?? null;
+}
+function onTouchMove(e: TouchEvent) {
+  const y = e.touches?.[0]?.clientY;
+  if (y == null || touchFromY == null || y - touchFromY < 10) return;
+  if (tailIsFull() && buffer.value?.hasMoreOlder) reachUp();
 }
 
 function scrollToBottom() {
@@ -3032,8 +3146,11 @@ async function pinAnchorRow(el: HTMLElement, anchorId: number, useHeightFallback
 async function repinAfterPreviewGrowth(afterGrowth = false) {
   const el = scroller.value;
   if (!el) return;
-  if (afterGrowth && !stickToBottom.value) return;
-  if (stickToBottom.value) {
+  // The foot of a slice of history is not the live tail: more is on its way
+  // below it, and the growth may be down there.
+  const following = stickToBottom.value && !buffer.value?.detached;
+  if (afterGrowth && !following) return;
+  if (following) {
     // A reader at the live tail wants to follow the growth down, same as a live append.
     await nextTick();
     scrollToBottom();
@@ -3132,14 +3249,71 @@ function newestNearReader(el: HTMLElement): number | null {
   return newest || null;
 }
 
+// And the other way: the oldest row drawn from well above the screen down, so
+// the store can drop every row before it. A folded run goes or stays whole.
+function oldestNearReader(el: HTMLElement): number | null {
+  const edge = el.getBoundingClientRect().top - el.clientHeight * ROOM_SCREENS;
+  let node = el.firstElementChild;
+  if (!node || node.getBoundingClientRect().bottom >= edge) return null;
+  while (node && node.getBoundingClientRect().bottom < edge) node = node.nextElementSibling;
+  let oldest = Infinity;
+  for (; node; node = node.nextElementSibling) {
+    const { msgId, consFirstId } = (node as HTMLElement).dataset;
+    oldest = Math.min(oldest, Number(msgId ?? consFirstId) || Infinity);
+  }
+  return Number.isFinite(oldest) ? oldest : null;
+}
+
+// A newer page has landed and the reader is in place. Drop what is far above
+// them, then see whether they are still at the foot of the list: a page that
+// drew little or nothing leaves nowhere to scroll, and no scroll to ask again.
+async function settleNewerPage(el: HTMLElement) {
+  const buf = buffer.value;
+  if (!buf?.detached) return;
+  const keepFrom = oldestNearReader(el);
+  if (keepFrom != null) {
+    const key = networks.activeKey;
+    buffers.releaseOldest(buf.networkId, buf.target, keepFrom);
+    // Two: the rows watcher puts the scroll back after the first.
+    await nextTick();
+    await nextTick();
+    if (networks.activeKey !== key) return;
+  }
+  // Still at the foot, they go on following it: the page can be the last one,
+  // and what comes next is the present.
+  if (el.scrollHeight - el.scrollTop - el.clientHeight < 30) {
+    stickToBottom.value = true;
+    setStuckToBottom(true);
+  }
+  maybeRequestNewer();
+}
+
+// What the list on screen says can go, until it is drawn again: a netsplit's
+// worth of lines lands between two draws.
+let nearReader: { oldest: number | null } | null = null;
+
 // The store asks before the ring drops rows for a live line (lib/readerPlace).
-// One row a line is nothing to a reader with a couple of screens above them;
-// closer to the top than that, or with a whole page going, it is their place.
-const dropReaderPlace = setReaderPlace((key, evicting) => {
+// Rows well above the screen can go, for a reader at the live tail too: by count
+// alone the ring left them less than a screen where joins fold, the pager asked
+// for the rows back, and the next join dropped them again.
+const dropReaderPlace = setReaderPlace((key) => {
   const el = scroller.value;
-  if (!el || key !== networks.activeKey || stickToBottom.value) return 'fine';
+  if (!el || key !== networks.activeKey || !el.clientHeight) return 'fine';
+  if (!nearReader) {
+    nearReader = { oldest: oldestNearReader(el) };
+    void nextTick(() => (nearReader = null));
+  }
+  const held = buffer.value?.messages ?? [];
+  let keepFrom = nearReader.oldest ?? 0;
+  if (stickToBottom.value) {
+    // The line about to land counts too.
+    const over = held.length + 1 - MAX_AT_TAIL;
+    if (over > 0) keepFrom = Math.max(keepFrom, held[over].id ?? 0);
+  }
+  if (keepFrom > (held.find((m) => m.id != null)?.id ?? 0)) return keepFrom;
+  if (stickToBottom.value) return 'hold';
+  // Scrolled up, with their own place next to go.
   const room = el.clientHeight * ROOM_SCREENS;
-  if (evicting <= 1 && el.scrollTop >= room) return 'fine';
   return el.scrollHeight - el.scrollTop - el.clientHeight > room ? 'away' : 'hold';
 });
 onBeforeUnmount(dropReaderPlace);
@@ -3192,6 +3366,14 @@ watch(
       (lastChanged && oldTailPresent) ||
       (grew && !firstChanged) ||
       (lastChanged && oldLastId == null && newLen >= prevLen);
+    // A newer page has landed under a reader at the foot of a slice, so they are
+    // not at the foot any more, and no scroll says so. Left as pinned, a link
+    // preview landing in the page took them down past all of it. Not while the
+    // present is what is on its way (returnToPresent): that they do follow.
+    if (appended && buffer.value?.detached && buffer.value.pendingHistoryToken == null) {
+      stickToBottom.value = false;
+      setStuckToBottom(false);
+    }
     // Pure prepend: anchor by element ID so re-flow from changing column
     // widths or differing message heights doesn't drift the math. With the
     // loading notice gone from the template, the OLD DOM and NEW DOM share
@@ -3217,6 +3399,19 @@ watch(
       // shell already held.
       judgeUnread();
       ensureViewportFilled();
+      // A newer page that left the list short of a screen gave way to this one
+      // (one is asked for at a time), and nothing to scroll asks for it again.
+      if (buffer.value?.detached && el.scrollHeight <= el.clientHeight) maybeRequestNewer();
+      return;
+    }
+    // Not by the first row: a line fetched after the fact is drawn by its time
+    // (#1290), and can stay first while the rows after it go.
+    const dropped = firstChanged || newLen <= prevLen;
+    // The store let go of rows far above the reader (settleNewerPage). They are
+    // gone from above the screen and nothing else changed, so the list's own
+    // height will do where every row on screen is folded and none is an anchor.
+    if (!!buffer.value?.detached && newLen < prevLen && !lastChanged && oldLastId != null) {
+      await pinAnchorRow(el, topVisibleMessageId(el) ?? -1, true);
       return;
     }
     // Wholesale replace (fresh backlog from a re-snapshot): both ends shifted
@@ -3249,29 +3444,29 @@ watch(
     // where the pager fires again — all the way down to the live tail. Its
     // reader is pinned whatever stickToBottom says: the bottom of a slice is
     // not the live tail, and reaching it is what asks for the page.
-    if (appended && firstChanged && (isDetached || !stickToBottom.value) && newFirstId != null) {
-      // The traditional layout anchors on the row at the top of the view, not
-      // the new front one: a nick that widens the nick column (#1405) rewraps
-      // the lines between the two, and only the nearer row accounts for those.
-      // Unless that row is the one being evicted: then the new front row, as
-      // before. A pager page does the same in either layout: its new front row
-      // is often one that draws no row of its own (a folded join, a hidden
-      // line), and a miss there costs the whole page, not one row.
-      const top = compactMode.value && !isDetached ? null : topVisibleMessageId(el);
-      // A page evicts far more than one row, and a folded run can put the row
-      // at the top of the view hundreds of rows back, among them. So the
-      // anchor has to be a row that is both kept and drawn.
+    if (appended && dropped && (isDetached || !stickToBottom.value) && newFirstId != null) {
+      // On the row at the top of the view, not the new front one: a nick that
+      // widens the nick column (#1405) rewraps the lines between the two, and
+      // only the nearer row accounts for those. And the new front row is often
+      // one that draws no row of its own (a folded join, a hidden line), where
+      // a miss costs all that went: a page's worth, or the hundreds a live line
+      // can let go of at once.
+      const top = topVisibleMessageId(el);
+      // A folded run can put the row at the top of the view hundreds of rows
+      // back, among the ones that went. So the anchor has to be a row that is
+      // both kept and drawn.
       const held = (id: number | null | undefined): id is number =>
         id != null && stored.value.some((m) => m.id === id);
       const drawn = (id: number | null | undefined): id is number =>
         id != null && el.querySelector(`[data-msg-id="${id}"]`) != null;
       let anchorId = held(top) ? top : newFirstId;
-      if (isDetached && !drawn(anchorId)) {
+      if (!drawn(anchorId)) {
         anchorId = stored.value.find((m) => drawn(m.id))?.id ?? anchorId;
       }
       await pinAnchorRow(el, anchorId, false);
       if (!isDetached) maybeBumpNewBelow();
       ensureViewportFilled();
+      if (isDetached) void settleNewerPage(el);
       return;
     }
     // An append while scrolled up adds a row below the viewport, and usually
@@ -3279,12 +3474,13 @@ watch(
     // nick column (#1405), which rewraps the lines above the reader too, so
     // hold the row at the top of their view where it is. The modern layout
     // has no such column, and is left as it was.
-    if (appended && !firstChanged && !replaced && !stickToBottom.value && !compactMode.value) {
+    if (appended && !dropped && !replaced && !stickToBottom.value && !compactMode.value) {
       const anchorId = topVisibleMessageId(el);
       if (anchorId != null) await pinAnchorRow(el, anchorId, false);
       else await nextTick();
       if (!isDetached) maybeBumpNewBelow();
       ensureViewportFilled();
+      if (isDetached) void settleNewerPage(el);
       return;
     }
     await nextTick();
@@ -3331,6 +3527,7 @@ watch(
     }
     judgeUnread();
     ensureViewportFilled();
+    if (appended && isDetached) void settleNewerPage(el);
   },
 );
 
@@ -3444,6 +3641,7 @@ watch(compactMode, async () => {
 // Watching the token (rather than wiring a callback) keeps the composable
 // stateless and avoids leaking refs to MessageList's DOM out of the component.
 watch(scrollToBottomToken, async () => {
+  lastHold++; // a jump still centring its line lets go of it
   await nextTick();
   stickToBottom.value = true;
   setStuckToBottom(true);
@@ -3681,10 +3879,7 @@ function scrollByPage(direction: number) {
   const el = scroller.value;
   if (!el) return;
   const delta = Math.max(el.clientHeight - 40, 80) * (direction < 0 ? -1 : 1);
-  if (direction < 0) {
-    stickToBottom.value = false;
-    setStuckToBottom(false);
-  }
+  if (direction < 0) reachUp();
   el.scrollBy({ top: delta, behavior: 'smooth' });
 }
 
@@ -3740,6 +3935,8 @@ function holdCentred(el: HTMLElement, still: () => boolean, find: () => HTMLElem
   // cache every frame of the hold pays an attribute-selector scan over the
   // whole slice even when nothing is drifting (the common case).
   let node: HTMLElement | null = find();
+  // The list's height when it last had no more room to centre in.
+  let stuckAt = -1;
   const tick = () => {
     // el.isConnected: the scroller can be unmounted mid-hold (buffer switch,
     // screen change) — stop instead of measuring detached rects to deadline.
@@ -3750,15 +3947,19 @@ function holdCentred(el: HTMLElement, still: () => boolean, find: () => HTMLElem
       const box = el.getBoundingClientRect();
       const drift = rect.top + rect.height / 2 - (box.top + box.height / 2);
       if (Math.abs(drift) > SCROLL_DRIFT_PX) {
-        // Give up once the scroller stops moving. A target within half a
-        // viewport of either end of the slice can never BE centred — scrollTop
-        // clamps — so the drift check stays true forever and this would force a
+        // Don't push once the scroller stops moving. A target within half a
+        // viewport of either end of the slice can't BE centred — scrollTop
+        // clamps — so the drift check stays true and this would force a
         // style+layout pass every frame for the full hold, on exactly the large
         // slices that motivated it. Jumping to the oldest or newest message in
-        // a buffer hits this every time.
-        const before = el.scrollTop;
-        node.scrollIntoView({ block: 'center', behavior: 'auto' });
-        if (el.scrollTop === before) return finish();
+        // a buffer hits this every time. Until the list changes height: on a
+        // tall screen a slice of folded joins is short, the pages that fill it
+        // come in above the target, and left alone it slid to the foot.
+        if (el.scrollHeight !== stuckAt) {
+          const before = el.scrollTop;
+          node.scrollIntoView({ block: 'center', behavior: 'auto' });
+          stuckAt = el.scrollTop === before ? el.scrollHeight : -1;
+        }
       }
     }
     if (performance.now() < until) requestAnimationFrame(tick);
@@ -3905,8 +4106,8 @@ watch(
    nothing here hides or reveals it. Desktop only: a device with no hover
    draws none. Where there is no bar (touch, or toggled off on desktop with
    look.message.hover_actions), the same actions are reached by
-   clicking/tapping a message — see onMessageRowClick; right-click stays the
-   native browser menu. */
+   clicking/tapping a message — see onMessageRowClick. A right-click opens them
+   with or without the bar (onMessageRowContextMenu). */
 .row-actions {
   position: absolute;
   /* Sit the bar fully above the row, then nudge down a few px so its bottom

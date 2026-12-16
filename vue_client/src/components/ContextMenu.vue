@@ -109,9 +109,10 @@ const positionStyle = computed(() => ({
   top: `${clamped.value.y}px`,
 }));
 
+// The coords too: a right-click on the line whose menu is already up moves it.
 watch(
-  () => state.open,
-  async (isOpen) => {
+  () => [state.open, state.x, state.y] as const,
+  async ([isOpen]) => {
     if (!isOpen) return;
     clamped.value = { x: state.x, y: state.y };
     await nextTick();

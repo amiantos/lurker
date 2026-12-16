@@ -1367,7 +1367,7 @@ describe('renderable-counted history paging', () => {
     expect(buf.hasMoreOlder).toBe(true);
   });
 
-  it('re-arms the upward pager when appendHistory evicts off the old edge', () => {
+  it('re-arms the upward pager when rows are let go off the old edge', () => {
     const store = useBuffersStore();
     vi.mocked(socketSend).mockReturnValue(true);
     store.reattachToLive(1, '#a');
@@ -1388,10 +1388,14 @@ describe('renderable-counted history paging', () => {
     const buf = store.byKey('1::#a')!;
     expect(buf.hasMoreOlder).toBe(false); // nothing evicted yet
 
+    store.detachForJump(1, '#a');
     store.appendHistory(1, '#a', [row(501), row(502)], false, undefined);
+    expect(buf.hasMoreOlder).toBe(false); // nor by the page itself
 
+    store.releaseOldest(1, '#a', 400);
     expect(buf.messages).toHaveLength(500);
     expect(buf.messages[0].id).toBe(3);
+    expect(buf.oldestId).toBe(3);
     expect(buf.hasMoreOlder).toBe(true);
   });
 });
@@ -1422,14 +1426,12 @@ describe('oversized history pages vs the in-memory ring', () => {
     return store.byKey('1::#a')!;
   };
 
-  it('keeps the reader’s context when an append page dwarfs the ring', () => {
-    // A renderable-counted `after` page can be thousands of rows. Merged
-    // wholesale it would evict every row held, MessageList would read both ends
-    // changing as a wholesale replace, and a detached reader's scroll position
-    // would point at content that no longer exists.
+  it('takes a newer page whole, and drops only rows the list can spare', () => {
+    // A renderable-counted `after` page can be thousands of rows, and where they
+    // fold it is the rows on screen that a count would evict.
     const store = useBuffersStore();
     const buf = seed(store, 500);
-
+    store.detachForJump(1, '#a');
     store.appendHistory(
       1,
       '#a',
@@ -1437,14 +1439,27 @@ describe('oversized history pages vs the in-memory ring', () => {
       false,
       undefined,
     );
+    expect(buf.messages).toHaveLength(2500);
+    expect(buf.newestId).toBe(2500);
+    expect(buf.hasMoreNewer).toBe(false);
 
+    store.releaseOldest(1, '#a', 300);
+    expect(buf.messages[0].id).toBe(300);
+    expect(buf.messages).toHaveLength(2201);
+
+    // Never below the ring, and not for a row that is not held.
+    store.releaseOldest(1, '#a', 2400);
     expect(buf.messages).toHaveLength(500);
-    // The previous tail survived, which is what tells the scroll watcher this
-    // was an append and not a re-snapshot.
-    expect(buf.messages.some((m) => m.id === 500)).toBe(true);
-    // Contiguous, and the page we didn't take is still fetchable.
-    expect(buf.messages.at(-1)!.id).toBe(750);
-    expect(buf.hasMoreNewer).toBe(true);
+    store.releaseOldest(1, '#a', 9999);
+    expect(buf.messages).toHaveLength(500);
+  });
+
+  it('leaves the old edge at the live tail to the ring', () => {
+    const store = useBuffersStore();
+    const buf = seed(store, 500);
+    store.prependHistory(1, '#a', [row(0.5)] as never, true, undefined);
+    store.releaseOldest(1, '#a', 400);
+    expect(buf.messages).toHaveLength(501);
   });
 
   it('takes the adjacent end of an oversized prepend page and stays contiguous', () => {
@@ -1588,6 +1603,50 @@ describe('oversized history pages vs the in-memory ring', () => {
       expect(store.pushLive(row(501))).toBe('shown');
       expect(buf.messages).toHaveLength(501);
       expect(buf.detached).toBe(false);
+    });
+
+    it('drops rows for a live line only up to the one that has to stay', () => {
+      const store = useBuffersStore();
+      const buf = seed(store, 500);
+      drop = setReaderPlace(() => 3);
+      for (let id = 501; id <= 510; id++) expect(store.pushLive(row(id))).toBe('shown');
+      expect(buf.messages[0].id).toBe(3);
+      expect(buf.oldestId).toBe(3);
+      expect(buf.messages).toHaveLength(508);
+      expect(buf.hasMoreOlder).toBe(true);
+      // And back to the ring once there is room above.
+      drop = setReaderPlace(() => 400);
+      store.pushLive(row(511));
+      expect(buf.messages).toHaveLength(500);
+    });
+
+    it('asks the list about the rows a reconnect brings, too', () => {
+      const store = useBuffersStore();
+      const buf = seed(store, 500);
+      drop = setReaderPlace(() => 'hold');
+      for (let id = 501; id <= 1200; id++) store.pushLive(row(id));
+      buf.hasMoreOlder = false; // all there is
+      const gap = (id: number) =>
+        store.replaceBacklog(1, '#a', [row(id)] as never, undefined, undefined, undefined);
+      gap(1201);
+      expect(buf.messages).toHaveLength(1201);
+      expect(buf.hasMoreOlder).toBe(false);
+      drop = setReaderPlace(() => 'fine');
+      gap(1202);
+      expect(buf.messages).toHaveLength(500);
+      expect(buf.hasMoreOlder).toBe(true);
+    });
+
+    it("pages from the oldest row with an id, not past a command's output", () => {
+      const store = useBuffersStore();
+      const buf = seed(store, 500);
+      drop = setReaderPlace(() => 'hold');
+      store.pushLive({ ...row(0), id: undefined } as never);
+      for (let id = 501; id <= 998; id++) store.pushLive(row(id));
+      drop = setReaderPlace(() => 'fine');
+      store.pushLive(row(999));
+      expect(buf.messages[0].id).toBeUndefined();
+      expect(buf.oldestId).toBe(501);
     });
 
     const pagedAway = (store: ReturnType<typeof useBuffersStore>) => {
