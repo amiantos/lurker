@@ -15,6 +15,7 @@
     @pointermove.passive="onListPointer"
     @pointerleave="onListPointerLeave"
     @pointerdown.passive="onListPointerDown"
+    @contextmenu.capture="onListContextMenu"
     @focusin="onListFocusIn"
     @focusout="onListFocusOut"
   >
@@ -138,6 +139,7 @@
           :class="rowClass(row)"
           :data-msg-id="row.m?.id ?? null"
           @click="onMessageRowClick($event, row.m)"
+          @contextmenu="onMessageRowContextMenu($event, row.m)"
         >
           <template v-if="compactHead(row.m)">
             <!-- The author's avatar (#607), in the gutter every row reserves
@@ -1526,6 +1528,8 @@ let lastPointerType = '';
 let barPressed = false;
 function onListPointerDown(e: PointerEvent) {
   lastPointerType = e.pointerType;
+  // A right click, or the Mac's Control-click.
+  selectedAtPress = e.button === 2 || e.ctrlKey ? onSelection(e.clientX, e.clientY) : null;
   if (!(e.target as Element | null)?.closest?.('.row-actions')) return;
   barPressed = true;
   const done = () => {
@@ -1587,10 +1591,8 @@ function onListFocusOut(e: FocusEvent) {
 
 // Click/tap → message action menu (#392). The entry point whenever the hover
 // action bar isn't doing the job: always on touch (no hover), and on desktop
-// when the bar is toggled off — otherwise there'd be no way to reach the actions
-// there. When the bar IS on (desktop default), a left-click stays a plain text
-// click and the bar is the affordance. Right-click is always left to the
-// browser's native menu (desktop users expect that).
+// when the bar is toggled off. When the bar IS on (desktop default), a left-click
+// stays a plain text click. A right-click opens the same menu either way (below).
 function onMessageRowClick(e: MouseEvent, m: ChatMessage | undefined | null): void {
   if (barsOn.value && lastPointerType !== 'touch') return;
   if (!eligibleForActions(m)) return;
@@ -1614,9 +1616,81 @@ function onMessageRowClick(e: MouseEvent, m: ChatMessage | undefined | null): vo
   );
 }
 
+// Right-click → our menu (#1710): the nick's on a nick, the message's anywhere
+// else on its line. The browser keeps its own over selected text (copy, look
+// up), over a link or media (copy link, save image), and on touch, where a long
+// press is how text gets selected.
+//
+// ⚠ Selected when the button went down, not now: on a Mac the right click itself
+// selects the word under the pointer before `contextmenu` is sent, so asking
+// here would find a selection every time. And under the pointer, not anywhere:
+// the browser's menu over a link leaves the link selected, and every right-click
+// after it would be the browser's too. Null when no such press came first (the
+// keyboard's menu key).
+let selectedAtPress: boolean | null = null;
+// Set while a right-click opens a nick's menu: see onNickMenu.
+let nickRightClick = false;
+let browserMenu = false;
+function listSelection(): Selection | null {
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || !sel.rangeCount || !scroller.value) return null;
+  return sel.getRangeAt(0).intersectsNode(scroller.value) ? sel : null;
+}
+function onSelection(x: number, y: number): boolean {
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed) return false;
+  // The boxes are the text's own; this much more closes the gap between lines.
+  const gap = 3;
+  for (let i = 0; i < sel.rangeCount; i++) {
+    for (const box of sel.getRangeAt(i).getClientRects()) {
+      if (x < box.left || x > box.right) continue;
+      if (y >= box.top - gap && y <= box.bottom + gap) return true;
+    }
+  }
+  return false;
+}
+// Settles whose menu it is, ahead of the row's handler, and takes the nicks: one
+// place for every line that prints one, folded joins included.
+function onListContextMenu(e: MouseEvent): void {
+  const selected = selectedAtPress ?? listSelection() !== null;
+  selectedAtPress = null;
+  const at = e.target instanceof Element ? e.target : null;
+  const nick = at?.closest('.nick-ref.interactive, .msg-nick, .nick-avatar.interactive');
+  const touch = ((e as PointerEvent).pointerType || lastPointerType) === 'touch';
+  browserMenu = touch || selected || (!nick && !!at?.closest('a, img, video, audio'));
+  // Ours may still be up: a press on the line that opened it doesn't close it.
+  if (browserMenu) contextMenu.close();
+  if (browserMenu || !nick) return;
+  e.preventDefault();
+  e.stopPropagation();
+  listSelection()?.removeAllRanges();
+  // Its left-click menu, by way of its own click handler.
+  nickRightClick = true;
+  nick.dispatchEvent(
+    new MouseEvent('click', {
+      bubbles: true,
+      cancelable: true,
+      clientX: e.clientX,
+      clientY: e.clientY,
+    }),
+  );
+  nickRightClick = false;
+}
+function onMessageRowContextMenu(e: MouseEvent, m: ChatMessage | undefined | null): void {
+  if (browserMenu || !eligibleForActions(m)) return;
+  e.preventDefault();
+  // The word the click itself picked, which would stay lit behind the menu. A
+  // selection elsewhere goes too, as it does with any click off it.
+  listSelection()?.removeAllRanges();
+  selectedMessageId.value = m?.id ?? null;
+  // No trigger: a second right-click moves the menu instead of toggling it.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  messageActions.openMenu(m as any, actionContext, e.clientX, e.clientY);
+}
+
 // ─── Nick interactivity (#238) + mode-prefix glyph (#376) ──────────────────
-// Message-list nicks behave exactly like their nicklist entry: a tap (or
-// right-click / long-press) opens the shared member-action menu — Reply, Copy
+// Message-list nicks behave exactly like their nicklist entry: a tap or
+// right-click opens the shared member-action menu — Reply, Copy
 // Nickname, whois, DM, note, ignore, and op-gated kick/ban/op/voice.
 // The menu and ignore modal are owned here, mirroring MemberList's pattern.
 const memberActions = useMemberActions();
@@ -1703,7 +1777,8 @@ function onNickMenu(e: MouseEvent, nick: string | undefined, m?: ChatMessage): v
   if (!buffer.value) return;
   // Nicks open on left-click, so pass the clicked element as the trigger:
   // re-clicking the same name toggles its menu closed, like the kebab menus.
-  const trigger = (e.currentTarget as Element | null) ?? null;
+  // A right-click passes none, so a second one moves the menu (as in MemberList).
+  const trigger = nickRightClick ? null : ((e.currentTarget as Element | null) ?? null);
   // Relay virtual speaker (#277): the displayed author is the embedded speaker,
   // not a real IRC user, so the full member menu (DM, ignore, kick, ban) is
   // meaningless. Give it a trimmed menu aimed at the relayed nick instead.
@@ -4031,8 +4106,8 @@ watch(
    nothing here hides or reveals it. Desktop only: a device with no hover
    draws none. Where there is no bar (touch, or toggled off on desktop with
    look.message.hover_actions), the same actions are reached by
-   clicking/tapping a message — see onMessageRowClick; right-click stays the
-   native browser menu. */
+   clicking/tapping a message — see onMessageRowClick. A right-click opens them
+   with or without the bar (onMessageRowContextMenu). */
 .row-actions {
   position: absolute;
   /* Sit the bar fully above the row, then nudge down a few px so its bottom
