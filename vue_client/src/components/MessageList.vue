@@ -3132,6 +3132,39 @@ function newestNearReader(el: HTMLElement): number | null {
   return newest || null;
 }
 
+// And the other way: the oldest row drawn from well above the screen down, so
+// the store can drop every row before it. A folded run goes or stays whole.
+function oldestNearReader(el: HTMLElement): number | null {
+  const edge = el.getBoundingClientRect().top - el.clientHeight * ROOM_SCREENS;
+  let node = el.firstElementChild;
+  if (!node || node.getBoundingClientRect().bottom >= edge) return null;
+  while (node && node.getBoundingClientRect().bottom < edge) node = node.nextElementSibling;
+  let oldest = Infinity;
+  for (; node; node = node.nextElementSibling) {
+    const { msgId, consFirstId } = (node as HTMLElement).dataset;
+    oldest = Math.min(oldest, Number(msgId ?? consFirstId) || Infinity);
+  }
+  return Number.isFinite(oldest) ? oldest : null;
+}
+
+// A newer page has landed and the reader is in place. Drop what is far above
+// them, then see whether they are still at the foot of the list: a page that
+// drew little or nothing leaves nowhere to scroll, and no scroll to ask again.
+async function settleNewerPage(el: HTMLElement) {
+  const buf = buffer.value;
+  if (!buf?.detached) return;
+  const keepFrom = oldestNearReader(el);
+  if (keepFrom != null) {
+    const key = networks.activeKey;
+    buffers.releaseOldest(buf.networkId, buf.target, keepFrom);
+    // Two: the rows watcher puts the scroll back after the first.
+    await nextTick();
+    await nextTick();
+    if (networks.activeKey !== key) return;
+  }
+  maybeRequestNewer();
+}
+
 // The store asks before the ring drops rows for a live line (lib/readerPlace).
 // One row a line is nothing to a reader with a couple of screens above them;
 // closer to the top than that, or with a whole page going, it is their place.
@@ -3219,6 +3252,13 @@ watch(
       ensureViewportFilled();
       return;
     }
+    // The store let go of rows far above the reader (settleNewerPage). They are
+    // gone from above the screen and nothing else changed, so the list's own
+    // height will do where every row on screen is folded and none is an anchor.
+    if (!!buffer.value?.detached && firstChanged && !lastChanged && !grew && oldLastId != null) {
+      await pinAnchorRow(el, topVisibleMessageId(el) ?? -1, true);
+      return;
+    }
     // Wholesale replace (fresh backlog from a re-snapshot): both ends shifted
     // and the previous tail is gone — distinct from a cap-evicting append,
     // which shifts both ends but keeps the tail (see `appended` above).
@@ -3272,6 +3312,7 @@ watch(
       await pinAnchorRow(el, anchorId, false);
       if (!isDetached) maybeBumpNewBelow();
       ensureViewportFilled();
+      if (isDetached) void settleNewerPage(el);
       return;
     }
     // An append while scrolled up adds a row below the viewport, and usually
@@ -3285,6 +3326,7 @@ watch(
       else await nextTick();
       if (!isDetached) maybeBumpNewBelow();
       ensureViewportFilled();
+      if (isDetached) void settleNewerPage(el);
       return;
     }
     await nextTick();
@@ -3331,6 +3373,7 @@ watch(
     }
     judgeUnread();
     ensureViewportFilled();
+    if (appended && isDetached) void settleNewerPage(el);
   },
 );
 
