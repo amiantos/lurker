@@ -1658,6 +1658,8 @@ function onListContextMenu(e: MouseEvent): void {
   const nick = at?.closest('.nick-ref.interactive, .msg-nick, .nick-avatar.interactive');
   const touch = ((e as PointerEvent).pointerType || lastPointerType) === 'touch';
   browserMenu = touch || selected || (!nick && !!at?.closest('a, img, video, audio'));
+  // Ours may still be up: a press on the line that opened it doesn't close it.
+  if (browserMenu) contextMenu.close();
   if (browserMenu || !nick) return;
   e.preventDefault();
   e.stopPropagation();

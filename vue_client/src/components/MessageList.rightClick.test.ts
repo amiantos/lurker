@@ -202,6 +202,16 @@ describe('MessageList: right-click', () => {
     expect(menu.state.open).toBe(false);
   });
 
+  it('puts away a menu the same line had open before the browser shows its own', async () => {
+    useSettingsStore().values['look.message.hover_actions'] = false;
+    await settle();
+    body(2).dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 10, clientY: 10 }));
+    await settle();
+    expect(menu.state.open).toBe(true);
+    expect(await rightClick(row(2).querySelector('a')!)).toBe(true);
+    expect(menu.state.open).toBe(false);
+  });
+
   it('leaves images to the browser', async () => {
     const img = document.createElement('img');
     body(1).appendChild(img);
