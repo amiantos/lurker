@@ -513,3 +513,13 @@ describe('an opened run (#1430)', () => {
     expect(asked).toBe(0);
   });
 });
+
+it('gives a run its lowest and highest id, whatever order time puts them in', () => {
+  const messages = [
+    ev('join', 'a', { id: 90 }),
+    ev('join', 'b', { id: 3 }),
+    ev('part', 'c', { id: 4 }),
+  ];
+  const row = onlyRow(messages);
+  expect([row.firstId, row.lastId]).toEqual([3, 90]);
+});

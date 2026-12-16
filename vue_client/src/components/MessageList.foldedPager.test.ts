@@ -171,6 +171,20 @@ describe('MessageList — scrolling down through folded joins', () => {
     expect(useScrollState().stuckToBottom.value).toBe(true);
   });
 
+  it('goes on to newer lines when the older ones do not fill the screen', async () => {
+    const { b, w, el } = await atFoot(0.5, 0); // 500 rows, half a screen
+    b.hasMoreNewer = true;
+    useBuffersStore().appendHistory(1, '#chan', lines(701, 702) as never, true, undefined);
+    await settle(w);
+    // Short of a screen, the older page is asked for first.
+    expect(newer()).toHaveLength(0);
+    expect(b.loadingHistory).toBe(true);
+    useBuffersStore().prependHistory(1, '#chan', lines(199, 200) as never, false, undefined);
+    await settle(w);
+    expect(el.scrollHeight).toBeLessThan(500);
+    expect(newer()).toHaveLength(1);
+  });
+
   it('asks again when a page leaves the reader at the foot of the list', async () => {
     const { w } = await atFoot(1, 0);
     // Two more rows, two more pixels: nowhere to scroll, so no scroll event.

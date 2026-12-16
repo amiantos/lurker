@@ -3324,6 +3324,9 @@ watch(
       // shell already held.
       judgeUnread();
       ensureViewportFilled();
+      // A newer page that left the list short of a screen gave way to this one
+      // (one is asked for at a time), and nothing to scroll asks for it again.
+      if (buffer.value?.detached && el.scrollHeight <= el.clientHeight) maybeRequestNewer();
       return;
     }
     // Not by the first row: a line fetched after the fact is drawn by its time

@@ -144,8 +144,10 @@ export interface ConsolidationRow {
   groups: ConsolidationGroup[];
   eventCount: number;
   time: string;
-  firstId: number | string | null;
-  lastId: number | string | null;
+  /** The lowest and highest id in the run, not the ends of it: rows are in order
+   *  of time, and a line fetched after the fact has a high id and an old time. */
+  firstId: number | null;
+  lastId: number | null;
   key: string;
   /** The rows the summary stands for, in order: what a reader expands it into. */
   rows: readonly MessageStreamRow[];
@@ -533,13 +535,14 @@ export function consolidateRows<R extends MessageStreamRow>(
       return;
     }
     const expanded = !!options.isExpanded?.(run);
+    const ids = events.map((e) => Number(e.id)).filter((id) => id > 0);
     out.push({
       consolidation: true,
       groups,
       eventCount: events.length,
       time: events[events.length - 1].time,
-      firstId: events[0].id ?? null,
-      lastId: events[events.length - 1].id ?? null,
+      firstId: ids.length ? ids.reduce((a, b) => Math.min(a, b)) : null,
+      lastId: ids.length ? ids.reduce((a, b) => Math.max(a, b)) : null,
       key: `cons:${run[0].key}-${run[run.length - 1].key}`,
       rows: run,
       ...(expanded ? { expanded } : {}),
