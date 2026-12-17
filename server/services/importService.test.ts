@@ -450,6 +450,23 @@ describe('importFromZipBuffer — roundtrip', () => {
     expect(tz).toBeUndefined();
   });
 
+  it('leaves a converted network disconnected until the user connects it', async () => {
+    const { alice } = seedAlice();
+    const entries = await unzipToMap(await exportToBuffer(alice.id, { includeMessages: false }));
+    const manifest = JSON.parse(entries.get('manifest.json')!.toString());
+    entries.set(
+      'manifest.json',
+      Buffer.from(JSON.stringify({ ...manifest, generator: 'lurker-import' })),
+    );
+    const fresh = createUser(`fresh_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
+    await importFromZipBuffer(fresh.id, await zipFromMap(entries));
+    expect(
+      db
+        .prepare('SELECT autoconnect, user_disconnected FROM networks WHERE user_id = ?')
+        .all(fresh.id),
+    ).toEqual([{ autoconnect: 1, user_disconnected: 1 }]);
+  });
+
   describe('settings an account already has', () => {
     // What lurker-import writes: no settings of its own, or the one it needs.
     const convertedArchive = (settings: object[], messages = '') =>
@@ -488,6 +505,51 @@ describe('importFromZipBuffer — roundtrip', () => {
       expect(stored(user.id)).toEqual({
         'look.message.layout': 'modern',
         'data.retention.event_hours': 0,
+      });
+    });
+
+    it('keep the theme they point at, under a converted archive that has none', async () => {
+      const { default: themesService } = await import('./themesService.js');
+      const user = newcomer();
+      const made = themesService.create(user.id, {
+        name: 'Mine',
+        values: { 'look.color.bg': '#101010' },
+      });
+      if (!made.ok) throw new Error('no theme');
+      setUserSetting(user.id, 'look.theme.active', String(made.theme.id));
+      const themes = () =>
+        db.prepare('SELECT id FROM user_themes WHERE user_id = ?').all(user.id) as unknown[];
+
+      await expect(
+        importFromZipBuffer(user.id, await convertedArchive([], 'not json\n')),
+      ).rejects.toMatchObject({ code: 'bad_messages' });
+      expect(themes()).toEqual([{ id: made.theme.id }]);
+      await importFromZipBuffer(user.id, await convertedArchive([]));
+      expect(themes()).toEqual([{ id: made.theme.id }]);
+      expect(stored(user.id)['look.theme.active']).toBe(String(made.theme.id));
+    });
+
+    it('do not come back pointing at a theme a failed import deleted', async () => {
+      const { default: themesService } = await import('./themesService.js');
+      const user = newcomer();
+      const made = themesService.create(user.id, {
+        name: 'Mine',
+        values: { 'look.color.bg': '#101010' },
+      });
+      if (!made.ok) throw new Error('no theme');
+      setUserSetting(user.id, 'look.theme.active', String(made.theme.id));
+      // Lurker's own export, so it replaces everything.
+      const own = new Map([
+        ['manifest.json', Buffer.from(JSON.stringify({ export_format_version: 2 }))],
+        ['data.json', Buffer.from('{}')],
+        ['messages.ndjson', Buffer.from('not json\n')],
+      ]);
+      await expect(importFromZipBuffer(user.id, await zipFromMap(own))).rejects.toMatchObject({
+        code: 'bad_messages',
+      });
+      expect(stored(user.id)).toEqual({
+        'look.message.layout': 'modern',
+        'data.retention.event_hours': 24,
       });
     });
 

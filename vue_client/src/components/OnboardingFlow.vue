@@ -60,6 +60,7 @@
         v-if="step === 'pick' || (step === 'setup' && solePick)"
         type="button"
         class="import-link"
+        :disabled="loading"
         @click="openImport"
       >
         Coming from another client?
@@ -87,15 +88,12 @@
       <p class="import-help">
         <strong>From another client:</strong>
         <a :href="CONVERTER_URL" target="_blank" rel="noopener">lurker-import</a> makes the file.
+        Its networks stay disconnected until you connect them, so you can quit the old client first.
       </p>
       <p class="import-help">
         <strong>From another Lurker:</strong> export it there, under Settings &gt; data.
       </p>
       <ArchiveImport v-model:importing="importing" :limits="importLimits" />
-      <p class="import-help">
-        Your networks stay disconnected until you connect them, so you can quit the old client
-        first.
-      </p>
     </div>
 
     <form v-else class="modal-form" @submit.prevent="submit">
@@ -367,7 +365,7 @@ async function openImport(): Promise<void> {
   try {
     importLimits.value = await api('/api/exports/preview');
   } catch {
-    // Only the early "too large" is lost; the server still says so.
+    // ArchiveImport asks again before it sends anything.
   }
 }
 

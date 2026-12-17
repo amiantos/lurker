@@ -27,7 +27,7 @@
         <span>{{ file.name }}</span>
         <span class="note">({{ formatBytes(file.size) }})</span>
       </div>
-      <div class="actions">
+      <div v-if="!notice" class="actions">
         <button
           type="button"
           class="btn-primary"
@@ -51,7 +51,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { apiMultipart } from '../api.js';
+import { api, apiMultipart } from '../api.js';
 import { resetSession } from '../composables/useSessionReset.js';
 import { uploadInChunks } from '../lib/chunkedUpload.js';
 import { formatBytes } from '../utils/formatBytes.js';
@@ -132,9 +132,13 @@ async function onImport(): Promise<void> {
     const onProgress = (p: number) => {
       progress.value = p;
     };
-    const chunk = props.limits?.uploadChunkBytes;
+    // Asked for again if they never came: sent blind, a large archive would go
+    // whole into whatever proxy limit it should have been chunked under.
+    const limits = props.limits ?? (await api<ImportLimits>('/api/exports/preview'));
     let result;
-    if (chunk && archive.size > chunk) {
+    // In chunks whatever the size: that way notices a dead connection, and waits
+    // out an import longer than the proxy's patience.
+    if (limits.uploadChunkBytes) {
       result = await uploadInChunks(archive, {
         purpose: 'import',
         filename: archive.name,
@@ -151,15 +155,16 @@ async function onImport(): Promise<void> {
       `${(counts.messages || 0).toLocaleString()} message(s)`,
     ].join(', ');
     notice.value = `Imported ${summary}. Reloading…`;
-    // Wipe stores so the post-reset bootstrap rehydrates from the server.
-    resetSession();
+    // `importing` stays true: this account is done here until the reload. The
+    // stores are wiped at the last moment, since that closes the first-run flow
+    // and this notice with it.
     setTimeout(() => {
+      resetSession();
       router.replace('/');
       window.location.reload();
     }, 800);
   } catch (e: any) {
     error.value = e.message || 'import failed';
-  } finally {
     importing.value = false;
   }
 }

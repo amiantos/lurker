@@ -7,19 +7,22 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import OnboardingFlow from './OnboardingFlow.vue';
 import ArchiveImport from './ArchiveImport.vue';
+import { useNetworksStore } from '../stores/networks.js';
 import { useSettingsStore } from '../stores/settings.js';
 import { resetOnboarding, useOnboarding } from '../composables/useOnboarding.js';
 
-const { api, apiMultipart, resetSession } = vi.hoisted(() => ({
+const { api, apiMultipart, resetSession, uploadInChunks } = vi.hoisted(() => ({
   api: vi.fn<() => Promise<unknown>>(),
   apiMultipart: vi.fn<(url: string) => Promise<unknown>>(),
   resetSession: vi.fn<() => void>(),
+  uploadInChunks: vi.fn<(file: File) => Promise<unknown>>(),
 }));
 vi.mock('../api.js', async (original) => ({
   ...(await original<typeof import('../api.js')>()),
   api,
   apiMultipart,
 }));
+vi.mock('../lib/chunkedUpload.js', () => ({ uploadInChunks }));
 vi.mock('../composables/useSessionReset.js', () => ({ resetSession }));
 vi.mock('vue-router', () => ({ useRouter: () => ({ replace: () => {} }) }));
 
@@ -102,7 +105,34 @@ describe('OnboardingFlow — importing', () => {
     answer({ counts: { networks: 2, messages: 1234 } });
     await flushPromises();
     expect(importer().text()).toContain('Imported 2 network(s), 1,234 message(s)');
+    // Resetting closes the flow, so not while the notice is up.
+    expect(resetSession).not.toHaveBeenCalled();
+    expect(importer().find('.btn-primary').exists()).toBe(false);
+    vi.spyOn(window.location, 'reload').mockImplementation(() => {});
+    vi.advanceTimersByTime(800);
     expect(resetSession).toHaveBeenCalledOnce();
+  });
+
+  it('asks for the limits again before sending, and sends in chunks', async () => {
+    api.mockRejectedValueOnce(new Error('offline'));
+    api.mockResolvedValue({ uploadChunkBytes: 1000 });
+    uploadInChunks.mockRejectedValue(new Error('stop here'));
+    mountFlow();
+    await link().trigger('click');
+    await flushPromises();
+    await chooseFile();
+    await importer().find('.btn-primary').trigger('click');
+    await flushPromises();
+    expect(uploadInChunks).toHaveBeenCalledOnce();
+    expect(apiMultipart).not.toHaveBeenCalled();
+  });
+
+  it('is not offered while a connect is on its way', async () => {
+    useNetworksStore().create = (() => new Promise(() => {})) as never;
+    mountFlow(true);
+    await flushPromises();
+    await wrapper.find('form').trigger('submit');
+    expect(link().attributes('disabled')).toBeDefined();
   });
 
   it('says why an import failed, and can be closed again', async () => {

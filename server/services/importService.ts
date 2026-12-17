@@ -841,8 +841,9 @@ async function streamMessagesInBatches(
 // input_history/highlight_rule_networks, and user_bookmarks via messages); the
 // remaining tables are user-scoped roots that only cascade on user deletion, so
 // we clear them explicitly. Must cover every importable user-scoped root in
-// EXPORT_TABLES.
-function resetImportedData(userId: number): void {
+// EXPORT_TABLES. `replaces` says which of those the import wrote over: the rest
+// are the account's own, and stay.
+function resetImportedData(userId: number, replaces: (table: string) => boolean): void {
   // The buffers import folds through the casemapping cache mid-transaction,
   // and the rollback that lands us here reverts sqlite_sequence — so the
   // rolled-back network ids (cached with the rolled-back mappings) are
@@ -853,16 +854,30 @@ function resetImportedData(userId: number): void {
   invalidateCasemappingCache();
   const wipe = db.transaction(() => {
     db.prepare('DELETE FROM networks WHERE user_id = ?').run(userId);
-    db.prepare('DELETE FROM highlight_rules WHERE user_id = ?').run(userId);
-    db.prepare('DELETE FROM user_aliases WHERE user_id = ?').run(userId);
+    if (replaces('highlight_rules')) {
+      db.prepare('DELETE FROM highlight_rules WHERE user_id = ?').run(userId);
+    }
+    if (replaces('user_aliases')) {
+      db.prepare('DELETE FROM user_aliases WHERE user_id = ?').run(userId);
+    }
     db.prepare('DELETE FROM user_settings WHERE user_id = ?').run(userId);
-    db.prepare('DELETE FROM user_themes WHERE user_id = ?').run(userId);
+    if (replaces('user_themes')) {
+      db.prepare('DELETE FROM user_themes WHERE user_id = ?').run(userId);
+    }
     // Categories outlive their buffers (an empty one is kept), and their
     // names are unique: one left here would fail the retry's insert.
-    db.prepare('DELETE FROM buffer_categories WHERE user_id = ?').run(userId);
-    db.prepare('DELETE FROM sidebar_sections WHERE user_id = ?').run(userId);
-    db.prepare('DELETE FROM avatar_sets WHERE user_id = ?').run(userId);
-    db.prepare('DELETE FROM upload_history WHERE user_id = ?').run(userId);
+    if (replaces('buffer_categories')) {
+      db.prepare('DELETE FROM buffer_categories WHERE user_id = ?').run(userId);
+    }
+    if (replaces('sidebar_sections')) {
+      db.prepare('DELETE FROM sidebar_sections WHERE user_id = ?').run(userId);
+    }
+    if (replaces('avatar_sets')) {
+      db.prepare('DELETE FROM avatar_sets WHERE user_id = ?').run(userId);
+    }
+    if (replaces('upload_history')) {
+      db.prepare('DELETE FROM upload_history WHERE user_id = ?').run(userId);
+    }
     db.prepare('DELETE FROM network_away_state WHERE user_id = ?').run(userId);
     // Network-scoped buffers cascade with networks above, but an app-scoped row
     // (network_id NULL — the reserved system/server kinds) only cascades on
@@ -873,11 +888,53 @@ function resetImportedData(userId: number): void {
     // delete, so without this a failed-then-retried import would leave the user
     // with two copies of every personal uploader. Scoped to 'user' — the
     // instance's own rows are not this user's to wipe.
-    db.prepare("DELETE FROM uploader_config WHERE scope = 'user' AND owner_user_id = ?").run(
-      userId,
-    );
+    if (replaces('uploader_config')) {
+      db.prepare("DELETE FROM uploader_config WHERE scope = 'user' AND owner_user_id = ?").run(
+        userId,
+      );
+    }
   });
   wipe();
+}
+
+interface StoredSetting {
+  key: string;
+  value: string;
+  updated_at: string;
+}
+
+// Settings an account had before an import, written back. One that points at a
+// theme, avatar set or uploader the import deleted is left out: it would name
+// nothing, or whichever row gets that id next.
+function putBackSettings(userId: number, rows: StoredSetting[]): void {
+  const has = (sql: string, ...args: unknown[]) => db.prepare(sql).get(...args) !== undefined;
+  const dangles = (row: StoredSetting): boolean => {
+    let value: unknown;
+    try {
+      value = JSON.parse(row.value);
+    } catch {
+      return false;
+    }
+    const id = String(value);
+    if (THEME_POINTER_KEYS.includes(row.key)) {
+      if (isBuiltinThemeId(id)) return false;
+      return !has('SELECT 1 FROM user_themes WHERE id = ? AND user_id = ?', id, userId);
+    }
+    if (row.key === AVATAR_SET_POINTER_KEY) {
+      if (isBuiltinAvatarSetId(currentAvatarSetId(id))) return false;
+      return !has('SELECT 1 FROM avatar_sets WHERE id = ? AND user_id = ?', id, userId);
+    }
+    if (row.key === 'uploads.uploader_id') {
+      return !has('SELECT 1 FROM uploader_config WHERE id = ?', id);
+    }
+    return false;
+  };
+  const insert = db.prepare(
+    'INSERT INTO user_settings (user_id, key, value, updated_at) VALUES (?, ?, ?, ?)',
+  );
+  for (const row of rows) {
+    if (!dangles(row)) insert.run(userId, row.key, row.value, row.updated_at);
+  }
 }
 
 export interface ImportResult {
@@ -1009,10 +1066,12 @@ export async function importFromZipFile(
     let thumbnailsAttached = 0;
 
     // A converted archive (lurker-import: another client's history) names what
-    // made it, and Lurker's own export doesn't. It knows nothing of the settings
-    // it lacks, so it replaces only the ones it holds: the first-run flow asks
-    // how chat should look before it offers the import.
+    // made it, and Lurker's own export doesn't. It says nothing about the
+    // settings, themes or aliases it lacks, so the account keeps those: the
+    // first-run flow asks how chat should look before it offers the import.
     const converted = typeof manifest.generator === 'string';
+    const replaces = (table: string): boolean =>
+      !converted || (Array.isArray(data[table]) && data[table].length > 0);
     const archivedKeys = new Set(
       (Array.isArray(data.user_settings) ? data.user_settings : []).map((row) =>
         typeof row?.key === 'string' ? currentSettingKey(row.key) : null,
@@ -1020,13 +1079,7 @@ export async function importFromZipFile(
     );
     const settingsBefore = db
       .prepare('SELECT key, value, updated_at FROM user_settings WHERE user_id = ?')
-      .all(targetUserId) as Array<{ key: string; value: string; updated_at: string }>;
-    const putBack = (rows: typeof settingsBefore): void => {
-      const stmt = db.prepare(
-        'INSERT INTO user_settings (user_id, key, value, updated_at) VALUES (?, ?, ?, ?)',
-      );
-      for (const row of rows) stmt.run(targetUserId, row.key, row.value, row.updated_at);
-    };
+      .all(targetUserId) as StoredSetting[];
 
     const avatarSetIds = new Map<unknown, unknown>();
     try {
@@ -1036,7 +1089,9 @@ export async function importFromZipFile(
       // A then misses and falls back to the bundled set. The wipe runs first,
       // so a retried import can't collide on the NOCASE UNIQUE name. Inside
       // the try: a failure after the first set is rolled back with the rest.
-      db.prepare('DELETE FROM avatar_sets WHERE user_id = ?').run(targetUserId);
+      if (replaces('avatar_sets')) {
+        db.prepare('DELETE FROM avatar_sets WHERE user_id = ?').run(targetUserId);
+      }
       for (const row of (data.avatar_sets ?? []) as Array<Record<string, unknown>>) {
         if (!row || typeof row !== 'object') continue;
         const oldId = Number(row.id);
@@ -1069,15 +1124,28 @@ export async function importFromZipFile(
         // account can still hold themes whose names would collide with the
         // archive's on the NOCASE UNIQUE constraint (or silently merge).
         db.prepare('DELETE FROM user_settings WHERE user_id = ?').run(targetUserId);
-        if (converted) putBack(settingsBefore.filter((row) => !archivedKeys.has(row.key)));
-        db.prepare('DELETE FROM user_themes WHERE user_id = ?').run(targetUserId);
+        if (replaces('user_themes')) {
+          db.prepare('DELETE FROM user_themes WHERE user_id = ?').run(targetUserId);
+        }
         // And aliases (#276), for the same reason: a name in both would fail
         // the primary key, and one in neither would merge.
-        db.prepare('DELETE FROM user_aliases WHERE user_id = ?').run(targetUserId);
+        if (replaces('user_aliases')) {
+          db.prepare('DELETE FROM user_aliases WHERE user_id = ?').run(targetUserId);
+        }
         // And custom categories (#1531): their names are unique too.
-        db.prepare('DELETE FROM buffer_categories WHERE user_id = ?').run(targetUserId);
-        db.prepare('DELETE FROM sidebar_sections WHERE user_id = ?').run(targetUserId);
+        if (replaces('buffer_categories')) {
+          db.prepare('DELETE FROM buffer_categories WHERE user_id = ?').run(targetUserId);
+        }
+        if (replaces('sidebar_sections')) {
+          db.prepare('DELETE FROM sidebar_sections WHERE user_id = ?').run(targetUserId);
+        }
         // avatar_sets were wiped and re-ingested just above, outside this tx.
+        if (converted) {
+          putBackSettings(
+            targetUserId,
+            settingsBefore.filter((row) => !archivedKeys.has(row.key)),
+          );
+        }
         for (const table of IMPORT_ORDER) {
           const def = EXPORT_TABLES[table as keyof typeof EXPORT_TABLES] as
             | ExportTableDefFull
@@ -1161,6 +1229,15 @@ export async function importFromZipFile(
         // Phase A).
         convertLegacyBuffers(data, idMaps, counts, targetUserId);
 
+        // A converted network waits for the user to connect it: the client it came
+        // from is often still connected, as the same nick, and a restart here
+        // would otherwise bring it up beside that one.
+        if (converted) {
+          db.prepare('UPDATE networks SET user_disconnected = 1 WHERE user_id = ?').run(
+            targetUserId,
+          );
+        }
+
         // An archive taken before #666 carries a live `chat.smart_filter` row,
         // which the boot migration has already retired everywhere else — so
         // importing one reintroduces a key nothing reads, and the user's smart
@@ -1175,10 +1252,9 @@ export async function importFromZipFile(
         );
       })();
     } catch (err) {
-      resetImportedData(targetUserId);
-      // The account is as empty as it was, not emptier: the retry starts with the
-      // settings it had.
-      putBack(settingsBefore);
+      resetImportedData(targetUserId, replaces);
+      // The retry starts with the settings the account had.
+      putBackSettings(targetUserId, settingsBefore);
       if (err instanceof ImportError) throw err;
       throw new ImportError('insert_failed', `import failed: ${(err as Error).message}`);
     }
