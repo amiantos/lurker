@@ -459,12 +459,23 @@ describe('importFromZipBuffer — roundtrip', () => {
       Buffer.from(JSON.stringify({ ...manifest, generator: 'lurker-import' })),
     );
     const fresh = createUser(`fresh_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
-    await importFromZipBuffer(fresh.id, await zipFromMap(entries));
+    // Another tab adds a network while the import is between batches.
+    const line = JSON.stringify({ id: 1, network_id: -1, target: '#x' });
+    entries.set('messages.ndjson', Buffer.from(`${line}\n`.repeat(1001)));
+    const importing = importFromZipBuffer(fresh.id, await zipFromMap(entries));
+    const imported = () =>
+      db.prepare('SELECT 1 FROM networks WHERE user_id = ?').get(fresh.id) !== undefined;
+    while (!imported()) await new Promise((resolve) => setImmediate(resolve));
+    createNetwork(fresh.id, { name: 'own', host: 'irc.own.example', nick: 'me' });
+    await importing;
     expect(
       db
-        .prepare('SELECT autoconnect, user_disconnected FROM networks WHERE user_id = ?')
+        .prepare('SELECT name, autoconnect, user_disconnected FROM networks WHERE user_id = ?')
         .all(fresh.id),
-    ).toEqual([{ autoconnect: 1, user_disconnected: 1 }]);
+    ).toEqual([
+      { name: 'libera', autoconnect: 1, user_disconnected: 1 },
+      { name: 'own', autoconnect: 1, user_disconnected: 0 },
+    ]);
   });
 
   describe('settings an account already has', () => {

@@ -1232,10 +1232,10 @@ export async function importFromZipFile(
         // A converted network waits for the user to connect it: the client it came
         // from is often still connected, as the same nick, and a restart here
         // would otherwise bring it up beside that one.
+        // By id: another tab may have added a network of its own meanwhile.
         if (converted) {
-          db.prepare('UPDATE networks SET user_disconnected = 1 WHERE user_id = ?').run(
-            targetUserId,
-          );
+          const hold = db.prepare('UPDATE networks SET user_disconnected = 1 WHERE id = ?');
+          for (const id of idMaps.networks?.values() ?? []) hold.run(id);
         }
 
         // An archive taken before #666 carries a live `chat.smart_filter` row,
