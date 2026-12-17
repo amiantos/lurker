@@ -450,6 +450,59 @@ describe('importFromZipBuffer — roundtrip', () => {
     expect(tz).toBeUndefined();
   });
 
+  describe('settings an account already has', () => {
+    // What lurker-import writes: no settings of its own, or the one it needs.
+    const convertedArchive = (settings: object[], messages = '') =>
+      zipFromMap(
+        new Map([
+          [
+            'manifest.json',
+            Buffer.from(JSON.stringify({ export_format_version: 2, generator: 'lurker-import' })),
+          ],
+          ['data.json', Buffer.from(JSON.stringify({ user_settings: settings }))],
+          ['messages.ndjson', Buffer.from(messages)],
+        ]),
+      );
+    const stored = (userId: number) =>
+      Object.fromEntries(
+        (
+          db
+            .prepare('SELECT key, value FROM user_settings WHERE user_id = ?')
+            .all(userId) as Array<{
+            key: string;
+            value: string;
+          }>
+        ).map((row) => [row.key, JSON.parse(row.value)]),
+      );
+    function newcomer(): User {
+      const user = createUser(`new_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
+      setUserSetting(user.id, 'look.message.layout', 'modern');
+      setUserSetting(user.id, 'data.retention.event_hours', 24);
+      return user;
+    }
+
+    it('stay under a converted archive, but for the ones it holds', async () => {
+      const user = newcomer();
+      const row = { user_id: 1, key: 'data.retention.event_hours', value: '0', updated_at: 'x' };
+      await importFromZipBuffer(user.id, await convertedArchive([row]));
+      expect(stored(user.id)).toEqual({
+        'look.message.layout': 'modern',
+        'data.retention.event_hours': 0,
+      });
+    });
+
+    it('come back when an import fails partway', async () => {
+      const user = newcomer();
+      await expect(
+        importFromZipBuffer(user.id, await convertedArchive([], 'not json\n')),
+      ).rejects.toMatchObject({ code: 'bad_messages' });
+      expect(stored(user.id)).toEqual({
+        'look.message.layout': 'modern',
+        'data.retention.event_hours': 24,
+      });
+    });
+  });
+
   it('imports pre-toggle archives that omit networks.trusted_certificates', async () => {
     const { alice } = seedAlice();
     const buf = await exportToBuffer(alice.id, { includeMessages: false });

@@ -1008,6 +1008,26 @@ export async function importFromZipFile(
     const idMaps: Record<string, Map<unknown, unknown>> = {};
     let thumbnailsAttached = 0;
 
+    // A converted archive (lurker-import: another client's history) names what
+    // made it, and Lurker's own export doesn't. It knows nothing of the settings
+    // it lacks, so it replaces only the ones it holds: the first-run flow asks
+    // how chat should look before it offers the import.
+    const converted = typeof manifest.generator === 'string';
+    const archivedKeys = new Set(
+      (Array.isArray(data.user_settings) ? data.user_settings : []).map((row) =>
+        typeof row?.key === 'string' ? currentSettingKey(row.key) : null,
+      ),
+    );
+    const settingsBefore = db
+      .prepare('SELECT key, value, updated_at FROM user_settings WHERE user_id = ?')
+      .all(targetUserId) as Array<{ key: string; value: string; updated_at: string }>;
+    const putBack = (rows: typeof settingsBefore): void => {
+      const stmt = db.prepare(
+        'INSERT INTO user_settings (user_id, key, value, updated_at) VALUES (?, ?, ?, ?)',
+      );
+      for (const row of rows) stmt.run(targetUserId, row.key, row.value, row.updated_at);
+    };
+
     const avatarSetIds = new Map<unknown, unknown>();
     try {
       // ---- avatar sets (#607): through the service, ahead of Phase A, since
@@ -1043,11 +1063,13 @@ export async function importFromZipFile(
       // ---- Phase A: data.json tables that don't depend on messages (one tx). ----
       db.transaction(() => {
         // Fresh accounts usually have an auto-synced system.timezone row; wipe
-        // before insert — import replaces, doesn't merge. Same for saved
+        // before insert — import replaces, doesn't merge (but see `converted`).
+        // Same for saved
         // themes: accountIsEmpty only checks networks, so a zero-network
         // account can still hold themes whose names would collide with the
         // archive's on the NOCASE UNIQUE constraint (or silently merge).
         db.prepare('DELETE FROM user_settings WHERE user_id = ?').run(targetUserId);
+        if (converted) putBack(settingsBefore.filter((row) => !archivedKeys.has(row.key)));
         db.prepare('DELETE FROM user_themes WHERE user_id = ?').run(targetUserId);
         // And aliases (#276), for the same reason: a name in both would fail
         // the primary key, and one in neither would merge.
@@ -1154,6 +1176,9 @@ export async function importFromZipFile(
       })();
     } catch (err) {
       resetImportedData(targetUserId);
+      // The account is as empty as it was, not emptier: the retry starts with the
+      // settings it had.
+      putBack(settingsBefore);
       if (err instanceof ImportError) throw err;
       throw new ImportError('insert_failed', `import failed: ${(err as Error).message}`);
     }
