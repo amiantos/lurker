@@ -30,6 +30,9 @@ export interface ConfigField {
 }
 
 export interface DriverCapabilities {
+  // A personal uploader may override its saved config.expiration with one
+  // advertised value for a single upload. Omit for fixed retention.
+  expirationOptions?: [value: string, label: string][];
   // true → the driver returns a public URL on another origin (x0/catbox/hoarder/
   // s3). false → WE serve the bytes (local) and the route builds the URL.
   storesRemotely: boolean;

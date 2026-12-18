@@ -37,7 +37,10 @@ beforeAll(async () => {
 
   user = createUser('uploaders-alice');
   intruder = createUser('uploaders-mallory');
-  app = createTestApp({ '/api/uploaders': router });
+  app = createTestApp({
+    '/api/uploaders': router,
+    '/api/uploads': (await import('./uploads.js')).default,
+  });
   agent = await createAuthedAgent(app, user.id);
   intruderAgent = await createAuthedAgent(app, intruder.id);
 });
@@ -183,6 +186,23 @@ describe('POST /api/uploaders', () => {
 });
 
 describe('PATCH /api/uploaders/:id', () => {
+  it('sets and clears Zipline expiration without replacing the token', async () => {
+    const created = await agent.post('/api/uploaders').send({
+      driver: 'zipline',
+      values: { url: 'https://z.example', token: 'stored', expiration: '7d' },
+    });
+    expect(created.status).toBe(201);
+    expect(created.body.config.expiration).toBe('7d');
+    expect(created.body.expirationOptions).toContainEqual(['7d', '7 days']);
+    const path = `/api/uploaders/${created.body.id}`;
+    const invalid = await agent.patch(path).send({ values: { expiration: '0d' } });
+    expect(invalid.status).toBe(400);
+    const cleared = await agent.patch(path).send({ values: { expiration: '' } });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.config.expiration).toBe('');
+    expect(cleared.body.secretsSet.token).toBe(true);
+  });
+
   it('caps a long label without splitting an emoji (#1038)', async () => {
     const created = await createCatbox();
     const res = await agent
@@ -279,4 +299,59 @@ describe('DELETE /api/uploaders/:id', () => {
     expect((await intruderAgent.delete(`/api/uploaders/${created.id}`)).status).toBe(404);
     expect(getUploaderConfig(created.id)).not.toBeNull();
   });
+});
+
+it('overrides a personal Zipline expiration for one file only', async () => {
+  const { createServer } = await import('node:http');
+  const seen: unknown[] = [];
+  const endpoint = createServer((req, res) => {
+    seen.push(req.headers['x-zipline-deletes-at']);
+    req.resume();
+    res.end(JSON.stringify({ files: [{ url: 'https://example.test/u/file.txt' }] }));
+  });
+  await new Promise<void>((resolve) => endpoint.listen(0, '127.0.0.1', resolve));
+  try {
+    const address = endpoint.address();
+    if (!address || typeof address === 'string') throw new Error('Missing port');
+    const created = await agent.post('/api/uploaders').send({
+      driver: 'zipline',
+      label: 'Test Zipline',
+      values: { url: 'http://127.0.0.1:' + address.port, token: 'dummy', expiration: '24h' },
+    });
+    expect(created.status).toBe(201);
+    for (const value of ['invalid', '8d', '7d', null]) {
+      const request = agent.post('/api/uploads').field('uploaderId', String(created.body.id));
+      if (value) request.field('expiration', value);
+      const result = await request.attach('image', Buffer.from('test'), {
+        filename: 'note.txt',
+        contentType: 'text/plain',
+      });
+      expect(result.status).toBe(value && value !== '7d' ? 400 : 200);
+    }
+    expect(seen).toEqual(['7d', '24h']);
+  } finally {
+    endpoint.close();
+  }
+});
+
+it('withholds expiration choices and rejects overrides for a shared uploader', async () => {
+  const { createUploaderConfig } = await import('../db/uploaderConfig.js');
+  const id = createUploaderConfig({
+    scope: 'instance',
+    driver: 'zipline',
+    offeredToUsers: true,
+    enabled: true,
+    values: { url: 'http://127.0.0.1:1', token: 'dummy', expiration: '24h' },
+  });
+  const list = await agent.get('/api/uploaders');
+  const shared = list.body.uploaders.find((u: { id: number }) => u.id === id);
+  expect(shared.editable).toBe(false);
+  expect(shared.expirationOptions).toBeUndefined();
+  const result = await agent
+    .post('/api/uploads')
+    .field('uploaderId', String(id))
+    .field('expiration', '7d')
+    .attach('image', Buffer.from('test'), { filename: 'note.txt', contentType: 'text/plain' });
+  expect(result.status).toBe(400);
+  expect(result.body.error).toContain('does not allow expiration overrides');
 });

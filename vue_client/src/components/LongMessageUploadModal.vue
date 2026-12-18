@@ -5,14 +5,18 @@
 
 <template>
   <AppModal
-    word="flood"
+    :word="fileName ? 'upload' : 'flood'"
     :title="
-      multiline ? `message will send as ${chunks} messages` : `message will flood ${chunks} lines`
+      fileName
+        ? 'Upload file'
+        : multiline
+          ? `message will send as ${chunks} messages`
+          : `message will flood ${chunks} lines`
     "
     size="md"
     @close="$emit('cancel')"
   >
-    <p class="desc">
+    <p v-if="!fileName" class="desc">
       <template v-if="multiline">
         This will send as {{ chunks }} separate messages. Upload it as a <code>.txt</code> file
         instead?
@@ -22,7 +26,25 @@
         instead?
       </template>
     </p>
-    <pre class="preview">{{ content }}</pre>
+    <pre class="preview">{{ fileName || content }}</pre>
+    <p v-if="uploaderLabel" class="desc">Upload to {{ uploaderLabel }}</p>
+    <label v-if="expirationOptions?.length" class="expiry">
+      Delete after
+      <select v-model="choice" :disabled="uploading" @change="primaryBtn?.focus()">
+        <option value="">
+          {{
+            expiration
+              ? 'Default (' +
+                (expirationOptions.find(([value]) => value === expiration)?.[1] ?? expiration) +
+                ')'
+              : 'Uploader default'
+          }}
+        </option>
+        <option v-for="[value, label] in expirationOptions" :key="value" :value="value">
+          {{ label }}
+        </option>
+      </select>
+    </label>
     <footer class="modal-footer">
       <button type="button" class="btn-secondary" @click="$emit('cancel')">Cancel</button>
       <button
@@ -30,9 +52,9 @@
         type="button"
         class="btn-primary"
         :disabled="uploading"
-        @click="$emit('confirm')"
+        @click="$emit('confirm', choice || undefined)"
       >
-        {{ uploading ? 'Uploading…' : 'Upload as .txt' }}
+        {{ uploading ? 'Uploading…' : fileName ? 'Upload' : 'Upload as .txt' }}
       </button>
     </footer>
   </AppModal>
@@ -44,6 +66,10 @@ import AppModal from './AppModal.vue';
 
 withDefaults(
   defineProps<{
+    fileName?: string;
+    uploaderLabel?: string;
+    expirationOptions?: [value: string, label: string][];
+    expiration?: string;
     content: string;
     chunks: number;
     multiline?: boolean;
@@ -55,7 +81,9 @@ withDefaults(
   },
 );
 
-defineEmits<{ confirm: []; cancel: [] }>();
+defineEmits<{ confirm: [expiration?: string]; cancel: [] }>();
+
+const choice = ref('');
 
 const primaryBtn = ref<HTMLButtonElement | null>(null);
 
@@ -67,6 +95,21 @@ onMounted(() => {
 </script>
 
 <style scoped>
+.expiry {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+  margin-bottom: var(--space-6);
+}
+.expiry select {
+  background: var(--bg-soft);
+  color: inherit;
+  font: inherit;
+  border: 1px solid var(--border);
+  padding: var(--space-2);
+  max-width: 100%;
+}
 .desc {
   margin: 0 0 var(--space-6);
   color: var(--fg-muted);
