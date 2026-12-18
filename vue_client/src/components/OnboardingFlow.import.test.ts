@@ -28,7 +28,7 @@ vi.mock('vue-router', () => ({ useRouter: () => ({ replace: () => {} }) }));
 
 let wrapper: VueWrapper;
 
-// Past the look question, where the first thing shown is the picker.
+// Past the look question, where the first thing shown is the two ways in.
 function mountFlow(solePick = false) {
   useSettingsStore().values = { 'onboarding.look_answered': true } as never;
   useOnboarding().isOpen.value = true;
@@ -47,7 +47,8 @@ function mountFlow(solePick = false) {
   });
 }
 
-const link = () => wrapper.find('.import-link');
+const link = () => wrapper.find('[data-start="import"]');
+const connect = () => wrapper.find('[data-start="connect"]');
 const importer = () => wrapper.findComponent(ArchiveImport);
 
 async function chooseFile(size = 10) {
@@ -70,22 +71,25 @@ describe('OnboardingFlow — importing', () => {
     vi.useRealTimers();
   });
 
-  it('is offered beside the networks, and goes back to them', async () => {
+  it('offers both ways in, and each comes back to the choice', async () => {
     mountFlow();
+    expect(wrapper.find('h2').text()).toBe('getting started');
     await link().trigger('click');
     expect(importer().exists()).toBe(true);
-    expect(link().exists()).toBe(false);
     await wrapper.find('.back-link').trigger('click');
+    await connect().trigger('click');
     expect(wrapper.find('.network-picker-stub').exists()).toBe(true);
+    await wrapper.find('.sub-link').trigger('click');
+    expect(link().exists()).toBe(true);
   });
 
-  it('is offered where the picker chose the only network, and goes back there', async () => {
+  it('comes back to the choice from the only network, where the picker has nothing else', async () => {
     mountFlow(true);
+    await connect().trigger('click');
     await flushPromises();
     expect(wrapper.find('h2').text()).toBe('connect to Home');
-    await link().trigger('click');
     await wrapper.find('.back-link').trigger('click');
-    expect(wrapper.find('h2').text()).toBe('connect to Home');
+    expect(link().exists()).toBe(true);
   });
 
   it('sends the file, and stays open until it is answered', async () => {
@@ -127,12 +131,13 @@ describe('OnboardingFlow — importing', () => {
     expect(apiMultipart).not.toHaveBeenCalled();
   });
 
-  it('is not offered while a connect is on its way', async () => {
+  it('cannot be reached while a connect is on its way', async () => {
     useNetworksStore().create = (() => new Promise(() => {})) as never;
     mountFlow(true);
+    await connect().trigger('click');
     await flushPromises();
     await wrapper.find('form').trigger('submit');
-    expect(link().attributes('disabled')).toBeDefined();
+    expect(wrapper.find('.back-link').attributes('disabled')).toBeDefined();
   });
 
   it('says why an import failed, and can be closed again', async () => {

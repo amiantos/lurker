@@ -103,7 +103,7 @@ describe('OnboardingFlow — the look step', () => {
       'look.message.avatars': false,
       'onboarding.look_answered': true,
     });
-    expect(wrapper!.find('.network-picker-stub').exists()).toBe(true);
+    expect(wrapper!.find('.starts').exists()).toBe(true);
     expect(cards()).toHaveLength(0);
   });
 
@@ -150,7 +150,7 @@ describe('OnboardingFlow — the look step', () => {
     patchMany.mockRejectedValueOnce(new Error('offline'));
     await continueButton().trigger('click');
     await flushPromises();
-    expect(wrapper!.find('.network-picker-stub').exists()).toBe(true);
+    expect(wrapper!.find('.starts').exists()).toBe(true);
   });
 
   it('comes back at the networks when remounted after the look was answered', async () => {
@@ -160,7 +160,7 @@ describe('OnboardingFlow — the look step', () => {
     wrapper!.unmount();
     mountFlow(true);
     expect(cards()).toHaveLength(0);
-    expect(wrapper!.find('.network-picker-stub').exists()).toBe(true);
+    expect(wrapper!.find('.starts').exists()).toBe(true);
   });
 
   it('turns avatars on when setup is skipped before the look was answered', async () => {
@@ -179,7 +179,7 @@ describe('OnboardingFlow — the look step', () => {
   it('starts past the look on an account that already answered it', () => {
     mountFlow(false, { 'onboarding.look_answered': true, 'look.message.layout': 'modern' });
     expect(cards()).toHaveLength(0);
-    expect(wrapper!.find('.network-picker-stub').exists()).toBe(true);
+    expect(wrapper!.find('.starts').exists()).toBe(true);
     expect(patchMany).not.toHaveBeenCalled();
   });
 
@@ -191,7 +191,7 @@ describe('OnboardingFlow — the look step', () => {
     } as never;
     await flushPromises();
     expect(cards()).toHaveLength(0);
-    expect(wrapper!.find('.network-picker-stub').exists()).toBe(true);
+    expect(wrapper!.find('.starts').exists()).toBe(true);
     expect(patchMany).not.toHaveBeenCalled();
   });
 

@@ -15,13 +15,17 @@
     <p v-if="error" class="error">{{ error }}</p>
     <p v-if="notice" class="note">{{ notice }}</p>
 
-    <input
-      v-if="!file"
-      type="file"
-      accept=".lurk,.zip"
-      aria-label="Import file"
-      @change="onFileChosen"
-    />
+    <template v-if="!file">
+      <button type="button" class="btn-secondary" @click="picker?.click()">choose a file…</button>
+      <input
+        ref="picker"
+        type="file"
+        accept=".lurk,.zip"
+        aria-label="Import file"
+        hidden
+        @change="onFileChosen"
+      />
+    </template>
     <template v-else>
       <div class="chosen">
         <span>{{ file.name }}</span>
@@ -78,6 +82,7 @@ const importing = defineModel<boolean>('importing', { default: false });
 
 const router = useRouter();
 const file = ref<File | null>(null);
+const picker = ref<HTMLInputElement | null>(null);
 const error = ref('');
 const notice = ref('');
 const progress = ref(0);
