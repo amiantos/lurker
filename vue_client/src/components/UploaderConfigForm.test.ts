@@ -58,3 +58,34 @@ describe('UploaderConfigForm save payload', () => {
     expect(values.prefix).toBe('lurker');
   });
 });
+
+it('saves the chosen default first and falls back when it is removed', async () => {
+  const wrapper = mount(UploaderConfigForm, {
+    props: {
+      driver: {
+        ...DRIVER,
+        configSchema: [
+          {
+            key: 'linkDomains',
+            label: 'Link domains',
+            type: 'string',
+            required: false,
+            description: '',
+          },
+        ],
+      },
+    },
+  });
+  const input = wrapper.findAll('input')[1];
+  expect(wrapper.find('select').exists()).toBe(false);
+  await input.setValue('one.test, TWO.test, one.test, three.test');
+  expect(wrapper.findAll('option')).toHaveLength(3);
+  await wrapper.get('select').setValue('two.test');
+  await wrapper.get('form').trigger('submit');
+  expect(wrapper.emitted('save')?.[0]?.[0].values.linkDomains).toBe(
+    'two.test, one.test, three.test',
+  );
+  await input.setValue('one.test, three.test');
+  expect(wrapper.get('select').element.value).toBe('one.test');
+  wrapper.unmount();
+});

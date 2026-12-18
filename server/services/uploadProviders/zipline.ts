@@ -19,6 +19,18 @@ export const driver = 'zipline';
 export const label = 'Zipline';
 export const capabilities: DriverCapabilities = {
   creatable: true,
+  expirationOptions: [
+    ['1h', '1 hour'],
+    ['6h', '6 hours'],
+    ['12h', '12 hours'],
+    ['24h', '24 hours'],
+    ['3d', '3 days'],
+    ['7d', '7 days'],
+    ['14d', '14 days'],
+    ['30d', '30 days'],
+    ['90d', '90 days'],
+    ['365d', '365 days'],
+  ],
   storesRemotely: true,
   supportsDelete: true,
   mintsKeys: false,
@@ -43,7 +55,52 @@ export const configSchema: ConfigField[] = [
     description:
       'Your Zipline user token — copy it from the Zipline dashboard. Sent as the authorization header.',
   },
+  {
+    key: 'linkDomains',
+    label: 'Link domains',
+    type: 'string',
+    required: false,
+    default: '',
+    description:
+      'Comma-separated hostnames configured in Zipline, e.g. files.example.com, images.example.com. The first is the default. Leave blank to use Zipline’s default.',
+  },
+  {
+    key: 'expiration',
+    label: 'Default file expiration',
+    type: 'string',
+    required: false,
+    default: '',
+    description:
+      'How long Zipline keeps new uploads. Use minutes (30m), hours (12h), days (7d) or weeks (2w). Leave blank for the server default. Zipline’s maximum still applies.',
+  },
 ];
+
+export function linkDomains({ linkDomains = '' }: { linkDomains?: string }): string[] {
+  return [
+    ...new Set(
+      linkDomains
+        .split(',')
+        .map((domain) => domain.trim().toLowerCase())
+        .filter(Boolean),
+    ),
+  ];
+}
+
+// A saved uploader needs a duration relative to each upload. An absolute date
+// would eventually be in the past for every new file.
+export function validateConfig(values: Record<string, string>): string | null {
+  const label = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+  for (const domain of linkDomains(values)) {
+    if (domain.length > 253 || !domain.split('.').every((part) => label.test(part))) {
+      return 'Link domains must be hostnames without a scheme, port or path.';
+    }
+  }
+  const expiration = values.expiration?.trim();
+  if (expiration && !/^[1-9]\d*[mhdw]$/.test(expiration)) {
+    return 'File expiration must be a positive duration such as 30m, 12h, 7d or 2w.';
+  }
+  return null;
+}
 
 /** Rewrite Zipline's `/u/<name>` view URL to the `/raw/<name>` byte URL (#589).
  *
@@ -76,7 +133,7 @@ export function toRawUrl(url: string): string {
 export async function upload(
   source: UploadSource,
   { filename, mime, onProgress }: UploadMeta,
-  config: { url?: string; token?: string } = {},
+  config: { url?: string; token?: string; expiration?: string; linkDomains?: string } = {},
 ): Promise<UploadResult> {
   if (!config.url) {
     throw Object.assign(new Error('zipline uploader requires a url'), { code: 'PROVIDER_CONFIG' });
@@ -87,11 +144,20 @@ export async function upload(
     });
   }
 
+  const expiration = config.expiration?.trim() ?? '';
+  const error = validateConfig({ expiration, linkDomains: config.linkDomains ?? '' });
+  if (error) throw Object.assign(new Error(error), { code: 'PROVIDER_CONFIG' });
+  const headers: Record<string, string> = { authorization: config.token, 'User-Agent': USER_AGENT };
+  if (expiration) headers['X-Zipline-Deletes-At'] = expiration;
+
+  // Zipline picks randomly from a comma-separated header. Send just the chosen name.
+  const [domain] = linkDomains(config);
+  if (domain) headers['X-Zipline-Domain'] = domain;
   const base = config.url.replace(/\/+$/, '');
   const resp = await postMultipart(
     `${base}/api/upload`,
     [{ name: 'file', filename, contentType: mime, source }],
-    { headers: { authorization: config.token, 'User-Agent': USER_AGENT }, onProgress },
+    { headers, onProgress },
   );
 
   if (!isOk(resp)) {

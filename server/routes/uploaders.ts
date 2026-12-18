@@ -102,7 +102,14 @@ function projectForUser(row: UploaderConfigRow, userId: number) {
   // name to pick, nothing more.
   if (!isOwnedBy(row, userId)) return base;
   const detail = toDetail(row);
-  return { ...base, config: detail.config, secretsSet: detail.secretsSet };
+  const driver = getDriver(row.driver);
+  return {
+    ...base,
+    config: detail.config,
+    secretsSet: detail.secretsSet,
+    expirationOptions: driver?.capabilities.expirationOptions,
+    linkDomains: driver?.linkDomains?.(detail.config),
+  };
 }
 
 /** Validate a flat values object against a driver's schema. Returns an error

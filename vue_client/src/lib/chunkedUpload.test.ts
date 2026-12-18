@@ -109,15 +109,22 @@ describe('uploadInChunks', () => {
     const onSent = vi.fn<() => void>();
     const out = await send({
       progressToken: 't',
+      uploaderId: 4,
+      expiration: '7d',
+      linkDomain: 'alt.test',
       onProgress: (p: number) => progress.push(p),
       onSent,
     });
     expect(s.sent).toEqual(['01234567', '89abcdef', 'ghij']);
-    expect(out).toEqual({ url: 'https://x/done', body: { progressToken: 't' } });
+    expect(out).toEqual({
+      url: 'https://x/done',
+      body: { progressToken: 't', expiration: '7d', linkDomain: 'alt.test' },
+    });
     expect(progress.at(-1)).toBe(100);
     expect(onSent).toHaveBeenCalledTimes(1);
     expect(h.api.mock.calls[0][1]?.body).toEqual({
       purpose: 'upload',
+      uploaderId: 4,
       size: 20,
       filename: 'f.bin',
     });
