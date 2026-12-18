@@ -388,6 +388,70 @@ describe('a live line in the active buffer before its backlog', () => {
   });
 });
 
+// A burst into the open buffer (#1721): one mark-read per line trips the server's
+// inbound rate limit. The first goes at once; the rest coalesce into the newest.
+describe('live read-sync for a burst in the open buffer (#1721)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.mocked(socketSend).mockReturnValue(true);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    setAttendedForTests(null);
+    setViewedBuffer(null);
+  });
+
+  it('sends the first mark-read at once and the newest id after the interval', () => {
+    const store = useBuffersStore();
+    store.replaceBacklog(1, '#chan', [chanLine(10)], undefined, undefined, undefined);
+    h.activeKey = '1::#chan';
+    const buf = store.byKey('1::#chan')!;
+    buf.lastReadId = 10;
+    buf.dividerAfterId = 10;
+    setUnreadDividerShown('1::#chan', false);
+    setViewedBuffer('1::#chan');
+    vi.mocked(socketSend).mockClear();
+    const markReads = () =>
+      vi
+        .mocked(socketSend)
+        .mock.calls.map(([p]) => p as { type: string; messageId?: number })
+        .filter((p) => p.type === 'mark-read')
+        .map((p) => p.messageId);
+
+    for (let id = 11; id <= 60; id++) store.pushMessage(chanLine(id) as never);
+    expect(markReads()).toHaveLength(1);
+    expect(markReads()).toEqual([11]);
+
+    vi.advanceTimersByTime(1000);
+    expect(markReads()).toEqual([11, 60]);
+    expect(buf.lastReadId).toBe(60);
+    setUnreadDividerShown('1::#chan', null);
+  });
+
+  it('flushes the held newest id when the buffer is left, without waiting for the timer', () => {
+    const store = useBuffersStore();
+    store.replaceBacklog(1, '#chan', [chanLine(10)], undefined, undefined, undefined);
+    h.activeKey = '1::#chan';
+    const buf = store.byKey('1::#chan')!;
+    buf.lastReadId = 10;
+    buf.dividerAfterId = 10;
+    setUnreadDividerShown('1::#chan', false);
+    setViewedBuffer('1::#chan');
+    vi.mocked(socketSend).mockClear();
+
+    for (let id = 11; id <= 13; id++) store.pushMessage(chanLine(id) as never);
+    store.dropVisitState('1::#chan');
+
+    const markReads = vi
+      .mocked(socketSend)
+      .mock.calls.map(([p]) => p as { type: string; messageId?: number })
+      .filter((p) => p.type === 'mark-read')
+      .map((p) => p.messageId);
+    expect(markReads).toEqual([11, 13]);
+    setUnreadDividerShown('1::#chan', null);
+  });
+});
+
 // Nobody at this client (useAttention): a hidden tab, or a visible one left
 // untouched. The active buffer stops counting as being read (#1402).
 describe('the active buffer with nobody at the client', () => {
