@@ -37,11 +37,16 @@ Examples of unacceptable behavior include:
   advances of any kind
 - Trolling, insulting or derogatory comments (about a person or their projects),
   and personal or political attacks
+- Attacking or shaming people for the tools they use, including AI and other
+  software choices
 - Public or private harassment
 - Publishing others' private information, such as a physical or email
   address, without their explicit permission
 - Other conduct which could reasonably be considered inappropriate in a
   professional setting
+
+Criticism of tools and software is welcome; attacking the people who use them
+is not.
 
 ## Enforcement Responsibilities
 
