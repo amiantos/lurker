@@ -15,7 +15,7 @@
   },
   "devDependencies": {
     "vitepress": "^2.0.0-alpha.21",
-    "wrangler": "^4.171.1"
+    "wrangler": "^4.173.1"
   },
   "allowScripts": {
     "esbuild": true,
