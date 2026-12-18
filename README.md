@@ -70,6 +70,10 @@ View [the full self-hosted guide](https://docs.lurker.chat/SELF_HOSTING) for inf
 
 There's also a [one-shot DigitalOcean deploy script](https://github.com/amiantos/lurker/blob/main/deploy/digitalocean-cloud-init.sh) which comes out of the box with all of this set up for you. If you're a smartypants, that script can teach you everything you need to know to deploy a production-quality Lurker instance.
 
+## Coming From Another Client?
+
+[lurker-import](https://github.com/amiantos/lurker-import) converts your networks, channels and history from soju, ZNC, Quassel, The Lounge or Halloy into a file Lurker can import.
+
 # Lurker.Chat Service
 
 Just want to use Lurker, without hosting it yourself?
@@ -77,10 +81,6 @@ Just want to use Lurker, without hosting it yourself?
 Sign up for a free account at [Lurker.Chat](https://app.lurker.chat/signup), managed by the same team that builds Lurker.
 
 Free users can access `irc.lurker.chat` in perpetuity. Connect to any IRC network for only **$5/month**.
-
-# Coming From Another Client?
-
-[lurker-import](https://github.com/amiantos/lurker-import) converts your networks, channels and history from soju, ZNC, Quassel, The Lounge or Halloy into a file Lurker can import.
 
 # Documentation
 
