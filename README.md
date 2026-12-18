@@ -78,6 +78,10 @@ Sign up for a free account at [Lurker.Chat](https://app.lurker.chat/signup), man
 
 Free users can access `irc.lurker.chat` in perpetuity. Connect to any IRC network for only **$5/month**.
 
+# Coming From Another Client?
+
+[lurker-import](https://github.com/amiantos/lurker-import) converts your networks, channels and history from soju, ZNC, Quassel, The Lounge or Halloy into a file Lurker can import.
+
 # Documentation
 
 - [https://docs.lurker.chat](https://docs.lurker.chat)
