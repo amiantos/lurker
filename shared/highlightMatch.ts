@@ -15,10 +15,14 @@ interface HighlightRule {
   channels?: string[] | null;
   kind: string;
   case_sensitive: boolean;
+  auto_managed?: boolean;
 }
 
 export interface CompiledRule {
   id: number;
+  // The rule that follows the user's own nick on a network. An explicit
+  // mention list (`+draft/mentions`, shared/mentions.ts) speaks for it.
+  auto: boolean;
   hasMask: boolean;
   // false for a mask-only rule (no keyword) — lets matchEvent skip cleaning the
   // text entirely, since a mask+channel hit is sufficient on its own.
@@ -36,6 +40,13 @@ interface MatchableEvent {
   nick?: string | null;
   userhost?: string | null;
   target?: string;
+  // `+draft/mentions`: whether the sender's list names the reader. Undefined
+  // when the line carried no list (a sender without support), which says
+  // nothing: the nick rule reads the text, as ever.
+  mentioned?: boolean;
+  // The reader wants their nick in the text to highlight even when the list
+  // leaves them out (notifications.highlight.nick_always).
+  nickAlways?: boolean;
 }
 
 export function compileRules(rules: HighlightRule[]): CompiledRule[] {
@@ -55,6 +66,7 @@ export function compileRules(rules: HighlightRule[]): CompiledRule[] {
     }
     compiled.push({
       id: rule.id,
+      auto: !!rule.auto_managed,
       hasMask,
       hasPattern: !!rule.pattern,
       matchesMask: buildMaskMatcher(rule.mask ?? null),
@@ -83,6 +95,15 @@ export function matchEvent(
   const text = () => (cleaned === null ? (cleaned = cleanForMatch(event.text || '')) : cleaned);
   for (const rule of compiled) {
     if (!rule.matchesChannel(target)) continue;
+    if (rule.auto) {
+      // The sender said who they meant: that is the answer, whatever the text.
+      // …unless the reader asked to hear their nick regardless (nickAlways),
+      // and then a list that leaves them out falls through to the text.
+      if (event.mentioned !== undefined) {
+        if (event.mentioned) return { matched: true, ruleId: rule.id };
+        if (!event.nickAlways) continue;
+      }
+    }
     if (rule.hasMask && !rule.matchesMask(nick, userhost)) continue;
     // Mask-only rule: a mask + channel hit is sufficient, no text needed.
     if (!rule.hasPattern) return { matched: true, ruleId: rule.id };

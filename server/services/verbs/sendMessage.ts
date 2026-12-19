@@ -30,6 +30,12 @@ registerVerb({
         description:
           'Optional. The id of a message in the same buffer (from recent_messages) that this answers, sent as an IRCv3 reply. Ignored where the network or the message cannot carry one; the text is sent either way.',
       },
+      mentions: {
+        type: 'array',
+        items: { type: 'string' },
+        description:
+          'Optional. The nicks this is meant to ping, sent as IRCv3 +draft/mentions (an empty list says "nobody"). Left out, the line says nothing about mentions and readers look for their nick in the text.',
+      },
       markup: MARKUP_INPUT,
     },
     required: ['networkId', 'target', 'text'],
@@ -42,7 +48,10 @@ registerVerb({
     if (!target || !text) return { ok: false, error: 'empty-target-or-text' };
     const replyTo = Number.isInteger(input.replyTo) ? (input.replyTo as number) : undefined;
     const wire = markedUp(ctx.userId, networkId, target, text, input.markup);
-    const ok = ircManager.send(ctx.userId, networkId, target, wire, { replyTo });
+    const ok = ircManager.send(ctx.userId, networkId, target, wire, {
+      replyTo,
+      ...(Array.isArray(input.mentions) ? { mentions: input.mentions as string[] } : {}),
+    });
     return ok ? { ok: true } : { ok: false, error: 'not-connected' };
   },
 });

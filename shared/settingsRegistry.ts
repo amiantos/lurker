@@ -2013,6 +2013,32 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
       'When a message matches one of your highlight rules. A toast if a tab is ' +
       'visible, a push if none is.',
   },
+  // IRCv3 `+draft/mentions` (shared/mentions.ts), a prototype. A line whose
+  // sender listed who it is for is read by that list, unless the reader asks
+  // here to hear their nick whatever the list says.
+  {
+    key: 'notifications.highlight.nick_always',
+    label: 'Always highlight my nick',
+    category: 'notifications',
+    group: 'alerts',
+    type: 'bool',
+    default: false,
+    description:
+      'Highlight on every message with your nick in it and every reply to ' +
+      'you, even when the sender chose not to mention you. Off, a sender who ' +
+      'can mark mentions decides.',
+  },
+  {
+    key: 'notifications.highlight.group_mentions',
+    label: 'Group mentions',
+    category: 'notifications',
+    group: 'alerts',
+    type: 'bool',
+    default: true,
+    description:
+      'Highlight on @everyone and @here from a channel operator, and on @ops ' +
+      'when you are one.',
+  },
   {
     key: 'notifications.highlight.sound.enabled',
     label: 'Highlight sound',

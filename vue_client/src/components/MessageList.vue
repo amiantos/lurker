@@ -273,6 +273,15 @@
               title="Encrypted with FiSH, and cut short on the way. It can't be read."
               >(could not decrypt)</span
             >
+            <!-- `+draft/mentions`: someone the line pings whose name is not in
+                 it — a reply's author, a group. -->
+            <span
+              v-for="name in unspokenMentions(row.m)"
+              :key="name"
+              class="mention-tag"
+              :title="name + ' was mentioned'"
+              >{{ name }}</span
+            >
             <!-- A relayed /me (#1684): its speaker, then where they are from —
                `alice [Web] waves`. The name is no channel member's, so it is
                drawn here, plain and with the relay's own menu, and kept out
@@ -632,6 +641,10 @@ interface ChatMessage {
   pending?: boolean;
   alt?: boolean;
   matched?: unknown;
+  // `+draft/mentions` (shared/mentions.ts): who the sender said the line is
+  // for (present even when empty), and whether the server read that as us.
+  mentions?: string[];
+  mentioned?: boolean;
   newNick?: string;
   kicked?: string;
   invited?: string;
@@ -2189,7 +2202,11 @@ const renderRows = computed((): RenderRow[] => {
     // the live rule evaluation below can't see it, so it has to survive that.
     // The server's stamp, not replyTo.parent — the parent can be gone (retention)
     // or stored after the reply, and the stamp is what the badge and feed count.
-    const replyToSelf = !m.self && !!m.replyToSelf;
+    // …unless its sender listed who it is for and left us out.
+    // (and we have not asked to hear every reply regardless: nick_always).
+    const listed = Array.isArray(m.mentions);
+    const nickAlways = settings.effective('notifications.highlight.nick_always') === true;
+    const replyToSelf = !m.self && !!m.replyToSelf && (nickAlways || !(listed && !m.mentioned));
     if (highlights.loaded && !m.self && networkId) {
       rowHighlight =
         highlights.evaluate(networkId, {
@@ -2199,6 +2216,8 @@ const renderRows = computed((): RenderRow[] => {
           text: m.text ?? '',
           type: m.type,
           self: m.self,
+          ...(listed ? { mentioned: !!m.mentioned } : {}),
+          nickAlways,
         }) || replyToSelf;
     }
 
@@ -2688,6 +2707,26 @@ function hasInlineText(m: ChatMessage | undefined): boolean {
 // ids alone would collide across buffers and reuse stale reply/relay display text.
 const segmentsByMessage = new WeakMap<ChatMessage, ComputedRef<RenderSegment[]>>();
 
+// `+draft/mentions`: the nicks in a line that its sender listed are marked,
+// so a name that pings reads differently from one that is only said.
+function markMentions(m: ChatMessage, segments: RenderSegment[]): RenderSegment[] {
+  if (!m.mentions?.length) return segments;
+  const fold = folderFor(buffer.value?.networkId);
+  const listed = new Set(m.mentions.map(fold));
+  return segments.map((seg) =>
+    (seg.color != null || seg.self) && listed.has(fold(seg.text)) ? { ...seg, mention: true } : seg,
+  );
+}
+// The listed names a line does not say: shown ahead of it, `@name`.
+function unspokenMentions(m: ChatMessage | undefined): string[] {
+  if (!m?.mentions?.length) return [];
+  const text = (m.text ?? '').toLowerCase();
+  return m.mentions
+    .map((name) => (name.startsWith('$') ? `@${name.slice(1)}` : name))
+    .filter((name) => !text.includes(name.toLowerCase()))
+    .map((name) => (name.startsWith('@') ? name : `@${name}`));
+}
+
 function textSegments(m: ChatMessage | undefined): RenderSegment[] {
   if (!m) return [];
   let segments = segmentsByMessage.get(m);
@@ -2696,12 +2735,13 @@ function textSegments(m: ChatMessage | undefined): RenderSegment[] {
       // An action's body includes its author, unlike a plain message. Not a
       // relayed one's: the template draws that name (see relayedAction).
       const text = m.type === 'action' && !m.relayBot ? `${m.nick} ${m.text || ''}` : m.text || '';
-      return nicks.splitText(
+      const split = nicks.splitText(
         text,
         nickSet.value,
         selfLower.value,
         buffer.value?.networkId,
       ) as RenderSegment[];
+      return markMentions(m, split);
     });
     segmentsByMessage.set(m, segments);
   }
@@ -4342,6 +4382,12 @@ watch(
 .relay-via,
 .status-to {
   color: var(--fg-muted);
+  margin-right: 1ch;
+  white-space: nowrap;
+}
+/* `+draft/mentions`: a name the line pings without saying it. */
+.mention-tag {
+  color: var(--accent);
   margin-right: 1ch;
   white-space: nowrap;
 }

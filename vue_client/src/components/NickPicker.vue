@@ -30,6 +30,7 @@
       }}</span>
       <span v-if="row.displayName" class="badge">{{ row.nick }}</span>
       <span v-if="row.recent" class="badge">recent</span>
+      <span v-if="row.hint" class="badge">{{ row.hint }}</span>
     </template>
     <template #footer>
       <CommandUsageLine v-if="hint" :hint="hint" />
@@ -49,6 +50,7 @@ import CommandUsageLine from './CommandUsageLine.vue';
 import type { PopoverNav } from './popoverNav.js';
 import type { UsageHint } from '../lib/commands/completion.js';
 import type { Buffer } from '../stores/buffers.js';
+import { GROUP_MENTION_HINTS, type GroupMention } from '../../../shared/mentions.js';
 
 interface NickRow {
   nick: string;
@@ -56,6 +58,8 @@ interface NickRow {
   recent: boolean;
   color: string | null;
   displayName?: string;
+  // A group mention's row (`@everyone`): what it reaches.
+  hint?: string;
 }
 
 const props = withDefaults(
@@ -67,8 +71,13 @@ const props = withDefaults(
     anchor?: HTMLElement | null;
     // The usage line of the slash command being typed, pinned under the rows (#1369).
     hint?: UsageHint | null;
+    // The group mentions on offer here (`+draft/mentions`, shared/mentions.ts).
+    // They never lead the list and never show on a bare `@`: a group is reached
+    // by typing part of its name.
+    groups?: readonly GroupMention[];
   }>(),
   {
+    groups: () => [],
     open: false,
     query: '',
     buffer: null,
@@ -101,7 +110,7 @@ const rows = computed<NickRow[]>(() => {
   // Display names match too (#607): `@bra` finds the user shown as "Brad
   // Root"; the nick is what gets inserted.
   const nameOf = (nick: string) => displayNames.plainDisplayNameFor(networkId, nick);
-  return buildNickCandidates(
+  const nicks: NickRow[] = buildNickCandidates(
     props.buffer,
     props.selfNick,
     props.query,
@@ -117,6 +126,19 @@ const rows = computed<NickRow[]>(() => {
       color: nickColors.color(c.nick, networkId),
       ...(c.displayName ? { displayName: c.displayName } : {}),
     }));
+  const typed = props.query.toLowerCase();
+  const groups: NickRow[] = typed
+    ? props.groups
+        .filter((g) => g.startsWith(typed))
+        .map((g) => ({
+          nick: `@${g}`,
+          lc: `@${g}`,
+          recent: false,
+          color: null,
+          hint: GROUP_MENTION_HINTS[g],
+        }))
+    : [];
+  return [...nicks, ...groups];
 });
 
 function rowKey(row: NickRow): string {

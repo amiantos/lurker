@@ -159,6 +159,8 @@ export interface NetworkState {
   // Deleting a line (#1013): the network negotiated draft/message-redaction.
   // Same timing and fallback as the three above.
   canRedact?: boolean;
+  // `+draft/mentions` (shared/mentions.ts): a line can carry who it is for.
+  canMention?: boolean;
   // Bytes of our user@host as the network relays it (or the longest it could
   // be), the input to the composer's split estimate (#1043). Seeded by the
   // snapshot, replaced by `line-budget` frames; absent from a server that
@@ -209,9 +211,10 @@ export function tagSupport(state: NetworkState | null | undefined): {
   unreact: boolean;
   reply: boolean;
   redact: boolean;
+  mention: boolean;
 } {
   if (state?.state !== 'connected') {
-    return { react: false, unreact: false, reply: false, redact: false };
+    return { react: false, unreact: false, reply: false, redact: false, mention: false };
   }
   const legacy = !!state.canReact;
   return {
@@ -221,6 +224,7 @@ export function tagSupport(state: NetworkState | null | undefined): {
     // No legacy answer stands in for this one: a server that never said is a
     // server that can't.
     redact: !!state.canRedact,
+    mention: !!state.canMention,
   };
 }
 
@@ -584,6 +588,7 @@ export const useNetworksStore = defineStore('networks', {
         canRemoveReaction: event.canRemoveReaction,
         canReply: event.canReply,
         canRedact: event.canRedact,
+        canMention: event.canMention,
       };
     },
     applyLineBudget(event: any) {

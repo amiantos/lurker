@@ -66,6 +66,7 @@
     <span
       v-else-if="interactiveNicks && (seg.color != null || seg.self)"
       class="msg-nick"
+      :title="seg.mention ? `${seg.text} was mentioned` : undefined"
       :style="styleFor(seg)"
       @click.stop="$emit('nickClick', seg.text, $event)"
       >{{ seg.text }}</span

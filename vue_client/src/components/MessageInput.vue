@@ -30,26 +30,38 @@
     <!-- `:value` + `@input` rather than `v-model`, with compositionend/change
          as backstop copies of the same handler — the full rationale lives in
          the "IME composition" note in the script block. -->
-    <textarea
-      ref="inputEl"
-      rows="1"
-      :value="text"
-      :placeholder="placeholder"
-      aria-label="Message"
-      :disabled="(!active && !isSystemBuffer) || isPaused"
-      :spellcheck="systemFeatures.spellcheck"
-      :autocorrect="systemFeatures.autocorrect"
-      :autocapitalize="systemFeatures.autocapitalize"
-      @keydown="onKeydown"
-      @keyup="refreshUsage"
-      @click="refreshUsage"
-      @input="syncModelFromDom"
-      @compositionstart="onCompositionStart"
-      @compositionend="onCompositionEnd"
-      @change="syncModelFromDom"
-      @paste="onPaste"
-      @blur="onBlur"
-    ></textarea>
+    <div class="field">
+      <!-- `+draft/mentions` (lib/composerMentions.ts): the draft again, behind
+           the textarea, with only the names it pings marked. The textarea's
+           own text sits on top, so the mark reads as a tint under the word. -->
+      <div v-if="mentionRunList.length" ref="mirrorEl" class="mirror" aria-hidden="true">
+        <span v-for="(run, i) in mentionRunList" :key="i" :class="{ mention: run.on }">{{
+          run.text
+        }}</span
+        >&#8203;
+      </div>
+      <textarea
+        ref="inputEl"
+        rows="1"
+        :value="text"
+        :placeholder="placeholder"
+        aria-label="Message"
+        :disabled="(!active && !isSystemBuffer) || isPaused"
+        :spellcheck="systemFeatures.spellcheck"
+        :autocorrect="systemFeatures.autocorrect"
+        :autocapitalize="systemFeatures.autocapitalize"
+        @keydown="onKeydown"
+        @keyup="refreshUsage"
+        @click="refreshUsage"
+        @input="syncModelFromDom"
+        @compositionstart="onCompositionStart"
+        @compositionend="onCompositionEnd"
+        @change="syncModelFromDom"
+        @paste="onPaste"
+        @blur="onBlur"
+        @scroll="syncMirrorScroll"
+      ></textarea>
+    </div>
     <button
       type="button"
       class="send-btn"
@@ -104,6 +116,7 @@
       :self-nick="ownNick"
       :anchor="formEl"
       :hint="usage"
+      :groups="mentionGroups"
       @select="onPickerSelect"
       @close="onPickerDismissed(closePicker)"
     />
@@ -174,7 +187,28 @@
 </template>
 
 <script setup lang="ts">
-import { ref, shallowRef, computed, watch, onBeforeUnmount, onMounted, nextTick } from 'vue';
+import {
+  ref,
+  shallowRef,
+  computed,
+  reactive,
+  watch,
+  onBeforeUnmount,
+  onMounted,
+  nextTick,
+} from 'vue';
+import {
+  armMention,
+  emptyMentionState,
+  mentionPills,
+  mentionRuns,
+  mentionWords,
+  mentionsToSend,
+  pruneMentions,
+  toggleMention,
+  type MentionState,
+} from '../lib/composerMentions.js';
+import { GROUP_MENTIONS, type GroupMention } from '../../../shared/mentions.js';
 import {
   tagSupport,
   useNetworksStore,
@@ -358,6 +392,7 @@ import {
   useComposerOverlay,
   setComposerOverlayHandlers,
   setNickStrip,
+  setComposerMentions,
   setEmojiStrip,
   setColorPickerOpen,
   setUploadMenuOpen,
@@ -571,6 +606,147 @@ if (!supportsFieldSizing) {
 const buffer = computed(() =>
   active.value ? buffers.byKey(`${active.value.networkId}::${active.value.target}`) : null,
 );
+
+// ─── Mentions (`+draft/mentions`, a prototype) ──────────────────────────────
+// Who each buffer's draft pings; see lib/composerMentions.ts for the model.
+// Kept here and not with the synced draft: it does not cross devices or
+// survive a reload yet.
+const mentionStates = reactive(new Map<string, MentionState>());
+const NO_MENTIONS = emptyMentionState();
+const mirrorEl = ref<HTMLElement | null>(null);
+// The network can carry the tag at all: then every line says who it is for,
+// if only "nobody".
+const mentionsCarried = computed(() => {
+  const a = active.value;
+  return !!a && tagSupport(networks.states[a.networkId]).mention;
+});
+// And there is someone to name: a channel.
+const mentionsOffered = computed(
+  () => mentionsCarried.value && !!active.value && isChannelTarget(active.value.target),
+);
+// A command's arguments are not something said — except /me's.
+const commandLine = computed(() => /^\/(?!\/|me\s)/i.test(text.value));
+const mentionState = computed(() => mentionStates.get(networks.activeKey ?? '') ?? NO_MENTIONS);
+const mentionFold = computed(() => folderFor(active.value?.networkId));
+// Folded nick → the nick as the channel spells it, ourselves left out.
+const mentionMembers = computed(() => {
+  const map = new Map<string, string>();
+  if (!mentionsOffered.value) return map;
+  const fold = mentionFold.value;
+  const own = fold(ownNick.value || '');
+  for (const m of buffer.value?.members ?? []) {
+    const nick = typeof m === 'string' ? m : m?.nick;
+    if (nick && fold(nick) !== own) map.set(fold(nick), nick);
+  }
+  return map;
+});
+const mentionWordList = computed(() => {
+  if (!mentionsOffered.value) return [];
+  const value = text.value;
+  if (commandLine.value) return [];
+  const fold = mentionFold.value;
+  const members = mentionMembers.value;
+  return mentionWords(value, (word) => members.get(fold(word)) ?? null, fold);
+});
+const mentionReply = computed(() => {
+  if (!mentionsOffered.value) return null;
+  const reply = replies.forKey(networks.activeKey);
+  if (!reply || reply.self) return null;
+  return { nick: reply.nick, key: mentionFold.value(reply.nick) };
+});
+const mentionPillList = computed(() =>
+  mentionPills(mentionWordList.value, mentionState.value, mentionReply.value),
+);
+const mentionRunList = computed(() =>
+  mentionPillList.value.some((p) => p.on)
+    ? mentionRuns(text.value, mentionWordList.value, mentionPillList.value)
+    : [],
+);
+// A name that has left the draft is no longer armed.
+watch(mentionWordList, (words) => {
+  const key = networks.activeKey;
+  const state = key ? mentionStates.get(key) : undefined;
+  if (!key || !state) return;
+  const pruned = pruneMentions(state, words);
+  if (pruned !== state) mentionStates.set(key, pruned);
+});
+// The groups the `@` menu offers: `@ops` to anyone, `@everyone` and `@here` to
+// the channel's ops — a reader only counts those from an op, so offering them
+// to anyone else would be offering something that does nothing.
+const mentionGroups = computed<GroupMention[]>(() => {
+  if (!mentionsOffered.value || commandLine.value) return [];
+  const fold = mentionFold.value;
+  const own = fold(ownNick.value || '');
+  const me = (buffer.value?.members ?? []).find(
+    (m) => typeof m === 'object' && fold(m.nick || '') === own,
+  );
+  const op = !!me && typeof me === 'object' && me.modes?.some((m) => 'qaoh'.includes(m));
+  return op ? [...GROUP_MENTIONS] : ['ops'];
+});
+function setMention(name: string, on: boolean): void {
+  const key = networks.activeKey;
+  if (!key || !mentionsOffered.value) return;
+  const mentionKey = name.startsWith('$') ? name : mentionFold.value(name);
+  const state = mentionStates.get(key) ?? emptyMentionState();
+  mentionStates.set(
+    key,
+    on ? armMention(state, mentionKey) : toggleMention(state, mentionKey, false),
+  );
+}
+// The status bar's × on a mention: the name is no longer pinged, its word stays.
+function removeMention(mentionKey: string): void {
+  const key = networks.activeKey;
+  if (!key) return;
+  const state = mentionStates.get(key) ?? emptyMentionState();
+  mentionStates.set(key, toggleMention(state, mentionKey, false));
+}
+// The status bar shows who the draft pings.
+watch(
+  mentionPillList,
+  (pills) => {
+    const networkId = active.value?.networkId;
+    setComposerMentions(
+      pills
+        .filter((p) => p.on)
+        .map((p) => ({
+          key: p.key,
+          label: p.label,
+          color: p.group || networkId == null ? null : nickColors.color(p.name, networkId),
+        })),
+    );
+  },
+  { immediate: true },
+);
+// What a send says about mentions, and the draft's state let go with it. Read
+// BEFORE the reply is taken and the input cleared: both feed it.
+function takeMentions(): { mentions?: string[] } {
+  if (!mentionsCarried.value) return {};
+  const mentions = mentionsOffered.value ? mentionsToSend(mentionPillList.value) : [];
+  const key = networks.activeKey;
+  if (key) mentionStates.delete(key);
+  return { mentions };
+}
+// A completed nick is a mention; a pick the cycle has moved past is not.
+function armCompleted(pick: string): void {
+  if (!completion?.nicks) return;
+  if (completion.armed) setMentionArmedByCycle(completion.armed, false);
+  const group = pick.startsWith('@') ? pick.slice(1).toLowerCase() : '';
+  const name = (GROUP_MENTIONS as readonly string[]).includes(group) ? `$${group}` : pick;
+  const mentionKey = name.startsWith('$') ? name : mentionFold.value(name);
+  const already = mentionState.value.armed.includes(mentionKey);
+  completion.armed = already ? undefined : name;
+  if (!already) setMention(name, true);
+}
+function setMentionArmedByCycle(name: string, on: boolean): void {
+  const key = networks.activeKey;
+  const state = key ? mentionStates.get(key) : undefined;
+  if (!key || !state) return;
+  const mentionKey = name.startsWith('$') ? name : mentionFold.value(name);
+  if (!on) mentionStates.set(key, { ...state, armed: state.armed.filter((k) => k !== mentionKey) });
+}
+function syncMirrorScroll(): void {
+  if (mirrorEl.value && inputEl.value) mirrorEl.value.scrollTop = inputEl.value.scrollTop;
+}
 // The active buffer's input history (chronological), surfaced to the `>` recall
 // menu. `hasHistory` gates the prompt's tap affordance — no history, no button.
 const historyEntries = computed(() =>
@@ -935,6 +1111,11 @@ interface CompletionState {
   // (a click, a tap), the prefix/tail offsets no longer describe the text and
   // the session must not be applied.
   caret: number;
+  // The matches are nicks being said (not a command's argument, not channels):
+  // the pick is a mention (`+draft/mentions`). `armed` is the name this session
+  // armed, taken back when the cycle moves on.
+  nicks?: boolean;
+  armed?: string;
 }
 let completion: CompletionState | null = null;
 let cycling = false; // true while we're programmatically rewriting `text`
@@ -1233,6 +1414,7 @@ function applyCompletion() {
   cycling = true;
   text.value = completion.prefix + pick + suffix + completion.tail;
   cycling = false;
+  armCompleted(pick);
   // Move caret to just after the inserted nick + suffix.
   const caret = completion.prefix.length + pick.length + suffix.length;
   // Set on the next tick so the `:value` patch has propagated.
@@ -1270,6 +1452,8 @@ function commitCompletion(opts: {
   pick: string;
   suffix: string;
   matches: string[];
+  // The pick is a nick being said: a mention.
+  nicks?: boolean;
 }): void {
   const { start, end, pick, suffix, matches } = opts;
   const value = text.value;
@@ -1284,6 +1468,7 @@ function commitCompletion(opts: {
     matches: found === -1 ? [pick] : matches,
     index: found === -1 ? 0 : found,
     caret: 0,
+    nicks: opts.nicks,
   };
   // A pointer-selected row leaves focus on the popover/strip. applyCompletion
   // only sets the caret, so take focus back first or setSelectionRange lands on
@@ -1821,7 +2006,7 @@ function onKeydown(e: KeyboardEvent): void {
   // Channels never take one — the '#' is already part of the name.
   const suffix = !isChannel && isAtLineStart(prefix) ? addressSuffix() : '';
 
-  completion = { prefix, tail, suffix, matches, index: 0, caret: 0 };
+  completion = { prefix, tail, suffix, matches, index: 0, caret: 0, nicks: !isChannel };
   applyCompletion();
 }
 
@@ -2398,6 +2583,8 @@ function onPickerSelect(nick: string): void {
     pick: nick,
     suffix,
     matches: buf && networkId != null ? buildNickMatches(buf, networkId, pickerQuery.value) : [],
+    // Not a command's nick argument (`/msg al`): that names a target.
+    nicks: !commandCtx,
   });
 }
 
@@ -2442,6 +2629,7 @@ function onStripSelect(nick: string): void {
     pick: nick,
     suffix,
     matches: buf && networkId != null ? buildNickMatches(buf, networkId, token) : [],
+    nicks: !commandCtx,
   });
 }
 
@@ -2772,6 +2960,7 @@ onMounted(() => {
   // mount so closures bind to the live `text`/`inputEl`.
   setComposerOverlayHandlers({
     onNickSelect: onStripSelect,
+    onMentionRemove: removeMention,
     onEmojiSelect,
     onColorApply: onApplyColor,
     onStyleApply: onApplyStyle,
@@ -3184,6 +3373,7 @@ async function submit() {
     : quoted.body.startsWith('//')
       ? quoted.quotes + quoted.body.slice(1)
       : raw;
+  const mentioned = takeMentions();
   const taken = takeReply();
   const pending = socketSendWithAck({
     type: 'send',
@@ -3191,6 +3381,7 @@ async function submit() {
     target,
     ...asked(wireText),
     ...(taken ? { replyTo: taken.reply.messageId } : {}),
+    ...mentioned,
   });
   if (!pending) {
     // Socket isn't open — don't clear the input, don't pollute history. The
@@ -5058,6 +5249,7 @@ function handleCommand(
     case 'me': {
       // A /me can be the reply (#993) — any other command leaves it pending, and
       // so does an empty /me, which the server refuses without sending anything.
+      const mentioned = argLine.trim() ? takeMentions() : {};
       const taken = argLine.trim() ? takeReply() : null;
       const sent = ackedSend(
         {
@@ -5066,6 +5258,7 @@ function handleCommand(
           target,
           ...asked(argLine),
           ...(taken ? { replyTo: taken.reply.messageId } : {}),
+          ...mentioned,
         },
         argLine,
         { networkId, target, line, reply: taken },
@@ -5820,6 +6013,7 @@ function handleCommand(
         return true;
       }
       if (!argLine.trim()) return true;
+      const mentioned = takeMentions();
       const taken = takeReply();
       const sent = ackedSend(
         {
@@ -5828,6 +6022,7 @@ function handleCommand(
           target,
           ...asked(argLine, verb === 'plain' ? 'spoiler' : 'all'),
           ...(taken ? { replyTo: taken.reply.messageId } : {}),
+          ...mentioned,
         },
         argLine,
         { networkId, target, line, reply: taken },
@@ -5965,9 +6160,40 @@ function handleCommand(
 .file-hidden {
   display: none;
 }
-textarea {
+/* The textarea and what rides with it: the mention marks behind it. The prompt and the send button stay beside the
+   text alone. */
+.field {
   flex: 1;
   min-width: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+/* The draft laid out exactly as the textarea lays it out, text unseen: only
+   the marks show, under the textarea's own words. */
+.mirror {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  max-height: calc(1.4em * 16);
+  overflow: hidden;
+  pointer-events: none;
+  color: transparent;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+.mirror .mention {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  border-radius: var(--radius-sm, 2px);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+textarea {
+  flex: none;
+  width: 100%;
+  min-width: 0;
+  position: relative;
   background: transparent;
   border: none;
   padding: 0;

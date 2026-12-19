@@ -85,6 +85,24 @@
             ><span :style="seg.color ? { color: seg.color } : null">{{ seg.text }}</span></template
           ></span
         >
+        <!-- Who the draft pings (`+draft/mentions`): the chips of the nick
+             suggestion strip, each with an × that stops the ping and leaves the
+             word. Divs and @mousedown.prevent for the strip's reason: the
+             composer keeps focus and the soft keyboard stays up. -->
+        <span v-if="overlay.mentions.length" class="seg mentions"
+          ><BellIcon role="img" aria-label="Mentions"><title>Mentions</title></BellIcon
+          ><span
+            v-for="chip in overlay.mentions"
+            :key="chip.key"
+            role="button"
+            class="mention-chip"
+            :title="`${chip.label} will be pinged. Click to not ping.`"
+            :aria-label="`Don't ping ${chip.label}`"
+            @mousedown.prevent
+            @click="removeComposerMention(chip.key)"
+            ><span :style="chip.color ? { color: chip.color } : null">{{ chip.label }}</span
+            ><XIcon aria-hidden="true" /></span
+        ></span>
         <!-- The reply being composed here (#993): the next line sent answers this
              one. × (or Escape in the composer) drops it. @mousedown.prevent keeps
              the composer focused, as the tool buttons do. Last, because it takes
@@ -242,6 +260,7 @@ import {
   setColorPickerOpen,
   setUploadMenuOpen,
   cancelComposerReply,
+  removeComposerMention,
   type NickStripItem,
 } from '../composables/useComposerOverlay.js';
 import { useRepliesStore } from '../stores/replies.js';
@@ -258,6 +277,7 @@ import {
   PaletteIcon,
   PaperclipIcon,
   XIcon,
+  BellIcon,
 } from '@lucide/vue';
 import type { LucideIcon } from '@lucide/vue';
 
@@ -776,6 +796,49 @@ function onToggleUploadMenu() {
    flex a nowrap excerpt's min-content is its whole text. The body is a child
    rather than the segment itself so the `|` separator (the segment's ::before)
    stays out of the grid's columns. */
+/* Who the draft pings: a bell, then a nick and an × each. Gives way before the
+   fixed segments do; the chips past the edge are cut off. */
+.seg.mentions {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 1ch;
+  overflow: hidden;
+}
+/* The `|` is a flex child here, so the gap already spaces it. */
+.seg + .seg.mentions::before {
+  margin-right: 0;
+}
+.seg.mentions > .lucide {
+  flex: none;
+  color: var(--fg-muted);
+}
+/* No fill and no padding: the bar's own 1ch rhythm spaces the chips. */
+.mention-chip {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 0.25ch;
+  color: var(--fg);
+  cursor: pointer;
+  user-select: none;
+  touch-action: manipulation;
+}
+/* Smaller than the bar's icons, and sat on the nick's x-height, not centred on
+   the whole line box, where it rides high beside lowercase text. */
+.mention-chip .lucide {
+  width: 0.8em;
+  height: 0.8em;
+  position: relative;
+  top: 0.08em;
+  color: var(--fg-muted);
+}
+@media (hover: hover) {
+  .mention-chip:hover .lucide {
+    color: var(--fg);
+  }
+}
 .seg.reply {
   flex: 1 1 0;
   display: flex;

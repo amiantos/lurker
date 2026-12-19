@@ -36,6 +36,9 @@ interface HighlightInput {
   type?: string;
   text?: string | null;
   self?: boolean;
+  // `+draft/mentions` (shared/highlightMatch.ts MatchableEvent).
+  mentioned?: boolean;
+  nickAlways?: boolean;
 }
 
 // Compile lazily, memoized per network and invalidated whenever the rules array
@@ -97,6 +100,8 @@ export const useHighlightRulesStore = defineStore('highlightRules', {
             nick: msg.nick ?? null,
             userhost: msg.userhost ?? null,
             target: msg.target ?? '',
+            mentioned: msg.mentioned,
+            nickAlways: msg.nickAlways,
           },
           compiled,
         ).matched;
