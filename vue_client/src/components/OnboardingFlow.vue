@@ -18,6 +18,9 @@
   delete button, a reconnect button and an advanced-options section that have no
   business in a first run. The reuse that matters happens a layer down — both
   submit through the same networks.create() action.
+
+  Or neither step: someone with a .lurk, from another Lurker or converted from
+  another client, imports it here and lands in the account it makes.
 -->
 
 <template>
@@ -26,25 +29,38 @@
     size="lg"
     :fill-height="step === 'pick'"
     close-title="Close for now"
-    @close="onboarding.dismiss"
+    @close="close"
   >
     <template #actions>
-      <button type="button" class="link skip" @click="skip">Skip setup</button>
+      <button type="button" class="link skip" :disabled="importing" @click="skip">
+        Skip setup
+      </button>
     </template>
     <template #title>
       <h2 v-if="step === 'look'">welcome to lurker</h2>
+      <h2 v-else-if="step === 'start'">getting started</h2>
       <h2 v-else-if="step === 'pick'">pick a network</h2>
+      <h2 v-else-if="step === 'import'">import from another client</h2>
       <h2 v-else>{{ picked ? `connect to ${picked.name}` : 'connect to a network' }}</h2>
     </template>
     <template #subtitle>
       <span v-if="step === 'look'">
         How should chat look? You can change it any time in Settings.
       </span>
+      <span v-else-if="step === 'start'">
+        Start fresh, or bring your old client's history with you.
+      </span>
       <span v-else-if="step === 'pick'">
         IRC is a collection of independent networks. Pick one to get started — you can add more
         whenever you like.
       </span>
+      <span v-else-if="step === 'import'">
+        Bring your networks, channels and history with you.
+      </span>
       <span v-else>Choose a nick and where to land.</span>
+      <button v-if="step === 'pick'" type="button" class="sub-link" @click="step = 'start'">
+        ← back
+      </button>
     </template>
 
     <div v-if="step === 'look'" class="modal-form">
@@ -59,13 +75,54 @@
       </footer>
     </div>
 
+    <div v-else-if="step === 'start'" class="setup">
+      <div class="starts">
+        <button type="button" class="start" data-start="connect" @click="step = 'pick'">
+          <span class="start-name">Connect to a network</span>
+          <span>Pick an IRC network and a nick. You can add more networks later.</span>
+        </button>
+        <button type="button" class="start" data-start="import" @click="openImport">
+          <span class="start-name">Import from another client</span>
+          <span>
+            Bring your networks, channels and history from soju, The Lounge or another Lurker.
+          </span>
+        </button>
+      </div>
+    </div>
+
     <NetworkPicker v-else-if="step === 'pick'" auto-pick-sole @select="onPick" @manual="onManual" />
+
+    <div v-else-if="step === 'import'" class="setup">
+      <button type="button" class="back-link" :disabled="importing" @click="step = 'start'">
+        ← back
+      </button>
+      <ol class="import-steps">
+        <li>
+          <strong>Make the file</strong>
+          <span>
+            Run <a :href="CONVERTER_URL" target="_blank" rel="noopener">lurker-import</a> on the
+            machine your old client runs on. It reads soju and The Lounge.
+          </span>
+          <span class="aside">
+            From another Lurker, export under Settings &gt; data there instead.
+          </span>
+        </li>
+        <li>
+          <strong>Choose it here</strong>
+          <ArchiveImport v-model:importing="importing" :limits="importLimits" />
+        </li>
+      </ol>
+      <p class="aside">
+        Networks from lurker-import stay disconnected until you connect them, so your old client can
+        stay online until you are ready.
+      </p>
+    </div>
 
     <form v-else class="modal-form" @submit.prevent="submit">
       <div class="setup">
-        <!-- Not when the picker chose for them: there is no different network. -->
-        <button v-if="!solePick" type="button" class="back-link" @click="back">
-          ← pick a different network
+        <!-- When the picker chose for them there is no different network. -->
+        <button type="button" class="back-link" :disabled="loading" @click="back">
+          {{ solePick ? '← back' : '← pick a different network' }}
         </button>
 
         <!-- Manual entry has no preset behind it, so the connection details the
@@ -160,8 +217,10 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
 import AppModal from './AppModal.vue';
+import ArchiveImport, { type ImportLimits } from './ArchiveImport.vue';
 import LayoutPicker from './LayoutPicker.vue';
 import NetworkPicker from './NetworkPicker.vue';
+import { api } from '../api.js';
 import { useNetworksStore } from '../stores/networks.js';
 import { useConfigStore } from '../stores/config.js';
 import { useAuthStore } from '../stores/auth.js';
@@ -196,13 +255,13 @@ const { isMobile } = useViewport();
 // and to an old account with no networks, and neither is asked twice.
 const lookAnswered = (): boolean =>
   onboarding.lookAnswered.value || settings.effective(LOOK_ANSWERED_SETTING) === true;
-const step = ref<'look' | 'pick' | 'setup'>(lookAnswered() ? 'pick' : 'look');
+const step = ref<'look' | 'start' | 'pick' | 'setup' | 'import'>(lookAnswered() ? 'start' : 'look');
 // Answered in another tab or on another device while this one still shows the
 // question: move on, and leave that answer as it is.
 watch(
   () => settings.effective(LOOK_ANSWERED_SETTING) === true,
   (answered) => {
-    if (answered && step.value === 'look') step.value = 'pick';
+    if (answered && step.value === 'look') step.value = 'start';
   },
 );
 
@@ -239,7 +298,7 @@ const savingLook = ref(false);
 
 async function confirmLook(): Promise<void> {
   if (lookAnswered()) {
-    step.value = 'pick';
+    step.value = 'start';
     return;
   }
   savingLook.value = true;
@@ -254,7 +313,7 @@ async function confirmLook(): Promise<void> {
   }
   savingLook.value = false;
   onboarding.lookAnswered.value = true;
-  step.value = 'pick';
+  step.value = 'start';
 }
 // The picker picked the one network on offer; nothing to go back to.
 const solePick = ref(false);
@@ -315,9 +374,29 @@ function onManual(): void {
   step.value = 'setup';
 }
 
+// Importing. `importing` holds the flow open: the answer, or the reload, is
+// still to come.
+const CONVERTER_URL = 'https://github.com/amiantos/lurker-import';
+const importing = ref(false);
+const importLimits = ref<ImportLimits | null>(null);
+
+async function openImport(): Promise<void> {
+  step.value = 'import';
+  try {
+    importLimits.value = await api('/api/exports/preview');
+  } catch {
+    // ArchiveImport asks again before it sends anything.
+  }
+}
+
+function close(): void {
+  if (!importing.value) onboarding.dismiss();
+}
+
 function back(): void {
   error.value = null;
-  step.value = 'pick';
+  // The picker would only choose the same network again.
+  step.value = solePick.value ? 'start' : 'pick';
 }
 
 async function submit(): Promise<void> {
@@ -434,6 +513,60 @@ label small {
 }
 .back-link:hover {
   text-decoration: underline;
+}
+.sub-link {
+  display: block;
+  background: transparent;
+  border: 0;
+  padding: var(--space-2) 0 0;
+  color: var(--accent);
+  cursor: pointer;
+}
+.sub-link:hover {
+  text-decoration: underline;
+}
+/* Two ways in, side by side where both fit. Drawn as LayoutPicker's cards. */
+.starts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 28ch), 1fr));
+  gap: var(--space-6);
+}
+.start {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-6);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--fg-muted);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.start:hover {
+  border-color: var(--accent);
+}
+.start-name {
+  color: var(--fg);
+  font-weight: 600;
+}
+.import-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  margin: 0;
+  padding-left: 3ch;
+}
+.import-steps li > * {
+  display: block;
+}
+.import-steps li > * + * {
+  margin-top: var(--space-3);
+}
+.aside {
+  margin: 0;
+  color: var(--fg-muted);
 }
 .sasl-hint {
   margin: 0;
