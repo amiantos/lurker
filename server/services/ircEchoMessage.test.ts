@@ -872,6 +872,8 @@ describe('ircManager optimistic-publish gating', () => {
       // The send path splits through the connection's line budget (#1043).
       sayChunks: (_command: string, _target: string, text: string) => splitSay(text),
       actionChunks: (_target: string, text: string) => splitAction(text),
+      // No mention list was given (`+draft/mentions`): no tag.
+      mentionTags: () => null,
       ...overrides,
     } as unknown as IrcConnection;
     return { conn, say, sayEncrypted, action, notice, publish };

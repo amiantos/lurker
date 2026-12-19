@@ -74,6 +74,14 @@ import { REDACTION_CAP } from '../../shared/redaction.js';
 import { addReaction, findReactionParent, removeReaction } from '../db/reactions.js';
 import { isValidReactionValue } from '../../shared/reactions.js';
 import { REPLY_LINE_TYPES, replyMsgidFromTags } from '../../shared/replies.js';
+import {
+  MENTIONS_TAG,
+  MENTIONS_TAG_NAME,
+  cleanMentionList,
+  groupOf,
+  mentionList,
+  parseMentions,
+} from '../../shared/mentions.js';
 import type { ReplyContext } from '../../shared/replies.js';
 import { evaluateIgnores } from '../../shared/ignoreMatch.js';
 import * as chanlistDb from '../db/chanlist.js';
@@ -866,6 +874,9 @@ export function messageTags(tags?: Record<string, string>): Record<string, strin
   return kept;
 }
 
+// Who counts as an op for a group mention: halfop and up.
+const MENTION_OP_MODES = ['q', 'a', 'o', 'h'];
+
 function extractExtras(event: IrcEvent): Record<string, unknown> | null {
   let extras: Record<string, unknown> | null = null;
   switch (event.type) {
@@ -913,6 +924,14 @@ function extractExtras(event: IrcEvent): Record<string, unknown> | null {
   // FiSH (#1607): the line was read with the buffer's key, could not be, or
   // came in the clear to a buffer that has one. Kept in the `extra` JSON
   // column, so the mark survives a reload and reaches late-attaching clients.
+  // `+draft/mentions` (shared/mentions.ts): who the sender said the line is
+  // for, kept even when that is nobody (an empty list is a statement), and
+  // whether that was us, decided as it came: who was an op then is not known
+  // later.
+  if (Array.isArray(event.mentions)) {
+    extras = { ...extras, mentions: event.mentions };
+    if (event.mentioned) extras = { ...extras, mentioned: true };
+  }
   if (event.fish) extras = { ...extras, fish: true };
   if (event.fishFailed) extras = { ...extras, fishFailed: true };
   if (event.fishPlain) extras = { ...extras, fishPlain: true };
@@ -2133,6 +2152,11 @@ export class IrcConnection {
             text: event.text as string | null | undefined,
             self: event.self as boolean | undefined,
             replyToSelf,
+            ...(Array.isArray(event.mentions) && !event.self
+              ? { mentioned: event.mentioned === true }
+              : {}),
+            nickAlways:
+              cachedSetting(this.network.user_id, 'notifications.highlight.nick_always') === true,
           },
           highlightRulesService.getCompiled(this.network.user_id, this.network.id),
           ignoreRulesService.getCompiled(this.network.user_id, this.network.id),
@@ -3784,6 +3808,10 @@ export class IrcConnection {
       const msgid = tags?.msgid || tags?.['draft/msgid'] || undefined;
       // IRCv3 reply (#993): the msgid this line answers, if it's a reply.
       const replyMsgid = replyMsgidFromTags(tags);
+      // `+draft/mentions`: present (even empty) is the sender's whole answer
+      // to "who is this for"; absent says nothing.
+      const mentions =
+        tags && MENTIONS_TAG in tags ? mentionList(parseMentions(tags[MENTIONS_TAG])) : undefined;
       const metadata = this.keptTags(tags);
       const targetIsChannel = isChannelTarget(eventTarget);
       // Sent to a rank of the channel alone (`@#chan`): irc-framework takes
@@ -3857,6 +3885,7 @@ export class IrcConnection {
           time: event.time,
           msgid: replay && !this.echoActive() ? undefined : msgid,
           replyMsgid,
+          ...(mentions ? { mentions } : {}),
           ...(metadata ? { tags: metadata } : {}),
           ...fish,
           ...statusmsg,
@@ -3972,6 +4001,9 @@ export class IrcConnection {
         time: event.time,
         msgid,
         replyMsgid,
+        ...(mentions
+          ? { mentions, mentioned: this.mentionsSelf(mentions, target, eventNick) }
+          : {}),
         ...(metadata ? { tags: metadata } : {}),
         ...fish,
         ...(target === eventTarget ? statusmsg : {}),
@@ -8085,6 +8117,7 @@ export class IrcConnection {
     canRemoveReaction: boolean;
     canReply: boolean;
     canRedact: boolean;
+    canMention: boolean;
   } {
     const known = this.isupportComplete;
     const add = known && this.canSendReactions();
@@ -8097,6 +8130,9 @@ export class IrcConnection {
       // Deleting a line (#1013): the network negotiated the cap. Whether a
       // given line may go is the network's answer, not ours (a FAIL).
       canRedact: known && this.supportsRedaction(),
+      // `+draft/mentions` (shared/mentions.ts): a line of ours can say who it
+      // is for.
+      canMention: known && this.canSendMentions(),
     };
   }
 
@@ -9540,13 +9576,14 @@ export class IrcConnection {
     // Where its row goes, decided once: the caller's own row uses the same.
     moved: MovedNotice | null = this.ownNoticeElsewhere(target, text),
     shown: string = text,
+    tags: Record<string, string> | null = null,
   ): void {
     // Unlike say/action we don't trackDmPeer here: outgoing NOTICEs mirror the
     // inbound rule (NOTICEs don't establish a tracked DM peer), so notice-ing a
     // service or bot doesn't spin up presence tracking for it.
     // Its row may be the server buffer's (#1174): a wait shown where the row
     // will be, with the row's text, is the one the echo ends.
-    this.writeUserLine('NOTICE', target, text, null, 'notice', shown, hooks, false, moved);
+    this.writeUserLine('NOTICE', target, text, tags, 'notice', shown, hooks, false, moved);
   }
 
   // One line of the user's. When it goes the send is noted (so a rejection
@@ -13460,7 +13497,9 @@ export class IrcConnection {
       const lines = [
         clean(`${batchTags ? `@${batchTags} ` : ''}BATCH +${ref} draft/multiline ${target}`),
       ];
-      batchTags = '';
+      // A paste that is several batches mentions once: the rest say "nobody".
+      batchTags =
+        tags && MENTIONS_TAG in tags ? IRC.MessageTags.encode({ [MENTIONS_TAG]: '' }) : '';
       for (const line of batch) {
         const tag = line.concat ? `batch=${ref};draft/multiline-concat` : `batch=${ref}`;
         lines.push(clean(`@${tag} PRIVMSG ${target} :${line.content}`));
@@ -14012,6 +14051,54 @@ export class IrcConnection {
   // without it our own line is stored with its reply link when we send it.
   canSendReplies(): boolean {
     return this.supportsClientTag('reply') || this.supportsClientTag('draft/reply');
+  }
+
+  // Whether a line of ours can say who it is for (`+draft/mentions`): the same
+  // gate as any client-only tag.
+  canSendMentions(): boolean {
+    return this.supportsClientTag(MENTIONS_TAG_NAME);
+  }
+
+  // The tag for a line that mentions `list` (the composer's; empty is "nobody",
+  // and still goes: the draft wants it on every line). Null when the sender
+  // said nothing about mentions (an app or a script that doesn't know the tag:
+  // then neither do we, and the reader falls back to the text), or the network
+  // can't carry it.
+  mentionTags(list: string[] | undefined): Record<string, string> | null {
+    if (!list || !this.canSendMentions()) return null;
+    return { [MENTIONS_TAG]: cleanMentionList(list).join(',') };
+  }
+
+  // Whether a line's mention list names us: by nick, or by a group we are in.
+  // A group only means something in a channel, and `$everyone` / `$here` only
+  // from one of its ops — anyone can type them, so the reader decides whose
+  // count. `$ops` is anyone's to send: it reaches the ops alone.
+  private mentionsSelf(list: string[], target: string, sender: string | undefined): boolean {
+    const me = this.currentNick;
+    if (!me) return false;
+    const fold = (name: string) => foldTargetFor(this.network.id, name);
+    const mine = fold(me);
+    const groupsOn =
+      cachedSetting(this.network.user_id, 'notifications.highlight.group_mentions') !== false;
+    const ch = isChannelTarget(target) ? this.channels.get(target.toLowerCase()) : undefined;
+    const isOp = (nick: string | undefined) =>
+      !!nick &&
+      !!ch?.members.get(nick.toLowerCase())?.modes.some((m) => MENTION_OP_MODES.includes(m));
+    for (const entry of list) {
+      const group = groupOf(entry);
+      if (!group) {
+        if (!entry.startsWith('$') && fold(entry) === mine) return true;
+        continue;
+      }
+      if (!groupsOn || !ch) continue;
+      if (group === 'ops') {
+        if (isOp(me)) return true;
+      } else if (isOp(sender)) {
+        if (group === 'everyone') return true;
+        if (!ch.members.get(me.toLowerCase())?.away) return true;
+      }
+    }
+    return false;
   }
 
   private supportsClientTag(tag: string): boolean {

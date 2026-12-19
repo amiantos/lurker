@@ -17,7 +17,16 @@ export interface NickStripItem {
   color: string | null;
 }
 
+// A name the draft will ping (`+draft/mentions`), as the status bar shows it.
+export interface MentionChip {
+  key: string;
+  label: string;
+  color: string | null;
+}
+
 export interface ComposerOverlayState {
+  // Who the draft pings. Pushed by MessageInput, which owns the draft.
+  mentions: MentionChip[];
   // Nick suggestion strip — mobile by default, opt-in on desktop. Items are
   // pushed by the host (MessageInput) so candidate building and ignore
   // filtering stay in one place and mirror the emoji flow.
@@ -40,6 +49,7 @@ export interface ComposerOverlayState {
 }
 
 const state = reactive<ComposerOverlayState>({
+  mentions: [],
   nickOpen: false,
   nickItems: [],
   nickActiveIndex: 0,
@@ -88,6 +98,10 @@ let onCancelReply: VoidHandler = () => {};
 // to, so what comes here is the line's author, type and text.
 type QuoteHandler = (source: QuoteSource) => void;
 let onQuote: QuoteHandler = () => {};
+// Stop the draft pinging a name — the × on a status bar mention chip. The word
+// stays in the draft.
+type MentionRemoveHandler = (key: string) => void;
+let onMentionRemove: MentionRemoveHandler = () => {};
 
 export interface ComposerOverlayHandlers {
   onNickSelect?: NickSelectHandler;
@@ -102,6 +116,7 @@ export interface ComposerOverlayHandlers {
   onFocus?: VoidHandler;
   onCancelReply?: VoidHandler;
   onQuote?: QuoteHandler;
+  onMentionRemove?: MentionRemoveHandler;
 }
 
 export function setComposerOverlayHandlers(h: ComposerOverlayHandlers): void {
@@ -117,6 +132,7 @@ export function setComposerOverlayHandlers(h: ComposerOverlayHandlers): void {
   if (h.onFocus) onFocus = h.onFocus;
   if (h.onCancelReply) onCancelReply = h.onCancelReply;
   if (h.onQuote) onQuote = h.onQuote;
+  if (h.onMentionRemove) onMentionRemove = h.onMentionRemove;
 }
 
 export function setNickStrip(open: boolean, items: NickStripItem[] = []): void {
@@ -196,6 +212,12 @@ export function focusComposer(): void {
 }
 export function cancelComposerReply(): void {
   onCancelReply();
+}
+export function setComposerMentions(items: MentionChip[]): void {
+  state.mentions = items;
+}
+export function removeComposerMention(key: string): void {
+  onMentionRemove(key);
 }
 // Quote affordance (#1119): a line for the composer to quote above the draft.
 export function quoteInComposer(source: QuoteSource): void {

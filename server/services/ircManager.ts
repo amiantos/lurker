@@ -4,6 +4,7 @@
 import { EventEmitter } from 'events';
 import { planChannelRejoins } from './channelRejoins.js';
 export { planChannelRejoins };
+import { MENTIONS_TAG } from '../../shared/mentions.js';
 import { IrcConnection, TYPING_STATES } from './ircConnection.js';
 import type { SendHooks } from './ircConnection.js';
 import {
@@ -974,7 +975,7 @@ class IrcManager extends EventEmitter {
     networkId: number,
     target: string,
     text: string,
-    opts: { replyTo?: number; lineHooks?: LineHooks } = {},
+    opts: { replyTo?: number; mentions?: string[]; lineHooks?: LineHooks } = {},
   ): boolean {
     // ⚠⚠ A `=nick` buffer is a DCC CHAT, not IRC. Its text rides a TCP socket we
     // own and must NEVER reach the wire as a target. This is THE chokepoint for
@@ -1019,6 +1020,7 @@ class IrcManager extends EventEmitter {
       const key = fish.key;
       const adoptEcho = conn.echoActive();
       const reply = this.replyFor(conn, userId, networkId, target, opts.replyTo);
+      const lineTags = this.lineTags(conn, reply, opts.mentions);
       this.fishChunks(conn, key, 'message', target, text).forEach((chunk, i) => {
         const first = i === 0 && reply;
         const row = () =>
@@ -1031,11 +1033,12 @@ class IrcManager extends EventEmitter {
             self: true,
             fish: true,
             ...(first ? { replyMsgid: reply.msgid } : {}),
+            ...lineTags.row(i),
           });
         conn.say(
           target,
           fishManager.encrypt(key, chunk),
-          first ? reply.tags : null,
+          lineTags.tags(i),
           lineHooks(opts.lineHooks, chunk, adoptEcho ? undefined : row),
           chunk,
         );
@@ -1063,6 +1066,7 @@ class IrcManager extends EventEmitter {
     // Our own copy is a reply only when the tags actually went out; with
     // echo-message the echo says so itself.
     const reply = this.replyFor(conn, userId, networkId, target, opts.replyTo);
+    const lineTags = this.lineTags(conn, reply, opts.mentions);
     // No batch to a name with a key, even for a line sent in the clear there:
     // its row is marked, and a batch's echo is put together elsewhere.
     const batches = fish.keyed ? null : conn.outboundBatches(target, text);
@@ -1070,7 +1074,7 @@ class IrcManager extends EventEmitter {
       conn.sendMultiline(
         target,
         text,
-        reply?.tags,
+        lineTags.tags(0) ?? undefined,
         opts.lineHooks,
         batches,
         adoptEcho
@@ -1084,6 +1088,7 @@ class IrcManager extends EventEmitter {
                 kind: 'privmsg',
                 self: true,
                 ...(i === 0 && reply ? { replyMsgid: reply.msgid } : {}),
+                ...lineTags.row(i),
               }),
       );
       return true;
@@ -1100,11 +1105,12 @@ class IrcManager extends EventEmitter {
           self: true,
           ...fish.row(chunk),
           ...(first ? { replyMsgid: reply.msgid } : {}),
+          ...lineTags.row(i),
         });
       conn.say(
         target,
         chunk,
-        first ? reply.tags : null,
+        lineTags.tags(i),
         lineHooks(opts.lineHooks, chunk, adoptEcho ? undefined : row),
       );
     });
@@ -1227,13 +1233,37 @@ class IrcManager extends EventEmitter {
     return tags ? { msgid, tags } : null;
   }
 
+  // The client-only tags for each line of one send, and what our own row for
+  // it says. A text that splits is several messages: the first is the reply
+  // and carries the mentions (`+draft/mentions`, shared/mentions.ts); the rest
+  // say they mention nobody, since the draft wants the tag on every line.
+  private lineTags(
+    conn: IrcConnection,
+    reply: { msgid: string; tags: Record<string, string> } | null,
+    mentions: string[] | undefined,
+  ): {
+    tags: (i: number) => Record<string, string> | null;
+    row: (i: number) => { mentions?: string[] };
+  } {
+    const mention = conn.mentionTags(mentions);
+    const none = conn.mentionTags(mention ? [] : undefined);
+    const listed = mention ? mention[MENTIONS_TAG].split(',').filter(Boolean) : [];
+    return {
+      tags: (i) => {
+        const tags = { ...(i === 0 ? reply?.tags : null), ...(i === 0 ? mention : none) };
+        return Object.keys(tags).length ? tags : null;
+      },
+      row: (i) => (mention ? { mentions: i === 0 ? listed : [] } : {}),
+    };
+  }
+
   // `opts.replyTo` as for send(): a /me can answer a line too.
   action(
     userId: number,
     networkId: number,
     target: string,
     text: string,
-    opts: { replyTo?: number; lineHooks?: LineHooks } = {},
+    opts: { replyTo?: number; mentions?: string[]; lineHooks?: LineHooks } = {},
   ): boolean {
     // ⚠⚠ A `=nick` buffer is a DCC CHAT, not IRC. Its text rides a TCP socket we
     // own and must NEVER reach the wire as a target. This is THE chokepoint for
@@ -1257,6 +1287,7 @@ class IrcManager extends EventEmitter {
     // Same echo-adoption gating as send() — see the comment there.
     const adoptEcho = conn.echoActive();
     const reply = this.replyFor(conn, userId, networkId, target, opts.replyTo);
+    const lineTags = this.lineTags(conn, reply, opts.mentions);
     // FiSH (#1607): the text inside the CTCP is what is encrypted, as HexChat,
     // ZNC and KVIrc write a /me.
     const fish = this.fishOutgoing(conn, userId, networkId, target, text);
@@ -1278,8 +1309,9 @@ class IrcManager extends EventEmitter {
           self: true,
           ...fish.row(chunk),
           ...(first ? { replyMsgid: reply.msgid } : {}),
+          ...lineTags.row(i),
         });
-      const tags = first ? reply.tags : null;
+      const tags = lineTags.tags(i);
       const hooks = lineHooks(opts.lineHooks, chunk, adoptEcho ? undefined : row);
       if (key) conn.action(target, fishManager.encrypt(key, chunk), tags, hooks, chunk);
       else conn.action(target, chunk, tags, hooks);
@@ -1296,7 +1328,7 @@ class IrcManager extends EventEmitter {
     networkId: number,
     target: string,
     text: string,
-    opts: { lineHooks?: LineHooks } = {},
+    opts: { mentions?: string[]; lineHooks?: LineHooks } = {},
   ): boolean {
     // ⚠⚠ A `=nick` buffer is a DCC CHAT, not IRC. Its text rides a TCP socket we
     // own and must NEVER reach the wire as a target. This is THE chokepoint for
@@ -1318,6 +1350,7 @@ class IrcManager extends EventEmitter {
     const conn = this.writableConnection(userId, networkId);
     if (!conn) return false;
     const adoptEcho = conn.echoActive();
+    const lineTags = this.lineTags(conn, null, opts.mentions);
     const fish = this.fishOutgoing(conn, userId, networkId, target, text);
     if (this.refuseUnreadableFishKey(conn, target, fish)) return false;
     text = fish.text;
@@ -1325,6 +1358,7 @@ class IrcManager extends EventEmitter {
     const chunks = key
       ? this.fishChunks(conn, key, 'notice', target, text)
       : conn.sayChunks('NOTICE', target, text);
+    let i = 0;
     for (const chunk of chunks) {
       // To a nick whose buffer it is not to be put in (#1174): the server
       // buffer, saying who it was for. Decided here, once, so a wait in the
@@ -1340,11 +1374,16 @@ class IrcManager extends EventEmitter {
           ...fish.row(chunk),
           ...(moved ? { text: moved.text } : {}),
           ...(moved ? { sentTo: moved.sentTo, notable: moved.notable } : {}),
+          ...lineTags.row(i),
         });
       };
       const hooks = lineHooks(opts.lineHooks, chunk, adoptEcho ? undefined : row);
-      if (key) conn.notice(target, fishManager.encrypt(key, chunk), hooks, moved, chunk);
+      const tags = lineTags.tags(i);
+      const wire = key ? fishManager.encrypt(key, chunk) : chunk;
+      if (tags) conn.notice(target, wire, hooks, moved, chunk, tags);
+      else if (key) conn.notice(target, wire, hooks, moved, chunk);
       else conn.notice(target, chunk, hooks, moved);
+      i += 1;
     }
     return true;
   }

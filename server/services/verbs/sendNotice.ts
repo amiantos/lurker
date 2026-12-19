@@ -25,6 +25,12 @@ registerVerb({
         description: 'A channel name like "#foo" or a peer nick.',
       },
       text: { type: 'string' },
+      mentions: {
+        type: 'array',
+        items: { type: 'string' },
+        description:
+          'Optional. The nicks this is meant to ping, sent as IRCv3 +draft/mentions (an empty list says "nobody"). Left out, the line says nothing about mentions and readers look for their nick in the text.',
+      },
       markup: MARKUP_INPUT,
     },
     required: ['networkId', 'target', 'text'],
@@ -36,7 +42,13 @@ registerVerb({
     const text = typeof input.text === 'string' ? input.text : '';
     if (!target || !text) return { ok: false, error: 'empty-target-or-text' };
     const wire = markedUp(ctx.userId, networkId, target, text, input.markup);
-    const ok = ircManager.notice(ctx.userId, networkId, target, wire);
+    const ok = ircManager.notice(
+      ctx.userId,
+      networkId,
+      target,
+      wire,
+      Array.isArray(input.mentions) ? { mentions: input.mentions as string[] } : {},
+    );
     return ok ? { ok: true } : { ok: false, error: 'not-connected' };
   },
 });

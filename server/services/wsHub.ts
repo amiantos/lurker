@@ -3794,6 +3794,8 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
               text: msg.text,
               // IRCv3 reply (#993): the id of the line this answers.
               ...(Number.isInteger(msg.replyTo) ? { replyTo: msg.replyTo } : {}),
+              // `+draft/mentions`: who the composer says this pings.
+              ...(Array.isArray(msg.mentions) ? { mentions: msg.mentions } : {}),
               ...markupOf(msg.markup),
             },
           ) as { ok: boolean; error?: string };
@@ -3825,6 +3827,7 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
               networkId: msg.networkId,
               target: msg.target,
               text: msg.text,
+              ...(Array.isArray(msg.mentions) ? { mentions: msg.mentions } : {}),
               ...markupOf(msg.markup),
             },
           ) as { ok: boolean; error?: string };

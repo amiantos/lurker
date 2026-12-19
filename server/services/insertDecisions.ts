@@ -22,6 +22,9 @@ export interface StampEvent {
   // IRCv3 reply (#993): the line answers one of the owner's own — a highlight
   // with no rule behind it.
   replyToSelf?: boolean;
+  // `+draft/mentions` (shared/highlightMatch.ts MatchableEvent).
+  mentioned?: boolean;
+  nickAlways?: boolean;
 }
 
 // Returns the matched_rule_id (null when no highlight, or when a NOHIGHLIGHT rule
@@ -37,7 +40,10 @@ export function decideStamp(
   now?: number,
 ): { matchedRuleId: number | null; replyToSelf: boolean; fromIgnored: boolean } {
   let matchedRuleId: number | null = null;
-  let replyToSelf = !!event.replyToSelf && !event.self;
+  // A reply whose sender said it mentions nobody (or not us) is not a ping,
+  // unless the reader asked to hear every reply regardless (nick_always).
+  let replyToSelf =
+    !!event.replyToSelf && !event.self && (event.mentioned !== false || !!event.nickAlways);
   const { matched, ruleId } = matchEvent(event, highlightCompiled);
   if (matched) matchedRuleId = ruleId;
 

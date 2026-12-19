@@ -454,6 +454,8 @@ export interface RenderSegment {
   // renderer turns it into a clickable join/switch affordance when it has a
   // network to act on, otherwise it renders as plain text.
   channel?: string;
+  // A nick the line's sender listed as mentioned (`+draft/mentions`).
+  mention?: boolean;
 }
 
 // Build a Vue inline-style object for a segment. Colour precedence: an
