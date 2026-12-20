@@ -10,7 +10,8 @@
 // below open the database.
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, vi, beforeAll } from 'vitest';
-import { IrcConnection, mergeUserModes, parseUserModeRequest } from './ircConnection.js';
+import { IrcConnection } from './ircConnection.js';
+import { mergeUserModes, parseUserModeRequest } from './irc/outbound.js';
 import { createUser } from '../db/users.js';
 import { createNetwork, getNetwork, setNetworkUserModes } from '../db/networks.js';
 

@@ -11,7 +11,8 @@
 // below open the database.
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, vi, beforeAll } from 'vitest';
-import { IrcConnection, dmRefusalReason, parseCallerIdNotice } from './ircConnection.js';
+import { IrcConnection } from './ircConnection.js';
+import { dmRefusalReason, parseCallerIdNotice } from './irc/replyLines.js';
 import { createUser } from '../db/users.js';
 import { createNetwork } from '../db/networks.js';
 import { ensureExists } from '../db/buffers.js';

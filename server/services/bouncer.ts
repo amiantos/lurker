@@ -57,7 +57,7 @@ import tls from 'tls';
 import fs from 'fs';
 import { StringDecoder } from 'node:string_decoder';
 import ircManager from './ircManager.js';
-import { messageTags } from './ircConnection.js';
+import { messageTags } from './irc/events.js';
 import type { IrcConnection } from './ircConnection.js';
 import * as systemLog from './systemLog.js';
 import { findUserById } from '../db/users.js';

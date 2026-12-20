@@ -10,30 +10,33 @@ import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vite
 import net from 'net';
 import { ircLineParser } from 'irc-framework';
 import type { ConnectOptions } from 'irc-framework';
+import { IrcConnection } from './ircConnection.js';
+import { TYPING_MIN_GAP_MS, outgoingNickIntents } from './irc/outbound.js';
 import {
-  IrcConnection,
-  TYPING_MIN_GAP_MS,
   canonicalChannelTarget,
+  resolveChannelContext as resolveChannelContextWith,
+  resolveKeyModeChange,
+} from './irc/channelState.js';
+import {
   computeFallbackNick,
   formatSocketCloseErrorMessage,
+  outgoingAddr,
+} from './irc/connectPolicy.js';
+import {
   formatUnknownNumeric,
   formatWhoReplyLine,
   isOverloadedSpeakRejection,
   isServerBufferDeniedNumeric,
   joinRejectionMessage,
   joinRejectionMessageByTag,
-  resolveChannelContext as resolveChannelContextWith,
-  outgoingNickIntents,
   commandResultError,
   topicReplyLine,
   modeListReplyLine,
   isCommandResultErrorTag,
   sendRejectionTargetKind,
   sendRejectionText,
-  outgoingAddr,
-  resolveKeyModeChange,
-  monitorLimitFromIsupport,
-} from './ircConnection.js';
+} from './irc/replyLines.js';
+import { monitorLimitFromIsupport } from './irc/presence.js';
 import { stubCtcpRequest } from '../test-utils/ctcpStub.js';
 import type { MonitorHolder } from './monitorList.js';
 import { createIdentdServer, unregisterIdent } from './identd.js';
