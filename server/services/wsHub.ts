@@ -8,15 +8,13 @@ import type { User } from '../db/users.js';
 import type { LogLine } from './systemLog.js';
 import type { MessageEvent } from '../db/messages.js';
 import type { PageUnit } from '../../shared/eventFilter.js';
-import { asPageUnit } from '../../shared/eventFilter.js';
 import { dccChatPeer, isChannelTarget, isDccChatTarget } from '../../shared/channels.js';
 import { markupLevelOf, type MarkupLevel } from '../../shared/formatMarkup.js';
 import { WS_CLOSE_SESSION_REVOKED } from '../../shared/wsCloseCodes.js';
-import { parseDraftReplyRef } from '../../shared/replies.js';
 import { WebSocketServer } from 'ws';
 import cookie from 'cookie';
 import cookieParser from 'cookie-parser';
-import ircManager, { resolveAwayScope } from './ircManager.js';
+import ircManager from './ircManager.js';
 import type { IrcConnection } from './ircConnection.js';
 import fishManager from './fish/manager.js';
 import { fishCommand, fishCommandArgs } from './fish/commands.js';
@@ -25,40 +23,32 @@ import themesService from './themesService.js';
 import avatarSetsService from './avatarSetsService.js';
 import highlightRulesService from './highlightRulesService.js';
 import aliasesService from './aliasesService.js';
-import draftsService, { parseDraftGuard, type DraftWrite } from './draftsService.js';
+import draftsService from './draftsService.js';
 import * as systemLog from './systemLog.js';
 import * as pushService from './pushService.js';
 import { channelMutesUnread, evaluateIgnores, type IgnoreVerdict } from './ignoreMatch.js';
 import ignoreRulesService from './ignoreRulesService.js';
-import { parseIgnoreInput, maskToRuleInput } from './ignoreRuleInput.js';
 import { findSession } from '../db/sessions.js';
 import { findUserById, restrictionsOf, touchUserLastSeen } from '../db/users.js';
 import { advertisedUploadLimits } from './uploadLimits.js';
 import {
   listMessages,
   listMessagesCounted,
-  listMessagesAround,
   hasOlderRow,
-  hasNewerRow,
   hasMoreThan,
   hasMessageForTarget,
   listSpeakers,
   countUnread,
   COUNTABLE_TYPES,
   countHighlightsNewer,
-  maxIdByBuffer,
-  maxIdForBuffer,
   maxMessageId,
   typeCountsForUnread,
-  redactSendTarget,
-  redactionsForMessages,
 } from '../db/messages.js';
 import {
   listReadStateForUser,
   getReadState,
   listClearedStateForUser,
   getClearedState,
-  setClearedState,
 } from '../db/bufferReads.js';
 import {
   countNotableNewer,
@@ -67,7 +57,7 @@ import {
   hasOlderSystem,
   hasNewerSystem,
 } from '../db/systemMessages.js';
-import { addEntry as addInputHistory, inputHistoryFields } from '../db/inputHistory.js';
+import { inputHistoryFields } from '../db/inputHistory.js';
 import {
   getBuffer,
   getState as getBufferState,
@@ -87,42 +77,15 @@ import { onUnreadFilled } from './unreadFiller.js';
 import { onMergeDrained } from '../db/bufferMergeDrain.js';
 import { getDraftForBuffer } from '../db/drafts.js';
 import type { BufferStateRow } from '../db/buffers.js';
-import {
-  pinBuffer,
-  unpinBuffer,
-  unpinBufferCaseInsensitive,
-  reorderPins,
-  listPinnedWithIds,
-} from '../db/pinnedBuffers.js';
-import {
-  favoriteBuffer,
-  unfavoriteBuffer,
-  reorderFavorites,
-  listFavoritesForUser,
-  isFavoriteDmPeer,
-} from '../db/favoriteBuffers.js';
+import { unpinBufferCaseInsensitive, listPinnedWithIds } from '../db/pinnedBuffers.js';
+import { unfavoriteBuffer, listFavoritesForUser, isFavoriteDmPeer } from '../db/favoriteBuffers.js';
 import {
   listCategoriesForUser,
-  createCategory,
-  renameCategory,
-  deleteCategory,
-  reorderCategories,
-  setCategoryCollapsed,
-  setSectionCollapsed,
   listSectionFolds,
-  isSidebarSection,
   setBufferCategory,
   uncategorizeBuffer,
-  reorderCategoryBuffers,
 } from '../db/categories.js';
-import { setNicklistCollapsed } from '../db/nicklistCollapsed.js';
-import { addBookmark, removeBookmark } from '../db/bookmarks.js';
-import { MAX_REACTION_SYNC_IDS, reactionsForMessages } from '../db/reactions.js';
-import {
-  getChannelNotifyAlways,
-  setChannelNotifyAlways,
-  getChannelFlags,
-} from '../db/channelNotify.js';
+import { getChannelNotifyAlways } from '../db/channelNotify.js';
 import { getNetworkAwayState, isAwayRow, listNetworkAwayStates } from '../db/networkAwayState.js';
 import { recordPushLog, type PushLogEntry, type PushSuppressedReason } from '../db/pushLog.js';
 import type { PushPayloadKind } from './notificationContent.js';
@@ -133,17 +96,10 @@ import {
   setPresenceSource,
 } from './presence.js';
 import { isValidTimeZone, wallClockParts } from '../utils/timeZone.js';
-import {
-  ownsNetwork,
-  listNetworksForUser,
-  setNetworkCollapsed,
-  setNetworkHideMuted,
-} from '../db/networks.js';
+import { ownsNetwork, listNetworksForUser } from '../db/networks.js';
 import * as chanlistDb from '../db/chanlist.js';
 import { getUserSettings } from '../db/settings.js';
-import { defaultsAsObject, validate } from './settingsRegistry.js';
-import { setBufferRetentionById } from '../db/bufferRetention.js';
-import { markBufferDirty } from '../db/retention.js';
+import { defaultsAsObject } from './settingsRegistry.js';
 import { SESSION_COOKIE, loadBearerCredential } from '../middleware/auth.js';
 import { PROTOCOL_VERSION, MIN_PROTOCOL_VERSION } from '../protocol.js';
 import { instanceJitsiUrl } from '../db/instanceSettings.js';
@@ -154,11 +110,75 @@ import {
   versionRefusal,
   SESSION_REFUSAL,
 } from '../utils/upgradeRefusalLog.js';
-import { callVerb } from './verbRegistry.js';
 import { timeSyncWork } from './syncWork.js';
+import {
+  onSend,
+  onNotice,
+  onE2e,
+  onFish,
+  onCtcp,
+  onE2eExport,
+  onRaw,
+  onTyping,
+  onReact,
+  onRedact,
+  onSyncReactions,
+  onThread,
+  onThreads,
+  onSearch,
+} from './ws/messageHandlers.js';
+import {
+  onJoin,
+  onOpenBuffer,
+  onPart,
+  onCloseBuffer,
+  onMarkRead,
+  onClearBuffer,
+  onUnclearBuffer,
+  onMarkAllRead,
+  onPinBuffer,
+  onUnpinBuffer,
+  onReorderPins,
+  onSetNicklistCollapsed,
+  onSetChannelNotifyAlways,
+  onSetBufferRetention,
+  onSetBookmark,
+  onUnsetBookmark,
+} from './ws/bufferHandlers.js';
+import {
+  onFavoriteBuffer,
+  onCreateCategory,
+  onRenameCategory,
+  onDeleteCategory,
+  onReorderCategories,
+  onSetCategoryCollapsed,
+  onSetSectionCollapsed,
+  onSetBufferCategory,
+  onReorderCategoryBuffers,
+  onUnfavoriteBuffer,
+  onReorderFavorites,
+} from './ws/favoriteHandlers.js';
+import { onInputHistoryAdd, onDraftSet, onDraftClear, onHistory } from './ws/historyHandlers.js';
+import {
+  onPresence,
+  onNames,
+  onPing,
+  onSaveLogin,
+  onProbePresence,
+  onChanlistSearch,
+  onAway,
+  onSetNetworkCollapsed,
+  onSetNetworkHideMuted,
+  onGetModeList,
+  onSetNickNote,
+  onSetNickMetadata,
+  onSetRelayBot,
+  onAddIgnore,
+  onRemoveIgnore,
+} from './ws/networkHandlers.js';
 
 // WebSocket extended with per-socket bookkeeping fields.
-interface LurkerWebSocket extends WebSocket {
+export interface LurkerWebSocket extends WebSocket {
   userId?: number;
   sinceId?: number;
   // Channels (`networkId:folded target`) this socket has been handed a `names`
@@ -327,19 +347,19 @@ export function parseProtocolParam(rawUrl: string): number | null {
 }
 
 // Generic payload for outgoing WS messages.
-type WsPayload = Record<string, unknown>;
+export type WsPayload = Record<string, unknown>;
 
 // The frame's `type` as something safe to put in a log line or an error
 // frame. Any coercion of the raw value — a template literal, String() — calls
 // its toString, and `{"type":{"toString":null}}` makes that throw: inside a
 // catch block, that is the crash the boundary exists to prevent.
-function frameType(msg: WsPayload): string {
+export function frameType(msg: WsPayload): string {
   return typeof msg.type === 'string' ? msg.type : `<${typeof msg.type}>`;
 }
 
 // A send frame's `markup` (#1610), for the verb: what the client asked the
 // server to read in its text. A value this server does not know is no ask.
-function markupOf(value: unknown): { markup?: MarkupLevel } {
+export function markupOf(value: unknown): { markup?: MarkupLevel } {
   const level = markupLevelOf(value);
   return level ? { markup: level } : {};
 }
@@ -382,7 +402,7 @@ export type BacklogMode = 'replace' | 'append' | 'shell';
 
 // The channel modal's WS messages (#727): each one's verb and the input it
 // takes from the message. One table, so a message and its input can't drift.
-const CHANNEL_MODAL_VERBS: Record<
+export const CHANNEL_MODAL_VERBS: Record<
   'get-mode-list' | 'set-channel-modes' | 'set-topic' | 'flush-send-queue',
   (msg: WsPayload) => [string, Record<string, unknown>]
 > = {
@@ -704,7 +724,7 @@ export function decorateMessage(
 
 // The app-scoped system buffer's target sentinel (mirrors the client's
 // SYSTEM_KEY). Its buffer_reads row carries a NULL network_id.
-const SYSTEM_TARGET = ':system:';
+export const SYSTEM_TARGET = ':system:';
 
 // Which system-log lines mark the system buffer unread (#355). Mirrors
 // countNotableNewer's WHERE clause — keep the two in sync. 'warn' is excluded on
@@ -1064,7 +1084,7 @@ export const RESUME_LATEST_LIMIT = 200;
 // recall DEPTH, not a first page: there is no client verb to fetch older input
 // history, so entries beyond this slice are simply not reachable via up-arrow.
 // Kept modest because it's N rows PER buffer on the connect path.
-const INPUT_HISTORY_SLICE = 50;
+export const INPUT_HISTORY_SLICE = 50;
 
 // A synchronous snapshot slower than this is logged (console only) — it's a
 // direct measure of how long the event loop was blocked serving one connect,
@@ -1396,7 +1416,7 @@ export function pinsChangedFrame(userId: number, networkId: number): WsPayload {
 
 // Unfavorite and tell the user's devices. A friend leaving Friends also comes
 // off the caller-ID accept list, if Lurker put them there (#1181).
-function dropFavorite(userId: number, networkId: number, target: string): void {
+export function dropFavorite(userId: number, networkId: number, target: string): void {
   if (!unfavoriteBuffer(userId, networkId, target)) return;
   fanOut(userId, favoritesChangedFrame(userId));
   ircManager.getConnection(userId, networkId)?.unacceptFriend(target);
@@ -1425,7 +1445,7 @@ export function categoriesChangedFrame(userId: number): WsPayload {
 
 // Take a buffer out of its category and tell the user's devices. One home per
 // buffer: a favorite, a pin and a close each call this.
-function dropCategory(userId: number, networkId: number, target: string): void {
+export function dropCategory(userId: number, networkId: number, target: string): void {
   if (!uncategorizeBuffer(userId, networkId, target)) return;
   fanOut(userId, categoriesChangedFrame(userId));
 }
@@ -1433,7 +1453,7 @@ function dropCategory(userId: number, networkId: number, target: string): void {
 // File the buffer a verb names in a category, or take it out of its own
 // (`null`). Says nothing about categories itself: the caller sends the frame,
 // written or not.
-function fileBuffer(userId: number, msg: WsPayload, categoryId: number | null): void {
+export function fileBuffer(userId: number, msg: WsPayload, categoryId: number | null): void {
   const addr = verbBuffer(userId, msg);
   if (addr === null) return;
   const networkId = addr ? Number(addr.networkId) : Number(msg.networkId);
@@ -1494,7 +1514,7 @@ onUnreadFilled((bufferId) => {
 // for ownership. Returns the resolved address, `null` for an id that doesn't
 // resolve to this user's buffer (callers DROP the verb — same path as an
 // unknown name), or `undefined` when no id was supplied (fall back to names).
-function verbBuffer(
+export function verbBuffer(
   userId: number,
   msg: WsPayload,
 ): { networkId: number | null; target: string; bufferId: number } | null | undefined {
@@ -1517,7 +1537,7 @@ function verbBuffer(
 // "joined"), but here it would exempt every closed DM from hiding, and its
 // '#'-only test would strip the joined-beats-closed defense from '&'/'+'/'!'
 // channels, which the membership map covers regardless of prefix.
-function isHiddenClosedBuffer(
+export function isHiddenClosedBuffer(
   closed: Set<string>,
   conn: JoinedProbe | null | undefined,
   networkId: number,
@@ -1530,7 +1550,7 @@ function isHiddenClosedBuffer(
 }
 
 // The folded closed-buffer key set for isHiddenClosedBuffer, from the registry.
-function closedBufferKeySet(userId: number): Set<string> {
+export function closedBufferKeySet(userId: number): Set<string> {
   const set = new Set<string>();
   for (const row of listBufferStatesForUser(userId)) {
     if (row.state === 'closed' && row.networkId != null) {
@@ -1684,7 +1704,7 @@ const socketsByUser = new Map<number, Set<LurkerWebSocket>>();
 const MAX_BUFFERED_BYTES = 8 * 1024 * 1024;
 const BACKPRESSURE_GRACE_MS = 30_000;
 
-function send(ws: LurkerWebSocket, payload: WsPayload): void {
+export function send(ws: LurkerWebSocket, payload: WsPayload): void {
   // Checked before serializing: a burst to a socket that closed mid-way must
   // not pay for frames nobody will read.
   if (ws.readyState !== ws.OPEN) return;
@@ -1713,7 +1733,7 @@ function sendJson(ws: LurkerWebSocket, json: string): void {
 // accompanies, so a client that marks the buffer hydrated on the reply already
 // holds the list. `force` is the `names` verb: a client asking outright is
 // answered whether or not this socket has had the list.
-function sendNames(
+export function sendNames(
   ws: LurkerWebSocket,
   userId: number,
   networkId: number,
@@ -1798,7 +1818,7 @@ export function dropIfBackpressured(ws: LurkerWebSocket, now: number = Date.now(
   return true;
 }
 
-function fanOut(userId: number, payload: WsPayload, opts: FanOutOpts = {}): void {
+export function fanOut(userId: number, payload: WsPayload, opts: FanOutOpts = {}): void {
   const set = socketsByUser.get(userId);
   if (!set) return;
   const json = JSON.stringify(payload);
@@ -2203,7 +2223,7 @@ export function fanOutIgnoreList(userId: number, networkId: number | null): void
 // FiSH keys (#1607): one of /setkey, /delkey, /showkey, /keyx, from the `fish`
 // verb or from a raw line (below). The answer is a status line in `issuing`,
 // on every screen, or on the asking one alone.
-function runFishCommand(
+export function runFishCommand(
   ws: LurkerWebSocket,
   userId: number,
   networkId: number,
@@ -2236,7 +2256,7 @@ function runFishCommand(
  */
 // RPE2E was removed in 2.9.0: whoever still asks for it is told so, on the
 // screen that asked and where they typed it.
-function sayE2eRemoved(
+export function sayE2eRemoved(
   ws: LurkerWebSocket,
   userId: number,
   networkId: number,
@@ -2254,7 +2274,7 @@ function sayE2eRemoved(
   send(ws, { ...decorateMessage(userId, evt), kind: 'irc' });
 }
 
-function fishCommandFromRaw(
+export function fishCommandFromRaw(
   ws: LurkerWebSocket,
   userId: number,
   networkId: number,
@@ -3685,50 +3705,6 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
     };
   }
 
-  // A frame whose field is not the type the handler needs, on a path the verb
-  // registry does not type. Answered like every other rejection here — an
-  // error frame, and a send-result for a tab waiting on this clientId — so a
-  // client bug is visible rather than a silent no-op.
-  function rejectField(ws: LurkerWebSocket, msg: WsPayload, field: string): void {
-    send(ws, { kind: 'error', text: `invalid frame: ${frameType(msg)}.${field}` });
-    if (msg.clientId) {
-      send(ws, { kind: 'send-result', clientId: msg.clientId, ok: false, error: 'invalid-frame' });
-    }
-  }
-
-  // A draft write is answered when it carries a clientId, so the client knows
-  // the server has it: one sent into a socket that was already dead is never
-  // answered, and the client sends it again after it reconnects.
-  // A refusal is `unknown-buffer` (it named no buffer of theirs, nothing was
-  // stored) or `stale` (the draft here was typed later). A stale writer is
-  // then sent the draft that stands, which the fan-out skipped it for.
-  function ackDraft(
-    ws: LurkerWebSocket,
-    msg: WsPayload,
-    networkId?: number,
-    target?: string,
-    result: DraftWrite = { ok: false, error: 'unknown-buffer' },
-  ): void {
-    if (msg.clientId) {
-      send(ws, {
-        kind: 'send-result',
-        clientId: msg.clientId,
-        ok: result.ok,
-        ...(result.ok ? { data: { rev: result.rev } } : { error: result.error }),
-      });
-    }
-    if (result.ok || result.error !== 'stale') return;
-    send(ws, {
-      kind: 'draft-updated',
-      networkId,
-      target,
-      bufferId: result.bufferId,
-      body: result.current?.body ?? '',
-      reply: result.current?.reply ?? null,
-      rev: result.rev,
-    });
-  }
-
   function handleClientMessage(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
     const userId = user.id;
     // Any message that carries a networkId must reference a network the caller
@@ -3770,263 +3746,46 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
       return;
     }
     switch (msg.type) {
-      case 'presence': {
-        const next = !!msg.visible;
-        const prev = ws.presence?.visible === true;
-        ws.presence = { visible: next };
-        if (next !== prev) evaluatePresence(userId);
+      case 'presence':
+        onPresence(ws, user, msg);
         break;
-      }
       case 'send':
-      case 'action': {
-        // Both share the same shape and the same WS-only echo on clientId.
-        // The verb returns { ok, error? }; we translate to send-result on
-        // behalf of the originating tab so its optimistic bubble can resolve.
-        const verbName = msg.type === 'send' ? 'send_message' : 'send_action';
-        let result: { ok: boolean; error?: string };
-        try {
-          result = callVerb(
-            verbName,
-            { userId, scope: 'read-write', transport: 'ws' },
-            {
-              networkId: msg.networkId,
-              target: msg.target,
-              text: msg.text,
-              // IRCv3 reply (#993): the id of the line this answers.
-              ...(Number.isInteger(msg.replyTo) ? { replyTo: msg.replyTo } : {}),
-              ...markupOf(msg.markup),
-            },
-          ) as { ok: boolean; error?: string };
-        } catch (err) {
-          result = { ok: false, error: (err as NodeJS.ErrnoException).code || 'error' };
-        }
-        if (msg.clientId) {
-          send(ws, {
-            kind: 'send-result',
-            clientId: msg.clientId,
-            ok: !!result.ok,
-            error: result.ok ? undefined : result.error,
-          });
-        }
+      case 'action':
+        onSend(ws, user, msg);
         break;
-      }
-      case 'notice': {
-        // The verb sends the NOTICE and publishes a self-copy that fans out to
-        // every tab, so there's no optimistic bubble — but we still resolve the
-        // originating tab's ACK on clientId (like send/action) so a not-connected
-        // or validation failure surfaces as a toast instead of the input just
-        // clearing with nothing happening.
-        let result: { ok: boolean; error?: string };
-        try {
-          result = callVerb(
-            'send_notice',
-            { userId, scope: 'read-write', transport: 'ws' },
-            {
-              networkId: msg.networkId,
-              target: msg.target,
-              text: msg.text,
-              ...markupOf(msg.markup),
-            },
-          ) as { ok: boolean; error?: string };
-        } catch (err) {
-          result = { ok: false, error: (err as NodeJS.ErrnoException).code || 'error' };
-        }
-        if (msg.clientId) {
-          send(ws, {
-            kind: 'send-result',
-            clientId: msg.clientId,
-            ok: !!result.ok,
-            error: result.ok ? undefined : result.error,
-          });
-        }
+      case 'notice':
+        onNotice(ws, user, msg);
         break;
-      }
-      case 'e2e': {
-        // RPE2E (#382) was removed in 2.9.0. A client that still has the
-        // command (an app, a tab from before the update) is told so where it
-        // typed it, and pointed at what took its place.
-        const networkId = msg.networkId == null ? NaN : Number(msg.networkId);
-        if (!Number.isFinite(networkId) || networkId <= 0) break;
-        sayE2eRemoved(ws, userId, networkId, typeof msg.target === 'string' ? msg.target : '');
+      case 'e2e':
+        onE2e(ws, user, msg);
         break;
-      }
-      case 'fish': {
-        // FiSH keys (#1607): /setkey, /delkey, /showkey, /keyx. `target` is the
-        // name the key is for; the answer is a status line in `issuingTarget`,
-        // the buffer it was typed in.
-        const networkId = msg.networkId == null ? NaN : Number(msg.networkId);
-        const name = typeof msg.target === 'string' ? msg.target.trim() : '';
-        const issuing = typeof msg.issuingTarget === 'string' ? msg.issuingTarget : name;
-        if (!Number.isFinite(networkId) || networkId <= 0) break;
-        runFishCommand(ws, userId, networkId, String(msg.action), name, msg.key, issuing);
+      case 'fish':
+        onFish(ws, user, msg);
         break;
-      }
-      case 'ctcp': {
-        // Outbound CTCP request (/ctcp <nick> <type> [args], /ping <nick>, #263).
-        // The cell frames + sends it, echoes locally, and routes the reply back
-        // to `issuingTarget`. Like /e2e it needs a live connection, so on a
-        // disconnected network we surface that to the issuing buffer.
-        const networkId = msg.networkId == null ? NaN : Number(msg.networkId);
-        const ctcpTarget = typeof msg.target === 'string' ? msg.target.trim() : '';
-        const ctcpType = typeof msg.ctcpType === 'string' ? msg.ctcpType.trim() : '';
-        const ctcpArgs = typeof msg.args === 'string' ? msg.args : '';
-        const issuingTarget = typeof msg.issuingTarget === 'string' ? msg.issuingTarget : '';
-        if (!Number.isFinite(networkId) || networkId <= 0 || !ctcpTarget || !ctcpType) break;
-        // A `=nick` DCC chat is a buffer, not a nick, and CTCP rides IRC — so
-        // ircManager refuses it. Say why here, where it can be said: its false
-        // alone would read as "this network isn't connected".
-        //
-        // ⚠ No command name on the line. `/ping bob` and `/ctcp bob PING` send
-        // the same frame, so this can't tell which was typed; the suggestion
-        // follows the frame instead, and is right for either.
-        //
-        // ⚠ It carries the arguments over, and offers `/ping` only for a PING
-        // that had none: `/ping` sends a fresh timestamp, so for
-        // `/ctcp =bob PING 12345` it would be a different request.
-        if (isDccChatTarget(ctcpTarget)) {
-          const peer = dccChatPeer(ctcpTarget);
-          const args = ctcpArgs.trim();
-          const suggestion =
-            ctcpType.toUpperCase() === 'PING' && !args
-              ? `/ping ${peer}`
-              : `/ctcp ${peer} ${ctcpType}${args ? ` ${args}` : ''}`;
-          // Only a peer that is a nick gets a suggestion. `==bob` peels to `=bob`,
-          // which this same check would refuse; a bare `=` peels to nothing.
-          const instead =
-            peer && !isDccChatTarget(peer) ? ` CTCP goes over IRC, so use ${suggestion}.` : '';
-          const evt = {
-            type: 'ctcp',
-            level: 'warn',
-            networkId,
-            target: issuingTarget,
-            text: `${ctcpTarget} is a DCC chat, not a nick.${instead}`,
-            time: new Date().toISOString(),
-            self: false,
-          } as unknown as MessageEvent;
-          fanOut(userId, { ...decorateMessage(userId, evt), kind: 'irc' });
-          break;
-        }
-        const ok = ircManager.ctcpRequest(
-          userId,
-          networkId,
-          issuingTarget,
-          ctcpTarget,
-          ctcpType,
-          ctcpArgs,
-        );
-        if (!ok) {
-          // Name the command the user actually typed (/ping rides this same path).
-          const cmdName = ctcpType.toUpperCase() === 'PING' ? '/ping' : '/ctcp';
-          const evt = {
-            type: 'ctcp',
-            level: 'warn',
-            networkId,
-            target: issuingTarget,
-            text: `${cmdName}: this network isn’t connected`,
-            time: new Date().toISOString(),
-            self: false,
-          } as unknown as MessageEvent;
-          fanOut(userId, { ...decorateMessage(userId, evt), kind: 'irc' });
-        }
+      case 'ctcp':
+        onCtcp(ws, user, msg);
         break;
-      }
       case 'e2e-export':
       case 'e2e-import':
-        // Keyring portability went with RPE2E (2.9.0). Answered, so a client
-        // that asks is not left waiting.
-        send(ws, {
-          kind: msg.type === 'e2e-export' ? 'e2eExport' : 'e2eImport',
-          ok: false,
-          reason: '/e2e was removed in Lurker 2.9.0',
-        });
+        onE2eExport(ws, user, msg);
         break;
       case 'join':
-        // The channel reaches the case-folder and the key reaches encryptSecret;
-        // neither takes a non-string, and this path has no verb to type it.
-        if (typeof msg.channel !== 'string') {
-          rejectField(ws, msg, 'channel');
-          break;
-        }
-        ircManager.joinChannel(
-          userId,
-          msg.networkId as number,
-          msg.channel,
-          typeof msg.key === 'string' ? msg.key : undefined,
-        );
+        onJoin(ws, user, msg);
         break;
-      case 'open-buffer': {
-        // A clicked channel name — handleOpenBuffer resolves reopen-vs-join.
-        // A WRITE: it reopens a closed row, mints a DM row, or JOINs, and now
-        // announces that to the user's other devices. Filling in a shell is
-        // `{type:'history', mode:'latest'}`, which reads and changes nothing.
-        // The id form addresses an EXISTING row only — a buffer being minted
-        // has no id yet, so the name form stays the mint/JOIN path.
-        const addr = verbBuffer(userId, msg);
-        if (addr === null) break;
-        handleOpenBuffer(
-          ws,
-          userId,
-          addr ? Number(addr.networkId) : Number(msg.networkId),
-          addr ? addr.target : typeof msg.target === 'string' ? msg.target : '',
-          asPageUnit(msg.countBy),
-        );
+      case 'open-buffer':
+        onOpenBuffer(ws, user, msg);
         break;
-      }
       case 'part':
-        if (typeof msg.channel !== 'string') {
-          rejectField(ws, msg, 'channel');
-          break;
-        }
-        ircManager.partChannel(
-          userId,
-          msg.networkId as number,
-          msg.channel,
-          typeof msg.reason === 'string' ? msg.reason : undefined,
-        );
+        onPart(ws, user, msg);
         break;
-      case 'close-buffer': {
-        const addr = verbBuffer(userId, msg);
-        if (addr === null) break;
-        const networkId = addr ? Number(addr.networkId) : Number(msg.networkId);
-        const target = addr ? addr.target : typeof msg.target === 'string' ? msg.target : '';
-        // Server pseudo-buffer can't be closed (it's the per-network log).
-        if (!networkId || !target || target.startsWith(':server:')) break;
-        closeBuffer(userId, networkId, target, {
-          reason: typeof msg.reason === 'string' ? msg.reason : undefined,
-          bufferId: addr?.bufferId,
-          originWs: ws,
-        });
+      case 'close-buffer':
+        onCloseBuffer(ws, user, msg);
         break;
-      }
-      case 'names': {
-        // The channel's list from the server's own state — no IRC traffic — for a
-        // client that needs it without hydrating the buffer: Channel Settings on a
-        // channel never opened, a nicklist left behind by some path the memo did
-        // not cover (lurker#1292). Always answered (`force`), with the same
-        // `names` frame; nothing for a channel the connection is not in, which
-        // the client already renders as parted.
-        const addr = verbBuffer(userId, msg);
-        if (addr === null) break;
-        const namesNetworkId = addr ? Number(addr.networkId) : Number(msg.networkId);
-        const namesTarget = addr ? addr.target : msg.target;
-        if (!Number.isInteger(namesNetworkId) || !ownsNetwork(userId, namesNetworkId)) {
-          rejectField(ws, msg, 'networkId');
-          break;
-        }
-        if (typeof namesTarget !== 'string' || !namesTarget) {
-          rejectField(ws, msg, 'target');
-          break;
-        }
-        sendNames(ws, userId, namesNetworkId, namesTarget, { force: true });
+      case 'names':
+        onNames(ws, user, msg);
         break;
-      }
       case 'ping':
-        // The cheapest request with a guaranteed reply, to this socket alone.
-        // A page back on screen asks it to learn whether its socket is still
-        // there: a mobile OS kills a backgrounded page's connection without
-        // always telling it (#1519). Not the WS-level heartbeat, which a
-        // browser answers on its own and a page cannot see.
-        send(ws, { kind: 'pong' });
+        onPing(ws);
         break;
       case 'snapshot':
         // ws.sinceId is kept current by fanOut and prior sendSnapshot calls,
@@ -4036,67 +3795,14 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
         sendSnapshot(ws, userId);
         break;
       case 'raw':
-        // raw() scrubs the line with a string replace; a number here threw.
-        if (typeof msg.line !== 'string') {
-          rejectField(ws, msg, 'line');
-          break;
-        }
-        // `/e2e` typed in a client that no longer has the command arrives as
-        // a raw line. It is answered here and not sent: the network would
-        // only say it knows no such command.
-        if (/^\s*e2e(\s|$)/i.test(msg.line)) {
-          const typedIn = typeof msg.issuingTarget === 'string' ? msg.issuingTarget : '';
-          sayE2eRemoved(
-            ws,
-            userId,
-            msg.networkId as number,
-            typedIn.startsWith(':') ? '' : typedIn,
-          );
-          break;
-        }
-        if (
-          fishCommandFromRaw(
-            ws,
-            userId,
-            msg.networkId as number,
-            msg.line,
-            typeof msg.issuingTarget === 'string' ? msg.issuingTarget : undefined,
-          )
-        ) {
-          break;
-        }
-        {
-          const conn = ircManager.getConnection(userId, msg.networkId as number);
-          if (!conn) break;
-          // Where it was typed, so an error that names no channel or nick can
-          // be said there (#816).
-          conn.raw(msg.line, 'user', {
-            issuingTarget: typeof msg.issuingTarget === 'string' ? msg.issuingTarget : undefined,
-            // The client shows this WHOIS's reply itself (docs §7.5).
-            profile: msg.profile === true,
-          });
-        }
+        onRaw(ws, user, msg);
         break;
-      case 'save-login': {
-        // `/save` (#1412): keep the NickServ login this connection just offered
-        // as the network's own. A network that isn't connected has none.
-        const networkId = Number(msg.networkId);
-        const conn = ircManager.getConnection(userId, networkId);
-        const where = typeof msg.issuingTarget === 'string' ? msg.issuingTarget : undefined;
-        if (conn?.saveLoginOffer(where)) ircManager.networkChanged(userId, networkId);
+      case 'save-login':
+        onSaveLogin(ws, user, msg);
         break;
-      }
-      case 'probe-presence': {
-        // Client just activated a DM — refresh its presence cache so the
-        // banner/sidebar dim reflect current state rather than whatever stale
-        // value was last broadcast. The whois reply is silent (no server-
-        // buffer dump); just the side effect of updating presence.
-        if (!msg.networkId) break;
-        const nick = typeof msg.nick === 'string' ? msg.nick : '';
-        if (!nick) break;
-        ircManager.probePresence(userId, msg.networkId as number, nick);
+      case 'probe-presence':
+        onProbePresence(ws, user, msg);
         break;
-      }
       case 'list-channels': {
         // Kicks off a /LIST refresh on the given network. Results are written
         // to the chanlist DB cache by ircConnection; progress comes through
@@ -4129,960 +3835,143 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
         send(ws, { kind: 'chanlist-state', networkId, ...chanlistDb.getMeta(networkId) });
         break;
       }
-      case 'chanlist-search': {
-        const networkId = Number(msg.networkId);
-        if (!networkId || !ownsNetwork(userId, networkId)) {
-          send(ws, { kind: 'error', text: 'network not accessible' });
-          break;
-        }
-        const query = typeof msg.query === 'string' ? msg.query : '';
-        const sortBy = msg.sortBy === 'name' ? 'name' : 'users';
-        const sortDir = msg.sortDir === 'asc' ? 'asc' : 'desc';
-        const offset = Math.max(Number(msg.offset) || 0, 0);
-        const limit = Math.min(Math.max(Number(msg.limit) || 200, 1), 500);
-        const { rows, total } = chanlistDb.searchChannels(networkId, {
-          query,
-          sortBy,
-          sortDir,
-          offset,
-          limit,
-        });
-        const meta = chanlistDb.getMeta(networkId);
-        send(ws, {
-          kind: 'chanlist-result',
-          networkId,
-          query,
-          sortBy,
-          sortDir,
-          offset,
-          limit,
-          rows,
-          total,
-          fetchedAt: meta.fetchedAt,
-          inProgress: meta.inProgress,
-          totalCount: meta.totalCount,
-        });
+      case 'chanlist-search':
+        onChanlistSearch(ws, user, msg);
         break;
-      }
       case 'away':
-      case 'back': {
-        // `networkId` is the network the command was typed on; `all` is its
-        // -all (true) or -one (false) flag. See resolveAwayScope.
-        const scope = resolveAwayScope(
-          userId,
-          msg.networkId as number | null | undefined,
-          typeof msg.all === 'boolean' ? msg.all : undefined,
-        );
-        // Empty/whitespace-only message → treat as /back (idiomatic IRC).
-        if (msg.type === 'away' && msg.message != null && typeof msg.message !== 'string') {
-          rejectField(ws, msg, 'message');
-          break;
-        }
-        const message =
-          msg.type === 'away' && typeof msg.message === 'string' ? msg.message.trim() : '';
-        if (!message) ircManager.clearAway(userId, scope, { autoSet: false });
-        else ircManager.setAway(userId, scope, message, { autoSet: false });
+      case 'back':
+        onAway(ws, user, msg);
         break;
-      }
       case 'typing':
-        if (typeof msg.target !== 'string' || typeof msg.state !== 'string') {
-          rejectField(ws, msg, typeof msg.target !== 'string' ? 'target' : 'state');
-          break;
-        }
-        ircManager.typing(userId, msg.networkId as number, msg.target, msg.state);
+        onTyping(ws, user, msg);
         break;
-      case 'mark-read': {
-        const addr = verbBuffer(userId, msg);
-        if (addr === null) break;
-        const target = addr ? addr.target : (msg.target as string);
-        const requested = Number(msg.messageId);
-        if (!target || !Number.isFinite(requested) || requested <= 0) break;
-        // The app-scoped system buffer (#355) has no network — its read pointer
-        // keys on a NULL network_id. Everything else needs a real network id.
-        const networkId = addr
-          ? addr.networkId
-          : target === SYSTEM_TARGET
-            ? null
-            : Number(msg.networkId);
-        if (networkId !== null && !networkId) break;
-        const lastReadId = ircManager.markRead(userId, networkId, target, requested);
-        broadcastReadState(userId, networkId, target, lastReadId, addr?.bufferId);
+      case 'mark-read':
+        onMarkRead(ws, user, msg);
         break;
-      }
-      case 'clear-buffer': {
-        // /clear: anchor the marker at the current tail. Server-computed so
-        // a message persisted between client send and server receive gets
-        // hidden too — the user's intent is "everything visible right now."
-        const addr = verbBuffer(userId, msg);
-        if (addr === null) break;
-        const networkId = addr ? Number(addr.networkId) : Number(msg.networkId);
-        const target = addr ? addr.target : typeof msg.target === 'string' ? msg.target : '';
-        if (!networkId || !target) break;
-        const boundary = maxIdForBuffer(networkId, target);
-        // Empty buffer: nothing to clear; don't write a no-op row.
-        if (boundary <= 0) break;
-        const next = setClearedState(userId, networkId, target, boundary, new Date().toISOString());
-        fanOut(userId, {
-          kind: 'buffer-cleared',
-          networkId,
-          target,
-          bufferId: addr?.bufferId ?? resolveBuffer(userId, networkId, target)?.id ?? null,
-          clearedBeforeId: next.clearedBeforeId,
-          clearedAt: next.clearedAt,
-        });
+      case 'clear-buffer':
+        onClearBuffer(ws, user, msg);
         break;
-      }
-      case 'unclear-buffer': {
-        // Drop the clear marker so previously-hidden messages reappear.
-        // Fired by the "Show earlier messages" affordance on the divider
-        // and by `/clear off`.
-        const addr = verbBuffer(userId, msg);
-        if (addr === null) break;
-        const networkId = addr ? Number(addr.networkId) : Number(msg.networkId);
-        const target = addr ? addr.target : typeof msg.target === 'string' ? msg.target : '';
-        if (!networkId || !target) break;
-        setClearedState(userId, networkId, target, 0, null);
-        fanOut(userId, {
-          kind: 'buffer-cleared',
-          networkId,
-          target,
-          bufferId: addr?.bufferId ?? resolveBuffer(userId, networkId, target)?.id ?? null,
-          clearedBeforeId: 0,
-          clearedAt: null,
-        });
+      case 'unclear-buffer':
+        onUnclearBuffer(ws, user, msg);
         break;
-      }
-      case 'mark-all-read': {
-        // Clamp every buffer's read pointer to its tail across all of this
-        // user's networks. Skip buffers already at-or-past the tail so we
-        // don't broadcast a no-op read-state to every tab.
-        //
-        // maxIdByBuffer returns every target with history, including closed
-        // buffers. "Mark all read" means *all*, so we still clamp the read
-        // pointer for a closed buffer (otherwise reopening it later resurfaces
-        // the stale unread the user just cleared) — but we must NOT broadcast a
-        // read-state for one that's closed-and-not-joined: the client would
-        // re-materialize it and pop it back into the sidebar (#319). So clamp
-        // first, then skip only the broadcast.
-        const closed = closedBufferKeySet(userId);
-        for (const conn of ircManager.listConnections(userId)) {
-          const networkId = conn.network.id;
-          for (const row of maxIdByBuffer(networkId)) {
-            const target = row.target;
-            const maxId = Number(row.maxId);
-            if (!target || !Number.isFinite(maxId) || maxId <= 0) continue;
-            const before = getReadState(userId, networkId, target);
-            if (before >= maxId) continue;
-            const after = ircManager.markRead(userId, networkId, target, maxId);
-            if (isHiddenClosedBuffer(closed, conn, networkId, target)) continue;
-            broadcastReadState(userId, networkId, target, after);
-          }
-        }
+      case 'mark-all-read':
+        onMarkAllRead(ws, user);
         break;
-      }
-      case 'input-history-add': {
-        const addr = verbBuffer(userId, msg);
-        if (addr === null) break;
-        const networkId = addr ? Number(addr.networkId) : Number(msg.networkId);
-        const target = addr ? addr.target : typeof msg.target === 'string' ? msg.target : '';
-        const text = typeof msg.text === 'string' ? msg.text : '';
-        if (!networkId || !target || !text) break;
-        // The line this one was sent as a reply to: recalled, it's a reply again.
-        const reply = addInputHistory(
-          userId,
-          networkId,
-          target,
-          text,
-          parseDraftReplyRef(msg.reply) ?? null,
-        );
-        // Other tabs/devices need this for cross-client up-arrow consistency.
-        // The originating socket already added it optimistically, so skip it
-        // to avoid a duplicate append.
-        fanOut(
-          userId,
-          {
-            kind: 'input-history-added',
-            networkId,
-            target,
-            bufferId: addr?.bufferId ?? resolveBuffer(userId, networkId, target)?.id ?? null,
-            text,
-            reply,
-          },
-          { exceptWs: ws },
-        );
+      case 'input-history-add':
+        onInputHistoryAdd(ws, user, msg);
         break;
-      }
-      case 'draft-set': {
-        const addr = verbBuffer(userId, msg);
-        if (addr === null) {
-          ackDraft(ws, msg);
-          break;
-        }
-        const networkId = addr ? Number(addr.networkId) : Number(msg.networkId);
-        const target = addr ? addr.target : typeof msg.target === 'string' ? msg.target : '';
-        const body = typeof msg.body === 'string' ? msg.body : '';
-        if (!networkId || !target || target.startsWith(':server:')) {
-          ackDraft(ws, msg);
-          break;
-        }
-        ackDraft(
-          ws,
-          msg,
-          networkId,
-          target,
-          draftsService.set(
-            userId,
-            networkId,
-            target,
-            body,
-            parseDraftReplyRef(msg.reply),
-            ws,
-            parseDraftGuard(msg),
-          ),
-        );
+      case 'draft-set':
+        onDraftSet(ws, user, msg);
         break;
-      }
-      case 'draft-clear': {
-        const addr = verbBuffer(userId, msg);
-        if (addr === null) {
-          ackDraft(ws, msg);
-          break;
-        }
-        const networkId = addr ? Number(addr.networkId) : Number(msg.networkId);
-        const target = addr ? addr.target : typeof msg.target === 'string' ? msg.target : '';
-        if (!networkId || !target) {
-          ackDraft(ws, msg);
-          break;
-        }
-        ackDraft(
-          ws,
-          msg,
-          networkId,
-          target,
-          draftsService.clear(userId, networkId, target, ws, parseDraftGuard(msg)),
-        );
+      case 'draft-clear':
+        onDraftClear(ws, user, msg);
         break;
-      }
-      case 'pin-buffer': {
-        const addr = verbBuffer(userId, msg);
-        if (addr === null) break;
-        const networkId = addr ? Number(addr.networkId) : Number(msg.networkId);
-        const target = addr ? addr.target : typeof msg.target === 'string' ? msg.target : '';
-        // Server pseudo-buffer is the network header row, not a pinnable item.
-        if (!networkId || !target || target.startsWith(':server:')) break;
-        pinBuffer(userId, networkId, target);
-        fanOut(userId, pinsChangedFrame(userId, networkId));
-        // Pin implies unfavorite — the mirror of favorite⇒unpin (one placement
-        // per buffer). Without it, pinning a favorited buffer would recreate
-        // the invisible-pin state the favorite side just closed off.
-        dropFavorite(userId, networkId, target);
-        // Nor does a pin show in a category: it leaves that too (#1531).
-        dropCategory(userId, networkId, target);
+      case 'pin-buffer':
+        onPinBuffer(ws, user, msg);
         break;
-      }
-      case 'unpin-buffer': {
-        const addr = verbBuffer(userId, msg);
-        if (addr === null) break;
-        const networkId = addr ? Number(addr.networkId) : Number(msg.networkId);
-        const target = addr ? addr.target : typeof msg.target === 'string' ? msg.target : '';
-        if (!networkId || !target) break;
-        unpinBuffer(userId, networkId, target);
-        fanOut(userId, pinsChangedFrame(userId, networkId));
+      case 'unpin-buffer':
+        onUnpinBuffer(ws, user, msg);
         break;
-      }
-      case 'favorite-buffer': {
-        const addr = verbBuffer(userId, msg);
-        if (addr === null) break;
-        const networkId = addr ? Number(addr.networkId) : Number(msg.networkId);
-        const target = addr ? addr.target : typeof msg.target === 'string' ? msg.target : '';
-        // Server/system pseudo-buffers aren't favoritable rows, and neither is a
-        // `=nick` DCC chat: a favorite files a DM under FRIENDS with a presence
-        // dot, and a DCC peer has no presence — the socket is the whole story.
-        if (!networkId || !target || target.startsWith(':') || isDccChatTarget(target)) break;
-        if (favoriteBuffer(userId, networkId, target)) {
-          fanOut(userId, favoritesChangedFrame(userId));
-          // Favorite implies unpin (the mirror of close⇒unpin): a favorited
-          // buffer renders in its FRIENDS/FAVORITES section instead of its
-          // network group, so a surviving pin row would be invisible — and a
-          // hidden pin gets silently demoted by every subset reorder of the
-          // pins the user CAN see (#405's accepted semantics turned into
-          // data loss). One placement per buffer: unfavorite returns it to
-          // the network group unpinned.
-          if (unpinBufferCaseInsensitive(userId, networkId, target)) {
-            fanOut(userId, pinsChangedFrame(userId, networkId));
-          }
-          // Friends get through caller ID (#1181).
-          ircManager.getConnection(userId, networkId)?.acceptFriendIfOnline(target);
-          // Favorites/Friends is its home now, not a category (#1531).
-          dropCategory(userId, networkId, target);
-        }
+      case 'favorite-buffer':
+        onFavoriteBuffer(ws, user, msg);
         break;
-      }
-      // Custom categories (#1531). Every one of these answers with the whole
-      // authoritative state, written or not: a refused change (a stale id, a
-      // name already taken) snaps the asking tab back, as reorder-favorites does.
-      case 'create-category': {
-        const id = createCategory(userId, msg.name);
-        // With a buffer named, the new category takes it: one step, so the
-        // asker need not wait on an id to file it.
-        if (id != null && (msg.bufferId != null || msg.target != null)) {
-          fileBuffer(userId, msg, id);
-        }
-        fanOut(userId, categoriesChangedFrame(userId));
+      case 'create-category':
+        onCreateCategory(ws, user, msg);
         break;
-      }
-      case 'rename-category': {
-        if (typeof msg.id === 'number') renameCategory(userId, msg.id, msg.name);
-        fanOut(userId, categoriesChangedFrame(userId));
+      case 'rename-category':
+        onRenameCategory(ws, user, msg);
         break;
-      }
-      case 'delete-category': {
-        // Its buffers go back to their networks; nothing is closed.
-        if (typeof msg.id === 'number') deleteCategory(userId, msg.id);
-        fanOut(userId, categoriesChangedFrame(userId));
+      case 'delete-category':
+        onDeleteCategory(ws, user, msg);
         break;
-      }
-      case 'reorder-categories': {
-        if (Array.isArray(msg.ids)) reorderCategories(userId, msg.ids as unknown[]);
-        fanOut(userId, categoriesChangedFrame(userId));
+      case 'reorder-categories':
+        onReorderCategories(ws, user, msg);
         break;
-      }
-      case 'set-category-collapsed': {
-        // A frame without the value says nothing; it must not unfold.
-        if (typeof msg.id !== 'number' || typeof msg.collapsed !== 'boolean') break;
-        setCategoryCollapsed(userId, msg.id, msg.collapsed);
-        fanOut(userId, categoriesChangedFrame(userId));
+      case 'set-category-collapsed':
+        onSetCategoryCollapsed(ws, user, msg);
         break;
-      }
-      case 'set-section-collapsed': {
-        // FRIENDS or FAVORITES, folded as a category is.
-        if (!isSidebarSection(msg.section) || typeof msg.collapsed !== 'boolean') break;
-        setSectionCollapsed(userId, msg.section, msg.collapsed);
-        fanOut(userId, categoriesChangedFrame(userId));
+      case 'set-section-collapsed':
+        onSetSectionCollapsed(ws, user, msg);
         break;
-      }
-      case 'set-buffer-category': {
-        if (msg.categoryId === null || typeof msg.categoryId === 'number') {
-          fileBuffer(userId, msg, msg.categoryId);
-        }
-        fanOut(userId, categoriesChangedFrame(userId));
+      case 'set-buffer-category':
+        onSetBufferCategory(ws, user, msg);
         break;
-      }
-      case 'reorder-category-buffers': {
-        if (typeof msg.categoryId === 'number' && Array.isArray(msg.bufferIds)) {
-          reorderCategoryBuffers(userId, msg.categoryId, msg.bufferIds as unknown[]);
-        }
-        fanOut(userId, categoriesChangedFrame(userId));
+      case 'reorder-category-buffers':
+        onReorderCategoryBuffers(ws, user, msg);
         break;
-      }
-      case 'unfavorite-buffer': {
-        const addr = verbBuffer(userId, msg);
-        if (addr === null) break;
-        const networkId = addr ? Number(addr.networkId) : Number(msg.networkId);
-        const target = addr ? addr.target : typeof msg.target === 'string' ? msg.target : '';
-        if (!networkId || !target) break;
-        dropFavorite(userId, networkId, target);
+      case 'unfavorite-buffer':
+        onUnfavoriteBuffer(ws, user, msg);
         break;
-      }
-      case 'reorder-favorites': {
-        // Id-form only: favorites span networks, so bare target strings can't
-        // address them, and every client has the ids from favorites-changed.
-        // No per-id ownership probe: reorderFavorites accepts only ids in the
-        // USER'S favorite set (membership implies ownership — every insert
-        // path is user-keyed), and a foreign/stale/duplicate id makes it
-        // return null without writing. Both outcomes echo the authoritative
-        // order — success carries the new order, mismatch snaps the
-        // originating tab back (reorder-pins' stale-set policy).
-        if (!Array.isArray(msg.bufferIds)) break;
-        const raw = msg.bufferIds as unknown[];
-        if (raw.every((bid): bid is number => typeof bid === 'number')) {
-          reorderFavorites(userId, raw);
-        }
-        fanOut(userId, favoritesChangedFrame(userId));
+      case 'reorder-favorites':
+        onReorderFavorites(ws, user, msg);
         break;
-      }
-      case 'reorder-pins': {
-        const networkId = Number(msg.networkId);
-        if (!networkId || (!Array.isArray(msg.targets) && !Array.isArray(msg.bufferIds))) break;
-        // `bufferIds` is the id-form alternative to `targets`. An id that
-        // doesn't resolve to this user's buffer means the client's set is
-        // stale — same as the name-form mismatch, so fall through to the
-        // authoritative echo rather than dropping silently.
-        let targets: string[] | null = null;
-        if (Array.isArray(msg.bufferIds)) {
-          targets = [];
-          for (const bid of msg.bufferIds as unknown[]) {
-            const b = typeof bid === 'number' ? requireBufferForUser(userId, bid) : undefined;
-            if (!b || b.networkId !== networkId) {
-              targets = null;
-              break;
-            }
-            targets.push(b.target);
-          }
-        } else {
-          targets = (msg.targets as unknown[]).filter(
-            (t): t is string => typeof t === 'string' && !!t,
-          );
-        }
-        const next = targets === null ? null : reorderPins(userId, networkId, targets);
-        if (next === null) {
-          // Set mismatch (concurrent pin/unpin from another tab landed before
-          // this reorder). Echo the authoritative current order so the
-          // originating client snaps back to truth instead of staying out of
-          // sync.
-          fanOut(userId, pinsChangedFrame(userId, networkId));
-          break;
-        }
-        fanOut(userId, pinsChangedFrame(userId, networkId));
+      case 'reorder-pins':
+        onReorderPins(ws, user, msg);
         break;
-      }
-      case 'set-nicklist-collapsed': {
-        const addr = verbBuffer(userId, msg);
-        if (addr === null) break;
-        const networkId = addr ? Number(addr.networkId) : Number(msg.networkId);
-        const target = addr ? addr.target : typeof msg.target === 'string' ? msg.target : '';
-        // Only channels have a nicklist; server/DM buffers are never tracked.
-        // (The guard runs on the RESOLVED target, so the id form is policed
-        // identically to the name form.)
-        if (!networkId || !isChannelTarget(target)) break;
-        const collapsed = !!msg.collapsed;
-        setNicklistCollapsed(userId, networkId, target, collapsed);
-        fanOut(userId, {
-          kind: 'nicklist-collapsed-changed',
-          networkId,
-          target,
-          bufferId: addr?.bufferId ?? resolveBuffer(userId, networkId, target)?.id ?? null,
-          collapsed,
-        });
+      case 'set-nicklist-collapsed':
+        onSetNicklistCollapsed(ws, user, msg);
         break;
-      }
-      case 'set-network-collapsed': {
-        // Sidebar view state (#1432), synced so a folded network is folded on
-        // every device. The UPDATE is its own ownership check.
-        const networkId = Number(msg.networkId);
-        if (!Number.isInteger(networkId)) break;
-        // A frame without the value says nothing; it must not unfold.
-        if (typeof msg.collapsed !== 'boolean') break;
-        const collapsed = msg.collapsed;
-        if (!setNetworkCollapsed(networkId, userId, collapsed)) break;
-        fanOut(userId, { kind: 'network-collapsed-changed', networkId, collapsed });
+      case 'set-network-collapsed':
+        onSetNetworkCollapsed(ws, user, msg);
         break;
-      }
-      case 'set-network-hide-muted': {
-        // Sidebar view state (#1034), synced like the fold above.
-        const networkId = Number(msg.networkId);
-        if (!Number.isInteger(networkId)) break;
-        if (typeof msg.hideMuted !== 'boolean') break;
-        const hideMuted = msg.hideMuted;
-        if (!setNetworkHideMuted(networkId, userId, hideMuted)) break;
-        fanOut(userId, { kind: 'network-hide-muted-changed', networkId, hideMuted });
+      case 'set-network-hide-muted':
+        onSetNetworkHideMuted(ws, user, msg);
         break;
-      }
-      case 'set-channel-notify-always': {
-        const addr = verbBuffer(userId, msg);
-        if (addr === null) break;
-        const networkId = addr ? Number(addr.networkId) : Number(msg.networkId);
-        const target = addr ? addr.target : typeof msg.target === 'string' ? msg.target : '';
-        // Always-notify is a channel-level concept. DMs are blanket-controlled
-        // by notifications.dm.enabled; server pseudo-buffers can't carry it.
-        // kindForTarget, not a '#' probe: '&'/'+'/'!' channels carry it too.
-        if (!networkId || kindForTarget(target) !== 'channel') break;
-        setChannelNotifyAlways(userId, networkId, target, !!msg.notifyAlways);
-        fanOut(userId, {
-          kind: 'channel-notify-changed',
-          networkId,
-          target,
-          bufferId: addr?.bufferId ?? resolveBuffer(userId, networkId, target)?.id ?? null,
-          ...getChannelFlags(userId, networkId, target),
-        });
+      case 'set-channel-notify-always':
+        onSetChannelNotifyAlways(ws, user, msg);
         break;
-      }
-      case 'set-buffer-retention': {
-        // Per-buffer override of data.retention.lines: a number sets it
-        // (0 = explicitly unlimited here, still ceiling-clamped at
-        // enforcement), null/absent clears it back to "inherit". Channels
-        // and DMs both hold prunable history; server pseudo-buffers store
-        // their lines elsewhere (system_messages) and can't carry it.
-        const addr = verbBuffer(userId, msg);
-        if (addr === null) break;
-        const networkId = addr ? Number(addr.networkId) : Number(msg.networkId);
-        const target = addr ? addr.target : typeof msg.target === 'string' ? msg.target : '';
-        if (!networkId || !target) break;
-        const buf = resolveBuffer(userId, networkId, target);
-        if (!buf || (buf.kind !== 'channel' && buf.kind !== 'dm')) break;
-        let maxLines: number | null = null;
-        if (msg.maxLines !== null && msg.maxLines !== undefined) {
-          // The registry knob's own validator — min/max/minNonzero in ONE
-          // place, so this verb can never drift from what PATCH /api/settings
-          // accepts. An invalid value is refused silently, like every other
-          // malformed verb.
-          const v = validate('data.retention.lines', msg.maxLines);
-          if (!v.ok || typeof v.value !== 'number') break;
-          maxLines = v.value;
-        }
-        setBufferRetentionById(userId, buf.id, maxLines);
-        // A lowered cap should act on the next tick, not the next insert.
-        markBufferDirty(buf.id);
-        fanOut(userId, {
-          kind: 'buffer-retention-changed',
-          networkId,
-          target,
-          bufferId: buf.id,
-          maxLines,
-        });
+      case 'set-buffer-retention':
+        onSetBufferRetention(ws, user, msg);
         break;
-      }
-      // The channel modal (#727). Each result rides the send-result ACK with the
-      // verb's whole answer as `data`: the list's entries, or how many MODE
-      // lines went out. get-mode-list waits for the server, so it answers late.
-      // set-topic is the modal's topic Save: unlike a `raw` TOPIC it says when
-      // the network is down, rather than dropping the line.
       case 'get-mode-list':
       case 'set-channel-modes':
       case 'set-topic':
-      case 'flush-send-queue': {
-        const [verbName, input] = CHANNEL_MODAL_VERBS[msg.type](msg);
-        const clientId = msg.clientId;
-        void (async () => {
-          let result: { ok: boolean; error?: string };
-          try {
-            result = (await callVerb(
-              verbName,
-              { userId, scope: 'read-write', transport: 'ws' },
-              input,
-            )) as { ok: boolean; error?: string };
-          } catch (err) {
-            result = { ok: false, error: (err as NodeJS.ErrnoException).code || 'error' };
-          }
-          if (!clientId) return;
-          send(ws, {
-            kind: 'send-result',
-            clientId,
-            ok: !!result.ok,
-            error: result.ok ? undefined : result.error,
-            data: result,
-          });
-        })();
+      case 'flush-send-queue':
+        onGetModeList(ws, user, msg);
         break;
-      }
-      case 'set-nick-note': {
-        // Verb owns the 4 KB cap, the empty-string-deletes rule, and the
-        // fanOut to other open tabs. WS handler is now a thin delegator —
-        // identical behavior whether the change came from this tab or MCP.
-        try {
-          callVerb(
-            'set_nick_note',
-            { userId, scope: 'read-write', transport: 'ws' },
-            {
-              networkId: msg.networkId,
-              nick: msg.nick,
-              note: msg.note,
-            },
-          );
-        } catch (_) {
-          /* boundary already filtered bad networkId; ignore */
-        }
+      case 'set-nick-note':
+        onSetNickNote(ws, user, msg);
         break;
-      }
-      case 'set-nick-metadata': {
-        // Metadata set on somebody else (#1449). The verb vets the value and
-        // fans the nick's record out; a refused one changes nothing.
-        try {
-          callVerb(
-            'set_nick_metadata',
-            { userId, scope: 'read-write', transport: 'ws' },
-            {
-              networkId: msg.networkId,
-              nick: msg.nick,
-              key: msg.key,
-              ...(msg.reset === true ? { reset: true } : { value: msg.value }),
-            },
-          );
-        } catch (_) {
-          /* a bad key or value: nothing saved, nothing to echo */
-        }
+      case 'set-nick-metadata':
+        onSetNickMetadata(ws, user, msg);
         break;
-      }
-      case 'set-relay-bot': {
-        // Relay-bot mark (#277). Same thin-delegator shape as set-nick-note:
-        // the verb owns validation, the mark/unmark + custom-pattern logic, and
-        // the relay-bot-updated fanOut to every open tab.
-        try {
-          callVerb(
-            'set_relay_bot',
-            { userId, scope: 'read-write', transport: 'ws' },
-            {
-              networkId: msg.networkId,
-              nick: msg.nick,
-              marked: msg.marked,
-              pattern: msg.pattern,
-              ...(typeof msg.source === 'string' ? { source: msg.source } : {}),
-            },
-          );
-        } catch (_) {
-          /* boundary already filtered bad networkId; ignore */
-        }
+      case 'set-relay-bot':
+        onSetRelayBot(ws, user, msg);
         break;
-      }
-      case 'react': {
-        // React to (or, with `remove`, unreact from) one stored line. Nothing is
-        // written or echoed here: the network's echo comes back as a `reaction`
-        // frame, and a refusal (no msgid, network can't carry it, value out of
-        // bounds) is silence — the client never renders a reaction optimistically.
-        const messageId = Number(msg.messageId);
-        if (!Number.isFinite(messageId) || messageId <= 0) break;
-        if (typeof msg.value !== 'string') break;
-        ircManager.react(userId, messageId, msg.value, msg.remove === true);
+      case 'react':
+        onReact(ws, user, msg);
         break;
-      }
-      case 'redact': {
-        // Delete one stored line (#1013): a REDACT to the network, which
-        // answers with its own REDACT (applied, fanned out as
-        // `message-redacted`) or a FAIL REDACT (an error in the buffer).
-        // Nothing is written or echoed here, as with `react`.
-        const messageId = Number(msg.messageId);
-        if (!Number.isFinite(messageId) || messageId <= 0) break;
-        const reason = typeof msg.reason === 'string' ? msg.reason.slice(0, 400) : undefined;
-        // The user confirmed a delete, so a request that can't even go out is
-        // said, in the line's buffer, the way a refusal from the network is.
-        // Unlike a reaction, where silence is the rule: nobody confirms those.
-        const dest = redactSendTarget(userId, messageId);
-        if (!dest) {
-          send(ws, { kind: 'error', text: "Couldn't delete the message: it has no message id" });
-          break;
-        }
-        if (!ircManager.redact(userId, messageId, reason)) {
-          send(ws, {
-            kind: 'error',
-            networkId: dest.networkId,
-            target: dest.target,
-            text: "Couldn't delete the message: not connected, or this network can't delete messages",
-          });
-        }
+      case 'redact':
+        onRedact(ws, user, msg);
         break;
-      }
-      case 'sync-reactions': {
-        // A resumed client re-reading the reactions on lines it already holds
-        // (reactions.ts reactionsForMessages says why). Answered to this socket
-        // only, with every id asked about — an id with none standing is how a
-        // removal made while it was away reaches it.
-        if (!Array.isArray(msg.messageIds)) break;
-        const ids = (msg.messageIds as unknown[])
-          .map(Number)
-          .filter((n) => Number.isInteger(n) && n > 0)
-          .slice(0, MAX_REACTION_SYNC_IDS);
-        if (ids.length === 0) break;
-        const found = reactionsForMessages(userId, ids);
-        // And the lines among them deleted meanwhile (#1013): a deletion's
-        // frame was lost the same way a reaction's was. Additive on the frame.
-        const deleted = redactionsForMessages(userId, ids);
-        send(ws, {
-          kind: 'reactions-sync',
-          messageIds: ids,
-          reactions: Object.fromEntries(found),
-          redactions: Object.fromEntries(deleted),
-        });
+      case 'sync-reactions':
+        onSyncReactions(ws, user, msg);
         break;
-      }
-      // The experimental reply threads were removed in 2.9.0. A tab left open
-      // across the upgrade may still ask: answered empty, in the shapes it
-      // knows, so its panel is not left waiting; a read pointer is dropped.
       case 'thread':
-        send(ws, {
-          kind: 'thread',
-          bufferId: typeof msg.bufferId === 'number' ? msg.bufferId : null,
-          rootMsgid: typeof msg.rootMsgid === 'string' ? msg.rootMsgid : null,
-          token: msg.token ?? null,
-          root: null,
-          replies: [],
-          truncated: false,
-        });
+        onThread(ws, user, msg);
         break;
       case 'threads':
-        send(ws, {
-          kind: 'threads',
-          bufferId: typeof msg.bufferId === 'number' ? msg.bufferId : null,
-          token: msg.token ?? null,
-          threads: [],
-        });
+        onThreads(ws, user, msg);
         break;
       case 'thread-read':
         break;
-      case 'set-bookmark': {
-        const messageId = Number(msg.messageId);
-        if (!Number.isFinite(messageId) || messageId <= 0) break;
-        // addBookmark enforces ownership at the SQL layer; an attempt to
-        // bookmark a message from someone else's network is a silent no-op.
-        const saved = addBookmark(userId, messageId);
-        if (saved) {
-          fanOut(userId, { kind: 'bookmark-updated', messageId, saved: true });
-        }
+      case 'set-bookmark':
+        onSetBookmark(ws, user, msg);
         break;
-      }
-      case 'unset-bookmark': {
-        const messageId = Number(msg.messageId);
-        if (!Number.isFinite(messageId) || messageId <= 0) break;
-        removeBookmark(userId, messageId);
-        fanOut(userId, { kind: 'bookmark-updated', messageId, saved: false });
+      case 'unset-bookmark':
+        onUnsetBookmark(ws, user, msg);
         break;
-      }
-      case 'add-ignore': {
-        // null networkId = a global rule (every network); a positive number
-        // scopes it to one. `null` is a valid scope, so distinguish it from a
-        // malformed/missing id rather than the old truthiness check.
-        const networkId = msg.networkId == null ? null : Number(msg.networkId);
-        if (networkId !== null && !(networkId > 0)) break;
-        // New clients send a full `rule` object; the quick-ignore modal and
-        // older clients send a bare `mask` string (an ALL-level rule).
-        const input =
-          msg.rule !== undefined
-            ? parseIgnoreInput(msg.rule)
-            : typeof msg.mask === 'string'
-              ? maskToRuleInput(msg.mask)
-              : null;
-        if (!input) break;
-        // The client parser pre-validates; a server-side rejection (bad regex /
-        // levels) just doesn't add and skips the fan-out. add() invalidates the
-        // compiled cache so the insert path sees the new rule immediately.
-        const result = ircManager.addIgnore(userId, networkId, input);
-        if (!result.ok) break;
-        fanOutIgnoreList(userId, networkId);
-        // A new whole-buffer mute moves its DMs' highlight counts (#1192).
-        if (isWholeBufferMuteRule(input)) refreshDmReadState(userId, networkId);
+      case 'add-ignore':
+        onAddIgnore(ws, user, msg);
         break;
-      }
-      case 'remove-ignore': {
-        const networkId = msg.networkId == null ? null : Number(msg.networkId);
-        if (networkId !== null && !(networkId > 0)) break;
-        const id = typeof msg.id === 'number' ? msg.id : undefined;
-        const mask = typeof msg.mask === 'string' && msg.mask.trim() ? msg.mask.trim() : undefined;
-        if (id === undefined && mask === undefined) break;
-        // Read the rule's shape before it goes: only a whole-buffer mute moves a
-        // DM's highlight count (#1192). A by-mask delete names a sender, which is
-        // never that shape, so it skips the re-serve without a lookup.
-        const removingMute =
-          id !== undefined &&
-          (networkId == null
-            ? ignoreRulesService.listGlobal(userId)
-            : ignoreRulesService.list(userId, networkId)
-          ).some((r) => r.id === id && isWholeBufferMuteRule(r));
-        ircManager.removeIgnore(userId, networkId, { id, mask });
-        // A by-mask delete on a network scope clears matching globals AND that
-        // network's rules (removeByMask spans both), so refresh both buckets.
-        // by-id, or a global-scoped delete, touches just one.
-        if (mask !== undefined && networkId !== null) {
-          fanOutIgnoreList(userId, null);
-          fanOutIgnoreList(userId, networkId);
-        } else {
-          fanOutIgnoreList(userId, networkId);
-        }
-        if (removingMute) refreshDmReadState(userId, networkId);
+      case 'remove-ignore':
+        onRemoveIgnore(ws, user, msg);
         break;
-      }
-      case 'history': {
-        const histAddr = verbBuffer(userId, msg);
-        if (histAddr === null) break;
-        const histNetworkId = histAddr ? (histAddr.networkId as number) : (msg.networkId as number);
-        let histTarget = histAddr ? histAddr.target : (msg.target as string);
-
-        // System buffer: app-scoped, no IRC connection — dispatch to the
-        // system_messages keyset access. Reply shapes match the network path
-        // below exactly, so the client's history handlers are identical (#355).
-        if (
-          (histAddr ? histAddr.networkId : msg.networkId) == null &&
-          histTarget === SYSTEM_TARGET
-        ) {
-          send(ws, buildSystemHistoryReply(userId, msg));
-          break;
-        }
-
-        // History is DB-backed and connection-independent (every mode below reads
-        // by (networkId, target) only). Ownership was already enforced at the
-        // handleClientMessage boundary, so we no longer require a LIVE connection
-        // here — a disconnected/offline network can still serve its history. This
-        // is what lets offline buffers ship as shells and hydrate on open
-        // (reattachToLive), and it fixes offline scroll-back, which previously
-        // errored "network not connected".
-        if (!ownsNetwork(userId, histNetworkId)) {
-          send(ws, { kind: 'error', text: 'unknown network' });
-          break;
-        }
-        // Resolve the caller's casing to the row's, the way `open-buffer` always
-        // has. IRC target names are case-insensitive, but `messages.target` is
-        // BINARY-collated TEXT and rows keep whatever casing the network handed
-        // us (`#idleRPG` stays `#idleRPG` — foldBufferCase.ts:26), so an exact
-        // match against a divergently-cased request finds NOTHING. That reads as
-        // an empty buffer with `hasMoreOlder:false`: hydrated, permanently blank,
-        // and unpageable.
-        //
-        // Newly load-bearing because hydration moved onto this verb: a client can
-        // legitimately hold a key it built before the row existed (iOS synthesizes
-        // one from the typed name when joining, and the row arrives later with the
-        // server's casing), and its store folds case so the two never look
-        // different to it. The registry lookup folds; no row (a `:server:`
-        // pseudo-buffer, or a target with history but no row) falls through to
-        // what was asked. See feedback_irc_target_case_insensitive.
-        const histRow = getBuffer(userId, histNetworkId, histTarget);
-        histTarget = histRow?.target ?? histTarget;
-        // The channel's members, once per socket, ahead of whichever page this
-        // is (lurker#1292).
-        sendNames(ws, userId, histNetworkId, histTarget);
-        const limit = Math.min(Math.max(Number(msg.limit) || 100, 1), 500);
-        const mode = typeof msg.mode === 'string' ? msg.mode : 'before';
-        // What `limit` counts (#10). 'renderable' sizes the page in the unit the
-        // reader perceives — consolidatable presence churn rides along for free
-        // instead of eating the budget — so one fetch fills a screen even on a
-        // channel that just came back from a netsplit. Default is today's
-        // behavior; an unknown value degrades to it rather than erroring, since
-        // this is an additive field an older client simply never sends.
-        //
-        // Only the CLIENT knows whether it actually folds those runs (web gates
-        // on chat.consolidate_joins), which is why this is a request field and
-        // not a server-side default: for a client rendering every event as its
-        // own line, 'event' is already the right unit. 'chat' is the same
-        // argument one rung further for a client on the `none` event tier (#666),
-        // which draws no event rows at all.
-        const countBy = asPageUnit(msg.countBy);
-        const token = msg.token ?? null;
-        const speakers = listSpeakers(histNetworkId, histTarget);
-        const baseReply = {
-          kind: 'history',
-          networkId: histNetworkId,
-          target: histTarget,
-          bufferId: histAddr?.bufferId ?? histRow?.id ?? null,
-          mode,
-          token,
-          speakers,
-        };
-        // Every mode below pages ONE buffer, so the notify-always answer is
-        // constant across whichever slice we ship (#679).
-        const histNotifyAlways = bufferNotifyAlways(userId, histNetworkId, histTarget);
-
-        if (mode === 'around') {
-          // Detached jump path. The DB lookup enforces (networkId, target);
-          // we reject :server: pseudo-buffers up front since they don't carry
-          // jumpable per-message anchors.
-          if (histTarget.startsWith(':server:')) {
-            send(ws, { kind: 'error', text: 'cannot jump in server buffer' });
-            break;
-          }
-          const anchorId = Number(msg.anchorId);
-          if (!Number.isInteger(anchorId) || anchorId <= 0) {
-            send(ws, { kind: 'error', text: 'invalid anchorId' });
-            break;
-          }
-          // halfLimit caps each side at the request's limit (default 100,
-          // clamped 1..500). Total slice length tops out at 2*limit + 1.
-          const halfLimit = limit;
-          const slice = listMessagesAround(
-            histNetworkId,
-            histTarget,
-            anchorId,
-            halfLimit,
-            countBy,
-            msg.nearest === true,
-          );
-          const events = slice.events.map((e) => decorateMessage(userId, e, histNotifyAlways));
-          send(ws, {
-            ...baseReply,
-            anchorId,
-            events,
-            hasMoreOlder: slice.hasMoreOlder,
-            hasMoreNewer: slice.hasMoreNewer,
-            anchorMissing: 'anchorMissing' in slice ? !!slice.anchorMissing : false,
-            // Back-compat with any existing 'before'-mode reader.
-            hasMore: slice.hasMoreOlder,
-            before: null,
-          });
-          break;
-        }
-
-        if (mode === 'after') {
-          const afterId = Number(msg.afterId);
-          if (!Number.isInteger(afterId) || afterId < 0) {
-            send(ws, { kind: 'error', text: 'invalid afterId' });
-            break;
-          }
-          const rows = listMessagesCounted(histNetworkId, histTarget, countBy, { afterId, limit });
-          const events = rows.map((e) => decorateMessage(userId, e, histNotifyAlways));
-          const newestId = events.length ? events[events.length - 1].id : afterId;
-          send(ws, {
-            ...baseReply,
-            afterId,
-            events,
-            hasMoreNewer: hasNewerRow(histNetworkId, histTarget, newestId),
-            hasMoreOlder: true, // caller already had older context; unchanged.
-            hasMore: true,
-            before: null,
-          });
-          break;
-        }
-
-        if (mode === 'latest') {
-          // Return-to-present reattach — also the path that HYDRATES a shell on
-          // first open. Equivalent to the implicit initial backlog (`limit` rows,
-          // newest, no `before`); ships hasMoreOlder so the client can resume
-          // upward paging cleanly, plus inputHistory so up-arrow recall is
-          // restored for a shell (fresh-connect shells omit it, so this is the
-          // only place a reloaded client gets its per-buffer recall back).
-          const rows = listMessagesCounted(histNetworkId, histTarget, countBy, { limit });
-          const events = rows.map((e) => decorateMessage(userId, e, histNotifyAlways));
-          const oldestId = events.length ? events[0].id : 0;
-          send(ws, {
-            ...baseReply,
-            events,
-            hasMoreOlder: oldestId > 0 && hasOlderRow(histNetworkId, histTarget, oldestId),
-            hasMoreNewer: false,
-            hasMore: oldestId > 0 && hasOlderRow(histNetworkId, histTarget, oldestId),
-            before: null,
-            ...inputHistoryFields(userId, histNetworkId, histTarget, INPUT_HISTORY_SLICE),
-          });
-          break;
-        }
-
-        // 'before' (default, legacy). Delegates to the recent_messages verb —
-        // shared with MCP — and wraps the value in the WS history reply shape
-        // (mode/token/speakers + historical hasMore alias).
-        const before = msg.before ? Number(msg.before) : undefined;
-        let result: { messages: WsPayload[]; hasOlder: boolean };
-        try {
-          result = callVerb(
-            'recent_messages',
-            { userId, scope: 'read-write', transport: 'ws' },
-            {
-              networkId: histNetworkId,
-              target: histTarget,
-              before,
-              limit,
-              countBy,
-            },
-          ) as { messages: WsPayload[]; hasOlder: boolean };
-        } catch (err) {
-          // Named in the log: the client gets a generic refusal and cannot say why.
-          console.warn(`[wsHub] history fetch failed for ${histNetworkId}/${histTarget}:`, err);
-          send(ws, { kind: 'error', text: 'history fetch failed' });
-          break;
-        }
-        send(ws, {
-          ...baseReply,
-          before: msg.before || null,
-          events: result.messages,
-          hasMoreOlder: result.hasOlder,
-          hasMoreNewer: false,
-          hasMore: result.hasOlder,
-        });
+      case 'history':
+        onHistory(ws, user, msg);
         break;
-      }
       case 'search':
-        // Removed in protocol version 2 (#799); search is GET /api/search. What
-        // stays is the answer: with the request's `token`, so a client that
-        // still sends this and waits on a token-matched reply stops waiting.
-        send(ws, {
-          kind: 'error',
-          text: 'search moved to GET /api/search',
-          code: 'search_removed',
-          token: msg.token ?? null,
-        });
+        onSearch(ws, user, msg);
         break;
       default:
         send(ws, { kind: 'error', text: `unknown message type: ${frameType(msg)}` });
