@@ -10,12 +10,9 @@
 // the real data/lurker.db.
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
-import {
-  IrcConnection,
-  PENDING_ECHO_WAIT_MS,
-  TYPING_FORGET_MS,
-  TYPING_MIN_GAP_MS,
-} from './ircConnection.js';
+import { IrcConnection } from './ircConnection.js';
+import { PENDING_ECHO_WAIT_MS } from './irc/events.js';
+import { TYPING_FORGET_MS, TYPING_MIN_GAP_MS } from './irc/outbound.js';
 import { BURST_BUDGET_MS, EMPTY_HOLD_MS } from './sendPacer.js';
 import type { ReplyClient } from './replyRouter.js';
 import { createUser } from '../db/users.js';

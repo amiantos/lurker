@@ -4,8 +4,9 @@
 import { EventEmitter } from 'events';
 import { planChannelRejoins } from './channelRejoins.js';
 export { planChannelRejoins };
-import { IrcConnection, TYPING_STATES } from './ircConnection.js';
-import type { SendHooks } from './ircConnection.js';
+import { IrcConnection } from './ircConnection.js';
+import { TYPING_STATES } from './irc/outbound.js';
+import type { SendHooks } from './irc/events.js';
 import {
   EngineLink,
   engineConfigured,

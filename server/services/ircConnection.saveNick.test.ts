@@ -10,7 +10,8 @@ import '../test-utils/isolateDb.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createUser } from '../db/users.js';
 import { createNetwork, getNetwork, updateNetwork } from '../db/networks.js';
-import { IrcConnection, nickAskedIn } from './ircConnection.js';
+import { IrcConnection } from './ircConnection.js';
+import { nickAskedIn } from './irc/connectPolicy.js';
 import { FakeIrcd } from '../test-utils/fakeIrcd.js';
 import { until } from '../test-utils/until.js';
 

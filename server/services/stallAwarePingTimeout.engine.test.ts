@@ -14,7 +14,7 @@ import { performance } from 'node:perf_hooks';
 import { createUser } from '../db/users.js';
 import { createNetwork } from '../db/networks.js';
 import ircManager from './ircManager.js';
-import { ircPingTiming } from './ircConnection.js';
+import { ircPingTiming } from './irc/connectPolicy.js';
 import { startEngineHarness } from '../test-utils/engineHarness.js';
 import type { EngineHarness } from '../test-utils/engineHarness.js';
 import type { FakeClient } from '../test-utils/fakeIrcd.js';

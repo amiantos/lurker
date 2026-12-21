@@ -20,7 +20,7 @@ import type { IrcConnection as IrcConnectionT } from './ircConnection.js';
 import { MAX_PROBES } from './stallAwarePingTimeout.js';
 
 let IrcConnection: typeof import('./ircConnection.js').IrcConnection;
-let ircPingTiming: typeof import('./ircConnection.js').ircPingTiming;
+let ircPingTiming: typeof import('./irc/connectPolicy.js').ircPingTiming;
 let ircd: FakeIrcd;
 let userId: number;
 let conn: IrcConnectionT | null = null;
@@ -52,7 +52,8 @@ function stall(ms: number, before?: () => void): Promise<void> {
 }
 
 beforeAll(async () => {
-  ({ IrcConnection, ircPingTiming } = await import('./ircConnection.js'));
+  ({ IrcConnection } = await import('./ircConnection.js'));
+  ({ ircPingTiming } = await import('./irc/connectPolicy.js'));
   savedTiming = { ...ircPingTiming };
   Object.assign(ircPingTiming, TIMING);
   ircd = await FakeIrcd.start({});

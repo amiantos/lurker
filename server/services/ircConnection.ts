@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-import IRC, { ircLineParser } from 'irc-framework';
-import type { Client as IrcClient, ConnectOptions } from 'irc-framework';
+import IRC from 'irc-framework';
+import { ircLineParser, type Client as IrcClient, type ConnectOptions } from 'irc-framework';
 import {
   insertMessage,
   hasMessageForTarget,
@@ -50,7 +50,13 @@ import {
   listNetworkMetadata,
   saveNetworkMetadata,
 } from '../db/networkMetadata.js';
-import type { Network } from '../db/networks.js';
+import {
+  type Network,
+  getNetwork,
+  networkProxy,
+  setNetworkUserModes,
+  updateNetwork,
+} from '../db/networks.js';
 import {
   isClosed as isBufferClosed,
   getBuffer,
@@ -73,12 +79,12 @@ import { resolveBufferIdByNetwork } from '../db/bufferResolve.js';
 import { REDACTION_CAP } from '../../shared/redaction.js';
 import { addReaction, findReactionParent, removeReaction } from '../db/reactions.js';
 import { isValidReactionValue } from '../../shared/reactions.js';
-import { REPLY_LINE_TYPES, replyMsgidFromTags } from '../../shared/replies.js';
-import type { ReplyContext } from '../../shared/replies.js';
+import { REPLY_LINE_TYPES, replyMsgidFromTags, type ReplyContext } from '../../shared/replies.js';
 import { evaluateIgnores } from '../../shared/ignoreMatch.js';
 import * as chanlistDb from '../db/chanlist.js';
-import type { PeerPresence, PeerState } from '../db/peerPresence.js';
 import {
+  type PeerPresence,
+  type PeerState,
   getPeerPresence,
   listPeerPresenceForNetwork,
   writePeerState,
@@ -89,8 +95,8 @@ import {
   writeUserMetadataCache,
   pruneUserMetadataCache,
   nickHasChatLines,
+  type CachedUserMetadata,
 } from '../db/userMetadataCache.js';
-import type { CachedUserMetadata } from '../db/userMetadataCache.js';
 import highlightRulesService from './highlightRulesService.js';
 import ignoreRulesService from './ignoreRulesService.js';
 import connectScheduler from './connectScheduler.js';
@@ -111,28 +117,30 @@ import { findUserById } from '../db/users.js';
 import { isNodeMode } from '../utils/edition.js';
 import { deriveIdent } from '../../shared/ident.js';
 import { validateClientCertPair, isClientCertProblem } from '../utils/clientCert.js';
-import { getNetwork, networkProxy, setNetworkUserModes, updateNetwork } from '../db/networks.js';
 import { getEngineMark, pruneEngineMarks, storeUnderMark } from '../db/engineMarks.js';
-import { isProxyProblem } from '../../shared/proxy.js';
-import type { ProxyConfig } from '../../shared/proxy.js';
+import { isProxyProblem, type ProxyConfig } from '../../shared/proxy.js';
 import { mayUseProxy } from './networkPolicy.js';
 import { ProxyTransport } from './proxyTransport.js';
-import { MonitorList } from './monitorList.js';
-import type { MonitorHolder, MonitorSync } from './monitorList.js';
-import { ReplyRouter, listModeNumerics } from './replyRouter.js';
-import { servicesLoginFromMessage, servicesLoginFromRaw } from './servicesLogin.js';
-import type { ServicesLogin } from './servicesLogin.js';
+import { MonitorList, type MonitorHolder, type MonitorSync } from './monitorList.js';
+import {
+  ReplyRouter,
+  listModeNumerics,
+  type Asker,
+  type QueryEnd,
+  type ReplyOwner,
+} from './replyRouter.js';
+import {
+  servicesLoginFromMessage,
+  servicesLoginFromRaw,
+  type ServicesLogin,
+} from './servicesLogin.js';
 import { CommandIssuers, isErrorNumeric } from './commandIssuers.js';
 import { ChathistoryBackfill } from './chathistoryBackfill.js';
-import type { Asker, QueryEnd, ReplyOwner } from './replyRouter.js';
-import { ModeListCollector } from './modeList.js';
-import type { ModeListResult } from './modeList.js';
+import { ModeListCollector, type ModeListResult } from './modeList.js';
 import { classifyModeChange, modeLetter } from '../../shared/modes.js';
-import { parseModeSpec, sortByRank } from '../../shared/channelModes.js';
+import { parseModeSpec, sortByRank, type ModeSpec } from '../../shared/channelModes.js';
 import { unixSecondsToIso } from '../utils/unixTime.js';
 import { wallClockStamp } from '../utils/timeZone.js';
-import type { ModeSpec } from '../../shared/channelModes.js';
-import type { ModeChange } from '../../shared/modes.js';
 import { registerIdent, unregisterIdent, isIdentConfigured } from './identd.js';
 import { EngineLink, engineConfigured, engineConnectionId } from './engineLink.js';
 import {
@@ -140,15 +148,16 @@ import {
   EngineTransport,
   engineCloseCode,
   swallowedWhileRestoring,
+  type EnginePhase,
+  type EnginePhaseInfo,
 } from './engineTransport.js';
-import type { EnginePhase, EnginePhaseInfo } from './engineTransport.js';
 import {
   reattachAbandoned,
   reattachGap,
   reattachLive,
   reattachStarted,
+  type Reattach,
 } from './engineReattachLog.js';
-import type { Reattach } from './engineReattachLog.js';
 import {
   MESSAGE_MAX_BYTES,
   hasInteriorNewline,
@@ -156,15 +165,15 @@ import {
   reassembleMultiline,
   splitAction,
   splitSay,
+  type MultilineLimits,
+  type MultilineWireMessage,
 } from './messageSplit.js';
 import { DEFAULT_HOSTLEN, MAX_HOSTLEN, textBudget } from '../../shared/wireBudget.js';
-import type { MultilineLimits, MultilineWireMessage } from './messageSplit.js';
 import fishManager from './fish/manager.js';
 import { parseDh1080 } from './fish/dh1080.js';
 import { RateLimiter } from './rateLimiter.js';
-import { SendPacer } from './sendPacer.js';
+import { SendPacer, type SendPriority, type WriteOptions } from './sendPacer.js';
 import { installStallAwarePingTimeout, STALL_LATE_MS } from './stallAwarePingTimeout.js';
-import type { SendPriority, WriteOptions } from './sendPacer.js';
 import type { LineHooks } from './ircManager.js';
 import { planChannelRejoins } from './channelRejoins.js';
 import {
@@ -208,8 +217,12 @@ import {
   parseDccChatLine,
   parseDccRejectSend,
   PASSIVE_DCC_FAKE_HOST,
+  type DccAccept,
+  type DccChat as DccChatOffer,
+  type DccParse,
+  type DccResume,
+  type DccSend,
 } from './dcc.js';
-import type { DccAccept, DccChat as DccChatOffer, DccParse, DccResume, DccSend } from './dcc.js';
 import {
   dccActiveListenAvailable,
   dccAllowPrivateHosts,
@@ -280,788 +293,136 @@ import {
   channelReadings,
   isDccChatTarget,
   isSinglePeerTarget,
-  CHANNEL_PREFIX_CLASS,
   DCC_CHAT_PREFIX,
 } from '../../shared/channels.js';
-
-// Optional source address for outbound IRC connections (LURKER_OUTGOING_ADDR),
-// passed to irc-framework as `outgoing_addr` → the socket's localAddress. Lets a
-// multi-homed host choose which local IP (and therefore which identd) a
-// connection originates from. Unset = kernel default source. Mirrors the
-// identdBindHost() helper in identd.ts.
-export function outgoingAddr(): string | undefined {
-  const addr = (process.env.LURKER_OUTGOING_ADDR || '').trim();
-  return addr || undefined;
-}
-
-// Shown to peers as the QUIT reason on a clean disconnect. Most IRC clients
-// surface this in JOIN/PART messages, so it doubles as a Lurker
-// announcement — gives operators a quick read on what client + version is
-// being used. Per-disconnect overrides (network removal, no-nick failure,
-// etc.) pass their own reason and bypass this default.
-const DEFAULT_QUIT_MESSAGE = `Lurker ${APP_VERSION} https://lurker.chat`;
-
-/**
- * The manager's policy check, asked before an auto-reconnect opens a socket (#616).
- *
- * Auto-reconnect used to call connect() directly, which walked straight past the
- * two gates every OTHER connect path clears in ircManager.startNetwork: the
- * paused-account check (the linchpin billing hooks into) and the instance network
- * lockdown (#298). It wasn't actively exploitable — suspendUser happens to
- * disconnect() first, which cancels the pending backoff — but that is a
- * coincidence of ordering, not a guarantee, and any future pause path that
- * forgot to disconnect a live connection would have let a transient drop
- * resurrect a connection policy forbids.
- *
- * A callback rather than a manager back-reference: the connection needs to ASK
- * the policy question, not gain the ability to start networks.
- */
-export type ReconnectGate = () => { ok: true } | { ok: false; reason: string };
-
-// How many SASL rejections in a row, with no successful registration in
-// between, before auto-reconnect gives up (#617).
-//
-// A COUNT rather than a timer. The obvious discriminator — "did the socket die
-// right after the rejection?" — can't actually separate the two cases it needs
-// to: #617's scenario (optional SASL, registration stalls, socket times out
-// minutes later) and a required-SASL server that holds the socket open and lets
-// it time out are the same shape on the wire, so any wall-clock window
-// misclassifies one of them. Worse, a window that decides "transient" reproduces
-// its own timing on the next attempt, so it re-decides "transient" forever —
-// an unbounded failed-login ladder, which is precisely what the give-up flag
-// exists to prevent.
-//
-// A streak has no such failure mode. On an optional-SASL network the retry
-// registers unauthenticated and 'registered' resets the count, so #617's
-// transient drop recovers; on a network that genuinely refuses the credentials
-// nothing ever registers and the count runs out. Worst case is a bounded 3
-// attempts spread over the backoff ladder, which is not a hammer.
-const MAX_CONSECUTIVE_SASL_FAILURES = 3;
-
-/** How a connection judges a silent server. Mutated by tests only, so one can
- *  stall the loop past the timeout without waiting minutes for it.
- *  - timeoutS: seconds of silence before giving up on the connection (#1146):
- *    irssi's and WeeChat's 5 minutes.
- *  - intervalS: irc-framework's own keepalive PING, its default. With timeoutS
- *    it also sizes the socket's idle timeout, which bounds the dial.
- *  - probeMs: how long the PING sent at the timeout has to get a line back
- *    before the connection QUITs (#1074, stallAwarePingTimeout.ts). */
-export const ircPingTiming = { timeoutS: 300, intervalS: 30, probeMs: 30_000 };
-
-/** How long a QUIT may take to go out before the socket is closed anyway: a
- *  dead route with a full send buffer never finishes it. */
-const QUIT_GRACE_MS = 10_000;
-
-// The IRC socket under a Client's net.js transport (a proxied one included,
-// proxyTransport.ts). Null in engine mode: that transport's `socket` is the
-// engine's id for the socket, a string.
-function netSocketOf(client: IrcClient): net.Socket | null {
-  const socket = (client as unknown as { connection?: { transport?: { socket?: unknown } } })
-    .connection?.transport?.socket;
-  return socket instanceof net.Socket ? socket : null;
-}
-
-// Replies to the state requests a restore makes for each channel (MODE → 324
-// (+329), TOPIC → 331 or 332 (+333)). A real join is volunteered these; a
-// synthesised one has to ask, and the server-buffer renderer would print each
-// answer as a line of history on every app restart. Kept quiet per channel for a
-// short window after the restore — see RESTORE_QUIET_MS.
-const RESTORE_QUIET_NUMERICS = new Set(['221', '324', '329', '331', '332', '333']);
-// LURKER_RESTORE_QUIET_MS overrides it, read per restore, so a test can show
-// what the restore's own replies do without it.
-const RESTORE_QUIET_MS = 10_000;
-// The per-channel state requests after a restore go out one channel at a time,
-// and the next channel waits for this one's replies (drainRestoreQueue). This
-// deadline is the fallback for a reply that never comes — a server that skips
-// a numeric, or a channel the engine still counts us in and the server does
-// not — so one silent channel costs one wait, not the whole restore.
-// LURKER_RESTORE_STEP_DEADLINE_MS overrides it, read per step, so a test of the
-// fallback does not have to sit through it.
-const RESTORE_STEP_DEADLINE_MS = 10_000;
-// How long a step may hold its restoreGate slot while its requests wait their
-// turn in the queue (#1149). The deadline above counts from the last request
-// going; behind a long paste that is later than now, and the slot, shared by
-// every connection in the process, must come back regardless. Past this the
-// slot is given back — but the walk waits for the requests to go before it
-// asks the next channel. ⚠ Not "moves on": its lines are unpaced (rawQuiet),
-// so a walk that queued channel after channel behind one paste would send
-// them all in one burst the moment the paste cleared, with no reply between
-// them to pace it — past solanum's 20-line receive queue at seven channels.
-const RESTORE_STEP_SLOT_CAP_MS = 60_000;
-// The terminal reply of each request a restore step makes. Indexed by an
-// arbitrary numeric, so the value is `| undefined` — that is what makes the
-// `if (!reply) return` guard in noteRestoreReply type-honest for the numerics
-// that are not in the map (e.g. the 329 that follows 324).
-type RestoreReply = 'names' | 'topic' | 'mode';
-const RESTORE_REPLY_OF: Record<string, RestoreReply | undefined> = {
-  '366': 'names', // RPL_ENDOFNAMES
-  '331': 'topic', // RPL_NOTOPIC
-  '332': 'topic', // RPL_TOPIC
-  '324': 'mode', // RPL_CHANNELMODEIS
-};
-// On a restore, a channel with MORE than this many members does not get the
-// eager away-sync WHO (see the 'userlist' handler). That WHO's reply is one
-// verbose 352 line PER MEMBER — the heaviest thing a restore does, and what a
-// big-channel reconnect turns into an [event-loop] stall — while NAMES packs
-// many nicks per 353 line. In a channel this large per-member away dots matter
-// least, and away-notify keeps active members' state live regardless; the only
-// loss is that a member who was silently away before the reconnect reads as
-// present until they next move. Read live (LURKER_RESTORE_WHO_MAX_MEMBERS; 0
-// disables the restore WHO entirely). NOT a functional cap — a user /who and
-// every fresh interactive join still WHO in full; this only trims the eager
-// sync on the reconnect burst.
-const RESTORE_WHO_MAX_MEMBERS = 500;
-// How long a link-loss re-attach waits for the engine to say what it holds
-// before treating the session as gone and taking the ordinary reconnect ladder.
-const ENGINE_REATTACH_WAIT_MS = 10_000;
-// System-buffer line for a shutdown detach, in place of "Disconnected" — which
-// is exactly what did not happen.
-const DETACHED_LOG = 'Detached — the engine is keeping this connection open for the next start';
-
-// How long a passive DCC chat offer waits for the peer to reply with a port
-// before we stop expecting one. Matches the listener's own default so the two
-// halves of an offer time out together.
-const PASSIVE_DCC_TIMEOUT_MS = 120_000;
-
-// Bound the dial to a peer's advertised address so an unreachable one fails
-// promptly instead of hanging until the OS SYN timeout (~1-2 minutes).
-const DCC_CHAT_CONNECT_TIMEOUT_MS = 15_000;
-// How long an offered chat's listener waits for the peer, from when the offer
-// has gone out.
-const DCC_CHAT_LISTEN_WAIT_MS = 120_000;
-
-// How long an unsolicited inbound chat offer stays acceptable. Generous, because
-// the cost of a stale one is only a dial that fails — but not unbounded, so a
-// drive-by offer doesn't sit accepted-able forever.
-const INBOUND_DCC_CHAT_OFFER_TTL_MS = 10 * 60_000;
-
-// Matches the rate limiter's own backoff, so the user is told once per period
-// rather than once per dropped offer.
-const DCC_FLOOD_WARN_GAP_MS = 5 * 60_000;
-
-// How long a file we offer waits for the peer to take it (#1086): irssi's
-// dcc_timeout (dcc.c:576). Expiring ends the offer, not the file.
-const DCC_SEND_OFFER_TTL_MS = 5 * 60_000;
-// How long we listen for the sender of a passive offer to connect once we've
-// answered it (#1145). A sender still waiting connects as soon as it reads the
-// answer, and one that gave up never will, so this only covers a slow link.
-// Its port is out of a small range meanwhile.
-const PASSIVE_DCC_RECEIVE_WAIT_MS = 2 * 60_000;
-// How long a sender waits for our answer: KVIrc and HexDroid 120 s, HexChat
-// 180 s, irssi and halloy 5 min. Past the longest, an offer isn't answered: it
-// would reach irssi and HexDroid as a new offer from us (dcc-get.c:513,
-// IrcViewModel.kt:7506). Inside it, a sender that gave up sooner gets the same.
-const PASSIVE_DCC_OFFER_MAX_AGE_MS = 5 * 60_000;
-// How long a bot has to answer an XDCC request before it counts as no
-// response (#1085). Any answer at all ends the wait: iroffer says "Sending
-// you pack" or puts you in its queue at once. xget waits 25 s, xdcc-dl 120 s.
-const XDCC_NO_REPLY_MS = 2 * 60_000;
-// How long a bot that answered a request has to send its offer. A busy bot's
-// queue can run for hours; past this the request fails, which frees the
-// queue behind it and ends the auto-accept (a bot that left, or answered
-// with something we didn't read as a refusal).
-const XDCC_ACKED_TTL_MS = 12 * 3_600_000;
-
-// How long a passive offer that ended unanswered is remembered, so a late
-// answer to it is recognised (see endedPassiveSends).
-const ENDED_PASSIVE_SEND_MEMORY_MS = 60 * 60_000;
-
-// A file we've offered and the peer hasn't connected for yet (#1086).
-// A RESUME out to a sender, awaiting its ACCEPT. `timer` runs from when the
-// RESUME went out, null while it waits in the queue.
-interface PendingResume {
-  transferId: number;
-  nick: string;
-  offer: DccSend;
-  destPath: string;
-  startOffset: number;
-  timer: ReturnType<typeof setTimeout> | null;
-}
-
-interface DccSendOffer {
-  transferId: number;
-  nick: string;
-  filePath: string;
-  /** The file's name, for status lines. */
-  name: string;
-  /** The name as the offer carried it (dccWireFilename). */
-  wireName: string;
-  size: number;
-  /** Set for a passive offer: the token the receiver's reply carries. */
-  token: number | null;
-  /** An SSEND (#1157): the socket, dialled or accepted, is wrapped in TLS. */
-  secure: boolean;
-  /** An active offer's listener, once bound, and its port (0 until then, and
-   *  for a passive offer). */
-  listener: DccListenHandle | null;
-  port: number;
-  /** Where the peer asked to resume from (DCC RESUME), 0 for the whole file. */
-  resumeAt: number;
-  /** A passive offer's dial to the receiver's reply, while it connects. */
-  dial: net.Socket | null;
-  timer: ReturnType<typeof setTimeout> | null;
-}
-
-const NON_PERSISTED_TYPES = new Set([
-  'state',
-  'names',
-  'channel-joined',
-  'channel-parted',
-  'typing',
-  'away-state',
-  'channel-modes',
-  'lag',
-  'send-queue',
-  // A message of the user's held in the send queue, and its end (#1326).
-  'send-pending',
-  'send-pending-done',
-  'peer-presence',
-  // Encryption status lines (FiSH, #1607) are transient echoes, like /help
-  // output: never written to history. The type is named for RPE2E, which was
-  // removed in 2.9.0; the apps render it, so the name stays.
-  'e2e',
-  // CTCP request/reply notices are transient status, surfaced via
-  // publishEphemeral — never persisted (#263).
-  'ctcp',
-  // Incremental nicklist patch (host/account). Like 'names' it describes
-  // current membership state, not history — a replayed one would be wrong.
-  'member-update',
-  // IRCv3 metadata (#607): a nick's or a channel's current record, whole.
-  // State, like member-update; the snapshot carries it for a fresh client.
-  'user-metadata',
-  'channel-metadata',
-  // A tracked DM peer's services account, as it stands (#646). State too.
-  'peer-account',
-  // Our own user modes, whole, as the snapshot also carries them. Stored, it
-  // was a row with no text: a blank line in the server buffer after every
-  // connect and every engine re-attach (#1518).
-  'usermode',
-]);
-
-// Diagnostic: a single synchronous IRC-event handler (NAMES/WHO member-list
-// rebuild + serialize + fan-out) slower than this is logged. On a reconnect the
-// server replays NAMES/WHO for every auto-rejoined channel; on big channels each
-// is O(members), and the burst is what shows up as an [event-loop] stall with no
-// [wsHub] snapshot line. Console-only. Env-tunable / 0 disables.
-const IRC_HANDLER_WARN_MS = (() => {
-  const raw = Number(process.env.LURKER_IRC_HANDLER_WARN_MS);
-  return Number.isFinite(raw) && raw >= 0 ? raw : 50;
-})();
-
-// Forget an outbound CTCP request we never got a reply to after a minute, so the
-// routing map can't grow unbounded.
-const CTCP_OUTSTANDING_TTL_MS = 60_000;
-// Cap distinct outstanding (nick,type) keys; evict the oldest when exceeded.
-const CTCP_OUTSTANDING_MAX_KEYS = 200;
-
-// How recently the user must have sent a real message to a target for a send
-// rejection (404/477/531) to be attributed to that message and surfaced inline.
-// Beyond this window the bounce is treated as an automated TAGMSG/typing reply
-// and swallowed. Generous — IRC error numerics come back in well under a second.
-const SEND_REJECTION_ATTRIBUTION_MS = 15000;
-
-// The least time between two typing notifications to one target (#1301). The
-// typing spec's rule ("any typing notification is not sent within 3 seconds of
-// another one for a given target"), and WeeChat's (irc-typing.c).
-export const TYPING_MIN_GAP_MS = 3000;
-// How long a target's record is kept with nothing owed and nothing said. Past
-// it nobody still shows us typing (the spec drops an `active` after 6 s and a
-// `paused` after 30 s), so a `done` would have no news and the gap is long over.
-export const TYPING_FORGET_MS = 30_000;
-export const TYPING_STATES: ReadonlySet<string> = new Set(['active', 'paused', 'done']);
-
-/** What we have told one target about our typing, and what we still owe it. */
-interface TypingOut {
-  target: string;
-  /** The newest state a client reported and no line has carried yet. */
-  wanted: string | null;
-  /** The target was last told `active` or `paused`: a `done` has news for it. */
-  told: boolean;
-  /** When the last notification went, on the send queue's (monotonic) clock. */
-  sentAt: number;
-  /** Waiting out the gap. */
-  gapTimer: ReturnType<typeof setTimeout> | null;
-  /** Nothing owed: the record goes when this fires. */
-  forgetTimer: ReturnType<typeof setTimeout> | null;
-  /** A notification is in the send queue; it carries `wanted` as it goes. */
-  queued: boolean;
-  /** The state that queued notification was made with, once it has been
-   *  made; null again when a message of ours overtook it. */
-  sending: string | null;
-}
-
-// ---------------------------------------------------------------------------
-// Auto-reconnect policy (see IrcConnection.scheduleReconnectIfWarranted)
-// ---------------------------------------------------------------------------
-// We own the reconnect policy rather than irc-framework's built-in, which only
-// retries a connection that was healthy for >5s AND died cleanly, ~3 times —
-// so an initial-connect failure, a registration timeout, or a sustained outage
-// each got zero or near-zero retries and left the user silently offline until a
-// manual reconnect (#236's connectScheduler comment flagged exactly this gap).
-// The policy here: retry indefinitely with exponential backoff for ANY drop,
-// EXCEPT a confidently-classified terminal reason (a detected ban or a hard SASL
-// auth failure), where retrying can't help and hammering an actively-rejecting
-// server is antisocial — those stop and require a manual reconnect.
-
-// First-retry delay; each subsequent attempt doubles up to the cap.
-const RECONNECT_BASE_MS = reconnectEnvInt('LURKER_RECONNECT_BASE_MS', 2000);
-// Ceiling on the backoff interval — a long outage keeps retrying at this cadence
-// forever rather than giving up (5 min mirrors irc-framework's own max_wait).
-const RECONNECT_MAX_MS = reconnectEnvInt('LURKER_RECONNECT_MAX_MS', 300_000);
-// Random extra wait added to each backoff so a fleet-wide outage recovery doesn't
-// reconverge every connection on the same instant (the connectScheduler spaces
-// same-host launches on top of this, but the jitter de-syncs the herd first).
-const RECONNECT_JITTER_MS = reconnectEnvInt('LURKER_RECONNECT_JITTER_MS', 3000);
-
-// Floor for the computed backoff. reconnectEnvInt accepts 0 (a legit "disable
-// jitter" value), so a misconfigured base of 0 with jitter off would otherwise
-// yield a 0ms delay — a tight reconnect loop that hammers the server and spins
-// the event loop. 1s is also the smallest interval the "Reconnecting in Ns"
-// notice can honestly display (it rounds to whole seconds, min 1).
-const RECONNECT_MIN_MS = 1000;
-
-// Exponential backoff for the Nth reconnect attempt (0-indexed): base·2^n,
-// capped, plus jitter, then floored. attempt is clamped so 2^n can't overflow on
-// a very long outage — past the cap the doubling is moot anyway.
-function reconnectBackoffMs(attempt: number): number {
-  const capped = Math.min(attempt, 20);
-  const grown = RECONNECT_BASE_MS * Math.pow(2, capped);
-  const jitter = RECONNECT_JITTER_MS > 0 ? Math.floor(Math.random() * RECONNECT_JITTER_MS) : 0;
-  return Math.max(RECONNECT_MIN_MS, Math.min(grown, RECONNECT_MAX_MS) + jitter);
-}
-
-// Conservative, high-confidence match for a server disconnect that won't heal on
-// retry: an oper/server ban (K/G/Z/D-line) or an explicit "you are banned". Kept
-// narrow on purpose — anything NOT matched here (timeouts, refused, TLS blips,
-// netsplits, generic drops) is treated as transient and retried forever. The
-// text is the trailing param of a server ERROR / "Closing Link" line. Channel-
-// scoped bans (474 ERR_BANNEDFROMCHAN) never reach this — they carry a channel
-// and are routed inline, not treated as a connection-terminal event.
-function classifyServerBan(reason: string | undefined): string | null {
-  if (!reason) return null;
-  if (/\b[kgzd][-\s]?lined?\b/i.test(reason)) return reason;
-  if (/\byou(?:'re| are)\s+banned\b/i.test(reason)) return reason;
-  if (/\bbanned\s+from\s+(?:this\s+)?(?:server|network)\b/i.test(reason)) return reason;
-  return null;
-}
-
-// SASL failure reasons that mean the credentials themselves are wrong or the
-// account is locked — a retry with the same stored password is pointless. Other
-// SASL reasons (unsupported_mechanism, capability_missing) are server/config
-// mismatches that also won't self-heal, so they're terminal too; only a clean
-// abort is left to the normal transient path. irc-framework's reasons:
-// fail | nick_locked | unsupported_mechanism | capability_missing | too_long | aborted.
-function isTerminalSaslFailure(reason: string | undefined): boolean {
-  return reason != null && reason !== 'aborted';
-}
-
-// ---------------------------------------------------------------------------
-// Internal shapes
-// ---------------------------------------------------------------------------
-
-interface ChannelMember {
-  nick: string;
-  modes: string[];
-  away: boolean;
-  user: string | null;
-  host: string | null;
-  // Services account, from extended-join / account-notify. Three states:
-  // a string = logged in as that account; null = server told us they're logged
-  // out (the `*` sentinel); undefined = we never learned (no cap, or they were
-  // already here when we joined — NAMES carries no account). Unknown and
-  // logged-out both render as nothing today, but keeping them distinct is what
-  // lets a future WHOX backfill (#508 follow-up) write a correct merge rule
-  // instead of clobbering fresher data — see irssi's nickrec->account guard.
-  account?: string | null;
-}
-
-interface ChannelState {
-  name: string;
-  topic: string | null;
-  // Who set the topic and when (ISO), from 333 or a live TOPIC. Null until the
-  // server says; 332 clears them because the 333 behind it restates both.
-  topicSetBy: string | null;
-  topicSetAt: string | null;
-  members: Map<string, ChannelMember>;
-  modes: Set<string>;
-  // Values of the set param modes (`l` → '50'), keyed by letter. NEVER `k`:
-  // the key lives encrypted in buffers.key, so channel state (snapshot,
-  // channel-modes) never carries it (#727). The MODE row that set it does
-  // show it, as every IRC client does to everyone in the channel.
-  modeParams: Map<string, string>;
-  // IRCv3 metadata set on the channel itself (#607): display-name, avatar.
-  metadata: MetadataRecord;
-  // Channel creation time (ISO), from 329.
-  createdAt: string | null;
-}
-
-// irc-framework hands us `{mode, param}`; we add `kind` before publishing (see
-// the `mode` handler), so the stored row carries the classification the clients
-// can't compute for themselves.
-type ModeEntry = ModeChange;
-
-interface AwayState {
-  active: boolean;
-  message: string | null;
-  since: string | null;
-  autoSet: boolean;
-  backAt: string | null;
-}
-
-// Events emitted internally toward wsHub. The shape is open-ended because
-// different event types carry very different fields. We keep `type` and the
-// common fields typed; the rest is spread dynamically.
-/** What a caller wants to know about one line it sends (#1149): that it
- *  went, or that it was dropped with its socket. */
-export interface SendHooks {
-  onSent?: () => void;
-  /**
-   * `why`: the reason when Lurker itself decided not to send it (taken back
-   * from the queue, #1322); none when it went with its socket.
-   */
-  onDropped?: (why?: string) => void;
-  /**
-   * Publishes the sender's own row, where no echo will (#1326). Run when the
-   * line goes, so a message held in the send queue is not stored as sent
-   * while it waits.
-   */
-  row?: () => void;
-}
-
-// How long a message that has gone stays pending for its echo's row.
-export const PENDING_ECHO_WAIT_MS = 3000;
-
-/** A message of the user's waiting in the send queue (#1326). */
-export interface PendingSend {
-  id: string;
-  target: string;
-  kind: 'privmsg' | 'action' | 'notice';
-  text: string;
-  /** When the user sent it (ISO 8601). */
-  at: string;
-}
-
-interface IrcEvent {
-  type: string;
-  target?: string;
-  // Server-buffer notability (#470). Pass false on Lurker's own status notices
-  // so they render but don't mark the server buffer unread; omitted = notable.
-  notable?: boolean;
-  [key: string]: unknown;
-}
-
-// Our own notice to a nick as the server buffer's row (chat.notice_buffer,
-// #1174): where it goes, what it says, and the line as it was sent.
-export interface MovedNotice {
-  target: string;
-  text: string;
-  sentTo: { target: string; text: string };
-  notable: false;
-}
-
-// Enriched event with server-stamped fields added by publish().
-interface EnrichedEvent extends IrcEvent {
-  userId: number;
-  networkId: number;
-  time: string;
-  id?: number | bigint;
-  /** buffers(id) the persisted row landed in — the wire's stable buffer key. */
-  bufferId?: number;
-  alt?: boolean;
-  matched?: boolean;
-  matchedRuleId?: number | null;
-  // Hide-level ignore verdict, stamped at persist time. Callers that surface a
-  // secondary copy of the event (e.g. the closed-buffer NOTICE mirror) read this
-  // so they don't leak an ignored sender's text past the ignore filter (#439).
-  fromIgnored?: boolean;
-}
-
-// ---------------------------------------------------------------------------
-// Module-level helpers
-// ---------------------------------------------------------------------------
-
-// "Is this target a nick we could address on the wire?" — NOT merely "is it not
-// a channel". Two shapes are buffers without being IRC targets: the `:server:`
-// console, and a `=nick` DCC chat.
-//
-// ⚠⚠ Every caller of this is a place that would otherwise put the target into an
-// IRC command: say/action/notice mark a DM peer from it, probePresence feeds it
-// to MONITOR, sendTyping puts it in a TAGMSG. Adding a shape here is how a new
-// pseudo-target stays off the wire.
-function isDmTargetName(target: string | undefined | null): boolean {
-  if (!target) return false;
-  return !isChannelTarget(target) && !target.startsWith(':server:') && !isDccChatTarget(target);
-}
-
-// Persisted timestamps prefer IRCv3 server-time (#450): irc-framework parses
-// the @time= tag into an epoch-ms NUMBER on the raw event; handlers thread it
-// through as `time` and this normalizes to canonical ISO-Z. Only that form may
-// ever be stored — loadHistoryWindow / listBuffersForNetwork compare the TEXT
-// column lexicographically, so a raw number (or an offset-timezone string)
-// would corrupt window selection and buffer ordering. Missing/unparseable
-// falls back to receive time. Far-FUTURE stamps also fall back (a skewed
-// server must not pin MAX(time) buffer ordering); far-past stamps are kept —
-// that's legitimate bouncer/ZNC replay. References mostly trust the tag
-// as-is; the clamp is a deliberate Lurker deviation and degrades gracefully
-// (a wholly-skewed server just gets receive time, i.e. pre-#450 behavior).
-const MAX_FUTURE_TIME_SKEW_MS = 2 * 60_000;
-
-// A key exchange from a peer still on RPE2E (repartee, a Lurker before 2.9.0,
-// where it was removed). Nothing here answers one, and it is not a CTCP query
-// or reply either: dropped before the CTCP limiter, which FiSH's key exchange
-// shares, so a peer's REKEY burst can't spend what their /keyx needs.
-function isRpe2eCtcp(event: Record<string, unknown>): boolean {
-  return String(event.type).toUpperCase() === 'RPEE2E';
-}
-
-// The largest |ms| a Date can hold (ECMA-262 §21.4.1.1).
-const MAX_DATE_MS = 8.64e15;
-
-function normalizeEventTime(t: unknown): string {
-  let ms: number | undefined;
-  if (typeof t === 'number' && Number.isFinite(t)) ms = t;
-  else if (typeof t === 'string' && t) {
-    const parsed = Date.parse(t);
-    if (Number.isFinite(parsed)) ms = parsed;
-  }
-  // Past ±8.64e15 ms toISOString() throws, and every event passes through here.
-  // irc-framework can't hand us one (its times come from Date.parse / new Date),
-  // but a throw in an IRC handler ends the process, so it isn't worth trusting.
-  if (ms === undefined || Math.abs(ms) > MAX_DATE_MS || ms - Date.now() > MAX_FUTURE_TIME_SKEW_MS) {
-    return new Date().toISOString();
-  }
-  return new Date(ms).toISOString();
-}
-
-function batchTypeOf(event: Record<string, unknown>): string | undefined {
-  return (event.batch as { type?: string } | undefined)?.type;
-}
-
-// A history replay batch: a CHATHISTORY page, asked for by the gap-fill
-// (#1283) or pushed at JOIN by a network that replays unasked, or ZNC's
-// playback at attach.
-function isHistoryReplayBatch(batchType: string | undefined): boolean {
-  return (
-    batchType === 'chathistory' ||
-    batchType === 'draft/chathistory' ||
-    batchType === 'znc.in/playback'
-  );
-}
-
-// Keep bridge metadata together under tags. A vendor namespace is a domain,
-// optionally prefixed with + for client-only tags. Leave transport tags (batch,
-// label, etc.) and fields we already interpret out of the stored message.
-export function messageTags(tags?: Record<string, string>): Record<string, string> | undefined {
-  if (!tags) return;
-  let kept: Record<string, string> | undefined;
-  for (const key of Object.keys(tags)) {
-    if (
-      key === 'draft/relaymsg' ||
-      key === 'relaymsg' ||
-      /^\+?[a-z0-9-]+(?:\.[a-z0-9-]+)+\/[a-z0-9-]+$/i.test(key)
-    ) {
-      (kept ??= {})[key] = tags[key];
-    }
-  }
-  return kept;
-}
-
-function extractExtras(event: IrcEvent): Record<string, unknown> | null {
-  let extras: Record<string, unknown> | null = null;
-  switch (event.type) {
-    case 'kick':
-      // `selfKicked` is persisted alongside the kicked nick so a backlog row
-      // carries the same shape the live frame did. It records that the kick
-      // was of US at the time, which no later nick comparison can recover.
-      extras = { kicked: event.kicked, selfKicked: event.selfKicked };
-      break;
-    case 'invite':
-      // The invited nick — `nick` (the standard actor column) holds the
-      // inviter. Persisted so the "X invited Y" channel line round-trips (#261).
-      extras = { invited: event.invited };
-      break;
-    case 'nick':
-      extras = { newNick: event.newNick };
-      break;
-    case 'mode':
-      extras = { modes: event.modes };
-      break;
-    case 'chghost':
-      // Without this the new mask survives the live fan-out but vanishes from
-      // backlog, so the line reads "X changed host to @" after a reload.
-      extras = { newIdent: event.newIdent, newHost: event.newHost };
-      break;
-    case 'join':
-      // extended-join account, so the join line still shows it after a reload
-      // (#508). Absent on networks without the cap and for logged-out users.
-      if (event.account) extras = { account: event.account };
-      break;
-  }
-  // A notice of ours kept in the server buffer (chat.notice_buffer, #1174):
-  // the line as sent stays with the row, since the buffer does not say who it
-  // was for (sentToOf).
-  if (event.type === 'notice' && event.sentTo) extras = { sentTo: event.sentTo };
-  // A line sent to a rank of the channel alone (`@#chan`, #1408): which.
-  if (event.statusmsg) extras = { ...extras, statusmsg: event.statusmsg };
-  if (event.tags) extras = { ...extras, tags: event.tags };
-  // A RELAYMSG line (#1700): who spoke and through which bot. Kept whatever
-  // chat.message_tags says: this one Lurker shows.
-  if (event.relay) extras = { ...extras, relay: event.relay };
-  // A line sent to us alone that is shown in a channel (+channel-context,
-  // #1614): the channel never saw it.
-  if (event.private) extras = { ...extras, private: true };
-  // FiSH (#1607): the line was read with the buffer's key, could not be, or
-  // came in the clear to a buffer that has one. Kept in the `extra` JSON
-  // column, so the mark survives a reload and reaches late-attaching clients.
-  if (event.fish) extras = { ...extras, fish: true };
-  if (event.fishFailed) extras = { ...extras, fishFailed: true };
-  if (event.fishPlain) extras = { ...extras, fishPlain: true };
-  return extras;
-}
-
-// Canonical nick!ident@hostname string used for client-side hostmask ignore
-// matching. Missing parts are left empty rather than starred — the client's
-// glob matcher handles either form, and storing the literal observed value
-// keeps the data honest. Returns null when there's no nick (server events).
-function buildUserhost(event: Record<string, unknown>): string | null {
-  if (!event || !event.nick) return null;
-  const ident = (event.ident as string) || '';
-  const host = (event.hostname as string) || '';
-  if (!ident && !host) return null;
-  return `${event.nick}!${ident}@${host}`;
-}
-
-// Keys bouncer clients may add to the socket's subscription beyond Lurker's own.
-const MAX_EXTRA_METADATA_KEYS = 64;
-// How long after a peer's JOIN their metadata is asked for (#1246). A run of
-// JOINs is one query whatever this is (the second finds them in a channel of
-// ours already); the wait is for a join-and-part — a bot's probe, a
-// mis-click — to go unasked, and a nick regained on identify to be asked by
-// its final name. Tests shorten it.
-function peerJoinSyncDelaySec(): number {
-  return reconnectEnvInt('LURKER_METADATA_JOIN_SYNC_MS', 1000) / 1000;
-}
-
-// How long changed metadata records wait before their rows are written
-// (#1246): a channel's SYNC at connect is hundreds of lines over many ticks,
-// and one transaction. Tests shorten it.
-function metadataFlushDelayMs(): number {
-  return reconnectEnvInt('LURKER_METADATA_FLUSH_MS', 1000);
-}
-
-interface PendingMetadataSync {
-  timer: ReturnType<typeof setTimeout>;
-  peerJoin: boolean;
-}
-
-// A peer-join sync from the ask to its end: the nick as last known (a rename
-// moves it) and the keys set since the ask.
-interface PeerSync {
-  nick: string;
-  seen: Set<string>;
-}
-
-// A `*ALL` or channel SYNC from the ask to its end (#1246): the nicks it
-// speaks for — the members as the line went out — and the keys set on each
-// since. A whole reply confirms every record in scope: keys it didn't name
-// are gone. Without it a kept record never hears what a peer unset while we
-// were away.
-interface MetadataSweep {
-  scope: Set<string>;
-  seen: Map<string, Set<string>>;
-}
-
-// Bytes of keys on one SUB line: room for `METADATA * SUB `, CRLF and one more
-// long key under the 512-byte line limit.
-const MAX_SUB_LINE_KEY_BYTES = 400;
-
-// `METADATA * SUB k1 k2 …`, as many lines as the keys need.
-function subLines(keys: string[]): string[] {
-  const lines: string[] = [];
-  let current = '';
-  for (const key of keys) {
-    const next = current ? `${current} ${key}` : key;
-    if (current && Buffer.byteLength(next) > MAX_SUB_LINE_KEY_BYTES) {
-      lines.push(`METADATA * SUB ${current}`);
-      current = key;
-    } else {
-      current = next;
-    }
-  }
-  if (current) lines.push(`METADATA * SUB ${current}`);
-  return lines;
-}
-
-function memberSnapshot(m: ChannelMember): ChannelMember {
-  return {
-    nick: m.nick,
-    modes: m.modes,
-    away: !!m.away,
-    user: m.user || null,
-    host: m.host || null,
-    account: m.account,
-  };
-}
-
-// How long NickServ has to answer an IDENTIFY before its password stops
-// counting as the one that logged us in (#1412).
-const LOGIN_ANSWER_MS = 60_000;
-
-/** The nick a raw line of the user's asks for: `NICK foo`, tags or colon aside. */
-export function nickAskedIn(line: string): string | null {
-  return /^\s*(?:@\S+\s+)?NICK\s+:?(\S+)\s*$/i.exec(line)?.[1] ?? null;
-}
-
-// Normalize a services account off the wire into ChannelMember.account's
-// tristate. There are TWO logged-out sentinels: `*` on JOIN/ACCOUNT, and `0` on
-// a WHOX 354 reply — normalize both here, at the parse boundary, so exactly one
-// representation reaches the member map. irc-framework hands us `false` for `*`
-// on the events it parses, and omits the key entirely when the cap is off.
-function normalizeAccount(raw: unknown): string | null | undefined {
-  if (raw === undefined) return undefined; // cap not enabled — we know nothing
-  if (raw === false || raw === null) return null; // framework's `*` sentinel
-  const s = String(raw).trim();
-  if (!s || s === '*' || s === '0') return null;
-  return s;
-}
-
-// The watch limit a MONITOR ISUPPORT token gives. irc-framework stores a token
-// without a value as `true`, and the spec reads MONITOR with no value as no
-// limit. 0 means the network doesn't offer MONITOR.
-export function monitorLimitFromIsupport(token: unknown): number {
-  if (token === true || token === '') return Infinity;
-  const n = Number(token);
-  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
-}
-
-// Why a nick is on the presence watch list. Only 'dm' today; the reason set is
-// reference-counted (see IrcConnection.trackedPeers) so a future second reason
-// (e.g. favorites) shares the MONITOR watch + peer_presence_state row.
-type TrackReason = 'dm';
-
-interface PeerWatch {
-  reasons: Set<TrackReason>;
-}
-
-// What makes a registration line the line it is: the command and its params,
-// less the target. Tags are per-delivery (time, msgid, batch), the source is the
-// server's name, and the target is OUR NICK — a server re-sending its ISUPPORT
-// addresses it to the nick of the moment, so without dropping it every line
-// would look new after a /nick. The replay rewrites the target anyway
-// (bouncer.rewriteNumericTarget).
-function burstPayload(line: string): string {
-  const afterSpace = (s: string) => {
-    const sp = s.indexOf(' ');
-    return sp === -1 ? s : s.slice(sp + 1);
-  };
-  let rest = line;
-  if (rest.startsWith('@')) rest = afterSpace(rest);
-  if (rest.startsWith(':')) rest = afterSpace(rest);
-  const command = rest.indexOf(' ');
-  if (command === -1) return rest;
-  const target = rest.indexOf(' ', command + 1);
-  return target === -1 ? rest.slice(0, command) : rest.slice(0, command) + rest.slice(target);
-}
+import {
+  outgoingAddr,
+  DEFAULT_QUIT_MESSAGE,
+  type ReconnectGate,
+  MAX_CONSECUTIVE_SASL_FAILURES,
+  ircPingTiming,
+  QUIT_GRACE_MS,
+  netSocketOf,
+  reconnectBackoffMs,
+  classifyServerBan,
+  isTerminalSaslFailure,
+  LOGIN_ANSWER_MS,
+  nickAskedIn,
+  computeFallbackNick,
+  formatSocketCloseErrorMessage,
+  nickRefusalText,
+  SERVICES_IDENTIFY_HINT,
+} from './irc/connectPolicy.js';
+import {
+  RESTORE_QUIET_NUMERICS,
+  RESTORE_QUIET_MS,
+  RESTORE_STEP_DEADLINE_MS,
+  RESTORE_STEP_SLOT_CAP_MS,
+  type RestoreReply,
+  RESTORE_REPLY_OF,
+  RESTORE_WHO_MAX_MEMBERS,
+  ENGINE_REATTACH_WAIT_MS,
+  DETACHED_LOG,
+  burstPayload,
+} from './irc/restore.js';
+import {
+  PASSIVE_DCC_TIMEOUT_MS,
+  DCC_CHAT_CONNECT_TIMEOUT_MS,
+  DCC_CHAT_LISTEN_WAIT_MS,
+  INBOUND_DCC_CHAT_OFFER_TTL_MS,
+  DCC_FLOOD_WARN_GAP_MS,
+  DCC_SEND_OFFER_TTL_MS,
+  PASSIVE_DCC_RECEIVE_WAIT_MS,
+  PASSIVE_DCC_OFFER_MAX_AGE_MS,
+  XDCC_NO_REPLY_MS,
+  XDCC_ACKED_TTL_MS,
+  ENDED_PASSIVE_SEND_MEMORY_MS,
+  type PendingResume,
+  type DccSendOffer,
+} from './irc/dccState.js';
+import {
+  NON_PERSISTED_TYPES,
+  IRC_HANDLER_WARN_MS,
+  type SendHooks,
+  PENDING_ECHO_WAIT_MS,
+  type PendingSend,
+  type IrcEvent,
+  type MovedNotice,
+  type EnrichedEvent,
+  isDmTargetName,
+  isRpe2eCtcp,
+  normalizeEventTime,
+  batchTypeOf,
+  isHistoryReplayBatch,
+  messageTags,
+  extractExtras,
+  buildUserhost,
+} from './irc/events.js';
+import {
+  CTCP_OUTSTANDING_TTL_MS,
+  CTCP_OUTSTANDING_MAX_KEYS,
+  SEND_REJECTION_ATTRIBUTION_MS,
+  TYPING_MIN_GAP_MS,
+  TYPING_FORGET_MS,
+  TYPING_STATES,
+  type TypingOut,
+  outgoingNickIntents,
+  parseUserModeRequest,
+  USER_MODE_STRING,
+  userModeEntries,
+  mergeUserModes,
+} from './irc/outbound.js';
+import {
+  type ChannelMember,
+  type ChannelState,
+  type ModeEntry,
+  memberSnapshot,
+  normalizeAccount,
+  sameModeParams,
+  resolveKeyModeChange,
+  canonicalChannelTarget,
+  CHANNEL_CONTEXT_TAGS,
+  channelContextTag,
+  resolveChannelContext,
+} from './irc/channelState.js';
+import {
+  type AwayState,
+  monitorLimitFromIsupport,
+  type TrackReason,
+  type PeerWatch,
+} from './irc/presence.js';
+import {
+  MAX_EXTRA_METADATA_KEYS,
+  peerJoinSyncDelaySec,
+  metadataFlushDelayMs,
+  type PendingMetadataSync,
+  type PeerSync,
+  type MetadataSweep,
+  subLines,
+} from './irc/metadataSync.js';
+import {
+  PROFILE_WHOIS,
+  PROFILE_WHOIS_REMOTE,
+  isProfileWhoisTag,
+  WHOIS_MODELLED_NUMERICS,
+  whoisLineModelled,
+  isServerBufferDeniedNumeric,
+  formatWhoReplyLine,
+  PERMANENT_JOIN_REJECTION_TAGS,
+  PERMANENT_JOIN_REJECTION_REASONS,
+  joinRejectionMessage,
+  joinRejectionMessageByTag,
+  sendRejectionTargetKind,
+  commandResultError,
+  topicReplyLine,
+  modeListReplyLine,
+  isCommandResultErrorTag,
+  isOverloadedSpeakRejection,
+  sendRejectionText,
+  dmRefusalReason,
+  parseCallerIdNotice,
+  formatUnknownNumeric,
+} from './irc/replyLines.js';
 
 export class IrcConnection {
   network: Network;
@@ -14777,728 +14138,4 @@ export class IrcConnection {
       peerAccounts: this.peerAccountsView(),
     };
   }
-}
-
-function sameModeParams(a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>): boolean {
-  if (a.size !== b.size) return false;
-  for (const [letter, value] of a) if (b.get(letter) !== value) return false;
-  return true;
-}
-
-// Decide how a channel +k / -k MODE change should update the persisted key.
-// Returns null for "leave the stored key alone" — the two cases that must NOT
-// touch it are (a) a +k echoed WITHOUT its value (common in the on-join mode
-// burst) and (b) a masked +k where the server sends the key as `*` to hide it
-// from non-ops. Either would otherwise clobber the real key we stored at join
-// time, so the channel would fail to auto-rejoin on the next reconnect. -k
-// clears; +k with a real value sets. Pure + exported so the guard is unit-tested.
-export function resolveKeyModeChange(
-  sign: string,
-  param: string | undefined,
-): { key: string | null } | null {
-  if (sign === '-') return { key: null };
-  if (sign === '+' && param && param !== '*') return { key: param };
-  return null;
-}
-
-// Pure helper for the pre-registration nick-fallback ladder. The configured
-// nick is attempt -1 (already tried by `connect()` itself); on each subsequent
-// ERR_NICKNAMEINUSE we ask for index 0..N-1 here. Digits-only, no underscore
-// dance — modern ircds allow long nicks so the legacy 9-char cap is moot, and
-// `bob1` reads more clearly than `bob___`. Returns null once exhausted so the
-// caller can give up and notify the user.
-const NICK_FALLBACK_MAX = 9;
-export function computeFallbackNick(
-  base: string | undefined | null,
-  attemptIndex: number,
-): string | null {
-  if (!base) return null;
-  if (attemptIndex < 0 || attemptIndex >= NICK_FALLBACK_MAX) return null;
-  return `${base}${attemptIndex + 1}`;
-}
-
-const TLS_CERTIFICATE_VERIFY_HINT_CODES = new Set([
-  'DEPTH_ZERO_SELF_SIGNED_CERT',
-  'SELF_SIGNED_CERT_IN_CHAIN',
-  'CERT_HAS_EXPIRED',
-  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
-  'ERR_TLS_CERT_ALTNAME_INVALID',
-]);
-const TLS_CERTIFICATE_VERIFY_HINT_PATTERNS = [
-  /self-signed certificate/i,
-  /certificate has expired/i,
-  /certificate/i,
-  /unable to verify/i,
-  /hostname\/ip does not match certificate/i,
-];
-
-function isCertificateVerificationTlsError(code: string, message: string): boolean {
-  if (TLS_CERTIFICATE_VERIFY_HINT_CODES.has(code)) return true;
-  if (code.includes('CERT') || code.startsWith('ERR_TLS_')) return true;
-  return TLS_CERTIFICATE_VERIFY_HINT_PATTERNS.some((pattern) => pattern.test(message));
-}
-
-export function formatSocketCloseErrorMessage(
-  err: Record<string, unknown>,
-  where: string,
-  onlyTrustedCertificates: boolean,
-): string {
-  const code = typeof err.code === 'string' ? err.code : '';
-  const message =
-    typeof err.message === 'string' && err.message.length > 0 ? err.message : 'unknown error';
-  // ⚠ A proxy failure must not be reported as an ircd failure (#303). Without
-  // this the user reads "Connection failed (irc.libera.chat:6697): connection
-  // refused" when what refused was Tor on their own machine, and they go and
-  // debug the wrong host. ProxyDialError already names the proxy and what it
-  // said, so it is passed through whole rather than wrapped in an address that
-  // was never dialled.
-  if (code.startsWith('PROXY_')) return `Connection failed: ${message}.`;
-  if (onlyTrustedCertificates && isCertificateVerificationTlsError(code, message)) {
-    return `Connection failed (${where}): The server certificate could not be verified. To connect anyway, uncheck "Only allow trusted certificates" in this network's settings and reconnect.`;
-  }
-  const codePrefix = code ? `${code}: ` : '';
-  return `Connection failed (${where}): ${codePrefix}${message}`;
-}
-
-// Numerics we suppress from the server buffer. Everything else is rendered
-// verbatim by the 'raw' handler — default-show, so a numeric never silently
-// vanishes the way it did under the old curated allowlist (#342). This set is
-// only (a) numerics another handler already writes to the *same* server buffer
-// (echoing the raw line would duplicate it) and (b) high-volume or
-// Lurker-initiated floods. It grows only when we add a new server-buffer
-// renderer (a deliberate act), and a miss shows a benign duplicate line, never
-// a silent drop. A few lines are dropped outside this set, by who asked or
-// who they concern and not by number: the 301 for a message to a peer whose
-// presence the DM shows, a WHOIS the profile asked for, and the topic a JOIN
-// volunteers (see the 'raw' handler). Note: 005 ISUPPORT is intentionally NOT here — the connect
-// burst is part of the authentic server log.
-const SERVER_BUFFER_DENIED_NUMERICS = new Set<string>([
-  // RPL_LISTSTART/RPL_LIST/RPL_LISTEND — /LIST can be thousands of rows; cached
-  // off-wire for the chanlist search (see the 'channel list' handlers).
-  '321',
-  '323',
-  '322',
-  // RPL_WHOREPLY/RPL_ENDOFWHO/RPL_WHOSPCRPL — Lurker auto-issues WHO on every
-  // join; user-typed /who is rendered from the aggregated 'wholist' event.
-  '352',
-  '315',
-  '354',
-  // RPL_NAMREPLY/RPL_ENDOFNAMES — the server sends NAMES on every join; the
-  // nicklist is the pretty surface (rebuilt from the parsed 'userlist' event),
-  // so the raw per-batch lines are a redundant flood in the server buffer.
-  '353',
-  '366',
-  // RPL_MON* and ERR_MONLISTFULL — MONITOR presence, surfaced by the presence
-  // rail, not the buffer. A 734 can name a bouncer client's nick, and that
-  // client gets it; the 'raw' handler gives Lurker's own nicks a notice.
-  '730',
-  '731',
-  '732',
-  '733',
-  '734',
-  // RPL_MOTDSTART/RPL_MOTD/RPL_ENDOFMOTD/ERR_NOMOTD — shown as a single block by
-  // the 'motd' handler.
-  '375',
-  '372',
-  '376',
-  '422',
-  // ERR_ERRONEUSNICKNAME/ERR_NICKNAMEINUSE — driven by the fallback ladder and
-  // surfaced by the 'nick in use' handler.
-  '432',
-  '433',
-  // RPL_UMODEGMSG — someone our caller ID turned away (#206). Said by the
-  // 'unknown command' handler as a toast and a system-buffer line.
-  '718',
-  // IRCv3 metadata, 760–775 (#607): what Lurker reads lands in state, and the
-  // rest acknowledges a SUB. A user's own GET/LIST is echoed by onMetadataLine.
-  ...METADATA_NUMERICS,
-]);
-
-// What a refused /nick is told: 433 (taken) or 432 (not a nick this server
-// allows, with its reason).
-export function nickRefusalText(command: string, nick: string, reason: string): string {
-  if (command === '433') return `Nick ${nick} is already in use.`;
-  return reason ? `Nick ${nick} was refused: ${reason}` : `Nick ${nick} was refused.`;
-}
-
-// The mark on a WHOIS the asker shows itself (`profile` on the WS `raw`
-// command): the reply router hands it back with each line of the reply.
-const PROFILE_WHOIS = 'profile-whois';
-// The same, sent as `WHOIS nick nick`.
-const PROFILE_WHOIS_REMOTE = 'profile-whois-remote';
-function isProfileWhoisTag(tag: string | null): boolean {
-  return tag === PROFILE_WHOIS || tag === PROFILE_WHOIS_REMOTE;
-}
-
-// The WHOIS numerics irc-framework reads into its 'whois' event
-// (commands/handlers/user.js). Any other line of a WHOIS reply is one an ircd
-// added, and is passed on as text.
-const WHOIS_MODELLED_NUMERICS = new Set([
-  '276',
-  '301',
-  '307',
-  '310',
-  '311',
-  '312',
-  '313',
-  '317',
-  '318',
-  '319',
-  '320',
-  '330',
-  '335',
-  '338',
-  '344',
-  '378',
-  '379',
-  '569',
-  '671',
-]);
-
-// Whether irc-framework reads this WHOIS line into its 'whois' event. Two it
-// declines when the text is not the shape it expects: a 378 with no
-// `user@host ip`, and a 338 with no host and IP (UnrealIRCd's other use).
-export function whoisLineModelled(command: string, params: string[]): boolean {
-  if (!WHOIS_MODELLED_NUMERICS.has(command)) return false;
-  if (command === '378') return /.*@([^ ]+) ([^ ]+).*$/.test(params[params.length - 1] ?? '');
-  if (command === '338') {
-    const userHost = params[params.length - 3] || '';
-    return !!params[params.length - 2] && !!userHost.substring(userHost.indexOf('@') + 1);
-  }
-  return true;
-}
-
-// True for numerics another handler already surfaces (or that would flood), so
-// the 'raw' handler skips them. See SERVER_BUFFER_DENIED_NUMERICS.
-export function isServerBufferDeniedNumeric(command: string): boolean {
-  return SERVER_BUFFER_DENIED_NUMERICS.has(command);
-}
-
-// Format one user from a parsed 'wholist' event into a /who line for the server
-// buffer. The event carries parsed fields, not the raw 352 wire line (which we
-// denylist to avoid the auto-WHO flood), so we reconstruct a readable line
-// here. Returns null for a malformed entry.
-export function formatWhoReplyLine(u: Record<string, unknown> | null | undefined): string | null {
-  if (!u || !u.nick) return null;
-  const nick = String(u.nick);
-  const ident = u.ident ? String(u.ident) : '';
-  const host = u.hostname ? String(u.hostname) : '';
-  const mask =
-    ident && host ? ` (${ident}@${host})` : host ? ` (${host})` : ident ? ` (${ident})` : '';
-  const server = u.server ? ` ${String(u.server)}` : '';
-  const flags = u.away ? ' away' : '';
-  const real = u.real_name ? ` — ${String(u.real_name)}` : '';
-  const chan = u.channel ? `${String(u.channel)} ` : '';
-  return `${chan}${nick}${mask}${server}${flags}${real}`.trim();
-}
-
-// Friendly, user-facing messages for channel-join rejections, keyed by the raw
-// IRC numeric. irc-framework models 405/471/473/474/475 as 'irc error' events
-// (use joinRejectionMessageByTag for those); 476/477 it doesn't map at all and
-// they arrive via the 'unknown command' event. Both paths funnel into the same
-// client `join-error` toast so the failure shows up on the channel the user
-// tried to join (#260).
-const JOIN_REJECTION_MESSAGES: Record<string, string> = {
-  '405': 'You have joined too many channels.', // ERR_TOOMANYCHANNELS
-  '471': 'This channel is full.', // ERR_CHANNELISFULL (+l)
-  '473': 'This channel is invite-only.', // ERR_INVITEONLYCHAN (+i)
-  '474': 'You are banned from this channel.', // ERR_BANNEDFROMCHAN (+b)
-  '475': 'This channel requires a key (password).', // ERR_BADCHANNELKEY (+k)
-  '476': 'Bad channel mask.', // ERR_BADCHANMASK
-  '477': 'This channel requires a registered nickname.', // ERR_NEEDREGGEDNICK
-};
-
-// Does a connect_commands script look like it talks to services? Matched as a
-// FAMILY, not a list of bot names — an enumeration keeps missing entries
-// (SaslServ, HostServ, and Undernet's `X ... LOGIN`, which uses none of the
-// usual verbs). Any `*Serv` pseudo-client counts, plus the identification
-// verbs, which is what catches the two networks whose services aren't named
-// that way: QuakeNet's `PRIVMSG Q@CServe... :AUTH` and Undernet's X.
-//
-// Deliberately over-inclusive: `PRIVMSG ChanServ :OP #foo` isn't
-// identification, but a script talking to services at all is a script that
-// probably identified first, and waiting costs nothing but a retry. Ordinary
-// uses — `JOIN #foo`, `PING connectcmd`, `MODE me +x` — carry none of this and
-// correctly read as "nothing to wait for".
-const SERVICES_IDENTIFY_HINT = /\b(?:\w*serv|identify|auth|login|sasl)\b/i;
-
-// The subset of join rejections that say something durable about US and this
-// channel, rather than about the moment. These are the ones worth cancelling
-// an auto-rejoin over — see stopAutojoining for why the others are excluded
-// and why acting on one rejection is safe.
-const PERMANENT_JOIN_REJECTION_TAGS = new Set([
-  'invite_only_channel', // 473 (+i) — we are not on the invex
-  'banned_from_channel', // 474 (+b) — and retrying reads as ban evasion to ops
-  'bad_channel_key', // 475 (+k) — the key we hold is wrong; it will stay wrong
-]);
-
-// Why each is durable enough to act on, in one line: for 473 the invex is the
-// thing that would let us in and we are not on it; for 474 the ban is; for 475
-// the stored key is, and MODE -k is what clears it. None of the three resolves
-// by waiting, which is exactly what an auto-rejoin does.
-const PERMANENT_JOIN_REJECTION_REASONS: Record<string, string> = {
-  invite_only_channel: 'it is invite-only (+i)',
-  banned_from_channel: 'you are banned from it (+b)',
-  bad_channel_key: 'the saved channel key is wrong (+k)',
-};
-
-// irc-framework's 'irc error' event reports a short string tag instead of the
-// numeric; map the channel-join rejection tags onto the same messages.
-const JOIN_REJECTION_TAGS: Record<string, string> = {
-  too_many_channels: JOIN_REJECTION_MESSAGES['405'],
-  channel_is_full: JOIN_REJECTION_MESSAGES['471'],
-  invite_only_channel: JOIN_REJECTION_MESSAGES['473'],
-  banned_from_channel: JOIN_REJECTION_MESSAGES['474'],
-  bad_channel_key: JOIN_REJECTION_MESSAGES['475'],
-};
-
-// Resolve a published event's channel target to the case we know the channel
-// by. IRC channels are case-insensitive, so an event the server relays with a
-// different case (DALnet's registered #Christian vs. the #christian you joined)
-// must map onto the same buffer instead of forking a new one (#268). Returns
-// the input unchanged for non-channel targets and channels we don't track.
-export function canonicalChannelTarget(
-  target: string | undefined,
-  channels: Map<string, { name: string }>,
-): string | undefined {
-  if (!target || !isChannelTarget(target)) return target;
-  const known = channels.get(target.toLowerCase());
-  return known ? known.name : target;
-}
-
-// Matches a conventional "[#chan] …" channel-context body prefix, also tolerating
-// (#chan), <#chan>, {#chan}. Accepts every channel prefix (#724) — it used to be
-// restricted to `#` "to match Lurker's routing, which treats only `#` as a
-// channel", which is the misclassification that has since been fixed. Widening
-// is safe here for the reason the old comment already gave: the captured name is
-// validated against the JOINED set before use, so a bracketed `[+nope]` in an
-// ordinary notice still resolves to nothing.
-const CHANNEL_CONTEXT_PREFIX = new RegExp(
-  `^\\s*[[(<{]\\s*([${CHANNEL_PREFIX_CLASS}][^\\])>}\\s]+)\\s*[\\])>}]`,
-);
-
-// A nick-addressed NOTICE sometimes belongs in a channel rather than a DM with
-// the sender: services announce per-channel info to your nick (Atheme ENTRYMSG,
-// ChanServ welcome) either via the IRCv3 +channel-context client tag or a
-// conventional "[#chan] …" body prefix. Mirrors weechat's notice_welcome_redirect
-// and irssi's notice_channel_context: redirect to the referenced channel, but ONLY
-// when it's a channel we're currently JOINED to (so a stray tag/prefix can't
-// fabricate a buffer), returning its canonical (joined) casing. Every channel
-// prefix qualifies since #724 — membership, not the prefix set, is the gate. The tag wins over
-// the body prefix. Returns null when there's no usable, joined-channel context.
-const CHANNEL_CONTEXT_TAGS = ['+channel-context', '+draft/channel-context'];
-
-// The channel a line's +channel-context tag names, joined or not: the ratified
-// name, else the draft one. Null with neither, or with no channel named.
-export function channelContextTag(tags: Record<string, string> | undefined): string | null {
-  for (const tag of CHANNEL_CONTEXT_TAGS) {
-    const name = tags?.[tag];
-    if (name && isChannelTarget(name)) return name;
-  }
-  return null;
-}
-
-export function resolveChannelContext(
-  tags: Record<string, string> | undefined,
-  body: string | undefined,
-  channels: Map<string, { name: string }>,
-  // The network's own fold of a name (CASEMAPPING): `#help[en]` and `#help{en}`
-  // are one channel under rfc1459.
-  fold: (name: string) => string,
-): string | null {
-  const joinedChannel = (name: string | undefined): string | null => {
-    if (!name || !isChannelTarget(name)) return null;
-    const folded = fold(name);
-    for (const known of channels.values()) {
-      if (fold(known.name) === folded) return known.name;
-    }
-    return null;
-  };
-  // The ratified name, then the draft one that older senders still use
-  // (#1614). Each on its own: one that is empty, or names a channel we are not
-  // in, does not hide the other.
-  const tagged =
-    joinedChannel(tags?.['+channel-context']) ?? joinedChannel(tags?.['+draft/channel-context']);
-  if (tagged) return tagged;
-  const match = typeof body === 'string' ? body.match(CHANNEL_CONTEXT_PREFIX) : null;
-  return match ? joinedChannel(match[1]) : null;
-}
-
-export function joinRejectionMessage(numeric: string): string | null {
-  return JOIN_REJECTION_MESSAGES[numeric] || null;
-}
-
-export function joinRejectionMessageByTag(tag: string): string | null {
-  return JOIN_REJECTION_TAGS[tag] || null;
-}
-
-// Send rejections (an outgoing PRIVMSG/NOTICE the server refused) differ from
-// join rejections: the user is sitting in the buffer they sent to, having
-// already seen the message optimistically echoed (ircManager.send). So we
-// surface these as an inline error line in that buffer — not a "Couldn't join"
-// toast and not the easy-to-miss server buffer (#283). irc-framework models
-// ERR_CANNOTSENDTOCHAN (404) and ERR_CANNOTSENDTOUSER (531) as 'irc error'
-// events with these tags; the value says which buffer the failure belongs in.
-const SEND_REJECTION_TAGS: Record<string, 'channel' | 'nick'> = {
-  cannot_send_to_channel: 'channel',
-  cannot_send_to_user: 'nick',
-};
-
-export function sendRejectionTargetKind(tag: string): 'channel' | 'nick' | null {
-  return SEND_REJECTION_TAGS[tag] || null;
-}
-
-// Command-result errors: a numeric that reports why a channel COMMAND failed —
-// a kick, an invite, a mode change, a topic set. A third bucket alongside the
-// two already here, and the one that had nowhere to go: join rejections (#260)
-// belong on a channel with no buffer yet, send rejections (#283) belong where
-// the refused message was typed, and these belong in the channel the command
-// was run in. Until now they fell through to the generic server-buffer line, so
-// the user sat in #channel, ran /kick, saw nothing happen, and the reason was
-// buried somewhere they weren't looking (#434).
-//
-// Indexes are into the RAW wire params, params[0] being our own nick. We read
-// the line ourselves rather than take irc-framework's parsed 'irc error' event
-// because its generic map is not reliable here, verified against 4.x:
-//   - ERR_USERNOTINCHANNEL (441) is off by one against its own 443 mapping. It
-//     reports OUR nick as `nick` and the target NICK as `channel`, so routing on
-//     event.channel would publish into a buffer named after a user.
-//   - ERR_USERONCHANNEL (443) carries no `reason` at all.
-//   - ERR_KEYSET (467) and ERR_BANLISTFULL (478) it doesn't model, so they never
-//     reach an 'irc error' event in the first place.
-// The 'raw' handler sees every line with its params intact, which makes one
-// table cover all of them.
-//
-// The message is ours rather than the server's trailing text, for the same
-// reason JOIN_REJECTION_MESSAGES exists: several of these numerics send a
-// sentence FRAGMENT meant to be prefixed by a param ("is already on channel"),
-// which reads as nonsense on its own. Each entry reads whatever else it needs
-// out of the params itself and returns null to decline, since what those params
-// mean differs per numeric. The server's own line is still logged verbatim to
-// the server buffer by the 'raw' handler, so nothing is lost by not quoting it.
-type WireParams = readonly (string | undefined)[];
-const nonEmpty = (v: string | undefined): v is string => typeof v === 'string' && v.length > 0;
-// A single letter, so a server that omits the list-mode param and leaves the
-// trailing reason in its place can't be interpolated into the sentence.
-const isModeChar = (v: string | undefined): v is string =>
-  typeof v === 'string' && /^[a-zA-Z]$/.test(v);
-
-const COMMAND_RESULT_ERRORS: Record<
-  string,
-  { channel: number; message: (params: WireParams) => string | null }
-> = {
-  // ERR_CHANOPRIVSNEEDED — <client> <channel> :You're not channel operator
-  '482': { channel: 1, message: () => "You're not a channel operator." },
-  // ERR_USERNOTINCHANNEL — <client> <nick> <channel> :They aren't on that channel
-  '441': {
-    channel: 2,
-    message: (p) => (nonEmpty(p[1]) ? `${p[1]} isn't on this channel.` : null),
-  },
-  // ERR_USERONCHANNEL — <client> <nick> <channel> :is already on channel
-  '443': {
-    channel: 2,
-    message: (p) => (nonEmpty(p[1]) ? `${p[1]} is already on this channel.` : null),
-  },
-  // ERR_KEYSET — <client> <channel> :Channel key already set
-  '467': { channel: 1, message: () => 'The channel key is already set.' },
-  // ERR_BANLISTFULL — <client> <channel> <char> :Channel list is full. The char
-  // is the list that filled up, and it is not always +b: hitting the
-  // invite-exception (+I) or quiet (+q) limit gets the same numeric, so naming
-  // bans unconditionally would tell the user about the wrong list.
-  '478': {
-    channel: 1,
-    message: (p) =>
-      isModeChar(p[2]) ? `The channel's +${p[2]} list is full.` : 'That channel list is full.',
-  },
-};
-
-// Resolve a raw numeric into the channel it concerns and the line to show
-// there, or null if it isn't one of these / the params don't hold up. Callers
-// still have to check we're actually JOINED to the channel before publishing:
-// a command aimed at a channel you're not in has no buffer to land in, and
-// fabricating one would be worse than the server buffer.
-export function commandResultError(
-  numeric: string,
-  params: WireParams,
-): { channel: string; text: string } | null {
-  const spec = COMMAND_RESULT_ERRORS[numeric];
-  if (!spec) return null;
-  const channel = params[spec.channel];
-  // Guards the 441-shaped case above from the other direction too: if a server
-  // ever ships these params in a different order, a non-channel value here
-  // fails the test and the line stays in the server buffer.
-  if (typeof channel !== 'string' || !isChannelTarget(channel)) return null;
-  const text = spec.message(params);
-  return text ? { channel, text } : null;
-}
-
-// The reply to a TOPIC query as the line to show in its channel, or null for
-// any other numeric. Callers check we're in the channel, as above.
-//   331 <client> <channel> :No topic is set
-//   332 <client> <channel> :<topic>
-//   333 <client> <channel> <setter> <ts>, or <channel> <ts> alone on some
-//       servers (weechat irc-protocol.c:5275 reads both)
-// The setter is a nick or a whole nick!user@host; the nick is what we say.
-export function topicReplyLine(
-  numeric: string,
-  params: WireParams,
-  stamp: (at: Date) => string,
-): { channel: string; text: string } | null {
-  if (numeric !== '331' && numeric !== '332' && numeric !== '333') return null;
-  const channel = params[1];
-  if (typeof channel !== 'string' || !isChannelTarget(channel)) return null;
-  if (numeric === '331') return { channel, text: `No topic is set for ${channel}.` };
-  if (numeric === '332') {
-    const topic = params[2];
-    if (typeof topic !== 'string') return null;
-    return topic
-      ? { channel, text: `Topic for ${channel}: ${topic}` }
-      : { channel, text: `No topic is set for ${channel}.` };
-  }
-  const rest = params.slice(2).filter((p): p is string => typeof p === 'string' && p !== '');
-  const ts = rest.length && /^\d+$/.test(rest[rest.length - 1]) ? rest[rest.length - 1] : null;
-  const setter = (ts === null ? rest[0] : rest.length > 1 ? rest[0] : undefined)?.split('!')[0];
-  const iso = unixSecondsToIso(ts ?? undefined);
-  if (!setter && !iso) return null;
-  const parts = [setter ? `Set by ${setter}` : 'Set', iso ? stamp(new Date(iso)) : ''];
-  return { channel, text: parts.filter(Boolean).join(' · ') };
-}
-
-// A line of a channel's ban, exception, invite-exception or quiet list as the
-// line to show in that channel, or null for any other numeric (#315). Callers
-// check we're in the channel and that the user asked, as for a topic.
-//   367 <client> <channel> <mask> [<setter> [<ts>]]            end 368
-//   348 <client> <channel> <mask> [<setter> [<ts>]]            end 349
-//   346 <client> <channel> <mask> [<setter> [<ts>]]            end 347
-//   728 <client> <channel> <letter> <mask> [<setter> [<ts>]]   end 729
-// The shapes modeList.ts reads for the channel modal; a 367 can come with the
-// mask alone. Which numerics are a list's is the router's table
-// (listModeNumerics): a list it cannot track has no asker, and is not said.
-// An end's text is what to say when the list had nothing in it.
-const MODE_LIST_WORDS: Record<string, { one: string; none: string }> = {
-  b: { one: 'Ban', none: 'No bans are set' },
-  e: { one: 'Ban exception', none: 'No ban exceptions are set' },
-  I: { one: 'Invite exception', none: 'No invite exceptions are set' },
-  q: { one: 'Quiet', none: 'No quiets are set' },
-};
-
-export function modeListReplyLine(
-  numeric: string,
-  params: WireParams,
-  stamp: (at: Date) => string,
-): { channel: string; end: boolean; text: string } | null {
-  for (const [letter, words] of Object.entries(MODE_LIST_WORDS)) {
-    const numerics = listModeNumerics(letter);
-    if (!numerics || (numeric !== numerics.item && numeric !== numerics.end)) continue;
-    const channel = params[1];
-    if (typeof channel !== 'string' || !isChannelTarget(channel)) return null;
-    if (numeric === numerics.end) {
-      return { channel, end: true, text: `${words.none} on ${channel}.` };
-    }
-    const at = numeric === '728' ? 3 : 2;
-    const mask = params[at];
-    if (typeof mask !== 'string' || !mask) return null;
-    const setter = params[at + 1];
-    const iso = unixSecondsToIso(params[at + 2]);
-    const parts = [
-      `${words.one}: ${mask}`,
-      typeof setter === 'string' && setter ? `set by ${setter.split('!')[0]}` : '',
-      iso ? stamp(new Date(iso)) : '',
-    ];
-    return { channel, end: false, text: parts.filter(Boolean).join(' · ') };
-  }
-  return null;
-}
-
-// ERR_NOSUCHNICK (401) is the failure you actually hit first — you kick or
-// invite a nick that has since left the network, or you fat-finger it — and it
-// is the one numeric in this family that names NO channel, so commandResultError
-// can't place it. The only thing that knows which buffer it belongs to is the
-// command we just sent, and we sent it: every slash command and member-menu
-// action goes out through IrcConnection.raw(), so unlike the client the server
-// can read the outgoing line and remember what it aimed at.
-//
-// What gets remembered is INTENT, not just "a channel command happened": the
-// last thing we did that names this nick, and whether it had a channel. That
-// distinction is the whole design, because a nick's 401 is ambiguous the moment
-// you do two different things with it. Kick fartboy in #chan, then open a query
-// and message them: both bounce 401, and only the first belongs in the channel.
-// Recording the query send as a channel-less intent — and consuming an intent
-// when it is used — is what keeps the second one out of #chan.
-//
-// A `null` channel therefore is not "nothing to record". It is a positive
-// statement that the user's last move on this nick was a direct one, and it has
-// to overwrite whatever a channel command left behind.
-const NICK_ONLY_COMMANDS = new Set(['WHOIS', 'WHOWAS', 'PRIVMSG', 'NOTICE']);
-
-export function outgoingNickIntents(line: string): Array<{ nick: string; channel: string | null }> {
-  const parts = line.trim().split(/ +/);
-  const verb = (parts[0] || '').toUpperCase();
-  const out: Array<{ nick: string; channel: string | null }> = [];
-  const add = (nick: string | undefined, channel: string | null) => {
-    if (!nick || isChannelTarget(nick)) return;
-    if (channel !== null && !isChannelTarget(channel)) return;
-    out.push({ nick, channel });
-  };
-  if (verb === 'KICK') {
-    // KICK <channel>[,<channel>] <user>[,<user>] [:reason] — the reason is
-    // never read, so a word in it that happens to be a nick is not a target.
-    for (const channel of (parts[1] || '').split(',')) {
-      for (const nick of (parts[2] || '').split(',')) add(nick, channel);
-    }
-  } else if (verb === 'INVITE') {
-    // INVITE <nick> <channel> — the operand order is the other way round.
-    add(parts[1], parts[2] ?? null);
-  } else if (verb === 'MODE') {
-    // MODE <channel> <modes> [args…]. Which args are nicks depends on the mode
-    // string read against CHANMODES/PREFIX, and we deliberately don't work that
-    // out: recording a ban mask or a limit as though it were a nick is inert,
-    // because it can only ever match a 401 that names that exact string, and a
-    // 401 names a bare nick.
-    for (const arg of parts.slice(3)) add(arg, parts[1] ?? null);
-  } else if (NICK_ONLY_COMMANDS.has(verb)) {
-    // Named the nick with no channel in sight — the superseding case above.
-    for (const nick of (parts[1] || '').split(',')) add(nick, null);
-  }
-  return out;
-}
-
-// The user-mode change in an outgoing `MODE <nick> <modes>` line (#1181), past
-// an IRCv3 tag block a bouncer client may have put in front of it, or null for
-// anything else: a channel MODE or a query (`MODE nick`). A line with a
-// parameter is an oper's snomask (`-i+s +cF`), the one user mode that takes
-// one; `s` is left out of it, since `+s` replayed without its mask would set a
-// different one, and the rest of the line still counts.
-export function parseUserModeRequest(line: string): { target: string; modes: string } | null {
-  const parsed = /^\s*(?:@\S+\s+)?MODE\s+(\S+)\s+:?([+-]\S*)(\s+\S.*)?$/i.exec(line);
-  if (!parsed || isChannelTarget(parsed[1])) return null;
-  const modes = parsed[3] ? parsed[2].replace(/s/g, '') : parsed[2];
-  return { target: parsed[1], modes };
-}
-
-// What a stored user_modes value must look like to be sent: `+g`, `+gR-i`.
-const USER_MODE_STRING = /^(?:[+-][A-Za-z]+)+$/;
-
-// Each `[sign, letter]` in a mode string, in order.
-function userModeEntries(modes: string): Array<['+' | '-', string]> {
-  const out: Array<['+' | '-', string]> = [];
-  let sign: '+' | '-' = '+';
-  for (const ch of modes) {
-    if (ch === '+' || ch === '-') sign = ch;
-    else if (/[A-Za-z]/.test(ch)) out.push([sign, ch]);
-  }
-  return out;
-}
-
-// Fold a user-mode change into the kept modes, as `+gR-i`, or null when none
-// are left. A letter's opposite undoes it, so `-g` after `+g` leaves nothing,
-// and `-i` with nothing kept is kept, for a network whose default is +i.
-export function mergeUserModes(stored: string | null, change: string): string | null {
-  const kept = new Map(userModeEntries(stored ?? '').map(([sign, letter]) => [letter, sign]));
-  for (const [sign, letter] of userModeEntries(change)) {
-    if (kept.has(letter) && kept.get(letter) !== sign) kept.delete(letter);
-    else kept.set(letter, sign);
-  }
-  let add = '';
-  let remove = '';
-  for (const [letter, sign] of kept) {
-    if (sign === '+') add += letter;
-    else remove += letter;
-  }
-  const merged = (add ? `+${add}` : '') + (remove ? `-${remove}` : '');
-  return merged || null;
-}
-
-// True for numerics commandResultError owns, keyed by the tag irc-framework
-// reports on its 'irc error' event. The routing itself happens on the raw line;
-// this exists so the same error doesn't ALSO get written to the server buffer as
-// a tag line. That line was always a duplicate of the raw one the 'raw' handler
-// logs — routed or not — so suppressing it is not conditional on the routing
-// having found a buffer.
-const COMMAND_RESULT_ERROR_TAGS = new Set<string>([
-  'chanop_privs_needed', // 482
-  'user_not_in_channel', // 441
-  'user_on_channel', // 443
-]);
-
-export function isCommandResultErrorTag(tag: string): boolean {
-  return COMMAND_RESULT_ERROR_TAGS.has(tag);
-}
-
-// ERR_NEEDREGGEDNICK (477) is overloaded: a server sends it both to refuse a
-// JOIN (the channel requires a registered nick, +R) and to refuse a PRIVMSG to
-// a channel you are already in (you must identify to speak). irc-framework
-// doesn't model 477 at all, so both arrive via the 'unknown command' event with
-// no way to tell them apart from the numeric alone. The reliable signal is
-// whether we're currently in the channel — if we are, it cannot be a join
-// failure, so it's a speak rejection and belongs inline in that channel rather
-// than as a misleading "Couldn't join" toast (#283).
-export function isOverloadedSpeakRejection(numeric: string, joinedToChannel: boolean): boolean {
-  return numeric === '477' && joinedToChannel;
-}
-
-// User-facing line for a refused outgoing message. The buffer it lands in makes
-// the target obvious, so we lead with the server's own reason (which usually
-// names the requirement, e.g. "you need to be identified to a registered
-// account to speak") and fall back to a generic hint when the server omits one.
-export function sendRejectionText(reason: string | null | undefined): string {
-  const r = (reason || '').trim();
-  return r
-    ? `Message not delivered — ${r}`
-    : 'Message not delivered — the server rejected it (you may need to register or identify your nick).';
-}
-
-// Why a DM was refused by a user mode (#206), in the words sendRejectionText
-// wraps — undefined for a numeric that isn't one. 716 and 494 send a sentence
-// fragment ("is in +g mode and must manually allow you…"), so theirs is ours;
-// 486 is a whole sentence on solanum and bahamut alike, so it stays the
-// server's (and null falls back to the register-or-identify default).
-export function dmRefusalReason(
-  command: string,
-  target: string,
-  reason: string | null,
-): string | null | undefined {
-  switch (command) {
-    case '716': // ERR_TARGUMODEG: they have caller ID on (+g, or +G)
-      return `${target} has caller ID on and hasn't accepted you.`;
-    case '494': // ERR_OWNMODE: we're +g, and they can't be added to answer us
-      return `you have caller ID on and your accept list is full, so ${target} couldn't be added to answer you.`;
-    case '486': // ERR_NONONREG: they're +R and we aren't identified
-      return reason;
-    default:
-      return undefined;
-  }
-}
-
-// Who an RPL_UMODEGMSG (718) says tried to message us. solanum, ratbox and
-// InspIRCd send `<me> <nick> <user@host> :…`; hybrid packs the two as
-// `<me> <nick[user@host]> :…` (doc/features/modeg.txt in solanum).
-export function parseCallerIdNotice(
-  params: string[],
-): { nick: string; userhost: string | null } | null {
-  if (params.length >= 4 && params[1]) return { nick: params[1], userhost: params[2] || null };
-  // Greedy to the LAST bracket pair: a nick may hold brackets itself (foo[m]).
-  const packed = /^(\S+)\[([^[\]\s]+)\]$/.exec(params[1] ?? '');
-  if (packed) return { nick: packed[1], userhost: packed[2] };
-  return params[1] ? { nick: params[1], userhost: null } : null;
-}
-
-// Render an unhandled server numeric into a single server-buffer line. Only
-// 3-digit numerics are surfaced (the catch-all should stay quiet on stray
-// command words); the first param is always the recipient nick and is dropped,
-// and the remaining params — where the human-readable content lives — are
-// joined. Returns null for non-numerics and empty bodies.
-export function formatUnknownNumeric(
-  msg: { command?: string; params?: string[] } | null | undefined,
-): string | null {
-  if (!msg) return null;
-  const command = (msg.command || '').toString();
-  if (!/^\d{3}$/.test(command)) return null;
-  const params = msg.params || [];
-  const body = params
-    .slice(1)
-    .filter((p): p is string => typeof p === 'string' && p.length > 0)
-    .join(' ')
-    .trim();
-  return body || null;
 }
