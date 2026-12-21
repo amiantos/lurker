@@ -329,7 +329,7 @@ describe('offering a file', () => {
     const h = harness();
     const id = offer(h);
     await waitFor(() => activeDccListenerCount() === 1);
-    (h.conn as unknown as { expireDccSend(id: number): void }).expireDccSend(id);
+    (h.conn as unknown as { dcc: { expireDccSend(id: number): void } }).dcc.expireDccSend(id);
     expect(row(id)).toMatchObject({ state: 'failed', error: 'not accepted within 5 minutes' });
     expect(activeDccListenerCount()).toBe(0);
     expect(fs.existsSync(file.path)).toBe(true);
@@ -495,7 +495,8 @@ describe('a passive offer', () => {
   // HexChat drops an offer with token 0 without a word (dcc.c:2648-2650).
   it('never mints token 0', () => {
     const h = harness();
-    const mint = (h.conn as unknown as { mintDccToken(): number }).mintDccToken.bind(h.conn);
+    const dcc = (h.conn as unknown as { dcc: { mintDccToken(): number } }).dcc;
+    const mint = dcc.mintDccToken.bind(dcc);
     for (let i = 0; i < 500; i++) expect(mint()).toBeGreaterThan(0);
   });
 
@@ -507,7 +508,7 @@ describe('a passive offer', () => {
       const h = harness();
       const id = offer(h, { passive: true });
       const token = /(\d+)$/.exec(h.sent()!)![1];
-      (h.conn as unknown as { expireDccSend(id: number): void }).expireDccSend(id);
+      (h.conn as unknown as { dcc: { expireDccSend(id: number): void } }).dcc.expireDccSend(id);
       h.from(
         'bob',
         `SEND my_file.bin ${encodeDccAddress('192.0.2.7')} 5000 ${DATA.length} ${token}`,
@@ -540,7 +541,8 @@ describe('a passive offer', () => {
         .get() as { n: number };
       expect(offers.n).toBe(0);
       // And no new offer takes the token while a late answer can still come.
-      const mint = (h.conn as unknown as { mintDccToken(): number }).mintDccToken.bind(h.conn);
+      const dcc = (h.conn as unknown as { dcc: { mintDccToken(): number } }).dcc;
+      const mint = dcc.mintDccToken.bind(dcc);
       for (let i = 0; i < 300; i++) expect(mint()).not.toBe(Number(token));
     } finally {
       setUserCapability(1, CAPABILITY_DCC_RECEIVE, false);

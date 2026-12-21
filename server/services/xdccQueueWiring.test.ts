@@ -311,8 +311,8 @@ describe('the bot answering, or not', () => {
     h.conn.publish = () => {
       throw new Error('FOREIGN KEY constraint failed');
     };
-    const line = (h.conn as unknown as { dccLine: (n: string, t: string) => void }).dccLine;
-    expect(() => line.call(h.conn, 'Bot', 'DCC: received "x"')).not.toThrow();
+    const dcc = (h.conn as unknown as { dcc: { dccLine: (n: string, t: string) => void } }).dcc;
+    expect(() => dcc.dccLine('Bot', 'DCC: received "x"')).not.toThrow();
   });
 
   it('does not spin on an answered request past its hours while the engine link is down', () => {

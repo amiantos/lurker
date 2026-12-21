@@ -405,9 +405,9 @@ describe('a passive offer that ends early', () => {
     // ours (a cancel), which says nothing.
     const listens = (
       h.conn as unknown as {
-        dccPassiveListens: Map<number, { handle: { armTimeout(ms: number): void } }>;
+        dcc: { dccPassiveListens: Map<number, { handle: { armTimeout(ms: number): void } }> };
       }
-    ).dccPassiveListens;
+    ).dcc.dccPassiveListens;
     listens.get(offered.id)!.handle.armTimeout(20);
     await waitFor(() => getDccTransfer(1, offered.id)?.state === 'failed');
     expect(getDccTransfer(1, offered.id)!.error).toBe('bob never connected');
