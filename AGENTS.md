@@ -44,7 +44,9 @@ server/            TypeScript on Node, run via tsx (no build step)
   services/verbs/  Shared ACTION registry (sendMessage, searchMessages, …)
                    consumed by BOTH the WS command path and the MCP server
   db/              better-sqlite3 data access, one module per table
-  db/index.ts      The single DB connection + schema migrations
+  db/index.ts      The single DB connection; importing it runs the migrations
+  db/schema/       The connection, the base schema and the migration steps,
+                   in the numbered order index.ts imports them
   db/casemapping.ts  Per-network IRC case folding (see gotchas)
   middleware/      auth (session cookie), apiAuth (bearer token), nodeAuth
   utils/           small helpers (edition, ident, secretCrypto, username…)
