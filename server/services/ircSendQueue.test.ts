@@ -563,7 +563,10 @@ describe('lanes', () => {
   it('a NOTICE or a /me never arms an XDCC request; a PRIVMSG does', () => {
     const { conn } = backlog();
     const arm = vi
-      .spyOn(conn as unknown as { maybeArmDcc(t: string, x: string): void }, 'maybeArmDcc')
+      .spyOn(
+        (conn as unknown as { dcc: { maybeArmDcc(t: string, x: string): void } }).dcc,
+        'maybeArmDcc',
+      )
       .mockImplementation(() => {});
     conn.notice('bot', 'xdcc send #5');
     conn.action('bot', 'xdcc send #5');
