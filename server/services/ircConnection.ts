@@ -81,13 +81,7 @@ import { envInt as reconnectEnvInt } from '../utils/envInt.js';
 import { relayedBy } from '../utils/relayMsg.js';
 import { decideStamp } from './insertDecisions.js';
 import * as systemLog from './systemLog.js';
-import {
-  cachedSetting,
-  changedSettings,
-  effectiveSetting,
-  effectiveSettings,
-} from './settingsService.js';
-import { APP_NAME, APP_VERSION } from '../utils/userAgent.js';
+import { cachedSetting, effectiveSetting } from './settingsService.js';
 import { findUserById } from '../db/users.js';
 import { isNodeMode } from '../utils/edition.js';
 import { deriveIdent } from '../../shared/ident.js';
@@ -145,29 +139,8 @@ import { SendPacer, type SendPriority, type WriteOptions } from './sendPacer.js'
 import { installStallAwarePingTimeout, STALL_LATE_MS } from './stallAwarePingTimeout.js';
 import type { LineHooks } from './ircManager.js';
 import { planChannelRejoins } from './channelRejoins.js';
-import {
-  buildCtcpReply,
-  CTCP_ANSWER_SETTINGS,
-  CTCP_SOURCE,
-  ctcpAnsweredBySettings,
-  ctcpInText,
-  enabledCtcpTypes,
-  formatCtcpForwardedLine,
-  formatCtcpReplyLine,
-  formatCtcpRequestLine,
-  formatCtcpTime,
-  isAnswerableCtcp,
-  parseCtcp,
-  type CtcpAnswerer,
-  type CtcpReplyConfig,
-} from './ctcp.js';
-import { attachedIrcClients } from './attachedIrcClients.js';
-import { parseDcc } from './dcc.js';
-import {
-  type DccTransferRow,
-  findArmedRequest,
-  updateDccTransferState,
-} from '../db/dccTransfers.js';
+import type { CtcpAnswerer } from './ctcp.js';
+import { type DccTransferRow, updateDccTransferState } from '../db/dccTransfers.js';
 import { randomBytes } from 'node:crypto';
 import {
   isChannelTarget,
@@ -215,7 +188,6 @@ import {
   type MovedNotice,
   type EnrichedEvent,
   isDmTargetName,
-  isRpe2eCtcp,
   normalizeEventTime,
   batchTypeOf,
   isHistoryReplayBatch,
@@ -224,8 +196,6 @@ import {
   buildUserhost,
 } from './irc/events.js';
 import {
-  CTCP_OUTSTANDING_TTL_MS,
-  CTCP_OUTSTANDING_MAX_KEYS,
   SEND_REJECTION_ATTRIBUTION_MS,
   TYPING_MIN_GAP_MS,
   TYPING_FORGET_MS,
@@ -276,8 +246,9 @@ import {
 } from './irc/replyLines.js';
 import { DccController, type DccHost } from './irc/dccController.js';
 import { MetadataController, type MetadataHost } from './irc/metadataController.js';
-import { PresenceController } from './irc/presenceController.js';
-import type { PresenceHost } from './irc/presenceController.js';
+import { PresenceController, type PresenceHost } from './irc/presenceController.js';
+import { CtcpController } from './irc/ctcpController.js';
+import type { CtcpHost } from './irc/ctcpController.js';
 
 export class IrcConnection {
   network: Network;
@@ -508,12 +479,8 @@ export class IrcConnection {
   // gone out in its place (see raw()): the line is said nowhere. Cleared with
   // replyOwner.
   lineWhoisFallback = false;
-  // The raw listener's decisions for CTCP requests inside a batch, in arrival
-  // order per batch reference. irc-framework runs a batch's lines only when it
-  // ends, after ctcpAnswerer is cleared, so each request's handler takes its
-  // line's decision from here instead of deciding, and spending the peer's
-  // allowance, a second time. Capped, and cleared with the socket.
-  batchedCtcpAnswerers: Map<string, CtcpAnswerer[]>;
+  private readonly ctcp = new CtcpController(IrcConnection.ctcpHost(this));
+
   // In-flight inbound `draft/multiline` batches, keyed by batch reference. Each
   // entry holds the first fragment's event envelope plus the text accumulated
   // so far; flushed as one reassembled message on 'batch end draft/multiline'
@@ -582,11 +549,6 @@ export class IrcConnection {
   // solanum both send both, with the same msgid), and both pass the self
   // check. The msgid index is deliberately non-unique, so dedupe here.
   lastAdoptedSelfMsgid: string | null;
-  // Per-peer rate limiter for inbound CTCP (requests AND replies). Being
-  // per-peer, one flooding peer can't make the cell spew NOTICEs, spam the
-  // buffer, OR suppress CTCP from everyone else — it only exhausts its own
-  // bucket.
-  ctcpLimiter: RateLimiter;
   // Every outbound line, in order, paced by what the server charges for them
   // (sendPacer.ts, #1149). `sendQueueWaiting` mirrors its depth for snapshots.
   private readonly sendPacer: SendPacer;
@@ -616,11 +578,6 @@ export class IrcConnection {
   // outdates a run cut short (close, dispose, a re-run).
   private connectCommandTimer: ReturnType<typeof setTimeout> | null = null;
   private connectCommandSeq = 0;
-  // Outstanding outbound CTCP requests we sent, so a reply routes back to the
-  // buffer the /ctcp was issued from. Key = `${nick-lc} ${TYPE}` → a FIFO queue
-  // of issuing buffers, so two concurrent same-type queries to one nick route
-  // their replies back in order. Bounded + TTL-pruned on access.
-  ctcpOutstanding: Map<string, Array<{ issuingTarget: string; sentAt: number; seq: number }>>;
   // One counter orders every move on a nick — CTCP requests and raw commands —
   // for takeCtcpIssuer's "which came last" rule. A sequence, not the wall
   // clock: two moves can share a millisecond (a scripted client's frames land
@@ -1024,13 +981,10 @@ export class IrcConnection {
     this.replyOwner = null;
     this.ctcpAnswerer = null;
     this.lineCommand = null;
-    this.batchedCtcpAnswerers = new Map();
     this.multilineBatches = new Map();
     this.multilineBatchTags = new Map();
     this.lineArrivedAt = null;
     this.lastAdoptedSelfMsgid = null;
-    this.ctcpLimiter = new RateLimiter();
-    this.ctcpOutstanding = new Map();
     this.registrationLines = [];
     this.reconnectTimer = null;
     this.reconnectAttempt = 0;
@@ -1420,8 +1374,8 @@ export class IrcConnection {
     on('batch start', (info) => this.onBatchStart(info));
     on('batch end', (info) => this.onBatchEnd(info));
     on('batch end draft/multiline', (info) => this.onBatchEndDraftMultiline(info));
-    on('ctcp response', (event) => this.onCtcpResponse(event));
-    on('ctcp request', (event) => this.onCtcpRequest(event));
+    on('ctcp response', (event) => this.ctcp.onCtcpResponse(event));
+    on('ctcp request', (event) => this.ctcp.onCtcpRequest(event));
     on('join', (event) => this.onJoin(event));
     on('channel_redirect', (event) => this.onChannelRedirect(event));
     on('part', (event) => this.onPart(event));
@@ -1508,22 +1462,22 @@ export class IrcConnection {
     );
     // Who answers a CTCP request, before any bouncer client's relay passes it
     // on (see ctcpAnswerer).
-    this.ctcpAnswerer = rawCommand === 'PRIVMSG' && msg ? this.ctcpAnswererForLine(msg) : null;
-    this.ctcpFromIgnored = rawCommand === 'PRIVMSG' && !!msg && this.ctcpLineFromIgnored(msg);
+    this.ctcpAnswerer = rawCommand === 'PRIVMSG' && msg ? this.ctcp.ctcpAnswererForLine(msg) : null;
+    this.ctcpFromIgnored = rawCommand === 'PRIVMSG' && !!msg && this.ctcp.ctcpLineFromIgnored(msg);
     // A batch's lines reach their handlers only when it ends, after the
     // microtask, so a batched request's decision waits for its handler.
     const batchRef = (msg?.tags as Record<string, string> | undefined)?.batch;
     if (this.ctcpAnswerer && batchRef) {
-      let queue = this.batchedCtcpAnswerers.get(batchRef);
+      let queue = this.ctcp.batchedCtcpAnswerers.get(batchRef);
       if (!queue) {
         // Past the cap the oldest batch goes, most likely one the server never
         // ended. Its requests are decided again if they ever run.
-        if (this.batchedCtcpAnswerers.size >= 100) {
-          const oldest = this.batchedCtcpAnswerers.keys().next().value;
-          if (oldest !== undefined) this.batchedCtcpAnswerers.delete(oldest);
+        if (this.ctcp.batchedCtcpAnswerers.size >= 100) {
+          const oldest = this.ctcp.batchedCtcpAnswerers.keys().next().value;
+          if (oldest !== undefined) this.ctcp.batchedCtcpAnswerers.delete(oldest);
         }
         queue = [];
-        this.batchedCtcpAnswerers.set(batchRef, queue);
+        this.ctcp.batchedCtcpAnswerers.set(batchRef, queue);
       }
       queue.push(this.ctcpAnswerer);
     }
@@ -2293,15 +2247,15 @@ export class IrcConnection {
     this.metadata.ownMetadataRetries.clear();
     this.metadata.ownMetadataEpoch++;
     this.acceptListNicks = [];
-    this.batchedCtcpAnswerers.clear();
+    this.ctcp.batchedCtcpAnswerers.clear();
     // Echo-correlation state is per-socket: no echo can arrive for a line
     // sent on the dead socket.
     this.lastAdoptedSelfMsgid = null;
     // CTCP routing/limit state is per-socket: a stale outstanding entry would
     // mis-route a same-type reply on the new socket, and a drained limiter
     // would drop the new socket's first probes. Reset both (#263).
-    this.ctcpOutstanding.clear();
-    this.ctcpLimiter = new RateLimiter();
+    this.ctcp.ctcpOutstanding.clear();
+    this.ctcp.ctcpLimiter = new RateLimiter();
     // The socket is gone, and what waited was meant for it: dropped, and
     // each line's sender told. Unless the engine still holds the socket and
     // only our link to it is gone (engineSocketAlive): then the lines wait
@@ -3165,27 +3119,73 @@ export class IrcConnection {
     if (id) this.flushMultiline(id);
   }
 
-  // A CTCP reply: irc-framework routes a NOTICE whose body is CTCP-framed
-  // (`\x01…\x01`) to 'ctcp response', with the inner body in `.message` and
-  // the first word in `.type`.
-  private onCtcpResponse(event: Record<string, unknown>): void {
-    // Under echo-message the server reflects our own CTCP-framed NOTICEs
-    // back to us.
-    if (this.isSelfNick(event.nick as string | undefined)) return;
-    // A receiver declining a file we offered (#1086). Response `event.type`
-    // is raw-case (the library uppercases request types, not response types).
-    if (String(event.type).toUpperCase() === 'DCC' && this.dcc.handleDccRejectSend(event)) return;
-    if (isRpe2eCtcp(event)) return;
-    // A standard CTCP reply (VERSION/PING/TIME/…): someone answered a query
-    // we sent.
-    this.handleInboundCtcpReply(event);
+  get ctcpOutstanding(): CtcpController['ctcpOutstanding'] {
+    return this.ctcp.ctcpOutstanding;
   }
 
-  // Inbound CTCP request (a peer probed us over PRIVMSG, e.g. VERSION/PING).
-  // ACTION never reaches here — irc-framework emits it as an 'action' message.
-  private onCtcpRequest(event: Record<string, unknown>): void {
-    if (isRpe2eCtcp(event)) return;
-    this.handleInboundCtcpRequest(event);
+  get batchedCtcpAnswerers(): CtcpController['batchedCtcpAnswerers'] {
+    return this.ctcp.batchedCtcpAnswerers;
+  }
+
+  // CTCP lives in CtcpController (irc/ctcpController.ts). What other files
+  // call or read on the connection is passed on here.
+  private static ctcpHost(conn: IrcConnection): CtcpHost {
+    return {
+      get network() {
+        return conn.network;
+      },
+      get client() {
+        return conn.client;
+      },
+      get disposed() {
+        return conn.disposed;
+      },
+      get currentNick() {
+        return conn.currentNick;
+      },
+      get ctcpAnswerer() {
+        return conn.ctcpAnswerer;
+      },
+      get moveSeq() {
+        return conn.moveSeq;
+      },
+      set moveSeq(value) {
+        conn.moveSeq = value;
+      },
+      get lastUserSendAt() {
+        return conn.lastUserSendAt;
+      },
+      get sendPacer() {
+        return conn.sendPacer;
+      },
+      get dcc() {
+        return conn.dcc;
+      },
+      publish: (event) => conn.publish(event),
+      publishEphemeral: (event) => conn.publishEphemeral(event),
+      serverTarget: () => conn.serverTarget(),
+      isSelfNick: (nick) => conn.isSelfNick(nick),
+      logNet: (...args) => conn.logNet(...args),
+      wireLine: (command, target, text, tags) => conn.wireLine(command, target, text, tags),
+      noteUserSend: (target, conversational, shownIn) =>
+        conn.noteUserSend(target, conversational, shownIn),
+    };
+  }
+
+  surfaceCtcp(target: string, text: string): void {
+    this.ctcp.surfaceCtcp(target, text);
+  }
+
+  takeCtcpIssuer(nick: string, newerMoveSeq: number | null = null): string | null {
+    return this.ctcp.takeCtcpIssuer(nick, newerMoveSeq);
+  }
+
+  handleInboundCtcpRequest(event: Record<string, unknown>): void {
+    this.ctcp.handleInboundCtcpRequest(event);
+  }
+
+  sendCtcpRequest(issuingTarget: string, target: string, type: string, args: string): void {
+    this.ctcp.sendCtcpRequest(issuingTarget, target, type, args);
   }
 
   private onJoin(event: Record<string, unknown>): void {
@@ -3820,7 +3820,7 @@ export class IrcConnection {
       const heardAccount = this.heardAccounts.get(oldLower);
       this.presence.markPeerEvent(eventNick, 'offline');
       this.presence.markPeerEvent(eventNewNick, 'online');
-      this.rekeyCtcpOutstanding(eventNick, eventNewNick);
+      this.ctcp.rekeyCtcpOutstanding(eventNick, eventNewNick);
       // A FiSH key is its peer's, under whichever nick (#1607), and needs
       // no DM to exist: here, for every rename, not with the DM's.
       fishManager.rename(this.network.user_id, this.network.id, eventNick, eventNewNick);
@@ -4498,9 +4498,9 @@ export class IrcConnection {
       // echo and the reply are both transient status. A persisted error row
       // would outlive the echo that gives it meaning and strand "bob isn't on
       // this network." in a channel after a reload.
-      const ctcpIssuer = this.takeCtcpIssuer(eventNick, command?.seq ?? null);
+      const ctcpIssuer = this.ctcp.takeCtcpIssuer(eventNick, command?.seq ?? null);
       if (ctcpIssuer) {
-        this.surfaceCtcp(ctcpIssuer, `${eventNick} isn't on this network.`);
+        this.ctcp.surfaceCtcp(ctcpIssuer, `${eventNick} isn't on this network.`);
         return;
       }
     }
@@ -6660,10 +6660,10 @@ export class IrcConnection {
       writeLine: (command, target, text, tags, opts) =>
         conn.writeLine(command, target, text, tags, opts),
       isSelfNick: (nick) => conn.isSelfNick(nick),
-      ctcpPeerKey: (event) => conn.ctcpPeerKey(event),
-      surfaceCtcp: (target, text) => conn.surfaceCtcp(target, text),
-      routeCtcpStatus: (event, text) => conn.routeCtcpStatus(event, text),
-      writeCtcp: (target, type, payload, opts) => conn.writeCtcp(target, type, payload, opts),
+      ctcpPeerKey: (event) => conn.ctcp.ctcpPeerKey(event),
+      surfaceCtcp: (target, text) => conn.ctcp.surfaceCtcp(target, text),
+      routeCtcpStatus: (event, text) => conn.ctcp.routeCtcpStatus(event, text),
+      writeCtcp: (target, type, payload, opts) => conn.ctcp.writeCtcp(target, type, payload, opts),
       echoActive: () => conn.echoActive(),
       noteUserSend: (target, conversational, shownIn) =>
         conn.noteUserSend(target, conversational, shownIn),
@@ -8037,546 +8037,8 @@ export class IrcConnection {
     this.publishEphemeral({ type: 'line-budget', target: this.serverTarget(), userhostBytes });
   }
 
-  // --- CTCP (#263) -----------------------------------------------------------
-
-  // Map key for an outstanding outbound CTCP request, so its reply routes back
-  // to the buffer it was issued from.
-  private ctcpKey(nick: string, type: string): string {
-    return `${nick.toLowerCase()} ${type.toUpperCase()}`;
-  }
-
   private isSelfNick(nick: string | undefined): boolean {
     return !!nick && !!this.currentNick && nick.toLowerCase() === this.currentNick.toLowerCase();
-  }
-
-  private ctcpPeerKey(event: Record<string, unknown>): string {
-    const ident = (event.ident as string) || '';
-    const host = (event.hostname as string) || '';
-    const nick = (event.nick as string) || '';
-    return (ident && host ? `${ident}@${host}` : nick).toLowerCase();
-  }
-
-  // The user's CTCP auto-reply preferences (settings registry, per-user). Read
-  // fresh per inbound request — they're rare + rate-limited, so a /set takes
-  // effect immediately with no cache to invalidate. A missing key resolves to
-  // the registry default (all on), so out of the box behavior is unchanged.
-  private ctcpReplyConfig(): CtcpReplyConfig {
-    // One settings read for the whole cluster (not one per key) — this runs on
-    // every inbound probe.
-    const s = effectiveSettings(this.network.user_id, [
-      'ctcp.replies',
-      'ctcp.version',
-      'ctcp.time',
-      'ctcp.source',
-      'ctcp.clientinfo',
-    ]);
-    const tmpl = (key: string): string => (typeof s[key] === 'string' ? (s[key] as string) : '');
-    return {
-      enabled: s['ctcp.replies'] !== false,
-      version: tmpl('ctcp.version'),
-      time: tmpl('ctcp.time'),
-      source: tmpl('ctcp.source'),
-      clientinfo: tmpl('ctcp.clientinfo'),
-    };
-  }
-
-  // Live values for the `${...}` placeholders a CTCP reply template can use.
-  private ctcpTemplateVars(config: CtcpReplyConfig): Record<string, string> {
-    return {
-      name: APP_NAME,
-      version: APP_VERSION,
-      source: CTCP_SOURCE,
-      clientinfo: enabledCtcpTypes(config).join(' '),
-      time: formatCtcpTime(new Date()),
-      nick: this.currentNick,
-    };
-  }
-
-  private pruneCtcpOutstanding(now: number): void {
-    for (const [k, queue] of this.ctcpOutstanding) {
-      const live = queue.filter((e) => now - e.sentAt <= CTCP_OUTSTANDING_TTL_MS);
-      if (live.length === 0) this.ctcpOutstanding.delete(k);
-      else if (live.length !== queue.length) this.ctcpOutstanding.set(k, live);
-    }
-    // Backstop: evict the OLDEST keys (Map preserves insertion order) rather than
-    // flushing everything, so a burst past the cap doesn't lose ALL routing.
-    while (this.ctcpOutstanding.size > CTCP_OUTSTANDING_MAX_KEYS) {
-      const oldest = this.ctcpOutstanding.keys().next().value;
-      if (oldest === undefined) break;
-      this.ctcpOutstanding.delete(oldest);
-    }
-  }
-
-  // A CTCP status line (request probe, reply, or outbound echo). Transient
-  // status like /help output — never persisted (NON_PERSISTED_TYPES).
-  surfaceCtcp(target: string, text: string): void {
-    this.publishEphemeral({ type: 'ctcp', level: 'info', target, text });
-  }
-
-  // Where an outcome for a /ctcp issued in `issuingTarget` can actually be
-  // shown. The buffer may have been closed since the request went out, and
-  // wsHub drops an ephemeral event aimed at a closed buffer — so the exchange
-  // would end in silence rather than in the server buffer.
-  private ctcpIssuingBuffer(issuingTarget: string): string {
-    return isBufferClosed(this.network.user_id, this.network.id, issuingTarget)
-      ? this.serverTarget()
-      : issuingTarget;
-  }
-
-  // The buffer a FAILED /ctcp to `nick` belongs in — the one it was issued from,
-  // the same place its echo and its reply go (#821). Returns null when no
-  // request to that nick is outstanding, which is what keeps this off every
-  // unrelated 401.
-  //
-  // ⚠ CONSUMES the entry, on the "one command, one bounce" discipline
-  // takeCommandIntent had to learn in #815: a spent CTCP left lying around is
-  // exactly the shape that lies in wait and claims a later unrelated failure.
-  //
-  // ⚠ ctcpOutstanding is keyed by nick AND type, but a 401 names only the nick,
-  // so this scans every type for that nick and takes the OLDEST outstanding
-  // request. Each CTCP is its own PRIVMSG and draws its own numeric back, so
-  // oldest-first pairs a burst of failures with the requests in the order they
-  // were sent — the same FIFO discipline handleInboundCtcpReply uses per type.
-  // Follow a renamed peer, so a request we sent to their old nick still matches
-  // the reply that comes back from the new one — and so a failure naming them
-  // still finds the buffer it was issued from.
-  //
-  // ⚠ Keys are `<nick-lc> <TYPE>`, not the bare nick. The re-key this replaces
-  // read `ctcpOutstanding.get(oldNick)`, a key that cannot exist, so the queue
-  // never followed a rename at all. A rename ONTO a nick we already have
-  // requests out to merges rather than clobbers, re-sorted by move sequence so
-  // the FIFO pairing both consumers rely on still holds.
-  rekeyCtcpOutstanding(oldNick: string, newNick: string): void {
-    const oldLower = oldNick.toLowerCase();
-    const newLower = newNick.toLowerCase();
-    if (oldLower === newLower) return;
-    // Collected before mutating: the loop below both deletes and inserts keys,
-    // and a Map iterator walks entries added mid-iteration.
-    const moving: string[] = [];
-    for (const key of this.ctcpOutstanding.keys()) {
-      if (key.slice(0, key.lastIndexOf(' ')) === oldLower) moving.push(key);
-    }
-    for (const key of moving) {
-      const queue = this.ctcpOutstanding.get(key);
-      if (!queue) continue;
-      const moved = this.ctcpKey(newLower, key.slice(key.lastIndexOf(' ') + 1));
-      this.ctcpOutstanding.delete(key);
-      const existing = this.ctcpOutstanding.get(moved);
-      const merged = existing ? [...existing, ...queue] : queue;
-      merged.sort((a, b) => a.seq - b.seq);
-      this.ctcpOutstanding.set(moved, merged);
-    }
-  }
-
-  //
-  // `newerMoveSeq` is the move sequence of a non-send move on this nick (a
-  // /whois), which the lastUserSendAt gate above is blind to. A request
-  // sequenced before it is no longer the user's last move, so it must not claim
-  // this numeric — see the 401 bucket. Per-entry rather than a blanket refusal:
-  // with two requests outstanding and the whois between them, the NEWER one is
-  // still the answer, whether or not they share a type.
-  //
-  // Null from the send-rejection path on purpose: a 531/404/477 answers a
-  // SEND, and the only sends lastNickIntent knows are /raw PRIVMSG lines.
-  // Weighing a /whois there would skip a refused /ctcp into the recentUserSend
-  // bucket beneath it, which conjures a DM for the failure — the #817 anti-goal.
-  //
-  // Known and unchanged: takeCommandIntent consumes the whois with the FIRST
-  // numeric, so when the server answers both commands (bob is gone and the
-  // whois lands inside the PRIVMSG's round trip) the rule swaps them — the
-  // request's own 401 falls through, and the whois's is presented as the
-  // request's. Both lines show; the buffers are transposed.
-  takeCtcpIssuer(nick: string, newerMoveSeq: number | null = null): string | null {
-    const now = Date.now();
-    this.pruneCtcpOutstanding(now);
-    const lower = nick.toLowerCase();
-    // ⚠ Claim only while the CTCP is still the user's LAST move on this target
-    // — the #434 rule, and for the same reason it had to be learned there: a
-    // nick's failure numeric is ambiguous the moment you do two things with the
-    // nick. sendCtcpRequest records a NON-conversational send, and say / action /
-    // notice / multiline overwrite that with a conversational one, so this reads
-    // "the last thing sent here was a probe, not a message". Without it a real
-    // /msg to a nick who quit mid-probe would have its 401 pulled into the CTCP's
-    // buffer as transient status, losing the persisted row #817 puts in the query
-    // — and a plain message refused in a channel we'd CTCP'd would lose the
-    // inline error #283 puts there.
-    const lastSend = this.lastUserSendAt.get(lower);
-    if (!lastSend || lastSend.conversational) return null;
-    // ⚠ And only inside the SEND window, not the 60s reply TTL. A reply may
-    // legitimately be slow; a refusal comes back on the same round trip, so a
-    // numeric arriving a minute later is not this request's answer. The entry
-    // lives longer than the claim on purpose: a peer that silently ignores an
-    // unsupported type leaves one sitting there, and it must stop being able to
-    // catch an unrelated failure long before it stops being able to catch a reply.
-    if (now - lastSend.at > SEND_REJECTION_ATTRIBUTION_MS) return null;
-    let bestKey: string | null = null;
-    let bestIndex = -1;
-    let bestSeq = Infinity;
-    for (const [key, queue] of this.ctcpOutstanding) {
-      // Keys are `<nick-lc> <TYPE>`; sendCtcpRequest guarantees the type is a
-      // single token, so the last space splits them unambiguously.
-      if (key.slice(0, key.lastIndexOf(' ')) !== lower) continue;
-      // Each queue is oldest-first. Its candidate is the first entry still
-      // inside the send window and not outranked. The ones before it stay put:
-      // past the window or outranked, each can still catch its own late reply,
-      // which handleInboundCtcpReply pairs from the head.
-      const i = queue.findIndex(
-        (e) =>
-          now - e.sentAt <= SEND_REJECTION_ATTRIBUTION_MS &&
-          (newerMoveSeq == null || e.seq > newerMoveSeq),
-      );
-      const candidate = i === -1 ? undefined : queue[i];
-      if (candidate && candidate.seq < bestSeq) {
-        bestSeq = candidate.seq;
-        bestKey = key;
-        bestIndex = i;
-      }
-    }
-    if (!bestKey) return null;
-    const queue = this.ctcpOutstanding.get(bestKey);
-    const entry = queue?.splice(bestIndex, 1)[0];
-    if (queue && queue.length === 0) this.ctcpOutstanding.delete(bestKey);
-    return entry ? this.ctcpIssuingBuffer(entry.issuingTarget) : null;
-  }
-
-  // Route an INCOMING CTCP status line (a probe, or an unsolicited reply) per
-  // the user's ctcp.msgbuffer setting — WeeChat's irc.msgbuffer.ctcp:
-  //   server  → this network's server buffer (default)
-  //   system  → the durable app-wide system buffer (persists, like other logs)
-  //   private → the DM with the sender, or the channel for a channel CTCP
-  // (A reply to a /ctcp the USER sent is routed to its issuing buffer by the
-  // caller, not here — this governs unsolicited CTCP only.)
-  private routeCtcpStatus(event: Record<string, unknown>, text: string): void {
-    const mode = effectiveSetting(this.network.user_id, 'ctcp.msgbuffer');
-    if (mode === 'system') {
-      this.logNet(text);
-      return;
-    }
-    if (mode === 'private') {
-      const evTarget = (event.target as string) || '';
-      if (isChannelTarget(evTarget)) {
-        this.surfaceCtcp(evTarget, text);
-        return;
-      }
-      const nick = (event.nick as string) || '';
-      this.surfaceCtcp(nick || this.serverTarget(), text);
-      return;
-    }
-    this.surfaceCtcp(this.serverTarget(), text); // 'server' (default)
-  }
-
-  // Auto-answer an inbound CTCP request (VERSION/PING/TIME/CLIENTINFO/SOURCE)
-  // and show the user they were probed. Self-echoes ignored; rate-limited
-  // per-peer so a flood from one nick can't spew NOTICEs, spam the buffer, or
-  // starve replies to other peers.
-  handleInboundCtcpRequest(event: Record<string, unknown>): void {
-    if (this.disposed) return;
-    const nick = event.nick as string | undefined;
-    // Our own outbound CTCP echoed back by an echo-message server — not a probe.
-    if (!nick || this.isSelfNick(nick)) return;
-    const { type, args } = parseCtcp(String(event.message ?? ''));
-    // Parse + validate BEFORE the rate-limit check so a malformed/empty CTCP
-    // can't burn a peer's budget and suppress its legitimate probes.
-    if (!type) return;
-    // Who answers a type Lurker can answer was decided in the raw listener,
-    // before any bouncer client's relay passed the request on. A batched
-    // request's decision waited for irc-framework to run its line at the
-    // batch's end. Only a request that came through no raw line is decided
-    // here, so the peer's allowance goes once.
-    const answerer = isAnswerableCtcp(type)
-      ? (this.ctcpAnswerer ??
-        this.takeBatchedCtcpAnswerer(event) ??
-        this.ctcpAnswererFor(type, event))
-      : null;
-    if (answerer === 'nobody') return;
-    // DCC rides CTCP but is never an auto-reply type. When DCC is enabled for
-    // this user, hand the offer to the download manager instead of the generic
-    // probe path; when disabled, fall through so it surfaces as an ordinary
-    // unsupported CTCP ("requested CTCP DCC (no reply)"), unchanged from today.
-    //
-    // ⚠⚠ Ahead of the shared incoming-CTCP limiter, and with a bucket of its
-    // own. That limiter exists to stop us ANSWERING a VERSION/PING storm, and
-    // its budget is 3 per minute per peer followed by a five-minute silent
-    // backoff — fine for noise nobody asked for, ruinous for a DCC offer, which
-    // is a user-facing action the peer will naturally retry while getting their
-    // own client configured. Sharing the bucket meant a fourth `/dcc chat` in a
-    // minute vanished with no trace on either side, which is exactly how it
-    // presented in QA.
-    const dcc = type === 'DCC' ? parseDcc(args) : null;
-    // Someone whose DMs the user hides can't offer them anything: no offer row,
-    // no line in their DM (which would open one), no toast. irssi drops DCC
-    // requests from an ignored nick the same way (ignore_check at MSGLEVEL_DCC).
-    // Unsolicited only — an answer to something we started, or a bot's SEND
-    // for a pack the user asked it for, is something the user asked for.
-    if (
-      dcc &&
-      this.dcc.dccSenderIgnored(nick, event) &&
-      !this.dcc.answersOurDcc(nick, dcc) &&
-      !(
-        dcc.kind === 'send' &&
-        findArmedRequest(this.network.user_id, this.network.id, nick) !== undefined
-      )
-    ) {
-      return;
-    }
-    if (dcc && this.dcc.dccRequestAllowed(nick, dcc)) {
-      // Say why, rather than letting it fall through to the generic
-      // "requested CTCP DCC (no reply)". Only reached when DCC is otherwise
-      // enabled for this user, so nobody who never had DCC sees a new line.
-      if (this.dcc.dccBlockedByProxy()) {
-        this.publish({
-          type: 'error',
-          target: this.serverTarget(),
-          text: `Ignored a DCC offer from ${nick}: DCC does not go through this network's proxy, and accepting it would connect directly from this server.`,
-        });
-        return;
-      }
-      // Still bounded — a DCC offer flood is a real nuisance vector — but on its
-      // own key, and NEVER silently: a dropped offer the user can't see is
-      // indistinguishable from a broken feature. Not an answer to something we
-      // started (a RESUME, a passive reply, an ACCEPT): those are handshakes
-      // the user asked for, and a few sends to one peer would use up the bucket.
-      if (
-        !this.dcc.answersOurDcc(nick, dcc) &&
-        !this.ctcpLimiter.allowIncoming(`dcc:${this.ctcpPeerKey(event)}`)
-      ) {
-        this.dcc.warnDccFlood(nick, event);
-        return;
-      }
-      // DCC handling (parse + DB writes + socket setup) must never throw out of
-      // the CTCP event path and disrupt the connection.
-      try {
-        this.dcc.handleInboundDccRequest(nick, dcc, event);
-      } catch (e) {
-        // ⚠ Swallowed so a malformed offer can't kill the connection, but say
-        // SOMETHING — a bare catch here made a bug in the DCC path look
-        // identical to the offer never arriving.
-        this.routeCtcpStatus(
-          event,
-          `Couldn't handle a DCC request from ${nick}: ${(e as Error)?.message || e}`,
-        );
-      }
-      return;
-    }
-    // Nothing for a sender the user ignores, a type Lurker has no answer for
-    // included: no line saying they asked (#430). An answerable one was turned
-    // away where its answerer was chosen. After DCC, which has its own rule.
-    if (this.ctcpSenderIgnored(nick, event)) return;
-    if (answerer === null && !this.ctcpLimiter.allowIncoming(this.ctcpPeerKey(event))) return;
-    if (answerer === 'clients') {
-      this.routeCtcpStatus(event, formatCtcpForwardedLine(nick, type));
-      return;
-    }
-    const config = this.ctcpReplyConfig();
-    const reply = buildCtcpReply(type, args, config, this.ctcpTemplateVars(config));
-    if (reply !== null) this.client.ctcpResponse(nick, type, reply);
-    this.routeCtcpStatus(event, formatCtcpRequestLine(nick, type, reply));
-  }
-
-  // Who answers a server line's CTCP request, for the raw listener: null for a
-  // line that isn't a request Lurker could answer, and for our own.
-  private ctcpAnswererForLine(msg: {
-    nick?: string;
-    ident?: string;
-    hostname?: string;
-    params?: string[];
-  }): CtcpAnswerer | null {
-    const ctcp = ctcpInText(String(msg.params?.[1] ?? ''));
-    if (!ctcp || !msg.nick || this.isSelfNick(msg.nick)) return null;
-    return this.ctcpAnswererFor(ctcp.type, msg);
-  }
-
-  // Whether a server line is a CTCP request from a sender the user ignores
-  // (ctcpFromIgnored). Not an ACTION, which is a message, nor DCC, which has
-  // its own rule (dccSenderIgnored).
-  private ctcpLineFromIgnored(msg: { nick?: string; params?: string[] }): boolean {
-    const ctcp = ctcpInText(String(msg.params?.[1] ?? ''));
-    if (!ctcp?.type || !msg.nick || this.isSelfNick(msg.nick)) return false;
-    const type = ctcp.type.toUpperCase();
-    if (type === 'ACTION' || type === 'DCC') return false;
-    return this.ctcpSenderIgnored(msg.nick, msg);
-  }
-
-  // Who answers a CTCP request of `type` from this peer (#932), or null for a
-  // type Lurker has no answer for. One side answers, as in ZNC
-  // (IRCSock.cpp:550):
-  // - nobody, for a peer the user ignores (#430), which also keeps the request
-  //   from the attached clients, who would answer it;
-  // - nobody, once the peer is over its limit;
-  // - Lurker, once the user changed that type's reply or turned replies off;
-  // - the IRC clients attached through the bouncer, while one counts as the
-  //   user on this network;
-  // - Lurker, otherwise.
-  // Each call takes one of the peer's allowance.
-  private ctcpAnswererFor(type: string, peer: Record<string, unknown>): CtcpAnswerer | null {
-    if (!isAnswerableCtcp(type)) return null;
-    // Before the allowance: requests nobody answered must not leave the peer
-    // in backoff for when the rule comes off.
-    if (typeof peer.nick === 'string' && this.ctcpSenderIgnored(peer.nick, peer)) {
-      return 'nobody';
-    }
-    if (!this.ctcpLimiter.allowIncoming(this.ctcpPeerKey(peer))) return 'nobody';
-    const userId = this.network.user_id;
-    if (ctcpAnsweredBySettings(type, changedSettings(userId, CTCP_ANSWER_SETTINGS))) {
-      return 'lurker';
-    }
-    return attachedIrcClients(userId, this.network.id) > 0 ? 'clients' : 'lurker';
-  }
-
-  // The raw listener's decision for a CTCP request inside a batch, which
-  // irc-framework runs only when the batch ends (batchedCtcpAnswerers).
-  private takeBatchedCtcpAnswerer(event: Record<string, unknown>): CtcpAnswerer | null {
-    const ref = (event.tags as Record<string, string> | undefined)?.batch;
-    const queue = ref ? this.batchedCtcpAnswerers.get(ref) : undefined;
-    if (!ref || !queue) return null;
-    const answerer = queue.shift() ?? null;
-    if (queue.length === 0) this.batchedCtcpAnswerers.delete(ref);
-    return answerer;
-  }
-
-  // Whether the user's ignores cover CTCP from this sender (#430): what Lurker
-  // would send them on its own (the answer to a CTCP request, a FiSH key
-  // exchange), and the line saying they asked. A rule at CTCPS or ALL does, as
-  // irssi's CTCPS level stops its replies, and `-except` lifts it like any
-  // other. Without this an ignored nick still drew a NOTICE with our client
-  // version and clock, and a line in the server buffer, for every CTCP it cared
-  // to send: rate-limited, which is not the same as ignored.
-  //
-  // Judged where it was sent: a channel rule covers a CTCP to that channel
-  // (to its ops included, `@#chan`), and one sent to us is judged as their DM.
-  // `event` is irc-framework's, or the raw line's own fields (`params`) where
-  // the raw listener asks; `sentTo` overrides both for a handshake, which comes
-  // to our nick and names its channel inside.
-  private ctcpSenderIgnored(
-    nick: string,
-    event: Record<string, unknown>,
-    sentTo?: string,
-  ): boolean {
-    const params = Array.isArray(event.params) ? (event.params as unknown[]) : [];
-    const to = sentTo ?? String(event.target ?? params[0] ?? '');
-    // Without the CTCP framing a raw line still wears.
-    let text = String(event.message ?? params[1] ?? '');
-    if (text.startsWith('\x01')) text = text.slice(1);
-    if (text.endsWith('\x01')) text = text.slice(0, -1);
-    // The innermost reading: `+#room` is #room's voiced, and one verdict has
-    // to stand for it. Any reading would let a rule for the unlikely channel
-    // `+#room` override an -except written for #room.
-    const channel = channelReadings(to).at(-1);
-    return this.ignoreHides(nick, event, {
-      target: channel ?? nick,
-      text,
-      type: 'ctcp-request',
-      isDm: !channel,
-    });
-  }
-
-  // The user's ignore verdict for something from `nick` that is no stored row.
-  private ignoreHides(
-    nick: string,
-    event: Record<string, unknown>,
-    as: { target: string; text: string; type: string; isDm: boolean },
-  ): boolean {
-    try {
-      return evaluateIgnores(
-        ignoreRulesService.getCompiled(this.network.user_id, this.network.id),
-        { nick, userhost: buildUserhost(event), ...as },
-      ).hide;
-    } catch (e) {
-      console.warn('[irc] ignore check failed:', (e as Error)?.message || e);
-      return false;
-    }
-  }
-
-  // Surface an inbound CTCP reply (a peer answered a query we sent), routed back
-  // to the buffer the /ctcp was issued from. A SOLICITED reply (matches an
-  // outstanding request) always shows; an UNSOLICITED one is rate-limited
-  // per-peer so a NOTICE flood can't spam the buffer.
-  handleInboundCtcpReply(event: Record<string, unknown>): void {
-    if (this.disposed) return;
-    const nick = event.nick as string | undefined;
-    if (!nick || this.isSelfNick(nick)) return;
-    const { type, args } = parseCtcp(String(event.message ?? ''));
-    if (!type) return;
-    const now = Date.now();
-    this.pruneCtcpOutstanding(now);
-    const key = this.ctcpKey(nick, type);
-    const queue = this.ctcpOutstanding.get(key);
-    const pending = queue?.shift(); // FIFO: the oldest matching query
-    if (queue && queue.length === 0) this.ctcpOutstanding.delete(key);
-    const line = formatCtcpReplyLine(nick, type, args, now);
-    if (pending) {
-      // Solicited: route back to the buffer the /ctcp was issued from (server
-      // buffer if it has since been closed — a wsHub guard would otherwise drop
-      // an ephemeral event to a closed buffer). ctcp.msgbuffer governs only
-      // UNSOLICITED CTCP, never a reply the user explicitly asked for.
-      this.surfaceCtcp(this.ctcpIssuingBuffer(pending.issuingTarget), line);
-      return;
-    }
-    // Unsolicited reply: nothing from a sender the user ignores (#430), then
-    // rate-limit per-peer and route per ctcp.msgbuffer.
-    if (this.ctcpSenderIgnored(nick, event)) return;
-    if (!this.ctcpLimiter.allowIncoming(this.ctcpPeerKey(event))) return;
-    this.routeCtcpStatus(event, line);
-  }
-
-  // Send an outbound CTCP request (/ctcp, /ping). `issuingTarget` is the buffer
-  // the command was typed in: the local echo lands there and the reply routes
-  // back to it. A bare PING gets an epoch-ms payload so the reply yields a
-  // round-trip latency.
-  // A CTCP request line as irc-framework's ctcpRequest builds it, through the
-  // outbound queue (#1149). `live` is asked when the line's turn comes: an
-  // offer withdrawn while it waited sends nothing.
-  private writeCtcp(
-    target: string,
-    type: string,
-    payload: string | null | (() => string),
-    opts: WriteOptions = {},
-  ): void {
-    const line = (p: string | null) =>
-      this.wireLine('PRIVMSG', target, `\x01${p ? `${type} ${p}` : type}\x01`);
-    this.sendPacer.write(
-      typeof payload === 'function' ? () => line(payload()) : line(payload),
-      opts,
-    );
-  }
-
-  sendCtcpRequest(issuingTarget: string, target: string, type: string, args: string): void {
-    if (this.disposed) return;
-    const issuing = issuingTarget || this.serverTarget();
-    // A CTCP type is a single token on the wire — parseCtcp splits the inbound
-    // side at the first space. Only the web client's own /ctcp guarantees that
-    // shape; iOS and MCP hand us whatever was typed, and a type of "PING FOO"
-    // used to build the key `bob PING FOO`, which no lookup could ever match —
-    // silently costing the reply AND the failure their routing. Split it the
-    // same way the receiving side does, so the extra words become args rather
-    // than being dropped.
-    const trimmedType = type.trim();
-    const sp = trimmedType.indexOf(' ');
-    const t = (sp === -1 ? trimmedType : trimmedType.slice(0, sp)).toUpperCase();
-    const spilled = sp === -1 ? '' : trimmedType.slice(sp + 1).trim();
-    let payload = [spilled, args.trim()].filter(Boolean).join(' ');
-    // A bare PING's payload is the time it went, read back from the reply as
-    // the round trip: made when the line goes (#1149).
-    const built = t === 'PING' && !payload ? () => String(Date.now()) : payload || null;
-    this.writeCtcp(target, t, built, {
-      // Recorded as the request goes (#1149): its reply window and its place
-      // among the user's moves on this nick are the wire's, not the queue's.
-      onSent: () => {
-        const sentAt = Date.now();
-        const seq = ++this.moveSeq;
-        // Real enough for the rejection handler to surface a 531, but not a
-        // conversation: the outcome belongs in `issuing`, not in a new query.
-        this.noteUserSend(target, false);
-        this.pruneCtcpOutstanding(sentAt);
-        const key = this.ctcpKey(target, t);
-        const queue = this.ctcpOutstanding.get(key) ?? [];
-        queue.push({ issuingTarget: issuing, sentAt, seq });
-        this.ctcpOutstanding.set(key, queue);
-      },
-      onDropped: () =>
-        this.surfaceCtcp(issuing, `CTCP ${t} to ${target} not sent: the connection dropped`),
-    });
-    this.surfaceCtcp(issuing, `→ CTCP ${t} to ${target}`);
   }
 
   // --- IRCv3 draft/multiline (#381) ------------------------------------------
@@ -8789,9 +8251,9 @@ export class IrcConnection {
       if (self) return null;
       // Someone the user ignores gets no answer, and no key: their NOTICE
       // goes on as any other of theirs does.
-      if (this.ctcpSenderIgnored(nick, event)) return {};
+      if (this.ctcp.ctcpSenderIgnored(nick, event)) return {};
       // An answer costs a modular exponentiation and a row: bounded per peer.
-      if (!this.ctcpLimiter.allowIncoming(this.ctcpPeerKey(event))) return null;
+      if (!this.ctcp.ctcpLimiter.allowIncoming(this.ctcp.ctcpPeerKey(event))) return null;
       const outcome = fishManager.handleKeyx(uid, nid, nick, message);
       if (outcome.kind === 'keyed') {
         if (outcome.reply) this.raw(`NOTICE ${nick} :${outcome.reply}`, 'lurker');
@@ -9279,9 +8741,9 @@ export class IrcConnection {
     // windows are not the same length. No newerMoveSeq here, and not by
     // oversight — see takeCtcpIssuer: letting a /whois outrank a refused send
     // would drop it into the recentUserSend bucket below.
-    const ctcpIssuer = this.takeCtcpIssuer(target);
+    const ctcpIssuer = this.ctcp.takeCtcpIssuer(target);
     if (ctcpIssuer) {
-      this.surfaceCtcp(ctcpIssuer, sendRejectionText(reason));
+      this.ctcp.surfaceCtcp(ctcpIssuer, sendRejectionText(reason));
       return;
     }
     if (!this.recentUserSend(target)) return;
