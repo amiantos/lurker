@@ -64,19 +64,19 @@ export class PresenceController {
   // are reference-counted against those reasons — added when the first reason
   // appears, torn down only when the last one is released. Hydrated on
   // 'registered' and kept live via trackDmPeer + untrackDmPeer.
-  trackedPeers: Map<string, PeerWatch>;
+  private trackedPeers: Map<string, PeerWatch>;
 
   // What clients were last told of each tracked peer's account (#646), by
   // lowercase nick, so a peer is only spoken of again when it changes.
   private toldPeerAccounts: Map<string, string>;
 
-  pendingMonitorSeed: boolean;
+  private pendingMonitorSeed: boolean;
 
   // Nicks watched by MONITOR lines sent raw (connect commands, /quote), kept as
   // a list of their own on the network's list, like a bouncer client's, so a
   // raw MONITOR C can't wipe other watches (see takeRawMonitor). Folded nick →
   // the nick as sent. Cleared with the socket, as the network's list is.
-  readonly rawMonitored = new Map<string, string>();
+  private readonly rawMonitored = new Map<string, string>();
 
   private readonly rawMonitorHolder: MonitorHolder = {
     monitorTargets: () => this.rawMonitored.values(),
@@ -563,5 +563,38 @@ export class PresenceController {
       return;
     }
     this.trackDmPeer(nick);
+  }
+
+  isTracked(lower: string): boolean {
+    return this.trackedPeers.has(lower);
+  }
+
+  // A registration hydrates the watch list afresh from the open DMs.
+  forgetTrackedPeers(): void {
+    this.trackedPeers.clear();
+  }
+
+  // The watch list is seeded once ISUPPORT says whether MONITOR is there.
+  armMonitorSeed(): void {
+    this.pendingMonitorSeed = true;
+  }
+
+  // Whether a seed was waiting; it no longer is.
+  takeMonitorSeed(): boolean {
+    const pending = this.pendingMonitorSeed;
+    this.pendingMonitorSeed = false;
+    return pending;
+  }
+
+  // The network's MONITOR list died with the socket.
+  resetForSocket(): void {
+    this.pendingMonitorSeed = false;
+    this.rawMonitored.clear();
+  }
+
+  // Of the nicks a 734 refused, those a raw MONITOR + had asked for.
+  dropRefusedRawMonitors(refused: string[], limit: number | string): void {
+    const rawRefused = refused.filter((n) => this.rawMonitored.has(n.toLowerCase()));
+    if (rawRefused.length > 0) this.dropRawMonitors(rawRefused, limit);
   }
 }

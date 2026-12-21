@@ -178,7 +178,7 @@ export class DccController {
 
   // Active DCC downloads (#270), keyed by dcc_transfers.id, so their sockets
   // aren't GC'd mid-transfer and can be cancelled on dispose.
-  readonly dccReceivers = new Map<number, DccReceiver>();
+  private readonly dccReceivers = new Map<number, DccReceiver>();
 
   // Sends in flight (#1086), and the offers nobody has connected for yet, both
   // keyed by dcc_transfers.id.
@@ -197,13 +197,13 @@ export class DccController {
   // XDCC requests out to a bot that hasn't answered yet (#1085), by transfer
   // id: the bot's nick and the timer that calls it no response. The bot saying
   // anything at all to us ends the wait (noteXdccBotSpoke).
-  readonly xdccWaiting = new Map<
+  private readonly xdccWaiting = new Map<
     number,
     { bot: string; timer: ReturnType<typeof setTimeout>; acked: boolean }
   >();
 
   // Set while we end the queue's connection ourselves (interruptXdcc).
-  xdccInterrupted = false;
+  private xdccInterrupted = false;
 
   // Queue rows already settled (retried, or let go), so a terminal row
   // published twice can't queue its retry twice.
@@ -265,7 +265,7 @@ export class DccController {
 
   // Resumes awaiting the sender's DCC ACCEPT, keyed by nick|filename. Each holds
   // a timeout so a bot that never accepts fails the transfer cleanly.
-  readonly dccPendingResume = new Map<string, PendingResume>();
+  private readonly dccPendingResume = new Map<string, PendingResume>();
 
   /** DCC cannot be used on a proxied network (#303).
    *
@@ -2853,5 +2853,33 @@ export class DccController {
       if (pending.timer) clearTimeout(pending.timer);
     }
     this.pendingPassiveChats.clear();
+  }
+
+  // Whether any pack we asked a bot for has yet to be offered.
+  awaitsXdcc(): boolean {
+    return this.xdccWaiting.size > 0;
+  }
+
+  // Ends the passive listens as an interruption: a queued pack among them
+  // goes back to the front of its queue (#1085).
+  interruptPassiveDccListens(): void {
+    this.xdccInterrupted = true;
+    this.endPassiveDccListens();
+    this.xdccInterrupted = false;
+  }
+
+  cancelDccReceivers(): void {
+    for (const receiver of this.dccReceivers.values()) receiver.cancel();
+    this.dccReceivers.clear();
+  }
+
+  stallPendingDccResumes(): void {
+    for (const pending of this.dccPendingResume.values()) {
+      if (pending.timer) clearTimeout(pending.timer);
+      // The row is mid-resume ('receiving') with no receiver to fail it — mark it
+      // stalled so it isn't orphaned and can be resumed on reconnect.
+      updateDccTransferState(pending.transferId, 'stalled', 'interrupted while awaiting resume');
+    }
+    this.dccPendingResume.clear();
   }
 }
