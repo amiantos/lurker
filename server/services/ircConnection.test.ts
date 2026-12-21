@@ -61,6 +61,10 @@ import { setUserSetting, deleteUserSetting } from '../db/settings.js';
 import { typeCountsForUnread } from '../db/messages.js';
 import { APP_VERSION } from '../utils/userAgent.js';
 
+// Presence lives in its own class now; the stubs below go on it.
+const presenceOf = (conn: IrcConnection) =>
+  (conn as unknown as { presence: Pick<IrcConnection, 'markPeerEvent' | 'trackDmPeer'> }).presence;
+
 // The bare IrcConnections built below carry user_id: 1, and their join/part
 // handlers write system_messages (FK → users.id). Seed user id 1 in the
 // isolated DB so those incidental writes satisfy the constraint. (These writes
@@ -919,7 +923,7 @@ describe('MONITOR list shared with bouncer clients', () => {
     conn.syncMonitor();
     conn.monitor.noteStatus(['pal'], true);
     await Promise.resolve();
-    const mark = vi.spyOn(conn, 'markPeerEvent').mockImplementation(() => {});
+    const mark = vi.spyOn(presenceOf(conn), 'markPeerEvent').mockImplementation(() => {});
     raw.mockClear();
 
     conn.trackDmPeer('Pal');
@@ -3726,8 +3730,8 @@ describe('IRCv3 draft/multiline (#381)', () => {
       conn.publish = publish;
       // Channel chatter calls markPeerEvent; stub it so the bare (un-inserted)
       // network row doesn't trip the peer_presence_state FK.
-      conn.markPeerEvent = vi.fn<typeof conn.markPeerEvent>();
-      conn.trackDmPeer = vi.fn<typeof conn.trackDmPeer>();
+      presenceOf(conn).markPeerEvent = vi.fn<typeof conn.markPeerEvent>();
+      presenceOf(conn).trackDmPeer = vi.fn<typeof conn.trackDmPeer>();
       conn.client.user.nick = 'me';
       return { conn, publish };
     }
@@ -6505,7 +6509,7 @@ describe('probePresence intent gate', () => {
     })!;
     const conn = new IrcConnection({ network, onEvent: () => {} });
     const tracked: string[] = [];
-    conn.trackDmPeer = vi.fn<(nick: string) => boolean>((n) => {
+    presenceOf(conn).trackDmPeer = vi.fn<(nick: string) => boolean>((n) => {
       tracked.push(n);
       return true;
     }) as typeof conn.trackDmPeer;
