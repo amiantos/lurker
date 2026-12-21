@@ -134,13 +134,12 @@ import {
 import { DEFAULT_HOSTLEN, MAX_HOSTLEN, textBudget } from '../../shared/wireBudget.js';
 import fishManager from './fish/manager.js';
 import { parseDh1080 } from './fish/dh1080.js';
-import { RateLimiter } from './rateLimiter.js';
 import { SendPacer, type SendPriority, type WriteOptions } from './sendPacer.js';
 import { installStallAwarePingTimeout, STALL_LATE_MS } from './stallAwarePingTimeout.js';
 import type { LineHooks } from './ircManager.js';
 import { planChannelRejoins } from './channelRejoins.js';
 import type { CtcpAnswerer } from './ctcp.js';
-import { type DccTransferRow, updateDccTransferState } from '../db/dccTransfers.js';
+import type { DccTransferRow } from '../db/dccTransfers.js';
 import { randomBytes } from 'node:crypto';
 import {
   isChannelTarget,
@@ -1467,20 +1466,7 @@ export class IrcConnection {
     // A batch's lines reach their handlers only when it ends, after the
     // microtask, so a batched request's decision waits for its handler.
     const batchRef = (msg?.tags as Record<string, string> | undefined)?.batch;
-    if (this.ctcpAnswerer && batchRef) {
-      let queue = this.ctcp.batchedCtcpAnswerers.get(batchRef);
-      if (!queue) {
-        // Past the cap the oldest batch goes, most likely one the server never
-        // ended. Its requests are decided again if they ever run.
-        if (this.ctcp.batchedCtcpAnswerers.size >= 100) {
-          const oldest = this.ctcp.batchedCtcpAnswerers.keys().next().value;
-          if (oldest !== undefined) this.ctcp.batchedCtcpAnswerers.delete(oldest);
-        }
-        queue = [];
-        this.ctcp.batchedCtcpAnswerers.set(batchRef, queue);
-      }
-      queue.push(this.ctcpAnswerer);
-    }
+    if (this.ctcpAnswerer && batchRef) this.ctcp.queueBatchedAnswerer(batchRef, this.ctcpAnswerer);
     // ERR_MONLISTFULL: the network refused these nicks, so they aren't on its
     // list. irc-framework's 'irc error' for it doesn't say which. The line
     // stays out of the server buffer, since it can name a bouncer client's
@@ -1503,8 +1489,7 @@ export class IrcConnection {
       }
       // A raw MONITOR + (connect command, /quote) failed for these, as a
       // client's would.
-      const rawRefused = refused.filter((n) => this.presence.rawMonitored.has(n.toLowerCase()));
-      if (rawRefused.length > 0) this.presence.dropRawMonitors(rawRefused, listLimit);
+      this.presence.dropRefusedRawMonitors(refused, listLimit);
     }
     // draft/multiline BATCH start: the logical message's msgid/@time ride
     // THIS line per the spec, and irc-framework drops them when it reduces
@@ -2107,7 +2092,7 @@ export class IrcConnection {
     // explicitly opted out, so we don't track them until the user reopens.
     // Filtering here (not later) means we never write peer_presence_state
     // rows for closed buffers in the first place.
-    this.presence.trackedPeers.clear();
+    this.presence.forgetTrackedPeers();
     try {
       for (const buf of listOpenDms(this.network.id)) {
         // A notice-only buffer (NickServ/ChanServ, #439) is not a real DM —
@@ -2150,7 +2135,7 @@ export class IrcConnection {
     // follows 001, so the 'server options' handler trips shortly after.
     // Without MONITOR there is no presence tracking on this network —
     // by design, no WHOIS fallback.
-    this.presence.pendingMonitorSeed = true;
+    this.presence.armMonitorSeed();
     if (fallbackUsed) {
       this.publish({
         type: 'notice',
@@ -2236,26 +2221,15 @@ export class IrcConnection {
     // Nobody is present now; the records stay as last known (#1246) and
     // the next registration's SYNCs refresh those still there (#607).
     this.metadata.markAllMetadataAbsent();
-    this.metadata.peerSyncs.clear();
-    this.metadata.metadataSweeps.clear();
-    for (const { timer } of this.metadata.metadataSyncTimers.values()) clearTimeout(timer);
-    this.metadata.metadataSyncTimers.clear();
-    this.metadata.ownServerMetadata.clear();
-    this.metadata.ownMetadataPending.clear();
-    this.metadata.ownMetadataSettled = false;
-    for (const timer of this.metadata.ownMetadataRetries.values()) if (timer) clearTimeout(timer);
-    this.metadata.ownMetadataRetries.clear();
-    this.metadata.ownMetadataEpoch++;
+    this.metadata.resetForSocket();
     this.acceptListNicks = [];
-    this.ctcp.batchedCtcpAnswerers.clear();
     // Echo-correlation state is per-socket: no echo can arrive for a line
     // sent on the dead socket.
     this.lastAdoptedSelfMsgid = null;
     // CTCP routing/limit state is per-socket: a stale outstanding entry would
     // mis-route a same-type reply on the new socket, and a drained limiter
     // would drop the new socket's first probes. Reset both (#263).
-    this.ctcp.ctcpOutstanding.clear();
-    this.ctcp.ctcpLimiter = new RateLimiter();
+    this.ctcp.resetForSocket();
     // The socket is gone, and what waited was meant for it: dropped, and
     // each line's sender told. Unless the engine still holds the socket and
     // only our link to it is gone (engineSocketAlive): then the lines wait
@@ -2284,7 +2258,6 @@ export class IrcConnection {
     // "X went offline at <prior time>" markers without losing the anchor.
     this.useMonitor = false;
     this.monitorLimit = 0;
-    this.presence.pendingMonitorSeed = false;
     this.monitor.reset();
     this.isupportComplete = false;
     // The next socket's server says for itself whether it flood-kills. The
@@ -2299,7 +2272,7 @@ export class IrcConnection {
     this.publishedModeSpec = null;
     this.publishedTagSupport = null;
     this.publishedUserhostBytes = null;
-    this.presence.rawMonitored.clear();
+    this.presence.resetForSocket();
     // Safety-net presence sweep. The primary one runs in 'socket close',
     // which fires on every disconnect (including auto-reconnect blips), so it
     // has almost always swept already by the time this terminal 'close'
@@ -2401,8 +2374,7 @@ export class IrcConnection {
     }
     // The regain nick goes on the list with the seed (ownMonitorNicks).
     this.pendingRegainSetup = false;
-    if (this.presence.pendingMonitorSeed) {
-      this.presence.pendingMonitorSeed = false;
+    if (this.presence.takeMonitorSeed()) {
       const seedCount = this.presence.monitoredNicks().length;
       if (seedCount > 0) {
         this.logNet(
@@ -2861,7 +2833,7 @@ export class IrcConnection {
     // msgid, #450).
     // A bot we asked for a pack answering at all (#1085): it has the request,
     // so its offer is coming, however long its own queue takes.
-    if (eventNick && !targetIsChannel && !replay && this.dcc.xdccWaiting.size > 0) {
+    if (eventNick && !targetIsChannel && !replay && this.dcc.awaitsXdcc()) {
       this.dcc.noteXdccBotSpoke(eventNick, typeof eventMessage === 'string' ? eventMessage : '');
     }
     // Someone messaging us may have lifted what refused our last message to
@@ -3795,21 +3767,7 @@ export class IrcConnection {
         });
       }
     }
-    // Metadata rides the nick (#607): a rename changes none of it, and the
-    // server sends nothing to say so. The new nick gets the record. The old
-    // keeps a copy as its last known (#1246), so the lines under it stay
-    // dressed, and goes the way of any nick that left.
-    const metaRecord = this.metadata.userMetadata.get(oldLower);
-    if (metaRecord && oldLower !== newLower) {
-      this.metadata.userMetadata.set(newLower, { ...metaRecord });
-      this.metadata.metadataNicks.set(newLower, eventNewNick);
-      this.metadata.noteNickPresent(newLower);
-      if (this.metadata.metadataUnconfirmed.has(oldLower))
-        this.metadata.metadataUnconfirmed.add(newLower);
-      this.metadata.noteMetadataDirty(newLower);
-      this.metadata.publishUserMetadata(eventNewNick, metaRecord);
-      this.metadata.forgetUserMetadata(eventNick);
-    }
+    this.metadata.renameUserMetadata(eventNick, eventNewNick);
     this.metadata.rekeyPeerSync(eventNick, eventNewNick);
     // From a DM-buffer perspective: the old name is no longer reachable
     // (sending to it would 401), and the new name is reachable (if we have
@@ -3825,7 +3783,7 @@ export class IrcConnection {
       // no DM to exist: here, for every rename, not with the DM's.
       fishManager.rename(this.network.user_id, this.network.id, eventNick, eventNewNick);
       this.renameDmForNickChange(eventNick, eventNewNick, userhost, event.time);
-      if (heardAccount && this.presence.trackedPeers.has(newLower)) {
+      if (heardAccount && this.presence.isTracked(newLower)) {
         this.heardAccounts.set(newLower, heardAccount);
       }
       this.presence.syncPeerAccount(eventNick);
@@ -4175,8 +4133,7 @@ export class IrcConnection {
     // And a DM peer among them took what this room told us of their account.
     this.presence.syncAllPeerAccounts();
     for (const lc of ch.members.keys()) {
-      if (this.metadata.metadataUnconfirmed.has(lc) && !this.metadata.peerSyncs.has(lc))
-        unconfirmed = true;
+      if (this.metadata.awaitsConfirmation(lc)) unconfirmed = true;
     }
     if (unconfirmed && this.metadata.metadataLimits())
       this.metadata.scheduleMetadataSync(ch.name, 0);
@@ -5190,9 +5147,6 @@ export class IrcConnection {
       get channels() {
         return conn.channels;
       },
-      get trackedPeers() {
-        return conn.presence.trackedPeers;
-      },
       get monitor() {
         return conn.monitor;
       },
@@ -5212,6 +5166,7 @@ export class IrcConnection {
       channelState: (name) => conn.channelState(name),
       replyForUser: () => conn.replyForUser(),
       isSelfNick: (nick) => conn.isSelfNick(nick),
+      isTrackedPeer: (lower) => conn.presence.isTracked(lower),
     };
   }
 
@@ -5361,7 +5316,7 @@ export class IrcConnection {
   // many networks answer without a 330 for anyone.
   private noteHeardAccount(nick: string, raw: unknown, absentMeansOut: boolean): void {
     const lower = nick.toLowerCase();
-    if (!this.presence.trackedPeers.has(lower)) return;
+    if (!this.presence.isTracked(lower)) return;
     const account = raw === undefined || raw === '' ? null : normalizeAccount(raw);
     if (typeof account === 'string') this.heardAccounts.set(lower, account);
     else if (absentMeansOut) this.heardAccounts.delete(lower);
@@ -8253,7 +8208,7 @@ export class IrcConnection {
       // goes on as any other of theirs does.
       if (this.ctcp.ctcpSenderIgnored(nick, event)) return {};
       // An answer costs a modular exponentiation and a row: bounded per peer.
-      if (!this.ctcp.ctcpLimiter.allowIncoming(this.ctcp.ctcpPeerKey(event))) return null;
+      if (!this.ctcp.allowIncoming(event)) return null;
       const outcome = fishManager.handleKeyx(uid, nid, nick, message);
       if (outcome.kind === 'keyed') {
         if (outcome.reply) this.raw(`NOTICE ${nick} :${outcome.reply}`, 'lurker');
@@ -9334,9 +9289,7 @@ export class IrcConnection {
     this.dcc.endDccSends();
     // A queued pack whose passive listen this ends goes back to the front of
     // its queue (#1085): the user disconnected, the pack didn't fail.
-    this.dcc.xdccInterrupted = true;
-    this.dcc.endPassiveDccListens();
-    this.dcc.xdccInterrupted = false;
+    this.dcc.interruptPassiveDccListens();
     // The user/system asked to disconnect — record intent BEFORE quit() so the
     // 'close' handler doesn't fight them by auto-reconnecting, and drop any
     // pending backoff so an earlier drop's retry can't resurrect the connection.
@@ -9593,8 +9546,7 @@ export class IrcConnection {
     this.dcc.interruptXdcc();
     // Abort any in-flight DCC downloads (their sockets are independent of the IRC
     // socket, so they'd otherwise outlive this connection) and drop resume timers.
-    for (const receiver of this.dcc.dccReceivers.values()) receiver.cancel();
-    this.dcc.dccReceivers.clear();
+    this.dcc.cancelDccReceivers();
     this.dcc.endPassiveDccListens();
     // Before the disposed flag: a queued user line is reported as not sent,
     // which publish() refuses once the connection counts as gone.
@@ -9612,13 +9564,7 @@ export class IrcConnection {
     this.clearReconnectTimer();
     this.stopLagPinger();
     this.cancelPendingConnectCommands();
-    for (const pending of this.dcc.dccPendingResume.values()) {
-      if (pending.timer) clearTimeout(pending.timer);
-      // The row is mid-resume ('receiving') with no receiver to fail it — mark it
-      // stalled so it isn't orphaned and can be resumed on reconnect.
-      updateDccTransferState(pending.transferId, 'stalled', 'interrupted while awaiting resume');
-    }
-    this.dcc.dccPendingResume.clear();
+    this.dcc.stallPendingDccResumes();
     try {
       this.client.quit(reason);
     } catch (_) {
@@ -9770,8 +9716,8 @@ export class IrcConnection {
       // like peerPresence. Kept current by `user-metadata` frames. The limits
       // say whether the network speaks it at all (null = no).
       userMetadata: Object.fromEntries(
-        [...this.metadata.userMetadata]
-          .filter(([lower]) => this.metadata.metadataInSnapshot(lower))
+        this.metadata
+          .snapshotRecords()
           .map(([lower, record]) => [lower, userMetadataView(record, avatarClientUrl)]),
       ),
       metadataLimits: this.metadata.metadataLimits(),
@@ -9784,7 +9730,7 @@ export class IrcConnection {
           .filter((row): row is PeerPresence => {
             if (row == null) return false;
             const lower = row.nick.toLowerCase();
-            return this.presence.trackedPeers.has(lower);
+            return this.presence.isTracked(lower);
           })
           .map((row) => [row.nick.toLowerCase(), row]),
       ),

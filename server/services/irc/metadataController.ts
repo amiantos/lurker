@@ -38,7 +38,6 @@ import { MonitorList } from '../monitorList.js';
 import { ReplyRouter, type Asker, type QueryEnd, type ReplyOwner } from '../replyRouter.js';
 import type { IrcEvent, EnrichedEvent } from './events.js';
 import type { ChannelState } from './channelState.js';
-import type { PeerWatch } from './presence.js';
 import {
   MAX_EXTRA_METADATA_KEYS,
   peerJoinSyncDelaySec,
@@ -57,7 +56,6 @@ export interface MetadataHost {
   readonly disposed: boolean;
   readonly currentNick: string;
   readonly channels: Map<string, ChannelState>;
-  readonly trackedPeers: Map<string, PeerWatch>;
   readonly monitor: MonitorList;
   readonly replies: ReplyRouter;
   readonly replyOwner: ReplyOwner | null;
@@ -69,6 +67,7 @@ export interface MetadataHost {
   channelState(name: string): ChannelState | undefined;
   replyForUser(): boolean;
   isSelfNick(nick: string | undefined): boolean;
+  isTrackedPeer(lower: string): boolean;
 }
 
 /** One connection's IRCv3 metadata: the records it holds for nicks and
@@ -99,7 +98,7 @@ export class MetadataController {
   // Network-wide, not per channel: a monitored DM peer has metadata and no
   // channel. Grown by every line that names a nick; shrunk when a nick we no
   // longer share a channel with and don't watch leaves (forgetUserMetadata).
-  userMetadata: Map<string, MetadataRecord>;
+  private userMetadata: Map<string, MetadataRecord>;
 
   // The records of nicks no longer present (#1246) — when each stopped being,
   // and the spelling last seen. Presence itself is keepsUserMetadata; this
@@ -111,16 +110,16 @@ export class MetadataController {
 
   // Each nick's spelling as the server last wrote it, for the row and the
   // frames about a nick we hold no other state for.
-  metadataNicks: Map<string, string>;
+  private metadataNicks: Map<string, string>;
 
   // Records the network hasn't vouched for since we held them without
   // hearing about the nick — loaded from the cache, or dated absent. A
   // present nick's unconfirmed record is asked about (a channel sweep, a
   // peer sync) and confirmed by the reply's end.
-  metadataUnconfirmed: Set<string>;
+  private metadataUnconfirmed: Set<string>;
 
   // `*ALL` and channel syncs on the wire (endMetadataSweep).
-  metadataSweeps: Set<MetadataSweep>;
+  private metadataSweeps: Set<MetadataSweep>;
 
   // Lowercase nicks whose cache row is behind the map, and the write-behind.
   private metadataDirty: Set<string>;
@@ -129,13 +128,13 @@ export class MetadataController {
 
   // Pending `METADATA <target> SYNC`s, by lowercase target: a 774 asked for
   // one, or a peer joined (peerJoin, #1246).
-  metadataSyncTimers: Map<string, PendingMetadataSync>;
+  private metadataSyncTimers: Map<string, PendingMetadataSync>;
 
   // Peer-join syncs from the ask to the reply's end, by lowercase nick: the
   // keys set since the ask. A whole reply makes the record exactly those
   // (endPeerSync) — what we held of a previous session goes. A rename moves
   // the entry; the query's callback holds the object, not the name.
-  peerSyncs: Map<string, PeerSync>;
+  private peerSyncs: Map<string, PeerSync>;
 
   // Keys bouncer clients subscribed to beyond Lurker's own, each with the
   // clients holding it (addMetadataKeys / removeMetadataKeys). The network
@@ -147,18 +146,18 @@ export class MetadataController {
   // Our own metadata as the server last told it (#1189), unvetted, for the
   // connect reconcile's diff against what we saved (network_metadata). The
   // socket's, like userMetadata.
-  ownServerMetadata: Map<string, string>;
+  private ownServerMetadata: Map<string, string>;
 
   // Whether this socket's connect reconcile is over. Until then a line about
   // ourselves is the server's old record, which the saved profile overrides,
   // not a change made elsewhere to save.
-  ownMetadataSettled: boolean;
+  private ownMetadataSettled: boolean;
 
   // Keys whose RATE_LIMITED re-set is retried, once each until one lands.
-  ownMetadataRetries: Map<string, ReturnType<typeof setTimeout> | null>;
+  private ownMetadataRetries: Map<string, ReturnType<typeof setTimeout> | null>;
 
   // Bumped when the socket goes, so a reconcile deferred past it does nothing.
-  ownMetadataEpoch: number;
+  private ownMetadataEpoch: number;
 
   // Whether the reconcile runs when the pending LIST ends: always after a fresh
   // registration, and after a re-attach once the profile is saved meanwhile.
@@ -166,7 +165,7 @@ export class MetadataController {
 
   // The user's (or a bouncer client's) own SETs on the wire and not yet
   // answered, by key: newer than the saved row, so a re-set never undoes one.
-  ownMetadataPending: Map<string, string | null>;
+  private ownMetadataPending: Map<string, string | null>;
 
   // ── IRCv3 metadata (draft/metadata-2, #607) ──────────────────────────────
   // What the cap advertised, or null when the network doesn't have it on.
@@ -969,7 +968,7 @@ export class MetadataController {
   // Whether a nick's record has a reason to be held: ourselves, a tracked DM
   // peer, or someone in a channel we're in.
   private keepsUserMetadata(nick: string): boolean {
-    if (this.conn.isSelfNick(nick) || this.conn.trackedPeers.has(nick.toLowerCase())) return true;
+    if (this.conn.isSelfNick(nick) || this.conn.isTrackedPeer(nick.toLowerCase())) return true;
     return this.conn.inSharedChannel(nick);
   }
 
@@ -977,5 +976,49 @@ export class MetadataController {
   // current key while iterating a Map is defined behaviour.
   sweepUserMetadata(): void {
     for (const lower of this.userMetadata.keys()) this.forgetUserMetadata(lower);
+  }
+
+  // The socket closed: the syncs, sweeps and timers that were for it end, and
+  // what the server held of our own record is unknown again.
+  resetForSocket(): void {
+    this.peerSyncs.clear();
+    this.metadataSweeps.clear();
+    for (const { timer } of this.metadataSyncTimers.values()) clearTimeout(timer);
+    this.metadataSyncTimers.clear();
+    this.ownServerMetadata.clear();
+    this.ownMetadataPending.clear();
+    this.ownMetadataSettled = false;
+    for (const timer of this.ownMetadataRetries.values()) if (timer) clearTimeout(timer);
+    this.ownMetadataRetries.clear();
+    this.ownMetadataEpoch++;
+  }
+
+  // Metadata rides the nick (#607): a rename changes none of it, and the
+  // server sends nothing to say so. The new nick gets the record. The old
+  // keeps a copy as its last known (#1246), so the lines under it stay
+  // dressed, and goes the way of any nick that left.
+  renameUserMetadata(oldNick: string, newNick: string): void {
+    const oldLower = oldNick.toLowerCase();
+    const newLower = newNick.toLowerCase();
+    const metaRecord = this.userMetadata.get(oldLower);
+    if (metaRecord && oldLower !== newLower) {
+      this.userMetadata.set(newLower, { ...metaRecord });
+      this.metadataNicks.set(newLower, newNick);
+      this.noteNickPresent(newLower);
+      if (this.metadataUnconfirmed.has(oldLower)) this.metadataUnconfirmed.add(newLower);
+      this.noteMetadataDirty(newLower);
+      this.publishUserMetadata(newNick, metaRecord);
+      this.forgetUserMetadata(oldNick);
+    }
+  }
+
+  // Whether a nick's record is still unconfirmed with no sync of it under way.
+  awaitsConfirmation(lower: string): boolean {
+    return this.metadataUnconfirmed.has(lower) && !this.peerSyncs.has(lower);
+  }
+
+  // The records a snapshot carries, by lowercase nick.
+  snapshotRecords(): Array<[string, MetadataRecord]> {
+    return [...this.userMetadata].filter(([lower]) => this.metadataInSnapshot(lower));
   }
 }

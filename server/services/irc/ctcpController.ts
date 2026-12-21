@@ -86,19 +86,22 @@ export class CtcpController {
   // ends, after ctcpAnswerer is cleared, so each request's handler takes its
   // line's decision from here instead of deciding, and spending the peer's
   // allowance, a second time. Capped, and cleared with the socket.
-  batchedCtcpAnswerers: Map<string, CtcpAnswerer[]>;
+  readonly batchedCtcpAnswerers: Map<string, CtcpAnswerer[]>;
 
   // Per-peer rate limiter for inbound CTCP (requests AND replies). Being
   // per-peer, one flooding peer can't make the cell spew NOTICEs, spam the
   // buffer, OR suppress CTCP from everyone else — it only exhausts its own
   // bucket.
-  ctcpLimiter: RateLimiter;
+  private ctcpLimiter: RateLimiter;
 
   // Outstanding outbound CTCP requests we sent, so a reply routes back to the
   // buffer the /ctcp was issued from. Key = `${nick-lc} ${TYPE}` → a FIFO queue
   // of issuing buffers, so two concurrent same-type queries to one nick route
   // their replies back in order. Bounded + TTL-pruned on access.
-  ctcpOutstanding: Map<string, Array<{ issuingTarget: string; sentAt: number; seq: number }>>;
+  readonly ctcpOutstanding: Map<
+    string,
+    Array<{ issuingTarget: string; sentAt: number; seq: number }>
+  >;
 
   // A CTCP reply: irc-framework routes a NOTICE whose body is CTCP-framed
   // (`\x01…\x01`) to 'ctcp response', with the inner body in `.message` and
@@ -656,5 +659,33 @@ export class CtcpController {
         this.surfaceCtcp(issuing, `CTCP ${t} to ${target} not sent: the connection dropped`),
     });
     this.surfaceCtcp(issuing, `→ CTCP ${t} to ${target}`);
+  }
+
+  // A batched request's answerer waits, in line order, for its handler.
+  queueBatchedAnswerer(batchRef: string, answerer: CtcpAnswerer): void {
+    let queue = this.batchedCtcpAnswerers.get(batchRef);
+    if (!queue) {
+      // Past the cap the oldest batch goes, most likely one the server never
+      // ended. Its requests are decided again if they ever run.
+      if (this.batchedCtcpAnswerers.size >= 100) {
+        const oldest = this.batchedCtcpAnswerers.keys().next().value;
+        if (oldest !== undefined) this.batchedCtcpAnswerers.delete(oldest);
+      }
+      queue = [];
+      this.batchedCtcpAnswerers.set(batchRef, queue);
+    }
+    queue.push(answerer);
+  }
+
+  // Routing and limit state is per-socket (#263).
+  resetForSocket(): void {
+    this.batchedCtcpAnswerers.clear();
+    this.ctcpOutstanding.clear();
+    this.ctcpLimiter = new RateLimiter();
+  }
+
+  // Whether this peer may have another answer from us now.
+  allowIncoming(event: Record<string, unknown>): boolean {
+    return this.ctcpLimiter.allowIncoming(this.ctcpPeerKey(event));
   }
 }
