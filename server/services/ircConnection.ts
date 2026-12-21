@@ -1699,3287 +1699,3336 @@ export class IrcConnection {
       });
     };
 
-    // The server buffer is the authentic log of everything the server sends:
-    // we default to surfacing every numeric here (welcome banner, lusers, SASL
-    // confirmation, /who, /whois, /oper, /time, …) and only suppress a small
-    // denylist (see isServerBufferDeniedNumeric). This is the single place that
-    // sees every numeric — the 'raw' event fires for each wire line regardless
-    // of whether irc-framework modeled it, so nothing vanishes the way it did
-    // under the old curated allowlist (#342). Pretty surfaces (nicklist, topic
-    // bar, whois modal) are rendered additively by their structured handlers.
-    // Three replace the raw line here, by who asked and not by number: a WHOIS
-    // the profile asked for, the topic a JOIN volunteers, and the 301 for a
-    // message to a DM peer.
-    on('raw', (event: { from_server: boolean; line: string }) => {
-      if (!event?.from_server || typeof event.line !== 'string') return;
-      // One time for everything this line produces (see lineArrivedAt). This
-      // listener is registered before any bouncer client's, and irc-framework
-      // runs the line's handlers synchronously once its raw listeners return
-      // (connection.js emits raw, then message), so they all read this value
-      // before the microtask clears it.
-      this.lineArrivedAt = new Date();
-      // A line the engine kept for an open batch and is delivering again
-      // (#1286): what acts on a line here, at once, acted on it the first
-      // time. What is only set aside here for the batch's end is set aside
-      // again, the close in between having cleared it.
-      this.lineKept = this.engineTransport?.deliveringKept === true;
-      queueMicrotask(() => {
-        this.lineArrivedAt = null;
-        this.lineKept = false;
-        this.replyOwner = null;
-        this.ctcpAnswerer = null;
-        this.ctcpFromIgnored = false;
-        this.lineCommand = null;
-        this.lineServerError = null;
-        this.lineWhoisFallback = false;
-      });
-      // A ban-classified ERROR is only believed if it's the link's LAST line
-      // (#651). Every server line passes through here, and for the ban line
-      // itself raw fires BEFORE the parsed 'irc error' sets the flag
-      // (connection.js emits raw, then message) — so a set flag seen here
-      // means a LATER line arrived, the link survived, and the "ban" was
-      // noise. Ordering-based, so it needs no freshness window and is immune
-      // to event-loop stalls and wall-clock steps.
-      if (this.pendingServerBan != null) this.pendingServerBan = null;
-      let msg;
-      try {
-        msg = ircLineParser(event.line);
-      } catch (_) {
-        return;
-      }
-      const rawCommand = (msg?.command || '').toString();
-      this.lineCommand = rawCommand;
-      // Lines of one read run back to back, with no microtask between them.
+    on('raw', (event) => this.onRaw(event));
+    on('unknown command', (cmd) => this.onUnknownCommand(cmd));
+    on('nick invalid', (event) => this.onNickInvalid(event));
+    on('wallops', (event) => this.onWallops(event));
+    on('loggedin', (event) => this.onLoggedin(event));
+    on('cap nak', (event) => this.onCapNak(event));
+    on('cap ack', (event) => this.onCapAck(event));
+    on('cap del', () => this.publishReactSupportIfChanged());
+    on('sasl failed', (event) => this.onSaslFailed(event));
+    on('registered', (event) => this.onRegistered(event));
+    c.on('close', () => this.onClose());
+    on('nick in use', (event) => this.onNickInUse(event));
+    on('server options', () => this.onServerOptions());
+    on('users online', (event) => this.onUsersOnline(event));
+    on('users offline', (event) => this.onUsersOffline(event));
+    on('pong', (event) => this.onPong(event));
+    c.on('socket close', (err: Record<string, unknown>) => this.onSocketClose(err));
+    on('connecting', () => this.onConnecting());
+    on('ping timeout', () => this.onPingTimeout());
+    on('socket connected', () => this.onSocketConnected());
+    on('raw socket connected', (socket) => this.onRawSocketConnected(socket));
+    on('user info', (event) => this.onUserInfo(event));
+    on('displayed host', (event) => this.onDisplayedHost(event));
+    on('user updated', (event) => this.onUserUpdated(event));
+    on('account', (event) => this.onAccount(event));
+    on('motd', (event) => this.onMotd(event));
+    on('message', (event) => this.onMessage(event));
+    on('batch start', (info) => this.onBatchStart(info));
+    on('batch end', (info) => this.onBatchEnd(info));
+    on('batch end draft/multiline', (info) => this.onBatchEndDraftMultiline(info));
+    on('ctcp response', (event) => this.onCtcpResponse(event));
+    on('ctcp request', (event) => this.onCtcpRequest(event));
+    on('join', (event) => this.onJoin(event));
+    on('channel_redirect', (event) => this.onChannelRedirect(event));
+    on('part', (event) => this.onPart(event));
+    on('kick', (event) => this.onKick(event));
+    on('invite', (event) => this.onInvite(event));
+    on('invited', (event) => this.onInvited(event));
+    on('quit', (event) => this.onQuit(event));
+    on('nick', (event) => this.onNick(event));
+    on('topic', (event) => this.onTopic(event));
+    on('topicsetby', (event) => this.onTopicsetby(event));
+    on('mode', (event) => this.onMode(event));
+    on('channel info', (event) => this.onChannelInfo(event));
+    on('userlist', (event) => this.onUserlist(event));
+    on('wholist', (event) => this.onWholist(event));
+    on('away', (event) => this.onAway(event));
+    on('back', (event) => this.onBack(event));
+    on('whois', (event) => this.onWhois(event));
+    on('channel list start', () => this.onChannelListStart());
+    on('channel list', (channels) => this.onChannelList(channels));
+    on('channel list end', () => this.onChannelListEnd());
+    on('irc error', (event) => this.onIrcError(event));
+    on('tagmsg', (event) => this.onTagmsg(event));
+  }
+
+  // The server buffer is the authentic log of everything the server sends:
+  // we default to surfacing every numeric here (welcome banner, lusers, SASL
+  // confirmation, /who, /whois, /oper, /time, …) and only suppress a small
+  // denylist (see isServerBufferDeniedNumeric). This is the single place that
+  // sees every numeric — the 'raw' event fires for each wire line regardless
+  // of whether irc-framework modeled it, so nothing vanishes the way it did
+  // under the old curated allowlist (#342). Pretty surfaces (nicklist, topic
+  // bar, whois modal) are rendered additively by their structured handlers.
+  // Three replace the raw line here, by who asked and not by number: a WHOIS
+  // the profile asked for, the topic a JOIN volunteers, and the 301 for a
+  // message to a DM peer.
+  private onRaw(event: { from_server: boolean; line: string }): void {
+    if (!event?.from_server || typeof event.line !== 'string') return;
+    // One time for everything this line produces (see lineArrivedAt). This
+    // listener is registered before any bouncer client's, and irc-framework
+    // runs the line's handlers synchronously once its raw listeners return
+    // (connection.js emits raw, then message), so they all read this value
+    // before the microtask clears it.
+    this.lineArrivedAt = new Date();
+    // A line the engine kept for an open batch and is delivering again
+    // (#1286): what acts on a line here, at once, acted on it the first
+    // time. What is only set aside here for the batch's end is set aside
+    // again, the close in between having cleared it.
+    this.lineKept = this.engineTransport?.deliveringKept === true;
+    queueMicrotask(() => {
+      this.lineArrivedAt = null;
+      this.lineKept = false;
+      this.replyOwner = null;
+      this.ctcpAnswerer = null;
+      this.ctcpFromIgnored = false;
+      this.lineCommand = null;
       this.lineServerError = null;
       this.lineWhoisFallback = false;
-      // Who this line is for, before anything reads it (see replyOwner).
-      this.replyOwner = this.replies.noteServerLine(
-        event.line.replace(/[\r\n]+$/, ''),
-        rawCommand,
-        msg?.params ?? [],
-        msg?.prefix?.split('!')[0],
-      );
-      // Who answers a CTCP request, before any bouncer client's relay passes it
-      // on (see ctcpAnswerer).
-      this.ctcpAnswerer = rawCommand === 'PRIVMSG' && msg ? this.ctcpAnswererForLine(msg) : null;
-      this.ctcpFromIgnored = rawCommand === 'PRIVMSG' && !!msg && this.ctcpLineFromIgnored(msg);
-      // A batch's lines reach their handlers only when it ends, after the
-      // microtask, so a batched request's decision waits for its handler.
-      const batchRef = (msg?.tags as Record<string, string> | undefined)?.batch;
-      if (this.ctcpAnswerer && batchRef) {
-        let queue = this.batchedCtcpAnswerers.get(batchRef);
-        if (!queue) {
-          // Past the cap the oldest batch goes, most likely one the server never
-          // ended. Its requests are decided again if they ever run.
-          if (this.batchedCtcpAnswerers.size >= 100) {
-            const oldest = this.batchedCtcpAnswerers.keys().next().value;
-            if (oldest !== undefined) this.batchedCtcpAnswerers.delete(oldest);
-          }
-          queue = [];
-          this.batchedCtcpAnswerers.set(batchRef, queue);
+    });
+    // A ban-classified ERROR is only believed if it's the link's LAST line
+    // (#651). Every server line passes through here, and for the ban line
+    // itself raw fires BEFORE the parsed 'irc error' sets the flag
+    // (connection.js emits raw, then message) — so a set flag seen here
+    // means a LATER line arrived, the link survived, and the "ban" was
+    // noise. Ordering-based, so it needs no freshness window and is immune
+    // to event-loop stalls and wall-clock steps.
+    if (this.pendingServerBan != null) this.pendingServerBan = null;
+    let msg;
+    try {
+      msg = ircLineParser(event.line);
+    } catch (_) {
+      return;
+    }
+    const rawCommand = (msg?.command || '').toString();
+    this.lineCommand = rawCommand;
+    // Lines of one read run back to back, with no microtask between them.
+    this.lineServerError = null;
+    this.lineWhoisFallback = false;
+    // Who this line is for, before anything reads it (see replyOwner).
+    this.replyOwner = this.replies.noteServerLine(
+      event.line.replace(/[\r\n]+$/, ''),
+      rawCommand,
+      msg?.params ?? [],
+      msg?.prefix?.split('!')[0],
+    );
+    // Who answers a CTCP request, before any bouncer client's relay passes it
+    // on (see ctcpAnswerer).
+    this.ctcpAnswerer = rawCommand === 'PRIVMSG' && msg ? this.ctcpAnswererForLine(msg) : null;
+    this.ctcpFromIgnored = rawCommand === 'PRIVMSG' && !!msg && this.ctcpLineFromIgnored(msg);
+    // A batch's lines reach their handlers only when it ends, after the
+    // microtask, so a batched request's decision waits for its handler.
+    const batchRef = (msg?.tags as Record<string, string> | undefined)?.batch;
+    if (this.ctcpAnswerer && batchRef) {
+      let queue = this.batchedCtcpAnswerers.get(batchRef);
+      if (!queue) {
+        // Past the cap the oldest batch goes, most likely one the server never
+        // ended. Its requests are decided again if they ever run.
+        if (this.batchedCtcpAnswerers.size >= 100) {
+          const oldest = this.batchedCtcpAnswerers.keys().next().value;
+          if (oldest !== undefined) this.batchedCtcpAnswerers.delete(oldest);
         }
-        queue.push(this.ctcpAnswerer);
+        queue = [];
+        this.batchedCtcpAnswerers.set(batchRef, queue);
       }
-      // ERR_MONLISTFULL: the network refused these nicks, so they aren't on its
-      // list. irc-framework's 'irc error' for it doesn't say which. The line
-      // stays out of the server buffer, since it can name a bouncer client's
-      // nick and that client is sent the 734. Lurker's own nicks get a notice.
-      if (rawCommand === '734') {
-        const refused = String(msg?.params?.[2] ?? '')
-          .split(',')
-          .filter(Boolean);
-        this.monitor.noteRefused(refused);
-        const listLimit = msg?.params?.[1] ?? '?';
-        const own = refused.filter((n) => this.isOwnMonitorNick(n));
-        if (own.length > 0) {
-          this.publish({
-            type: 'notice',
-            target: this.serverTarget(),
-            nick: 'lurker',
-            notable: false, // #470: status line — not counted as unread (see MessageInput.notable)
-            text: `MONITOR limit (${listLimit}) reached; live presence skipped for ${own.join(', ')}.`,
-          });
-        }
-        // A raw MONITOR + (connect command, /quote) failed for these, as a
-        // client's would.
-        const rawRefused = refused.filter((n) => this.rawMonitored.has(n.toLowerCase()));
-        if (rawRefused.length > 0) this.dropRawMonitors(rawRefused, listLimit);
-      }
-      // draft/multiline BATCH start: the logical message's msgid/@time ride
-      // THIS line per the spec, and irc-framework drops them when it reduces
-      // the batch to {id,type,params} — stash them for accumulateMultiline.
-      // Bounded: consumed by the first fragment, cleared on socket close, and
-      // capped so a server opening batches it never populates can't grow it.
-      if (rawCommand === 'BATCH' && msg?.params?.[0]?.startsWith('+')) {
-        if (msg.params[1] === 'draft/multiline') {
-          const tags = (msg.tags ?? {}) as Record<string, string>;
-          const time = tags.time || undefined;
-          const msgid = tags.msgid || tags['draft/msgid'] || undefined;
-          // A multiline reply's +reply rides the BATCH line too (client-only
-          // tags go on the batch, like the msgid).
-          const reply = replyMsgidFromTags(tags);
-          // As does the channel a private answer belongs in (#1614).
-          // Both names as sent: which one names a channel we are in is asked
-          // when the message is whole.
-          const context = channelContextTag(tags)
-            ? Object.fromEntries(
-                CHANNEL_CONTEXT_TAGS.filter((name) => tags[name]).map((name) => [name, tags[name]]),
-              )
-            : undefined;
-          const metadata = this.keptTags(tags);
-          // A multiline RELAYMSG (#1700) names its bot here too, and that is
-          // read whatever chat.message_tags keeps.
-          const relayBot = tags['draft/relaymsg'] || tags.relaymsg || undefined;
-          if (time || msgid || reply || context || metadata || relayBot) {
-            if (this.multilineBatchTags.size >= 100) this.multilineBatchTags.clear();
-            this.multilineBatchTags.set(msg.params[0].slice(1), {
-              time,
-              msgid,
-              reply,
-              context,
-              metadata,
-              relayBot,
-            });
-          }
-        }
-      }
-      // IRCv3 metadata (#607). Read here rather than in a parsed handler: a
-      // batched line reaches its handler only when the batch ends, after the
-      // microtask has cleared who asked for it, and these are mostly batched.
-      // State is applied whoever asked; only the echo reads replyOwner.
-      if (rawCommand === 'METADATA' || METADATA_NUMERICS.has(rawCommand)) {
-        const batched = !!(msg?.tags as Record<string, string> | undefined)?.batch;
-        // Not twice: a value read again would replace the one a later line
-        // has set since.
-        if (!this.lineKept) this.onMetadataLine(rawCommand, msg?.params ?? [], batched);
-      } else if (rawCommand === 'FAIL' && (msg?.params?.[0] ?? '').toUpperCase() === 'METADATA') {
-        this.onMetadataFail(msg?.params ?? []);
-      } else if (rawCommand === 'REDACT') {
-        // Message redaction (#1013). Read raw, like METADATA: irc-framework
-        // doesn't model REDACT, and the prefix and @time are wanted whole.
-        // Inside a batch (a history page, #1283) the line it deletes may be
-        // in the same batch, stored only when it ends: the deletion waits.
-        const ref = (msg?.tags as Record<string, string> | undefined)?.batch;
-        if (ref && msg) {
-          if (this.batchedRedacts.size >= 100) this.batchedRedacts.clear();
-          const queue = this.batchedRedacts.get(ref) ?? [];
-          queue.push(msg);
-          this.batchedRedacts.set(ref, queue);
-        } else {
-          this.onRedactLine(msg);
-        }
-      } else if (rawCommand === 'FAIL' && (msg?.params?.[0] ?? '').toUpperCase() === 'REDACT') {
-        this.onRedactFail(msg?.params ?? []);
-      } else if (rawCommand === 'RENAME') {
-        // draft/channel-rename (#858). Read raw: irc-framework doesn't model
-        // RENAME, and the bouncer's own raw listener, which runs after this
-        // one, has to find the channel under its new name already. Not a
-        // line given a second time (#1286): the buffer has moved.
-        // Nor one inside a batch: a history page that replayed an old rename
-        // would move whatever holds that name today, and that cannot be undone.
-        const batched = !!(msg?.tags as Record<string, string> | undefined)?.batch;
-        if (!this.lineKept && !batched) this.onRenameLine(msg);
-      } else if (rawCommand === 'FAIL' && (msg?.params?.[0] ?? '').toUpperCase() === 'RENAME') {
-        this.onRenameFail(msg?.params ?? []);
-      } else if (
-        this.replyOwner === 'lurker' &&
-        (rawCommand === 'BATCH' ||
-          rawCommand === 'CHATHISTORY' ||
-          (rawCommand === 'FAIL' && (msg?.params?.[0] ?? '').toUpperCase() === 'CHATHISTORY'))
-      ) {
-        // History gap-fill (#1283): the batch that answers our request, the
-        // TARGETS lines inside one, a refusal. Read raw, like METADATA: the
-        // batch's lines reach their handlers only when it ends. Only what
-        // the router gave Lurker: a user's own CHATHISTORY is answered too,
-        // and its batch is not the walk's.
-        this.onChathistoryLine(
-          rawCommand,
-          msg?.params ?? [],
-          (msg?.tags as Record<string, string> | undefined) ?? {},
-        );
-      }
-      {
-        // Every line inside the backfill's batch counts toward its page: a
-        // full page means another may follow. The start of a nested batch,
-        // a multiline message, counts as the one message it is; the end line
-        // of that nested batch is tagged with ours too and is not a line.
-        const tags = (msg?.tags as Record<string, string> | undefined) ?? {};
-        const inBatch = tags.batch;
-        if (
-          inBatch &&
-          this.replyOwner === 'lurker' &&
-          !(rawCommand === 'BATCH' && (msg?.params?.[0] ?? '').startsWith('-')) &&
-          this.chathistory.isOurs(inBatch)
-        ) {
-          const message =
-            rawCommand === 'PRIVMSG' || rawCommand === 'NOTICE' || rawCommand === 'BATCH';
-          this.chathistory.onBatchLine(inBatch, tags.time, message);
-        }
-      }
-      // Capture the registration burst for bouncer attach-time replay. 001
-      // starts a fresh burst (each (re)registration replaces the last), and
-      // the follow-on 002–005 lines are only appended once a burst has begun
-      // so a stray mid-session numeric can't graft onto a stale burst. The
-      // raw line keeps its trailing CR; strip it so replay consumers get a
-      // clean single-line payload.
-      // CASEMAPPING capture (#707) reads the RAW 005 tokens, NOT
-      // client.network.options: irc-framework pre-seeds options.CASEMAPPING
-      // to 'rfc1459' in its NetworkInfo constructor, so through the options
-      // bag "the server declared rfc1459" and "the server declared nothing"
-      // are indistinguishable — and storing the framework default would
-      // trigger a destructive registry merge on servers that declared
-      // something else on a later 005 line, or nothing at all. A token seen
-      // here is a declaration by construction.
-      if (rawCommand === '005') {
-        for (const param of msg?.params ?? []) {
-          if (typeof param === 'string' && param.startsWith('CASEMAPPING=')) {
-            this.adoptDeclaredCasemapping(param.slice('CASEMAPPING='.length));
-          }
-        }
-        // The raw tokens again, for the same reason (#1320): the options bag
-        // is never emptied between sockets, so a SAFERATE read there would be
-        // the last server's as much as this one's.
-        this.noteSafeRate(msg?.params ?? []);
-      }
-      const burstLine = event.line.replace(/[\r\n]+$/, '');
-      if (rawCommand === '001') {
-        this.registrationLines = [burstLine];
-      } else if (
-        this.registrationLines.length > 0 &&
-        (rawCommand === '002' ||
-          rawCommand === '003' ||
-          rawCommand === '004' ||
-          rawCommand === '005')
-      ) {
-        // Servers repeat these: solanum sends its whole ISUPPORT again after
-        // every VERSION (show_isupport in m_version.c), and every attach would
-        // replay the pile. A line the burst already holds keeps its one place,
-        // moved to the end so the newest copy is the one that lands last — a
-        // token that went A → B → A is back at A for the client, where dropping
-        // the repeat would leave it at B.
-        const payload = burstPayload(burstLine);
-        const at = this.registrationLines.findIndex((l) => burstPayload(l) === payload);
-        if (at !== -1) this.registrationLines.splice(at, 1);
-        this.registrationLines.push(burstLine);
-      }
-      // Command-result errors (a failed kick / invite / mode / topic) name the
-      // channel they concern, so surface them in that buffer instead of leaving
-      // the user to find them in the server buffer (#434). Read off the raw
-      // params rather than the parsed 'irc error' event, which mis-maps some of
-      // these — see COMMAND_RESULT_ERRORS. Additive: the raw line still goes to
-      // the server buffer below, the same way a join rejection does.
-      //
-      // channelState answers both questions at once — are we in it, and what do
-      // we call it — through ONE equivalence relation. Asking isChannelJoined
-      // and then letting publish() canonicalize would use two: membership folds
-      // through the server's CASEMAPPING, publish()'s canonicalizer is a plain
-      // toLowerCase. On an rfc1459 network (where [ \ ] ^ fold to { | } ~) a 482
-      // naming #news{dev} while we're joined as #news[dev] would pass the
-      // membership test and then publish a target no buffer is keyed by.
-      //
-      // One answering a query a bouncer client sent (`MODE #chan e`) is its own.
-      const cmdError = commandResultError(rawCommand, msg?.params ?? []);
-      const cmdErrorChannel = cmdError ? this.channelState(cmdError.channel) : undefined;
-      if (cmdError && cmdErrorChannel && this.replyForUser()) {
-        this.publish({
-          type: 'error',
-          target: cmdErrorChannel.name,
-          text: cmdError.text,
-          raw: { command: rawCommand, params: msg?.params ?? [] },
-        });
-      }
-      // The topic the user asked for (/topic), for a channel we're in: said
-      // in that channel (for the bare form, where they asked; irssi prints
-      // `/topic #other` in #other too) as a status line that is not history
-      // (#1270). Only theirs: the 332/333 a JOIN volunteers is
-      // `unasked` and only moves the topic bar. Additive like the errors
-      // above; the server's own line still goes to the server buffer.
-      if (this.replyOwner === 'user') {
-        const topicReply = topicReplyLine(rawCommand, msg?.params ?? [], (at) =>
-          wallClockStamp(at, effectiveSetting(this.network.user_id, 'system.timezone')),
-        );
-        const topicChannel = topicReply ? this.channelState(topicReply.channel) : undefined;
-        if (topicReply && topicChannel) {
-          this.publishEphemeral({ type: 'motd', target: topicChannel.name, text: topicReply.text });
-        }
-      }
-      // The same for a ban, exception, invite-exception or quiet list the
-      // user asked for (`/mode #chan +b`, #315): each entry in the channel,
-      // with who set it and when, where the server buffer has the raw line.
-      // An empty list is said too, since its only line is the end. Empty is
-      // the router's word for it: an end that follows a refusal (a non-op's
-      // 482, then the 349 some servers still send) is the user's line too,
-      // and is not a list with nothing in it.
-      if (this.replyOwner === 'user') {
-        const listReply = modeListReplyLine(rawCommand, msg?.params ?? [], (at) =>
-          wallClockStamp(at, cachedSetting(this.network.user_id, 'system.timezone')),
-        );
-        const listChannel = listReply ? this.channelState(listReply.channel) : undefined;
-        if (listReply && listChannel && (!listReply.end || this.replies.endedEmpty)) {
-          this.publishEphemeral({ type: 'motd', target: listChannel.name, text: listReply.text });
-        }
-      }
-      // A reply to the restore step in flight is what releases the next
-      // channel's requests. Before the denylist: 366 is exactly the kind of
-      // line the server buffer never shows. Only the restore's own: a bouncer
-      // client's NAMES for the same channel mustn't move the step on.
-      if (this.replyOwner === 'lurker') this.noteRestoreReply(rawCommand, msg?.params?.[1]);
-      // The server buffer is the user's. A reply to Lurker's own query (the
-      // MODE it sends on a join) or to a bouncer client's isn't history (#931).
-      if (!this.replyForUser()) {
-        // The restore's own replies still retire their channel's quiet mark, so
-        // the user's own /topic or /mode a moment later renders.
-        if (this.replyOwner === 'lurker' && RESTORE_QUIET_NUMERICS.has(rawCommand)) {
-          this.isRestoreQuiet(rawCommand, rawCommand === '221' ? '*' : msg?.params?.[1]);
-        }
-        return;
-      }
-      // RPL_AWAY for a message sent to someone away: one per message, and the
-      // DM already shows that they are away and why (the 'away' handler keeps
-      // the message). Only for a peer whose presence is kept: the 301 a /ctcp
-      // or an INVITE draws from anyone else has nowhere else to be read.
-      if (
-        rawCommand === '301' &&
-        this.replyOwner !== 'user' &&
-        this.eligiblePeer(msg?.params?.[1])
-      ) {
-        return;
-      }
-      // A WHOIS the profile asked for (`profile` on the WS `raw` command) is
-      // the profile's, not the server buffer's: the whois_result carries all
-      // of it. What irc-framework has no field for is kept as text and rides
-      // that event as `other`, so no line a server adds is lost. Not what the
-      // server buffer never showed (a WHOIS's metadata, 760). An error (401,
-      // 402) is still said. Any other WHOIS prints as it always has: an MCP
-      // caller reads it here, and a typed `/quote WHOIS` opens no profile.
-      // The 402 or 263 that refused its `WHOIS nick nick` is not said: the
-      // plain form asked in its place answers for it (see raw()).
-      if (this.lineWhoisFallback) return;
-      if (
-        this.replyOwner === 'user' &&
-        isProfileWhoisTag(this.replies.lineTag) &&
-        (!isErrorNumeric(rawCommand) || WHOIS_MODELLED_NUMERICS.has(rawCommand))
-      ) {
-        if (
-          !whoisLineModelled(rawCommand, msg?.params ?? []) &&
-          !isServerBufferDeniedNumeric(rawCommand)
-        ) {
-          this.noteWhoisOther(msg?.params ?? []);
-        }
-        this.noteWhoisRaw(msg?.params?.[1], event.line);
-        return;
-      }
-      // NAMES replies are denied because a joined channel's nicklist is where
-      // they show. One for a channel we are not in has no nicklist to land in
-      // (see 'userlist'), so it renders verbatim like any other numeric.
-      const namesChannel =
-        rawCommand === '353' ? msg?.params?.[2] : rawCommand === '366' ? msg?.params?.[1] : null;
-      const namesElsewhere =
-        typeof namesChannel === 'string' && !this.isChannelJoined(namesChannel);
-      // The accept list (#206) as one line. solanum packs every nick into one
-      // 281 and InspIRCd sends a 281 per nick, so collect them to the end.
-      // Only where the network has caller ID: ircu's 281 and 282 are G-line
-      // and jupe replies, and those stay verbatim.
-      const callerId = !!this.client.network?.supports('CALLERID');
-      if (rawCommand === '281' && callerId) {
-        for (const param of (msg?.params ?? []).slice(1)) {
-          this.acceptListNicks.push(...String(param).split(' ').filter(Boolean));
-        }
-        return;
-      }
-      // A friend we accepted ourselves who was on the list already: a re-attached
-      // socket keeps its list. They're let through, which is all we wanted.
-      // Not ours, then, so removing the friend mustn't take it back.
-      if (rawCommand === '457' && callerId) {
-        const key = foldTargetFor(this.network.id, String(msg?.params?.[1] ?? ''));
-        if (this.acceptedFriends.delete(key)) return;
-      }
-      if (rawCommand === '456' && callerId) this.acceptListFull = true;
-      if (rawCommand === '282' && callerId) {
-        const nicks = this.acceptListNicks;
-        this.acceptListNicks = [];
+      queue.push(this.ctcpAnswerer);
+    }
+    // ERR_MONLISTFULL: the network refused these nicks, so they aren't on its
+    // list. irc-framework's 'irc error' for it doesn't say which. The line
+    // stays out of the server buffer, since it can name a bouncer client's
+    // nick and that client is sent the 734. Lurker's own nicks get a notice.
+    if (rawCommand === '734') {
+      const refused = String(msg?.params?.[2] ?? '')
+        .split(',')
+        .filter(Boolean);
+      this.monitor.noteRefused(refused);
+      const listLimit = msg?.params?.[1] ?? '?';
+      const own = refused.filter((n) => this.isOwnMonitorNick(n));
+      if (own.length > 0) {
         this.publish({
           type: 'notice',
           target: this.serverTarget(),
           nick: 'lurker',
           notable: false, // #470: status line — not counted as unread (see MessageInput.notable)
-          text: nicks.length ? `Accept list: ${nicks.join(', ')}` : 'Your accept list is empty.',
+          text: `MONITOR limit (${listLimit}) reached; live presence skipped for ${own.join(', ')}.`,
         });
-        return;
       }
-      // A /nick the server refused, once registered: the 'nick in use' and
-      // 'nick invalid' handlers say it, and where it was typed too (#816).
-      if ((rawCommand === '432' || rawCommand === '433') && !this.preRegistered) {
-        const refused = String(msg?.params?.[1] ?? '');
-        this.nickAsked.delete(foldTargetFor(this.network.id, refused));
-        const why = String(msg?.params?.[msg.params.length - 1] ?? '');
-        this.lineServerError = {
-          command: rawCommand,
-          params: msg?.params ?? [],
-          text: nickRefusalText(rawCommand, refused, why),
-        };
-      }
-      if (isServerBufferDeniedNumeric(rawCommand) && !namesElsewhere) return;
-      if (
-        RESTORE_QUIET_NUMERICS.has(rawCommand) &&
-        this.isRestoreQuiet(rawCommand, rawCommand === '221' ? '*' : msg?.params?.[1])
-      ) {
-        return;
-      }
-      // The topic a JOIN volunteers, for a channel we're in: the topic bar is
-      // where it shows, as the nicklist is for the NAMES beside it. One the
-      // user asked for (/topic) keeps its line here.
-      if (
-        (rawCommand === '332' || rawCommand === '333') &&
-        this.replyOwner === 'unasked' &&
-        this.isChannelJoined(String(msg?.params?.[1] ?? ''))
-      ) {
-        return;
-      }
-      // formatUnknownNumeric only renders 3-digit numerics (it strips the
-      // leading recipient-nick param), so PRIVMSG/JOIN/NOTICE/etc. naturally
-      // fall through and never pollute the server buffer.
-      const text = formatUnknownNumeric(msg);
-      if (!text) return;
-      this.publish({ type: 'motd', target: this.serverTarget(), text });
-      // An error this line is the only word of, so far: the handlers that run
-      // next either place it (a channel, a DM, a toast) or leave it for
-      // sayWhereAsked.
-      if (isErrorNumeric(rawCommand) && !(cmdError && cmdErrorChannel)) {
-        this.lineServerError = { command: rawCommand, params: msg?.params ?? [], text };
-      }
-    });
-
-    // Special-case routing for two overloaded rejection numerics. The generic
-    // display of unmodeled numerics now happens on the 'raw' handler above
-    // (#342) — this handler only intercepts cases that belong on a channel/DM
-    // surface instead of (or in addition to) the server buffer.
-    on('unknown command', (cmd: { command?: string; params?: string[] }) => {
-      const command = (cmd?.command || '').toString();
-      const params = Array.isArray(cmd?.params) ? (cmd.params as string[]) : [];
-      // Handled on the raw line (onRedactLine): nothing below applies to it.
-      if (command === 'REDACT') return;
-      // CHATHISTORY TARGETS lines and a FAIL CHATHISTORY are read raw too
-      // (onChathistoryLine); neither is news for the server buffer.
-      if (command === 'CHATHISTORY') return;
-      if (command === 'FAIL' && (params[0] ?? '').toUpperCase() === 'CHATHISTORY') return;
-      // These numerics arrive as [nick, <target>, reason] — usually a channel,
-      // but see the nick case below.
-      const channel = typeof params[1] === 'string' ? params[1] : '';
-      const reason = params[params.length - 1] || null;
-      // The join rejections irc-framework doesn't model arrive here rather than
-      // on 'irc error' — 476 and 477 have no entry in its generics, and neither
-      // does 403, which answers a JOIN without having a toast of its own. Same
-      // rule as there: a rejection ends the JOIN, so the mark goes, and only a
-      // numeric that can answer a JOIN clears it.
-      if (
-        channel &&
-        isChannelTarget(channel) &&
-        (joinRejectionMessage(command) || command === '403')
-      ) {
-        this.pendingJoins.delete(foldTargetFor(this.network.id, channel));
-      }
-      // Caller ID (#206): a DM the recipient's own user mode refused — +g/+G
-      // (716), +R (486), or our own +g with a full accept list (494). The ircd
-      // discards the message and, under echo-message, never echoes it, so
-      // without this the only trace was a raw line in the server buffer.
-      // Same path as 531, which is the same failure by another number.
-      // Three params at least, a target and the reason: an ircd whose 486
-      // names nobody would otherwise have its sentence taken for a nick.
-      if (channel && !isChannelTarget(channel) && params.length >= 3) {
-        const refusal = dmRefusalReason(command, channel, reason);
-        if (refusal !== undefined) {
-          this.handleSendRejection(channel, refusal, { command, params });
-          return;
-        }
-        // RPL_TARGNOTIFY follows a 716 when the recipient was told. Only for a
-        // message the user just said: a 716 drawn by a typing TAGMSG or a
-        // /ctcp draws this too, and must not put a line in the DM.
-        if (command === '717') {
-          if (this.recentConversationalSend(channel)) {
-            this.publish({
-              type: 'motd',
-              target: channel,
-              text: `${channel} was told you tried to message them.`,
-            });
-          }
-          return;
+      // A raw MONITOR + (connect command, /quote) failed for these, as a
+      // client's would.
+      const rawRefused = refused.filter((n) => this.rawMonitored.has(n.toLowerCase()));
+      if (rawRefused.length > 0) this.dropRawMonitors(rawRefused, listLimit);
+    }
+    // draft/multiline BATCH start: the logical message's msgid/@time ride
+    // THIS line per the spec, and irc-framework drops them when it reduces
+    // the batch to {id,type,params} — stash them for accumulateMultiline.
+    // Bounded: consumed by the first fragment, cleared on socket close, and
+    // capped so a server opening batches it never populates can't grow it.
+    if (rawCommand === 'BATCH' && msg?.params?.[0]?.startsWith('+')) {
+      if (msg.params[1] === 'draft/multiline') {
+        const tags = (msg.tags ?? {}) as Record<string, string>;
+        const time = tags.time || undefined;
+        const msgid = tags.msgid || tags['draft/msgid'] || undefined;
+        // A multiline reply's +reply rides the BATCH line too (client-only
+        // tags go on the batch, like the msgid).
+        const reply = replyMsgidFromTags(tags);
+        // As does the channel a private answer belongs in (#1614).
+        // Both names as sent: which one names a channel we are in is asked
+        // when the message is whole.
+        const context = channelContextTag(tags)
+          ? Object.fromEntries(
+              CHANNEL_CONTEXT_TAGS.filter((name) => tags[name]).map((name) => [name, tags[name]]),
+            )
+          : undefined;
+        const metadata = this.keptTags(tags);
+        // A multiline RELAYMSG (#1700) names its bot here too, and that is
+        // read whatever chat.message_tags keeps.
+        const relayBot = tags['draft/relaymsg'] || tags.relaymsg || undefined;
+        if (time || msgid || reply || context || metadata || relayBot) {
+          if (this.multilineBatchTags.size >= 100) this.multilineBatchTags.clear();
+          this.multilineBatchTags.set(msg.params[0].slice(1), {
+            time,
+            msgid,
+            reply,
+            context,
+            metadata,
+            relayBot,
+          });
         }
       }
-      // RPL_UMODEGMSG: someone tried to message us, and our +g discarded it.
-      // A toast offers to accept them, and the system buffer keeps the record,
-      // as an invite does. The ircd sends one a minute at most, from anyone.
-      if (command === '718') {
-        const caller = parseCallerIdNotice(params);
-        if (caller) this.surfaceBlockedCaller(caller.nick, caller.userhost);
-        return;
+    }
+    // IRCv3 metadata (#607). Read here rather than in a parsed handler: a
+    // batched line reaches its handler only when the batch ends, after the
+    // microtask has cleared who asked for it, and these are mostly batched.
+    // State is applied whoever asked; only the echo reads replyOwner.
+    if (rawCommand === 'METADATA' || METADATA_NUMERICS.has(rawCommand)) {
+      const batched = !!(msg?.tags as Record<string, string> | undefined)?.batch;
+      // Not twice: a value read again would replace the one a later line
+      // has set since.
+      if (!this.lineKept) this.onMetadataLine(rawCommand, msg?.params ?? [], batched);
+    } else if (rawCommand === 'FAIL' && (msg?.params?.[0] ?? '').toUpperCase() === 'METADATA') {
+      this.onMetadataFail(msg?.params ?? []);
+    } else if (rawCommand === 'REDACT') {
+      // Message redaction (#1013). Read raw, like METADATA: irc-framework
+      // doesn't model REDACT, and the prefix and @time are wanted whole.
+      // Inside a batch (a history page, #1283) the line it deletes may be
+      // in the same batch, stored only when it ends: the deletion waits.
+      const ref = (msg?.tags as Record<string, string> | undefined)?.batch;
+      if (ref && msg) {
+        if (this.batchedRedacts.size >= 100) this.batchedRedacts.clear();
+        const queue = this.batchedRedacts.get(ref) ?? [];
+        queue.push(msg);
+        this.batchedRedacts.set(ref, queue);
+      } else {
+        this.onRedactLine(msg);
       }
-      // ERR_NEEDREGGEDNICK (477) to a channel we're already in is a speak
-      // rejection, not a join failure — surface it inline in that channel so
-      // the user sees why their message didn't land, instead of a misleading
-      // "Couldn't join" toast (#283). publish() canonicalizes the channel case.
-      if (channel && isOverloadedSpeakRejection(command, this.isChannelJoined(channel))) {
-        this.handleSendRejection(channel, reason, { command, params });
-        return;
+    } else if (rawCommand === 'FAIL' && (msg?.params?.[0] ?? '').toUpperCase() === 'REDACT') {
+      this.onRedactFail(msg?.params ?? []);
+    } else if (rawCommand === 'RENAME') {
+      // draft/channel-rename (#858). Read raw: irc-framework doesn't model
+      // RENAME, and the bouncer's own raw listener, which runs after this
+      // one, has to find the channel under its new name already. Not a
+      // line given a second time (#1286): the buffer has moved.
+      // Nor one inside a batch: a history page that replayed an old rename
+      // would move whatever holds that name today, and that cannot be undone.
+      const batched = !!(msg?.tags as Record<string, string> | undefined)?.batch;
+      if (!this.lineKept && !batched) this.onRenameLine(msg);
+    } else if (rawCommand === 'FAIL' && (msg?.params?.[0] ?? '').toUpperCase() === 'RENAME') {
+      this.onRenameFail(msg?.params ?? []);
+    } else if (
+      this.replyOwner === 'lurker' &&
+      (rawCommand === 'BATCH' ||
+        rawCommand === 'CHATHISTORY' ||
+        (rawCommand === 'FAIL' && (msg?.params?.[0] ?? '').toUpperCase() === 'CHATHISTORY'))
+    ) {
+      // History gap-fill (#1283): the batch that answers our request, the
+      // TARGETS lines inside one, a refusal. Read raw, like METADATA: the
+      // batch's lines reach their handlers only when it ends. Only what
+      // the router gave Lurker: a user's own CHATHISTORY is answered too,
+      // and its batch is not the walk's.
+      this.onChathistoryLine(
+        rawCommand,
+        msg?.params ?? [],
+        (msg?.tags as Record<string, string> | undefined) ?? {},
+      );
+    }
+    {
+      // Every line inside the backfill's batch counts toward its page: a
+      // full page means another may follow. The start of a nested batch,
+      // a multiline message, counts as the one message it is; the end line
+      // of that nested batch is tagged with ours too and is not a line.
+      const tags = (msg?.tags as Record<string, string> | undefined) ?? {};
+      const inBatch = tags.batch;
+      if (
+        inBatch &&
+        this.replyOwner === 'lurker' &&
+        !(rawCommand === 'BATCH' && (msg?.params?.[0] ?? '').startsWith('-')) &&
+        this.chathistory.isOurs(inBatch)
+      ) {
+        const message =
+          rawCommand === 'PRIVMSG' || rawCommand === 'NOTICE' || rawCommand === 'BATCH';
+        this.chathistory.onBatchLine(inBatch, tags.time, message);
       }
-      // ⚠ 477 has a THIRD meaning, found by QA against ergo 2.18 (#821): a DM
-      // refused because the recipient takes messages only from registered users
-      // (+R) answers 477 naming the NICK, where 531 might be expected. Nothing
-      // can be joined that isn't a channel, so a 477 whose target is a nick
-      // cannot be a join failure at all — it is a send rejection, and routing it
-      // as one is what puts it in the DM (or, for a /ctcp, back in the buffer the
-      // command came from) instead of raising "This channel requires a registered
-      // nickname" as a join toast against a person.
-      if (channel && !isChannelTarget(channel) && joinRejectionMessage(command)) {
-        this.handleSendRejection(channel, reason, { command, params });
-        return;
+    }
+    // Capture the registration burst for bouncer attach-time replay. 001
+    // starts a fresh burst (each (re)registration replaces the last), and
+    // the follow-on 002–005 lines are only appended once a burst has begun
+    // so a stray mid-session numeric can't graft onto a stale burst. The
+    // raw line keeps its trailing CR; strip it so replay consumers get a
+    // clean single-line payload.
+    // CASEMAPPING capture (#707) reads the RAW 005 tokens, NOT
+    // client.network.options: irc-framework pre-seeds options.CASEMAPPING
+    // to 'rfc1459' in its NetworkInfo constructor, so through the options
+    // bag "the server declared rfc1459" and "the server declared nothing"
+    // are indistinguishable — and storing the framework default would
+    // trigger a destructive registry merge on servers that declared
+    // something else on a later 005 line, or nothing at all. A token seen
+    // here is a declaration by construction.
+    if (rawCommand === '005') {
+      for (const param of msg?.params ?? []) {
+        if (typeof param === 'string' && param.startsWith('CASEMAPPING=')) {
+          this.adoptDeclaredCasemapping(param.slice('CASEMAPPING='.length));
+        }
       }
-      // Channel-join rejections irc-framework doesn't model (476/477) arrive
-      // here too. Route them to the channel as an ephemeral toast so the failure
-      // surfaces where the user tried to join, not buried in the server buffer
-      // (#260). The client never opened the buffer (it waits for channel-joined),
-      // so this is toast-only — the raw line is still logged to the server buffer
-      // by the 'raw' handler, which is the additive authentic record.
-      // Gated on the target really being a channel: a join rejection names one by
-      // definition, and the branch above has already claimed the nick-targeted
-      // 477. Without the gate this is what aimed a "couldn't join" toast at a DM.
-      const joinMsg = joinRejectionMessage(command);
-      if (joinMsg && channel && isChannelTarget(channel)) {
-        // Refused for want of a registered nick, perhaps before NickServ has
-        // answered our IDENTIFY: tried again once it has (#917).
-        if (command === '477') this.noteJoinRefusedBeforeLogin(channel);
-        this.publishEphemeral({
-          type: 'join-error',
-          target: channel,
-          text: joinMsg,
-          reason,
-        });
-        return;
+      // The raw tokens again, for the same reason (#1320): the options bag
+      // is never emptied between sockets, so a SAFERATE read there would be
+      // the last server's as much as this one's.
+      this.noteSafeRate(msg?.params ?? []);
+    }
+    const burstLine = event.line.replace(/[\r\n]+$/, '');
+    if (rawCommand === '001') {
+      this.registrationLines = [burstLine];
+    } else if (
+      this.registrationLines.length > 0 &&
+      (rawCommand === '002' || rawCommand === '003' || rawCommand === '004' || rawCommand === '005')
+    ) {
+      // Servers repeat these: solanum sends its whole ISUPPORT again after
+      // every VERSION (show_isupport in m_version.c), and every attach would
+      // replay the pile. A line the burst already holds keeps its one place,
+      // moved to the end so the newest copy is the one that lands last — a
+      // token that went A → B → A is back at A for the client, where dropping
+      // the repeat would leave it at B.
+      const payload = burstPayload(burstLine);
+      const at = this.registrationLines.findIndex((l) => burstPayload(l) === payload);
+      if (at !== -1) this.registrationLines.splice(at, 1);
+      this.registrationLines.push(burstLine);
+    }
+    // Command-result errors (a failed kick / invite / mode / topic) name the
+    // channel they concern, so surface them in that buffer instead of leaving
+    // the user to find them in the server buffer (#434). Read off the raw
+    // params rather than the parsed 'irc error' event, which mis-maps some of
+    // these — see COMMAND_RESULT_ERRORS. Additive: the raw line still goes to
+    // the server buffer below, the same way a join rejection does.
+    //
+    // channelState answers both questions at once — are we in it, and what do
+    // we call it — through ONE equivalence relation. Asking isChannelJoined
+    // and then letting publish() canonicalize would use two: membership folds
+    // through the server's CASEMAPPING, publish()'s canonicalizer is a plain
+    // toLowerCase. On an rfc1459 network (where [ \ ] ^ fold to { | } ~) a 482
+    // naming #news{dev} while we're joined as #news[dev] would pass the
+    // membership test and then publish a target no buffer is keyed by.
+    //
+    // One answering a query a bouncer client sent (`MODE #chan e`) is its own.
+    const cmdError = commandResultError(rawCommand, msg?.params ?? []);
+    const cmdErrorChannel = cmdError ? this.channelState(cmdError.channel) : undefined;
+    if (cmdError && cmdErrorChannel && this.replyForUser()) {
+      this.publish({
+        type: 'error',
+        target: cmdErrorChannel.name,
+        text: cmdError.text,
+        raw: { command: rawCommand, params: msg?.params ?? [] },
+      });
+    }
+    // The topic the user asked for (/topic), for a channel we're in: said
+    // in that channel (for the bare form, where they asked; irssi prints
+    // `/topic #other` in #other too) as a status line that is not history
+    // (#1270). Only theirs: the 332/333 a JOIN volunteers is
+    // `unasked` and only moves the topic bar. Additive like the errors
+    // above; the server's own line still goes to the server buffer.
+    if (this.replyOwner === 'user') {
+      const topicReply = topicReplyLine(rawCommand, msg?.params ?? [], (at) =>
+        wallClockStamp(at, effectiveSetting(this.network.user_id, 'system.timezone')),
+      );
+      const topicChannel = topicReply ? this.channelState(topicReply.channel) : undefined;
+      if (topicReply && topicChannel) {
+        this.publishEphemeral({ type: 'motd', target: topicChannel.name, text: topicReply.text });
       }
-      // Nothing above placed it, so the server buffer has its only copy.
-      this.sayWhereAsked();
-    });
-
-    // ERR_ERRONEUSNICKNAME for a /nick, once registered: the server refused
-    // the nick itself. Said like the one above, and where it was typed (#816).
-    // Before registration this changes nothing.
-    on('nick invalid', (event: Record<string, unknown>) => {
-      if (this.preRegistered) return;
+    }
+    // The same for a ban, exception, invite-exception or quiet list the
+    // user asked for (`/mode #chan +b`, #315): each entry in the channel,
+    // with who set it and when, where the server buffer has the raw line.
+    // An empty list is said too, since its only line is the end. Empty is
+    // the router's word for it: an end that follows a refusal (a non-op's
+    // 482, then the 349 some servers still send) is the user's line too,
+    // and is not a list with nothing in it.
+    if (this.replyOwner === 'user') {
+      const listReply = modeListReplyLine(rawCommand, msg?.params ?? [], (at) =>
+        wallClockStamp(at, cachedSetting(this.network.user_id, 'system.timezone')),
+      );
+      const listChannel = listReply ? this.channelState(listReply.channel) : undefined;
+      if (listReply && listChannel && (!listReply.end || this.replies.endedEmpty)) {
+        this.publishEphemeral({ type: 'motd', target: listChannel.name, text: listReply.text });
+      }
+    }
+    // A reply to the restore step in flight is what releases the next
+    // channel's requests. Before the denylist: 366 is exactly the kind of
+    // line the server buffer never shows. Only the restore's own: a bouncer
+    // client's NAMES for the same channel mustn't move the step on.
+    if (this.replyOwner === 'lurker') this.noteRestoreReply(rawCommand, msg?.params?.[1]);
+    // The server buffer is the user's. A reply to Lurker's own query (the
+    // MODE it sends on a join) or to a bouncer client's isn't history (#931).
+    if (!this.replyForUser()) {
+      // The restore's own replies still retire their channel's quiet mark, so
+      // the user's own /topic or /mode a moment later renders.
+      if (this.replyOwner === 'lurker' && RESTORE_QUIET_NUMERICS.has(rawCommand)) {
+        this.isRestoreQuiet(rawCommand, rawCommand === '221' ? '*' : msg?.params?.[1]);
+      }
+      return;
+    }
+    // RPL_AWAY for a message sent to someone away: one per message, and the
+    // DM already shows that they are away and why (the 'away' handler keeps
+    // the message). Only for a peer whose presence is kept: the 301 a /ctcp
+    // or an INVITE draws from anyone else has nowhere else to be read.
+    if (rawCommand === '301' && this.replyOwner !== 'user' && this.eligiblePeer(msg?.params?.[1])) {
+      return;
+    }
+    // A WHOIS the profile asked for (`profile` on the WS `raw` command) is
+    // the profile's, not the server buffer's: the whois_result carries all
+    // of it. What irc-framework has no field for is kept as text and rides
+    // that event as `other`, so no line a server adds is lost. Not what the
+    // server buffer never showed (a WHOIS's metadata, 760). An error (401,
+    // 402) is still said. Any other WHOIS prints as it always has: an MCP
+    // caller reads it here, and a typed `/quote WHOIS` opens no profile.
+    // The 402 or 263 that refused its `WHOIS nick nick` is not said: the
+    // plain form asked in its place answers for it (see raw()).
+    if (this.lineWhoisFallback) return;
+    if (
+      this.replyOwner === 'user' &&
+      isProfileWhoisTag(this.replies.lineTag) &&
+      (!isErrorNumeric(rawCommand) || WHOIS_MODELLED_NUMERICS.has(rawCommand))
+    ) {
+      if (
+        !whoisLineModelled(rawCommand, msg?.params ?? []) &&
+        !isServerBufferDeniedNumeric(rawCommand)
+      ) {
+        this.noteWhoisOther(msg?.params ?? []);
+      }
+      this.noteWhoisRaw(msg?.params?.[1], event.line);
+      return;
+    }
+    // NAMES replies are denied because a joined channel's nicklist is where
+    // they show. One for a channel we are not in has no nicklist to land in
+    // (see 'userlist'), so it renders verbatim like any other numeric.
+    const namesChannel =
+      rawCommand === '353' ? msg?.params?.[2] : rawCommand === '366' ? msg?.params?.[1] : null;
+    const namesElsewhere = typeof namesChannel === 'string' && !this.isChannelJoined(namesChannel);
+    // The accept list (#206) as one line. solanum packs every nick into one
+    // 281 and InspIRCd sends a 281 per nick, so collect them to the end.
+    // Only where the network has caller ID: ircu's 281 and 282 are G-line
+    // and jupe replies, and those stay verbatim.
+    const callerId = !!this.client.network?.supports('CALLERID');
+    if (rawCommand === '281' && callerId) {
+      for (const param of (msg?.params ?? []).slice(1)) {
+        this.acceptListNicks.push(...String(param).split(' ').filter(Boolean));
+      }
+      return;
+    }
+    // A friend we accepted ourselves who was on the list already: a re-attached
+    // socket keeps its list. They're let through, which is all we wanted.
+    // Not ours, then, so removing the friend mustn't take it back.
+    if (rawCommand === '457' && callerId) {
+      const key = foldTargetFor(this.network.id, String(msg?.params?.[1] ?? ''));
+      if (this.acceptedFriends.delete(key)) return;
+    }
+    if (rawCommand === '456' && callerId) this.acceptListFull = true;
+    if (rawCommand === '282' && callerId) {
+      const nicks = this.acceptListNicks;
+      this.acceptListNicks = [];
       this.publish({
         type: 'notice',
         target: this.serverTarget(),
         nick: 'lurker',
         notable: false, // #470: status line — not counted as unread (see MessageInput.notable)
-        text: nickRefusalText('432', String(event?.nick ?? ''), String(event?.reason ?? '')),
+        text: nicks.length ? `Accept list: ${nicks.join(', ')}` : 'Your accept list is empty.',
       });
-      this.sayWhereAsked();
-    });
+      return;
+    }
+    // A /nick the server refused, once registered: the 'nick in use' and
+    // 'nick invalid' handlers say it, and where it was typed too (#816).
+    if ((rawCommand === '432' || rawCommand === '433') && !this.preRegistered) {
+      const refused = String(msg?.params?.[1] ?? '');
+      this.nickAsked.delete(foldTargetFor(this.network.id, refused));
+      const why = String(msg?.params?.[msg.params.length - 1] ?? '');
+      this.lineServerError = {
+        command: rawCommand,
+        params: msg?.params ?? [],
+        text: nickRefusalText(rawCommand, refused, why),
+      };
+    }
+    if (isServerBufferDeniedNumeric(rawCommand) && !namesElsewhere) return;
+    if (
+      RESTORE_QUIET_NUMERICS.has(rawCommand) &&
+      this.isRestoreQuiet(rawCommand, rawCommand === '221' ? '*' : msg?.params?.[1])
+    ) {
+      return;
+    }
+    // The topic a JOIN volunteers, for a channel we're in: the topic bar is
+    // where it shows, as the nicklist is for the NAMES beside it. One the
+    // user asked for (/topic) keeps its line here.
+    if (
+      (rawCommand === '332' || rawCommand === '333') &&
+      this.replyOwner === 'unasked' &&
+      this.isChannelJoined(String(msg?.params?.[1] ?? ''))
+    ) {
+      return;
+    }
+    // formatUnknownNumeric only renders 3-digit numerics (it strips the
+    // leading recipient-nick param), so PRIVMSG/JOIN/NOTICE/etc. naturally
+    // fall through and never pollute the server buffer.
+    const text = formatUnknownNumeric(msg);
+    if (!text) return;
+    this.publish({ type: 'motd', target: this.serverTarget(), text });
+    // An error this line is the only word of, so far: the handlers that run
+    // next either place it (a channel, a DM, a toast) or leave it for
+    // sayWhereAsked.
+    if (isErrorNumeric(rawCommand) && !(cmdError && cmdErrorChannel)) {
+      this.lineServerError = { command: rawCommand, params: msg?.params ?? [], text };
+    }
+  }
 
-    // WALLOPS (#1437): a line to everyone with user mode +w, from an oper or a
-    // server. It has no target, so it is the server buffer's, as in every
-    // client that shows it; a notice there, so the search finds it. An ignored
-    // sender's is dropped: the server buffer is past the ignore list.
-    on('wallops', (event: Record<string, unknown>) => {
-      const text = typeof event?.message === 'string' ? event.message : '';
-      if (!text) return;
-      const from = typeof event.nick === 'string' && event.nick ? event.nick : '';
-      if (from && this.noticeSenderIgnored(from, event, text)) return;
-      const tags = event.tags as Record<string, string> | undefined;
+  // Special-case routing for two overloaded rejection numerics. The generic
+  // display of unmodeled numerics now happens on the 'raw' handler above
+  // (#342) — this handler only intercepts cases that belong on a channel/DM
+  // surface instead of (or in addition to) the server buffer.
+  private onUnknownCommand(cmd: { command?: string; params?: string[] }): void {
+    const command = (cmd?.command || '').toString();
+    const params = Array.isArray(cmd?.params) ? (cmd.params as string[]) : [];
+    // Handled on the raw line (onRedactLine): nothing below applies to it.
+    if (command === 'REDACT') return;
+    // CHATHISTORY TARGETS lines and a FAIL CHATHISTORY are read raw too
+    // (onChathistoryLine); neither is news for the server buffer.
+    if (command === 'CHATHISTORY') return;
+    if (command === 'FAIL' && (params[0] ?? '').toUpperCase() === 'CHATHISTORY') return;
+    // These numerics arrive as [nick, <target>, reason] — usually a channel,
+    // but see the nick case below.
+    const channel = typeof params[1] === 'string' ? params[1] : '';
+    const reason = params[params.length - 1] || null;
+    // The join rejections irc-framework doesn't model arrive here rather than
+    // on 'irc error' — 476 and 477 have no entry in its generics, and neither
+    // does 403, which answers a JOIN without having a toast of its own. Same
+    // rule as there: a rejection ends the JOIN, so the mark goes, and only a
+    // numeric that can answer a JOIN clears it.
+    if (
+      channel &&
+      isChannelTarget(channel) &&
+      (joinRejectionMessage(command) || command === '403')
+    ) {
+      this.pendingJoins.delete(foldTargetFor(this.network.id, channel));
+    }
+    // Caller ID (#206): a DM the recipient's own user mode refused — +g/+G
+    // (716), +R (486), or our own +g with a full accept list (494). The ircd
+    // discards the message and, under echo-message, never echoes it, so
+    // without this the only trace was a raw line in the server buffer.
+    // Same path as 531, which is the same failure by another number.
+    // Three params at least, a target and the reason: an ircd whose 486
+    // names nobody would otherwise have its sentence taken for a nick.
+    if (channel && !isChannelTarget(channel) && params.length >= 3) {
+      const refusal = dmRefusalReason(command, channel, reason);
+      if (refusal !== undefined) {
+        this.handleSendRejection(channel, refusal, { command, params });
+        return;
+      }
+      // RPL_TARGNOTIFY follows a 716 when the recipient was told. Only for a
+      // message the user just said: a 716 drawn by a typing TAGMSG or a
+      // /ctcp draws this too, and must not put a line in the DM.
+      if (command === '717') {
+        if (this.recentConversationalSend(channel)) {
+          this.publish({
+            type: 'motd',
+            target: channel,
+            text: `${channel} was told you tried to message them.`,
+          });
+        }
+        return;
+      }
+    }
+    // RPL_UMODEGMSG: someone tried to message us, and our +g discarded it.
+    // A toast offers to accept them, and the system buffer keeps the record,
+    // as an invite does. The ircd sends one a minute at most, from anyone.
+    if (command === '718') {
+      const caller = parseCallerIdNotice(params);
+      if (caller) this.surfaceBlockedCaller(caller.nick, caller.userhost);
+      return;
+    }
+    // ERR_NEEDREGGEDNICK (477) to a channel we're already in is a speak
+    // rejection, not a join failure — surface it inline in that channel so
+    // the user sees why their message didn't land, instead of a misleading
+    // "Couldn't join" toast (#283). publish() canonicalizes the channel case.
+    if (channel && isOverloadedSpeakRejection(command, this.isChannelJoined(channel))) {
+      this.handleSendRejection(channel, reason, { command, params });
+      return;
+    }
+    // ⚠ 477 has a THIRD meaning, found by QA against ergo 2.18 (#821): a DM
+    // refused because the recipient takes messages only from registered users
+    // (+R) answers 477 naming the NICK, where 531 might be expected. Nothing
+    // can be joined that isn't a channel, so a 477 whose target is a nick
+    // cannot be a join failure at all — it is a send rejection, and routing it
+    // as one is what puts it in the DM (or, for a /ctcp, back in the buffer the
+    // command came from) instead of raising "This channel requires a registered
+    // nickname" as a join toast against a person.
+    if (channel && !isChannelTarget(channel) && joinRejectionMessage(command)) {
+      this.handleSendRejection(channel, reason, { command, params });
+      return;
+    }
+    // Channel-join rejections irc-framework doesn't model (476/477) arrive
+    // here too. Route them to the channel as an ephemeral toast so the failure
+    // surfaces where the user tried to join, not buried in the server buffer
+    // (#260). The client never opened the buffer (it waits for channel-joined),
+    // so this is toast-only — the raw line is still logged to the server buffer
+    // by the 'raw' handler, which is the additive authentic record.
+    // Gated on the target really being a channel: a join rejection names one by
+    // definition, and the branch above has already claimed the nick-targeted
+    // 477. Without the gate this is what aimed a "couldn't join" toast at a DM.
+    const joinMsg = joinRejectionMessage(command);
+    if (joinMsg && channel && isChannelTarget(channel)) {
+      // Refused for want of a registered nick, perhaps before NickServ has
+      // answered our IDENTIFY: tried again once it has (#917).
+      if (command === '477') this.noteJoinRefusedBeforeLogin(channel);
+      this.publishEphemeral({
+        type: 'join-error',
+        target: channel,
+        text: joinMsg,
+        reason,
+      });
+      return;
+    }
+    // Nothing above placed it, so the server buffer has its only copy.
+    this.sayWhereAsked();
+  }
+
+  // ERR_ERRONEUSNICKNAME for a /nick, once registered: the server refused
+  // the nick itself. Said like the one above, and where it was typed (#816).
+  // Before registration this changes nothing.
+  private onNickInvalid(event: Record<string, unknown>): void {
+    if (this.preRegistered) return;
+    this.publish({
+      type: 'notice',
+      target: this.serverTarget(),
+      nick: 'lurker',
+      notable: false, // #470: status line — not counted as unread (see MessageInput.notable)
+      text: nickRefusalText('432', String(event?.nick ?? ''), String(event?.reason ?? '')),
+    });
+    this.sayWhereAsked();
+  }
+
+  // WALLOPS (#1437): a line to everyone with user mode +w, from an oper or a
+  // server. It has no target, so it is the server buffer's, as in every
+  // client that shows it; a notice there, so the search finds it. An ignored
+  // sender's is dropped: the server buffer is past the ignore list.
+  private onWallops(event: Record<string, unknown>): void {
+    const text = typeof event?.message === 'string' ? event.message : '';
+    if (!text) return;
+    const from = typeof event.nick === 'string' && event.nick ? event.nick : '';
+    if (from && this.noticeSenderIgnored(from, event, text)) return;
+    const tags = event.tags as Record<string, string> | undefined;
+    this.publish({
+      type: 'notice',
+      target: this.serverTarget(),
+      nick: from || (event.hostname as string) || 'server',
+      text: `[WALLOPS] ${text}`,
+      // Our own, relayed back to us, is not news.
+      ...(this.isSelfNick(from) ? { notable: false } : {}),
+      userhost: buildUserhost(event),
+      time: tags?.time || undefined,
+    });
+  }
+
+  // RPL_LOGGEDIN (900): the user identified to services mid-session (NickServ
+  // or SASL). That's exactly what +R/+M channels were waiting on, so drop the
+  // unsendable set and let the next message re-probe — typing resumes too (#283).
+  private onLoggedin(event: Record<string, unknown>): void {
+    this.loginConfirmed(typeof event?.account === 'string' ? event.account : '');
+  }
+
+  // SASL authentication failed (ERR_SASLFAIL 904 / 905, or a mechanism/account
+  // problem). The stored credentials won't start working on their own, and a
+  // network that requires SASL then drops the connection — so classify this as
+  // terminal (unless it's a clean abort). The flag is CONSUMED at 'close':
+  // whether it actually causes a disconnect is up to the server, but if the
+  // socket does die we must not reconnect-loop into the same rejection (which
+  // on a server that requires auth is a fast failed-login hammer). We don't
+  // publish here — the server's own error/ERROR line surfaces the cause.
+  private onCapNak(event: Record<string, unknown>): void {
+    const caps = (event?.capabilities as Record<string, unknown> | undefined) || {};
+    for (const name of Object.keys(caps)) this.capsRefused.add(name);
+  }
+
+  // Reacting needs message-tags and echo-message, and cap-notify can grant or
+  // withdraw either mid-session (irc-framework has already updated its
+  // enabled set when these fire). A no-op until the burst has ended.
+  private onCapAck(event: Record<string, unknown>): void {
+    this.publishReactSupportIfChanged();
+    // The cap landing mid-session: a held socket a newer app REQd it on
+    // (#888), or a CAP NEW. Registration already passed, so SUB now.
+    const caps = (event?.capabilities as Record<string, unknown> | undefined) || {};
+    if (METADATA_CAP in caps && this.sawRegistered) {
+      this.subscribeMetadata();
+      this.startOwnMetadataReconcile();
+    }
+    // The cap landing after a restore's `live` (a held socket from before
+    // 2.7.0 took it on the restore's REQ): a hole the engine reported
+    // waited for exactly this.
+    if ('draft/chathistory' in caps && !this.catchingUp) this.fillBacklogGap();
+  }
+
+  private onSaslFailed(event: Record<string, unknown>): void {
+    const reason = (event?.reason as string | undefined) || undefined;
+    if (isTerminalSaslFailure(reason)) {
+      // PENDING, not terminal on sight (#617). On a network where SASL is
+      // optional the server does not drop us for a failed auth, so the flag
+      // used to sit there until 'registered' cleared it — and if registration
+      // then stalled and the socket timed out FIRST, that unrelated transient
+      // drop inherited the flag and killed auto-reconnect permanently.
+      // Promoted to terminal at 'close' once the streak runs out; see
+      // maybePromoteSaslFailure.
+      this.saslFailureStreak += 1;
+      // Which credential to go and look at depends on which one was offered:
+      // under EXTERNAL there is no password to check, and the fix is at
+      // NickServ, where the fingerprint has to be registered before the
+      // network will recognise it. (#459)
+      const usingCert = !!this.network.client_cert && !this.network.sasl_password;
+      // Deliberately not "register it while connected": on a network that
+      // REQUIRES SASL this rejection is what stops you connecting, so that
+      // advice is a closed loop. Name the way out of it too.
+      const advice = usingCert
+        ? " — this network doesn't recognise your client certificate. Register its fingerprint with NickServ (CERT ADD); if that means getting in first, remove the certificate here"
+        : " — check the network's account credentials";
+      this.pendingSaslFailure = `SASL authentication failed${
+        reason && reason !== 'fail' ? ` (${reason})` : ''
+      }${advice}`;
+    }
+  }
+
+  private onRegistered(event: Record<string, unknown>): void {
+    const c = this.client;
+    // First, before anything here writes: the queue reads it (sawRegistered).
+    this.sawRegistered = true;
+    this.replayMaxId = this.quietly(() => maxMessageId(), null);
+    this.userModes.clear();
+    this.lagMs = null;
+    this.selfUser = null;
+    this.selfHost = null;
+    this.publishLineBudgetIfChanged();
+    // A full, registered connection is the only signal that the network is
+    // genuinely reachable again — reset the backoff so a later drop starts a
+    // fresh, fast retry ladder instead of inheriting a long prior interval.
+    this.reconnectAttempt = 0;
+    // Clear any terminal classification too: if a SASL failure or a ban-looking
+    // error was flagged but we registered anyway (e.g. the server didn't drop
+    // us for it), it clearly wasn't fatal — a later transient drop must still
+    // auto-reconnect rather than inherit a stale give-up flag.
+    this.terminalDisconnect = null;
+    this.pendingSaslFailure = null;
+    this.pendingServerBan = null;
+    // Registering is the proof the credentials aren't fatal here (the network's
+    // SASL is optional, or they started working) — so the streak starts over.
+    this.saslFailureStreak = 0;
+    // Fresh registration means a new socket — forget per-connection send
+    // state so speak permission is re-probed and stale attribution can't leak
+    // across the reconnect (#283).
+    this.resetSendState();
+    // From here on, 'nick in use' is the user's /nick attempt — not us racing
+    // to register. Freeze the fallback ladder.
+    this.preRegistered = false;
+    // irc-framework's command-handler fires its 'all' proxy (which routes
+    // events to us via the client) BEFORE its own specific-event listener
+    // that updates `c.user.nick` to the registered nick. So at this moment
+    // `c.user.nick` is still the configured primary — useless for detecting
+    // fallback. Take the confirmed nick straight from the RPL_WELCOME payload.
+    const registeredNick = (event?.nick as string | undefined) || c.user.nick;
+    // Record the live nick BEFORE setState below — that publish triggers a
+    // synchronous snapshot (wsHub re-snapshots on 'connected'), and snapshot()
+    // must report the registered nick, not the stale c.user.nick (#362).
+    this.currentNick = registeredNick;
+    const fallbackUsed = this.nickAttempt > 0 && registeredNick !== this.network.nick;
+    this.startLagPinger();
+    // Hydrate the DM-peer tracking set from open DM buffer rows. Closed DMs
+    // explicitly opted out, so we don't track them until the user reopens.
+    // Filtering here (not later) means we never write peer_presence_state
+    // rows for closed buffers in the first place.
+    this.trackedPeers.clear();
+    try {
+      for (const buf of listOpenDms(this.network.id)) {
+        // A notice-only buffer (NickServ/ChanServ, #439) is not a real DM —
+        // don't seed it into MONITOR or it consumes presence slots and shows
+        // a bogus presence dot for a service. Seed actual conversations AND
+        // empty just-opened DMs (same intent test as probePresence), so a
+        // reconnect doesn't strand a fresh query's presence dot.
+        if (
+          !hasConversationForTarget(this.network.id, buf.target) &&
+          hasMessageForTarget(this.network.id, buf.target)
+        ) {
+          continue;
+        }
+        // ⚠⚠ Belt to kindForTarget's braces. This loop reads listOpenDms —
+        // raw SQL on `kind = 'dm'` — so it never passes through a shape
+        // predicate, and it runs on EVERY reconnect with no user action. A
+        // `=nick` row minted before the 'dcc' kind existed would still be
+        // 'dm' here and would seed `MONITOR + =nick` upstream.
+        if (isDccChatTarget(buf.target)) continue;
+        this.addPeerReason(buf.target.toLowerCase(), 'dm');
+      }
+      this.sweepUntrackedPresenceRows();
+    } catch (e) {
+      console.warn('[presence] hydrate failed:', (e as Error)?.message || e);
+    }
+    // On a restore the 001 being replayed carries the nick the socket
+    // REGISTERED with, which the NICK line right behind it may change; the
+    // engine hook already logged "Re-attached … as <live nick>", so this
+    // transition goes to clients only.
+    this.setState('connected', { nick: registeredNick }, { log: !this.restoring });
+    // IRCv3 metadata (#607): say which keys we want. On a restore too — a
+    // repeated SUB is the sync (see subscribeMetadata).
+    this.subscribeMetadata();
+    // Then our own saved profile (#1189), set again on a fresh registration
+    // only: a re-attached socket kept what it was told, and every change
+    // since went out on it live. It's still LISTed, to know what it holds.
+    this.startOwnMetadataReconcile(!this.restoring);
+    // Defer the MONITOR + handshake until ISUPPORT tells us the server
+    // supports it (same pattern the nick-regain watch uses). 005 always
+    // follows 001, so the 'server options' handler trips shortly after.
+    // Without MONITOR there is no presence tracking on this network —
+    // by design, no WHOIS fallback.
+    this.pendingMonitorSeed = true;
+    if (fallbackUsed) {
       this.publish({
         type: 'notice',
         target: this.serverTarget(),
-        nick: from || (event.hostname as string) || 'server',
-        text: `[WALLOPS] ${text}`,
-        // Our own, relayed back to us, is not news.
-        ...(this.isSelfNick(from) ? { notable: false } : {}),
-        userhost: buildUserhost(event),
-        time: tags?.time || undefined,
+        nick: 'lurker',
+        notable: false, // #470: status line — not counted as unread (see MessageInput.notable)
+        text: `Connected as ${registeredNick} (configured nick ${this.network.nick} was unavailable).`,
       });
-    });
-
-    // RPL_LOGGEDIN (900): the user identified to services mid-session (NickServ
-    // or SASL). That's exactly what +R/+M channels were waiting on, so drop the
-    // unsendable set and let the next message re-probe — typing resumes too (#283).
-    on('loggedin', (event: Record<string, unknown>) => {
-      this.loginConfirmed(typeof event?.account === 'string' ? event.account : '');
-    });
-
-    // SASL authentication failed (ERR_SASLFAIL 904 / 905, or a mechanism/account
-    // problem). The stored credentials won't start working on their own, and a
-    // network that requires SASL then drops the connection — so classify this as
-    // terminal (unless it's a clean abort). The flag is CONSUMED at 'close':
-    // whether it actually causes a disconnect is up to the server, but if the
-    // socket does die we must not reconnect-loop into the same rejection (which
-    // on a server that requires auth is a fast failed-login hammer). We don't
-    // publish here — the server's own error/ERROR line surfaces the cause.
-    on('cap nak', (event: Record<string, unknown>) => {
-      const caps = (event?.capabilities as Record<string, unknown> | undefined) || {};
-      for (const name of Object.keys(caps)) this.capsRefused.add(name);
-    });
-
-    // Reacting needs message-tags and echo-message, and cap-notify can grant or
-    // withdraw either mid-session (irc-framework has already updated its
-    // enabled set when these fire). A no-op until the burst has ended.
-    on('cap ack', (event: Record<string, unknown>) => {
-      this.publishReactSupportIfChanged();
-      // The cap landing mid-session: a held socket a newer app REQd it on
-      // (#888), or a CAP NEW. Registration already passed, so SUB now.
-      const caps = (event?.capabilities as Record<string, unknown> | undefined) || {};
-      if (METADATA_CAP in caps && this.sawRegistered) {
-        this.subscribeMetadata();
-        this.startOwnMetadataReconcile();
-      }
-      // The cap landing after a restore's `live` (a held socket from before
-      // 2.7.0 took it on the restore's REQ): a hole the engine reported
-      // waited for exactly this.
-      if ('draft/chathistory' in caps && !this.catchingUp) this.fillBacklogGap();
-    });
-    on('cap del', () => this.publishReactSupportIfChanged());
-
-    on('sasl failed', (event: Record<string, unknown>) => {
-      const reason = (event?.reason as string | undefined) || undefined;
-      if (isTerminalSaslFailure(reason)) {
-        // PENDING, not terminal on sight (#617). On a network where SASL is
-        // optional the server does not drop us for a failed auth, so the flag
-        // used to sit there until 'registered' cleared it — and if registration
-        // then stalled and the socket timed out FIRST, that unrelated transient
-        // drop inherited the flag and killed auto-reconnect permanently.
-        // Promoted to terminal at 'close' once the streak runs out; see
-        // maybePromoteSaslFailure.
-        this.saslFailureStreak += 1;
-        // Which credential to go and look at depends on which one was offered:
-        // under EXTERNAL there is no password to check, and the fix is at
-        // NickServ, where the fingerprint has to be registered before the
-        // network will recognise it. (#459)
-        const usingCert = !!this.network.client_cert && !this.network.sasl_password;
-        // Deliberately not "register it while connected": on a network that
-        // REQUIRES SASL this rejection is what stops you connecting, so that
-        // advice is a closed loop. Name the way out of it too.
-        const advice = usingCert
-          ? " — this network doesn't recognise your client certificate. Register its fingerprint with NickServ (CERT ADD); if that means getting in first, remove the certificate here"
-          : " — check the network's account credentials";
-        this.pendingSaslFailure = `SASL authentication failed${
-          reason && reason !== 'fail' ? ` (${reason})` : ''
-        }${advice}`;
-      }
-    });
-
-    on('registered', (event: Record<string, unknown>) => {
-      // First, before anything here writes: the queue reads it (sawRegistered).
-      this.sawRegistered = true;
-      this.replayMaxId = this.quietly(() => maxMessageId(), null);
-      this.userModes.clear();
-      this.lagMs = null;
-      this.selfUser = null;
-      this.selfHost = null;
-      this.publishLineBudgetIfChanged();
-      // A full, registered connection is the only signal that the network is
-      // genuinely reachable again — reset the backoff so a later drop starts a
-      // fresh, fast retry ladder instead of inheriting a long prior interval.
-      this.reconnectAttempt = 0;
-      // Clear any terminal classification too: if a SASL failure or a ban-looking
-      // error was flagged but we registered anyway (e.g. the server didn't drop
-      // us for it), it clearly wasn't fatal — a later transient drop must still
-      // auto-reconnect rather than inherit a stale give-up flag.
-      this.terminalDisconnect = null;
-      this.pendingSaslFailure = null;
-      this.pendingServerBan = null;
-      // Registering is the proof the credentials aren't fatal here (the network's
-      // SASL is optional, or they started working) — so the streak starts over.
-      this.saslFailureStreak = 0;
-      // Fresh registration means a new socket — forget per-connection send
-      // state so speak permission is re-probed and stale attribution can't leak
-      // across the reconnect (#283).
-      this.resetSendState();
-      // From here on, 'nick in use' is the user's /nick attempt — not us racing
-      // to register. Freeze the fallback ladder.
-      this.preRegistered = false;
-      // irc-framework's command-handler fires its 'all' proxy (which routes
-      // events to us via the client) BEFORE its own specific-event listener
-      // that updates `c.user.nick` to the registered nick. So at this moment
-      // `c.user.nick` is still the configured primary — useless for detecting
-      // fallback. Take the confirmed nick straight from the RPL_WELCOME payload.
-      const registeredNick = (event?.nick as string | undefined) || c.user.nick;
-      // Record the live nick BEFORE setState below — that publish triggers a
-      // synchronous snapshot (wsHub re-snapshots on 'connected'), and snapshot()
-      // must report the registered nick, not the stale c.user.nick (#362).
-      this.currentNick = registeredNick;
-      const fallbackUsed = this.nickAttempt > 0 && registeredNick !== this.network.nick;
-      this.startLagPinger();
-      // Hydrate the DM-peer tracking set from open DM buffer rows. Closed DMs
-      // explicitly opted out, so we don't track them until the user reopens.
-      // Filtering here (not later) means we never write peer_presence_state
-      // rows for closed buffers in the first place.
-      this.trackedPeers.clear();
-      try {
-        for (const buf of listOpenDms(this.network.id)) {
-          // A notice-only buffer (NickServ/ChanServ, #439) is not a real DM —
-          // don't seed it into MONITOR or it consumes presence slots and shows
-          // a bogus presence dot for a service. Seed actual conversations AND
-          // empty just-opened DMs (same intent test as probePresence), so a
-          // reconnect doesn't strand a fresh query's presence dot.
-          if (
-            !hasConversationForTarget(this.network.id, buf.target) &&
-            hasMessageForTarget(this.network.id, buf.target)
-          ) {
-            continue;
-          }
-          // ⚠⚠ Belt to kindForTarget's braces. This loop reads listOpenDms —
-          // raw SQL on `kind = 'dm'` — so it never passes through a shape
-          // predicate, and it runs on EVERY reconnect with no user action. A
-          // `=nick` row minted before the 'dcc' kind existed would still be
-          // 'dm' here and would seed `MONITOR + =nick` upstream.
-          if (isDccChatTarget(buf.target)) continue;
-          this.addPeerReason(buf.target.toLowerCase(), 'dm');
-        }
-        this.sweepUntrackedPresenceRows();
-      } catch (e) {
-        console.warn('[presence] hydrate failed:', (e as Error)?.message || e);
-      }
-      // On a restore the 001 being replayed carries the nick the socket
-      // REGISTERED with, which the NICK line right behind it may change; the
-      // engine hook already logged "Re-attached … as <live nick>", so this
-      // transition goes to clients only.
-      this.setState('connected', { nick: registeredNick }, { log: !this.restoring });
-      // IRCv3 metadata (#607): say which keys we want. On a restore too — a
-      // repeated SUB is the sync (see subscribeMetadata).
-      this.subscribeMetadata();
-      // Then our own saved profile (#1189), set again on a fresh registration
-      // only: a re-attached socket kept what it was told, and every change
-      // since went out on it live. It's still LISTed, to know what it holds.
-      this.startOwnMetadataReconcile(!this.restoring);
       // Defer the MONITOR + handshake until ISUPPORT tells us the server
-      // supports it (same pattern the nick-regain watch uses). 005 always
-      // follows 001, so the 'server options' handler trips shortly after.
-      // Without MONITOR there is no presence tracking on this network —
-      // by design, no WHOIS fallback.
-      this.pendingMonitorSeed = true;
-      if (fallbackUsed) {
+      // supports it. 005 always follows 001, so the 'server options' handler
+      // below will trip soon.
+      this.regainNick = this.network.nick;
+      this.pendingRegainSetup = true;
+    }
+    // Summary line for CAP negotiation. irc-framework doesn't re-emit the
+    // CAP LS/REQ/ACK wire lines individually, but by the time 'registered'
+    // fires the negotiated set is final on network.cap.enabled.
+    try {
+      const enabled = (c.network?.cap?.enabled || []).toSorted();
+      if (enabled.length > 0) {
         this.publish({
-          type: 'notice',
+          type: 'motd',
           target: this.serverTarget(),
-          nick: 'lurker',
-          notable: false, // #470: status line — not counted as unread (see MessageInput.notable)
-          text: `Connected as ${registeredNick} (configured nick ${this.network.nick} was unavailable).`,
+          text: `Negotiated capabilities: ${enabled.join(' ')}`,
         });
-        // Defer the MONITOR + handshake until ISUPPORT tells us the server
-        // supports it. 005 always follows 001, so the 'server options' handler
-        // below will trip soon.
-        this.regainNick = this.network.nick;
-        this.pendingRegainSetup = true;
       }
-      // Summary line for CAP negotiation. irc-framework doesn't re-emit the
-      // CAP LS/REQ/ACK wire lines individually, but by the time 'registered'
-      // fires the negotiated set is final on network.cap.enabled.
+    } catch (_) {
+      /* ignore */
+    }
+    try {
+      highlightRulesService.upsertAutoNickRule(
+        this.network.user_id,
+        this.network.id,
+        registeredNick,
+      );
+    } catch (e) {
+      console.warn('[highlight] failed to upsert auto nick rule:', (e as Error)?.message || e);
+    }
+    // Re-assert /away on reconnect so the IRC server keeps showing us as
+    // away — both manual and auto-away. For auto, if a client returns soon
+    // after, the socket-reconnect path runs clearAway({autoSet:true}) and
+    // clears it cleanly; if not, staying away across an IRC blip is the
+    // correct behavior.
+    // Not on a restore: that socket has been told before, and whatever changed
+    // while the link was down goes out when the restore completes ('restored').
+    if (this.awayState.active && this.awayState.message && !this.restoring) {
+      this.sendAwayState();
+    }
+    // IRCCloud-style "commands to run on connect" — newline-delimited raw
+    // IRC lines fired after 001. `WAIT <seconds>` pauses before the next
+    // command (e.g. waiting for NickServ identify to take effect before
+    // joining +r channels). Re-runs on every reconnect by design.
+    // Not on a re-attach: the socket already ran them (NickServ is already
+    // satisfied, and a WAIT-delayed JOIN would join what we are in). The
+    // user modes go first, so a connect command can still override them.
+    if (!this.restoring) {
+      this.replayUserModes();
+      this.runConnectCommands();
+    }
+  }
+
+  private onClose(): void {
+    // Final safety net (clean disconnect/dispose may not always emit
+    // 'socket close'); unregisterIdent is idempotent.
+    unregisterIdent(this.identdId);
+    this.identdId = null;
+    this.userModes.clear();
+    // Every query went with the socket. A bouncer client still waiting on one
+    // is sent its end numeric.
+    this.replies.reset();
+    // Our link to the engine, not the socket: the walk waits for the
+    // re-attach. The socket: the walk went with it.
+    if (this.engineSocketAlive) this.chathistory.suspend();
+    else this.chathistory.reset();
+    this.pendingBackfill.clear();
+    this.batchedRedacts.clear();
+    this.replayBatches.clear();
+    this.multilineBatches.clear();
+    this.multilineBatchTags.clear();
+    this.whoisOther.clear();
+    this.whoisRaw.clear();
+    this.whoisFellBack.clear();
+    // Nobody is present now; the records stay as last known (#1246) and
+    // the next registration's SYNCs refresh those still there (#607).
+    this.markAllMetadataAbsent();
+    this.peerSyncs.clear();
+    this.metadataSweeps.clear();
+    for (const { timer } of this.metadataSyncTimers.values()) clearTimeout(timer);
+    this.metadataSyncTimers.clear();
+    this.ownServerMetadata.clear();
+    this.ownMetadataPending.clear();
+    this.ownMetadataSettled = false;
+    for (const timer of this.ownMetadataRetries.values()) if (timer) clearTimeout(timer);
+    this.ownMetadataRetries.clear();
+    this.ownMetadataEpoch++;
+    this.acceptListNicks = [];
+    this.batchedCtcpAnswerers.clear();
+    // Echo-correlation state is per-socket: no echo can arrive for a line
+    // sent on the dead socket.
+    this.lastAdoptedSelfMsgid = null;
+    // CTCP routing/limit state is per-socket: a stale outstanding entry would
+    // mis-route a same-type reply on the new socket, and a drained limiter
+    // would drop the new socket's first probes. Reset both (#263).
+    this.ctcpOutstanding.clear();
+    this.ctcpLimiter = new RateLimiter();
+    // The socket is gone, and what waited was meant for it: dropped, and
+    // each line's sender told. Unless the engine still holds the socket and
+    // only our link to it is gone (engineSocketAlive): then the lines wait
+    // for the re-attach, and a redial drops them (onEnginePhase 'dialing').
+    this.sawRegistered = false;
+    if (!this.engineSocketAlive) {
+      this.forgetLogin();
+      this.sendPacer.drop();
+      this.clearTyping();
+    }
+    this.stopLagPinger();
+    this.cancelPendingConnectCommands();
+    this.resetRestoreState();
+    this.lagMs = null;
+    // Next socket starts a fresh fallback ladder from the configured nick.
+    this.preRegistered = true;
+    this.nickAttempt = 0;
+    // Drop the regain watch — the new socket will re-evaluate from scratch
+    // after re-registering. (MONITOR state is server-side and dies with the
+    // connection, so no explicit `MONITOR -` is needed here.)
+    this.regainNick = null;
+    this.pendingRegainSetup = false;
+    // Same for the DM peer watches: server-side MONITOR list dies with
+    // the socket, so the next 'server options' will re-seed from scratch.
+    // The DB-backed peer_presence_state survives so reconnect can render
+    // "X went offline at <prior time>" markers without losing the anchor.
+    this.useMonitor = false;
+    this.monitorLimit = 0;
+    this.pendingMonitorSeed = false;
+    this.monitor.reset();
+    this.isupportComplete = false;
+    // The next socket's server says for itself whether it flood-kills. The
+    // same socket, held by the engine while only our link to it dropped,
+    // has said so already (noteSafeRate).
+    if (!this.engineSocketAlive) {
+      this.safeRateTokens.clear();
+      this.safeRateHeardLive = false;
+    }
+    // The next snapshot sends a null spec (clientModeSpec), so the burst's
+    // end must send a frame even if the network's spec hasn't changed.
+    this.publishedModeSpec = null;
+    this.publishedTagSupport = null;
+    this.publishedUserhostBytes = null;
+    this.rawMonitored.clear();
+    // Safety-net presence sweep. The primary one runs in 'socket close',
+    // which fires on every disconnect (including auto-reconnect blips), so it
+    // has almost always swept already by the time this terminal 'close'
+    // fires. This covers any clean-close path that somehow skipped it;
+    // markAllPeersOffline is idempotent and disposed-guarded, so the double
+    // call is a no-op.
+    if (this.engineSocketAlive) {
+      // The IRC socket is alive in the engine; only our side ended. Go
+      // straight back to CONNECT (the engine answers ATTACH if it still holds
+      // the socket, and dials if it doesn't — the normal handlers take either)
+      // unless this was a takeover, which is someone else's connection now.
+      this.engineSocketAlive = false;
+      this.reattachSoon();
+      return;
+    }
+    this.markAllPeersOffline();
+    this.setState('disconnected');
+    // Safety net, like the sweep above: 'socket close' has almost always
+    // forgotten the channels already, and a second call is a no-op.
+    this.forgetJoinedChannels();
+    // Decide, now that we know WHEN the socket died, whether a SASL rejection
+    // (#617) or a ban-classified ERROR (#651) earlier in this connection is
+    // what killed it.
+    this.maybePromoteSaslFailure();
+    this.maybePromoteServerBan();
+    // 'close' is now the single terminal socket-death event (irc-framework's
+    // auto_reconnect is disabled, so it no longer retries internally): decide
+    // here whether to schedule our own backoff retry. Runs after the state/
+    // presence cleanup above so a reconnect starts from a swept slate.
+    this.scheduleReconnectIfWarranted();
+  }
+
+  // ERR_NICKNAMEINUSE while we're still racing to register. Climb the
+  // fallback ladder (nick1, nick2, …, nick9) until the server accepts a
+  // NICK or we exhaust attempts. Post-registration hits are user-driven
+  // /nick attempts — surface a notice and leave the user in control.
+  private onNickInUse(event: Record<string, unknown>): void {
+    const requested = (event?.nick as string) || '';
+    if (!this.preRegistered) {
+      this.publish({
+        type: 'notice',
+        target: this.serverTarget(),
+        nick: 'lurker',
+        notable: false, // #470: status line — not counted as unread (see MessageInput.notable)
+        text: nickRefusalText('433', requested, ''),
+      });
+      this.sayWhereAsked();
+      return;
+    }
+    const next = computeFallbackNick(this.network.nick, this.nickAttempt);
+    this.nickAttempt += 1;
+    if (!next) {
+      this.publish({
+        type: 'error',
+        target: this.serverTarget(),
+        text: `Nick ${this.network.nick} and all numeric fallbacks are taken; giving up. Edit the network to pick a different nick.`,
+      });
       try {
-        const enabled = (c.network?.cap?.enabled || []).toSorted();
-        if (enabled.length > 0) {
-          this.publish({
-            type: 'motd',
-            target: this.serverTarget(),
-            text: `Negotiated capabilities: ${enabled.join(' ')}`,
-          });
+        this.client.quit('No available nickname');
+      } catch (_) {
+        /* ignore */
+      }
+      return;
+    }
+    try {
+      this.withPriority('high', () => this.client.changeNick(next));
+    } catch (_) {
+      /* ignore */
+    }
+  }
+
+  // ISUPPORT (numeric 005) — irc-framework re-emits this once per line as
+  // it accumulates options. We use it to defer MONITOR-dependent setup
+  // (nick-regain watch + DM-peer presence watch) until ISUPPORT confirms
+  // the server actually supports MONITOR. The token shows up as
+  // options.MONITOR === '100' (the per-connection watch limit). Without
+  // this guard we'd send `MONITOR +` blind and trigger 421 on older
+  // ircds, which our 'irc error' path surfaces to the user.
+  private onServerOptions(): void {
+    this.publishModeSpecIfChanged();
+    this.publishReactSupportIfChanged();
+    // A HOSTLEN changes the worst case while our own host is unknown.
+    this.publishLineBudgetIfChanged();
+    // 005 lines arrive in multiple bursts; this handler fires once per
+    // line as irc-framework accumulates options. The MONITOR token isn't
+    // necessarily in the first line, so only act when we transition
+    // from "MONITOR unknown" to "MONITOR confirmed supported". If
+    // MONITOR never appears, the deferred flags stay pending forever
+    // (harmless — they're just booleans, and trackDmPeer's per-add path
+    // also checks useMonitor before sending).
+    const opts = this.client.network?.options || {};
+    const limit = monitorLimitFromIsupport(opts.MONITOR);
+    if (limit === 0 || this.useMonitor) return;
+    this.useMonitor = true;
+    this.monitorLimit = limit;
+    if (!this.restoring) {
+      const cap = limit === Infinity ? 'no watch limit' : `watch limit ${limit}`;
+      this.logNet(`MONITOR (IRCv3 presence) supported, ${cap}`);
+    }
+    // The regain nick goes on the list with the seed (ownMonitorNicks).
+    this.pendingRegainSetup = false;
+    if (this.pendingMonitorSeed) {
+      this.pendingMonitorSeed = false;
+      const seedCount = this.monitoredNicks().length;
+      if (seedCount > 0) {
+        this.logNet(
+          `Seeding MONITOR with ${seedCount} nick${seedCount === 1 ? '' : 's'} (DM peers)`,
+        );
+      }
+    }
+    this.seedMonitorWatch();
+  }
+
+  // RPL_MONONLINE — peers in our MONITOR watch list that are currently
+  // online. Fires both on initial seed (server replies with the current
+  // state of each newly-added nick) and live when a watched peer
+  // connects. The regain handler doesn't react to online events, so
+  // there's no conflict to filter.
+  private onUsersOnline(event: Record<string, unknown>): void {
+    // irc-framework raises this for an ISON reply (303) as well as MONITOR's
+    // 730, with the same payload. ISON is a poll (/ison, or a bouncer client's
+    // notify list on a network without MONITOR) and nothing on such a network
+    // ever marks the peer offline again, so a tracked DM peer would read
+    // online long after they'd gone (#933). Presence is MONITOR's alone.
+    if (this.lineCommand === '303') return;
+    const nicks: string[] = Array.isArray(event?.nicks) ? (event.nicks as string[]) : [];
+    this.monitor.noteStatus(
+      nicks.filter((n) => typeof n === 'string'),
+      true,
+    );
+    // The list also holds bouncer clients' nicks; log only Lurker's own.
+    const own = nicks.filter((n) => this.isOwnMonitorNick(n));
+    if (own.length > 0) {
+      this.logNet(`Presence: ${own.join(', ')} online`);
+    }
+    for (const nick of nicks) {
+      if (typeof nick === 'string') this.markPeerEvent(nick, 'online');
+    }
+  }
+
+  // RPL_MONOFFLINE: a nick we're MONITORing has gone offline. Two
+  // consumers share this event:
+  //   1. Nick-regain — if the offline nick is the primary we're trying
+  //      to reclaim, race to grab it before someone else does.
+  //   2. DM peer presence — for any tracked DM peer that just went
+  //      offline, write the transition. The two consumers never conflict:
+  //      the regain target is never one of our own DM peers, and the
+  //      tracked-peer gate inside markPeerEvent filters out anything else.
+  private onUsersOffline(event: Record<string, unknown>): void {
+    const nicks: string[] = Array.isArray(event?.nicks) ? (event.nicks as string[]) : [];
+    this.monitor.noteStatus(
+      nicks.filter((n) => typeof n === 'string'),
+      false,
+    );
+    const own = nicks.filter((n) => this.isOwnMonitorNick(n));
+    if (own.length > 0) {
+      this.logNet(`Presence: ${own.join(', ')} offline`);
+    }
+    if (this.regainNick) {
+      const target = this.regainNick.toLowerCase();
+      if (nicks.some((n) => typeof n === 'string' && n.toLowerCase() === target)) {
+        try {
+          this.withPriority('high', () => this.client.changeNick(this.regainNick!));
+        } catch (_) {
+          /* ignore */
+        }
+      }
+    }
+    for (const nick of nicks) {
+      if (typeof nick === 'string') this.markPeerEvent(nick, 'offline');
+    }
+  }
+
+  private onPong(event: Record<string, unknown>): void {
+    const token = event?.message as string | undefined;
+    if (!token || token !== this.lagPendingToken) return;
+    this.lagMs = Math.max(0, Date.now() - this.lagPendingSentAt);
+    this.lagPendingToken = null;
+    this.lagPendingSentAt = 0;
+    this.publishLag();
+  }
+
+  // irc-framework's net transport stashes socket-level errors (DNS lookup
+  // failures, ECONNREFUSED, TLS handshake errors, etc.) in last_socket_error
+  // and hands them to the close handler instead of emitting 'error', so this
+  // is the only place we get to see why the connection actually died. Without
+  // surfacing it to the server buffer the user just sees a red dot and no
+  // log line.
+  private onSocketClose(err: Record<string, unknown>): void {
+    const engineCode = engineCloseCode(err);
+    if (
+      engineCode === ENGINE_CLOSE.LINK_LOST ||
+      engineCode === ENGINE_CLOSE.TAKEN_OVER ||
+      engineCode === ENGINE_CLOSE.DETACHED
+    ) {
+      // Not the IRC socket. Our link to the engine dropped (the socket is
+      // still held; 'close' re-attaches), a newer app process claimed the
+      // connection (it lives on, elsewhere), or we let go on purpose at
+      // shutdown (the next process picks it up). Nothing about the network
+      // changed: no presence sweep — which would fire a "came online" push
+      // for every favorited peer on the next attach — and no error row.
+      this.engineSocketAlive = true;
+      if (engineCode === ENGINE_CLOSE.TAKEN_OVER) {
+        this.intentionalDisconnect = true;
+        this.setState('disconnected');
+        this.logNet('Another Lurker process took over this connection', 'warn');
+        this.onTakenOver?.();
+      } else if (engineCode === ENGINE_CLOSE.DETACHED) {
+        this.setState('disconnected', {}, { log: DETACHED_LOG });
+      } else {
+        // `engineLink`: the IRC socket is up, only our link to it is gone, so
+        // a bouncer client hears nothing about it (services/bouncer.ts).
+        this.setState('reconnecting', { engineLink: true });
+      }
+      return;
+    }
+    const errorText =
+      err && (err.message || err.code)
+        ? formatSocketCloseErrorMessage(
+            err,
+            `${this.network.host}:${this.network.port}`,
+            this.network.trusted_certificates !== 0,
+          )
+        : null;
+    this.setState('disconnected', errorText ? { error: errorText } : {});
+    // The IRC socket itself is gone (the engine-link cases returned above),
+    // and the channels we were in went with it.
+    this.forgetJoinedChannels();
+    // Our socket to this network just dropped — from our vantage point every
+    // peer we track here is now unreachable, so mark them all offline. This is
+    // the fix for the "stuck online" gap on networks without MONITOR: if a
+    // peer quit while we were disconnected we never saw their QUIT, but our own
+    // disconnect is a discontinuity we DO observe, so we stop asserting a stale
+    // 'online'. 'socket close' is the hook because it fires first and carries
+    // the socket-level error. (Historically it also mattered that 'socket
+    // close' fired on auto-reconnect blips while 'close' was terminal; now that
+    // Lurker owns reconnect and irc-framework's auto_reconnect is off, BOTH
+    // fire on every drop — but 'socket close' remains the right sweep point.)
+    // On reconnect the peers we can still observe are re-lit (MONITOR re-seed +
+    // WHO-on-join); the rest stay honestly offline. No came-online suppression
+    // — a reconnect re-firing "came online" for peers still around is the honest
+    // signal, and toasts are already rate-limited.
+    this.markAllPeersOffline();
+    // The server's caller-ID accept list went with the socket (#1181).
+    this.resetAcceptState();
+    // Release this socket's identd mapping (a reconnect re-registers via the
+    // 'raw socket connected' handler above and gets a fresh handle).
+    unregisterIdent(this.identdId);
+    this.identdId = null;
+    if (errorText) {
+      this.publish({
+        type: 'error',
+        target: this.serverTarget(),
+        text: errorText,
+      });
+      // 'warn', like the Disconnected line: this fires on every dropped or
+      // refused socket, and the error row above already marks the server
+      // buffer unread. The system buffer only keeps the record (#1036). When
+      // reconnecting gives up, scheduleReconnectIfWarranted and
+      // stopReconnecting log at 'error' instead, as does a blocked connect.
+      this.logNet(errorText, 'warn');
+    }
+  }
+
+  // The 'reconnecting' state + notice are now emitted by our own controller
+  // (scheduleReconnectIfWarranted), not the library: irc-framework's
+  // auto_reconnect is disabled, so it never fires a 'reconnecting' event.
+  // On an attach the state still transitions (clients need the dot), but
+  // "Connecting…" in the system buffer would describe a connect that isn't
+  // happening; the manager already said "Attaching…" and the engine hook
+  // says "Re-attached" when it lands.
+  private onConnecting(): void {
+    // Re-attaching to a connection the engine still holds isn't the network
+    // connecting: the same flag, and the same silence for bouncer clients.
+    const held = this.engineHoldsUs();
+    this.setState('connecting', held ? { engineLink: true } : {}, { log: !held });
+  }
+
+  // Diagnostic: 'ping timeout' fires when nothing has come from the server
+  // for `ping_timeout` seconds (ircPingTiming) — then the connection QUITs
+  // (ending the socket with NO socket error, so the disconnect otherwise
+  // surfaces as a bare "Disconnected" with no cause) and our controller
+  // schedules the reconnect from 'close'. It lands here only after a probe
+  // PING went unanswered, so a stalled event loop doesn't (#1074,
+  // stallAwarePingTimeout.ts).
+  // Deliberately does NOT publish() a notice (which inserts a message row +
+  // fanOuts to every socket): a server-side outage trips this on every network
+  // on it at once, and a stall that outlasts its probe on every network the
+  // user has. logNet is a single lightweight systemLog line (visible in the
+  // app's system buffer), and console.warn lands in `docker logs` next to any
+  // [event-loop] stall line for correlation.
+  private onPingTimeout(): void {
+    const text = `Ping timeout — ${this.network.host} went silent and didn't answer a PING; reconnecting.`;
+    this.logNet(text, 'warn');
+    console.warn(`[irc] ping timeout on network ${this.network.id} (${this.network.host})`);
+  }
+
+  // Once the socket is up (after the TLS handshake), the ping timeout above
+  // owns the question of a silent server, so the socket's own idle timeout
+  // (ping_interval + ping_timeout, net.js) comes off. It was there to bound
+  // the dial and the handshake, and after them it only ever fires when the
+  // event loop stalled: the lag pinger writes every 30 s, and a write resets
+  // it. Like the ping timer, it fires after a stall before the lines waiting
+  // in the socket are read, and it closes without a probe (#1074).
+  private onSocketConnected(): void {
+    netSocketOf(this.client)?.setTimeout(0);
+  }
+
+  // Built-in identd: the moment the raw socket connects, register this
+  // connection's full 4-tuple (both addresses + both ports) → this user's ident
+  // so the identd server (services/identd.ts) can answer the IRC server's :113
+  // callback. Without it a multi-user gateway's users are indistinguishable
+  // (and unverified) behind one shared IP.
+  //
+  // This MUST run on 'raw socket connected' (the bare TCP connect, before any
+  // TLS handshake) and not 'socket connected' (which irc-framework emits from
+  // the transport's 'open'/'secureConnect' — i.e. AFTER the handshake). The
+  // IRC server fires its ident query the instant it accepts our TCP
+  // connection, concurrently with the TLS handshake, so a post-handshake
+  // registration races the callback: on TLS networks the query frequently
+  // arrives first and identd answers NO-USER. irc-framework hands us the
+  // underlying socket here for exactly this purpose (its own comment:
+  // "ideal to read socket pairs for identd"); localPort is already populated
+  // at TCP-connect time on both plaintext and TLS sockets.
+  private onRawSocketConnected(socket?: {
+    localAddress?: string;
+    localPort?: number;
+    remoteAddress?: string;
+    remotePort?: number;
+  }): void {
+    // Register whenever EITHER ident mode is active: the in-process identd
+    // answers :113 from this map, and the oidentd shared-daemon mode renders
+    // the same map to a config file. Skip only when neither is on.
+    if (!isIdentConfigured()) return;
+    // In engine mode the engine holds the socket and registered the ident
+    // when it dialed; this process serves no identd.
+    if (engineConfigured()) return;
+    // ⚠ Through a proxy, identd is unanswerable and the entry would be a
+    // lie (#303). The ircd sends its RFC 1413 query to the address it SEES,
+    // which is the proxy's — it never reaches us, and the 4-tuple here is
+    // ours-to-the-proxy, so it could not match the query even if it did.
+    // Registering anyway would leave a map entry that looks configured and
+    // answers nothing.
+    if (this.proxyConfig()) return;
+    // The full 4-tuple identifies the connection to the identd server; the
+    // ports alone are ambiguous (see identd.ts). Both addresses and ports
+    // are already populated at TCP connect.
+    const localPort = socket?.localPort;
+    const remotePort = socket?.remotePort;
+    if (!localPort || !remotePort) return;
+    // The ident comes from the ACCOUNT, not from this network's username or
+    // nick — those are the user's to retype at will, and an ident a user can
+    // choose can't attribute anything (#643). See shared/ident.ts.
+    const account = findUserById(this.network.user_id);
+    this.identdId = registerIdent({
+      localAddress: socket.localAddress || '',
+      localPort,
+      remoteAddress: socket.remoteAddress || '',
+      remotePort,
+      ident: (this.identdIdent = deriveIdent({
+        nodeMode: isNodeMode(),
+        accountUsername: account?.username || '',
+        accountIdent: account?.ident || null,
+      })),
+    });
+  }
+
+  // RPL_UMODEIS arrives when the server sends our current umode (e.g. on
+  // login or in response to /MODE <self>). irc-framework normalises it to
+  // 'user info' with the raw mode string ('+iwx').
+  private onUserInfo(event: Record<string, unknown>): void {
+    if (!this.isSelfNick(event.nick as string)) return;
+    this.userModes = new Set(((event.raw_modes as string) || '').replace(/^[+-]/, '').split(''));
+    this.publishUserModes();
+  }
+
+  // irc-framework fires 'user updated' for both CHGHOST (ident/host change)
+  // and SETNAME (realname change). The cloaked-vhost case after SASL on
+  // Libera arrives as a CHGHOST, but only when we've requested the chghost
+  // cap (see the client constructor).
+  //
+  // Requesting that cap makes the server STOP sending the fake QUIT/rejoin
+  // pair it uses to describe a host change to clients that lack it. So until
+  // #591 this handler's self-only guard meant third-party host changes
+  // rendered as literally nothing — strictly less than a client with no
+  // IRCv3 support at all. CHGHOST arrives once, globally; every reference
+  // client (weechat irc-protocol.c, irssi massjoin.c, halloy, thelounge)
+  // fans it out to each channel the user shares with you, updates the
+  // nicklist host there, and renders ONE native line. No client synthesizes
+  // the fake QUIT/rejoin — that's a server/bouncer compat shim (znc does it
+  // only when relaying to a downstream that didn't negotiate the cap).
+  // 396 RPL_HOSTHIDDEN / RPL_VISIBLEHOST: our displayed host changed — a cloak
+  // or vhost applied after we connected (+x, a NickServ IDENTIFY), on a
+  // network or connection without CHGHOST. The line budget (#1043) follows.
+  private onDisplayedHost(event: Record<string, unknown>): void {
+    if (this.isSelfNick(event.nick as string)) {
+      this.learnSelf(undefined, event.hostname as string | undefined);
+    }
+  }
+
+  private onUserUpdated(event: Record<string, unknown>): void {
+    if (!event || !event.nick) return;
+    if (!event.new_hostname && !event.new_ident) return; // SETNAME — not ours
+    const eventNick = event.nick as string;
+    const lower = eventNick.toLowerCase();
+    const isSelf = this.isSelfNick(lower);
+    // CHGHOST only carries the half that changed on some ircds; fall back to
+    // the previous value so the mask we store and show is always complete.
+    const newIdent = (event.new_ident as string) || (event.ident as string) || '';
+    const newHost = (event.new_hostname as string) || (event.hostname as string) || '';
+    const mask = newIdent ? `${newIdent}@${newHost}` : newHost;
+    if (!mask) return;
+
+    if (isSelf) {
+      this.learnSelf(newIdent, newHost);
+      // Keep the long-standing server-buffer line for your own host change —
+      // it's the SASL-cloak confirmation, and it belongs where you'll see it
+      // even when you share no channels yet.
+      this.publish({
+        type: 'motd',
+        target: this.serverTarget(),
+        text: `Your hostmask: ${mask}`,
+      });
+    }
+
+    const oldUserhost = buildUserhost(event);
+    for (const ch of this.channels.values()) {
+      const member = ch.members.get(lower);
+      if (!member) continue;
+      // Update the stored mask, not just the rendered line. thelounge is the
+      // cautionary case here: it prints the line but has no host field on its
+      // user model, so its nicklist stays stale — the exact complaint in #591.
+      member.user = newIdent || member.user;
+      member.host = newHost || member.host;
+      this.publish({
+        type: 'chghost',
+        target: ch.name,
+        nick: eventNick,
+        userhost: oldUserhost,
+        newIdent,
+        newHost,
+        time: event.time,
+      });
+      this.publishMemberUpdate(ch.name, member);
+    }
+  }
+
+  // account-notify. Deliberately silent: no channel line, nicklist/hover
+  // only. On Libera (and most Atheme networks) identifying to services fires
+  // ACCOUNT and CHGHOST back to back, so rendering both would mean two lines
+  // per identify in every shared channel. chghost earns its line because it
+  // regressed against the no-cap baseline (#591); this never showed anything.
+  // halloy and gamja both treat ACCOUNT as a pure state update too.
+  private onAccount(event: Record<string, unknown>): void {
+    if (!event || !event.nick) return;
+    const eventNick = event.nick as string;
+    const lower = eventNick.toLowerCase();
+    const account = normalizeAccount(event.account);
+    // Our own login, on a network that sends no 900 for one made through
+    // NickServ: ergo answers with a notice and this (#1412).
+    // An `ACCOUNT *` of our own is the logout.
+    if (this.isSelfNick(eventNick)) {
+      if (account) this.loginConfirmed(account);
+      else if (account === null) this.loggedInOnSocket = false;
+    }
+    for (const ch of this.channels.values()) {
+      const member = ch.members.get(lower);
+      if (!member) continue;
+      member.account = account;
+      this.publishMemberUpdate(ch.name, member);
+    }
+    // A peer we share no channel with reaches us here too, under
+    // extended-monitor, and a logout is as much news as a login.
+    this.noteHeardAccount(eventNick, event.account, true);
+  }
+
+  private onMotd(event: Record<string, unknown>): void {
+    // The MOTD, or its absence, ends the registration burst after every 005.
+    this.isupportComplete = true;
+    // History gap-fill (#1283): which conversations had a line while we were
+    // off the network. Once per registration, now that the 005 named the
+    // limit. Not on a restore's replayed MOTD: the engine held the lines.
+    if (!this.restoring && this.capEnabled('draft/chathistory')) {
+      this.chathistory.registered(
+        Date.now(),
+        this.quietly(() => newestConversationTimes(this.network.id), new Map()),
+      );
+    }
+    this.publishModeSpecIfChanged();
+    this.publishReactSupportIfChanged();
+    // irc-framework also fires 'motd' for ERR_NOMOTD (no MOTD configured)
+    // with `error` instead of `motd`, and for servers with an empty MOTD
+    // file `motd` is just ''. Skip the blank-line publish either way.
+    const text = (event.motd as string) || (event.error as string) || '';
+    if (!text.trim()) return;
+    this.publish({ type: 'motd', target: this.serverTarget(), text });
+  }
+
+  private onMessage(event: Record<string, unknown>): void {
+    // A history replay (#1283): the lines of a CHATHISTORY batch we asked
+    // for (chathistoryBackfill.ts), or a network's own playback at attach
+    // (ZNC core wraps its buffer in `znc.in/playback`; ergo and soju replay
+    // only to a client without the history cap). Stored by the same path as
+    // a live line, deduped against what the buffer already holds
+    // (alreadyPersisted), at its original time, and marked `replay` so
+    // nothing treats it as news: no push or toast (wsHub.decorateMessage),
+    // no presence, no DM peer tracking, no caller-ID bookkeeping. Until
+    // 2.7.0 these batches were dropped whole, as the only way to keep a
+    // replay from storing every line twice.
+    const batchType = batchTypeOf(event);
+    const replay = isHistoryReplayBatch(batchType);
+    // Asked for by the gap-fill, as against pushed by the network: it
+    // decides which rows the dedupe may match (alreadyPersisted).
+    const replayAsked =
+      replay && this.chathistory.isOurs((event.batch as { id?: string } | undefined)?.id);
+    const replayFlags = replay
+      ? { replay: true, ...(replayAsked ? { replayAsked: true } : {}) }
+      : {};
+    // A `draft/multiline` batch is one logical message fragmented across N
+    // PRIVMSGs (#381). Buffer the fragments and flush a single reassembled
+    // message on 'batch end draft/multiline' instead of rendering N lines.
+    if (batchType === 'draft/multiline') {
+      this.accumulateMultiline(event);
+      return;
+    }
+    // FiSH (#1607): a `+OK` line under a name with a key is read here, once,
+    // and `event.message` becomes what was said, so everything below (the
+    // ignore list, highlights, the adoption of our own echo) sees the text.
+    const fish = this.readFish(event, replay);
+    if (fish === null) return;
+    const me = this.currentNick;
+    const eventNick = event.nick as string | undefined;
+    const eventTarget = event.target as string | undefined;
+    const eventHostname = event.hostname as string | undefined;
+    const eventMessage = event.message as string | undefined;
+    const eventType = event.type as string | undefined;
+    const tags = event.tags as Record<string, string> | undefined;
+    // IRCv3 server message id (#450) — the future react/reply anchor. Tag
+    // keys arrive lowercased; draft/msgid covers pre-ratification servers.
+    const msgid = tags?.msgid || tags?.['draft/msgid'] || undefined;
+    // IRCv3 reply (#993): the msgid this line answers, if it's a reply.
+    const replyMsgid = replyMsgidFromTags(tags);
+    const metadata = this.keptTags(tags);
+    const targetIsChannel = isChannelTarget(eventTarget);
+    // Sent to a rank of the channel alone (`@#chan`): irc-framework takes
+    // the prefix off the target and hands it over as `group` (#1408).
+    const statusmsg =
+      targetIsChannel && typeof event.group === 'string' && event.group
+        ? { statusmsg: event.group }
+        : {};
+    const type = eventType === 'action' ? 'action' : eventType === 'notice' ? 'notice' : 'message';
+
+    // Self-echoes. Without echo-message, ircManager.send/.action already
+    // published the local copy, so a reflection (ergo's always-on relay, some
+    // bouncers) would land as a duplicate — drop it, as ever. With the cap
+    // ACKed the roles flip: the send path SKIPPED its optimistic publish and
+    // this echo IS the message — adopt it as the persisted self row, carrying
+    // the server's msgid + @time (the only way our own sends learn their
+    // msgid, #450).
+    // A bot we asked for a pack answering at all (#1085): it has the request,
+    // so its offer is coming, however long its own queue takes.
+    if (eventNick && !targetIsChannel && !replay && this.xdccWaiting.size > 0) {
+      this.noteXdccBotSpoke(eventNick, typeof eventMessage === 'string' ? eventMessage : '');
+    }
+    // Someone messaging us may have lifted what refused our last message to
+    // them: a +g user accepts whoever they message (#206). Typing goes back
+    // on, and if they still refuse us, the next bounce marks it again. Not a
+    // NOTICE, which solanum lets through without accepting anyone.
+    if (
+      eventNick &&
+      !targetIsChannel &&
+      !replay &&
+      type !== 'notice' &&
+      eventNick.toLowerCase() !== me?.toLowerCase()
+    ) {
+      this.unsendableTargets.delete(eventNick.toLowerCase());
+    }
+    if (eventNick && me && eventNick.toLowerCase() === me.toLowerCase()) {
+      // Our prefix exactly as the network relays it, on every echo: the one
+      // source that keeps up with a host change nothing announced.
+      // Not from history: a prefix from before a cloak or host change is
+      // not who we are now (#1283).
+      if (!replay) this.learnSelf(event.ident as string | undefined, eventHostname);
+      // Without echo-message our own lines were stored as sent, without a
+      // msgid, so a replayed one can only be matched by content: it goes
+      // on without its msgid, where alreadyPersisted's probe finds the row
+      // (a line sent through another client of the upstream has none to
+      // find, and is stored).
+      if (!this.echoActive() && !replay) return;
+      if (!eventTarget || typeof eventMessage !== 'string') return;
+      // A PRIVMSG to your OWN nick arrives twice under echo-message (the
+      // delivery copy AND the echo — ergo and solanum both send both, same
+      // msgid). Adopt the first copy, drop the twin.
+      if (msgid && msgid === this.lastAdoptedSelfMsgid) return;
+      if (msgid) this.lastAdoptedSelfMsgid = msgid;
+      // Route by RECIPIENT (event.target), never nick — the echo's nick is
+      // us, and keying off it would file every DM under our own nick. DMs
+      // fold to the existing buffer row's casing (#289); channel case is
+      // normalized inside publish().
+      const selfTarget = targetIsChannel ? eventTarget : this.canonicalDmTarget(eventTarget);
+      // Our own notice to a nick whose buffer it is not to be put in (#1174).
+      const moved = type === 'notice' ? this.ownNoticeElsewhere(eventTarget, eventMessage) : null;
+      this.publish({
+        type,
+        target: moved?.target ?? selfTarget,
+        nick: eventNick,
+        text: moved?.text ?? eventMessage,
+        ...(moved ? { sentTo: moved.sentTo, notable: moved.notable } : {}),
+        kind: eventType,
+        self: true,
+        userhost: buildUserhost(event),
+        time: event.time,
+        msgid: replay && !this.echoActive() ? undefined : msgid,
+        replyMsgid,
+        ...(metadata ? { tags: metadata } : {}),
+        ...fish,
+        ...statusmsg,
+        ...replayFlags,
+      });
+      // Parity with the optimistic path it replaces: no closed-buffer notice
+      // mirror, no trackDmPeer/markPeerEvent for ourselves.
+      return;
+    }
+    const isServer = !eventNick;
+    const isNotice = eventType === 'notice';
+    // Bookkeeping for Lurker's own caller-ID ACCEPTs (#1181), not news.
+    if (isServer && isNotice && this.isOwnAcceptNotice(eventMessage ?? '')) return;
+
+    let target: string;
+    // Sent to us alone and shown in a channel (+channel-context, #1614).
+    let aside = false;
+    let replayAlso: string | undefined;
+    if (isServer) target = `:server:${this.network.id}`;
+    else if (eventTarget && targetIsChannel) target = eventTarget;
+    else if (isNotice) {
+      // A NOTICE addressed to us persists to the sender's buffer (its natural
+      // home), like a PRIVMSG — so the buffer surfaces on first notice and the
+      // history lives in the right place. (Where the user asked for it:
+      // chat.notice_buffer can keep it in the server buffer instead, see
+      // noticeHome.) Open/closed is a client display
+      // concern: the wsHub fan-out drops live delivery to a buffer the user has
+      // closed (closed stays closed — a notice never reopens it, see
+      // DM_ELIGIBLE_TYPES), and the closed-buffer mirror below persists a
+      // durable copy in the server buffer so the notice isn't lost.
+      //   - EXCEPTION 1: a channel-context hint (the IRCv3 +channel-context
+      //     tag, or a leading "[#chan]" body prefix) for a channel we're in
+      //     routes the notice to that channel.
+      //   - EXCEPTION 2: a notice NOT addressed to our nick and not placeable in a
+      //     channel — an oper broadcast (`$$*`), a mask target, a STATUSMSG whose
+      //     channel we aren't in — has no DM home, so surface it in the server
+      //     buffer rather than fabricating a bogus DM with the sender.
+      //     (This used to name `&`/`!`/`+` channels as the example; since #724 they
+      //     route as the channels they are and never reach here.)
+      const ctx = resolveChannelContext(
+        event.tags as Record<string, string> | undefined,
+        eventMessage,
+        this.channels,
+        (name) => foldTargetFor(this.network.id, name),
+      );
+      if (ctx) {
+        target = ctx;
+        // Not a broadcast (`$$*`) that happens to begin "[#chan]".
+        aside = this.isSelfNick(eventTarget);
+      } else if (
+        eventTarget &&
+        this.currentNick &&
+        eventTarget.toLowerCase() === this.currentNick.toLowerCase()
+      ) {
+        // Someone ignored keeps their own buffer, where the ignore hides
+        // the line: in the server buffer it would be past the ignore list,
+        // as its mirror would be (below).
+        const home = this.noticeHome(eventNick as string);
+        target =
+          home === this.serverTarget() &&
+          this.noticeSenderIgnored(eventNick as string, event, eventMessage ?? '')
+            ? this.canonicalDmTarget(eventNick as string)
+            : home;
+      } else {
+        target = `:server:${this.network.id}`;
+      }
+    } else {
+      // A private PRIVMSG or /me that names its channel: a bot answering a
+      // command there. By the tag alone; a "[#chan]" at the start of what
+      // someone says to us is only how they began.
+      const ctx = this.isSelfNick(eventTarget)
+        ? resolveChannelContext(
+            event.tags as Record<string, string> | undefined,
+            undefined,
+            this.channels,
+            (name) => foldTargetFor(this.network.id, name),
+          )
+        : null;
+      target = ctx ?? (eventNick as string);
+      aside = !!ctx;
+      // Which of the two it is filed in depends on whether we were in the
+      // channel when it came. A replayed copy is looked for in the other
+      // too (alreadyPersisted).
+      const named = channelContextTag(event.tags as Record<string, string> | undefined);
+      if (replay && named && this.isSelfNick(eventTarget)) {
+        replayAlso = ctx ? this.canonicalDmTarget(eventNick as string) : named;
+      }
+    }
+
+    const nick = eventNick || eventHostname || 'server';
+    // IRCv3 draft/relaymsg (#1700): a bridge speaking under a relayed name.
+    // The stored nick stays the one the network sent (`alice/web`); `relay`
+    // says who that is and which bot carried it. Only on a network that
+    // advertises the capability: its value is what reserves the separator.
+    const relay =
+      type === 'notice'
+        ? null
+        : relayedBy(
+            eventNick,
+            tags,
+            this.client.network.cap.available?.get('draft/relaymsg') as string | undefined,
+          );
+
+    const published = this.publish({
+      type,
+      target,
+      nick,
+      text: eventMessage,
+      ...(relay ? { relay } : {}),
+      kind: eventType,
+      self: false,
+      userhost: buildUserhost(event),
+      time: event.time,
+      msgid,
+      replyMsgid,
+      ...(metadata ? { tags: metadata } : {}),
+      ...fish,
+      ...(target === eventTarget ? statusmsg : {}),
+      ...(aside ? { private: true } : {}),
+      ...(replayAlso ? { replayAlso } : {}),
+      ...replayFlags,
+    }) as EnrichedEvent | undefined;
+    // If a notice's home buffer is one the user has closed, the wsHub fan-out
+    // drops its live delivery — so without this the notice would be invisible
+    // until the buffer is reopened. Persist a SECOND copy in the server buffer
+    // (a durable mirror, not a transient emit) so it's visible there for every
+    // client, including one that was offline when it arrived — an ephemeral copy
+    // would never reach a reconnecting or mobile client. The real copy still
+    // lives in the closed home buffer for when it's reopened; `:server:` targets
+    // bypass the closed-buffer fan-out guard and are excluded from search, so the
+    // duplicate doesn't double up search results. Skip ignored senders
+    // (`fromIgnored`): the home copy is ignore-flagged and client-filtered, so
+    // mirroring the raw text would bypass the ignore list (a harassment vector).
+    // Only a notice that was stored gets a mirror: a repeat of one already
+    // stored gets no second copy.
+    if (
+      isNotice &&
+      !isServer &&
+      target !== this.serverTarget() &&
+      published &&
+      !published.fromIgnored &&
+      isBufferClosed(this.network.user_id, this.network.id, target)
+    ) {
+      this.publish({
+        type: 'notice',
+        target: this.serverTarget(),
+        nick,
+        text: eventMessage,
+        kind: eventType,
+        self: false,
+        mirrored: true,
+        ...(metadata ? { tags: metadata } : {}),
+        ...(aside ? { private: true } : {}),
+        // Server time yes, msgid no — the msgid names the REAL copy in the
+        // home buffer; a react/reply lookup must never resolve to the mirror.
+        time: event.time,
+        ...replayFlags,
+      });
+    }
+    // An incoming PRIVMSG (not NOTICE) is the moment this nick becomes a
+    // tracked DM peer — add them via trackDmPeer so MONITOR + fires too.
+    // A NOTICE now opens a buffer under the sender's nick too, but we
+    // deliberately don't start presence-tracking for notice senders: they're
+    // overwhelmingly services/bots (NickServ, ChanServ, oper notices) that
+    // shouldn't consume MONITOR slots or show a presence dot. Channel chatter
+    // still flips presence only for peers we already track.
+    // A replayed line says nothing about who is here now.
+    if (replay) return;
+    if (eventNick && !isServer && !targetIsChannel && !isNotice && !aside) {
+      this.trackDmPeer(eventNick);
+      this.noteHeardAccount(eventNick, event.account, this.capEnabled('account-tag'));
+    }
+    if (eventNick) this.markPeerEvent(eventNick, 'online');
+  }
+
+  // Every batch's end, after irc-framework ran the lines it held: the
+  // REDACTs read raw inside it apply now that their lines are stored.
+  // A history replay about to be delivered (#1283): its events are stored
+  // as rows by their handlers (replayBatchRef), which need the type a
+  // TOPIC or INVITE payload does not carry.
+  private onBatchStart(info: Record<string, unknown>): void {
+    const ref = info?.id as string | undefined;
+    if (ref && isHistoryReplayBatch(info?.type as string | undefined)) {
+      this.replayBatches.add(ref);
+    }
+  }
+
+  private onBatchEnd(info: Record<string, unknown>): void {
+    const ref = info?.id as string | undefined;
+    if (!ref) return;
+    this.replayBatches.delete(ref);
+    const queued = this.batchedRedacts.get(ref);
+    if (!queued) return;
+    this.batchedRedacts.delete(ref);
+    for (const msg of queued) this.onRedactLine(msg);
+  }
+
+  private onBatchEndDraftMultiline(info: Record<string, unknown>): void {
+    // irc-framework buffers a batch's PRIVMSGs and replays them (each firing
+    // the 'message' handler above with event.batch set) before emitting this
+    // close event — so accumulateMultiline already holds every fragment. (#381)
+    const id = info?.id as string | undefined;
+    if (id) this.flushMultiline(id);
+  }
+
+  // A CTCP reply: irc-framework routes a NOTICE whose body is CTCP-framed
+  // (`\x01…\x01`) to 'ctcp response', with the inner body in `.message` and
+  // the first word in `.type`.
+  private onCtcpResponse(event: Record<string, unknown>): void {
+    // Under echo-message the server reflects our own CTCP-framed NOTICEs
+    // back to us.
+    if (this.isSelfNick(event.nick as string | undefined)) return;
+    // A receiver declining a file we offered (#1086). Response `event.type`
+    // is raw-case (the library uppercases request types, not response types).
+    if (String(event.type).toUpperCase() === 'DCC' && this.handleDccRejectSend(event)) return;
+    if (isRpe2eCtcp(event)) return;
+    // A standard CTCP reply (VERSION/PING/TIME/…): someone answered a query
+    // we sent.
+    this.handleInboundCtcpReply(event);
+  }
+
+  // Inbound CTCP request (a peer probed us over PRIVMSG, e.g. VERSION/PING).
+  // ACTION never reaches here — irc-framework emits it as an 'action' message.
+  private onCtcpRequest(event: Record<string, unknown>): void {
+    if (isRpe2eCtcp(event)) return;
+    this.handleInboundCtcpRequest(event);
+  }
+
+  private onJoin(event: Record<string, unknown>): void {
+    const c = this.client;
+    const eventChannel = event.channel as string;
+    const eventNick = event.nick as string;
+    // Replayed from history: the row, not a membership change
+    // (storeReplayedEvent).
+    const replayRef = this.replayBatchRef(event);
+    if (replayRef !== null) {
+      const account = normalizeAccount(event.account);
+      this.storeReplayedEvent(
+        replayRef,
+        {
+          type: 'join',
+          target: eventChannel,
+          nick: eventNick,
+          userhost: buildUserhost(event),
+          time: event.time,
+          ...(account ? { account } : {}),
+        },
+        [eventNick],
+      );
+      return;
+    }
+    // Case-insensitive, like the part and kick handlers: a server that echoes
+    // our nick in a different case is still telling us about our own join.
+    const isSelf = this.isSelfNick(eventNick);
+    // Only our own JOIN makes a channel ours (#908). Someone else's updates a
+    // channel we are in and creates nothing for one we are not — a backlog
+    // line replayed for a channel we have since left, say. Fold-aware, like
+    // the NAMES and TOPIC handlers.
+    const ch = isSelf ? this.upsertChannel(eventChannel) : this.channelState(eventChannel);
+    if (isSelf) this.learnSelf(event.ident as string, event.hostname as string);
+    // History gap-fill (#1283): our own JOIN on a socket that registered the
+    // ordinary way. Asked once the NAMES is in ('userlist'), not here: a
+    // server answers the JOIN whole before it reads what follows it. A
+    // restore's synthesised JOIN missed nothing (the engine held the lines);
+    // a hole in its backlog is reported as one (onEnginePhase 'gap').
+    if (isSelf && !this.restoring && this.capEnabled('draft/chathistory')) {
+      const at = typeof event.time === 'number' ? event.time : Date.now();
+      // The anchor now, not when the NAMES is in: a line the channel
+      // delivers in between would be the newest and the outage before it
+      // never asked for. A read that fails asks for nothing.
+      const anchor = this.quietly(
+        () => newestConversationTime(this.network.id, eventChannel),
+        null,
+      );
+      this.pendingBackfill.set(foldTargetFor(this.network.id, eventChannel), { at, anchor });
+    }
+    // extended-join: irc-framework parses the account param when the cap is
+    // enabled, and omits the key when it isn't (#508).
+    const joinAccount = normalizeAccount(event.account);
+    // Whether we shared a channel with them before this JOIN (#1246): then
+    // the server has been telling us their changes, and the record is good.
+    // A watched DM peer's isn't: it outlived their QUIT.
+    const wasFriend = !isSelf && this.inSharedChannel(eventNick);
+    if (ch) this.noteNickPresent(eventNick.toLowerCase());
+    ch?.members.set(eventNick.toLowerCase(), {
+      nick: eventNick,
+      modes: [],
+      away: false,
+      user: (event.ident as string) || null,
+      host: (event.hostname as string) || null,
+      account: joinAccount,
+    });
+    if (ch) this.syncPeerAccount(eventNick);
+    // Someone joining a channel we're in (#1246): the server syncs the
+    // room's metadata to them and tells the room nothing of theirs — ergo
+    // broadcasts the JOIN, a MODE and an AWAY, and the spec asks no more —
+    // so a peer who signed off and back on wore a generated tile until a
+    // WHOIS. Ask, unless we were already in a channel with them (an
+    // autojoin's second JOIN). A restore's replayed joins are covered by
+    // its own sync.
+    if (!isSelf && ch && !wasFriend && !this.restoring) this.syncPeerMetadata(eventNick);
+    // A close that found this JOIN unanswered (#971, see cancelledJoins), and
+    // whose buffer nobody has opened again. Read here because the join line
+    // below mints an open row for a channel that has none.
+    const selfFolded = isSelf ? foldTargetFor(this.network.id, eventChannel) : '';
+    const closeCancelled =
+      isSelf &&
+      this.cancelledJoins.has(selfFolded) &&
+      getBufferState(this.network.user_id, this.network.id, eventChannel) !== 'open';
+    const cancelReason = this.cancelledJoins.get(selfFolded);
+    if (isSelf) this.cancelledJoins.delete(selfFolded);
+    this.publish({
+      type: 'join',
+      target: eventChannel,
+      nick: eventNick,
+      userhost: buildUserhost(event),
+      time: event.time,
+      // Only when we actually know an account — a logged-out `null` renders
+      // as nothing anyway, and omitting it keeps the persisted `extra` JSON
+      // off every join row on networks without the cap.
+      ...(joinAccount ? { account: joinAccount } : {}),
+    });
+    if (!isSelf) {
+      // JOIN means they're online. If they were marked away and JOIN fires,
+      // the away marker stays — markPeerEvent is idempotent against the
+      // current state, and 'online' from JOIN doesn't fire if state is
+      // already 'online'. (It WILL fire if state is 'offline' or null.)
+      // The away-notify 'back' event is the authoritative back signal.
+      this.markPeerEvent(eventNick, 'online');
+    }
+    // Before the restoring arm below returns: any self-JOIN answers the JOIN
+    // we sent, replayed or live, so the mark goes either way. Left behind in
+    // the replay case it would never be cleared again (only a dial forgets
+    // the set, and a re-attach doesn't dial), and a close of that channel
+    // would PART it forever after — the 442 this all exists to stop.
+    const answersOurJoin = isSelf && this.pendingJoins.delete(selfFolded);
+    if (isSelf && this.restoring) {
+      // A synthesised JOIN from the engine's replay. autojoin is lowered only
+      // by a part, a kick or a close (db/buffers.ts) — so a channel the socket
+      // is still in whose row says autojoin=0 means the user left it while
+      // the app (or its link) was away and the PART never went out. This is
+      // that PART, late. Otherwise it is state, not intent: the row's flag
+      // stays whatever it was.
+      const row = getBuffer(this.network.user_id, this.network.id, eventChannel);
+      if (
+        row &&
+        (!row.autojoin || isBufferClosed(this.network.user_id, this.network.id, eventChannel))
+      ) {
+        this.deleteChannel(eventChannel.toLowerCase());
+        try {
+          c.raw('PART', eventChannel);
+        } catch (_) {
+          /* ignore */
+        }
+        return;
+      }
+      this.publish({ type: 'channel-joined', target: eventChannel });
+      return;
+    }
+    const partFollows = this.pendingParts.has(selfFolded);
+    if (closeCancelled && (answersOurJoin || partFollows)) {
+      // The buffer was closed while this JOIN was on its way (#971). No
+      // autojoin and no channel-joined — the last is what reopens a closed
+      // buffer (wsHub's reopensClosedBuffer) — and the key and the gap-fill
+      // waiting on this join go unused.
+      this.takeStashedJoinKey(eventChannel);
+      this.pendingBackfill.delete(selfFolded);
+      // A PART sent since the close (an attached client's, a typed /part) is
+      // already behind this JOIN and its echo ends the membership. Otherwise
+      // this is where the close's PART goes: we are in the channel only now.
+      // Out of the map first, as the restore's late PART does it, so the
+      // NAMES that follows this echo starts no WHO for a channel we are
+      // leaving. In the ordinary lane: sent ahead of the queue it would
+      // overtake a second JOIN for this channel still waiting there, and
+      // that JOIN's echo would put us back in.
+      if (!partFollows) {
+        this.deleteChannel(eventChannel.toLowerCase());
+        try {
+          this.part(eventChannel, cancelReason);
+        } catch (_) {
+          /* ignore */
+        }
+      }
+      return;
+    }
+    if (isSelf) {
+      // The ECHO is the only signal the join actually landed on the channel
+      // we asked for, so this is where the buffers row is written: creation,
+      // autojoin, and the key stashed at request time. A forwarded (470) or
+      // refused join therefore leaves no row and no rejoin entry behind.
+      // The open/closed flip is deliberately NOT done here — wsHub's live
+      // filter owns it (reopensClosedBuffer) and fans out buffer-reopened;
+      // flipping state first would hide the reopen from it.
+      const stashedKey = this.takeStashedJoinKey(eventChannel);
+      try {
+        const { record } = ensureBufferExists(this.network.user_id, this.network.id, eventChannel, {
+          kind: 'channel',
+        });
+        // Skip the no-op UPDATE on the steady-state reconnect burst, where
+        // every rejoined channel already carries autojoin=1.
+        if (!record.autojoin) {
+          setBufferAutojoin(this.network.user_id, this.network.id, eventChannel, true);
+        }
+        if (stashedKey !== undefined) {
+          setBufferChannelKey(this.network.user_id, this.network.id, eventChannel, stashedKey);
+        }
+        // #707: adopt the WIRE spelling when the row's display name
+        // diverges beyond ASCII case — the state a refold merge leaves
+        // behind when the surviving twin wasn't the joined spelling
+        // ('#chat{dev}' survived on recency, the ircd echoes
+        // '#chat[dev]'). Left alone, the id-less control frames
+        // (channel-joined, names) fork a message-less ghost buffer
+        // client-side, since clients fold without the network rule. Both
+        // spellings resolve to this row, so this is renameBuffer's
+        // casing-only path: one UPDATE, one announce, clients rekey — and
+        // it converges permanently. Plain ASCII case differences (legacy
+        // folds equal) keep first-writer-wins display casing, as ever.
+        if (
+          record.target !== eventChannel &&
+          foldTarget(record.target) !== foldTarget(eventChannel)
+        ) {
+          const adopted = renameBuffer(
+            this.network.user_id,
+            this.network.id,
+            record.target,
+            eventChannel,
+          );
+          if (adopted?.renamed) this.applyRuleScopeMoves(adopted.rulesMoved);
+          if (adopted?.renamed && adopted.open) this.announceBufferRenamed(adopted);
         }
       } catch (_) {
         /* ignore */
       }
+      this.publish({ type: 'channel-joined', target: eventChannel });
+      // Re-joining is a clean "try again" gesture: drop any stale
+      // can't-speak-here mark so typing notifications resume. If we still
+      // can't speak, the next attempt re-learns it from the bounce (#283).
+      this.unsendableTargets.delete(eventChannel.toLowerCase());
+      // No system-buffer "Joined #x" line — the channel buffer already shows
+      // the join event, so logging it here too is just noise (#355).
+      // Most servers volunteer 324 on join, but a few don't. Request it so
+      // the channel's mode flags reach the status bar consistently. The reply
+      // is Lurker's own, so no bouncer client sees it (#931).
+      this.replies.send('lurker', `MODE ${eventChannel}`);
+    }
+  }
+
+  // ERR_LINKCHANNEL (470): the server forwarded our JOIN somewhere else
+  // (Libera forwards #apple → ##apple). irc-framework models this as its own
+  // event with from/to — it never reaches the 'unknown command' handler.
+  //
+  // Under echo-written buffers the request persisted nothing, so there is
+  // usually nothing to undo — but a row for `from` can pre-exist (stale
+  // history, or a configured default channel the server now forwards), and
+  // its autojoin would replay the forwarded JOIN on every reconnect. Evict
+  // corrects that; the stashed join key is discarded since no echo for
+  // `from` will ever consume it. The forward itself is still logged to the
+  // server buffer verbatim by the 'raw' handler.
+  private onChannelRedirect(event: Record<string, unknown>): void {
+    const from = event?.from as string | undefined;
+    if (!from) return;
+    this.takeStashedJoinKey(from);
+    this.pendingJoins.delete(foldTargetFor(this.network.id, from));
+    // forget: a channel we were never in must not keep an autojoin or a row
+    // with nothing to show.
+    this.evictChannel(from, { forget: true });
+  }
+
+  private onPart(event: Record<string, unknown>): void {
+    const eventChannel = event.channel as string;
+    const eventNick = event.nick as string;
+    // Replayed from history: the row, not a membership change
+    // (storeReplayedEvent).
+    const replayRef = this.replayBatchRef(event);
+    if (replayRef !== null) {
+      this.storeReplayedEvent(
+        replayRef,
+        {
+          type: 'part',
+          target: eventChannel,
+          nick: eventNick,
+          text: event.message as string | undefined,
+          userhost: buildUserhost(event),
+          time: event.time,
+        },
+        [eventNick],
+      );
+      return;
+    }
+    // Resolve the canonical (joined-case) channel name *before* the self-part
+    // deletes it from this.channels below — the post-delete channel-parted
+    // publish can't normalize once the entry is gone, and would otherwise leak
+    // the server's relayed case (#268).
+    const channel = canonicalChannelTarget(eventChannel, this.channels) ?? eventChannel;
+    const ch = this.channels.get(eventChannel.toLowerCase());
+    if (ch) ch.members.delete(eventNick.toLowerCase());
+    this.forgetUserMetadata(eventNick);
+    this.syncPeerAccount(eventNick);
+    this.publish({
+      type: 'part',
+      target: channel,
+      nick: eventNick,
+      text: event.message as string | undefined,
+      userhost: buildUserhost(event),
+      time: event.time,
+    });
+    // Case-insensitive self-match, like the self-kick branch below: this
+    // branch now lowers autojoin, so a server that echoes our nick in the
+    // PART prefix with different casing must not skip the correction.
+    if (this.isSelfNick(eventNick)) {
+      this.deleteChannel(eventChannel.toLowerCase(), true);
+      this.sweepUserMetadata();
+      // The echo lowers autojoin, not just ircManager.partChannel. That path
+      // is the app's own /part and buffer-close, so a PART Lurker did not
+      // originate — a raw /quote PART, another client on the bouncer, a
+      // script, a server forcing one — left the row flagged for auto-rejoin,
+      // and the next reconnect put the user back into a channel they had
+      // left. It reads as the part having silently failed. Nothing converged
+      // either: the restoring branch in the join handler that sends a late
+      // PART for exactly this case reads the same flag, so a row stuck at 1
+      // defeats the correction too. Same reasoning as the self-kick below.
+      // The second write on the app's own path is idempotent, and this is
+      // update-only, so a PART for a channel with no row conjures nothing.
+      try {
+        setBufferAutojoin(this.network.user_id, this.network.id, channel, false);
+      } catch (_) {
+        /* ignore */
+      }
+      this.publish({ type: 'channel-parted', target: channel });
+      // No system-buffer "Parted #x" line — symmetric with the join above; the
+      // part already shows in the channel buffer (#355).
+    }
+  }
+
+  private onKick(event: Record<string, unknown>): void {
+    const eventChannel = event.channel as string;
+    const eventNick = event.nick as string;
+    const eventKicked = event.kicked as string;
+    // Replayed from history: the row, not a membership change
+    // (storeReplayedEvent).
+    const replayRef = this.replayBatchRef(event);
+    if (replayRef !== null) {
+      this.storeReplayedEvent(
+        replayRef,
+        {
+          type: 'kick',
+          target: eventChannel,
+          nick: eventNick,
+          kicked: eventKicked,
+          text: event.message as string | undefined,
+          userhost: buildUserhost(event),
+          time: event.time,
+        },
+        [eventKicked],
+      );
+      return;
+    }
+    // Canonical (joined-case) name, resolved before the self-kick deletes the
+    // channel from this.channels — so the persisted channels row and the
+    // channel-parted publish use our case, not the server's relayed case. A
+    // kick relayed as #Christian was how a stray-case channels row got written
+    // and then auto-rejoined verbatim (#268).
+    const channel = canonicalChannelTarget(eventChannel, this.channels) ?? eventChannel;
+    const ch = this.channels.get(eventChannel.toLowerCase());
+    if (ch) ch.members.delete(eventKicked.toLowerCase());
+    this.forgetUserMetadata(eventKicked);
+    this.syncPeerAccount(eventKicked);
+    // Were WE the one kicked? Decided here because this is the only place
+    // that knows both the kicked nick and our current one — decorateMessage
+    // sees neither, and a nick comparison made later would answer for the
+    // nick we hold THEN, not the one we were wearing when it happened.
+    // ⚠ Not `self`, which means "we sent this line": the kicker is someone
+    // else. This says the kicked party is us (#968).
+    //
+    // isSelfNick reads `this.currentNick` — the server-tracked nick — where
+    // this used to read `c.user.nick`. The framework lags: it fires the 'all'
+    // proxy that routes events to us BEFORE its own listener updates
+    // user.nick, which is why RPL_WELCOME and snapshot() already route around
+    // it (#362). A nick fallback at registration is the case that bites — the
+    // server lands you on `me_`, c.user.nick still says `me`, and a kick of
+    // `me_` reads as someone else's: no notification, and the buffer stays
+    // styled as joined with its autojoin intact.
+    const selfKicked = this.isSelfNick(eventKicked);
+    this.publish({
+      type: 'kick',
+      target: channel,
+      nick: eventNick,
+      kicked: eventKicked,
+      text: event.message as string | undefined,
+      userhost: buildUserhost(event),
+      time: event.time,
+      ...(selfKicked ? { selfKicked: true } : {}),
+    });
+    // Mirror the self-PART path when we ourselves are the one kicked, so
+    // the buffer dims in the sidebar instead of staying styled as joined.
+    // Lowering autojoin also prevents the reconnect replay — rejoining a
+    // channel that just kicked you reads as ban evasion to ops.
+    if (selfKicked) {
+      this.deleteChannel(eventChannel.toLowerCase());
+      this.sweepUserMetadata();
+      try {
+        setBufferAutojoin(this.network.user_id, this.network.id, channel, false);
+      } catch (_) {
+        /* ignore */
+      }
+      this.publish({ type: 'channel-parted', target: channel });
+    }
+  }
+
+  private onInvite(event: Record<string, unknown>): void {
+    // Replayed from a DM's history: long since answered, and not a row
+    // (replayBatchRef).
+    if (this.replayBatchRef(event) !== null) return;
+    // irc-framework parses an inbound INVITE as { nick: inviter, invited:
+    // target nick, channel }. Three cases land here (#261):
+    const inviter = event.nick as string | undefined;
+    const invited = event.invited as string | undefined;
+    const rawChannel = event.channel as string | undefined;
+    if (!inviter || !rawChannel || !invited) return;
+    const me = this.currentNick;
+    const meLower = me?.toLowerCase();
+    const channel = canonicalChannelTarget(rawChannel, this.channels) ?? rawChannel;
+
+    // (1) Someone invited US → actionable toast + durable system line. Routed
+    // through the server pseudo-buffer, not the channel: we're not in the
+    // channel (that's the point of an invite), and if we'd previously closed
+    // its buffer the wsHub closed-buffer guard would drop an ephemeral
+    // targeted at it. The client toast reads `channel`/`from`, never `target`.
+    if (meLower && invited.toLowerCase() === meLower) {
+      this.publishEphemeral({
+        type: 'invite',
+        target: this.serverTarget(),
+        channel,
+        from: inviter,
+        userhost: buildUserhost(event),
+      });
+      this.logNet(`${inviter} invited you to ${channel}`);
+      return;
+    }
+
+    // (2) Our OWN invite, echoed back to us via the invite-notify cap. The
+    // RPL_INVITING (341) 'invited' handler already renders the channel line,
+    // so drop the echo to avoid a duplicate.
+    if (meLower && inviter.toLowerCase() === meLower) return;
+
+    // (3) invite-notify op-visibility: a third party invited someone to a
+    // channel we're in → persisted channel line "inviter invited invited".
+    this.publish({ type: 'invite', target: channel, nick: inviter, invited, time: event.time });
+  }
+
+  private onInvited(event: Record<string, unknown>): void {
+    // RPL_INVITING (341): the server confirms OUR /invite was relayed.
+    // irc-framework gives { nick: the invited nick, channel }. Render the same
+    // persisted channel line as the op-visibility path, attributed to us — so
+    // the confirmation shows up in the channel rather than the server buffer,
+    // and the invite-notify self-echo above is deduped against it (#261).
+    const invited = event.nick as string | undefined;
+    const rawChannel = event.channel as string | undefined;
+    const me = this.currentNick;
+    if (!invited || !rawChannel || !me) return;
+    const channel = canonicalChannelTarget(rawChannel, this.channels) ?? rawChannel;
+    this.publish({ type: 'invite', target: channel, nick: me, invited, time: event.time });
+  }
+
+  private onQuit(event: Record<string, unknown>): void {
+    const eventNick = event.nick as string;
+    const lower = eventNick.toLowerCase();
+    const userhost = buildUserhost(event);
+    // Replayed from a channel's history: its row there, not a departure
+    // nor offline (storeReplayedEvent).
+    const replayRef = this.replayBatchRef(event);
+    if (replayRef !== null) {
+      const channel = IrcConnection.replayBatchTarget(event);
+      if (!channel) return;
+      this.storeReplayedEvent(
+        replayRef,
+        {
+          type: 'quit',
+          target: channel,
+          nick: eventNick,
+          text: event.message as string | undefined,
+          userhost,
+          time: event.time,
+        },
+        [eventNick],
+      );
+      return;
+    }
+    const time = event.time;
+    // Our own QUIT, echoed: its lines are already written (announceOwnQuit).
+    if (this.ownQuitAnnounced && this.isSelfNick(eventNick)) return;
+    for (const ch of this.channels.values()) {
+      if (ch.members.delete(lower)) {
+        this.publish({
+          type: 'quit',
+          target: ch.name,
+          nick: eventNick,
+          text: event.message as string | undefined,
+          userhost,
+          time,
+        });
+      }
+    }
+    // QUIT means they've left the network entirely, not just a channel —
+    // any DM with this nick is now into-the-void territory.
+    this.markPeerEvent(eventNick, 'offline');
+    this.forgetUserMetadata(eventNick);
+  }
+
+  private onNick(event: Record<string, unknown>): void {
+    const c = this.client;
+    const eventNick = event.nick as string;
+    const eventNewNick = event.new_nick as string;
+    // Replayed from a channel's history: its row there, not a change
+    // (storeReplayedEvent). irc-framework's own listener still moves its
+    // user.nick for a replayed change away from our current nick; nothing
+    // here trusts that copy (below).
+    const replayRef = this.replayBatchRef(event);
+    if (replayRef !== null) {
+      const channel = IrcConnection.replayBatchTarget(event);
+      if (!channel) return;
+      this.storeReplayedEvent(
+        replayRef,
+        {
+          type: 'nick',
+          target: channel,
+          nick: eventNick,
+          newNick: eventNewNick,
+          userhost: buildUserhost(event),
+          time: event.time,
+        },
+        [eventNick, eventNewNick],
+      );
+      return;
+    }
+    const oldLower = eventNick.toLowerCase();
+    const newLower = eventNewNick.toLowerCase();
+    // irc-framework's command-handler runs the 'all' proxy (which routes
+    // events to us) BEFORE its specific-event listeners. So when we receive
+    // this event, `c.user.nick` is still the OLD nick — not the new one.
+    // Detect self by matching the event's old nick against the current
+    // tracked nick, mirroring what the framework's own listener does at
+    // client.js:265 before it updates user.nick.
+    //
+    // ⚠⚠ …and against OUR nick too, because the framework's copy goes stale
+    // and stays stale. client.js:266 refuses to store a nick beginning with a
+    // digit ("reserved for uuids... they cannot be used"), which is exactly
+    // what a server hands you when it resolves a netsplit nick collision —
+    // Libera SAVEs you to your UID ("042AAEL37 Nick collision, forcing nick
+    // change to your unique ID"). So `user.nick` keeps the pre-collision nick
+    // forever, and the NEXT change — the one taking you back to a real nick —
+    // has an old nick that matches neither. Keying on that alone lost the
+    // user's identity for the rest of the session: own-nick never updated,
+    // the auto-highlight rule kept the old name, and self-echo filtering
+    // started treating our own lines as a stranger's.
+    //
+    // ⚠⚠ And OUR record is the authority, not the framework's. Preferring
+    // theirs is not merely less accurate, it is wrong in a way that hands our
+    // identity to someone else: while we sit on a UID, their `user.nick` still
+    // names our old nick — which is now FREE. A stranger takes it, renames,
+    // and we would follow them, because their rename's old nick matches the
+    // stale copy. currentNick is seeded in the constructor and never unset, so
+    // the framework check is a fallback that should never be needed.
+    const isSelfNick = this.isSelfNick(eventNick);
+    if (isSelfNick) {
       try {
         highlightRulesService.upsertAutoNickRule(
           this.network.user_id,
           this.network.id,
-          registeredNick,
+          eventNewNick,
         );
       } catch (e) {
-        console.warn('[highlight] failed to upsert auto nick rule:', (e as Error)?.message || e);
+        console.warn('[highlight] failed to update auto nick rule:', (e as Error)?.message || e);
       }
-      // Re-assert /away on reconnect so the IRC server keeps showing us as
-      // away — both manual and auto-away. For auto, if a client returns soon
-      // after, the socket-reconnect path runs clearAway({autoSet:true}) and
-      // clears it cleanly; if not, staying away across an IRC blip is the
-      // correct behavior.
-      // Not on a restore: that socket has been told before, and whatever changed
-      // while the link was down goes out when the restore completes ('restored').
-      if (this.awayState.active && this.awayState.message && !this.restoring) {
-        this.sendAwayState();
-      }
-      // IRCCloud-style "commands to run on connect" — newline-delimited raw
-      // IRC lines fired after 001. `WAIT <seconds>` pauses before the next
-      // command (e.g. waiting for NickServ identify to take effect before
-      // joining +r channels). Re-runs on every reconnect by design.
-      // Not on a re-attach: the socket already ran them (NickServ is already
-      // satisfied, and a WAIT-delayed JOIN would join what we are in). The
-      // user modes go first, so a connect command can still override them.
-      if (!this.restoring) {
-        this.replayUserModes();
-        this.runConnectCommands();
-      }
-    });
-    c.on('close', () => {
-      // Final safety net (clean disconnect/dispose may not always emit
-      // 'socket close'); unregisterIdent is idempotent.
-      unregisterIdent(this.identdId);
-      this.identdId = null;
-      this.userModes.clear();
-      // Every query went with the socket. A bouncer client still waiting on one
-      // is sent its end numeric.
-      this.replies.reset();
-      // Our link to the engine, not the socket: the walk waits for the
-      // re-attach. The socket: the walk went with it.
-      if (this.engineSocketAlive) this.chathistory.suspend();
-      else this.chathistory.reset();
-      this.pendingBackfill.clear();
-      this.batchedRedacts.clear();
-      this.replayBatches.clear();
-      this.multilineBatches.clear();
-      this.multilineBatchTags.clear();
-      this.whoisOther.clear();
-      this.whoisRaw.clear();
-      this.whoisFellBack.clear();
-      // Nobody is present now; the records stay as last known (#1246) and
-      // the next registration's SYNCs refresh those still there (#607).
-      this.markAllMetadataAbsent();
-      this.peerSyncs.clear();
-      this.metadataSweeps.clear();
-      for (const { timer } of this.metadataSyncTimers.values()) clearTimeout(timer);
-      this.metadataSyncTimers.clear();
-      this.ownServerMetadata.clear();
-      this.ownMetadataPending.clear();
-      this.ownMetadataSettled = false;
-      for (const timer of this.ownMetadataRetries.values()) if (timer) clearTimeout(timer);
-      this.ownMetadataRetries.clear();
-      this.ownMetadataEpoch++;
-      this.acceptListNicks = [];
-      this.batchedCtcpAnswerers.clear();
-      // Echo-correlation state is per-socket: no echo can arrive for a line
-      // sent on the dead socket.
-      this.lastAdoptedSelfMsgid = null;
-      // CTCP routing/limit state is per-socket: a stale outstanding entry would
-      // mis-route a same-type reply on the new socket, and a drained limiter
-      // would drop the new socket's first probes. Reset both (#263).
-      this.ctcpOutstanding.clear();
-      this.ctcpLimiter = new RateLimiter();
-      // The socket is gone, and what waited was meant for it: dropped, and
-      // each line's sender told. Unless the engine still holds the socket and
-      // only our link to it is gone (engineSocketAlive): then the lines wait
-      // for the re-attach, and a redial drops them (onEnginePhase 'dialing').
-      this.sawRegistered = false;
-      if (!this.engineSocketAlive) {
-        this.forgetLogin();
-        this.sendPacer.drop();
-        this.clearTyping();
-      }
-      this.stopLagPinger();
-      this.cancelPendingConnectCommands();
-      this.resetRestoreState();
-      this.lagMs = null;
-      // Next socket starts a fresh fallback ladder from the configured nick.
-      this.preRegistered = true;
-      this.nickAttempt = 0;
-      // Drop the regain watch — the new socket will re-evaluate from scratch
-      // after re-registering. (MONITOR state is server-side and dies with the
-      // connection, so no explicit `MONITOR -` is needed here.)
-      this.regainNick = null;
-      this.pendingRegainSetup = false;
-      // Same for the DM peer watches: server-side MONITOR list dies with
-      // the socket, so the next 'server options' will re-seed from scratch.
-      // The DB-backed peer_presence_state survives so reconnect can render
-      // "X went offline at <prior time>" markers without losing the anchor.
-      this.useMonitor = false;
-      this.monitorLimit = 0;
-      this.pendingMonitorSeed = false;
-      this.monitor.reset();
-      this.isupportComplete = false;
-      // The next socket's server says for itself whether it flood-kills. The
-      // same socket, held by the engine while only our link to it dropped,
-      // has said so already (noteSafeRate).
-      if (!this.engineSocketAlive) {
-        this.safeRateTokens.clear();
-        this.safeRateHeardLive = false;
-      }
-      // The next snapshot sends a null spec (clientModeSpec), so the burst's
-      // end must send a frame even if the network's spec hasn't changed.
-      this.publishedModeSpec = null;
-      this.publishedTagSupport = null;
-      this.publishedUserhostBytes = null;
-      this.rawMonitored.clear();
-      // Safety-net presence sweep. The primary one runs in 'socket close',
-      // which fires on every disconnect (including auto-reconnect blips), so it
-      // has almost always swept already by the time this terminal 'close'
-      // fires. This covers any clean-close path that somehow skipped it;
-      // markAllPeersOffline is idempotent and disposed-guarded, so the double
-      // call is a no-op.
-      if (this.engineSocketAlive) {
-        // The IRC socket is alive in the engine; only our side ended. Go
-        // straight back to CONNECT (the engine answers ATTACH if it still holds
-        // the socket, and dials if it doesn't — the normal handlers take either)
-        // unless this was a takeover, which is someone else's connection now.
-        this.engineSocketAlive = false;
-        this.reattachSoon();
-        return;
-      }
-      this.markAllPeersOffline();
-      this.setState('disconnected');
-      // Safety net, like the sweep above: 'socket close' has almost always
-      // forgotten the channels already, and a second call is a no-op.
-      this.forgetJoinedChannels();
-      // Decide, now that we know WHEN the socket died, whether a SASL rejection
-      // (#617) or a ban-classified ERROR (#651) earlier in this connection is
-      // what killed it.
-      this.maybePromoteSaslFailure();
-      this.maybePromoteServerBan();
-      // 'close' is now the single terminal socket-death event (irc-framework's
-      // auto_reconnect is disabled, so it no longer retries internally): decide
-      // here whether to schedule our own backoff retry. Runs after the state/
-      // presence cleanup above so a reconnect starts from a swept slate.
-      this.scheduleReconnectIfWarranted();
-    });
-
-    // ERR_NICKNAMEINUSE while we're still racing to register. Climb the
-    // fallback ladder (nick1, nick2, …, nick9) until the server accepts a
-    // NICK or we exhaust attempts. Post-registration hits are user-driven
-    // /nick attempts — surface a notice and leave the user in control.
-    on('nick in use', (event: Record<string, unknown>) => {
-      const requested = (event?.nick as string) || '';
-      if (!this.preRegistered) {
-        this.publish({
-          type: 'notice',
-          target: this.serverTarget(),
-          nick: 'lurker',
-          notable: false, // #470: status line — not counted as unread (see MessageInput.notable)
-          text: nickRefusalText('433', requested, ''),
-        });
-        this.sayWhereAsked();
-        return;
-      }
-      const next = computeFallbackNick(this.network.nick, this.nickAttempt);
-      this.nickAttempt += 1;
-      if (!next) {
-        this.publish({
-          type: 'error',
-          target: this.serverTarget(),
-          text: `Nick ${this.network.nick} and all numeric fallbacks are taken; giving up. Edit the network to pick a different nick.`,
-        });
-        try {
-          this.client.quit('No available nickname');
-        } catch (_) {
-          /* ignore */
-        }
-        return;
-      }
-      try {
-        this.withPriority('high', () => this.client.changeNick(next));
-      } catch (_) {
-        /* ignore */
-      }
-    });
-
-    // ISUPPORT (numeric 005) — irc-framework re-emits this once per line as
-    // it accumulates options. We use it to defer MONITOR-dependent setup
-    // (nick-regain watch + DM-peer presence watch) until ISUPPORT confirms
-    // the server actually supports MONITOR. The token shows up as
-    // options.MONITOR === '100' (the per-connection watch limit). Without
-    // this guard we'd send `MONITOR +` blind and trigger 421 on older
-    // ircds, which our 'irc error' path surfaces to the user.
-    on('server options', () => {
-      this.publishModeSpecIfChanged();
-      this.publishReactSupportIfChanged();
-      // A HOSTLEN changes the worst case while our own host is unknown.
-      this.publishLineBudgetIfChanged();
-      // 005 lines arrive in multiple bursts; this handler fires once per
-      // line as irc-framework accumulates options. The MONITOR token isn't
-      // necessarily in the first line, so only act when we transition
-      // from "MONITOR unknown" to "MONITOR confirmed supported". If
-      // MONITOR never appears, the deferred flags stay pending forever
-      // (harmless — they're just booleans, and trackDmPeer's per-add path
-      // also checks useMonitor before sending).
-      const opts = this.client.network?.options || {};
-      const limit = monitorLimitFromIsupport(opts.MONITOR);
-      if (limit === 0 || this.useMonitor) return;
-      this.useMonitor = true;
-      this.monitorLimit = limit;
-      if (!this.restoring) {
-        const cap = limit === Infinity ? 'no watch limit' : `watch limit ${limit}`;
-        this.logNet(`MONITOR (IRCv3 presence) supported, ${cap}`);
-      }
-      // The regain nick goes on the list with the seed (ownMonitorNicks).
-      this.pendingRegainSetup = false;
-      if (this.pendingMonitorSeed) {
-        this.pendingMonitorSeed = false;
-        const seedCount = this.monitoredNicks().length;
-        if (seedCount > 0) {
-          this.logNet(
-            `Seeding MONITOR with ${seedCount} nick${seedCount === 1 ? '' : 's'} (DM peers)`,
-          );
-        }
-      }
-      this.seedMonitorWatch();
-    });
-
-    // RPL_MONONLINE — peers in our MONITOR watch list that are currently
-    // online. Fires both on initial seed (server replies with the current
-    // state of each newly-added nick) and live when a watched peer
-    // connects. The regain handler doesn't react to online events, so
-    // there's no conflict to filter.
-    on('users online', (event: Record<string, unknown>) => {
-      // irc-framework raises this for an ISON reply (303) as well as MONITOR's
-      // 730, with the same payload. ISON is a poll (/ison, or a bouncer client's
-      // notify list on a network without MONITOR) and nothing on such a network
-      // ever marks the peer offline again, so a tracked DM peer would read
-      // online long after they'd gone (#933). Presence is MONITOR's alone.
-      if (this.lineCommand === '303') return;
-      const nicks: string[] = Array.isArray(event?.nicks) ? (event.nicks as string[]) : [];
-      this.monitor.noteStatus(
-        nicks.filter((n) => typeof n === 'string'),
-        true,
-      );
-      // The list also holds bouncer clients' nicks; log only Lurker's own.
-      const own = nicks.filter((n) => this.isOwnMonitorNick(n));
-      if (own.length > 0) {
-        this.logNet(`Presence: ${own.join(', ')} online`);
-      }
-      for (const nick of nicks) {
-        if (typeof nick === 'string') this.markPeerEvent(nick, 'online');
-      }
-    });
-
-    // RPL_MONOFFLINE: a nick we're MONITORing has gone offline. Two
-    // consumers share this event:
-    //   1. Nick-regain — if the offline nick is the primary we're trying
-    //      to reclaim, race to grab it before someone else does.
-    //   2. DM peer presence — for any tracked DM peer that just went
-    //      offline, write the transition. The two consumers never conflict:
-    //      the regain target is never one of our own DM peers, and the
-    //      tracked-peer gate inside markPeerEvent filters out anything else.
-    on('users offline', (event: Record<string, unknown>) => {
-      const nicks: string[] = Array.isArray(event?.nicks) ? (event.nicks as string[]) : [];
-      this.monitor.noteStatus(
-        nicks.filter((n) => typeof n === 'string'),
-        false,
-      );
-      const own = nicks.filter((n) => this.isOwnMonitorNick(n));
-      if (own.length > 0) {
-        this.logNet(`Presence: ${own.join(', ')} offline`);
-      }
+      // If a regain watch is active, tear it down on any self-nick change:
+      // either we just reclaimed the primary (publish a notice), or the user
+      // manually picked a different nick (their choice, drop the watch
+      // silently). Either way the watch is now stale.
       if (this.regainNick) {
-        const target = this.regainNick.toLowerCase();
-        if (nicks.some((n) => typeof n === 'string' && n.toLowerCase() === target)) {
-          try {
-            this.withPriority('high', () => this.client.changeNick(this.regainNick!));
-          } catch (_) {
-            /* ignore */
-          }
-        }
-      }
-      for (const nick of nicks) {
-        if (typeof nick === 'string') this.markPeerEvent(nick, 'offline');
-      }
-    });
-
-    on('pong', (event: Record<string, unknown>) => {
-      const token = event?.message as string | undefined;
-      if (!token || token !== this.lagPendingToken) return;
-      this.lagMs = Math.max(0, Date.now() - this.lagPendingSentAt);
-      this.lagPendingToken = null;
-      this.lagPendingSentAt = 0;
-      this.publishLag();
-    });
-    // irc-framework's net transport stashes socket-level errors (DNS lookup
-    // failures, ECONNREFUSED, TLS handshake errors, etc.) in last_socket_error
-    // and hands them to the close handler instead of emitting 'error', so this
-    // is the only place we get to see why the connection actually died. Without
-    // surfacing it to the server buffer the user just sees a red dot and no
-    // log line.
-    c.on('socket close', (err: Record<string, unknown>) => {
-      const engineCode = engineCloseCode(err);
-      if (
-        engineCode === ENGINE_CLOSE.LINK_LOST ||
-        engineCode === ENGINE_CLOSE.TAKEN_OVER ||
-        engineCode === ENGINE_CLOSE.DETACHED
-      ) {
-        // Not the IRC socket. Our link to the engine dropped (the socket is
-        // still held; 'close' re-attaches), a newer app process claimed the
-        // connection (it lives on, elsewhere), or we let go on purpose at
-        // shutdown (the next process picks it up). Nothing about the network
-        // changed: no presence sweep — which would fire a "came online" push
-        // for every favorited peer on the next attach — and no error row.
-        this.engineSocketAlive = true;
-        if (engineCode === ENGINE_CLOSE.TAKEN_OVER) {
-          this.intentionalDisconnect = true;
-          this.setState('disconnected');
-          this.logNet('Another Lurker process took over this connection', 'warn');
-          this.onTakenOver?.();
-        } else if (engineCode === ENGINE_CLOSE.DETACHED) {
-          this.setState('disconnected', {}, { log: DETACHED_LOG });
-        } else {
-          // `engineLink`: the IRC socket is up, only our link to it is gone, so
-          // a bouncer client hears nothing about it (services/bouncer.ts).
-          this.setState('reconnecting', { engineLink: true });
-        }
-        return;
-      }
-      const errorText =
-        err && (err.message || err.code)
-          ? formatSocketCloseErrorMessage(
-              err,
-              `${this.network.host}:${this.network.port}`,
-              this.network.trusted_certificates !== 0,
-            )
-          : null;
-      this.setState('disconnected', errorText ? { error: errorText } : {});
-      // The IRC socket itself is gone (the engine-link cases returned above),
-      // and the channels we were in went with it.
-      this.forgetJoinedChannels();
-      // Our socket to this network just dropped — from our vantage point every
-      // peer we track here is now unreachable, so mark them all offline. This is
-      // the fix for the "stuck online" gap on networks without MONITOR: if a
-      // peer quit while we were disconnected we never saw their QUIT, but our own
-      // disconnect is a discontinuity we DO observe, so we stop asserting a stale
-      // 'online'. 'socket close' is the hook because it fires first and carries
-      // the socket-level error. (Historically it also mattered that 'socket
-      // close' fired on auto-reconnect blips while 'close' was terminal; now that
-      // Lurker owns reconnect and irc-framework's auto_reconnect is off, BOTH
-      // fire on every drop — but 'socket close' remains the right sweep point.)
-      // On reconnect the peers we can still observe are re-lit (MONITOR re-seed +
-      // WHO-on-join); the rest stay honestly offline. No came-online suppression
-      // — a reconnect re-firing "came online" for peers still around is the honest
-      // signal, and toasts are already rate-limited.
-      this.markAllPeersOffline();
-      // The server's caller-ID accept list went with the socket (#1181).
-      this.resetAcceptState();
-      // Release this socket's identd mapping (a reconnect re-registers via the
-      // 'raw socket connected' handler above and gets a fresh handle).
-      unregisterIdent(this.identdId);
-      this.identdId = null;
-      if (errorText) {
-        this.publish({
-          type: 'error',
-          target: this.serverTarget(),
-          text: errorText,
-        });
-        // 'warn', like the Disconnected line: this fires on every dropped or
-        // refused socket, and the error row above already marks the server
-        // buffer unread. The system buffer only keeps the record (#1036). When
-        // reconnecting gives up, scheduleReconnectIfWarranted and
-        // stopReconnecting log at 'error' instead, as does a blocked connect.
-        this.logNet(errorText, 'warn');
-      }
-    });
-    // The 'reconnecting' state + notice are now emitted by our own controller
-    // (scheduleReconnectIfWarranted), not the library: irc-framework's
-    // auto_reconnect is disabled, so it never fires a 'reconnecting' event.
-    // On an attach the state still transitions (clients need the dot), but
-    // "Connecting…" in the system buffer would describe a connect that isn't
-    // happening; the manager already said "Attaching…" and the engine hook
-    // says "Re-attached" when it lands.
-    on('connecting', () => {
-      // Re-attaching to a connection the engine still holds isn't the network
-      // connecting: the same flag, and the same silence for bouncer clients.
-      const held = this.engineHoldsUs();
-      this.setState('connecting', held ? { engineLink: true } : {}, { log: !held });
-    });
-
-    // Diagnostic: 'ping timeout' fires when nothing has come from the server
-    // for `ping_timeout` seconds (ircPingTiming) — then the connection QUITs
-    // (ending the socket with NO socket error, so the disconnect otherwise
-    // surfaces as a bare "Disconnected" with no cause) and our controller
-    // schedules the reconnect from 'close'. It lands here only after a probe
-    // PING went unanswered, so a stalled event loop doesn't (#1074,
-    // stallAwarePingTimeout.ts).
-    // Deliberately does NOT publish() a notice (which inserts a message row +
-    // fanOuts to every socket): a server-side outage trips this on every network
-    // on it at once, and a stall that outlasts its probe on every network the
-    // user has. logNet is a single lightweight systemLog line (visible in the
-    // app's system buffer), and console.warn lands in `docker logs` next to any
-    // [event-loop] stall line for correlation.
-    on('ping timeout', () => {
-      const text = `Ping timeout — ${this.network.host} went silent and didn't answer a PING; reconnecting.`;
-      this.logNet(text, 'warn');
-      console.warn(`[irc] ping timeout on network ${this.network.id} (${this.network.host})`);
-    });
-
-    // Once the socket is up (after the TLS handshake), the ping timeout above
-    // owns the question of a silent server, so the socket's own idle timeout
-    // (ping_interval + ping_timeout, net.js) comes off. It was there to bound
-    // the dial and the handshake, and after them it only ever fires when the
-    // event loop stalled: the lag pinger writes every 30 s, and a write resets
-    // it. Like the ping timer, it fires after a stall before the lines waiting
-    // in the socket are read, and it closes without a probe (#1074).
-    on('socket connected', () => {
-      netSocketOf(this.client)?.setTimeout(0);
-    });
-
-    // Built-in identd: the moment the raw socket connects, register this
-    // connection's full 4-tuple (both addresses + both ports) → this user's ident
-    // so the identd server (services/identd.ts) can answer the IRC server's :113
-    // callback. Without it a multi-user gateway's users are indistinguishable
-    // (and unverified) behind one shared IP.
-    //
-    // This MUST run on 'raw socket connected' (the bare TCP connect, before any
-    // TLS handshake) and not 'socket connected' (which irc-framework emits from
-    // the transport's 'open'/'secureConnect' — i.e. AFTER the handshake). The
-    // IRC server fires its ident query the instant it accepts our TCP
-    // connection, concurrently with the TLS handshake, so a post-handshake
-    // registration races the callback: on TLS networks the query frequently
-    // arrives first and identd answers NO-USER. irc-framework hands us the
-    // underlying socket here for exactly this purpose (its own comment:
-    // "ideal to read socket pairs for identd"); localPort is already populated
-    // at TCP-connect time on both plaintext and TLS sockets.
-    on(
-      'raw socket connected',
-      (socket?: {
-        localAddress?: string;
-        localPort?: number;
-        remoteAddress?: string;
-        remotePort?: number;
-      }) => {
-        // Register whenever EITHER ident mode is active: the in-process identd
-        // answers :113 from this map, and the oidentd shared-daemon mode renders
-        // the same map to a config file. Skip only when neither is on.
-        if (!isIdentConfigured()) return;
-        // In engine mode the engine holds the socket and registered the ident
-        // when it dialed; this process serves no identd.
-        if (engineConfigured()) return;
-        // ⚠ Through a proxy, identd is unanswerable and the entry would be a
-        // lie (#303). The ircd sends its RFC 1413 query to the address it SEES,
-        // which is the proxy's — it never reaches us, and the 4-tuple here is
-        // ours-to-the-proxy, so it could not match the query even if it did.
-        // Registering anyway would leave a map entry that looks configured and
-        // answers nothing.
-        if (this.proxyConfig()) return;
-        // The full 4-tuple identifies the connection to the identd server; the
-        // ports alone are ambiguous (see identd.ts). Both addresses and ports
-        // are already populated at TCP connect.
-        const localPort = socket?.localPort;
-        const remotePort = socket?.remotePort;
-        if (!localPort || !remotePort) return;
-        // The ident comes from the ACCOUNT, not from this network's username or
-        // nick — those are the user's to retype at will, and an ident a user can
-        // choose can't attribute anything (#643). See shared/ident.ts.
-        const account = findUserById(this.network.user_id);
-        this.identdId = registerIdent({
-          localAddress: socket.localAddress || '',
-          localPort,
-          remoteAddress: socket.remoteAddress || '',
-          remotePort,
-          ident: (this.identdIdent = deriveIdent({
-            nodeMode: isNodeMode(),
-            accountUsername: account?.username || '',
-            accountIdent: account?.ident || null,
-          })),
-        });
-      },
-    );
-
-    // RPL_UMODEIS arrives when the server sends our current umode (e.g. on
-    // login or in response to /MODE <self>). irc-framework normalises it to
-    // 'user info' with the raw mode string ('+iwx').
-    on('user info', (event: Record<string, unknown>) => {
-      if (!this.isSelfNick(event.nick as string)) return;
-      this.userModes = new Set(((event.raw_modes as string) || '').replace(/^[+-]/, '').split(''));
-      this.publishUserModes();
-    });
-
-    // irc-framework fires 'user updated' for both CHGHOST (ident/host change)
-    // and SETNAME (realname change). The cloaked-vhost case after SASL on
-    // Libera arrives as a CHGHOST, but only when we've requested the chghost
-    // cap (see the client constructor).
-    //
-    // Requesting that cap makes the server STOP sending the fake QUIT/rejoin
-    // pair it uses to describe a host change to clients that lack it. So until
-    // #591 this handler's self-only guard meant third-party host changes
-    // rendered as literally nothing — strictly less than a client with no
-    // IRCv3 support at all. CHGHOST arrives once, globally; every reference
-    // client (weechat irc-protocol.c, irssi massjoin.c, halloy, thelounge)
-    // fans it out to each channel the user shares with you, updates the
-    // nicklist host there, and renders ONE native line. No client synthesizes
-    // the fake QUIT/rejoin — that's a server/bouncer compat shim (znc does it
-    // only when relaying to a downstream that didn't negotiate the cap).
-    // 396 RPL_HOSTHIDDEN / RPL_VISIBLEHOST: our displayed host changed — a cloak
-    // or vhost applied after we connected (+x, a NickServ IDENTIFY), on a
-    // network or connection without CHGHOST. The line budget (#1043) follows.
-    on('displayed host', (event: Record<string, unknown>) => {
-      if (this.isSelfNick(event.nick as string)) {
-        this.learnSelf(undefined, event.hostname as string | undefined);
-      }
-    });
-
-    on('user updated', (event: Record<string, unknown>) => {
-      if (!event || !event.nick) return;
-      if (!event.new_hostname && !event.new_ident) return; // SETNAME — not ours
-      const eventNick = event.nick as string;
-      const lower = eventNick.toLowerCase();
-      const isSelf = this.isSelfNick(lower);
-      // CHGHOST only carries the half that changed on some ircds; fall back to
-      // the previous value so the mask we store and show is always complete.
-      const newIdent = (event.new_ident as string) || (event.ident as string) || '';
-      const newHost = (event.new_hostname as string) || (event.hostname as string) || '';
-      const mask = newIdent ? `${newIdent}@${newHost}` : newHost;
-      if (!mask) return;
-
-      if (isSelf) {
-        this.learnSelf(newIdent, newHost);
-        // Keep the long-standing server-buffer line for your own host change —
-        // it's the SASL-cloak confirmation, and it belongs where you'll see it
-        // even when you share no channels yet.
-        this.publish({
-          type: 'motd',
-          target: this.serverTarget(),
-          text: `Your hostmask: ${mask}`,
-        });
-      }
-
-      const oldUserhost = buildUserhost(event);
-      for (const ch of this.channels.values()) {
-        const member = ch.members.get(lower);
-        if (!member) continue;
-        // Update the stored mask, not just the rendered line. thelounge is the
-        // cautionary case here: it prints the line but has no host field on its
-        // user model, so its nicklist stays stale — the exact complaint in #591.
-        member.user = newIdent || member.user;
-        member.host = newHost || member.host;
-        this.publish({
-          type: 'chghost',
-          target: ch.name,
-          nick: eventNick,
-          userhost: oldUserhost,
-          newIdent,
-          newHost,
-          time: event.time,
-        });
-        this.publishMemberUpdate(ch.name, member);
-      }
-    });
-
-    // account-notify. Deliberately silent: no channel line, nicklist/hover
-    // only. On Libera (and most Atheme networks) identifying to services fires
-    // ACCOUNT and CHGHOST back to back, so rendering both would mean two lines
-    // per identify in every shared channel. chghost earns its line because it
-    // regressed against the no-cap baseline (#591); this never showed anything.
-    // halloy and gamja both treat ACCOUNT as a pure state update too.
-    on('account', (event: Record<string, unknown>) => {
-      if (!event || !event.nick) return;
-      const eventNick = event.nick as string;
-      const lower = eventNick.toLowerCase();
-      const account = normalizeAccount(event.account);
-      // Our own login, on a network that sends no 900 for one made through
-      // NickServ: ergo answers with a notice and this (#1412).
-      // An `ACCOUNT *` of our own is the logout.
-      if (this.isSelfNick(eventNick)) {
-        if (account) this.loginConfirmed(account);
-        else if (account === null) this.loggedInOnSocket = false;
-      }
-      for (const ch of this.channels.values()) {
-        const member = ch.members.get(lower);
-        if (!member) continue;
-        member.account = account;
-        this.publishMemberUpdate(ch.name, member);
-      }
-      // A peer we share no channel with reaches us here too, under
-      // extended-monitor, and a logout is as much news as a login.
-      this.noteHeardAccount(eventNick, event.account, true);
-    });
-
-    on('motd', (event: Record<string, unknown>) => {
-      // The MOTD, or its absence, ends the registration burst after every 005.
-      this.isupportComplete = true;
-      // History gap-fill (#1283): which conversations had a line while we were
-      // off the network. Once per registration, now that the 005 named the
-      // limit. Not on a restore's replayed MOTD: the engine held the lines.
-      if (!this.restoring && this.capEnabled('draft/chathistory')) {
-        this.chathistory.registered(
-          Date.now(),
-          this.quietly(() => newestConversationTimes(this.network.id), new Map()),
-        );
-      }
-      this.publishModeSpecIfChanged();
-      this.publishReactSupportIfChanged();
-      // irc-framework also fires 'motd' for ERR_NOMOTD (no MOTD configured)
-      // with `error` instead of `motd`, and for servers with an empty MOTD
-      // file `motd` is just ''. Skip the blank-line publish either way.
-      const text = (event.motd as string) || (event.error as string) || '';
-      if (!text.trim()) return;
-      this.publish({ type: 'motd', target: this.serverTarget(), text });
-    });
-
-    on('message', (event: Record<string, unknown>) => {
-      // A history replay (#1283): the lines of a CHATHISTORY batch we asked
-      // for (chathistoryBackfill.ts), or a network's own playback at attach
-      // (ZNC core wraps its buffer in `znc.in/playback`; ergo and soju replay
-      // only to a client without the history cap). Stored by the same path as
-      // a live line, deduped against what the buffer already holds
-      // (alreadyPersisted), at its original time, and marked `replay` so
-      // nothing treats it as news: no push or toast (wsHub.decorateMessage),
-      // no presence, no DM peer tracking, no caller-ID bookkeeping. Until
-      // 2.7.0 these batches were dropped whole, as the only way to keep a
-      // replay from storing every line twice.
-      const batchType = batchTypeOf(event);
-      const replay = isHistoryReplayBatch(batchType);
-      // Asked for by the gap-fill, as against pushed by the network: it
-      // decides which rows the dedupe may match (alreadyPersisted).
-      const replayAsked =
-        replay && this.chathistory.isOurs((event.batch as { id?: string } | undefined)?.id);
-      const replayFlags = replay
-        ? { replay: true, ...(replayAsked ? { replayAsked: true } : {}) }
-        : {};
-      // A `draft/multiline` batch is one logical message fragmented across N
-      // PRIVMSGs (#381). Buffer the fragments and flush a single reassembled
-      // message on 'batch end draft/multiline' instead of rendering N lines.
-      if (batchType === 'draft/multiline') {
-        this.accumulateMultiline(event);
-        return;
-      }
-      // FiSH (#1607): a `+OK` line under a name with a key is read here, once,
-      // and `event.message` becomes what was said, so everything below (the
-      // ignore list, highlights, the adoption of our own echo) sees the text.
-      const fish = this.readFish(event, replay);
-      if (fish === null) return;
-      const me = this.currentNick;
-      const eventNick = event.nick as string | undefined;
-      const eventTarget = event.target as string | undefined;
-      const eventHostname = event.hostname as string | undefined;
-      const eventMessage = event.message as string | undefined;
-      const eventType = event.type as string | undefined;
-      const tags = event.tags as Record<string, string> | undefined;
-      // IRCv3 server message id (#450) — the future react/reply anchor. Tag
-      // keys arrive lowercased; draft/msgid covers pre-ratification servers.
-      const msgid = tags?.msgid || tags?.['draft/msgid'] || undefined;
-      // IRCv3 reply (#993): the msgid this line answers, if it's a reply.
-      const replyMsgid = replyMsgidFromTags(tags);
-      const metadata = this.keptTags(tags);
-      const targetIsChannel = isChannelTarget(eventTarget);
-      // Sent to a rank of the channel alone (`@#chan`): irc-framework takes
-      // the prefix off the target and hands it over as `group` (#1408).
-      const statusmsg =
-        targetIsChannel && typeof event.group === 'string' && event.group
-          ? { statusmsg: event.group }
-          : {};
-      const type =
-        eventType === 'action' ? 'action' : eventType === 'notice' ? 'notice' : 'message';
-
-      // Self-echoes. Without echo-message, ircManager.send/.action already
-      // published the local copy, so a reflection (ergo's always-on relay, some
-      // bouncers) would land as a duplicate — drop it, as ever. With the cap
-      // ACKed the roles flip: the send path SKIPPED its optimistic publish and
-      // this echo IS the message — adopt it as the persisted self row, carrying
-      // the server's msgid + @time (the only way our own sends learn their
-      // msgid, #450).
-      // A bot we asked for a pack answering at all (#1085): it has the request,
-      // so its offer is coming, however long its own queue takes.
-      if (eventNick && !targetIsChannel && !replay && this.xdccWaiting.size > 0) {
-        this.noteXdccBotSpoke(eventNick, typeof eventMessage === 'string' ? eventMessage : '');
-      }
-      // Someone messaging us may have lifted what refused our last message to
-      // them: a +g user accepts whoever they message (#206). Typing goes back
-      // on, and if they still refuse us, the next bounce marks it again. Not a
-      // NOTICE, which solanum lets through without accepting anyone.
-      if (
-        eventNick &&
-        !targetIsChannel &&
-        !replay &&
-        type !== 'notice' &&
-        eventNick.toLowerCase() !== me?.toLowerCase()
-      ) {
-        this.unsendableTargets.delete(eventNick.toLowerCase());
-      }
-      if (eventNick && me && eventNick.toLowerCase() === me.toLowerCase()) {
-        // Our prefix exactly as the network relays it, on every echo: the one
-        // source that keeps up with a host change nothing announced.
-        // Not from history: a prefix from before a cloak or host change is
-        // not who we are now (#1283).
-        if (!replay) this.learnSelf(event.ident as string | undefined, eventHostname);
-        // Without echo-message our own lines were stored as sent, without a
-        // msgid, so a replayed one can only be matched by content: it goes
-        // on without its msgid, where alreadyPersisted's probe finds the row
-        // (a line sent through another client of the upstream has none to
-        // find, and is stored).
-        if (!this.echoActive() && !replay) return;
-        if (!eventTarget || typeof eventMessage !== 'string') return;
-        // A PRIVMSG to your OWN nick arrives twice under echo-message (the
-        // delivery copy AND the echo — ergo and solanum both send both, same
-        // msgid). Adopt the first copy, drop the twin.
-        if (msgid && msgid === this.lastAdoptedSelfMsgid) return;
-        if (msgid) this.lastAdoptedSelfMsgid = msgid;
-        // Route by RECIPIENT (event.target), never nick — the echo's nick is
-        // us, and keying off it would file every DM under our own nick. DMs
-        // fold to the existing buffer row's casing (#289); channel case is
-        // normalized inside publish().
-        const selfTarget = targetIsChannel ? eventTarget : this.canonicalDmTarget(eventTarget);
-        // Our own notice to a nick whose buffer it is not to be put in (#1174).
-        const moved = type === 'notice' ? this.ownNoticeElsewhere(eventTarget, eventMessage) : null;
-        this.publish({
-          type,
-          target: moved?.target ?? selfTarget,
-          nick: eventNick,
-          text: moved?.text ?? eventMessage,
-          ...(moved ? { sentTo: moved.sentTo, notable: moved.notable } : {}),
-          kind: eventType,
-          self: true,
-          userhost: buildUserhost(event),
-          time: event.time,
-          msgid: replay && !this.echoActive() ? undefined : msgid,
-          replyMsgid,
-          ...(metadata ? { tags: metadata } : {}),
-          ...fish,
-          ...statusmsg,
-          ...replayFlags,
-        });
-        // Parity with the optimistic path it replaces: no closed-buffer notice
-        // mirror, no trackDmPeer/markPeerEvent for ourselves.
-        return;
-      }
-      const isServer = !eventNick;
-      const isNotice = eventType === 'notice';
-      // Bookkeeping for Lurker's own caller-ID ACCEPTs (#1181), not news.
-      if (isServer && isNotice && this.isOwnAcceptNotice(eventMessage ?? '')) return;
-
-      let target: string;
-      // Sent to us alone and shown in a channel (+channel-context, #1614).
-      let aside = false;
-      let replayAlso: string | undefined;
-      if (isServer) target = `:server:${this.network.id}`;
-      else if (eventTarget && targetIsChannel) target = eventTarget;
-      else if (isNotice) {
-        // A NOTICE addressed to us persists to the sender's buffer (its natural
-        // home), like a PRIVMSG — so the buffer surfaces on first notice and the
-        // history lives in the right place. (Where the user asked for it:
-        // chat.notice_buffer can keep it in the server buffer instead, see
-        // noticeHome.) Open/closed is a client display
-        // concern: the wsHub fan-out drops live delivery to a buffer the user has
-        // closed (closed stays closed — a notice never reopens it, see
-        // DM_ELIGIBLE_TYPES), and the closed-buffer mirror below persists a
-        // durable copy in the server buffer so the notice isn't lost.
-        //   - EXCEPTION 1: a channel-context hint (the IRCv3 +channel-context
-        //     tag, or a leading "[#chan]" body prefix) for a channel we're in
-        //     routes the notice to that channel.
-        //   - EXCEPTION 2: a notice NOT addressed to our nick and not placeable in a
-        //     channel — an oper broadcast (`$$*`), a mask target, a STATUSMSG whose
-        //     channel we aren't in — has no DM home, so surface it in the server
-        //     buffer rather than fabricating a bogus DM with the sender.
-        //     (This used to name `&`/`!`/`+` channels as the example; since #724 they
-        //     route as the channels they are and never reach here.)
-        const ctx = resolveChannelContext(
-          event.tags as Record<string, string> | undefined,
-          eventMessage,
-          this.channels,
-          (name) => foldTargetFor(this.network.id, name),
-        );
-        if (ctx) {
-          target = ctx;
-          // Not a broadcast (`$$*`) that happens to begin "[#chan]".
-          aside = this.isSelfNick(eventTarget);
-        } else if (
-          eventTarget &&
-          this.currentNick &&
-          eventTarget.toLowerCase() === this.currentNick.toLowerCase()
-        ) {
-          // Someone ignored keeps their own buffer, where the ignore hides
-          // the line: in the server buffer it would be past the ignore list,
-          // as its mirror would be (below).
-          const home = this.noticeHome(eventNick as string);
-          target =
-            home === this.serverTarget() &&
-            this.noticeSenderIgnored(eventNick as string, event, eventMessage ?? '')
-              ? this.canonicalDmTarget(eventNick as string)
-              : home;
-        } else {
-          target = `:server:${this.network.id}`;
-        }
-      } else {
-        // A private PRIVMSG or /me that names its channel: a bot answering a
-        // command there. By the tag alone; a "[#chan]" at the start of what
-        // someone says to us is only how they began.
-        const ctx = this.isSelfNick(eventTarget)
-          ? resolveChannelContext(
-              event.tags as Record<string, string> | undefined,
-              undefined,
-              this.channels,
-              (name) => foldTargetFor(this.network.id, name),
-            )
-          : null;
-        target = ctx ?? (eventNick as string);
-        aside = !!ctx;
-        // Which of the two it is filed in depends on whether we were in the
-        // channel when it came. A replayed copy is looked for in the other
-        // too (alreadyPersisted).
-        const named = channelContextTag(event.tags as Record<string, string> | undefined);
-        if (replay && named && this.isSelfNick(eventTarget)) {
-          replayAlso = ctx ? this.canonicalDmTarget(eventNick as string) : named;
-        }
-      }
-
-      const nick = eventNick || eventHostname || 'server';
-      // IRCv3 draft/relaymsg (#1700): a bridge speaking under a relayed name.
-      // The stored nick stays the one the network sent (`alice/web`); `relay`
-      // says who that is and which bot carried it. Only on a network that
-      // advertises the capability: its value is what reserves the separator.
-      const relay =
-        type === 'notice'
-          ? null
-          : relayedBy(
-              eventNick,
-              tags,
-              this.client.network.cap.available?.get('draft/relaymsg') as string | undefined,
-            );
-
-      const published = this.publish({
-        type,
-        target,
-        nick,
-        text: eventMessage,
-        ...(relay ? { relay } : {}),
-        kind: eventType,
-        self: false,
-        userhost: buildUserhost(event),
-        time: event.time,
-        msgid,
-        replyMsgid,
-        ...(metadata ? { tags: metadata } : {}),
-        ...fish,
-        ...(target === eventTarget ? statusmsg : {}),
-        ...(aside ? { private: true } : {}),
-        ...(replayAlso ? { replayAlso } : {}),
-        ...replayFlags,
-      }) as EnrichedEvent | undefined;
-      // If a notice's home buffer is one the user has closed, the wsHub fan-out
-      // drops its live delivery — so without this the notice would be invisible
-      // until the buffer is reopened. Persist a SECOND copy in the server buffer
-      // (a durable mirror, not a transient emit) so it's visible there for every
-      // client, including one that was offline when it arrived — an ephemeral copy
-      // would never reach a reconnecting or mobile client. The real copy still
-      // lives in the closed home buffer for when it's reopened; `:server:` targets
-      // bypass the closed-buffer fan-out guard and are excluded from search, so the
-      // duplicate doesn't double up search results. Skip ignored senders
-      // (`fromIgnored`): the home copy is ignore-flagged and client-filtered, so
-      // mirroring the raw text would bypass the ignore list (a harassment vector).
-      // Only a notice that was stored gets a mirror: a repeat of one already
-      // stored gets no second copy.
-      if (
-        isNotice &&
-        !isServer &&
-        target !== this.serverTarget() &&
-        published &&
-        !published.fromIgnored &&
-        isBufferClosed(this.network.user_id, this.network.id, target)
-      ) {
-        this.publish({
-          type: 'notice',
-          target: this.serverTarget(),
-          nick,
-          text: eventMessage,
-          kind: eventType,
-          self: false,
-          mirrored: true,
-          ...(metadata ? { tags: metadata } : {}),
-          ...(aside ? { private: true } : {}),
-          // Server time yes, msgid no — the msgid names the REAL copy in the
-          // home buffer; a react/reply lookup must never resolve to the mirror.
-          time: event.time,
-          ...replayFlags,
-        });
-      }
-      // An incoming PRIVMSG (not NOTICE) is the moment this nick becomes a
-      // tracked DM peer — add them via trackDmPeer so MONITOR + fires too.
-      // A NOTICE now opens a buffer under the sender's nick too, but we
-      // deliberately don't start presence-tracking for notice senders: they're
-      // overwhelmingly services/bots (NickServ, ChanServ, oper notices) that
-      // shouldn't consume MONITOR slots or show a presence dot. Channel chatter
-      // still flips presence only for peers we already track.
-      // A replayed line says nothing about who is here now.
-      if (replay) return;
-      if (eventNick && !isServer && !targetIsChannel && !isNotice && !aside) {
-        this.trackDmPeer(eventNick);
-        this.noteHeardAccount(eventNick, event.account, this.capEnabled('account-tag'));
-      }
-      if (eventNick) this.markPeerEvent(eventNick, 'online');
-    });
-
-    // Every batch's end, after irc-framework ran the lines it held: the
-    // REDACTs read raw inside it apply now that their lines are stored.
-    // A history replay about to be delivered (#1283): its events are stored
-    // as rows by their handlers (replayBatchRef), which need the type a
-    // TOPIC or INVITE payload does not carry.
-    on('batch start', (info: Record<string, unknown>) => {
-      const ref = info?.id as string | undefined;
-      if (ref && isHistoryReplayBatch(info?.type as string | undefined)) {
-        this.replayBatches.add(ref);
-      }
-    });
-    on('batch end', (info: Record<string, unknown>) => {
-      const ref = info?.id as string | undefined;
-      if (!ref) return;
-      this.replayBatches.delete(ref);
-      const queued = this.batchedRedacts.get(ref);
-      if (!queued) return;
-      this.batchedRedacts.delete(ref);
-      for (const msg of queued) this.onRedactLine(msg);
-    });
-
-    on('batch end draft/multiline', (info: Record<string, unknown>) => {
-      // irc-framework buffers a batch's PRIVMSGs and replays them (each firing
-      // the 'message' handler above with event.batch set) before emitting this
-      // close event — so accumulateMultiline already holds every fragment. (#381)
-      const id = info?.id as string | undefined;
-      if (id) this.flushMultiline(id);
-    });
-
-    // A CTCP reply: irc-framework routes a NOTICE whose body is CTCP-framed
-    // (`\x01…\x01`) to 'ctcp response', with the inner body in `.message` and
-    // the first word in `.type`.
-    on('ctcp response', (event: Record<string, unknown>) => {
-      // Under echo-message the server reflects our own CTCP-framed NOTICEs
-      // back to us.
-      if (this.isSelfNick(event.nick as string | undefined)) return;
-      // A receiver declining a file we offered (#1086). Response `event.type`
-      // is raw-case (the library uppercases request types, not response types).
-      if (String(event.type).toUpperCase() === 'DCC' && this.handleDccRejectSend(event)) return;
-      if (isRpe2eCtcp(event)) return;
-      // A standard CTCP reply (VERSION/PING/TIME/…): someone answered a query
-      // we sent.
-      this.handleInboundCtcpReply(event);
-    });
-
-    // Inbound CTCP request (a peer probed us over PRIVMSG, e.g. VERSION/PING).
-    // ACTION never reaches here — irc-framework emits it as an 'action' message.
-    on('ctcp request', (event: Record<string, unknown>) => {
-      if (isRpe2eCtcp(event)) return;
-      this.handleInboundCtcpRequest(event);
-    });
-
-    on('join', (event: Record<string, unknown>) => {
-      const eventChannel = event.channel as string;
-      const eventNick = event.nick as string;
-      // Replayed from history: the row, not a membership change
-      // (storeReplayedEvent).
-      const replayRef = this.replayBatchRef(event);
-      if (replayRef !== null) {
-        const account = normalizeAccount(event.account);
-        this.storeReplayedEvent(
-          replayRef,
-          {
-            type: 'join',
-            target: eventChannel,
-            nick: eventNick,
-            userhost: buildUserhost(event),
-            time: event.time,
-            ...(account ? { account } : {}),
-          },
-          [eventNick],
-        );
-        return;
-      }
-      // Case-insensitive, like the part and kick handlers: a server that echoes
-      // our nick in a different case is still telling us about our own join.
-      const isSelf = this.isSelfNick(eventNick);
-      // Only our own JOIN makes a channel ours (#908). Someone else's updates a
-      // channel we are in and creates nothing for one we are not — a backlog
-      // line replayed for a channel we have since left, say. Fold-aware, like
-      // the NAMES and TOPIC handlers.
-      const ch = isSelf ? this.upsertChannel(eventChannel) : this.channelState(eventChannel);
-      if (isSelf) this.learnSelf(event.ident as string, event.hostname as string);
-      // History gap-fill (#1283): our own JOIN on a socket that registered the
-      // ordinary way. Asked once the NAMES is in ('userlist'), not here: a
-      // server answers the JOIN whole before it reads what follows it. A
-      // restore's synthesised JOIN missed nothing (the engine held the lines);
-      // a hole in its backlog is reported as one (onEnginePhase 'gap').
-      if (isSelf && !this.restoring && this.capEnabled('draft/chathistory')) {
-        const at = typeof event.time === 'number' ? event.time : Date.now();
-        // The anchor now, not when the NAMES is in: a line the channel
-        // delivers in between would be the newest and the outage before it
-        // never asked for. A read that fails asks for nothing.
-        const anchor = this.quietly(
-          () => newestConversationTime(this.network.id, eventChannel),
-          null,
-        );
-        this.pendingBackfill.set(foldTargetFor(this.network.id, eventChannel), { at, anchor });
-      }
-      // extended-join: irc-framework parses the account param when the cap is
-      // enabled, and omits the key when it isn't (#508).
-      const joinAccount = normalizeAccount(event.account);
-      // Whether we shared a channel with them before this JOIN (#1246): then
-      // the server has been telling us their changes, and the record is good.
-      // A watched DM peer's isn't: it outlived their QUIT.
-      const wasFriend = !isSelf && this.inSharedChannel(eventNick);
-      if (ch) this.noteNickPresent(eventNick.toLowerCase());
-      ch?.members.set(eventNick.toLowerCase(), {
-        nick: eventNick,
-        modes: [],
-        away: false,
-        user: (event.ident as string) || null,
-        host: (event.hostname as string) || null,
-        account: joinAccount,
-      });
-      if (ch) this.syncPeerAccount(eventNick);
-      // Someone joining a channel we're in (#1246): the server syncs the
-      // room's metadata to them and tells the room nothing of theirs — ergo
-      // broadcasts the JOIN, a MODE and an AWAY, and the spec asks no more —
-      // so a peer who signed off and back on wore a generated tile until a
-      // WHOIS. Ask, unless we were already in a channel with them (an
-      // autojoin's second JOIN). A restore's replayed joins are covered by
-      // its own sync.
-      if (!isSelf && ch && !wasFriend && !this.restoring) this.syncPeerMetadata(eventNick);
-      // A close that found this JOIN unanswered (#971, see cancelledJoins), and
-      // whose buffer nobody has opened again. Read here because the join line
-      // below mints an open row for a channel that has none.
-      const selfFolded = isSelf ? foldTargetFor(this.network.id, eventChannel) : '';
-      const closeCancelled =
-        isSelf &&
-        this.cancelledJoins.has(selfFolded) &&
-        getBufferState(this.network.user_id, this.network.id, eventChannel) !== 'open';
-      const cancelReason = this.cancelledJoins.get(selfFolded);
-      if (isSelf) this.cancelledJoins.delete(selfFolded);
-      this.publish({
-        type: 'join',
-        target: eventChannel,
-        nick: eventNick,
-        userhost: buildUserhost(event),
-        time: event.time,
-        // Only when we actually know an account — a logged-out `null` renders
-        // as nothing anyway, and omitting it keeps the persisted `extra` JSON
-        // off every join row on networks without the cap.
-        ...(joinAccount ? { account: joinAccount } : {}),
-      });
-      if (!isSelf) {
-        // JOIN means they're online. If they were marked away and JOIN fires,
-        // the away marker stays — markPeerEvent is idempotent against the
-        // current state, and 'online' from JOIN doesn't fire if state is
-        // already 'online'. (It WILL fire if state is 'offline' or null.)
-        // The away-notify 'back' event is the authoritative back signal.
-        this.markPeerEvent(eventNick, 'online');
-      }
-      // Before the restoring arm below returns: any self-JOIN answers the JOIN
-      // we sent, replayed or live, so the mark goes either way. Left behind in
-      // the replay case it would never be cleared again (only a dial forgets
-      // the set, and a re-attach doesn't dial), and a close of that channel
-      // would PART it forever after — the 442 this all exists to stop.
-      const answersOurJoin = isSelf && this.pendingJoins.delete(selfFolded);
-      if (isSelf && this.restoring) {
-        // A synthesised JOIN from the engine's replay. autojoin is lowered only
-        // by a part, a kick or a close (db/buffers.ts) — so a channel the socket
-        // is still in whose row says autojoin=0 means the user left it while
-        // the app (or its link) was away and the PART never went out. This is
-        // that PART, late. Otherwise it is state, not intent: the row's flag
-        // stays whatever it was.
-        const row = getBuffer(this.network.user_id, this.network.id, eventChannel);
-        if (
-          row &&
-          (!row.autojoin || isBufferClosed(this.network.user_id, this.network.id, eventChannel))
-        ) {
-          this.deleteChannel(eventChannel.toLowerCase());
-          try {
-            c.raw('PART', eventChannel);
-          } catch (_) {
-            /* ignore */
-          }
-          return;
-        }
-        this.publish({ type: 'channel-joined', target: eventChannel });
-        return;
-      }
-      const partFollows = this.pendingParts.has(selfFolded);
-      if (closeCancelled && (answersOurJoin || partFollows)) {
-        // The buffer was closed while this JOIN was on its way (#971). No
-        // autojoin and no channel-joined — the last is what reopens a closed
-        // buffer (wsHub's reopensClosedBuffer) — and the key and the gap-fill
-        // waiting on this join go unused.
-        this.takeStashedJoinKey(eventChannel);
-        this.pendingBackfill.delete(selfFolded);
-        // A PART sent since the close (an attached client's, a typed /part) is
-        // already behind this JOIN and its echo ends the membership. Otherwise
-        // this is where the close's PART goes: we are in the channel only now.
-        // Out of the map first, as the restore's late PART does it, so the
-        // NAMES that follows this echo starts no WHO for a channel we are
-        // leaving. In the ordinary lane: sent ahead of the queue it would
-        // overtake a second JOIN for this channel still waiting there, and
-        // that JOIN's echo would put us back in.
-        if (!partFollows) {
-          this.deleteChannel(eventChannel.toLowerCase());
-          try {
-            this.part(eventChannel, cancelReason);
-          } catch (_) {
-            /* ignore */
-          }
-        }
-        return;
-      }
-      if (isSelf) {
-        // The ECHO is the only signal the join actually landed on the channel
-        // we asked for, so this is where the buffers row is written: creation,
-        // autojoin, and the key stashed at request time. A forwarded (470) or
-        // refused join therefore leaves no row and no rejoin entry behind.
-        // The open/closed flip is deliberately NOT done here — wsHub's live
-        // filter owns it (reopensClosedBuffer) and fans out buffer-reopened;
-        // flipping state first would hide the reopen from it.
-        const stashedKey = this.takeStashedJoinKey(eventChannel);
-        try {
-          const { record } = ensureBufferExists(
-            this.network.user_id,
-            this.network.id,
-            eventChannel,
-            { kind: 'channel' },
-          );
-          // Skip the no-op UPDATE on the steady-state reconnect burst, where
-          // every rejoined channel already carries autojoin=1.
-          if (!record.autojoin) {
-            setBufferAutojoin(this.network.user_id, this.network.id, eventChannel, true);
-          }
-          if (stashedKey !== undefined) {
-            setBufferChannelKey(this.network.user_id, this.network.id, eventChannel, stashedKey);
-          }
-          // #707: adopt the WIRE spelling when the row's display name
-          // diverges beyond ASCII case — the state a refold merge leaves
-          // behind when the surviving twin wasn't the joined spelling
-          // ('#chat{dev}' survived on recency, the ircd echoes
-          // '#chat[dev]'). Left alone, the id-less control frames
-          // (channel-joined, names) fork a message-less ghost buffer
-          // client-side, since clients fold without the network rule. Both
-          // spellings resolve to this row, so this is renameBuffer's
-          // casing-only path: one UPDATE, one announce, clients rekey — and
-          // it converges permanently. Plain ASCII case differences (legacy
-          // folds equal) keep first-writer-wins display casing, as ever.
-          if (
-            record.target !== eventChannel &&
-            foldTarget(record.target) !== foldTarget(eventChannel)
-          ) {
-            const adopted = renameBuffer(
-              this.network.user_id,
-              this.network.id,
-              record.target,
-              eventChannel,
-            );
-            if (adopted?.renamed) this.applyRuleScopeMoves(adopted.rulesMoved);
-            if (adopted?.renamed && adopted.open) this.announceBufferRenamed(adopted);
-          }
-        } catch (_) {
-          /* ignore */
-        }
-        this.publish({ type: 'channel-joined', target: eventChannel });
-        // Re-joining is a clean "try again" gesture: drop any stale
-        // can't-speak-here mark so typing notifications resume. If we still
-        // can't speak, the next attempt re-learns it from the bounce (#283).
-        this.unsendableTargets.delete(eventChannel.toLowerCase());
-        // No system-buffer "Joined #x" line — the channel buffer already shows
-        // the join event, so logging it here too is just noise (#355).
-        // Most servers volunteer 324 on join, but a few don't. Request it so
-        // the channel's mode flags reach the status bar consistently. The reply
-        // is Lurker's own, so no bouncer client sees it (#931).
-        this.replies.send('lurker', `MODE ${eventChannel}`);
-      }
-    });
-
-    // ERR_LINKCHANNEL (470): the server forwarded our JOIN somewhere else
-    // (Libera forwards #apple → ##apple). irc-framework models this as its own
-    // event with from/to — it never reaches the 'unknown command' handler.
-    //
-    // Under echo-written buffers the request persisted nothing, so there is
-    // usually nothing to undo — but a row for `from` can pre-exist (stale
-    // history, or a configured default channel the server now forwards), and
-    // its autojoin would replay the forwarded JOIN on every reconnect. Evict
-    // corrects that; the stashed join key is discarded since no echo for
-    // `from` will ever consume it. The forward itself is still logged to the
-    // server buffer verbatim by the 'raw' handler.
-    on('channel_redirect', (event: Record<string, unknown>) => {
-      const from = event?.from as string | undefined;
-      if (!from) return;
-      this.takeStashedJoinKey(from);
-      this.pendingJoins.delete(foldTargetFor(this.network.id, from));
-      // forget: a channel we were never in must not keep an autojoin or a row
-      // with nothing to show.
-      this.evictChannel(from, { forget: true });
-    });
-
-    on('part', (event: Record<string, unknown>) => {
-      const eventChannel = event.channel as string;
-      const eventNick = event.nick as string;
-      // Replayed from history: the row, not a membership change
-      // (storeReplayedEvent).
-      const replayRef = this.replayBatchRef(event);
-      if (replayRef !== null) {
-        this.storeReplayedEvent(
-          replayRef,
-          {
-            type: 'part',
-            target: eventChannel,
-            nick: eventNick,
-            text: event.message as string | undefined,
-            userhost: buildUserhost(event),
-            time: event.time,
-          },
-          [eventNick],
-        );
-        return;
-      }
-      // Resolve the canonical (joined-case) channel name *before* the self-part
-      // deletes it from this.channels below — the post-delete channel-parted
-      // publish can't normalize once the entry is gone, and would otherwise leak
-      // the server's relayed case (#268).
-      const channel = canonicalChannelTarget(eventChannel, this.channels) ?? eventChannel;
-      const ch = this.channels.get(eventChannel.toLowerCase());
-      if (ch) ch.members.delete(eventNick.toLowerCase());
-      this.forgetUserMetadata(eventNick);
-      this.syncPeerAccount(eventNick);
-      this.publish({
-        type: 'part',
-        target: channel,
-        nick: eventNick,
-        text: event.message as string | undefined,
-        userhost: buildUserhost(event),
-        time: event.time,
-      });
-      // Case-insensitive self-match, like the self-kick branch below: this
-      // branch now lowers autojoin, so a server that echoes our nick in the
-      // PART prefix with different casing must not skip the correction.
-      if (this.isSelfNick(eventNick)) {
-        this.deleteChannel(eventChannel.toLowerCase(), true);
-        this.sweepUserMetadata();
-        // The echo lowers autojoin, not just ircManager.partChannel. That path
-        // is the app's own /part and buffer-close, so a PART Lurker did not
-        // originate — a raw /quote PART, another client on the bouncer, a
-        // script, a server forcing one — left the row flagged for auto-rejoin,
-        // and the next reconnect put the user back into a channel they had
-        // left. It reads as the part having silently failed. Nothing converged
-        // either: the restoring branch in the join handler that sends a late
-        // PART for exactly this case reads the same flag, so a row stuck at 1
-        // defeats the correction too. Same reasoning as the self-kick below.
-        // The second write on the app's own path is idempotent, and this is
-        // update-only, so a PART for a channel with no row conjures nothing.
-        try {
-          setBufferAutojoin(this.network.user_id, this.network.id, channel, false);
-        } catch (_) {
-          /* ignore */
-        }
-        this.publish({ type: 'channel-parted', target: channel });
-        // No system-buffer "Parted #x" line — symmetric with the join above; the
-        // part already shows in the channel buffer (#355).
-      }
-    });
-
-    on('kick', (event: Record<string, unknown>) => {
-      const eventChannel = event.channel as string;
-      const eventNick = event.nick as string;
-      const eventKicked = event.kicked as string;
-      // Replayed from history: the row, not a membership change
-      // (storeReplayedEvent).
-      const replayRef = this.replayBatchRef(event);
-      if (replayRef !== null) {
-        this.storeReplayedEvent(
-          replayRef,
-          {
-            type: 'kick',
-            target: eventChannel,
-            nick: eventNick,
-            kicked: eventKicked,
-            text: event.message as string | undefined,
-            userhost: buildUserhost(event),
-            time: event.time,
-          },
-          [eventKicked],
-        );
-        return;
-      }
-      // Canonical (joined-case) name, resolved before the self-kick deletes the
-      // channel from this.channels — so the persisted channels row and the
-      // channel-parted publish use our case, not the server's relayed case. A
-      // kick relayed as #Christian was how a stray-case channels row got written
-      // and then auto-rejoined verbatim (#268).
-      const channel = canonicalChannelTarget(eventChannel, this.channels) ?? eventChannel;
-      const ch = this.channels.get(eventChannel.toLowerCase());
-      if (ch) ch.members.delete(eventKicked.toLowerCase());
-      this.forgetUserMetadata(eventKicked);
-      this.syncPeerAccount(eventKicked);
-      // Were WE the one kicked? Decided here because this is the only place
-      // that knows both the kicked nick and our current one — decorateMessage
-      // sees neither, and a nick comparison made later would answer for the
-      // nick we hold THEN, not the one we were wearing when it happened.
-      // ⚠ Not `self`, which means "we sent this line": the kicker is someone
-      // else. This says the kicked party is us (#968).
-      //
-      // isSelfNick reads `this.currentNick` — the server-tracked nick — where
-      // this used to read `c.user.nick`. The framework lags: it fires the 'all'
-      // proxy that routes events to us BEFORE its own listener updates
-      // user.nick, which is why RPL_WELCOME and snapshot() already route around
-      // it (#362). A nick fallback at registration is the case that bites — the
-      // server lands you on `me_`, c.user.nick still says `me`, and a kick of
-      // `me_` reads as someone else's: no notification, and the buffer stays
-      // styled as joined with its autojoin intact.
-      const selfKicked = this.isSelfNick(eventKicked);
-      this.publish({
-        type: 'kick',
-        target: channel,
-        nick: eventNick,
-        kicked: eventKicked,
-        text: event.message as string | undefined,
-        userhost: buildUserhost(event),
-        time: event.time,
-        ...(selfKicked ? { selfKicked: true } : {}),
-      });
-      // Mirror the self-PART path when we ourselves are the one kicked, so
-      // the buffer dims in the sidebar instead of staying styled as joined.
-      // Lowering autojoin also prevents the reconnect replay — rejoining a
-      // channel that just kicked you reads as ban evasion to ops.
-      if (selfKicked) {
-        this.deleteChannel(eventChannel.toLowerCase());
-        this.sweepUserMetadata();
-        try {
-          setBufferAutojoin(this.network.user_id, this.network.id, channel, false);
-        } catch (_) {
-          /* ignore */
-        }
-        this.publish({ type: 'channel-parted', target: channel });
-      }
-    });
-
-    on('invite', (event: Record<string, unknown>) => {
-      // Replayed from a DM's history: long since answered, and not a row
-      // (replayBatchRef).
-      if (this.replayBatchRef(event) !== null) return;
-      // irc-framework parses an inbound INVITE as { nick: inviter, invited:
-      // target nick, channel }. Three cases land here (#261):
-      const inviter = event.nick as string | undefined;
-      const invited = event.invited as string | undefined;
-      const rawChannel = event.channel as string | undefined;
-      if (!inviter || !rawChannel || !invited) return;
-      const me = this.currentNick;
-      const meLower = me?.toLowerCase();
-      const channel = canonicalChannelTarget(rawChannel, this.channels) ?? rawChannel;
-
-      // (1) Someone invited US → actionable toast + durable system line. Routed
-      // through the server pseudo-buffer, not the channel: we're not in the
-      // channel (that's the point of an invite), and if we'd previously closed
-      // its buffer the wsHub closed-buffer guard would drop an ephemeral
-      // targeted at it. The client toast reads `channel`/`from`, never `target`.
-      if (meLower && invited.toLowerCase() === meLower) {
-        this.publishEphemeral({
-          type: 'invite',
-          target: this.serverTarget(),
-          channel,
-          from: inviter,
-          userhost: buildUserhost(event),
-        });
-        this.logNet(`${inviter} invited you to ${channel}`);
-        return;
-      }
-
-      // (2) Our OWN invite, echoed back to us via the invite-notify cap. The
-      // RPL_INVITING (341) 'invited' handler already renders the channel line,
-      // so drop the echo to avoid a duplicate.
-      if (meLower && inviter.toLowerCase() === meLower) return;
-
-      // (3) invite-notify op-visibility: a third party invited someone to a
-      // channel we're in → persisted channel line "inviter invited invited".
-      this.publish({ type: 'invite', target: channel, nick: inviter, invited, time: event.time });
-    });
-
-    on('invited', (event: Record<string, unknown>) => {
-      // RPL_INVITING (341): the server confirms OUR /invite was relayed.
-      // irc-framework gives { nick: the invited nick, channel }. Render the same
-      // persisted channel line as the op-visibility path, attributed to us — so
-      // the confirmation shows up in the channel rather than the server buffer,
-      // and the invite-notify self-echo above is deduped against it (#261).
-      const invited = event.nick as string | undefined;
-      const rawChannel = event.channel as string | undefined;
-      const me = this.currentNick;
-      if (!invited || !rawChannel || !me) return;
-      const channel = canonicalChannelTarget(rawChannel, this.channels) ?? rawChannel;
-      this.publish({ type: 'invite', target: channel, nick: me, invited, time: event.time });
-    });
-
-    on('quit', (event: Record<string, unknown>) => {
-      const eventNick = event.nick as string;
-      const lower = eventNick.toLowerCase();
-      const userhost = buildUserhost(event);
-      // Replayed from a channel's history: its row there, not a departure
-      // nor offline (storeReplayedEvent).
-      const replayRef = this.replayBatchRef(event);
-      if (replayRef !== null) {
-        const channel = IrcConnection.replayBatchTarget(event);
-        if (!channel) return;
-        this.storeReplayedEvent(
-          replayRef,
-          {
-            type: 'quit',
-            target: channel,
-            nick: eventNick,
-            text: event.message as string | undefined,
-            userhost,
-            time: event.time,
-          },
-          [eventNick],
-        );
-        return;
-      }
-      const time = event.time;
-      // Our own QUIT, echoed: its lines are already written (announceOwnQuit).
-      if (this.ownQuitAnnounced && this.isSelfNick(eventNick)) return;
-      for (const ch of this.channels.values()) {
-        if (ch.members.delete(lower)) {
+        const reclaimed = newLower === this.regainNick.toLowerCase();
+        if (reclaimed) {
           this.publish({
-            type: 'quit',
-            target: ch.name,
-            nick: eventNick,
-            text: event.message as string | undefined,
-            userhost,
-            time,
+            type: 'notice',
+            target: this.serverTarget(),
+            nick: 'lurker',
+            notable: false, // #470: status line — not counted as unread (see MessageInput.notable)
+            text: `Reclaimed nick ${this.regainNick}.`,
           });
         }
+        this.regainNick = null;
+        this.pendingRegainSetup = false;
+        // Drop the regain watch. syncMonitor sends nothing on a server without
+        // MONITOR, where no watch was placed and a `MONITOR -` would only draw
+        // a 421 (#384). It keeps the nick listed if a bouncer client watches it.
+        this.syncMonitor();
       }
-      // QUIT means they've left the network entirely, not just a channel —
-      // any DM with this nick is now into-the-void territory.
+      this.currentNick = eventNewNick;
+      // After currentNick: what hears of the save reads it (the bouncer's
+      // network attributes).
+      this.keepAskedNick(eventNewNick);
+      // Repair the framework's copy when it would otherwise stay behind. Its
+      // own rule is kept — a digit-leading UID still isn't stored, because
+      // other parts of it treat user.nick as something you could send as —
+      // but the moment we're back on a usable nick the two agree again.
+      // Without this, ircManager publishes self-messages under `client.user
+      // .nick`, so a stale one puts the WRONG name on the user's own lines.
+      if (!/^\d/.test(eventNewNick)) c.user.nick = eventNewNick;
+      this.publish({ type: 'own-nick', nick: eventNewNick });
+    }
+    const userhost = buildUserhost(event);
+    for (const ch of this.channels.values()) {
+      const member = ch.members.get(oldLower);
+      if (member) {
+        ch.members.delete(oldLower);
+        ch.members.set(newLower, {
+          nick: eventNewNick,
+          modes: member.modes,
+          away: !!member.away,
+          user: (event.ident as string) || member.user || null,
+          host: (event.hostname as string) || member.host || null,
+          // A nick change doesn't log you out — carry the account across, or
+          // it's lost for good (account-notify only fires when the account
+          // itself changes, which it hasn't) (#508).
+          account: member.account,
+        });
+        this.publish({
+          type: 'nick',
+          target: ch.name,
+          nick: eventNick,
+          newNick: eventNewNick,
+          userhost,
+          time: event.time,
+        });
+      }
+    }
+    // Metadata rides the nick (#607): a rename changes none of it, and the
+    // server sends nothing to say so. The new nick gets the record. The old
+    // keeps a copy as its last known (#1246), so the lines under it stay
+    // dressed, and goes the way of any nick that left.
+    const metaRecord = this.userMetadata.get(oldLower);
+    if (metaRecord && oldLower !== newLower) {
+      this.userMetadata.set(newLower, { ...metaRecord });
+      this.metadataNicks.set(newLower, eventNewNick);
+      this.noteNickPresent(newLower);
+      if (this.metadataUnconfirmed.has(oldLower)) this.metadataUnconfirmed.add(newLower);
+      this.noteMetadataDirty(newLower);
+      this.publishUserMetadata(eventNewNick, metaRecord);
+      this.forgetUserMetadata(eventNick);
+    }
+    this.rekeyPeerSync(eventNick, eventNewNick);
+    // From a DM-buffer perspective: the old name is no longer reachable
+    // (sending to it would 401), and the new name is reachable (if we have
+    // a DM with them, or now). Don't fire either side for our own /nick.
+    if (!isSelfNick) {
+      // The account we heard of rides the nick too (#646): 'offline' below
+      // drops it with the old one.
+      const heardAccount = this.heardAccounts.get(oldLower);
       this.markPeerEvent(eventNick, 'offline');
-      this.forgetUserMetadata(eventNick);
-    });
+      this.markPeerEvent(eventNewNick, 'online');
+      this.rekeyCtcpOutstanding(eventNick, eventNewNick);
+      // A FiSH key is its peer's, under whichever nick (#1607), and needs
+      // no DM to exist: here, for every rename, not with the DM's.
+      fishManager.rename(this.network.user_id, this.network.id, eventNick, eventNewNick);
+      this.renameDmForNickChange(eventNick, eventNewNick, userhost, event.time);
+      if (heardAccount && this.trackedPeers.has(newLower)) {
+        this.heardAccounts.set(newLower, heardAccount);
+      }
+      this.syncPeerAccount(eventNick);
+      this.syncPeerAccount(eventNewNick);
+      // The server took them off the accept list with the old nick, and the
+      // 'online' above came before the rename made the new one a friend.
+      this.acceptFriend(eventNewNick);
+    }
+  }
 
-    on('nick', (event: Record<string, unknown>) => {
-      const eventNick = event.nick as string;
-      const eventNewNick = event.new_nick as string;
-      // Replayed from a channel's history: its row there, not a change
-      // (storeReplayedEvent). irc-framework's own listener still moves its
-      // user.nick for a replayed change away from our current nick; nothing
-      // here trusts that copy (below).
-      const replayRef = this.replayBatchRef(event);
-      if (replayRef !== null) {
-        const channel = IrcConnection.replayBatchTarget(event);
-        if (!channel) return;
-        this.storeReplayedEvent(
-          replayRef,
-          {
-            type: 'nick',
-            target: channel,
-            nick: eventNick,
-            newNick: eventNewNick,
-            userhost: buildUserhost(event),
-            time: event.time,
-          },
-          [eventNick, eventNewNick],
-        );
-        return;
-      }
-      const oldLower = eventNick.toLowerCase();
-      const newLower = eventNewNick.toLowerCase();
-      // irc-framework's command-handler runs the 'all' proxy (which routes
-      // events to us) BEFORE its specific-event listeners. So when we receive
-      // this event, `c.user.nick` is still the OLD nick — not the new one.
-      // Detect self by matching the event's old nick against the current
-      // tracked nick, mirroring what the framework's own listener does at
-      // client.js:265 before it updates user.nick.
-      //
-      // ⚠⚠ …and against OUR nick too, because the framework's copy goes stale
-      // and stays stale. client.js:266 refuses to store a nick beginning with a
-      // digit ("reserved for uuids... they cannot be used"), which is exactly
-      // what a server hands you when it resolves a netsplit nick collision —
-      // Libera SAVEs you to your UID ("042AAEL37 Nick collision, forcing nick
-      // change to your unique ID"). So `user.nick` keeps the pre-collision nick
-      // forever, and the NEXT change — the one taking you back to a real nick —
-      // has an old nick that matches neither. Keying on that alone lost the
-      // user's identity for the rest of the session: own-nick never updated,
-      // the auto-highlight rule kept the old name, and self-echo filtering
-      // started treating our own lines as a stranger's.
-      //
-      // ⚠⚠ And OUR record is the authority, not the framework's. Preferring
-      // theirs is not merely less accurate, it is wrong in a way that hands our
-      // identity to someone else: while we sit on a UID, their `user.nick` still
-      // names our old nick — which is now FREE. A stranger takes it, renames,
-      // and we would follow them, because their rename's old nick matches the
-      // stale copy. currentNick is seeded in the constructor and never unset, so
-      // the framework check is a fallback that should never be needed.
-      const isSelfNick = this.isSelfNick(eventNick);
-      if (isSelfNick) {
-        try {
-          highlightRulesService.upsertAutoNickRule(
-            this.network.user_id,
-            this.network.id,
-            eventNewNick,
-          );
-        } catch (e) {
-          console.warn('[highlight] failed to update auto nick rule:', (e as Error)?.message || e);
-        }
-        // If a regain watch is active, tear it down on any self-nick change:
-        // either we just reclaimed the primary (publish a notice), or the user
-        // manually picked a different nick (their choice, drop the watch
-        // silently). Either way the watch is now stale.
-        if (this.regainNick) {
-          const reclaimed = newLower === this.regainNick.toLowerCase();
-          if (reclaimed) {
-            this.publish({
-              type: 'notice',
-              target: this.serverTarget(),
-              nick: 'lurker',
-              notable: false, // #470: status line — not counted as unread (see MessageInput.notable)
-              text: `Reclaimed nick ${this.regainNick}.`,
-            });
-          }
-          this.regainNick = null;
-          this.pendingRegainSetup = false;
-          // Drop the regain watch. syncMonitor sends nothing on a server without
-          // MONITOR, where no watch was placed and a `MONITOR -` would only draw
-          // a 421 (#384). It keeps the nick listed if a bouncer client watches it.
-          this.syncMonitor();
-        }
-        this.currentNick = eventNewNick;
-        // After currentNick: what hears of the save reads it (the bouncer's
-        // network attributes).
-        this.keepAskedNick(eventNewNick);
-        // Repair the framework's copy when it would otherwise stay behind. Its
-        // own rule is kept — a digit-leading UID still isn't stored, because
-        // other parts of it treat user.nick as something you could send as —
-        // but the moment we're back on a usable nick the two agree again.
-        // Without this, ircManager publishes self-messages under `client.user
-        // .nick`, so a stale one puts the WRONG name on the user's own lines.
-        if (!/^\d/.test(eventNewNick)) c.user.nick = eventNewNick;
-        this.publish({ type: 'own-nick', nick: eventNewNick });
-      }
-      const userhost = buildUserhost(event);
-      for (const ch of this.channels.values()) {
-        const member = ch.members.get(oldLower);
-        if (member) {
-          ch.members.delete(oldLower);
-          ch.members.set(newLower, {
-            nick: eventNewNick,
-            modes: member.modes,
-            away: !!member.away,
-            user: (event.ident as string) || member.user || null,
-            host: (event.hostname as string) || member.host || null,
-            // A nick change doesn't log you out — carry the account across, or
-            // it's lost for good (account-notify only fires when the account
-            // itself changes, which it hasn't) (#508).
-            account: member.account,
-          });
-          this.publish({
-            type: 'nick',
-            target: ch.name,
-            nick: eventNick,
-            newNick: eventNewNick,
-            userhost,
-            time: event.time,
-          });
-        }
-      }
-      // Metadata rides the nick (#607): a rename changes none of it, and the
-      // server sends nothing to say so. The new nick gets the record. The old
-      // keeps a copy as its last known (#1246), so the lines under it stay
-      // dressed, and goes the way of any nick that left.
-      const metaRecord = this.userMetadata.get(oldLower);
-      if (metaRecord && oldLower !== newLower) {
-        this.userMetadata.set(newLower, { ...metaRecord });
-        this.metadataNicks.set(newLower, eventNewNick);
-        this.noteNickPresent(newLower);
-        if (this.metadataUnconfirmed.has(oldLower)) this.metadataUnconfirmed.add(newLower);
-        this.noteMetadataDirty(newLower);
-        this.publishUserMetadata(eventNewNick, metaRecord);
-        this.forgetUserMetadata(eventNick);
-      }
-      this.rekeyPeerSync(eventNick, eventNewNick);
-      // From a DM-buffer perspective: the old name is no longer reachable
-      // (sending to it would 401), and the new name is reachable (if we have
-      // a DM with them, or now). Don't fire either side for our own /nick.
-      if (!isSelfNick) {
-        // The account we heard of rides the nick too (#646): 'offline' below
-        // drops it with the old one.
-        const heardAccount = this.heardAccounts.get(oldLower);
-        this.markPeerEvent(eventNick, 'offline');
-        this.markPeerEvent(eventNewNick, 'online');
-        this.rekeyCtcpOutstanding(eventNick, eventNewNick);
-        // A FiSH key is its peer's, under whichever nick (#1607), and needs
-        // no DM to exist: here, for every rename, not with the DM's.
-        fishManager.rename(this.network.user_id, this.network.id, eventNick, eventNewNick);
-        this.renameDmForNickChange(eventNick, eventNewNick, userhost, event.time);
-        if (heardAccount && this.trackedPeers.has(newLower)) {
-          this.heardAccounts.set(newLower, heardAccount);
-        }
-        this.syncPeerAccount(eventNick);
-        this.syncPeerAccount(eventNewNick);
-        // The server took them off the accept list with the old nick, and the
-        // 'online' above came before the rename made the new one a friend.
-        this.acceptFriend(eventNewNick);
-      }
-    });
-
-    on('topic', (event: Record<string, unknown>) => {
-      const eventChannel = event.channel as string;
-      // A topic set by a FiSH client is encrypted like a line (#1607): the
-      // live TOPIC and the 332 at a join alike. Left as it came when it can't
-      // be read.
-      const rawTopic = event.topic as string | undefined;
-      const readTopic =
-        typeof rawTopic === 'string'
-          ? fishManager.incoming(this.network.user_id, this.network.id, eventChannel, rawTopic)
-          : null;
-      const eventTopic = readTopic?.kind === 'decrypted' ? readTopic.text : rawTopic;
-      // Replayed from history: the row; the 332 at the rejoin has the topic
-      // as it is now (storeReplayedEvent).
-      const replayRef = this.replayBatchRef(event);
-      if (replayRef !== null) {
-        this.storeReplayedEvent(
-          replayRef,
-          {
-            type: 'topic',
-            target: eventChannel,
-            nick: event.nick as string,
-            text: eventTopic,
-            time: event.time,
-          },
-          [],
-        );
-        return;
-      }
-      // A topic for a channel we are not in answers a query (/topic #elsewhere,
-      // which the 'raw' handler already showed in the server buffer); it is not
-      // membership (#908). Fold-aware, so a reply spelled #a{b} lands on the
-      // #a[b] we joined.
-      const ch = this.channelState(eventChannel);
-      if (!ch) return;
-      ch.topic = eventTopic ?? null;
-      if (event.nick) {
-        // A live TOPIC names its own setter and time. The row below carries
-        // both to clients, so no channel-topic frame is needed.
-        ch.topicSetBy = event.nick as string;
-        ch.topicSetAt = normalizeEventTime(event.time ?? this.lineArrivedAt?.getTime());
-        // Live TOPIC change — persist + render in the message list.
-        this.publish({
+  private onTopic(event: Record<string, unknown>): void {
+    const eventChannel = event.channel as string;
+    // A topic set by a FiSH client is encrypted like a line (#1607): the
+    // live TOPIC and the 332 at a join alike. Left as it came when it can't
+    // be read.
+    const rawTopic = event.topic as string | undefined;
+    const readTopic =
+      typeof rawTopic === 'string'
+        ? fishManager.incoming(this.network.user_id, this.network.id, eventChannel, rawTopic)
+        : null;
+    const eventTopic = readTopic?.kind === 'decrypted' ? readTopic.text : rawTopic;
+    // Replayed from history: the row; the 332 at the rejoin has the topic
+    // as it is now (storeReplayedEvent).
+    const replayRef = this.replayBatchRef(event);
+    if (replayRef !== null) {
+      this.storeReplayedEvent(
+        replayRef,
+        {
           type: 'topic',
-          target: ch.name,
+          target: eventChannel,
           nick: event.nick as string,
           text: eventTopic,
           time: event.time,
-        });
-      } else {
-        // RPL_TOPIC on join — sync the topic bar without printing a row, so
-        // rejoining an already-open buffer doesn't repeat the same topic line
-        // every time. The 333 behind it restates the setter and time; until
-        // then the ones we hold may belong to an older topic.
-        ch.topicSetBy = null;
-        ch.topicSetAt = null;
-        this.publishTopic(ch);
-      }
-    });
-
-    // RPL_TOPICWHOTIME (333): who set the topic and when. Arrives as
-    // `<setter> <ts>`, or on some servers `<ts>` alone — irc-framework reads a
-    // lone ts as the setter's mask, so it lands in `nick` with `when` unset.
-    on('topicsetby', (event: Record<string, unknown>) => {
-      const ch = this.channelState(event.channel as string);
-      if (!ch) return;
-      let setBy = (event.nick as string | undefined) || null;
-      let when = event.when as string | undefined;
-      if (when == null && setBy && /^\d+$/.test(setBy)) {
-        when = setBy;
-        setBy = null;
-      }
-      ch.topicSetBy = setBy;
-      ch.topicSetAt = unixSecondsToIso(when);
-      this.publishTopic(ch);
-    });
-
-    on('mode', (event: Record<string, unknown>) => {
-      const target = event.target as string | undefined;
-
-      const eventModes = (event.modes as ModeEntry[] | undefined) || [];
-      const eventRawModes = event.raw_modes as string | undefined;
-      const eventRawParams = (event.raw_params as string[] | undefined) || [];
-      const eventNick = event.nick as string | undefined;
-
-      // Self user-mode change (e.g. server sets +i on connect, /OPER yields +o, etc.)
-      if (target && this.isSelfNick(target)) {
-        let changed = false;
-        let confirmed = '';
-        for (const m of eventModes) {
-          if (!m || !m.mode) continue;
-          const sign = m.mode[0];
-          const letter = m.mode.slice(1);
-          if (sign === '+' && !this.userModes.has(letter)) {
-            this.userModes.add(letter);
-            changed = true;
-            // +r is "registered nick" where a network says so by mode and by
-            // nothing else (DALnet). Where account-notify is on, the ACCOUNT
-            // says it, and +r can mean other things (#917).
-            if (letter === 'r' && !this.capEnabled('account-notify')) {
-              // Enough to try the waiting channels and to stop keeping new
-              // ones. Not identifiedToServices: +r is not everywhere a login,
-              // and that flag lets a 473 end an autojoin for good.
-              this.registeredByMode = true;
-              this.rejoinAfterLogin();
-            }
-          } else if (sign === '-' && this.userModes.delete(letter)) {
-            changed = true;
-            // Logged out, or renamed: the next +r is a login of its own.
-            if (letter === 'r') this.registeredByMode = false;
-          }
-          if (this.takePendingUserMode(sign, letter)) confirmed += sign + letter;
-        }
-        if (changed) this.publishUserModes();
-        if (confirmed) this.storeUserModes(mergeUserModes(this.network.user_modes, confirmed));
-        // Solanum-style servers (Libera) send self-modes as a MODE command
-        // after MOTD instead of RPL_UMODEIS (221). The raw-numeric forwarder
-        // catches 221; this surfaces the MODE path so the user mode lands in
-        // the server buffer either way.
-        if (eventRawModes) {
-          this.publish({
-            type: 'motd',
-            target: this.serverTarget(),
-            text: `Your user mode: ${eventRawModes}`,
-          });
-        }
-        return;
-      }
-
-      if (!target || !isChannelTarget(target)) return;
-      // Fold-aware, like the topic handler: on an rfc1459 network a MODE for
-      // #a{b} is about the #a[b] we joined.
-      const ch = this.channelState(target);
-      // Apply per-user prefix modes (+o/-o, +v/-v, etc.) to the member map so
-      // the snapshot keeps current modes after page reload.
-      let memberModesChanged = false;
-      let chanModesChanged = false;
-      const spec = this.modeSpec();
-      const listModes = new Set(spec.list);
-      const prefixModes = new Set(spec.prefix.map((p) => p.mode));
-      // Classify each change once, up front, and carry the class onto the row we
-      // publish. The clients never see ISUPPORT, so this stamp is the only way
-      // they can tell op/voice churn from a ban — which is what the event
-      // filters need in order to hide the first without hiding the second.
-      //
-      // Stamped unconditionally, before the `ch` guard: the class is a property
-      // of the letters and the server's 005, not of whether we happen to be
-      // tracking this channel's members. And it is the SAME call the member
-      // branch below now switches on, so a change can never be filtered as one
-      // thing and applied as another.
-      const stampedModes: ModeEntry[] = eventModes
-        .filter((m) => m && m.mode)
-        .map((m) => ({ ...m, kind: classifyModeChange(m, prefixModes, listModes) }));
-      // Replayed from history: the row; the 324 at the rejoin has the modes
-      // as they are now (storeReplayedEvent).
-      const replayRef = this.replayBatchRef(event);
-      if (replayRef !== null) {
-        this.storeReplayedEvent(
-          replayRef,
-          {
-            type: 'mode',
-            target,
-            nick: eventNick,
-            text: [eventRawModes, ...eventRawParams].filter(Boolean).join(' '),
-            modes: stampedModes,
-            time: event.time,
-          },
-          [],
-        );
-        return;
-      }
-      if (ch) {
-        for (const m of stampedModes) {
-          const sign = m.mode[0];
-          const letter = modeLetter(m.mode);
-          // Per-user prefix mode: lands on the member, not on the channel.
-          if (m.kind === 'prefix') {
-            // classifyModeChange only returns 'prefix' for a change that has a
-            // param, so this is a narrowing rather than a second condition.
-            const member = ch.members.get(m.param!.toLowerCase());
-            if (!member) continue;
-            const set = new Set(member.modes);
-            if (sign === '+') set.add(letter);
-            else set.delete(letter);
-            // Rank order, so the array reads highest-first the way a NAMES
-            // reply with multi-prefix does — never grant order.
-            member.modes = sortByRank([...set], spec.prefix);
-            memberModesChanged = true;
-            continue;
-          }
-          // Channel-level flag mode (or parameter mode like +k/+l). We track
-          // them to surface them in the status bar, but exclude list-type modes
-          // (bans/exceptions/quiets) so their masks don't pollute the display —
-          // which is exactly what `kind` already says, so read it rather than
-          // re-testing listModes and giving the two a chance to drift.
-          if (m.kind === 'chan') {
-            if (sign === '+' && !ch.modes.has(letter)) {
-              ch.modes.add(letter);
-              chanModesChanged = true;
-            } else if (sign === '-' && ch.modes.delete(letter)) {
-              chanModesChanged = true;
-            }
-            // Param values (`+l 50`) for the channel modal — all but the key.
-            if (letter !== 'k') {
-              if (sign === '+' && m.param) {
-                if (ch.modeParams.get(letter) !== m.param) {
-                  ch.modeParams.set(letter, m.param);
-                  chanModesChanged = true;
-                }
-              } else if (sign === '-' && ch.modeParams.delete(letter)) {
-                chanModesChanged = true;
-              }
-            }
-          }
-          // Keep the persisted +k key current so a live key change survives a
-          // reconnect (see resolveKeyModeChange for the value-less / masked-key
-          // guards that stop an on-join mode burst from wiping the real key).
-          if (letter === 'k') {
-            const change = resolveKeyModeChange(sign, m.param);
-            if (change) {
-              setBufferChannelKey(this.network.user_id, this.network.id, ch.name, change.key);
-            }
-          }
-        }
-      }
-      const text = [eventRawModes, ...eventRawParams].filter(Boolean).join(' ');
+        },
+        [],
+      );
+      return;
+    }
+    // A topic for a channel we are not in answers a query (/topic #elsewhere,
+    // which the 'raw' handler already showed in the server buffer); it is not
+    // membership (#908). Fold-aware, so a reply spelled #a{b} lands on the
+    // #a[b] we joined.
+    const ch = this.channelState(eventChannel);
+    if (!ch) return;
+    ch.topic = eventTopic ?? null;
+    if (event.nick) {
+      // A live TOPIC names its own setter and time. The row below carries
+      // both to clients, so no channel-topic frame is needed.
+      ch.topicSetBy = event.nick as string;
+      ch.topicSetAt = normalizeEventTime(event.time ?? this.lineArrivedAt?.getTime());
+      // Live TOPIC change — persist + render in the message list.
       this.publish({
-        type: 'mode',
-        target,
-        nick: eventNick,
-        text,
-        modes: stampedModes,
+        type: 'topic',
+        target: ch.name,
+        nick: event.nick as string,
+        text: eventTopic,
         time: event.time,
       });
-      if (memberModesChanged && ch) {
-        this.publishNames(ch);
-      }
-      if (chanModesChanged && ch) this.publishChannelModes(ch);
-    });
+    } else {
+      // RPL_TOPIC on join — sync the topic bar without printing a row, so
+      // rejoining an already-open buffer doesn't repeat the same topic line
+      // every time. The 333 behind it restates the setter and time; until
+      // then the ones we hold may belong to an older topic.
+      ch.topicSetBy = null;
+      ch.topicSetAt = null;
+      this.publishTopic(ch);
+    }
+  }
 
-    // RPL_CHANNELMODEIS (324) and friends. Sent on join by most servers and
-    // on demand via `MODE #chan`. Captures the current flag set without
-    // requiring us to have observed the +/− history. 324 is the whole state,
-    // so the letters and param values replace rather than merge (weechat, soju
-    // and ZNC all do).
-    //
-    // ⚠ It never touches the STORED key, in either direction. The value a 324
-    // shows can be a mask — `*`, or InspIRCd's `<key>` to a non-member — and a
-    // 324 without `k` may be about a key we still need; only a live MODE ±k
-    // (resolveKeyModeChange) writes buffers.key.
-    on('channel info', (event: Record<string, unknown>) => {
-      const eventChannel = event.channel as string | undefined;
-      if (!eventChannel) return;
-      const ch = this.channelState(eventChannel);
-      if (!ch) return;
-      // RPL_CREATIONTIME (329) arrives as its own 'channel info' carrying only
-      // `created_at`, in unix seconds.
-      if (event.created_at !== undefined) {
-        const createdAt = unixSecondsToIso(event.created_at);
-        if (createdAt !== ch.createdAt) {
-          ch.createdAt = createdAt;
-          this.publishChannelModes(ch);
-        }
-        return;
-      }
-      const eventModes = event.modes as ModeEntry[] | undefined;
-      if (!eventModes) return;
-      const listModes = this.listModes();
-      const next = new Set<string>();
-      const nextParams = new Map<string, string>();
+  // RPL_TOPICWHOTIME (333): who set the topic and when. Arrives as
+  // `<setter> <ts>`, or on some servers `<ts>` alone — irc-framework reads a
+  // lone ts as the setter's mask, so it lands in `nick` with `when` unset.
+  private onTopicsetby(event: Record<string, unknown>): void {
+    const ch = this.channelState(event.channel as string);
+    if (!ch) return;
+    let setBy = (event.nick as string | undefined) || null;
+    let when = event.when as string | undefined;
+    if (when == null && setBy && /^\d+$/.test(setBy)) {
+      when = setBy;
+      setBy = null;
+    }
+    ch.topicSetBy = setBy;
+    ch.topicSetAt = unixSecondsToIso(when);
+    this.publishTopic(ch);
+  }
+
+  private onMode(event: Record<string, unknown>): void {
+    const target = event.target as string | undefined;
+
+    const eventModes = (event.modes as ModeEntry[] | undefined) || [];
+    const eventRawModes = event.raw_modes as string | undefined;
+    const eventRawParams = (event.raw_params as string[] | undefined) || [];
+    const eventNick = event.nick as string | undefined;
+
+    // Self user-mode change (e.g. server sets +i on connect, /OPER yields +o, etc.)
+    if (target && this.isSelfNick(target)) {
+      let changed = false;
+      let confirmed = '';
       for (const m of eventModes) {
         if (!m || !m.mode) continue;
-        const letter = m.mode.replace(/^[+-]/, '');
-        if (!letter || listModes.has(letter)) continue;
-        next.add(letter);
-        if (letter !== 'k' && m.param) nextParams.set(letter, m.param);
-      }
-      const before = [...ch.modes].toSorted().join('');
-      const after = [...next].toSorted().join('');
-      if (before !== after || !sameModeParams(ch.modeParams, nextParams)) {
-        ch.modes = next;
-        ch.modeParams = nextParams;
-        this.publishChannelModes(ch);
-      }
-    });
-
-    on('userlist', (event: Record<string, unknown>) => {
-      const tHandler = Date.now();
-      const eventChannel = event.channel as string;
-      const eventUsers = (event.users as Record<string, unknown>[]) || [];
-      // Only a channel we are in has a nicklist to replace. A NAMES reply for
-      // any other — a typed /names #elsewhere, a restore step answered after a
-      // KICK — used to create one, and the channel then read as joined with a
-      // nicklist that didn't have us in it (#908). The 'raw' handler shows such
-      // a reply in the server buffer instead.
-      const ch = this.channelState(eventChannel);
-      if (!ch) return;
-      // Preserve known away flags AND user/host across re-issued NAMES
-      // (e.g. on /NAMES or a fresh join). NAMES doesn't carry ident/host on
-      // most ircds — the JOIN event and WHO reply do — so we hold onto
-      // whatever we already learned.
-      const prev = new Map<
-        string,
-        { away: boolean; user: string | null; host: string | null; account?: string | null }
-      >();
-      for (const [k, v] of ch.members)
-        prev.set(k, {
-          away: !!v.away,
-          user: v.user || null,
-          host: v.host || null,
-          account: v.account,
-        });
-      ch.members.clear();
-      for (const u of eventUsers) {
-        const nick = u.nick as string;
-        const lc = nick.toLowerCase();
-        const carry = prev.get(lc) || { away: false, user: null, host: null };
-        this.noteNickPresent(lc);
-        ch.members.set(lc, {
-          nick,
-          modes: (u.modes as string[]) || [],
-          away: carry.away || false,
-          user: (u.ident as string) || carry.user || null,
-          host: (u.hostname as string) || carry.host || null,
-          // NAMES never carries an account, so this is carry-forward only —
-          // same reasoning as user/host above (#508).
-          account: carry.account,
-        });
-      }
-      // Who the list no longer has left while we weren't told — a link to
-      // the engine that was down, a NAMES we typed (#1246). The record of
-      // anyone the list has, that we held without hearing about them, is the
-      // network's to confirm: one SYNC of the room.
-      let unconfirmed = false;
-      for (const lc of prev.keys()) {
-        if (!ch.members.has(lc)) this.forgetUserMetadata(this.nickSpelling(lc));
-      }
-      // And a DM peer among them took what this room told us of their account.
-      this.syncAllPeerAccounts();
-      for (const lc of ch.members.keys()) {
-        if (this.metadataUnconfirmed.has(lc) && !this.peerSyncs.has(lc)) unconfirmed = true;
-      }
-      if (unconfirmed && this.metadataLimits()) this.scheduleMetadataSync(ch.name, 0);
-      this.namesHeard.add(foldTargetFor(this.network.id, eventChannel));
-      this.publishNames(ch);
-      const pending = this.pendingBackfill.get(foldTargetFor(this.network.id, eventChannel));
-      if (pending) {
-        this.pendingBackfill.delete(foldTargetFor(this.network.id, eventChannel));
-        this.chathistory.channelJoined(ch.name, pending.at, pending.anchor);
-      }
-      // Issue a WHO so we learn the current away state for everyone in the
-      // channel. away-notify keeps it live after this initial sync. The reply is
-      // Lurker's own, so the 'wholist' handler takes it in silently instead of
-      // echoing every member to the server buffer (#342). Only after the NAMES
-      // a JOIN brings or a restore asks for: by the time the user or a bouncer
-      // client asks for NAMES, the away state is already live.
-      //
-      // Exception: on a RESTORE, a very large channel's away-sync WHO is skipped
-      // (RESTORE_WHO_MAX_MEMBERS) — its 352-per-member reply is the heaviest part
-      // of the reconnect burst. The restore's own NAMES is Lurker's, and
-      // restoreQuiet marks the channels whose NAMES the previous process asked
-      // for, so this never touches a fresh interactive join (which WHOs in
-      // full, any size).
-      const owner = this.replyOwner;
-      const syncAway = owner === null || owner === 'unasked' || owner === 'lurker';
-      const rq = this.restoreQuiet.get(eventChannel.toLowerCase());
-      const inRestore = owner === 'lurker' || (!!rq && Date.now() < rq.until);
-      const whoMax = reconnectEnvInt('LURKER_RESTORE_WHO_MAX_MEMBERS', RESTORE_WHO_MAX_MEMBERS);
-      if (syncAway && inRestore && ch.members.size > whoMax) {
-        // Diagnostic only (docker logs), never a server-buffer row: on a big
-        // multi-network restore this can fire per channel.
-        console.log(
-          `[irc] restore: skipped away-sync WHO for ${eventChannel} (${ch.members.size} members > ${whoMax}) ` +
-            `on network ${this.network.id}; away-notify keeps it live`,
-        );
-      } else if (syncAway) {
-        this.sendAwaySyncWho(eventChannel, inRestore);
-      }
-      const ms = Date.now() - tHandler;
-      if (IRC_HANDLER_WARN_MS > 0 && ms >= IRC_HANDLER_WARN_MS) {
-        console.warn(
-          `[irc] NAMES(userlist) for ${eventChannel} took ${ms}ms (${ch.members.size} members) ` +
-            `on network ${this.network.id} — synchronous member rebuild + fan-out; a burst of ` +
-            `these across auto-rejoined channels is the reconnect [event-loop] stall`,
-        );
-      }
-    });
-
-    on('wholist', (event: Record<string, unknown>) => {
-      const tHandler = Date.now();
-      const eventTarget = event.target as string | undefined;
-      const targetKey = eventTarget?.toLowerCase() ?? '';
-      const users = (event.users as Record<string, unknown>[]) || [];
-
-      // Render a user-typed /who to the server buffer. The auto-WHO we fire on
-      // join is Lurker's own and taken in silently (echoing one line per member
-      // would flood the buffer), and a bouncer client's is the client's (#931);
-      // the user's surfaces like any other server response (#342). This runs
-      // before the channel lookup below so /who <nick> and /who <unjoined-chan>
-      // — where we have no tracked channel — still render. Whoever asked, the
-      // members' away state below is still news.
-      if (this.replyForUser()) {
-        for (const u of users) {
-          const text = formatWhoReplyLine(u);
-          if (text) this.publish({ type: 'motd', target: this.serverTarget(), text });
+        const sign = m.mode[0];
+        const letter = m.mode.slice(1);
+        if (sign === '+' && !this.userModes.has(letter)) {
+          this.userModes.add(letter);
+          changed = true;
+          // +r is "registered nick" where a network says so by mode and by
+          // nothing else (DALnet). Where account-notify is on, the ACCOUNT
+          // says it, and +r can mean other things (#917).
+          if (letter === 'r' && !this.capEnabled('account-notify')) {
+            // Enough to try the waiting channels and to stop keeping new
+            // ones. Not identifiedToServices: +r is not everywhere a login,
+            // and that flag lets a 473 end an autojoin for good.
+            this.registeredByMode = true;
+            this.rejoinAfterLogin();
+          }
+        } else if (sign === '-' && this.userModes.delete(letter)) {
+          changed = true;
+          // Logged out, or renamed: the next +r is a login of its own.
+          if (letter === 'r') this.registeredByMode = false;
         }
+        if (this.takePendingUserMode(sign, letter)) confirmed += sign + letter;
+      }
+      if (changed) this.publishUserModes();
+      if (confirmed) this.storeUserModes(mergeUserModes(this.network.user_modes, confirmed));
+      // Solanum-style servers (Libera) send self-modes as a MODE command
+      // after MOTD instead of RPL_UMODEIS (221). The raw-numeric forwarder
+      // catches 221; this surfaces the MODE path so the user mode lands in
+      // the server buffer either way.
+      if (eventRawModes) {
         this.publish({
           type: 'motd',
           target: this.serverTarget(),
-          text: `End of /WHO list${eventTarget ? ` for ${eventTarget}` : ''}.`,
+          text: `Your user mode: ${eventRawModes}`,
         });
       }
+      return;
+    }
 
-      const ch = this.channels.get(targetKey);
-      if (!ch) return;
-      let changed = false;
-      for (const u of users) {
-        if (!u || !u.nick) continue;
-        const m = ch.members.get((u.nick as string).toLowerCase());
-        if (!m) continue;
-        const next = !!u.away;
-        // Bridge the WHO snapshot to the DM presence rail for tracked peers.
-        // away-notify doesn't fire on join, so this is where a peer we
-        // share a channel with gets (re-)established — critically on reconnect,
-        // where markAllPeersOffline has just forced every tracked peer offline
-        // and a DM peer still sitting in a channel we rejoin must be promoted
-        // back to online here (the server sends existing occupants via NAMES,
-        // not JOIN, so the 'join' handler never fires for them). 'away' sets
-        // away; for a present, non-away member 'online' promotes an
-        // offline/unknown row while 'back' clears a stale away. Each call is
-        // gated to its valid prior state, so at most one writes and an
-        // already-online peer is left untouched.
-        if (next) {
-          this.markPeerEvent(u.nick as string, 'away');
-        } else {
-          this.markPeerEvent(u.nick as string, 'online');
-          this.markPeerEvent(u.nick as string, 'back');
-        }
-        if (m.away !== next) {
-          m.away = next;
-          changed = true;
-        }
-        // WHO carries ident/host (RPL_WHOREPLY 352) — backfill so the
-        // nicklist's right-click "Ignore…" modal has a hostmask to suggest
-        // even for members whose join we never observed (e.g. they were
-        // already in the channel when we joined).
-        if (u.ident && m.user !== (u.ident as string)) {
-          m.user = u.ident as string;
-          changed = true;
-        }
-        if (u.hostname && m.host !== (u.hostname as string)) {
-          m.host = u.hostname as string;
-          changed = true;
-        }
-        // WHOX carries the account (#508's follow-up, #646): the one way to
-        // learn it for a member who was here before us, since NAMES has none.
-        // A plain WHO has no such field and leaves what we know alone.
-        const account = normalizeAccount(u.account);
-        if (account !== undefined && m.account !== account) {
-          m.account = account;
-          changed = true;
-          this.syncPeerAccount(m.nick);
-        }
-      }
-      if (changed) {
-        this.publishNames(ch);
-      }
-      const ms = Date.now() - tHandler;
-      if (IRC_HANDLER_WARN_MS > 0 && ms >= IRC_HANDLER_WARN_MS) {
-        console.warn(
-          `[irc] WHO(wholist) for ${ch.name} took ${ms}ms (${ch.members.size} members) ` +
-            `on network ${this.network.id} — synchronous away/host backfill${changed ? ' + fan-out' : ''}; ` +
-            `part of the reconnect burst`,
-        );
-      }
-    });
-
-    // Per-user away/back. away-notify drives the non-self events; self events
-    // come from RPL_NOWAWAY/RPL_UNAWAY in response to our own /AWAY. We honor
-    // both so the self nick also dims in the nicklist.
-    on('away', (event: Record<string, unknown>) => {
-      if (!event || !event.nick) return;
-      this.applyMemberAway(event.nick as string, true);
-      this.markPeerEvent(event.nick as string, 'away', (event.message as string | null) || null);
-    });
-    on('back', (event: Record<string, unknown>) => {
-      if (!event || !event.nick) return;
-      this.applyMemberAway(event.nick as string, false);
-      this.markPeerEvent(event.nick as string, 'back');
-    });
-
-    // irc-framework aggregates RPL_WHOIS* (311/312/317/319/330/...) into a
-    // single 'whois' event when RPL_ENDOFWHOIS arrives. We fan it out as a
-    // structured `whois_result` event so the client can render it in the
-    // user-profile modal (issue #92). `error: 'not_found'` surfaces here too so
-    // the modal can flip to its empty state.
+    if (!target || !isChannelTarget(target)) return;
+    // Fold-aware, like the topic handler: on an rfc1459 network a MODE for
+    // #a{b} is about the #a[b] we joined.
+    const ch = this.channelState(target);
+    // Apply per-user prefix modes (+o/-o, +v/-v, etc.) to the member map so
+    // the snapshot keeps current modes after page reload.
+    let memberModesChanged = false;
+    let chanModesChanged = false;
+    const spec = this.modeSpec();
+    const listModes = new Set(spec.list);
+    const prefixModes = new Set(spec.prefix.map((p) => p.mode));
+    // Classify each change once, up front, and carry the class onto the row we
+    // publish. The clients never see ISUPPORT, so this stamp is the only way
+    // they can tell op/voice churn from a ban — which is what the event
+    // filters need in order to hide the first without hiding the second.
     //
-    // ⚠ It is synthesized at RPL_ENDOFWHOIS when the preceding numerics filled
-    // nothing in (irc-framework `handlers/user.js`), NOT at ERR_NOSUCHNICK —
-    // that numeric is mapped to a different event entirely (`irc error`, with
-    // `error: 'no_such_nick'`) and never touches the whois reply. The two look
-    // identical in practice, because a conforming server sends the 401 and then
-    // the 318. They differ for anything that waits: a 401 with no 318 following
-    // it produces no signal at all. (This comment said ERR_NOSUCHNICK for a
-    // year and misled a reviewer into reading the protocol docs as wrong.)
-    //
-    // The server buffer gets the raw lines too, unless the profile asked
-    // (PROFILE_WHOIS): then the 'raw' handler keeps them out, and the ones
-    // irc-framework has no field for ride this event as `other`.
-    on('whois', (event: Record<string, unknown>) => {
-      if (!event || !event.nick) return;
-      // Whoever asked, what it says of a DM peer's account is news (#646).
-      if (!event.error) this.noteHeardAccount(event.nick as string, event.account, false);
-      // A bouncer client's /whois is its own, not the profile modal's (#931).
-      if (!this.replyForUser()) return;
-      const otherKey = foldTargetFor(this.network.id, String(event.nick));
-      // The 318 closing a `WHOIS nick nick` the server refused as too soon
-      // (263): the plain form is already out, and its answer is the one shown.
-      const fellBack = this.whoisFellBack.delete(otherKey);
-      if (fellBack && event.error && this.replies.lineTag === PROFILE_WHOIS_REMOTE) {
-        this.whoisRaw.delete(otherKey);
-        return;
+    // Stamped unconditionally, before the `ch` guard: the class is a property
+    // of the letters and the server's 005, not of whether we happen to be
+    // tracking this channel's members. And it is the SAME call the member
+    // branch below now switches on, so a change can never be filtered as one
+    // thing and applied as another.
+    const stampedModes: ModeEntry[] = eventModes
+      .filter((m) => m && m.mode)
+      .map((m) => ({ ...m, kind: classifyModeChange(m, prefixModes, listModes) }));
+    // Replayed from history: the row; the 324 at the rejoin has the modes
+    // as they are now (storeReplayedEvent).
+    const replayRef = this.replayBatchRef(event);
+    if (replayRef !== null) {
+      this.storeReplayedEvent(
+        replayRef,
+        {
+          type: 'mode',
+          target,
+          nick: eventNick,
+          text: [eventRawModes, ...eventRawParams].filter(Boolean).join(' '),
+          modes: stampedModes,
+          time: event.time,
+        },
+        [],
+      );
+      return;
+    }
+    if (ch) {
+      for (const m of stampedModes) {
+        const sign = m.mode[0];
+        const letter = modeLetter(m.mode);
+        // Per-user prefix mode: lands on the member, not on the channel.
+        if (m.kind === 'prefix') {
+          // classifyModeChange only returns 'prefix' for a change that has a
+          // param, so this is a narrowing rather than a second condition.
+          const member = ch.members.get(m.param!.toLowerCase());
+          if (!member) continue;
+          const set = new Set(member.modes);
+          if (sign === '+') set.add(letter);
+          else set.delete(letter);
+          // Rank order, so the array reads highest-first the way a NAMES
+          // reply with multi-prefix does — never grant order.
+          member.modes = sortByRank([...set], spec.prefix);
+          memberModesChanged = true;
+          continue;
+        }
+        // Channel-level flag mode (or parameter mode like +k/+l). We track
+        // them to surface them in the status bar, but exclude list-type modes
+        // (bans/exceptions/quiets) so their masks don't pollute the display —
+        // which is exactly what `kind` already says, so read it rather than
+        // re-testing listModes and giving the two a chance to drift.
+        if (m.kind === 'chan') {
+          if (sign === '+' && !ch.modes.has(letter)) {
+            ch.modes.add(letter);
+            chanModesChanged = true;
+          } else if (sign === '-' && ch.modes.delete(letter)) {
+            chanModesChanged = true;
+          }
+          // Param values (`+l 50`) for the channel modal — all but the key.
+          if (letter !== 'k') {
+            if (sign === '+' && m.param) {
+              if (ch.modeParams.get(letter) !== m.param) {
+                ch.modeParams.set(letter, m.param);
+                chanModesChanged = true;
+              }
+            } else if (sign === '-' && ch.modeParams.delete(letter)) {
+              chanModesChanged = true;
+            }
+          }
+        }
+        // Keep the persisted +k key current so a live key change survives a
+        // reconnect (see resolveKeyModeChange for the value-less / masked-key
+        // guards that stop an on-join mode burst from wiping the real key).
+        if (letter === 'k') {
+          const change = resolveKeyModeChange(sign, m.param);
+          if (change) {
+            setBufferChannelKey(this.network.user_id, this.network.id, ch.name, change.key);
+          }
+        }
       }
-      const other = this.whoisOther.get(otherKey);
-      this.whoisOther.delete(otherKey);
-      // Nothing to copy from a miss: its 401 went to the server buffer.
-      const raw = event.error ? undefined : this.whoisRaw.get(otherKey);
-      this.whoisRaw.delete(otherKey);
-      this.publishEphemeral({
-        type: 'whois_result',
-        whois: { ...event, ...(other ? { other } : {}), ...(raw ? { raw } : {}) },
+    }
+    const text = [eventRawModes, ...eventRawParams].filter(Boolean).join(' ');
+    this.publish({
+      type: 'mode',
+      target,
+      nick: eventNick,
+      text,
+      modes: stampedModes,
+      time: event.time,
+    });
+    if (memberModesChanged && ch) {
+      this.publishNames(ch);
+    }
+    if (chanModesChanged && ch) this.publishChannelModes(ch);
+  }
+
+  // RPL_CHANNELMODEIS (324) and friends. Sent on join by most servers and
+  // on demand via `MODE #chan`. Captures the current flag set without
+  // requiring us to have observed the +/− history. 324 is the whole state,
+  // so the letters and param values replace rather than merge (weechat, soju
+  // and ZNC all do).
+  //
+  // ⚠ It never touches the STORED key, in either direction. The value a 324
+  // shows can be a mask — `*`, or InspIRCd's `<key>` to a non-member — and a
+  // 324 without `k` may be about a key we still need; only a live MODE ±k
+  // (resolveKeyModeChange) writes buffers.key.
+  private onChannelInfo(event: Record<string, unknown>): void {
+    const eventChannel = event.channel as string | undefined;
+    if (!eventChannel) return;
+    const ch = this.channelState(eventChannel);
+    if (!ch) return;
+    // RPL_CREATIONTIME (329) arrives as its own 'channel info' carrying only
+    // `created_at`, in unix seconds.
+    if (event.created_at !== undefined) {
+      const createdAt = unixSecondsToIso(event.created_at);
+      if (createdAt !== ch.createdAt) {
+        ch.createdAt = createdAt;
+        this.publishChannelModes(ch);
+      }
+      return;
+    }
+    const eventModes = event.modes as ModeEntry[] | undefined;
+    if (!eventModes) return;
+    const listModes = this.listModes();
+    const next = new Set<string>();
+    const nextParams = new Map<string, string>();
+    for (const m of eventModes) {
+      if (!m || !m.mode) continue;
+      const letter = m.mode.replace(/^[+-]/, '');
+      if (!letter || listModes.has(letter)) continue;
+      next.add(letter);
+      if (letter !== 'k' && m.param) nextParams.set(letter, m.param);
+    }
+    const before = [...ch.modes].toSorted().join('');
+    const after = [...next].toSorted().join('');
+    if (before !== after || !sameModeParams(ch.modeParams, nextParams)) {
+      ch.modes = next;
+      ch.modeParams = nextParams;
+      this.publishChannelModes(ch);
+    }
+  }
+
+  private onUserlist(event: Record<string, unknown>): void {
+    const tHandler = Date.now();
+    const eventChannel = event.channel as string;
+    const eventUsers = (event.users as Record<string, unknown>[]) || [];
+    // Only a channel we are in has a nicklist to replace. A NAMES reply for
+    // any other — a typed /names #elsewhere, a restore step answered after a
+    // KICK — used to create one, and the channel then read as joined with a
+    // nicklist that didn't have us in it (#908). The 'raw' handler shows such
+    // a reply in the server buffer instead.
+    const ch = this.channelState(eventChannel);
+    if (!ch) return;
+    // Preserve known away flags AND user/host across re-issued NAMES
+    // (e.g. on /NAMES or a fresh join). NAMES doesn't carry ident/host on
+    // most ircds — the JOIN event and WHO reply do — so we hold onto
+    // whatever we already learned.
+    const prev = new Map<
+      string,
+      { away: boolean; user: string | null; host: string | null; account?: string | null }
+    >();
+    for (const [k, v] of ch.members)
+      prev.set(k, {
+        away: !!v.away,
+        user: v.user || null,
+        host: v.host || null,
+        account: v.account,
       });
-    });
+    ch.members.clear();
+    for (const u of eventUsers) {
+      const nick = u.nick as string;
+      const lc = nick.toLowerCase();
+      const carry = prev.get(lc) || { away: false, user: null, host: null };
+      this.noteNickPresent(lc);
+      ch.members.set(lc, {
+        nick,
+        modes: (u.modes as string[]) || [],
+        away: carry.away || false,
+        user: (u.ident as string) || carry.user || null,
+        host: (u.hostname as string) || carry.host || null,
+        // NAMES never carries an account, so this is carry-forward only —
+        // same reasoning as user/host above (#508).
+        account: carry.account,
+      });
+    }
+    // Who the list no longer has left while we weren't told — a link to
+    // the engine that was down, a NAMES we typed (#1246). The record of
+    // anyone the list has, that we held without hearing about them, is the
+    // network's to confirm: one SYNC of the room.
+    let unconfirmed = false;
+    for (const lc of prev.keys()) {
+      if (!ch.members.has(lc)) this.forgetUserMetadata(this.nickSpelling(lc));
+    }
+    // And a DM peer among them took what this room told us of their account.
+    this.syncAllPeerAccounts();
+    for (const lc of ch.members.keys()) {
+      if (this.metadataUnconfirmed.has(lc) && !this.peerSyncs.has(lc)) unconfirmed = true;
+    }
+    if (unconfirmed && this.metadataLimits()) this.scheduleMetadataSync(ch.name, 0);
+    this.namesHeard.add(foldTargetFor(this.network.id, eventChannel));
+    this.publishNames(ch);
+    const pending = this.pendingBackfill.get(foldTargetFor(this.network.id, eventChannel));
+    if (pending) {
+      this.pendingBackfill.delete(foldTargetFor(this.network.id, eventChannel));
+      this.chathistory.channelJoined(ch.name, pending.at, pending.anchor);
+    }
+    // Issue a WHO so we learn the current away state for everyone in the
+    // channel. away-notify keeps it live after this initial sync. The reply is
+    // Lurker's own, so the 'wholist' handler takes it in silently instead of
+    // echoing every member to the server buffer (#342). Only after the NAMES
+    // a JOIN brings or a restore asks for: by the time the user or a bouncer
+    // client asks for NAMES, the away state is already live.
+    //
+    // Exception: on a RESTORE, a very large channel's away-sync WHO is skipped
+    // (RESTORE_WHO_MAX_MEMBERS) — its 352-per-member reply is the heaviest part
+    // of the reconnect burst. The restore's own NAMES is Lurker's, and
+    // restoreQuiet marks the channels whose NAMES the previous process asked
+    // for, so this never touches a fresh interactive join (which WHOs in
+    // full, any size).
+    const owner = this.replyOwner;
+    const syncAway = owner === null || owner === 'unasked' || owner === 'lurker';
+    const rq = this.restoreQuiet.get(eventChannel.toLowerCase());
+    const inRestore = owner === 'lurker' || (!!rq && Date.now() < rq.until);
+    const whoMax = reconnectEnvInt('LURKER_RESTORE_WHO_MAX_MEMBERS', RESTORE_WHO_MAX_MEMBERS);
+    if (syncAway && inRestore && ch.members.size > whoMax) {
+      // Diagnostic only (docker logs), never a server-buffer row: on a big
+      // multi-network restore this can fire per channel.
+      console.log(
+        `[irc] restore: skipped away-sync WHO for ${eventChannel} (${ch.members.size} members > ${whoMax}) ` +
+          `on network ${this.network.id}; away-notify keeps it live`,
+      );
+    } else if (syncAway) {
+      this.sendAwaySyncWho(eventChannel, inRestore);
+    }
+    const ms = Date.now() - tHandler;
+    if (IRC_HANDLER_WARN_MS > 0 && ms >= IRC_HANDLER_WARN_MS) {
+      console.warn(
+        `[irc] NAMES(userlist) for ${eventChannel} took ${ms}ms (${ch.members.size} members) ` +
+          `on network ${this.network.id} — synchronous member rebuild + fan-out; a burst of ` +
+          `these across auto-rejoined channels is the reconnect [event-loop] stall`,
+      );
+    }
+  }
 
-    // Channel list (`/LIST`). irc-framework batches RPL_LIST every 50 rows and
-    // again at RPL_LISTEND. Each batch lands in the per-network SQLite cache;
-    // clients only see progress events (running count) — the actual rows are
-    // fetched via the chanlist-search WS handler against the cache. Keeps a
-    // 6k-row libera.chat list off the wire and out of client memory. Only the
-    // user's LIST touches the cache: a bouncer client's used to wipe and
-    // rewrite it under the web app (#931).
-    on('channel list start', () => {
-      if (!this.replyForUser()) return;
-      const nid = this.network.id;
-      try {
-        chanlistDb.clearChannels(nid);
-        chanlistDb.setMeta(nid, { inProgress: true, totalCount: 0, fetchedAt: null });
-      } catch (e) {
-        console.warn(`[chanlist:${nid}] start failed:`, (e as Error)?.message || e);
-      }
-      this.publishEphemeral({ type: 'chanlist-start' });
-    });
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    on('channel list', (channels: any) => {
-      if (!this.replyForUser()) return;
-      const nid = this.network.id;
-      try {
-        chanlistDb.upsertChannels(nid, channels || []);
-        const total = chanlistDb.countChannels(nid);
-        chanlistDb.setMeta(nid, { totalCount: total, inProgress: true });
-        this.publishEphemeral({ type: 'chanlist-progress', total });
-      } catch (e) {
-        console.warn(`[chanlist:${nid}] batch failed:`, (e as Error)?.message || e);
-      }
-    });
-    on('channel list end', () => {
-      if (!this.replyForUser()) return;
-      const nid = this.network.id;
-      let total = 0;
-      try {
-        total = chanlistDb.countChannels(nid);
-        chanlistDb.setMeta(nid, {
-          inProgress: false,
-          totalCount: total,
-          fetchedAt: new Date().toISOString(),
-        });
-      } catch (e) {
-        console.warn(`[chanlist:${nid}] end failed:`, (e as Error)?.message || e);
-      }
-      this.publishEphemeral({ type: 'chanlist-end', total });
-    });
+  private onWholist(event: Record<string, unknown>): void {
+    const tHandler = Date.now();
+    const eventTarget = event.target as string | undefined;
+    const targetKey = eventTarget?.toLowerCase() ?? '';
+    const users = (event.users as Record<string, unknown>[]) || [];
 
-    on('irc error', (event: Record<string, unknown>) => {
-      // irc-framework maps the IRC ERROR command (sent right before the
-      // server drops you) and ERR_* numerics to this event. `error` is a
-      // short tag like 'irc' / 'no_such_nick' / 'password_mismatch';
-      // `reason` is the human-readable trailing param from the server
-      // ("Closing Link: foo[u@h] (G-Lined)", etc.). The earlier handler
-      // returned the first truthy of (error, reason), so an ERROR command
-      // with both fields collapsed to the literal string "irc" and the
-      // actual disconnect reason was thrown away.
-      const tag = (event?.error as string) || 'irc error';
-      const reason = event?.reason as string | undefined;
-      const eventNick = event?.nick as string | undefined;
-      // The 402 that refused the profile's `WHOIS nick nick` (see raw()).
-      if (this.lineWhoisFallback) return;
-      // The ERROR a network closes the link with, after a quit the user asked
-      // for: the server buffer already says "Disconnected" (announceOwnQuit),
-      // and this is no error.
-      if (tag === 'irc' && this.ownQuitAnnounced) return;
-      // Classify an oper/server ban (K/G/Z/D-line) so the auto-reconnect
-      // controller stops instead of hammering a server that's actively refusing
-      // us. Only server-scoped bans qualify: a channel-scoped ban (474) carries a
-      // channel param and is routed inline below, so gate on its absence.
-      //
-      // PENDING, not terminal on sight — the same treatment SASL got in #617
-      // (#651). A real ban ERROR is the last thing the server says before it
-      // closes the link, so 'close' promotes this; any LATER server line
-      // discards it first (the 'raw' handler), because a line after the ERROR
-      // proves the link survived whatever the classifier matched — that
-      // ban-shaped noise must not lie in wait to be blamed for an unrelated
-      // transient drop later. See maybePromoteServerBan.
-      const banChannel = event?.channel as string | undefined;
-      if (!banChannel) {
-        const banned = classifyServerBan(reason);
-        if (banned) this.pendingServerBan = `banned by the server (${banned})`;
+    // Render a user-typed /who to the server buffer. The auto-WHO we fire on
+    // join is Lurker's own and taken in silently (echoing one line per member
+    // would flood the buffer), and a bouncer client's is the client's (#931);
+    // the user's surfaces like any other server response (#342). This runs
+    // before the channel lookup below so /who <nick> and /who <unjoined-chan>
+    // — where we have no tracked channel — still render. Whoever asked, the
+    // members' away state below is still news.
+    if (this.replyForUser()) {
+      for (const u of users) {
+        const text = formatWhoReplyLine(u);
+        if (text) this.publish({ type: 'motd', target: this.serverTarget(), text });
       }
-      // A 401 for a nick we just named in a channel command belongs in that
-      // channel, not the server buffer (#434). Checked before the DM fallback
-      // below because it is the more specific signal: an explicit command,
-      // aimed at a named channel, seconds ago — against "we have DM history
-      // with this nick at some point in the past".
-      // A 401 answering a bouncer client's WHOIS is that client's; the raw
-      // handler kept it out of the server buffer too (#931).
-      if (tag === 'no_such_nick' && !this.replyForUser()) return;
-      if (tag === 'no_such_nick' && eventNick) {
-        // The command's `seq` rides along for the CTCP bucket below: a nick-only
-        // command (/whois, /whowas) is not a SEND, so takeCtcpIssuer's "is the
-        // CTCP still the last move here" gate — which reads lastUserSendAt —
-        // cannot see it on its own. Both maps record moves on a nick; the rule
-        // is only true to its own statement if it consults both (Copilot, PR
-        // #823).
-        const command = this.takeCommandIntent(eventNick);
-        const joined = command?.channel ? this.channelState(command.channel) : undefined;
-        if (joined) {
-          this.publish({
-            type: 'error',
-            target: joined.name,
-            text: `${eventNick} isn't on this network.`,
-            raw: event,
-          });
-          return;
-        }
-        // A /ctcp to this nick is outstanding, so the failure belongs where the
-        // attempt was announced — the exchange already put "→ CTCP VERSION to
-        // bob" there, and the reply would have landed there too (#821). Ahead of
-        // the DM-miss bucket below on purpose: with DM history the failure used
-        // to land in that query instead, splitting one command's visible attempt
-        // from its outcome.
-        //
-        // Ephemeral, via surfaceCtcp, because the rest of the exchange is: the
-        // echo and the reply are both transient status. A persisted error row
-        // would outlive the echo that gives it meaning and strand "bob isn't on
-        // this network." in a channel after a reload.
-        const ctcpIssuer = this.takeCtcpIssuer(eventNick, command?.seq ?? null);
-        if (ctcpIssuer) {
-          this.surfaceCtcp(ctcpIssuer, `${eventNick} isn't on this network.`);
-          return;
-        }
+      this.publish({
+        type: 'motd',
+        target: this.serverTarget(),
+        text: `End of /WHO list${eventTarget ? ` for ${eventTarget}` : ''}.`,
+      });
+    }
+
+    const ch = this.channels.get(targetKey);
+    if (!ch) return;
+    let changed = false;
+    for (const u of users) {
+      if (!u || !u.nick) continue;
+      const m = ch.members.get((u.nick as string).toLowerCase());
+      if (!m) continue;
+      const next = !!u.away;
+      // Bridge the WHO snapshot to the DM presence rail for tracked peers.
+      // away-notify doesn't fire on join, so this is where a peer we
+      // share a channel with gets (re-)established — critically on reconnect,
+      // where markAllPeersOffline has just forced every tracked peer offline
+      // and a DM peer still sitting in a channel we rejoin must be promoted
+      // back to online here (the server sends existing occupants via NAMES,
+      // not JOIN, so the 'join' handler never fires for them). 'away' sets
+      // away; for a present, non-away member 'online' promotes an
+      // offline/unknown row while 'back' clears a stale away. Each call is
+      // gated to its valid prior state, so at most one writes and an
+      // already-online peer is left untouched.
+      if (next) {
+        this.markPeerEvent(u.nick as string, 'away');
+      } else {
+        this.markPeerEvent(u.nick as string, 'online');
+        this.markPeerEvent(u.nick as string, 'back');
       }
-      const isDmMiss = tag === 'no_such_nick' && eventNick && isDmTargetName(eventNick);
-      // For ERR_NOSUCHNICK against a nick the user just messaged, or has any DM
-      // history with, route the error into that DM buffer so the failure
-      // surfaces where they sent the message instead of getting lost in the
-      // server buffer. Presence is no longer driven from here — MONITOR is the
-      // authority for online/offline state.
-      //
-      // recentUserSend is checked first, and not just because it's a map read
-      // against a DB one. Under echo-message the FIRST message to a nick that
-      // doesn't exist has no history to find, by construction: the optimistic
-      // publish is skipped (ircManager waits for the server to echo) and the
-      // server answers 401 instead of echoing, so no row is ever written. So
-      // history alone is blind to precisely the case that needs this most —
-      // the first thing you ever say to someone (#817). handleSendRejection
-      // already gates the sibling numeric (531) on recentUserSend for the same
-      // reason; this brings the two into line.
-      //
-      // The publish below is what leaves a buffer behind, too: an 'error' row
-      // persists, so the query survives a reload instead of vanishing with the
-      // optimistic one the client opened.
-      //
-      // The signal has to stay narrower than "any recent interest in this
-      // nick": neither a /whois nor a /ctcp may CONJURE a DM buffer — a whois
-      // isn't a message at all, and a ctcp already reports into the buffer it
-      // was issued from. So this reads recentConversationalSend (say / action /
-      // notice / multiline) rather than recentUserSend, and not lastNickIntent,
-      // which a whois writes to.
-      //
-      // ⚠ "Conjure" is the exact scope. A CTCP miss no longer reaches here at
-      // all — the bucket above claims it first and routes it to the buffer the
-      // /ctcp was issued from, 401 and 531 alike (#821). What this gate still
-      // decides is whether a 401 with no outstanding CTCP may open a NEW query,
-      // and the hasMessageForTarget fallback below stays the wider signal for a
-      // nick the user already has history with.
-      if (
-        isDmMiss &&
-        (this.recentConversationalSend(eventNick as string) ||
-          hasMessageForTarget(this.network.id, eventNick as string))
-      ) {
-        // Same sentence the channel-routed 401 uses (#815) and the profile
-        // modal now uses (#818). It replaces the server's raw `reason`, which
-        // on almost every ircd is the literal "No such nick/channel" — one
-        // failure the user can meet in three places shouldn't speak ircd in
-        // one of them and English in the other two.
-        // For a notice kept in the server buffer (#1174) the raw handler's
-        // line there is the report, as for the unclaimed 401 below.
-        const home = this.sendErrorHome(eventNick as string);
-        if (home === this.serverTarget()) return;
+      if (m.away !== next) {
+        m.away = next;
+        changed = true;
+      }
+      // WHO carries ident/host (RPL_WHOREPLY 352) — backfill so the
+      // nicklist's right-click "Ignore…" modal has a hostmask to suggest
+      // even for members whose join we never observed (e.g. they were
+      // already in the channel when we joined).
+      if (u.ident && m.user !== (u.ident as string)) {
+        m.user = u.ident as string;
+        changed = true;
+      }
+      if (u.hostname && m.host !== (u.hostname as string)) {
+        m.host = u.hostname as string;
+        changed = true;
+      }
+      // WHOX carries the account (#508's follow-up, #646): the one way to
+      // learn it for a member who was here before us, since NAMES has none.
+      // A plain WHO has no such field and leaves what we know alone.
+      const account = normalizeAccount(u.account);
+      if (account !== undefined && m.account !== account) {
+        m.account = account;
+        changed = true;
+        this.syncPeerAccount(m.nick);
+      }
+    }
+    if (changed) {
+      this.publishNames(ch);
+    }
+    const ms = Date.now() - tHandler;
+    if (IRC_HANDLER_WARN_MS > 0 && ms >= IRC_HANDLER_WARN_MS) {
+      console.warn(
+        `[irc] WHO(wholist) for ${ch.name} took ${ms}ms (${ch.members.size} members) ` +
+          `on network ${this.network.id} — synchronous away/host backfill${changed ? ' + fan-out' : ''}; ` +
+          `part of the reconnect burst`,
+      );
+    }
+  }
+
+  // Per-user away/back. away-notify drives the non-self events; self events
+  // come from RPL_NOWAWAY/RPL_UNAWAY in response to our own /AWAY. We honor
+  // both so the self nick also dims in the nicklist.
+  private onAway(event: Record<string, unknown>): void {
+    if (!event || !event.nick) return;
+    this.applyMemberAway(event.nick as string, true);
+    this.markPeerEvent(event.nick as string, 'away', (event.message as string | null) || null);
+  }
+
+  private onBack(event: Record<string, unknown>): void {
+    if (!event || !event.nick) return;
+    this.applyMemberAway(event.nick as string, false);
+    this.markPeerEvent(event.nick as string, 'back');
+  }
+
+  // irc-framework aggregates RPL_WHOIS* (311/312/317/319/330/...) into a
+  // single 'whois' event when RPL_ENDOFWHOIS arrives. We fan it out as a
+  // structured `whois_result` event so the client can render it in the
+  // user-profile modal (issue #92). `error: 'not_found'` surfaces here too so
+  // the modal can flip to its empty state.
+  //
+  // ⚠ It is synthesized at RPL_ENDOFWHOIS when the preceding numerics filled
+  // nothing in (irc-framework `handlers/user.js`), NOT at ERR_NOSUCHNICK —
+  // that numeric is mapped to a different event entirely (`irc error`, with
+  // `error: 'no_such_nick'`) and never touches the whois reply. The two look
+  // identical in practice, because a conforming server sends the 401 and then
+  // the 318. They differ for anything that waits: a 401 with no 318 following
+  // it produces no signal at all. (This comment said ERR_NOSUCHNICK for a
+  // year and misled a reviewer into reading the protocol docs as wrong.)
+  //
+  // The server buffer gets the raw lines too, unless the profile asked
+  // (PROFILE_WHOIS): then the 'raw' handler keeps them out, and the ones
+  // irc-framework has no field for ride this event as `other`.
+  private onWhois(event: Record<string, unknown>): void {
+    if (!event || !event.nick) return;
+    // Whoever asked, what it says of a DM peer's account is news (#646).
+    if (!event.error) this.noteHeardAccount(event.nick as string, event.account, false);
+    // A bouncer client's /whois is its own, not the profile modal's (#931).
+    if (!this.replyForUser()) return;
+    const otherKey = foldTargetFor(this.network.id, String(event.nick));
+    // The 318 closing a `WHOIS nick nick` the server refused as too soon
+    // (263): the plain form is already out, and its answer is the one shown.
+    const fellBack = this.whoisFellBack.delete(otherKey);
+    if (fellBack && event.error && this.replies.lineTag === PROFILE_WHOIS_REMOTE) {
+      this.whoisRaw.delete(otherKey);
+      return;
+    }
+    const other = this.whoisOther.get(otherKey);
+    this.whoisOther.delete(otherKey);
+    // Nothing to copy from a miss: its 401 went to the server buffer.
+    const raw = event.error ? undefined : this.whoisRaw.get(otherKey);
+    this.whoisRaw.delete(otherKey);
+    this.publishEphemeral({
+      type: 'whois_result',
+      whois: { ...event, ...(other ? { other } : {}), ...(raw ? { raw } : {}) },
+    });
+  }
+
+  // Channel list (`/LIST`). irc-framework batches RPL_LIST every 50 rows and
+  // again at RPL_LISTEND. Each batch lands in the per-network SQLite cache;
+  // clients only see progress events (running count) — the actual rows are
+  // fetched via the chanlist-search WS handler against the cache. Keeps a
+  // 6k-row libera.chat list off the wire and out of client memory. Only the
+  // user's LIST touches the cache: a bouncer client's used to wipe and
+  // rewrite it under the web app (#931).
+  private onChannelListStart(): void {
+    if (!this.replyForUser()) return;
+    const nid = this.network.id;
+    try {
+      chanlistDb.clearChannels(nid);
+      chanlistDb.setMeta(nid, { inProgress: true, totalCount: 0, fetchedAt: null });
+    } catch (e) {
+      console.warn(`[chanlist:${nid}] start failed:`, (e as Error)?.message || e);
+    }
+    this.publishEphemeral({ type: 'chanlist-start' });
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  private onChannelList(channels: any): void {
+    if (!this.replyForUser()) return;
+    const nid = this.network.id;
+    try {
+      chanlistDb.upsertChannels(nid, channels || []);
+      const total = chanlistDb.countChannels(nid);
+      chanlistDb.setMeta(nid, { totalCount: total, inProgress: true });
+      this.publishEphemeral({ type: 'chanlist-progress', total });
+    } catch (e) {
+      console.warn(`[chanlist:${nid}] batch failed:`, (e as Error)?.message || e);
+    }
+  }
+
+  private onChannelListEnd(): void {
+    if (!this.replyForUser()) return;
+    const nid = this.network.id;
+    let total = 0;
+    try {
+      total = chanlistDb.countChannels(nid);
+      chanlistDb.setMeta(nid, {
+        inProgress: false,
+        totalCount: total,
+        fetchedAt: new Date().toISOString(),
+      });
+    } catch (e) {
+      console.warn(`[chanlist:${nid}] end failed:`, (e as Error)?.message || e);
+    }
+    this.publishEphemeral({ type: 'chanlist-end', total });
+  }
+
+  private onIrcError(event: Record<string, unknown>): void {
+    // irc-framework maps the IRC ERROR command (sent right before the
+    // server drops you) and ERR_* numerics to this event. `error` is a
+    // short tag like 'irc' / 'no_such_nick' / 'password_mismatch';
+    // `reason` is the human-readable trailing param from the server
+    // ("Closing Link: foo[u@h] (G-Lined)", etc.). The earlier handler
+    // returned the first truthy of (error, reason), so an ERROR command
+    // with both fields collapsed to the literal string "irc" and the
+    // actual disconnect reason was thrown away.
+    const tag = (event?.error as string) || 'irc error';
+    const reason = event?.reason as string | undefined;
+    const eventNick = event?.nick as string | undefined;
+    // The 402 that refused the profile's `WHOIS nick nick` (see raw()).
+    if (this.lineWhoisFallback) return;
+    // The ERROR a network closes the link with, after a quit the user asked
+    // for: the server buffer already says "Disconnected" (announceOwnQuit),
+    // and this is no error.
+    if (tag === 'irc' && this.ownQuitAnnounced) return;
+    // Classify an oper/server ban (K/G/Z/D-line) so the auto-reconnect
+    // controller stops instead of hammering a server that's actively refusing
+    // us. Only server-scoped bans qualify: a channel-scoped ban (474) carries a
+    // channel param and is routed inline below, so gate on its absence.
+    //
+    // PENDING, not terminal on sight — the same treatment SASL got in #617
+    // (#651). A real ban ERROR is the last thing the server says before it
+    // closes the link, so 'close' promotes this; any LATER server line
+    // discards it first (the 'raw' handler), because a line after the ERROR
+    // proves the link survived whatever the classifier matched — that
+    // ban-shaped noise must not lie in wait to be blamed for an unrelated
+    // transient drop later. See maybePromoteServerBan.
+    const banChannel = event?.channel as string | undefined;
+    if (!banChannel) {
+      const banned = classifyServerBan(reason);
+      if (banned) this.pendingServerBan = `banned by the server (${banned})`;
+    }
+    // A 401 for a nick we just named in a channel command belongs in that
+    // channel, not the server buffer (#434). Checked before the DM fallback
+    // below because it is the more specific signal: an explicit command,
+    // aimed at a named channel, seconds ago — against "we have DM history
+    // with this nick at some point in the past".
+    // A 401 answering a bouncer client's WHOIS is that client's; the raw
+    // handler kept it out of the server buffer too (#931).
+    if (tag === 'no_such_nick' && !this.replyForUser()) return;
+    if (tag === 'no_such_nick' && eventNick) {
+      // The command's `seq` rides along for the CTCP bucket below: a nick-only
+      // command (/whois, /whowas) is not a SEND, so takeCtcpIssuer's "is the
+      // CTCP still the last move here" gate — which reads lastUserSendAt —
+      // cannot see it on its own. Both maps record moves on a nick; the rule
+      // is only true to its own statement if it consults both (Copilot, PR
+      // #823).
+      const command = this.takeCommandIntent(eventNick);
+      const joined = command?.channel ? this.channelState(command.channel) : undefined;
+      if (joined) {
         this.publish({
           type: 'error',
-          target: home,
+          target: joined.name,
           text: `${eventNick} isn't on this network.`,
           raw: event,
         });
         return;
       }
-      // A 401 nothing above claimed is already reported: the raw handler logged
-      // "<nick> No such nick/channel" in the server buffer. The generic line at
-      // the bottom would be a second copy, and as an 'error' row it counts
-      // toward the server buffer's unread badge — so a /whois for someone
-      // offline, whose miss the profile modal already shows, badged the server
-      // tab (#904). Same call as the command-result tags below. A 401 is only
-      // ever an answer to something we sent, never the killed/banned/dropped
-      // class that badge is for.
-      if (tag === 'no_such_nick') return;
-      // Channel-join rejections (full / invite-only / banned / bad key / too
-      // many channels) carry the target in event.channel. Route them to that
-      // channel as an ephemeral toast so the failure surfaces where the user
-      // tried to join instead of in the server buffer (#260). Toast-only: the
-      // client waits for channel-joined before opening the buffer, so on
-      // failure there is no buffer to render into.
-      const rejectChannel = event?.channel as string | undefined;
-      // A rejection of a JOIN ends it, so the mark goes (see pendingJoins) —
-      // every join rejection, not just the durable ones below, since a 471 we
-      // will retry still ended THIS join.
+      // A /ctcp to this nick is outstanding, so the failure belongs where the
+      // attempt was announced — the exchange already put "→ CTCP VERSION to
+      // bob" there, and the reply would have landed there too (#821). Ahead of
+      // the DM-miss bucket below on purpose: with DM history the failure used
+      // to land in that query instead, splitting one command's visible attempt
+      // from its outcome.
       //
-      // ⚠ Only the ones that can answer a JOIN. `event.channel` is set on
-      // plenty of errors that answer something else — a 404 refusing a message
-      // to the channel, a 482 refusing a mode — and clearing on those drops a
-      // mark for a JOIN still in flight. The close that followed would then
-      // send no PART, and the echo would reopen the buffer it had just closed.
-      // Being too narrow here is the safer miss: an exotic rejection nobody
-      // listed leaves the mark, and the close sends the PART it always used to.
-      if (rejectChannel && joinRejectionMessageByTag(tag)) {
-        this.pendingJoins.delete(foldTargetFor(this.network.id, rejectChannel));
-      }
-      // ERR_NOTONCHANNEL (442) is authoritative: the server says we are not on
-      // that channel, so the PART echo that normally evicts it from
-      // this.channels is never coming. Evict here instead. Without this, any
-      // channel the server refuses to part stays in the joined set for the life
-      // of the connection, and join-precedence (eachUserBufferTarget) lets that
-      // stale entry outrank the user's closed flag — an un-closable buffer.
-      if (tag === 'not_on_channel' && rejectChannel) {
-        this.evictChannel(rejectChannel);
-        // Falls through to the generic server-buffer line below: 442 is rare
-        // and worth showing, and the eviction above is silent on its own.
-      }
-      // A rejection the server will keep giving us: stop replaying the join on
-      // every reconnect. Without this an auto-rejoin the ircd always refuses
-      // retries forever, and for a channel whose buffer is closed (or was
-      // never surfaced — a config-seeded default channel that has not had its
-      // first join echo) there is nothing on screen to cancel it: the user
-      // sees a rejection scroll past on every connect with no affordance
-      // attached to it.
-      //
-      // ONLY the durable three. 471 (+l full) and 405 (too many channels) are
-      // states of the moment, and 477 (needs a registered nick) is the classic
-      // race where the rejoin fires before SASL/NickServ identification lands
-      // — dropping autojoin on those would quietly unsubscribe people from
-      // channels they are perfectly able to join. (477 arrives on a different
-      // event entirely, so it is excluded structurally, not just by this map.)
-      //
-      // Lowering is not destructive: autojoin is raised again by the next join
-      // ECHO, so a channel that becomes joinable again is one /join away from
-      // being restored. That is what makes acting on a single rejection safe.
-      if (rejectChannel && PERMANENT_JOIN_REJECTION_TAGS.has(tag)) {
-        this.stopAutojoining(rejectChannel, tag);
-      }
-      const rejectMsg = rejectChannel ? joinRejectionMessageByTag(tag) : null;
-      if (rejectChannel && rejectMsg) {
-        this.publishEphemeral({
-          type: 'join-error',
-          target: rejectChannel,
-          text: rejectMsg,
-          reason,
-        });
+      // Ephemeral, via surfaceCtcp, because the rest of the exchange is: the
+      // echo and the reply are both transient status. A persisted error row
+      // would outlive the echo that gives it meaning and strand "bob isn't on
+      // this network." in a channel after a reload.
+      const ctcpIssuer = this.takeCtcpIssuer(eventNick, command?.seq ?? null);
+      if (ctcpIssuer) {
+        this.surfaceCtcp(ctcpIssuer, `${eventNick} isn't on this network.`);
         return;
       }
-      // Send rejections (ERR_CANNOTSENDTOCHAN 404 / ERR_CANNOTSENDTOUSER 531):
-      // the message we just optimistically echoed never landed. Surface an
-      // inline error in the buffer the user sent to — the channel (event.channel)
-      // or the DM peer (event.nick) — instead of letting it fall through to the
-      // server buffer, where the optimistic echo makes the send look fine (#283).
-      const sendRejectKind = sendRejectionTargetKind(tag);
-      const sendRejectTarget =
-        sendRejectKind === 'channel' ? rejectChannel : sendRejectKind === 'nick' ? eventNick : null;
-      if (sendRejectKind && sendRejectTarget) {
-        this.handleSendRejection(sendRejectTarget, reason, event);
-        return;
-      }
-      // Command-result errors are routed to their channel off the raw line (see
-      // the 'raw' handler). The generic line below would be a second copy in the
-      // server buffer of what the raw handler already logged verbatim there, so
-      // it goes — whether or not the routing found a buffer to use (#434).
-      //
-      // One that named a channel we aren't in found no buffer there, and is
-      // said where its command was typed instead (#816).
-      if (isCommandResultErrorTag(tag)) {
-        this.sayWhereAsked();
-        return;
-      }
-      // ERR_MONLISTFULL is handled off the raw line, which says which nicks.
-      if (tag === 'monitor_list_full') return;
-      // ERR_UNKNOWNCOMMAND (421) carries the rejected command name in
-      // event.command (irc-framework parses it from the numeric's params).
-      // Include it so the buffer line names the offending command —
-      // "unknown_command FOO — Unknown command" — instead of just the tag.
-      const ctx = [eventNick, event?.channel, event?.command, event?.server]
-        .filter(Boolean)
-        .join(' ');
-      const parts = [tag];
-      if (ctx) parts.push(ctx);
-      if (reason) parts.push(`— ${reason}`);
-      const text = parts.join(' ');
-      console.warn(`[irc:${this.network.id}] ${text}`);
-      // Said where its command was typed (#816): they have seen it, and the
-      // raw handler's verbatim line is the server buffer's record. This row
-      // would be a second copy there, and the one that badges the buffer.
-      if (this.sayWhereAsked()) return;
+    }
+    const isDmMiss = tag === 'no_such_nick' && eventNick && isDmTargetName(eventNick);
+    // For ERR_NOSUCHNICK against a nick the user just messaged, or has any DM
+    // history with, route the error into that DM buffer so the failure
+    // surfaces where they sent the message instead of getting lost in the
+    // server buffer. Presence is no longer driven from here — MONITOR is the
+    // authority for online/offline state.
+    //
+    // recentUserSend is checked first, and not just because it's a map read
+    // against a DB one. Under echo-message the FIRST message to a nick that
+    // doesn't exist has no history to find, by construction: the optimistic
+    // publish is skipped (ircManager waits for the server to echo) and the
+    // server answers 401 instead of echoing, so no row is ever written. So
+    // history alone is blind to precisely the case that needs this most —
+    // the first thing you ever say to someone (#817). handleSendRejection
+    // already gates the sibling numeric (531) on recentUserSend for the same
+    // reason; this brings the two into line.
+    //
+    // The publish below is what leaves a buffer behind, too: an 'error' row
+    // persists, so the query survives a reload instead of vanishing with the
+    // optimistic one the client opened.
+    //
+    // The signal has to stay narrower than "any recent interest in this
+    // nick": neither a /whois nor a /ctcp may CONJURE a DM buffer — a whois
+    // isn't a message at all, and a ctcp already reports into the buffer it
+    // was issued from. So this reads recentConversationalSend (say / action /
+    // notice / multiline) rather than recentUserSend, and not lastNickIntent,
+    // which a whois writes to.
+    //
+    // ⚠ "Conjure" is the exact scope. A CTCP miss no longer reaches here at
+    // all — the bucket above claims it first and routes it to the buffer the
+    // /ctcp was issued from, 401 and 531 alike (#821). What this gate still
+    // decides is whether a 401 with no outstanding CTCP may open a NEW query,
+    // and the hasMessageForTarget fallback below stays the wider signal for a
+    // nick the user already has history with.
+    if (
+      isDmMiss &&
+      (this.recentConversationalSend(eventNick as string) ||
+        hasMessageForTarget(this.network.id, eventNick as string))
+    ) {
+      // Same sentence the channel-routed 401 uses (#815) and the profile
+      // modal now uses (#818). It replaces the server's raw `reason`, which
+      // on almost every ircd is the literal "No such nick/channel" — one
+      // failure the user can meet in three places shouldn't speak ircd in
+      // one of them and English in the other two.
+      // For a notice kept in the server buffer (#1174) the raw handler's
+      // line there is the report, as for the unclaimed 401 below.
+      const home = this.sendErrorHome(eventNick as string);
+      if (home === this.serverTarget()) return;
       this.publish({
         type: 'error',
-        target: this.serverTarget(),
-        text,
+        target: home,
+        text: `${eventNick} isn't on this network.`,
         raw: event,
-        // Unknown slash commands are forwarded verbatim as raw IRC (see
-        // MessageInput's default case), so this 421 is the first sign the
-        // command was bad — and it lands in the server buffer, easy to miss
-        // when you typed in a channel. Tag it so the client can also raise a
-        // toast where the user is actually looking. Scoped to
-        // ERR_UNKNOWNCOMMAND with a known command name; other server errors
-        // stay buffer-only to keep toast noise down.
-        ...(tag === 'unknown_command' && event?.command
-          ? { unknownCommand: event.command as string }
-          : {}),
       });
-    });
-
-    on('tagmsg', (event: Record<string, unknown>) => {
-      // A replayed TAGMSG (#1283). A typing notice is stale by definition. A
-      // reaction is kept only from a batch we asked for: everything in that
-      // window was missed, the react and any unreact alike, so the react is
-      // the best fact we hold (and the insert is idempotent). A replay nobody
-      // asked for has no window, so a reaction long since taken back could
-      // come back — ergo's default history keeps reacts and not unreacts —
-      // and those stay dropped, as every replay was until 2.7.0. A page holds
-      // the TAGMSG itself only under draft/event-playback (asked for at
-      // connect); without it ergo sends "x sent a TAGMSG" from HistServ.
-      const replay = isHistoryReplayBatch(batchTypeOf(event));
-      if (replay && !this.chathistory.isOurs((event.batch as { id?: string } | undefined)?.id)) {
-        return;
-      }
-      const me = this.currentNick;
-      const eventNick = event.nick as string | undefined;
-      // Case-folded, matching the message handler's self check — under
-      // echo-message our own TAGMSGs reflect back, and a server relaying a
-      // case-variant nick must not show us our own typing indicator.
-      const isSelf = !!eventNick && !!me && eventNick.toLowerCase() === me.toLowerCase();
-      const tags = event.tags as Record<string, string> | undefined;
-      // Reactions are the one TAGMSG we take from ourselves: our own react
-      // comes back as the echo, and that echo is how it's recorded (the send
-      // path writes nothing — see sendReaction).
-      if (tags && ('+draft/react' in tags || '+draft/unreact' in tags)) {
-        this.handleReaction(event, tags, isSelf);
-        return;
-      }
-      if (isSelf || replay) return;
-      const typing = tags && tags['+typing'];
-      if (!typing) return;
-      const eventTarget = event.target as string | undefined;
-      const targetIsChannel = isChannelTarget(eventTarget);
-      const target = targetIsChannel ? eventTarget : eventNick;
+      return;
+    }
+    // A 401 nothing above claimed is already reported: the raw handler logged
+    // "<nick> No such nick/channel" in the server buffer. The generic line at
+    // the bottom would be a second copy, and as an 'error' row it counts
+    // toward the server buffer's unread badge — so a /whois for someone
+    // offline, whose miss the profile modal already shows, badged the server
+    // tab (#904). Same call as the command-result tags below. A 401 is only
+    // ever an answer to something we sent, never the killed/banned/dropped
+    // class that badge is for.
+    if (tag === 'no_such_nick') return;
+    // Channel-join rejections (full / invite-only / banned / bad key / too
+    // many channels) carry the target in event.channel. Route them to that
+    // channel as an ephemeral toast so the failure surfaces where the user
+    // tried to join instead of in the server buffer (#260). Toast-only: the
+    // client waits for channel-joined before opening the buffer, so on
+    // failure there is no buffer to render into.
+    const rejectChannel = event?.channel as string | undefined;
+    // A rejection of a JOIN ends it, so the mark goes (see pendingJoins) —
+    // every join rejection, not just the durable ones below, since a 471 we
+    // will retry still ended THIS join.
+    //
+    // ⚠ Only the ones that can answer a JOIN. `event.channel` is set on
+    // plenty of errors that answer something else — a 404 refusing a message
+    // to the channel, a 482 refusing a mode — and clearing on those drops a
+    // mark for a JOIN still in flight. The close that followed would then
+    // send no PART, and the echo would reopen the buffer it had just closed.
+    // Being too narrow here is the safer miss: an exotic rejection nobody
+    // listed leaves the mark, and the close sends the PART it always used to.
+    if (rejectChannel && joinRejectionMessageByTag(tag)) {
+      this.pendingJoins.delete(foldTargetFor(this.network.id, rejectChannel));
+    }
+    // ERR_NOTONCHANNEL (442) is authoritative: the server says we are not on
+    // that channel, so the PART echo that normally evicts it from
+    // this.channels is never coming. Evict here instead. Without this, any
+    // channel the server refuses to part stays in the joined set for the life
+    // of the connection, and join-precedence (eachUserBufferTarget) lets that
+    // stale entry outrank the user's closed flag — an un-closable buffer.
+    if (tag === 'not_on_channel' && rejectChannel) {
+      this.evictChannel(rejectChannel);
+      // Falls through to the generic server-buffer line below: 442 is rare
+      // and worth showing, and the eviction above is silent on its own.
+    }
+    // A rejection the server will keep giving us: stop replaying the join on
+    // every reconnect. Without this an auto-rejoin the ircd always refuses
+    // retries forever, and for a channel whose buffer is closed (or was
+    // never surfaced — a config-seeded default channel that has not had its
+    // first join echo) there is nothing on screen to cancel it: the user
+    // sees a rejection scroll past on every connect with no affordance
+    // attached to it.
+    //
+    // ONLY the durable three. 471 (+l full) and 405 (too many channels) are
+    // states of the moment, and 477 (needs a registered nick) is the classic
+    // race where the rejoin fires before SASL/NickServ identification lands
+    // — dropping autojoin on those would quietly unsubscribe people from
+    // channels they are perfectly able to join. (477 arrives on a different
+    // event entirely, so it is excluded structurally, not just by this map.)
+    //
+    // Lowering is not destructive: autojoin is raised again by the next join
+    // ECHO, so a channel that becomes joinable again is one /join away from
+    // being restored. That is what makes acting on a single rejection safe.
+    if (rejectChannel && PERMANENT_JOIN_REJECTION_TAGS.has(tag)) {
+      this.stopAutojoining(rejectChannel, tag);
+    }
+    const rejectMsg = rejectChannel ? joinRejectionMessageByTag(tag) : null;
+    if (rejectChannel && rejectMsg) {
       this.publishEphemeral({
-        type: 'typing',
-        target,
-        nick: eventNick,
-        state: typing,
-        userhost: buildUserhost(event),
+        type: 'join-error',
+        target: rejectChannel,
+        text: rejectMsg,
+        reason,
       });
+      return;
+    }
+    // Send rejections (ERR_CANNOTSENDTOCHAN 404 / ERR_CANNOTSENDTOUSER 531):
+    // the message we just optimistically echoed never landed. Surface an
+    // inline error in the buffer the user sent to — the channel (event.channel)
+    // or the DM peer (event.nick) — instead of letting it fall through to the
+    // server buffer, where the optimistic echo makes the send look fine (#283).
+    const sendRejectKind = sendRejectionTargetKind(tag);
+    const sendRejectTarget =
+      sendRejectKind === 'channel' ? rejectChannel : sendRejectKind === 'nick' ? eventNick : null;
+    if (sendRejectKind && sendRejectTarget) {
+      this.handleSendRejection(sendRejectTarget, reason, event);
+      return;
+    }
+    // Command-result errors are routed to their channel off the raw line (see
+    // the 'raw' handler). The generic line below would be a second copy in the
+    // server buffer of what the raw handler already logged verbatim there, so
+    // it goes — whether or not the routing found a buffer to use (#434).
+    //
+    // One that named a channel we aren't in found no buffer there, and is
+    // said where its command was typed instead (#816).
+    if (isCommandResultErrorTag(tag)) {
+      this.sayWhereAsked();
+      return;
+    }
+    // ERR_MONLISTFULL is handled off the raw line, which says which nicks.
+    if (tag === 'monitor_list_full') return;
+    // ERR_UNKNOWNCOMMAND (421) carries the rejected command name in
+    // event.command (irc-framework parses it from the numeric's params).
+    // Include it so the buffer line names the offending command —
+    // "unknown_command FOO — Unknown command" — instead of just the tag.
+    const ctx = [eventNick, event?.channel, event?.command, event?.server]
+      .filter(Boolean)
+      .join(' ');
+    const parts = [tag];
+    if (ctx) parts.push(ctx);
+    if (reason) parts.push(`— ${reason}`);
+    const text = parts.join(' ');
+    console.warn(`[irc:${this.network.id}] ${text}`);
+    // Said where its command was typed (#816): they have seen it, and the
+    // raw handler's verbatim line is the server buffer's record. This row
+    // would be a second copy there, and the one that badges the buffer.
+    if (this.sayWhereAsked()) return;
+    this.publish({
+      type: 'error',
+      target: this.serverTarget(),
+      text,
+      raw: event,
+      // Unknown slash commands are forwarded verbatim as raw IRC (see
+      // MessageInput's default case), so this 421 is the first sign the
+      // command was bad — and it lands in the server buffer, easy to miss
+      // when you typed in a channel. Tag it so the client can also raise a
+      // toast where the user is actually looking. Scoped to
+      // ERR_UNKNOWNCOMMAND with a known command name; other server errors
+      // stay buffer-only to keep toast noise down.
+      ...(tag === 'unknown_command' && event?.command
+        ? { unknownCommand: event.command as string }
+        : {}),
+    });
+  }
+
+  private onTagmsg(event: Record<string, unknown>): void {
+    // A replayed TAGMSG (#1283). A typing notice is stale by definition. A
+    // reaction is kept only from a batch we asked for: everything in that
+    // window was missed, the react and any unreact alike, so the react is
+    // the best fact we hold (and the insert is idempotent). A replay nobody
+    // asked for has no window, so a reaction long since taken back could
+    // come back — ergo's default history keeps reacts and not unreacts —
+    // and those stay dropped, as every replay was until 2.7.0. A page holds
+    // the TAGMSG itself only under draft/event-playback (asked for at
+    // connect); without it ergo sends "x sent a TAGMSG" from HistServ.
+    const replay = isHistoryReplayBatch(batchTypeOf(event));
+    if (replay && !this.chathistory.isOurs((event.batch as { id?: string } | undefined)?.id)) {
+      return;
+    }
+    const me = this.currentNick;
+    const eventNick = event.nick as string | undefined;
+    // Case-folded, matching the message handler's self check — under
+    // echo-message our own TAGMSGs reflect back, and a server relaying a
+    // case-variant nick must not show us our own typing indicator.
+    const isSelf = !!eventNick && !!me && eventNick.toLowerCase() === me.toLowerCase();
+    const tags = event.tags as Record<string, string> | undefined;
+    // Reactions are the one TAGMSG we take from ourselves: our own react
+    // comes back as the echo, and that echo is how it's recorded (the send
+    // path writes nothing — see sendReaction).
+    if (tags && ('+draft/react' in tags || '+draft/unreact' in tags)) {
+      this.handleReaction(event, tags, isSelf);
+      return;
+    }
+    if (isSelf || replay) return;
+    const typing = tags && tags['+typing'];
+    if (!typing) return;
+    const eventTarget = event.target as string | undefined;
+    const targetIsChannel = isChannelTarget(eventTarget);
+    const target = targetIsChannel ? eventTarget : eventNick;
+    this.publishEphemeral({
+      type: 'typing',
+      target,
+      nick: eventNick,
+      state: typing,
+      userhost: buildUserhost(event),
     });
   }
 
