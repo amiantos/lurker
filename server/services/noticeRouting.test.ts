@@ -34,6 +34,10 @@ const reopenBuffer = reopenBufferRow;
 import { insertMessage } from '../db/messages.js';
 import settingsService from './settingsService.js';
 
+// Presence lives in its own class now; the stubs below go on it.
+const presenceOf = (conn: IrcConnection) =>
+  (conn as unknown as { presence: Pick<IrcConnection, 'markPeerEvent' | 'trackDmPeer'> }).presence;
+
 beforeAll(() => {
   createUser('notice-alice'); // id 1
   createNetwork(1, { name: 'n', host: 'h', port: 6697, tls: true, nick: 'alice' }); // network id 1
@@ -261,7 +265,7 @@ describe('NOTICE routing (#439)', () => {
       const { conn } = harness();
       conn.currentNick = 'alice';
       join(conn, '#Christian');
-      const track = vi.spyOn(conn, 'trackDmPeer');
+      const track = vi.spyOn(presenceOf(conn), 'trackDmPeer');
       say(conn, { tags: { '+channel-context': '#christian' } });
       expect(track).not.toHaveBeenCalled();
       say(conn, {});
@@ -367,7 +371,7 @@ describe('NOTICE routing (#439)', () => {
     const { conn } = harness();
     seed('SvcOnly', 'SvcOnly', 'a notice', 'notice'); // notice-only → not a peer
     seed('RealPal', 'RealPal', 'hello'); // real conversation → a peer
-    const track = vi.spyOn(conn, 'trackDmPeer').mockReturnValue(true);
+    const track = vi.spyOn(presenceOf(conn), 'trackDmPeer').mockReturnValue(true);
     conn.probePresence('SvcOnly');
     expect(track).not.toHaveBeenCalled();
     conn.probePresence('RealPal');

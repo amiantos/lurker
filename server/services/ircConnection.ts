@@ -71,8 +71,6 @@ import {
   type PeerState,
   getPeerPresence,
   listPeerPresenceForNetwork,
-  writePeerState,
-  deletePeerPresence,
 } from '../db/peerPresence.js';
 import highlightRulesService from './highlightRulesService.js';
 import ignoreRulesService from './ignoreRulesService.js';
@@ -98,7 +96,7 @@ import { getEngineMark, pruneEngineMarks, storeUnderMark } from '../db/engineMar
 import { isProxyProblem, type ProxyConfig } from '../../shared/proxy.js';
 import { mayUseProxy } from './networkPolicy.js';
 import { ProxyTransport } from './proxyTransport.js';
-import { MonitorList, type MonitorHolder, type MonitorSync } from './monitorList.js';
+import { MonitorList, type MonitorSync } from './monitorList.js';
 import { ReplyRouter, listModeNumerics, type Asker, type ReplyOwner } from './replyRouter.js';
 import {
   servicesLoginFromMessage,
@@ -252,12 +250,7 @@ import {
   channelContextTag,
   resolveChannelContext,
 } from './irc/channelState.js';
-import {
-  type AwayState,
-  monitorLimitFromIsupport,
-  type TrackReason,
-  type PeerWatch,
-} from './irc/presence.js';
+import { type AwayState, monitorLimitFromIsupport } from './irc/presence.js';
 import {
   PROFILE_WHOIS,
   PROFILE_WHOIS_REMOTE,
@@ -282,8 +275,9 @@ import {
   formatUnknownNumeric,
 } from './irc/replyLines.js';
 import { DccController, type DccHost } from './irc/dccController.js';
-import { MetadataController } from './irc/metadataController.js';
-import type { MetadataHost } from './irc/metadataController.js';
+import { MetadataController, type MetadataHost } from './irc/metadataController.js';
+import { PresenceController } from './irc/presenceController.js';
+import type { PresenceHost } from './irc/presenceController.js';
 
 export class IrcConnection {
   network: Network;
@@ -357,19 +351,12 @@ export class IrcConnection {
   private capsRefused: Set<string>;
   private readonly metadata = new MetadataController(IrcConnection.metadataHost(this));
 
-  // One presence watch list keyed by lowercased nick. Each entry records WHY
-  // we're watching it. The MONITOR watch and the shared peer_presence_state row
-  // are reference-counted against those reasons — added when the first reason
-  // appears, torn down only when the last one is released. Hydrated on
-  // 'registered' and kept live via trackDmPeer + untrackDmPeer.
-  trackedPeers: Map<string, PeerWatch>;
+  private readonly presence = new PresenceController(IrcConnection.presenceHost(this));
+
   // The account a tracked peer's own line to us carried (account-tag), or a
   // WHOIS of them reported, by lowercase nick: the sources for a DM peer we
   // share no channel with (#646).
   private heardAccounts: Map<string, string>;
-  // What clients were last told of each tracked peer's account (#646), by
-  // lowercase nick, so a peer is only spoken of again when it changes.
-  private toldPeerAccounts: Map<string, string>;
   private readonly dcc = new DccController(IrcConnection.dccHost(this));
 
   useMonitor: boolean;
@@ -383,22 +370,12 @@ export class IrcConnection {
   private publishedUserhostBytes: number | null = null;
   // List fetches on the wire, by folded channel + letter (fetchModeList).
   private readonly modeListFetches = new Map<string, Promise<ModeListResult>>();
-  pendingMonitorSeed: boolean;
   // The network's MONITOR list: Lurker's nicks plus those of the IRC clients
   // attached through the bouncer (see monitorList.ts and syncMonitor).
   readonly monitor: MonitorList;
   // True once the MOTD (or ERR_NOMOTD) has ended the registration burst, so
   // every 005 has arrived and useMonitor is settled. Reset with the socket.
   isupportComplete: boolean;
-  // Nicks watched by MONITOR lines sent raw (connect commands, /quote), kept as
-  // a list of their own on the network's list, like a bouncer client's, so a
-  // raw MONITOR C can't wipe other watches (see takeRawMonitor). Folded nick →
-  // the nick as sent. Cleared with the socket, as the network's list is.
-  private readonly rawMonitored = new Map<string, string>();
-  private readonly rawMonitorHolder: MonitorHolder = {
-    monitorTargets: () => this.rawMonitored.values(),
-    onMonitorDropped: (nicks, limit) => this.dropRawMonitors(nicks, limit),
-  };
   // Our ident and host as the network relays them, from whatever last showed
   // them: our JOIN, a CHGHOST, a 396 (host only), the echo of our own line.
   // Null until one has, and again on each new registration. The line budget
@@ -976,9 +953,7 @@ export class IrcConnection {
     // stream) on every JOIN/QUIT for an unrelated user on a busy network.
     // Hydrated on 'registered' from open DM buffers, and grown as new DM
     // activity arrives.
-    this.trackedPeers = new Map();
     this.heardAccounts = new Map();
-    this.toldPeerAccounts = new Map();
     // MONITOR (IRCv3) is the presence transport. `useMonitor` is set once
     // ISUPPORT confirms the server speaks it; `monitorLimit` is the per-
     // connection watch cap. `pendingMonitorSeed` flips true on 'registered'
@@ -987,7 +962,6 @@ export class IrcConnection {
     // tracking — by design, no WHOIS fallback.
     this.useMonitor = false;
     this.monitorLimit = 0;
-    this.pendingMonitorSeed = false;
     // Presence bookkeeping: behind chat, with the other polls (sendPacer.ts).
     this.monitor = new MonitorList((line) => {
       try {
@@ -1563,7 +1537,7 @@ export class IrcConnection {
         .filter(Boolean);
       this.monitor.noteRefused(refused);
       const listLimit = msg?.params?.[1] ?? '?';
-      const own = refused.filter((n) => this.isOwnMonitorNick(n));
+      const own = refused.filter((n) => this.presence.isOwnMonitorNick(n));
       if (own.length > 0) {
         this.publish({
           type: 'notice',
@@ -1575,8 +1549,8 @@ export class IrcConnection {
       }
       // A raw MONITOR + (connect command, /quote) failed for these, as a
       // client's would.
-      const rawRefused = refused.filter((n) => this.rawMonitored.has(n.toLowerCase()));
-      if (rawRefused.length > 0) this.dropRawMonitors(rawRefused, listLimit);
+      const rawRefused = refused.filter((n) => this.presence.rawMonitored.has(n.toLowerCase()));
+      if (rawRefused.length > 0) this.presence.dropRawMonitors(rawRefused, listLimit);
     }
     // draft/multiline BATCH start: the logical message's msgid/@time ride
     // THIS line per the spec, and irc-framework drops them when it reduces
@@ -1808,7 +1782,11 @@ export class IrcConnection {
     // DM already shows that they are away and why (the 'away' handler keeps
     // the message). Only for a peer whose presence is kept: the 301 a /ctcp
     // or an INVITE draws from anyone else has nowhere else to be read.
-    if (rawCommand === '301' && this.replyOwner !== 'user' && this.eligiblePeer(msg?.params?.[1])) {
+    if (
+      rawCommand === '301' &&
+      this.replyOwner !== 'user' &&
+      this.presence.eligiblePeer(msg?.params?.[1])
+    ) {
       return;
     }
     // A WHOIS the profile asked for (`profile` on the WS `raw` command) is
@@ -2175,7 +2153,7 @@ export class IrcConnection {
     // explicitly opted out, so we don't track them until the user reopens.
     // Filtering here (not later) means we never write peer_presence_state
     // rows for closed buffers in the first place.
-    this.trackedPeers.clear();
+    this.presence.trackedPeers.clear();
     try {
       for (const buf of listOpenDms(this.network.id)) {
         // A notice-only buffer (NickServ/ChanServ, #439) is not a real DM —
@@ -2195,9 +2173,9 @@ export class IrcConnection {
         // `=nick` row minted before the 'dcc' kind existed would still be
         // 'dm' here and would seed `MONITOR + =nick` upstream.
         if (isDccChatTarget(buf.target)) continue;
-        this.addPeerReason(buf.target.toLowerCase(), 'dm');
+        this.presence.addPeerReason(buf.target.toLowerCase(), 'dm');
       }
-      this.sweepUntrackedPresenceRows();
+      this.presence.sweepUntrackedPresenceRows();
     } catch (e) {
       console.warn('[presence] hydrate failed:', (e as Error)?.message || e);
     }
@@ -2218,7 +2196,7 @@ export class IrcConnection {
     // follows 001, so the 'server options' handler trips shortly after.
     // Without MONITOR there is no presence tracking on this network —
     // by design, no WHOIS fallback.
-    this.pendingMonitorSeed = true;
+    this.presence.pendingMonitorSeed = true;
     if (fallbackUsed) {
       this.publish({
         type: 'notice',
@@ -2352,7 +2330,7 @@ export class IrcConnection {
     // "X went offline at <prior time>" markers without losing the anchor.
     this.useMonitor = false;
     this.monitorLimit = 0;
-    this.pendingMonitorSeed = false;
+    this.presence.pendingMonitorSeed = false;
     this.monitor.reset();
     this.isupportComplete = false;
     // The next socket's server says for itself whether it flood-kills. The
@@ -2367,7 +2345,7 @@ export class IrcConnection {
     this.publishedModeSpec = null;
     this.publishedTagSupport = null;
     this.publishedUserhostBytes = null;
-    this.rawMonitored.clear();
+    this.presence.rawMonitored.clear();
     // Safety-net presence sweep. The primary one runs in 'socket close',
     // which fires on every disconnect (including auto-reconnect blips), so it
     // has almost always swept already by the time this terminal 'close'
@@ -2383,7 +2361,7 @@ export class IrcConnection {
       this.reattachSoon();
       return;
     }
-    this.markAllPeersOffline();
+    this.presence.markAllPeersOffline();
     this.setState('disconnected');
     // Safety net, like the sweep above: 'socket close' has almost always
     // forgotten the channels already, and a second call is a no-op.
@@ -2469,16 +2447,16 @@ export class IrcConnection {
     }
     // The regain nick goes on the list with the seed (ownMonitorNicks).
     this.pendingRegainSetup = false;
-    if (this.pendingMonitorSeed) {
-      this.pendingMonitorSeed = false;
-      const seedCount = this.monitoredNicks().length;
+    if (this.presence.pendingMonitorSeed) {
+      this.presence.pendingMonitorSeed = false;
+      const seedCount = this.presence.monitoredNicks().length;
       if (seedCount > 0) {
         this.logNet(
           `Seeding MONITOR with ${seedCount} nick${seedCount === 1 ? '' : 's'} (DM peers)`,
         );
       }
     }
-    this.seedMonitorWatch();
+    this.presence.seedMonitorWatch();
   }
 
   // RPL_MONONLINE — peers in our MONITOR watch list that are currently
@@ -2499,12 +2477,12 @@ export class IrcConnection {
       true,
     );
     // The list also holds bouncer clients' nicks; log only Lurker's own.
-    const own = nicks.filter((n) => this.isOwnMonitorNick(n));
+    const own = nicks.filter((n) => this.presence.isOwnMonitorNick(n));
     if (own.length > 0) {
       this.logNet(`Presence: ${own.join(', ')} online`);
     }
     for (const nick of nicks) {
-      if (typeof nick === 'string') this.markPeerEvent(nick, 'online');
+      if (typeof nick === 'string') this.presence.markPeerEvent(nick, 'online');
     }
   }
 
@@ -2522,7 +2500,7 @@ export class IrcConnection {
       nicks.filter((n) => typeof n === 'string'),
       false,
     );
-    const own = nicks.filter((n) => this.isOwnMonitorNick(n));
+    const own = nicks.filter((n) => this.presence.isOwnMonitorNick(n));
     if (own.length > 0) {
       this.logNet(`Presence: ${own.join(', ')} offline`);
     }
@@ -2537,7 +2515,7 @@ export class IrcConnection {
       }
     }
     for (const nick of nicks) {
-      if (typeof nick === 'string') this.markPeerEvent(nick, 'offline');
+      if (typeof nick === 'string') this.presence.markPeerEvent(nick, 'offline');
     }
   }
 
@@ -2610,7 +2588,7 @@ export class IrcConnection {
     // WHO-on-join); the rest stay honestly offline. No came-online suppression
     // — a reconnect re-firing "came online" for peers still around is the honest
     // signal, and toasts are already rate-limited.
-    this.markAllPeersOffline();
+    this.presence.markAllPeersOffline();
     // The server's caller-ID accept list went with the socket (#1181).
     this.resetAcceptState();
     // Release this socket's identd mapping (a reconnect re-registers via the
@@ -3151,10 +3129,10 @@ export class IrcConnection {
     // A replayed line says nothing about who is here now.
     if (replay) return;
     if (eventNick && !isServer && !targetIsChannel && !isNotice && !aside) {
-      this.trackDmPeer(eventNick);
+      this.presence.trackDmPeer(eventNick);
       this.noteHeardAccount(eventNick, event.account, this.capEnabled('account-tag'));
     }
-    if (eventNick) this.markPeerEvent(eventNick, 'online');
+    if (eventNick) this.presence.markPeerEvent(eventNick, 'online');
   }
 
   // Every batch's end, after irc-framework ran the lines it held: the
@@ -3274,7 +3252,7 @@ export class IrcConnection {
       host: (event.hostname as string) || null,
       account: joinAccount,
     });
-    if (ch) this.syncPeerAccount(eventNick);
+    if (ch) this.presence.syncPeerAccount(eventNick);
     // Someone joining a channel we're in (#1246): the server syncs the
     // room's metadata to them and tells the room nothing of theirs — ergo
     // broadcasts the JOIN, a MODE and an AWAY, and the spec asks no more —
@@ -3310,7 +3288,7 @@ export class IrcConnection {
       // current state, and 'online' from JOIN doesn't fire if state is
       // already 'online'. (It WILL fire if state is 'offline' or null.)
       // The away-notify 'back' event is the authoritative back signal.
-      this.markPeerEvent(eventNick, 'online');
+      this.presence.markPeerEvent(eventNick, 'online');
     }
     // Before the restoring arm below returns: any self-JOIN answers the JOIN
     // we sent, replayed or live, so the mark goes either way. Left behind in
@@ -3479,7 +3457,7 @@ export class IrcConnection {
     const ch = this.channels.get(eventChannel.toLowerCase());
     if (ch) ch.members.delete(eventNick.toLowerCase());
     this.metadata.forgetUserMetadata(eventNick);
-    this.syncPeerAccount(eventNick);
+    this.presence.syncPeerAccount(eventNick);
     this.publish({
       type: 'part',
       target: channel,
@@ -3548,7 +3526,7 @@ export class IrcConnection {
     const ch = this.channels.get(eventChannel.toLowerCase());
     if (ch) ch.members.delete(eventKicked.toLowerCase());
     this.metadata.forgetUserMetadata(eventKicked);
-    this.syncPeerAccount(eventKicked);
+    this.presence.syncPeerAccount(eventKicked);
     // Were WE the one kicked? Decided here because this is the only place
     // that knows both the kicked nick and our current one — decorateMessage
     // sees neither, and a nick comparison made later would answer for the
@@ -3687,7 +3665,7 @@ export class IrcConnection {
     }
     // QUIT means they've left the network entirely, not just a channel —
     // any DM with this nick is now into-the-void territory.
-    this.markPeerEvent(eventNick, 'offline');
+    this.presence.markPeerEvent(eventNick, 'offline');
     this.metadata.forgetUserMetadata(eventNick);
   }
 
@@ -3776,7 +3754,7 @@ export class IrcConnection {
         // Drop the regain watch. syncMonitor sends nothing on a server without
         // MONITOR, where no watch was placed and a `MONITOR -` would only draw
         // a 421 (#384). It keeps the nick listed if a bouncer client watches it.
-        this.syncMonitor();
+        this.presence.syncMonitor();
       }
       this.currentNick = eventNewNick;
       // After currentNick: what hears of the save reads it (the bouncer's
@@ -3840,18 +3818,18 @@ export class IrcConnection {
       // The account we heard of rides the nick too (#646): 'offline' below
       // drops it with the old one.
       const heardAccount = this.heardAccounts.get(oldLower);
-      this.markPeerEvent(eventNick, 'offline');
-      this.markPeerEvent(eventNewNick, 'online');
+      this.presence.markPeerEvent(eventNick, 'offline');
+      this.presence.markPeerEvent(eventNewNick, 'online');
       this.rekeyCtcpOutstanding(eventNick, eventNewNick);
       // A FiSH key is its peer's, under whichever nick (#1607), and needs
       // no DM to exist: here, for every rename, not with the DM's.
       fishManager.rename(this.network.user_id, this.network.id, eventNick, eventNewNick);
       this.renameDmForNickChange(eventNick, eventNewNick, userhost, event.time);
-      if (heardAccount && this.trackedPeers.has(newLower)) {
+      if (heardAccount && this.presence.trackedPeers.has(newLower)) {
         this.heardAccounts.set(newLower, heardAccount);
       }
-      this.syncPeerAccount(eventNick);
-      this.syncPeerAccount(eventNewNick);
+      this.presence.syncPeerAccount(eventNick);
+      this.presence.syncPeerAccount(eventNewNick);
       // The server took them off the accept list with the old nick, and the
       // 'online' above came before the rename made the new one a friend.
       this.acceptFriend(eventNewNick);
@@ -4195,7 +4173,7 @@ export class IrcConnection {
       if (!ch.members.has(lc)) this.metadata.forgetUserMetadata(this.metadata.nickSpelling(lc));
     }
     // And a DM peer among them took what this room told us of their account.
-    this.syncAllPeerAccounts();
+    this.presence.syncAllPeerAccounts();
     for (const lc of ch.members.keys()) {
       if (this.metadata.metadataUnconfirmed.has(lc) && !this.metadata.peerSyncs.has(lc))
         unconfirmed = true;
@@ -4292,10 +4270,10 @@ export class IrcConnection {
       // gated to its valid prior state, so at most one writes and an
       // already-online peer is left untouched.
       if (next) {
-        this.markPeerEvent(u.nick as string, 'away');
+        this.presence.markPeerEvent(u.nick as string, 'away');
       } else {
-        this.markPeerEvent(u.nick as string, 'online');
-        this.markPeerEvent(u.nick as string, 'back');
+        this.presence.markPeerEvent(u.nick as string, 'online');
+        this.presence.markPeerEvent(u.nick as string, 'back');
       }
       if (m.away !== next) {
         m.away = next;
@@ -4320,7 +4298,7 @@ export class IrcConnection {
       if (account !== undefined && m.account !== account) {
         m.account = account;
         changed = true;
-        this.syncPeerAccount(m.nick);
+        this.presence.syncPeerAccount(m.nick);
       }
     }
     if (changed) {
@@ -4342,13 +4320,17 @@ export class IrcConnection {
   private onAway(event: Record<string, unknown>): void {
     if (!event || !event.nick) return;
     this.applyMemberAway(event.nick as string, true);
-    this.markPeerEvent(event.nick as string, 'away', (event.message as string | null) || null);
+    this.presence.markPeerEvent(
+      event.nick as string,
+      'away',
+      (event.message as string | null) || null,
+    );
   }
 
   private onBack(event: Record<string, unknown>): void {
     if (!event || !event.nick) return;
     this.applyMemberAway(event.nick as string, false);
-    this.markPeerEvent(event.nick as string, 'back');
+    this.presence.markPeerEvent(event.nick as string, 'back');
   }
 
   // irc-framework aggregates RPL_WHOIS* (311/312/317/319/330/...) into a
@@ -5209,7 +5191,7 @@ export class IrcConnection {
         return conn.channels;
       },
       get trackedPeers() {
-        return conn.trackedPeers;
+        return conn.presence.trackedPeers;
       },
       get monitor() {
         return conn.monitor;
@@ -5283,194 +5265,94 @@ export class IrcConnection {
     return false;
   }
 
-  // Bail-out for transition writes: gate by tracked-peer set and self-nick.
-  // Returns the eligible canonical nick (preserving the case as sent),
-  // or null when the caller should no-op.
+  // Peer presence lives in PresenceController (irc/presenceController.ts).
+  // What other files call on the connection is passed on here.
+  private static presenceHost(conn: IrcConnection): PresenceHost {
+    return {
+      get network() {
+        return conn.network;
+      },
+      get client() {
+        return conn.client;
+      },
+      get state() {
+        return conn.state;
+      },
+      get disposed() {
+        return conn.disposed;
+      },
+      get restoring() {
+        return conn.restoring;
+      },
+      get currentNick() {
+        return conn.currentNick;
+      },
+      get regainNick() {
+        return conn.regainNick;
+      },
+      get channels() {
+        return conn.channels;
+      },
+      get heardAccounts() {
+        return conn.heardAccounts;
+      },
+      get monitor() {
+        return conn.monitor;
+      },
+      get useMonitor() {
+        return conn.useMonitor;
+      },
+      get monitorLimit() {
+        return conn.monitorLimit;
+      },
+      get isupportComplete() {
+        return conn.isupportComplete;
+      },
+      get metadata() {
+        return conn.metadata;
+      },
+      publish: (event) => conn.publish(event),
+      publishEphemeral: (event) => conn.publishEphemeral(event),
+      serverTarget: () => conn.serverTarget(),
+      statusTarget: (target) => conn.statusTarget(target),
+      inSharedChannel: (nick) => conn.inSharedChannel(nick),
+      logNet: (text, level) => conn.logNet(text, level),
+      withPriority: (priority, fn) => conn.withPriority(priority, fn),
+      noteSeenOnline: (nick) => conn.noteSeenOnline(nick),
+      forgetAccepted: (nick) => conn.forgetAccepted(nick),
+    };
+  }
+
   eligiblePeer(nick: string | undefined | null): string | null {
-    if (!nick) return null;
-    const me = this.currentNick;
-    if (me && nick.toLowerCase() === me.toLowerCase()) return null;
-    const lower = nick.toLowerCase();
-    if (!this.trackedPeers.has(lower)) return null;
-    return nick;
+    return this.presence.eligiblePeer(nick);
   }
 
-  // Emit the current row to clients. Peer presence is network-level state
-  // on the client (mirroring self away/back), so target is the server
-  // pseudo-buffer — that way the wsHub closed-buffer guard doesn't drop
-  // updates for DMs the user dismissed (state still flows to
-  // networks.states[networkId].peerPresence). The `nick` field carries the
-  // routing key the client uses for its peerPresence map.
-  publishPeerPresence(nick: string, row: PeerPresence | null, cameOnline = false): void {
-    this.publishEphemeral({
-      type: 'peer-presence',
-      target: this.serverTarget(),
-      nick,
-      state: row?.state || null,
-      stateAt: row?.stateAt || null,
-      awayMessage: row?.awayMessage || null,
-      // True only on a real offline→online transition (see markPeerEvent).
-      // wsHub reads this to fire the favorited-DM came-online push; the
-      // client computes its own transition for the toast and ignores it.
-      cameOnline,
-    });
-  }
-
-  // Single transition entry point. `state` is one of 'online' | 'offline' |
-  // 'away' | 'back'. Per-state gating keeps the marker timestamp pinned to
-  // the *moment of transition* rather than every later re-assertion:
-  //   'online'  — fires only from 'offline' or null. A JOIN/PRIVMSG from a
-  //               peer we already know is online (or away) is not a fresh
-  //               transition — they didn't just come back online.
-  //   'offline' — fires unless already offline.
-  //   'away'    — fires unless already away.
-  //   'back'    — fires *only* when transitioning out of 'away' (back from
-  //               away). A back signal against any other prior state is
-  //               meaningless ("back" from what?) and dropped.
-  // `awayMessage` is optional and only used when state='away' — the /away
-  // reason text. For other states it's ignored, and the DB column is
-  // cleared so a stale message from a previous cycle can't bleed through.
   markPeerEvent(nick: string, state: PeerState, awayMessage: string | null = null): void {
-    const canonical = this.eligiblePeer(nick);
-    if (!canonical) {
-      return;
-    }
-    // Every sighting, not just transitions: the stored state can say online
-    // from before a restart, when this socket has accepted nobody yet. Away
-    // and back are sightings too (a WHO row or away-notify can come first).
-    if (state === 'offline') {
-      this.forgetAccepted(canonical);
-      // Gone, and the account we heard of with them (#646).
-      this.heardAccounts.delete(canonical.toLowerCase());
-      this.syncPeerAccount(canonical);
-    } else this.noteSeenOnline(canonical);
-    const prev = getPeerPresence(this.network.id, canonical);
-    const prevState = prev?.state || null;
-    let allowed = false;
-    if (state === 'online') allowed = prevState === null || prevState === 'offline';
-    else if (state === 'offline') allowed = prevState !== 'offline';
-    else if (state === 'away') allowed = prevState !== 'away';
-    else if (state === 'back') allowed = prevState === 'away';
-    if (!allowed) {
-      // Already away, and now told why: the 301 a message to them draws, after
-      // a WHO that said only that they were. The reason is kept, and the
-      // moment they left is not moved.
-      if (state === 'away' && awayMessage && prev && prev.awayMessage !== awayMessage) {
-        const next = writePeerState(this.network.id, canonical, 'away', prev.stateAt, awayMessage);
-        this.publishPeerPresence(canonical, next);
-      }
-      return;
-    }
-    const stateAt = new Date().toISOString();
-    const message = state === 'away' ? awayMessage || null : null;
-    const next = writePeerState(this.network.id, canonical, state, stateAt, message);
-    // away/back arrive via away-notify (+extended-monitor), not the MONITOR
-    // numerics, so the 'users online/offline' handlers never log them. Mirror
-    // their 'Presence:' line here — already gated to tracked peers (eligiblePeer)
-    // and to real transitions (the allowed check above), so a busy channel's
-    // /away traffic stays out of the system log. (#310)
-    if (state === 'away') {
-      this.logNet(`Presence: ${canonical} away${message ? ` (${message})` : ''}`);
-    } else if (state === 'back') {
-      this.logNet(`Presence: ${canonical} back`);
-    }
-    // A genuine offline→online transition (not first-sight null→online, which
-    // covers a freshly-added watch / the MONITOR seed) is the only one that
-    // should drive a "came online" notification. Kept computed so the
-    // favorites-based friend-online push can consume it without re-plumbing.
-    const cameOnline = state === 'online' && prevState === 'offline';
-    // A watched DM peer back online (#1269): the record we hold is their last
-    // session's. Ask, and let the reply's end drop what they no longer set.
-    if (cameOnline && !this.inSharedChannel(canonical)) this.metadata.syncPeerMetadata(canonical);
-    this.publishPeerPresence(canonical, next, cameOnline);
+    this.presence.markPeerEvent(nick, state, awayMessage);
   }
 
-  // Mark every tracked peer on this network offline — called when our own
-  // socket drops (see the 'socket close' handler). trackedPeers is still
-  // populated at close time (it's only cleared/re-hydrated on the next
-  // 'registered'), so we can walk it directly. markPeerEvent's per-state gate
-  // keeps this a no-op for peers already offline, so a flap doesn't churn
-  // timestamps.
   markAllPeersOffline(): void {
-    // Skip during dispose. dispose() sets disposed=true right before tearing the
-    // socket down, and on a *deletion* dispose the network row — and its
-    // peer_presence_state rows, via ON DELETE CASCADE — can already be gone by
-    // the time the async socket close fires. A writePeerState here would then
-    // hit a foreign-key violation and throw inside the close listener. This is
-    // the same reason publish()/publishEphemeral() gate on disposed; see
-    // ircManager.disposeNetwork/disposeUser (and the note at ircManager.ts:679).
-    if (this.disposed) return;
-    for (const nick of this.trackedPeers.keys()) {
-      this.markPeerEvent(nick, 'offline');
-    }
-    this.forgetPeerAccounts();
+    this.presence.markAllPeersOffline();
   }
 
-  // Nobody's account outlives the socket that told us of it (#646): on a socket
-  // close, and when the engine dials a new socket for one that died while our
-  // link to it was down. Said outright, not through syncPeerAccount, so it
-  // holds whatever the state and the member maps say at that moment.
-  private forgetPeerAccounts(): void {
-    this.heardAccounts.clear();
-    for (const nick of this.toldPeerAccounts.keys()) {
-      this.publishEphemeral({
-        type: 'peer-account',
-        target: this.serverTarget(),
-        nick,
-        account: null,
-      });
-    }
-    this.toldPeerAccounts.clear();
+  syncMonitor(): MonitorSync | null {
+    return this.presence.syncMonitor();
   }
 
-  // ─── DM peer accounts (#646) ───────────────────────────────────────────────
-  // Which services account a tracked DM peer is logged in to, told to clients
-  // as its own small state: `peerAccounts` in the snapshot, a `peer-account`
-  // frame on a change. Not left to the client's member lists because those
-  // arrive per channel, on demand (#1292) — a client that hasn't opened the
-  // channel we share with the peer has no list to look in.
-
-  // The account we know `lower` is logged in to, or null: logged out and
-  // unknown alike, as nothing is shown for either. A shared channel is the
-  // better source (extended-join, account-notify and WHOX keep it current);
-  // their last line to us, or a WHOIS, is all there is without one.
-  private peerAccountOf(lower: string): string | null {
-    if (this.state !== 'connected') return null;
-    const shared = this.channelAccountOf(lower);
-    if (shared !== undefined) return shared;
-    return this.heardAccounts.get(lower) ?? null;
+  sweepUntrackedPresenceRows(): void {
+    this.presence.sweepUntrackedPresenceRows();
   }
 
-  // What the channels we share with `lower` say: an account, null for logged
-  // out, undefined when none of them knows.
-  private channelAccountOf(lower: string): string | null | undefined {
-    for (const ch of this.channels.values()) {
-      const account = ch.members.get(lower)?.account;
-      if (account !== undefined) return account;
-    }
-    return undefined;
+  trackDmPeer(nick: string | undefined | null): boolean {
+    return this.presence.trackDmPeer(nick);
   }
 
-  // Tell clients a tracked peer's account if it isn't what they were last told.
-  // Cheap for anyone else: called on every part, quit and account change.
-  private syncPeerAccount(nick: string): void {
-    const lower = nick.toLowerCase();
-    // What a shared channel says replaces what we heard before it, for good:
-    // when they leave that channel, an older line of theirs must not speak for
-    // an account the channel may since have seen them log out of.
-    if (this.heardAccounts.has(lower) && this.channelAccountOf(lower) !== undefined) {
-      this.heardAccounts.delete(lower);
-    }
-    const account = this.trackedPeers.has(lower) ? this.peerAccountOf(lower) : null;
-    if ((this.toldPeerAccounts.get(lower) ?? null) === account) return;
-    if (account === null) this.toldPeerAccounts.delete(lower);
-    else this.toldPeerAccounts.set(lower, account);
-    this.publishEphemeral({
-      type: 'peer-account',
-      target: this.serverTarget(),
-      nick,
-      account,
-    });
+  untrackDmPeer(nick: string | undefined | null): void {
+    this.presence.untrackDmPeer(nick);
+  }
+
+  probePresence(nick: string | undefined | null): void {
+    this.presence.probePresence(nick);
   }
 
   // What a tracked peer's line to us, or a WHOIS of them, says of their
@@ -5479,139 +5361,11 @@ export class IrcConnection {
   // many networks answer without a 330 for anyone.
   private noteHeardAccount(nick: string, raw: unknown, absentMeansOut: boolean): void {
     const lower = nick.toLowerCase();
-    if (!this.trackedPeers.has(lower)) return;
+    if (!this.presence.trackedPeers.has(lower)) return;
     const account = raw === undefined || raw === '' ? null : normalizeAccount(raw);
     if (typeof account === 'string') this.heardAccounts.set(lower, account);
     else if (absentMeansOut) this.heardAccounts.delete(lower);
-    this.syncPeerAccount(nick);
-  }
-
-  // After we leave a channel, or a nick stops being tracked: whoever's account
-  // we can no longer vouch for.
-  private syncAllPeerAccounts(): void {
-    const nicks = new Set([...this.trackedPeers.keys(), ...this.toldPeerAccounts.keys()]);
-    for (const nick of nicks) this.syncPeerAccount(nick);
-  }
-
-  // Every tracked peer with a known account, for the snapshot.
-  private peerAccountsView(): Record<string, string> {
-    const out: Record<string, string> = {};
-    for (const lower of this.trackedPeers.keys()) {
-      const account = this.peerAccountOf(lower);
-      if (account !== null) out[lower] = account;
-    }
-    return out;
-  }
-
-  // Deduped union of the nicks we want MONITORed — every tracked reason shares
-  // the one per-connection MONITOR budget.
-  monitoredNicks(): string[] {
-    return Array.from(this.trackedPeers.keys());
-  }
-
-  // Lurker's own nicks for the MONITOR list: the regain nick, then the tracked
-  // peers. Bouncer clients' nicks are added after these.
-  private ownMonitorNicks(): string[] {
-    const nicks = this.monitoredNicks();
-    return this.regainNick ? [this.regainNick, ...nicks] : nicks;
-  }
-
-  // Whether Lurker itself watches `nick`: a tracked peer or the regain nick.
-  private isOwnMonitorNick(nick: unknown): boolean {
-    if (typeof nick !== 'string') return false;
-    const lower = nick.toLowerCase();
-    return this.trackedPeers.has(lower) || this.regainNick?.toLowerCase() === lower;
-  }
-
-  // Bring the network's MONITOR list in line with Lurker's nicks and those of
-  // every attached bouncer client (see monitorList.ts). Sends nothing until
-  // ISUPPORT confirms MONITOR, or while the socket is down; the seed catches up.
-  syncMonitor(): MonitorSync | null {
-    if (!this.useMonitor || this.state !== 'connected' || this.disposed) return null;
-    return this.monitor.sync(this.ownMonitorNicks(), this.monitorLimit);
-  }
-
-  // Apply a raw MONITOR +, - or C (a connect command, or /quote) to the raw
-  // sender's own list and sync, the way a bouncer client's MONITOR works. Sent
-  // verbatim it would change the network's list behind MonitorList's back: a
-  // MONITOR C would clear every watch while the list still counted them. L and S
-  // go out as sent, and so does anything on a network known to lack MONITOR,
-  // which answers 421. True if the line was handled here.
-  private takeRawMonitor(line: string): boolean {
-    if (!this.applyRawMonitor(line)) return false;
-    this.syncMonitor();
-    return true;
-  }
-
-  // takeRawMonitor's change to the raw sender's list, without the sync. False
-  // if the line isn't a MONITOR +, - or C, or has to go out as sent.
-  private applyRawMonitor(line: string): boolean {
-    const m = /^MONITOR\s+([+\-C])(?:\s+:?(\S+))?\s*$/i.exec(line.trim());
-    if (!m || (this.isupportComplete && !this.useMonitor)) return false;
-    if (m[1].toUpperCase() === 'C') {
-      this.rawMonitored.clear();
-    } else {
-      for (const target of (m[2] ?? '').split(',').filter(Boolean)) {
-        const key = target.toLowerCase();
-        if (m[1] === '-') this.rawMonitored.delete(key);
-        else if (!this.rawMonitored.has(key)) this.rawMonitored.set(key, target);
-      }
-    }
-    this.monitor.addHolder(this.rawMonitorHolder);
-    return true;
-  }
-
-  // A raw MONITOR + failed for these nicks, for lack of room or because the
-  // network refused them. Stop asking for them and say so, because the 734
-  // itself stays out of the server buffer.
-  private dropRawMonitors(nicks: string[], limit: number | string): void {
-    for (const nick of nicks) this.rawMonitored.delete(nick.toLowerCase());
-    this.publish({
-      type: 'notice',
-      target: this.serverTarget(),
-      nick: 'lurker',
-      notable: false, // #470: status line — not counted as unread (see MessageInput.notable)
-      text: `MONITOR limit (${limit}) reached; not watching ${nicks.join(', ')}.`,
-    });
-  }
-
-  // Seed the MONITOR list once per connection, from the 'server options' handler
-  // after ISUPPORT confirms MONITOR. MonitorList packs the nicks into lines under
-  // the 512-byte limit, so a 100-peer seed doesn't trip "Excess Flood" on Libera.
-  // Nicks past monitorLimit stay tracked in memory but aren't watched; a notice
-  // tells the user live presence is degraded for them.
-  seedMonitorWatch(): void {
-    // A re-attach finds the socket's list as the last app process left it,
-    // nicks its bouncer clients watched included. Start from an empty one. The
-    // connect commands don't run again on a re-attach (they ran when the socket
-    // registered), so apply their MONITOR lines from the network's config
-    // first, or the clear would drop those watches for good.
-    if (this.restoring) {
-      const commands = this.network.connect_commands;
-      if (typeof commands === 'string') {
-        for (const line of commands.split(/\r?\n/)) this.applyRawMonitor(line);
-      }
-      try {
-        this.withPriority('low', () => this.client.raw('MONITOR C'));
-      } catch (_) {
-        /* ignore */
-      }
-    }
-    // MonitorList.sync asks for the state of what it adds with a MONITOR S
-    // (#302): the server is only advised to volunteer it in reply to the +, and
-    // markPeerEvent's idempotency gate eats duplicate replies.
-    const result = this.syncMonitor();
-    if (!result) return;
-    const overflow = result.skipped.length;
-    if (overflow > 0) {
-      this.publish({
-        type: 'notice',
-        target: this.serverTarget(),
-        nick: 'lurker',
-        notable: false, // #470: status line — not counted as unread (see MessageInput.notable)
-        text: `MONITOR limit (${result.limit}) reached; live presence skipped for ${overflow} nick${overflow === 1 ? '' : 's'}.`,
-      });
-    }
+    this.presence.syncPeerAccount(nick);
   }
 
   // A CASEMAPPING token seen on a raw 005 line (#707) — a declaration by
@@ -5688,8 +5442,8 @@ export class IrcConnection {
         // the surviving buffer's name from here on, and the dead spelling's
         // entries are inert residue until the socket closes.
         if (kindForTarget(m.absorbedTarget) === 'dm') {
-          this.untrackDmPeer(m.absorbedTarget);
-          if (m.survivorOpen) this.trackDmPeer(m.survivorTarget);
+          this.presence.untrackDmPeer(m.absorbedTarget);
+          if (m.survivorOpen) this.presence.trackDmPeer(m.survivorTarget);
         }
       }
       // The folds themselves moved; any membership index built on the old
@@ -5790,8 +5544,8 @@ export class IrcConnection {
       // refcount can't strand the old nick, then watch the new one — the
       // renamed DM's presence dot stays live instead of going stale until
       // the next reconnect.
-      this.untrackDmPeer(oldNick);
-      this.trackDmPeer(newNick);
+      this.presence.untrackDmPeer(oldNick);
+      this.presence.trackDmPeer(newNick);
     }
     // Before the announcement: wsHub re-serves the DM's counts on it, and a
     // mute that followed the buffer has to be in the compiled set by then.
@@ -5810,163 +5564,6 @@ export class IrcConnection {
       userhost,
       time,
     });
-  }
-
-  // trackDmPeer/untrackDmPeer are thin wrappers over the reference-counted
-  // helpers below: the wire watch and the DB row are added on the first reason
-  // and removed on the last.
-
-  // In-memory only: record that `lower` is watched for `reason`, merging with
-  // any existing entry. Does NOT touch the wire — hydration uses this and the
-  // MONITOR seed sends the batched `MONITOR +` afterward.
-  private addPeerReason(lower: string, reason: TrackReason): void {
-    // Before the set: whether their record was on the wire is judged as
-    // things were.
-    this.metadata.noteNickPresent(lower);
-    const w = this.trackedPeers.get(lower);
-    if (w) {
-      w.reasons.add(reason);
-    } else {
-      this.trackedPeers.set(lower, { reasons: new Set([reason]) });
-    }
-  }
-
-  // Add a live watch reason for `nick`. Issues `MONITOR +` (subject to the
-  // shared cap) the first time the nick becomes tracked for any reason; if it's
-  // already watched only the reason is recorded, so we never re-send a
-  // redundant line. Self/blank nicks are ignored. Returns true if `reason` was
-  // newly added. With `useMonitor` false we still grow the set so other
-  // handlers recognize the nick — they just get no live presence.
-  private addPeerWatch(nick: string | undefined | null, reason: TrackReason): boolean {
-    if (!nick) return false;
-    const me = this.currentNick;
-    if (me && nick.toLowerCase() === me.toLowerCase()) return false;
-    const lower = nick.toLowerCase();
-    const existing = this.trackedPeers.get(lower);
-    if (existing) {
-      if (existing.reasons.has(reason)) {
-        return false;
-      }
-      // Already on the wire for another reason — just record the new one.
-      this.addPeerReason(lower, reason);
-      return true;
-    }
-    this.addPeerReason(lower, reason);
-    this.syncPeerAccount(nick);
-    // A DM peer we share no channel with (#1269): the server tells us their
-    // record when they come online while watched, never when we start
-    // watching someone already there. Ask.
-    if (this.state === 'connected' && !this.inSharedChannel(nick))
-      this.metadata.syncPeerMetadata(nick);
-    if (!this.useMonitor || this.state !== 'connected') return true;
-    const listed = this.monitor.status(nick);
-    if (listed === true || listed === false) {
-      // A bouncer client already has the nick on the list, and the network
-      // won't answer a second add, so use its last answer.
-      this.markPeerEvent(nick, listed ? 'online' : 'offline');
-      return true;
-    }
-    if (listed === undefined) {
-      const result = this.syncMonitor();
-      if (result?.skipped.some((n) => n.toLowerCase() === lower)) {
-        // Over-limit add: keep the in-memory tracking but skip MONITOR. Surface
-        // once so the user knows live presence is degraded for this nick.
-        this.publish({
-          type: 'notice',
-          target: this.serverTarget(),
-          nick: 'lurker',
-          notable: false, // #470: status line — not counted as unread (see MessageInput.notable)
-          text: `MONITOR limit (${result.limit}) reached; live presence skipped for ${nick}.`,
-        });
-      }
-      // The sync asked for the new nick's state along with its MONITOR +.
-      return true;
-    }
-    // Listed by a bouncer client but not answered yet. Per IRCv3 the server only
-    // SHOULD volunteer a nick's state, and a peer left at 'unknown' renders like
-    // online until a reconnect re-seeds, so ask (#302). markPeerEvent's
-    // idempotency gate eats duplicate replies.
-    this.monitor.requestStatus();
-    return true;
-  }
-
-  // Tear down the shared MONITOR watch + peer_presence_state row for a nick we
-  // no longer watch for any reason. Safe on an untracked nick (clears a stale
-  // row). The sync keeps the nick listed while a bouncer client still watches it.
-  private teardownPeerWatch(nick: string): void {
-    this.syncMonitor();
-    try {
-      deletePeerPresence(this.network.id, nick);
-    } catch (e) {
-      console.warn('[presence] untrack failed:', (e as Error)?.message || e);
-    }
-  }
-
-  // Restore the invariant that presence rows ⊆ tracked peers. Run right after
-  // hydration: any row whose nick isn't tracked can never be refreshed (nothing
-  // watches it) but WOULD be served as live state the moment the nick re-enters
-  // trackedPeers — on a no-MONITOR network probePresence has no wire follow-up,
-  // so a frozen 'online' from weeks ago would render as current. The friends
-  // system used to keep such nicks tracked (its hydrate pass re-adopted them,
-  // so every disconnect swept them offline); with that gone, rows it left
-  // behind are permanent orphans unless swept here.
-  sweepUntrackedPresenceRows(): void {
-    for (const row of listPeerPresenceForNetwork(this.network.id)) {
-      if (!row) continue;
-      if (this.trackedPeers.has(row.nick.toLowerCase())) continue;
-      try {
-        deletePeerPresence(this.network.id, row.nick);
-      } catch (e) {
-        console.warn('[presence] orphan sweep failed:', (e as Error)?.message || e);
-      }
-    }
-  }
-
-  // An incoming DM (or DM activate) makes this nick a tracked DM peer; presence
-  // then rides MONITOR. Returns true on a fresh add.
-  trackDmPeer(nick: string | undefined | null): boolean {
-    // `@#chan` is some of a channel, not someone to watch for.
-    if (nick && this.statusTarget(nick)) return false;
-    return this.addPeerWatch(nick, 'dm');
-  }
-
-  // User closed the DM buffer: drop the 'dm' reason. If another reason still
-  // holds the nick the shared watch + presence row stay; otherwise both are
-  // cleared — even when it wasn't actively tracked, so a stale row from
-  // history is swept.
-  untrackDmPeer(nick: string | undefined | null): void {
-    if (!nick) return;
-    const lower = nick.toLowerCase();
-    const existing = this.trackedPeers.get(lower);
-    existing?.reasons.delete('dm');
-    if (existing && existing.reasons.size > 0) return; // still held → keep
-    this.trackedPeers.delete(lower);
-    this.heardAccounts.delete(lower);
-    this.syncPeerAccount(nick);
-    this.teardownPeerWatch(nick);
-    // Nothing watches them now; what we hold of their metadata only goes stale.
-    this.metadata.forgetUserMetadata(nick);
-  }
-
-  // DM activate triggers this via the `probe-presence` ws message. With
-  // MONITOR, adding to the watch elicits an immediate RPL_MONONLINE or
-  // RPL_MONOFFLINE from the server — no separate WHOIS probe needed.
-  probePresence(nick: string | undefined | null): void {
-    if (!nick || !isDmTargetName(nick)) return;
-    // Opening a notice-only buffer (a service like NickServ, #439) must not
-    // start MONITOR tracking. But an EMPTY buffer is different from a
-    // notice-only one: zero rows means the user just deliberately opened a
-    // DM (nicklist → "open query") and is about to talk — showing the peer
-    // as offline until the first message lands reads as a bug (QA on #716
-    // hit exactly this). Probe for real conversations AND for brand-new
-    // empty DMs; only the notice-only service shape stays blocked.
-    if (
-      !hasConversationForTarget(this.network.id, nick) &&
-      hasMessageForTarget(this.network.id, nick)
-    ) {
-      return;
-    }
-    this.trackDmPeer(nick);
   }
 
   // Update the away flag for `nick` across every channel they're in and
@@ -6271,7 +5868,7 @@ export class IrcConnection {
       // Everyone we knew only from that room (#1246).
       this.metadata.sweepUserMetadata();
       // And a DM peer's account, where that room was our source (#646).
-      this.syncAllPeerAccounts();
+      this.presence.syncAllPeerAccounts();
     }
     return deleted;
   }
@@ -6621,7 +6218,7 @@ export class IrcConnection {
     if (this.regainNick) {
       this.regainNick = null;
       this.pendingRegainSetup = false;
-      this.syncMonitor();
+      this.presence.syncMonitor();
     }
     this.saveNick(nick);
   }
@@ -7272,7 +6869,7 @@ export class IrcConnection {
         // died while our link to the engine was down, so 'socket close' never
         // saw it go.
         this.forgetJoinedChannels();
-        this.forgetPeerAccounts();
+        this.presence.forgetPeerAccounts();
         this.announceConnecting();
         break;
       case 'attached': {
@@ -8038,7 +7635,7 @@ export class IrcConnection {
     hooks?: SendHooks,
     shown: string = text,
   ): void {
-    if (isDmTargetName(target)) this.trackDmPeer(target);
+    if (isDmTargetName(target)) this.presence.trackDmPeer(target);
     this.writeUserLine('PRIVMSG', target, text, tags, 'privmsg', shown, hooks, true);
   }
   action(
@@ -8048,7 +7645,7 @@ export class IrcConnection {
     hooks?: SendHooks,
     shown: string = text,
   ): void {
-    if (isDmTargetName(target)) this.trackDmPeer(target);
+    if (isDmTargetName(target)) this.presence.trackDmPeer(target);
     this.writeUserLine('PRIVMSG', target, `\x01ACTION ${text}\x01`, tags, 'action', shown, hooks);
   }
   notice(
@@ -9406,7 +9003,7 @@ export class IrcConnection {
     row?: (echo: string, index: number) => void,
   ): string[] {
     if (!batches) return [];
-    if (isDmTargetName(target)) this.trackDmPeer(target);
+    if (isDmTargetName(target)) this.presence.trackDmPeer(target);
     this.typingOver(target, false);
     const echoes: string[] = [];
     let batchTags = tags ? IRC.MessageTags.encode(tags) : '';
@@ -9876,7 +9473,7 @@ export class IrcConnection {
       asker === 'user' && opts.profile ? /^WHOIS +([^ ,]+) *$/i.exec(typed)?.[1] : undefined;
     const remote = !!profileNick && !opts.plainWhois;
     const clean = remote ? `WHOIS ${profileNick} ${profileNick}` : typed;
-    if (this.takeRawMonitor(clean)) return;
+    if (this.presence.takeRawMonitor(clean)) return;
     const onMetadataSent = this.metadata.noteRawMetadata(clean, asker);
     // A raw JOIN/PART changes membership just as join()/part() do, and nothing
     // else would record it. Recorded as intent, at write: the close that
@@ -10613,7 +10210,7 @@ export class IrcConnection {
           return;
         }
         try {
-          if (this.takeRawMonitor(line)) continue;
+          if (this.presence.takeRawMonitor(line)) continue;
           // A METADATA * CLEAR here is the user's like any other (#1189).
           const onMetadataSent = this.metadata.noteRawMetadata(line, 'user');
           lastSent = false;
@@ -10725,13 +10322,13 @@ export class IrcConnection {
           .filter((row): row is PeerPresence => {
             if (row == null) return false;
             const lower = row.nick.toLowerCase();
-            return this.trackedPeers.has(lower);
+            return this.presence.trackedPeers.has(lower);
           })
           .map((row) => [row.nick.toLowerCase(), row]),
       ),
       // Lowercase nick → services account, for the tracked DM peers known to
       // be logged in (#646). Kept current by `peer-account` frames.
-      peerAccounts: this.peerAccountsView(),
+      peerAccounts: this.presence.peerAccountsView(),
     };
   }
 }

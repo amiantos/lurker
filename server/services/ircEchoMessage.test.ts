@@ -19,6 +19,10 @@ import { ensureOpen } from '../db/buffers.js';
 import { partitionMultiline, splitAction, splitSay } from './messageSplit.js';
 import settingsService from './settingsService.js';
 
+// Presence lives in its own class now; the stubs below go on it.
+const presenceOf = (conn: IrcConnection) =>
+  (conn as unknown as { presence: Pick<IrcConnection, 'markPeerEvent' | 'trackDmPeer'> }).presence;
+
 let userId: number;
 let networkId: number;
 
@@ -74,8 +78,8 @@ function makeConn(onEvent: (event: unknown) => void = () => {}): IrcConnection {
   });
   conn.client.user.nick = 'me';
   // Presence writes would trip FKs for nicks with no seeded state — not under test.
-  conn.markPeerEvent = vi.fn<typeof conn.markPeerEvent>();
-  conn.trackDmPeer = vi.fn<typeof conn.trackDmPeer>();
+  presenceOf(conn).markPeerEvent = vi.fn<typeof conn.markPeerEvent>();
+  presenceOf(conn).trackDmPeer = vi.fn<typeof conn.trackDmPeer>();
   return conn;
 }
 
