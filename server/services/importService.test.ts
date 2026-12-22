@@ -450,6 +450,132 @@ describe('importFromZipBuffer — roundtrip', () => {
     expect(tz).toBeUndefined();
   });
 
+  it('leaves a converted network disconnected until the user connects it', async () => {
+    const { alice } = seedAlice();
+    const entries = await unzipToMap(await exportToBuffer(alice.id, { includeMessages: false }));
+    const manifest = JSON.parse(entries.get('manifest.json')!.toString());
+    entries.set(
+      'manifest.json',
+      Buffer.from(JSON.stringify({ ...manifest, generator: 'lurker-import' })),
+    );
+    const fresh = createUser(`fresh_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
+    // Another tab adds a network while the import is between batches.
+    const line = JSON.stringify({ id: 1, network_id: -1, target: '#x' });
+    entries.set('messages.ndjson', Buffer.from(`${line}\n`.repeat(1001)));
+    const importing = importFromZipBuffer(fresh.id, await zipFromMap(entries));
+    const imported = () =>
+      db.prepare('SELECT 1 FROM networks WHERE user_id = ?').get(fresh.id) !== undefined;
+    while (!imported()) await new Promise((resolve) => setImmediate(resolve));
+    createNetwork(fresh.id, { name: 'own', host: 'irc.own.example', nick: 'me' });
+    await importing;
+    expect(
+      db
+        .prepare('SELECT name, autoconnect, user_disconnected FROM networks WHERE user_id = ?')
+        .all(fresh.id),
+    ).toEqual([
+      { name: 'libera', autoconnect: 1, user_disconnected: 1 },
+      { name: 'own', autoconnect: 1, user_disconnected: 0 },
+    ]);
+  });
+
+  describe('settings an account already has', () => {
+    // What lurker-import writes: no settings of its own, or the one it needs.
+    const convertedArchive = (settings: object[], messages = '') =>
+      zipFromMap(
+        new Map([
+          [
+            'manifest.json',
+            Buffer.from(JSON.stringify({ export_format_version: 2, generator: 'lurker-import' })),
+          ],
+          ['data.json', Buffer.from(JSON.stringify({ user_settings: settings }))],
+          ['messages.ndjson', Buffer.from(messages)],
+        ]),
+      );
+    const stored = (userId: number) =>
+      Object.fromEntries(
+        (
+          db
+            .prepare('SELECT key, value FROM user_settings WHERE user_id = ?')
+            .all(userId) as Array<{
+            key: string;
+            value: string;
+          }>
+        ).map((row) => [row.key, JSON.parse(row.value)]),
+      );
+    function newcomer(): User {
+      const user = createUser(`new_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
+      setUserSetting(user.id, 'look.message.layout', 'modern');
+      setUserSetting(user.id, 'data.retention.event_hours', 24);
+      return user;
+    }
+
+    it('stay under a converted archive, but for the ones it holds', async () => {
+      const user = newcomer();
+      const row = { user_id: 1, key: 'data.retention.event_hours', value: '0', updated_at: 'x' };
+      await importFromZipBuffer(user.id, await convertedArchive([row]));
+      expect(stored(user.id)).toEqual({
+        'look.message.layout': 'modern',
+        'data.retention.event_hours': 0,
+      });
+    });
+
+    it('keep the theme they point at, under a converted archive that has none', async () => {
+      const { default: themesService } = await import('./themesService.js');
+      const user = newcomer();
+      const made = themesService.create(user.id, {
+        name: 'Mine',
+        values: { 'look.color.bg': '#101010' },
+      });
+      if (!made.ok) throw new Error('no theme');
+      setUserSetting(user.id, 'look.theme.active', String(made.theme.id));
+      const themes = () =>
+        db.prepare('SELECT id FROM user_themes WHERE user_id = ?').all(user.id) as unknown[];
+
+      await expect(
+        importFromZipBuffer(user.id, await convertedArchive([], 'not json\n')),
+      ).rejects.toMatchObject({ code: 'bad_messages' });
+      expect(themes()).toEqual([{ id: made.theme.id }]);
+      await importFromZipBuffer(user.id, await convertedArchive([]));
+      expect(themes()).toEqual([{ id: made.theme.id }]);
+      expect(stored(user.id)['look.theme.active']).toBe(String(made.theme.id));
+    });
+
+    it('do not come back pointing at a theme a failed import deleted', async () => {
+      const { default: themesService } = await import('./themesService.js');
+      const user = newcomer();
+      const made = themesService.create(user.id, {
+        name: 'Mine',
+        values: { 'look.color.bg': '#101010' },
+      });
+      if (!made.ok) throw new Error('no theme');
+      setUserSetting(user.id, 'look.theme.active', String(made.theme.id));
+      // Lurker's own export, so it replaces everything.
+      const own = new Map([
+        ['manifest.json', Buffer.from(JSON.stringify({ export_format_version: 2 }))],
+        ['data.json', Buffer.from('{}')],
+        ['messages.ndjson', Buffer.from('not json\n')],
+      ]);
+      await expect(importFromZipBuffer(user.id, await zipFromMap(own))).rejects.toMatchObject({
+        code: 'bad_messages',
+      });
+      expect(stored(user.id)).toEqual({
+        'look.message.layout': 'modern',
+        'data.retention.event_hours': 24,
+      });
+    });
+
+    it('come back when an import fails partway', async () => {
+      const user = newcomer();
+      await expect(
+        importFromZipBuffer(user.id, await convertedArchive([], 'not json\n')),
+      ).rejects.toMatchObject({ code: 'bad_messages' });
+      expect(stored(user.id)).toEqual({
+        'look.message.layout': 'modern',
+        'data.retention.event_hours': 24,
+      });
+    });
+  });
+
   it('imports pre-toggle archives that omit networks.trusted_certificates', async () => {
     const { alice } = seedAlice();
     const buf = await exportToBuffer(alice.id, { includeMessages: false });

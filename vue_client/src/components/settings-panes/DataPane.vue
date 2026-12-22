@@ -113,33 +113,7 @@
       Imports replace nothing — the target account must be empty. Sign in to the new instance as a
       fresh user, then drop the .zip file here.
     </p>
-    <p v-if="tooLargeMessage" class="error inline">{{ tooLargeMessage }}</p>
-    <p v-if="importError" class="error inline">{{ importError }}</p>
-    <p v-if="importNotice" class="muted small">{{ importNotice }}</p>
-
-    <div v-if="!chosenFile" class="picker">
-      <input ref="fileInputEl" type="file" accept=".lurk,.zip" @change="onFileChosen" />
-    </div>
-    <div v-else class="chosen">
-      <div class="chosen-row">
-        <span class="filename">{{ chosenFile.name }}</span>
-        <span class="muted small">({{ formatBytes(chosenFile.size) }})</span>
-      </div>
-      <div class="actions">
-        <button
-          class="btn-primary"
-          :disabled="importing || !confirmed || tooLarge"
-          @click="onImport"
-        >
-          {{ importing ? `importing… ${progress}%` : 'import' }}
-        </button>
-        <button v-if="!importing" class="btn-secondary" @click="onCancelFile">cancel</button>
-      </div>
-      <label v-if="!importing && !importNotice" class="opt">
-        <input type="checkbox" v-model="confirmed" />
-        I understand this will populate my empty account with the imported data.
-      </label>
-    </div>
+    <ArchiveImport :limits="preview" confirm />
 
     <hr class="hl-sep" />
 
@@ -231,30 +205,20 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue';
-import { useRouter } from 'vue-router';
-import { api, apiMultipart } from '../../api.js';
-import { resetSession } from '../../composables/useSessionReset.js';
+import { api } from '../../api.js';
+import ArchiveImport, { type ImportLimits } from '../ArchiveImport.vue';
 import { useDataExportStore, type ClientExportJob } from '../../stores/dataExport.js';
 import { useNetworksStore } from '../../stores/networks.js';
 import { useMergeBuffersStore } from '../../stores/mergeBuffers.js';
 import { exportDownloadUrl, startLogExport } from '../../lib/logExport.js';
 import { useSettingsStore } from '../../stores/settings.js';
 import { formatBytes } from '../../utils/formatBytes.js';
-import { uploadInChunks } from '../../lib/chunkedUpload.js';
 
-interface ExportPreview {
+interface ExportPreview extends ImportLimits {
   settingsOnly: Record<string, number>;
   withMessages: { messages: number };
-  // The largest archive this instance can actually receive in one request —
-  // the 500 MB limit, lowered to whatever proxy sits in front of it (#649).
-  maxImportBytes?: number;
-  // In chunks no proxy limit applies, so the whole 500 MB; and the chunk size
-  // (#650). Absent on a server without upload sessions.
-  maxChunkedImportBytes?: number;
-  uploadChunkBytes?: number;
 }
 
-const router = useRouter();
 const mergeBuffers = useMergeBuffersStore();
 
 const preview = ref<ExportPreview | null>(null);
@@ -320,39 +284,6 @@ async function onStartLogs() {
   }
 }
 
-const fileInputEl = ref<HTMLInputElement | null>(null);
-const chosenFile = ref<File | null>(null);
-const importError = ref('');
-const importNotice = ref('');
-const importing = ref(false);
-const progress = ref(0);
-const confirmed = ref(false);
-
-// An archive this instance can't receive (#649). Derived, not set once at pick
-// time: `preview` arrives asynchronously while the file input is already
-// interactive, so a file chosen before it lands would otherwise disable the
-// import button with no explanation of why — a dead end whose only exit is
-// cancel. As a computed, the message appears the moment the cap is known.
-//
-// A cap we never learned (the preview fetch failed) means no client-side gate,
-// which is a graceful degradation rather than a hole: the server enforces the
-// same number and now answers with a real 413 naming it (#649) instead of the
-// edge reset that made this worth pre-flighting in the first place.
-const importCap = computed(
-  () => preview.value?.maxChunkedImportBytes ?? preview.value?.maxImportBytes,
-);
-const tooLarge = computed(() => {
-  const cap = importCap.value;
-  return Boolean(cap && chosenFile.value && chosenFile.value.size > cap);
-});
-const tooLargeMessage = computed(() =>
-  tooLarge.value
-    ? `This archive is ${formatBytes(chosenFile.value!.size)}, but this instance can ` +
-      `only accept ${formatBytes(importCap.value!)}. Uploading it would ` +
-      `fail partway through.`
-    : '',
-);
-
 // `users` is always 1 (the row representing the caller); excluding it so a
 // brand-new account with no real activity reads as 0 small rows instead of 1.
 const SMALL_ROW_EXCLUDE = new Set(['networks', 'messages', 'user_bookmarks', 'users']);
@@ -396,64 +327,6 @@ async function onStart() {
     exportStore.apply(res.job);
   } catch (e: any) {
     exportError.value = e.message || 'failed to start export';
-  }
-}
-
-function onFileChosen(e: Event) {
-  const f = (e.target as HTMLInputElement).files?.[0];
-  if (!f) return;
-  chosenFile.value = f;
-  importError.value = '';
-  importNotice.value = '';
-  confirmed.value = false;
-  // The over-limit warning is NOT set here — see tooLargeMessage. It has to
-  // survive `preview` landing after the file was picked.
-}
-
-function onCancelFile() {
-  chosenFile.value = null;
-  importError.value = '';
-  importNotice.value = '';
-  confirmed.value = false;
-  if (fileInputEl.value) fileInputEl.value.value = '';
-}
-
-async function onImport() {
-  if (!chosenFile.value || importing.value) return;
-  importing.value = true;
-  importError.value = '';
-  importNotice.value = '';
-  progress.value = 0;
-  try {
-    const file = chosenFile.value;
-    const onProgress = (p: number) => {
-      progress.value = p;
-    };
-    const chunk = preview.value?.uploadChunkBytes;
-    let result;
-    if (chunk && file.size > chunk) {
-      result = await uploadInChunks(file, { purpose: 'import', filename: file.name, onProgress });
-    } else {
-      const fd = new FormData();
-      fd.append('archive', file, file.name);
-      result = await apiMultipart('/api/imports', fd, { onProgress });
-    }
-    const counts = result.counts || {};
-    const summary = [
-      `${counts.networks || 0} network(s)`,
-      `${(counts.messages || 0).toLocaleString()} message(s)`,
-    ].join(', ');
-    importNotice.value = `Imported ${summary}. Reloading…`;
-    // Wipe stores so the post-reset bootstrap rehydrates from the server.
-    resetSession();
-    setTimeout(() => {
-      router.replace('/');
-      window.location.reload();
-    }, 800);
-  } catch (e: any) {
-    importError.value = e.message || 'import failed';
-  } finally {
-    importing.value = false;
   }
 }
 
@@ -631,19 +504,6 @@ async function onRetentionChange(key: string, raw: string) {
 
 .export-state {
   padding-top: var(--space-3);
-}
-
-.picker {
-  padding-top: var(--space-3);
-}
-.chosen-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-6);
-  padding: var(--space-3) 0;
-}
-.chosen-row .filename {
-  color: var(--fg);
 }
 
 .ret-row {
