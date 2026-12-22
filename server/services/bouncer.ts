@@ -52,23 +52,17 @@
 //   and any other attached client holds auto-away off (presence.ts).
 
 import net from 'net';
-import { REDACTION_CAP } from '../../shared/redaction.js';
 import tls from 'tls';
 import fs from 'fs';
 import { StringDecoder } from 'node:string_decoder';
 import ircManager from './ircManager.js';
-import { messageTags } from './irc/events.js';
+import type { AwayChange, ReadMarkerMove } from './ircManager.js';
 import type { IrcConnection } from './ircConnection.js';
 import * as systemLog from './systemLog.js';
-import { findUserById } from '../db/users.js';
-import type { User } from '../db/users.js';
+import { findUserById, type User } from '../db/users.js';
 import { verifyBouncerLogin } from './bouncerLogin.js';
 import { bouncerAuthThrottle } from '../middleware/rateLimit.js';
-import { isNodeMode } from '../utils/edition.js';
-import { configuredBaseUrl } from '../utils/publicOrigin.js';
-import { resolveUploader } from './uploadProviders/resolve.js';
-import { getNetwork, listNetworksForUser } from '../db/networks.js';
-import type { Network } from '../db/networks.js';
+import { getNetwork, listNetworksForUser, type Network } from '../db/networks.js';
 import { closedFoldedSetForNetwork, foldTargetFor } from '../db/buffers.js';
 import {
   HISTORY_EVENT_TYPES,
@@ -80,12 +74,14 @@ import {
   readMarkerTime,
   newestIdAtOrBefore,
   findReplyParent,
+  type HistoryEvents,
+  type HistoryReaction,
+  type HistoryRow,
+  type MessageEvent,
 } from '../db/messages.js';
-import type { HistoryEvents, HistoryReaction, HistoryRow, MessageEvent } from '../db/messages.js';
 import { getReadState } from '../db/bufferReads.js';
 import { resolveBuffer, resolveBufferIdByNetwork } from '../db/bufferResolve.js';
 import { findReactionParent } from '../db/reactions.js';
-import type { AwayChange, ReadMarkerMove } from './ircManager.js';
 import { broadcastReadState } from './wsHub.js';
 import { evaluatePresence, setPresenceSource } from './presence.js';
 import { setAttachedIrcClientCounter } from './attachedIrcClients.js';
@@ -122,122 +118,91 @@ import { IRC_LINE_BYTES, MIN_TEXT_BUDGET } from '../../shared/wireBudget.js';
 import { CHANNEL_RENAME_CAP } from '../../shared/channelRename.js';
 import { isServicesNick } from '../utils/servicesNick.js';
 import type { ReplyClient } from './replyRouter.js';
+import {
+  SERVER_NAME,
+  SUPPORTED_CAPS,
+  PASSTHROUGH_CAPS,
+  METADATA_LINE_RE,
+  CAP_BOUNCER_NETWORKS,
+  CAP_BOUNCER_NETWORKS_NOTIFY,
+  CAP_CHATHISTORY,
+  CAP_EVENT_PLAYBACK,
+  CAP_READ_MARKER,
+  MAX_CHATHISTORY,
+  SASL_MECHANISMS,
+  capLsList,
+  REGISTRATION_TIMEOUT_MS,
+  HEARTBEAT_INTERVAL_MS,
+  HEARTBEAT_PING_AFTER_MS,
+  HEARTBEAT_REAP_AFTER_MS,
+  MAX_INPUT_BUFFER,
+  CERT_RELOAD_INTERVAL_MS,
+  MAX_SASL_RESPONSE,
+  PLAYBACK_MAX_DM_BUFFERS,
+} from './bouncer/constants.js';
+import {
+  type ParsedClientLine,
+  parseClientLine,
+  rebuildLine,
+  unmarshalLogin,
+  parseBouncerCredentials,
+} from './bouncer/clientLine.js';
+import {
+  rewriteNumericTarget,
+  SELF_NICK_HINT,
+  RENAME_HINT,
+  channelRename,
+  selfNickChange,
+  filterRelayLine,
+  lineHead,
+  DEFAULT_PREFIXES,
+  memberPrefixSymbols,
+  buildNamesLines,
+  clampToBudget,
+  withNetworkList,
+} from './bouncer/relayLines.js';
+import {
+  toIrcTime,
+  isValidServerTime,
+  serverTimeMs,
+  type ChatBound,
+  filehostToken,
+  UNSENT_ECHO_TTL_MS,
+  isChannelName,
+  escapeTagValue,
+  clientTagMap,
+  clientReplyMsgid,
+  networkMsgid,
+  type ReplayTags,
+  channelContextTags,
+  replyTags,
+  storedTags,
+} from './bouncer/lineTags.js';
+import {
+  bouncerNetworkState,
+  networkAttrs,
+  formatNetworkAttrs,
+  networkAttrsUpdate,
+} from './bouncer/networkAttrs.js';
 
-const SERVER_NAME = 'lurker.bouncer';
-
-// Caps we can honestly offer an attaching client, whatever network it binds.
-// server-time stamps playback and relayed lines; message-tags passes upstream
-// tags through verbatim; echo-message opts the client into receiving its own
-// sends back (otherwise we suppress the echo, since the client already rendered
-// the message locally); znc.in/self-message is a marker cap — clients that know
-// it render `:you PRIVMSG peer` playback/sync lines as *your* outgoing DMs.
-const SUPPORTED_CAPS = [
-  'sasl',
-  'server-time',
-  'message-tags',
-  'echo-message',
-  'znc.in/self-message',
-  // batch groups the BOUNCER NETWORK burst (LISTNETWORKS / initial -notify dump)
-  // — advertised so a client can opt into the batched form; without it we send
-  // the same lines unwrapped.
-  'batch',
-  // soju's bouncer-networks: a control connection can enumerate/bind the user's
-  // networks; -notify opts into unsolicited BOUNCER NETWORK state pushes.
-  'soju.im/bouncer-networks',
-  'soju.im/bouncer-networks-notify',
-  // draft/chathistory: on-demand scrollback fetch (CHATHISTORY BEFORE/AFTER/…).
-  'draft/chathistory',
-  // draft/event-playback: joins, parts, quits, nick changes, kicks and mode and
-  // topic changes in that history too. Lurker's own store serves them, so it
-  // doesn't depend on the network (soju offers it the same way).
-  'draft/event-playback',
-  // cap-notify: CAP NEW/DEL as the bound network's caps come and go (see
-  // updateSupportedCaps). CAP LS 302 turns it on without a REQ.
-  'cap-notify',
-  // invite-notify: other people's INVITEs. A network that doesn't send them
-  // just means fewer, which the spec allows; soju offers it regardless too.
-  'invite-notify',
-  // draft/read-marker: MARKREAD reads and moves the account's read pointer, the
-  // one the web and iOS apps share (handleMarkRead). soju offers it everywhere too.
-  'draft/read-marker',
-  // draft/pre-away: AWAY before registration, and `AWAY *` for a connection that
-  // isn't the user, such as goguma's background sync (handleAway). soju offers it
-  // everywhere too.
-  'draft/pre-away',
-];
-
-// Caps offered only while the bound network has them, because the lines they
-// promise come from the network (soju's passthroughDownstreamCaps). Without the
-// cap, the client filter keeps those lines away from the client.
-// userhost-in-names is ZNC's addition; soju doesn't offer it. extended-monitor is
-// offered under both names while the network has either: the filter decides who
-// gets its lines (ClientLineFilter.inAudience), so the name needn't match. Not
-// offered yet: labeled-response (reply routing, #493).
-const PASSTHROUGH_CAPS = [
-  'away-notify',
-  'account-notify',
-  'account-tag',
-  'chghost',
-  'extended-join',
-  'multi-prefix',
-  'userhost-in-names',
-  ...EXTENDED_MONITOR_CAPS,
-  // draft/metadata-2 (#607): SUB/UNSUB/SUBS answered here from a per-client
-  // list merged onto the network's one subscription (handleMetadata), the
-  // rest relayed; the network's 761/766 lines go to the clients that asked
-  // for that key (wantsMetadataLine).
-  METADATA_CAP,
-  // draft/message-redaction (#1013): the network's REDACTs reach the clients
-  // that asked for them (the filter gates the command on the cap); a client's
-  // own REDACT takes the web app's road (handleClientRedact). Offered only
-  // while the network has it, since every REDACT a client sees comes from it.
-  REDACTION_CAP,
-  // draft/channel-rename (#858): a client with it gets the network's RENAME as
-  // it came; one without gets the spec's fallback, a PART of the old name and
-  // a JOIN of the new (relayChannelRename). Only while the network has it:
-  // without it the network sends Lurker that same PART and JOIN, and they
-  // relay as they are.
-  CHANNEL_RENAME_CAP,
-];
-
-// A line that could be metadata: the command, after an optional tag and
-// source prefix.
-const METADATA_LINE_RE = /^(?:@\S+ )?(?::\S+ )?(?:METADATA|76\d|77[0-5]) /;
-
-const CAP_BOUNCER_NETWORKS = 'soju.im/bouncer-networks';
-const CAP_BOUNCER_NETWORKS_NOTIFY = 'soju.im/bouncer-networks-notify';
-const CAP_CHATHISTORY = 'draft/chathistory';
-const CAP_EVENT_PLAYBACK = 'draft/event-playback';
-const CAP_READ_MARKER = 'draft/read-marker';
-
-// Max messages a single CHATHISTORY request may return (advertised as the
-// CHATHISTORY ISUPPORT token). Requests over this are rejected, not clamped —
-// matching soju, whose clients read the token and stay under it.
-const MAX_CHATHISTORY = 1000;
-
-// The SASL mechanisms we implement. Advertised as a `sasl=…` value only under
-// CAP 302 (bare `sasl` otherwise, since pre-302 CAP LS carries no cap values).
-const SASL_MECHANISMS = ['PLAIN'];
-
-/**
- * Build the CAP LS token list, attaching cap values when the client sent 302:
- * ours for sasl, the network's for a pass-through cap that carries one
- * (draft/metadata-2's limits), through `networkValue`.
- */
-function capLsList(
-  caps: Iterable<string>,
-  version: number,
-  networkValue: (cap: string) => string | undefined = () => undefined,
-): string {
-  return [...caps]
-    .map((c) => {
-      if (version < 302) return c;
-      if (c === 'sasl') return `sasl=${SASL_MECHANISMS.join(',')}`;
-      const value = networkValue(c);
-      return value ? `${c}=${value}` : c;
-    })
-    .join(' ');
-}
+// Kept importable from here for the files and tests that already do.
+export {
+  parseClientLine,
+  rebuildLine,
+  unmarshalLogin,
+  parseBouncerCredentials,
+} from './bouncer/clientLine.js';
+export {
+  rewriteNumericTarget,
+  channelRename,
+  filterRelayLine,
+  memberPrefixSymbols,
+  buildNamesLines,
+  clampToBudget,
+  withNetworkList,
+} from './bouncer/relayLines.js';
+export { isValidServerTime, escapeTagValue } from './bouncer/lineTags.js';
+export { bouncerNetworkState, buildNetworkAttrs } from './bouncer/networkAttrs.js';
 
 export {
   isBouncerEnabled,
@@ -247,57 +212,6 @@ export {
   bouncerTerminatesTls,
   bouncerTlsInfo,
 } from '../utils/bouncerConfig.js';
-
-// Upstream wire commands never relayed to attached clients: connection
-// plumbing that belongs to Lurker's own registration/keepalive (we answer the
-// client's PINGs ourselves and replay our own welcome burst at attach), plus
-// SASL/STARTTLS numerics from an upstream re-registration that would confuse a
-// client that never negotiated them.
-const RELAY_DROP = new Set([
-  'PING',
-  'PONG',
-  'CAP',
-  'AUTHENTICATE',
-  'ERROR',
-  '001',
-  '002',
-  '003',
-  '004',
-  '005',
-  '670',
-  '691',
-  '900',
-  '901',
-  '902',
-  '903',
-  '904',
-  '905',
-  '906',
-  '907',
-  '908',
-]);
-
-const REGISTRATION_TIMEOUT_MS = 60_000;
-// Heartbeat: PING an idle client after this much silence, and reap it when the
-// silence outlives the reap threshold (any inbound line counts as activity).
-const HEARTBEAT_INTERVAL_MS = 45_000;
-const HEARTBEAT_PING_AFTER_MS = 90_000;
-const HEARTBEAT_REAP_AFTER_MS = 240_000;
-const MAX_INPUT_BUFFER = 64 * 1024;
-// IRCv3 caps the client-only tag section at 4096 bytes including the leading
-// `@` and the trailing space; 4094 is the room left for the tag content we relay.
-const MAX_CLIENT_TAG_BYTES = 4094;
-// How often to check the TLS cert file for a renewal and hot-swap it. Renewal
-// is never time-critical (certs renew well before expiry), so a slow poll is
-// fine and far simpler and more robust than fs.watch across symlink renames.
-const CERT_RELOAD_INTERVAL_MS = 6 * 60 * 60 * 1000;
-// Ceiling on an accumulated multi-chunk SASL response. A PLAIN payload is tiny
-// (username + network + token); this only exists to stop an endless stream of
-// 400-char AUTHENTICATE chunks from growing the heap without bound.
-const MAX_SASL_RESPONSE = 8 * 1024;
-// Cap DM buffers replayed on attach so a years-old account doesn't spew every
-// conversation it ever had; joined channels are always replayed.
-const PLAYBACK_MAX_DM_BUFFERS = 20;
 
 // Per-IP failed-auth throttle: after enough failures, further attempts from that
 // address are refused before touching scrypt. A verified login clears the
@@ -314,504 +228,7 @@ export function resetAuthThrottle(): void {
   bouncerAuthThrottle.clear();
 }
 
-// ---------------------------------------------------------------------------
-// Pure protocol helpers (exported for tests)
-// ---------------------------------------------------------------------------
-
-export interface ParsedClientLine {
-  command: string;
-  params: string[];
-  // Client-only message tags (the `+`-prefixed ones, e.g. `+typing`,
-  // `+draft/react`) exactly as the client sent them, joined by `;` with no
-  // leading `@`. Preserved so a relayed TAGMSG keeps its payload (a reaction or
-  // typing is sent again the web app's way, see handleClientTagmsg), as does
-  // any other command routed through the verbatim `default:` relay.
-  // A PRIVMSG or /me routes through ircManager instead, which carries only the
-  // reply tag (handleClientMessage, #483), and a NOTICE none; any other tag on
-  // them is dropped. A non-ACTION CTCP is relayed verbatim, tags and all.
-  // Server-authoritative tags (time, account, msgid, label, batch) are dropped
-  // here — mirrors soju's copyClientTags.
-  clientTags?: string;
-}
-
-/**
- * Parse one client→server IRC line. The `:prefix` is ignored; message tags are
- * dropped EXCEPT client-only (`+`-prefixed) tags, which are retained on
- * `clientTags` so they can be relayed upstream (typing, reactions, …).
- */
-export function parseClientLine(raw: string): ParsedClientLine | null {
-  // eslint-disable-next-line no-control-regex
-  let line = raw.replace(/[\r\n\u0000]/g, '');
-  let clientTags: string | undefined;
-  if (line.startsWith('@')) {
-    const sp = line.indexOf(' ');
-    if (sp === -1) return null;
-    // Keep only client-only tags (IRCv3 `+`-prefixed); server-authoritative
-    // tags a client must not set (time, account, msgid, label, batch, …) are
-    // discarded. Matches soju's copyClientTags.
-    const kept = line
-      .slice(1, sp)
-      .split(';')
-      .filter((t) => t.startsWith('+') && t.length > 1);
-    // Bound what we'll relay upstream. The IRCv3 client-tag section is capped
-    // at 4096 bytes (`@` + tags + space); a client could otherwise pad a line
-    // up to MAX_INPUT_BUFFER with `+`-tags and have us forward an oversized
-    // line that the network drops — killing the upstream socket shared by
-    // every other session on this account. Over the limit → forward tagless.
-    const joined = kept.join(';');
-    if (kept.length > 0 && joined.length <= MAX_CLIENT_TAG_BYTES) clientTags = joined;
-    line = line.slice(sp + 1);
-  }
-  line = line.replace(/^ +/, '');
-  if (line.startsWith(':')) {
-    const sp = line.indexOf(' ');
-    if (sp === -1) return null;
-    line = line.slice(sp + 1).replace(/^ +/, '');
-  }
-  if (!line) return null;
-  let trailing: string | null = null;
-  let head = line;
-  if (line.startsWith(':')) return null;
-  const ti = line.indexOf(' :');
-  if (ti !== -1) {
-    trailing = line.slice(ti + 2);
-    head = line.slice(0, ti);
-  }
-  const parts = head.split(' ').filter(Boolean);
-  if (parts.length === 0) return null;
-  const command = parts.shift()!.toUpperCase();
-  const params = parts;
-  if (trailing !== null) params.push(trailing);
-  return { command, params, clientTags };
-}
-
-/**
- * Rebuild a parsed client line for verbatim upstream forwarding, re-attaching
- * any preserved client-only tags as an `@tag;tag ` prefix so typing/reaction
- * payloads survive the round-trip to the network.
- */
-export function rebuildLine({ command, params, clientTags }: ParsedClientLine): string {
-  const prefix = clientTags ? `@${clientTags} ` : '';
-  if (params.length === 0) return prefix + command;
-  const head = params.slice(0, -1);
-  const last = params[params.length - 1];
-  const needsTrailing = last === '' || last.includes(' ') || last.startsWith(':');
-  return prefix + [command, ...head, needsTrailing ? `:${last}` : last].join(' ');
-}
-
-export interface ParsedLogin {
-  username: string;
-  network: string | null;
-  client: string | null;
-}
-
-// Parse a bouncer login part `username[/network][@client]`, matching soju's
-// unmarshalUsername: `/` (network) and `@` (per-device client id) may appear in
-// either order, and only the FIRST separator bounds the username. `@client` is
-// a backlog-cursor hint parsed for soju parity but not yet acted on. Applies to
-// the ZNC-combined PASS login, the USER field, and the SASL authcid alike.
-export function unmarshalLogin(raw: string): ParsedLogin {
-  let username = raw;
-  let network: string | null = null;
-  let client: string | null = null;
-  const i = raw.search(/[/@]/);
-  const j = Math.max(raw.lastIndexOf('/'), raw.lastIndexOf('@'));
-  if (i >= 0) username = raw.slice(0, i);
-  if (j >= 0) {
-    if (raw[j] === '@') client = raw.slice(j + 1) || null;
-    else network = raw.slice(j + 1) || null;
-  }
-  if (i >= 0 && j >= 0 && i < j) {
-    if (raw[i] === '@') client = raw.slice(i + 1, j) || null;
-    else network = raw.slice(i + 1, j) || null;
-  }
-  return { username, network, client };
-}
-
-export interface BouncerCredentials {
-  username: string;
-  secret: string;
-  network: string | null;
-}
-
-// PASS carries `user[/network][@client]:secret` (ZNC shape); when PASS is just
-// the secret, the login (and optional `/network`) rides the USER field instead.
-export function parseBouncerCredentials(
-  pass: string,
-  userField: string | null,
-): BouncerCredentials | null {
-  let loginPart = '';
-  let secret = pass;
-  const colon = pass.indexOf(':');
-  if (colon !== -1) {
-    loginPart = pass.slice(0, colon);
-    secret = pass.slice(colon + 1);
-  }
-  if (!loginPart) loginPart = userField || '';
-  const parsed = unmarshalLogin(loginPart);
-  let network = parsed.network;
-  // The network selector may also ride the USER field while the login came
-  // from PASS (`PASS user:secret` + `USER user/libera …`).
-  if (!network && userField) network = unmarshalLogin(userField).network;
-  if (!parsed.username || !secret) return null;
-  return { username: parsed.username, secret, network };
-}
-
-// Rewrite the target-nick param of a server numeric (`[@tags ]:prefix NNN nick …`).
-// Used to point the replayed registration burst at whatever nick the attaching
-// client asked for, ZNC-style, before we NICK it over to the live one. The burst
-// is stored as it came off the wire, so a leading tag block is stepped over
-// rather than read as an unprefixed line (#892).
-export function rewriteNumericTarget(line: string, nick: string): string {
-  // [\s\S] instead of `.` so a stray trailing CR can't stop the tail group
-  // short of `$` and silently skip the rewrite.
-  const m = /^((?:@\S+ )?:\S+ \S+ )\S+([\s\S]*)$/.exec(line);
-  if (!m) return line;
-  return `${m[1]}${nick}${m[2]}`;
-}
-
-// A relayed line that may be a NICK, for a look before parsing. The command is
-// case-insensitive on the wire, as every IRC command is.
-const SELF_NICK_HINT = / nick /i;
-// The same look-before-parsing for a channel rename.
-const RENAME_HINT = / rename /i;
-
-// The old name, the new one and the reason when `line` is a server's RENAME
-// (draft/channel-rename), else null. The reason is optional: the spec has the
-// server always send one, empty when there is none, and ergo leaves it off.
-// 'ignored' for a RENAME the connection did not act on, which no client is
-// sent: passed through, it would read as a rename that happened.
-export function channelRename(
-  line: string,
-): { from: string; to: string; reason: string } | 'ignored' | null {
-  const msg = parseLine(line);
-  if (!msg || msg.command !== 'RENAME') return null;
-  const [from, to, reason = ''] = msg.params;
-  // The connection's own tests (IrcConnection.onRenameLine): a line it did not
-  // act on is not a rename to tell a client about. One inside a batch is
-  // history, not news.
-  if (msg.tags.some((tag) => tag === 'batch' || tag.startsWith('batch='))) return 'ignored';
-  if (!isChannelTarget(from) || !isChannelTarget(to) || /[\s,]/.test(to)) return 'ignored';
-  return { from, to, reason };
-}
-
-// The new nick when `line` is a NICK from `self` — the nick a client knows
-// itself by, compared under the network's casemapping — else null.
-export function selfNickChange(
-  line: string,
-  self: string | null,
-  networkId: number,
-): string | null {
-  if (!self) return null;
-  const m = /^(?:@\S+ )?:([^!@\s]+)\S* NICK :?(\S+)/i.exec(line);
-  if (!m || foldTargetFor(networkId, m[1]) !== foldTargetFor(networkId, self)) return null;
-  return m[2];
-}
-
-/**
- * Filter one raw upstream line before it is relayed: drop the connection
- * plumbing Lurker handles itself. What each client may then receive is up to
- * its ClientLineFilter. Returns null to drop the line.
- */
-export function filterRelayLine(line: string): string | null {
-  // irc-framework's raw event line keeps its trailing CR — strip it so the
-  // relayed copy doesn't carry a stray control char into our own CRLF framing.
-  line = line.replace(/[\r\n]+$/, '');
-  let afterPrefix = line;
-  if (afterPrefix.startsWith('@')) {
-    const sp = afterPrefix.indexOf(' ');
-    if (sp === -1) return null;
-    afterPrefix = afterPrefix.slice(sp + 1);
-  }
-  if (afterPrefix.startsWith(':')) {
-    const sp = afterPrefix.indexOf(' ');
-    if (sp === -1) return null;
-    afterPrefix = afterPrefix.slice(sp + 1);
-  }
-  const command = (afterPrefix.split(' ', 1)[0] || '').toUpperCase();
-  if (RELAY_DROP.has(command)) return null;
-  return line;
-}
-
-// The `@tags :prefix ` a server line starts with, either part optional, so the
-// rest of a relayed line can be rewritten.
-function lineHead(line: string): string {
-  let head = '';
-  let rest = line;
-  for (const sigil of ['@', ':']) {
-    if (!rest.startsWith(sigil)) continue;
-    const sp = rest.indexOf(' ');
-    if (sp === -1) return head;
-    head += rest.slice(0, sp + 1);
-    rest = rest.slice(sp + 1);
-  }
-  return head;
-}
-
-// Default IRC prefix ladder, used when the network's ISUPPORT PREFIX isn't
-// available (attached while upstream is still registering).
-const DEFAULT_PREFIXES: Array<{ mode: string; symbol: string }> = [
-  { mode: 'q', symbol: '~' },
-  { mode: 'a', symbol: '&' },
-  { mode: 'o', symbol: '@' },
-  { mode: 'h', symbol: '%' },
-  { mode: 'v', symbol: '+' },
-];
-
-/**
- * Every prefix symbol a member's modes earn, highest rank first (`@+` for +ov).
- * The client filter cuts it to the highest one for a client without
- * multi-prefix.
- */
-export function memberPrefixSymbols(
-  memberModes: string[],
-  prefixes: Array<{ mode: string; symbol: string }> = DEFAULT_PREFIXES,
-): string {
-  return prefixes
-    .filter((p) => memberModes.includes(p.mode))
-    .map((p) => p.symbol)
-    .join('');
-}
-
-/** Chunk a NAMES membership list into 353 lines under the 512-byte wire cap. */
-export function buildNamesLines(nick: string, channel: string, names: string[]): string[] {
-  const base = `:${SERVER_NAME} 353 ${nick} = ${channel} :`;
-  const budget = Math.max(64, 480 - base.length);
-  const lines: string[] = [];
-  let chunk: string[] = [];
-  let len = 0;
-  for (const name of names) {
-    const add = chunk.length === 0 ? name.length : name.length + 1;
-    if (len + add > budget && chunk.length > 0) {
-      lines.push(base + chunk.join(' '));
-      chunk = [];
-      len = 0;
-    }
-    chunk.push(name);
-    len += chunk.length === 1 ? name.length : add;
-  }
-  if (chunk.length > 0) lines.push(base + chunk.join(' '));
-  lines.push(`:${SERVER_NAME} 366 ${nick} ${channel} :End of /NAMES list.`);
-  return lines;
-}
-
-/**
- * Join network names onto `head`, dropping the tail as `+N more` so the result
- * fits `budget` bytes.
- *
- * Network names are unbounded TEXT (no length cap on create, unlike API token
- * names) and an account may hold any number of them, so a bare join can push
- * these lines past the 512-byte wire cap — where clients truncate or drop them,
- * defeating the point of listing the networks at all. Same hazard buildNamesLines
- * chunks NAMES to avoid; one line suffices here because this is advice, not data.
- * Counted in bytes, not code units: names can be multi-byte and the wire cap is
- * bytes. The trailing trim is the backstop for a single pathological name.
- */
-/** `text` cut to `budget` bytes, marked when it was cut. */
-export function clampToBudget(text: string, budget: number): string {
-  if (Buffer.byteLength(text) <= budget) return text;
-  const marker = '…';
-  // The marker is 3 bytes of the budget, not one character of it, and the cut
-  // runs over code points so it can't split a surrogate pair (an emoji in a
-  // server's ban reason) into a lone half.
-  const room = budget - Buffer.byteLength(marker);
-  if (room <= 0) return '';
-  let out = '';
-  for (const ch of text) {
-    if (Buffer.byteLength(out) + Buffer.byteLength(ch) > room) break;
-    out += ch;
-  }
-  return `${out}${marker}`;
-}
-
-export function withNetworkList(head: string, names: string[], budget: number): string {
-  let out = head;
-  let shown = 0;
-  for (const name of names) {
-    const piece = shown === 0 ? name : `, ${name}`;
-    const hidden = names.length - shown - 1;
-    const tail = hidden > 0 ? `, +${hidden} more` : '';
-    if (shown > 0 && Buffer.byteLength(out + piece + tail) > budget) break;
-    out += piece;
-    shown += 1;
-  }
-  if (names.length > shown) out += `, +${names.length - shown} more`;
-  // A whole code point at a time, so the trim can't leave half an emoji (#1038).
-  while (Buffer.byteLength(out) > budget && out.length > head.length + 1) {
-    out = out.slice(0, out.codePointAt(out.length - 2)! > 0xffff ? -2 : -1);
-  }
-  return out;
-}
-
-function toIrcTime(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? new Date().toISOString() : d.toISOString();
-}
-
-// IRCv3 server-time layout used by CHATHISTORY `timestamp=` selectors:
-// exactly `YYYY-MM-DDThh:mm:ss.sssZ` (millisecond precision, literal Z).
-export function isValidServerTime(s: string): boolean {
-  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(s) && !Number.isNaN(serverTimeMs(s));
-}
-
-// The time a `YYYY-MM-DDThh:mm:ss…Z` string names, or NaN. Date.parse rolls an
-// impossible date over (2023-02-30 reads as March 2), so the result has to print
-// back as the same date and time.
-function serverTimeMs(s: string): number {
-  const ms = Date.parse(s);
-  if (Number.isNaN(ms)) return NaN;
-  return new Date(ms).toISOString().slice(0, 19) === s.slice(0, 19) ? ms : NaN;
-}
-
-// A CHATHISTORY selector: `*` (LATEST only) or `timestamp=<iso>`. We advertise
-// MSGREFTYPES=timestamp only, as soju does (its msgid support is a TODO). History
-// lines carry the network's msgid (networkMsgid), but not every message has one,
-// and resolving `msgid=` is #641. Timestamp works off any line's @time.
-type ChatBound = { star: true } | { iso: string };
-
-// soju.im/FILEHOST: where this account's IRC clients upload a file
-// (routes/filehost.ts), or null when there's nowhere to send them. goguma and
-// gamja read it on a bound connection and halloy on an unbound one, so both
-// bursts carry it, spelled exactly: goguma and halloy match it case-sensitively.
-// It needs an https PUBLIC_BASE_URL, which a client on a TLS connection must
-// insist on, and which is the only origin the bouncer can know without an HTTP
-// request to read one from. Not on a hosted cell, which doesn't mount the route,
-// nor for an account with no usable uploader, whose uploads would only fail.
-function filehostToken(userId: number): string | null {
-  if (isNodeMode()) return null;
-  let url: URL;
-  try {
-    url = new URL(configuredBaseUrl());
-  } catch {
-    return null;
-  }
-  // An https origin, maybe with a path, and nothing a path can't follow.
-  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
-    return null;
-  }
-  const base = `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
-  const user = findUserById(userId);
-  if (!user) return null;
-  try {
-    resolveUploader({ userId, isAdmin: user.role === 'admin', requestedId: null });
-  } catch {
-    return null;
-  }
-  return `soju.im/FILEHOST=${base}/api/filehost`;
-}
-
-// How long an echo registered for a line that never went out, and was never
-// reported dropped, is remembered (see registerEcho).
-const UNSENT_ECHO_TTL_MS = 10 * 60_000;
-
-function isChannelName(target: string): boolean {
-  return isChannelTarget(target);
-}
-
 export { isServicesNick };
-
-// IRCv3 message-tag value escaping (space→\s, ;→\:, \→\\, CR→\r, LF→\n). Used
-// to encode a network's `key=value;…` attribute list for BOUNCER NETWORK.
-export function escapeTagValue(value: string): string {
-  return value
-    .replace(/\\/g, '\\\\')
-    .replace(/;/g, '\\:')
-    .replace(/ /g, '\\s')
-    .replace(/\r/g, '\\r')
-    .replace(/\n/g, '\\n');
-}
-
-// The inverse, for a value a client sent: `\X` for any other X is X, and a
-// trailing lone backslash is dropped (message-tags spec).
-export function unescapeTagValue(value: string): string {
-  const escapes: Record<string, string> = { ':': ';', s: ' ', '\\': '\\', r: '\r', n: '\n' };
-  return value.replace(/\\(.?)/gs, (_m, c: string) => escapes[c] ?? c);
-}
-
-// A client's `+`-tags (ParsedClientLine.clientTags) by name, values unescaped.
-function clientTagMap(clientTags: string): Map<string, string> {
-  const tags = new Map<string, string>();
-  for (const tag of clientTags.split(';')) {
-    const eq = tag.indexOf('=');
-    if (eq === -1) tags.set(tag, '');
-    else tags.set(tag.slice(0, eq), unescapeTagValue(tag.slice(eq + 1)));
-  }
-  return tags;
-}
-
-// The msgid a client's `+reply` (or `+draft/reply`) names, the ratified name first.
-function clientReplyMsgid(clientTags: string): string | undefined {
-  const tags = clientTagMap(clientTags);
-  return tags.get('+reply') || tags.get('+draft/reply') || undefined;
-}
-
-// The msgid a line built from a stored message carries: the network's own
-// (#450), the one a client saw on that message live, or none. The chathistory
-// spec wants the msgid "as originally sent by the IRC server", and soju and ZNC
-// replay the network's or none. A Lurker id would be a second id for the same
-// message, which clients can't match. A decrypted E2E message gets none: its
-// msgid names the ciphertext line, which a client already got live under it.
-function networkMsgid(message: { msgid?: unknown; e2e?: unknown }): string | undefined {
-  if (message.e2e) return undefined;
-  return typeof message.msgid === 'string' && message.msgid !== '' ? message.msgid : undefined;
-}
-
-// Map an IrcConnection state to a bouncer-networks `state` attribute value.
-// soju itself only ever emits connected/disconnected, but the spec defines
-// `connecting` and requires clients to accept it, so we surface the extra
-// fidelity of the connecting/reconnecting phase (a deliberate divergence — a
-// mid-connect network must not be advertised as `disconnected`).
-export function bouncerNetworkState(connState: string | undefined): string {
-  if (connState === 'connected') return 'connected';
-  if (connState === 'connecting' || connState === 'reconnecting') return 'connecting';
-  return 'disconnected';
-}
-
-// One network's BOUNCER NETWORK attributes, in wire order. `error` is there only
-// while the network has one: why its last connection attempt failed.
-// (soju's `username` and `realname` aren't attributes here.)
-export function networkAttrs(
-  network: { name: string; host: string; port: number; tls: number | boolean; nick: string },
-  opts: { state: string; nickname?: string; error?: string | null },
-): Map<string, string> {
-  const attrs = new Map<string, string>([
-    ['name', network.name],
-    ['state', opts.state],
-    ['host', network.host],
-    ['port', String(network.port)],
-    ['tls', network.tls ? '1' : '0'],
-    ['nickname', opts.nickname || network.nick],
-  ]);
-  if (opts.error) attrs.set('error', opts.error);
-  return attrs;
-}
-
-// Build the tag-encoded attribute list for one network's BOUNCER NETWORK line.
-export function buildNetworkAttrs(
-  network: { name: string; host: string; port: number; tls: number | boolean; nick: string },
-  opts: { state: string; nickname?: string; error?: string | null },
-): string {
-  return formatNetworkAttrs(networkAttrs(network, opts));
-}
-
-function formatNetworkAttrs(attrs: Iterable<[string, string]>): string {
-  return Array.from(attrs, ([k, v]) => `${k}=${escapeTagValue(v)}`).join(';');
-}
-
-// The attributes to notify a client of, given what it was last sent: all of
-// them for a network it hasn't been told about, otherwise only those that
-// changed, which is what the spec asks. A removed attribute goes out as `key=`:
-// HexDroid reads that as a clear and skips a bare `key`. Null if nothing changed.
-export function networkAttrsUpdate(
-  sent: Map<string, string> | undefined,
-  now: Map<string, string>,
-): string | null {
-  if (!sent) return formatNetworkAttrs(now);
-  const changed: Array<[string, string]> = [];
-  for (const [k, v] of now) if (sent.get(k) !== v) changed.push([k, v]);
-  for (const k of sent.keys()) if (!now.has(k)) changed.push([k, '']);
-  return changed.length > 0 ? formatNetworkAttrs(changed) : null;
-}
 
 // ---------------------------------------------------------------------------
 // Session registry
@@ -855,43 +272,6 @@ export function attachedSessionCount(userId?: number, networkId?: number): numbe
 // ---------------------------------------------------------------------------
 // Session
 // ---------------------------------------------------------------------------
-
-// The tag block for a replayed line (formatTags). `clientTags` are client-only
-// tags (`+reply`, `+draft/react`), which need message-tags.
-interface ReplayTags {
-  time?: string;
-  msgid?: string;
-  batchRef?: string;
-  clientTags?: Array<[string, string]>;
-}
-
-// A reply's tags as a line replayed from history carries them (#991): both
-// names, as halloy and goguma send them and Lurker reads them — `+reply` is the
-// ratified one, `+draft/reply` what older clients still read.
-// Both names of the tag, as senders write it while clients read one or the
-// other (#1614).
-function channelContextTags(channel: string): Array<[string, string]> {
-  return [
-    ['+channel-context', channel],
-    ['+draft/channel-context', channel],
-  ];
-}
-
-function replyTags(msgid: string): Array<[string, string]> {
-  return [
-    ['+draft/reply', msgid],
-    ['+reply', msgid],
-  ];
-}
-
-// The vendor and relay tags kept with a line (chat.message_tags), as tag
-// pairs. Through the filter that kept them: a row's JSON is not trusted to
-// hold only names a tag block can carry.
-function storedTags(tags: unknown): Array<[string, string]> {
-  if (!tags || typeof tags !== 'object') return [];
-  const kept = messageTags(tags as Record<string, string>) ?? {};
-  return Object.entries(kept).filter(([, value]) => typeof value === 'string');
-}
 
 class BouncerSession implements MonitorHolder, ReplyClient {
   readonly caps = new Set<string>();
