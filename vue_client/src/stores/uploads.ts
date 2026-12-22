@@ -236,7 +236,12 @@ export const useUploadsStore = defineStore('uploads', {
     async upload(
       file: File | Blob,
       filename: string | null = null,
-      { avatar = false }: { avatar?: boolean } = {},
+      {
+        avatar = false,
+        linkDomain,
+        expiration,
+        uploaderId,
+      }: { avatar?: boolean; linkDomain?: string; expiration?: string; uploaderId?: number } = {},
     ) {
       // An account held off the uploaders (shared/accountRestrictions.ts). The
       // composer and status bar hide their buttons; this is the gate for every
@@ -250,6 +255,9 @@ export const useUploadsStore = defineStore('uploads', {
       // so a token appended behind a 200 MB file would not exist yet when the route
       // reads it.
       fd.append('progressToken', token);
+      if (uploaderId != null) fd.append('uploaderId', String(uploaderId));
+      if (linkDomain) fd.append('linkDomain', linkDomain);
+      if (expiration) fd.append('expiration', expiration);
       if (avatar) fd.append('purpose', 'avatar');
       fd.append('image', file, name);
       this.current = {
@@ -279,6 +287,9 @@ export const useUploadsStore = defineStore('uploads', {
                 purpose: avatar ? 'avatar' : 'upload',
                 filename: name,
                 progressToken: token,
+                uploaderId,
+                linkDomain,
+                expiration,
                 onProgress,
                 onSent: () => onProgress(100),
               })
@@ -372,12 +383,16 @@ export const useUploadsStore = defineStore('uploads', {
       }
     },
 
-    async uploadText(content: string, filename = 'message.txt') {
+    async uploadText(
+      content: string,
+      filename = 'message.txt',
+      options: { uploaderId?: number; linkDomain?: string; expiration?: string } = {},
+    ) {
       // Long-message → .txt upload. Wrap the text in a Blob so it can ride
       // the same multipart endpoint as image uploads; the server branches on
       // text/plain and skips the sharp pipeline.
       const blob = new Blob([content], { type: 'text/plain' });
-      return this.upload(blob, filename);
+      return this.upload(blob, filename, options);
     },
 
     /**

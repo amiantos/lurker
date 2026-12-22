@@ -206,6 +206,8 @@ router.post(
         claimedMime: req.file.mimetype,
         originalName: req.file.originalname,
         requestedUploaderId: requestedId,
+        linkDomain: (req.body as { linkDomain?: unknown } | undefined)?.linkDomain,
+        expiration: (req.body as { expiration?: unknown } | undefined)?.expiration,
         progressToken: typeof tokenRaw === 'string' && tokenRaw ? capText(tokenRaw, 64) : null,
         avatar: purpose === 'avatar',
         baseUrl: () => requestBaseUrl(req),

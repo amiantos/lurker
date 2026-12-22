@@ -30,6 +30,9 @@ export interface ConfigField {
 }
 
 export interface DriverCapabilities {
+  // A personal uploader may override its saved config.expiration with one
+  // advertised value for a single upload. Omit for fixed retention.
+  expirationOptions?: [value: string, label: string][];
   // true → the driver returns a public URL on another origin (x0/catbox/hoarder/
   // s3). false → WE serve the bytes (local) and the route builds the URL.
   storesRemotely: boolean;
@@ -116,6 +119,8 @@ export interface UploadDriver {
   // Deletability of a row = supportsDelete ∧ canDeleteWith(config) ∧ ref
   // present — see deletableWith() in resolve.ts, the one shared predicate.
   canDeleteWith?(config: Record<string, string>): boolean;
+  // Ordered link domains for this uploader. The first is its default.
+  linkDomains?(values: Record<string, string>): string[];
   // Optional check of values the schema can't express, run by both save routes:
   // an error message, or null when they're fine. A PATCH passes only the fields
   // it changes, so a driver checks the ones present.

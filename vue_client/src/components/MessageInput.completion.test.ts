@@ -26,6 +26,10 @@ import { useSettingsStore } from '../stores/settings.js';
 import { useConfigStore } from '../stores/config.js';
 import { useScrollState } from '../composables/useScrollState.js';
 import MessageInput from './MessageInput.vue';
+vi.mock('../api.js', async (original) => ({
+  ...(await original<typeof import('../api.js')>()),
+  api: async () => ({ uploaders: [], selectedId: null }),
+}));
 import NickPicker from './NickPicker.vue';
 
 // Module-level singleton shared by every consumer, so a test that flips it to

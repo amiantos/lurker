@@ -80,6 +80,27 @@ describe('uploads.upload — browser-leg progress', () => {
     expect(keys).toEqual(['progressToken', 'image']);
     expect(fd.get('progressToken')).toBeTruthy();
   });
+
+  it('sends the confirmed destination and expiration before the file', async () => {
+    const uploads = useUploadsStore();
+    apiMultipart.mockResolvedValue({ id: 1, url: 'https://x.test/a.txt' });
+    await uploads.uploadText('test', 'a.txt', {
+      uploaderId: 4,
+      expiration: '7d',
+      linkDomain: 'alt.test',
+    });
+    const fd = apiMultipart.mock.calls.at(-1)![1] as FormData;
+    expect([...fd.keys()]).toEqual([
+      'progressToken',
+      'uploaderId',
+      'linkDomain',
+      'expiration',
+      'image',
+    ]);
+    expect(fd.get('uploaderId')).toBe('4');
+    expect(fd.get('linkDomain')).toBe('alt.test');
+    expect(fd.get('expiration')).toBe('7d');
+  });
 });
 
 describe('uploads.upload — account restrictions', () => {

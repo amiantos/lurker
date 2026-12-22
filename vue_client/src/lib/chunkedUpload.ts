@@ -17,6 +17,9 @@ export interface ChunkedUploadOptions {
   filename: string;
   /** Rides to complete, for the server's processing progress frames. */
   progressToken?: string;
+  linkDomain?: string;
+  expiration?: string;
+  uploaderId?: number;
   /** Bytes the server holds, plus the chunk in flight, as 0–100. */
   onProgress?: (percent: number) => void;
   /** Every byte is on the server; what's left is its processing. */
@@ -77,6 +80,7 @@ export async function uploadInChunks<T = any>(file: Blob, opts: ChunkedUploadOpt
     method: 'POST',
     body: {
       purpose: opts.purpose,
+      uploaderId: opts.uploaderId,
       size: file.size,
       filename: opts.filename,
       ...(file.type ? { mime: file.type } : {}),
@@ -150,7 +154,11 @@ async function finish<T>(
       try {
         return await api<T>(`${url}/complete`, {
           method: 'POST',
-          body: opts.progressToken ? { progressToken: opts.progressToken } : {},
+          body: {
+            progressToken: opts.progressToken,
+            expiration: opts.expiration,
+            linkDomain: opts.linkDomain,
+          },
           signal: AbortSignal.timeout(COMPLETE_MS),
         });
       } catch (err) {

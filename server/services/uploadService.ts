@@ -32,6 +32,7 @@ import {
   UploaderNotConfiguredError,
   type ResolvedUploader,
 } from './uploadProviders/resolve.js';
+import { getUploaderConfig } from '../db/uploaderConfig.js';
 import { insertUpload } from '../db/uploadHistory.js';
 import { findUserById, restrictionsOf } from '../db/users.js';
 import { UPLOADS_RESTRICTED } from '../../shared/accountRestrictions.js';
@@ -81,6 +82,8 @@ export interface UploadInput {
   /** A per-upload uploader override, or null for the user's default. */
   requestedUploaderId: number | null;
   progressToken: string | null;
+  expiration?: unknown;
+  linkDomain?: unknown;
   /** Arrived in chunks (#650): no proxy limit applied to the file, so none
    *  caps it here. */
   chunked?: boolean;
@@ -158,6 +161,40 @@ export async function processUpload(input: UploadInput): Promise<UploadOutput> {
     // No usable uploader for this account → ask the user to pick one.
     if (err instanceof UploaderUnavailableError) throw new UploadRequestError(400, err.message);
     throw err;
+  }
+
+  let driverConfig = resolved.driverConfig;
+  if (input.expiration !== undefined || input.linkDomain !== undefined) {
+    const row = getUploaderConfig(resolved.configId);
+    if (input.avatar || row?.scope !== 'user' || row.owner_user_id !== input.userId) {
+      throw new UploadRequestError(
+        400,
+        input.linkDomain !== undefined
+          ? 'This uploader does not allow link domain overrides'
+          : 'This uploader does not allow expiration overrides',
+      );
+    }
+    if (input.linkDomain !== undefined) {
+      const domain = input.linkDomain;
+      if (
+        typeof domain !== 'string' ||
+        !resolved.driver.linkDomains?.(driverConfig).includes(domain)
+      ) {
+        throw new UploadRequestError(400, 'Unsupported link domain');
+      }
+      driverConfig = { ...driverConfig, linkDomains: domain };
+    }
+    if (input.expiration !== undefined) {
+      const expiration = typeof input.expiration === 'string' ? input.expiration.trim() : '';
+      if (
+        !resolved.driver.capabilities.expirationOptions?.some(([value]) => value === expiration)
+      ) {
+        throw new UploadRequestError(400, 'Unsupported file expiration');
+      }
+      driverConfig = { ...driverConfig, expiration };
+    }
+    const error = resolved.driver.validateConfig?.(driverConfig);
+    if (error) throw new UploadRequestError(400, error);
   }
 
   // Correlation token for the progress events (#545). Absent → makeUploadProgress
@@ -316,7 +353,7 @@ export async function processUpload(input: UploadInput): Promise<UploadOutput> {
     result = await resolved.driver.upload(
       outSource,
       { filename, mime: outMime, contentClass, onProgress: progress.onBytes },
-      resolved.driverConfig,
+      driverConfig,
     );
   } catch (err) {
     const e = err as { code?: string; message?: string };
