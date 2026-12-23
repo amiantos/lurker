@@ -30,6 +30,12 @@ registerVerb({
           'Optional custom envelope template. Empty string uses the built-in defaults; omit it to keep the stored one. Must contain {nick} and {message}; {source} is optional.',
         maxLength: 512,
       },
+      continuationBytes: {
+        type: 'integer',
+        minimum: 0,
+        description:
+          'Minimum previous message body size in UTF-8 bytes for split relay posts. Zero disables it. Omit to keep the current value.',
+      },
       source: {
         type: 'string',
         description:
@@ -52,7 +58,24 @@ registerVerb({
     const pattern = typeof input.pattern === 'string' ? capText(input.pattern, 512) : undefined;
     const source =
       typeof input.source === 'string' ? capText(input.source, RELAY_SOURCE_MAX) : undefined;
-    const saved = ircManager.setRelayBot(ctx.userId, networkId, nick, marked, pattern, source);
+    const { continuationBytes } = input;
+    if (
+      continuationBytes !== undefined &&
+      (typeof continuationBytes !== 'number' ||
+        !Number.isSafeInteger(continuationBytes) ||
+        continuationBytes < 0)
+    ) {
+      throw Object.assign(new Error('invalid continuationBytes'), { code: 'invalid_input' });
+    }
+    const saved = ircManager.setRelayBot(
+      ctx.userId,
+      networkId,
+      nick,
+      marked,
+      pattern,
+      source,
+      continuationBytes,
+    );
     const result = {
       networkId,
       // Echo the canonical stored casing when marked: the row may predate this
@@ -64,6 +87,7 @@ registerVerb({
       marked: !!saved,
       pattern: saved ? saved.pattern : '',
       source: saved ? saved.source : '',
+      continuationBytes: saved?.continuationBytes ?? 0,
     };
     // Fan out to every open WS tab of this user so the mark stays in sync across
     // devices, mirroring nick-note / contact updates.

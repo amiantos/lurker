@@ -162,6 +162,16 @@ describe('parseRelayCommand', () => {
     expect(parseRelayCommand('set b')).toEqual({ kind: 'add', nick: 'b', pattern: '', source: '' });
   });
 
+  it('opts a bot into continuations with a byte threshold, or turns them off', () => {
+    const cmd = { kind: 'continue', nick: 'bridge' };
+    expect(parseRelayCommand('continue bridge')).toEqual({ ...cmd, bytes: 320 });
+    expect(parseRelayCommand('continue bridge 240')).toEqual({ ...cmd, bytes: 240 });
+    expect(parseRelayCommand('continue bridge off')).toEqual({ ...cmd, bytes: 0 });
+    for (const bad of ['', 'bridge -1', 'bridge 1.5', 'bridge 200 extra']) {
+      expect(parseRelayCommand(`continue ${bad}`).kind).toBe('error');
+    }
+  });
+
   it('parses remove and its aliases', () => {
     for (const verb of ['remove', 'rm', 'del', 'delete', 'unmark']) {
       expect(parseRelayCommand(`${verb} relaybot`)).toEqual({ kind: 'remove', nick: 'relaybot' });

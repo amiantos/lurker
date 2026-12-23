@@ -95,7 +95,7 @@ describe('set-relay-bot', () => {
     const b = await session(userId);
     const stranger = await session(otherUserId);
     try {
-      a.ws.send(mark({ pattern: '[{nick}]: {message}', source: 'WEB' }));
+      a.ws.send(mark({ pattern: '[{nick}]: {message}', source: 'WEB', continuationBytes: 200 }));
       for (const s of [a, b]) {
         await until(() => updates(s.frames)[0], 'the mark');
         expect(updates(s.frames)[0]).toMatchObject({
@@ -104,21 +104,33 @@ describe('set-relay-bot', () => {
           marked: true,
           pattern: '[{nick}]: {message}',
           source: 'WEB',
+          continuationBytes: 200,
         });
       }
 
       // A client that predates the field: the pattern moves, the source stays.
       b.ws.send(mark({ pattern: '' }));
       await until(() => updates(a.frames)[1], 'the re-mark');
-      expect(updates(a.frames)[1]).toMatchObject({ pattern: '', source: 'WEB' });
+      expect(updates(a.frames)[1]).toMatchObject({
+        pattern: '',
+        source: 'WEB',
+        continuationBytes: 200,
+      });
 
       // An empty one is a statement.
-      a.ws.send(mark({ pattern: '', source: '' }));
+      a.ws.send(mark({ pattern: '', source: '', continuationBytes: 0 }));
       await until(() => updates(b.frames)[2], 'the clear');
-      expect(updates(b.frames)[2]).toMatchObject({ marked: true, source: '' });
+      expect(updates(b.frames)[2]).toMatchObject({
+        marked: true,
+        source: '',
+        continuationBytes: 0,
+      });
 
-      a.ws.send(mark({ pattern: '', source: 'tg' }));
-      await until(() => updates(b.frames)[3], 'the last');
+      a.ws.send(mark({ pattern: '<{nick}> {message}', source: 'tg' }));
+      await until(() => updates(b.frames)[3], 'the new template');
+      // /relay continue changes only the threshold.
+      b.ws.send(mark({ continuationBytes: 240 }));
+      await until(() => updates(a.frames)[4], 'the threshold');
       expect(updates(stranger.frames)).toEqual([]);
     } finally {
       a.ws.close();
@@ -135,7 +147,9 @@ describe('set-relay-bot', () => {
         | undefined;
       expect(snapshot).toBeDefined();
       const net = snapshot!.networks.find((n) => n.networkId === networkId)!;
-      expect(net.relayBots).toEqual([{ nick: 'webbot', pattern: '', source: 'tg' }]);
+      expect(net.relayBots).toEqual([
+        { nick: 'webbot', pattern: '<{nick}> {message}', source: 'tg', continuationBytes: 240 },
+      ]);
     } finally {
       late.ws.close();
     }

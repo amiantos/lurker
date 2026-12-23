@@ -29,11 +29,13 @@ export interface RelayBotEntry {
   pattern: string;
   /** Fixed source label for a bot whose envelope names none (#1620); empty is none. */
   source: string;
+  /** Minimum body size in UTF-8 bytes for a split post. Zero or absent disables inference. */
+  continuationBytes?: number;
 }
 
 export const useRelayBotsStore = defineStore('relayBots', {
   state: () => ({
-    // { [networkId::nicklower]: { nick, pattern, source } } — presence of a key IS the mark.
+    // { [networkId::nicklower]: { nick, pattern, source, continuationBytes } } — presence of a key IS the mark.
     byKey: {} as Record<string, RelayBotEntry>,
   }),
   getters: {
@@ -129,6 +131,7 @@ export const useRelayBotsStore = defineStore('relayBots', {
             nick: entry.nick,
             pattern: entry.pattern || '',
             source: entry.source || '',
+            continuationBytes: entry.continuationBytes ?? 0,
           };
         }
       }
@@ -140,12 +143,13 @@ export const useRelayBotsStore = defineStore('relayBots', {
       marked: boolean,
       pattern: string,
       source = '',
+      continuationBytes = 0,
     ) {
       if (!networkId || !nick) return;
       const k = key(networkId, nick);
       if (marked) {
         // `nick` here is the canonical casing echoed by the server.
-        this.byKey[k] = { nick, pattern: pattern || '', source: source || '' };
+        this.byKey[k] = { nick, pattern: pattern || '', source: source || '', continuationBytes };
       } else {
         delete this.byKey[k];
       }
@@ -157,8 +161,7 @@ export const useRelayBotsStore = defineStore('relayBots', {
       networkId: number | string,
       nick: string,
       marked: boolean,
-      pattern = '',
-      source?: string,
+      changes: Partial<Omit<RelayBotEntry, 'nick'>> = { pattern: '' },
     ): boolean {
       if (!networkId || !nick) return false;
       // A nick already marked goes out as the server stores it, so the write
@@ -168,8 +171,7 @@ export const useRelayBotsStore = defineStore('relayBots', {
         networkId,
         nick: this.markOf(networkId, nick)?.nick ?? nick,
         marked,
-        pattern,
-        ...(source === undefined ? {} : { source }),
+        ...changes,
       });
     },
   },

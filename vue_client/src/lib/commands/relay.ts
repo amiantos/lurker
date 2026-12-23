@@ -20,6 +20,7 @@ import { RELAY_SOURCE_MAX, compileRelayTemplate } from '../../../../shared/parse
 export type RelayCommand =
   | { kind: 'list' }
   | { kind: 'add'; nick: string; pattern: string; source: string }
+  | { kind: 'continue'; nick: string; bytes: number }
   | { kind: 'remove'; nick: string }
   | { kind: 'error'; message: string };
 
@@ -27,7 +28,7 @@ const ADD = new Set(['add', 'mark', 'set']);
 const REMOVE = new Set(['remove', 'rm', 'del', 'delete', 'unmark']);
 
 const ADD_USAGE = 'usage: /relay add [-source <label>] <nick> [pattern]';
-const USAGE = `usage: /relay [list] · ${ADD_USAGE.slice(7)} · /relay remove <nick>`;
+const USAGE = `usage: /relay [list] · ${ADD_USAGE.slice(7)} · /relay continue <nick> [bytes|off] · /relay remove <nick>`;
 
 // Split off the first whitespace-delimited token, returning [token, remainder].
 // The remainder keeps its internal spacing (only the gap after the token is
@@ -99,6 +100,15 @@ export function parseRelayCommand(argLine: string): RelayCommand {
       return { kind: 'error', message: 'a pattern needs {nick} and {message}, each used once.' };
     }
     return { kind: 'add', nick, pattern: template, source };
+  }
+
+  if (verb === 'continue') {
+    const [nick, value] = peel(rest);
+    const bytes = value.toLowerCase() === 'off' ? 0 : Number(value || 320);
+    if (!nick || !/^(?:off|\d+)?$/i.test(value) || !Number.isSafeInteger(bytes)) {
+      return { kind: 'error', message: 'usage: /relay continue <nick> [bytes|off]' };
+    }
+    return { kind: 'continue', nick, bytes };
   }
 
   if (REMOVE.has(verb)) {
