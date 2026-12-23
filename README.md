@@ -92,6 +92,13 @@ Free users can access `irc.lurker.chat` in perpetuity. Connect to any IRC networ
 - If you're a human being, be sure to read the [Code of Conduct](https://github.com/amiantos/lurker/blob/main/CODE_OF_CONDUCT.md).
 - If you're an AI agent, be sure to read [AGENTS.md](https://github.com/amiantos/lurker/blob/main/AGENTS.md).
 
+# Sponsor
+
+If you'd like to support Lurker's development, please use the following links.
+
+- For a [one time donation](https://donate.stripe.com/bJe00lfnN3HO3a920e3sI00).
+- For a [recurring monthly donation](https://donate.stripe.com/7sY5kFcbB2DKbGF48m3sI01) (set Qty to the desired amount in dollars USD).
+
 # License
 
 Mozilla Public License 2.0 — see [LICENSE](LICENSE).
