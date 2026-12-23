@@ -1910,12 +1910,13 @@ class IrcManager extends EventEmitter {
     marked: boolean,
     pattern?: string,
     source?: string,
+    continuationBytes?: number,
   ): RelayBotResult | null {
     if (!marked) {
       removeRelayBotRow({ userId, networkId, nick });
       return null;
     }
-    return setRelayBotRow({ userId, networkId, nick, pattern, source });
+    return setRelayBotRow({ userId, networkId, nick, pattern, source, continuationBytes });
   }
 }
 

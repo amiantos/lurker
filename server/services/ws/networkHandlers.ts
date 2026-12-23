@@ -253,6 +253,7 @@ export function onSetRelayBot(ws: LurkerWebSocket, user: User, msg: WsPayload): 
         nick: msg.nick,
         marked: msg.marked,
         pattern: msg.pattern,
+        continuationBytes: msg.continuationBytes,
         ...(typeof msg.source === 'string' ? { source: msg.source } : {}),
       },
     );

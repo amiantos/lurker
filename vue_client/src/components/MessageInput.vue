@@ -3806,14 +3806,38 @@ function runRelay(argLine: string, networkId: number, target: string): boolean {
       return true;
     }
     localInfo(networkId, target, `relay bots (${list.length}):`);
-    for (const { nick, pattern, source } of list) {
-      const detail = [source && `source: ${source}`, pattern].filter(Boolean).join('  ·  ');
+    for (const { nick, pattern, source, continuationBytes } of list) {
+      const detail = [
+        source && `source: ${source}`,
+        pattern,
+        continuationBytes && `continue: ${continuationBytes} bytes`,
+      ]
+        .filter(Boolean)
+        .join('  ·  ');
       localInfo(networkId, target, `  ${nick}${detail ? `  — ${detail}` : ''}`);
     }
     return true;
   }
+  if (cmd.kind === 'continue') {
+    if (!relayBots.isRelay(networkId, cmd.nick)) {
+      localInfo(networkId, target, `/relay: mark ${cmd.nick} with /relay add first.`);
+      return true;
+    }
+    if (!relayBots.setRelay(networkId, cmd.nick, true, { continuationBytes: cmd.bytes })) {
+      localInfo(networkId, target, RELAY_NOT_SENT);
+      return false;
+    }
+    localInfo(
+      networkId,
+      target,
+      `${cmd.nick} continuations: ${cmd.bytes ? `${cmd.bytes} bytes` : 'off'}.`,
+    );
+    return true;
+  }
   if (cmd.kind === 'add') {
-    if (!relayBots.setRelay(networkId, cmd.nick, true, cmd.pattern, cmd.source)) {
+    if (
+      !relayBots.setRelay(networkId, cmd.nick, true, { pattern: cmd.pattern, source: cmd.source })
+    ) {
       localInfo(networkId, target, RELAY_NOT_SENT);
       return false;
     }

@@ -21,6 +21,7 @@ export interface UserRelayBot {
   nick: string;
   pattern: string;
   source: string;
+  continuation_bytes: number;
   created_at: string;
 }
 
@@ -29,14 +30,17 @@ export interface RelayBotResult {
   nick: string;
   pattern: string;
   source: string;
+  continuationBytes: number;
 }
 
 const upsertStmt = db.prepare(`
-  INSERT INTO user_relay_bots (user_id, network_id, nick, pattern, source, created_at)
-  VALUES (@userId, @networkId, @nick, COALESCE(@pattern, ''), COALESCE(@source, ''), datetime('now'))
+  INSERT INTO user_relay_bots (user_id, network_id, nick, pattern, source, continuation_bytes, created_at)
+  VALUES (@userId, @networkId, @nick, COALESCE(@pattern, ''), COALESCE(@source, ''),
+          COALESCE(@continuationBytes, 0), datetime('now'))
   ON CONFLICT(user_id, network_id, nick) DO UPDATE SET
     pattern = COALESCE(@pattern, pattern),
-    source = COALESCE(@source, source)
+    source = COALESCE(@source, source),
+    continuation_bytes = COALESCE(@continuationBytes, continuation_bytes)
 `);
 
 const deleteStmt = db.prepare(`
@@ -45,12 +49,12 @@ const deleteStmt = db.prepare(`
 `);
 
 const getStmt = db.prepare(`
-  SELECT nick, pattern, source FROM user_relay_bots
+  SELECT nick, pattern, source, continuation_bytes AS continuationBytes FROM user_relay_bots
   WHERE user_id = ? AND network_id = ? AND nick = ? COLLATE NOCASE
 `);
 
 const listForUserStmt = db.prepare(`
-  SELECT network_id AS networkId, nick, pattern, source
+  SELECT network_id AS networkId, nick, pattern, source, continuation_bytes AS continuationBytes
   FROM user_relay_bots
   WHERE user_id = ?
 `);
@@ -70,7 +74,7 @@ function storedNick(userId: number, networkId: number, nick: string): string {
 
 /**
  * Mark a nick as a relay bot (upsert), optionally with a custom template and a
- * fixed source. Either left undefined says nothing about it and keeps what is
+ * fixed source. A field left undefined says nothing about it and keeps what is
  * stored: a caller setting one need not resend the other, and a client that
  * predates `source` can't wipe it. `''` resets the template, or clears the source.
  */
@@ -80,18 +84,21 @@ export function setRelayBot({
   nick,
   pattern,
   source,
+  continuationBytes,
 }: {
   userId: number;
   networkId: number;
   nick: string;
   pattern?: string;
   source?: string;
+  continuationBytes?: number;
 }): RelayBotResult | null {
   const stored = storedNick(userId, networkId, nick);
   upsertStmt.run({
     userId,
     networkId,
     nick: stored,
+    continuationBytes: continuationBytes ?? null,
     pattern: pattern === undefined ? null : pattern.trim(),
     source: source === undefined ? null : source.trim(),
   });
@@ -124,14 +131,14 @@ export function getRelayBot({
   return (getStmt.get(userId, networkId, stored) as RelayBotResult | undefined) ?? null;
 }
 
-// Map<networkId, [{ nick, pattern, source }, ...]> for snapshot seeding.
+// Map<networkId, RelayBotResult[]> for snapshot seeding.
 export function listForUserGrouped(userId: number): Map<number, RelayBotResult[]> {
   const out = new Map<number, RelayBotResult[]>();
   for (const row of listForUserStmt.all(userId) as Array<RelayBotResult & { networkId: number }>) {
-    const entry = { nick: row.nick, pattern: row.pattern, source: row.source };
-    const list = out.get(row.networkId);
+    const { networkId, ...entry } = row;
+    const list = out.get(networkId);
     if (list) list.push(entry);
-    else out.set(row.networkId, [entry]);
+    else out.set(networkId, [entry]);
   }
   return out;
 }

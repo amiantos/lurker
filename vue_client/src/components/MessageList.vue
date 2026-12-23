@@ -597,6 +597,7 @@ import {
 import { setViewedBuffer } from '../composables/useViewedBuffer.js';
 import { isAttended, onAttentionChange } from '../composables/useAttention.js';
 import { isChannelTarget, dccChatPeer } from '../../../shared/channels.js';
+import { byteLen } from '../utils/messageSplit.js';
 import { folderFor, sameName } from '../utils/foldName.js';
 import ReactionRow from './ReactionRow.vue';
 import type { ReplyContext, ReplyParent } from '../../../shared/replies.js';
@@ -2129,6 +2130,11 @@ const renderRows = computed((): RenderRow[] => {
   const bufTarget = buf?.target ?? '';
   const bufIsDm = !isChannelTarget(bufTarget) && !bufTarget.startsWith(':server:');
 
+  // Some bridges send the speaker only on the first piece of a long post.
+  // Keep the candidate local to this pass so a replay and a live append agree.
+  // The index is in the original list: even a filtered row breaks the run.
+  let split: { index: number; time: number; nick: string; source: string | null } | undefined;
+
   for (let i = 0; i < list.length; i++) {
     // Cast to ChatMessage so template-used properties are typed; BufferMessage
     // uses [key: string]: unknown for extra fields (time, self, alt, userhost…).
@@ -2314,7 +2320,43 @@ const renderRows = computed((): RenderRow[] => {
       // Chained bridges (#801) included — see relayBots.unwrap. A deleted
       // line read back has no text left on the row; its kept words say who a
       // relay was speaking for, as they did when it was live.
-      const parsed = relayBots.unwrap(networkId, redaction ? { ...m, redaction } : m);
+      let parsed = relayBots.unwrap(networkId, redaction ? { ...m, redaction } : m);
+      const prev = split;
+      split = undefined;
+      if (
+        (parsed || prev) &&
+        networkId != null &&
+        m.nick &&
+        mTimeMs &&
+        m.type === 'message' &&
+        !m.self &&
+        !m.relay &&
+        !m.replyTo &&
+        !m.private &&
+        !m.statusmsg &&
+        !redaction &&
+        !parsed?.action &&
+        m.text?.trim()
+      ) {
+        const adjacent =
+          prev &&
+          prev.index === i - 1 &&
+          sameName(networkId, list[i - 1].nick, m.nick) &&
+          mTimeMs >= prev.time &&
+          mTimeMs - prev.time <= 100 &&
+          list[i - 1].userhost === m.userhost;
+        if (!parsed && adjacent) {
+          parsed = { nick: prev.nick, source: prev.source, text: m.text };
+        }
+        // Two speakers in quick succession: a bare tail might belong to
+        // either. Keep it under the bot rather than guessing between them.
+        if (parsed && (!adjacent || (prev.nick === parsed.nick && prev.source === parsed.source))) {
+          const min = relayBots.markOf(networkId, m.nick)?.continuationBytes;
+          if (min && byteLen(parsed.text) >= min) {
+            split = { index: i, time: mTimeMs, nick: parsed.nick, source: parsed.source };
+          }
+        }
+      }
       if (parsed) {
         mDisplay = {
           ...m,

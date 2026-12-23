@@ -66,6 +66,7 @@ describe('user_relay_bots.source (#1620)', () => {
       nick: 'OldBot',
       pattern: '<{nick}> {message}',
       source: '',
+      continuationBytes: 0,
     });
   });
 });

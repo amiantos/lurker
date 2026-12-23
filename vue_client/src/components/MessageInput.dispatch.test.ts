@@ -13,6 +13,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import { useNetworksStore } from '../stores/networks.js';
 import { useBuffersStore } from '../stores/buffers.js';
 import { useRecentBuffersStore } from '../stores/recentBuffers.js';
+import { useRelayBotsStore } from '../stores/relayBots.js';
 import { socketSend } from '../composables/useSocket.js';
 import MessageInput from './MessageInput.vue';
 
@@ -52,7 +53,10 @@ async function run(command: string) {
   await flush();
   el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   await flush();
+  return el.value;
 }
+
+const messages = () => useBuffersStore().buffers['7::#chan'].messages.map((m) => m.text);
 
 const sent = () =>
   vi
@@ -81,5 +85,62 @@ describe('command dispatch', () => {
   it('runs a known verb however it is capitalised, aliases too', async () => {
     await run('/QUOTE PING x');
     expect(sent()).toEqual([{ type: 'raw', networkId: 7, issuingTarget: '#chan', line: 'PING x' }]);
+  });
+
+  describe('/relay', () => {
+    const mark = { type: 'set-relay-bot', networkId: 7, nick: 'bridge', marked: true };
+
+    it('sends the source and pattern without resetting the threshold on add', async () => {
+      await run('/relay add bridge -source WEB <{nick}> {message}');
+      expect(socketSend).toHaveBeenCalledWith({
+        ...mark,
+        source: 'WEB',
+        pattern: '<{nick}> {message}',
+      });
+    });
+
+    it.each([
+      ['', 320, '320 bytes'],
+      [' 240', 240, '240 bytes'],
+      [' off', 0, 'off'],
+    ] as const)(
+      'changes only the threshold for /relay continue bridge%s',
+      async (arg, bytes, label) => {
+        useRelayBotsStore().applyUpdate(7, 'bridge', true, '<{nick}> {message}', 'WEB', 200);
+        await run(`/relay continue bridge${arg}`);
+        expect(socketSend).toHaveBeenCalledWith({ ...mark, continuationBytes: bytes });
+        expect(messages().at(-1)).toBe(`bridge continuations: ${label}.`);
+      },
+    );
+
+    it('requires a mark on the current network before enabling continuations', async () => {
+      useRelayBotsStore().applyUpdate(8, 'bridge', true, '');
+      await run('/relay continue bridge');
+      expect(socketSend).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'set-relay-bot' }),
+      );
+      expect(messages().at(-1)).toBe('/relay: mark bridge with /relay add first.');
+    });
+
+    it.each(['/relay continue bridge', '/relay add bridge'])(
+      'keeps %s in the composer if the socket is closed',
+      async (command) => {
+        useRelayBotsStore().applyUpdate(7, 'bridge', true, '');
+        vi.mocked(socketSend).mockReturnValueOnce(false);
+        expect(await run(command)).toBe(command);
+        expect(messages().at(-1)).toBe('/relay: not connected to the server, nothing changed.');
+      },
+    );
+
+    it('lists the threshold alongside the source and pattern only when enabled', async () => {
+      const relays = useRelayBotsStore();
+      relays.applyUpdate(7, 'bridge', true, '<{nick}> {message}', 'WEB', 240);
+      relays.applyUpdate(7, 'other', true, '');
+      await run('/relay list');
+      expect(messages().slice(-2)).toEqual([
+        '  bridge  — source: WEB  ·  <{nick}> {message}  ·  continue: 240 bytes',
+        '  other',
+      ]);
+    });
   });
 });

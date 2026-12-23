@@ -7,6 +7,7 @@
 // out in a message (`[source] * nick waves`).
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { nextTick } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import { mount, type VueWrapper } from '@vue/test-utils';
 import MessageList from './MessageList.vue';
@@ -35,9 +36,17 @@ function line(id: number, nick: string, text: string, type = 'message') {
   };
 }
 
+const part = (id: number, text: string, ms = 0) => ({
+  ...line(id, 'bridge', text),
+  time: new Date(1700000000000 + ms).toISOString(),
+});
+
+const mark = (bytes: number) =>
+  useRelayBotsStore().applyUpdate(1, 'bridge', true, '[{nick}] {message}', 'web', bytes);
+
 let wrapper: VueWrapper | null = null;
 
-describe('MessageList: a relayed /me', () => {
+describe('MessageList: relayed lines', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     const networks = useNetworksStore();
@@ -86,6 +95,52 @@ describe('MessageList: a relayed /me', () => {
       body: el.querySelector('.body')?.textContent?.replace(/\s+/g, ' ').trim(),
     };
   };
+
+  describe('split relay posts', () => {
+    const first = part(10, '[alice] ' + 'é'.repeat(160));
+    const tail = part(11, 'the rest', 100);
+
+    it('follows long pieces live and on replay, without changing stored messages', async () => {
+      const b = useBuffersStore().ensure(1, '#chan', 9);
+      mark(0);
+      b.messages = [first, tail];
+      await nextTick();
+      expect(row(11).prefix).toBe('bridge');
+      mark(320);
+      b.messages = [first];
+      await nextTick();
+      b.messages.push(tail);
+      await nextTick();
+      expect(row(11)).toEqual({ prefix: 'alice', source: '[web]', body: '[web]the rest' });
+      expect(b.messages[1].nick).toBe('bridge');
+
+      b.messages = [first, part(11, 'x'.repeat(320), 50), { ...tail, id: 12 }];
+      await nextTick();
+      expect(row(12).prefix).toBe('alice');
+      mark(321);
+      await nextTick();
+      expect(row(11).prefix).toBe('bridge');
+      mark(0);
+      await nextTick();
+      expect(row(12).prefix).toBe('bridge');
+    });
+
+    it.each([
+      ['short post', [part(10, '[alice] ' + 'x'.repeat(319)), tail]],
+      ['late line', [first, part(11, 'later', 101)]],
+      ['different sender', [first, { ...tail, nick: 'other' }]],
+      ['different host', [first, { ...tail, userhost: 'other@host' }]],
+      ['notice', [first, { ...tail, type: 'notice' }]],
+      ['intervening row', [first, { ...part(12, 'joined', 50), type: 'usermode' }, tail]],
+      ['competing speakers', [first, part(12, '[bob] ' + 'x'.repeat(320), 50), tail]],
+    ] as const)('does not infer the speaker for a %s', async (_, lines) => {
+      mark(320);
+      useBuffersStore().ensure(1, '#chan', 9).messages = [...lines];
+      await nextTick();
+      expect(row(11).prefix).not.toBe('alice');
+      expect(row(11).prefix).not.toBe('bob');
+    });
+  });
 
   it('draws a spelled-out /me as the speaker’s action', () => {
     // The speaker, then where they are from: `alice [rizon] waves`.

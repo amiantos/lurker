@@ -1451,6 +1451,7 @@ function handleMessage(raw: string): void {
       !!payload.marked,
       payload.pattern || '',
       payload.source || '',
+      payload.continuationBytes,
     );
     return;
   }

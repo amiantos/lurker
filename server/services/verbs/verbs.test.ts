@@ -636,6 +636,20 @@ describe('set_relay_bot', () => {
     );
   });
 
+  it('rejects invalid continuation thresholds without changing the saved value', async () => {
+    const { getRelayBot } = await import('../../db/relayBots.js');
+    const base = { networkId: net.id, nick: 'splitbot', marked: true };
+    callVerb('set_relay_bot', rwCtx(owner.id), { ...base, continuationBytes: 240 });
+    for (const continuationBytes of [-1, 0.5, '320', Number.MAX_SAFE_INTEGER + 1]) {
+      expect(() =>
+        callVerb('set_relay_bot', rwCtx(owner.id), { ...base, continuationBytes }),
+      ).toThrow(/invalid continuationBytes/);
+    }
+    expect(
+      getRelayBot({ userId: owner.id, networkId: net.id, nick: base.nick })?.continuationBytes,
+    ).toBe(240);
+  });
+
   // #1620: a fixed source label, for a bot whose envelope names no platform.
   it('stores a fixed source, keeps it when a call leaves it out, clears it on empty', async () => {
     const { getRelayBot } = await import('../../db/relayBots.js');

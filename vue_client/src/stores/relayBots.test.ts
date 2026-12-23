@@ -131,14 +131,19 @@ describe('relayBots.unwrap', () => {
 
   it('carries the source through a snapshot and an update, and lists it', () => {
     const relay = useRelayBotsStore();
-    relay.applySnapshot([{ networkId: 1, relayBots: [{ nick: 'a', pattern: '', source: 'WEB' }] }]);
-    relay.applyUpdate(1, 'b', true, '<{nick}> {message}', 'tg');
+    relay.applySnapshot([
+      {
+        networkId: 1,
+        relayBots: [{ nick: 'a', pattern: '', source: 'WEB', continuationBytes: 240 }],
+      },
+    ]);
+    relay.applyUpdate(1, 'b', true, '<{nick}> {message}', 'tg', 200);
     // A server that predates the field sends none.
     relay.applyUpdate(1, 'c', true, '');
     expect(relay.listForNetwork(1)).toEqual([
-      { nick: 'a', pattern: '', source: 'WEB' },
-      { nick: 'b', pattern: '<{nick}> {message}', source: 'tg' },
-      { nick: 'c', pattern: '', source: '' },
+      { nick: 'a', pattern: '', source: 'WEB', continuationBytes: 240 },
+      { nick: 'b', pattern: '<{nick}> {message}', source: 'tg', continuationBytes: 200 },
+      { nick: 'c', pattern: '', source: '', continuationBytes: 0 },
     ]);
   });
 
@@ -197,7 +202,8 @@ describe('relayBots.unwrap', () => {
       const relay = useRelayBotsStore();
       vi.mocked(socketSend).mockClear();
       relay.setRelay(1, 'bridge{m}', false);
-      relay.setRelay(1, 'newbot', true, '', 'tg');
+      relay.setRelay(1, 'newbot', true, { pattern: '', source: 'tg' });
+      relay.setRelay(1, 'bridge{m}', true, { continuationBytes: 200 });
       expect(vi.mocked(socketSend).mock.calls.map((c) => c[0])).toEqual([
         { type: 'set-relay-bot', networkId: 1, nick: 'Bridge[m]', marked: false, pattern: '' },
         {
@@ -207,6 +213,13 @@ describe('relayBots.unwrap', () => {
           marked: true,
           pattern: '',
           source: 'tg',
+        },
+        {
+          type: 'set-relay-bot',
+          networkId: 1,
+          nick: 'Bridge[m]',
+          marked: true,
+          continuationBytes: 200,
         },
       ]);
     });

@@ -467,6 +467,9 @@ ensureColumn('push_subscriptions', 'transport', "TEXT NOT NULL DEFAULT 'webpush'
 // names no platform. Empty is "none", which is what every earlier mark has.
 ensureColumn('user_relay_bots', 'source', "TEXT NOT NULL DEFAULT ''");
 
+// Never infer a speaker for an existing mark until the user opts in.
+ensureColumn('user_relay_bots', 'continuation_bytes', 'INTEGER NOT NULL DEFAULT 0');
+
 // #1335: a second kind of export, chat logs as plain text. `kind` is 'account'
 // (the .lurk archive, which every earlier row is) or 'logs'; a user holds one
 // job of each. `log_scope` is what a logs job covers ('buffer' | 'network' |
