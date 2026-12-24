@@ -12,21 +12,21 @@
     "typecheck": "vue-tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@lucide/vue": "^1.88.0",
-    "@simplewebauthn/browser": "^14.0.0",
-    "pinia": "^4.1.0",
-    "vue": "^3.5.47",
-    "vue-router": "^5.6.1",
+    "@lucide/vue": "^1.94.0",
+    "@simplewebauthn/browser": "^14.2.0",
+    "pinia": "^4.1.1",
+    "vue": "^3.5.48",
+    "vue-router": "^5.7.4",
     "vuedraggable": "^4.1.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
-    "@vitejs/plugin-vue": "^6.1.1",
+    "@vitejs/plugin-vue": "^6.1.2",
     "@vue/test-utils": "^2.6.0",
     "postcss-hover-media-feature": "^1.0.2",
     "typescript": "^6.0.3",
-    "vite": "^8.4.2",
+    "vite": "^8.4.5",
     "vite-plugin-mkcert": "^2.1.0",
-    "vue-tsc": "^3.4.1"
+    "vue-tsc": "^3.4.4"
   }
 }
