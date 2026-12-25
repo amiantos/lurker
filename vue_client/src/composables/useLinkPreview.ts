@@ -141,7 +141,8 @@ let reaskTimer: ReturnType<typeof setTimeout> | null = null;
 
 /**
  * Floor on the gap between re-asks, doubling per consecutive failure up to the ceiling. The
- * delay itself is the server's `expiresAt`; the floor only binds on the ~15s transient answer.
+ * delay itself is the server's `expiresAt`; the floor binds only on the ~15s transient answer
+ * and on a request that got no answer.
  */
 const REASK_FLOOR_MS = 15_000;
 const REASK_CEILING_MS = 5 * 60_000;

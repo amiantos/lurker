@@ -26,7 +26,7 @@ function bool(body: unknown, key: string): boolean | undefined {
   return typeof v === 'boolean' ? v : undefined;
 }
 
-// Accepts an array or a comma-separated string, as default_channel does.
+// Accepts an array, or the comma-separated string default_channel takes.
 // Undefined means not given, so a PATCH leaves the stored list alone.
 function parseChannels(raw: unknown): string[] | undefined {
   if (!Array.isArray(raw) && typeof raw !== 'string') return undefined;

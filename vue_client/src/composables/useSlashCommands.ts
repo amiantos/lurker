@@ -354,8 +354,9 @@ export function useSlashCommands(host: SlashCommandHost) {
   }
 
   // The last line of speech the message list shows, as MessageList renderRows has
-  // it: ordered by time (#1290), skipping lines above the /clear marker or hidden
-  // by an ignore rule. A hard hide added there belongs here.
+  // it: ordered by time, not id (a line fetched later holds a newer id, #1290),
+  // skipping lines above the /clear marker or hidden by an ignore rule. A hard
+  // hide added there belongs here.
   function lastShownLine(
     networkId: number,
     target: string,

@@ -28,7 +28,7 @@ import { type ForeignKeyListRow, ensureColumn, columnExists, tableExists } from 
 import { schemaVersion } from './02-versions-1-11.js';
 
 // v18 (#695): the six per-buffer view-state tables rebuild onto (user_id, buffer_id).
-// Shape-gated, so a kill before the version bump re-runs as a no-op. Immediate:
+// Shape-gated, so a kill between the rebuild and the version bump re-runs as a no-op. Immediate:
 // Litestream can stale a deferred BEGIN's snapshot (#603).
 if (schemaVersion < 18 && columnExists('buffer_reads', 'target')) {
   mintSentinelBuffers(db);
@@ -508,7 +508,8 @@ if (schemaVersion < 31) {
 // `buffers.unread_replies`. SQLite refuses to drop a column a trigger names, so
 // the unread triggers go first; ensureUnreadTriggersCurrent recreates them.
 // Gated on what the database holds, not the version: a 2.8 build run after a
-// rollback recreates the table and column without lowering the version.
+// rollback recreates the table and column, and can save the setting, without
+// lowering the version.
 {
   const staleFollows = tableExists('thread_follows');
   const staleTally = columnExists('buffers', 'unread_replies');

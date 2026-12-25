@@ -606,8 +606,9 @@ function toggleMembers() {
   nicklistCollapse.setCollapsed(networkId, target, !!showMembers.value);
 }
 
-// Stray clicks anywhere in the chat frame focus the message input, except
-// while text is selected: focusing would clear the selection.
+// Stray clicks in the chat frame focus the message input, except on
+// interactive elements and modals, or while text is selected: focusing would
+// clear the selection.
 function onChatClick(e: MouseEvent) {
   if (
     (e.target as Element).closest(

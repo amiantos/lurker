@@ -8,6 +8,8 @@ import { findUserById, touchUserLastSeen } from '../db/users.js';
 
 // Auth for the MCP endpoint: an API token (scoped, in req.apiToken) or an OAuth
 // access token (#891), which has session access and so counts as read-write.
+// MCP clients find the OAuth server after this endpoint's 401; refusing the
+// token they return with would loop them through approval.
 // Touches users.last_seen_at: the hosted control plane judges idleness from it.
 export function requireApiAuth(req: Request, res: Response, next: NextFunction): void {
   const header = req.headers.authorization || '';

@@ -184,8 +184,8 @@
                   Import
                 </button>
                 <span v-if="!form.tls" class="cert-note">TLS only.</span>
-                <!-- `multiple`: irssi and ergo's openssl instructions produce the
-                     key in a separate file. -->
+                <!-- `multiple`: irssi documents, and ergo's openssl instructions
+                     produce, a key in a separate file. -->
                 <input
                   ref="certFile"
                   type="file"
@@ -443,8 +443,9 @@ function proxyPatch(): Record<string, unknown> {
   return next;
 }
 
-// CertFP (#459): these actions write straight to the server instead of waiting
-// for Save, since the fingerprint to register exists only once the pair is stored.
+// CertFP (#459): on an existing network these actions write straight to the server
+// instead of waiting for Save, since the fingerprint to register exists only once
+// the pair is stored. In the add flow they ride on the create request.
 const cert = ref<ClientCertInfo | null>((netRaw?.client_cert as ClientCertInfo | null) ?? null);
 const certBusy = ref(false);
 const certError = ref('');

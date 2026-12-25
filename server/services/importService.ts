@@ -841,7 +841,8 @@ export async function importFromZipFile(
     }
     // Avatar set tiles (#607) go back through the service, which re-judges
     // every image like an upload. Bounded like one too: only sets data.json
-    // names, the tile limit per set, one image per entry, one upload in total.
+    // names, the tile limit per set, each entry no larger than one image, and
+    // the total no larger than one upload may unpack to.
     const avatarTiles = new Map<number, Array<{ name: string; data: Buffer }>>();
     const archivedSets = new Set(
       ((data.avatar_sets ?? []) as Array<Record<string, unknown>>)

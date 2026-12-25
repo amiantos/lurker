@@ -66,7 +66,7 @@ export function foldTargetFor(networkId: number | null, raw: string): string {
 
 /** Server/system rows are minted explicitly, never inferred. A `=nick` DCC chat
  *  must not class as 'dm': the kind-keyed queries behind MONITOR and bouncer
- *  playback would send a non-IRC target upstream. */
+ *  playback would pick up a non-IRC target, and MONITOR would send it upstream. */
 export function kindForTarget(target: string): BufferKind {
   if (isChannelTarget(target)) return 'channel';
   return isDccChatTarget(target) ? 'dcc' : 'dm';
@@ -433,9 +433,10 @@ export function setChannelKey(
   setKeyStmt.run(encryptSecret(key), userId, networkId, foldTargetFor(networkId, target));
 }
 
-/** Config-time seed (default_channels): the row carries autojoin and key but
+/** Config-time seed (default_channels): a new row carries autojoin and key but
  *  stays 'closed' with NULL closed_at until its first join echo, so a
- *  never-joined channel stays out of the sidebar. */
+ *  never-joined channel stays out of the sidebar. An existing row only gains
+ *  autojoin and, when passed, the key; its state is untouched. */
 export const seedAutojoinChannel = db.transaction(
   (userId: number, networkId: number, target: string, key?: string | null): void => {
     const folded = foldTargetFor(networkId, target);

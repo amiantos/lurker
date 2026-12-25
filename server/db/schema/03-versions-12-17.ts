@@ -24,7 +24,7 @@ import { schemaVersion } from './02-versions-1-11.js';
 
 // Fold the per-channel `muted` flag into the ignore engine (#359), after the
 // ignored_masks rebuild in the previous step. Gated on the column, which the v18
-// satellite rebuild drops; a failure retries next boot.
+// satellite rebuild drops, so this must run before it; a failure retries next boot.
 try {
   if (columnExists('channel_notify_settings', 'muted')) foldMutedIntoIgnoreRules(db);
 } catch (err) {
@@ -360,7 +360,7 @@ export const EARLY_PRUNE_TYPES_SQL = [...EARLY_PRUNE_TYPES]
   .join(', ');
 
 /**
- * Rebuilds the index when EARLY_PRUNE_TYPES changes: against a stale predicate
+ * Builds the index, and rebuilds it when EARLY_PRUNE_TYPES changes: against a stale predicate
  * the INDEXED BY statements in db/retention.ts fail to prepare at module load.
  */
 export function ensureNoiseIndexCurrent(): void {

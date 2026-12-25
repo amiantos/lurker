@@ -1145,7 +1145,7 @@ function onKeydown(e: KeyboardEvent): void {
     }
   }
   // The emoji strip. `:shortcode` is an explicit prefix, so Enter confirms (#221).
-  // Left/Right cannot move the caret while the strip is up.
+  // Bare Left/Right cannot move the caret while the strip is up.
   if (overlay.emojiOpen && hasEmojiCandidates()) {
     if (e.key === 'Escape') {
       e.preventDefault();
@@ -1200,8 +1200,8 @@ function onKeydown(e: KeyboardEvent): void {
       return;
     }
   }
-  // Escape drops a pending reply (#993) only when no picker is open: the pickers
-  // close from their own document listeners, which run after this one.
+  // Escape drops a pending reply (#993) only when no picker will take it: the
+  // pickers close from their own document listeners, which run after this one.
   if (
     e.key === 'Escape' &&
     !e.shiftKey &&

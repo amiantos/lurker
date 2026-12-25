@@ -68,7 +68,8 @@ router.get('/latest', (req: Request, res: Response, next: NextFunction) => {
   }
 });
 
-// One build per user at a time: a second request returns the in-flight job.
+// One build of each kind per user at a time: a second request returns the
+// in-flight job.
 // Paused accounts may export too.
 router.post('/', (req: Request, res: Response, next: NextFunction) => {
   try {

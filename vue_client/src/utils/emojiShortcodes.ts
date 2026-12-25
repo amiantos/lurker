@@ -105,7 +105,7 @@ export function emojiGlyph(name: string): string | null {
 }
 
 // A whole `:shortcode:` (closing colon optional) becomes its glyph; anything
-// else is sent as typed.
+// else, an unknown shortcode included, is sent as typed.
 export function reactionFromInput(raw: string): string {
   const text = raw.trim();
   const m = text.match(/^:([\w+-]+):?$/);

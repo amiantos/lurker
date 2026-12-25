@@ -33,7 +33,8 @@ function findMuteRule(
   scopeMatches: (e: IgnoreEntry) => boolean,
   levelsMatch: (levels: string[]) => boolean = isMuteOnlyLevels,
 ): IgnoreEntryWithNetwork | null {
-  // A lapsed timed rule is skipped: the server sweeps it within a minute.
+  // A lapsed timed rule is skipped: the menus no longer show it, and until the
+  // server sweeps it (within a minute) a tap would find it and do nothing.
   const now = Date.now();
   const ok = (e: IgnoreEntry) =>
     !e.mask &&

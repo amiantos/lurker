@@ -117,7 +117,8 @@ export function quoteBlocks(segments: RenderSegment[]): QuoteBlock[] | null {
 }
 
 // Reads across segments, since a formatting change can fall between the two characters. The mark
-// alone counts: MessageBody hides a quoted link's address when its picture is shown.
+// alone counts: MessageBody hides a quoted link's address when its picture is shown, and trims
+// the space with it.
 function opensQuote(line: RenderSegment[]): boolean {
   let head = '';
   for (const seg of line) {

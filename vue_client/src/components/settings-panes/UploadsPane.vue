@@ -155,6 +155,8 @@ function driverFor(id: string): UploaderDriver | undefined {
 // already owns (a migrated `hoarder` row is editable but not creatable).
 const addableDrivers = computed(() => drivers.value.filter((d) => d.creatable));
 
+// Resolved here so the template never hands the form an undefined driver, which
+// would throw on `.configSchema`.
 const editingDriver = computed(() => (editing.value ? driverFor(editing.value.driver) : undefined));
 
 async function refresh() {

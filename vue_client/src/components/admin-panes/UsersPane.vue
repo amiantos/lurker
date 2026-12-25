@@ -323,8 +323,8 @@ async function onIssueRecovery(user: AdminUser) {
   try {
     const recovery = await adminStore.createRecoveryLink(user.id);
     freshRecovery.value = { userId: user.id, url: recovery.url, copied: false, copyFailed: false };
-    // reportFailure is false: Safari revokes transient user activation across the await,
-    // so writeText rejects with NotAllowedError though the clipboard works.
+    // reportFailure is false: Safari may revoke transient user activation across the await,
+    // so writeText can reject with NotAllowedError though the clipboard works.
     await onCopyRecovery(recovery.url, false);
   } catch (e: any) {
     adminError.value = e.message || 'failed to issue recovery link';

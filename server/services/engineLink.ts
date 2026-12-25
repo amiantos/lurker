@@ -3,6 +3,8 @@
 
 // The app's one link to the IRC engine (server/engine.ts), enabled by
 // LURKER_ENGINE_URL. One TCP link per process carries every connection's frames.
+// It heartbeats so a half-open link (an expired NAT entry) is noticed in
+// seconds, before the IRC ping timeout misreads the silence as a disconnect.
 
 import net from 'node:net';
 import { EventEmitter } from 'node:events';
@@ -19,7 +21,8 @@ import { APP_VERSION } from '../utils/userAgent.js';
 
 // Generation for the engine's newest-wins rule: start time in ms (the unit
 // every app version has sent, so a rollback still orders), pid as a fractional
-// tiebreak. The engine reads an equal generation as the same process.
+// tiebreak. The engine reads an equal generation as the same process, so two
+// processes must not share one, as two started in the same millisecond would.
 const PROCESS_GENERATION = Date.now() + (process.pid % 1000) / 1000;
 
 // `<instance>:<userId>:<networkId>`. Rowids collide across Lurker databases

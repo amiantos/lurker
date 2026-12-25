@@ -2005,8 +2005,9 @@ function ensureViewportFilled() {
 let pendingHistoryTimer: ReturnType<typeof setTimeout> | null = null;
 
 // Last seen clientHeight. A resize can fire a scroll event before the
-// ResizeObserver callback; onScroll skips its stick-to-bottom math when the
-// height changed, and the resize handler snaps instead.
+// ResizeObserver callback, and the new height against the old scrollTop reads
+// as scrolled up. onScroll skips its stick-to-bottom math when the height
+// changed, and the resize handler snaps instead.
 let lastClientHeight = 0;
 
 function onScroll() {
@@ -2044,7 +2045,7 @@ function reachUp() {
   setStuckToBottom(false);
 }
 
-// The same for a finger pulling down. No other touch: in a list too short to
+// The same for a finger pulling down on a full tail. No other touch: in a list too short to
 // scroll, no scroll would put the reader back at the tail.
 let touchFromY: number | null = null;
 function onTouchStart(e: TouchEvent) {
@@ -2296,7 +2297,7 @@ watch(
     const lastChanged = prevLen > 0 && newLastId !== oldLastId;
     // A cap-evicting append shifts both ends but keeps the old tail; a re-snapshot
     // replaces it. Ephemeral rows have no id, so growth that is not a prepend, or a
-    // same-length change whose old tail was id-less, also counts as an append.
+    // tail change without shrinkage whose old tail was id-less, also counts as an append.
     const oldTailPresent = oldLastId != null && stored.value.some((m) => m.id === oldLastId);
     const appended =
       (lastChanged && oldTailPresent) ||
@@ -2327,8 +2328,8 @@ watch(
       // shell already held.
       judgeUnread();
       ensureViewportFilled();
-      // A newer page that left the list short of a screen gave way to this one,
-      // and there is no scroll to ask for it again.
+      // A newer page that left the list short of a screen gave way to this one (one
+      // page is asked for at a time), and there is no scroll to ask for it again.
       if (buffer.value?.detached && el.scrollHeight <= el.clientHeight) maybeRequestNewer();
       return;
     }
@@ -2465,7 +2466,8 @@ watch(
 );
 
 // immediate: on mobile the list is v-if'd out until a buffer is tapped, so
-// activeKey is already set at mount.
+// activeKey is already set at mount. The first nextTick resolves after the
+// initial render, so scroller.value is set when scrollToBottom runs.
 watch(
   () => networks.activeKey,
   async () => {

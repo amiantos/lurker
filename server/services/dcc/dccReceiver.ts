@@ -155,6 +155,7 @@ export class DccReceiver {
       }
       finish();
     } else if (this.out) {
+      // The file is flushed and closed before onDone, so the bytes are durable.
       this.out.end(finish);
     } else {
       finish();

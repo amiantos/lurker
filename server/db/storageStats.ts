@@ -80,8 +80,8 @@ export async function collectStorageAttribution(): Promise<StorageAttribution> {
   };
 }
 
-/** Freelist bytes: pages freed by retention deletes, reused by new writes. No
- *  VACUUM runs online. */
+/** Freelist bytes: freed pages (retention's deletes land here) that new writes
+ *  reuse before the file grows. No VACUUM runs online. */
 export function reclaimableBytes(): number {
   const pageSize = db.pragma('page_size', { simple: true }) as number;
   const freelist = db.pragma('freelist_count', { simple: true }) as number;

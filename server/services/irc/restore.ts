@@ -41,8 +41,8 @@ export const DETACHED_LOG =
   'Detached — the engine is keeping this connection open for the next start';
 
 // Identity of a registration line: command and params, less the target. Tags are
-// per-delivery, and the target is the current nick, so a re-sent ISUPPORT would
-// look new after a /nick.
+// per-delivery, and the target is the current nick: kept, a re-sent ISUPPORT
+// would look new after a /nick.
 export function burstPayload(line: string): string {
   const afterSpace = (s: string) => {
     const sp = s.indexOf(' ');

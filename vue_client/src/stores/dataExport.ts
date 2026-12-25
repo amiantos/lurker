@@ -49,7 +49,8 @@ export const useDataExportStore = defineStore('dataExport', {
     applyLogs(job: ClientExportJob | null) {
       if (supersedes(job, this.logJob)) this.logJob = job;
     },
-    // Re-asks about a job that was in flight when the socket dropped: its final frame was missed.
+    // Re-asks about a job held as in flight when the socket dropped: its final
+    // frame, or the restart that ended it, may have been missed.
     async resync() {
       const slots = [
         { held: this.job, url: '/api/exports/latest', apply: this.apply },

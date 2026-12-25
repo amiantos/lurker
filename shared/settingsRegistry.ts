@@ -514,8 +514,9 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
   {
     key: 'look.message.layout',
     label: 'Message layout',
-    // Absent from CATEGORIES, like `avatars`: the Appearance pane draws both
-    // keys as one picker. /set still reaches them (COMMAND_CATEGORY_HOME).
+    // `layout` is absent from CATEGORIES, as `avatars` is: the Appearance pane
+    // draws this key and look.message.avatars as one picker. /set still reaches
+    // both (COMMAND_CATEGORY_HOME).
     category: 'layout',
     group: 'message-layout',
     type: 'enum',

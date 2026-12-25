@@ -64,6 +64,7 @@ function publicOrigin(env: NodeJS.ProcessEnv): string | null {
     } catch {
       continue;
     }
+    // appleAccepts() takes only https: and mailto:, so an http origin is skipped.
     if (appleAccepts(origin)) return origin;
   }
   return null;

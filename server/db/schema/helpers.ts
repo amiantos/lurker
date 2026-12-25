@@ -51,7 +51,7 @@ export const INDEX_BUILD_WARN_ROWS = 250_000;
 /**
  * `CREATE INDEX IF NOT EXISTS` keys on the name alone, so an index whose DDL
  * changed is rebuilt by comparing the live DDL in sqlite_master with `ddl`.
- * Warns for an absent index too: that is what the boot after a kill mid-rebuild sees.
+ * On a big table it warns for an absent index too: the boot after a kill mid-rebuild sees one.
  */
 export function ensureIndexCurrent(name: string, ddl: string, why: string): void {
   const normalize = (sql: string) =>

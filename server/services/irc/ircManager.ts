@@ -325,7 +325,8 @@ class IrcManager extends EventEmitter {
 
   // Engine mode: sockets the engine holds that no connection here speaks for. A
   // held socket outranks the autoconnect flag, so it is adopted when policy allows
-  // and closed otherwise: a paused account must not stay on IRC.
+  // and the user did not disconnect it (#1588), and closed otherwise: a paused
+  // account must not stay on IRC.
   reconcileEngine(): void {
     const link = EngineLink.shared();
     if (link.state !== 'ready') return;
@@ -1344,6 +1345,7 @@ class IrcManager extends EventEmitter {
   // Call after setUserRestrictions so a retry timer firing mid-teardown meets
   // the closed gate. Narrowing drops live connections the new host list refuses
   // at once: waiting for a reconnect would let a limited account keep chatting.
+  // They quit with the default message, so no channel is told of the policy.
   // Widening starts the networks the old list refused and the new one allows,
   // which have no connection; one the user disconnected stays down.
   restrictUser(

@@ -41,7 +41,8 @@ export async function readDropper(
   const url = publicDropperUrl(cfg, key);
   // HEAD first, GET only for an object the HEAD found: the CDN caches a GET's 404
   // (and tells clients to, for 4 h), so a cold probe would poison the URL the
-  // store then mints. A HEAD's 404 is not cached. For the same reason a non-404
+  // store then mints. Its cache key ignores the query string, so a varied query
+  // does not avoid that. A HEAD's 404 is not cached. For the same reason a non-404
   // failure is an error, not a cue to try the GET.
   // One deadline for both requests, so a slow edge cannot hold a `mediaPool` slot
   // for twice the 30 s its sizing assumes.

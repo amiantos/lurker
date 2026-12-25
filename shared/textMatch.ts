@@ -26,7 +26,7 @@ export function globToRegexSource(pattern: string): string {
   return out;
 }
 
-// Unicode letters and numbers, not ASCII-only `\w`, which treats `ł` as a
+// Unicode letters, numbers and underscore, not ASCII-only `\w`, which treats `ł` as a
 // boundary. The prefix is a consuming negated class because Safari < 16.4 lacks
 // lookbehind.
 const WORD_CHAR = '[\\p{L}\\p{N}_]';
@@ -63,6 +63,7 @@ export function buildTextTest(
   }
 }
 
+// Shared /g regex: safe only with .replace(), which resets lastIndex on each call.
 const URL_RE = createUrlRegex();
 
 // URLs become a space, not nothing, so the words on either side cannot fuse.

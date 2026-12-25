@@ -21,7 +21,8 @@ declare module 'irc-framework' {
      *  case-sensitively, so it must be spelled exactly. */
     sasl_mechanism?: 'PLAIN' | 'EXTERNAL';
     /** TLS client certificate (CertFP, #459). Only the net transport forwards
-     *  it; the engine transport cannot carry it. */
+     *  it; the engine transport cannot carry it, so ircConnection refuses an
+     *  engine dial with one attached rather than presenting nothing. */
     client_certificate?: { certificate: string; private_key: string };
     auto_reconnect?: boolean;
     auto_reconnect_max_retries?: number;

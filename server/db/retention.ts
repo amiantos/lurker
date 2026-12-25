@@ -200,7 +200,8 @@ export function deleteRetentionBatch(
     if (below >= limit) return { deleted: below, done: false, full: true };
     visit.belowCeilingDone = true;
     // A short delete returns so one call costs one statement. An empty one goes
-    // on into the band, or every tick would repeat a statement that deletes nothing.
+    // on into the band, or a tick whose budget the probes had spent would repeat
+    // a statement that deletes nothing, every tick.
     if (below > 0) return { deleted: below, done: false, full: false };
   }
   // `limit` rows down from the walk, or the ceiling when fewer are left.

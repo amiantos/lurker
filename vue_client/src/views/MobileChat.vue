@@ -203,8 +203,8 @@
       v-if="profileEditor.networkId.value != null"
       :network-id="profileEditor.networkId.value"
     />
-    <!-- Last, so it lands on top of the profile modal: AppModal's z-index is
-         fixed and DOM order breaks the tie. -->
+    <!-- After the profile modal, so it lands on top of it: AppModal's z-index
+         is fixed and DOM order breaks the tie. -->
     <NickNoteModal
       v-if="nickNotes.editor.open && nickNotes.editor.networkId != null"
       :nick="nickNotes.editor.nick"

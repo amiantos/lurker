@@ -5,8 +5,9 @@ import { useFavoritesStore } from '../stores/favorites.js';
 import { useCategoriesStore } from '../stores/categories.js';
 import type { FavoritesOrder } from './bufferOrder.js';
 
-// The sections above the networks in the sidebar (#1531), and the keys of their rows, which the
-// network groups leave out. Shared by keyboard nav and the quick switcher.
+// The sections above the networks in the sidebar: FRIENDS, FAVORITES, then the custom categories
+// (#1531), and the keys of their rows, which the network groups leave out. Shared by keyboard nav
+// and the quick switcher.
 export function sidebarSectionOrder(): FavoritesOrder {
   const favorites = useFavoritesStore().orderInjection;
   const categories = useCategoriesStore();

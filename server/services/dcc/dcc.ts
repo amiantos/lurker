@@ -235,7 +235,7 @@ function parseDccSend(rest: string, secure: boolean): DccParse {
 }
 
 // Builders return the CTCP body after `DCC`; the caller frames it.
-// An active CHAT offer is exactly five tokens: HexChat reads a sixth on a
+// An active CHAT offer is exactly five tokens, `DCC` included: HexChat reads a sixth on a
 // non-zero port as the third leg of a passive handshake and answers malformed.
 // The protocol token is lowercase `chat`, as most clients and znc's bouncedcc send.
 
@@ -253,9 +253,10 @@ export function encodeDccAddress(host: string): string | null {
   return String(n);
 }
 
-/** A file's name in an outgoing offer (#1086): spaces become `_` because not
- *  every receiver reads a quoted name (Quassel, znc's bouncedcc, irssi, halloy);
- *  WeeChat and KVIrc do the same. No `"` either, for receivers that do quote. */
+/** A file's name in an outgoing offer (#1086): whitespace becomes `_` because
+ *  Quassel and znc's bouncedcc split a quoted name on spaces, and irssi and
+ *  halloy answer a passive offer with the name unquoted; WeeChat and KVIrc do
+ *  the same. No `"` either, for receivers that do quote. */
 export function dccWireFilename(name: string): string {
   return sanitizeDccFilename(name).replace(/"/g, "'").replace(/\s/g, '_');
 }

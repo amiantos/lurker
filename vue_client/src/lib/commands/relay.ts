@@ -36,8 +36,8 @@ function unquote(s: string): string {
   return s;
 }
 
-// null when `s` does not open with `-source`; `error` when its label is
-// missing or unusable.
+// null when `s` does not open with `-source` or `--source`; `error` when its
+// label is missing or unusable.
 type SourceOpt = { source: string; rest: string } | { error: string };
 
 function peelSource(s: string): SourceOpt | null {

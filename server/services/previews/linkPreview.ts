@@ -17,7 +17,7 @@ import {
 import { mintProxyToken, mintPosterToken } from '../media/mediaProxyToken.js';
 import { isEmbeddableOrigin } from './linkEmbed.js';
 import { decoderResolve, type DecoderMeta, type DecoderPoster } from './previewClient.js';
-// From publicUrl.js rather than the index, to avoid an import cycle.
+// From publicUrl.js for a historical import cycle; the index no longer imports this file.
 import { publicByteUrl } from '../previewCache/publicUrl.js';
 import { store, cacheEnabled, posterCacheKey, isPosterKey } from '../previewCache/index.js';
 
@@ -65,7 +65,8 @@ function unavailable(url: string, ttlMs: number = FAIL_TTL_MS): PreviewRecord {
 
 /**
  * TTL for an `unavailable` that says nothing about the URL. `expiresAt` is all a client has
- * for deciding when to re-ask, so a transient answer must not carry FAIL_TTL_MS.
+ * for deciding when to re-ask, so a transient answer must not carry FAIL_TTL_MS. Short rather
+ * than zero, so a saturated instance is not re-asked in a tight loop.
  */
 const TRANSIENT_TTL_MS = 15_000;
 

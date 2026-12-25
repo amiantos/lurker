@@ -48,7 +48,8 @@ export function isNoiseType(type: string): boolean {
 /**
  * The row types retention ages out early. `kick` / `topic` / `invite` are too rare to be worth pruning.
  * idx_messages_noise_time and the noise-sweep statements generate their type lists from it;
- * ensureNoiseIndexCurrent rebuilds the index at boot when the set changes.
+ * ensureNoiseIndexCurrent rebuilds the index at boot when the set changes,
+ * because the statements' INDEXED BY would otherwise fail against a stale index.
  */
 export const EARLY_PRUNE_TYPES: ReadonlySet<string> = new Set([
   ...NOISE_TYPES,

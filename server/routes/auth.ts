@@ -127,7 +127,7 @@ router.get('/setup-status', (_req: Request, res: Response) => {
 
 // /setup/options creates the admin before the passkey ceremony, so an unfinished one leaves a
 // lone admin with no credential; the next setup attempt deletes it, unless a setup ceremony is
-// live, or a second /setup/options would delete the operator's user mid-ceremony. Exempt: a
+// live: a second /setup/options would otherwise delete the operator's user mid-ceremony. Exempt: a
 // live recovery link (the delete would cascade it), and hosted cells (CP sign-in).
 function strandedAdmin(): { id: number } | null {
   if (isNodeMode()) return null;

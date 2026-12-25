@@ -59,7 +59,8 @@ const ignores = useIgnoresStore();
 let scopedSnapshot: typeof store.$state | null = null;
 
 // The server drops senders ignored at insert time; this also hides anyone
-// ignored since, and restores rows on /unignore without a re-query.
+// ignored since, and restores rows on /unignore without a re-query. Matched on
+// the whole message, so level-, channel- and pattern-scoped rules apply too.
 const visibleResults = computed(() =>
   store.results.filter((m) => !ignores.isMessageHidden(m.networkId, m)),
 );

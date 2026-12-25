@@ -111,7 +111,7 @@ const support = computed(() => {
 });
 const canReact = computed(() => support.value.react);
 
-// Choosing a value already given takes it back, which a network may deny even
+// Choosing a value the user already gave takes it back, which a network may deny even
 // where it accepts new ones (+draft/unreact, #1101).
 function works(value: string): boolean {
   return reactions.canToggle(picker.value.messageId ?? NaN, value, picker.value.networkId);

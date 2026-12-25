@@ -293,7 +293,8 @@ export function mintOrphanBuffersFromSatellites(db: Database, tables: readonly s
  *
  * The old binary-collated PKs let `#Chan` and `#chan` coexist, so each table
  * merges case twins. Where the winner's other columns are needed, the SELECT
- * relies on SQLite taking bare columns from the min/max row.
+ * relies on SQLite taking bare columns from the min/max row, which holds
+ * only when that MIN or MAX is the query's single aggregate.
  *
  * Rows that still resolve to no buffer are dropped and counted in a warning.
  */

@@ -1216,7 +1216,8 @@ class BouncerSession implements MonitorHolder, ReplyClient {
   }
 
   // `network` is undefined once deleted. A -notify client hears only what
-  // changed since it was last told; `*` for a deleted one (soju's deleteNetwork).
+  // changed since it was last told; `*` for a deleted one it knew (soju's
+  // deleteNetwork).
   onNetworkChanged(networkId: number, network: Network | undefined): void {
     if (this.closed) return;
     if (network && this.networkId === networkId) this.network = network;

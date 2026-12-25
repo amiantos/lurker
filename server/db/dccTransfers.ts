@@ -203,6 +203,7 @@ export function failInterruptedDccSends(): number {
     .run().changes;
 }
 
+/** User-scoped: a transfer is private to the account that requested it. */
 export function getDccTransfer(userId: number, id: number): DccTransferRow | undefined {
   return db
     .prepare('SELECT * FROM dcc_transfers WHERE user_id = ? AND id = ?')
@@ -399,7 +400,7 @@ export function ackXdccRequests(userId: number, ids: readonly number[]): number[
 }
 
 /** On disconnect: a bot forgets a request when the client leaves, so each pack
- *  that was out waits again. Returns the rows it moved. */
+ *  still `requested` waits again. Returns the rows it moved. */
 export function requeueXdccRequests(userId: number, networkId: number): number[] {
   return (
     db

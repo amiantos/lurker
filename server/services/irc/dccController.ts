@@ -566,7 +566,8 @@ export class DccController {
   }
 
   // A stored DCC status line in the peer's DM (#1085). Never throws: it runs
-  // from socket and file callbacks, and a receive can outlive its network.
+  // from socket and file callbacks, and a receive can outlive its network; a
+  // throw there would take the process down.
   private dccLine(nick: string, text: string): void {
     try {
       this.conn.publish({ type: 'dcc', target: nick, nick, text });
@@ -1184,8 +1185,8 @@ export class DccController {
       },
       onError: (err, received) => {
         this.dccReceivers.delete(transferId);
-        // A reconnect under a queued pack (#1085) is an interruption, which
-        // requeues it, not a cancel.
+        // The connection was ended from this side under a queued pack (#1085):
+        // an interruption, which requeues it, not the user's cancel.
         if (
           this.xdccInterrupted &&
           getDccTransfer(this.conn.network.user_id, transferId)?.pack != null
@@ -1549,6 +1550,7 @@ export class DccController {
   // Matched by port, as irssi does (dcc-resume.c:103); a passive offer by
   // token, since irssi, HexChat and KVIrc send port 0 and WeeChat its own
   // (irc-server.c:6364-6378). Never by name: clients escape or convert spaces.
+  // Not once the peer is connecting, when there is nothing left to resume.
   private dccSendOfferForResume(nick: string, r: DccResume): DccSendOffer | undefined {
     for (const o of this.dccSendOffers.values()) {
       if (!this.sameDccPeer(o.nick, nick) || o.dial) continue;
@@ -2457,8 +2459,9 @@ export class DccController {
   }
 
   // For a deliberate disconnect, not the auto-reconnect ladder. Established
-  // chats need no IRC and survive, as irssi's do. Pending offers, inbound and
-  // passive, are reachable only through this connection, so they end here.
+  // chats need no IRC and survive, as irssi's do. Pending inbound offers and
+  // outgoing passive offers are reachable only through this connection, so
+  // they end here.
   endDccChatHandshakes(): void {
     const dropped = this.pendingDccChatOffers();
     for (const key of this.pendingInboundChats.keys()) this.clearPendingInboundChat(key);

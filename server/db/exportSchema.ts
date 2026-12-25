@@ -110,8 +110,8 @@ export const EXPORT_TABLES = Object.freeze({
       'proxy_port',
       'proxy_username',
       'proxy_password',
-      // Exported so registry folds don't churn and case-twins don't merge on the
-      // first reconnect after a restore (#707).
+      // casemapping is exported so registry folds don't churn and case-twins
+      // don't merge on the first reconnect after a restore (#707).
       'casemapping',
       'user_modes',
       'flood_protection',

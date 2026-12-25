@@ -395,8 +395,8 @@ export class IrcConnection {
   // and cleared by the same microtask as lineArrivedAt; null outside a line's
   // handlers.
   replyOwner: ReplyOwner | null;
-  // Who answers the CTCP request being handled (#932); null for any other
-  // line. Set in the raw listener before any bouncer client's relay reads it;
+  // Who answers the CTCP request being handled, when it is of a type Lurker
+  // can answer (#932); null for any other line. Set in the raw listener before any bouncer client's relay reads it;
   // cleared with replyOwner.
   ctcpAnswerer: CtcpAnswerer | null;
   // The line is a CTCP request from an ignored sender (#430) of a type Lurker
@@ -505,6 +505,8 @@ export class IrcConnection {
   // clients that attach mid-session, so they get the real ISUPPORT tokens.
   registrationLines: string[];
   // Reconnect policy is ours; irc-framework's auto_reconnect is off.
+  // reconnectTimer: cleared on connect, dispose and an intentional stop, so a
+  //   socket the caller tore down is never reopened.
   // reconnectAttempt: backoff counter, reset on 'registered'.
   // intentionalDisconnect: the user or system asked, so 'close' must not
   //   reconnect.
@@ -920,7 +922,8 @@ export class IrcConnection {
       } catch (e) {
         console.warn('[ignore/highlight] match-on-insert failed:', (e as Error)?.message || e);
       }
-      // Row and catch-up mark are written together (#1068, db/engineMarks.ts).
+      // Row and catch-up mark are written together (#1068, db/engineMarks.ts)
+      // when the line came numbered from an engine that names its socket.
       // Null: a predecessor already stored this seq, so nothing is written or sent.
       const inserted = this.storeUnderCatchUpMark(() =>
         insertMessage({
@@ -1027,7 +1030,8 @@ export class IrcConnection {
       return;
     }
     // 'socket close' and 'close' both set 'disconnected'; only a real
-    // transition is logged (#355).
+    // transition is logged (#355). The state publish stays unconditional, which
+    // keeps a late-attaching client in sync.
     if (changed) this.logState(state, extra);
   }
 
@@ -1072,8 +1076,8 @@ export class IrcConnection {
 
   bind(): void {
     const c = this.client;
-    // Handlers are skipped once disposed (#936): a late line would write rows a
-    // deletion already removed, and a throw from a socket event exits the process.
+    // Handlers are skipped once disposed (#936): a late line would write against rows
+    // a deletion already removed, and a throw from a socket event exits the process.
     // 'socket close' and 'close' are exempt: they release the identd entry and restore slot.
     // Not a raw middleware: irc-framework's would catch every handler's exception.
     const on = (event: string, listener: (payload: never) => void): void => {
@@ -1138,8 +1142,9 @@ export class IrcConnection {
     on('tagmsg', (event) => this.onTagmsg(event));
   }
 
-  // Every numeric goes to the server buffer unless denied (isServerBufferDeniedNumeric);
-  // 'raw' fires for each wire line whether or not irc-framework models it (#342).
+  // A numeric goes to the server buffer unless denied (isServerBufferDeniedNumeric)
+  // or withheld below by who asked for it. 'raw' fires for each wire line whether
+  // or not irc-framework models it (#342).
   private onRaw(event: { from_server: boolean; line: string }): void {
     if (!event?.from_server || typeof event.line !== 'string') return;
     // Registered before any bouncer client's listener, and irc-framework runs the
@@ -1340,8 +1345,8 @@ export class IrcConnection {
         raw: { command: rawCommand, params: msg?.params ?? [] },
       });
     }
-    // The topic the user asked for (/topic) is said in that channel as a status
-    // line, not history (#1270). The 332/333 a JOIN volunteers is `unasked`.
+    // The topic the user asked for (/topic), for a joined channel, is said there as
+    // a status line, not history (#1270). The 332/333 a JOIN volunteers is `unasked`.
     if (this.replyOwner === 'user') {
       const topicReply = topicReplyLine(rawCommand, msg?.params ?? [], (at) =>
         wallClockStamp(at, effectiveSetting(this.network.user_id, 'system.timezone')),
@@ -1388,9 +1393,10 @@ export class IrcConnection {
     }
     // The 402 or 263 that refused `WHOIS nick nick`: the plain form retried in
     // its place answers (see raw()).
-    // A WHOIS the profile asked for goes to whois_result, not the server buffer;
-    // lines irc-framework has no field for ride it as `other`. Errors still print.
     if (this.lineWhoisFallback) return;
+    // A WHOIS the profile asked for goes to whois_result, not the server buffer;
+    // lines irc-framework has no field for ride it as `other`, unless the server
+    // buffer denies them. Errors still print.
     if (
       this.replyOwner === 'user' &&
       isProfileWhoisTag(this.replies.lineTag) &&
@@ -2029,8 +2035,8 @@ export class IrcConnection {
   }
 
   // Fires only after a probe PING went unanswered, so a stalled event loop
-  // does not trip it (#1074). No publish(): an outage trips this on every
-  // network at once, and each would store a row and fan out.
+  // does not trip it (#1074). No publish(): a server outage trips this on
+  // every network on that server at once, and each would store a row and fan out.
   private onPingTimeout(): void {
     const text = `Ping timeout — ${this.network.host} went silent and didn't answer a PING; reconnecting.`;
     this.logNet(text, 'warn');
@@ -2087,9 +2093,6 @@ export class IrcConnection {
     this.publishUserModes();
   }
 
-  // 'user updated' is CHGHOST or SETNAME. With the chghost cap the server
-  // sends no fake QUIT/rejoin, so a host change is fanned out to each shared
-  // channel as one line, as other clients do (#591).
   // 396 RPL_HOSTHIDDEN / RPL_VISIBLEHOST: a cloak or vhost applied after
   // connect, without CHGHOST. The line budget (#1043) follows the host.
   private onDisplayedHost(event: Record<string, unknown>): void {
@@ -2098,6 +2101,9 @@ export class IrcConnection {
     }
   }
 
+  // 'user updated' is CHGHOST or SETNAME. With the chghost cap the server
+  // sends no fake QUIT/rejoin, so a host change is fanned out to each shared
+  // channel as one line, as other clients do (#591).
   private onUserUpdated(event: Record<string, unknown>): void {
     if (!event || !event.nick) return;
     if (!event.new_hostname && !event.new_ident) return; // SETNAME
@@ -2142,7 +2148,7 @@ export class IrcConnection {
     }
   }
 
-  // account-notify. No channel line: on Atheme networks identifying fires
+  // account-notify. No channel line: on most Atheme networks identifying fires
   // ACCOUNT and CHGHOST back to back, which would be two lines per identify.
   private onAccount(event: Record<string, unknown>): void {
     if (!event || !event.nick) return;
@@ -2420,8 +2426,7 @@ export class IrcConnection {
   }
 
   // Handlers store a history replay's events (replayBatchRef) and need the
-  // batch type, which a TOPIC or INVITE payload does not carry (#1283). REDACTs
-  // read raw inside a batch apply at its end, once their lines are stored.
+  // batch type, which a TOPIC or INVITE payload does not carry (#1283).
   private onBatchStart(info: Record<string, unknown>): void {
     const ref = info?.id as string | undefined;
     if (ref && isHistoryReplayBatch(info?.type as string | undefined)) {
@@ -2429,6 +2434,8 @@ export class IrcConnection {
     }
   }
 
+  // Every batch's end, after irc-framework ran the lines it held: REDACTs read
+  // raw inside the batch apply now that their lines are stored.
   private onBatchEnd(info: Record<string, unknown>): void {
     const ref = info?.id as string | undefined;
     if (!ref) return;
@@ -3281,7 +3288,7 @@ export class IrcConnection {
         account: carry.account,
       });
     }
-    // Members missing from the list left with no PART or QUIT seen (#1246): forget their metadata.
+    // Members missing from the list left unseen (#1246): forget their metadata.
     // Members held but never confirmed get one SYNC of the room.
     let unconfirmed = false;
     for (const lc of prev.keys()) {
@@ -3603,8 +3610,9 @@ export class IrcConnection {
       });
       return;
     }
-    // ERR_CANNOTSENDTOCHAN (404) / ERR_CANNOTSENDTOUSER (531): the optimistic echo
-    // never landed, so the error goes inline in the channel or DM sent to (#283).
+    // ERR_CANNOTSENDTOCHAN (404) / ERR_CANNOTSENDTOUSER (531): the optimistically
+    // echoed message never landed, so the error goes inline in the channel or DM
+    // sent to (#283).
     const sendRejectKind = sendRejectionTargetKind(tag);
     const sendRejectTarget =
       sendRejectKind === 'channel' ? rejectChannel : sendRejectKind === 'nick' ? eventNick : null;
@@ -4028,7 +4036,7 @@ export class IrcConnection {
   }
 
   /** `FAIL RENAME <code> [<old> <new>] :<text>`. Reported in the channel when
-   *  joined (#434), otherwise in the server buffer. */
+   *  joined, as a refused kick is (#434), otherwise in the server buffer. */
   private onRenameFail(params: string[]): void {
     if (!this.replyForUser()) return;
     const code = params[1] ?? '';
@@ -4288,6 +4296,8 @@ export class IrcConnection {
         // The presence seed ran at 001 against pre-refold rows, so the
         // absorbed spelling holds a MONITOR slot for a row that no longer
         // exists. A closed survivor gets no watch. Both trackers refcount.
+        // Per-target maps are left alone: they key by the wire name, which a
+        // refold does not change.
         if (kindForTarget(m.absorbedTarget) === 'dm') {
           this.presence.untrackDmPeer(m.absorbedTarget);
           if (m.survivorOpen) this.presence.trackDmPeer(m.survivorTarget);
@@ -4361,8 +4371,8 @@ export class IrcConnection {
     // Before the announcement: wsHub re-serves the DM's counts on it, and a
     // mute that followed the buffer must be in the compiled set by then.
     this.applyRuleScopeMoves(result.rulesMoved);
-    // A closed DM renames silently: a merged frame would make clients
-    // materialize a sidebar row for a closed conversation.
+    // A closed DM renames silently: clients hold no state for it, and a
+    // merged frame would make them materialize a sidebar row for it.
     if (result.open) this.announceBufferRenamed(result);
     this.publish({
       type: 'nick',
@@ -4425,7 +4435,8 @@ export class IrcConnection {
    *  channel that keeps retrying; a false negative unsubscribes mid-race. */
   private awaitingIdentification(): boolean {
     // sasl_password too: connect() attempts SASL whenever a password is set,
-    // with the nick as authcid. A server may answer SASL with 903 and no 900.
+    // falling back to the nick as authcid. A server may answer SASL with 903
+    // and no 900.
     if (this.network.sasl_account || this.network.sasl_password) return true;
     // CertFP: SASL EXTERNAL leaves sasl_account empty, and NickServ may
     // recognise the fingerprint with no account field (#459).
@@ -4485,8 +4496,8 @@ export class IrcConnection {
   /** Whether `name` is joined or about to be: membership, plus a JOIN whose
    *  echo has not landed, minus a PART whose echo has not landed. For deciding
    *  whether a close owes a PART; a second PART draws a 442 (#967).
-   *  `restoring` is excluded: the replayed self-JOIN PARTs a closed channel
-   *  itself. */
+   *  `restoring` is excluded: the replayed self-JOIN itself PARTs a channel
+   *  whose row is closed or autojoin=0. */
   mayBeJoined(name: string): boolean {
     const folded = foldTargetFor(this.network.id, name);
     if (this.pendingParts.has(folded)) return false;
@@ -4518,8 +4529,8 @@ export class IrcConnection {
     return undefined;
   }
 
-  // Every channels-map write goes through setChannel or deleteChannel, which
-  // invalidate joinedFoldedCache.
+  // setChannel and deleteChannel invalidate joinedFoldedCache along with the
+  // channels-map write.
   private setChannel(key: string, ch: ChannelState): void {
     this.channels.set(key, ch);
     this.joinedFoldedCache = null;
@@ -4929,7 +4940,8 @@ export class IrcConnection {
 
   // Offers to save a password given by hand. Replaces a saved one only if it
   // differs and did not log this socket in (`already`). Never with a client
-  // certificate: a saved password would switch the mechanism to PLAIN.
+  // certificate: a saved password would switch the mechanism to PLAIN. Read
+  // from the row: `this.network` is this connection's copy and may be stale.
   private offerLoginSave(account: string, already: boolean): void {
     const attempt = this.loginAttempt;
     this.loginAttempt = null;
@@ -5333,6 +5345,8 @@ export class IrcConnection {
   private onEnginePhase(phase: EnginePhase, info: EnginePhaseInfo): void {
     switch (phase) {
       case 'dialing':
+        // The engine has said hello by now, so its minor is known, which
+        // connect() could not count on.
         // Ahead of the server's CAP LS, so the cap is in the registration burst
         // and every replay of it. Asked later, it would follow the replayed 001
         // on each re-attach and an attached client would see it lost and found.
@@ -5399,7 +5413,7 @@ export class IrcConnection {
         this.wantChannelRenameCap();
         this.requestUnnegotiatedCaps();
         // The held socket kept its metadata subscriptions, so ergo answers the
-        // replayed SUB with no 774. Ask for everything outright (#607).
+        // SUB the replayed 001 drew with no 774. Ask for everything outright (#607).
         this.metadata.syncMetadataAfterRestore();
         this.restoreQueue = [...this.channels.values()].map((ch) => ch.name);
         // Marked quiet up front: the last process may have left a step in flight,
@@ -5499,7 +5513,8 @@ export class IrcConnection {
   }
 
   // Flagged membersPending while NAMES is unheard, so a client keeping the real
-  // list does not take a partial republish for the truth.
+  // list does not take a partial republish for the truth. The userlist handler
+  // records the NAMES before it publishes, so that one is never flagged.
   private publishNames(ch: ChannelState): void {
     this.publish(this.namesEvent(ch));
   }
@@ -5746,8 +5761,9 @@ export class IrcConnection {
 
   // By msgid, always. In the catch-up window the msgid matches anywhere on the
   // network: a later backlog line can have moved the row (a NICK renames the DM
-  // buffer). Without a msgid, only in the catch-up window, by buffer, kind,
-  // sender and text within a few seconds: outside it that drops real repeats.
+  // buffer). Without a msgid, only in the catch-up window or for a replay, by
+  // buffer, kind, sender and text within a few seconds: on a live line that
+  // drops real repeats.
   private alreadyPersisted(event: IrcEvent, time: string): boolean {
     const target = event.target as string;
     const type = event.type;
@@ -6065,6 +6081,7 @@ export class IrcConnection {
       const waited = state === 'waiting';
       state = 'over';
       if (sent && row) {
+        // The row, then the end of the wait, in that order.
         this.rowsToStore.push(() => {
           try {
             row();
@@ -6333,10 +6350,6 @@ export class IrcConnection {
     return this.multilineLimits() != null;
   }
 
-  // echoActive checks the socket: irc-framework clears cap.enabled only on the
-  // next 'connecting' and write() drops lines on a dead socket, so a send while
-  // disconnected would skip the optimistic publish and never get an echo.
-  //
   // Fills the hole the engine reported in its backlog (#1283): each joined
   // channel and each DM a TARGETS names, from the newest row stored before the
   // attach. Waits for the draft/chathistory ACK, which may land after `live`.
@@ -6432,6 +6445,9 @@ export class IrcConnection {
     this.logNet(`History backfill refused (${code}${about}): ${text}`, quiet ? 'info' : 'warn');
   }
 
+  // Checks the socket: irc-framework clears cap.enabled only on the next
+  // 'connecting' and write() drops lines on a dead socket, so a send while
+  // disconnected would skip the optimistic publish and never get an echo.
   echoActive(): boolean {
     if (!this.client.connected) return false;
     const cap = this.client.network?.cap as { enabled?: string[] } | undefined;
@@ -6498,8 +6514,8 @@ export class IrcConnection {
   }
 
   // Encrypts a TOPIC set on a channel with a FiSH key (#1607). Called from
-  // raw(), the one path every topic takes. Null: not sent, since ciphertext
-  // cut at TOPICLEN is unreadable.
+  // raw(), the one path every topic takes. Null: not sent, because the key
+  // is unreadable or the ciphertext would be cut at TOPICLEN.
   private fishTopicLine(line: string): string | null {
     // Allows leading client tags and a one-word topic without its colon, as a
     // bouncer client may send. A query (`TOPIC #chan`) or a clear
@@ -6565,8 +6581,9 @@ export class IrcConnection {
   }
 
   // Our own notice to `peer` when its row goes in the server buffer; null when
-  // it goes in the peer's. `sentTo` is the line as sent, kept with the row and
-  // given to bouncer clients. `notable` false: our own line is not news.
+  // it goes in the peer's, or `peer` is not one nick. `sentTo` is the line as
+  // sent, kept with the row and given to bouncer clients. `notable` false: our
+  // own line is not news.
   ownNoticeElsewhere(peer: string, text: string): MovedNotice | null {
     if (!isSinglePeerTarget(peer)) return null;
     if (this.noticeHome(peer) !== this.serverTarget()) return null;
@@ -7368,6 +7385,8 @@ export class IrcConnection {
   // whether a server echoes our QUIT, and what its closing ERROR says, differs
   // by ircd, and in engine mode neither reaches this process.
   // Not during an engine re-attach replay: publish() keeps nothing then.
+  // A user's Reconnect calls it before the dispose that would swallow it
+  // (ircManager.restartNetwork).
   announceOwnQuit(message: string): void {
     if (this.state !== 'connected' || this.restoring) return;
     const text = `Quit: ${message}`;

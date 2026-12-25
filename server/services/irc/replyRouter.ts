@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // Routes each server reply to whoever asked: Lurker itself, the user, or a
-// bouncer client (#931). A query sent any other way (a bare client.raw) isn't
-// tracked, and its replies are taken for another query's.
+// bouncer client (#931). A query not sent through send() (a bare client.raw)
+// isn't tracked, and its replies are taken for another query's.
 
 import { ircLineParser } from 'irc-framework';
 import { isChannelTarget } from '../../../shared/channels.js';

@@ -582,7 +582,7 @@ function computeUnreadFor(
 export interface UserBufferTarget {
   networkId: number | null; // null is the app-scoped system buffer
   target: string;
-  // null only for a live-joined channel with no registry row.
+  // null when no registry row exists, as for a live-joined channel without one.
   bufferId: number | null;
   conn: IrcConnection | null; // null when offline, and for the system buffer
 }
@@ -1171,8 +1171,9 @@ export function handleOpenBuffer(
     send(ws, buildBufferBacklog(userId, networkId, row.target, countBy));
     send(ws, { kind: 'buffer-opened', networkId, target: row.target, bufferId: row.id });
     announceOpen(ws, userId, networkId, row.target, conn, row.id);
-    // '#'-only: the join wiring below exists only for '#'. A never-visited
-    // `&local` would get an open channel row that never receives a JOIN (#724).
+    // '#'-only, and not an oversight of the #724 sweep: the join wiring below
+    // exists only for '#'. A never-visited `&local` would get an open channel
+    // row that never receives a JOIN.
   } else if (requested.startsWith('#')) {
     // No row yet (the JOIN echo mints it), so this ack carries no bufferId.
     ircManager.joinChannel(userId, networkId, requested);
@@ -2720,7 +2721,9 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
     // gap-fill everything the shells skipped.
     ws.sinceId = Math.max(maxSentId, cursor);
     // Terminal frame (#635): lets a client tell "no such buffer" from "not yet
-    // sent". Inside sendSnapshotInner so a throw mid-burst suppresses it: a
+    // sent". `snapshot`'s per-network `channels` cannot: it is empty for offline
+    // networks and read before auto-rejoin JOINs land, and an `open-buffer` probe
+    // of an unknown channel is treated as a JOIN. Inside sendSnapshotInner so a throw mid-burst suppresses it: a
     // truncated snapshot proves nothing about the buffers it never reached.
     send(ws, { kind: 'backlog-complete' });
     return {

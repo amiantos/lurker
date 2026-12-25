@@ -12,6 +12,8 @@ import { foldHost } from '../../../shared/accountRestrictions.js';
 
 const isOpen = ref(false);
 
+// Run on sign-out (useSessionReset.ts) so an open modal is not shown to the
+// next account.
 export function resetAccountLimits(): void {
   isOpen.value = false;
 }

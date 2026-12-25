@@ -84,8 +84,9 @@ export function collapseDisplay(rows: DisplayRow[], options: CollapseOptions = {
     const type = row.consolidation ? undefined : row.m?.type;
     if (collapseAuthors && row.m && collapseTypes(type)) {
       // The run key covers type, self, and relay origin: a bridged `alice` is not
-      // the local `alice`, and a notice never continues a message run. Nick case
-      // is folded because servers send it inconsistently.
+      // the local `alice` (anyone on a bridged platform can pick an IRC regular's
+      // nick), and a notice never continues a message run. Nick case is folded
+      // because servers send it inconsistently.
       const key = `${type}:${row.m.self ? '1' : '0'}:${authorOf(row.m).toLowerCase()}:${(row.m.relayBot || '').toLowerCase()}:${row.m.relaySource || ''}`;
       // A bouncer replay can stamp a row older than the one before it; a negative
       // delta must not pass the window check.

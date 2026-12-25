@@ -7,7 +7,7 @@ import { canScrubInPlace, scrubMetadata } from './metadataScrub.js';
 
 // The uploads browser (#547) shows ~180px tiles, 360 device pixels at 2x; 512 leaves
 // headroom for 3x. Existing uploads keep the thumb they were made with: the originals
-// live at the provider and can't be regenerated.
+// live at the provider, so a thumb can't be regenerated.
 const THUMB_SIZE = 512;
 
 interface FormatInfo {

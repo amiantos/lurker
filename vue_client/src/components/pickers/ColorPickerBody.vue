@@ -333,8 +333,8 @@ const ratioUnderFg = computed(() =>
 );
 const harmonyRow = computed(() => (rgb.value ? harmonies(rgb.value) : []));
 
-// A var() draft offers its resolved literal, the way out of a typed
-// self-reference; a draft matching a reference target offers that var().
+// A var() draft offers its resolved literal, the way out of a reference; any
+// other draft matching a reference target offers that var().
 const referenceSwap = computed<{ value: string; title: string } | null>(() => {
   const hex = currentHex.value;
   if (!hex) return null;

@@ -111,7 +111,7 @@ export function cachedBytes(backend: string): number {
 }
 
 /**
- * Oldest first. Returns candidates instead of deleting: the caller removes the
+ * Least recently read first. Returns candidates instead of deleting: the caller removes the
  * bytes first and calls `forget` only for what it removed, or a file is orphaned.
  */
 export function coldestCached(backend: string, limit: number): CacheEntry[] {

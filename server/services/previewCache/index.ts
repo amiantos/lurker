@@ -293,7 +293,8 @@ export async function store(key: string, body: Buffer, contentType: string): Pro
 
 /**
  * Begins storing an object whose bytes are still arriving. Room is made before any
- * byte is written. `expected` is the origin's declared length, or the transfer cap
+ * byte is written, so eviction does not depend on a write that a full volume would
+ * fail. `expected` is the origin's declared length, or the transfer cap
  * when it gave none. An object larger than the whole ceiling is refused: eviction
  * could never make room for it and would discard live entries trying.
  */

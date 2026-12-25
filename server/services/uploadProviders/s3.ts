@@ -269,7 +269,8 @@ export async function upload(
 
 /** S3 DeleteObject is idempotent (204 for a missing key), so a 404 is not
  *  treated as success: it means the request never reached a real DeleteObject
- *  handler (wrong endpoint or bucket). */
+ *  handler (wrong endpoint or bucket), and swallowing it would drop the record
+ *  while the object lives on. */
 async function deleteObject(ref: string, config: Record<string, string> = {}): Promise<void> {
   const endpoint = requireField(config, 'endpoint');
   const bucket = requireField(config, 'bucket');

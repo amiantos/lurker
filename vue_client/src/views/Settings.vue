@@ -142,6 +142,7 @@ const appearanceSubsections = computed<SettingsSubsection[]>(() => {
 
 // `config.checked` is a source, not only a guard: on a standalone box the
 // edition does not change when it resolves, so nothing else would re-run this.
+// `auth` needs no source: the router guard awaits fetchMe() before this view mounts.
 watch(
   [() => route.params.category, activeCategoryId, () => config.checked],
   ([param, active], _old, onCleanup) => {

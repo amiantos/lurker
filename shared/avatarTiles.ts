@@ -14,7 +14,7 @@ export const DEFAULT_AVATAR_SET = 'initial';
 // Ealain pieces with the colour keyed out (tools/build-avatar-set.mjs).
 export const EALAIN_AVATAR_SET = 'ealain';
 
-// What a letter or glyph is drawn in over a tile's colour.
+// What a letter, silhouette or glyph is drawn in over a tile's colour.
 export type AvatarInk = 'light' | 'dark';
 
 /**

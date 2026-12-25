@@ -30,7 +30,7 @@ const MAX_MERGE_ROWS = 250;
 const MAX_SPEAKERS = 128;
 
 // Drop the oldest speakers past MAX_SPEAKERS, never one of `keep`: a rename's old/new pair
-// share one time, so either could be the oldest. A just-written entry is not kept: a
+// share one time, so either could be the oldest. A just-written entry is not protected: a
 // backfilled line from a new nick can be the stale one.
 function capSpeakers(speakers: Record<string, SpeakerEntry>, ...keep: string[]): void {
   const keys = Object.keys(speakers);
@@ -189,7 +189,7 @@ export interface Buffer {
   members: BufferMember[];
   // What `members` is (#1292). 'none': render as loading. 'partial': a provisional list, shown
   // without a count. 'full': the list. Set only by setMembers and clearMembers, never by the
-  // join/part/nick folds.
+  // join/part/nick folds: a JOIN before the `names` frame makes a one-member list that is not the room.
   membersKnown: 'none' | 'partial' | 'full';
   topic: string | null;
   joined: boolean;
@@ -390,8 +390,6 @@ function makeBuffer(networkId: number | string | null, target: string): Buffer {
   };
 }
 
-// bufferNeedsHydration is shared by activate() and useBufferHydration. `hasMoreOlder` gates the
-// empty case so a truly empty buffer doesn't refetch forever.
 /** Trim an `around` slice to `max` rows, keeping the anchor with context either side. Reports which ends were trimmed. */
 export function windowAroundAnchor(
   events: BufferMessage[],
@@ -401,7 +399,7 @@ export function windowAroundAnchor(
   if (events.length <= max) return { events, trimmedOlder: false, trimmedNewer: false };
   // At or after: a `nearest` slice has a place in it for the anchor, not the row.
   const idx = typeof anchorId === 'number' ? events.findIndex((e) => (e.id ?? 0) >= anchorId) : -1;
-  // Anchor not in the slice: keep the newest rows.
+  // Anchor unknown or not in the slice: keep the newest rows.
   if (idx === -1) return { events: events.slice(-max), trimmedOlder: true, trimmedNewer: false };
   const half = Math.floor(max / 2);
   // Clamped so an anchor near either edge still yields a full window.
@@ -415,6 +413,8 @@ export function windowAroundAnchor(
   };
 }
 
+// bufferNeedsHydration is shared by activate() and useBufferHydration. `hasMoreOlder` gates the
+// empty case so a truly empty buffer doesn't refetch forever.
 export function bufferNeedsHydration(buf: Buffer): boolean {
   if (buf.networkId == null) return false;
   if (buf.detached || buf.loadingHistory) return false;

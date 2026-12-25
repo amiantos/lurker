@@ -45,7 +45,8 @@ function step(): void {
     dropUnreadFill(bufferId);
     console.warn(`[unread] fill failed for buffer ${bufferId}:`, (err as Error).message);
   }
-  // Rest as long as the chunk held the loop, so a fill takes at most half of it.
+  // Rest as long as the chunk held the loop, up to MAX_REST_MS, so a fill takes
+  // about half of it. A chunk under 1 ms only yields.
   const held = performance.now() - started;
   if (held < 1) setImmediate(step);
   else setTimeout(step, Math.min(held, MAX_REST_MS));

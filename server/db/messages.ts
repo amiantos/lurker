@@ -552,8 +552,8 @@ export function redactionOf(row: {
   return redaction;
 }
 
-// Scoped to the buffer the REDACT was sent to; a repeated msgid resolves to the
-// newest copy. A TAGMSG is never stored as a line, so a REDACT naming a
+// Scoped to the buffer the REDACT was sent to, since a msgid is only seen by
+// that target's members; a repeated msgid resolves to the newest copy. A TAGMSG is never stored as a line, so a REDACT naming a
 // reaction's msgid finds nothing, as the spec says (#1013).
 const redactTargetStmt = db.prepare(`
   SELECT id, buffer_id, nick, self, time, text FROM messages
@@ -645,7 +645,8 @@ export const redactMessage = db.transaction((r: RedactInput): RedactedLine | nul
 
 // For a client re-syncing after a resume: a `message-redacted` frame only
 // reaches connected sockets, and a resume ships only new rows. The join on
-// networks limits it to the user's own lines. Chunked under SQLite's variable limit.
+// networks limits it to lines on the user's networks. Chunked under SQLite's
+// variable limit.
 const REDACTION_SYNC_CHUNK = 500;
 export function redactionsForMessages(
   userId: number,
@@ -781,7 +782,8 @@ interface PageOptions {
 /**
  * Up to `limit` rows that count under `unit`, plus every non-counting row
  * between them (consolidation needs the whole run). Oldest-first, with
- * `listMessages`' cursor semantics. The result is a contiguous id range.
+ * `listMessages`' cursor semantics. The result is a contiguous id range, which
+ * the `before` cursor, `hasMoreOlder` and prepend-and-dedupe rely on.
  */
 export function listMessagesCounted(
   networkId: number,
@@ -1104,8 +1106,9 @@ function historyRowToEvent(row: MessageRow): MessageEvent {
   return event;
 }
 
-// Replayable means on a line history replays with its msgid: a kind the window
-// holds, and not a decrypted E2E line, which replays without one. Shared with
+// Replayable means on a line history replays with its msgid: one that has a
+// msgid, of a kind the window holds, and not a decrypted E2E line, which
+// replays without one. Shared with
 // TARGETS, so it never lists activity a window won't hold.
 function replayableReactionSql(withoutSelf: boolean): string {
   const conds = [
@@ -1935,8 +1938,8 @@ export function searchMessagesSql(
   if (hasText && !match) return null;
 
   // Folds are per-network (#707), so in: resolves once per candidate network.
-  // Every path derives its networks from the caller's own list, so a
-  // request-supplied networkId that isn't theirs resolves to nothing.
+  // The in:, text and from: paths derive their networks from the caller's own
+  // list, so a request-supplied networkId that isn't theirs resolves to nothing.
   const own = (userNetworkIdsStmt.all(userId) as { id: number }[]).map((n) => n.id);
   const nets = networkId ? own.filter((id) => id === networkId) : own;
   // in:'s buffer on each network that holds it.

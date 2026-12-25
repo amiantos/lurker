@@ -7,8 +7,8 @@
 export const DEFAULT_JITSI_URL = 'https://meet.jit.si';
 
 /**
- * http(s), no trailing slash. Null for an empty value, credentials, or a query
- * or fragment, which a room name cannot be appended to.
+ * http(s), no trailing slash. Null for anything else: an empty value,
+ * credentials, or a query or fragment, which a room name cannot be appended to.
  */
 export function normalizeJitsiBase(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;

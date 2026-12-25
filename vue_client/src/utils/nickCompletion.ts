@@ -49,7 +49,8 @@ export function buildNickCandidates(
   prefix: string | null | undefined,
   isIgnored?: ((nick: string, userhost: string | null) => boolean) | null,
   displayNameOf?: ((nick: string) => string | null) | null,
-  // The network's case fold: under rfc1459 `foo[m]` and `foo{m}` are one nick.
+  // The network's case fold, used only to recognise the own nick: under
+  // rfc1459 `foo[m]` and `foo{m}` are one nick.
   fold?: ((name: string) => string) | null,
 ): NickCandidate[] {
   if (!buf) return [];

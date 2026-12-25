@@ -84,6 +84,7 @@ oauthRouter.post(
       oauthError(res, 400, result.error, result.description);
       return;
     }
+    // The throttle bounds one address; this bounds the table whatever the source.
     // The hourly sweep can leave expired registrations in place, so a full table
     // is swept before anyone is turned away.
     if (countPendingApps() >= MAX_PENDING_APPS) purgeOAuth();

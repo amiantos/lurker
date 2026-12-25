@@ -167,8 +167,8 @@ async function relayImage(req: Request, res: Response, raw: string): Promise<voi
     return;
   }
 
-  // Inside the pool, after `release` is wired to `close`: a hit reads the whole object into
-  // RSS.
+  // Inside the pool: a hit reads the whole object into RSS. After `release` is wired to
+  // `close`: that is how a hit gives its slot back.
   if (cacheEnabled() && !isRange) {
     const hit = await lookup(cacheKey);
     if (hit) {
@@ -400,6 +400,7 @@ async function askDecoderForAvatar(key: string, raw: string): Promise<AvatarOutc
     switch (got.status) {
       case 'ok': {
         // The decoder is untrusted: verify the magic bytes and the canvas size in the header.
+        // The byte cap does not bound the canvas: a plain full-size WebP is small.
         const body = got.webp;
         const canvas = webpCanvasSize(body);
         if (

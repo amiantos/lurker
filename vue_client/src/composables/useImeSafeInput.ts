@@ -5,6 +5,8 @@
 // neither reads nor writes during IME composition, which on an Android soft keyboard
 // with suggestions on covers every word (#624).
 // The model then holds live preedit, so a field that acts on Enter needs isImeKey.
+// The `input` event alone suffices only where nothing splices into the field
+// mid-composition; the composer (MessageInput.vue) needs its own backstops.
 
 import type { Ref } from 'vue';
 

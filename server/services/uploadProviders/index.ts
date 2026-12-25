@@ -48,7 +48,8 @@ export function getDriver(id: string): UploadDriver | null {
   return alias ? (DRIVERS[alias] ?? null) : null;
 }
 
-/** Keys not in the schema are dropped: the schema is the allowlist. */
+/** Keys not in the schema are dropped: the schema is the allowlist. Used on
+ *  write so `config_json` never holds a secret. */
 export function splitConfigBySchema(
   driver: UploadDriver,
   values: Record<string, string>,

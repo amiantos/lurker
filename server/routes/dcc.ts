@@ -263,8 +263,9 @@ function afterCleared(userId: number, cleared: ClearedDccTransfer[]): void {
 }
 
 /**
- * The received file stays in Files (#1133). A partial is deleted with the row
- * only with `?partial=delete`; without it, 409 with `partial: true`.
+ * The received file stays in Files (#1133). A partial is deleted with the row,
+ * since nothing else would reach those bytes, but only with `?partial=delete`;
+ * without it, 409 with `partial: true`.
  */
 router.delete('/:id', (req: Request, res: Response) => {
   const id = rowId(req);
@@ -442,6 +443,8 @@ router.post('/xdcc/remove', (req: Request, res: Response) => {
   res.json({ removed: ircManager.unqueueXdcc(req.user!.id, t.networkId, t.nick, packs) });
 });
 
+// Ownership-checked, so no route using it can act on a network the caller
+// does not own.
 function peerTarget(
   req: Request,
   res: Response,

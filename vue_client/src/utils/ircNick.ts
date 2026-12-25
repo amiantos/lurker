@@ -4,7 +4,8 @@
 // RFC 2812 nick alphabet, plus '-', which effectively every ircd allows.
 const DISALLOWED = /[^A-Za-z0-9[\]\\`_^{|}-]/g;
 
-// A leading digit or hyphen earns a 432 ERR_ERRONEUSNICKNAME at registration.
+// RFC 2812 forbids a leading digit or hyphen; a leading digit earns a 432
+// ERR_ERRONEUSNICKNAME at registration.
 const BAD_LEADING = /^[\d-]+/;
 
 // The real NICKLEN (often 9 to 30) is unknown before connecting. This only seeds an

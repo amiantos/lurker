@@ -237,9 +237,10 @@ function onWindowResize(): void {
   if (state.open) menu.close();
 }
 
-// The pointerdown and touchend listeners stay for the component's life: the
-// swallow outlives the menu, and WebKit decides whether a touchend is
-// cancellable at touchstart, so one added mid-gesture may come too late.
+// The scroll, key and resize listeners attach only while open. The pointerdown
+// and touchend ones stay for the component's life: the swallow outlives the
+// menu, and WebKit decides whether a touchend is cancellable at touchstart, so
+// one added mid-gesture may come too late.
 // pointerdown, not mousedown: iOS can spend a tap on a new row transferring
 // hover without synthesizing a mousedown.
 watch(

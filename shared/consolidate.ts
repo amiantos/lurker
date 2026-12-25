@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Folds runs of join/part/quit/nick/chghost events, and op/voice and user-limit
-// mode changes, into one summary row of net effects. Pure: no DOM or Vue deps.
+// Folds runs of join/part/quit/nick/chghost events, and member-status and
+// user-limit mode changes, into one summary row of net effects. Pure: no DOM or
+// Vue deps.
 // A chghost is ignored when classifying joins and leaves, so a netsplit rejoin
 // (JOIN then CHGHOST) reads as "joined", not "joined" plus "changed host" (#593).
 
@@ -204,6 +205,7 @@ function modeGroups(
   let seen = 0;
   for (const e of events) {
     for (const c of e.modes ?? []) {
+      // Member-status changes only: a limit change in the same run is limitGroup's.
       if (!c || c.kind !== 'prefix' || !c.param) continue;
       const letter = modeLetter(c.mode);
       if (!letter) continue;

@@ -7,8 +7,8 @@
 
 export const IRC_LINE_BYTES = 512;
 
-// DEFAULT_HOSTLEN is assumed when the network advertises no HOSTLEN; MAX_HOSTLEN caps
-// an advertised one.
+// While the own host is unknown: DEFAULT_HOSTLEN is assumed when the network
+// advertises no HOSTLEN, and MAX_HOSTLEN caps an advertised one.
 export const DEFAULT_HOSTLEN = 63;
 export const MAX_HOSTLEN = 255;
 

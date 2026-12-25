@@ -8,7 +8,8 @@ import type Database from 'better-sqlite3';
 // with the most messages, ties by target ASC; ':'-virtual buffers never fold.
 
 // Schema version this fold was last audited against; tools/fold-buffer-case.ts
-// refuses any other. A migration that adds or reshapes a buffer-keyed table
+// refuses any other. The migrations call the fold mid-upgrade, before the
+// version row is written, so the fold itself cannot be gated. A migration that adds or reshapes a buffer-keyed table
 // must re-check TARGET_TABLES and bump this with SCHEMA_VERSION.
 export const FOLD_VALIDATED_SCHEMA_VERSION = 9;
 
@@ -262,6 +263,7 @@ export function foldBufferCase(
   };
 
   // Apply runs in one transaction, so a failure cannot leave a half-folded
-  // buffer; dryRun only reads and runs outside one.
+  // buffer; dryRun writes only its connection-local temp table and runs
+  // outside one.
   return dryRun ? work() : db.transaction(work)();
 }

@@ -3,7 +3,7 @@
 
 // Instance DCC settings and per-account grants for chat, receive and send
 // (#1080, #1086). Each grant also needs LURKER_DCC_ENABLED. Self-host only.
-// Revoking a grant stops new activity only; running transfers finish.
+// Revoking a grant stops new activity only; anything already running finishes.
 
 import { Router } from 'express';
 import type { Request, Response } from 'express';

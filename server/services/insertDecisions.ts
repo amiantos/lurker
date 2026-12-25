@@ -36,8 +36,8 @@ export function decideStamp(
   if (matched) matchedRuleId = ruleId;
 
   let fromIgnored = false;
-  // Only the countable-type queries read from_ignored; other types are hidden
-  // client-side, so high-churn JOIN/PART/QUIT/NICK skip ignore evaluation.
+  // Only the countable-type queries read from_ignored; the client hides an ignored
+  // sender's other types itself, so high-churn JOIN/PART/QUIT/NICK skip evaluation.
   if (ignoreCompiled.length && event.nick && !event.self && COUNTABLE_TYPES.has(event.type)) {
     const verdict = evaluateIgnores(
       ignoreCompiled,

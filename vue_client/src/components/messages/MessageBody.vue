@@ -114,7 +114,8 @@ watch(
 
 /**
  * Previews that are resolved and allowed by the settings, judged by the server's answer
- * rather than the extension guess that prompted the request.
+ * rather than the extension guess that prompted the request: a `.jpg` that redirects to an
+ * HTML page would otherwise render a card with link previews off.
  */
 const visible = computed<LinkPreview[]>(() => {
   const out: LinkPreview[] = [];

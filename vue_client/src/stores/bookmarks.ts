@@ -40,7 +40,8 @@ export const useBookmarksStore = defineStore('bookmarks', {
   },
   actions: {
     // Each row is authoritative for itself: the server omits `bookmarked` when
-    // false, so a row without it clears the id. Ids the page does not mention
+    // false, so a row without it clears the id. Adding only would miss an unsave
+    // made elsewhere while this tab was disconnected. Ids the page does not mention
     // are left alone. `networkId` gates it because the system buffer's rows
     // come from another table with overlapping ids and never carry the flag.
     noteFromEvents(

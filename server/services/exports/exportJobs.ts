@@ -155,8 +155,8 @@ async function runBuild(
       text: `Export job ${job.id} failed: ${err instanceof Error ? err.message : String(err)}`,
     });
   } finally {
-    // A mid-build failure leaves archiver's pipe open; close the fd before
-    // unlinking the partial artifact.
+    // On a mid-build failure archiver's pipe leaves the write handle open;
+    // close it before unlinking the partial artifact.
     out.destroy();
     if (failed) safeUnlink(opts.outPath);
     lastEmitAt.delete(job.id);

@@ -175,7 +175,7 @@ export function onHistory(ws: LurkerWebSocket, user: User, msg: WsPayload): void
       send(ws, { kind: 'error', text: 'invalid anchorId' });
       return;
     }
-    // Per side: the slice tops out at 2*limit + 1.
+    // `limit` caps each side, so the slice tops out at 2*limit + 1.
     const halfLimit = limit;
     const slice = listMessagesAround(
       histNetworkId,

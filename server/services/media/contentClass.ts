@@ -46,7 +46,8 @@ const IMAGE_SNIFF_MIMES = new Set([
 ]);
 
 /**
- * Sniffed MIME → served extension. Only formats mediaScrub.ts can scrub (#553).
+ * Sniffed MIME → served extension. Only formats mediaScrub.ts can scrub
+ * (WebM/Matroska, Ogg, FLAC and WAV: #553).
  * file-type labels ISO-BMFF by its major `ftyp` brand, so most audio-only files sniff
  * as `video/mp4`; an audio-only WebM is still `video/webm`. Ogg is labelled by its
  * first stream's codec, so an Ogg label does not mean the scrubber knows the codec.
@@ -168,6 +169,8 @@ export async function classifyUpload(
   if (await isFileUtf8(path)) {
     // A text-dialect claim (the claim alone, not the filename) skips the SVG probe,
     // so SVG markup pasted into the composer (always text/plain) stays text.
+    // Not a bypass: a real image sniffs above, and text misrouted to sharp fails to
+    // decode and 415s.
     const claimed = TEXT_DIALECT_BY_MIME.get(claimedMime);
     if (!claimed && (await looksLikeSvg(path))) {
       return { contentClass: 'image', mime: 'image/svg+xml', ext: 'svg' };

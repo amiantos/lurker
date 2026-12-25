@@ -1286,8 +1286,8 @@ function open() {
       openFailures.value = 0;
       // A new socket has been handed no member list yet.
       resetNamesAsked();
-      // The backoff resets in the close handler, once the connection has
-      // lasted RECONNECT_STABLE_MS.
+      // The backoff is not reset here: countLoss resets it when the socket is
+      // lost, if the connection lasted RECONNECT_STABLE_MS.
       socketOpenedAt = Date.now();
       clearConnectTimer();
       socketOpenedVisible = !pageHidden();
@@ -1411,7 +1411,8 @@ export function resetSocket(): void {
   // left alone, one would show to the next user with an Accept button bound
   // to the previous account's session.
   for (const key of dccOfferToasts.keys()) dismissDccOfferToast(key);
-  // The file offers' toasts too (#1085).
+  // The file offers' toasts too (#1085). There is no store to ask before the
+  // app has one.
   if (getActivePinia()) useDccStore().dropOfferToasts();
   if (reconnectTimer) {
     clearTimeout(reconnectTimer);
@@ -1479,8 +1480,9 @@ function reconnectNow(): void {
     if (socket.readyState === WebSocket.OPEN || socketOpenedAt !== null) return;
     if (!socketStartedHidden) return;
     // A background attempt may never be answered. Abandon it without tripping
-    // the close handler, which would count a failure and back off. Also one
-    // already CLOSING: a thawing page can run the overdue connect timer first.
+    // the close handler, which would count a failure and back off. Nothing can
+    // be waiting on it: sends need an OPEN socket. Also one already CLOSING: a
+    // thawing page can run the overdue connect timer first.
     socketListeners?.abort();
     socketListeners = null;
     try {

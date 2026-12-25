@@ -368,7 +368,8 @@ export class CtcpController {
   // Each call takes one of the peer's allowance.
   private ctcpAnswererFor(type: string, peer: Record<string, unknown>): CtcpAnswerer | null {
     if (!isAnswerableCtcp(type)) return null;
-    // Before the allowance, so ignored requests don't leave the peer in backoff.
+    // Before the allowance, so ignored requests don't leave the peer in backoff. 'nobody' also
+    // keeps the request from the attached clients, who would answer it.
     if (typeof peer.nick === 'string' && this.ctcpSenderIgnored(peer.nick, peer)) {
       return 'nobody';
     }

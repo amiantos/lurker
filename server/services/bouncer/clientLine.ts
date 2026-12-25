@@ -25,7 +25,7 @@ export function parseClientLine(raw: string): ParsedClientLine | null {
       .slice(1, sp)
       .split(';')
       .filter((t) => t.startsWith('+') && t.length > 1);
-    // IRCv3 caps the tag section at 4096 bytes. The network drops an oversized
+    // IRCv3 caps the client-tag section at 4096 bytes. The network drops an oversized
     // line and with it the upstream socket every session on the account
     // shares, so over the limit the line goes out tagless.
     const joined = kept.join(';');

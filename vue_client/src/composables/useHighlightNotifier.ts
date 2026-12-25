@@ -45,8 +45,8 @@ function getTemplate(choice: string): HTMLAudioElement {
   return el;
 }
 
-// Priority DM > matched > always-notify: a DM that also matches a highlight
-// rule notifies once, as a DM.
+// Priority kicked > DM > matched > always-notify: a DM that also matches a
+// highlight rule notifies once, as a DM.
 function pickKindKey(event: NotifyEvent): ToastKind | null {
   if (event.selfKicked) return 'kicked';
   if (event.dm) return 'dm';

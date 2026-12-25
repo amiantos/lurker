@@ -93,8 +93,9 @@ export function redactionsGoOut(networkId: number | null | undefined): boolean {
   return tagSupport(useNetworksStore().states[networkId]).redact;
 }
 
-// Whether Delete is offered (#1013): an own line, or anyone's in a channel
-// where the user holds a prefix mode, which is who ergo lets REDACT.
+// Whether Delete is offered (#1013): a line with a msgid, on a network that
+// negotiated the cap, that is an own line or anyone's in a channel where the
+// user holds a prefix mode, which is who ergo lets REDACT.
 export function deletable(m: MessageLike): boolean {
   // Not replyable(): an /e2e line is deletable, since a REDACT names the
   // msgid the network knows it by.
@@ -311,8 +312,9 @@ export function useMessageActions(): MessageActionsAPI {
         bookmarks.toggle(message);
         break;
       case 'delete':
-        // DeleteMessageModal confirms and sends the redact (#1591). The line
-        // blanks only when the network's REDACT comes back.
+        // DeleteMessageModal confirms, takes the optional reason (#1591) and
+        // sends the redact. The line blanks only when the network's REDACT
+        // comes back.
         if (message.id == null) break;
         useRedactionsStore().openPrompt({
           id: message.id,

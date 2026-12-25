@@ -9,8 +9,8 @@
   A bad request is shown here and never redirected: registration is open, so the
   redirect URI on a rejected request could belong to anyone.
 
-  Renders nothing inside a frame, for a browser that ignores the server's
-  frame-ancestors header (clickjacking the Approve button).
+  Renders nothing and calls nothing inside a frame, for a browser that ignores
+  the server's frame-ancestors header (clickjacking the Approve button).
 -->
 
 <template>
@@ -199,8 +199,9 @@ async function decide(decision: 'approve' | 'deny') {
   if (typeof result?.redirect === 'string') {
     window.location.assign(result.redirect);
     // A custom-scheme redirect leaves this tab in place. Web and loopback
-    // redirects navigate it away; until then the buttons stay disabled, since a
-    // second click would mint a second code.
+    // redirects navigate it away; until then the buttons stay disabled, since
+    // closing the tab would cancel the redirect and a second click would mint a
+    // second code.
     if (info.value?.destination.kind === 'app') {
       state.value = decision === 'approve' ? 'approved' : 'denied';
     }

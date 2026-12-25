@@ -31,7 +31,9 @@ function currentRouteBufferId(router: Router): number | null {
 }
 
 export function pushBuffer(router: Router, id: number): void {
-  // Shares the watcher's predicate. Only the route reader differs: this one
+  // Shares the watcher's predicate: a separate route check here would read the
+  // stale route while another push is in flight and drop the latest activation.
+  // Only the route reader differs: this one
   // name-gates to 'buffer', so a push from the member list leaves it.
   if (!shouldPushBuffer(id, currentRouteBufferId(router), inFlightId)) return;
   inFlightId = id;
