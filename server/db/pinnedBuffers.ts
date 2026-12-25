@@ -4,15 +4,8 @@
 import db from './index.js';
 import { resolveBuffer } from './bufferResolve.js';
 
-// Keyed (user_id, buffer_id) since schema 18; network_id stays as denormalized
-// immutable scope because position density is per (user, network). The listing
-// shapes still speak target strings (canonical casing, joined from `buffers`),
-// so callers and the wire are unchanged.
-//
-// The old file's case-twin machinery (unpinBufferCaseInsensitive walking every
-// casing variant) survives in name only: the PK now makes a twin
-// unrepresentable, and resolution folds the caller's casing — the exported
-// contract (null when nothing matched) is what callers still rely on.
+// Keyed (user_id, buffer_id). network_id is denormalized scope: position
+// density is per (user, network).
 
 const listForUserNetworkStmt = db.prepare(`
   SELECT b.target AS target
@@ -68,8 +61,7 @@ const listWithIdsStmt = db.prepare(`
   ORDER BY p.position ASC, b.target ASC
 `);
 
-/** The pinned set with both wire representations — the pins-changed frame
- *  ships `pinned` (names) and `pinnedIds` (parallel-indexed buffer ids). */
+/** The pins-changed frame ships these as parallel-indexed `pinned` and `pinnedIds`. */
 export function listPinnedWithIds(
   userId: number,
   networkId: number,
@@ -89,7 +81,7 @@ export function listPinnedForUser(userId: number): Map<number, string[]> {
   return byNetwork;
 }
 
-// Renumber a (user, network)'s pins dense 0..n-1, preserving order.
+// Positions stay dense (0..n-1).
 function renumber(userId: number, networkId: number): void {
   const remaining = allForUserNetworkStmt.all(userId, networkId) as Array<{
     bufferId: number;
@@ -102,10 +94,7 @@ function renumber(userId: number, networkId: number): void {
   }
 }
 
-// Returns the new ordered target list for the (user, network). No-op if the
-// row already exists (idempotent — second pin of the same target keeps the
-// existing position rather than creating a duplicate or moving it), or if the
-// target doesn't resolve to a buffer at all.
+// Idempotent: re-pinning keeps the existing position.
 export function pinBuffer(userId: number, networkId: number, target: string): string[] {
   const buffer = resolveBuffer(userId, networkId, target);
   if (buffer) {
@@ -118,8 +107,6 @@ export function pinBuffer(userId: number, networkId: number, target: string): st
   return listPinnedForUserNetwork(userId, networkId);
 }
 
-// Unpin and renumber remaining rows to keep positions dense (0..n-1). Returns
-// the new ordered target list.
 export function unpinBuffer(userId: number, networkId: number, target: string): string[] {
   const buffer = resolveBuffer(userId, networkId, target);
   if (buffer) {
@@ -132,12 +119,7 @@ export function unpinBuffer(userId: number, networkId: number, target: string): 
   return listPinnedForUserNetwork(userId, networkId);
 }
 
-// Unpin by name regardless of the caller's casing. Pre-normalization this had
-// to sweep every stored casing variant of the target; resolution now folds the
-// name and the (user_id, buffer_id) key makes variants unrepresentable, so it
-// is a single delete. The contract callers rely on is unchanged: the new
-// ordered list when a row was removed, null when nothing matched (used to skip
-// the pins-changed broadcast).
+// Null when nothing was removed, so the caller can skip the pins-changed broadcast.
 export function unpinBufferCaseInsensitive(
   userId: number,
   networkId: number,
@@ -155,20 +137,9 @@ export function unpinBufferCaseInsensitive(
   return listPinnedForUserNetwork(userId, networkId);
 }
 
-// Rewrite the order for a (user, network). Every supplied target must currently
-// be pinned (and appear at most once); an unknown or duplicated target means the
-// client is working from a stale set (e.g. a concurrent pin/unpin from another
-// tab), so we return null and let the caller echo the authoritative order.
-//
-// The supplied list may be a strict SUBSET of the pinned set. The client only
-// renders pins that resolve to a visible buffer — it drops any pin whose buffer
-// is closed/parted — so a drag legitimately reorders only the rows the user can
-// see. We honor
-// that order for the supplied targets and keep the unmentioned ("hidden") pins
-// after them in their existing relative order. Requiring an exact set match
-// instead made a single invisible orphan pin wedge every reorder for that
-// network (issue #405). On success returns the new full ordered target list
-// (canonical casing, which may differ from what the client sent).
+// Null when a target is not pinned or is duplicated: the client's set is stale
+// and the caller echoes the authoritative order. The list may be a subset: the
+// client only shows pins with an open buffer, and hidden pins keep their order last (#405).
 export function reorderPins(userId: number, networkId: number, targets: string[]): string[] | null {
   const pinnedIds = (
     allForUserNetworkStmt.all(userId, networkId) as Array<{ bufferId: number }>

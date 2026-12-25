@@ -1,15 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Uploaded avatar tile sets (/api/avatar-sets, #607). Reads a zip of images,
-// keeps the ones that are images (by their bytes, never their names), sorts
-// them by name so the tile numbering is stable, normalises each to one
-// square WebP, and stores the set. Emits 'change' so wsHub can tell the
-// user's other devices to refetch, the themes contract. Deleting a set resets
-// a look.avatars.set pointer aimed at it, as deleting a theme does.
-//
-// The zip is the user's own upload, decoded in-process like any image they
-// upload — not a fetch of something another user named.
+// Uploaded avatar tile sets (/api/avatar-sets, #607). Emits 'change' so
+// wsHub can tell the user's other devices to refetch.
 
 import { EventEmitter } from 'events';
 import fs from 'node:fs';
@@ -59,8 +52,7 @@ export interface ImageEntry {
 
 const IMAGE_MIMES = new Set(['image/png', 'image/webp', 'image/jpeg', 'image/gif', 'image/avif']);
 
-// '' when the name is usable, else the reason: the shared rules plus
-// per-user uniqueness.
+// '' when the name is usable, else the reason.
 function nameError(userId: number, raw: string): string {
   const shared = avatarSetNameError(raw);
   if (shared) return shared;
@@ -68,10 +60,8 @@ function nameError(userId: number, raw: string): string {
   return existing ? `a set named "${existing.name}" already exists` : '';
 }
 
-// Everything in the zip that could be a tile, by name. Directories, hidden
-// files and macOS resource forks are dropped on the name alone; everything
-// else is read and judged by its bytes later. Caps are enforced while
-// walking, so a zip bomb stops at the first oversize entry rather than after.
+// Images are identified by their bytes later, not their names. Caps are
+// enforced while walking, so a zip bomb stops at the first oversize entry.
 function readZipImages(
   zipPath: string,
 ): Promise<{ images: ImageEntry[]; skipped: SkippedEntry[] }> {
@@ -108,9 +98,7 @@ function readZipImages(
           zip.readEntry();
           return;
         }
-        // The whole zip's decompressed bytes, held at once: a cap the sizes
-        // in the headers can't talk their way past, since the stream below
-        // counts what actually comes out.
+        // Header sizes can lie; the stream below counts the actual bytes.
         if (unpacked + entry.uncompressedSize > AVATAR_SET_UNPACKED_MAX_BYTES) {
           fail(new Error('the images unpack to more than this server will hold at once'));
           return;
@@ -125,8 +113,6 @@ function readZipImages(
           stream.on('data', (chunk: Buffer) => {
             size += chunk.length;
             unpacked += chunk.length;
-            // The header lied; stop reading this one — or everything, past
-            // the budget for the whole zip.
             if (unpacked > AVATAR_SET_UNPACKED_MAX_BYTES) {
               fail(new Error('the images unpack to more than this server will hold at once'));
               stream.destroy();
@@ -149,17 +135,15 @@ function readZipImages(
   });
 }
 
-// One tile from one image, or the reason it isn't one. Static images only:
-// an animated tile would move in every row, and the normaliser flattens to a
-// single frame anyway, so saying no is more honest than keeping frame one.
+// Static images only: an animation is refused rather than flattened to its
+// first frame.
 async function normaliseTile(data: Buffer): Promise<{ tile: Buffer } | { reason: string }> {
   const type = await fileTypeFromBuffer(data);
   if (!type || !IMAGE_MIMES.has(type.mime)) return { reason: 'not an image' };
   try {
     const meta = await sharp(data).metadata();
     if ((meta.pages ?? 1) > 1) return { reason: 'animated' };
-    // Already a tile (an exported set coming back): keep the bytes, so a
-    // round trip is exact rather than one more lossy encode.
+    // Already a tile (an exported set): keep the bytes, so a round trip is lossless.
     if (
       type.mime === 'image/webp' &&
       meta.width === AVATAR_TILE_SIZE &&
@@ -191,14 +175,11 @@ class AvatarSetsService extends EventEmitter {
     return getAvatarTile(userId, setId, idx);
   }
 
-  /** A set from a zip on disk (the upload route's temp file). */
   async createFromZip(
     userId: number,
     rawName: unknown,
     zipPath: string,
   ): Promise<Result<{ set: AvatarSetSummary; skipped: SkippedEntry[] }>> {
-    // The name and the cap are checked once, in createFromImages — reading a
-    // zip for a name that then fails is cheap next to normalising its images.
     let read: { images: ImageEntry[]; skipped: SkippedEntry[] };
     try {
       read = await readZipImages(zipPath);
@@ -208,11 +189,7 @@ class AvatarSetsService extends EventEmitter {
     return this.createFromImages(userId, rawName, read.images, read.skipped);
   }
 
-  /**
-   * A set from images already in memory: the zip path above, and the import
-   * path, whose archive entries get the same judgement a fresh upload does.
-   * Sorted by name so the tile numbering is the author's file order.
-   */
+  /** Sorted by name so the tile numbering is stable. */
   async createFromImages(
     userId: number,
     rawName: unknown,
@@ -245,8 +222,8 @@ class AvatarSetsService extends EventEmitter {
         error: `a set needs at least ${AVATAR_SET_MIN_TILES} usable images, found ${tiles.length}${why}`,
       };
     }
-    // The normaliser took a while: another upload may have taken the name or
-    // the last slot meanwhile, and the UNIQUE constraint backstops the race.
+    // Normalising is slow: another upload may have taken the name or the last
+    // slot meanwhile. The UNIQUE constraint backstops the race.
     const late = this.refusal(userId, rawName);
     if (late) return late;
     let set: AvatarSetSummary;
@@ -265,7 +242,6 @@ class AvatarSetsService extends EventEmitter {
     return { ok: true, set, skipped: notes };
   }
 
-  // Why a set can't be made, or null: the name rules and the per-user cap.
   private refusal(
     userId: number,
     rawName: unknown,
@@ -282,9 +258,8 @@ class AvatarSetsService extends EventEmitter {
   remove(userId: number, id: number): Result {
     if (!deleteAvatarSet(userId, id))
       return { ok: false, error: 'avatar set not found', status: 404 };
-    // A pointer at the deleted set would dangle (the client falls back to the
-    // bundled set, silently). Reset it server-side so every device re-tiles
-    // in step. Exact-string match, as the themes pointer is matched.
+    // Reset a pointer at the deleted set server-side, so every device
+    // re-tiles in step.
     const stored = getUserSettings(userId);
     if (stored[AVATAR_SET_POINTER_KEY] === String(id)) {
       settingsService.update(userId, {}, [AVATAR_SET_POINTER_KEY]);
@@ -294,7 +269,6 @@ class AvatarSetsService extends EventEmitter {
   }
 }
 
-/** Best-effort removal of an upload's temp file. */
 export async function discardZip(path: string | undefined): Promise<void> {
   if (!path) return;
   try {

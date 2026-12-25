@@ -50,16 +50,10 @@ registerVerb({
     },
     additionalProperties: false,
   },
-  // Async: the statement runs in the search process, never on the event loop
-  // (searchRunner.ts). Rejects with a `search_timeout` / `search_aborted` /
-  // `search_failed` code.
+  // Rejects with a `search_timeout` / `search_aborted` / `search_failed` code.
   async handler(ctx: VerbContext, input: Record<string, unknown>) {
     const limit = Math.min(Math.max(Number(input.limit) || 50, 1), 100);
-    // Fetch one extra row to know whether more matches exist without a second
-    // FTS scan. The bare `results.length === limit` heuristic the WS code
-    // used for years produces a false-positive when the total match count is
-    // exactly `limit`; recent_messages was fixed the same way during the
-    // Phase 2 extraction.
+    // One extra row tells whether more matches exist without a second FTS scan.
     const rows = await searchMessagesOffLoop(
       ctx.userId,
       {
@@ -76,8 +70,7 @@ registerVerb({
       ctx.signal,
     );
     const hasMore = rows.length > limit;
-    // NOT hoisted (#679): search spans buffers, so unlike every other N-row
-    // decorate site the notify-always answer genuinely varies per row.
+    // Search spans buffers, so notify-always varies per row (#679).
     const messages = (hasMore ? rows.slice(0, limit) : rows).map((e) =>
       decorateMessage(ctx.userId, e),
     );

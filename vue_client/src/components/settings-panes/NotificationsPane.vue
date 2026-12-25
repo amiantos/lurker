@@ -310,9 +310,6 @@ import {
 } from '../../composables/usePush.js';
 import { TrashIcon } from '@lucide/vue';
 
-// The push subscriptions store's PushSubscription covers the core fields; the
-// server also returns `id`, `user_agent`, and `last_seen_at`. Extend here so
-// the template can display them without colliding with the browser API type.
 interface StoredPushSub extends PushSubscription {
   id: string;
   transport: string;
@@ -347,8 +344,7 @@ const quietHoursEnabled = computed(
   () => !!settings.effective('notifications.push.quiet_hours.enabled'),
 );
 
-// Sound choice list is the same enum across all signal types — read off any
-// one of the keys (they share a `choices` array in the registry).
+// Every signal's sound.choice shares one `choices` array in the registry.
 const soundChoices = computed(
   () =>
     (getOption('notifications.highlight.sound.choice') as EnumOption | undefined)?.choices || [],
@@ -462,8 +458,7 @@ function onPreviewSound(kindKey: string) {
   playSound(choice as string, volume as number);
 }
 
-// Live-update volume on drag without spamming the server: the range input's
-// `input` event tweaks the local optimistic value, and `change` commits.
+// `input` only updates the local value; `change` commits to the server.
 function onVolumeInput(kindKey: string, raw: string) {
   const n = Number(raw);
   if (Number.isFinite(n)) {
@@ -513,9 +508,7 @@ async function onRemoveOther(sub: StoredPushSub) {
   }
 }
 
-// A native app's UA is CFNetwork/OkHttp noise, but its transport says exactly
-// what it is — the server projects `transport` for precisely this. UA parsing
-// is the fallback for webpush rows, where the browser genuinely is the client.
+// A native app's user agent is CFNetwork/OkHttp noise; its transport identifies it.
 function deviceLabel(sub: StoredPushSub): string {
   if (sub.transport === 'apns') return 'Lurker for iOS';
   if (sub.transport === 'fcm') return 'Lurker for Android';
@@ -542,7 +535,6 @@ function deviceLabel(sub: StoredPushSub): string {
   font-weight: 600;
 }
 
-/* The switch over the kinds a buffer can raise sits above them, ruled off like one. */
 .notif-all + .notif-signal,
 .notif-signal + .notif-signal {
   margin-top: var(--space-7);

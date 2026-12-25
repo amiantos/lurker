@@ -4,18 +4,9 @@
 -->
 
 <!--
-  Redemption page for an admin-issued account recovery link (#855). Reached only
-  by URL, and the token in that URL is the whole authorization — there is no
-  account to sign into first, which is the point.
-
-  Two ways out, because there are two ways in: set a password, or enroll a
-  passkey. A member whose only credential was a passkey on a lost phone has no
-  password to reset, so offering only the password half would strand exactly the
-  case this exists for.
-
-  Either way the account ends up with exactly ONE credential — the one chosen
-  here. Recovery assumes the account may have been taken over, and a password an
-  attacker set or a passkey they enrolled would otherwise outlive it.
+  Redemption page for an admin-issued account recovery link (#855). The token in
+  the URL is the whole authorization. The credential chosen here replaces every
+  other one, since the account may have been taken over.
 -->
 
 <template>
@@ -105,13 +96,8 @@ const passwordLabel = computed(() => {
 });
 
 onMounted(async () => {
-  // auth.error is shared store state that survives in-app navigation, and this
-  // page renders it unconditionally. Reachable: a dead link sends you to sign-in
-  // via the link below, a failed login sets the error, and the browser Back
-  // button returns here — greeting you with "invalid username or password" on a
-  // page you haven't touched yet. The store's actions each clear it when they
-  // run, so the stale window is only between mount and the first attempt; this
-  // closes it.
+  // auth.error is shared store state: a failed login followed by browser Back
+  // would show its error here.
   auth.error = null;
   try {
     status.value = await auth.fetchRecoveryStatus(token.value);
@@ -216,7 +202,6 @@ label span {
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
-/* Two equal ways in, not a primary and a fallback — the rule says so out loud. */
 .divider {
   display: flex;
   align-items: center;

@@ -84,8 +84,6 @@ const auth = useAuthStore();
 interface InviteStatus {
   valid: boolean;
   expired?: boolean;
-  // What the account will be held to (shared/accountRestrictions.ts), present
-  // only when the invite carries a restriction.
   restrictions?: AccountRestrictions;
 }
 
@@ -148,9 +146,6 @@ async function onAccept() {
   z-index: var(--z-base);
   width: min(380px, 92vw);
   background: var(--bg);
-  /* Floating-surface chrome shared with the modals (AppModal .card): a subtle
-     --border (not the old loud accent frame), a hair of radius, and the shared
-     drop shadow — the card floats on the WordBackdrop. */
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   box-shadow: var(--shadow-popover);

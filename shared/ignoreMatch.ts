@@ -1,25 +1,17 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// irssi-style ignore matcher (issue #301), shared by server and client so the
-// insert-time stamp/push gate and the render-time filter can never diverge. A
-// rule AND-s optional dimensions: who (mask, bare nick globs), where (channels),
-// what (pattern), which (levels incl. the special NOHIGHLIGHT); is_except
-// inverts it into a longest-mask-wins whitelist entry, expires_at lapses it.
+// irssi-style ignore matcher (#301), shared by server and client so the
+// insert-time gate and the render-time filter cannot diverge.
 
 import { buildTextTest, cleanForMatch, type TextKind } from './textMatch.js';
 import { LEVEL_DEFS, ALL_TYPES, HIGHLIGHTABLE } from './ignoreLevels.js';
 
-// The special "modifier" levels: they don't name an event-type to hide, they
-// change how a still-visible message is treated (never highlight / don't bump
-// unread / don't notify). Filtered out of the hide-level set so a modifier-only
-// rule keeps `hides` false. See issues #301 (NOHIGHLIGHT) and #359.
+// Modifier levels hide nothing, so a modifier-only rule keeps `hides` false
+// (#301, #359).
 const MODIFIER_LEVELS = new Set(['NOHIGHLIGHT', 'NOUNREAD', 'NONOTIFY']);
 
-// Re-export the level helpers the store / parser / service pull from here.
 export { KNOWN_LEVELS, canonicalLevel, canonicalizeLevels } from './ignoreLevels.js';
-
-// ---- mask glob (bare nick globs, unlike the old exact-match maskMatch) ------
 
 function splitMask(mask: string): { nick: string; user: string; host: string } {
   let nick = '*';
@@ -51,9 +43,8 @@ function globToRegex(pattern: string, caseInsensitive: boolean): RegExp {
   return new RegExp('^' + escaped + '$', caseInsensitive ? 'i' : '');
 }
 
-// Build a sender matcher from a mask. `null`/`*` matches anyone; a bare token is
-// a case-insensitive nick glob; a `nick!user@host` form globs each part. Shared
-// with the highlight engine so highlight `-mask` and ignore masks behave alike.
+// null or `*` matches anyone; a bare token is a case-insensitive nick glob;
+// `nick!user@host` globs each part.
 export function buildMaskMatcher(
   mask: string | null,
 ): (nick: string | null, userhost: string | null) => boolean {
@@ -76,18 +67,13 @@ export function buildMaskMatcher(
   return (n) => !!n && nickRe.test(n);
 }
 
-// Build a channel-scope matcher. `null`/empty matches every buffer; otherwise a
-// case-insensitive glob against each channel name. Shared with the highlight engine.
+// null or empty matches every buffer.
 export function buildChannelMatcher(channels: string[] | null): (target: string) => boolean {
   if (!channels || channels.length === 0) return () => true;
   const res = channels.map((c) => globToRegex(c, true));
   return (t) => !!t && res.some((re) => re.test(t));
 }
 
-// ---- rule shape + evaluation -----------------------------------------------
-
-// Structural shape the matcher needs. The server's IgnoreRuleRow and the
-// client's IgnoreEntry both satisfy it.
 export interface IgnoreRule {
   id?: number;
   mask: string | null;
@@ -111,11 +97,8 @@ export interface IgnoreInput {
 export interface IgnoreVerdict {
   hide: boolean;
   nohilight: boolean;
-  // Modifier verdict (issue #359): the message stays visible + counted, but
-  // nonotify suppresses toast/push/sound (honors longest-mask-wins + -except).
-  // NOUNREAD is deliberately NOT a per-message verdict — muting the buffer-list
-  // unread badge is a whole-buffer concern computed by channelMutesUnread off the
-  // compiled `nounread` flag; per-sender unread accounting is deferred (#359).
+  // NOUNREAD has no per-message verdict: it mutes a whole buffer's badge, via
+  // channelMutesUnread (#359).
   nonotify: boolean;
 }
 
@@ -127,9 +110,9 @@ export interface CompiledIgnoreRule {
   nohilight: boolean;
   nounread: boolean;
   nonotify: boolean;
-  pattern: boolean; // has a content pattern (used by member-list gating)
-  channels: boolean; // is channel-scoped
-  anyNick: boolean; // mask matches everyone (null/*) — used by channelMutesUnread
+  pattern: boolean;
+  channels: boolean;
+  anyNick: boolean; // mask is null or `*`
   hasAll: boolean;
   matchesNick: (nick: string | null, userhost: string | null) => boolean;
   matchesChannel: (target: string) => boolean;
@@ -137,9 +120,8 @@ export interface CompiledIgnoreRule {
   hideLevel: (type: string, isDm: boolean) => boolean;
 }
 
-// Map a stored rule `kind` to the textMatch vocabulary. Ignore uses only
-// substr/full/regex; highlights add 'glob' and may carry the legacy 'plain'
-// alias, both handled here so the two engines share one mapping.
+// Ignores use only substr/full/regex; highlights add 'glob' and the legacy
+// 'plain' alias.
 export function patternKindToTextKind(kind: string): TextKind {
   if (kind === 'regex') return 'regex';
   if (kind === 'glob') return 'glob';
@@ -199,8 +181,6 @@ export function compileIgnoreRules(rules: IgnoreRule[]): CompiledIgnoreRule[] {
   return out;
 }
 
-// Whether any compiled rule carries a content pattern — lets callers skip the
-// URL-strip when nothing consumes the text.
 function anyHasPattern(compiled: CompiledIgnoreRule[]): boolean {
   for (const r of compiled) if (r.pattern) return true;
   return false;
@@ -213,7 +193,6 @@ export function evaluateIgnores(
 ): IgnoreVerdict {
   if (compiled.length === 0) return { hide: false, nohilight: false, nonotify: false };
   const { nick, userhost, target, type, isDm } = input;
-  // Only pay for the URL/formatting strip when a rule actually matches text.
   const text = input.text && anyHasPattern(compiled) ? cleanForMatch(input.text) : '';
 
   let bestHide = -1;
@@ -226,15 +205,11 @@ export function evaluateIgnores(
   for (const r of compiled) {
     if (r.expiresAt !== null && r.expiresAt <= now) continue;
     const hideApplies = r.hides && r.hideLevel(type, isDm);
-    // nohilight only sensibly applies to highlightable (message/action) events;
-    // when the rule also carries hide levels it's bounded to those.
+    // A rule that also carries hide levels is bounded to them.
     const noApplies =
       r.nohilight && HIGHLIGHTABLE.has(type) && (r.hides ? r.hideLevel(type, isDm) : true);
-    // nonotify gates notifications, which — via a channel's notify_always — can
-    // fire for ANY event type (notices, joins, …), so it is NOT bounded to
-    // highlightable types (issue #359 "quietest wins": a network/channel mute
-    // must veto those too). Bounded only by the rule's own hide levels if it has
-    // any; a modifier-only NONOTIFY rule applies to every type its target matches.
+    // Not bounded to highlightable types: a channel's notify_always can notify
+    // for any event type, and a mute has to veto those too (#359).
     const notifyApplies = r.nonotify && (r.hides ? r.hideLevel(type, isDm) : true);
     if (!hideApplies && !noApplies && !notifyApplies) continue;
     if (!r.matchesNick(nick, userhost)) continue;
@@ -271,11 +246,8 @@ export function evaluateIgnores(
   };
 }
 
-// A nicklist row carries only a nick/userhost — no message text or type. Hide a
-// member only when a rule would erase their whole presence regardless of
-// content: a non-except, no-pattern, ALL-level rule scoped to all buffers or the
-// open channel. Pattern / single-level / NOHIGHLIGHT rules must NOT drop someone
-// from the nicklist (they're still present and talking).
+// Only a non-except, no-pattern, ALL-level rule hides a member: under any
+// narrower rule some of their lines still show.
 export function isMemberHidden(
   compiled: CompiledIgnoreRule[],
   nick: string,
@@ -292,13 +264,8 @@ export function isMemberHidden(
   return false;
 }
 
-// Whether a whole buffer's plain-unread signal is muted (issue #359) — used by
-// the buffer list to downgrade the unread badge, mirroring the old per-channel
-// `muted` flag. True when a non-except, no-pattern, everyone-mask (null/*) rule
-// carrying NOUNREAD covers this buffer. A network-wide rule (channels null)
-// matches every buffer, so muting a network downgrades all its children here.
-// Per-sender NOUNREAD (a masked rule) deliberately does NOT mute the whole
-// buffer's badge — that would need insert-time unread accounting (deferred).
+// Whether the buffer's unread badge is muted (#359). A masked (per-sender)
+// NOUNREAD rule does not count: that would need insert-time unread accounting.
 export function channelMutesUnread(
   compiled: CompiledIgnoreRule[],
   channel: string,

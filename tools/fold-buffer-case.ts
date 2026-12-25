@@ -1,22 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Operator fallback for case-forked buffers (#289).
-//
-// The schema-version-9 migration folds mixed-case buffers into one canonical
-// case, but it's a one-shot — a fork that appears *after* it ran (a misbehaving
-// server relaying a stray case) has nothing to clean it up. This re-runs the
-// exact same merge (foldBufferCase) on demand, and additionally covers DMs and
-// non-`#` channel prefixes the one-shot skipped.
-//
-// Usage (inside the cell container):
-//   tsx tools/fold-buffer-case.ts                 # dry-run report, channels + DMs
-//   tsx tools/fold-buffer-case.ts --apply         # actually fold
-//   tsx tools/fold-buffer-case.ts --channels-only # restrict to '#' channels
-//
-// DATABASE_PATH selects the DB (same env the server uses); falls back to
-// ../data/lurker.db relative to this file. Safe to run while the cell is live —
-// the fold is one WAL transaction with a busy timeout — but quiet time is ideal.
+// On-demand rerun of the schema-version-9 buffer case fold (#289), for forks
+// that appear after it ran. Also covers DMs and non-`#` channel prefixes.
+// Safe on a live database: one WAL transaction with a busy timeout.
 
 import Database from 'better-sqlite3';
 import path from 'path';
@@ -55,11 +42,8 @@ db.pragma('journal_mode = WAL');
 db.pragma('busy_timeout = 5000');
 db.pragma('foreign_keys = ON');
 
-// Refuse to run unless the DB is at the exact schema version the fold was
-// audited against. A later migration could add a buffer-keyed table this fold
-// doesn't know about — running blind would merge an incomplete set and leave a
-// half-folded buffer. Bumping FOLD_VALIDATED_SCHEMA_VERSION (after re-auditing
-// the table list) is the deliberate gate that re-enables the tool.
+// Runs only at the audited schema version: a later migration could add a
+// buffer-keyed table the fold does not cover, leaving a half-folded buffer.
 const hasMeta = db
   .prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'app_meta'`)
   .get();

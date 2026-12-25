@@ -1,32 +1,16 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Persistence for the DCC download manager (#270) — one row per DCC transfer,
-// either way. The IRC connection lives on the cell, so received bytes land on
-// disk at destination_path while this row tracks the transfer's lifecycle for
-// the download-manager UI and survives a cell restart (so a stalled transfer can
-// be resumed). A send (#1086) is a row with direction 'send' and the file it
-// sends in file_id; its received_bytes is what the peer has confirmed. Nothing
-// here touches the message tables.
+// One row per DCC transfer, either way (#270). A send (#1086) has direction
+// 'send' and its file in file_id; its received_bytes is what the peer confirmed.
 
 import db from './index.js';
 import { dccFileAt, keepReceivedDccFile, type DccFile } from './dccFiles.js';
 import { xdccPlaceholderName, xdccTrigger } from '../../shared/xdcc.js';
 
-// The download-manager state machine. Three entry states:
-//   - `queued`: an XDCC pack waiting its turn in that bot's queue (#1085). The
-//     queue sends one request per bot at a time; its turn makes it `requested`.
-//   - `requested`: we sent an XDCC trigger and armed acceptance for the bot's
-//     reply (phase 1). Survives a slow bot queue — the row just waits.
-//   - `pending_approval`: an UNSOLICITED offer awaiting the user's Accept/Reject
-//     (phase 2). Phase 0 records every detected offer here, since arming doesn't
-//     exist yet and nothing may auto-land.
-// From an accepted offer the flow is connecting → receiving → (stalled, on a
-// dropped connection or restart) → verifying → completed; or it ends
-// failed / rejected / cancelled. A send (#1086) is `offered` until the peer
-// connects, then `sending`, and ends the same ways. Kept as a TS union + a TEXT
-// column (matching the repo's other enum columns, e.g. peer_presence_state.state)
-// rather than a DB CHECK, so the allowed values live in one documented place.
+// `queued`: an XDCC pack waiting its turn in the bot's queue (#1085). `requested`:
+// trigger sent, acceptance armed. `pending_approval`: an unsolicited offer awaiting
+// the user. A send (#1086) is `offered` until the peer connects, then `sending`.
 export type DccTransferState =
   | 'queued'
   | 'requested'
@@ -42,10 +26,8 @@ export type DccTransferState =
   | 'rejected'
   | 'cancelled';
 
-// States a transfer can still leave — i.e. NOT terminal. Used to gate the
-// cancel/reject actions so they never clobber a finished row (completed /
-// failed / rejected / cancelled): a one-shot transfer never legitimately
-// re-enters an active state, so a late action on a terminal row is a no-op.
+// Non-terminal states. Cancel/reject are gated on these so a late action never
+// clobbers a finished row.
 export const DCC_ACTIVE_STATES: ReadonlySet<DccTransferState> = new Set([
   'queued',
   'requested',
@@ -58,7 +40,6 @@ export const DCC_ACTIVE_STATES: ReadonlySet<DccTransferState> = new Set([
   'sending',
 ]);
 
-/** Which way a transfer goes: a file we receive, or one of ours we send. */
 export type DccDirection = 'recv' | 'send';
 
 export interface DccTransferRow {
@@ -89,21 +70,18 @@ export interface DccTransferRow {
   completed_at: string | null;
   /** When the user deleted the received file from the server (#1125). */
   file_deleted_at: string | null;
-  /** The kept file a completed receive produced (#1133), or the one a send
-   *  sends (#1086), while it is kept. For a receive, destination_path mirrors
-   *  its path; a send has none. */
+  /** The kept file of a completed receive (#1133), whose path destination_path
+   *  mirrors, or the file a send sends (#1086). */
   file_id: number | null;
-  /** The XDCC pack number, on a row the queue owns (#1085), or one a typed
-   *  `xdcc send #N` made. Null for anything else. */
+  /** The XDCC pack number on a queue row (#1085) or a typed `xdcc send #N`. */
   pack: number | null;
-  /** Its place in that bot's queue: the lowest queued one goes next. */
+  /** Place in the bot's queue: the lowest queued one goes next. */
   queue_seq: number | null;
   /** 2 on the queue's one automatic retry of a pack that failed. */
   attempt: number;
-  /** When the request went to the bot. */
   requested_at: string | null;
   /** When the bot first answered the request (any NOTICE or PRIVMSG). From
-   *  then the auto-accept holds as long as the bot's own queue takes. */
+   *  then the auto-accept has no expiry. */
   bot_acked_at: string | null;
 }
 
@@ -117,17 +95,15 @@ export interface InsertDccTransferFields {
   token?: number | null;
   /** An SSEND: the transfer runs over TLS (#1157). */
   secure?: boolean;
-  /** The offer's decoded address + port, persisted so a pending_approval offer
-   *  can be accepted (dialed) later. */
+  /** Persisted so a pending_approval offer can be dialed later. */
   peer_host?: string | null;
   peer_port?: number | null;
-  /** The XDCC trigger we sent, kept so a stalled transfer can be re-requested on
-   *  manual resume. Null for an unsolicited offer. */
+  /** The XDCC trigger sent, kept to re-request a stalled transfer. Null for an
+   *  unsolicited offer. */
   trigger_text?: string | null;
   /** CRC32 parsed from the filename (e.g. `[A1B2C3D4]`), null when absent. */
   crc_expected?: string | null;
-  /** The pack a typed `xdcc send #N` asked for, which puts the row in that
-   *  bot's queue as its pending request (#1085). */
+  /** The pack of a typed `xdcc send #N`: puts the row in that bot's queue (#1085). */
   pack?: number | null;
 }
 
@@ -175,7 +151,6 @@ export interface InsertDccSendFields {
   secure?: boolean;
 }
 
-/** Record a send we are about to offer (#1086), as `offered`. */
 export function insertDccSend(userId: number, f: InsertDccSendFields): number {
   const info = db
     .prepare(
@@ -198,8 +173,7 @@ export function insertDccSend(userId: number, f: InsertDccSendFields): number {
   return Number(info.lastInsertRowid);
 }
 
-/** The peer connected to a send: it is `sending`, from `offset` (non-zero
- *  when the peer asked to resume). */
+/** `offset` is non-zero when the peer asked to resume. */
 export function markDccSending(id: number, offset: number): void {
   db.prepare(
     `UPDATE dcc_transfers
@@ -208,7 +182,6 @@ export function markDccSending(id: number, offset: number): void {
   ).run(offset, Number(id));
 }
 
-/** Whether any of the user's sends of a file is still offered or sending. */
 export function dccFileSending(userId: number, fileId: number): boolean {
   return !!db
     .prepare(
@@ -219,8 +192,7 @@ export function dccFileSending(userId: number, fileId: number): boolean {
     .get(userId, Number(fileId));
 }
 
-/** At boot: a send offered or in flight when the process stopped is over. Its
- *  listener and socket died with the process, and the peer gave up on it. */
+/** At boot: a send's listener and socket died with the process. */
 export function failInterruptedDccSends(): number {
   return db
     .prepare(
@@ -231,17 +203,14 @@ export function failInterruptedDccSends(): number {
     .run().changes;
 }
 
-/** A single transfer, scoped to its owner (every read path is user-scoped — a
- *  transfer is private to the account that requested it). */
 export function getDccTransfer(userId: number, id: number): DccTransferRow | undefined {
   return db
     .prepare('SELECT * FROM dcc_transfers WHERE user_id = ? AND id = ?')
     .get(userId, Number(id)) as DccTransferRow | undefined;
 }
 
-/** A user's transfers, newest first — backs the download-manager view. Every
- *  open row (still active, or holding a partial download) is in it whatever
- *  its age, and then the newest finished ones up to `limit`: a long history
+/** Newest first. Every open row (active, or holding a partial) is included
+ *  whatever its age, then the newest finished ones up to `limit`: a long history
  *  must not push a bot's queue, or a partial to resume, off the list. */
 export function listDccTransfers(
   userId: number,
@@ -267,9 +236,6 @@ export function listDccTransfers(
     .all(userId, userId, lim) as DccTransferRow[];
 }
 
-/** Transition a transfer's state, optionally stamping an error. Always bumps
- *  updated_at. The receive engine (phase 1+) drives the richer transitions;
- *  phase 0/2 use this for cancel/reject. */
 export function updateDccTransferState(
   id: number,
   state: DccTransferState,
@@ -280,20 +246,13 @@ export function updateDccTransferState(
   ).run(state, error, Number(id));
 }
 
-// An armed request only auto-accepts an offer that arrives within this window of
-// the trigger. Generous enough to survive a slow bot send-queue, but bounded so a
-// stale arm from hours/days ago can't silently auto-accept a later unsolicited
-// offer (which would defeat the pending_approval gate). Once the bot has answered
-// the request (#1085) the window no longer applies: the bot has you in its own
-// queue, which can take hours, and its offer is the one you asked for.
+// An armed request auto-accepts only an offer within this window, so a stale arm
+// cannot auto-accept a later unsolicited offer. Once the bot has answered (#1085)
+// the window no longer applies: the bot's own queue can take hours.
 export const DCC_ARM_TTL_MINUTES = 120;
 
-/** The most recent still-waiting, NOT-yet-expired `requested` row for a bot on a
- *  network — used to match an inbound DCC SEND offer to a trigger the user sent
- *  (arm-on-trigger auto-accept). peer_nick collates NOCASE, so the bot's nick
- *  casing in the offer needn't match what the user typed. The oldest one when
- *  several are out (a typed request beside the queue's): a bot sends in the
- *  order it was asked. */
+/** Matches an inbound DCC SEND offer to a trigger the user sent. peer_nick
+ *  collates NOCASE. Oldest first: a bot sends in the order it was asked. */
 export function findArmedRequest(
   userId: number,
   networkId: number,
@@ -311,14 +270,10 @@ export function findArmedRequest(
     .get(userId, networkId, peerNick) as DccTransferRow | undefined;
 }
 
-// --- The XDCC queue (#1085) -------------------------------------------------
-//
-// One queue per (account, network, bot). A queued pack is a row in state
-// `queued`; the connection's pump (IrcConnection.pumpXdccQueue) sends the
-// lowest one for a bot once nothing of that bot's is out, which makes it
-// `requested`, and from there it is an armed request like any other.
+// One XDCC queue per (account, network, bot) (#1085). The connection's pump sends
+// the lowest queued pack for a bot once nothing of that bot's is out.
 
-// States in which a bot is busy with one of ours: asked, or sending.
+// States in which a bot is busy with a request: asked, or sending.
 const XDCC_OUT_STATES = ['requested', 'connecting', 'receiving', 'verifying'];
 const XDCC_OUT_SQL = XDCC_OUT_STATES.map((s) => `'${s}'`).join(',');
 const ACTIVE_STATES_SQL = [...DCC_ACTIVE_STATES].map((s) => `'${s}'`).join(',');
@@ -341,13 +296,11 @@ function queueSeqBounds(
     .get(userId, networkId, bot) as { lo: number | null; hi: number | null };
 }
 
-/** A place ahead of everything in the bot's queue. */
 function frontSeq(userId: number, networkId: number, bot: string): number {
   const { lo } = queueSeqBounds(userId, networkId, bot);
   return lo == null ? 0 : lo - 1;
 }
 
-/** Packs already waiting or out for the bot, which adding again would double. */
 function packsInQueue(userId: number, networkId: number, bot: string): Set<number> {
   const rows = db
     .prepare(
@@ -359,9 +312,8 @@ function packsInQueue(userId: number, networkId: number, bot: string): Set<numbe
   return new Set(rows.map((r) => r.pack));
 }
 
-/** Queue packs from a bot, in the order given, at the back of its queue (or
- *  the front, for a manual retry). A pack already waiting or out for that bot
- *  is skipped. Returns the new rows' ids. */
+/** Queues at the back in the order given (or the front, for a manual retry),
+ *  skipping packs already waiting or out. Returns the new rows' ids. */
 export function enqueueXdccPacks(
   userId: number,
   networkId: number,
@@ -400,8 +352,7 @@ export function enqueueXdccPacks(
   return run.immediate();
 }
 
-/** For each bot of the network's with nothing out, the next queued pack —
- *  what the pump sends now. */
+/** For each bot of the network's with nothing out, its next queued pack. */
 export function nextXdccRequests(userId: number, networkId: number): DccTransferRow[] {
   return db
     .prepare(
@@ -423,7 +374,6 @@ export function nextXdccRequests(userId: number, networkId: number): DccTransfer
     .all(userId, networkId) as DccTransferRow[];
 }
 
-/** The pump sent a queued pack's request. */
 export function markXdccRequested(id: number): void {
   db.prepare(
     `UPDATE dcc_transfers
@@ -433,8 +383,8 @@ export function markXdccRequested(id: number): void {
   ).run(nowIso(), Number(id));
 }
 
-/** The bot answered these requests: each now holds its auto-accept for as
- *  long as the bot takes. Returns the rows it stamped. */
+/** The bot answered: these requests' auto-accept no longer expires. Returns
+ *  the rows it stamped. */
 export function ackXdccRequests(userId: number, ids: readonly number[]): number[] {
   return (
     db
@@ -448,9 +398,8 @@ export function ackXdccRequests(userId: number, ids: readonly number[]): number[
   ).map((r) => r.id);
 }
 
-/** The connection dropped: the bot forgets a request when you leave, so each
- *  queued pack that was out waits again, at the front, for the reconnect.
- *  Returns the rows it moved. */
+/** On disconnect: a bot forgets a request when the client leaves, so each pack
+ *  that was out waits again. Returns the rows it moved. */
 export function requeueXdccRequests(userId: number, networkId: number): number[] {
   return (
     db
@@ -465,9 +414,7 @@ export function requeueXdccRequests(userId: number, networkId: number): number[]
   ).map((r) => r.id);
 }
 
-/** Queue a pack again after its row ended without the file: the automatic
- *  retry (back of the queue, attempt 2) or one the user asked for (front).
- *  Null when there is no pack to retry, or it is already waiting or out. */
+/** Null when there is no pack to retry, or it is already waiting or out. */
 export function requeueXdccPack(
   row: Pick<DccTransferRow, 'user_id' | 'network_id' | 'peer_nick' | 'pack'>,
   opts: { front: boolean; attempt: number },
@@ -477,10 +424,8 @@ export function requeueXdccPack(
   return id ?? null;
 }
 
-/** Take packs out of a bot's queue: the given ones, or all of them. Queued
- *  rows are deleted (they never started, so there is nothing to keep).
- *  Returns those ids, and the rows of the same packs that are already out,
- *  which the caller cancels. */
+/** `packs` null takes all. Queued rows are deleted; rows of the same packs
+ *  already out are returned for the caller to cancel. */
 export function removeXdccPacks(
   userId: number,
   networkId: number,
@@ -513,7 +458,7 @@ export function removeXdccPacks(
   return run.immediate();
 }
 
-/** Delete one queued row (its × in the queue). False when it isn't queued. */
+/** False when it isn't queued. */
 export function deleteQueuedXdcc(userId: number, id: number): boolean {
   return (
     db
@@ -522,8 +467,8 @@ export function deleteQueuedXdcc(userId: number, id: number): boolean {
   );
 }
 
-/** The network is going: its queue goes with it. Rows waiting or asked for
- *  are deleted (a request out is dropped with the connection). Returns the ids. */
+/** On network deletion: a request out is dropped with the connection, so it
+ *  goes too. Returns the ids. */
 export function dropXdccQueue(userId: number, networkId: number): number[] {
   return (
     db
@@ -537,8 +482,7 @@ export function dropXdccQueue(userId: number, networkId: number): number[] {
   ).map((r) => r.id);
 }
 
-/** A user's queue for one network, bot by bot in queue order: what
- *  `/xdcc queue` prints. Rows out come first in each bot's list. */
+/** Bot by bot in queue order, rows out first: what `/xdcc queue` prints. */
 export function listXdccQueue(userId: number, networkId: number): DccTransferRow[] {
   return db
     .prepare(
@@ -550,8 +494,6 @@ export function listXdccQueue(userId: number, networkId: number): DccTransferRow
     .all(userId, networkId) as DccTransferRow[];
 }
 
-/** Whether the bot still has packs of ours waiting or out — so the queue
- *  isn't finished yet. */
 export function xdccQueueOpen(userId: number, networkId: number, bot: string): boolean {
   return !!db
     .prepare(
@@ -562,12 +504,9 @@ export function xdccQueueOpen(userId: number, networkId: number, bot: string): b
     .get(userId, networkId, bot);
 }
 
-/** At boot: what was in flight when the process stopped. A receive's socket
- *  died with it, so it failed; its partial stays to resume. A queued pack's
- *  download goes back to the front of its bot's queue (the restart isn't the
- *  pack's fault, so it keeps its attempt), and so does a request out — unless
- *  the engine kept the IRC socket (`requestsSurvive`), when the bot still has
- *  it and the request stays out. Returns how many. */
+/** At boot. A receive in flight failed with its socket: its partial stays to
+ *  resume and its pack requeues at the front, keeping its attempt. So does a
+ *  request out, unless the engine kept the IRC socket (`requestsSurvive`). */
 export function settleInterruptedDccReceives({
   requestsSurvive = false,
 }: { requestsSurvive?: boolean } = {}): { failed: number; requeued: number } {
@@ -598,12 +537,9 @@ export function settleInterruptedDccReceives({
   return run.immediate();
 }
 
-/** The most recent INCOMPLETE transfer for a (network, filename) whose partial we
- *  could resume — interrupted by failure, disconnect (stalled), or a resume still
- *  waiting on the bot's ACCEPT ('receiving' with nothing connected). Resuming is
- *  gated on this (not just any same-named file on disk) so an unrelated leftover
- *  can't get a bot's bytes appended onto it. ⚠ A 'receiving' row may be one a
- *  receiver is writing right now: the caller, which knows, skips those (#1127). */
+/** Resume is gated on an incomplete row, not a same-named file on disk, so an
+ *  unrelated leftover can't get a bot's bytes appended. 'receiving' is a resume
+ *  awaiting the bot's ACCEPT; the caller skips one being written now (#1127). */
 export function findResumableTransfer(
   userId: number,
   networkId: number,
@@ -630,18 +566,13 @@ export interface DccReceivingFields {
   secure?: boolean;
   /** CRC32 parsed from the offer filename (e.g. `[A1B2C3D4]`), null when absent. */
   crc_expected?: string | null;
-  /** Bytes already on disk when resuming (so the row's progress starts there). */
+  /** Bytes already on disk when resuming. */
   received_bytes?: number;
 }
 
-/** Promote a transfer to `receiving` once an offer is accepted, stamping the
- *  real filename/size/destination (and any filename CRC) from the offer, the
- *  starting byte count (non-zero on resume), and clearing any prior error.
- *
- *  A path belongs to one row (#1125). Taking one — a resume continuing an
- *  earlier row's partial — releases it from every other row, so a file is
- *  downloaded, deleted and counted against the storage limit through exactly
- *  one row. Returns the ids of the rows that let go, for the caller to publish. */
+/** A path belongs to one row (#1125): a resume taking an earlier row's partial
+ *  releases it from every other row, so the file counts against the storage
+ *  limit once. Returns the ids of the rows that let go. */
 export function markDccReceiving(id: number, f: DccReceivingFields): number[] {
   const others = db
     .prepare(
@@ -673,9 +604,7 @@ export function markDccReceiving(id: number, f: DccReceivingFields): number[] {
   return others.map((o) => o.id);
 }
 
-/** Checkpoint progress. Called on a throttle by the caller (never per-chunk) so
- *  the single shared SQLite connection isn't hammered. Hands back the row it
- *  wrote, so publishing the checkpoint needs no second read. */
+/** Callers throttle this (never per chunk): the SQLite connection is shared. */
 export function updateDccReceivedBytes(
   userId: number,
   id: number,
@@ -690,8 +619,7 @@ export function updateDccReceivedBytes(
     .get(received, userId, Number(id)) as DccTransferRow | undefined;
 }
 
-/** Mark a transfer failed, stamping the final byte count (so a throttled
- *  progress write doesn't leave received_bytes stale) and the reason. */
+/** `received` is the final count: the throttled checkpoint may be stale. */
 export function markDccFailed(id: number, received: number, error: string): void {
   db.prepare(
     `UPDATE dcc_transfers
@@ -700,15 +628,11 @@ export function markDccFailed(id: number, received: number, error: string): void
   ).run(received, error, Number(id));
 }
 
-/** How a completed transfer's bytes verified against the filename CRC32:
- *  matched ('ok'), didn't ('mismatch'), the filename carried no CRC ('absent' —
- *  size match is then the only integrity signal), or it was resumed so the full
- *  file's CRC wasn't recomputed ('unverified'). */
+/** 'absent': the filename carried no CRC, so size is the only integrity signal.
+ *  'unverified': a resume, so the full file's CRC wasn't recomputed. */
 export type DccCrcStatus = 'ok' | 'mismatch' | 'absent' | 'unverified';
 
-/** Mark a transfer done, stamping the final byte count, completion time, and the
- *  computed CRC32 + how it verified, and keep its file (#1133). Returns the
- *  kept file, or null when there was none to keep. */
+/** Also keeps the file (#1133). Returns it, or null when there was none to keep. */
 export function markDccCompleted(
   id: number,
   received: number,
@@ -722,7 +646,6 @@ export function markDccCompleted(
              completed_at = datetime('now'), updated_at = datetime('now')
        WHERE id = ?`,
     ).run(received, crcActual, crcStatus, Number(id));
-    // The file is the account's now, apart from this transfer (#1133).
     const row = db
       .prepare(
         'SELECT user_id, destination_path, filename, file_id FROM dcc_transfers WHERE id = ?',
@@ -745,15 +668,12 @@ export function markDccCompleted(
   return complete();
 }
 
-// An upload to send that has taken no chunk for this long has been given up
-// (a closed tab, or a server that stopped mid-complete): it stops holding
-// space against the limit, though the sweep only removes it after a day. A
-// client retries a failed chunk for about a minute.
+// An upload to send idle this long stops counting against the limit; the sweep
+// removes it after a day. A client retries a failed chunk for about a minute.
 const DCC_UPLOAD_STALE_MINUTES = 60;
 
-/** Bytes every account's uploads to send will still put in the DCC folder:
- *  the free-disk check counts them, when that folder is another disk than
- *  the sessions' own. */
+/** Bytes that live uploads to send will still put in the DCC folder. A null
+ *  `userId` sums every account, for the free-disk check. */
 export function pendingDccUploadBytes(userId: number | null = null): number {
   return (
     db
@@ -766,18 +686,13 @@ export function pendingDccUploadBytes(userId: number | null = null): number {
   ).n;
 }
 
-/** Whether an upload to send has gone idle long enough to stop holding space
- *  (see DCC_UPLOAD_STALE_MINUTES); taking a chunk again, it must fit again. */
 export function dccUploadIsStale(updatedAt: string): boolean {
   return Date.parse(updatedAt) < Date.now() - DCC_UPLOAD_STALE_MINUTES * 60_000;
 }
 
-/** What the user's DCC files take (#1125): the files they keep (#1133), and
- *  the partials of transfers that haven't finished, which still own theirs.
- *  `stored` is what is on disk now. `committed` adds what transfers in flight
- *  will still write: one of those counts its full advertised size, and so does
- *  a file still uploading to be sent (#1086), until it goes an hour idle. `exclude` leaves out transfers the
- *  caller accounts for itself. */
+/** `stored` is what is on disk: kept files (#1133) and unfinished transfers'
+ *  partials (#1125). `committed` counts a transfer in flight, and a live upload to
+ *  send (#1086), at full size. `exclude` drops transfers the caller accounts for. */
 export function dccUsageBytes(
   userId: number,
   exclude: number[] = [],
@@ -805,8 +720,7 @@ export function dccUsageBytes(
   };
 }
 
-/** What each user's DCC files take on disk, as dccUsageBytes counts `stored` —
- *  one pass for the admin roster. Users with none are absent. */
+/** Per-user `stored`, as dccUsageBytes counts it. Users with none are absent. */
 export function listDccStoredBytes(): Map<number, number> {
   const rows = db
     .prepare(
@@ -821,8 +735,7 @@ export function listDccStoredBytes(): Map<number, number> {
   return new Map(rows.map((r) => [r.user_id, r.stored]));
 }
 
-/** Record that the user deleted the row's file: the row stays as history, with
- *  no path to serve, resume or count. */
+/** The row stays as history, with no path to serve, resume or count. */
 export function markDccFileDeleted(id: number): void {
   db.prepare(
     `UPDATE dcc_transfers
@@ -831,9 +744,8 @@ export function markDccFileDeleted(id: number): void {
   ).run(Number(id));
 }
 
-/** Cancel a transfer, recording the bytes it actually wrote (#1125). Progress
- *  is checkpointed every few seconds, so the row's own count can be well short
- *  of the partial on disk; null keeps the row's count. */
+/** `received` is the bytes actually written (#1125): checkpoints lag the
+ *  partial on disk. Null keeps the row's count. */
 export function markDccCancelled(id: number, received: number | null): void {
   db.prepare(
     `UPDATE dcc_transfers
@@ -843,7 +755,6 @@ export function markDccCancelled(id: number, received: number | null): void {
   ).run(received, Number(id));
 }
 
-/** Whether one of the user's transfers or files owns `destPath` (#1125, #1133). */
 export function dccPathClaimed(userId: number, destPath: string): boolean {
   return (
     !!db
@@ -852,16 +763,14 @@ export function dccPathClaimed(userId: number, destPath: string): boolean {
   );
 }
 
-/** Clear one finished transfer from the list (#1133). The file it received is
- *  the account's and stays. A partial it still owns is the caller's to remove
- *  first. */
+/** The received file stays (#1133). A partial the row still owns is the
+ *  caller's to remove first. */
 export function clearDccTransfer(userId: number, id: number): void {
   db.prepare('DELETE FROM dcc_transfers WHERE user_id = ? AND id = ?').run(userId, Number(id));
 }
 
-/** Whether a transfer holds part of a download (#1133): bytes of its own on
- *  disk, not a kept file. A path with nothing received is only a reservation
- *  (the peer never connected). */
+/** A path with nothing received is only a reservation: the peer never
+ *  connected (#1133). */
 export function holdsDccPartial(
   t: Pick<DccTransferRow, 'destination_path' | 'file_id' | 'received_bytes'>,
 ): boolean {
@@ -874,10 +783,9 @@ export interface ClearedDccTransfer {
   destination_path: string | null;
 }
 
-/** Clear every finished transfer from the list, keeping the files (#1133).
- *  One still holding a partial stays: those are bytes on disk, which only the
- *  user deletes. Returns the rows cleared, with the kept file each received
- *  and any path one had reserved, for the caller to remove. */
+/** Keeps the files (#1133). A row still holding a partial stays: only the user
+ *  deletes bytes on disk. Returns each cleared row's kept file and reserved
+ *  path, for the caller to remove. */
 export function clearFinishedDccTransfers(userId: number): ClearedDccTransfer[] {
   return db
     .prepare(

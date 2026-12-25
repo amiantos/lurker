@@ -6,34 +6,16 @@ import type { MessageEventWithNetwork } from '../db/messages.js';
 import { listReactionsToUser } from '../db/reactions.js';
 import type { ReactionFeedItem } from '../db/reactions.js';
 
-// The activity feed: everything that happened TO the user, newest first —
-// highlights (lines a highlight rule matched) and other people's reactions to
-// the user's own lines. Replies to the user are on the highlights side: a reply
-// is a message row, stamped at insert (reply_to_self) the way a highlight is,
-// and searchMessages' `matched` reads both stamps (HIGHLIGHTED_SQL).
-//
-// Merged at read time from the two places that already own the state, rather
-// than kept in an activity table of its own. A table would be a second copy
-// of facts messages / message_reactions hold, and every path that changes them
-// — retention, unreact, ignores, network delete, import — would have to keep
-// it in step. It earns its place only once an item has state of its OWN (read,
-// dismissed); until then there's nothing for it to hold that isn't a copy.
-//
-// Paging: each source keeps its own cursor, and the two lists are merged the
-// way merge sort merges — always taking the later of the two heads — so each
-// source is consumed strictly in its own order. That's what makes a per-source
-// cursor safe. Sorting the combined page by time instead could consume a
-// source out of its id order (a line's server-time can disagree with its
-// insert order), and the cursor would then skip what it jumped over, for good.
+// Highlights (replies included) and reactions to the user's lines, newest first.
+// Each source pages on its own cursor, so the merge takes the later of the two
+// heads: sorting by time could consume a source out of id order and skip rows.
 
 export type ActivityItem =
   | (MessageEventWithNetwork & { kind: 'highlight' })
   | (ReactionFeedItem & { kind: 'reaction' });
 
 export interface ActivityCursor {
-  // The highlights side: a message id (searchMessages' `before`).
   beforeMessage?: number;
-  // The reactions side: a reaction id (listReactionsToUser's `before`).
   beforeReaction?: number;
 }
 
@@ -44,8 +26,6 @@ export interface ActivityFilters {
   networkId?: number;
 }
 
-// Async: the highlights side takes free text, so it runs where search runs,
-// off the event loop (searchRunner.ts), and rejects with its error codes.
 export async function listActivity(
   userId: number,
   filters: ActivityFilters,
@@ -83,8 +63,7 @@ export async function listActivity(
     }
   }
 
-  // More exists if either side has fetched rows this page didn't take, or
-  // filled its fetch (there may be older rows past it).
+  // A source that filled its fetch may have older rows past it.
   const more =
     h < highlights.length ||
     r < reactions.length ||

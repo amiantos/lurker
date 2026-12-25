@@ -1,30 +1,11 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// A thumbnail for an uploaded video or audio file (#778): a poster frame from the
-// lurker-previews decoder, stored in the upload's own thumbnail slot.
+// Poster thumbnails for uploaded video and audio (#778). The cell has no ffmpeg,
+// so the lurker-previews decoder fetches the upload from its public URL.
 //
-// The cell has no ffmpeg and must not grow one (LINK_PREVIEWS_ISOLATION.md), so
-// the decoder fetches the upload from its public URL exactly as it would a
-// pasted link and hands back a JPEG. That makes this a feature of instances
-// that run a decoder which can reach their uploads: with no decoder, or an
-// upload URL the decoder's guard refuses (an instance on a private address),
-// the row keeps its type icon.
-//
-// ⚠ It runs AFTER the upload has answered. The decoder range-fetches and runs
-// ffmpeg, which is seconds, and the upload's URL is what the user is waiting
-// for. The thumbnail lands on the row when it is ready and an
-// `upload-thumbnail` frame tells the user's open clients.
-//
-// Uploads from before this existed, and ones whose decoder was down or busy at
-// the time, are caught up lazily: listing a page of uploads queues the media
-// rows on it that have no thumbnail and no recent answer (`poster_tried_at`),
-// one at a time. A row nobody lists is never dialled.
-//
-// ⚠⚠ The thumbnail goes where an image upload's does (the inline BLOB, or a
-// `thumbs/` object on an uploader that hosts them), never the preview byte
-// cache: it must be deleted and taken down with the upload, and must not be
-// evicted while the upload lives.
+// The thumbnail is stored like an image upload's (inline BLOB or a `thumbs/`
+// object), never in the preview byte cache: it must live and die with the upload.
 
 import { decoderResolve, type DecoderResolve } from '../previews/previewClient.js';
 import { imageSignatureOf } from '../../utils/imageSignature.js';
@@ -51,26 +32,18 @@ export interface UploadPosterJob {
   url: string;
   /** The user's image format, so the thumbnail matches their other ones. */
   format: imagePipeline.OutputFormat;
-  /** Store the thumbnail with the uploader and answer its URL, on an uploader
-   *  that hosts thumbnails; null keeps it as the row's inline BLOB. */
+  /** Null keeps the thumbnail as the row's inline BLOB. */
   storeRemotely: ThumbStore | null;
-  /** Wait out a busy decoder and ask once more. The catch-up queue doesn't: a
-   *  busy decoder is its cue to stop. */
+  /** Wait out a busy decoder and ask once more. */
   retryBusy: boolean;
-  /** Wait out a decoder backoff. A test passes its own. */
   wait?: (ms: number) => Promise<void>;
 }
 
 /**
- * How one attempt ended.
- * - `stored`: the row has its thumbnail.
- * - `none`: the decoder answered about the file and there is no poster to be
- *   had (refused, dead, no frame, bytes that aren't a picture). Recorded on the
- *   row, which isn't asked about again for POSTER_RETRY_DAYS.
- * - `unavailable`: the decoder is down or busy. Nothing was learned about the
- *   file, and the row is asked about later.
- * - `skipped`: this row couldn't take a thumbnail (deleted or taken down
- *   meanwhile). Also not recorded.
+ * - `none`: the decoder has no poster for the file. Recorded on the row, which
+ *   isn't asked about again for POSTER_RETRY_DAYS.
+ * - `unavailable`: the decoder is down or busy. Not recorded.
+ * - `skipped`: the row was deleted or taken down meanwhile. Not recorded.
  */
 export type PosterOutcome = 'stored' | 'none' | 'unavailable' | 'skipped';
 
@@ -79,24 +52,21 @@ const sleep = (ms: number): Promise<void> =>
     setTimeout(resolve, ms).unref();
   });
 
-/** Can the decoder be asked for this upload at all? A local upload on an
- *  instance with no public base has a root-relative URL: nothing to dial. */
+/** A local upload on an instance with no public base has a root-relative URL,
+ *  which the decoder cannot fetch. */
 export function posterableUrl(url: string): boolean {
   return /^https?:\/\//i.test(url);
 }
 
-/** Video and audio: the uploads the decoder can make a poster for. */
 export function posterableMime(mime: string | null): boolean {
   return !!mime && (mime.startsWith('video/') || mime.startsWith('audio/'));
 }
 
-// Uploads with an attempt waiting or running, so an upload's own attempt and a
-// list that shows the row a moment later don't both ask.
+// Uploads with an attempt waiting or running, so a list that shows the row
+// doesn't ask again.
 const pending = new Set<number>();
 
-/**
- * Fetch, store and announce one upload's poster. Never throws.
- */
+/** Never throws. */
 export async function posterForUpload(job: UploadPosterJob): Promise<PosterOutcome> {
   const none = (): PosterOutcome => {
     markPosterTried(job.uploadId);
@@ -105,15 +75,12 @@ export async function posterForUpload(job: UploadPosterJob): Promise<PosterOutco
   try {
     let out: DecoderResolve = await decoderResolve(job.url, true);
     if (out.status === 'backoff' && job.retryBusy) {
-      // The decoder's pool is full, which says nothing about this file. Once
-      // more after the wait it asked for.
       await (job.wait ?? sleep)(Math.min(out.retryAfterS, MAX_BACKOFF_S) * 1000);
       out = await decoderResolve(job.url, true);
     }
     if (out.status === 'backoff' || out.status === 'down') return 'unavailable';
     if (out.status !== 'ok' || !out.poster) return none();
-    // The decoder is the box expected to be compromised first, so its JPEG is a
-    // claim. It is re-encoded below, as an uploaded image's bytes are.
+    // The decoder is untrusted: its JPEG is checked here and re-encoded below.
     if (imageSignatureOf(out.poster.jpeg) !== 'image/jpeg') return none();
     let thumb: Buffer;
     try {
@@ -122,7 +89,7 @@ export async function posterForUpload(job: UploadPosterJob): Promise<PosterOutco
       return none();
     }
 
-    // Deleted or taken down while the decoder worked: nothing to store against.
+    // Deleted or taken down while the decoder worked.
     if (!uploadAwaitsThumbnail(job.uploadId)) return 'skipped';
 
     let thumbnailUrl: string | null = null;
@@ -130,24 +97,23 @@ export async function posterForUpload(job: UploadPosterJob): Promise<PosterOutco
       try {
         thumbnailUrl = await job.storeRemotely(thumb);
       } catch {
-        // falls back to the inline BLOB, as an image's thumbnail does
+        // falls back to the inline BLOB
       }
     }
 
-    // ⚠ A delete landing between the check above and here (the length of the
-    // store call) leaves a remote thumbnail no row names. Its URL was never
-    // sent to anyone.
+    // A delete landing during the store call leaves a remote thumbnail no row
+    // names. Its URL was never sent to anyone.
     if (!setUploadThumbnail(job.uploadId, thumbnailUrl ? null : thumb, thumbnailUrl)) {
       return 'skipped';
     }
 
     if (thumbnailUrl) {
-      // The control plane has to index the object to ever delete it. The write
-      // above marked the row unsynced, so the periodic flush retries this.
+      // The control plane has to index the object to ever delete it. The row is
+      // marked unsynced, so the periodic flush retries a failure.
       void reportRow({ id: job.uploadId, user_id: job.userId }).catch(() => {});
     }
-    // ⚠ `uploadId`, not `id`: fan-out reads a numeric `id` as a message event
-    // id and moves the socket's resume cursor to it.
+    // `uploadId`, not `id`: fan-out reads a numeric `id` as a message event id
+    // and moves the socket's resume cursor to it.
     fanOutToUser(job.userId, {
       kind: 'upload-thumbnail',
       uploadId: job.uploadId,
@@ -159,15 +125,11 @@ export async function posterForUpload(job: UploadPosterJob): Promise<PosterOutco
   }
 }
 
-/** An upload's own attempt, fired as it is recorded and not awaited. */
 export function posterForUploadSoon(job: Omit<UploadPosterJob, 'retryBusy'>): void {
   pending.add(job.uploadId);
   void posterForUpload({ ...job, retryBusy: true }).finally(() => pending.delete(job.uploadId));
 }
 
-// ─── Catching up rows that have no answer yet ────────────────────────────────
-
-/** A listed row, as much of it as picking and running an attempt needs. */
 export interface PosterCandidate {
   id: number;
   url: string;
@@ -186,23 +148,19 @@ interface Queued {
   baseUrl: string;
 }
 
-// One at a time across the instance: this is old history, and the decoder's
-// pool is there for the links people are pasting now.
+// Drained one at a time across the instance, leaving the decoder's pool to
+// link previews.
 const backlog: Queued[] = [];
 let draining = false;
 
-/**
- * Queue the rows of a listed page that could have a poster and have no answer
- * yet. Cheap when there are none, which is every page once it has been seen.
- */
 export function queuePosterCatchUp(
   userId: number,
   rows: PosterCandidate[],
   baseUrl: () => string,
 ): void {
   if (!previewsEnabled()) return;
-  // Asked for once, by the first row queued: a queue entry must not hold the
-  // request it came from for as long as the drain takes.
+  // Resolved once here: a queue entry must not hold the request for the
+  // length of the drain.
   let base: string | null = null;
   for (const row of rows) {
     if (
@@ -227,13 +185,12 @@ async function drain(): Promise<void> {
   draining = true;
   try {
     for (let next = backlog.shift(); next; next = backlog.shift()) {
-      // catchUp reads the DB before it reaches posterForUpload's own catch, and
-      // a rejection here would be unhandled, which ends the process.
+      // catchUp reads the DB outside posterForUpload's catch; an unhandled
+      // rejection here would end the process.
       const outcome = await catchUp(next).catch((): PosterOutcome => 'skipped');
       pending.delete(next.row.id);
       if (outcome === 'unavailable') {
-        // Down or busy: drop the rest. None of them is marked, so the next
-        // list that shows them queues them again.
+        // Drop the rest unmarked; the next list that shows them requeues them.
         for (const left of backlog.splice(0)) pending.delete(left.row.id);
       }
     }
@@ -243,8 +200,7 @@ async function drain(): Promise<void> {
 }
 
 async function catchUp({ userId, row, baseUrl }: Queued): Promise<PosterOutcome> {
-  // The row's own uploader says where its thumbnail lives. One whose uploader
-  // is gone keeps the thumbnail inline.
+  // A row whose uploader is gone keeps the thumbnail inline.
   const uploader = row.uploader_config_id != null ? loadDriverForRef(row.uploader_config_id) : null;
   const storeRemotely = uploader?.policy.hostsThumbnails
     ? remoteThumbStore(uploader.driver, uploader.driverConfig, () => baseUrl)

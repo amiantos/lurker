@@ -2,9 +2,7 @@
   Copyright (c) 2026 Brad Root
   SPDX-License-Identifier: MPL-2.0
 
-  Per-user bearer tokens for the MCP server and HTTP API. Mints a token,
-  reveals it inline exactly once, lists active + revoked tokens, allows soft
-  revoke. Mirrors AccountPane's structure for the device-list + form patterns.
+  Per-user bearer tokens for the MCP server and HTTP API.
 -->
 
 <template>
@@ -21,8 +19,6 @@
       <button class="btn-secondary" :disabled="busy" @click="openCreate">create token</button>
     </p>
 
-    <!-- Two stages, as the invite modal: name the token, then the token itself,
-         shown this once. Closing the second stage is what dismisses it. -->
     <FormModal
       v-if="creating"
       word="token"
@@ -115,13 +111,10 @@ interface RevealedToken {
 const tokens = ref<ApiToken[]>([]);
 const newName = ref('');
 const onNameInput = useImeSafeInput(newName);
-// Settings → Bouncer links here for a token to log an IRC client in with, and
-// the bouncer refuses a read-only one — so that link asks for the box to start
-// ticked (?scope=read-write) rather than sending people to a form whose default
-// makes a token that can't work.
+// Settings → Bouncer links here with ?scope=read-write: the bouncer refuses a
+// read-only token. The same link opens the form.
 const wantsWrite = useRoute().query.scope === 'read-write';
 const newAllowWrite = ref(wantsWrite);
-// ...and opens the form, since making a token is what that link is for.
 const creating = ref(wantsWrite);
 const createError = ref('');
 const revealed = ref<RevealedToken | null>(null);
@@ -150,8 +143,7 @@ function openCreate() {
 }
 
 function closeCreate() {
-  // Not while the request is out: the token it returns is shown once, in this
-  // modal, and a close in that window would leave a live token nobody ever saw.
+  // The token is shown once, in this modal: closing mid-request would leave a live token nobody saw.
   if (busy.value) return;
   creating.value = false;
   revealed.value = null;
@@ -190,8 +182,6 @@ async function onCopy() {
     await navigator.clipboard.writeText(revealed.value.token);
     copied.value = true;
   } catch (_) {
-    // Clipboard permission denied (rare; mostly insecure-context). The user
-    // can still select+copy from the rendered <code>.
     createError.value = 'clipboard unavailable — select and copy the token manually';
   }
 }

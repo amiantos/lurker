@@ -6,13 +6,8 @@ import { resolveBuffer } from './bufferResolve.js';
 import { DRAFT_REPLY_PARENT_COL, draftReplyFrom, resolveDraftReply } from './messages.js';
 import type { DraftReply, DraftReplyRef } from '../../shared/replies.js';
 
-// Keyed (user_id, buffer_id) since schema 18. Signatures unchanged — callers
-// hold names; resolution happens here, scoped to the CALLER's userId (not
-// derived from the network) so a mismatched (userId, networkId) pair can
-// never write rows referencing another user's buffers — the satellite FK
-// points at buffers(id) alone, so ownership is this layer's job. A miss on
-// add is a silent drop (input history for a buffer that doesn't exist has
-// nowhere to live and nothing to replay it).
+// Buffers are resolved against the caller's userId: the FK points at buffers(id)
+// alone, so ownership is enforced here. An add for an unknown buffer is dropped.
 
 const insertStmt = db.prepare(`
   INSERT INTO input_history (user_id, buffer_id, text, reply_message_id, reply_addressed)
@@ -30,10 +25,8 @@ const listRecentStmt = db.prepare(`
   LIMIT ?
 `);
 
-// `reply`: the line the entry was sent as a reply to, so recalling it brings the
-// reply back with the text. Kept only when it resolves as it'll be read back, as
-// a draft's is (upsertDraft). Returns it resolved — what the fan-out tells the
-// user's other clients — or null.
+// The reply is stored only if it resolves, as with a draft (upsertDraft).
+// Returns the resolved reply, or null.
 export function addEntry(
   userId: number,
   networkId: number,
@@ -59,9 +52,7 @@ export interface InputHistoryEntry {
   reply: DraftReply | null;
 }
 
-// Returns the `limit` most recent entries, oldest-first — the order the client
-// wants for up-arrow walking (index N-1 is newest, walk backwards toward 0).
-// The table itself is uncapped; this slice is just what we ship on snapshot.
+// Oldest-first: the client's up-arrow order.
 export function listRecentEntries(
   userId: number,
   networkId: number,
@@ -80,9 +71,8 @@ export function listRecentEntries(
     .toReversed();
 }
 
-// What a buffer's frames carry for up-arrow recall: `inputHistory` as it always
-// was (a client that knows nothing of replies reads it unchanged), and beside it
-// `inputHistoryReplies`, index for index, only when an entry has one.
+// `inputHistoryReplies` is index-aligned with `inputHistory` and present only
+// when some entry has a reply, so clients unaware of replies are unaffected.
 export function inputHistoryFields(
   userId: number,
   networkId: number,

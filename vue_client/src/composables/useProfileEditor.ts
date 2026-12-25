@@ -5,13 +5,12 @@ import { ref } from 'vue';
 import { ownMetadataRefusal } from '../lib/commands/metadata.js';
 import { useNetworksStore } from '../stores/networks.js';
 
-// The profile editor (#1189): which network's profile is open, if any.
+// Which network's profile is open, if any (#1189).
 const networkId = ref<number | null>(null);
 
 export function useProfileEditor() {
   const networks = useNetworksStore();
-  // Only where a profile can go now: connected, to a network that carries
-  // metadata. One kept for a network that can't would never be set.
+  // Only when connected to a network that carries metadata.
   function canOpen(id: number): boolean {
     return !ownMetadataRefusal(networks.states[id]);
   }

@@ -1,18 +1,14 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// What this browser's other Lurker tabs are doing, for the one decision that
-// needs it: a hidden tab about to play a notification sound. Every tab
-// gets the same event, so a hidden tab must stay quiet while a sibling is
-// in front (that one alerts, or is showing the line), and of several hidden
-// tabs only one may sound.
+// Whether a hidden tab may play a notification sound: not while a sibling tab
+// is visible, and only one of several hidden tabs.
 //
-// Web Locks, not a BroadcastChannel roll call: a lock goes with its tab
-// however the tab ends, so there is no stale sibling to time out.
+// Web Locks rather than a BroadcastChannel roll call: a lock is released
+// however its tab ends, so no sibling goes stale.
 
 const VISIBLE_LOCK = 'lurker.tab-visible';
-// How long a hidden tab holds its claim on one event. Long enough for every
-// sibling to have received the same frame.
+// Long enough for every sibling to have received the same frame.
 const CLAIM_MS = 2000;
 
 let wired = false;
@@ -21,7 +17,6 @@ function locks(): LockManager | null {
   return typeof navigator !== 'undefined' && navigator.locks ? navigator.locks : null;
 }
 
-/** Hold the visible-tab lock for as long as this tab is visible. Idempotent. */
 export function startVisibleTabLock(): void {
   const manager = locks();
   if (wired || !manager || typeof document === 'undefined') return;
@@ -43,9 +38,8 @@ export function startVisibleTabLock(): void {
 }
 
 /**
- * May this hidden tab sound for the event `key` names? No while a sibling tab
- * is visible, and no when another hidden tab claimed the event first. A
- * browser without Web Locks (an insecure origin) cannot tell, and plays.
+ * False while a sibling tab is visible or another hidden tab claimed `key`
+ * first. True without Web Locks (an insecure origin).
  */
 export async function claimHiddenSound(key: string): Promise<boolean> {
   const manager = locks();
@@ -66,7 +60,6 @@ export async function claimHiddenSound(key: string): Promise<boolean> {
   }
 }
 
-/** Tests only. */
 export function resetTabSiblingsForTests(): void {
   wired = false;
 }

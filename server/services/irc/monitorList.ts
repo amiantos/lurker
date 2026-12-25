@@ -1,25 +1,19 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// A network connection's MONITOR list. The network gives each connection one
-// list, and two kinds of user share it: Lurker itself (DM presence and
-// nick-regain) and every IRC client attached through the bouncer. Each client
-// keeps its own list; this merges them with Lurker's nicks and sends the
-// network only the difference, as soju's updateMonitor does (upstream.go).
-//
-// It also keeps the network's last answer for each nick. A client that adds a
-// nick already on the list is answered from that, because the network won't
-// add the nick twice and needn't answer for it again.
+// One connection's MONITOR list, shared by Lurker's own nicks and every
+// attached bouncer client's. Merges them and sends the network only the
+// difference, as soju's updateMonitor does (upstream.go). Keeps the last answer
+// per nick, since the network needn't answer again for a nick already listed.
 
 export interface MonitorHolder {
-  /** The nicks this holder watches, oldest first. */
+  /** Oldest first. */
   monitorTargets(): Iterable<string>;
   /** Nicks that didn't fit under the network's limit, so aren't watched. */
   onMonitorDropped(nicks: string[], limit: number): void;
 }
 
 export interface MonitorSync {
-  /** Nicks this sync sent with `MONITOR +`. */
   added: string[];
   /** Lurker's own nicks that didn't fit under the limit. */
   skipped: string[];
@@ -31,7 +25,6 @@ export interface MonitorSync {
 // nick under the 512-byte line limit.
 const MAX_TARGET_BYTES = 400;
 
-/** Pack nicks into comma lists of at most `maxBytes` each. */
 export function packTargets(nicks: string[], maxBytes = MAX_TARGET_BYTES): string[] {
   const lists: string[] = [];
   let current = '';
@@ -49,19 +42,17 @@ export function packTargets(nicks: string[], maxBytes = MAX_TARGET_BYTES): strin
 }
 
 export class MonitorList {
-  // Folded nick → the nick as sent, the network's last answer for it (null
-  // until it gives one), and its slot: how many nicks were listed when it was
-  // added, which is how many of ours the network held when it took the add.
+  // Keyed by folded nick. `online` is null until the network answers. `slot`
+  // is how many nicks were listed when this one was added.
   private readonly listed = new Map<
     string,
     { nick: string; online: boolean | null; slot: number }
   >();
   private readonly holders = new Set<MonitorHolder>();
-  // How many nicks the network really takes. Its ISUPPORT limit can overstate
-  // that: nicks Lurker didn't add share the list (a connect command's
-  // MONITOR +), and a server can cap a list it advertises as unlimited.
+  // How many nicks the network takes. ISUPPORT can overstate it: a connect
+  // command's MONITOR + shares the list, and a server can cap a list it
+  // advertises as unlimited.
   private cap = Infinity;
-  // A MONITOR S is queued for the end of this turn (requestStatus).
   private statusQueued = false;
   private readonly send: (line: string) => void;
 
@@ -73,20 +64,16 @@ export class MonitorList {
     this.holders.add(holder);
   }
 
-  /** False if `holder` wasn't one. */
   removeHolder(holder: MonitorHolder): boolean {
     return this.holders.delete(holder);
   }
 
-  /**
-   * The network's last answer for `nick`: true for online, false for offline,
-   * null if it's listed but unanswered, undefined if it isn't listed.
-   */
+  /** Null if listed but unanswered, undefined if not listed. */
   status(nick: string): boolean | null | undefined {
     return this.listed.get(fold(nick))?.online;
   }
 
-  /** Record a 730 (online) or 731 (offline). Unlisted nicks are ignored. */
+  /** 730 is online, 731 offline. */
   noteStatus(nicks: string[], online: boolean): void {
     for (const nick of nicks) {
       const entry = this.listed.get(fold(nick));
@@ -95,11 +82,9 @@ export class MonitorList {
   }
 
   /**
-   * Forget nicks the network refused with a 734. Its list was full at the
-   * refused nick's slot, so nothing more is added past that until a nick comes
-   * off; otherwise every sync would send the refused nicks again and draw
-   * another 734. The slot, not this list's size by the time the 734 arrives: a
-   * nick removed in the meantime would leave the cap too low.
+   * 734: the network's list was full at the refused nick's slot, so that
+   * becomes the cap. The slot and not the current size, which a removal since
+   * the add would leave too low.
    */
   noteRefused(nicks: string[]): void {
     let slot = Infinity;
@@ -112,11 +97,7 @@ export class MonitorList {
     if (slot !== Infinity) this.cap = slot;
   }
 
-  /**
-   * Ask the network for the state of every listed nick: one MONITOR S at the
-   * end of this turn, however many callers ask in it. A client may send a
-   * MONITOR + per nick.
-   */
+  /** One MONITOR S per turn; a client may send a MONITOR + per nick. */
   requestStatus(): void {
     if (this.statusQueued) return;
     this.statusQueued = true;
@@ -126,17 +107,15 @@ export class MonitorList {
     });
   }
 
-  /** The socket closed, and the network's list went with it. */
+  /** The network's list goes with the socket. */
   reset(): void {
     this.listed.clear();
     this.cap = Infinity;
   }
 
   /**
-   * Bring the network's list in line with Lurker's nicks (`own`) and every
-   * holder's. Nicks nobody wants are removed first, to make room. Listed nicks
-   * stay listed, and new ones are added in order, Lurker's first, while there's
-   * room under `limit`, or under the lower cap a 734 showed.
+   * Removes unwanted nicks first to make room, then adds new ones, Lurker's
+   * first, up to `limit` or the lower cap a 734 showed.
    */
   sync(own: Iterable<string>, limit: number): MonitorSync {
     const wanted = new Map<string, string>();
@@ -147,8 +126,6 @@ export class MonitorList {
       if (!wanted.has(key)) wanted.set(key, nick);
       ownKeys.add(key);
     }
-    // Who asked for each nick, and how they spelled it, to tell them if it
-    // doesn't fit.
     const wantedBy = new Map<string, Array<[MonitorHolder, string]>>();
     for (const holder of this.holders) {
       for (const nick of holder.monitorTargets()) {
@@ -189,15 +166,14 @@ export class MonitorList {
 
     for (const targets of packTargets(removed)) this.send(`MONITOR - ${targets}`);
     for (const targets of packTargets(added)) this.send(`MONITOR + ${targets}`);
-    // A network is only advised to answer an add with the nick's state, so ask
-    // (#302), whoever the added nicks belong to.
+    // A network need not answer an add with the nick's state, so ask (#302).
     if (added.length > 0) this.requestStatus();
     for (const [holder, nicks] of dropped) holder.onMonitorDropped(nicks, room);
     return { added, skipped, limit: room };
   }
 }
 
-// Lurker folds nicks with toLowerCase everywhere else, trackedPeers included.
+// toLowerCase, not the network's casemapping, to match trackedPeers.
 function fold(nick: string): string {
   return nick.toLowerCase();
 }

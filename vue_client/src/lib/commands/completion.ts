@@ -1,21 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The pure logic behind command completion (#533). It answers the one question
-// the composer asks on every keystroke and caret move: is a command completion
-// live under the caret, and if so, of what?
-//
-//  - Typing the verb (`/jo|`): commands, filtered by what's typed.
-//  - Typing an argument of a known command (`/join #li|`, `/dcc ac|`,
-//    `/set inp|`): whatever that command's grammar says the slot takes.
-//  - A free-text slot (`/me hello`), an opaque one (a channel key) or an unknown
-//    command: nothing, and the composer carries on as if no command were there,
-//    so `/me @al|` still completes a nick.
-//
-// A port of the mobile apps' `CommandCompletion`, with one widening: where they
-// answer with a single kind, this answers with every slot the token could fill,
-// because the web completes keywords and flags too and a command's forms each
-// offer their own (`/dcc ` is list, files, accept, …).
+// Pure logic for command completion (#533): what, if anything, is completable
+// under the caret. A port of the mobile apps' `CommandCompletion`, widened to
+// answer with every slot the token could fill rather than a single kind.
 
 import { isChannelTarget } from '../../../../shared/channels.js';
 import { aliasTarget, type Alias } from '../../../../shared/aliases.js';
@@ -83,15 +71,15 @@ export type CompletionContext =
       readonly type: 'argument';
       readonly spec: CommandSpec;
       /**
-       * The verb as typed, lowercased: `hop` for `/hop`, not `cycle`. For one of
-       * the user's own aliases, the command it stands for.
+       * As typed, lowercased: `hop` for `/hop`, not `cycle`. For a user alias,
+       * the command it stands for.
        */
       readonly verb: string;
       /** Which token after the verb the caret is in, counting from 0. */
       readonly index: number;
       /**
-       * The kind of the first form the line fits, which is what the mobile apps
-       * report. `nick` and `channel` send the composer to their own pickers.
+       * The kind of the first form the line fits, as the mobile apps report it.
+       * `nick` and `channel` send the composer to their own pickers.
        */
       readonly kind: ArgKind | null;
       readonly slots: readonly Slot[];
@@ -99,7 +87,6 @@ export type CompletionContext =
       /** The token a pick replaces, tail included, so `/jo|in` isn't welded onto. */
       readonly start: number;
       readonly end: number;
-      /** The whole tokens between the verb and this one. */
       readonly preceding: readonly string[];
     };
 
@@ -130,11 +117,9 @@ function tokenEnd(value: string, from: number, quoted: boolean): number {
   return i;
 }
 
-/** Whether the line is a command at all, and the caret somewhere in it. */
 function isCommandLine(value: string, caret: number): boolean {
   if (caret < 0 || caret > value.length) return false;
-  // The command must open the line. ` /join` is text to the channel, here as in
-  // the dispatcher, irssi and the apps.
+  // ` /join` is text to the channel, as in the dispatcher, irssi and the apps.
   if (value[0] !== '/' || value[1] === '/') return false;
   // A caret sitting on the slash has nothing to complete.
   return caret >= 1;
@@ -146,7 +131,6 @@ function verbEndOf(value: string): number {
   return i;
 }
 
-/** The argument the caret is in, once it is past the verb of a known command. */
 interface ArgumentAt {
   readonly spec: CommandSpec;
   readonly verb: string;
@@ -177,9 +161,6 @@ function argumentAt(
   const spec = specFor(verb);
   if (!spec) return null;
 
-  // Find the token the caret is in, or the empty slot it is poised to start.
-  // The words an alias's body supplies come first; they have no place in the
-  // line, which the -1 says.
   const preceding: string[] = [...(target?.words ?? [])];
   const starts: number[] = preceding.map(() => -1);
   let query = '';
@@ -205,12 +186,9 @@ function argumentAt(
 }
 
 /**
- * Classify the caret. Null when the line isn't a command, is a `//` escape,
- * names an unknown verb, or the caret is in a slot with nothing to suggest.
- *
- * `aliases` are the user's own (#276). An alias wins over a command of its
- * name, as it does on send, and one that is a plain rename (`/alias j2 /join`)
- * completes its arguments as the command it stands for.
+ * Null when the line isn't a command, is a `//` escape, names an unknown verb,
+ * or the caret is in a slot with nothing to suggest. A user alias (#276) wins
+ * over a command of its name, as on send; a plain rename completes as its target.
  */
 export function completionContext(
   value: string,
@@ -231,9 +209,8 @@ export function completionContext(
 
   const fits = fittingForms(spec, preceding, query);
   const first = fits.find((f) => f.arg);
-  // A slot that runs to the end of the line and names something that can hold
-  // spaces (a theme called "My Theme") is completed as one value: everything
-  // from where it began, not just the word under the caret.
+  // A rest slot whose value can hold spaces (a theme called "My Theme") is
+  // completed as one value, from where it began.
   if (first?.arg?.rest && SPANNING.has(first.arg.kind)) {
     if (first.restFrom >= 0 && first.restFrom < starts.length) {
       // Begun in an alias's body: what can be replaced starts at the first typed word.
@@ -287,11 +264,9 @@ interface Fit {
 }
 
 /**
- * The forms the typed tokens fit. A form whose filled slots agree with their
- * tokens wins first: a channel in each channel slot, no channel in a nick slot.
- * That is what picks `/invite #chan <nick>` over `/invite <nick> [#chan]`.
- * Failing that, every form the tokens fit at all, so `/msg #chan hi` still
- * reads as a message.
+ * Forms whose channel and nick slots agree with their tokens win, which picks
+ * `/invite #chan <nick>` over `/invite <nick> [#chan]`. Failing that, every form
+ * the tokens fit at all, so `/msg #chan hi` still reads as a message.
  */
 function fittingForms(spec: CommandSpec, preceding: readonly string[], typing: string): Fit[] {
   for (const strict of [true, false]) {
@@ -318,7 +293,7 @@ function agrees(arg: ArgSpec, token: string): boolean {
   return isChannelTarget(token) === (arg.kind === 'channel');
 }
 
-/** Walk one form. Null when the typed tokens don't fit it. */
+/** Null when the typed tokens don't fit the form. */
 function fit(
   form: FormSpec,
   preceding: readonly string[],
@@ -360,7 +335,6 @@ function fit(
     }
     if (args[Math.min(slot, args.length - 1)]?.kind !== 'keyword') filled++;
     if (slot >= args.length) {
-      // Past the end, only a trailing `rest` slot takes more.
       if (last?.rest) continue;
       return null;
     }
@@ -402,8 +376,7 @@ function slotsFor(verb: string, fits: readonly Fit[], query: string): Slot[] {
     const { form, arg, valueOf } = fit;
     // A flag's own value is opaque: a duration, a host, a password.
     if (valueOf) continue;
-    // Options are offered once a `-` says one is being typed, and only where
-    // the handler reads them.
+    // Options are offered only after a `-`, and only where the handler reads them.
     if (query.startsWith('-') && takesFlagHere(fit)) {
       for (const flag of form.flags ?? []) add(`flag:${flag.name}`, { type: 'flag', flag });
     }
@@ -424,8 +397,6 @@ function slotsFor(verb: string, fits: readonly Fit[], query: string): Slot[] {
   return slots;
 }
 
-// ── The usage line ──────────────────────────────────────────────────────────
-
 /** The usage of the command being typed, with the argument under the caret marked (#1369). */
 export interface UsageHint {
   readonly parts: readonly { readonly text: string; readonly active: boolean }[];
@@ -433,10 +404,9 @@ export interface UsageHint {
 }
 
 /**
- * What to keep in view while a command's arguments are typed. It answers
- * wherever the verb is known, including the slots `completionContext` has
- * nothing to suggest for: a message, a reason, a channel key. Null while the
- * verb itself is being typed, where the rows already show each usage.
+ * Answers wherever the verb is known, including slots `completionContext` has
+ * nothing to suggest for. Null while the verb is being typed: the rows already
+ * show each usage.
  */
 export function usageHint(
   value: string,
@@ -457,8 +427,8 @@ export function usageHint(
     summary: spec.summary,
   };
   let fits = fittingForms(spec, preceding, query);
-  // A word where the channel is optional is the text after it (`/topic Lurker`),
-  // which is no slot to complete and is still the argument being typed.
+  // A word in an optional channel slot is the text after it (`/topic Lurker`):
+  // no slot to complete, but still the argument being typed.
   if (!fits.length && query) {
     fits = fittingForms(spec, [...preceding, query], '').filter((f) => f.arg?.rest);
   }
@@ -487,8 +457,6 @@ export function usageHint(
   };
 }
 
-// ── Candidates ──────────────────────────────────────────────────────────────
-
 /** One row of the popover, one chip of the strip. */
 export interface Candidate {
   /** What a pick puts in place of the token. */
@@ -506,10 +474,9 @@ export interface CandidateSource {
   /** The user's own aliases (#276), listed with the commands. */
   readonly aliases?: readonly Alias[];
   /**
-   * The live lists. Called with what has been typed of the token; returns its
-   * own matches, best first, since each list ranks its own way (recent
-   * speakers, joined channels). `preceding` is there for a slot that depends on
-   * an earlier one: a setting's values need the key.
+   * Returns matches for the typed token, best first; each list ranks its own
+   * way. `preceding` serves a slot that depends on an earlier one: a setting's
+   * values need the key.
    */
   readonly live?: (
     kind: LiveKind,
@@ -518,7 +485,7 @@ export interface CandidateSource {
   ) => readonly Candidate[];
 }
 
-/** The rows for a context, best first. Empty when nothing matches what's typed. */
+/** Best first. Empty when nothing matches what's typed. */
 export function candidatesFor(
   context: CompletionContext,
   source: CandidateSource = {},
@@ -574,17 +541,16 @@ export function candidatesFor(
 }
 
 /**
- * Whether what's typed is already something that can be sent as it stands: a
- * whole command name, a whole keyword or value. Enter sends then; otherwise,
- * with a candidate up, it completes. Nothing typed yet is also "send": an empty
- * optional slot must not swallow the Enter that runs `/part `.
+ * Whether what's typed can be sent as it stands, so Enter sends rather than
+ * completes. Nothing typed counts: an empty optional slot must not swallow the
+ * Enter that runs `/part `.
  */
 export function isComplete(context: CompletionContext, candidates: readonly Candidate[]): boolean {
   if (context.type === 'command') {
     const typed = `/${context.query.toLowerCase()}`;
     return specFor(context.query) !== undefined || candidates.some((c) => c.value === typed);
   }
-  // A value that holds spaces keeps the one a pick left after it.
+  // A value that holds spaces keeps the trailing space a pick left after it.
   const typed = context.query.trimEnd().toLowerCase();
   if (!typed) return true;
   return candidates.some((c) => c.value.toLowerCase() === typed);

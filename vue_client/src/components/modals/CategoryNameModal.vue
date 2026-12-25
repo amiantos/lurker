@@ -3,8 +3,7 @@
   SPDX-License-Identifier: MPL-2.0
 -->
 
-<!-- The name of a custom category (#1531): a new one, or a rename. Opened
-     through the categories store's editor state, as the nick note editor is. -->
+<!-- Names a custom category (#1531): a new one, or a rename. -->
 <template>
   <AppModal
     word="category"
@@ -72,7 +71,7 @@ function close() {
 
 function confirm() {
   if (!canSave.value) return;
-  // Not sent (the socket is down): the dialog stays, with the name in it.
+  // false: not sent (socket down); the dialog stays open.
   failed.value = !(renaming
     ? categories.rename(renaming.id, name.value)
     : categories.create(name.value, place));

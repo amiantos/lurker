@@ -8,9 +8,8 @@ const SCRYPT_r = 8;
 const SCRYPT_p = 1;
 const KEY_LEN = 64;
 const SALT_LEN = 16;
-// Node's default scrypt `maxmem` is 32 MiB, which our N/r tuple bumps right
-// up against and trips ERR_CRYPTO_INVALID_SCRYPT_PARAMS. Give ourselves
-// generous headroom so verify works the same on any host.
+// Node's default scrypt `maxmem` (32 MiB) is too low for this N/r and throws
+// ERR_CRYPTO_INVALID_SCRYPT_PARAMS.
 const SCRYPT_MAXMEM = 128 * SCRYPT_N * SCRYPT_r * 4;
 
 const MIN_PASSWORD_LEN = 8;

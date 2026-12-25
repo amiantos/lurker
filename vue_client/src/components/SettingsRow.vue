@@ -46,21 +46,13 @@
         :disabled="!!hint"
         @change="$emit('commit', ($event.target as HTMLSelectElement).value)"
       >
-        <!--
-          `choiceLabels` is optional: an enum whose values already read as
-          English (auto / standard / compact) renders them raw, and one whose
-          values are ids gets prose without those ids having to change.
-        -->
         <option v-for="c in opt.choices" :key="c" :value="c">
           {{ opt.choiceLabels?.[c] ?? c }}
         </option>
       </select>
       <span v-else-if="opt.type === 'color'" class="color-edit">
-        <!-- The swatch opens the picker; the field beside it stays the raw
-             editor for anything the picker can't draw (var(), color-mix()).
-             Click only opens: while the picker is up, clicking away, Enter or
-             "done" closes it (ColorPicker owns that), so a second swatch click
-             is a no-op rather than a toggle that would race the outside-click. -->
+        <!-- The text field stays for values the picker can't draw (var(), color-mix()).
+             Click only opens: a toggle would race ColorPicker's outside-click close. -->
         <button
           ref="swatchEl"
           type="button"
@@ -123,14 +115,7 @@
         @change="$emit('commit', ($event.target as HTMLInputElement).value)"
       />
     </div>
-    <!-- A locally-caught invalid int (the minNonzero hole). The typed value is
-         NOT committed, so nothing round-trips just to be rejected. -->
     <p v-if="intError" class="error inline">{{ intError }}</p>
-    <!--
-      Why this row is greyed out, and which setting to change to wake it up.
-      The value behind it is untouched — see optionEnabled() — so flipping the
-      dependency back restores exactly what was here.
-    -->
     <p v-if="hint" class="dep-hint">{{ hint }}</p>
     <p v-if="note" class="dep-hint">{{ note }}</p>
     <div v-if="modified" class="default-line">
@@ -151,24 +136,16 @@ const props = withDefaults(
     value?: SettingValue;
     modified?: boolean;
     /**
-     * What resetting this row would restore. Defaults to `opt.default`, but a
-     * themed key under a non-default theme resets to the THEME's value — the
-     * annotation must advertise the value reset actually produces, so the
-     * caller passes the resolved baseline (settings.baseline(key)).
+     * What reset restores: a themed key under a non-default theme resets to
+     * the theme's value, not `opt.default`.
      */
     baseline?: SettingValue;
-    /**
-     * Non-empty when the setting's `dependsOn` clauses don't currently hold:
-     * the explanation to show, and the flag that greys the editor out. Empty
-     * (the default) for an ordinary live row.
-     */
+    /** Non-empty when `dependsOn` does not hold: shown, and disables the editor. */
     hint?: string;
     /**
-     * A line under the editor stating a fact the registry can't carry because
-     * the server decides it at runtime: the instance ceiling the upload cap is
-     * bounded by (#1131). Deliberately NOT the input's `max` — the browser would
-     * flag a value above it as invalid, while the server accepts one and counts
-     * it as the ceiling.
+     * A runtime fact shown under the editor, e.g. the instance ceiling on the upload
+     * cap (#1131). Not the input's `max`: the browser would flag a value above it,
+     * while the server accepts one as the ceiling.
      */
     note?: string;
   }>(),
@@ -190,11 +167,8 @@ const revealed = ref(false);
 const pickerOpen = ref(false);
 const swatchEl = ref<HTMLElement | null>(null);
 
-// The one int constraint <input min/max> can't express: minNonzero leaves a
-// hole (valid: 0 or >= floor). Caught here so the hole never commits — the
-// server's validate() would reject it anyway, but a round-trip that exists
-// only to fail is worse than an inline line. Wording stays neutral (what 0
-// MEANS is the description's job) and matches the server's own error.
+// minNonzero leaves a hole (valid: 0 or >= floor) that <input min/max> can't
+// express. The wording matches the server's error.
 const intError = ref('');
 function onIntChange(e: Event) {
   const n = Number((e.target as HTMLInputElement).value);
@@ -210,9 +184,7 @@ function onIntChange(e: Event) {
 function formatDefault(opt: SettingOption, v: SettingValue): string {
   if (Array.isArray(v)) return v.join(', ');
   if (typeof v === 'boolean') return v ? 'on' : 'off';
-  // Same lookup the <select> does. This line exists to tell the user what they
-  // changed away from, so it has to name it the way the control does — showing
-  // the id here while the dropdown above shows prose reads as a different value.
+  // Same label the <select> shows, so the default does not read as a different value.
   if (opt.type === 'enum') return opt.choiceLabels?.[String(v)] ?? String(v);
   return String(v);
 }
@@ -241,8 +213,7 @@ function formatDefault(opt: SettingOption, v: SettingValue): string {
   color: var(--warn);
 }
 
-/* Dimmed, not hidden: an inactive setting still tells the reader it exists and
-   what it would do, which is how they learn the tier controls it. */
+/* Dimmed, not hidden: an inactive setting still shows what it would do. */
 .row.inactive .headline,
 .row.inactive .desc,
 .row.inactive .editor {
@@ -262,8 +233,7 @@ function formatDefault(opt: SettingOption, v: SettingValue): string {
 .headline {
   font-weight: 600;
 }
-/* A footnote, not a control: no box (a box reads as a button now that every
-   button has one), and fainter than helper text, at the placeholder's weight. */
+/* No box: a box reads as a button. */
 .type {
   color: color-mix(in srgb, var(--fg-muted) 55%, var(--bg));
   text-transform: lowercase;
@@ -315,9 +285,6 @@ function formatDefault(opt: SettingOption, v: SettingValue): string {
   white-space: nowrap;
 }
 .editor .swatch {
-  /* A button now (it opens the picker): drop the base button padding and
-     keep the flat square, a touch larger than the old 14px chip so it is a
-     target rather than a mark. */
   width: 1.3em;
   height: 1.3em;
   padding: 0;
@@ -338,8 +305,7 @@ function formatDefault(opt: SettingOption, v: SettingValue): string {
   padding: 0 var(--space-2);
 }
 
-/* Reset sits on the headline: an outlined button with no block padding, so it
-   does not make that line taller, muted until hovered. */
+/* No block padding, so it does not make the headline taller. */
 .reset {
   padding: 0 var(--space-2);
   color: var(--fg-muted);

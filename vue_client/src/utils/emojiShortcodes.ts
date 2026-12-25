@@ -3,78 +3,47 @@
 
 import type { EmojiMatch } from './emojiData.js';
 
-// Slack-style `:shortcode:` emoji entry — the pure parsing + ranking helpers.
-// These never carry the emoji table itself, so MessageInput can import them
-// eagerly while the ~1,900-entry map in `emojiData.ts` stays a lazily-loaded
-// chunk (see `loadEmoji` below).
-//
-// A shortcode is `:name:` where `name` is one or more of `[a-z0-9_+-]` — the
-// gemoji character set (`:+1:`, `:e-mail:`, `:thumbsup:`). Matching is
-// case-insensitive: the captured `name` is lowercased before it's returned,
-// so a typed `:Bone:` resolves straight against the (lowercase) gemoji table.
-//
-// The opening `:` must not sit immediately behind another shortcode
-// character, so a clock like `12:00` or an `http://` URL never reads as a
-// shortcode start. ASCII smileys fall out for free: `:-)` never closes at the
-// caret because `)` isn't a shortcode character.
+// Parsing and ranking for `:shortcode:` emoji entry. Holds no emoji table, so
+// it loads eagerly while `emojiData.ts` stays a lazy chunk.
 
-// The gemoji shortcode character set (`:+1:`, `:e-mail:`, `:thumbsup:`). Defined
-// once so the body patterns and every opening-boundary lookbehind below can't
-// drift apart.
+// The gemoji shortcode character set.
 const NAME_CHARS = '[a-z0-9_+-]';
 const NAME = `${NAME_CHARS}+`;
-// `(?<!${NAME_CHARS})` keeps the opening colon off the back of a word or number.
+// The lookbehind keeps `12:00` and `http://` from opening a shortcode.
 const OPEN_RE = new RegExp(`(?<!${NAME_CHARS}):(${NAME})$`, 'i');
 const CLOSE_RE = new RegExp(`(?<!${NAME_CHARS}):(${NAME}):$`, 'i');
 
-// A *global* matcher for every completed `:name:` in a string, used by the
-// render-time emoji pass (`splitTextByEmoji` in nickColor). It shares NAME and
-// the same opening-boundary rule as OPEN_RE/CLOSE_RE, so the renderer
-// recognises exactly what the composer auto-converts on send — a clock
-// (`12:00`), an `http://` URL, or `word:bone` never reads as a shortcode. A
-// fresh instance is returned per call because a global regex carries mutable
-// `lastIndex`.
+// Every completed `:name:`, by the composer's auto-convert rule. A fresh
+// instance per call: a global regex carries `lastIndex`.
 export function shortcodeScanRegex(): RegExp {
   return new RegExp(`(?<!${NAME_CHARS}):(${NAME}):`, 'gi');
 }
 
 export interface ShortcodeToken {
-  /** The shortcode body, lowercased, colons stripped. */
+  /** Lowercased, colons stripped. */
   name: string;
-  /** Index of the opening `:` in the source string. */
   start: number;
-  /** Index just past the token — equal to the caret position passed in. */
+  /** Index just past the token. */
   end: number;
 }
 
-// An *in-progress* shortcode ending at the caret: `:bo|` → { name: 'bo' }.
-// Returns null when the caret isn't sitting in a non-empty shortcode body — a
-// lone `:` never matches. Drives the suggester; the caller decides the minimum
-// query length to act on (the composer gates at 2+ chars so a one-char emoticon
-// like `:D` doesn't open the picker — issue #402).
+// An in-progress shortcode ending at the caret: `:bo|`. A lone `:` never matches.
 export function findActiveShortcode(text: string, caret: number): ShortcodeToken | null {
   const m = OPEN_RE.exec(text.slice(0, caret));
   if (!m) return null;
   return { name: m[1].toLowerCase(), start: caret - m[1].length - 1, end: caret };
 }
 
-// A *complete* shortcode whose closing `:` is the character just before the
-// caret — i.e. the user just typed the final `:` of `:bone:|`. Returns null
-// otherwise. The caller still has to confirm `name` is a real emoji (via
-// `emojiForShortcode`) before converting.
+// A shortcode whose closing `:` sits just before the caret. `name` may not be
+// a real emoji.
 export function findCompletedShortcode(text: string, caret: number): ShortcodeToken | null {
   const m = CLOSE_RE.exec(text.slice(0, caret));
   if (!m) return null;
   return { name: m[1].toLowerCase(), start: caret - m[1].length - 2, end: caret };
 }
 
-// Rank shortcode `names` against `query` for the suggester. `names` are
-// expected lowercase (they come straight from the gemoji table's keys); only
-// `query` is lowercased here, which is what makes matching case-insensitive
-// from the typist's side. An exact hit sorts first, then prefix matches, then
-// substring matches; non-matches drop out. Within a tier the shorter name
-// wins (a tighter match reads as more relevant), then alphabetical so the
-// order is stable.
+// `names` must be lowercase. Exact match first, then prefix, then substring;
+// shorter names first within a tier.
 export function rankShortcodes(names: string[], query: string): string[] {
   const q = query.toLowerCase();
   if (!q) return [];
@@ -90,26 +59,14 @@ export function rankShortcodes(names: string[], query: string): string[] {
   return scored.map((s) => s.name);
 }
 
-// Lazy gateway to the emoji table. The ~1,900-entry map is its own chunk; the
-// import is kicked off the first time a caller actually needs the table — the
-// suggester once a `:query` is 2+ characters, or the inline auto-convert on a
-// completed `:name:` — and every later caller shares this one cached promise.
-// A failed import (offline, etc.) clears the cache so the next caller retries
-// rather than being stuck with a permanently-rejected promise.
+// A failed import clears the cache so the next caller retries.
 let emojiModule: Promise<typeof import('./emojiData.js')> | null = null;
-// The resolved table, cached for synchronous render-time lookups (`emojiGlyph`).
-// Stays null until the chunk lands; the render pass treats that as "no emoji
-// yet" and shows the literal `:name:` until a reload re-runs the split.
+// Null until the chunk loads.
 let loadedTable: Record<string, string> | null = null;
-// The table's shortcode keys, cached once so the synchronous picker search
-// (`searchEmojiSync`) doesn't re-key the ~1,900-entry map on every keystroke.
+// Cached so the picker search does not re-key the map on every keystroke.
 let loadedNames: string[] = [];
-// One-shot listeners fired when the table first becomes available, whichever
-// caller triggered the load. Lets the render layer (useEmoji) recover even if
-// its own preload failed: a later successful load from anywhere — the
-// composer's suggester or auto-convert — still flips the render gate, no
-// reload needed. Cleared on success; a failed load keeps them registered so
-// the next attempt still notifies.
+// One-shot. Kept across a failed load so a later load from any caller still
+// notifies.
 const loadedListeners = new Set<() => void>();
 function notifyEmojiLoaded(): void {
   const cbs = [...loadedListeners];
@@ -133,8 +90,7 @@ export function loadEmoji(): Promise<typeof import('./emojiData.js')> {
   return emojiModule;
 }
 
-// Register a callback for when the emoji table is available. Fires immediately
-// if it's already loaded, otherwise once the (current or a later) load resolves.
+// Fires immediately when the table is already loaded.
 export function onEmojiLoaded(cb: () => void): void {
   if (loadedTable) {
     cb();
@@ -143,30 +99,21 @@ export function onEmojiLoaded(cb: () => void): void {
   loadedListeners.add(cb);
 }
 
-// Synchronous `:shortcode:` → glyph resolver for the render-time pass. Returns
-// null when `name` isn't a known emoji, or when the table chunk hasn't loaded
-// yet — so render stays synchronous and a not-yet-loaded shortcode falls
-// through as literal text. Callers kick the load off up front (`preloadEmoji`)
-// and re-render once it resolves. Matching is case-insensitive, mirroring
-// `emojiForShortcode` in emojiData.ts.
+// Null for an unknown name or while the table has not loaded.
 export function emojiGlyph(name: string): string | null {
   return loadedTable?.[name.toLowerCase()] ?? null;
 }
 
-// A reaction typed as text (the picker's field, /react's argument): a whole
-// `:shortcode:` — closing colon optional, nothing follows it to be ambiguous
-// with — becomes its glyph; anything else, an unknown shortcode included, is
-// sent as typed.
+// A whole `:shortcode:` (closing colon optional) becomes its glyph; anything
+// else is sent as typed.
 export function reactionFromInput(raw: string): string {
   const text = raw.trim();
   const m = text.match(/^:([\w+-]+):?$/);
   return (m && emojiGlyph(m[1])) || text;
 }
 
-// Synchronous ranked search for the desktop emoji picker — mirrors emojiData's
-// `searchEmoji` but reads the cached table so it can run inside a Vue computed
-// (no await). Returns [] until the chunk has loaded; the picker gates on
-// emoji-readiness and recomputes when it lands.
+// Reads the cached table so it can run inside a Vue computed. Empty until the
+// chunk loads.
 export function searchEmojiSync(query: string, limit = 30): EmojiMatch[] {
   if (!loadedTable) return [];
   const table = loadedTable;

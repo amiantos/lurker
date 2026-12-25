@@ -4,11 +4,8 @@
 -->
 
 <!--
-  The activity feed: everything that happened to you, newest first —
-  highlights, and other people's reactions to your lines (replies will join
-  them). One list, merged by the server (services/activityFeed.ts). Still
-  HighlightsModal / the highlights store in code; it was the highlights modal
-  before reactions joined it.
+  The activity feed: highlights and other people's reactions to the user's
+  lines, newest first, merged by the server (services/activityFeed.ts).
 -->
 
 <template>
@@ -71,11 +68,8 @@ const emit = defineEmits<{
   jump: [payload: { networkId: number; target: string; messageId: number }];
 }>();
 
-// `scope` (set when opened from a buffer's topic bar) runs the activity feed
-// filtered to this buffer. Unlike search this loads immediately — activity is
-// a filtered feed, not a type-to-search box, so the channel's activity should
-// be visible at a glance. The global session is snapshotted and restored on
-// close so the list-bar activity modal is unaffected.
+// `scope` (opened from a buffer's topic bar) filters the feed to that buffer.
+// The global session is snapshotted and restored on close.
 const props = defineProps<{ scope?: string | null }>();
 const scoped = !!props.scope;
 
@@ -86,10 +80,8 @@ let scopedSnapshot: typeof store.$state | null = null;
 
 const listEl = ref<HTMLUListElement | null>(null);
 
-// A reaction is judged as what it is — the reactor sending `value` — not as
-// the user's own line it sits on, so a pattern ignore reads the reaction and a
-// host-mask ignore reads the reactor's host (stored with the reaction, so a
-// rule added after it arrived still applies).
+// A reaction is judged as the reactor sending `value`, not as the line it
+// sits on. Its host is stored with it, so a rule added later still applies.
 const visibleItems = computed<ActivityItem[]>(() =>
   store.items.filter((m) =>
     m.kind === 'reaction'
@@ -98,15 +90,11 @@ const visibleItems = computed<ActivityItem[]>(() =>
   ),
 );
 
-// A highlight past its buffer's read marker (#1529): the rows the Activity
-// bell's colour is about. Read as drawn, so a row clears as its buffer is
-// read, here or on another device. Not a reaction, which the marker does not
-// count, nor a line in a buffer that is closed: nothing holds its place. Nor
-// one in a server buffer, where a status line of Lurker's own can match a rule
-// and count as unread nowhere.
+// A highlight past its buffer's read marker (#1529). Not a reaction, a line in
+// a closed buffer, or one in a server buffer, where Lurker's own status lines
+// can match a rule.
 const buffers = useBuffersStore();
-// By id: a buffer renamed since (a DM that followed a nick) is still the
-// row's buffer, and its old name may be another's now.
+// By id: a renamed buffer's old name may belong to another buffer.
 const buffersById = computed(() => {
   const byId = new Map<number, (typeof buffers.buffers)[string]>();
   for (const b of Object.values(buffers.buffers)) if (b.id != null) byId.set(b.id, b);
@@ -123,33 +111,26 @@ function isUnread(m: ActivityItem): boolean {
 
 const hasFilter = computed(() => store.query.trim().length > 0);
 
-// If the entire loaded page is from ignored users the scroll container is not
-// rendered, so the user can't trigger pagination themselves — quietly fetch
-// the next page in their stead. Capped so a single very prolific ignored
-// source can't drag the modal into an unbounded fetch loop; reset whenever the
-// filter changes so a fresh result set gets its own budget.
+// A page entirely from ignored users renders no list to scroll, so the next
+// page is fetched automatically, up to this cap per filter.
 const AUTO_FILL_MAX_PAGES = 5;
 let autoFillFetched = 0;
 
-// Local mirror of the store's raw filter so we can debounce the reload without
-// debouncing the text field itself. Seeded from the store so a closed-then-
-// reopened modal keeps the active filter.
+// Mirrors the store's filter so the reload is debounced, not the text field.
 const queryInput = ref(scoped ? `${props.scope} ` : store.query);
 const onQueryInput = useImeSafeInput(queryInput);
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 watch(queryInput, (val) => {
   store.setQuery(val);
-  autoFillFetched = 0; // New filter — let auto-fill work again.
+  autoFillFetched = 0;
   if (debounceTimer) clearTimeout(debounceTimer);
   debounceTimer = setTimeout(() => {
-    // skipIfSameFilter: this watcher fires on no-op input changes too (a
-    // trailing space, a half-typed filter token) — don't blank + refetch.
+    // skipIfSameFilter: the watcher also fires on no-op edits (a trailing space).
     store.loadInitial(true);
   }, 200);
 });
 onBeforeUnmount(() => {
   if (debounceTimer) clearTimeout(debounceTimer);
-  // Discard the scoped session, restoring the store for the global modal.
   if (scoped && scopedSnapshot) store.$patch(scopedSnapshot);
 });
 
@@ -177,14 +158,13 @@ async function toggleSound(): Promise<void> {
   try {
     await settings.setValue('notifications.highlight.sound.enabled', !soundEnabled.value);
   } catch (_) {
-    /* setting writes are best-effort from the modal */
+    /* best-effort */
   }
 }
 
 onMounted(() => {
   if (scoped) {
-    // Snapshot the global session, then seed the scoped filter before the
-    // initial load so the feed opens showing this buffer's activity.
+    // The scoped filter must be set before the initial load.
     scopedSnapshot = { ...store.$state };
     store.setQuery(queryInput.value);
   }
@@ -214,7 +194,6 @@ function onJump(m: HistoryMessage): void {
   cursor: default;
 }
 .sound-toggle {
-  /* Icon-only button — size the glyph. */
   font-size: var(--icon-md);
 }
 
@@ -236,8 +215,7 @@ function onJump(m: HistoryMessage): void {
 
 .match-list {
   list-style: none;
-  /* Break out of card padding so the scrollbar sits against the card
-     border; padding keeps row content visually aligned with the rest. */
+  /* Negative margin puts the scrollbar against the card border. */
   margin: 0 calc(-1 * var(--card-pad-x));
   padding: 0 var(--card-pad-x);
   overflow-y: auto;

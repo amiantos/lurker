@@ -2,15 +2,7 @@
   Copyright (c) 2026 Brad Root
   SPDX-License-Identifier: MPL-2.0
 
-  Settings shell: master/detail layout with a category sidebar on the left
-  and one pane component on the right. The active category comes from the
-  route param (/settings/:category) and falls back to the first non-admin
-  category in CATEGORIES.
-
-  Each category maps to either a dedicated bespoke pane (NotificationsPane,
-  HighlightsPane, …) or the generic RegistryPane for registry-only ones.
-  The shell stays thin: it owns navigation and category routing. Everything
-  else lives in the pane components.
+  Settings shell: category sidebar plus one pane, chosen by /settings/:category.
 -->
 
 <template>
@@ -76,18 +68,10 @@ const config = useConfigStore();
 const route = useRoute();
 const router = useRouter();
 
-// Where "← back" returns to, captured ONCE on entry rather than read at click
-// time. Since #744 the chat URL names a specific buffer, so a hard-coded `/`
-// silently drops it — you return to chat still looking at #foo while the URL
-// says `/`, and copying or refreshing then lands somewhere else. Reading
-// history.state.back live wouldn't do either: every settings category is its
-// own push (SettingsSidebar), so it would walk back through the categories
-// browsed instead of leaving. Falls back to `/` when Settings was opened cold.
-//
-// Settings-internal entries are rejected, not just missing ones: vue-router
-// state survives a reload, so after an intra-settings refresh state.back names
-// the PREVIOUS CATEGORY — a back link that switches categories once and then
-// goes dead, with no other way out of the Settings shell. `/` always exits.
+// Captured once on entry: every settings category is its own push, so reading
+// history.state.back at click time would walk back through categories. A
+// hard-coded `/` would drop the buffer the chat URL names (#744).
+// Settings-internal entries are rejected: after a reload state.back names the previous category.
 const entryCandidate = canGoBack()
   ? (window.history.state as { back?: string } | null)?.back
   : null;
@@ -95,8 +79,6 @@ const chatEntry = entryCandidate && !entryCandidate.startsWith('/settings') ? en
 
 const error = ref('');
 
-// One component per bespoke category. Registry-driven categories all share
-// RegistryPane and pick out their items by `categoryId` prop.
 const BESPOKE_PANES: Record<string, Component> = {
   appearance: AppearancePane,
   notifications: NotificationsPane,
@@ -142,9 +124,7 @@ interface SettingsSubsection {
 
 const appearanceSubsections = computed<SettingsSubsection[]>(() => {
   const seen = new Set<string>();
-  // Message layout leads the pane, then Themes and Avatars (#607). None is a
-  // registry group: each section renders its own [data-setting-group] heading
-  // for the scroll-spy.
+  // Not registry groups: each section renders its own [data-setting-group] heading.
   const subsections: SettingsSubsection[] = [
     { id: 'message-layout', label: 'Message layout' },
     { id: 'themes', label: 'Themes' },
@@ -160,26 +140,14 @@ const appearanceSubsections = computed<SettingsSubsection[]>(() => {
   return subsections;
 });
 
-// Redirect bare /settings (or /settings/<unknown>) to the canonical first
-// category so the URL always names the visible pane. Mirrors the macOS-Settings
-// behavior: closing and re-opening lands you somewhere concrete, not on a
-// blank screen.
-// `config.checked` has to be a SOURCE, not just a guard. The callback bails
-// until the edition is known, and on a standalone box the edition never
-// *changes* when it resolves (it was already the default), so neither
-// visibleCategories nor activeCategoryId recomputes — nothing would re-trigger
-// the watch and the bare /settings URL would never be canonicalized. `auth` needs
-// no such source: the router guard awaits fetchMe() before this view mounts, so
-// auth.checked is always true here.
+// `config.checked` is a source, not only a guard: on a standalone box the
+// edition does not change when it resolves, so nothing else would re-run this.
 watch(
   [() => route.params.category, activeCategoryId, () => config.checked],
   ([param, active], _old, onCleanup) => {
-    // Wait until both the user and the edition are known, so we never redirect
-    // based on a category set that's about to change (e.g. a node tenant before
-    // /api/config resolves still hides nothing).
+    // The category set can still change until the edition is known.
     if (!auth.checked || !config.checked) return;
     if (param !== active) {
-      // The hash rides along, so a link to a row survives the canonical redirect.
       router.replace({ name: 'settings', params: { category: active }, hash: route.hash });
     }
     onCleanup(() => {});
@@ -189,12 +157,10 @@ watch(
 
 const contentEl = ref<HTMLElement | null>(null);
 const activeAppearanceSubsectionId = ref<string>('');
-// During smooth anchor scrolling, keep the clicked subsection active until
-// scrolling settles so the scroll-spy does not animate through every heading.
+// Held during a smooth anchor scroll so the scroll-spy does not step through every heading.
 let pendingAppearanceSubsectionId = '';
 let scrollSpyReleaseTimer: ReturnType<typeof setTimeout> | null = null;
-// Tracks a subsection id that scrollToAppearanceSubsection already scrolled to
-// so the hash watcher can skip the redundant second scroll.
+// Already scrolled to by scrollToAppearanceSubsection; the hash watcher skips it.
 let pendingGroupScrollId = '';
 
 onMounted(() => {
@@ -212,12 +178,8 @@ onBeforeUnmount(() => {
   clearPendingAppearanceSubsection();
 });
 
-// Switching panels swaps the pane component inside the same scrolling
-// .content container, so the previous pane's scrollTop carries over to the
-// new one — leaving long panes (Appearance, Notifications) scrolled into
-// their middle when first revealed. Snap to the top on every category change,
-// unless the route carries a hash (the hash watcher below will scroll the
-// targeted row into view itself).
+// The panes share one scroll container, so scrollTop carries over between them.
+// A hash is left to the hash watcher.
 watch(activeCategoryId, async () => {
   await nextTick();
   if (route.hash) {
@@ -319,17 +281,14 @@ async function scrollToAppearanceSubsection(id: string) {
   if (groupEl) scrollGroupIntoView(groupEl);
 }
 
-// Search-results in the sidebar route to /settings/<cat>#<setting.key>. When
-// the hash changes (or the route resolves with a hash), find the row tagged
-// with [data-setting-key="<key>"] inside the active pane and scroll it into
-// view. Two ticks of nextTick let the pane swap and finish its initial render.
+// Two ticks let the pane swap and finish its first render.
 watch(
   [() => route.params.category, () => route.hash],
   async ([, hash]) => {
     if (!hash) return;
     await nextTick();
     await nextTick();
-    // ⚠ NOT a channel test (#724): this `#` is the URL fragment marker. Left alone on purpose.
+    // The `#` is the URL fragment marker, not a channel sigil (#724).
     const target = hash.startsWith('#') ? hash.slice(1) : hash;
     const root = contentEl.value;
     if (!root) return;
@@ -357,18 +316,14 @@ watch(
 
 <style scoped>
 .settings-page {
-  /* See issue #85: previous `position: fixed + transform: translateY`
-     workaround caused visible jank and was removed. iOS scrolls the
-     page naturally when an input is focused; fields above the
-     auto-scroll point may end up offscreen above. */
+  /* No position: fixed keyboard workaround: it janked, and iOS scrolls the
+     page itself when an input is focused (#85). */
   height: 100dvh;
   display: flex;
   flex-direction: column;
 }
 
-/* ── Top bar ──────────────────────────────────────────────────────── */
-/* Matches MobileChat.vue's .bar so the height/padding feel consistent with
-   the channel list / buffer screens when navigating between them. */
+/* Matches MobileChat.vue's .bar. */
 .bar {
   display: flex;
   align-items: center;
@@ -376,20 +331,12 @@ watch(
   padding: 10px 12px;
   border-bottom: 1px solid var(--border);
   flex: 0 0 auto;
-  /* Anchor for the absolutely-positioned title so it can centre across the
-     full bar width rather than within the space leftover after the back link. */
   position: relative;
 }
 .bar h1 {
-  /* Float over the flex row so "settings" sits dead centre regardless of the
-     back link's text width. pointer-events: none keeps the back link clickable
-     where the two visually overlap.
-
-     Desktop: start at the sidebar's right edge and cap at the pane's readable
-     column (70ch + 16px padding on each side) so the title centres directly
-     over the settings rows below, not over the full viewport.
-     Mobile (below): override back to a full-width span — there's no sidebar
-     to offset for. */
+  /* Centred over the pane's readable column (70ch + 16px padding each side),
+     starting at the sidebar's right edge. pointer-events: none keeps the back
+     link clickable under it. */
   position: absolute;
   left: 14em;
   right: 0;
@@ -414,8 +361,7 @@ watch(
 .bar .back {
   color: var(--accent);
   text-decoration: none;
-  /* MobileChat's .bar gets its 57px height from the 36px-tall icon buttons.
-     Mirror that on the back link so Settings doesn't collapse to ~43px. */
+  /* Matches the 36px icon buttons that set MobileChat's .bar height. */
   min-height: 36px;
   display: inline-flex;
   align-items: center;
@@ -451,7 +397,6 @@ watch(
   margin: 0;
 }
 
-/* ── Body: sidebar + scrolling content ───────────────────────────── */
 .body {
   flex: 1;
   min-height: 0;
@@ -468,8 +413,6 @@ watch(
   }
 }
 
-/* Brief highlight applied to a row that the user jumped to via search, so
-   it's visually located within the dense pane. */
 .content :deep(.flash-target) {
   animation: flash-target 1.4s ease-out;
 }

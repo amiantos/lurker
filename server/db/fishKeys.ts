@@ -1,10 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// FiSH keys (#1607): storage only. A key belongs to a name on a network (a
-// channel, or a nick), folded by that network's casemapping, and is sealed at
-// rest like every other secret here. What a key is used for is
-// services/fish/manager.ts.
+// FiSH key storage (#1607). A key belongs to a channel or nick on a network,
+// folded by that network's casemapping, and is encrypted at rest.
 
 import db from './index.js';
 import { foldTargetFor } from './buffers.js';
@@ -12,7 +10,7 @@ import { decryptSecret, encryptSecret } from '../utils/secretCrypto.js';
 import type { FishMode } from '../services/fish/codec.js';
 
 export interface FishKey {
-  /** The name as it was given, for display. */
+  /** As given, for display. */
   target: string;
   key: string;
   mode: FishMode;
@@ -97,9 +95,9 @@ const refoldStmt = db.prepare(
 );
 
 /**
- * The network's CASEMAPPING changed, and with it how its names fold: every
- * key is filed again under the new fold. Two names that fold together now keep
- * the first's key. Call after the casemapping cache has been invalidated.
+ * Refiles every key after the network's CASEMAPPING changed. Two names that
+ * now fold together keep the first's key. Call after the casemapping cache has
+ * been invalidated.
  */
 export function refoldFishKeys(networkId: number): void {
   for (const row of foldRowsStmt.all(networkId) as {
@@ -120,7 +118,6 @@ export function deleteFishKey(userId: number, networkId: number, target: string)
   return deleteStmt.run(userId, networkId, foldTargetFor(networkId, target)).changes > 0;
 }
 
-/** Settle a key's mode (and that it is settled). */
 export function setFishKeyMode(
   userId: number,
   networkId: number,
@@ -130,21 +127,19 @@ export function setFishKeyMode(
   setModeStmt.run(mode, userId, networkId, foldTargetFor(networkId, target));
 }
 
-/** The names that have a key on this network, as given. */
 export function listFishTargets(userId: number, networkId: number): string[] {
   return (listTargetsStmt.all(userId, networkId) as { target: string }[]).map((r) => r.target);
 }
 
 /**
- * The key under `from` now belongs to `to` (the conversation was renamed). A
- * key `to` already has stays, and `from`'s is dropped: the name it was for no
- * longer exists. True when a key moved.
+ * Moves a key on a rename. A key `to` already has stays, and `from`'s is
+ * dropped. True when a key moved.
  */
 export function moveFishKey(userId: number, networkId: number, from: string, to: string): boolean {
   const fromFolded = foldTargetFor(networkId, from);
   const toFolded = foldTargetFor(networkId, to);
   if (fromFolded === toFolded) {
-    // The casing changed and nothing else: the key stays, under the new name.
+    // Only the casing changed.
     renameStmt.run(to, userId, networkId, toFolded);
     return false;
   }

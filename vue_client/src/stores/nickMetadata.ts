@@ -6,19 +6,16 @@ import { socketSend } from '../composables/useSocket.js';
 import { dccChatPeer } from '../../../shared/channels.js';
 import type { NickMetadataKey, NickMetadataValues } from '../../../shared/nickMetadata.js';
 
-// Metadata the user set on other people (#1449): a display name, a colour, a
-// time zone, or "don't show me theirs". The server is the source of truth, as
-// for nick notes: a save goes over the WS and comes back to every session as
-// `nick-metadata-updated`, so nothing here changes until the server says so.
-// The networks store lays these over the wire record in `metadataFor`.
-// ⚠ A `=bob` DCC chat is a conversation with bob (see nickNotes.ts).
+// Metadata the user set on other people (#1449). Server-authoritative: state
+// changes only on the `nick-metadata-updated` echo.
+// A `=bob` DCC chat keys as bob.
 function key(networkId: number | string, nick: string) {
   return `${networkId}::${dccChatPeer(nick || '').toLowerCase()}`;
 }
 
 export const useNickMetadataStore = defineStore('nickMetadata', {
   state: () => ({
-    // { [networkId::nicklower]: { key: value | null } }; no entry = nothing set.
+    // No entry = nothing set.
     byKey: {} as Record<string, NickMetadataValues>,
   }),
   getters: {
@@ -41,14 +38,14 @@ export const useNickMetadataStore = defineStore('nickMetadata', {
       }
       this.byKey = next;
     },
-    // The nick's whole record, as the server holds it now.
+    // `values` is the nick's whole record, not a patch.
     applyUpdate(networkId: number | string, nick: string, values: NickMetadataValues | null) {
       if (!networkId || !nick) return;
       const k = key(networkId, nick);
       if (values && Object.keys(values).length) this.byKey[k] = values;
       else delete this.byKey[k];
     },
-    // A value, or null to hide theirs (a display name or an avatar).
+    // A null value hides the one they published.
     set(networkId: number | string, nick: string, metaKey: NickMetadataKey, value: string | null) {
       if (!networkId || !nick) return;
       socketSend({
@@ -59,7 +56,7 @@ export const useNickMetadataStore = defineStore('nickMetadata', {
         value,
       });
     },
-    // Back to whatever they set.
+    // Reverts to the value they published.
     reset(networkId: number | string, nick: string, metaKey: NickMetadataKey) {
       if (!networkId || !nick) return;
       socketSend({

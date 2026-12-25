@@ -1,50 +1,27 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The cell's half of the lurker-previews seam (lurker-dev/LINK_PREVIEWS_ISOLATION.md).
-//
-// Everything that touches an origin or parses what one sent lives in the decoder
-// now; this module is how the cell asks. Three calls, mirroring the decoder's
-// endpoints: `decoderResolve` for metadata verdicts, `decoderFetch` for image
-// bytes, `decoderAvatar` for an avatar it resized (lurker#1190). The decoder is configured by `LURKER_PREVIEWS_URL` and previews simply
-// degrade to `unavailable` (transient, self-healing) when it is absent — there is
-// deliberately NO in-cell fallback path, because two resolution paths is how the
-// SSRF guard drifts.
-//
-// ⚠ This client does NOT go through anything like `safeRequest`, on purpose: the
-// decoder lives at a private address, which is exactly what the origin-facing
-// guard exists to refuse. The trust boundary here points the OTHER way — the
-// decoder is the box expected to be compromised first, so its RESPONSES are data:
-// `toDescriptor` still re-vets every embedUrl against the cell's own allowlist,
-// and poster bytes still pass the byte cache's image-signature check before
-// anything stores them.
-//
-// ⚠⚠ The status mapping is the contract's whole value. 502 ("dead", cache it for
-// the failure TTL) and 503 ("back off", transient TTL and NO row) must never
-// collapse — see the decoder's resolve.ts header for the shared table.
+// Client for the lurker-previews decoder (lurker-dev/LINK_PREVIEWS_ISOLATION.md).
+// There is no in-cell fallback: a second resolution path lets the SSRF guard drift.
+// Requests skip `safeRequest` because the decoder lives at a private address, which
+// that guard refuses. Decoder responses are untrusted data; callers re-vet them.
+// 502 (dead, cached for the failure TTL) and 503 (back off, no row) must stay distinct.
 
 import http from 'node:http';
 import https from 'node:https';
 import type { PreviewKind } from '../../db/linkPreviews.js';
 
-/** The decoder answers its own /resolve inside 30 s; this only has to outlast it. */
+/** Outlasts the decoder's own 30 s /resolve bound. */
 const RESOLVE_TIMEOUT_MS = 32_000;
-/** Metadata plus one base64 poster (a ≤640px q4 JPEG, tens of KB). 2 MB is margin. */
 const MAX_RESOLVE_BODY = 2 * 1024 * 1024;
-/** Connect-and-headers budget for a byte fetch; the BODY is unbounded in time here
- *  because the media route owns transfer pacing, exactly as it did against origins. */
+/** Connect-and-headers budget only; the media route paces the body. */
 const FETCH_HEADERS_TIMEOUT_MS = 25_000;
 
-/**
- * Keep-alive is fine — desirable — on this hop: it is a private bridge to our own
- * container, so the pooled-socket-skips-the-DNS-guard trap that forces
- * `keepAlive: false` on origin fetches does not apply. One warm connection per
- * concurrent request instead of a handshake per image.
- */
+/** Keep-alive is safe on this private hop: no DNS guard for a pooled socket to skip. */
 const agent = new http.Agent({ keepAlive: true, maxSockets: 64 });
 const tlsAgent = new https.Agent({ keepAlive: true, maxSockets: 64 });
 
-/** Read per call, not at module load, so tests (and a restartless reconfigure) see it. */
+/** Read per call so tests can change the env. */
 function baseUrl(): URL | null {
   const raw = process.env.LURKER_PREVIEWS_URL?.trim();
   if (!raw) return null;
@@ -80,8 +57,7 @@ export type DecoderResolve =
   | { status: 'refused'; reason: string }
   | { status: 'dead' }
   | { status: 'backoff'; retryAfterS: number }
-  /** The decoder itself is unreachable, mid-deploy, or answering nonsense — a fact
-   *  about this instant, never about the URL. Same treatment as pool saturation. */
+  /** The decoder is unreachable or answering nonsense: transient, says nothing about the URL. */
   | { status: 'down' };
 
 const KINDS: ReadonlySet<string> = new Set(['page', 'image', 'video', 'audio', 'video-embed']);
@@ -93,7 +69,6 @@ function num(v: unknown): number | null {
   return typeof v === 'number' && Number.isFinite(v) ? v : null;
 }
 
-/** Pick the fields we know out of a decoder 200, refusing shapes we don't. */
 function readMeta(body: unknown): { meta: DecoderMeta; poster: DecoderPoster | null } | null {
   if (typeof body !== 'object' || body === null) return null;
   const b = body as Record<string, unknown>;
@@ -122,7 +97,6 @@ function readMeta(body: unknown): { meta: DecoderMeta; poster: DecoderPoster | n
   return { meta, poster };
 }
 
-/** POST one JSON body, buffer one bounded JSON answer. Local plumbing, so plain. */
 function post(
   base: URL,
   path: string,
@@ -164,8 +138,6 @@ function post(
         res.on('error', reject);
       },
     );
-    // One deadline for the whole exchange: the decoder bounds its own work at 30 s, so
-    // anything slower than that plus margin is a hung hop, not a slow origin.
     const deadline = setTimeout(() => req.destroy(new Error('decoder deadline')), timeoutMs);
     deadline.unref();
     req.on('close', () => clearTimeout(deadline));
@@ -175,15 +147,8 @@ function post(
 }
 
 /**
- * An unreachable decoder degrades to transient-unavailable and self-heals, so it must neither
- * throw nor spam — but a SILENT seam is undiagnosable, and that cost a self-hoster a debugging
- * session: settings on, container up, and nothing rendering with nothing in any log to say the
- * cell simply couldn't find the decoder. One throttled line names the cause and the usual fix
- * (the two containers not sharing a Docker network is almost always it).
- *
- * ⚠ Only SYSCALL-level failures count — a `code` like ENOTFOUND/ECONNREFUSED/ETIMEDOUT means
- * the seam itself is broken. A 502/503 is the decoder ANSWERING (reachable, just busy or
- * refusing), and our own deadline/abort errors carry no `code`; none of those are "unreachable".
+ * Only errors with a syscall `code` (ENOTFOUND, ECONNREFUSED, ETIMEDOUT) mean the decoder is
+ * unreachable; local deadline and abort errors carry none, and a 502/503 is the decoder answering.
  */
 let lastUnreachableWarnMs = 0;
 const UNREACHABLE_WARN_INTERVAL_MS = 60_000;
@@ -200,19 +165,13 @@ function noteDecoderUnreachable(err: unknown): void {
   );
 }
 
-/** Any contact with the decoder clears the warn latch, so a later outage warns afresh rather
- *  than staying quiet for the interval after one recovery. */
+/** Clears the throttle so the next outage warns immediately. */
 function noteDecoderReached(): void {
   lastUnreachableWarnMs = 0;
 }
 
-/**
- * Ask the decoder to resolve one URL. NEVER throws — every local failure is `down`.
- */
+/** Never throws: every local failure is `down`. */
 export async function decoderResolve(url: string, wantPoster: boolean): Promise<DecoderResolve> {
-  // ⚠ Defensive: previewsEnabled() gates the whole feature on this same URL, so a caller
-  // reaching here without one is a bug rather than a supported state — `down` degrades it to
-  // transient-unavailable rather than throwing, but it should be unreachable in a running server.
   const base = baseUrl();
   if (!base) return { status: 'down' };
   try {
@@ -227,8 +186,7 @@ export async function decoderResolve(url: string, wantPoster: boolean): Promise<
           return { status: 'down' };
         }
         const read = readMeta(parsed);
-        // A 200 whose shape we don't recognise is version skew mid-deploy: transient,
-        // like every other fact about the seam rather than the URL.
+        // An unrecognised 200 shape is version skew mid-deploy: transient.
         if (!read) return { status: 'down' };
         return { status: 'ok', meta: read.meta, poster: read.poster };
       }
@@ -240,7 +198,7 @@ export async function decoderResolve(url: string, wantPoster: boolean): Promise<
           const parsed = JSON.parse(res.body.toString('utf8')) as { reason?: unknown };
           if (typeof parsed.reason === 'string' && parsed.reason) reason = parsed.reason;
         } catch {
-          // The status is the verdict; the reason is garnish for a log line.
+          // The reason is only used for logging.
         }
         return { status: 'refused', reason };
       }
@@ -262,24 +220,22 @@ export async function decoderResolve(url: string, wantPoster: boolean): Promise<
   }
 }
 
-/** The decoder bounds one avatar at 30 s after up to 5 s queued for a slot; this only has
- *  to outlast both. */
+/** Outlasts the decoder's 30 s avatar bound plus up to 5 s queued for a slot. */
 const AVATAR_TIMEOUT_MS = 40_000;
 
 export type DecoderAvatar =
-  /** `cacheControl`: the origin's, for the store decision. */
+  /** `cacheControl` is the origin's. */
   | { status: 'ok'; webp: Buffer; cacheControl?: string }
-  /** The decoder has no /avatar: it predates lurker#1190. Relay the origin instead. */
+  /** The decoder predates /avatar (lurker#1190); the caller relays the origin instead. */
   | { status: 'unsupported' }
   | { status: 'backoff'; retryAfterS: number }
-  /** Refused, dead, not an image, over a bound: no avatar, the client's tile shows. */
+  /** Refused, dead, not an image, or over a bound. */
   | { status: 'none' }
   | { status: 'down' };
 
 /**
- * Ask the decoder for an avatar: the image at `url`, a square WebP of at most 256 px.
- * NEVER throws. The bytes are small and bounded (the same 2 MB ceiling as a resolve body),
- * so they're buffered, and checked by the caller as data from the box we expect compromised.
+ * Returns the image at `url` as a square WebP of at most 256 px. Never throws.
+ * The bytes are untrusted; the caller checks them.
  */
 export async function decoderAvatar(url: string): Promise<DecoderAvatar> {
   const base = baseUrl();
@@ -292,15 +248,14 @@ export async function decoderAvatar(url: string): Promise<DecoderAvatar> {
         const cc = res.headers['cache-control'];
         return { status: 'ok', webp: res.body, ...(cc ? { cacheControl: String(cc) } : {}) };
       }
-      // ⚠ The decoder's /avatar never answers 404 itself; its 404 is "no such endpoint".
+      // /avatar never answers 404 itself, so a 404 means the endpoint is missing.
       case 404:
         return { status: 'unsupported' };
       case 503: {
         const retry = Number(res.headers['retry-after']);
         return { status: 'backoff', retryAfterS: Number.isFinite(retry) && retry > 0 ? retry : 30 };
       }
-      // 403/413/415/502, and anything else: a verdict about the image, as /media reads its
-      // "anything else" — only the seam itself (below) and a 503 are transient.
+      // 403/413/415/502 and anything else are verdicts about the image, not transient.
       default:
         return { status: 'none' };
     }
@@ -317,13 +272,8 @@ export interface DecoderFetchResponse {
 }
 
 /**
- * Ask the decoder for an image's bytes, as a stream the media route pipes onward.
- *
- * Rejects on a dead hop (no decoder, connect refused, headers never came) — the
- * route maps that to a transient 503, since "the decoder is mid-deploy" must not
- * become an <img>'s permanent 404. The returned stream is the caller's to destroy;
- * `signal` tears the request down when the caller gives up, exactly as it did
- * against origins — abandoning work is not the same as ending it.
+ * Rejects when the hop is dead (no decoder, connect refused, no headers); the route maps
+ * that to a transient 503. The caller owns the returned stream and must destroy it.
  */
 export function decoderFetch(
   url: string,
@@ -354,8 +304,6 @@ export function decoderFetch(
         resolve({ status: res.statusCode || 0, headers: res.headers, stream: res });
       },
     );
-    // Bounds connect-and-headers — the phase that can hang with nothing to show. The body
-    // is the media route's to pace and tear down, same as it always was.
     const deadline = setTimeout(
       () => req.destroy(new Error('decoder headers deadline')),
       FETCH_HEADERS_TIMEOUT_MS,

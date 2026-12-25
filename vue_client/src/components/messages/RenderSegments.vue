@@ -4,9 +4,7 @@
 -->
 
 <template>
-  <!-- Block quotes (#1119): the message's `> …` lines drawn as blocks, each a
-       bar and faded text, the lines between them rendered by this component
-       again — the segment branches below run once, on the block's segments. -->
+  <!-- Block quotes (#1119): each block's segments recurse into this component. -->
   <template v-if="blocks">
     <template v-for="(block, bi) in blocks" :key="bi"
       ><span v-if="block.quote" class="msg-quote"
@@ -28,10 +26,7 @@
   </template>
   <template v-for="(seg, i) in segments" v-else :key="i">
     <SpoilerText v-if="seg.spoiler" :seg="seg" />
-    <!-- Links render inside clickable rows (a history
-         row jumps to the message on click), and a link activation shouldn't
-         also fire the row's handler. onLinkClick preserves that propagation
-         guard, then optionally intercepts image URLs for the viewer. -->
+    <!-- onLinkClick stops propagation: a link click must not fire an enclosing row's handler. -->
     <a
       v-else-if="seg.url"
       class="msg-link"
@@ -42,10 +37,6 @@
       @click="onLinkClick($event, seg.url!)"
       >{{ seg.text }}</a
     >
-    <!-- Channel name: clickable only when a network is in scope (the message
-         list passes one). Without a network — topic bar, motd — it falls
-         through to the plain-text branch. @click.stop for the same row-jump
-         reason as links above. -->
     <span
       v-else-if="seg.channel && networkId != null"
       class="msg-channel"
@@ -57,12 +48,7 @@
       @keydown.space.prevent="openChannel(seg.channel)"
       >{{ seg.text }}</span
     >
-    <!-- A coloured nick mention (seg.color / seg.self are exclusive to the nick
-         pass). Interactive only when the caller opts in (the message list),
-         where a click opens the same member menu as the nicklist — Reply,
-         whois, DM, etc. Elsewhere nick segments fall through to the styled-span
-         branch below and render exactly as before. Kept selectable so message
-         text stays copyable. -->
+    <!-- seg.color / seg.self are set only by the nick pass. -->
     <span
       v-else-if="interactiveNicks && (seg.color != null || seg.self)"
       class="msg-nick"
@@ -88,32 +74,17 @@ import { useMediaViewer } from '../../composables/useMediaViewer.js';
 import { mediaKindForUrl } from '../../utils/uploadHostMatch.js';
 import SpoilerText from './SpoilerText.vue';
 
-// The single renderer for an array of RenderSegments (the output of
-// splitTextByTokens): URLs, mIRC fg/bg colour, bold/italic/underline/strike,
-// nick coloring, channel names, and spoilers. Every message-list layout and
-// LinkedText funnel their segments through here, so a new segment kind only
-// has to be handled in one place — no render path can silently miss it.
-//
-// Branch order matters: spoiler is matched first because a spoiler segment
-// must never fall through to the plain <span>/text branches, which would
-// reveal the hidden content. `selfColor` tints segments belonging to the
-// current user; pass null where there's no message context (topic bar,
-// motd, part reasons, etc.). `networkId` scopes clickable channel names to
-// the network the text belongs to — pass null and channels render as plain
-// text.
+// The single renderer for RenderSegments (the output of splitTextByTokens).
+// The spoiler branch comes first: a spoiler segment falling through to a plain
+// branch would reveal its content. A null `networkId` renders channels as plain text.
 const props = withDefaults(
   defineProps<{
     segments: RenderSegment[];
     selfColor?: string | null;
     networkId?: number | null;
-    // Opt-in: render coloured nick mentions as clickable (emits `nickClick`).
-    // Off everywhere except the message list, so other callers (topic bar,
-    // motd, history rows) keep nick segments inert.
     interactiveNicks?: boolean;
-    // Opt-in: draw lines that open with `> ` as block quotes (#1119) — what
-    // the Quote action writes above an answer, and what IRC has always typed
-    // by hand. For a message, the one type a person wrote: a notice is a
-    // service's text (`> help` is HelpServ's), a topic or a reason isn't quoting.
+    // Draws lines opening with `> ` as block quotes (#1119). For messages only:
+    // a notice's `> help` is a service's text, not a quote.
     blockquotes?: boolean;
   }>(),
   { selfColor: null, networkId: null, interactiveNicks: false, blockquotes: false },
@@ -128,9 +99,8 @@ const settings = useSettingsStore();
 const viewer = useMediaViewer();
 const mircPalette = useMircPalette();
 
-// Null — the plain segment list below — unless asked to and the message
-// quotes. The blocks' own renderers are never asked, so the recursion is one
-// level deep.
+// Null renders the plain segment list. Nested renderers are not passed
+// `blockquotes`, so the recursion is one level deep.
 const blocks = computed(() => (props.blockquotes ? quoteBlocks(props.segments) : null));
 
 function styleFor(seg: RenderSegment): CSSProperties {
@@ -140,13 +110,8 @@ function hasStyle(seg: RenderSegment): boolean {
   return segmentHasStyle(seg);
 }
 
-// Any kind the viewer can show, not just images (#563): a video, an audio file, or a
-// .txt now open in-app too, rather than throwing the user out to a new tab.
-//
-// The setting KEY still says `image_modal` — deliberately. Renaming it would orphan the
-// stored row of every user who has turned the viewer off, silently switching it back on
-// for exactly the people who said they didn't want it. The label they read says "Media
-// viewer"; the key is just an id.
+// The `image_modal` key gates every viewable kind (#563). Renaming it would
+// orphan the stored row of users who turned the viewer off, switching it back on.
 function isViewableUrl(url: string): boolean {
   if (settings.effective('chat.image_modal.enabled') !== true) return false;
 
@@ -164,15 +129,9 @@ function onLinkClick(event: MouseEvent, url: string): void {
   viewer.open(url);
 }
 
-// Clicking a channel name mirrors IRCCloud. IRC channel names are
-// case-insensitive but a buffer is keyed by one canonical casing, so match
-// the network's open buffers case-insensitively: if one already exists here,
-// just switch to it. Otherwise hand off to the server (`open-buffer`), which
-// reopens a since-closed buffer — re-seeding its history, no re-JOIN — or
-// joins a never-visited channel, then replies `buffer-opened` with the
-// canonical target for us to focus. We don't activate optimistically: the
-// message's casing may differ from the canonical one, and a mis-cased
-// activate would leave a stray empty buffer behind.
+// A buffer is keyed by one canonical casing, so open buffers are matched
+// case-insensitively. No optimistic activate otherwise: a mis-cased target would
+// leave a stray empty buffer; the server replies with the canonical one.
 function openChannel(channel: string): void {
   const nid = props.networkId;
   if (nid == null) return;

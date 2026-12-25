@@ -1,20 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Chunked, resumable uploads (#650); see services/uploads/uploadSessions.ts.
-//
-//   POST   /                  {purpose, size, filename, mime?, uploaderId?}
-//                             → 201 {id, purpose, size, offset, chunkBytes, state}
-//   GET    /:id               → the same, and once done `result`: what
-//                             complete answered, {status, body}
-//   PUT    /:id               raw chunk, Upload-Offset header → {offset}
-//   POST   /:id/complete      {progressToken?} → what POST /api/uploads or
-//                             POST /api/imports answers, or for 'dcc-send'
-//                             {file}, the DCC file it became; again once done
-//   DELETE /:id               → {ok: true}
-//
-// Every refusal that concerns where the file is carries `offset`, so a client
-// never has to guess where to carry on.
+// Chunked, resumable uploads (#650). A refusal about the file's position
+// carries `offset`, so the client knows where to resume.
 
 import { Router } from 'express';
 import type { Request, Response, NextFunction } from 'express';

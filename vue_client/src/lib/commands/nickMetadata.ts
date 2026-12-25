@@ -1,15 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// `/nickmeta`: metadata you set on somebody else, seen only by you (#1449).
-// Pure, like the other command helpers; the composer sends what this answers.
-//
-//   /nickmeta <nick>                     what you set on them
-//   /nickmeta <nick> name <name>|hide    a display name, or hide theirs
-//   /nickmeta <nick> avatar hide         hide their avatar
-//   /nickmeta <nick> color <n>|<#hex>    a colour of your nick palette
-//   /nickmeta <nick> tz <zone>           an IANA time zone
-//   /nickmeta <nick> -<field>            back to whatever they set
+// `/nickmeta`: metadata set on another nick, visible only to the setter (#1449).
 
 import {
   METADATA_COLOR_KEY,
@@ -43,11 +35,9 @@ const FIELDS: Record<string, NickMetadataKey> = {
 };
 
 export interface NickMetaContext {
-  /** How many colours the nick palette has; `color <n>` counts from 1. */
   paletteSize: number;
   /** The palette slot nearest a hex in tint, or -1 for no colour or one with no tint. */
   snap(hex: string): number;
-  /** Whether a nick is our own on this network. */
   isSelf(nick: string): boolean;
 }
 
@@ -55,7 +45,6 @@ export function parseNickMetaCommand(argLine: string, ctx: NickMetaContext): Nic
   const words = argLine.trim().split(/\s+/).filter(Boolean);
   const [nick, rawField] = words;
   if (!nick) return { error: NICKMETA_USAGE };
-  // Metadata is set on a person. Ours has its own commands and its own editor.
   if (isChannelTarget(nick)) return { error: `/nickmeta: ${nick} is a channel, not a nick` };
   if (ctx.isSelf(nick)) {
     return { error: '/nickmeta is for other people; yours is /displayname, /color, /tz' };
@@ -67,7 +56,7 @@ export function parseNickMetaCommand(argLine: string, ctx: NickMetaContext): Nic
   if (!key) return { error: `/nickmeta: no field "${rawField}" (name, avatar, color, tz)` };
   if (resetting) return { op: 'reset', nick, key };
 
-  // The value as typed after the field, inner spacing kept (a display name).
+  // Inner spacing is kept, for a display name.
   const value = argLine.trim().replace(/^\S+\s+\S+\s*/, '');
   if (!value) return { error: NICKMETA_USAGE };
   const hide = value.toLowerCase() === 'hide';
@@ -75,7 +64,7 @@ export function parseNickMetaCommand(argLine: string, ctx: NickMetaContext): Nic
   switch (key) {
     case 'display-name': {
       if (hide) return { op: 'set', nick, key, value: null };
-      // The server's rules, said here: it refuses these without a word.
+      // The server refuses these silently.
       const max = METADATA_VALUE_MAX_CHARS['display-name'];
       if (value.length > max) return { error: `/nickmeta: a name is at most ${max} characters` };
       if (!stripFormatting(value).trim()) {

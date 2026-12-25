@@ -6,26 +6,17 @@ import { socketSend } from '../composables/useSocket.js';
 import { parseRelayChain, relayedByOf, type RelayParse } from '../../../shared/parseRelay.js';
 import { foldName, folderFor } from '../utils/foldName.js';
 
-// Per-(network, nick) relay-bot marks (#277). A marked nick is a relay / bridge
-// bot whose messages wrap another person's speech in an envelope; MessageList
-// re-attributes those lines to the embedded speaker at render time. Server is
-// the source of truth — marks ship over WS and a `relay-bot-updated` echo fans
-// out to every session so the mark stays in sync across devices. Keying is
-// network-scoped (same nick on different networks may be unrelated bots),
-// mirroring nick notes and ignores.
-//
-// `byKey` is keyed as the server spells its rows. A nick is LOOKED UP through
-// `folded`, by the network's casemapping: on an rfc1459 network a bot marked as
-// `Bridge[m]` is the one speaking as `bridge{m}`.
+// Per-(network, nick) relay-bot marks (#277); the server is the source of truth.
+// `byKey` is keyed as the server spells its rows. A nick is looked up through
+// `folded`, by the network's casemapping.
 function key(networkId: number | string, nick: string) {
   return `${networkId}::${(nick || '').toLowerCase()}`;
 }
 
 export interface RelayBotEntry {
-  /** The nick as the server stores it: what `/relay list` shows, and what a
-   *  write names. Look a nick up through `markOf`, never by `byKey` directly. */
+  /** As the server stores it. Look a nick up through `markOf`, never `byKey`. */
   nick: string;
-  /** Custom envelope template; empty string means "use the built-in defaults". */
+  /** Envelope template; empty means the built-in defaults. */
   pattern: string;
   /** Fixed source label for a bot whose envelope names none (#1620); empty is none. */
   source: string;
@@ -33,12 +24,11 @@ export interface RelayBotEntry {
 
 export const useRelayBotsStore = defineStore('relayBots', {
   state: () => ({
-    // { [networkId::nicklower]: { nick, pattern, source } } — presence of a key IS the mark.
+    // Keyed `networkId::nicklower`; presence of a key is the mark.
     byKey: {} as Record<string, RelayBotEntry>,
   }),
   getters: {
-    // The marks by network and folded nick. A getter, so a `casemapping` frame
-    // that arrives after the marks re-keys them.
+    // A getter, so a `casemapping` frame that arrives after the marks re-keys them.
     folded(state): Record<string, RelayBotEntry> {
       const out: Record<string, RelayBotEntry> = {};
       for (const [k, entry] of Object.entries(state.byKey)) {
@@ -47,10 +37,9 @@ export const useRelayBotsStore = defineStore('relayBots', {
       }
       return out;
     },
-    // A nick's mark on a network, or undefined when it has none.
     markOf() {
-      // The exact row first: two marks can fold onto one nick (rows made before
-      // the server matched by casemapping), and each still answers to its own.
+      // The exact row first: two marks can fold onto one nick, and each still
+      // answers to its own.
       return (networkId: number | string, nick: string): RelayBotEntry | undefined =>
         this.byKey[key(networkId, nick)] ??
         this.folded[`${networkId}::${foldName(networkId, nick || '')}`];
@@ -58,18 +47,9 @@ export const useRelayBotsStore = defineStore('relayBots', {
     isRelay() {
       return (networkId: number | string, nick: string) => !!this.markOf(networkId, nick);
     },
-    // A RELAYMSG line (#1700) is read first, from what the server stored with
-    // it: it comes back with `bot` set, the nick it was sent under being the
-    // speaker's relayed name and not the bot's.
-    // A line as the speaker inside its envelope, or null when it isn't one: not
-    // a message or /me from a marked bot (never a notice, never your own
-    // line), or its text isn't an envelope. A relayed /me comes back with
-    // `action` set (#1684), whether the bot sent a real one with its envelope
-    // inside or spelled it out in a message (`[source] * nick waves`). Chained bridges (#801): keeps unwrapping while the
-    // speaker a hop reveals is itself a marked bot, so a relay of a relay lands
-    // on the person who spoke rather than on the bridge in between. Everything
-    // that shows a relayed line reads it through this — the timeline's rows,
-    // search/activity/bookmark rows, and a reply's quote (#996) — so they agree.
+    // A line as the speaker inside its envelope, or null when it is not a relayed
+    // line. A relayed /me comes back with `action` set (#1684). Chained bridges
+    // (#801) unwrap while the revealed speaker is itself a marked bot.
     unwrap() {
       return (
         networkId: number | string | null | undefined,
@@ -78,9 +58,7 @@ export const useRelayBotsStore = defineStore('relayBots', {
           nick?: string | null;
           self?: boolean;
           text?: string | null;
-          // A deleted line's kept words (#1593): its row has no text left, and
-          // these still say who the relay was speaking for. Read here, so
-          // every view that unwraps names the same person.
+          // A deleted line's kept text (#1593), which still names the relayed speaker.
           redaction?: { text?: string } | null;
           // What the network said of a RELAYMSG line (#1700).
           relay?: unknown;
@@ -89,7 +67,7 @@ export const useRelayBotsStore = defineStore('relayBots', {
         if (networkId == null || line.self || !line.nick) return null;
         if (line.type !== 'message' && line.type !== 'action') return null;
         // A RELAYMSG line (#1700) needs no mark and has no envelope: the
-        // network named the speaker and the bot, and the text is theirs whole.
+        // network named the speaker and the bot.
         const relayed = relayedByOf(line.relay);
         if (relayed) {
           return {
@@ -107,8 +85,6 @@ export const useRelayBotsStore = defineStore('relayBots', {
         return parsed && line.type === 'action' ? { ...parsed, action: true } : parsed;
       };
     },
-    // The marks on a given network — drives `/relay list`, each under the nick
-    // as the server stores it.
     listForNetwork: (state) => (networkId: number) => {
       const prefix = `${networkId}::`;
       const out: RelayBotEntry[] = [];
@@ -144,15 +120,13 @@ export const useRelayBotsStore = defineStore('relayBots', {
       if (!networkId || !nick) return;
       const k = key(networkId, nick);
       if (marked) {
-        // `nick` here is the canonical casing echoed by the server.
+        // `nick` is the canonical casing echoed by the server.
         this.byKey[k] = { nick, pattern: pattern || '', source: source || '' };
       } else {
         delete this.byKey[k];
       }
     },
-    // `source` left out says nothing about it (the menu's toggle); `/relay add`
-    // always states one, so re-adding a bot without `-source` clears it. False
-    // when nothing went out: the socket is closed.
+    // An undefined `source` leaves it unchanged. False when the socket is closed.
     setRelay(
       networkId: number | string,
       nick: string,
@@ -161,8 +135,7 @@ export const useRelayBotsStore = defineStore('relayBots', {
       source?: string,
     ): boolean {
       if (!networkId || !nick) return false;
-      // A nick already marked goes out as the server stores it, so the write
-      // names the row this client is showing.
+      // A nick already marked goes out as the server stores it.
       return socketSend({
         type: 'set-relay-bot',
         networkId,

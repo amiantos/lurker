@@ -1,25 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Copying out of the message list as a text log (#608).
-//
-// A row is a grid of cells (time, nick, body), so the browser's own copy puts
-// each cell on a line of its own, leaves the nick off every line of an
-// author's run after the first, and takes reactions and previews along. So a
-// copy that reaches across cells is written from the rows instead of from the
-// page: every row the selection touches, whole, one per line, as IRC logs
-// write them.
-//
-//   [12:04:05] <alice> what she said
-//   [12:04:07] <@dave> with mode prefixes shown (#1404)
-//   [12:04:08] <dave:@#chan> to the ops alone (#1408)
-//   [12:04:09] * bob waves
-//   [12:05:00] --> carol joined
-//
-// Two halves: which rows a selection touches (the DOM half), and what a row
-// reads as (the text half, which knows nothing of the page). A stored line's
-// own words are shared/logLine's, which the server's log export writes too
-// (#1335); the rows only the list has (a date divider, a folded run) are here.
+// Copies a selection out of the message list as IRC log lines (#608): the
+// browser's own copy of the row grid puts each cell on its own line.
 
 import type { ConsolidationGroup, NickEntry, RenameEntry } from '../../../shared/consolidate.js';
 import {
@@ -41,8 +24,6 @@ export interface LogRow<M extends LogMessage> {
   time?: string;
 }
 
-// What the list already decides per row and a log line repeats rather than
-// decides again (LogLineContext), and its words for a folded mode change.
 export interface LogContext<M extends LogMessage> extends LogLineContext<M> {
   modePhrase(g: ConsolidationGroup): string;
 }
@@ -55,7 +36,6 @@ const GROUP_WORDS: Partial<Record<ConsolidationGroup['kind'], string>> = {
   rehosted: ' changed host',
 };
 
-// A folded run of joins, parts and mode changes, in the list's own words.
 function consolidationBody<M extends LogMessage>(
   groups: ConsolidationGroup[],
   ctx: LogContext<M>,
@@ -78,8 +58,7 @@ function consolidationBody<M extends LogMessage>(
     .join('; ');
 }
 
-// One row as one log line, or null for a row a log has no line for (the
-// unread, away and cleared markers).
+// Null for a row a log has no line for (the unread, away and cleared markers).
 export function logLine<M extends LogMessage>(row: LogRow<M>, ctx: LogContext<M>): string | null {
   if (row.divider) return row.divider === 'date' && row.dateStr ? `--- ${row.dateStr} ---` : null;
   if (row.consolidation) {
@@ -88,17 +67,14 @@ export function logLine<M extends LogMessage>(row: LogRow<M>, ctx: LogContext<M>
   return row.m ? messageLogLine(row.m, ctx) : null;
 }
 
-// Every element MessageList draws for a render row, and nothing else it draws:
-// the scroller's children that match are the render rows, one each, in order.
+// Matches every element MessageList draws for a render row, one each, in order.
 const ROW_SELECTOR = '.line, .unread-divider, .presence-divider, .date-divider, .cleared-divider';
-// A row's cells. A selection that stays inside one is the reader copying a
-// word, a nick or a link, and is the browser's to copy.
+// A selection that stays inside one cell is left to the browser's own copy.
 const CELL_SELECTOR =
   ':scope > .time, :scope > .prefix, :scope > .body, :scope > .head > .prefix, :scope > .head > .relay-source, :scope > .head > .time';
 
-// Text the reader cannot have highlighted: not drawn (the compact layout keeps
-// an unheaded row's leading time in the page and hides it) or not selectable
-// (an avatar's initial).
+// Hidden (the compact layout hides an unheaded row's leading time) or
+// user-select: none (an avatar's initial).
 function unselectable(node: Node, within: Element): boolean {
   const view = within.ownerDocument.defaultView;
   for (let el = node.parentElement; el && view; el = el.parentElement) {
@@ -109,9 +85,8 @@ function unselectable(node: Node, within: Element): boolean {
   return false;
 }
 
-// Whether any text the reader could highlight inside `el` is in the selection.
-// A range that only reaches the edge of `el` (a drag, or a triple-click, that
-// ends at the start of the next row) intersects it and selects nothing in it.
+// A range that only reaches the edge of `el` (a triple-click ending at the
+// start of the next row) intersects it and selects nothing in it.
 function touches(range: Range, el: Element): boolean {
   if (!range.intersectsNode(el)) return false;
   const doc = el.ownerDocument;
@@ -127,38 +102,30 @@ function touches(range: Range, el: Element): boolean {
   return false;
 }
 
-// A selection's text without the line breaks at its edges. A triple-click runs
-// the selection on to the start of the next row, and the browser copies a line
-// break for every block it passed on the way: one in Chrome, and in Safari one
-// more per hover button, so a line pasted with six empty lines under it. Spaces
-// at the edges of a selection that has no line break there are the reader's
-// and stay.
+// Strips the line breaks at a selection's edges: a triple-click runs on to
+// the next row, and Chrome copies one break for it, Safari one more per hover
+// button. Edge spaces with no line break stay.
 export function trimBlankEdges(text: string): string {
   return text.replace(/^\s*\n\s*|\s*\n\s*$/g, '');
 }
 
 export interface RowSelection {
-  // How many row elements the scroller holds: the caller checks it against its
-  // own row count before trusting an index.
+  // Row elements in the scroller, for the caller to check against its own row
+  // count before trusting an index.
   total: number;
-  // The rows the selection covers, as indexes into the render rows: from the
-  // first with selected text in it to the last. Only the two ends are asked
-  // for text — a row between them is covered whether or not it has any (a
-  // line that is only an image has none).
+  // Indexes into the render rows, first to last with selected text. A row
+  // between them is covered even with no text (an image-only line).
   indexes: number[];
-  // The selection sits inside a single cell of a single row, and is a part of
-  // it: a word, a nick, a link. A whole line taken at once (a triple-click) is
-  // a line of the log like any other.
+  // The selection is part of a single cell of a single row. A whole line (a
+  // triple-click) does not count.
   withinCell: boolean;
 }
 
-// What a row's body holds besides the line's own words.
 const BODY_EXTRAS = '.reply-quote, .attachments, .reaction-row, .time';
 
-// Whether the selection is the row's whole text, taken the way a triple-click
-// takes it: from the start of the words on past their end, to wherever the
-// next block begins. A drag across the same words ends inside them, and stays
-// a part — it is how a reader copies a line that is only a link.
+// True for a triple-click: the selection runs from the start of the words past
+// their end. A drag across the same words ends inside them and stays a part,
+// which is how a line that is only a link gets copied.
 function wholeLine(range: Range, row: Element): boolean {
   const body = row.querySelector(':scope > .body');
   if (!body) return false;

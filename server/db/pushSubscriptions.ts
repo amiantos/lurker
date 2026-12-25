@@ -5,24 +5,13 @@ import db from './index.js';
 import { namesRelayDevice } from '../services/push/relayOrigin.js';
 
 /**
- * How a subscription is delivered to (#490).
- *
- * `webpush` is a push-service URL plus an ECDH keypair (RFC 8291). `apns` and
- * `fcm` are opaque per-install device tokens with no keypair at all — which is
- * why the crypto columns are nullable and why this discriminator exists rather
- * than the code sniffing at the endpoint's shape.
- *
- * These arrays are the ONE list of transports; the type is derived from them and
- * every consumer reads them rather than restating the members. Adding a fourth
- * transport should be a compile error at each place that must handle it (the
- * sender registry is a Record over this type), not a silent omission — the
- * previous shape spelled the list out in six places, only one of which the
- * compiler checked.
+ * `webpush` is a push-service URL plus an ECDH keypair (RFC 8291); `apns` and
+ * `fcm` are opaque per-install device tokens with no keypair (#490). Consumers
+ * derive from these arrays so a new transport fails to compile where unhandled.
  */
 export const PUSH_TRANSPORTS = ['webpush', 'apns', 'fcm'] as const;
 export type PushTransport = (typeof PUSH_TRANSPORTS)[number];
 
-/** The transports that deliver to an app install rather than a browser. */
 export const NATIVE_TRANSPORTS = ['apns', 'fcm'] as const satisfies readonly PushTransport[];
 export type NativeTransport = (typeof NATIVE_TRANSPORTS)[number];
 
@@ -34,7 +23,6 @@ export function isNativeTransport(value: unknown): value is NativeTransport {
   return NATIVE_TRANSPORTS.includes(value as NativeTransport);
 }
 
-/** A row from the `push_subscriptions` table. */
 export interface PushSubscriptionRow {
   id: number;
   user_id: number;
@@ -60,13 +48,6 @@ interface PushSubscriptionBase {
   fail_count: number;
 }
 
-/**
- * Projected push subscription, discriminated on transport so the credential
- * shape follows from it. A `webpush` sub always has its keys and a native one
- * never does — the union is what lets deliver() narrow to a transport and reach
- * for `p256dh` without a non-null assertion, and what makes "native sub with
- * Web Push keys" unrepresentable rather than merely unlikely.
- */
 export type PushSubscription =
   | (PushSubscriptionBase & { transport: 'webpush'; p256dh: string; auth: string })
   | (PushSubscriptionBase & { transport: 'apns' | 'fcm'; p256dh: null; auth: null });
@@ -84,18 +65,13 @@ function rowToSub(row: PushSubscriptionRow | undefined): PushSubscription | null
     fail_count: row.fail_count ?? 0,
   };
   if (!isPushTransport(row.transport)) {
-    // A transport this build doesn't know — e.g. a row written by a NEWER server
-    // after a downgrade. Skipping it is the safe read: we cannot deliver to a
-    // transport we can't speak, and guessing would mean handing an opaque token
-    // to the Web Push sender. The row survives for the newer build to use again.
+    // Possibly written by a newer server before a downgrade; the row is left for it.
     console.warn(`[push] ignoring subscription ${row.id}: unknown transport ${row.transport}`);
     return null;
   }
   if (row.transport === 'webpush') {
     if (row.p256dh == null || row.auth == null) {
-      // Web Push without a keypair can't be encrypted, so it can't be sent. Only
-      // reachable via direct DB surgery, but skip rather than crash the fan-out
-      // for every other device the user owns.
+      // Skipped rather than thrown so the fan-out to the user's other devices continues.
       console.warn(`[push] ignoring webpush subscription ${row.id}: missing keys`);
       return null;
     }
@@ -114,10 +90,6 @@ export function listEnabledForUser(userId: number): PushSubscription[] {
     .filter((s): s is PushSubscription => s !== null);
 }
 
-// Cheap "does this user have any push device?" probe — a single indexed lookup,
-// no row projection. Lets the push path skip the work it would otherwise do
-// (e.g. computing the app-icon badge total) for users who never subscribed,
-// since deliver() would no-op on an empty subscription set anyway.
 export function hasEnabledForUser(userId: number): boolean {
   return !!db
     .prepare('SELECT 1 FROM push_subscriptions WHERE user_id = ? AND enabled = 1 LIMIT 1')
@@ -142,10 +114,6 @@ export function getByEndpoint(endpoint: string): PushSubscription | null {
   );
 }
 
-/**
- * What to register. The union means a Web Push subscription cannot be filed
- * without its keypair, and a native one cannot smuggle keys it doesn't have.
- */
 export type SubscriptionInput =
   | {
       transport: 'webpush';
@@ -156,44 +124,19 @@ export type SubscriptionInput =
     }
   | { transport: 'apns' | 'fcm'; endpoint: string; userAgent?: string | null };
 
-// Ownership on a cross-user collision is decided by transport, because the two
-// cases mean opposite things (#490):
+// A cross-user endpoint collision is resolved by transport (#490):
+// - webpush: two users of one browser get the same endpoint, so a rebind would
+//   steal the other user's notifications. Refused.
+// - apns/fcm: the token names an app install with one signed-in user, so the
+//   phone changed hands. Rebinds; refusing would leave the new user unpushable
+//   after a sign-out that failed to deregister.
+// - push.lurker.chat endpoint: the URL carries the device token, so it names an
+//   install too. Rebinds.
+// The test is on the stored row, never on the transport the caller declares, or
+// claiming `apns` with someone else's push URL would take their subscription.
 //
-// - webpush: endpoint URLs persist per browser/PushManager, so when two users
-//   log into the same browser, subscribe() hands back the SAME endpoint for
-//   both — concurrently. A blind rebind would silently steal the other user's
-//   notifications, so refuse; the previous owner disables push first.
-//
-// - apns/fcm: the token identifies an app INSTALL, and an install has exactly
-//   one signed-in user at a time. The same token coming back under a different
-//   user means the phone changed hands (sign out → sign in), so rebind — that
-//   is the truth, not a collision. Refusing here would be an outright bug: a
-//   sign-out that failed to deregister (crash, offline, force-quit) would leave
-//   the token owned by the old account and the new user permanently unpushable,
-//   with no UI anywhere to release it.
-//
-// - a push.lurker.chat endpoint (lurker-dev/RELAY_PLAN.md §6.2): it's Web Push,
-//   but the URL carries the phone's APNs/FCM token, so it names an install
-//   exactly like a native token does — the same phone, signed in as someone
-//   else, presents the same URL. So it rebinds too. Refusing would leave a
-//   second account on the phone unable to register, and an offline sign-out
-//   would keep the old account's pushes flowing to the device.
-//
-// Which means the rebind is only safe when BOTH sides are native (or both are a
-// relay device endpoint), and the test has to be on the STORED row — never on
-// what the caller declares itself to be, or claiming `transport: 'apns'` while
-// presenting someone else's push URL walks straight past the refusal and takes
-// their subscription (review of #490). A native token and a push-service URL
-// can't legitimately be equal anyway, so the mixed cases are refused rather than
-// reasoned about.
-//
-// Returns { ok, sub } on success or { ok: false, error } on a refused collision.
-//
-// `oauthTokenId` is the OAuth token the registration came through (#891), or null
-// for a session. The column cascades from oauth_tokens, so revoking an app deletes
-// the push registrations it made -- otherwise a revoked app would go on receiving
-// the member's message content. A re-registration takes the latest registrant's
-// value, the same way user_id does.
+// `oauthTokenId` is the registering OAuth token (#891), null for a session. The
+// column cascades from oauth_tokens, so revoking an app deletes its registrations.
 export function upsertSubscription(
   userId: number,
   input: SubscriptionInput,
@@ -206,15 +149,12 @@ export function upsertSubscription(
   const existing = getByEndpoint(endpoint);
   if (existing && existing.user_id !== userId) {
     const bothNative = existing.transport !== 'webpush' && transport !== 'webpush';
-    // The stored row's endpoint IS this endpoint, so testing it tests the row.
+    // The stored row's endpoint is this endpoint, so this tests the row.
     const bothRelay =
       existing.transport === 'webpush' && transport === 'webpush' && namesRelayDevice(endpoint);
     if (!bothNative && !bothRelay) return { ok: false, error: 'endpoint_owned_by_other_user' };
   }
   if (existing) {
-    // user_id is reassigned on a native or relay rebind; for a browser's Web Push
-    // it's a no-op write of the value it already held, since a cross-user browser
-    // row returned above. Keys are the new registrant's: the phone's, either way.
     db.prepare(
       `
       UPDATE push_subscriptions
@@ -241,10 +181,8 @@ export function upsertSubscription(
   return { ok: true, sub: getByEndpoint(endpoint) };
 }
 
-// Touch last_seen_at if the endpoint exists; no-op otherwise. Used by the
-// client on page load to reflect actual activity rather than the moment of
-// last push delivery (which only fires when no client is visible — the
-// opposite of "active"). Returns whether a row was updated.
+// Called on page load: a delivery only fires when no client is visible, so the
+// last_seen_at it writes cannot stand for activity.
 export function heartbeatByEndpoint(userId: number, endpoint: string): boolean {
   const result = db
     .prepare(
@@ -258,7 +196,6 @@ export function heartbeatByEndpoint(userId: number, endpoint: string): boolean {
   return result.changes > 0;
 }
 
-/** Is this user's row for the endpoint one that pushes are still sent to? */
 export function isEnabledByEndpoint(userId: number, endpoint: string): boolean {
   return !!db
     .prepare('SELECT 1 FROM push_subscriptions WHERE user_id = ? AND endpoint = ? AND enabled = 1')
@@ -273,10 +210,8 @@ export function deleteByEndpoint(userId: number, endpoint: string): void {
 }
 
 /**
- * Every Web Push row whose endpoint matches, across all users. Matching is done
- * here rather than with a LIKE on the endpoint so it can be the same URL-origin
- * check the registration route applies — a prefix match in SQL would miss an
- * endpoint that differs only in case or a default port.
+ * Matched in JS rather than with LIKE so it is the same URL-origin check the
+ * registration route applies; a SQL prefix match would miss case or a default port.
  */
 function webpushRowsWhere(
   match: (endpoint: string) => boolean,
@@ -291,12 +226,11 @@ function webpushRowsWhere(
   return rows.filter((r) => match(r.endpoint));
 }
 
-/** Matching rows that are still enabled — the ones actually getting pushes. */
+/** Counts enabled rows only. */
 export function countWebPushWhere(match: (endpoint: string) => boolean): number {
   return webpushRowsWhere(match, true).length;
 }
 
-/** Delete every matching Web Push row, across all users; returns how many went. */
 export function deleteWebPushWhere(match: (endpoint: string) => boolean): number {
   const del = db.prepare('DELETE FROM push_subscriptions WHERE id = ?');
   return db.transaction(() => {
@@ -311,32 +245,23 @@ export function deleteById(id: number, userId: number): void {
 }
 
 /**
- * Drop every push registration for a user, returning how many went.
- *
- * For account recovery (#855). A subscription is keyed on user_id alone with no
- * link to the session that created it, so a device that held the account keeps
- * receiving the member's incoming message content long after its session and
- * socket are gone. The member re-enables notifications on their own devices,
- * which is the right trade against leaking messages to one declared hostile.
+ * For account recovery (#855): a subscription has no link to the session that
+ * created it, so a hostile device would keep receiving message content.
  */
 export function deleteAllForUser(userId: number): number {
   return db.prepare('DELETE FROM push_subscriptions WHERE user_id = ?').run(userId).changes;
 }
 
 export function touchSubscription(id: number): void {
-  // strftime with Z suffix so the value parses back as UTC on the client.
-  // SQLite's bare datetime('now') returns 'YYYY-MM-DD HH:MM:SS' with no TZ
-  // marker, which Date.parse() then treats as local time. A successful
-  // delivery also clears the failure streak (#441).
+  // The Z suffix makes the value parse as UTC; datetime('now') has no TZ marker
+  // and Date.parse() reads it as local time. Success clears the failure streak (#441).
   db.prepare(
     "UPDATE push_subscriptions SET last_seen_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), fail_count = 0 WHERE id = ?",
   ).run(id);
 }
 
-// Record a non-permanent delivery failure and return the new consecutive-failure
-// count (#441). The caller disables the subscription once this crosses a
-// threshold so a chronically-broken endpoint stops erroring on every push; any
-// success (touchSubscription) or re-subscribe (upsertSubscription) resets it.
+// Returns the new consecutive-failure count (#441); a success or re-subscribe
+// resets it.
 export function recordFailure(id: number): number {
   db.prepare('UPDATE push_subscriptions SET fail_count = fail_count + 1 WHERE id = ?').run(id);
   const row = db.prepare('SELECT fail_count FROM push_subscriptions WHERE id = ?').get(id) as
@@ -345,9 +270,7 @@ export function recordFailure(id: number): number {
   return row?.fail_count ?? 0;
 }
 
-// Stop delivering to a subscription without deleting it, so the row (and its
-// history) survives and a later re-subscribe re-enables it. Used when an
-// endpoint has failed too many times in a row (#441).
+// The row is kept so a later re-subscribe re-enables it (#441).
 export function disableSubscription(id: number): void {
   db.prepare('UPDATE push_subscriptions SET enabled = 0 WHERE id = ?').run(id);
 }

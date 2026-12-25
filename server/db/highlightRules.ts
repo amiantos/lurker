@@ -4,7 +4,6 @@
 import db from './index.js';
 import { parseChannelList } from '../../shared/channels.js';
 
-/** A raw row from the `highlight_rules` table. */
 interface HighlightRuleRow {
   id: number;
   user_id: number;
@@ -18,12 +17,7 @@ interface HighlightRuleRow {
   created_at: string;
 }
 
-/**
- * The public rule shape returned to callers (booleans coerced from SQLite
- * integers, channels split from CSV, network scope resolved from the junction).
- * `networkIds` is empty for a global rule, or the list of networks the rule is
- * scoped to (an auto-nick rule can span several).
- */
+/** `networkIds` is empty for a global rule. */
 export interface HighlightRule {
   id: number;
   user_id: number;
@@ -38,7 +32,6 @@ export interface HighlightRule {
   networkIds: number[];
 }
 
-/** Fields accepted by createRule / updateRule. */
 export interface RuleFields {
   pattern?: string | null;
   mask?: string | null;
@@ -46,7 +39,7 @@ export interface RuleFields {
   kind?: string;
   case_sensitive?: boolean;
   enabled?: boolean;
-  /** On create: attach the rule to this network (null = global). */
+  /** null = global. */
   networkId?: number | null;
 }
 
@@ -62,8 +55,6 @@ function joinChannels(channels: string[] | null | undefined): string | null {
   return parts.length ? parts.join(',') : null;
 }
 
-// Network ids for a set of rules, keyed by rule id. One query for the whole set
-// rather than a per-row lookup.
 function networkIdsFor(ruleIds: number[]): Map<number, number[]> {
   const map = new Map<number, number[]>();
   if (ruleIds.length === 0) return map;
@@ -110,9 +101,7 @@ export function listRules(userId: number): HighlightRule[] {
   return rowsToRules(rows);
 }
 
-// The effective rule set for matching on one network: global rules (no junction
-// rows) plus rules attached to this network. This is what the highlight matcher
-// compiles against, mirroring ignore's listScopedRules.
+// Global rules (no junction rows) plus rules attached to this network.
 export function listScopedRules(userId: number, networkId: number): HighlightRule[] {
   const rows = db
     .prepare(
@@ -199,10 +188,7 @@ export function updateRule(id: number, userId: number, fields: RuleFields): High
     setClauses.push('enabled = ?');
     params.push(fields.enabled ? 1 : 0);
   }
-  // Re-scope (network attachment) lives in the junction, not a column. Including
-  // it here lets an edit change scope atomically (single id-stable update) rather
-  // than the caller doing create-then-delete. A user rule is global (no rows) or
-  // scoped to exactly one network, so we clear then optionally re-attach.
+  // A user rule is global (no junction rows) or scoped to exactly one network.
   const reScope = 'networkId' in fields;
   if (!setClauses.length && !reScope) return getRule(id, userId);
   const apply = db.transaction(() => {
@@ -212,8 +198,7 @@ export function updateRule(id: number, userId: number, fields: RuleFields): High
       ).run(...params, id, userId);
     }
     if (reScope) {
-      // Guard on ownership before touching the junction (UPDATE above is already
-      // user-scoped; a column-less re-scope must check it too).
+      // The junction has no user_id, so ownership is checked here.
       const owned = db
         .prepare('SELECT 1 FROM highlight_rules WHERE id = ? AND user_id = ?')
         .get(id, userId);
@@ -231,17 +216,10 @@ export function deleteRule(id: number, userId: number): void {
   db.prepare('DELETE FROM highlight_rules WHERE id = ? AND user_id = ?').run(id, userId);
 }
 
-// Auto-nick rules are shared across every network that currently uses the same
-// nick. The upsert is idempotent: it makes this network's own-nick state correct
-// and reports whether it actually changed anything (so the caller only fans a
-// cross-tab refetch on real change, not on every no-op reconnect).
-//
-// A manual rule the user added for their nick suppresses the auto rule entirely.
-// Any case-insensitive, no-mask rule whose pattern is exactly the nick covers it,
-// regardless of kind: substr/full/plain, and glob too (a glob with no wildcards —
-// pattern literally equal to the nick — matches the nick the same as a literal).
-// Otherwise a manual /highlight <ownnick> wouldn't suppress auto-creation and
-// you'd get a duplicate auto rule on the next reconnect.
+// Auto-nick rules are shared across every network using the same nick.
+// A manual case-insensitive, no-mask rule whose pattern is exactly the nick
+// suppresses the auto rule, whatever its kind: a wildcard-free glob matches
+// like a literal.
 const manualCoveringStmt = db.prepare(`
   SELECT id FROM highlight_rules
   WHERE user_id = ? AND pattern = ? AND mask IS NULL AND auto_managed = 0
@@ -253,7 +231,6 @@ const autoForNickStmt = db.prepare(`
   WHERE user_id = ? AND pattern = ? AND auto_managed = 1
   LIMIT 1
 `);
-// The auto rule (if any) this network is currently attached to.
 const currentAutoAttachmentStmt = db.prepare(`
   SELECT r.id AS id, r.pattern AS pattern
   FROM highlight_rule_networks j
@@ -276,9 +253,8 @@ const sweepOrphanedAutoStmt = db.prepare(`
   WHERE user_id = ? AND auto_managed = 1
     AND id NOT IN (SELECT rule_id FROM highlight_rule_networks)
 `);
-// Auto rules are system-managed and (now) can't be toggled by the user, so they
-// must always be enabled. Re-enable one left disabled by a pre-overhaul toggle;
-// .changes is 0 when it was already enabled (so it doesn't count as a change).
+// Auto rules are not user-togglable and must stay enabled. `.changes` is 0
+// when the rule was already enabled.
 const enableAutoRuleStmt = db.prepare(`
   UPDATE highlight_rules SET enabled = 1 WHERE id = ? AND auto_managed = 1 AND enabled = 0
 `);
@@ -295,28 +271,22 @@ const upsertAutoNickRuleTx = db.transaction(
       | undefined;
 
     if (manual) {
-      // A manual rule already covers this nick → this network must carry no auto.
-      if (!currentAuto) return { ruleId: null, changed: false }; // already correct
+      if (!currentAuto) return { ruleId: null, changed: false };
       detachNetworkStmt.run(networkId, userId);
       sweepOrphanedAutoStmt.run(userId);
       return { ruleId: null, changed: true };
     }
 
-    // No manual override: this network should be attached to the auto rule for
-    // `nick`. If it already is, there's nothing to do — except re-enable a rule
-    // that was left disabled by a pre-overhaul toggle (the user can't anymore).
     if (currentAuto && currentAuto.pattern === nick) {
       const reEnabled = enableAutoRuleStmt.run(currentAuto.id).changes > 0;
       return { ruleId: currentAuto.id, changed: reEnabled };
     }
-    // Re-map: drop a stale auto attachment (old nick), then find-or-create the
-    // auto rule for the current nick and attach this network.
     if (currentAuto) detachNetworkStmt.run(networkId, userId);
     const auto = autoForNickStmt.get(userId, nick) as { id: number } | undefined;
     const ruleId: number | bigint = auto
       ? auto.id
       : insertAutoRuleStmt.run(userId, nick).lastInsertRowid;
-    if (auto) enableAutoRuleStmt.run(auto.id); // an existing auto rule may have been disabled
+    if (auto) enableAutoRuleStmt.run(auto.id);
     attachNetworkStmt.run(ruleId, networkId);
     sweepOrphanedAutoStmt.run(userId);
     return { ruleId, changed: true };

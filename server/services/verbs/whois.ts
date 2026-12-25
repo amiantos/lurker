@@ -37,18 +37,13 @@ registerVerb({
       malformed: 'nick-must-be-single-token',
     });
     if ('error' in nick) return { ok: false, error: nick.error };
-    // ⚠ A `=bob` DCC chat means bob. This goes out as a RAW line, which bypasses
-    // every `=` guard in ircManager, so an agent handing us a buffer target put
-    // `WHOIS =bob` on the wire. The web client's whois store normalizes the same
-    // way; this is the door it doesn't cover. A bare `=` names nobody.
+    // A `=bob` DCC chat target means bob. The raw line bypasses ircManager's
+    // `=` guards, so strip it here. A bare `=` names nobody.
     const who = dccChatPeer(nick.value);
     if (!who) return { ok: false, error: 'empty-nick' };
     const conn = writableConnection(ctx.userId, networkId);
     if (!conn) return { ok: false, error: 'not-connected' };
     conn.raw(`WHOIS ${who}`);
-    // Hand back the concrete buffer target rather than describing it. The
-    // server buffer is deliberately filtered out of list_buffers, so an agent
-    // told only "read the server buffer" has no way to name it.
     return {
       ok: true,
       serverBuffer: conn.serverTarget(),

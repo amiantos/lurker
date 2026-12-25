@@ -28,14 +28,10 @@
         Include message history ({{ preview.withMessages.messages.toLocaleString() }})
       </label>
 
-      <!-- Building: large exports run in the background; progress arrives over
-           the WebSocket. -->
       <div v-if="isBuilding" class="export-state">
         <p class="muted small">Preparing your export… {{ progressLabel }}</p>
       </div>
 
-      <!-- Ready: the artifact is on the server; download it from the
-           authenticated, resumable endpoint. -->
       <div v-else-if="readyJob" class="export-state">
         <p class="muted small">
           Export ready — {{ formatBytes(readyJob.byteSize || 0)
@@ -48,7 +44,6 @@
         </div>
       </div>
 
-      <!-- Idle / after a failure: offer to (re)start. -->
       <div v-else class="actions">
         <button class="btn-secondary" @click="onStart">prepare export</button>
       </div>
@@ -60,8 +55,6 @@
 
     <hr class="hl-sep" />
 
-    <!-- Chat logs as text (#1335): a job of its own beside the .lurk above,
-         built in the background the same way. One buffer is /export's. -->
     <h3 class="subhead">chat logs</h3>
     <p class="section-desc">
       Your history as plain text: a zip with a file per buffer. For one buffer, type /export in it.
@@ -96,7 +89,6 @@
 
     <hr class="hl-sep" />
 
-    <!-- Merge buffers (#1007): rare enough to live here, not in a buffer's menu. -->
     <h3 class="subhead">merge buffers</h3>
     <p class="section-desc">
       Move one buffer's history into another: two DMs with the same person, a channel that changed
@@ -143,12 +135,8 @@
 
     <hr class="hl-sep" />
 
-    <!-- Retention (lurker-dev/RETENTION_PLAN.md). Preset selects rather than
-         raw number fields: deletion is permanent, and a preset list can't
-         fat-finger 50 where 5000 was meant. Presets above the instance
-         ceiling are hidden; a stored custom value renders as its own option
-         so the pane never shows something that isn't true. Custom values go
-         through /set, per-buffer overrides through /retention. -->
+    <!-- Preset selects, not number fields: deletion is permanent and a typo is costly.
+         Custom values go through /set, per-buffer overrides through /retention. -->
     <h3 class="subhead">retention</h3>
     <p v-if="ceilingNote" class="muted small">{{ ceilingNote }}</p>
     <p v-if="retError" class="error inline">{{ retError }}</p>
@@ -245,11 +233,9 @@ import { uploadInChunks } from '../../lib/chunkedUpload.js';
 interface ExportPreview {
   settingsOnly: Record<string, number>;
   withMessages: { messages: number };
-  // The largest archive this instance can actually receive in one request —
-  // the 500 MB limit, lowered to whatever proxy sits in front of it (#649).
+  // Largest archive receivable in one request: 500 MB, lowered to the proxy's limit (#649).
   maxImportBytes?: number;
-  // In chunks no proxy limit applies, so the whole 500 MB; and the chunk size
-  // (#650). Absent on a server without upload sessions.
+  // Chunked uploads escape the proxy limit (#650). Absent on a server without upload sessions.
   maxChunkedImportBytes?: number;
   uploadChunkBytes?: number;
 }
@@ -261,7 +247,6 @@ const preview = ref<ExportPreview | null>(null);
 const exportError = ref('');
 const includeMessages = ref(false);
 
-// Background-export job state, kept live by `export` WS events (see useSocket).
 const exportStore = useDataExportStore();
 const job = computed(() => exportStore.job);
 const isBuilding = computed(
@@ -278,7 +263,7 @@ const progressLabel = computed(() => {
   }
   return 'almost done';
 });
-// `, expires in ~5h`: a .lurk keeps a day, logs a week (so days past two).
+// A .lurk expires after a day, logs after a week.
 function expiryNoteFor(ready: ClientExportJob): string {
   const iso = ready.expiresAt;
   if (!iso) return '';
@@ -289,7 +274,6 @@ function expiryNoteFor(ready: ClientExportJob): string {
   return hours >= 1 ? `, expires in ~${hours}h` : ', expires soon';
 }
 
-// Chat logs (#1335): the same lifecycle in its own slot, on `log-export` frames.
 const networks = useNetworksStore();
 const logScope = ref('all');
 const logError = ref('');
@@ -328,16 +312,8 @@ const importing = ref(false);
 const progress = ref(0);
 const confirmed = ref(false);
 
-// An archive this instance can't receive (#649). Derived, not set once at pick
-// time: `preview` arrives asynchronously while the file input is already
-// interactive, so a file chosen before it lands would otherwise disable the
-// import button with no explanation of why — a dead end whose only exit is
-// cancel. As a computed, the message appears the moment the cap is known.
-//
-// A cap we never learned (the preview fetch failed) means no client-side gate,
-// which is a graceful degradation rather than a hole: the server enforces the
-// same number and now answers with a real 413 naming it (#649) instead of the
-// edge reset that made this worth pre-flighting in the first place.
+// Computed, not set at pick time: `preview` can land after a file is chosen (#649).
+// An unknown cap means no client-side gate; the server enforces the same limit with a 413.
 const importCap = computed(
   () => preview.value?.maxChunkedImportBytes ?? preview.value?.maxImportBytes,
 );
@@ -353,8 +329,7 @@ const tooLargeMessage = computed(() =>
     : '',
 );
 
-// `users` is always 1 (the row representing the caller); excluding it so a
-// brand-new account with no real activity reads as 0 small rows instead of 1.
+// `users` is always 1 (the caller's own row).
 const SMALL_ROW_EXCLUDE = new Set(['networks', 'messages', 'user_bookmarks', 'users']);
 const totalSmallRows = computed(() => {
   if (!preview.value) return 0;
@@ -370,19 +345,17 @@ onMounted(async () => {
   } catch (e: any) {
     exportError.value = e.message || 'failed to load export preview';
   }
-  // Restore any in-flight or ready export so the pane reflects reality on load
-  // (WS events keep it current after this).
   try {
     const res = await api('/api/exports/latest');
     if (res.job) exportStore.apply(res.job);
   } catch {
-    /* non-fatal — the pane just starts in the idle state */
+    /* the pane starts idle */
   }
   try {
     const res = await api('/api/exports/logs/latest');
     if (res.job) exportStore.applyLogs(res.job);
   } catch {
-    /* non-fatal, and a 404 on a server older than log exports */
+    /* a 404 on a server older than log exports */
   }
 });
 
@@ -406,8 +379,6 @@ function onFileChosen(e: Event) {
   importError.value = '';
   importNotice.value = '';
   confirmed.value = false;
-  // The over-limit warning is NOT set here — see tooLargeMessage. It has to
-  // survive `preview` landing after the file was picked.
 }
 
 function onCancelFile() {
@@ -444,7 +415,6 @@ async function onImport() {
       `${(counts.messages || 0).toLocaleString()} message(s)`,
     ].join(', ');
     importNotice.value = `Imported ${summary}. Reloading…`;
-    // Wipe stores so the post-reset bootstrap rehydrates from the server.
     resetSession();
     setTimeout(() => {
       router.replace('/');
@@ -456,8 +426,6 @@ async function onImport() {
     importing.value = false;
   }
 }
-
-// ─── Retention ─────────────────────────────────────────────────────────────
 
 const settings = useSettingsStore();
 const limits = ref<{
@@ -487,8 +455,7 @@ const ceilingNote = computed(() => {
   return sentences.join(' ');
 });
 
-// ~281 bytes/line all-in (row + indexes + search index), measured on the
-// reference database — mental math for the preset labels, not a promise.
+// Row, indexes and search index, measured on the reference database. An estimate.
 const BYTES_PER_LINE = 281;
 
 const LINE_PRESETS = [0, 1_000, 5_000, 10_000, 25_000, 50_000, 100_000];
@@ -501,10 +468,7 @@ const daysValue = computed(() =>
   Number(settings.effective('data.retention.closed_buffer_days') ?? 0),
 );
 
-// Every label must say what will actually HAPPEN, ceiling included: the
-// server clamps a stored 0 (and any over-ceiling value) TO the ceiling, so
-// "Unlimited" under a ceiling is a lie — the 0 option relabels to say the
-// ceiling applies, and an over-ceiling custom value says what it's capped to.
+// The server clamps a stored 0 and any over-ceiling value to the ceiling, so the labels say so.
 function presetList(
   presets: number[],
   current: number,
@@ -584,10 +548,8 @@ const linesHint = computed(() => {
 });
 
 const retError = ref('');
-// Bumped on a FAILED write: the bound value never changed, so Vue would skip
-// the DOM patch and the select would keep displaying the unsaved (and
-// destructive-looking) choice. The :key change forces the element to rebuild
-// at the stored value.
+// Bumped on a failed write: the bound value is unchanged, so Vue skips the patch and the
+// select keeps showing the unsaved choice. The :key change rebuilds it at the stored value.
 const retTick = ref(0);
 
 async function onRetentionChange(key: string, raw: string) {

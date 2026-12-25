@@ -10,10 +10,8 @@ import { feedFilters, feedLimit, goneSignal, positiveInt, sendFeedError } from '
 const router = Router();
 router.use(requireAuth);
 
-// The activity feed (services/activityFeed.ts): highlights and reactions to
-// the user's lines, newest first, with the same from:/in:/on: + free-text
-// filters as the highlights feed. The cursor is a pair, one per source; the
-// response hands back the next pair, or null when there's nothing older.
+// Highlights and reactions to the user's lines, newest first. The cursor is a
+// pair, one per source; `next` is null when there is nothing older.
 router.get('/', async (req: Request, res: Response) => {
   const gone = goneSignal(res);
   let page;

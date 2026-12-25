@@ -6,26 +6,18 @@ import { findAcrossDrain, resolveBuffer } from './bufferResolve.js';
 import { idInHalves } from './idInHalves.js';
 import type { MessageReaction } from '../../shared/reactions.js';
 
-// IRCv3 reactions — see the message_reactions table in db/index.ts for the
-// model. A react inserts; an unreact leaves the row as a tombstone (removed_at,
-// #1009), which everything showing where reactions stand must skip. How they
-// reach clients: attached to message rows (REACTIONS_COL in db/messages.ts),
-// plus a live `reaction` frame when one changes.
+// IRCv3 reactions. An unreact leaves the row as a tombstone (removed_at,
+// #1009), which every reader of standing reactions must skip.
 
-/** The stored line a reaction points at, found through its msgid. */
 export interface ReactionParent {
   id: number;
   bufferId: number;
   self: boolean;
 }
 
-// The parent must be in the buffer the reaction was sent to. msgids are only
-// seen by that target's members, but nothing stops someone replying with a
-// msgid they learned elsewhere — scoping to the buffer keeps a reaction sent to
-// #a from appearing on a line in #b. A msgid can repeat within a buffer (the
-// closed-buffer NOTICE mirror; a replaying upstream): the newest copy wins,
-// which is the one a reader is looking at. Not a deleted line (#1013): its
-// reactions came down with it, and none goes back up.
+// Scoped to the buffer the reaction was sent to, so a msgid learned elsewhere
+// cannot put a reaction sent to #a on a line in #b. A msgid can repeat within
+// a buffer; the newest copy wins. Deleted lines take no reactions (#1013).
 const parentStmt = db.prepare(`
   SELECT id, buffer_id, self FROM messages
   WHERE network_id = ? AND msgid = ? AND +buffer_id = ? AND redacted_at IS NULL
@@ -37,8 +29,7 @@ export function findReactionParent(
   bufferId: number,
   msgid: string,
 ): ReactionParent | null {
-  // In the buffer, or in the history a merge is still moving into it (#1307):
-  // a reaction that found no line there would be dropped for good.
+  // Also searches the history a merge is still moving into the buffer (#1307).
   const row = findAcrossDrain(
     bufferId,
     (id) =>
@@ -47,8 +38,7 @@ export function findReactionParent(
         | undefined,
   );
   if (!row) return null;
-  // The buffer asked about: a line still draining sits under an id clients
-  // have dropped.
+  // A line still draining sits under a buffer id clients have dropped.
   return { id: row.id, bufferId, self: row.self === 1 };
 }
 
@@ -59,26 +49,17 @@ const insertStmt = db.prepare(`
   ON CONFLICT(message_id, nick_folded, value) DO NOTHING
 `);
 
-// An unreact leaves a tombstone (#1009): the row stays, stamped with when the
-// reaction was taken back, for bouncer history to replay. Only a standing
-// reaction can be taken back. Never earlier than the react: the two times can
-// come from different clocks (one line's server-time, the other's arrival),
-// and history replays each at its own — an unreact sorted before its react
-// would leave the reaction standing on the client.
+// The tombstone (#1009) stays for bouncer history to replay. removed_at is
+// clamped to the react's time: the two can come from different clocks, and an
+// unreact replayed before its react would leave the reaction standing.
 const removeStmt = db.prepare(`
   UPDATE message_reactions SET removed_at = MAX(time, ?)
   WHERE message_id = ? AND nick_folded = ? AND value = ? AND removed_at IS NULL
 `);
 
-// A react where a tombstone holds the key: the tombstone goes, and the react is
-// a fresh row. A fresh id, as before tombstones, so the activity feed (paged by
-// id) shows it as new and its chip goes last. The unreact it replaces leaves
-// history with it, which a client needs no more: the react that follows says
-// where things stand.
-//
-// Unless the react is older than the unreact: a replayed one (an upstream's
-// playback, a stale TAGMSG) must not bring back what was since taken back. The
-// tombstone is the record that it was.
+// A react over a tombstone replaces it with a fresh row, so the activity feed
+// (paged by id) shows it as new. A react older than the unreact (upstream
+// playback, a stale TAGMSG) is dropped.
 const tombstoneStmt = db.prepare(`
   SELECT removed_at FROM message_reactions
   WHERE message_id = ? AND nick_folded = ? AND value = ? AND removed_at IS NOT NULL
@@ -99,8 +80,7 @@ export interface ReactionWrite {
   time: string;
 }
 
-// Both return whether anything changed, so a repeat (the same react twice, an
-// unreact for something never reacted) publishes nothing.
+// Returns whether anything changed, so a repeat publishes nothing.
 export const addReaction = db.transaction((r: ReactionWrite): boolean => {
   const nickFolded = r.nick.toLowerCase();
   const tombstone = tombstoneStmt.get(r.messageId, nickFolded, r.value) as
@@ -124,16 +104,13 @@ export const addReaction = db.transaction((r: ReactionWrite): boolean => {
   return info.changes > 0;
 });
 
-// Every reaction standing on a line, taken down at once: the line was deleted
-// (#1013). Tombstones, not deletes, for the same reason an unreact leaves one —
-// bouncer history replays the unreact, and a replayed react older than it
-// can't bring the reaction back.
+// For a deleted line (#1013). Tombstones, not deletes: bouncer history replays
+// the unreact, and an older replayed react cannot bring the reaction back.
 const removeAllStmt = db.prepare(`
   UPDATE message_reactions SET removed_at = MAX(time, ?)
   WHERE message_id = ? AND removed_at IS NULL
 `);
 
-/** Tombstone every standing reaction on `messageId`; returns how many went. */
 export function removeAllReactions(messageId: number, time: string): number {
   return removeAllStmt.run(time, messageId).changes;
 }
@@ -143,12 +120,8 @@ const removeSelfStmt = db.prepare(`
   WHERE message_id = ? AND self = 1 AND value = ? AND removed_at IS NULL
 `);
 
-// A peer's unreact matches their nick. Ours matches `self`, not the nick: we may
-// have reacted as alice and be alice_ now, and the unreact echo comes from
-// alice_ — keyed on the nick it would find nothing, and the reaction would stay
-// ours on screen for good, every click sending another unreact that can't land.
-//
-// `time` is when it was taken back: the tombstone's removed_at.
+// The user's own unreact matches `self`, not the nick: the nick may have
+// changed since the react, and the echo arrives under the new one.
 export function removeReaction(
   messageId: number,
   nick: string,
@@ -160,18 +133,10 @@ export function removeReaction(
   return removeStmt.run(time, messageId, nick.toLowerCase(), value).changes > 0;
 }
 
-// Where to send a reaction to one of the user's lines: the network, the line's
-// msgid, and the buffer's CURRENT name (a DM whose peer renamed has moved;
-// messages.target still holds the name the line arrived under). Null when the
-// line isn't the user's, has no msgid to reply to, or was end-to-end encrypted
-// — a reaction is a cleartext tag, and "lol" on an encrypted line says what the
-// line was about to anyone watching the wire.
-//
-// Only a PRIVMSG or /me in a channel or DM buffer. Not a notice: server notices
-// live in the `:server:N` pseudo-buffer, which is no IRC target, and a notice
-// routed into a channel by +channel-context was sent to us alone — a
-// reaction to it would go to the whole channel, replying to a msgid only we
-// ever saw. Not a `=nick` DCC chat either: it isn't IRC at all.
+// Uses the buffer's current name: a renamed DM has moved, and messages.target
+// still holds the name the line arrived under. Notices are excluded: one routed
+// into a channel by +channel-context was sent to the user alone, and a reaction
+// would expose its msgid to the whole channel.
 const sendTargetStmt = db.prepare(`
   SELECT m.network_id, m.msgid, m.extra, b.target, b.kind
   FROM messages m
@@ -199,34 +164,29 @@ export function reactionSendTarget(userId: number, messageId: number): ReactionS
   if (row.extra) {
     try {
       const extra = JSON.parse(row.extra) as { e2e?: unknown; private?: unknown };
-      // Nor a line sent to the user alone and shown in a channel
-      // (+channel-context, #1614): the channel never saw what it answers.
+      // A reaction is a cleartext tag, so it would leak what an encrypted line
+      // was about. A +channel-context line was sent to the user alone (#1614).
       if (extra.e2e || extra.private) return null;
     } catch (_) {
-      /* malformed extra carries no e2e flag */
+      /* malformed extra carries no flags */
     }
   }
   return { networkId: row.network_id, target: row.target, msgid: row.msgid };
 }
 
-// The reactions feed: other people's reactions to the user's own lines, newest
-// reaction first. Walks idx_message_reactions_to_self_standing per network. Filters
-// mirror the highlights feed's from:/in:/on: + free text, applied to the
-// reaction (from: = who reacted) and the line it's on (in:, text).
+// Other people's reactions to the user's own lines.
 export interface ReactionFeedItem {
-  // The line reacted to — the jump target, as every history row's `id` is.
+  // The line reacted to, not the reaction.
   id: number;
   reactionId: number;
   networkId: number;
   networkName: string;
-  // The buffer's current name (a renamed DM has moved), for the jump.
+  // The buffer's current name.
   target: string;
-  // Who reacted (and from where, for ignore matching), and with what.
   nick: string;
   userhost: string | null;
   value: string;
   time: string;
-  // The reacted-to line's own text and time.
   text: string | null;
   messageTime: string;
 }
@@ -242,32 +202,22 @@ export interface ReactionFeedOpts {
 
 const userNetworkIdsStmt = db.prepare('SELECT id FROM networks WHERE user_id = ?');
 
-// The statement listReactionsToUser runs, with its bound parameters — null
-// when nothing can match. Exported so messagesEqp.test.ts pins the plan of
-// the statement actually issued, across every filter combination.
-//
-// One half per network (idInHalves): a walk of
-// idx_message_reactions_to_self_standing (network_id, id) that stops at the
-// LIMIT. One statement over the caller's networks seeked that index per
-// network too, but could not stream the ORDER BY across them: it fetched the
-// line and buffer of every standing reaction to the user, ever, and sorted —
-// on every Activity open. A half carries every filter the outer query
-// applies (see idInHalves), joining messages only when a filter needs it.
+// Null when nothing can match. Exported so messagesEqp.test.ts pins the plan
+// of the statement actually issued.
+// One half per network (idInHalves), each walking
+// idx_message_reactions_to_self_standing and stopping at the LIMIT: a single
+// statement cannot stream the ORDER BY across networks and sorts every row.
 export function listReactionsToUserSql(
   userId: number,
   opts: ReactionFeedOpts = {},
 ): { sql: string; params: unknown[] } | null {
-  // The caller's own networks, narrowed to on: — a networkId that isn't
-  // theirs yields no halves and no rows, ownership by construction.
+  // A networkId the user does not own yields no halves, so no rows.
   const own = (userNetworkIdsStmt.all(userId) as { id: number }[]).map((n) => n.id);
   const nets = opts.networkId ? own.filter((id) => id === opts.networkId) : own;
   if (nets.length === 0) return null;
-  // `in:` resolves through the buffer registry per network, exactly as
-  // searchMessages does for the highlights tab — folds are per-network (#707),
-  // so one lowercased string can't stand in for an rfc1459 '#chat{dev}'.
-  // Each network's buffer for in:, so a half binds only its own network's
-  // (the whole list in every half grew quadratically — 181 networks hit
-  // SQLite's variable limit at prepare); the page checks the full list.
+  // in: resolves per network, since folds are per-network (#707). Each half
+  // binds only its own network's buffer: the whole list in every half grows
+  // quadratically and hits SQLite's variable limit.
   const bufferByNet = new Map<number, number>();
   if (opts.target) {
     for (const net of nets) {
@@ -279,9 +229,7 @@ export function listReactionsToUserSql(
   const bufferIds = opts.target ? [...bufferByNet.values()] : undefined;
   const nicks = opts.nicks?.length ? opts.nicks.map((n) => n.toLowerCase()) : undefined;
 
-  // The row filters, on the reaction alias `r` (and `m` for the line it
-  // stands on) — ONE list, applied in every half and again on the page.
-  // Standing reactions only: a tombstone was taken back (#1009).
+  // Applied in every half and again in the outer query.
   const conds = ['r.to_self = 1', 'r.self = 0', 'r.removed_at IS NULL'];
   const filterParams: unknown[] = [];
   if (opts.before) {
@@ -292,17 +240,14 @@ export function listReactionsToUserSql(
     conds.push(`r.nick_folded IN (${nicks.map(() => '?').join(', ')})`);
     filterParams.push(...nicks);
   }
-  // Both sides folded by SQLite's lower(), so they agree even where it and
-  // JS's toLowerCase would not (SQLite folds ASCII only).
+  // Both sides use SQLite's lower(), which folds ASCII only, unlike
+  // toLowerCase.
   if (opts.query) {
     conds.push('(instr(lower(m.text), lower(?)) > 0 OR instr(lower(r.value), lower(?)) > 0)');
     filterParams.push(opts.query, opts.query);
   }
   const limit = opts.limit ?? 50;
   const needsLine = !!bufferIds || !!opts.query;
-  // A half: this network's standing reactions, newest first, under the
-  // shared filters plus its own in: buffer; a network without the channel
-  // contributes no half.
   const half = `SELECT id FROM (
         SELECT r.id FROM message_reactions r${needsLine ? ' JOIN messages m ON m.id = r.message_id' : ''}
         WHERE r.network_id = ? AND ${[...conds, ...(bufferIds ? ['m.buffer_id = ?'] : [])].join(' AND ')}
@@ -369,11 +314,9 @@ export function listReactionsToUser(
   }));
 }
 
-// The reactions standing on a set of the user's lines, for a client re-syncing
-// after a resume: a `reaction` frame only reaches sockets that were connected,
-// and a resume ships only NEW rows, so a change to a line the client already
-// holds is otherwise lost until a reload. Ownership is in the join — ids from
-// someone else's networks simply come back with nothing.
+// For a client re-syncing after a resume, which ships only new rows and so
+// misses reaction changes on lines the client already holds. The join enforces
+// ownership.
 export const MAX_REACTION_SYNC_IDS = 5000;
 const SYNC_CHUNK = 500;
 

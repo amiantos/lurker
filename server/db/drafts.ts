@@ -6,18 +6,13 @@ import { resolveBuffer } from './bufferResolve.js';
 import { DRAFT_REPLY_PARENT_COL, draftReplyFrom, resolveDraftReply } from './messages.js';
 import type { DraftReply, DraftReplyRef } from '../../shared/replies.js';
 
-// Keyed (user_id, buffer_id) since schema 18; the snapshot joins back through
-// `buffers` so the wire shape (networkId + target per draft) is unchanged.
-
-/** A draft row returned to callers (camelCase aliased columns). */
 export interface DraftRow {
   bufferId: number;
   networkId: number;
   target: string;
   body: string;
   updatedAt: string;
-  // The line the draft replies to, resolved as a reply's quote is; null when it
-  // has none, or the line is gone or no longer one a reply can name.
+  // null when the draft has no reply, or its line is gone or can no longer be replied to.
   reply: DraftReply | null;
 }
 
@@ -30,8 +25,7 @@ function toDraftRow({ replyParent, replyAddressed, ...row }: RawDraftRow): Draft
   return { ...row, reply: draftReplyFrom(replyParent, replyAddressed) };
 }
 
-// The body only: a client that sends no reply field (one that doesn't know
-// about replies) leaves the stored reply as it is.
+// Body only: a client that sends no reply field leaves the stored reply as it is.
 const upsertStmt = db.prepare(`
   INSERT INTO user_drafts (user_id, buffer_id, body, updated_at)
   VALUES (?, ?, ?, datetime('now'))
@@ -66,12 +60,9 @@ const listStmt = db.prepare(`
    WHERE d.user_id = ?
 `);
 
-/** Returns the buffer id the draft landed on (undefined = unknown buffer,
- *  no-op) so the draft-updated fanout can carry it without a second resolve.
- *  `reply`: undefined leaves the stored one; null clears it; a ref sets it —
- *  unless it doesn't resolve the way it'll be read back (resolveDraftReply: not
- *  the user's, another buffer's, no msgid, from someone ignored), which clears
- *  it. The server re-checks at send anyway. */
+/** Returns the buffer id, or undefined for an unknown buffer (no-op).
+ *  `reply`: undefined keeps the stored one, null clears it, and a ref that
+ *  resolveDraftReply rejects clears it too. */
 export function upsertDraft(
   userId: number,
   networkId: number,
@@ -103,8 +94,6 @@ export function clearDraft(userId: number, networkId: number, target: string): n
   return buffer.id;
 }
 
-// Returns every draft for this user as plain objects — the snapshot ships
-// across the wire on connect (and on a tab-visibility resync).
 export function listForUser(userId: number): DraftRow[] {
   return (listStmt.all(userId) as RawDraftRow[]).map(toDraftRow);
 }
@@ -115,8 +104,6 @@ const getForBufferStmt = db.prepare(`
    WHERE d.user_id = ? AND d.buffer_id = ?
 `);
 
-/** Point read by buffer id — the rename/merge announcement uses this to ship
- *  the surviving draft. */
 export function getDraftForBuffer(userId: number, bufferId: number): DraftRow | undefined {
   const row = getForBufferStmt.get(userId, bufferId) as RawDraftRow | undefined;
   return row ? toDraftRow(row) : undefined;

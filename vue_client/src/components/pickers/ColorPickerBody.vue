@@ -2,21 +2,8 @@
   Copyright (c) 2026 Brad Root
   SPDX-License-Identifier: MPL-2.0
 
-  The colour picker's controls, shell-agnostic: ColorPicker.vue wraps this in
-  a floating card on desktop and an AppModal sheet on mobile, and owns the
-  commit / revert semantics. This component only edits `modelValue`, which is
-  the raw setting string — any CSS colour the row accepts today (hex, rgb(),
-  var(--fg), color-mix()). The browser resolves it to sRGB for the sliders and
-  the previews (resolveCssColor); the first slider move rewrites it as a lower-
-  case #rrggbb literal. A value the browser can't resolve leaves the text field
-  as the only live control.
-
-  Top to bottom: old/new preview beside the text field; the saturation/value
-  square and hue strip; the two pairings (the colour as text on the theme
-  background, the theme text on the colour) with their contrast ratios;
-  harmonies; the active theme's own colours; favourites (look.color.favorites),
-  starred and unstarred with one button that acts on the CURRENT colour — to
-  drop a favourite, pick it, then unstar it. No remove mode, no hover-only ×.
+  The colour picker's controls. Edits `modelValue`, the raw setting string (any
+  CSS colour); ColorPicker.vue owns the shell and commit / revert.
 -->
 
 <template>
@@ -100,10 +87,6 @@
 
     <div class="rowlab">
       theme
-      <!-- One click, no mode: while the colour IS one of the theme's, offer
-           the var() that names it, so the setting follows the theme colour
-           instead of freezing its current value; while the value already is
-           such a reference, offer the literal back. -->
       <button
         v-if="referenceSwap"
         type="button"
@@ -177,12 +160,10 @@ import { mentionsVar, resolveCssColor } from '../../lib/cssColor.js';
 
 const FAVORITES_KEY = 'look.color.favorites';
 const VAR_REF_RE = /^var\(\s*--[\w-]+\s*\)$/;
-// A var() anywhere in a value, as in a color-mix() of two theme colours.
 const ANY_VAR_RE = /var\(\s*--[\w-]+/;
 
 const props = defineProps<{
   modelValue: string;
-  /** The value the picker opened with, for the before half of the preview. */
   initial: string;
   /** The registry key being edited, so the reference swap never names itself. */
   settingKey?: string;
@@ -196,29 +177,25 @@ const settings = useSettingsStore();
 const rootEl = ref<HTMLElement | null>(null);
 const squareEl = ref<HTMLElement | null>(null);
 
-// Resolution needs the DOM, so it lives in a ref refreshed by a watcher rather
-// than a computed: a computed would run before mount with no host.
+// Refs, not computeds: resolution needs the mounted DOM.
 const rgb = ref<RGB | null>(null);
 const themeBg = ref<RGB | null>(null);
 const themeFg = ref<RGB | null>(null);
 
 const hsv = reactive<HSV>({ h: 0, s: 0, v: 0 });
-// The hex the sliders last wrote. The watcher below skips re-deriving hsv from
-// it, so a slider drag doesn't fight the 8-bit rounding of its own output
-// (h 200.4 → #… → h 200.1 → thumb twitch).
+// The hex the sliders last wrote. refresh() skips re-deriving hsv from it, or
+// 8-bit rounding of the output makes the thumb twitch mid-drag.
 let sliderHex: string | null = null;
 
 function refresh(): void {
-  // An empty value (a colour that may be unset) starts from the text colour
-  // it falls back to, so the square and strip work before anything is typed.
+  // An empty (unset) value starts from the text colour it falls back to.
   rgb.value = resolveCssColor(props.modelValue.trim() || 'var(--fg)', rootEl.value);
   if (!rgb.value) return;
   const hex = toHex(rgb.value);
   if (hex === sliderHex) return;
   sliderHex = null;
   const next = rgbToHsv(rgb.value);
-  // A grey carries no hue and black no saturation either; keep the strip where
-  // the user left it instead of snapping to red.
+  // A grey carries no hue and black no saturation; keep the last ones.
   if (next.s > 0 && next.v > 0) hsv.h = next.h;
   if (next.v > 0) hsv.s = next.s;
   hsv.v = next.v;
@@ -234,24 +211,18 @@ interface ThemeSwatch {
   title: string;
 }
 const themeRow = ref<ThemeSwatch[]>([]);
-// Reference targets per hex: theme keys whose STORED value is a literal, minus
-// the key being edited. A key holding a var() of its own is never a target —
-// var(--link) where link is var(--accent) is one hop from a cycle, which the
-// browser resolves to nothing at all — and the setting's own variable would
-// point it at itself.
+// Reference targets per hex: theme keys whose stored value is a literal, minus
+// the key being edited. A var() cycle resolves to nothing in the browser.
 const referenceTargets = ref(new Map<string, ThemeSwatch>());
 
-// The theme's colours go through the same probe, but only when the theme
-// changes — never per keystroke or pointermove, which is what the draft
-// watcher above runs on. Each probe is a forced style recalc, and the theme
-// row alone is twenty of them.
+// Runs only when the theme changes, never per keystroke or pointermove: each
+// probe forces a style recalc.
 function refreshTheme(): void {
   const host = rootEl.value;
   themeBg.value = resolveCssColor('var(--bg)', host);
   themeFg.value = resolveCssColor('var(--fg)', host);
-  // One swatch per distinct colour the active look resolves to, labelled by
-  // the first setting that produces it, so a theme whose link colour is
-  // var(--fg) shows one foreground swatch, not two.
+  // One swatch per distinct resolved colour, labelled by the first setting
+  // that produces it.
   const out: ThemeSwatch[] = [];
   const seen = new Set<string>();
   const targets = new Map<string, ThemeSwatch>();
@@ -266,14 +237,9 @@ function refreshTheme(): void {
       seen.add(hex);
       out.push(sw);
     }
-    // Never a key that may be empty (the own-message colour): its variable
-    // goes when it is cleared, and a reference to it would go blank with it.
-    // And never one whose default points at the key being edited (the buffer
-    // list's colours default to var(--fg) and var(--fg-muted)): resetting it
-    // later would leave the two pointing at each other. "Points at" means the
-    // variable appears ANYWHERE in the value, not only that the value is one
-    // var(): the link preview background defaults to a color-mix() of two.
-    // Nor one whose stored value mentions any variable, for the same reason.
+    // Not a target: a key that may be empty (its variable goes when cleared),
+    // one whose default mentions the edited variable anywhere, color-mix()
+    // included (a reset would make a cycle), or one storing any var().
     if (
       key !== props.settingKey &&
       getOption(key)?.default !== '' &&
@@ -296,8 +262,7 @@ onMounted(refreshTheme);
 watch(themeSignature, refreshTheme);
 
 const currentHex = computed(() => (rgb.value ? toHex(rgb.value) : ''));
-// What the previews paint: the resolved literal when there is one, else the
-// raw text — a broken value previews as transparent, which is honest.
+// An unresolvable value previews as transparent.
 const currentCss = computed(() => currentHex.value || props.modelValue);
 const initialCss = computed(() => props.initial);
 const themeBgCss = computed(() => (themeBg.value ? toHex(themeBg.value) : 'var(--bg)'));
@@ -310,8 +275,6 @@ function setHsv(patch: Partial<HSV>): void {
   sliderHex = hex;
   emit('update:modelValue', hex);
 }
-
-// ─── saturation/value square ─────────────────────────────────────────────
 
 let dragging = false;
 const clamp01 = (n: number) => Math.min(1, Math.max(0, n));
@@ -362,8 +325,6 @@ function onSquareKey(e: KeyboardEvent): void {
   e.preventDefault();
 }
 
-// ─── pairings + harmony ──────────────────────────────────────────────────
-
 const ratioOnBg = computed(() =>
   rgb.value && themeBg.value ? formatRatio(contrastRatio(rgb.value, themeBg.value)) : '',
 );
@@ -372,12 +333,8 @@ const ratioUnderFg = computed(() =>
 );
 const harmonyRow = computed(() => (rgb.value ? harmonies(rgb.value) : []));
 
-// ─── theme colours ───────────────────────────────────────────────────────
-
-// The swap button's target. A draft that already is a var() offers its
-// resolved literal — the way out of a reference, including a self-reference
-// typed into the field. Otherwise a draft matching a reference target (above)
-// offers that target's var(). Any other colour: no button.
+// A var() draft offers its resolved literal, the way out of a typed
+// self-reference; a draft matching a reference target offers that var().
 const referenceSwap = computed<{ value: string; title: string } | null>(() => {
   const hex = currentHex.value;
   if (!hex) return null;
@@ -390,11 +347,8 @@ const referenceSwap = computed<{ value: string; title: string } | null>(() => {
   return { value: `var(${sw.cssVar})`, title: `Follow the theme's ${label} color` };
 });
 
-// ─── favourites ──────────────────────────────────────────────────────────
-
-// The stored list is also a plain textarea in Settings, so it can hold any
-// casing, whitespace or duplicates. Display normalises and dedupes; the write
-// below touches only the entry it is about and leaves the rest as typed.
+// The stored list is also a textarea in Settings, so it can hold any casing,
+// whitespace or duplicates. The write leaves other entries as typed.
 const normalizeFavorite = (s: unknown) => String(s).trim().toLowerCase();
 const storedFavorites = computed<string[]>(() => {
   const raw = settings.effective(FAVORITES_KEY);
@@ -419,9 +373,8 @@ function toggleFavorite(): void {
   const next = isFavorite.value
     ? storedFavorites.value.filter((f) => normalizeFavorite(f) !== hex)
     : [...storedFavorites.value, hex];
-  // Fire and forget: the store writes nothing until the server answers, so a
-  // refusal just leaves the star as it was. The picker has nowhere sensible
-  // to print an error about a bookmark.
+  // The store writes nothing until the server answers, so a refusal leaves
+  // the star as it was.
   void settings.setValue(FAVORITES_KEY, next).catch(() => {});
 }
 </script>
@@ -431,7 +384,6 @@ function toggleFavorite(): void {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-  /* The square's height; the mobile sheet widens it below. */
   --square-h: 150px;
 }
 .top {
@@ -460,8 +412,6 @@ function toggleFavorite(): void {
   height: var(--square-h);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  /* Value fades to black top→bottom over saturation fading from white to the
-     pure hue left→right: the classic HSV square. --hue is set inline. */
   background:
     linear-gradient(to top, #000, rgba(0, 0, 0, 0)),
     linear-gradient(to right, #fff, hsl(var(--hue) 100% 50%));

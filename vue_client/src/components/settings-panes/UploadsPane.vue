@@ -2,25 +2,15 @@
   Copyright (c) 2026 Brad Root
   SPDX-License-Identifier: MPL-2.0
 
-  Uploads (#514). Two halves in one pane, deliberately:
-
-    • DESTINATION — which configured uploader your files go to, and the personal
-      uploaders you've set up (your catbox account, your Zipline, your S3 bucket).
-      This is table-backed (uploader_config rows), so it's bespoke.
-    • IMAGE PIPELINE — still ordinary registry settings, embedded below via
-      RegistryPane rather than re-implemented here.
-
-  This replaces the old `uploads.provider` dropdown + the flat per-provider
-  credential fields. Those keys are gone; anything they held was folded into real
-  uploaders by the boot migration.
+  Upload destination (#514) is table-backed (uploader_config rows); the image
+  pipeline settings are registry settings, embedded via RegistryPane.
 -->
 
 <template>
   <section id="uploads" class="settings-pane">
     <h2>Uploads</h2>
-    <!-- Three variants, because `allowUserDefined` defaults to true before the fetch
-         lands: without the `loaded` gate a hosted user is briefly told they can
-         choose an uploader, which isn't true. -->
+    <!-- `allowUserDefined` defaults to true before the fetch lands; the `loaded`
+         gate keeps a hosted user from briefly being told they can choose. -->
     <p v-if="!loaded" class="section-desc">
       Where pasted and picked files are uploaded. Lurker pastes a link into the message — the file
       itself is hosted by an uploader, not by Lurker.
@@ -36,19 +26,13 @@
     </p>
     <p v-if="error" class="error inline">{{ error }}</p>
 
-    <!-- The destination picker only exists to make a CHOICE. On the hosted service
-         there is exactly one uploader and personal ones are off, so it rendered the
-         same destination twice — once as itself and once as "Server default" — and
-         asked you to pick between them. Nothing to choose → no chooser; the line
-         above says where the files go instead. -->
+    <!-- With one uploader and personal ones off, the picker would list the same
+         destination twice (itself and "Server default"). -->
     <template v-if="canChoose">
       <h3 class="subhead">destination</h3>
       <p v-if="loading && !loaded" class="muted small">Loading…</p>
-      <!-- One of these is where files go, so the list IS the control: a radio
-           per row. It used to be a "use this one" text button per row and an
-           "in use" badge on whichever had been pressed last. Keyed on a tick so
-           a refused selection re-renders the radios: the browser has already
-           moved the dot by the time the request fails. -->
+      <!-- Keyed on a tick so a refused selection re-renders the radios: the
+           browser has already moved the dot by the time the request fails. -->
       <ul
         v-else
         :key="pickTick"
@@ -71,8 +55,8 @@
               <span v-if="u.scope === 'user'" class="badge">yours</span>
             </span>
           </label>
-          <!-- Editable AND describable: a row whose driver we have no schema for
-               can't be rendered as a form, so offer removal but not editing. -->
+          <!-- A row whose driver has no schema can't be rendered as a form:
+               removable but not editable. -->
           <span v-if="u.editable" class="btn-bar">
             <button v-if="driverFor(u.driver)" :disabled="busy" @click="onEdit(u)">edit</button>
             <button class="bad" :disabled="busy" @click="onDelete(u)">remove</button>
@@ -97,8 +81,6 @@
     </template>
 
     <template v-if="allowUserDefined && addableDrivers.length">
-      <!-- #919: the server's catbox row has no edit, and nothing said where a
-           userhash goes instead. -->
       <p class="muted small">
         To upload to your own account (a catbox userhash, a Zipline token), add it here. The
         server’s uploaders can’t be edited.
@@ -134,7 +116,6 @@
       @close="closeForms"
     />
 
-    <!-- The rest of the category is still plain registry settings. -->
     <RegistryPane category-id="uploads" embedded :only="['pipeline']" />
   </section>
 </template>
@@ -154,7 +135,6 @@ const allowUserDefined = ref(true);
 
 const canChoose = computed(() => hasUploaderChoice(uploaders.value.length, allowUserDefined.value));
 
-/** Where files actually go when there's nothing to choose. */
 const soleUploaderLabel = computed(() => uploaders.value[0]?.label ?? 'this server’s uploader');
 
 const loading = ref(false);
@@ -163,24 +143,18 @@ const busy = ref(false);
 const error = ref('');
 const formError = ref('');
 
-/** The add modal is open. */
 const adding = ref(false);
-/** The uploader the edit modal is open on. */
 const editing = ref<Uploader | null>(null);
-/** Bumped when a selection is refused, to redraw the radios (see the template). */
 const pickTick = ref(0);
 
 function driverFor(id: string): UploaderDriver | undefined {
   return drivers.value.find((d) => d.driver === id);
 }
 
-// The "add" menu is the CREATABLE subset — `drivers` also carries the drivers we
-// only need in order to describe rows the user already owns (a `hoarder` row
-// migrated off the legacy settings is editable but not creatable).
+// `drivers` also carries non-creatable drivers, needed to describe rows the user
+// already owns (a migrated `hoarder` row is editable but not creatable).
 const addableDrivers = computed(() => drivers.value.filter((d) => d.creatable));
 
-// Resolved, so the template never hands the form an undefined driver (which
-// would blow up on `.configSchema`).
 const editingDriver = computed(() => (editing.value ? driverFor(editing.value.driver) : undefined));
 
 async function refresh() {
@@ -289,9 +263,8 @@ onMounted(refresh);
 
 <style src="./panes.css"></style>
 <style scoped>
-/* Inset from the row's edges, as a registry row is: the hover background runs
-   the row's full width, and a radio or a button bar flush against its edge
-   looks clipped. */
+/* Inset: the hover background runs the row's full width, and a radio or button
+   bar flush against its edge looks clipped. */
 .device {
   padding-inline: var(--space-4);
 }

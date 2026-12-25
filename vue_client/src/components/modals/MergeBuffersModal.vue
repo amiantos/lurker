@@ -4,14 +4,8 @@
 -->
 
 <!--
-  Merge buffers (#1007): one buffer's history into another's, for good. Two DMs
-  with one person under two nicks, a channel that moved. Opened by `/merge` in
-  the buffer that stays, and from Settings › Data with nothing chosen.
-
-  The form is the confirm: it names both buffers and says it can't be undone,
-  and nothing is sent until Merge. The server does the work and tells every
-  client with the `buffer-renamed` frame a nick-follow merge already sends, so
-  nothing here touches the buffer list.
+  Merges one buffer's history into another's (#1007). The server announces the
+  result with a `buffer-renamed` frame, so nothing here touches the buffer list.
 -->
 
 <template>
@@ -43,8 +37,7 @@
         <span class="label-text">Merge into it</span>
         <select v-model="fromChoice" :disabled="intoId == null">
           <option value="" disabled>choose a buffer</option>
-          <!-- A name typed to /merge that no open buffer has: a closed one,
-               which the server finds by name. -->
+          <!-- A typed name no open buffer has is a closed buffer; the server finds it by name. -->
           <option v-if="typedOnly" :value="TYPED">{{ prompt.fromName }} (closed)</option>
           <option v-for="b in fromChoices" :key="b.id" :value="String(b.id)">{{ b.target }}</option>
         </select>
@@ -65,8 +58,7 @@ import { useMergeBuffersStore } from '../../stores/mergeBuffers.js';
 import { sameName } from '../../utils/foldName.js';
 import { isMergeable, mergeRefusal, mergeSources } from '../../lib/mergeBuffers.js';
 
-// The "from" select's value for the name `/merge` was given, when it is not
-// one of the open buffers. Not a number, so it can't collide with an id.
+// Not a number, so it can't collide with a buffer id.
 const TYPED = 'typed';
 
 const merge = useMergeBuffersStore();
@@ -77,14 +69,12 @@ const prompt = computed(() => merge.prompt);
 const mergeable = computed(() =>
   buffers.list.filter(isMergeable).toSorted((a, b) => a.target.localeCompare(b.target)),
 );
-// Only networks with something to merge are worth offering. One buffer is
-// enough: the other may be a closed one, named with /merge.
+// One buffer is enough: the other may be a closed one, named with /merge.
 const networkChoices = computed(() =>
   networks.networks.filter((n) => mergeable.value.some((b) => b.networkId === n.id)),
 );
 
 const networkId = ref<number | null>(prompt.value.networkId ?? networkChoices.value[0]?.id ?? null);
-// Asked only when the opener did not know (Settings), and there is a choice.
 const showNetwork = computed(
   () => prompt.value.networkId == null && networkChoices.value.length > 1,
 );
@@ -94,14 +84,12 @@ const intoId = ref<number | null>(prompt.value.intoId);
 const into = computed(() => intoChoices.value.find((b) => b.id === intoId.value) ?? null);
 const fromChoices = computed(() => (into.value ? mergeSources(into.value, mergeable.value) : []));
 
-// The typed name as one of the choices, else as itself.
 const typedMatch = computed(() => {
   const name = prompt.value.fromName;
   if (!name) return null;
   return fromChoices.value.find((b) => sameName(b.networkId, b.target, name)) ?? null;
 });
-// Offered as a closed buffer only when no open buffer on the network has the
-// name: the kept buffer itself, or one of the other kind, is not a choice.
+// Any open buffer with the name rules out the closed one, even one that is not a valid source.
 const typedOnly = computed(() => {
   const name = prompt.value.fromName;
   if (!name || !into.value) return false;
@@ -113,14 +101,12 @@ const fromChoice = ref(
   typedMatch.value ? String(typedMatch.value.id) : prompt.value.fromName ? TYPED : '',
 );
 
-// A choice that no longer fits what is kept is no choice.
 watch(networkId, () => {
   intoId.value = null;
   fromChoice.value = prompt.value.fromName ? TYPED : '';
 });
 watch(intoId, () => {
-  // The typed name is kept across a change of what stays: as the open buffer
-  // it names, or as itself.
+  // The typed name survives a change of the kept buffer.
   if (typedMatch.value && (fromChoice.value === TYPED || fromChoice.value === '')) {
     fromChoice.value = String(typedMatch.value.id);
     return;

@@ -4,46 +4,23 @@
 import type { Database, Statement } from 'better-sqlite3';
 import { foldTargetWith, normalizeCasemapping } from './casemapping.js';
 
-// The v17 normalization bodies: mint the buffers rows that message history
-// implies, then stamp messages.buffer_id from them. Exported (and handed the
-// db) rather than inlined in index.ts for three reasons: index.ts calls them
-// at module load mid-evaluation (importing it back would be a cycle — same
-// pattern as foldBufferCase/seedUploaderConfig), the import path reuses them
-// to normalize v1 archives, and the kill/resume behavior is unit-testable.
+// The v17/v18 buffer_id normalization bodies. Takes the db as an argument:
+// index.ts calls these at module load, so importing it or buffers.ts back
+// would cycle. Everything is idempotent and resumes after a kill mid-run.
 //
-// Everything here is idempotent and re-runnable: mints are insert-if-absent,
-// the backfill only touches `buffer_id IS NULL` rows, and progress persists in
-// app_meta inside each chunk's transaction. A watchdog kill mid-run loses at
-// most one chunk and the next boot resumes where it left off — the restart
-// loop documented on the idx_messages_unread build (a one-shot, non-resumable
-// stall) structurally cannot happen here.
-//
-// Folding: the set-based SQL passes call a registered custom function that IS
-// the legacy JS fold (toLowerCase) — SQLite's own lower() is ASCII-only and
-// `#Ärger` folds differently under the two, exactly the class of bug #707
-// catalogues. That's correct for the version-gated migration bodies, which
-// run before any network can have declared a CASEMAPPING. The JS-side mints
-// are different: they ALSO run on straggler-retry boots and on archive
-// import, where a network may carry a declared mapping — so they fold
-// per-network via foldForNetworkFn below (reading through the handed db;
-// importing buffers.ts here would cycle back through index.ts
-// mid-evaluation). Probing with the legacy fold there misses a refolded row
-// and mints an unreachable zombie twin beside it.
+// The SQL passes fold with a registered toLowerCase function, because
+// SQLite's lower() is ASCII-only (#707). The JS-side mints also run on retry
+// boots and archive import, where a network may declare a CASEMAPPING, so
+// they fold per network; the legacy fold there would miss a refolded row and
+// mint an unreachable twin.
 
 const FOLD_FN = 'lurker_fold_target';
 
-// Classify a target the way the v17 mint does.
-//
-// ⚠ The prefix sets are spelled out here rather than calling the shared
-// `isChannelTarget` / `isDccChatTarget`, and deliberately so — the same rule
-// contactsToFavoritesSeed states: a migration has to keep classifying rows the
-// way it did the day it ran, and an already-normalized database must not
-// retroactively disagree with itself. Do not "clean this up".
-//
-// ⚠⚠ `=nick` is a DCC chat, never an IRC target. This path is re-runnable and
-// the archive import reuses it, so an import carrying `=nick` history would
-// otherwise mint it as a plain DM — the classification that puts a non-nick
-// into the MONITOR seed and the bouncer's playback set.
+// The prefix sets are spelled out instead of calling isChannelTarget /
+// isDccChatTarget: a migration must keep classifying rows the way it did
+// when it first ran.
+// `=nick` is a DCC chat, not an IRC target; as a DM it would enter the
+// MONITOR seed and the bouncer's playback set.
 function kindForNormalizedTarget(target: string): 'channel' | 'dm' | 'dcc' {
   const first = target[0] ?? '';
   if ('#&+!'.includes(first)) return 'channel';
@@ -51,8 +28,6 @@ function kindForNormalizedTarget(target: string): 'channel' | 'dm' | 'dcc' {
 }
 
 export function registerFoldFunction(db: Database): void {
-  // Registering the same name twice replaces the implementation — harmless —
-  // but wrap anyway so a driver that objects can't turn boot into a crash.
   try {
     db.function(FOLD_FN, { deterministic: true }, (target) =>
       typeof target === 'string' ? target.toLowerCase() : null,
@@ -62,20 +37,10 @@ export function registerFoldFunction(db: Database): void {
   }
 }
 
-/**
- * Mint the `:system:` row for every user and the `:server:<netId>` row for
- * every network. These buffers have always existed behaviorally (real
- * buffer_reads rows, real `:server:` message rows, synthesized by wsHub's
- * walk) — the kind enum reserved 'server'/'system' for the day they became
- * real rows, and buffer_id is that day: leaving them rowless would mean the
- * unread path keeps a (network_id, target) index forever just for sentinels.
- *
- * state 'open': they are permanent, uncloseable fixtures (buffers.ts guards
- * close/delete against these kinds).
- */
+/** Mints the `:system:` row per user and the `:server:<netId>` row per network. */
 export function mintSentinelBuffers(db: Database): void {
-  // `WHERE true` disambiguates the upsert clause — without it SQLite parses
-  // the ON of ON CONFLICT as a join constraint and errors "near DO".
+  // `WHERE true` keeps SQLite from parsing ON CONFLICT's ON as a join
+  // constraint.
   db.prepare(
     `INSERT INTO buffers (user_id, network_id, target, target_folded, kind, state, autojoin, key)
      SELECT u.id, NULL, ':system:', ':system:', 'system', 'open', 0, NULL FROM users u WHERE true
@@ -90,27 +55,14 @@ export function mintSentinelBuffers(db: Database): void {
 }
 
 /**
- * Mint a CLOSED buffers row for every distinct message target that lacks one.
- *
- * The v16 migration derived the registry FROM history, so on a healthy DB this
- * mints nothing. It exists because the alternative on a damaged or hand-edited
- * DB is worse in both directions: dropping the rows loses user data, and
- * leaving them unmatched leaves messages.buffer_id NULL — invisible history.
- * Closed means garbage never surfaces in a sidebar; genuinely-live targets get
- * reopened by their next message through the ordinary reducer.
- *
- * Folding is done in JS (foldTarget parity — see module header), so the
- * distinct targets are materialized and folded here rather than inserted
- * set-based. The distinct list is O(buffers), not O(messages), in size; the
- * scan to produce it is one index-only pass. Materialized with .all() —
- * iterating a live cursor while writing on the shared connection is the
- * documented crash class (AGENTS.md).
+ * mintOrphanBuffersFromMessages: a message target with no buffers row would
+ * leave messages.buffer_id NULL and its history invisible. Minted closed so
+ * garbage stays out of the sidebar; a live target reopens on its next message.
+ * Targets are materialized with .all(): iterating a live cursor while writing
+ * on the shared connection crashes.
  */
-/** Per-network fold for the JS-side mints (see the module header). Returns a
- *  closure over a per-run mapping cache; NULL network (app-scoped) and
- *  undeclared networks use the legacy fold. On a pre-#707 schema (a mid-
- *  migration fixture where networks.casemapping doesn't exist yet) no mapping
- *  can have been declared, so the legacy fold is exact by definition. */
+/** Per-network fold for the JS-side mints. A NULL or undeclared network uses
+ *  the legacy fold, as does a pre-#707 schema with no networks.casemapping. */
 function foldForNetworkFn(db: Database): (networkId: number | null, target: string) => string {
   let stmt: Statement | null;
   try {
@@ -153,12 +105,8 @@ export function mintOrphanBuffersFromMessages(db: Database): number {
   for (const { networkId, target } of distinct) {
     const owner = userByNetwork.get(networkId) as { userId: number } | undefined;
     if (!owner) continue; // orphaned network row; the FK would reject the mint
-    // ':'-prefixed strays (a sentinel casing variant, a ':server:<foreignId>'
-    // from a legacy import) are NOT minted: a ':' row the walk skips and
-    // nothing can open would be a hidden buffer stranding its history. The
-    // backfill maps these onto the network's canonical `:server:` sentinel
-    // instead — the same coalescing the live insert path applies — so
-    // imported server-console history becomes reachable rather than hidden.
+    // ':'-prefixed strays are not minted: nothing can open such a row. The
+    // backfill maps them onto the network's `:server:` sentinel.
     if (target.startsWith(':')) continue;
     const folded = foldFor(networkId, target);
     if (exists.get(owner.userId, networkId, folded)) continue;
@@ -171,34 +119,26 @@ export function mintOrphanBuffersFromMessages(db: Database): number {
 const CURSOR_KEY = 'messages_bufferid_cursor';
 const DONE_KEY = 'messages_bufferid_done';
 
-/** Default rows per chunk. ~25k rows keeps each transaction (and the WAL it
- *  appends) small enough that Litestream replicates increments instead of one
- *  giant gulp, while the whole 2M-row reference account still completes in
- *  well under a hundred transactions. */
+/** Rows per chunk, small enough that Litestream replicates each transaction
+ *  as an increment. */
 export const BACKFILL_CHUNK_ROWS = 25_000;
 
 export interface BackfillResult {
-  /** Rows actually stamped by this run (not counting already-done rows). */
   updated: number;
-  /** True when the done-flag is set (no NULL buffer_id remains). */
+  /** True when no NULL buffer_id remains. */
   complete: boolean;
 }
 
 /**
- * Stamp messages.buffer_id in resumable, rowid-range chunks.
+ * Stamps messages.buffer_id in resumable rowid-range chunks, each its own
+ * IMMEDIATE transaction with the cursor written inside it.
  *
- * Each chunk is its own IMMEDIATE transaction with the progress cursor written
- * inside it, so any kill leaves a committed prefix and the next call resumes
- * from the cursor. Chunking across transactions would be unsafe on the shared
- * connection if the server were running (another write would join an open
- * transaction) — it is safe here solely because this runs synchronously at
- * module load, before anything else can touch the database. Do not call it
- * from a live server without re-deriving that argument.
+ * Chunking across transactions on the shared connection is safe only because
+ * this runs synchronously at module load; on a live server another write
+ * would join an open transaction.
  *
- * The subquery's fold uses the registered JS-parity function (module header),
- * and its IFNULL form matches idx_buffers_key so each row costs one index
- * seek. Rows whose target resolves to no buffers row stay NULL — the caller
- * loops mint→backfill and warns if anything survives both.
+ * The subquery's IFNULL form matches idx_buffers_key. Rows that resolve to no
+ * buffers row stay NULL.
  */
 export function backfillMessagesBufferId(
   db: Database,
@@ -216,13 +156,8 @@ export function backfillMessagesBufferId(
   let updated = 0;
   let chunks = 0;
 
-  // COALESCE second arm: any ':'-prefixed target that doesn't resolve on its
-  // own name (a ':server:<foreignId>' stray from a legacy import) lands on the
-  // network's canonical `:server:` sentinel — the same coalescing the live
-  // insert path applies, and the reason the orphan mint skips ':' targets
-  // (a minted ':' row would be hidden from the walk and unopenable, stranding
-  // its history). The canonical target ':server:<netId>' resolves via the
-  // FIRST arm, since the sentinel row's own folded name matches it.
+  // Second COALESCE arm: a ':'-prefixed target that does not resolve by name
+  // lands on the network's `:server:` sentinel, as on the live insert path.
   const updateStmt = db.prepare(
     `UPDATE messages SET buffer_id = COALESCE(
        (SELECT b.id FROM buffers b
@@ -253,10 +188,8 @@ export function backfillMessagesBufferId(
     }
   }
 
-  // The cursor only moves forward, so rows a first pass could not resolve
-  // (no buffers row yet) are behind it by the time a re-mint fixes the cause.
-  // One full-range sweep picks them up: it touches only `buffer_id IS NULL`
-  // rows, which at this point is the (near-empty) straggler set.
+  // The cursor only moves forward, so rows unresolved on a first pass are
+  // behind it after a re-mint. One full-range sweep picks them up.
   if (db.prepare(`SELECT 1 FROM messages WHERE buffer_id IS NULL LIMIT 1`).get()) {
     const sweep = db.transaction(() => updateStmt.run(0, maxId).changes);
     updated += sweep.immediate();
@@ -272,17 +205,14 @@ export function backfillMessagesBufferId(
   return { updated, complete: true };
 }
 
-/** Is the messages backfill recorded as complete? (Gates the index swap.) */
 export function messagesBackfillDone(db: Database): boolean {
   return !!getMeta(db, DONE_KEY);
 }
 
 /**
- * The whole v17 data pass: sentinels, orphans, backfill — looped once more if
- * stragglers survive (a target minted between fold rules can leave a first
- * pass short; the second pass resolves against the fresh mints). Never throws
- * on stragglers: a warn plus an unset done-flag retries next boot, which beats
- * a crash-looping cell (the house rule about throwing at module load).
+ * The whole v17 data pass, run twice if stragglers survive the first. Never
+ * throws on stragglers, since this runs at module load: the unset done-flag
+ * retries next boot.
  */
 export function normalizeMessagesBufferIds(
   db: Database,
@@ -304,14 +234,10 @@ export function normalizeMessagesBufferIds(
   return result;
 }
 
-// --- v18: satellite rebuild -------------------------------------------------
-
-/** The resolve expression shared by every satellite rebuild's SELECT: the
- *  ordinary folded lookup, then (for ':'-prefixed targets only) the row's
- *  sentinel — the user's system console when the row is app-scoped, the
- *  network's server console otherwise. Same coalescing as the v17 messages
- *  backfill. `r` is the source-table alias; requires the fold function to be
- *  registered and sentinels minted. */
+/** Resolves a satellite row's buffer id: the folded lookup, then for
+ *  ':'-prefixed targets the system console (app-scoped row) or the network's
+ *  server console. `r` is the source-table alias. Needs the fold function
+ *  registered and the sentinels minted. */
 function satelliteResolveSql(r: string): string {
   return `COALESCE(
     (SELECT b.id FROM buffers b
@@ -328,12 +254,8 @@ function satelliteResolveSql(r: string): string {
   )`;
 }
 
-/**
- * Mint CLOSED buffers rows for satellite targets that resolve to nothing —
- * same policy and shape as the messages orphan mint: user view-state for a
- * buffer the registry forgot must not be dropped when a hidden row preserves
- * it. ':'-prefixed targets are skipped (they coalesce onto sentinels).
- */
+/** Mints closed buffers rows for satellite targets that resolve to nothing,
+ *  so their view-state is kept. */
 export function mintOrphanBuffersFromSatellites(db: Database, tables: readonly string[]): number {
   const insert = db.prepare(
     `INSERT INTO buffers (user_id, network_id, target, target_folded, kind, state, autojoin, key)
@@ -362,23 +284,15 @@ export function mintOrphanBuffersFromSatellites(db: Database, tables: readonly s
 }
 
 /**
- * The v18 cutover body: rebuild the six view-state satellites onto
- * (user_id, buffer_id) keys, dropping their name columns. One synchronous
- * transaction — the tables are small (thousands of rows, not millions), so
- * atomic-and-quick is the right shape; the caller wraps it `.immediate()`
- * with foreign_keys OFF (the established rebuild pattern).
+ * The v18 cutover: rebuilds the six view-state satellites onto
+ * (user_id, buffer_id) keys. The caller wraps it `.immediate()` with
+ * foreign_keys OFF.
  *
- * Case-twin merges: the old binary-collated PKs let `#Chan` and `#chan`
- * coexist; both resolve to one buffer_id now, so each table declares a merge
- * policy — furthest read pointer / max cleared marker (mirrors what
- * foldBufferCase did), earliest pin slot, latest draft, MAX for booleans.
- * Where a policy needs "the rest of that row's columns", the SELECT uses
- * SQLite's documented single-aggregate bare-column rule (min/max queries pull
- * bare columns from the winning row — same device as listSpeakers).
+ * The old binary-collated PKs let `#Chan` and `#chan` coexist, so each table
+ * merges case twins. Where the winner's other columns are needed, the SELECT
+ * relies on SQLite taking bare columns from the min/max row.
  *
- * Rows whose target resolves to nothing even after the orphan mint (an
- * orphaned network id, garbage) are DROPPED — they are view-state pointers
- * with no buffer to point at — and the count is logged, never silent.
+ * Rows that still resolve to no buffer are dropped and counted in a warning.
  */
 export function rebuildSatellitesToBufferId(db: Database): void {
   registerFoldFunction(db);
@@ -403,7 +317,7 @@ export function rebuildSatellitesToBufferId(db: Database): void {
     }
   }
 
-  // buffer_reads — merge policy: furthest read pointer, max cleared marker.
+  // Case twins: furthest read pointer, max cleared marker.
   db.exec(`
     CREATE TABLE buffer_reads_new (
       user_id INTEGER NOT NULL,
@@ -417,14 +331,9 @@ export function rebuildSatellitesToBufferId(db: Database): void {
       FOREIGN KEY (buffer_id) REFERENCES buffers(id) ON DELETE CASCADE
     );
   `);
-  // cleared_at must ride with the row that WINS the boundary merge — two
+  // cleared_at must come from the row that wins the boundary merge; two
   // independent MAX()es could pair one twin's boundary with the other's
-  // timestamp, an impossible state /clear-undo would then mis-render (the old
-  // fold's CASE did exactly this pairing). FIRST_VALUE over the boundary
-  // ordering stamps every row in the group with the winner's cleared_at, and
-  // the outer MAX() then reads that constant. A cleared_at never exists
-  // without its boundary (setClearedState writes or nulls them together), so
-  // the no-marker group stays NULL.
+  // timestamp. FIRST_VALUE stamps the winner's cleared_at on the whole group.
   db.exec(`
     INSERT INTO buffer_reads_new
       (user_id, buffer_id, last_read_message_id, updated_at, cleared_before_message_id, cleared_at)
@@ -443,8 +352,7 @@ export function rebuildSatellitesToBufferId(db: Database): void {
   db.exec(`DROP TABLE buffer_reads`);
   db.exec(`ALTER TABLE buffer_reads_new RENAME TO buffer_reads`);
 
-  // input_history — ids preserved (ordering key + export pk); no dedupe
-  // needed, the surrogate id was the PK.
+  // ids are preserved: they are the ordering key and the export pk.
   db.exec(`
     CREATE TABLE input_history_new (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -467,9 +375,8 @@ export function rebuildSatellitesToBufferId(db: Database): void {
   db.exec(`CREATE INDEX idx_input_history_buffer
            ON input_history(user_id, buffer_id, id DESC)`);
 
-  // pinned_buffers — earliest slot wins for a case twin (single MIN aggregate;
-  // network_id/created_at ride from that row), then positions re-densified per
-  // (user, network) since a merge can leave holes.
+  // Case twins: earliest slot wins. Positions are then re-densified per
+  // (user, network), since a merge can leave holes.
   db.exec(`
     CREATE TABLE pinned_buffers_new (
       user_id INTEGER NOT NULL,
@@ -507,8 +414,7 @@ export function rebuildSatellitesToBufferId(db: Database): void {
   db.exec(`CREATE INDEX idx_pinned_buffers_user_net
            ON pinned_buffers(user_id, network_id, position)`);
 
-  // nicklist_collapsed — MAX(collapsed): if any case twin was collapsed, stay
-  // collapsed.
+  // Case twins: collapsed if any twin was.
   db.exec(`
     CREATE TABLE nicklist_collapsed_new (
       user_id INTEGER NOT NULL,
@@ -529,8 +435,7 @@ export function rebuildSatellitesToBufferId(db: Database): void {
   db.exec(`DROP TABLE nicklist_collapsed`);
   db.exec(`ALTER TABLE nicklist_collapsed_new RENAME TO nicklist_collapsed`);
 
-  // channel_notify_settings — MAX(notify_always); the dead `muted` column
-  // (written 0 since the /ignore unification, #359) dies here.
+  // Drops the dead `muted` column (#359).
   db.exec(`
     CREATE TABLE channel_notify_settings_new (
       user_id INTEGER NOT NULL,
@@ -552,8 +457,7 @@ export function rebuildSatellitesToBufferId(db: Database): void {
   db.exec(`DROP TABLE channel_notify_settings`);
   db.exec(`ALTER TABLE channel_notify_settings_new RENAME TO channel_notify_settings`);
 
-  // user_drafts — the LATEST draft wins (single MAX(updated_at); body rides
-  // from that row).
+  // Case twins: the latest draft wins.
   db.exec(`
     CREATE TABLE user_drafts_new (
       user_id INTEGER NOT NULL,

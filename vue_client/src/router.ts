@@ -8,10 +8,8 @@ import { useToastsStore } from './stores/toasts.js';
 import { isChunkLoadError, safeSessionStorage, shouldReloadFor } from './lib/chunkReload.js';
 import { installOverlayHistory } from './lib/overlayHistory.js';
 
-// ONE lazy loader shared by the three chat routes below. Declaring
-// `() => import(...)` three times would make three distinct async wrappers, and
-// component reuse across those routes depends on them resolving to the same
-// component object.
+// One loader for all chat routes: RouterView reuses the component only when
+// they resolve to the same object.
 const chatShell = () => import('./views/Chat.vue');
 
 const routes: RouteRecordRaw[] = [
@@ -22,36 +20,13 @@ const routes: RouteRecordRaw[] = [
     name: 'recover',
     component: () => import('./views/AccountRecovery.vue'),
   },
-  // The three chat locations. All render the same shell; only the params differ.
-  //
-  // `/buffer/:id` names ONE buffer by its SERVER ID (#744) — never by name. The
-  // id is stable across renames (see Buffer.id in stores/buffers.ts) and
-  // survives part/rejoin (closing a buffer flips its state server-side, it
-  // doesn't delete the row), so a bookmark keeps resolving. Addressing by name
-  // would instead mean percent-encoding every `#&+!` sigil into the path, and
-  // would put channel and DM names in the URL, and so in Referer. (The page
-  // TITLE does name the buffer — usePageTitle, #1462 — which reaches the tab
-  // strip and browser history but can be turned off.) `/buffer/:id/members` is
-  // the mobile member list (#200) — its own entry, so the platform back gesture
-  // walks members → buffer → list one step at a time.
-  //
-  // THREE RECORDS, not one record with aliases. An alias must declare the same
-  // params as the record it aliases, so aliasing `/buffer/:id` onto `/` is
-  // malformed — vue-router warns R0102 and navigation misbehaves (a push to
-  // `/buffer/8` lands back on `/`, and the shell renders a buffer the URL
-  // doesn't name). Separate records cost nothing: they share `chatShell` below,
-  // so RouterView patches the same component in place instead of remounting —
-  // router.test.ts pins that down, since a remount would re-run
-  // useChatBootstrap's onMounted on every trip back to the list.
-  //
-  // The routes only name WHICH buffer; useBufferRoute owns the activation and
-  // the reverse (activeKey → URL) direction.
+  // Buffers are addressed by server id (#744), which survives renames and
+  // part/rejoin and keeps channel and DM names out of the URL and Referer.
+  // Separate records, not aliases: an alias must declare the same params as its
+  // record (vue-router R0102).
   { path: '/', name: 'chat', component: chatShell, meta: { requiresAuth: true } },
-  // The app-scoped system buffer (#355) gets a NAMED path rather than an id.
-  // It is the one buffer that exists before the server answers — the store
-  // seeds it at boot — so addressing it by row id would make it unreachable
-  // exactly when it matters most: while disconnected, which is when the
-  // connection log it carries is what you want to read.
+  // The system buffer (#355) exists before the server answers, so it has a
+  // named path, reachable while disconnected.
   { path: '/system', name: 'system', component: chatShell, meta: { requiresAuth: true } },
   { path: '/buffer/:id', name: 'buffer', component: chatShell, meta: { requiresAuth: true } },
   {
@@ -60,7 +35,7 @@ const routes: RouteRecordRaw[] = [
     component: chatShell,
     meta: { requiresAuth: true },
   },
-  // Reply threads were removed in 2.9.0; a saved link to one opens its buffer.
+  // A saved link to a removed reply thread opens its buffer.
   {
     path: '/buffer/:id/thread/:root',
     redirect: (to) => ({ name: 'buffer', params: { id: to.params.id } }),
@@ -76,19 +51,14 @@ const routes: RouteRecordRaw[] = [
     meta: { requiresAuth: true },
   },
   {
-    // Dedicated admin panel (Milestone 4), gated on the admin role by the guard
-    // below. It is where all instance administration lives; there is no longer a
-    // Users category inside Settings.
     path: '/admin/:tab?',
     name: 'admin',
     component: () => import('./views/Admin.vue'),
     meta: { requiresAuth: true, requiresAdmin: true },
   },
   {
-    // Approval page for a third-party app's OAuth sign-in (#891). The server
-    // sends frame-ancestors 'none' only on a real document load of this path, so
-    // the page must never render from an in-app navigation — and Login.vue's
-    // `next` redirect is one (router.replace). Reached that way, reload into it.
+    // OAuth approval page (#891). The server sends frame-ancestors 'none' only
+    // on a document load of this path, so an in-app navigation reloads into it.
     path: '/oauth/authorize',
     name: 'oauth-authorize',
     component: () => import('./views/OAuthAuthorize.vue'),
@@ -106,8 +76,7 @@ const router = createRouter({
   routes,
 });
 
-// Back closes an open modal or the media viewer before it leaves the page
-// (#870). First, so a back it refuses runs no other guard.
+// Installed first, so a back it refuses runs no other guard (#870).
 installOverlayHistory(router);
 
 router.beforeEach(async (to) => {
@@ -116,26 +85,18 @@ router.beforeEach(async (to) => {
   if (to.meta.requiresAuth && !auth.user) return { name: 'login', query: { next: to.fullPath } };
   if (to.name === 'login' && auth.user) return { name: 'chat' };
 
-  // Self-heal a failed boot config fetch. The store deliberately leaves `checked`
-  // false on failure so a later caller can retry — but App.vue's boot fetch runs
-  // exactly once, so without a second caller a single transient /api/config
-  // failure would strand the session on the standalone defaults for good, and a
-  // hosted tenant would be shown the operator-only surfaces that edition hides.
-  // Fire-and-forget: the store coalesces concurrent calls and latches on success,
-  // so this is a no-op on every navigation after the first success, and it must
-  // not block navigation.
+  // Retries a failed boot config fetch, which App.vue runs only once; without
+  // it a hosted tenant stays on the standalone defaults. Not awaited, so it
+  // never blocks navigation.
   const config = useConfigStore();
   if (!config.checked) void config.fetch().catch(() => {});
 
-  // Non-admins bounce to Settings rather than render a forbidden shell. Every
-  // admin API is requireAdmin-gated regardless — this only decides what renders.
+  // Only decides what renders; every admin API is requireAdmin-gated.
   if (to.meta.requiresAdmin && !auth.isAdmin) return { name: 'settings' };
 });
 
-// A lazy-route chunk that fails to load leaves the route permanently dead for
-// this document (see lib/chunkReload.ts). Recover by reloading into the target
-// so the user gets the page they asked for rather than a button that silently
-// does nothing forever (#571).
+// A lazy-route chunk that fails to load leaves the route dead for this
+// document, so reload into the target (#571).
 router.onError((err, to) => {
   if (!isChunkLoadError(err)) return;
   const path = to?.fullPath;
@@ -144,10 +105,7 @@ router.onError((err, to) => {
     window.location.assign(path);
     return;
   }
-  // Already tried reloading for this path — the chunk is genuinely unavailable,
-  // so reloading again would boot-loop. Tell the user instead: Lurker runs as a
-  // PWA where there is no console to check, so a silent failure here is
-  // indistinguishable from the bug we're fixing.
+  // A second reload for the same path would boot-loop.
   useToastsStore().push({
     title: "Couldn't open that page",
     body: 'Part of the app failed to load. Reopening Lurker should fix it.',

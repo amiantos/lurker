@@ -1,18 +1,14 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Step 2: the one-shot changes for schema versions 1 to 11.
-
-// The step before this one, first: this file's statements rely on its having run.
+// Must run first: the statements below rely on it.
 import './01-columns.js';
 import { foldBufferCase } from '../foldBufferCase.js';
 import db from './connection.js';
 import { type TableInfoRow, ensureColumn, columnExists, tableExists } from './helpers.js';
 import { ensureMessagesFts } from './messagesFts.js';
 
-// Schema versioning lets us retire one-shot recovery blocks once every
-// production DB has run through them. Bump SCHEMA_VERSION when adding a new
-// recovery block, and delete blocks for versions far enough in the past.
+// Bump when adding a one-shot block.
 export const SCHEMA_VERSION = 32;
 const schemaVersionRow = db
   .prepare(`SELECT value FROM app_meta WHERE key = 'schema_version'`)
@@ -20,9 +16,7 @@ const schemaVersionRow = db
 export const schemaVersion = schemaVersionRow ? parseInt(schemaVersionRow.value, 10) || 0 : 0;
 
 if (schemaVersion < 1) {
-  // Migrate highlight_rules from the old (user_id, auto_managed_network_id)
-  // model — which produced a duplicate rule for every network sharing a nick —
-  // to a many-to-many junction. No-op on fresh installs.
+  // Move auto-managed highlight rules from one row per network to a many-to-many junction.
   ensureColumn('highlight_rules', 'auto_managed', 'INTEGER NOT NULL DEFAULT 0');
 
   const hasLegacyAutoColumn = columnExists('highlight_rules', 'auto_managed_network_id');
@@ -37,9 +31,7 @@ if (schemaVersion < 1) {
              WHERE auto_managed_network_id IS NOT NULL`);
   }
 
-  // Collapse duplicate auto rules: keep the lowest id per (user, pattern,
-  // case_sensitive), rewire any junction entries from the duplicates to the
-  // canonical row, then delete the duplicates.
+  // Keep the lowest id per (user, pattern, case_sensitive) and repoint the junction rows to it.
   db.exec(`
     WITH canonical AS (
       SELECT MIN(id) AS keep_id, user_id, pattern, case_sensitive
@@ -72,11 +64,9 @@ if (schemaVersion < 1) {
                GROUP BY user_id, pattern, case_sensitive
              )`);
 
-  // The legacy column had a foreign key to networks(id), and SQLite refuses to
-  // ALTER TABLE DROP COLUMN on a column that's part of an FK definition.
-  // Foreign keys are disabled during the swap so the cascade from
-  // highlight_rule_networks.rule_id doesn't wipe the junction when we drop the
-  // old table. ids are preserved, so junction rows continue to point correctly.
+  // SQLite cannot DROP COLUMN a column that is part of a foreign key, so rebuild the table.
+  // Foreign keys are off during the swap so dropping the old table does not cascade into
+  // highlight_rule_networks; ids are preserved.
   if (hasLegacyAutoColumn) {
     const rebuild = db.transaction(() => {
       db.exec(`DROP INDEX IF EXISTS uq_highlight_rules_auto`);
@@ -114,9 +104,7 @@ if (schemaVersion < 1) {
 }
 
 if (schemaVersion < 2) {
-  // Backfill messages.alt for existing rows. Walk every chat-shaped row in id
-  // order, keeping a per-(network_id, target) parity that flips on each one;
-  // system events keep alt=0. Fresh installs hit zero rows and finish instantly.
+  // Backfill messages.alt: parity flips per (network_id, target) on each chat row; system events keep alt=0.
   const stripedRows = db
     .prepare(
       `SELECT id, network_id, target FROM messages
@@ -140,11 +128,6 @@ if (schemaVersion < 2) {
 ensureMessagesFts('drop');
 
 if (schemaVersion < 4) {
-  // Rename the existing in-client toast setting key to a unified-intent name.
-  // The old key gated only the in-client toast while push fired implicitly,
-  // so it was misleading. The new key governs the user's intent ("notify me
-  // about highlights") and the existing visibility gate picks toast vs push.
-  // Migration is value-preserving: read old → write new → drop old, per user.
   const oldKey = 'notifications.highlight.toast.enabled';
   const newKey = 'notifications.highlight.enabled';
   const oldRows = db
@@ -165,9 +148,7 @@ if (schemaVersion < 4) {
 }
 
 if (schemaVersion < 5) {
-  // Drop NOT NULL on upload_history.thumbnail so text uploads (which have no
-  // thumbnail) can be recorded. SQLite can't ALTER COLUMN, so rebuild the
-  // table and copy rows over. Indexes are recreated below.
+  // Drop NOT NULL on upload_history.thumbnail (text uploads have none). SQLite cannot ALTER COLUMN, so rebuild.
   const needsRebuild = (() => {
     const cols = db.prepare(`PRAGMA table_info(upload_history)`).all() as TableInfoRow[];
     const thumb = cols.find((c) => c.name === 'thumbnail');
@@ -215,10 +196,7 @@ if (schemaVersion < 5) {
 }
 
 if (schemaVersion < 6) {
-  // Seed networks.position so existing rows keep their original (id-asc) order
-  // in the sidebar after the column lands. Per-user numbering: each user's
-  // networks renumber 0..n-1 independently so reorders never collide across
-  // accounts. Fresh installs see no rows here.
+  // Seed networks.position in id order, numbered 0..n-1 per user.
   const users = db.prepare(`SELECT DISTINCT user_id AS userId FROM networks`).all() as Array<{
     userId: number;
   }>;
@@ -237,16 +215,9 @@ if (schemaVersion < 6) {
   seed.immediate();
 }
 
-// tableExists gate: fresh installs never create closed_buffers (retired by
-// schemaVersion 16) and have no pinned rows to repair — see the v9 gate below.
+// A fresh DB runs every block but never creates closed_buffers (retired by schemaVersion 16).
 if (schemaVersion < 7 && tableExists('closed_buffers')) {
-  // Issue #112 backfill: before this version, close-buffer left the
-  // pinned_buffers row intact. The client filters the pinned section by open
-  // buffers, so the orphan was invisible — but it made the client's pin set
-  // smaller than the server's, and the next reorder failed the set-match
-  // check in reorderPins and snapped back. Drop the orphans (target also in
-  // closed_buffers), then renumber positions per (user, network) so they
-  // stay dense (0..n-1) as the rest of the code assumes.
+  // Drop pins whose buffer was closed, then renumber positions densely (0..n-1) per (user, network) (#112).
   db.exec(`
     DELETE FROM pinned_buffers
     WHERE EXISTS (
@@ -275,44 +246,18 @@ if (schemaVersion < 7 && tableExists('closed_buffers')) {
   `);
 }
 
-// Gated on the legacy channels table: fresh installs no longer create the
-// channels/closed_buffers tables the fold repairs (retired by schemaVersion 16),
-// so a fresh DB — which starts at schemaVersion 0 and runs every block — must
-// skip this one. Any DB that actually needs the fold predates v16 and still has
-// the tables.
+// Fresh installs never create the channels table (retired by schemaVersion 16).
 if (schemaVersion < 9 && tableExists('channels')) {
-  // Issue #268/#289/#327 repair: a server relaying a different case than we
-  // joined/opened with (DALnet's registered #Christian vs the #christian we
-  // joined; a DM peer presented as `bob` vs the `Bob` we /query'd) forked a
-  // second, metadata-less buffer keyed by the stray case. The live paths now
-  // fold case forward; this one-shot merges any already-forked buffers into
-  // their canonical case across every target-keyed table. Canonical = the case
-  // variant carrying the most messages — i.e. the buffer you actually used. Ties
-  // (equal counts) break by `target ASC`, purely for determinism. A target that
-  // never drifted (a single case) maps to itself and is left untouched, so
-  // #idleRPG stays #idleRPG. The ':'-virtual buffers are never folded; fresh
-  // installs match no rows. scope 'all' covers channels AND DMs (and &/+/!
-  // channels): the DM fork was found later (#289/#327) but the affected DBs are
-  // still pre-9, so folding everything here cleans them on upgrade without a
-  // separate migration. The logic lives in foldBufferCase() so the operator
-  // script (tools/fold-buffer-case.ts) re-runs the exact same merge on demand.
-  // report:false skips the human-facing fork summary (two extra `messages`
-  // scans) the migration would only discard.
+  // Merge buffers forked by a server relaying a different case than the one joined or queried
+  // (#268, #289, #327). Canonical is the variant with the most messages, ties by target ASC.
+  // report:false skips the fork summary and its two extra messages scans.
   foldBufferCase(db, { scope: 'all', report: false });
 }
 
 if (schemaVersion < 10) {
-  // Issue #301: overhaul the ignore system to irssi's model. The old
-  // ignored_masks held a single NOT NULL `mask` under a
-  // UNIQUE(user_id,network_id,mask) constraint. The new shape adds optional
-  // channels/pattern/pattern_kind/levels/is_except/expires_at, makes mask
-  // nullable (NULL = anyone), and drops the UNIQUE so one mask can carry
-  // different levels/channels. Changing a constraint requires a table rebuild.
-  // Every legacy row becomes an ALL-level, no-pattern, all-channel rule — i.e.
-  // "hide everything from this mask", exactly what it meant before. FKs are
-  // toggled off during the swap so the cascade doesn't fire on DROP; id and
-  // created_at are preserved. Fresh installs already have the new shape (the
-  // CREATE TABLE in migrate() ran first) and this copies zero rows.
+  // Rebuild ignored_masks into the irssi-style shape (#301): mask becomes nullable (NULL = anyone)
+  // and the UNIQUE constraint goes. Legacy rows become ALL-level, all-channel rules.
+  // Foreign keys are off during the swap so DROP does not cascade.
   const hasLegacyShape =
     columnExists('ignored_masks', 'mask') && !columnExists('ignored_masks', 'levels');
   if (hasLegacyShape) {
@@ -356,14 +301,8 @@ if (schemaVersion < 10) {
 }
 
 if (schemaVersion < 11) {
-  // Issue #350: make ignore scoping global-by-default. network_id was NOT NULL
-  // (every rule tied to one network); now NULL means a global rule that applies
-  // on every network. SQLite can't drop a NOT NULL via ALTER, so rebuild the
-  // table — same swap shape as the #301 migration. Existing rows keep their
-  // network_id verbatim (they stay network-scoped; nothing silently becomes
-  // global), only the column constraint changes. Fresh installs already have the
-  // nullable shape from the CREATE TABLE above, so detect the old NOT NULL via
-  // table_info and skip the rebuild when it's already nullable (copies zero work).
+  // Make ignored_masks.network_id nullable (#350): NULL is a global rule. SQLite cannot drop
+  // NOT NULL via ALTER, so rebuild. Existing rows keep their network_id.
   const netCol = (db.prepare(`PRAGMA table_info(ignored_masks)`).all() as TableInfoRow[]).find(
     (c) => c.name === 'network_id',
   );

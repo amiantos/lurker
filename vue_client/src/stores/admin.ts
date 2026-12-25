@@ -31,17 +31,15 @@ export interface AdminUser {
   effectiveIdent?: string;
   /** Another account answers this same ident — neither one attributes anything. */
   identConflict?: boolean;
-  /** What the account may connect to and whether it may upload. */
   restrictions?: AccountRestrictions;
   /**
-   * Expiry of this account's outstanding recovery link, or null for none (#855).
-   * The link itself is never returned — only its hash is stored — so this can
-   * say one exists but can never re-show it.
+   * Expiry of the outstanding recovery link, or null for none (#855).
+   * Only the link's hash is stored, so it cannot be shown again.
    */
   recoveryExpiresAt?: string | null;
 }
 
-/** A freshly minted recovery link. The URL is shown once and never again. */
+/** The URL is shown once and never again. */
 export interface AdminRecoveryLink {
   username: string;
   url: string;
@@ -52,9 +50,9 @@ export interface AdminRecoveryLink {
 export interface AdminLoginLockout {
   source: 'web' | 'bouncer';
   address: string;
-  /** Seconds until the lockout lifts on its own, as of the fetch. */
+  /** Seconds, as of the fetch. */
   retryAfter: number;
-  /** When it lifts on its own (ISO). */
+  /** ISO timestamp. */
   liftsAt: string;
 }
 
@@ -72,11 +70,10 @@ export interface AdminInvite {
   expiresAt: string | null;
   usedAt: string | null;
   usedByUsername?: string | null;
-  /** What the redeeming account is born with (shared/accountRestrictions.ts). */
+  /** What the redeeming account starts with. */
   restrictions?: AccountRestrictions;
 }
 
-/** An admin-defined network preset (#298), as the admin API returns it. */
 export interface AdminNetworkPreset {
   id: number;
   name: string;
@@ -94,13 +91,12 @@ export interface AdminNetworkPreset {
   position: number;
 }
 
-// `enabled` is not an input: a listed network is an offered one, and the server
-// ignores the field.
+// The server ignores `enabled`: a listed network is an offered one.
 export type AdminNetworkPresetInput = Omit<AdminNetworkPreset, 'id' | 'position' | 'enabled'>;
 
-/** Admin → Notifications: the push relay opt-in (lurker-dev/RELAY_PLAN.md §5a). */
+/** The push relay opt-in (RELAY_PLAN.md §5a). */
 export interface AdminPushConfig {
-  /** The VAPID public key — what the admin registers with the relay. */
+  /** The VAPID public key, which the admin registers with the relay. */
   publicKey: string;
   /** The contact sent with every Web Push; Apple refuses one with no public domain. */
   vapidSubject: { subject: string; appleAccepts: boolean; ignored: string | null };
@@ -111,14 +107,14 @@ export interface AdminPushConfig {
     enabled: boolean;
     devices: number;
     /** push.lurker.chat's answer for this server's key (RELAY_PLAN.md §6.5); null
-     *  until the admin opts in or checks — the server doesn't ask before then. */
+     *  until the admin opts in or checks. */
     status: RelayStatus | null;
   };
 }
 
 export type { RelayStatus as AdminRelayStatus } from '../../../shared/relayStatus.js';
 
-/** GET /api/admin/presence: a connected user and the sockets holding them so. */
+/** A connected user and the sockets keeping them connected. */
 export interface AdminPresenceRow {
   userId: number;
   username: string | null;
@@ -137,59 +133,46 @@ export interface AdminPresenceRow {
 export const useAdminStore = defineStore('admin', {
   state: () => ({
     users: [] as AdminUser[],
-    // Whether anything answers ident (built-in identd or the oidentd file), and
-    // which process would: this server, or its engine. 'off' makes the per-user
-    // idents inert, and the pane says so. 'failed' is ident set up but not
-    // answering. 'unknown' is the server unable to tell (the engine link is
-    // down, or the engine is too old to say), where the pane keeps the editor
-    // rather than claiming ident is off.
+    // 'off' makes the per-user idents inert. 'failed' is ident set up but not
+    // answering. 'unknown' is the server unable to tell (engine link down or
+    // engine too old); the pane keeps the editor then.
     ident: { status: 'off', host: 'server' } as AdminIdent,
     invites: [] as AdminInvite[],
     loginLockouts: [] as AdminLoginLockout[],
-    /** The instance's Jitsi Meet server (Admin → General); null = the public
-     *  one. `undefined` until fetched. */
+    /** null = the public Jitsi server; undefined until fetched. */
     jitsiUrl: undefined as string | null | undefined,
     loginLockoutPolicy: null as AdminLoginLockoutPolicy | null,
     uploaders: [] as AdminUploader[],
     uploaderDrivers: [] as UploaderDriver[],
     allowUserDefined: true,
-    // Hosted: the uploader is env-managed by the control plane, so the whole
-    // management surface is read-only (the routes 409 anyway).
+    // Hosted: the control plane manages the uploader by env, so it is read-only.
     uploadersManaged: false,
-    // The instance upload ceiling in MB (#1131): the most any account may be
-    // allowed. Editable on a self-host; the operator's env on a hosted cell.
+    // The most any account may be allowed (#1131).
     uploadCeilingMb: null as number | null,
-    // Instance network presets + the network lockdown (#298). Named distinctly
-    // from the uploader policy above — the two switches are independent, and
-    // conflating them would let a change to one silently move the other.
+    // Independent of the uploader policy's allowUserDefined (#298).
     networkPresets: [] as AdminNetworkPreset[],
     allowUserDefinedNetworks: true,
     networksLoaded: false,
     push: null as AdminPushConfig | null,
-    // push.lurker.chat's answer for this server's key, apart from the rest of the
-    // push config (RELAY_PLAN.md §6.5). Status answers arrive from several places
-    // at their own pace — the pane's background read, "check", a turn-on — and
-    // only ever touch this. Each request takes a number when it starts; an answer
-    // is applied unless one from a later request already landed.
+    // Status answers come from several requests (background read, check, turn-on).
+    // Each takes a number at start; an answer is applied unless a later request's
+    // already landed (RELAY_PLAN.md §6.5).
     relayStatus: null as RelayStatus | null,
     relayStatusIssued: 0,
     relayStatusLanded: 0,
-    // Every toggle takes a number; only the latest toggle's answer is applied, so
-    // an older response arriving late can't flip the checkbox back.
+    // Only the latest toggle's answer is applied, so a late older response
+    // cannot flip the checkbox back.
     pushMutationSeq: 0,
     usersLoaded: false,
     invitesLoaded: false,
     uploadersLoaded: false,
-    // Monotonic per-resource fetch generation. The admin panes refetch on every
-    // mount (#613), so a slow GET can still be in flight when a local mutation
-    // (delete/pause/create/revoke) patches the list. Each fetch captures the seq
-    // and drops its payload if a newer fetch OR a mutation bumped it meanwhile —
-    // otherwise the stale GET would resurrect a just-deleted row.
+    // Per-resource fetch generation. Panes refetch on every mount (#613), so a
+    // GET can be in flight when a mutation patches the list; a fetch drops its
+    // payload if a newer fetch or a mutation bumped the seq.
     usersFetchSeq: 0,
     invitesFetchSeq: 0,
     lockoutsFetchSeq: 0,
     pushFetchSeq: 0,
-    // The push log and connected clients (#1272), under Admin → Notifications.
     pushLog: [] as PushLogRow[],
     pushLogLoaded: false,
     pushLogHasMore: false,
@@ -205,9 +188,6 @@ export const useAdminStore = defineStore('admin', {
       this.error = '';
       try {
         const { users, ident } = await api('/api/admin/users');
-        // A newer fetch or a local mutation superseded this GET while it was in
-        // flight — its payload is stale, so drop it rather than clobber the
-        // fresher state.
         if (seq !== this.usersFetchSeq) return;
         this.users = users || [];
         // Anything unrecognised is 'unknown', never 'off': off hides the editor.
@@ -224,7 +204,6 @@ export const useAdminStore = defineStore('admin', {
     },
     async deleteUser(id: number) {
       await api(`/api/admin/users/${id}`, { method: 'DELETE' });
-      // Invalidate any in-flight GET so it can't resurrect the deleted row.
       this.usersFetchSeq++;
       this.users = this.users.filter((u) => u.id !== id);
     },
@@ -240,9 +219,6 @@ export const useAdminStore = defineStore('admin', {
       const u = this.users.find((x) => x.id === id);
       if (u) u.isPaused = false;
     },
-    // Pass null (or '') to fall back to deriving the ident from the username.
-    // Patches the changed row from the response so the edit lands immediately,
-    // then refetches for the conflict flags (see below).
     async setUserRestrictions(id: number, restrictions: AccountRestrictions) {
       const res = await api(`/api/admin/users/${id}/restrictions`, {
         method: 'PUT',
@@ -259,24 +235,16 @@ export const useAdminStore = defineStore('admin', {
         u.ident = res.ident ?? null;
         u.effectiveIdent = res.effectiveIdent;
       }
-      // identConflict is a property of the whole SET of accounts, not of the one
-      // that changed: assigning an override can resolve a duplicate for the other
-      // side of the clash too. Only a refetch can know, so ask for one — but
-      // SWALLOW its failure. The write already landed; letting a transient GET
-      // error propagate would report a successful save as a failed one and
-      // invite the admin to retry. The only casualty is a stale conflict badge
-      // until the next fetch, and the pane refetches on every mount.
+      // identConflict depends on the whole set of accounts, so only a refetch
+      // can update it. Its failure is swallowed: the write already landed.
       await this.fetchUsers().catch(() => {
-        // fetchUsers sets the SHARED store error before throwing, and the other
-        // admin panes render that field — so leaving it set would surface
-        // "failed to load users" over whichever pane the admin opens next.
+        // fetchUsers sets the shared error, which the other admin panes render.
         this.error = '';
       });
       return res as { ident: string | null; effectiveIdent: string };
     },
-    // Mint a single-use recovery link for an account (#855). The response is the
-    // only place the URL exists, so the caller must surface it immediately —
-    // re-reading the store later can only tell you that one is outstanding.
+    // The response is the only place the URL exists (#855); the caller must
+    // show it immediately.
     async createRecoveryLink(id: number) {
       const { recovery } = await api(`/api/admin/users/${id}/recovery`, { method: 'POST' });
       this.usersFetchSeq++;
@@ -302,8 +270,6 @@ export const useAdminStore = defineStore('admin', {
     async fetchLoginLockouts() {
       const seq = ++this.lockoutsFetchSeq;
       const { lockouts, policy } = await api('/api/admin/login-lockouts');
-      // Superseded by a newer fetch or a clear — a stale list would bring back
-      // lockouts that were just lifted.
       if (seq !== this.lockoutsFetchSeq) return;
       this.loginLockouts = lockouts || [];
       this.loginLockoutPolicy = policy || null;
@@ -348,10 +314,8 @@ export const useAdminStore = defineStore('admin', {
       this.invites = this.invites.filter((i) => i.token !== token);
     },
 
-    // ─── instance uploaders (#514) ───────────────────────────────────────────
-    // Every mutation refetches rather than patching locally: the policy flags are
-    // interdependent server-side (setting one default clears the incumbent), so a
-    // local patch would drift from the truth on the very first default swap.
+    // Uploader mutations refetch instead of patching: the flags are interdependent
+    // server-side (setting one default clears the incumbent) (#514).
     async fetchUploaders() {
       this.error = '';
       try {
@@ -406,11 +370,8 @@ export const useAdminStore = defineStore('admin', {
       this.uploadCeilingMb = typeof data.maxUploadMb === 'number' ? data.maxUploadMb : maxUploadMb;
     },
 
-    // ─── instance network presets (#298) ─────────────────────────────────────
-    // Same refetch-on-mutate discipline as the uploaders above: the server
-    // refuses some combinations (you can't lock down with no presets, or delete
-    // the last one while locked down), so a local patch would drift from truth
-    // the first time a write is rejected.
+    // Network preset mutations refetch too: the server refuses some combinations
+    // (lockdown with no presets, deleting the last one while locked down) (#298).
     async fetchNetworkPresets() {
       this.error = '';
       try {
@@ -437,12 +398,9 @@ export const useAdminStore = defineStore('admin', {
     },
     async setAllowUserDefinedNetworks(allowUserDefined: boolean) {
       await api('/api/admin/networks/policy', { method: 'PUT', body: { allowUserDefined } });
-      // Refetch rather than assign: the server 409s this when no presets exist,
-      // and the throw must leave the checkbox showing the truth, not the attempt.
       await this.fetchNetworkPresets();
     },
-    // Answers land in request order or not at all (the refresh button can
-    // overlap the pane's first load).
+    // The refresh button can overlap the pane's first load.
     async fetchPushLog() {
       const seq = ++this.pushLogSeq;
       const { log } = await api('/api/admin/push/log');
@@ -470,11 +428,10 @@ export const useAdminStore = defineStore('admin', {
     async fetchPush() {
       const seq = ++this.pushFetchSeq;
       const data: AdminPushConfig = await api('/api/admin/push');
-      // A save landed meanwhile — this GET predates it.
       if (seq !== this.pushFetchSeq) return;
       this.push = data;
-      // The GET's status is only the server's last answer: it seeds the line until
-      // a real status answer lands, and never overrides one.
+      // The GET carries the server's last-known status: it seeds the line and
+      // never overrides a real status answer.
       if (this.relayStatusLanded === 0 && data.relay.status) this.relayStatus = data.relay.status;
     },
     landRelayStatus(seq: number, status: RelayStatus | null) {
@@ -483,7 +440,6 @@ export const useAdminStore = defineStore('admin', {
       this.relayStatusLanded = seq;
       this.relayStatus = status;
     },
-    /** The relay's status for the pane after it loads (only while opted in). */
     async refreshRelayStatus() {
       const seq = ++this.relayStatusIssued;
       const { status } = await api('/api/admin/push/relay/status');
@@ -510,10 +466,8 @@ export const useAdminStore = defineStore('admin', {
         return data.removed as number;
       } catch (e) {
         // A refused turn-on (409) carries the relay's answer, which a refetch
-        // wouldn't: the relay is still off, so the server doesn't ask. Otherwise
-        // refetch before rethrowing, like the networks policy — the checkbox must
-        // show what the server holds, not what was attempted. Either way, only for
-        // the latest toggle: an older one's answer is history.
+        // would not: the relay is still off, so the server does not ask. Otherwise
+        // refetch so the checkbox shows what the server holds.
         const err = e as ApiError;
         const body = err.data as AdminPushConfig | undefined;
         if (latest()) {

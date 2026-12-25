@@ -1,27 +1,13 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Argument parser for the /network command (#356) — the slash-command front-end
-// for network management, sharing the networks store with the Settings →
-// Networks pane (one core, two front-ends per #353).
-//
-// The grammar follows irssi's /network option style (the way /ignore mirrors
-// irssi), e.g.
-//   /network add -host irc.libera.chat -tls -nick mynick Libera
-// with one deliberate divergence: irssi splits a network (identity: nick/SASL)
-// from a server (address: host/port/tls), one network → many servers. Lurker
-// collapses both into a single network row, so the address lives here and
-// connection control folds into `/network connect|disconnect` rather than a
-// separate /server command.
-//
-// This module is pure (no store, no Vue) so the grammar unit-tests in isolation;
-// the SFC's runNetwork() turns the parsed intent into store calls + system-buffer
-// output.
+// Argument parser for /network (#356). The grammar follows irssi's /network
+// options, except that irssi's separate network and server are one row here,
+// so the address is a network flag and there is no /server.
 
 import { tokenizeArgs } from './tokenize.js';
 import { parseProxyUrl, isProxyProblem } from '../../../../shared/proxy.js';
 
-/** The network fields a /network add|modify can set, post-mapping from flags. */
 export interface NetworkInput {
   host?: string;
   port?: number;
@@ -32,19 +18,13 @@ export interface NetworkInput {
   sasl_account?: string;
   sasl_password?: string;
   server_password?: string;
-  /** CertFP: mint a client certificate with the network, before its first
-   *  connect (add only — `/network cert <name> new` replaces one later). */
+  /** CertFP: mint a client certificate before the first connect (add only). */
   generate_client_cert?: boolean;
   connect_commands?: string;
   default_channel?: string;
   autoconnect?: boolean;
-  /** Pacing against the server's flood clock (#1193); `-noflood` turns it off
-   *  for a network that exempts the user. */
+  /** Pacing against the server's flood clock (#1193). */
   flood_protection?: boolean;
-  /** Proxy (#303). Written as a URL here because that is how a human types one
-   *  (`ALL_PROXY`, `curl -x`), and split into the stored parts by
-   *  parseProxyUrl — the columns are parts so the form can offer
-   *  "leave blank to keep" for the password. */
   proxy_enabled?: boolean;
   proxy_type?: string;
   proxy_host?: string;
@@ -53,7 +33,6 @@ export interface NetworkInput {
   proxy_password?: string;
 }
 
-/** The parsed intent of a /network invocation. `error` carries a user message. */
 export type NetworkCommand =
   | { kind: 'list' }
   | { kind: 'add'; name: string; input: NetworkInput }
@@ -62,15 +41,11 @@ export type NetworkCommand =
   | { kind: 'connect'; ref: string }
   | { kind: 'disconnect'; ref: string }
   | { kind: 'move'; ref: string; position: number }
-  // CertFP (#459). `show` prints the fingerprint to register with services;
-  // generate/remove write. Importing an existing PEM is deliberately NOT here —
-  // pasting a private key into a message composer is a bad place for it (the
-  // input has history), so that stays in the network form.
+  // CertFP (#459). No PEM import: the composer's input has history, which is
+  // no place for a private key.
   | { kind: 'cert'; ref: string; action: 'show' | 'generate' | 'remove' }
   | { kind: 'error'; message: string };
 
-// irssi-style options. Value flags consume the following token; bool flags
-// stand alone. `-user`/`-sasl_username` map onto Lurker's column names below.
 const VALUE_FLAGS = new Set([
   'host',
   'port',
@@ -116,10 +91,8 @@ function parseFlags(tokens: string[]): Flags {
       const name = tok.slice(1).toLowerCase();
       if (VALUE_FLAGS.has(name)) {
         const val = tokens[i + 1];
-        // Treat a following *recognized* option as a missing value (e.g.
-        // `-nick -tls`) instead of silently swallowing it. A dash-leading value
-        // that isn't a known flag (an odd password, irssi's bare `-` sentinel)
-        // is still accepted — quote it if it collides with a real flag name.
+        // A following known flag means the value is missing (`-nick -tls`). Any
+        // other dash-leading value (a password, irssi's bare `-`) is accepted.
         const nextIsFlag =
           val !== undefined &&
           val.length > 1 &&
@@ -142,8 +115,6 @@ function parseFlags(tokens: string[]): Flags {
   return { values, bools, positional };
 }
 
-// Map parsed flags onto the network payload. Returns an error string for a
-// conflicting/invalid flag (e.g. -tls and -notls together, a bad port).
 function buildInput(flags: Flags): NetworkInput | { error: string } {
   const { values, bools } = flags;
   const input: NetworkInput = {};
@@ -172,13 +143,7 @@ function buildInput(flags: Flags): NetworkInput | { error: string } {
 
   if (bools.has('cert')) input.generate_client_cert = true;
 
-  // A URL is how a proxy is written everywhere else, so that is what -proxy
-  // takes; the parser splits it into the stored columns.
-  //
-  // ⚠ A URL with a password in it goes through the composer, whose input has
-  // history — the same argument that kept CertFP *import* out of /network.
-  // Unlike a PEM this is one short token people genuinely will type, so it
-  // stays, but the form is the better place for one carrying a password.
+  // A proxy URL carrying a password ends up in the composer's input history.
   if (values.proxy !== undefined && bools.has('noproxy')) {
     return { error: 'cannot combine -proxy and -noproxy' };
   }
@@ -192,15 +157,12 @@ function buildInput(flags: Flags): NetworkInput | { error: string } {
     input.proxy_username = parsed.username ?? '';
     input.proxy_password = parsed.password ?? '';
   }
-  // Turns the proxy OFF and clears it, so `-noproxy` reads as "stop going
-  // through a proxy" rather than leaving credentials behind.
   if (bools.has('noproxy')) {
     input.proxy_enabled = false;
     input.proxy_type = '';
     input.proxy_host = '';
-    // Cleared too, or "stop going through a proxy" leaves a stale port sitting
-    // in the column — inert, since the type and host are gone, but it would
-    // reappear as a default the next time someone enabled a proxy here.
+    // A stale port would come back as the default the next time a proxy is
+    // enabled here.
     input.proxy_port = null;
     input.proxy_username = '';
     input.proxy_password = '';
@@ -221,8 +183,7 @@ function buildInput(flags: Flags): NetworkInput | { error: string } {
   return input;
 }
 
-// A single network name/ref. Names with spaces must be quoted, so a ref is
-// exactly one token; more than one is almost always a missing-quote mistake.
+// Names with spaces must be quoted, so a ref is exactly one token.
 function singleRef(positional: string[], verb: string): string | { error: string } {
   if (!positional.length) return { error: `/network ${verb} needs a network name` };
   if (positional.length > 1) {
@@ -250,11 +211,8 @@ export function parseNetworkCommand(argLine: string): NetworkCommand {
       if (typeof name !== 'string') return { kind: 'error', message: name.error };
       const built = buildInput(flags);
       if ('error' in built) return { kind: 'error', message: built.error };
-      // A merged network row needs an address to dial and a nick to dial as.
       if (!built.host) return { kind: 'error', message: '/network add needs -host <address>' };
       if (!built.nick) return { kind: 'error', message: '/network add needs -nick <nick>' };
-      // Default to TLS (and the matching well-known port) unless told otherwise,
-      // so a bare add doesn't silently produce a plaintext-on-6697 mismatch.
       if (built.tls === undefined) built.tls = true;
       if (built.port === undefined) built.port = built.tls ? 6697 : 6667;
       return { kind: 'add', name, input: built };
@@ -268,14 +226,11 @@ export function parseNetworkCommand(argLine: string): NetworkCommand {
       if (typeof ref !== 'string') return { kind: 'error', message: ref.error };
       const built = buildInput(flags);
       if ('error' in built) return { kind: 'error', message: built.error };
-      // -channel sets a default/autojoin channel, which the server only wires up
-      // at create time; the update path ignores it. Reject rather than silently
-      // report a no-op success.
+      // The server wires up a default channel only at create time; its update
+      // path ignores the field.
       if (built.default_channel !== undefined) {
         return { kind: 'error', message: '-channel can only be set when adding a network' };
       }
-      // Minting rides on network creation (it has to happen before the first
-      // dial). Replacing one on an existing network is `/network cert <name> new`.
       if (built.generate_client_cert !== undefined) {
         return {
           kind: 'error',
@@ -316,8 +271,8 @@ export function parseNetworkCommand(argLine: string): NetworkCommand {
         return { kind: 'error', message: '/network cert <network> [new|remove]' };
       }
       if (action === 'show') return { kind: 'cert', ref: rest[0], action: 'show' };
-      // "new" rather than "generate": it replaces whatever is there, and a
-      // replaced certificate has to be re-registered at NickServ.
+      // "new", not "generate": it replaces the existing certificate, which
+      // then has to be re-registered at NickServ.
       if (action === 'new') return { kind: 'cert', ref: rest[0], action: 'generate' };
       if (action === 'remove' || action === 'rm') {
         return { kind: 'cert', ref: rest[0], action: 'remove' };

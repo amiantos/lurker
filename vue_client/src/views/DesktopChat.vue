@@ -14,14 +14,8 @@
     @click="onChatClick"
   >
     <aside class="sidebar" :class="{ collapsed: !showChannels }">
-      <!-- The "lurker" header + connection dot live in BufferList's LURKER row
-           (#355); the collapse control lives there too. When collapsed the list
-           is unmounted, so the expand control returns to the top of the rail. -->
       <BufferList v-if="showChannels" />
-      <!-- Collapsing the list takes its per-row highlight badges with it, so the
-           control that brings it back carries their total (#636). Unlike the
-           DCC button below this one IS a count badge: the number is the
-           information here, not a state the glyph could stand in for. -->
+      <!-- Carries the total of the hidden rows' highlight badges (#636). -->
       <button
         v-else
         class="link rail-toggle"
@@ -35,10 +29,7 @@
         }}</span>
       </button>
       <div ref="footEl" class="sidebar-foot" :class="{ 'foot-wrapped': footWrapped }">
-        <!-- Settings and Add-network normally live in the LURKER header (#411),
-             but that header is unmounted while the sidebar is collapsed, so the
-             rail offers them here instead — collapsed-only to avoid duplicating
-             the header controls when expanded. -->
+        <!-- The LURKER header that holds these (#411) is unmounted while collapsed. -->
         <button v-if="!showChannels" class="link" @click="openSettings" title="Settings">
           <SettingsIcon />
         </button>
@@ -80,10 +71,7 @@
       </div>
     </aside>
 
-    <!-- Topic bar: always rendered so the back/forward history controls (#411)
-         are present in every state, even before any buffer is selected. The nav
-         cluster is anchored at the far left, left of the buffer title; the meta
-         (name + topic) and per-buffer actions render conditionally beside it. -->
+    <!-- Always rendered, so back/forward (#411) exist before any buffer is selected. -->
     <header class="topic">
       <div class="topic-nav">
         <button
@@ -112,10 +100,8 @@
           >{{ bufferLabel }}<BufferStatusIcons v-if="statusBuf" :buf="statusBuf"
         /></span>
         <template v-if="active && topic">
-          <!-- A channel topic is user prose: auto-link it and open the full
-               view on click. A DM's pseudo-topic is the peer's ident@host —
-               an identity string, not prose; auto-linking turns the host into
-               a bogus email/URL link, so it renders as plain static text. -->
+          <!-- A DM's pseudo-topic is ident@host; auto-linking it would make the host
+               a bogus link. -->
           <button
             v-if="isChannel"
             type="button"
@@ -130,9 +116,7 @@
       </div>
       <div class="topic-actions">
         <template v-if="active && !isVirtual">
-          <!-- Search & highlights scoped to this buffer (channels/DMs only) —
-               parity with the mobile topic bar. The server buffer has no
-               per-buffer scope, so it's excluded. -->
+          <!-- The server buffer has no per-buffer search or activity scope. -->
           <template v-if="!isServerBuffer">
             <button
               v-if="isChannel"
@@ -266,8 +250,8 @@
       @jump="onJumpToMessage"
     />
     <BookmarksModal v-if="showBookmarks" @close="showBookmarks = false" @jump="onJumpToMessage" />
-    <!-- For the channel it was opened for, whatever the active buffer does
-         meanwhile; keyed so opening another channel starts fresh. -->
+    <!-- Stays on the channel it was opened for, not the active buffer; keyed so
+         another channel starts fresh. -->
     <ChannelModal
       v-if="channelModal.current.value"
       :key="`${channelModal.current.value.networkId}::${channelModal.current.value.target}`"
@@ -319,9 +303,8 @@
       v-if="profileEditor.networkId.value != null"
       :network-id="profileEditor.networkId.value"
     />
-    <!-- NickNoteModal comes last so when both are open (edit-note-from-profile)
-         it lands on top — AppModal uses a fixed z-index, so DOM order is the
-         tiebreaker. -->
+    <!-- Last so it lands on top of the profile modal: AppModal's z-index is
+         fixed, so DOM order breaks the tie. -->
     <NickNoteModal
       v-if="nickNotes.editor.open && nickNotes.editor.networkId != null"
       :nick="nickNotes.editor.nick"
@@ -418,10 +401,7 @@ import {
 
 const networks = useNetworksStore();
 const buffers = useBuffersStore();
-// Registers the WebSocket connect lifecycle (onMounted) for the desktop shell —
-// must be called even though we don't read `connected` here (the LURKER row's
-// status light reads the exported `connected` ref directly). Without this call
-// the socket never opens: red status light + no buffers (#355 regression).
+// Opens the WebSocket (registers onMounted); the return value is unused here (#355).
 useSocket();
 
 const {
@@ -448,11 +428,9 @@ const redactions = useRedactionsStore();
 const dcc = useDccStore();
 const whois = useWhoisStore();
 
-// Not reactive()-wrapped: the chip's fields stay refs so the template can read
-// them as `hlChip.show.value`, which keeps this identical to MobileChat's use.
+// Left as refs, not reactive(), to match MobileChat's template.
 const hlChip = useHighlightChip();
-// The count is aria-hidden in the markup — screen readers get it here instead,
-// as words rather than a bare number floating beside "Show channel list".
+// The chip is aria-hidden; screen readers get the count from this title.
 const railToggleTitle = computed(() =>
   hlChip.show.value
     ? `Show channel list — ${hlChip.label.value} highlight${hlChip.count.value === 1 ? '' : 's'}`
@@ -467,22 +445,20 @@ const profileEditor = useProfileEditor();
 const navHistory = useNavHistoryStore();
 const showBookmarks = ref(false);
 const channelModal = useChannelModal();
-// Its open state is module-level: leaving the chat view (a logout, say) must
-// not leave it open for whoever's session mounts the view next.
+// Its open state is module-level and would otherwise survive into the next
+// session's mount.
 onBeforeUnmount(() => channelModal.close());
 const showUploads = ref(false);
 const showSwitcher = ref(false);
 const showKbdHelp = ref(false);
 const pendingScrollId = ref<number | null>(null);
 
-// Search & Highlights modal state + per-buffer `in:/on:` scoping, shared with
-// MobileChat (#496).
 const { showSearch, showHighlights, searchScope, highlightScope, openSearch, openHighlights } =
   useBufferSearchScope();
 const messageInputRef = ref<{ focus: () => void } | null>(null);
 const messageListRef = ref<{ scrollByPage: (dir: number) => void } | null>(null);
 
-// Any modal open? Type-ahead must not steal focus from a modal's own fields.
+// Type-ahead must not steal focus from a modal's own fields.
 const anyModalOpen = computed(
   () =>
     networkEditor.isOpen ||
@@ -498,8 +474,7 @@ const anyModalOpen = computed(
     showSwitcher.value ||
     showSearch.value ||
     showKbdHelp.value ||
-    // Its focus can sit on a button, where
-    // a typed key would otherwise go to the composer behind it.
+    // Focus can sit on a button, where a typed key would reach the composer.
     redactions.prompt.open,
 );
 
@@ -525,19 +500,9 @@ useKeyboardShortcuts({
 
 const showChannels = computed(() => settings.effective('look.layout.show_channel_list'));
 
-// Sidebar-foot wrap detector. At large `look.font.size` settings the six icons
-// overflow the fixed 220px sidebar and flex-wrap to a second row. Browser's
-// natural wrap packs as-many-as-fit on row 1 (5+1 or 4+2 looks lopsided);
-// we'd rather show a clean 3+3 split. Measure offsetTop of first vs last
-// icon in the natural flex layout — when they differ, the row wrapped, and
-// `.foot-wrapped` swaps the flex layout for a 3-column grid. The class is
-// stripped before measuring so we read the flex state, not our own override
-// (otherwise the icons would always be on different rows and we'd be stuck
-// in 3+3 even after the user shrinks the font back down). The detector
-// also bails out and clears the flag while the sidebar is collapsed: the
-// collapsed rail uses `flex-direction: column` so every icon stacks on its
-// own row, which would otherwise stick the flag true and force the 3-col
-// grid on re-expand even at default font.
+// At large font sizes the foot icons wrap unevenly (5+1, 4+2); `.foot-wrapped`
+// swaps in a 3-column grid. The class is cleared before measuring so offsetTop
+// reads the flex layout, and stays off while collapsed, where the rail is a column.
 const footEl = ref<HTMLElement | null>(null);
 const footWrapped = ref(false);
 async function measureFootWrap() {
@@ -559,9 +524,7 @@ watch(
   () => settings.effective('look.font.size'),
   () => void measureFootWrap(),
 );
-// Re-measure when the sidebar expands — we cleared the flag on collapse, so
-// without this the foot would stay flex-wrapped (5+1 / 4+2) even at fonts
-// that triggered the grid before the user collapsed.
+// The flag is cleared on collapse, so re-measure on expand.
 watch(showChannels, async (open) => {
   if (!open) return;
   await nextTick();
@@ -569,9 +532,6 @@ watch(showChannels, async (open) => {
 });
 onMounted(measureFootWrap);
 
-// True when the active buffer is a DM (not a channel, not the network's
-// server buffer). Drives the clickable DM header that opens the user
-// profile modal — channel headers stay non-interactive.
 const isDmHeader = computed(() => {
   if (!active.value) return false;
   if (isChannel.value || isServerBuffer.value) return false;
@@ -581,9 +541,6 @@ function openDmProfile() {
   if (!active.value) return;
   whois.openViewer(active.value.networkId, active.value.target);
 }
-// DM note button — mirrors the old context-menu entry, surfaced inline so the
-// per-peer note is one click from the conversation. Label flips once a note
-// exists so the button doubles as a "has a note" tell.
 const dmNoteLabel = computed(() =>
   active.value && nickNotes.hasNote(active.value.networkId, active.value.target)
     ? 'Edit note'
@@ -593,10 +550,8 @@ function openDmNote() {
   if (!active.value) return;
   nickNotes.openEditor(active.value.networkId, active.value.target);
 }
-// Send this peer a file over DCC (#1085): the DCC window, picking one for them.
-// A `=nick` chat's peer is the nick. In a secure chat's buffer the file goes
-// the same way (#1157): one button, and it follows the conversation it sits
-// on; the menus carry both kinds.
+// A `=nick` DCC chat's peer is the nick; from a secure chat's buffer the file
+// goes secure too (#1085, #1157).
 const dmSendSecure = computed(() => {
   const a = active.value;
   return !!a && isDccChatTarget(a.target) && networks.isDccChatSecure(a.networkId, a.target);
@@ -614,34 +569,23 @@ function sendDmFile() {
   );
 }
 
-// Channel notification level (always/highlights/nothing/muted) now lives in the
-// buffer context-menu ladder (right-click the sidebar row, or the topic-bar cog),
-// so there is no dedicated topic-bar bell anymore (issue #359).
-
-// The buffer whose standing facts sit by its name in the topic bar (#422): a
-// channel or a DM. The system console, a server buffer and the virtual ones
-// have none.
+// The buffer whose standing facts sit by its name in the topic bar (#422).
 const statusBuf = computed((): Buffer | null => {
   const buf = activeBuf.value as Buffer | null;
   return buf && (buf.kind === 'channel' || buf.kind === 'dm') ? buf : null;
 });
 
-// User count for the active channel buffer. Sits in the topic bar (next to
-// the members-toggle button) rather than the status bar — the count is a
-// property of the channel, so the channel header is the natural home.
 const memberCount = computed(() => {
   if (!isChannel.value) return null;
   const buf = activeBuf.value as Buffer | null;
-  // Unknown until the list has arrived (lurker#1292): a count of what has been
-  // pieced together from joins is not the room's size.
+  // Unknown until the full list has arrived (lurker#1292): members pieced
+  // together from joins are not the room's size.
   if (buf?.membersKnown !== 'full') return null;
   return buf.members?.length ?? null;
 });
 
-// Per-channel nicklist visibility. A channel the user has explicitly toggled
-// carries an override (true = collapsed); otherwise the global
-// look.layout.show_member_list default applies. DMs and server buffers have no
-// member list at all, so the toggle and panel are hidden for them entirely.
+// A per-channel override (true = collapsed) wins over the global
+// look.layout.show_member_list default.
 const showMembers = computed(() => {
   if (!isChannel.value || !active.value) return false;
   const { networkId, target } = active.value;
@@ -657,15 +601,11 @@ function toggleChannels() {
 function toggleMembers() {
   if (!isChannel.value || !active.value) return;
   const { networkId, target } = active.value;
-  // Pass the current visibility through as the new collapsed flag — it flips.
+  // The current visibility is the new collapsed flag.
   nicklistCollapse.setCollapsed(networkId, target, !!showMembers.value);
 }
 
-// Forward stray clicks anywhere in the chat frame (topic bar, message list,
-// member list, sidebar gutter, etc.) into the message input. The selector
-// excludes anything genuinely interactive — buttons, links, form controls,
-// and modal contents — and we bail if the user is in the middle of selecting
-// text so we don't kill their selection.
+// Stray clicks anywhere in the chat frame focus the message input.
 function onChatClick(e: MouseEvent) {
   if (
     (e.target as Element).closest(
@@ -683,23 +623,13 @@ const onJumpToMessage = useJumpToMessage({ pendingScrollId });
 const router = useRouter();
 const route = useRoute();
 
-// Land on the system buffer instead of a blank "No messages yet." pane when
-// nothing else is active (#355) — but not over the top of a deep link that
-// hasn't resolved yet. See shouldOpenSystemBufferOnLoad for why the route half
-// of that test is load-bearing.
-//
-// A watcher rather than a one-shot onMounted, because the interesting case
-// arrives LATE: a stale bookmark declines this rule at mount (the URL names a
-// buffer), then fails to resolve and drops the route back to `/` ten seconds
-// later with nothing active. A one-shot never sees that, and desktop is left on
-// the blank pane this rule exists to prevent.
-//
-// MUST stay below `route` above. `immediate: true` evaluates the getter
-// synchronously inside watch(), and <script setup> preserves statement order —
-// declared any earlier this throws a temporal-dead-zone ReferenceError during
-// setup and the desktop shell never mounts at all. Neither vue-tsc (it cannot
-// see through the closure) nor the suite (nothing mounts this component) catches
-// it, so the ordering is load-bearing and invisible.
+// Lands on the system buffer when nothing is active (#355), but not over a
+// deep link that has not resolved yet.
+// A watcher, not onMounted: a stale bookmark fails to resolve later and drops
+// the route back to `/` with nothing active.
+// Must stay below `route`: `immediate: true` runs the getter synchronously,
+// so declared earlier it throws a temporal-dead-zone ReferenceError in setup,
+// which neither vue-tsc nor the tests catch.
 watch(
   () => [networks.activeKey, route.params.id] as const,
   () => {
@@ -718,24 +648,18 @@ watch(
   },
   { immediate: true },
 );
-// Collapsed-only footer affordance: the settings cog normally lives on the
-// LURKER sidebar row, but that whole list is unmounted when the sidebar is
-// collapsed (BufferList v-if), so the rail offers the cog here instead (#355).
-// The .catch matches BufferList's expanded-sidebar twin: router.onError does
-// the actual recovery, this just keeps an aborted navigation from surfacing as
-// an unhandled rejection.
+// The sidebar's settings cog is unmounted while the sidebar is collapsed, so
+// the rail has its own (#355). router.onError does the recovery; the .catch
+// keeps an aborted navigation from being an unhandled rejection.
 function openSettings() {
   router.push('/settings').catch((err) => console.error('[DesktopChat] open settings failed', err));
 }
 
-// Admin panel entry (collapsed-rail twin of the BufferList header shield).
 const showAdminEntry = computed(() => auth.isAdmin);
 function openAdmin() {
   router.push('/admin').catch((err) => console.error('[DesktopChat] open admin failed', err));
 }
 
-// Collapsed-rail add-network (the expanded affordance is the LURKER header's +,
-// which is unmounted with the sidebar).
 function openAddNetwork() {
   networkEditor.open();
 }
@@ -748,10 +672,8 @@ function editActiveNetwork() {
   if (net) networkEditor.open(net);
 }
 
-// State-aware connect/disconnect for the server buffer header. See canDisconnect:
-// "Disconnect" covers connected AND the in-flight states, because during a
-// reconnect backoff Disconnect is the only thing that STOPS the loop — Reconnect
-// tears the connection down and starts a fresh one (#785).
+// Disconnect covers the in-flight states too: during a reconnect backoff it is
+// the only thing that stops the loop (#785).
 const serverConnectionState = computed(() => {
   if (!active.value || !isServerBuffer.value) return null;
   return networks.states[active.value.networkId]?.state ?? null;
@@ -766,9 +688,7 @@ const serverConnectActionIcon = computed(() =>
 function toggleServerConnection() {
   if (!active.value) return;
   const id = active.value.networkId;
-  // Fire-and-forget — the button's label is driven by networks.states so
-  // success reflects itself. A refusal is said in the server buffer, which is
-  // the buffer this button sits over.
+  // The label follows networks.states; a refusal is reported in the server buffer.
   const wantsDisconnect = serverOffersDisconnect.value;
   const p = wantsDisconnect ? networks.disconnect(id) : networks.reconnect(id);
   p.catch((err) => connectionToggleFailed(id, wantsDisconnect, err));
@@ -778,24 +698,13 @@ useChatBootstrap({ onJump: onJumpToMessage });
 </script>
 
 <style scoped>
-/* WeeChat-style frame: the sidebar runs full height on the left; the topic
-   and input bars span the full width to the right of it; and the message
-   list + nicklist sit between them.
-
-   The sidebar and member-list columns are sized via CSS custom properties
-   so the .sidebar-collapsed / .members-collapsed modifier classes can shrink
-   either side to a 36px rail without touching the rest of the grid. */
 .chat {
   --sidebar-w: 220px;
   --members-w: 180px;
   display: grid;
   grid-template-columns: var(--sidebar-w) 1fr var(--members-w);
-  /* The 1px row owns the topic/messages divider as its own grid track,
-     outside the scroll container. Putting the line inside .message-list
-     (border-top, inset box-shadow) lets row backgrounds and hover states
-     paint over it as content scrolls past — the line appears to be eaten
-     by the scrolling rows. A dedicated row sits between the two children
-     and nothing can paint on top of it. */
+  /* The divider is its own 1px grid track: a line inside .message-list gets
+     painted over by row backgrounds and hover states as content scrolls. */
   grid-template-rows: auto auto 1fr auto auto;
   grid-template-areas:
     'sidebar topic    topic'
@@ -803,34 +712,25 @@ useChatBootstrap({ onJump: onJumpToMessage });
     'sidebar messages members'
     'sidebar status   status'
     'sidebar input    input';
-  /* Height sized to the dynamic viewport. iOS scrolls the page
-     naturally when the keyboard opens; the input row at the bottom
-     stays visible above the keyboard, and the upper portion (sidebar,
-     topic, older messages) scrolls off the top of the visible area.
-     See issue #85. */
+  /* Dynamic viewport height keeps the input row above the iOS keyboard (#85). */
   height: 100dvh;
   overflow: hidden;
 }
 .chat.sidebar-collapsed {
   --sidebar-w: 36px;
 }
-/* Members column fully collapses — no rail. The reopen toggle lives in the
-   topic bar on the right, so there's nothing to leave behind. */
 .chat.members-collapsed {
   --members-w: 0px;
 }
-/* System console has no member list — collapse the rail so the log pane
-   spans the full content width instead of leaving an empty column. */
 .chat.system-active {
   --members-w: 0px;
 }
-/* The status bar carries the separator border above the input, but it's hidden
-   in the system buffer (no network state to show). Give the input its own top
-   border there so it stays visually divided from the message list. */
+/* The status bar carries the border above the input and is hidden in the
+   system buffer. */
 .chat.system-active .input {
   border-top: 1px solid var(--border);
 }
-/* min-height/min-width 0 lets flex/scrolling children stay inside their row. */
+/* Lets flex/scrolling children stay inside their row. */
 .chat > * {
   min-width: 0;
   min-height: 0;
@@ -843,20 +743,9 @@ useChatBootstrap({ onJump: onJumpToMessage });
   display: flex;
   flex-direction: column;
 }
-/* Pin the collapse toggle flush-left and the plus (add network) flush-right;
-   the middle icons distribute evenly between them. Flex with space-between
-   scales to any number of middle icons without re-tuning the column count.
-   `padding: 1ch 12px 8px` (not the original symmetric 8px) makes the foot's
-   top padding scale with the font the way the status bar's does — both have
-   `padding-top: 1ch` — so the foot's top border lines up with the status
-   bar's top border at any font size in the two-row wrapped state, and the
-   top icon row sits the same `1ch` below its border as the status text does
-   below its own. Bottom stays at 8px so the bottom row stays vertically
-   centered with the input bar's text (whose box also has `padding: 8px`).
-   flex-wrap so a large `look.font.size` setting (which scales icons but
-   not the fixed 220px sidebar) wraps the rightmost icons to a second row
-   inside the foot instead of overflowing into the input bar to the right
-   (issue #64). */
+/* padding-top is 1ch like the status bar's, so the two top borders line up at
+   any font size. Wraps because look.font.size scales the icons but not the
+   fixed-width sidebar (#64). */
 .sidebar-foot {
   margin-top: auto;
   padding: 1ch var(--space-6) var(--space-4);
@@ -866,25 +755,15 @@ useChatBootstrap({ onJump: onJumpToMessage });
   align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
-  /* Match the input bar's line-height (1.4) — the body default of 1.55
-     would leave the foot's content row visibly taller than the input's
-     content row at the same font size. See the matching override on
-     .status-bar. */
+  /* Matches the input bar's line-height so the two rows are the same height. */
   line-height: 1.4;
 }
-/* When the icons wrap, swap to a 3-column grid so the six icons split
-   evenly into 2 rows of 3 instead of the browser's natural "as many as fit
-   then leftovers" packing (which lands at 5+1 or 4+2 at borderline fonts).
-   Only kicks in when the foot is expanded — the collapsed rail's own
-   flex-column override below takes precedence. */
+/* Wrapped icons split into even rows of 3 instead of the browser's 5+1 or 4+2. */
 .sidebar:not(.collapsed) .sidebar-foot.foot-wrapped {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   justify-items: center;
 }
-/* Collapsed rail: swap the foot to a vertical stack and center everything in
-   the 36px column. The expand toggle sits at the top of the rail (.rail-toggle);
-   the foot holds the stacked tool icons + settings cog. */
 .sidebar.collapsed .sidebar-foot {
   flex-direction: column;
   padding: var(--space-4) 0;
@@ -907,8 +786,8 @@ useChatBootstrap({ onJump: onJumpToMessage });
 .link:hover {
   color: var(--fg);
 }
-/* On the sidebar the same buttons take the buffer list's colours, which are
-   chosen for its background (look.color.buffer.bg), not the chat's. */
+/* On the sidebar the buttons take the buffer list's colours, which are chosen
+   for its background. */
 .sidebar .link {
   color: var(--buffer-accent);
 }
@@ -916,14 +795,11 @@ useChatBootstrap({ onJump: onJumpToMessage });
 .sidebar .link:hover {
   color: var(--buffer-header);
 }
-/* The Activity bell while a highlight waits in some buffer (#1529): the
-   colour its row has in the list, held under the pointer too. */
+/* The Activity bell while a highlight waits in some buffer (#1529). */
 .sidebar .link.highlighted,
 .sidebar .link.highlighted:hover {
   color: var(--buffer-highlight);
 }
-/* Disabled topic-bar link (e.g. Join channel while the network is disconnected):
-   dimmed and non-interactive, and it must not brighten on hover. */
 .link:disabled {
   opacity: 0.35;
   cursor: default;
@@ -931,31 +807,20 @@ useChatBootstrap({ onJump: onJumpToMessage });
 .link:disabled:hover {
   color: var(--accent);
 }
-/* Expand control at the top of the collapsed rail — the in-list collapse
-   button is unmounted with the channel list, so this brings it back up top.
-   Mirrors the LURKER header it stands in for so its bottom rule lines up with
-   the topic divider: full-rail width, the same var(--space-4) block padding,
-   and the icon in a normal line box (not flex — that sized to the glyph, ~1em,
-   leaving the rule too high; text-align keeps the headers' line-height box). */
+/* Stands in for the LURKER header, so its bottom rule lines up with the topic
+   divider: same block padding, and a normal line box rather than flex, which
+   sizes to the glyph. */
 .rail-toggle {
   align-self: stretch;
   text-align: center;
   padding: var(--space-4) 0;
   border-bottom: 1px solid var(--buffer-border);
-  /* Anchors .hl-chip only — the chip is positioned so it stays OUT of the line
-     box, which is what keeps the rule below aligned with the topic divider. */
+  /* Anchors .hl-chip, which is positioned to stay out of the line box. */
   position: relative;
 }
-/* Highlight total for the list this button reveals. Colored text on a tint of
-   the same var rather than a solid fill: --buffer-highlight is user-themeable
-   (look.color.buffer.highlight), so any fixed label color could land on an
-   unreadable pairing. The tint tracks whatever they picked and the text keeps
-   its own contrast against it.
-
-   Mixed against --bg, not transparent: the chip sits over the chevron, and a
-   see-through wash let the glyph ghost through the pill where they overlap at
-   larger font sizes. An opaque tint covers it cleanly while staying light
-   enough to keep the colored text legible. */
+/* A tint of the user-themeable --buffer-highlight, so the text keeps contrast
+   with any pick. Mixed against --bg, not transparent: the chevron under the
+   chip would show through. */
 .rail-toggle .hl-chip {
   position: absolute;
   top: var(--space-1);
@@ -967,12 +832,9 @@ useChatBootstrap({ onJump: onJumpToMessage });
   color: var(--buffer-highlight);
   background: color-mix(in srgb, var(--buffer-highlight) 24%, var(--bg));
 }
-/* The global `button:hover` repaints border-color to --accent, which would
-   recolor the bottom rule on hover. Pin it back to the list's line colour, the
-   one the rule has at rest (.rail-toggle above) — and keep it a
-   real border (not a box-shadow) so the rule's 1px keeps the toggle the same
-   height as the LURKER header / topic bar it lines up with. Specificity here
-   (0,3,0) beats the global `button:hover:not(:disabled)` (0,2,1). */
+/* Undoes the global button:hover border-color on the bottom rule; :not(:disabled)
+   is there to out-rank it. A real border, not a box-shadow, so the toggle keeps
+   the LURKER header's height. */
 .rail-toggle:hover:not(:disabled) {
   border-color: var(--buffer-border);
 }
@@ -987,14 +849,9 @@ useChatBootstrap({ onJump: onJumpToMessage });
   white-space: nowrap;
   overflow: hidden;
 }
-/* Back/forward history controls (#411), anchored at the far left of the bar,
-   left of the buffer title. Same accent icon buttons as the rest of the bar;
-   disabled (dimmed, non-interactive) when there's nowhere to go that way. */
 .topic-nav {
   display: flex;
   align-items: baseline;
-  /* Match .topic-actions' gap so the back/forward pair is spaced like every
-     other button pair in the bar, not tighter. */
   gap: var(--space-4);
   flex-shrink: 0;
 }
@@ -1026,8 +883,8 @@ useChatBootstrap({ onJump: onJumpToMessage });
   white-space: nowrap;
   min-width: 0;
 }
-/* Hover/click affordances belong to the clickable channel-topic BUTTON only;
-   the DM identity renders as a static span sharing the layout styles above. */
+/* Only the channel-topic button is clickable; the DM identity is a static
+   span with the same class. */
 button.topic-text {
   cursor: pointer;
 }
@@ -1039,17 +896,13 @@ button.topic-text:focus-visible {
   outline-offset: 2px;
 }
 
-/* These selectors place the root elements of the imported components. Through
-   :deep(), so they match on THIS component's attribute on `.chat`, not on the
-   child's root carrying it: Vue gives a child's root the parent's scoped
-   attribute only when the child has a single root, and MessageList's template
-   has a second conditional root (its ignore modal), so a bare `.message-list`
-   here never matched. Grid auto-placement happens to fill the same cell, but
-   only while no other cell is empty ahead of it. */
+/* Through :deep(): Vue gives a child's root the parent's scoped attribute only
+   when the child has a single root, and MessageList has a second conditional
+   root, so a bare `.message-list` never matches. */
 .chat > :deep(.message-list) {
   grid-area: messages;
 }
-/* Over the top of the messages, not a row of its own: it has no height. */
+/* Over the top of the messages; it has no height of its own. */
 .chat > .connection-slot {
   grid-area: messages;
 }
@@ -1064,22 +917,14 @@ button.topic-text:focus-visible {
   grid-area: input;
 }
 
-/* Two-group layout for the topic bar: .topic-meta (name + topic text, spaced
-   by the same distance the name sits from the forward button — wider than the
-   1ch bar convention to give the name and topic breathing room now that the │
-   divider is gone) sits left,
-   .topic-actions (buffer/network/channel buttons) sits right.
-   .topic uses justify-content:space-between to split them. .topic-meta
-   shrinks first via min-width:0 + topic-text ellipsis, so the action
-   cluster stays anchored to the right edge. */
 .topic-meta {
   display: flex;
   align-items: baseline;
-  /* What separates the forward button from the name: .topic's gap plus the
-     button's own side padding (.link). */
+  /* The distance from the forward button to the name: .topic's gap plus
+     .link's side padding. */
   gap: calc(var(--space-4) + var(--space-2));
-  /* flex:1 so the meta absorbs the free space and keeps the action cluster
-     anchored to the right edge; min-width:0 lets the topic text ellipsis. */
+  /* Absorbs the free space and shrinks first, so the action cluster stays at
+     the right edge. */
   flex: 1;
   min-width: 0;
   overflow: hidden;

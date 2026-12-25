@@ -5,10 +5,8 @@ import { defineStore } from 'pinia';
 import { socketSend } from '../composables/useSocket.js';
 import { idFor } from './buffers.js';
 
-// Pinned buffers per network, in user-controlled order. The server is the
-// source of truth: mutations send a WS message and wait for the `pins-changed`
-// echo to update state. Drag UX still feels instant because vuedraggable
-// updates its own local order during the drag; this store catches up on drop.
+// Pinned buffers per network, in user order. Server-authoritative: state
+// changes only on the `pins-changed` echo.
 export const usePinsStore = defineStore('pins', {
   state: () => ({
     byNetwork: {} as Record<number | string, string[]>,
@@ -38,9 +36,7 @@ export const usePinsStore = defineStore('pins', {
     reorder(networkId: number | string, targets: string[]) {
       socketSend({ type: 'reorder-pins', networkId, targets });
     },
-    // Lifecycle hooks (lib/bufferLifecycle.ts). Belt-and-suspenders for pins:
-    // the server's pins-changed echo is authoritative, but the sweep keeps the
-    // local mirror honest in the gap.
+    // Keeps the local mirror right until the authoritative pins-changed echo arrives.
     dropBuffer(networkId: number | string | null, target: string) {
       if (networkId == null) return;
       const list = this.byNetwork[networkId];
@@ -52,9 +48,7 @@ export const usePinsStore = defineStore('pins', {
       if (networkId == null) return;
       const list = this.byNetwork[networkId];
       if (!list?.includes(from)) return;
-      // Destination wins on a rename/merge collision (matching the buffers
-      // store): if `to` is already pinned, mapping `from` onto it would
-      // duplicate the entry — drop the source pin instead.
+      // If `to` is already pinned, drop the source pin rather than duplicate it.
       this.byNetwork[networkId] = list.includes(to)
         ? list.filter((t) => t !== from)
         : list.map((t) => (t === from ? to : t));

@@ -4,8 +4,8 @@
 import db from './index.js';
 import type { Alias } from '../../shared/aliases.js';
 
-// Command aliases (#276). Names arrive already normalized (lower case, no
-// slash) from aliasesService, so the primary key is the lookup.
+// Command aliases (#276). Names arrive normalized (lower case, no slash) from
+// aliasesService.
 
 export function listAliases(userId: number): Alias[] {
   return db
@@ -20,7 +20,6 @@ export function getAlias(userId: number, name: string): Alias | null {
   return row ?? null;
 }
 
-/** Define an alias, or replace the one of that name. */
 export function setAlias(userId: number, name: string, body: string): void {
   db.prepare(
     `INSERT INTO user_aliases (user_id, name, body) VALUES (?, ?, ?)
@@ -29,7 +28,7 @@ export function setAlias(userId: number, name: string, body: string): void {
   ).run(userId, name, body);
 }
 
-/** Give an alias a new name, a new body, or both. False when the new name is taken. */
+/** False when the new name is taken. */
 export function updateAlias(
   userId: number,
   name: string,

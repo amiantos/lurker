@@ -1,9 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Minimal ambient declaration for the `http_ece` npm package (RFC 8188/8291),
-// which web-push encrypts with. Only the aes128gcm options the relay vectors
-// use are declared.
+// Declares only the aes128gcm options in use (RFC 8188/8291).
 declare module 'http_ece' {
   import type { ECDH } from 'node:crypto';
 

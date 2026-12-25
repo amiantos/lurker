@@ -1,16 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Avatar tile sets (#607): the bundled sets (shared/avatarTiles.ts, the tile
-// ones under public/avatars/) and the sets the user uploaded
-// (/api/avatar-sets), plus the pointer that picks one (look.avatars.set,
-// 'initial' out of the box). Answers "which image goes
-// on this nick's tile" — the nick colour behind it is the nick colour's
-// business, and a metadata avatar replaces the whole tile where one is set
-// (NickAvatar.vue).
-//
-// Uploaded sets refetch on the 'avatar-sets-changed' socket frame and on every
-// (re)connect, the themes contract; the bundled set's manifest is fetched once.
+// Avatar tile sets (#607): the bundled sets, the user's uploaded ones, and
+// the pointer that picks one. Uploaded sets refetch on the
+// 'avatar-sets-changed' frame and on every (re)connect.
 
 import { defineStore } from 'pinia';
 import { api, apiMultipart } from '../api.js';
@@ -30,7 +23,6 @@ import { AVATAR_TILE_EXT, type AvatarSetSummary } from '../../../shared/avatarSe
 
 export const AVATAR_SET_POINTER_KEY = 'look.avatars.set';
 
-/** One set as the UI and the tile picker see it: bundled or uploaded. */
 export interface AvatarSetEntry {
   id: string;
   name: string;
@@ -38,13 +30,12 @@ export interface AvatarSetEntry {
   builtin: boolean;
   baseUrl: string;
   ext: string;
-  // `initial` draws a letter instead of a tile; `plain` is one silhouette kept
-  // in both inks, and the tile's colour says which (`inkBaseUrls`).
+  // `initial` draws a letter instead of a tile; `plain` is one silhouette in
+  // both inks (`inkBaseUrls`), chosen by the tile's colour.
   kind: 'tiles' | 'initial' | 'plain';
   inkBaseUrls?: Readonly<Record<AvatarInk, string>>;
 }
 
-// Where a bundled set's manifests are: one per directory of tiles.
 function manifestUrls(set: BuiltinAvatarSet): string[] {
   if (set.kind === 'tiles') return set.url ? [set.url] : [];
   if (set.kind === 'plain') return set.urls ? [set.urls.light, set.urls.dark] : [];
@@ -53,20 +44,16 @@ function manifestUrls(set: BuiltinAvatarSet): string[] {
 
 export const useAvatarSetsStore = defineStore('avatarSets', {
   state: () => ({
-    // Each bundled tile directory's manifest by its URL, once fetched; absent
-    // until then (no tile).
+    // Keyed by tile directory URL; absent until fetched.
     builtinManifests: {} as Record<string, AvatarSetManifest>,
     builtinLoad: null as Promise<void> | null,
-    // The user's uploaded sets, as the server lists them.
     saved: [] as AvatarSetSummary[],
     loaded: false,
   }),
   getters: {
-    /** The bundled sets first, then the uploaded ones (server keeps them name-sorted). */
     all(state): AvatarSetEntry[] {
       const bundled: AvatarSetEntry[] = BUILTIN_AVATAR_SETS.map((set) => {
-        // A Plain set's two directories hold the same tiles; the light one
-        // speaks for the count.
+        // A Plain set's two directories hold the same tiles; the light one gives the count.
         const url = set.kind === 'plain' ? (set.urls?.light ?? '') : (set.url ?? '');
         const manifest = state.builtinManifests[url];
         return {
@@ -96,11 +83,9 @@ export const useAvatarSetsStore = defineStore('avatarSets', {
     byId(): (id: string) => AvatarSetEntry | null {
       return (id: string) => this.all.find((s) => s.id === id) || null;
     },
-    /** The pointer, resolved; one at a set we don't have falls back to the registry default. */
     activeSetId(): string {
       const settings = useSettingsStore();
-      // An id from before the Initial and Plain sets merged (an old client can
-      // still write one) is the set it became.
+      // An old client can still write an id from before the Initial and Plain sets merged.
       const id = currentAvatarSetId(
         String(settings.effective(AVATAR_SET_POINTER_KEY) ?? DEFAULT_AVATAR_SET),
       );
@@ -109,9 +94,8 @@ export const useAvatarSetsStore = defineStore('avatarSets', {
     activeSet(): AvatarSetEntry {
       return this.byId(this.activeSetId) || this.all[0];
     },
-    // The tile image for a nick, or null while the set has no tiles to pick
-    // from (the coloured square still shows). `ink` is what reads on the
-    // nick's colour: a Plain set has its silhouette in each.
+    // Null while the set has no tiles to pick from. `ink` is the one that
+    // reads on the nick's colour.
     tileFor(state): (nick: string, ink: AvatarInk) => string | null {
       return (nick: string, ink: AvatarInk) => {
         const set = this.activeSet;
@@ -136,11 +120,9 @@ export const useAvatarSetsStore = defineStore('avatarSets', {
     },
   },
   actions: {
-    // Fetch every bundled set's manifest once. Safe to call from every tile:
-    // one request each, and a failure leaves those squares plain rather than
-    // retrying on every render. Revalidated every time: a rebuilt set changes
-    // the count, and a copy the browser kept would point tiles at files that
-    // are gone.
+    // Called from every tile. A failure leaves the squares plain rather than
+    // retrying on every render. `no-cache`: a rebuilt set changes the count,
+    // and a stale manifest would point tiles at files that are gone.
     ensureBuiltins(): Promise<void> {
       if (this.builtinLoad) return this.builtinLoad;
       if (typeof fetch !== 'function') return Promise.resolve();
@@ -177,7 +159,6 @@ export const useAvatarSetsStore = defineStore('avatarSets', {
       const { items } = await api('/api/avatar-sets');
       this.hydrate(items);
     },
-    /** Upload a zip as a new set; resolves to the set and what was skipped. */
     async upload(
       name: string,
       zip: File | Blob,
@@ -192,11 +173,9 @@ export const useAvatarSetsStore = defineStore('avatarSets', {
     },
     async remove(id: number) {
       await api(`/api/avatar-sets/${id}`, { method: 'DELETE' });
-      // The server resets a pointer that dangled; its settings broadcast and
-      // the avatar-sets-changed frame follow. Refresh the list now for this tab.
+      // The server resets a pointer left dangling.
       await this.fetchAll();
     },
-    /** Point generated avatars at a set. */
     async use(id: string) {
       await useSettingsStore().setValue(AVATAR_SET_POINTER_KEY, id);
     },

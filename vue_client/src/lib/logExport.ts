@@ -1,10 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Chat logs as text (#1335), the client half: ask the server for an export,
-// and hear how it ended. The build runs on the server and reports on
-// `log-export` frames (stores/dataExport); `/export` and Settings › Data both
-// start one here.
+// Client half of chat log export (#1335). The server builds it and reports
+// on `log-export` frames (stores/dataExport).
 
 import { watch } from 'vue';
 import { api, type ApiError } from '../api.js';
@@ -17,12 +15,11 @@ export type LogExportRequest =
 
 export type LogExportStart =
   | { job: ClientExportJob }
-  // One is already being built: that job, which may cover something else.
+  // The job already being built, which may cover another scope.
   | { busy: ClientExportJob }
-  // The scope holds no line to write (or is no longer there).
+  // The scope holds no lines, or is gone.
   | { empty: true };
 
-/** Ask for an export. Throws what `api` throws for anything but "nothing there". */
 export async function startLogExport(request: LogExportRequest): Promise<LogExportStart> {
   const store = useDataExportStore();
   try {
@@ -39,7 +36,6 @@ export async function startLogExport(request: LogExportRequest): Promise<LogExpo
   }
 }
 
-/** The job `id` once it is done or has failed, as the frames report it. */
 export function logExportSettled(id: number): Promise<ClientExportJob> {
   const store = useDataExportStore();
   return new Promise((resolve) => {
@@ -47,10 +43,9 @@ export function logExportSettled(id: number): Promise<ClientExportJob> {
       () => store.logJob,
       (job) => {
         if (!job || job.id < id) return;
-        // A newer job in the slot means ours was replaced: it ended.
+        // A newer job in the slot means this one was replaced.
         if (job.id === id && job.status !== 'done' && job.status !== 'error') return;
-        // Not `stop()` inline: with `immediate` the first call runs before
-        // `watch` has returned it.
+        // With `immediate` the first call runs before `watch` has returned `stop`.
         queueMicrotask(() => stop());
         resolve(job);
       },
@@ -63,7 +58,6 @@ export function exportDownloadUrl(id: number): string {
   return `/api/exports/${id}/download`;
 }
 
-/** Hand a finished export to the browser as a download. */
 export function downloadExport(id: number): void {
   const a = document.createElement('a');
   a.href = exportDownloadUrl(id);

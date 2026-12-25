@@ -1,20 +1,14 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Where `/jitsi` starts a call (#527). A Jitsi Meet server, public or
-// self-hosted, opens a room at `<base>/<room name>`, so a base URL is all that
-// tells them apart.
-//
-// Three places can name one, most specific first: the user's own setting
-// (`chat.jitsi_url`), the instance's (set by an admin, sent as `jitsiUrl` in the
-// `snapshot` frame), and the public server.
+// Where `/jitsi` starts a call (#527). Base URL precedence: the user's
+// `chat.jitsi_url`, the instance's `jitsiUrl`, then the public server.
 
 export const DEFAULT_JITSI_URL = 'https://meet.jit.si';
 
 /**
- * A Jitsi base URL in the one form a room name is appended to: http(s), no
- * trailing slash. Null for anything else: an empty value, credentials, or a
- * query or fragment, which a room name can't be appended to.
+ * http(s), no trailing slash. Null for an empty value, credentials, or a query
+ * or fragment, which a room name cannot be appended to.
  */
 export function normalizeJitsiBase(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
@@ -32,8 +26,8 @@ export function normalizeJitsiBase(raw: unknown): string | null {
 }
 
 /**
- * The room URL `/jitsi` posts. Null when the user named a server that isn't a
- * usable URL: a link can't be unsent, so that is said, not guessed around.
+ * Null when the user named a server that is not a usable URL: a posted link
+ * cannot be unsent, so there is no fallback.
  */
 export function jitsiRoomUrl(
   roomId: string,

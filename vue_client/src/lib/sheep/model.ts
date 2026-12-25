@@ -1,11 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The pet definition behind /sheep: the shape of public/sheep/gsheep.json (as
-// tools/import-sheep.mjs writes it from a desktopPet animations.xml) and the
-// compiled form the engine walks — expressions pre-classified, sequence
-// lengths pre-computed, the special animations resolved by name. Mirrors
-// PetModel.swift / Animations.cs; the selection rules are the originals'.
+// The /sheep pet definition: the shape of public/sheep/gsheep.json (written by
+// tools/import-sheep.mjs) and its compiled form. Mirrors PetModel.swift / Animations.cs.
 
 import {
   emptyContext,
@@ -14,8 +11,6 @@ import {
   isScreen,
   type ExpressionContext,
 } from './expression.js';
-
-// ---- gsheep.json ---------------------------------------------------------
 
 export type PetOnly = 'taskbar' | 'window' | 'horizontal' | 'horizontal+' | 'vertical';
 
@@ -87,14 +82,11 @@ export interface PetGraph {
   sounds: Record<string, PetSoundSpec>;
 }
 
-// ---- Compiled model ------------------------------------------------------
-
-/** A value that may be a constant or an expression (C# TValue). */
+/** A constant or an expression (C# TValue). */
 export class PetValue {
   readonly compute: string;
   readonly isDynamic: boolean;
   readonly isScreen: boolean;
-  /** A plain integer literal: nothing to re-evaluate, ever. */
   readonly isConstant: boolean;
   /** Placed relative to the pet's own position (imageX / imageY). */
   readonly isRelative: boolean;
@@ -111,10 +103,8 @@ export class PetValue {
   }
 
   /**
-   * Evaluates against `ctx` unless the text is a plain number. Spawn and
-   * child positions are compiled before any screen exists, and an expression
-   * like `0-imageW` depends on neither the screen nor anything "dynamic", so
-   * a cached value would be the one from the empty context.
+   * Re-evaluates anything but a plain number: spawn and child positions are
+   * compiled before a screen exists, so a cached `0-imageW` would be stale.
    */
   get(ctx: ExpressionContext): number {
     if (this.isConstant) return this.value;
@@ -202,11 +192,9 @@ function compileNext(list: PetNextSpec[] | undefined): PetNext[] {
 }
 
 /**
- * A fresh, mutable copy of an animation for one pet: updateValues() rewrites
- * the cached values in place (the original mutates its TAnimation too).
- * `ctx` must carry the real screen and sprite sizes: the original parses
- * every value against them at load time and never re-evaluates a value that
- * depends only on the screen (`screenW/32` repeats, `-imageW*0.45` hops).
+ * A mutable per-pet copy: updateAnimationValues() rewrites its values in place.
+ * `ctx` must carry the real screen and sprite sizes, since screen-only values
+ * (`screenW/32`) are never re-evaluated, as in the original.
  */
 export function compileAnimation(
   spec: PetAnimationSpec,
@@ -241,7 +229,7 @@ export function compileAnimation(
   };
 }
 
-/** Port of TAnimation.UpdateValues(): re-evaluate dynamic values, apply the pixel scale. */
+/** Port of TAnimation.UpdateValues(). */
 export function updateAnimationValues(a: PetAnimation, ctx: ExpressionContext): void {
   const seq = a.sequence;
   if (seq.repeatCount.isDynamic) {
@@ -279,7 +267,7 @@ export function nullAnimation(): PetAnimation {
   return a;
 }
 
-/** The compiled pet definition: everything an engine instance reads but never writes. */
+/** Read-only to engine instances. */
 export class PetModel {
   readonly frameWidth: number;
   readonly frameHeight: number;
@@ -290,15 +278,12 @@ export class PetModel {
   readonly sounds = new Map<number, PetSoundSpec>();
   readonly firstAnimation: number;
   /**
-   * `randS` in expressions: 10…89, drawn ONCE per pet definition and shared by
-   * every pet running it, parents and children alike (C# Xml.iRandomSpawn).
-   * The pets rely on that: gSheep's bath spawns the tub where a dive from the
-   * randS-dependent spawn height will land. The Mac port drew one per window,
-   * which is why its sheep missed the tub.
+   * `randS` in expressions: 10…89, drawn once per definition and shared by parents
+   * and children (C# Xml.iRandomSpawn). gSheep's bath spawns the tub where a dive
+   * from the randS-dependent spawn height lands.
    */
   readonly randS: number;
 
-  // Special animations, resolved by name like the original.
   animationDrag = 1;
   animationFall = 1;
   animationKill = -1;
@@ -367,7 +352,6 @@ export class PetModel {
     for (const [aid, s] of Object.entries(graph.sounds)) this.sounds.set(Number(aid), s);
   }
 
-  /** A fresh mutable animation for a pet to run (or the null animation), compiled against `ctx`. */
   animation(id: number, ctx: ExpressionContext = emptyContext()): PetAnimation {
     const spec = this.specs.get(id);
     return spec ? compileAnimation(spec, ctx) : nullAnimation();
@@ -381,7 +365,7 @@ export class PetModel {
     return this.specs.get(id)?.name ?? `#${id}`;
   }
 
-  /** Integer in [lo, hi], like Int.random(in: lo...hi). */
+  /** Integer in [lo, hi]. */
   randomInt(lo: number, hi: number): number {
     return lo + Math.floor(this.rng() * (hi - lo + 1));
   }
@@ -426,7 +410,6 @@ export class PetModel {
     return this.spawns[0];
   }
 
-  /** The sound to play when animation `id` starts, after its probability roll. */
   soundFor(id: number): PetSoundSpec | null {
     const snd = this.sounds.get(id);
     if (!snd) return null;

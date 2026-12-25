@@ -37,37 +37,28 @@ export function onFavoriteBuffer(ws: LurkerWebSocket, user: User, msg: WsPayload
   if (addr === null) return;
   const networkId = addr ? Number(addr.networkId) : Number(msg.networkId);
   const target = addr ? addr.target : typeof msg.target === 'string' ? msg.target : '';
-  // Server/system pseudo-buffers aren't favoritable rows, and neither is a
-  // `=nick` DCC chat: a favorite files a DM under FRIENDS with a presence
-  // dot, and a DCC peer has no presence — the socket is the whole story.
+  // A `=nick` DCC chat is excluded: a favorited DM files under FRIENDS
+  // with a presence dot, and a DCC peer has no presence.
   if (!networkId || !target || target.startsWith(':') || isDccChatTarget(target)) return;
   if (favoriteBuffer(userId, networkId, target)) {
     fanOut(userId, favoritesChangedFrame(userId));
-    // Favorite implies unpin (the mirror of close⇒unpin): a favorited
-    // buffer renders in its FRIENDS/FAVORITES section instead of its
-    // network group, so a surviving pin row would be invisible — and a
-    // hidden pin gets silently demoted by every subset reorder of the
-    // pins the user CAN see (#405's accepted semantics turned into
-    // data loss). One placement per buffer: unfavorite returns it to
-    // the network group unpinned.
+    // One placement per buffer: a favorite renders outside its network
+    // group, and a hidden pin would be demoted by every reorder of the
+    // visible pins (#405).
     if (unpinBufferCaseInsensitive(userId, networkId, target)) {
       fanOut(userId, pinsChangedFrame(userId, networkId));
     }
     // Friends get through caller ID (#1181).
     ircManager.getConnection(userId, networkId)?.acceptFriendIfOnline(target);
-    // Favorites/Friends is its home now, not a category (#1531).
     dropCategory(userId, networkId, target);
   }
 }
 
-// Custom categories (#1531). Every one of these answers with the whole
-// authoritative state, written or not: a refused change (a stale id, a
-// name already taken) snaps the asking tab back, as reorder-favorites does.
+// Custom categories (#1531). Each handler answers with the whole state
+// even when the change is refused, so the asking tab snaps back.
 export function onCreateCategory(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
   const userId = user.id;
   const id = createCategory(userId, msg.name);
-  // With a buffer named, the new category takes it: one step, so the
-  // asker need not wait on an id to file it.
   if (id != null && (msg.bufferId != null || msg.target != null)) {
     fileBuffer(userId, msg, id);
   }
@@ -95,7 +86,7 @@ export function onReorderCategories(ws: LurkerWebSocket, user: User, msg: WsPayl
 
 export function onSetCategoryCollapsed(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
   const userId = user.id;
-  // A frame without the value says nothing; it must not unfold.
+  // A frame without `collapsed` must not unfold.
   if (typeof msg.id !== 'number' || typeof msg.collapsed !== 'boolean') return;
   setCategoryCollapsed(userId, msg.id, msg.collapsed);
   fanOut(userId, categoriesChangedFrame(userId));
@@ -103,7 +94,6 @@ export function onSetCategoryCollapsed(ws: LurkerWebSocket, user: User, msg: WsP
 
 export function onSetSectionCollapsed(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
   const userId = user.id;
-  // FRIENDS or FAVORITES, folded as a category is.
   if (!isSidebarSection(msg.section) || typeof msg.collapsed !== 'boolean') return;
   setSectionCollapsed(userId, msg.section, msg.collapsed);
   fanOut(userId, categoriesChangedFrame(userId));
@@ -137,14 +127,9 @@ export function onUnfavoriteBuffer(ws: LurkerWebSocket, user: User, msg: WsPaylo
 
 export function onReorderFavorites(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
   const userId = user.id;
-  // Id-form only: favorites span networks, so bare target strings can't
-  // address them, and every client has the ids from favorites-changed.
-  // No per-id ownership probe: reorderFavorites accepts only ids in the
-  // USER'S favorite set (membership implies ownership — every insert
-  // path is user-keyed), and a foreign/stale/duplicate id makes it
-  // return null without writing. Both outcomes echo the authoritative
-  // order — success carries the new order, mismatch snaps the
-  // originating tab back (reorder-pins' stale-set policy).
+  // Id form only: favorites span networks, so target strings cannot
+  // address them. No ownership probe: reorderFavorites accepts only ids in
+  // the user's favorite set. A refused reorder still echoes the order.
   if (!Array.isArray(msg.bufferIds)) return;
   const raw = msg.bufferIds as unknown[];
   if (raw.every((bid): bid is number => typeof bid === 'number')) {

@@ -1,26 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Admin CRUD for instance network presets + the network lockdown (#298).
-// Modelled on adminUploaders.ts, and mounted under it in admin.ts, so it
-// inherits requireAuth + requireAdmin rather than re-declaring them.
-//
-// Two independent knobs, same as the uploader pane:
-//
-//   presets            — the networks this instance recommends. They float to
-//                        the top of every user's picker, with their recommended
-//                        channels pre-checked in the first-run flow.
-//   allow_user_defined — the lockdown. When off, users may only connect to the
-//                        hosts listed above. Enforced in services/networkPolicy,
-//                        which the connect path consults, NOT just hidden in the
-//                        UI. Nothing is deleted when it's flipped; off-list
-//                        networks stop connecting and say why.
-//
-// No refuseOnNode() guard here, unlike the uploader routes. Those 409 on the
-// hosted edition because the control plane re-derives uploader config from the
-// environment on boot and would silently revert a write. Nothing in the control
-// plane manages networks — a hosted customer is simply the admin of their own
-// cell — so these writes are safe there.
+// Instance network presets and the lockdown (#298). With allow_user_defined
+// off, users may only connect to preset hosts; services/networkPolicy enforces it.
+// No refuseOnNode() guard: the control plane does not manage networks.
 
 import { Router } from 'express';
 import type { Request, Response } from 'express';
@@ -43,19 +26,14 @@ function bool(body: unknown, key: string): boolean | undefined {
   return typeof v === 'boolean' ? v : undefined;
 }
 
-// Channel names arrive as an array from the pane, but be tolerant of a
-// comma-separated string too — it's what the REST API's other channel field
-// (default_channel) takes, and an admin poking at this with curl will reach for
-// the same shape. The same rules as that field (`parseChannelNames`). Absent or
-// another type is "not given", so a PATCH leaves the stored list alone.
+// Accepts an array or a comma-separated string, as default_channel does.
+// Undefined means not given, so a PATCH leaves the stored list alone.
 function parseChannels(raw: unknown): string[] | undefined {
   if (!Array.isArray(raw) && typeof raw !== 'string') return undefined;
   return parseChannelNames(raw);
 }
 
-// Tags, as an array or a comma-separated string. Lowercased, as the builtin
-// catalogue's are. `lurker` is dropped: in the catalogue it is a marker for the
-// "#lurker available" badge, never a tag a card shows.
+// `lurker` is the catalogue's marker for the "#lurker available" badge, not a tag.
 const RESERVED_TAG = 'lurker';
 function parseTags(raw: unknown): string[] | undefined {
   if (!Array.isArray(raw) && typeof raw !== 'string') return undefined;
@@ -69,8 +47,7 @@ function parseTags(raw: unknown): string[] | undefined {
   return out;
 }
 
-// A user or channel count: a whole number, or null (or '') for "not given",
-// which is how a PATCH clears one. `undefined` is absent; a string is an error.
+// null or '' clears the count, undefined is absent, a returned string is an error.
 function parseCount(raw: unknown, label: string): number | null | undefined | string {
   if (raw === undefined) return undefined;
   const given = typeof raw === 'string' ? raw.trim() : raw;
@@ -86,11 +63,7 @@ function parseCount(raw: unknown, label: string): number | null | undefined | st
   return n;
 }
 
-// How many presets users could actually connect to. The lockdown is only
-// meaningful relative to this count: drop it to zero while locked down and the
-// instance has no reachable networks at all — for anyone, admin included. Two
-// routes can drive it to zero (delete a preset, or switch the lockdown on with
-// none), so both consult this.
+// Zero while locked down leaves no reachable network for anyone, admin included.
 function usablePresetCount(): number {
   return listEnabledInstanceNetworks().length;
 }
@@ -98,17 +71,12 @@ function usablePresetCount(): number {
 const STRANDED =
   'that would leave users with no network they are allowed to connect to — allow user-defined networks first, or add another';
 
-// Shared by create and update. Returns an error string rather than throwing so
-// both routes answer 400 with the same wording.
 function readInput(body: unknown, partial: boolean): InstanceNetworkInput | { error: string } {
   const b = (body || {}) as Record<string, unknown>;
   const name = typeof b.name === 'string' ? b.name.trim() : undefined;
   const host = typeof b.host === 'string' ? b.host.trim() : undefined;
 
-  // Required on create — and, when present at all, required to be non-empty on
-  // update too. Without the second half, PATCH {host: '   '} would trim to '' and
-  // write it, quietly leaving a preset that names no server and (under lockdown)
-  // authorizes nothing.
+  // A PATCH may omit name or host, but may not blank one.
   if (!partial && (!name || !host)) return { error: 'name and host are required' };
   if (name !== undefined && !name) return { error: 'name cannot be empty' };
   if (host !== undefined && !host) return { error: 'host cannot be empty' };
@@ -180,10 +148,6 @@ router.delete('/:id', (req: Request, res: Response) => {
     res.status(404).json({ error: 'preset not found' });
     return;
   }
-  // Deleting the last usable preset while locked down would strand every user
-  // with nothing they're permitted to connect to — including the admin. Refuse,
-  // and make them lift the lockdown first; recoverable either way, but a 409
-  // beats a silently unusable server.
   if (existing.enabled && !allowUserDefinedNetworks() && usablePresetCount() <= 1) {
     res.status(409).json({ error: STRANDED });
     return;
@@ -192,15 +156,12 @@ router.delete('/:id', (req: Request, res: Response) => {
   res.json({ ok: true });
 });
 
-/** The lockdown switch. */
 router.put('/policy', (req: Request, res: Response) => {
   const allow = bool(req.body, 'allowUserDefined');
   if (allow === undefined) {
     res.status(400).json({ error: 'allowUserDefined must be a boolean' });
     return;
   }
-  // Locking down with no presets configured would leave every user — the admin
-  // included — unable to connect to anything at all. That's never what's meant.
   if (!allow && usablePresetCount() === 0) {
     res.status(409).json({
       error: 'add at least one network before restricting users to the listed ones',

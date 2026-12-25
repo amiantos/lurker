@@ -1,11 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// archiver v8 ships no types of its own, and @types/archiver still describes
-// the v7 CommonJS API (a single default factory function). v8 is ESM and
-// exposes a per-format archive class as a named export. This declares the
-// subset Lurker uses — the streaming zip archiver in services/exports/exportService.ts
-// and services/exports/logExport.ts.
+// archiver v8 ships no types, and @types/archiver describes the v7 CommonJS API.
+// Declares only the subset in use.
 
 declare module 'archiver' {
   import type { Readable, Transform } from 'stream';
@@ -25,12 +22,11 @@ declare module 'archiver' {
     prefix?: string;
   }
 
-  /** A streaming zip archive — a Transform stream you pipe to a destination. */
   export class ZipArchive extends Transform {
     constructor(options?: ZipArchiveOptions);
     append(source: Buffer | Readable | string, options: AppendOptions): this;
     finalize(): Promise<void>;
-    /** Stop: drop what is queued and end the archive. */
+    /** Drops what is queued and ends the archive. */
     abort(): this;
   }
 }

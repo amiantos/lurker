@@ -15,9 +15,8 @@
     <p v-if="formError && !formOpen" class="error inline">{{ formError }}</p>
     <p v-if="rulesError" class="error inline">{{ rulesError }}</p>
 
-    <!-- The automatic rule for your nick on each network is not listed: it can't
-         be edited, disabled or removed, so a row for it was three dead buttons
-         per network. This line is what says it exists. -->
+    <!-- The automatic nick rule per network is not listed: it can't be edited,
+         disabled or removed. -->
     <p class="muted small">Your nick on each network always highlights.</p>
     <p v-if="!highlightGroups.length" class="muted small">
       No highlights yet. Add one below, or type <code>/highlight &lt;word&gt;</code> in any buffer.
@@ -62,7 +61,6 @@
       @close="closeForm"
     >
       <div class="rule-form">
-        <!-- Scope -->
         <div class="field">
           <span class="field-label">Scope</span>
           <div class="row">
@@ -93,7 +91,6 @@
           </div>
         </div>
 
-        <!-- What (keyword) -->
         <div class="field">
           <span class="field-label"
             >Highlight word
@@ -121,7 +118,6 @@
           </label>
         </div>
 
-        <!-- Who (mask) -->
         <label class="field">
           <span class="field-label"
             >Sender mask <span class="muted small">(who — blank = anyone)</span></span
@@ -137,7 +133,6 @@
           />
         </label>
 
-        <!-- Where (channels) -->
         <label class="field">
           <span class="field-label"
             >Channels <span class="muted small">(where — blank = all buffers)</span></span
@@ -153,7 +148,6 @@
           />
         </label>
 
-        <!-- Options -->
         <div class="field">
           <span class="field-label">Options</span>
           <label class="ck">
@@ -202,17 +196,11 @@ interface HighlightGroup {
   entries: HighlightRule[];
 }
 
-// One-line summary of a rule's secondary dimensions for the list (the mask or
-// pattern is the main label rendered separately). Shared with the /highlight
-// command listing so the two never drift — including the separator, which is why
-// both go through joinMeta rather than each picking a glyph.
+// Same parts and separator as the /highlight command listing.
 function describe(entry: HighlightRule): string {
   return joinMeta(highlightRuleDetailParts(entry));
 }
 
-// Global group first (no network scope), then per-network groups sorted by name.
-// Only the rules the user wrote: the auto-managed nick rules are left out (see
-// the template). /highlight still lists them.
 const highlightGroups = computed<HighlightGroup[]>(() => {
   const globals: HighlightRule[] = [];
   const byNet = new Map<number, HighlightRule[]>();
@@ -248,7 +236,6 @@ const networkOptions = computed(() =>
     .toSorted((a, b) => a.name.localeCompare(b.name)),
 );
 
-// ---- form state ----
 const scopeMode = ref<'global' | 'network'>('global');
 const scopeNetworkId = ref<number | null>(null);
 const editing = ref<{ id: number } | null>(null);
@@ -263,10 +250,8 @@ const form = reactive({
   enabled: true,
 });
 
-// `form` is a reactive object, not three refs, so these take the value off the
-// element directly rather than through useImeSafeInput. Bound this way because
-// canSubmit reads pattern/mask as you type, and because all three are written
-// programmatically — cleared after a save, repopulated when you edit a rule.
+// `form` is reactive, not refs, so the value comes off the element rather than
+// through useImeSafeInput. canSubmit reads pattern/mask on every keystroke.
 function onPatternInput(e: Event) {
   form.pattern = imeSafeValue(e);
 }
@@ -347,10 +332,8 @@ function resetForm() {
   editing.value = null;
 }
 
-/** The add/edit modal is open. */
 const formOpen = ref(false);
-// A save is out. The form submits on Enter now, and a held key would otherwise
-// create the rule once per repeat before the first answer closed the modal.
+// A held Enter would otherwise create the rule once per key repeat.
 const saving = ref(false);
 
 function startAdd() {
@@ -374,8 +357,7 @@ function startEdit(entry: HighlightRule) {
   form.kind = (entry.kind as RuleKind) || 'substr';
   form.caseSensitive = entry.case_sensitive;
   form.enabled = entry.enabled;
-  // A user rule is global or scoped to exactly one network (only auto rules span
-  // several, and those aren't editable).
+  // A user rule is global or scoped to exactly one network; only auto rules span several.
   if (entry.networkIds.length) {
     scopeMode.value = 'network';
     scopeNetworkId.value = entry.networkIds[0];
@@ -386,9 +368,7 @@ function startEdit(entry: HighlightRule) {
   formError.value = '';
 }
 
-// Add = create; edit = a single atomic update (the service re-scopes via the
-// junction), so the rule keeps its id and list position and there's no
-// create-then-delete window that could orphan a duplicate.
+// An edit is one atomic update, so the rule keeps its id and list position.
 async function submit() {
   if (saving.value) return;
   const fields = buildFields();

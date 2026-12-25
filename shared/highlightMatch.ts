@@ -6,7 +6,6 @@ import { buildMaskMatcher, buildChannelMatcher, patternKindToTextKind } from './
 
 const ELIGIBLE_TYPES = new Set(['message', 'action']);
 
-// The structural shape the engine needs; the DB HighlightRule satisfies it.
 interface HighlightRule {
   id: number;
   enabled: boolean;
@@ -20,12 +19,11 @@ interface HighlightRule {
 export interface CompiledRule {
   id: number;
   hasMask: boolean;
-  // false for a mask-only rule (no keyword) — lets matchEvent skip cleaning the
-  // text entirely, since a mask+channel hit is sufficient on its own.
+  // False for a mask-only rule, which matches on mask and channel alone.
   hasPattern: boolean;
   matchesMask: (nick: string | null, userhost: string | null) => boolean;
   matchesChannel: (target: string) => boolean;
-  // Predicate over the cleaned message text (only consulted when hasPattern).
+  // Takes the cleaned message text.
   test: (text: string) => boolean;
 }
 
@@ -43,14 +41,13 @@ export function compileRules(rules: HighlightRule[]): CompiledRule[] {
   for (const rule of rules) {
     if (!rule.enabled) continue;
     const hasMask = !!(rule.mask && rule.mask !== '*');
-    // A rule must do something — carry a sender mask or a keyword pattern.
     if (!hasMask && !rule.pattern) continue;
     let test: (text: string) => boolean;
     if (!rule.pattern) {
       test = () => true;
     } else {
       const t = buildTextTest(rule.pattern, patternKindToTextKind(rule.kind), rule.case_sensitive);
-      if (!t) continue; // invalid regex → drop the rule rather than throw
+      if (!t) continue; // invalid regex
       test = t;
     }
     compiled.push({
@@ -69,22 +66,17 @@ export function matchEvent(
   event: MatchableEvent | null | undefined,
   compiled: CompiledRule[],
 ): { matched: boolean; ruleId: number | null } {
-  // Cheapest guard first: with no rules there is nothing to match, so skip the
-  // eligibility checks and text cleaning entirely.
   if (compiled.length === 0) return { matched: false, ruleId: null };
   if (!event || !ELIGIBLE_TYPES.has(event.type)) return { matched: false, ruleId: null };
   if (event.self) return { matched: false, ruleId: null };
   const target = event.target || '';
   const nick = event.nick ?? null;
   const userhost = event.userhost ?? null;
-  // Clean the text lazily and at most once — a mask-only match never needs it,
-  // so the cost is skipped entirely unless a keyword rule is actually consulted.
   let cleaned: string | null = null;
   const text = () => (cleaned === null ? (cleaned = cleanForMatch(event.text || '')) : cleaned);
   for (const rule of compiled) {
     if (!rule.matchesChannel(target)) continue;
     if (rule.hasMask && !rule.matchesMask(nick, userhost)) continue;
-    // Mask-only rule: a mask + channel hit is sufficient, no text needed.
     if (!rule.hasPattern) return { matched: true, ruleId: rule.id };
     if (rule.test(text())) return { matched: true, ruleId: rule.id };
   }

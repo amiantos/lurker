@@ -2,9 +2,7 @@
   Copyright (c) 2026 Brad Root
   SPDX-License-Identifier: MPL-2.0
 
-  Admin panel → General: instance-wide settings with no pane of their own.
-  One today, the Jitsi Meet server /jitsi starts calls on (#527). A person's
-  own "Jitsi server" setting goes ahead of it.
+  Instance-wide settings with no pane of their own.
 -->
 
 <template>
@@ -53,8 +51,7 @@ onMounted(async () => {
   }
 });
 
-// What is in the box. Its own ref, not the stored value: a refusal has to
-// leave what was typed there, beside the reason, so it can be fixed.
+// Separate from the stored value so a refused save leaves what was typed.
 const draft = ref('');
 watch(
   () => store.jitsiUrl,
@@ -62,8 +59,7 @@ watch(
     draft.value = url ?? '';
   },
 );
-// Another admin (or this one, elsewhere) changed it: the frame that tells every
-// client reaches this pane too.
+// Picks up a change another admin made, from the config frame every client gets.
 watch(
   () => useConfigStore().jitsiUrl,
   (url) => {
@@ -71,7 +67,6 @@ watch(
   },
 );
 
-// Committed on change, like the upload ceiling: one value, no form.
 const jitsiError = ref('');
 async function onJitsiChange() {
   const typed = draft.value.trim();
@@ -94,8 +89,6 @@ async function onJitsiChange() {
 
 <style src="../settings-panes/panes.css"></style>
 <style scoped>
-/* A labelled field as the Networks pane's form has them: muted label, the
-   input the full width under it, a hint below. */
 .field {
   display: flex;
   flex-direction: column;

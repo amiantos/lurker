@@ -1,40 +1,12 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The notification "quietness" ladder (issue #359), shared by the channel/DM
-// buffer menu (useBufferActions) and the network menu (useNetworkActions). A
-// single monotonically-quieter radio group per buffer/network:
-//
-//   Channel:  All messages · Highlights only (default) · Nothing · Muted
-//   DM:       All messages (default) · Nothing · Muted     (no "Highlights only"
-//             — every DM is already the signal)
-//   Network:  Highlights only (default) · Nothing · Muted  (no "All" — a network
-//             firehose makes no sense)
-//
-// Beside the ladder, channels and networks get a "Suppress Highlights" box
-// (#1414): on any rung, nothing said there highlights. Muted alone still
-// badges a highlight, which is the point of muting a room you follow; the box
-// is for a room where a mention of your nick is noise too. Not on the DM menu,
-// where the conversation itself is the signal, not a matched word.
-//
-// The box is an ignore rule of its own (NOHIGHLIGHT, same scope), beside the
-// rung's rule and never merged into it: ticking it rewrites nothing. The
-// server stamps a highlight as a line arrives, so counts already on a buffer
-// stay; the message list reads today's rules, so the tint goes at once.
-//
-// What the menu SHOWS is read from every silencing rule at that scope, not
-// only the ones it writes (the ignores store's bufferSilencing /
-// networkSilencing). When those are not exactly the menu's own shapes (a rule
-// combining the levels, a timed mute, two of a kind) the rows they govern show
-// what is in force but are disabled, with a line saying a custom rule has
-// them: a change from here would rewrite or strand what the user typed. "At
-// that scope" is exact: a channel's menu does not show its network's level.
-//
-// Under the hood the suppressor rungs are ignore rules: "Nothing" = a NONOTIFY
-// rule, "Muted" = NONOTIFY + NOUNREAD, both scoped to the buffer (channel/DM
-// target) or the whole network. "All messages" is the channel-only notify_always
-// flag. The rungs are mutually exclusive, so no conflicting state can be created
-// from the menu; if a hand-typed /ignore contradicts, the ignore veto wins.
+// The notification ladder (#359): one radio group per buffer or network, stored as ignore rules.
+// "Suppress Highlights" (#1414) is a separate NOHIGHLIGHT rule at the same scope, never merged
+// into the rung's rule.
+// The menu shows every silencing rule at exactly that scope, not only the ones it writes.
+// Rows governed by a rule that is not one of the menu's own shapes are disabled: a change
+// from here would rewrite or strand what the user typed.
 
 import { CircleDotIcon, CircleIcon } from '@lucide/vue';
 import { checkboxItem, type ContextMenuItem } from './useContextMenu.js';
@@ -46,7 +18,7 @@ type Rung = 'all' | 'highlights' | 'nothing' | 'muted';
 
 export const CUSTOM_NOTE = 'Set by a custom ignore rule';
 
-// Levels for the suppressor rungs; 'all'/'highlights' carry no ignore rule.
+// null for 'all' and 'highlights', which carry no ignore rule.
 function levelsForRung(rung: Rung): string[] | null {
   if (rung === 'nothing') return canonicalizeLevels(['NONOTIFY']);
   if (rung === 'muted') return canonicalizeLevels(['NOUNREAD', 'NONOTIFY']);
@@ -59,10 +31,8 @@ function sameLevels(a: string[], b: string[]): boolean {
   return b.every((l) => set.has(l));
 }
 
-// Which rung a mute rule's levels represent. Keyed on NONOTIFY (the notify
-// dimension): NONOTIFY+NOUNREAD = Muted, NONOTIFY alone = Nothing. A NOUNREAD-only
-// rule (badge hidden but notifications still fire — only reachable by hand-typed
-// /ignore) falls through to `base`, since it is neither "Nothing" nor "Muted".
+// A NOUNREAD-only rule (only reachable by a hand-typed /ignore) still notifies,
+// so it falls through to `base`.
 function rungFromLevels(levels: string[], base: Rung): Rung {
   if (levels.includes('NONOTIFY')) return levels.includes('NOUNREAD') ? 'muted' : 'nothing';
   return base;
@@ -76,9 +46,7 @@ export function useNotifyLadder() {
     return { label, icon: active ? CircleDotIcon : CircleIcon, onClick };
   }
 
-  // The rows as given, or, where a custom rule has them, disabled over a line
-  // saying so. The level rows and the Suppress Highlights box are held apart:
-  // a timed mute does not stop the box, which is a rule of its own.
+  // A custom mute rule disables the rungs but not the Suppress Highlights box, and the reverse.
   function guarded(
     state: { muteCustom: boolean; suppressCustom: boolean },
     rungs: ContextMenuItem[],
@@ -94,12 +62,8 @@ export function useNotifyLadder() {
     return rows;
   }
 
-  // Reconcile the per-buffer (or, when channels is null, per-network) mute rule
-  // to the desired rung: remove a stale rule and add the wanted one. Idempotent
-  // when the current rule already matches. A new rule is added at `addNetworkId`
-  // (network scope), but a stale rule is removed from ITS OWN scope
-  // (existing.networkId, null = global) so a hand-typed global mute is cleared
-  // from the right bucket rather than orphaned.
+  // channels null = network-wide rule. A stale rule is removed from its own scope
+  // (existing.networkId, null = global), so a hand-typed global mute is not orphaned.
   function reconcileRule(
     addNetworkId: number,
     existing: { id: number; levels: string[]; networkId: number | null } | null,
@@ -122,8 +86,7 @@ export function useNotifyLadder() {
     }
   }
 
-  // The Suppress Highlights box: add the rule, or remove the one that is there
-  // now, from the scope it is in. `find` runs at the tap (#1136).
+  // `find` runs at the tap, not when the menu opens (#1136).
   function suppressItem(
     networkId: number,
     shown: boolean,
@@ -148,17 +111,14 @@ export function useNotifyLadder() {
     });
   }
 
-  // ---- Channel: 4 rungs (notify_always + buffer mute rule) ------------------
   function channelItems(networkId: number, target: string): ContextMenuItem[] {
     const notifyAlways = channelNotify.notifyAlways(networkId, target);
     const state = ignores.bufferSilencing(networkId, target);
     const { levels } = state;
-    // A rule that silences wins over All messages, as it does when a line
-    // arrives (the ignore veto).
+    // A silencing rule wins over All messages, as the ignore veto does when a line arrives.
     const current: Rung =
       notifyAlways && !levels.includes('NONOTIFY') ? 'all' : rungFromLevels(levels, 'highlights');
-    // Each rung is a target, so it reconciles against the state as it is when
-    // tapped, not as it was when the menu opened (#1136).
+    // Reconciles against the state when tapped, not when the menu opened (#1136).
     const set = (rung: Rung) => {
       if ((rung === 'all') !== channelNotify.notifyAlways(networkId, target)) {
         channelNotify.setNotifyAlways(networkId, target, rung === 'all');
@@ -184,7 +144,6 @@ export function useNotifyLadder() {
     );
   }
 
-  // ---- DM: 3 rungs (buffer mute rule only, no notify_always) ----------------
   function dmItems(networkId: number, target: string): ContextMenuItem[] {
     const state = ignores.bufferSilencing(networkId, target);
     const current: Rung = rungFromLevels(state.levels, 'all');
@@ -203,7 +162,6 @@ export function useNotifyLadder() {
     );
   }
 
-  // ---- Network: 3 rungs (network-wide mute rule) ----------------------------
   function networkItems(networkId: number): ContextMenuItem[] {
     const state = ignores.networkSilencing(networkId);
     const { levels } = state;

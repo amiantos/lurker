@@ -4,10 +4,8 @@
 -->
 
 <!--
-  Compact icon-only action button (edit / remove / …) shared by the settings
-  panes' row lists. Icon-only buttons need an accessible name, so `label` drives
-  both the tooltip and aria-label; the glyph itself is aria-hidden. @click falls
-  through to the underlying <button>.
+  Icon-only action button for the settings panes' row lists. `label` is both the
+  tooltip and the accessible name.
 -->
 <template>
   <button
@@ -26,20 +24,16 @@
 import type { LucideIcon } from '@lucide/vue';
 
 defineProps<{
-  /** Lucide icon component, e.g. PenIcon. */
   icon: LucideIcon;
-  /** Accessible name (tooltip + aria-label), e.g. 'edit'. */
   label: string;
-  /** Render in the destructive color. */
   danger?: boolean;
   disabled?: boolean;
 }>();
 </script>
 
 <style scoped>
-/* An outlined square like every other button, sized to stand in a .btn-bar
-   beside text buttons: the glyph is shorter than a text line, so the height is
-   stated. */
+/* The glyph is shorter than a text line, so the height is stated to match the
+   text buttons beside it in a .btn-bar. */
 .icon-btn {
   display: inline-flex;
   align-items: center;

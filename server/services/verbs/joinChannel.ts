@@ -33,10 +33,8 @@ registerVerb({
     const networkId = Number(input.networkId);
     const channel = channelArg(input.channel);
     if ('error' in channel) return { ok: false, error: channel.error };
-    // A channel key is one IRC parameter, and unlike the values that go through
-    // IrcConnection.raw() it reaches irc-framework's client.join(), which
-    // serialises and writes the line verbatim — no CR/LF stripping. So an
-    // unchecked key really can inject a second command.
+    // irc-framework's client.join() writes the line verbatim, with no CR/LF
+    // stripping, so an unchecked key could inject a second command.
     let key: string | undefined;
     if (input.key != null && String(input.key) !== '') {
       const parsed = singleToken(input.key, {

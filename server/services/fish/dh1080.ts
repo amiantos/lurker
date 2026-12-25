@@ -2,13 +2,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // DH1080, FiSH's key exchange for a query (#1607): Diffie-Hellman over a fixed
-// 1080-bit prime, carried in two NOTICEs,
-//   DH1080_INIT <public>[ CBC]
-//   DH1080_FINISH <public>[ CBC]
-// and the key both ends then hold is the SHA-256 of the shared secret. Nothing
-// authenticates either NOTICE: whoever can change them in transit (the network
-// itself) can sit in the middle. It keeps a conversation from being read off
-// the wire by anyone else, and that is all it has ever done.
+// 1080-bit prime, in NOTICEs `DH1080_INIT <public>[ CBC]` and `DH1080_FINISH
+// <public>[ CBC]`. Neither NOTICE is authenticated, so the network can MITM it.
 
 import { createHash, randomBytes } from 'crypto';
 
@@ -20,7 +15,7 @@ const PRIME = BigInt(
     'AE299EFA7BA66DEAFEFBEFBF0B7D8B',
 );
 const PRIME_BYTES = 135;
-/** What a public key is on the wire: 135 bytes as 180 characters, and an `A`. */
+/** A public key on the wire: 135 bytes as 180 characters, and an `A`. */
 const PUBLIC_CHARS = 181;
 
 function bytesOf(n: bigint): Buffer {
@@ -41,8 +36,8 @@ function modPow(base: bigint, exp: bigint, mod: bigint): bigint {
   return result;
 }
 
-// DH1080's base64: the standard alphabet, cut at the padding, and an `A` in
-// its place when there was none.
+// DH1080's base64: standard alphabet, cut at the padding, or an `A` appended
+// when there was none.
 function encode(data: Buffer): string {
   const b64 = data.toString('base64');
   const pad = b64.indexOf('=');
@@ -58,28 +53,25 @@ function decode(text: string): Buffer | null {
 }
 
 export interface Dh1080Keypair {
-  /** Kept until the other half arrives; never sent. */
   secret: bigint;
-  /** As it goes in the NOTICE. */
+  /** Wire-encoded. */
   publicKey: string;
 }
 
-/** A keypair for one exchange. */
 export function generateDh1080(): Dh1080Keypair {
   for (;;) {
     const secret = (BigInt(`0x${randomBytes(PRIME_BYTES).toString('hex')}`) % (PRIME - 3n)) + 2n;
     const pub = bytesOf(modPow(2n, secret, PRIME));
-    // A public value with a zero top byte is a byte short and encodes to fewer
-    // characters, which HexChat and Quassel refuse by length. One in 256.
+    // A public value with a zero top byte encodes a character short, which
+    // HexChat and Quassel refuse by length.
     if (pub.length !== PRIME_BYTES) continue;
     return { secret, publicKey: encode(pub) };
   }
 }
 
 /**
- * The FiSH key both ends share: ours with `theirPublic` from the wire. Null
- * when theirs is not a usable public value (malformed, or one of the trivial
- * values that make the secret a constant).
+ * The shared FiSH key. Null when `theirPublic` is malformed or one of the
+ * trivial values that make the secret a constant.
  */
 export function dh1080Secret(secret: bigint, theirPublic: string): string | null {
   if (theirPublic.length !== PUBLIC_CHARS) return null;
@@ -87,7 +79,7 @@ export function dh1080Secret(secret: bigint, theirPublic: string): string | null
   if (!raw || raw.length === 0) return null;
   const y = BigInt(`0x${raw.toString('hex')}`);
   if (y <= 1n || y >= PRIME - 1n) return null;
-  // Hashed as the reference does: the secret's bytes with no leading zeros.
+  // The reference hashes the secret's bytes with no leading zeros.
   const shared = bytesOf(modPow(y, secret, PRIME));
   return encode(createHash('sha256').update(shared).digest());
 }
@@ -95,10 +87,8 @@ export function dh1080Secret(secret: bigint, theirPublic: string): string | null
 export type Dh1080Message = { kind: 'init' | 'finish'; publicKey: string; cbc: boolean };
 
 /**
- * A NOTICE's text as a DH1080 message, else null. `cbc`: the sender asked for
- * (or agreed to) CBC. Written three ways in the wild: a ` CBC` suffix
- * (HexChat, Quassel), `DH1080_INIT_CBC` as the word (ZNC reads it), and
- * `DH1080_INIT_cbc` (KVIrc).
+ * CBC is requested three ways in the wild: a ` CBC` suffix (HexChat, Quassel),
+ * `DH1080_INIT_CBC` (ZNC reads it), and `DH1080_INIT_cbc` (KVIrc).
  */
 export function parseDh1080(text: string): Dh1080Message | null {
   const m = /^DH1080_(INIT|FINISH)(_CBC)? ([A-Za-z0-9+/]+)(?: (\S+))?\s*$/i.exec(text);

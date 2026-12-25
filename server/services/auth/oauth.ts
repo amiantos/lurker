@@ -3,14 +3,8 @@
 
 import crypto from 'crypto';
 
-// Request validation for the OAuth 2 authorization server (#891). Pure functions,
-// no storage, so every rule here is unit-testable on its own.
-//
-// Registration is open, so anyone can register an app with any name and any
-// redirect it likes. The rules below exist to keep that from becoming a phishing
-// or open-redirect tool: redirect URIs come from a short allowlist of shapes, a
-// requested redirect must match a registered one, and PKCE binds each code to
-// whoever started the flow.
+// Request validation for the OAuth 2 authorization server (#891). Registration is
+// open, so these rules are what keep it from being a phishing or open-redirect tool.
 
 /** RFC 8252's out-of-band redirect: show the code for the member to copy. */
 export const OOB_REDIRECT_URI = 'urn:ietf:wg:oauth:2.0:oob';
@@ -20,24 +14,18 @@ export const MAX_REDIRECT_URIS_LENGTH = 2000;
 export const MAX_CLIENT_URI_LENGTH = 2000;
 export const MAX_STATE_LENGTH = 1024;
 
-// Printable ASCII only. The WHATWG URL parser silently strips tabs and newlines
-// and trims leading control characters, so `java\tscript:` would sail past a
-// scheme check done on the raw string and then run as javascript: once a browser
-// navigates to it. Refusing anything outside 0x21-0x7E closes that before the
-// parser gets a say.
+// The WHATWG URL parser strips tabs, newlines and leading control characters, so
+// `java\tscript:` would pass a scheme check on the raw string and run as javascript:.
 const PRINTABLE_ASCII = /^[\x21-\x7E]+$/;
-// Hosts a desktop or CLI app's local listener may use. RFC 8252 §8.3 prefers the
-// IP literals, but real clients register `localhost` (Claude Code's MCP sign-in
-// does), and browsers treat localhost as the loopback interface, so the code
-// still lands on the machine where the member clicked Approve.
+// RFC 8252 §8.3 prefers the IP literals, but real clients register `localhost`
+// (Claude Code's MCP sign-in does), and browsers treat it as loopback.
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', '[::1]', 'localhost']);
 const SCHEME = /^[a-z][a-z0-9+.-]*$/;
 const CODE_CHALLENGE = /^[A-Za-z0-9_-]{43}$/;
 const CODE_VERIFIER = /^[A-Za-z0-9._~-]{43,128}$/;
 
-// The approval page leads with the app's name, so a name that reorders or hides
-// text on screen is refused: C0/C1 controls and the bidi embedding, override and
-// isolate characters.
+// C0/C1 controls and bidi embedding, override and isolate characters, which could
+// reorder or hide text on the approval page.
 function hasUnsafeNameChar(name: string): boolean {
   for (const ch of name) {
     const cp = ch.codePointAt(0) ?? 0;
@@ -48,13 +36,9 @@ function hasUnsafeNameChar(name: string): boolean {
 }
 
 /**
- * Whether a redirect URI may be registered. An allowlist of four shapes:
- *
- *   - `https:` — a claimed https link (Universal Links, App Links) or a web page
- *   - `http:` on 127.0.0.1, [::1] or localhost — a desktop or CLI app listening locally
- *   - a reverse-DNS custom scheme such as `com.example.app:` (RFC 8252 §7.1),
- *     which also keeps out `mailto:`, `javascript:` and every other short scheme
- *   - the out-of-band URN
+ * Allowed: https, http on loopback, the out-of-band URN, and a custom scheme. The
+ * custom scheme must be reverse-DNS (RFC 8252 §7.1), which keeps out `mailto:`,
+ * `javascript:` and every other dotless scheme.
  */
 export function isValidRedirectUri(raw: string): boolean {
   if (raw === OOB_REDIRECT_URI) return true;
@@ -84,12 +68,9 @@ function parseLoopback(raw: string): URL | null {
 }
 
 /**
- * Whether a redirect requested at authorization matches one the app registered.
- * Exact string equality, with one exception from RFC 8252 §7.3: a loopback
- * redirect matches on any port, because a CLI picks a free port when it starts.
- * Everything else about the loopback URI -- host, path, query -- must still be
- * identical, and it is compared on the PARSED URI so `127.0.0.1.evil.com` or
- * `127.0.0.1@evil.com` can never pass as a prefix match.
+ * Exact string equality, except that a loopback redirect matches on any port
+ * (RFC 8252 §7.3): a CLI picks a free port when it starts. The loopback compare is
+ * on the parsed URI, so `127.0.0.1.evil.com` or `127.0.0.1@evil.com` cannot match.
  */
 export function matchRedirectUri(registered: readonly string[], requested: string): boolean {
   if (registered.includes(requested)) return true;
@@ -107,7 +88,6 @@ export function matchRedirectUri(registered: readonly string[], requested: strin
   });
 }
 
-/** Where an approval lands, for the approval page to say in plain words. */
 export type RedirectDestination =
   | { kind: 'code' }
   | { kind: 'loopback' }
@@ -122,7 +102,6 @@ export function redirectDestination(uri: string): RedirectDestination {
   return { kind: 'app', scheme: url.protocol.slice(0, -1) };
 }
 
-/** Add query parameters to a redirect URI, keeping any it already carries. */
 export function withQuery(uri: string, params: Record<string, string | undefined>): string {
   const url = new URL(uri);
   for (const [key, value] of Object.entries(params)) {
@@ -131,7 +110,7 @@ export function withQuery(uri: string, params: Record<string, string | undefined
   return url.toString();
 }
 
-/** The host of an app's `client_uri`, or null. Shown on the approval page, never trusted. */
+/** Shown on the approval page, never trusted. */
 export function hostOf(uri: string | null): string | null {
   if (!uri) return null;
   try {
@@ -171,11 +150,9 @@ const badRedirect = (description: string): RegistrationResult => ({
 });
 
 /**
- * Validate an RFC 7591 registration body. Only the fields Lurker uses are read.
- * Everything a client may ask for that Lurker has exactly one answer to --
- * `scope`, `grant_types`, `response_types`, `token_endpoint_auth_method` -- is
- * ignored rather than refused; RFC 7591 lets the server replace requested
- * metadata, and the response says what the client actually got.
+ * RFC 7591 registration body. `scope`, `grant_types`, `response_types` and
+ * `token_endpoint_auth_method` are ignored rather than refused: the RFC lets the
+ * server replace requested metadata.
  */
 export function validateRegistration(body: unknown): RegistrationResult {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
@@ -243,11 +220,7 @@ export type AuthorizeParse =
   | { ok: true; request: AuthorizeRequest }
   | { ok: false; error: string; description: string };
 
-/**
- * Check the shape of an authorization request (query string or JSON body).
- * Doesn't look the client up; the route does that. Every parameter must be a
- * single string -- a repeated query parameter arrives as an array and is refused.
- */
+/** parseAuthorizeRequest refuses a repeated query parameter, which arrives as an array. */
 const invalidRequest = (description: string): AuthorizeParse => ({
   ok: false,
   error: 'invalid_request',

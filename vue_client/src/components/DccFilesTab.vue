@@ -4,22 +4,8 @@
 -->
 
 <!--
-  The body of the DCC window (#1085). It replaces the Transfers modal: a
-  transfer's history is its lines in the peer's DM, so what is left to manage
-  is what needs you now, what is moving, and what you keep.
-
-    waiting for you  offers nobody has answered: Accept / Decline right there.
-    in progress      everything moving or queued, a block per peer. A bot's
-                     block is its XDCC queue: the pack out, then the packs
-                     waiting, each removable, and Clear queue. A pack that
-                     ended without its file stays until you Retry or dismiss it.
-    kept             the files the account keeps (#1133): Download, Delete.
-                     Sending one starts from a nick's or DM's menu, which opens
-                     this picking a file (#1086).
-
-  Search and the type chips come from the window's filter bar. A row's actions
-  sit behind a kebab (⋮), which opens the app's context menu, except an offer's, a queued
-  pack's and the pick's Send, which are the whole point of their rows.
+  The body of the DCC window (#1085): offers awaiting an answer, transfers in
+  progress per peer (a bot's block is its XDCC queue), and kept files (#1133).
 -->
 
 <template>
@@ -223,10 +209,7 @@ const granted = computed(() => {
   return !a || a.chat || a.receive || a.send;
 });
 
-// ─── Filtering ───────────────────────────────────────────────────────────────
-//
-// Client-side: every DCC row and file is already here. A file's kind is read
-// off its extension, since DCC carries no type.
+// DCC carries no type, so a file's kind is read off its extension.
 
 const KIND_BY_EXT: Record<string, UploadKind> = {};
 for (const [kind, exts] of [
@@ -251,20 +234,15 @@ function matches(name: string): boolean {
   return !props.kind || kindOf(name) === props.kind;
 }
 
-// A queued pack has no name to filter on until its bot offers it: it stays in
-// view under a search, so a queue never looks emptied by one.
+// A queued pack has no filename until its bot offers it, so a search keeps it in view.
 function rowMatches(t: DccTransfer): boolean {
   return t.state === 'queued' || t.state === 'requested' || matches(t.filename);
 }
-
-// ─── Rows ────────────────────────────────────────────────────────────────────
 
 const offers = computed(() =>
   dcc.transfers.filter((t) => t.state === 'pending_approval' && rowMatches(t)),
 );
 
-// A later try of the same pack exists — waiting, out, done or failed in its
-// turn — so this one's ending has been taken care of.
 function superseded(t: DccTransfer): boolean {
   return (
     t.pack != null &&
@@ -278,8 +256,7 @@ function superseded(t: DccTransfer): boolean {
   );
 }
 
-// An ended row worth keeping in view: one with a partial download to resume
-// or delete, or a queued pack that failed and wasn't retried.
+// Ended rows that stay in view: a partial, or a failed pack not retried.
 function endedButOpen(t: DccTransfer): boolean {
   if (ACTIVE_STATES.has(t.state) || t.state === 'completed') return false;
   if (holdsPartial(t)) return !superseded(t);
@@ -294,7 +271,7 @@ interface PeerBlock {
   rows: DccTransfer[];
 }
 
-// Out, then waiting in queue order, then ended — newest first within each.
+// In flight, then queued in queue order, then ended; newest first otherwise.
 function order(t: DccTransfer): number {
   if (t.state === 'queued') return 1;
   return inFlight(t) ? 0 : 2;
@@ -327,10 +304,9 @@ const peers = computed((): PeerBlock[] => {
 
 const kept = computed(() => dcc.files.filter((f) => matches(f.name)));
 
-// What the account's files take on disk (#1153), as Settings → DCC counts it:
-// kept files, and what each transfer that still owns a path has written. The
-// limit also holds back what in-flight receives have still to write, shown as
-// on the way, and the partials Delete partial can free are named.
+// Disk use as Settings → DCC counts it (#1153): kept files plus what each
+// transfer that still owns a path has written. The limit also reserves what
+// in-flight receives have yet to write.
 const IN_FLIGHT = new Set(['connecting', 'receiving', 'stalled', 'verifying']);
 const ownsPath = (t: DccTransfer) => !!t.destination_path && t.file_id == null;
 const partialBytes = computed(() =>
@@ -369,7 +345,7 @@ function offerParts(t: DccTransfer): MetaPart[] {
   return [
     `${networkName(t.network_id)}/${t.peer_nick}`,
     t.advertised_size > 0 ? formatBytes(t.advertised_size) : '',
-    // An SSEND (#1157): the peer asked for TLS, so the row says so.
+    // SSEND: the peer asked for TLS (#1157).
     t.secure ? 'secure' : '',
     formatRelative(t.created_at),
   ];
@@ -448,18 +424,15 @@ function glyphClass(t: DccTransfer): string {
   return 'accent';
 }
 
-// ─── Actions ─────────────────────────────────────────────────────────────────
-
 interface RowAction {
   label: string;
-  /** In the ⋮ menu, as the app's other menus carry one; a bar shows none. */
+  /** Shown in the ⋮ menu only; a button bar shows none. */
   icon: LucideIcon;
   tone?: 'good' | 'bad';
   run: () => void;
 }
 
-// Errors land on the row (actionError / fileError) or in the store's own
-// error lines; a failed promise needs nothing more here.
+// The store surfaces errors on the row (actionError / fileError) or in its error lines.
 function act(p: Promise<unknown>): void {
   p.catch(() => {});
 }
@@ -506,7 +479,6 @@ function fileActions(f: DccFile): RowAction[] {
     icon: TrashIcon,
     tone: 'bad',
     run: () => {
-      // The file is gone for good once deleted.
       if (!confirm(`Delete "${f.name}" from the server?`)) return;
       act(dcc.deleteKeptFile(f.id));
     },
@@ -514,9 +486,8 @@ function fileActions(f: DccFile): RowAction[] {
   return out;
 }
 
-// How a received file checked out (#1082). Only an outcome gets a word: a file
-// with no CRC32 in its name, or a resumed one that couldn't be read back, says
-// nothing.
+// CRC32 check of a received file (#1082). null: no CRC32 in the name, or a
+// resumed file that couldn't be read back.
 function crcNote(f: DccFile): { text: string; tone: 'good' | 'bad' } | null {
   switch (f.crc_status) {
     case 'ok':
@@ -538,11 +509,8 @@ function fileParts(f: DccFile): MetaPart[] {
   ];
 }
 
-// ─── ⋮ ───────────────────────────────────────────────────────────────────────
-//
-// A row's actions open in the app's context menu, anchored under the ⋮. The
-// menu is one for the whole app, so which row owns it is kept here for the
-// button's aria-expanded, and let go when the menu closes for any reason.
+// The context menu is app-wide, so the row that owns it is tracked here for
+// aria-expanded and cleared when the menu closes.
 
 const menu = useContextMenu();
 const menuFor = ref<string | null>(null);
@@ -567,17 +535,14 @@ function openRowMenu(e: MouseEvent, key: string, actions: RowAction[], busy: boo
   menuFor.value = menu.state.open ? key : null;
 }
 
-// ─── Upload to send ──────────────────────────────────────────────────────────
-
 const uploadInput = ref<HTMLInputElement | null>(null);
 
 function chooseUpload() {
   uploadInput.value?.click();
 }
 
-// A file chosen while picking: up it goes, then out to who it was picked for.
-// ⚠ That pick, not whatever is picking when the upload ends: a pick cancelled
-// meanwhile, or one for someone else, keeps the file and sends nothing.
+// Sends only to the pick captured before the upload: if it was cancelled or
+// replaced meanwhile, the file is kept and nothing is sent.
 async function onUploadChosen(e: Event) {
   const input = e.target as HTMLInputElement;
   const chosen = input.files?.[0];
@@ -621,7 +586,7 @@ async function onUploadChosen(e: Event) {
   color: var(--fg-muted);
   padding-top: var(--space-4);
 }
-/* The pick's nick, and the peer in a block's head (a MetaLine part, hence :deep). */
+/* The peer in a block's head is a MetaLine part, hence :deep. */
 .peer,
 .peer-head :deep(.peer) {
   color: var(--fg);
@@ -720,8 +685,6 @@ async function onUploadChosen(e: Event) {
 .bar-row .sub {
   flex-shrink: 0;
 }
-/* "upload one…" sits inside the pick's sentence, so it reads as a link, not a
-   button; every other action in the window is a .btn-bar (main.css). */
 .link.inline {
   background: none;
   border: none;
@@ -733,7 +696,6 @@ async function onUploadChosen(e: Event) {
 .link.inline:hover {
   color: var(--fg);
 }
-/* The ⋮ that opens a row's actions: the bar's look, one button. */
 .more {
   background: none;
   border: 1px solid var(--border);
@@ -752,8 +714,6 @@ async function onUploadChosen(e: Event) {
   text-align: center;
 }
 
-/* A phone: an inline row's bar (an offer's Accept / Decline, a queued pack's
-   Remove) drops under its text. */
 @media (max-width: 640px) {
   .row.inline {
     grid-template-columns: max-content 1fr;

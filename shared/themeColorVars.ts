@@ -1,11 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Maps each colour setting to the CSS custom property it controls. The client
-// (useTheme) rewrites each on :root whenever the settings store changes, so
-// the whole UI re-themes at once. Shared because a theme file's colours are
-// checked against it: a var() in a file may name one of THESE properties and
-// no other (shared/themeFile.ts).
+// Maps each colour setting to its CSS custom property. A theme file's var() may
+// name only these properties (shared/themeFile.ts).
 export const COLOR_VARS: Record<string, string> = {
   'look.color.bg': '--bg',
   'look.color.bg_soft': '--bg-soft',
@@ -24,22 +21,17 @@ export const COLOR_VARS: Record<string, string> = {
   'look.color.scrollbar': '--scrollbar',
   'look.color.embed_bg': '--embed-bg',
   'look.color.popup_bg': '--popup-bg',
-  // Both empty by default; see the custom-selection class below.
   'look.color.selection_bg': '--selection-bg',
   'look.color.selection_fg': '--selection-fg',
   'look.color.message.alt_bg': '--alt-bg',
   'look.color.message.alt_fg': '--alt-fg',
-  // Empty by default, and setProperty('') removes the variable, so the rule
-  // that reads it falls back to the row's own colour.
+  // Empty by default: setProperty('') removes the variable and the rule falls back.
   'look.color.message.self_fg': '--self-fg',
-  // Empty by default too: the rule's fallback is the built-in tint.
   'look.color.message.highlight_bg': '--highlight-bg',
   'look.color.message.time': '--time-fg',
   'look.color.message.highlight_fg': '--highlight-fg',
   'look.color.message.unread_marker': '--unread-marker',
   'look.color.message.date_marker': '--date-marker',
-  // Event lines: all empty by default, each rule falling back to the
-  // built-in colours (MessageList, "event lines").
   'look.color.event.join': '--event-join',
   'look.color.event.part': '--event-part',
   'look.color.event.kick': '--event-kick',
@@ -73,5 +65,4 @@ export const COLOR_VARS: Record<string, string> = {
   'look.color.member.away': '--member-away',
 };
 
-/** The custom properties a theme's colours live in. */
 export const COLOR_VAR_NAMES: ReadonlySet<string> = new Set(Object.values(COLOR_VARS));

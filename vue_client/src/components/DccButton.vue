@@ -2,12 +2,8 @@
   Copyright (c) 2026 Brad Root
   SPDX-License-Identifier: MPL-2.0
 
-  The DCC button in the desktop rail. (A phone has a DCC row in its buffer-list
-  bar's menu instead, #1484: lib/listBarMenu.) It opens the DCC window (#1085),
-  apart from shares.
-  It shows for an account with DCC (a grant, or transfers or files from before
-  one went), and while the window is open. Color-as-signal (house style, no
-  count badge): the glyph turns warn-colored while an offer waits for an answer.
+  Desktop rail button for the DCC window (#1085). A phone has a row in its
+  buffer-list bar's menu instead (#1484).
 -->
 
 <template>
@@ -36,8 +32,7 @@ const title = computed(() => {
 </script>
 
 <style scoped>
-/* The :hover arm outranks the view's own button:hover, whichever sheet loads
-   last, so the signal holds under the pointer. */
+/* The :hover arm outranks the view's own button:hover, whichever sheet loads last. */
 .dcc-btn.pending,
 .dcc-btn.pending:hover {
   color: var(--warn);

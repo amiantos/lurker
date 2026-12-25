@@ -1,9 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Server-side wrapper around the shared settings registry. Re-exports the
-// data + shared helpers and adds validate(), used to gate writes against
-// per-setting type and range constraints.
+// Server-side wrapper around the shared settings registry; adds validate() for writes.
 
 import type { SettingValue } from '../../shared/settingsRegistry.js';
 import { REGISTRY, getOption, defaultsAsObject } from '../../shared/settingsRegistry.js';
@@ -28,9 +26,7 @@ export function validate(key: string, raw: unknown): ValidateResult {
         return { ok: false, error: `${key} must be >= ${opt.min}` };
       if (typeof opt.max === 'number' && n > opt.max)
         return { ok: false, error: `${key} must be <= ${opt.max}` };
-      // Neutral wording on purpose: what 0 MEANS (off, unlimited, …) is the
-      // option description's job — for retention "off" would be wrong, 0 keeps
-      // everything.
+      // Neutral wording: what 0 means varies per option (for retention it keeps everything, not "off").
       if (typeof opt.minNonzero === 'number' && n !== 0 && n < opt.minNonzero)
         return { ok: false, error: `${key} must be 0 or >= ${opt.minNonzero}` };
       return { ok: true, value: n };

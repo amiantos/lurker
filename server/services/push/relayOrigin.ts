@@ -6,9 +6,8 @@
 
 const DEFAULT_RELAY_URL = 'https://push.lurker.chat';
 
-// The override exists for developing the relay against a local server. Only the
-// origin is kept: the apps build their endpoint paths themselves. https only,
-// because web-push sends every endpoint over https whatever its scheme says.
+// The override is for developing the relay against a local server. https only:
+// web-push sends every endpoint over https whatever its scheme says.
 function parseRelayUrl(raw: string): URL {
   let url: URL;
   try {
@@ -22,10 +21,9 @@ function parseRelayUrl(raw: string): URL {
   return url;
 }
 
-// Endpoints are matched on host alone. web-push sends every endpoint with
-// https.request, so `http://push.lurker.chat/…` or any port on that host still
-// reaches the relay. The trailing dot goes too: URL keeps it, but it's the same
-// host to DNS and TLS.
+// Matched on host alone: web-push sends every endpoint with https.request, so
+// any scheme or port on that host reaches the relay. URL keeps a trailing dot,
+// which is the same host to DNS and TLS.
 function bareHost(url: URL): string {
   return url.hostname.replace(/\.+$/, '');
 }
@@ -45,10 +43,9 @@ export function isRelayEndpoint(endpoint: string): boolean {
 }
 
 /**
- * A relay endpoint that names a phone: `/relay-to/{apns|fcm}/…` carries its
- * APNs/FCM token (lurker-dev/RELAY_PLAN.md §6.2), so it's the same URL whichever
- * account the phone is signed in as. Anything else on the relay host doesn't
- * name an install, and keeps the browser rule.
+ * `/relay-to/{apns|fcm}/…` carries the phone's APNs/FCM token
+ * (lurker-dev/RELAY_PLAN.md §6.2), so it is the same URL whichever account the
+ * phone is signed in as.
  */
 export function namesRelayDevice(endpoint: string): boolean {
   if (!isRelayEndpoint(endpoint)) return false;

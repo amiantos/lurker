@@ -4,10 +4,8 @@
 import db from './index.js';
 import { resolveBuffer } from './bufferResolve.js';
 
-// Per-(user, buffer) override for the desktop nicklist collapsed state,
-// keyed (user_id, buffer_id) since schema 18. Only explicitly-toggled
-// channels have a row; everything else falls back to the global
-// look.layout.show_member_list default on the client.
+// Only explicitly toggled channels have a row; the rest fall back to the
+// client's look.layout.show_member_list default.
 
 const listForUserStmt = db.prepare(`
   SELECT b.network_id AS networkId, b.target AS target, n.collapsed AS collapsed
@@ -28,8 +26,6 @@ const upsertStmt = db.prepare(`
   DO UPDATE SET collapsed = excluded.collapsed
 `);
 
-// Map<networkId, { [target]: boolean }> for the whole user, used to seed the
-// snapshot the client gets on connect.
 export function listCollapsedForUser(userId: number): Map<number, Record<string, boolean>> {
   const byNetwork = new Map<number, Record<string, boolean>>();
   for (const row of listForUserStmt.all(userId) as Array<{
@@ -43,7 +39,6 @@ export function listCollapsedForUser(userId: number): Map<number, Record<string,
   return byNetwork;
 }
 
-// Plain { [target]: boolean } object for a single (user, network).
 export function listCollapsedForUserNetwork(
   userId: number,
   networkId: number,

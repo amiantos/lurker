@@ -1,10 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Parser for the /avatars command (#607) — the slash-command surface over
-// avatar tile sets (the Avatars section in Settings is a view over the same
-// store). Pure like the other command parsers; the SFC's runAvatars resolves
-// names against the store. Set names may contain spaces, so a name is the
+// Parser for /avatars (#607). Set names may contain spaces, so a name is the
 // rest of the line, with one layer of surrounding quotes stripped.
 
 export type AvatarsCommand =

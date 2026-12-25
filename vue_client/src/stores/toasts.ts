@@ -5,11 +5,8 @@ import { defineStore } from 'pinia';
 
 let nextId = 1;
 
-// Action callbacks live module-local, keyed by toast id — never in Pinia state.
-// The store keeps only the serializable `{ label }` so $reset / devtools /
-// persistence never have to deal with a function (same rationale as the
-// drafts store's module-local timers). Registered in push(), cleared in
-// dismiss()/clear() so the map can't outlive its toast.
+// Action callbacks, keyed by toast id. Kept out of Pinia state so $reset,
+// devtools and persistence never see a function.
 const actionHandlers = new Map<number, Array<() => void>>();
 
 export type ToastKind =
@@ -22,19 +19,14 @@ export type ToastKind =
   | 'warn'
   | 'error';
 
-// An explicit call-to-action button rendered inside the toast (e.g. the "Join"
-// on a channel-invite toast). Distinct from the whole-toast click, which only
-// activates an existing buffer — an action can run any handler, so it's the
-// primitive for toasts that offer to *do* something rather than navigate. The
-// handler is split off into the module-local map above; only `label` is stored.
+// A button inside the toast, e.g. "Join" on a channel invite. The whole-toast
+// click only activates an existing buffer.
 export interface ToastAction {
   label: string;
   onClick: () => void;
-  /** Colours the button: an accept reads good, a decline bad, a "later" muted. */
   tone?: 'good' | 'bad' | 'muted';
 }
 
-/** The serializable half of a ToastAction, as the store keeps it. */
 export interface ToastActionLabel {
   label: string;
   tone?: 'good' | 'bad' | 'muted';
@@ -48,11 +40,9 @@ export interface Toast {
   target?: string;
   messageId?: number;
   kind: ToastKind;
-  // Serializable subset of each ToastAction — the onClicks are held in
-  // actionHandlers, in the same order.
+  // The onClicks are in actionHandlers, in the same order.
   actions?: ToastActionLabel[];
-  /** False hides the × — for a toast that asks a question every button of
-   *  which answers it (a DCC offer: Accept · Decline · Later, #1085). */
+  /** False hides the ×, for a toast whose buttons are the only answers (#1085). */
   dismissible?: boolean;
 }
 
@@ -64,9 +54,8 @@ export interface ToastOptions {
   messageId?: number;
   kind?: ToastKind;
   ttlMs?: number;
-  /** One button. Shorthand for `actions: [action]`. */
+  /** Shorthand for `actions: [action]`. */
   action?: ToastAction;
-  /** Several buttons, in order. */
   actions?: ToastAction[];
   dismissible?: boolean;
 }
@@ -111,8 +100,6 @@ export const useToastsStore = defineStore('toasts', {
       }
       return id;
     },
-    // Run one of a toast's action handlers (looked up module-local, not from
-    // state); the first when no index is given.
     runAction(id: number, index = 0) {
       actionHandlers.get(id)?.[index]?.();
     },

@@ -8,12 +8,11 @@
     <PausedBanner v-if="auth.isPaused" />
     <RouterView />
   </div>
-  <!-- The connection can't open at all (#1681): said over every route. -->
+  <!-- Shown over every route when the connection can't open at all (#1681). -->
   <ConnectionBanner blocked-only />
   <ToastContainer />
   <ContextMenu />
-  <!-- Here, not in a view: /merge opens it from chat, Settings › Data from
-       settings (#1007). -->
+  <!-- Opened from both chat (/merge) and Settings › Data (#1007). -->
   <MergeBuffersModal v-if="mergeBuffers.prompt.open" />
   <SheepOverlay />
   <AttentionDebug v-if="attentionDebug" />
@@ -42,8 +41,7 @@ const settings = useSettingsStore();
 const config = useConfigStore();
 const mergeBuffers = useMergeBuffersStore();
 
-// A readout of the idle tracker, for QA. In the browser console:
-//   localStorage.setItem('lurker.debug.attention', '1')   then reload.
+// QA readout of the idle tracker.
 let attentionDebug = false;
 try {
   attentionDebug = localStorage.getItem('lurker.debug.attention') === '1';
@@ -51,11 +49,8 @@ try {
   // No storage: no readout.
 }
 
-// A readout of the viewport and the shell's geometry, for QA of soft-keyboard
-// layout. A phone has no console, so the address bar turns it on too: open the
-// app with ?debug-viewport=1. That lasts for the page load only, so a link
-// someone pastes can't leave it on; localStorage 'lurker.debug.viewport' = '1'
-// keeps it.
+// QA readout of soft-keyboard layout. A phone has no console, so
+// ?debug-viewport=1 enables it for one page load; localStorage persists it.
 let viewportDebug = new URLSearchParams(location.search).get('debug-viewport') === '1';
 try {
   viewportDebug ||= localStorage.getItem('lurker.debug.viewport') === '1';
@@ -67,18 +62,11 @@ useTheme();
 usePageTitle();
 
 onMounted(async () => {
-  // /api/config is public, so it can go out immediately.
   if (!config.checked) config.fetch().catch(() => {});
-  // The router guard resolves the session on the first navigation and fetchMe
-  // coalesces, so awaiting it here costs no extra request.
+  // fetchMe coalesces with the router guard's call, so this costs no extra request.
   const user = auth.checked ? auth.user : await auth.fetchMe();
-  // /api/settings/bootstrap is requireAuth. Firing it before the session is
-  // known 401s on every logged-out load of `/` — and because this mount races
-  // the guard's redirect, `window.location.pathname` is often still `/` when
-  // that 401 lands, which trips api.ts's stale-session bounce and costs a
-  // gratuitous full-page reload. Chat (useChatBootstrap) and Settings both
-  // fetch settings themselves, so waiting here delays nothing that matters:
-  // useTheme watches the store and repaints when the values land.
+  // Settings need a session: a logged-out 401 on `/` races the guard's
+  // redirect and trips api.ts's stale-session bounce into a full-page reload.
   if (user && !settings.loaded) settings.fetchAll().catch(() => {});
 });
 </script>

@@ -1,21 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Per-user data export. Streams a zip to a writable destination (a file on
-// disk, written by the background export worker — or, in tests, a PassThrough).
-// Driven entirely by EXPORT_TABLES — if a table is declared as exported there,
-// it lands in the zip; if it's declared as skipped, it doesn't. The schema
-// tripwire in exportSchema.test.js guarantees the registry covers every live
-// table.
-//
-// IMPORTANT: this module is connection-agnostic — every function takes the
-// `better-sqlite3` connection to read from as its first argument and this file
-// deliberately does NOT import the db singleton (`db/index.ts`). That keeps it
-// safe to import inside a worker thread, which opens its OWN readonly
-// connection to the same WAL file. Holding a streaming `.iterate()` cursor open
-// on the *shared* connection while the IRC bouncer writes is what crashed the
-// process before (better-sqlite3 throws "database connection is busy"); a
-// separate reader connection makes that collision structurally impossible.
+// Per-user data export: streams a zip of the tables EXPORT_TABLES declares.
+// Every function takes its connection as an argument and the db singleton is
+// not imported, so a worker thread can import this with its own connection.
 
 import type { Writable } from 'stream';
 import { Readable } from 'stream';
@@ -37,15 +25,12 @@ interface ExportTableDefWithScope {
   rekeyOnImport?: boolean;
   fkRekey?: Record<string, string>;
   rowWhere?: string;
-  // Row order in the archive when it matters and there's no pk to order by.
+  // Row order in the archive when there is no pk to order by.
   orderBy?: string;
 }
 
-/** Called periodically as messages stream out so the job row + WS can report progress. */
 export type ExportProgressFn = (processed: number, total: number) => void;
 
-// SQL fragment that filters a table to a single user's rows. Returned as
-// `{ where, params }` so callers can splice it into a SELECT.
 function scopeFilter(scope: string, userId: number): { where: string; params: number[] } {
   switch (scope) {
     case 'identity':
@@ -62,11 +47,8 @@ function scopeFilter(scope: string, userId: number): { where: string; params: nu
         where: 'WHERE rule_id IN (SELECT id FROM highlight_rules WHERE user_id = ?)',
         params: [userId],
       };
-    // uploader_config (#514): a user's OWN uploaders only. The scope='user' half
-    // is load-bearing, not decoration — without it an export would rake in the
-    // instance's x0/catbox/local rows (owner_user_id IS NULL, so they'd slip a
-    // `WHERE owner_user_id = ?` only by luck) and hand the operator's
-    // configuration to whoever asked for their data.
+    // scope = 'user' keeps the instance's own uploader rows, the operator's
+    // configuration, out of a user's export (#514).
     case 'owned_uploaders':
       return { where: "WHERE scope = 'user' AND owner_user_id = ?", params: [userId] };
     default:
@@ -90,9 +72,8 @@ function countRows(
   ).n;
 }
 
-// Project a row into the shape that lands in the export. Strips BLOB columns
-// (they get written to thumbnails/<id>.<ext> separately) and replaces them
-// with a hasThumbnail flag so the importer knows to look for the file.
+// BLOB columns are written as separate zip entries; hasThumbnail tells the
+// importer to look for the file.
 function projectRow(
   row: Record<string, unknown>,
   def: ExportTableDefWithScope,
@@ -108,27 +89,13 @@ function projectRow(
   return out;
 }
 
-// Rows read (and progress reported) per page. Big enough that per-page query
-// overhead is negligible, small enough that the synchronous chunk between
-// event-loop yields stays short.
-//
-// Overridable per call (`messagePageSize`) so a test can span many pages on a
-// few hundred rows instead of seeding several thousand to cross this one.
-// What the paging behaviour needs proving against is the NUMBER of yields, not
-// the row count — and buying those yields with rows makes a test whose cost
-// scales with this constant while its timeout does not (#820).
+// Rows per page, and per synchronous chunk between event-loop yields.
+// Overridable per call so a test can span many pages on few rows (#820).
 const MESSAGE_PAGE = 2000;
 
-// Stream a user's messages as NDJSON, paginated by id (keyset), yielding to the
-// event loop between pages.
-//
-// This is the heart of the lurker#175 fix. Each page is a discrete `.all()`
-// that runs to completion and releases its statement BEFORE we await — we never
-// hold an `.iterate()` cursor open across a yield. So even though the export
-// reads on the same shared better-sqlite3 connection the IRC bouncer writes on,
-// a concurrent insert landing between pages can't trip "this database
-// connection is busy executing a query" (the crash that took the process down).
-// The per-page `setImmediate` also keeps the loop responsive on a large export.
+// Each page is a complete `.all()` that releases its statement before the
+// await. An `.iterate()` cursor held open across a yield makes a concurrent
+// write on the shared connection throw "database connection is busy" (#175).
 async function* messagesNdjsonGenerator(
   db: Database,
   userId: number,
@@ -139,12 +106,8 @@ async function* messagesNdjsonGenerator(
   const def = EXPORT_TABLES.messages as ExportTableDefWithScope;
   const { where, params } = scopeFilter(def.scope, userId);
   const cols = def.columns.join(', ');
-  // Interpolated, like the default was, but from a caller-supplied value now, so
-  // it has to be coerced rather than trusted into the SQL. Finite as well as
-  // positive: Infinity survives a Math.max clamp and interpolates as
-  // `LIMIT Infinity`, and anything from 1e21 up stringifies in exponent form —
-  // both are syntax errors that would fail the whole export at prepare() rather
-  // than degrade to a sane page.
+  // Interpolated into the SQL, so coerced first. Infinity and values from 1e21
+  // up (exponent form) would be syntax errors at prepare().
   const requested = Math.floor(pageSize);
   const limit =
     Number.isFinite(requested) && requested >= 1 ? Math.min(requested, 1_000_000) : MESSAGE_PAGE;
@@ -161,11 +124,9 @@ async function* messagesNdjsonGenerator(
       processed += 1;
       yield JSON.stringify(projectRow(row, def)) + '\n';
     }
-    // `total` is a COUNT(*) taken before the walk; a write committing mid-export
-    // can push the actual row count past it, so report max(total, processed) to
-    // keep the denominator from trailing the numerator.
+    // `total` was counted before the walk; a write mid-export can push the
+    // row count past it.
     if (onProgress) onProgress(processed, Math.max(total, processed));
-    // Hand the loop back between pages; the next page resumes at id > lastId.
     await new Promise<void>((resolve) => setImmediate(resolve));
   }
   if (onProgress) onProgress(processed, Math.max(total, processed));
@@ -206,7 +167,6 @@ export function computeExportPreview(
   return counts;
 }
 
-/** Total messages a with-history export will write for `userId` (the progress denominator). */
 export function countExportMessages(db: Database, userId: number): number {
   return countRows(
     db,
@@ -223,15 +183,7 @@ function getSchemaVersion(db: Database): number {
   return row ? parseInt(row.value, 10) || 0 : 0;
 }
 
-// Build the export zip and stream it to `destStream`. Resolves when the
-// archive has been finalized (every byte is in destStream's buffer or
-// further downstream). Rejects if archiver emits an error.
-//
-// `db` is the connection to read from — the shared singleton in production
-// (the paged message stream above keeps that safe under concurrent writes).
-// The caller owns Content-Type / Content-Disposition (when piping to an HTTP
-// response); we don't set them here so the function stays reusable from the
-// job runner (piping to a file) and tests (piping to a stream).
+// Resolves once the archive is finalized and `destStream` has finished.
 export async function buildExportZip(
   db: Database,
   userId: number,
@@ -243,7 +195,7 @@ export async function buildExportZip(
   const archiveDone = new Promise<void>((resolve, reject) => {
     archive.on('error', reject);
     archive.on('warning', (err) => {
-      // ENOENT warnings from archiver are non-fatal but we surface anything else.
+      // archiver's ENOENT warnings are non-fatal.
       if (err.code !== 'ENOENT') reject(err);
     });
     destStream.on('error', reject);
@@ -256,18 +208,14 @@ export async function buildExportZip(
   const sections: string[] = ['data'];
   const counts: Record<string, number> = {};
 
-  // ---- data.json: everything but the history-bound sections. ----
   const data: Record<string, unknown[]> = {};
   for (const [table, def] of Object.entries(EXPORT_TABLES)) {
     const d = def as ExportTableDefWithScope;
     if (d.mode !== 'export' && d.mode !== 'partial') continue;
     if (d.section && d.section !== 'data') continue;
     const rows = selectAll(db, table, d, userId);
-    // Secrets encrypted at rest on hosted cells (network passwords, +k channel
-    // keys) decrypt to portable plaintext so the export is restorable on a
-    // self-host without the key — same content the user sees in the app. No-op
-    // on a self-host (values are already plaintext). Which columns is declared
-    // per-table via `encryptedColumns` in exportSchema.ts.
+    // Secrets encrypted at rest on hosted cells are exported as plaintext, so
+    // the archive restores on a self-host that lacks the key.
     if (d.encryptedColumns) {
       for (const row of rows) {
         for (const col of d.encryptedColumns) {
@@ -278,10 +226,8 @@ export async function buildExportZip(
     data[table] = rows.map((row) => projectRow(row, d));
     counts[table] = rows.length;
 
-    // Thumbnails — emit each blob as a separate zip entry. The extension is
-    // sniffed from the bytes, not assumed: thumbnails are WebP since #560 but a
-    // long-lived account still has JPEG ones from before, so a single archive can
-    // legitimately hold both.
+    // The extension is sniffed from the bytes: one account can hold both WebP
+    // and older JPEG thumbnails (#560).
     if (d.blobColumns?.includes('thumbnail')) {
       for (const row of rows) {
         if (row.thumbnail != null) {
@@ -293,8 +239,8 @@ export async function buildExportZip(
     }
   }
 
-  // ---- avatar set tiles (#607): each as its own entry, by set and index, so
-  // the importer can hand them back to the service in order. ----
+  // Avatar tiles are named by set and index so the importer can restore their
+  // order (#607).
   for (const set of (data.avatar_sets ?? []) as Array<{ id: number }>) {
     for (const tile of listAvatarTiles(set.id)) {
       archive.append(tile.data, {
@@ -303,11 +249,9 @@ export async function buildExportZip(
     }
   }
 
-  // ---- messages.ndjson ----
   if (includeMessages) {
     sections.push('messages');
-    // COUNT(*) up front gives the progress denominator and the manifest count;
-    // it's cheap on the indexed selection and known before the stream drains.
+    // The manifest needs the count before the stream drains.
     const total = countExportMessages(db, userId);
     counts.messages = total;
     const messagesStream = Readable.from(
@@ -316,7 +260,6 @@ export async function buildExportZip(
     );
     archive.append(messagesStream, { name: 'messages.ndjson' });
 
-    // ---- <section>.json: bookmarks, reactions (#992) ----
     for (const [table, d] of historyFileTables()) {
       const def = d as ExportTableDefWithScope;
       sections.push(def.section!);
@@ -331,7 +274,6 @@ export async function buildExportZip(
 
   archive.append(JSON.stringify(data, null, 2), { name: 'data.json' });
 
-  // ---- manifest.json ----
   const manifest = {
     export_format_version: EXPORT_FORMAT_VERSION,
     db_schema_version: getSchemaVersion(db),
@@ -347,10 +289,8 @@ export async function buildExportZip(
   await Promise.all([archive.finalize(), archiveDone]);
 }
 
-// The `.lurk` extension is just a renamed zip — yauzl reads it fine by
-// content, not extension. The custom suffix sidesteps Safari's
-// auto-unarchive-on-download behavior (which fires for application/zip)
-// and labels the file as obviously a Lurker export.
+// A `.lurk` file is a zip; the extension keeps Safari from auto-unarchiving
+// the download.
 export function buildExportFilename(username: string, { includeMessages = false } = {}): string {
   const date = new Date().toISOString().slice(0, 10).replace(/-/g, '');
   const safe = String(username || 'user').replace(/[^a-zA-Z0-9_-]/g, '_');

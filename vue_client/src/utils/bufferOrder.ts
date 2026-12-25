@@ -1,11 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Sidebar order across all networks. Mirrors the visual layout in BufferList:
-// per network, the server pseudo-buffer first, then pinned buffers in their
-// stored order, then unpinned buffers (channels alphabetically before DMs
-// alphabetically). Used by keyboard navigation so prev/next-channel and the
-// quick switcher walk the same order the user sees in the sidebar.
+// Sidebar order across all networks, as BufferList draws it, for keyboard
+// navigation and the quick switcher.
 
 import { isChannelTarget, stripChannelPrefix, dccChatPeer } from '../../../shared/channels.js';
 
@@ -26,22 +23,17 @@ interface BuffersStore {
   byKey(key: string): { unread: number } | null | undefined;
 }
 
-// The FRIENDS/FAVORITES sections (two kind-filtered views of the one global
-// favorites list) are injected at the top so keyboard nav / quick-switch walk
-// the same order the sidebar renders. `excludeKeys` drops those buffers from
-// their real network group so they aren't visited twice.
+// FRIENDS and FAVORITES are two kind-filtered views of the one global favorites list.
 export interface FavoritesOrder {
   friends: Array<{ networkId: string | number; target: string }>;
   channels: Array<{ networkId: string | number; target: string }>;
-  // Custom categories (#1531), in sidebar order, each with its rows in order:
-  // walked after FAVORITES and before the networks, as the sidebar draws them.
+  // Custom categories (#1531), in sidebar order; walked after FAVORITES and before the networks.
   categories?: Array<{
     id: number;
     buffers: Array<{ networkId: string | number; target: string }>;
   }>;
-  // The buffer key (`${networkId}::${target}`, the buffer's own spelling) of
-  // every favorite and every buffer in a category: the rows their network
-  // groups leave out.
+  // Buffer keys (`${networkId}::${target}`) of every favorite and categorised
+  // buffer; their network groups leave these out.
   excludeKeys: Set<string>;
 }
 
@@ -52,14 +44,11 @@ interface BufferOrderArgs {
   favorites?: FavoritesOrder;
 }
 
-// Sentinel group ids for the two favorites sections — their members carry
-// their real networkId for activation but group together, apart from that
-// network. Non-numeric strings so they can never alias a real network id.
+// Non-numeric strings, so they cannot alias a network id.
 export const FRIENDS_GROUP_ID = 'group:friends';
 export const FAVORITES_GROUP_ID = 'group:favorites';
-/** The group id of a custom category's rows; see FRIENDS_GROUP_ID. */
 export const categoryGroupId = (id: number): string => `group:category:${id}`;
-/** The category a group id names, or null when it is not a category's. */
+/** Null when the group id is not a category's. */
 export function categoryIdOfGroup(groupId: string | number): number | null {
   const m = typeof groupId === 'string' ? /^group:category:(\d+)$/.exec(groupId) : null;
   return m ? Number(m[1]) : null;
@@ -68,13 +57,9 @@ export function categoryIdOfGroup(groupId: string | number): number | null {
 interface BufferOrderEntry {
   networkId: string | number;
   target: string;
-  // The activeKey for this entry — `${networkId}::${target}` for real buffers.
-  // Callers match the active buffer and re-activate against this rather than
-  // recomputing.
+  // `${networkId}::${target}`
   key: string;
-  // Logical group this entry belongs to: the networkId for real buffers, a
-  // section sentinel for favorites (so they group apart from their
-  // underlying network).
+  // The networkId, or a section's group id for a favorite or categorised buffer.
   groupId: string | number;
 }
 
@@ -82,15 +67,10 @@ function isServerTarget(target: string): boolean {
   return typeof target === 'string' && target.startsWith(':server:');
 }
 
-// Alphabetical sort key for a buffer: leading channel sigils stripped, ASCII-
-// lowercased (matching the house case-folding style). Exported so the quick
-// switcher's smart sort (#393) alphabetises identically to the sidebar.
-//
-// ⚠ All four sigils, not just `#` (#724) — the comment always said "channel sigils", but the
-// pattern stripped only one of them, so `&local` sorted under `&` instead of alongside `#local`.
+// Exported so the quick switcher's sort (#393) alphabetises as the sidebar does.
+// All four channel sigils are stripped (#724).
 export function bufferSortKey(target: string): string {
-  // ⚠ A `=nick` DCC chat sorts under its PEER, beside a DM with the same person
-  // — otherwise every chat piles up at the top of the DM block under '='.
+  // A `=nick` DCC chat sorts under its peer, beside a DM with the same person.
   return stripChannelPrefix(dccChatPeer(target)).toLowerCase();
 }
 
@@ -98,7 +78,6 @@ function bufferOrder(target: string): number {
   return isChannelTarget(target) ? 0 : 1;
 }
 
-// Returns a flat array of { networkId, target, key } entries in sidebar order.
 export function flattenBufferOrder({
   networks,
   buffers,
@@ -110,7 +89,6 @@ export function flattenBufferOrder({
   const isExcluded = (networkId: string | number, target: string): boolean =>
     !!exclude && exclude.has(`${networkId}::${target}`);
 
-  // Favorites sections first (matches the sidebar): FRIENDS then FAVORITES.
   for (const dm of favorites?.friends || []) {
     out.push({
       networkId: dm.networkId,
@@ -180,8 +158,7 @@ export function flattenBufferOrder({
   return out;
 }
 
-// Same shape as flattenBufferOrder but only entries with unread > 0. Server
-// pseudo-buffers participate (network-level notices land there).
+// Server pseudo-buffers count: network-level notices land there.
 export function flattenUnreadOrder(args: BufferOrderArgs): BufferOrderEntry[] {
   const { buffers } = args;
   return flattenBufferOrder(args).filter((entry) => {

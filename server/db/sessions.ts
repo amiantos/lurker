@@ -6,7 +6,6 @@ import db from './index.js';
 
 const SESSION_DAYS = 30;
 
-/** A row from the `sessions` table. */
 export interface Session {
   token: string;
   user_id: number;
@@ -44,29 +43,16 @@ export function deleteSession(token: string | null | undefined): void {
 }
 
 /**
- * Sign an account out everywhere. Used after an account recovery (#855): the
- * lockout that made recovery necessary is indistinguishable from a takeover, so
- * every session minted before the reset is assumed hostile. The caller mints a
- * fresh session afterwards so the device doing the recovery stays signed in.
- *
- * ⚠ This drops the session ROWS, which is what every future request and /ws
- * upgrade is checked against. It does NOT touch a socket that is already open —
- * that one holds its authenticated user in its own closure and is never
- * re-checked. Callers that mean "signed out everywhere" must pair this with
- * wsHub.closeSocketsForUser(); the recovery routes do. (PUT /password still
- * doesn't — that's #567.)
- *
- * Returns the number of sessions dropped.
+ * Used after account recovery, where prior sessions are assumed hostile (#855).
+ * Open sockets are not re-checked against the table: pair with
+ * wsHub.closeSocketsForUser() to sign out everywhere. PUT /password does not (#567).
  */
 export function deleteSessionsForUser(userId: number): number {
   return db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId).changes;
 }
 
 export function purgeExpiredSessions(): void {
-  // expires_at is written as ISO 8601 ('YYYY-MM-DDTHH:MM:SS.sssZ') while
-  // datetime('now') returns SQLite-local format ('YYYY-MM-DD HH:MM:SS').
-  // Lexical compare of the two formats puts ISO greater for same-day rows
-  // (the literal 'T' > ' '), so wrap both sides in datetime() to normalize
-  // them onto the same scale before comparing.
+  // expires_at is ISO 8601 ('T' separator); datetime('now') uses a space, so a
+  // raw lexical compare misorders same-day rows. datetime() normalizes both.
   db.prepare("DELETE FROM sessions WHERE datetime(expires_at) < datetime('now')").run();
 }

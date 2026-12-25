@@ -1,61 +1,26 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Single source of truth for the per-user export/import contract. Every table
-// in the live schema must be declared here as one of:
-//
-//   - 'export'  → rows are included in the export, with `columns` enumerated
-//                 explicitly so a new column added without updating this
-//                 registry trips the schema test.
-//   - 'partial' → rows are included but with a subset of columns; the rest are
-//                 listed in `skippedColumns` with a reason (see `users`).
-//   - 'skip'    → table is intentionally not exported, with a `reason` recorded
-//                 so future readers know why.
-//
-// `server/db/exportSchema.test.js` reads sqlite_master + PRAGMA table_info at
-// runtime and refuses to pass if any table or column is unaccounted for. Bump
-// EXPORT_FORMAT_VERSION when changing the file layout in a way that older
-// importers can't tolerate.
+// The per-user export/import contract: every table in the live schema is
+// declared 'export', 'partial' or 'skip'. exportSchema.test.js fails on any
+// table or column not accounted for here.
 
-// v2 (schema 18): the per-buffer view-state tables carry `buffer_id` (rekeyed
-// through the archive's own `buffers` rows) instead of (network_id, target),
-// and channel_notify_settings dropped its dead `muted` column. v1 archives
-// still import — the importer derives buffer_id from their name columns — but
-// a v1 SERVER rejects a v2 archive as format_too_new, deliberately.
-//
-// A new OPTIONAL archive file is not a bump: an older importer opens entries by
-// name and never sees it. reactions.json (#992) was added that way — an older
-// server restores such an archive without its reactions, exactly as it restored
-// archives from before reactions existed.
+// Bump only when an older importer cannot read the layout. A new optional
+// archive file is not a bump: an older importer opens entries by name and
+// never sees it.
 export const EXPORT_FORMAT_VERSION = 2;
 
-// `encryptedColumns` (declared per-table below) lists columns holding secrets
-// that are encrypted at rest on hosted cells (see server/utils/secretCrypto.ts).
-// It's the single source of truth for three otherwise-scattered behaviors, so
-// adding a newly-encrypted column is one edit here instead of four:
-//   - the export DECRYPTS these columns to portable plaintext (exportService.ts)
-//   - the import RE-ENCRYPTS them at rest on a keyed cell (importService.ts)
-//   - the boot backfill wraps any plaintext left from a keyless window
-//     (db/secretBackfill.ts, driven by encryptedColumnsByTable())
-// Encryption is a no-op (plaintext passthrough) unless LURKER_SECRET_KEY is
-// configured, so self-host is unaffected. Because the export/import loops only
-// touch exported tables, declaring encryptedColumns on a `skip` table (FiSH
-// keys) feeds the boot backfill WITHOUT ever decrypting it into an export.
+// encryptedColumns are secrets encrypted at rest when LURKER_SECRET_KEY is set:
+// the export decrypts them, the import re-encrypts them, and db/secretBackfill.ts
+// wraps leftover plaintext. On a 'skip' table they feed only the backfill.
 //
-// This module is db-singleton-free so the worker-safe export builder can import
-// it without pulling the db connection into a worker thread's import graph;
-// ENCRYPTED_NETWORK_COLUMNS / ENCRYPTED_CHANNEL_COLUMNS are derived from the
-// declarations below and re-exported by db/networks.ts for the runtime CRUD
-// paths that still reach for them there.
+// This module must not import the db singleton: the export builder loads it in
+// a worker thread.
 
-// FTS5 maintains its own shadow tables (messages_fts_data, _idx, _content,
-// _docsize, _config). Only the virtual `messages_fts` itself surfaces in
-// sqlite_master as a row the registry needs to address; the shadows are
-// filtered out by the schema test using this prefix.
+// FTS5 shadow tables (messages_fts_data, _idx, ...); the schema test filters
+// them out by this prefix.
 export const FTS_SHADOW_PREFIXES: string[] = ['messages_fts_'];
 
-// User-identity columns we explicitly don't carry across instances. password
-// and role are issued by the target instance; ids/timestamps are local-only.
 const USERS_SKIPPED_COLUMNS: Record<string, string> = Object.freeze({
   id: 'autoincrement, remapped to the importing user',
   password_hash: 'new instance issues its own credentials',
@@ -67,34 +32,16 @@ const USERS_SKIPPED_COLUMNS: Record<string, string> = Object.freeze({
   restrictions: 'per-account limits, owned by the local instance / control plane like is_paused',
 });
 
-// scope values control how the exporter filters rows for a given userId.
-//   'user_id'      → WHERE user_id = ?
-//   'via_network'  → WHERE network_id IN (SELECT id FROM networks WHERE user_id = ?)
-//   'via_rules'    → WHERE rule_id   IN (SELECT id FROM highlight_rules WHERE user_id = ?)
-//   'identity'     → WHERE id = ? (used for the `users` row only)
-//
-// rekeyOnImport=true marks tables whose primary key is referenced by other
-// tables (via foreign keys we export). The importer rebuilds an
-// {oldId → newId} map for each such table and rewrites referencing columns
-// before insert.
-//
-// fkRekey lists FK columns whose values are rewritten through the map of the
-// referenced table. Cascade order matters: networks must be inserted before
-// channels/messages/etc.; highlight_rules before highlight_rule_networks;
-// messages before user_bookmarks and message_reactions.
-//
-// `section` names the archive file a table travels in: 'data' (data.json, the
-// default), 'messages' (messages.ndjson, streamed), or any other name, which is
-// `<section>.json` — bookmarks.json, reactions.json. Every section but data is
-// history-bound: a with-history export writes it and a history-less one leaves
-// it out. The importer reads a `<section>.json` into its table and inserts it in
-// IMPORT_ORDER like any other table.
+// scope: 'user_id' filters on user_id, 'via_network' on the user's networks,
+//   'via_rules' on the user's highlight rules, 'identity' is the users row.
+// rekeyOnImport: exported tables reference this pk, so the importer builds an
+//   old-to-new id map for it.
+// fkRekey: columns rewritten through the referenced table's map, so referenced
+//   tables are inserted first.
+// section: the archive file. 'data' is data.json, 'messages' is the streamed
+//   messages.ndjson, anything else is <section>.json. Only a with-history
+//   export writes a section other than data.
 
-// A draft's reply and an input-history entry's (reply_message_id, reply_addressed)
-// don't travel. The line they name is a messages.id, and messages ride an
-// optional archive file: a data-only restore has none, and a full one rekeys
-// them, so the id would name nothing, or another line. The text travels; an
-// imported draft is just no longer a reply.
 const DRAFT_REPLY_SKIPPED = {
   reply_message_id: 'names a messages.id, which a data-only restore lacks and a full one rekeys',
   reply_addressed: 'only means anything with reply_message_id',
@@ -123,16 +70,9 @@ export const EXPORT_TABLES = Object.freeze({
     pk: 'id',
     rekeyOnImport: true,
     fkRekey: { user_id: 'users' },
-    // connect_commands is encrypted because it routinely carries
-    // `/msg NickServ identify <password>` and oper passwords — IRCCloud
-    // encrypts it for the same reason.
-    // client_key is the private half of the CertFP pair (#459) — encrypted for
-    // the same reason as the passwords. client_cert rides along encrypted too:
-    // the certificate itself is public, but splitting the pair across two
-    // storage regimes buys nothing and makes the write path conditional.
-    // proxy_password is the only encrypted half of the proxy set (#303): the
-    // rest — type, host, port, username — is configuration, and the same
-    // reasoning that leaves `host` in the clear applies to `proxy_host`.
+    // connect_commands routinely carries NickServ and oper passwords.
+    // client_cert is public but stays with client_key (#459) so the pair shares
+    // one storage regime.
     encryptedColumns: [
       'server_password',
       'sasl_account',
@@ -162,53 +102,36 @@ export const EXPORT_TABLES = Object.freeze({
       'client_cert',
       'client_key',
       'position',
-      // The proxy set (#303). Exported whole, so a restored archive still routes
-      // where the user routed it — an archive that dropped these would silently
-      // move a deliberately proxied network onto a direct socket, which is the
-      // failure this feature exists to prevent.
+      // Without the proxy columns a restored proxied network would connect
+      // directly (#303).
       'proxy_enabled',
       'proxy_type',
       'proxy_host',
       'proxy_port',
       'proxy_username',
       'proxy_password',
-      // Server-declared CASEMAPPING (#707): exported so an imported network's
-      // registry folds don't churn (and case-twins don't merge) on the first
-      // reconnect after a restore.
+      // Exported so registry folds don't churn and case-twins don't merge on the
+      // first reconnect after a restore (#707).
       'casemapping',
-      // The user modes replayed after registration (#1181): something the user
-      // set, so a restored network keeps its +g.
       'user_modes',
-      // Flood protection off is something the user asked for on a network that
-      // exempts them (#1193); a restore keeps it.
       'flood_protection',
-      // A network the user disconnected by hand stays down after a restore, as
-      // it does after a restart (#1588).
       'user_disconnected',
-      // Which networks the user folded away in the sidebar (#1432).
       'collapsed',
       'hide_muted',
     ],
   },
 
-  // The buffer registry (replaced channels + closed_buffers; a legacy archive
-  // carrying those instead is converted by convertLegacyBuffers in
-  // importService). network_id is NULL for app-scoped rows — rekeyRow passes
-  // NULL through untouched, while a non-NULL id that isn't in the archive's
-  // network map correctly drops the row (NOT fkRekeyNullable, which would
-  // morph an orphaned network buffer into an app-scoped one).
+  // network_id is NULL for app-scoped rows. It is not fkRekeyNullable: that
+  // would turn an orphaned network buffer into an app-scoped one.
   buffers: {
     mode: 'export',
     scope: 'user_id',
     section: 'data',
     pk: 'id',
     rekeyOnImport: true,
-    // Sentinel rows (:system:, :server:<id>) are install-local fixtures: the
-    // target install mints its own at account/network creation, and an
-    // archived ':server:<id>' target embeds the SOURCE install's network id.
-    // The importer independently drops any that appear (older archives).
-    // A row a merge is still draining (#1307) is not a buffer either: its
-    // messages ship like any others and land in the survivor by name.
+    // Sentinel rows (:system:, :server:<id>) are install-local; the target mints
+    // its own. A row a merge is still draining (#1307) is skipped too: its
+    // messages land in the survivor by name.
     rowWhere: "target NOT LIKE ':%' AND merged_into IS NULL",
     fkRekey: { user_id: 'users', network_id: 'networks' },
     skippedColumns: {
@@ -219,8 +142,6 @@ export const EXPORT_TABLES = Object.freeze({
       unread_count: UNREAD_COUNT_SKIPPED,
       unread_fill_id: UNREAD_COUNT_SKIPPED,
     },
-    // The +k channel key gates entry to the channel — same credential class as
-    // the network secrets, so same at-rest treatment.
     encryptedColumns: ['key'],
     columns: [
       'id',
@@ -284,21 +205,16 @@ export const EXPORT_TABLES = Object.freeze({
     mode: 'export',
     scope: 'user_id',
     section: 'data',
-    // Rows ship in data.json with everything else, but on import they're
-    // deferred until after messages.ndjson because last_read_message_id
-    // needs the messages id map. The importer auto-defers any table whose
-    // fkRekey targets 'messages'. Settings-only imports drop these rows
-    // (last_read_message_id is NOT NULL — no anchor, no row).
+    // Imported after messages.ndjson: the importer defers any table whose fkRekey
+    // targets 'messages'. A settings-only import drops these rows.
     fkRekey: {
       user_id: 'users',
       buffer_id: 'buffers',
       last_read_message_id: 'messages',
       cleared_before_message_id: 'messages',
     },
-    // cleared_before_message_id is a /clear marker, not the read pointer:
-    // if the boundary message can't be resolved (missing from the messages
-    // map), preserve the row with a NULL marker rather than dropping it
-    // and losing the still-valid last_read_message_id alongside.
+    // An unresolvable /clear marker becomes NULL rather than dropping the row and
+    // its read pointer.
     fkRekeyNullable: ['cleared_before_message_id'],
     columns: [
       'user_id',
@@ -310,8 +226,7 @@ export const EXPORT_TABLES = Object.freeze({
     ],
   },
 
-  // Replaced user_away_state (#994). An older archive's user_away_state is
-  // ignored on import: away is presence, and the next /away sets it again.
+  // An older archive's user_away_state is ignored on import (#994).
   network_away_state: {
     mode: 'export',
     scope: 'user_id',
@@ -327,7 +242,7 @@ export const EXPORT_TABLES = Object.freeze({
     ],
   },
 
-  // Our own IRCv3 metadata per network (#1189). A null value is a saved unset.
+  // A null value is a saved unset (#1189).
   network_metadata: {
     mode: 'export',
     scope: 'user_id',
@@ -374,7 +289,6 @@ export const EXPORT_TABLES = Object.freeze({
   },
 
   input_history: {
-    // 'partial': the reply columns stay behind (see DRAFT_REPLY_SKIPPED).
     mode: 'partial',
     scope: 'user_id',
     section: 'data',
@@ -385,32 +299,19 @@ export const EXPORT_TABLES = Object.freeze({
   },
 
   upload_history: {
-    // 'partial': synced_to_cp and removed are operational/instance-local state
-    // (see skippedColumns), so they're left out of the portable contract —
-    // which also keeps imports of older archives working: both are
-    // INTEGER NOT NULL, and since they're not in the INSERT the DB default (0)
-    // applies rather than a NULL that would fail the constraint.
+    // synced_to_cp and removed are INTEGER NOT NULL: left out of the INSERT they
+    // take the DB default, so older archives still import.
     mode: 'partial',
     scope: 'user_id',
     section: 'data',
     pk: 'id',
     rekeyOnImport: true,
-    // uploader_config_id now rides the uploader_config id map (#514): user
-    // uploaders survive the trip, so the history row can still say which of them
-    // produced a file. It lands NULL when it pointed at an INSTANCE uploader
-    // (those aren't exported and the map has no entry) — correct: on the target
-    // that upload came from a host the importing user doesn't own.
     fkRekey: { user_id: 'users', uploader_config_id: 'uploader_config' },
-    // MUST be nullable: an unmapped FK otherwise makes the importer DROP the row,
-    // and rows uploaded through an instance uploader (x0/catbox/local — most of
-    // them) have no map entry by design. Nulling the column keeps the upload in
-    // the user's history, just without a link to an uploader that isn't theirs.
+    // Nullable: rows uploaded through an instance uploader have no map entry
+    // (#514), and an unmapped non-nullable FK drops the row.
     fkRekeyNullable: ['uploader_config_id'],
-    // thumbnail BLOB is written to thumbnails/<id>.<ext> in the zip rather than
-    // base64-inlined; the row carries a hasThumbnail boolean in data.json. The ext
-    // is sniffed from the bytes (services/media/thumbnailFormat.ts) — webp since #560,
-    // jpg for everything stored before it, and one archive can hold both.
-    // thumbnail_url (node edition) is a plain string column carried as-is.
+    // The BLOB ships as thumbnails/<id>.<ext> in the zip, ext sniffed from the
+    // bytes (webp or jpg); data.json carries a hasThumbnail boolean.
     blobColumns: ['thumbnail'],
     columns: [
       'id',
@@ -426,11 +327,7 @@ export const EXPORT_TABLES = Object.freeze({
       'thumbnail_url',
       'uploader_config_id',
       'created_at',
-      // Which uploads the user starred, and when. Portable: it's their own curation,
-      // not instance state. Safe to add to an existing contract precisely because it
-      // is NULLABLE — the importer binds NULL for a column an older archive doesn't
-      // carry, which here just means "wasn't starred" (compare synced_to_cp/removed
-      // below, which are NOT NULL and would fail that insert).
+      // Nullable, so an older archive without it imports as not starred.
       'favorited_at',
     ],
     skippedColumns: {
@@ -513,7 +410,6 @@ export const EXPORT_TABLES = Object.freeze({
   },
 
   user_drafts: {
-    // 'partial': the reply columns stay behind (see DRAFT_REPLY_SKIPPED).
     mode: 'partial',
     scope: 'user_id',
     section: 'data',
@@ -583,12 +479,9 @@ export const EXPORT_TABLES = Object.freeze({
     columns: ['user_id', 'message_id', 'created_at'],
   },
 
-  // Saved theme presets. The look.theme.* user_settings values reference these
-  // row ids (as decimal strings), so the id exports and rekeyOnImport builds the
-  // map the importer uses to rewrite those pointers — same hand-rewrite as
-  // uploads.uploader_id. A pointer at a built-in ('dark'/'light') needs no
-  // rewrite; one at a theme that didn't survive the trip drops and falls back
-  // to the registry default (Dark).
+  // look.theme.* user_settings values reference these ids as decimal strings;
+  // the importer rewrites them through this table's id map and drops a pointer
+  // to a theme missing from the archive.
   user_themes: {
     mode: 'export',
     scope: 'user_id',
@@ -599,11 +492,8 @@ export const EXPORT_TABLES = Object.freeze({
     columns: ['id', 'user_id', 'name', 'values_json', 'created_at', 'updated_at'],
   },
 
-  // Uploaded avatar tile sets (#607). The look.avatars.set user_settings value
-  // references the id (as a decimal string, 'default' meaning the bundled set),
-  // so the id exports and rekeyOnImport builds the map the importer uses to
-  // rewrite that pointer. The tiles themselves travel as zip entries
-  // (avatar_sets/<id>/<nnn>.webp) rather than inline, see exportService.
+  // Avatar tile sets (#607). look.avatars.set in user_settings points at the id,
+  // so it is rekeyed on import.
   avatar_sets: {
     mode: 'export',
     scope: 'user_id',
@@ -620,35 +510,16 @@ export const EXPORT_TABLES = Object.freeze({
       'exportService and re-ingested through avatarSetsService on import, not as rows',
   },
 
-  // A user's OWN configured uploaders (#514). This became exportable the moment
-  // the legacy uploads.* user_settings keys were deleted: those keys used to be
-  // what carried a user's provider config across an export, and with them gone
-  // these rows are the only record of "I upload to my own Zipline".
-  //
-  // 'partial' because most of the row is deliberately left behind:
-  //   - secrets_enc is NOT exported. It's sealed with the SOURCE instance's
-  //     LURKER_SECRET_KEY, so on a keyed cell it would be undecryptable garbage on
-  //     the target (decryptSecret throws on an unknown key id) — and on a keyless
-  //     self-host the envelope is plaintext passthrough, so exporting it would put
-  //     the user's catbox userhash / S3 secret key in the clear inside a zip. A
-  //     restored uploader therefore arrives credential-less and must be re-entered;
-  //     the Uploads pane says so. (Deliberately NOT declared in encryptedColumns:
-  //     that would make the exporter decrypt it into data.json, which is the whole
-  //     thing we're avoiding.)
-  //   - the instance-policy flags are omitted so the DDL defaults apply on insert
-  //     (offered_to_users/locked/is_default → 0), which is exactly right for a
-  //     personal uploader — an imported row can't smuggle itself in as an offered
-  //     instance default. Same trick upload_history uses above.
-  // `scope` IS carried (NOT NULL with a CHECK and no default, so omitting it would
-  // fail the insert); the exporter only ever selects scope='user' rows, so its
-  // value is always the literal 'user'.
+  // A user's own uploaders (#514). secrets_enc is not in encryptedColumns: that
+  // would make the exporter decrypt it into data.json.
+  // scope is NOT NULL with no default, so it is carried; it is always 'user'.
   uploader_config: {
     mode: 'partial',
     scope: 'owned_uploaders',
     section: 'data',
     pk: 'id',
-    // upload_history.uploader_config_id and the uploads.uploader_id user setting
-    // are both rewritten through this map on import.
+    // upload_history.uploader_config_id and the uploads.uploader_id setting are
+    // rewritten through this id map on import.
     rekeyOnImport: true,
     fkRekey: { owner_user_id: 'users' },
     columns: ['id', 'scope', 'owner_user_id', 'driver', 'label', 'config_json', 'created_at'],
@@ -666,23 +537,10 @@ export const EXPORT_TABLES = Object.freeze({
     },
   },
 
-  // Reactions on the user's lines (#992). They hang off messages(id),
-  // so like bookmarks they travel only with message history, in their own
-  // reactions.json: the generic data.json path would fail the NOT NULL
-  // message_id on a history-less import. Rekeyed through the messages id map in
-  // Phase C; a reaction whose line didn't make the trip is dropped.
-  //
-  // Exported in id order, which a fresh id sequence then reproduces: chips on a
-  // line and the activity feed both order by id. A duplicate in the archive is
-  // skipped as the live insert skips one (ON CONFLICT DO NOTHING) rather than
-  // failing the whole import, and nick_folded is recomputed on import (derived
-  // state, like buffers.target_folded).
-  //
-  // Standing reactions only: not the tombstones an unreact leaves (#1009). An
-  // older importer builds its insert from its own column list, which has no
-  // removed_at, and would restore every one as a reaction standing again — and
-  // a bump would refuse the whole archive to it. What stays behind is only the
-  // unreacts in bouncer history from before the move.
+  // Reactions (#992) reference messages(id), so they travel only with message
+  // history, in reactions.json; one whose line was not imported is dropped.
+  // Chips and the activity feed order by id, hence orderBy. nick_folded is
+  // recomputed on import.
   message_reactions: {
     mode: 'export',
     scope: 'via_network',
@@ -711,8 +569,6 @@ export const EXPORT_TABLES = Object.freeze({
         '(#1009) stay behind, as an older importer would restore them as standing',
     },
   },
-
-  // ---- skipped ----
 
   instance_settings: {
     mode: 'skip',
@@ -894,10 +750,8 @@ export const EXPORT_TABLES = Object.freeze({
       "state reassigned by the target instance's admin, not portable user data",
   },
 
-  // Sealed key material declares encryptedColumns so the boot backfill
-  // (secretBackfill.ts) re-seals any plaintext left from a keyless window, the
-  // same treatment networks and channels get. `mode: 'skip'` keeps it out of
-  // the bulk export, which decrypts what it carries.
+  // encryptedColumns is declared so the boot backfill (secretBackfill.ts)
+  // re-seals plaintext left from a keyless window.
   fish_keys: {
     mode: 'skip',
     encryptedColumns: ['key_enc'],
@@ -905,16 +759,9 @@ export const EXPORT_TABLES = Object.freeze({
   },
 });
 
-// Derived view of the networks `encryptedColumns` declaration above, kept as a
-// named export because the runtime CRUD paths in db/networks.ts (read-decrypt,
-// write-encrypt) reach for it by name. Deriving it here keeps the schema the
-// single source of truth — the declaration and the view can't drift. Channels
-// need no analogue: their CRUD encrypts `key` directly without the list.
 export const ENCRYPTED_NETWORK_COLUMNS: readonly string[] = EXPORT_TABLES.networks.encryptedColumns;
 
-// { table → encrypted columns } for every table that declares any, regardless of
-// export mode. Drives the boot backfill (secretBackfill.ts) so networks,
-// channels, and FiSH keys are all re-sealed from one schema-derived map.
+// Includes skipped tables. Drives the boot backfill (secretBackfill.ts).
 export function encryptedColumnsByTable(): Record<string, string[]> {
   const out: Record<string, string[]> = {};
   for (const [table, def] of Object.entries(EXPORT_TABLES)) {
@@ -924,23 +771,18 @@ export function encryptedColumnsByTable(): Record<string, string[]> {
   return out;
 }
 
-// Insertion order on import. Each table must come after every table it
-// references in `fkRekey`. Tables not listed here are inserted in the order
-// they appear in EXPORT_TABLES (which already happens to be a valid topo
-// order, but listing this explicitly keeps the contract obvious).
+// Each table must come after every table it references in fkRekey. Unlisted
+// tables are inserted in EXPORT_TABLES order.
 export const IMPORT_ORDER = Object.freeze([
-  // FK-roots first.
   'networks',
   'buffers',
   'highlight_rules',
   'highlight_rule_networks',
-  // Before user_settings (whose `uploads.uploader_id` value is rewritten through
-  // this table's id map) and before upload_history (which FK-rekeys against it).
+  // Before user_settings, whose uploads.uploader_id is rewritten through its id map.
   'uploader_config',
-  // Before user_settings too: the look.theme.* pointer values rewrite through
-  // this table's id map.
+  // Before user_settings: look.theme.* pointers are rewritten through its id map.
   'user_themes',
-  // And the look.avatars.set pointer through this one's (#607).
+  // Likewise look.avatars.set (#607).
   'avatar_sets',
   'user_settings',
   'ignored_masks',
@@ -961,9 +803,7 @@ export const IMPORT_ORDER = Object.freeze([
   'network_metadata',
   'input_history',
   'upload_history',
-  // Messages depend on networks and highlight_rules.
   'messages',
-  // Bookmarks, reactions and buffer_reads depend on messages.
   'user_bookmarks',
   'message_reactions',
   'buffer_reads',
@@ -981,10 +821,8 @@ export function listSkippedTables(): string[] {
     .map(([name]) => name);
 }
 
-// The tables that travel in their own `<section>.json` with message history
-// (see `section` above): every section but data.json and the streamed
-// messages.ndjson. The exporter writes one file per table, and the importer
-// reads each back into its table.
+// Tables that travel in their own <section>.json with message history: every
+// section but data and messages.
 export function historyFileTables(): [string, { section?: string; mode: string }][] {
   return Object.entries(EXPORT_TABLES as Record<string, { section?: string; mode: string }>).filter(
     ([, d]) =>

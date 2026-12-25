@@ -5,10 +5,8 @@ import db from './index.js';
 
 export type IgnorePatternKind = 'substr' | 'full' | 'regex';
 
-// A single ignore rule (issue #301), irssi-style. Every dimension is optional
-// and AND-ed by the matcher: mask (who), channels (where), pattern (what text),
-// levels (which event types, incl. the special NOHIGHLIGHT). is_except inverts it
-// into a whitelist entry; expires_at auto-removes it.
+// irssi-style ignore rule (#301). Every dimension is optional and AND-ed by the
+// matcher; isExcept turns the rule into a whitelist entry.
 export interface IgnoreRuleRow {
   id: number;
   mask: string | null;
@@ -22,11 +20,10 @@ export interface IgnoreRuleRow {
 }
 
 export interface IgnoreRuleRowWithNetwork extends IgnoreRuleRow {
-  // null = a global rule (applies on every network); a number scopes it to one.
+  // null = global rule (every network).
   networkId: number | null;
 }
 
-/** Fields needed to create a rule (id/createdAt are assigned by the DB). */
 export interface IgnoreRuleInput {
   mask: string | null;
   channels: string[] | null;
@@ -44,11 +41,8 @@ const addStmt = db.prepare(`
     (@userId, @networkId, @mask, @channels, @pattern, @patternKind, @levels, @isExcept, @expiresAt)
 `);
 
-// Dedupe lookup: an identical rule (every dimension EXCEPT expiry) already
-// exists. mask folds NOCASE like the column; levels compare as exact CSV, so the
-// service must canonicalize level order before calling. Expiry is excluded on
-// purpose — a re-add with a new -time should refresh the lifetime of the same
-// logical rule, not spawn a near-duplicate row (every timed add differs by ms).
+// Expiry is excluded so a re-add with a new -time refreshes the same rule.
+// Levels compare as exact CSV: the caller must canonicalize their order.
 const findIdenticalStmt = db.prepare(`
   SELECT id, expires_at AS expiresAt FROM ignored_masks
   WHERE user_id = @userId AND network_id IS @networkId
@@ -65,16 +59,13 @@ const updateExpiryStmt = db.prepare(`
   UPDATE ignored_masks SET expires_at = @expiresAt WHERE id = @id
 `);
 
-// id is a globally-unique PK, so user_id alone is the ownership guard — no need
-// to also match network_id (which would have to special-case NULL for globals).
+// id is a globally unique PK, so user_id alone guards ownership.
 const removeByIdStmt = db.prepare(`
   DELETE FROM ignored_masks
   WHERE user_id = @userId AND id = @id
 `);
 
-// Remove every rule matching the mask within the scope the caller can see: the
-// global rules plus the current network's. @networkId NULL collapses this to
-// globals only. IS handles the NULL compare that `=` can't.
+// IS, not =: a NULL @networkId must match nothing beyond the globals.
 const removeByMaskStmt = db.prepare(`
   DELETE FROM ignored_masks
   WHERE user_id = @userId AND mask = @mask COLLATE NOCASE
@@ -91,7 +82,6 @@ const listForNetworkStmt = db.prepare(`
   ORDER BY id ASC
 `);
 
-// Global rules only (network_id NULL) — the client's global bucket.
 const listGlobalStmt = db.prepare(`
   SELECT ${COLS}
   FROM ignored_masks
@@ -99,8 +89,6 @@ const listGlobalStmt = db.prepare(`
   ORDER BY id ASC
 `);
 
-// The effective set for one network: its own rules unioned with the globals.
-// This is what the matcher compiles on the insert hot path.
 const listForScopeStmt = db.prepare(`
   SELECT ${COLS}
   FROM ignored_masks
@@ -115,9 +103,8 @@ const listAllStmt = db.prepare(`
   ORDER BY network_id ASC, id ASC
 `);
 
-// expires_at is stored as an ISO-8601 string (`...THH:MM:SS.sssZ`), which won't
-// compare lexicographically against datetime('now') (`YYYY-MM-DD HH:MM:SS`).
-// datetime() normalizes both sides to the same UTC format for a correct compare.
+// expires_at is ISO-8601 (`...THH:MM:SS.sssZ`), which does not compare
+// lexicographically with datetime('now'); datetime() normalizes both sides.
 const listExpiredStmt = db.prepare(`
   SELECT DISTINCT user_id AS userId, network_id AS networkId
   FROM ignored_masks
@@ -180,10 +167,8 @@ function toParams(userId: number, networkId: number | null, rule: IgnoreRuleInpu
   };
 }
 
-// Insert a rule, or — if an identical one (ignoring expiry) exists — refresh its
-// expiry to the new value and return its id with created:false. Refreshing means
-// a re-add with a different -time extends/clears the lifetime in place rather
-// than leaving a stale expiry or duplicating the rule.
+// An identical rule (ignoring expiry) is not duplicated: its expiry is replaced
+// and created is false.
 export function addRule({
   userId,
   networkId,
@@ -211,11 +196,6 @@ export function removeRuleById({ userId, id }: { userId: number; id: number }): 
   return removeByIdStmt.run({ userId, id }).changes > 0;
 }
 
-/**
- * Remove every rule whose mask matches (case-insensitively) within the visible
- * scope: globals plus the given network (networkId null = globals only). Returns
- * the count.
- */
 export function removeRuleByMask({
   userId,
   networkId,
@@ -228,7 +208,7 @@ export function removeRuleByMask({
   return removeByMaskStmt.run({ userId, networkId, mask }).changes;
 }
 
-/** A single network's own rules (network-scoped only, excludes globals). */
+/** Network-scoped rules only; excludes globals. */
 export function listRules({
   userId,
   networkId,
@@ -239,12 +219,11 @@ export function listRules({
   return (listForNetworkStmt.all(userId, networkId) as RawRuleRow[]).map(rowToRule);
 }
 
-/** The user's global rules (network_id NULL). */
 export function listGlobalRules(userId: number): IgnoreRuleRow[] {
   return (listGlobalStmt.all(userId) as RawRuleRow[]).map(rowToRule);
 }
 
-/** Effective set for a network: globals ∪ that network's rules (matcher input). */
+/** Globals plus the network's rules: the matcher's input. */
 export function listScopedRules({
   userId,
   networkId,
@@ -262,8 +241,7 @@ export function listAllRulesForUser(userId: number): IgnoreRuleRowWithNetwork[] 
   }));
 }
 
-// Delete every lapsed rule and report the (user, network) pairs touched so the
-// caller can invalidate compiled caches and fan out updated lists.
+// Returns the (user, network) pairs touched, for cache invalidation and fan-out.
 const sweep = db.transaction((): { userId: number; networkId: number | null }[] => {
   const affected = listExpiredStmt.all() as { userId: number; networkId: number | null }[];
   if (affected.length) deleteExpiredStmt.run();

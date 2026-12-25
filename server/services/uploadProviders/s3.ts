@@ -1,25 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// S3-compatible driver — uploads straight to an object-storage bucket
-// (Cloudflare R2, MinIO, Garage, AWS S3, …) and returns a link under the
-// bucket's public base URL. AWS Signature V4 is implemented here with node
-// crypto rather than pulling in @aws-sdk/client-s3: one signed PUT is ~70
-// lines, and the SDK is a heavyweight dependency for exactly that.
-//
-// Requests are always PATH-STYLE ({endpoint}/{bucket}/{key}). Virtual-host
-// style needs wildcard DNS that self-hosted MinIO setups rarely have, and every
-// S3-compatible store — including R2 and AWS — still accepts path-style, so it's
-// the lowest-friction default. The uploading endpoint and the PUBLIC base URL
-// are separate config fields because they usually differ (R2's storage endpoint
-// is never public; serving objects is the bucket/proxy's job, not Lurker's).
-//
-// SECURITY: the access key + secret are `secret` config fields (encrypted at
-// rest, never projected to the client). Give the instance a credential scoped to
-// the one upload bucket, not an account/root key. Object keys are 48 bits of
-// randomness over a safe alphabet with dot-only segments dropped, so a proxy
-// serving the bucket can't be walked with `..`; the secret is used only in the
-// HMAC ladder — never a URL, header, log, or error string.
+// S3-compatible driver (R2, MinIO, Garage, AWS S3), SigV4 signed with node crypto.
+// Requests are path-style: virtual-host style needs wildcard DNS that self-hosted
+// MinIO rarely has. The secret key never reaches a URL, header, log or error.
 
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { USER_AGENT } from '../../utils/userAgent.js';
@@ -35,7 +19,6 @@ export const capabilities: DriverCapabilities = {
   creatable: true,
   storesRemotely: true,
   supportsDelete: true,
-  // WE construct the object key (unlike a remote host that names the file).
   mintsKeys: true,
   acceptsContentClasses: ['image', 'text', 'media'],
   selfHostOnly: true,
@@ -110,10 +93,8 @@ function hmac(key: Buffer | string, data: string): Buffer {
   return createHmac('sha256', key).update(data).digest();
 }
 
-// Keys are built strictly from URL-unreserved characters ([A-Za-z0-9._-] plus
-// '/' separators), so neither the canonical request nor the public URL ever
-// needs percent-encoding — that sidesteps the classic SigV4 encoding-mismatch
-// bugs. User-supplied prefixes are sanitized to the same alphabet.
+// Keys use only URL-unreserved characters plus '/', so neither the canonical
+// request nor the public URL needs percent-encoding.
 export function sanitizeSegment(s: string): string {
   return s.replace(/[^A-Za-z0-9._-]/g, '').slice(0, 64);
 }
@@ -127,8 +108,7 @@ export function buildObjectKey(
   const ext = /^[a-z0-9]{1,8}$/.test(rawExt) ? rawExt : 'bin';
   const idPart = randomBytes(6).toString('base64url');
   const segments: string[] = [];
-  // Dot-only segments ('.', '..') are dropped: a proxy serving the bucket may
-  // normalize '..' — a traversal risk no object key needs to carry.
+  // Dot-only segments are dropped: a proxy serving the bucket may normalize '..'.
   const pushClean = (part: string) => {
     const clean = sanitizeSegment(part);
     if (clean && !/^\.+$/.test(clean)) segments.push(clean);
@@ -144,14 +124,11 @@ export interface SignedRequest {
   headers: Record<string, string>;
 }
 
-/** What an UPLOAD's objects advertise. Safe here because `buildObjectKey` mints a
- *  random id per object, so a key never denotes different bytes. */
+/** `immutable` is safe: `buildObjectKey` mints a random id per object, so a key
+ *  never denotes different bytes. */
 const UPLOAD_CACHE_CONTROL = 'public, max-age=31536000, immutable';
 
-/** Build a SigV4-signed request for one object. Pure given `now`, so tests can
- *  pin the clock and assert determinism. PUT carries the payload plus the
- *  cache/content headers a store may validate; GET and DELETE sign an empty
- *  payload and only the mandatory host/x-amz headers. */
+/** Builds a SigV4-signed request for one object. Pure given `now`. */
 export function signObjectRequest(
   {
     method,
@@ -172,28 +149,15 @@ export function signObjectRequest(
     bucket: string;
     key: string;
     payload?: Buffer;
-    // Hex sha256 of the body, when the caller already has it. SigV4 needs the
-    // payload hash to sign, but an upload's payload may be a 200 MB temp file we
-    // refuse to read into memory — so the caller streams it through a hash first
-    // (source.hashOf) and passes the digest here instead of the bytes.
+    // Hex sha256 of the body, for a payload streamed from disk rather than held
+    // in memory.
     payloadHash?: string;
     contentType?: string;
-    // What the STORED object will advertise to whoever reads it. Defaulted to the
-    // uploader's value so every existing caller signs byte-identical requests.
-    //
-    // ⚠ A parameter rather than a constant because the two callers have opposite
-    // needs. An upload's key is random per object, so its bytes never change and a
-    // year of `immutable` is right. The preview byte cache keys by URL, where one
-    // key legitimately points at different bytes over time — and since a cached
-    // object is read DIRECTLY by browsers, whatever is signed here is what they
-    // honour. A year would pin a third party's picture at the edge long past the
-    // bucket lifecycle rule that deletes it, so deleting the object would stop
-    // being able to un-serve it.
+    // The preview byte cache keys by URL, so one key can point at different bytes
+    // over time and must not be signed `immutable`: browsers read the object
+    // directly, and a cached copy would outlive the bucket lifecycle rule.
     cacheControl?: string;
-    // Stored on the object and replayed by S3 on every GET. Only a handful of
-    // headers work this way — Content-Type, Content-Disposition, Cache-Control —
-    // which is why the preview cache can harden a public object this far and no
-    // further. See the note in previewCache/s3.ts.
+    // Stored on the object and replayed by S3 on every GET.
     contentDisposition?: string;
     region: string;
     accessKeyId: string;
@@ -214,9 +178,7 @@ export function signObjectRequest(
   const scope = `${dateStamp}/${region}/s3/aws4_request`;
   const payloadHash = precomputedHash ?? sha256hex(payload);
 
-  // Signed headers, sorted by lowercase name. Everything we send that the server
-  // may validate is signed — including cache-control, so a store can't reject it
-  // as an unsigned x-amz-adjacent header surprise.
+  // Every header sent is signed, sorted by lowercase name.
   const headers: Record<string, string> = {
     host,
     'x-amz-content-sha256': payloadHash,
@@ -271,14 +233,11 @@ export async function upload(
   const accessKeyId = requireField(config, 'access_key_id');
   const secretAccessKey = requireField(config, 'secret_access_key');
   const publicBase = requireField(config, 'public_base_url');
-  // R2 wants literally "auto"; MinIO accepts any region. Default keeps it optional.
+  // R2 requires the literal "auto"; MinIO accepts any region.
   const region = (config.region || '').trim() || 'auto';
 
   const key = buildObjectKey(filename, { kind, prefix: config.key_prefix });
-  // SigV4 signs the payload hash, so the bytes get read twice: once to hash
-  // (streamed, constant memory), once to send (streamed, constant memory). Two
-  // passes over a warm temp file beats holding it in the heap. UNSIGNED-PAYLOAD
-  // would avoid the first pass but changes the signing contract — not this PR.
+  // SigV4 signs the payload hash, so the bytes are streamed twice: hash, then send.
   const payloadHash = await hashOf(source);
   const signed = signObjectRequest({
     method: 'PUT',
@@ -286,19 +245,15 @@ export async function upload(
     bucket,
     key,
     payloadHash,
-    // The bucket replays this header verbatim to every viewer, and nothing of ours
-    // sits in front of it to add the charset later — so a bare `text/plain` here is
-    // what a browser decodes as Latin-1, turning a UTF-8 paste into mojibake (#788).
-    // ⚠ Only for a header WE are writing: the dropper driver posts `mime` as its
-    // multipart claim, and dropper matches claims against bare types.
+    // The bucket replays this header verbatim, and a bare `text/plain` is decoded
+    // as Latin-1 by browsers (#788).
     contentType: storedContentType(mime),
     region,
     accessKeyId,
     secretAccessKey,
   });
 
-  // onProgress goes on the SEND pass only. The hash pass above reads the same bytes
-  // end to end, so counting both would run the bar 0→100 twice on every s3 upload.
+  // Progress counts the send pass only; counting the hash pass would run the bar twice.
   const resp = await putSource(signed.url, source, { headers: signed.headers, onProgress });
 
   if (!isOk(resp)) {
@@ -307,16 +262,12 @@ export async function upload(
       code: resp.status === 401 || resp.status === 403 ? 'PROVIDER_AUTH' : 'PROVIDER_ERROR',
     });
   }
-  // key is the delete handle consumed by delete() below.
   return { url: `${publicBase.replace(/\/+$/, '')}/${key}`, ref: key };
 }
 
-/** Remove one object by its key (the ref upload() returned). S3 DeleteObject is
- *  idempotent by protocol — deleting a key that's already gone returns 204 — so
- *  the "already deleted counts as success" contract holds with NO 404
- *  carve-out. Deliberately so: a 404 here means the request never reached a
- *  real DeleteObject handler (repointed endpoint, wrong bucket), and swallowing
- *  it would drop the record while the original object lives on. */
+/** S3 DeleteObject is idempotent (204 for a missing key), so a 404 is not
+ *  treated as success: it means the request never reached a real DeleteObject
+ *  handler (wrong endpoint or bucket). */
 async function deleteObject(ref: string, config: Record<string, string> = {}): Promise<void> {
   const endpoint = requireField(config, 'endpoint');
   const bucket = requireField(config, 'bucket');

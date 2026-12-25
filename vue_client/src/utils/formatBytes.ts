@@ -1,11 +1,6 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-/**
- * Human-readable byte size, four tiers (B / KB / MB / GB). The one copy for
- * the client: screens that kept their own had drifted (one capped at MB, one
- * guarded zero differently).
- */
 export function formatBytes(n: number): string {
   if (!Number.isFinite(n) || n < 0) return '0 B';
   if (n < 1024) return `${n} B`;

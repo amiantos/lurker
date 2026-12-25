@@ -3,17 +3,7 @@
   SPDX-License-Identifier: MPL-2.0
 -->
 
-<!--
-  Generic horizontal suggestion strip rendered as a StatusBar overlay — the
-  IRCCloud-style autocomplete bar. Same chrome as the bar it covers (so the
-  bar visually disappears while the strip is up); keyboard-navigable via an
-  externally-owned activeIndex so the host's keydown handler can drive it
-  without an imperative ref.
-
-  The strip is content-agnostic: callers pass an `items` array, a `keyFor`
-  function, and the current `activeIndex`, and render each chip's body
-  through the `chip` slot. Used by both the nick and emoji suggesters.
--->
+<!-- Suggestion strip overlaid on the StatusBar; shared by the nick and emoji suggesters. -->
 
 <template>
   <div
@@ -23,16 +13,9 @@
     @pointerdown.stop
     @mousedown.prevent.stop
   >
-    <!-- iOS keyboard preservation:
-         - Fire the action on `click` (end of the touch sequence). Emitting on
-           pointerdown closes the strip *mid-touch*, so the subsequent mousedown
-           lands on whatever's underneath (StatusBar) instead of this chip —
-           defeating @mousedown.prevent and dismissing the soft keyboard.
-         - @mousedown.prevent is the canonical iOS hook that prevents the
-           browser from shifting focus away from the textarea on tap. It must
-           fire on the chip itself, which is why the action moved to click.
-         - Plain <div>, not <button>: a <button> is focusable, so iOS would
-           still steal focus during the touch before mousedown.prevent runs. -->
+    <!-- iOS keyboard preservation: select on click, since closing the strip on
+         pointerdown lets the mousedown land on the StatusBar and blur the textarea.
+         A <div>, not a <button>: a focusable chip steals focus before mousedown.prevent. -->
     <div
       v-for="(item, i) in items"
       :key="keyFor(item)"
@@ -52,32 +35,21 @@
 import { ref, watch, nextTick } from 'vue';
 
 const props = defineProps<{
-  /** Readonly so a reactive readonly source (e.g. useComposerOverlay) can
-      be passed through without a cast — the strip never mutates it. */
   items: readonly T[];
-  /** Stable :key for each item — the strip is content-agnostic. */
   keyFor: (item: T) => string;
-  /** Highlighted chip; the host owns the index so keyboard nav lives
-      outside this component. */
+  /** Owned by the host, which handles keyboard nav. */
   activeIndex: number;
 }>();
 
 const emit = defineEmits<{
   select: [item: T];
-  /** Mouse hover claimed a chip — host updates activeIndex so mouse and
-      keyboard share the same highlight. */
   hover: [index: number];
 }>();
 
 const rootEl = ref<HTMLElement | null>(null);
 
-// `v-show` (not `v-if`) preserves scrollLeft across hides, and the host
-// resets activeIndex to 0 on every setNickStrip/setEmojiStrip call — so any
-// time the items reference changes, we know the user isn't mid-nav and the
-// scroll should snap back to the start. Watching the reference (not
-// length > 0) catches both the reopen-after-close case AND the in-place
-// refresh case (typing another char while the strip stays visible), which
-// the length-transition check missed.
+// The strip stays mounted while hidden, so scrollLeft persists. A new items
+// reference means a reopen or a refresh, never mid-nav: snap back to the start.
 watch(
   () => props.items,
   () => {
@@ -87,18 +59,8 @@ watch(
   },
 );
 
-// When the host shifts activeIndex via keyboard nav, pull the chip into
-// view if the row has overflowed horizontally. Watching the prop keeps the
-// strip declarative — no imperative ref method needed.
-//
-// We compute the horizontal shift ourselves rather than calling
-// scrollIntoView({ block: 'nearest', inline: 'nearest' }). scrollIntoView
-// walks up the ancestor chain trying to satisfy both axes; even though the
-// strip is `overflow-y: hidden`, the vertical axis still resolves against
-// the next scrollable ancestor (the message area / document), which yanks
-// the page up by ~1px when the chip's box doesn't line up perfectly with
-// the viewport. Restricting the operation to the strip's own scrollLeft
-// keeps the motion purely horizontal.
+// Not scrollIntoView: it also resolves the vertical axis against the next
+// scrollable ancestor and shifts the page by ~1px.
 watch(
   () => props.activeIndex,
   () => {
@@ -119,10 +81,7 @@ watch(
 </script>
 
 <style scoped>
-/* Overlays StatusBar's row with the same chrome — same padding, same
-   border-top, same background — so the bar visually disappears under the
-   strip while it's active. Positioned absolute to fill the parent
-   .status-bar (StatusBar's component root). */
+/* Same chrome as StatusBar, so the bar disappears under the strip. */
 .suggestion-strip {
   position: absolute;
   inset: 0;
@@ -156,9 +115,8 @@ watch(
   gap: 0.5ch;
   background: none;
   border: none;
-  /* Horizontal padding only — vertical padding would make the chip taller
-     than the nick strip's chips, and `align-items: center` on the strip
-     would then push the emoji glyph above the StatusBar's text baseline. */
+  /* No vertical padding: a taller chip would lift the emoji glyph above the
+     StatusBar's text baseline. */
   padding: 0 var(--space-3);
   font: inherit;
   color: var(--fg);
@@ -167,12 +125,8 @@ watch(
   /* Disables the iOS double-tap-zoom heuristic and its ~300ms click delay. */
   touch-action: manipulation;
 }
-/* Highlight matches a selected buffer row in the buffer list — a flat
-   --bg-soft fill with square edges — so the suggester reads as the same kind
-   of selection affordance used elsewhere. Single rule shared by mouse and
-   keyboard: hovering emits `hover` (see @mouseenter) which the host maps to
-   activeIndex, so `.active` alone covers both with no separate :hover rule
-   that could double-highlight during keyboard nav. */
+/* No :hover rule: hover sets activeIndex, so `.active` covers mouse and
+   keyboard without double-highlighting. */
 .chip.active {
   background: var(--bg-soft);
 }

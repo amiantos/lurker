@@ -5,23 +5,9 @@ import type { Request, Response } from 'express';
 import express from 'express';
 import { callVerb, listVerbs } from './verbRegistry.js';
 
-// Hand-rolled MCP-over-HTTP. The transport spec ("Streamable HTTP") is mostly
-// JSON-RPC 2.0 with two extras we don't need yet: server→client streaming via
-// SSE (we have no subscriptions), and resumable sessions via Mcp-Session-Id
-// (we're stateless — every request reauthenticates by bearer token). Single
-// POST per call carries the request and returns the response inline.
-//
-// We implement four methods:
-//   initialize                 — capability handshake.
-//   notifications/initialized  — client ack of initialize. No response.
-//   tools/list                 — enumerate verbs the caller can invoke.
-//   tools/call                 — invoke a verb by name with arguments.
-//
-// JSON-RPC errors are reserved for protocol problems (bad envelope, unknown
-// method, missing tool name). Verb-level failures (`{ ok: false, error: ...}`
-// from send_message, `unknown_network` from the registry boundary) come back
-// as a normal tool result so the agent can branch on the value rather than
-// catching a protocol error.
+// Stateless MCP over HTTP: one JSON-RPC 2.0 POST per call, no SSE, no
+// Mcp-Session-Id. JSON-RPC errors are for protocol problems only; a verb's
+// failure is returned as a normal tool result.
 
 const PROTOCOL_VERSION = '2025-06-18';
 const SERVER_INFO = { name: 'lurker', version: '0.1.0' };
@@ -55,16 +41,14 @@ function toolResult(payload: unknown, isError: boolean): ToolCallResult {
 }
 
 router.post('/', (req: Request, res: Response) => {
-  // requireApiAuth attaches one of two credentials. An API token carries its own
-  // scope; an OAuth access token (#891) has the access of a password sign-in,
-  // which on this surface is read-write.
+  // An OAuth access token (#891) has the access of a password sign-in: read-write.
   const granted = req.apiToken?.scope ?? (req.oauthToken ? 'read-write' : null);
   if (!granted) {
     res.status(401).json({ error: 'unauthorized' });
     return;
   }
-  // A paused account can read but not change anything, whatever it signed in
-  // with. REST enforces that in requireAuth, which /mcp doesn't go through.
+  // A paused account is read-only. /mcp does not go through requireAuth, which
+  // enforces that for REST.
   const apiToken = { scope: req.user?.is_paused ? 'read' : granted };
   const body = req.body as Record<string, unknown>;
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
@@ -87,8 +71,7 @@ router.post('/', (req: Request, res: Response) => {
     let result: unknown;
     switch (body.method) {
       case 'initialize': {
-        // Client passes its preferred protocolVersion in params; we echo back
-        // the one we implement. Mismatches are negotiated client-side.
+        // The client's requested protocolVersion is ignored; a mismatch is the client's to negotiate.
         result = {
           protocolVersion: PROTOCOL_VERSION,
           capabilities: { tools: {} },
@@ -112,11 +95,8 @@ router.post('/', (req: Request, res: Response) => {
           res.json(jsonRpcError(id, -32602, 'Missing tool name'));
           return;
         }
-        // A verb may answer later (get_mode_list waits for the server), so the
-        // reply goes out when its result settles.
         const userId = req.user!.id;
-        // A caller that hangs up stops waiting, and a verb whose work can be
-        // abandoned (a search) stops with it.
+        // Aborts abandonable work (a search) when the caller hangs up.
         const gone = new AbortController();
         res.on('close', () => {
           if (!res.writableEnded) gone.abort();
@@ -134,8 +114,8 @@ router.post('/', (req: Request, res: Response) => {
             const e = err as Error & { code?: string };
             toolCallResult = toolResult({ error: e.code || 'error', message: e.message }, true);
           }
-          // Outside the switch's try by now, and a rejection from this IIFE
-          // would be unhandled — which processGuards treats as fatal.
+          // The outer try does not cover this async body, and processGuards
+          // treats an unhandled rejection as fatal.
           try {
             if (isNotification) res.status(204).end();
             else res.json({ jsonrpc: '2.0', id, result: toolCallResult });

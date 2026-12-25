@@ -8,11 +8,7 @@ import { FORMERLY_THEMED_KEYS, THEME_POINTER_KEYS } from '../../shared/themePres
 import { validate, getOption } from './settingsRegistry.js';
 import { setUserSetting, deleteUserSetting, getUserSettings } from '../db/settings.js';
 
-// Resolve a single setting's effective value for a user: their stored override,
-// or the registry default. For code paths outside the request cycle (e.g. the
-// IRC quit reason) that have no client-supplied value to fall back on. Unknown
-// keys return undefined; the own-property check avoids treating inherited
-// names (toString, etc.) as overrides.
+// The own-property check keeps inherited names (toString) from reading as overrides.
 export function effectiveSetting(userId: number, key: string): SettingValue | undefined {
   const opt = getOption(key);
   if (!opt) return undefined;
@@ -21,10 +17,7 @@ export function effectiveSetting(userId: number, key: string): SettingValue | un
   return opt.default;
 }
 
-// Resolve several settings in ONE getUserSettings() read, for hot paths that
-// need a cluster of related settings (e.g. the CTCP auto-reply config) without
-// firing a full-table load per key. Same stored-override-or-registry-default
-// rule as effectiveSetting; unknown keys map to undefined.
+// effectiveSetting for several keys in one getUserSettings() read.
 export function effectiveSettings(
   userId: number,
   keys: string[],
@@ -44,11 +37,9 @@ export function effectiveSettings(
   return out;
 }
 
-// One setting, read once per user and kept until their settings change: for
-// paths that ask per event (the IRC insert path) where effectiveSetting's
-// table read per call adds up. Cleared by the service's own writes below; a write made behind the
+// Per-user cache for per-event paths (the IRC insert path). A write behind the
 // service (an import replaces user_settings directly) is covered by the hub
-// clearing it at every snapshot (forgetCachedSettings).
+// calling forgetCachedSettings at every snapshot.
 const cached = new Map<number, Map<string, SettingValue | undefined>>();
 
 export function cachedSetting(userId: number, key: string): SettingValue | undefined {
@@ -75,10 +66,8 @@ function valuesEqual(a: SettingValue, b: SettingValue): boolean {
   return false;
 }
 
-// The keys among `keys` the user has changed: stored, and different from the
-// registry default. update() drops a row set back to its default, so a default
-// stored some other way (an import, say) isn't a change either. Unknown keys
-// never are.
+// Stored and different from the registry default: a default stored by an
+// import is not a change.
 export function changedSettings(userId: number, keys: readonly string[]): Set<string> {
   const stored = getUserSettings(userId);
   const out = new Set<string>();
@@ -91,32 +80,19 @@ export function changedSettings(userId: number, keys: readonly string[]): Set<st
 }
 
 class SettingsService extends EventEmitter {
-  // changes: { [key]: rawValue }; resets: keys to delete outright (theme apply
-  // clears every themed override alongside its pointer write, atomically).
-  // Returns { ok: true, values } on full success or { ok: false, error, key } on
-  // the first invalid entry — nothing is written on a validation failure.
-  //
-  // The emitted event carries both shapes: `changes` includes a { key: default }
-  // entry for every deleted key (the pre-resets frame older clients understand),
-  // and `resets` names the deleted keys explicitly. The web client applies
-  // changes then resets, so for a themed key the two are distinguishable:
-  // "override equal to the registry default" stays an override, "reset" removes
-  // the row. Under a non-default theme those render differently.
+  // Nothing is written if any entry is invalid. The event's `changes` carries
+  // { key: default } for each deleted key, for clients that predate `resets`,
+  // which tells a themed key's reset from an override equal to the default.
   update(
     userId: number,
     changes: Record<string, unknown>,
     resets: string[] = [],
   ): { ok: false; error: string; key: string } | { ok: true; values: Record<string, unknown> } {
-    // A client from before a rename (shared/settingsRenames.ts) still writes
-    // the old key or value; it lands under the current one.
+    // Older clients still write renamed keys and values (shared/settingsRenames.ts).
     resets = resets.map(currentSettingKey);
-    // A client from before font size, weight and smoothing left themes (a tab
-    // open across the upgrade, an app that has not caught up) applies a theme
-    // by pointing at it and resetting every key IT thinks is themed, those
-    // four included. They are the user's own now, with no theme under them, so
-    // that reset would drop the text to the defaults. Applying a theme is the
-    // one request that both moves a pointer and resets; there they are left
-    // alone. A reset of them on its own still works.
+    // An older client applying a theme also resets the formerly themed keys,
+    // which would drop the user's own values. Only a request that moves a theme
+    // pointer skips them; a reset on its own still works.
     if (Object.keys(changes).some((key) => THEME_POINTER_KEYS.includes(currentSettingKey(key)))) {
       resets = resets.filter((key) => !FORMERLY_THEMED_KEYS.includes(key));
     }
@@ -137,12 +113,9 @@ class SettingsService extends EventEmitter {
     }
     for (const [key, value] of Object.entries(validated)) {
       const opt = getOption(key);
-      // Setting a key back to its default is semantically "no override"; drop
-      // the row so isModified() reflects that everywhere. EXCEPT themed keys:
-      // their fallback is the active theme, not the registry default, so on a
-      // non-default theme "set it to the default color" is a real override —
-      // dropping it would silently re-theme the value (a default is not a
-      // statement). Themed rows only leave via an explicit reset.
+      // A value equal to its default drops the row. Themed keys are exempt:
+      // their fallback is the active theme, not the registry default, so the
+      // row is a real override and leaves only by an explicit reset.
       if (opt && !opt.themed && valuesEqual(value, opt.default)) {
         deleteUserSetting(userId, key);
         deleted.add(key);

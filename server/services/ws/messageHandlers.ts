@@ -24,9 +24,6 @@ import { rejectField } from './replies.js';
 
 export function onSend(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
   const userId = user.id;
-  // Both share the same shape and the same WS-only echo on clientId.
-  // The verb returns { ok, error? }; we translate to send-result on
-  // behalf of the originating tab so its optimistic bubble can resolve.
   const verbName = msg.type === 'send' ? 'send_message' : 'send_action';
   let result: { ok: boolean; error?: string };
   try {
@@ -57,11 +54,8 @@ export function onSend(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
 
 export function onNotice(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
   const userId = user.id;
-  // The verb sends the NOTICE and publishes a self-copy that fans out to
-  // every tab, so there's no optimistic bubble — but we still resolve the
-  // originating tab's ACK on clientId (like send/action) so a not-connected
-  // or validation failure surfaces as a toast instead of the input just
-  // clearing with nothing happening.
+  // A notice has no optimistic bubble; the ACK is what lets a failure
+  // surface as a toast.
   let result: { ok: boolean; error?: string };
   try {
     result = callVerb(
@@ -89,9 +83,8 @@ export function onNotice(ws: LurkerWebSocket, user: User, msg: WsPayload): void 
 
 export function onE2e(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
   const userId = user.id;
-  // RPE2E (#382) was removed in 2.9.0. A client that still has the
-  // command (an app, a tab from before the update) is told so where it
-  // typed it, and pointed at what took its place.
+  // RPE2E (#382) was removed in 2.9.0; an older client that still sends
+  // this is told so in the buffer it typed in.
   const networkId = msg.networkId == null ? NaN : Number(msg.networkId);
   if (!Number.isFinite(networkId) || networkId <= 0) return;
   sayE2eRemoved(ws, userId, networkId, typeof msg.target === 'string' ? msg.target : '');
@@ -99,9 +92,8 @@ export function onE2e(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
 
 export function onFish(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
   const userId = user.id;
-  // FiSH keys (#1607): /setkey, /delkey, /showkey, /keyx. `target` is the
-  // name the key is for; the answer is a status line in `issuingTarget`,
-  // the buffer it was typed in.
+  // FiSH keys (#1607). `target` is the name the key is for; the answer
+  // goes to `issuingTarget`, the buffer it was typed in.
   const networkId = msg.networkId == null ? NaN : Number(msg.networkId);
   const name = typeof msg.target === 'string' ? msg.target.trim() : '';
   const issuing = typeof msg.issuingTarget === 'string' ? msg.issuingTarget : name;
@@ -111,27 +103,16 @@ export function onFish(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
 
 export function onCtcp(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
   const userId = user.id;
-  // Outbound CTCP request (/ctcp <nick> <type> [args], /ping <nick>, #263).
-  // The cell frames + sends it, echoes locally, and routes the reply back
-  // to `issuingTarget`. Like /e2e it needs a live connection, so on a
-  // disconnected network we surface that to the issuing buffer.
+  // /ctcp and /ping (#263). The reply is routed back to `issuingTarget`.
   const networkId = msg.networkId == null ? NaN : Number(msg.networkId);
   const ctcpTarget = typeof msg.target === 'string' ? msg.target.trim() : '';
   const ctcpType = typeof msg.ctcpType === 'string' ? msg.ctcpType.trim() : '';
   const ctcpArgs = typeof msg.args === 'string' ? msg.args : '';
   const issuingTarget = typeof msg.issuingTarget === 'string' ? msg.issuingTarget : '';
   if (!Number.isFinite(networkId) || networkId <= 0 || !ctcpTarget || !ctcpType) return;
-  // A `=nick` DCC chat is a buffer, not a nick, and CTCP rides IRC — so
-  // ircManager refuses it. Say why here, where it can be said: its false
-  // alone would read as "this network isn't connected".
-  //
-  // ⚠ No command name on the line. `/ping bob` and `/ctcp bob PING` send
-  // the same frame, so this can't tell which was typed; the suggestion
-  // follows the frame instead, and is right for either.
-  //
-  // ⚠ It carries the arguments over, and offers `/ping` only for a PING
-  // that had none: `/ping` sends a fresh timestamp, so for
-  // `/ctcp =bob PING 12345` it would be a different request.
+  // ircManager refuses a `=nick` DCC chat target, and its bare false would
+  // read as "not connected". `/ping` sends a fresh timestamp, so it is
+  // suggested only for a PING that had no arguments.
   if (isDccChatTarget(ctcpTarget)) {
     const peer = dccChatPeer(ctcpTarget);
     const args = ctcpArgs.trim();
@@ -164,7 +145,7 @@ export function onCtcp(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
     ctcpArgs,
   );
   if (!ok) {
-    // Name the command the user actually typed (/ping rides this same path).
+    // /ping arrives as a PING on this path.
     const cmdName = ctcpType.toUpperCase() === 'PING' ? '/ping' : '/ctcp';
     const evt = {
       type: 'ctcp',
@@ -180,8 +161,7 @@ export function onCtcp(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
 }
 
 export function onE2eExport(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
-  // Keyring portability went with RPE2E (2.9.0). Answered, so a client
-  // that asks is not left waiting.
+  // Removed with RPE2E (2.9.0); answered so an older client is not left waiting.
   send(ws, {
     kind: msg.type === 'e2e-export' ? 'e2eExport' : 'e2eImport',
     ok: false,
@@ -191,14 +171,13 @@ export function onE2eExport(ws: LurkerWebSocket, user: User, msg: WsPayload): vo
 
 export function onRaw(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
   const userId = user.id;
-  // raw() scrubs the line with a string replace; a number here threw.
+  // raw() runs a string replace on the line; a non-string throws.
   if (typeof msg.line !== 'string') {
     rejectField(ws, msg, 'line');
     return;
   }
-  // `/e2e` typed in a client that no longer has the command arrives as
-  // a raw line. It is answered here and not sent: the network would
-  // only say it knows no such command.
+  // A client without the /e2e command sends it as a raw line. Answered
+  // here: the network would only say it knows no such command.
   if (/^\s*e2e(\s|$)/i.test(msg.line)) {
     const typedIn = typeof msg.issuingTarget === 'string' ? msg.issuingTarget : '';
     sayE2eRemoved(ws, userId, msg.networkId as number, typedIn.startsWith(':') ? '' : typedIn);
@@ -239,10 +218,9 @@ export function onTyping(ws: LurkerWebSocket, user: User, msg: WsPayload): void 
 
 export function onReact(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
   const userId = user.id;
-  // React to (or, with `remove`, unreact from) one stored line. Nothing is
-  // written or echoed here: the network's echo comes back as a `reaction`
-  // frame, and a refusal (no msgid, network can't carry it, value out of
-  // bounds) is silence — the client never renders a reaction optimistically.
+  // Nothing is written or echoed here: the network's echo comes back as a
+  // `reaction` frame. A refusal is silent, since the client never renders a
+  // reaction optimistically.
   const messageId = Number(msg.messageId);
   if (!Number.isFinite(messageId) || messageId <= 0) return;
   if (typeof msg.value !== 'string') return;
@@ -251,16 +229,13 @@ export function onReact(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
 
 export function onRedact(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
   const userId = user.id;
-  // Delete one stored line (#1013): a REDACT to the network, which
-  // answers with its own REDACT (applied, fanned out as
-  // `message-redacted`) or a FAIL REDACT (an error in the buffer).
-  // Nothing is written or echoed here, as with `react`.
+  // The network answers a REDACT (#1013) with its own, fanned out as
+  // `message-redacted`, or a FAIL REDACT; nothing is written here.
   const messageId = Number(msg.messageId);
   if (!Number.isFinite(messageId) || messageId <= 0) return;
   const reason = typeof msg.reason === 'string' ? msg.reason.slice(0, 400) : undefined;
-  // The user confirmed a delete, so a request that can't even go out is
-  // said, in the line's buffer, the way a refusal from the network is.
-  // Unlike a reaction, where silence is the rule: nobody confirms those.
+  // The user confirmed the delete, so a request that cannot go out is
+  // reported in the line's buffer rather than dropped silently.
   const dest = redactSendTarget(userId, messageId);
   if (!dest) {
     send(ws, { kind: 'error', text: "Couldn't delete the message: it has no message id" });
@@ -278,10 +253,9 @@ export function onRedact(ws: LurkerWebSocket, user: User, msg: WsPayload): void 
 
 export function onSyncReactions(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
   const userId = user.id;
-  // A resumed client re-reading the reactions on lines it already holds
-  // (reactions.ts reactionsForMessages says why). Answered to this socket
-  // only, with every id asked about — an id with none standing is how a
-  // removal made while it was away reaches it.
+  // A resumed client re-reads reactions on lines it already holds. Every id
+  // asked about is answered: an id with no reactions is how a removal made
+  // while it was away reaches it.
   if (!Array.isArray(msg.messageIds)) return;
   const ids = (msg.messageIds as unknown[])
     .map(Number)
@@ -289,8 +263,7 @@ export function onSyncReactions(ws: LurkerWebSocket, user: User, msg: WsPayload)
     .slice(0, MAX_REACTION_SYNC_IDS);
   if (ids.length === 0) return;
   const found = reactionsForMessages(userId, ids);
-  // And the lines among them deleted meanwhile (#1013): a deletion's
-  // frame was lost the same way a reaction's was. Additive on the frame.
+  // Lines deleted while the client was away (#1013).
   const deleted = redactionsForMessages(userId, ids);
   send(ws, {
     kind: 'reactions-sync',
@@ -300,9 +273,8 @@ export function onSyncReactions(ws: LurkerWebSocket, user: User, msg: WsPayload)
   });
 }
 
-// The experimental reply threads were removed in 2.9.0. A tab left open
-// across the upgrade may still ask: answered empty, in the shapes it
-// knows, so its panel is not left waiting; a read pointer is dropped.
+// Reply threads were removed in 2.9.0. A tab left open across the upgrade
+// may still ask, and gets an empty answer in the shape it knows.
 export function onThread(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
   send(ws, {
     kind: 'thread',
@@ -325,9 +297,8 @@ export function onThreads(ws: LurkerWebSocket, user: User, msg: WsPayload): void
 }
 
 export function onSearch(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
-  // Removed in protocol version 2 (#799); search is GET /api/search. What
-  // stays is the answer: with the request's `token`, so a client that
-  // still sends this and waits on a token-matched reply stops waiting.
+  // Removed in protocol version 2 (#799). The error carries the request's
+  // `token` so a client waiting on a token-matched reply stops waiting.
   send(ws, {
     kind: 'error',
     text: 'search moved to GET /api/search',

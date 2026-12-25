@@ -6,29 +6,20 @@ import { useBuffersStore } from './buffers.js';
 import { isVirtualKey } from '../lib/virtualBuffers.js';
 import { createNavHistory, recordVisit, stepIndex } from '../utils/navHistory.js';
 
-// True only for the synchronous span of a back()/forward() activation, so the
-// networks.activeKey watcher (wired in useKeyboardShortcuts) doesn't re-record
-// the programmatic hop as a fresh visit and corrupt the cursor. Module-level
-// because the store is a singleton and this never needs to be reactive; it's
-// always false between operations, so $reset() needn't touch it.
+// True during a back()/forward() activation, so the activeKey watcher does not
+// record the hop as a new visit.
 let navigating = false;
 
-// Slack-style back/forward across recently-visited buffers (#309). Client-only
-// and in-memory by design: no server round-trip, no persistence across reloads.
-// The cursor mechanics live in utils/navHistory; this store owns the live
-// wiring — recording activations (via record(), fed by the activeKey watcher)
-// and dispatching a hop back through the same activation path a click takes.
+// Back/forward across recently visited buffers (#309). In-memory only. A hop
+// activates through the path a click takes, so its side effects run.
 export const useNavHistoryStore = defineStore('navHistory', {
   state: () => createNavHistory(),
   getters: {
-    // Reachability is gated only by the boundaries here; back()/forward() may
-    // still no-op if everything in that direction turns out to be a dead buffer.
+    // back()/forward() can still no-op when every buffer that way is gone.
     canBack: (s) => s.index > 0,
     canForward: (s) => s.index < s.stack.length - 1,
   },
   actions: {
-    // The single recording seam: the activeKey watcher calls this on every
-    // change. The guard drops the echo from our own back/forward navigation.
     record(activeKey: string) {
       if (navigating) return;
       recordVisit(this, activeKey);
@@ -41,7 +32,7 @@ export const useNavHistoryStore = defineStore('navHistory', {
     },
     move(delta: number) {
       const target = stepIndex(this, delta, (k) => this.exists(k));
-      if (target === -1) return; // nothing live that way — keypress is a no-op
+      if (target === -1) return; // nothing live that way
       this.index = target;
       navigating = true;
       try {
@@ -50,17 +41,10 @@ export const useNavHistoryStore = defineStore('navHistory', {
         navigating = false;
       }
     },
-    // A virtual pane (:system:) is always reachable; a real buffer is
-    // gone once parted/closed (the buffers store deletes its entry).
     exists(activeKey: string): boolean {
       return isVirtualKey(activeKey) || !!useBuffersStore().byKey(activeKey);
     },
-    // Re-activate a recorded key through the same path the original click took,
-    // so the hop runs all the usual activation side effects (read pointer,
-    // refetch, presence probe).
-    // Lifecycle hooks (lib/bufferLifecycle.ts). The trail keeps its shape:
-    // dropped entries are filtered with the cursor clamped, renames substitute
-    // in place so back/forward still lands on the same buffer.
+    // Lifecycle hooks (lib/bufferLifecycle.ts).
     dropBuffer(networkId: number | string | null, target: string) {
       const k = networkId == null ? target : `${networkId}::${target}`;
       const removedBeforeCursor = this.stack
@@ -75,8 +59,7 @@ export const useNavHistoryStore = defineStore('navHistory', {
       this.stack = this.stack.map((x: string) => (x === fromKey ? toKey : x));
     },
     go(activeKey: string) {
-      // `${networkId}::${target}`, or a bare sentinel (:system:) with no `::`,
-      // which activates as the networkId-less system buffer.
+      // A bare sentinel (:system:) has no `::` and activates with a null networkId.
       const sep = activeKey.indexOf('::');
       if (sep === -1) useBuffersStore().activate(null, activeKey);
       else useBuffersStore().activate(Number(activeKey.slice(0, sep)), activeKey.slice(sep + 2));

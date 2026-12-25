@@ -1,18 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Per-peer rate limiter for traffic a peer can make us answer: inbound CTCP
-// and FiSH key exchanges. Written for RPE2E's handshakes (removed in 2.9.0; a
-// port of repartee's handshake.rs RateLimiter), whose KEYREQ the limits are
-// still named for. Two limits:
-//   - outgoing: a minimum 30s gap between KEYREQs to the same peer, so we don't
-//     flood passive/offline nicks.
-//   - incoming: max 3 KEYREQs per peer per 60s; exceeding that drops the peer
-//     into a 5-minute backoff during which every further KEYREQ is rejected
-//     WITHOUT any crypto work — cheap to reject a signature flood before the
-//     expensive Ed25519 verify runs.
-//
-// `now` (epoch ms) is injectable so tests can drive the clock without sleeping.
+// Per-peer rate limiter for traffic a peer can make the server answer: inbound
+// CTCP and FiSH key exchanges.
 
 const OUTGOING_GAP_MS = 30_000;
 const INCOMING_WINDOW_MS = 60_000;
@@ -20,9 +10,9 @@ const INCOMING_MAX_PER_WINDOW = 3;
 const INCOMING_BACKOFF_MS = 5 * 60_000;
 
 interface IncomingBucket {
-  /** Epoch-ms of recent KEYREQs (sliding 60s window). */
+  /** Epoch ms, within the sliding window. */
   recent: number[];
-  /** When set, the peer is in backoff — reject all until this time. */
+  /** Epoch ms the backoff ends, or null when not in backoff. */
   backoffUntil: number | null;
 }
 
@@ -32,9 +22,8 @@ export class RateLimiter {
   private readonly now: () => number;
   private readonly maxKeys: number;
 
-  // `maxKeys` caps each map so an attacker churning nicks can't allocate
-  // unbounded buckets (the incoming bucket is created BEFORE signature
-  // verification). Maps preserve insertion order, so eviction drops the oldest.
+  // `maxKeys` caps each map so a peer churning nicks cannot allocate unbounded
+  // buckets. Eviction drops the oldest insertion.
   constructor(now: () => number = Date.now, maxKeys = 50_000) {
     this.now = now;
     this.maxKeys = maxKeys;
@@ -54,7 +43,7 @@ export class RateLimiter {
     return ts === undefined || this.now() - ts >= OUTGOING_GAP_MS;
   }
 
-  /** True if sending a KEYREQ to `key` is allowed now; records the attempt. */
+  /** Records the attempt when it is allowed. */
   allowOutgoing(key: string): boolean {
     const now = this.now();
     const ts = this.lastSent.get(key);
@@ -64,7 +53,6 @@ export class RateLimiter {
     return true;
   }
 
-  /** True if we should respond to an incoming KEYREQ from `key`. */
   allowIncoming(key: string): boolean {
     const now = this.now();
     let bucket = this.incoming.get(key);
@@ -78,7 +66,6 @@ export class RateLimiter {
       bucket.backoffUntil = null;
       bucket.recent = [];
     }
-    // Evict entries older than the sliding window.
     bucket.recent = bucket.recent.filter((t) => now - t <= INCOMING_WINDOW_MS);
     if (bucket.recent.length >= INCOMING_MAX_PER_WINDOW) {
       bucket.backoffUntil = now + INCOMING_BACKOFF_MS;

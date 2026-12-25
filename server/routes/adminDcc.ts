@@ -1,16 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Admin → DCC (#1080): the instance's DCC settings, and which parts of DCC each
-// account may use. DCC is granted in parts — chat, receiving files, and sending
-// them (#1086) — so an admin can allow direct chats without letting files land
-// on the box, or receiving without opening ports to offer files. Every
-// part also needs the operator's LURKER_DCC_ENABLED. Mounted under
-// routes/admin.ts, so requireAuth + requireAdmin are inherited. Self-host only.
-//
-// Revoking a part stops what starts next: offers are ignored and starting
-// actions refuse. Anything already running finishes, and what an account
-// received stays its own to list and download.
+// Instance DCC settings and per-account grants for chat, receive and send
+// (#1080, #1086). Each grant also needs LURKER_DCC_ENABLED. Self-host only.
+// Revoking a grant stops new activity only; running transfers finish.
 
 import { Router } from 'express';
 import type { Request, Response } from 'express';
@@ -47,7 +40,6 @@ router.use((_req: Request, res: Response, next) => {
   next();
 });
 
-/** GET /api/admin/dcc — instance settings, and every account's grants. */
 router.get('/', (_req: Request, res: Response) => {
   const chat = userIdsWithCapability(CAPABILITY_DCC_CHAT);
   const receive = userIdsWithCapability(CAPABILITY_DCC_RECEIVE);
@@ -55,10 +47,8 @@ router.get('/', (_req: Request, res: Response) => {
   const limits = listDccStorageLimits();
   const stored = listDccStoredBytes();
   res.json({
-    // LURKER_DCC_ENABLED. Off, no grant does anything — but grants still list,
-    // so an admin can clear them before turning DCC back on.
+    // Grants still list while off, so an admin can clear them first.
     enabled: dccMasterEnabled(),
-    // The download root; each account's files land in a folder under it.
     directory: dccRoot(),
     maxFileBytes: dccMaxFileBytes(),
     allowPrivateHosts: dccAllowPrivateHosts(),
@@ -71,14 +61,12 @@ router.get('/', (_req: Request, res: Response) => {
       send: send.has(u.id),
       // Null for no limit (#1125).
       limitBytes: limits.get(u.id) ?? null,
-      // What the account's received files take on disk, partials included.
+      // Includes partial files.
       usedBytes: stored.get(u.id) ?? 0,
     })),
   });
 });
 
-/** PUT /api/admin/dcc/users/:id — set any of `{chat?, receive?, send?, limitBytes?}`;
- *  `limitBytes` is a positive whole number of bytes, or null for no limit. */
 router.put('/users/:id', (req: Request, res: Response) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) {

@@ -1,35 +1,21 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The DCC SEND engine (#1086): one file on disk → one already-connected TCP
-// socket. The mirror image of dccReceiver — the caller hands us a live socket
-// (from a listener we opened for an active offer, or a dial-out for a passive
-// one) plus the file path + size, and we stream the bytes with backpressure,
-// reading the receiver's 4-byte cumulative ACKs so progress reflects what the
-// peer has confirmed, not what we've queued. Deliberately IRC-free and DB-free:
-// the caller owns the dcc_transfers row and the CTCP handshake; this just moves
-// bytes and reports via callbacks, and never throws out of an async boundary.
+// DCC SEND engine (#1086): one file on disk to one already-connected socket.
+// IRC-free and DB-free; the caller owns the dcc_transfers row and the CTCP
+// handshake.
 //
-// When is a send done? irssi (dcc-send.c:303-310) closes once the receiver's
-// ACK equals what it sent, modulo 2^32. #528 counted any close after the last
-// byte was queued as success, which also counts a receiver that died with a
-// megabyte still in flight. Here:
-//   - an ACK equal to the size (mod 2^32) after everything is sent is done;
-//   - a receiver that closes having ACKed something must have ACKed all of it;
-//   - a receiver that never ACKs at all is done once everything is sent and it
-//     closes cleanly, since there is nothing else to judge by.
-// ACKs count from the start of the file, including what a resume skipped
-// (irssi dcc-resume.c:127 sets transfd = skipped = the resume position), and
-// every receiver that ACKs does it that way (HexChat, WeeChat, KVIrc, HexDroid,
-// halloy). An ACK is credited only up to what we have sent, so one claiming
-// the whole file early completes nothing.
+// A send is done when the receiver's ACK equals the size mod 2^32, as irssi
+// (dcc-send.c:303-310). A receiver that closes having ACKed something must have
+// ACKed all of it; one that never ACKs is done on a clean close once everything
+// is sent. ACKs count from the start of the file, including what a resume
+// skipped (irssi dcc-resume.c:127), and are credited only up to what was sent.
 //
-// When to close: irssi, HexChat and KVIrc senders wait for the final ACK, and
-// so do we, for a while, before our FIN. irssi and KVIrc receivers only close
-// on EOF; through znc's bouncedcc, a FIN of ours tears down the user's side
-// before their last ACK is relayed. A receiver that has never ACKed gets the
-// FIN after a short wait, since it may be waiting for it: short, not none,
-// because a small file is read to its end before the first ACK can arrive.
+// The FIN waits for the final ACK, as irssi, HexChat and KVIrc senders do:
+// through znc's bouncedcc a FIN tears down the user's side before their last
+// ACK is relayed. A receiver that has never ACKed may be waiting for the FIN and
+// gets it after a short wait: a small file is read to its end before the first
+// ACK can arrive.
 
 import fs from 'fs';
 import net from 'net';
@@ -37,29 +23,25 @@ import net from 'net';
 const ACK_MODULUS = 0x1_0000_0000;
 
 export interface DccSendOptions {
-  /** A socket that is ALREADY connected to the receiver. */
+  /** Already connected to the receiver. */
   socket: net.Socket;
-  /** Absolute path to the file being sent. */
   filePath: string;
-  /** Total file size in bytes (the receiver expects exactly this many). */
+  /** Bytes; the receiver expects exactly this many. */
   size: number;
-  /** Byte offset to start from — for a resume the receiver asked for; 0 = whole file. */
+  /** Resume offset the receiver asked for; 0 = whole file. */
   startOffset?: number;
-  /** Abort if the socket makes no progress this long. */
   idleTimeoutMs?: number;
-  /** With everything sent, how long to wait for a receiver that ACKs to
-   *  confirm it all before we close our side. */
+  /** With everything sent, how long a receiver that ACKs gets to confirm it
+   *  all before the FIN. */
   finalAckGraceMs?: number;
   /** With everything sent and no ACK yet, how long to wait for one before
    *  taking the receiver for one that never ACKs. */
   firstAckWaitMs?: number;
   /** Bytes the receiver has confirmed, or, from a receiver that never ACKs, the
-   *  bytes sent. The caller throttles DB/UI writes. */
+   *  bytes sent. */
   onProgress?: (confirmed: number) => void;
-  /** Every byte sent and confirmed (see the header for "confirmed"). */
   onDone?: (size: number) => void;
-  /** Failed (socket error, timeout, receiver closed early, file read error).
-   *  `confirmed` is as onProgress reports it. */
+  /** `confirmed` is as onProgress reports it. */
   onError?: (err: Error, confirmed: number) => void;
 }
 
@@ -67,18 +49,18 @@ export class DccSender {
   private readonly socket: net.Socket;
   private stream: fs.ReadStream | null = null;
   private sent: number;
-  // Whether the receiver ACKs at all, and the most of the file it has
-  // confirmed, in bytes from its start.
+  // Whether the receiver ACKs at all, and the most it has confirmed, in bytes
+  // from the file's start.
   private acks = false;
   private confirmed: number;
   private grace: ReturnType<typeof setTimeout> | null = null;
-  // Bytes still in our socket's buffer when the receiver hung up: for one that
+  // Bytes still in the socket's buffer when the receiver hung up: for one that
   // never ACKs, the only sign it left before it had everything.
   private unflushedAtEnd = 0;
   private finishedReading = false;
   private settled = false;
-  // The most onProgress has said, so it never goes back: the bytes sent come
-  // first, until the first ACK, and ACKs trail what was sent.
+  // The most onProgress has said, so it never goes back: bytes sent until the
+  // first ACK, then ACKs, which trail what was sent.
   private reported: number;
 
   constructor(private readonly opts: DccSendOptions) {
@@ -88,7 +70,6 @@ export class DccSender {
     this.reported = opts.startOffset ?? 0;
   }
 
-  /** What the receiver has confirmed so far (see onProgress). */
   get bytesConfirmed(): number {
     return this.acks ? this.confirmed : this.sent;
   }
@@ -103,18 +84,14 @@ export class DccSender {
       firstAckWaitMs = 5_000,
     } = this.opts;
     const sock = this.socket;
-    // ⚠ Never switched off, not even while waiting for 'drain'. #528 disabled it
-    // there, so a receiver that stopped reading (but kept its socket open) held
-    // the send forever. A slow receiver still drains, and each write it takes
-    // counts as activity.
+    // The idle timeout stays on while waiting for 'drain': a receiver that stops
+    // reading but keeps its socket open would otherwise hold the send forever.
     sock.setTimeout(idleTimeoutMs);
     sock.on('timeout', () => this.settle(new Error('DCC send timed out')));
     sock.on('error', (e) => this.settle(e));
 
-    // The receiver streams 4-byte big-endian cumulative ACKs back. We don't
-    // gate sending on them (fast send, like modern clients), but they are the
-    // progress we show and how we know the receiver has all of it. Fragments
-    // are coalesced by only reading whole 4-byte words.
+    // ACKs are 4-byte big-endian cumulative counts and can arrive fragmented.
+    // Sending is not gated on them (fast send).
     let ackBuf = Buffer.alloc(0);
     sock.on('data', (chunk: Buffer | string) => {
       ackBuf = Buffer.concat([ackBuf, typeof chunk === 'string' ? Buffer.from(chunk) : chunk]);
@@ -143,8 +120,8 @@ export class DccSender {
       }
     });
 
-    // Nothing left to send (an empty file, or a resume at the end): close, and
-    // let the close above judge it.
+    // Nothing left to send (an empty file, or a resume at the end): the close
+    // handler judges it.
     if (size <= startOffset) {
       this.finishedReading = true;
       sock.end();
@@ -158,7 +135,6 @@ export class DccSender {
       const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
       this.sent += buf.length;
       if (!this.acks) this.report(this.sent);
-      // Backpressure: pause the file read while the socket buffer drains.
       if (!sock.write(buf)) {
         this.stream?.pause();
         sock.once('drain', () => {
@@ -170,18 +146,17 @@ export class DccSender {
       if (this.settled) return;
       this.finishedReading = true;
       if (this.sent !== size) {
-        // The file shrank under us; the receiver can never get `size` bytes.
+        // The file shrank mid-send.
         this.settle(new Error(`the file ended at ${this.sent} of ${size} bytes`));
         return;
       }
-      // The final ACK can beat the end of our read.
+      // The final ACK can arrive before the read ends.
       if (this.confirmed === size) {
         this.settle(null);
         return;
       }
-      // A receiver that ACKs: its last one completes the send in the data
-      // handler above, and the FIN waits for it (see the header). One that
-      // never ACKs may be waiting for the FIN.
+      // A receiver that ACKs completes the send in the data handler, and the
+      // FIN waits for that. One that never ACKs may be waiting for the FIN.
       const fin = (): void => {
         if (!this.settled) sock.end();
       };
@@ -195,9 +170,9 @@ export class DccSender {
 
   private noteAck(ack: number): void {
     this.acks = true;
-    // The ACK is the low 32 bits of a count that can pass 4 GiB. The count it
-    // stands for is the largest one at or below what we've sent with those low
-    // bits; never below the resume point or backwards.
+    // The ACK is the low 32 bits of a count that can pass 4 GiB. It stands for
+    // the largest count at or below what was sent with those low bits, and
+    // never moves backwards.
     const back = (((this.sent - ack) % ACK_MODULUS) + ACK_MODULUS) % ACK_MODULUS;
     const abs = this.sent - back;
     if (abs > this.confirmed) {
@@ -212,7 +187,7 @@ export class DccSender {
     this.opts.onProgress?.(n);
   }
 
-  /** Abort an in-flight send; surfaces as an error to the caller. */
+  /** Surfaces as an error to the caller. */
   cancel(): void {
     this.settle(new Error('cancelled'));
   }
@@ -226,8 +201,8 @@ export class DccSender {
     } catch {
       /* already gone */
     }
-    // Done means the receiver has every byte (or closed already), so there is
-    // nothing left to flush either way.
+    // Done means the receiver has every byte or has closed, so nothing is left
+    // to flush.
     try {
       this.socket.destroy();
     } catch {

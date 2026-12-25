@@ -3,14 +3,6 @@
   SPDX-License-Identifier: MPL-2.0
 -->
 
-<!--
-  "Join Channel" modal (#411). A lightweight entry point attached to the + button
-  on each network header: type a channel name and join it directly, or fall
-  through to the full channel-list browser. Network-scoped — the network is
-  implied by the header/button the user opened it from. A future admin overhaul
-  can grow this with instance-suggested channels (see the issue).
--->
-
 <template>
   <AppModal word="join" :title="`join channel — ${networkLabel}`" size="sm" @close="$emit('close')">
     <form class="modal-form" @submit.prevent="onJoin">
@@ -66,10 +58,7 @@ const networkLabel = computed(() => {
   return net?.name || `net:${props.networkId}`;
 });
 
-// Settle the channel prefix (ensureChannelPrefix: bare names get a leading #),
-// then reject anything that isn't a valid target so the Join button stays
-// disabled: channel names can't contain whitespace, and a lone prefix has no
-// name — either would otherwise send a JOIN the server just rejects.
+// Empty for a name with whitespace or a lone prefix, which the server would reject.
 const normalized = computed(() => {
   const raw = channel.value.trim();
   if (!raw || /\s/.test(raw)) return '';
@@ -80,16 +69,10 @@ const normalized = computed(() => {
 function onJoin() {
   const target = normalized.value;
   if (!target) return;
-  // joinOrToast switches to an already-open buffer or sends a JOIN, and warns
-  // if the socket is closed so the click isn't a silent no-op. The modal still
-  // closes either way.
   buffers.joinOrToast(props.networkId, target);
   emit('close');
 }
 
-// Hand off to the full channel-list browser for the same network. Close this
-// modal first; the shared channel-list toggle then renders it (both live off
-// singleton composables, so opening one and closing the other just works).
 function onBrowse() {
   const id = props.networkId;
   emit('close');
@@ -117,8 +100,6 @@ onMounted(() => {
 .chan-input:focus {
   outline: 1px solid var(--accent);
 }
-/* Secondary path — a full-width, quiet button that reads as "or, browse" rather
-   than competing with the primary Join action in the footer. */
 .browse {
   display: flex;
   align-items: center;

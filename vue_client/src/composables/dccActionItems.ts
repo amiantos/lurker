@@ -1,12 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The DCC entries every menu on a person carries (#1085, #1157): the nick
-// menu, a DM's or DCC chat's buffer menu, and the profile's ⋯ menu. One list,
-// so they cannot drift. KVIrc's menu is the model, minus its reverse entries:
-// passive is the server's call when it can't listen (a send goes passive on
-// its own; a chat says to use `/dcc chat -passive`, since few clients take
-// one), not a choice to offer everyone. Turbo (TDCC) is unsupported.
+// The DCC entries shared by every menu on a person (#1085, #1157). No reverse
+// (passive) entries: the server goes passive on its own when it can't listen.
 
 import { FileUpIcon, LockIcon, MessageSquareIcon } from '@lucide/vue';
 
@@ -21,11 +17,8 @@ export interface DccActionOptions {
   before?: () => void;
 }
 
-/** The DCC section of a menu on `nick`: a divider, a "DCC" heading, and the
- *  chat and send entries, each pair gated on the account's grant. Empty when
- *  DCC is off or the account has neither grant, so a caller can spread it in
- *  unconditionally. The section ends where the menu does, or at the caller's
- *  next divider. */
+/** Empty when DCC is off or the account has neither grant, so a caller can
+ *  spread it in unconditionally. */
 export function dccActionItems(
   networkId: number,
   nick: string,
@@ -36,15 +29,14 @@ export function dccActionItems(
   const chat = (secure: boolean) => async (): Promise<void> => {
     try {
       await dcc.openChat(networkId, nick, false, secure);
-      // Only now: a modal that closed itself before a failed request would
-      // leave the toast below as the only trace.
+      // After the request, so a modal stays open when it fails.
       opts.before?.();
-      // As `/dcc chat` does: the `=nick` buffer materializes from the server's
-      // first notice, so activate by target — it may not exist for a tick.
+      // The `=nick` buffer materializes from the server's first notice, so
+      // activate by target.
       useBuffersStore().activate(networkId, `=${nick}`);
     } catch (e: any) {
-      // The server's own refusals arrive as notices in the buffer; this is the
-      // request itself failing, which would otherwise vanish.
+      // Server refusals arrive as notices in the buffer; this is the request
+      // itself failing.
       useToastsStore().push({
         kind: 'info',
         title: `DCC chat with ${nick}`,
@@ -53,16 +45,14 @@ export function dccActionItems(
       });
     }
   };
-  // Not while a chat with them is up: the server would only answer "Already
-  // in a DCC chat", and the `=nick` buffer's own menu is where that shows.
+  // Hidden while a chat with them is live: the server would only answer
+  // "Already in a DCC chat".
   if (dcc.canChat && !useNetworksStore().isDccChatLive(networkId, nick)) {
     items.push(
       { label: 'Chat (DCC)', icon: MessageSquareIcon, onClick: chat(false) },
       { label: 'Secure Chat (DCC)', icon: LockIcon, onClick: chat(true) },
     );
   }
-  // Sending starts from the person (#1085), never the composer: the paperclip
-  // only shares. Opens the DCC window picking a file for them.
   if (dcc.canSend) {
     const send = (secure: boolean) => (): void => {
       opts.before?.();

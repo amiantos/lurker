@@ -4,12 +4,8 @@
 import { timingSafeEqual } from 'crypto';
 import type { NextFunction, Request, Response } from 'express';
 
-// Authenticates the orchestrator (control plane) to a cell's node-control API
-// over a pre-shared secret injected at deploy time as LURKER_NODE_SECRET. This
-// is a SEPARATE trust channel from user sessions and api_tokens — it is never
-// reachable by a tenant, and the routes it guards are mounted only in node
-// edition. (A4 may later support an orchestrator-rotated secret persisted in
-// app_meta under NODE_META.secret; the env value is the source of truth today.)
+// Authenticates the control plane to a cell's node-control API with the
+// pre-shared LURKER_NODE_SECRET. Separate from user sessions and API tokens.
 
 export function getNodeSecret(): string | null {
   const raw = (process.env.LURKER_NODE_SECRET || '').trim();
@@ -19,8 +15,7 @@ export function getNodeSecret(): string | null {
 function secretsMatch(presented: string, expected: string): boolean {
   const a = Buffer.from(presented);
   const b = Buffer.from(expected);
-  // timingSafeEqual throws on a length mismatch; comparing lengths first keeps
-  // a wrong-length guess from crashing the handler and leaks nothing via timing.
+  // timingSafeEqual throws on a length mismatch.
   if (a.length !== b.length) return false;
   return timingSafeEqual(a, b);
 }
@@ -28,8 +23,7 @@ function secretsMatch(presented: string, expected: string): boolean {
 export function requireNodeAuth(req: Request, res: Response, next: NextFunction): void {
   const expected = getNodeSecret();
   if (!expected) {
-    // Fail closed: node edition without a configured secret means the control
-    // surface is unconfigured, not open to the world.
+    // Fail closed: without a secret the API is unconfigured, not open.
     res.status(503).json({ error: 'node control API not configured' });
     return;
   }

@@ -4,20 +4,10 @@
 import db from './index.js';
 import { resolveBuffer } from './bufferResolve.js';
 
-// Custom categories (#1531): named, ordered groups of buffers from any
-// network, shown in the sidebar above the networks. Favorites and Friends are
-// the built-in twins of this (favoriteBuffers.ts) and stay their own table.
-//
-// A buffer has ONE home: `category_buffers` is keyed (user_id, buffer_id), so
-// placing a buffer in a category moves it out of whichever it was in. The
-// other homes (a favorite, a pin) are cleared by the caller in wsHub, as
-// favorite⇔pin already is.
-//
-// Positions order, and need not be dense: every reorder rewrites the whole
-// set it was handed, and an append takes MAX + 1. So a row that cascades away
-// with its buffer or its category leaves a hole nobody has to close.
+// Custom categories (#1531): named, ordered groups of buffers from any network.
+// A buffer is in at most one category; the caller clears its favorite or pin.
+// Positions need not be dense: a reorder rewrites the whole set, an append takes MAX + 1.
 
-/** A buffer in a category, as the categories-changed frame ships it. */
 export interface CategoryEntry {
   networkId: number;
   target: string;
@@ -31,7 +21,6 @@ export interface Category {
   buffers: CategoryEntry[];
 }
 
-/** The longest name a category takes. */
 export const CATEGORY_NAME_MAX = 64;
 
 const listStmt = db.prepare(`
@@ -40,8 +29,7 @@ const listStmt = db.prepare(`
   ORDER BY position ASC, id ASC
 `);
 
-// A row a merge is still draining (merged_into set) is not a buffer the
-// sidebar shows; its membership, if any, rode to the survivor.
+// A row with merged_into set is still draining into its survivor and is not shown.
 const listBuffersStmt = db.prepare(`
   SELECT c.category_id AS categoryId, b.network_id AS networkId, b.target AS target,
          c.buffer_id AS bufferId
@@ -72,9 +60,7 @@ const setCollapsedStmt = db.prepare(
   `UPDATE buffer_categories SET collapsed = ? WHERE user_id = ? AND id = ?`,
 );
 
-// The built-in sections, FRIENDS and FAVORITES, fold too. They are not rows
-// of buffer_categories (they have no name to keep or order to hold), so their
-// fold has a table of its own.
+// The built-in sections are not rows of buffer_categories; their fold has its own table.
 export const SIDEBAR_SECTIONS = ['friends', 'favorites'] as const;
 export type SidebarSection = (typeof SIDEBAR_SECTIONS)[number];
 export type SectionFolds = Record<SidebarSection, { collapsed: boolean }>;
@@ -91,7 +77,6 @@ export function isSidebarSection(value: unknown): value is SidebarSection {
   return SIDEBAR_SECTIONS.includes(value as SidebarSection);
 }
 
-/** Which built-in sections the user has folded; every section is named. */
 export function listSectionFolds(userId: number): SectionFolds {
   const out: SectionFolds = { friends: { collapsed: false }, favorites: { collapsed: false } };
   for (const row of sectionFoldsStmt.all(userId) as Array<{ section: string; collapsed: number }>) {
@@ -134,8 +119,7 @@ const setMemberPositionStmt = db.prepare(
   `UPDATE category_buffers SET position = ? WHERE user_id = ? AND buffer_id = ?`,
 );
 
-/** The user's categories in sidebar order, each with its buffers in order:
- *  the categories-changed frame's payload. */
+/** The categories-changed frame's payload, in sidebar order. */
 export function listCategoriesForUser(userId: number): Category[] {
   const byId = new Map<number, Category>();
   const out: Category[] = [];
@@ -156,8 +140,7 @@ export function listCategoriesForUser(userId: number): Category[] {
   return out;
 }
 
-// A name as stored: trimmed, inner runs of whitespace as one space, cut to
-// the limit without splitting a surrogate pair. Null when nothing is left.
+// The cut never splits a surrogate pair. Null when nothing is left.
 function cleanName(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   let name = raw.replace(/\s+/g, ' ').trim();
@@ -169,8 +152,7 @@ function cleanName(raw: unknown): string | null {
   return name || null;
 }
 
-/** Create a category at the end of the order. Returns its id, or null when
- *  the name is empty or already taken (names are unique without case). */
+/** Null when the name is empty or already taken, ignoring case. */
 export function createCategory(userId: number, rawName: unknown): number | null {
   const name = cleanName(rawName);
   if (!name) return null;
@@ -183,8 +165,8 @@ export function createCategory(userId: number, rawName: unknown): number | null 
   return id;
 }
 
-/** Rename. False when the category isn't the user's, the name is empty, or
- *  another category has it. Changing only its case is a rename. */
+/** False when the category isn't the user's, the name is empty, or another
+ *  category has it. Changing only its case is a rename. */
 export function renameCategory(userId: number, id: number, rawName: unknown): boolean {
   const name = cleanName(rawName);
   if (!name) return false;
@@ -197,13 +179,11 @@ export function renameCategory(userId: number, id: number, rawName: unknown): bo
   return changed;
 }
 
-/** Delete a category. Its buffers go back to their networks: the membership
- *  rows cascade, and a buffer with none is shown under its network. */
+/** The membership rows cascade, so its buffers go back under their networks. */
 export function deleteCategory(userId: number, id: number): boolean {
   return deleteCategoryStmt.run(userId, id).changes > 0;
 }
 
-// Whether `ids` is exactly `current`, each once, in any order.
 function isPermutation(ids: readonly unknown[], current: readonly number[]): ids is number[] {
   if (ids.length !== current.length) return false;
   const want = new Set(current);
@@ -215,9 +195,8 @@ function isPermutation(ids: readonly unknown[], current: readonly number[]): ids
   return true;
 }
 
-/** Rewrite the order of the user's categories. `ids` must be the whole set,
- *  each once: anything else is a client working from a stale list, and false
- *  lets the caller echo the authoritative one. */
+/** `ids` must be the whole set, each once. False means the client's list is
+ *  stale and the caller should echo the authoritative one. */
 export function reorderCategories(userId: number, ids: readonly unknown[]): boolean {
   let done = false;
   db.transaction(() => {
@@ -229,17 +208,13 @@ export function reorderCategories(userId: number, ids: readonly unknown[]): bool
   return done;
 }
 
-/** Fold or unfold a category. False when it isn't the user's. */
 export function setCategoryCollapsed(userId: number, id: number, collapsed: boolean): boolean {
   return setCollapsedStmt.run(collapsed ? 1 : 0, userId, id).changes > 0;
 }
 
 /**
- * Put a buffer in a category, at the end. A buffer already in another moves;
- * one already in this one stays where it is. False, and nothing written, when
- * the category isn't the user's or the target doesn't resolve to an open
- * buffer: a closed one would be a member nobody can see, back in its category
- * unasked when it reopens (favoriteBuffer refuses for the same reason).
+ * Appends; a buffer already in this category keeps its place. A closed buffer
+ * is refused: it would be an invisible member, back in its category when reopened.
  */
 export function setBufferCategory(
   userId: number,
@@ -261,15 +236,13 @@ export function setBufferCategory(
   return placed;
 }
 
-/** Take a buffer out of its category. False when it was in none. */
 export function uncategorizeBuffer(userId: number, networkId: number, target: string): boolean {
   const buffer = resolveBuffer(userId, networkId, target);
   if (!buffer) return false;
   return removeMemberStmt.run(userId, buffer.id).changes > 0;
 }
 
-/** Rewrite the order of one category's buffers. `bufferIds` must be all of
- *  them, each once; see reorderCategories. */
+/** `bufferIds` must be all of the category's buffers, each once. */
 export function reorderCategoryBuffers(
   userId: number,
   categoryId: number,

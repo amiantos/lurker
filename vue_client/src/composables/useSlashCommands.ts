@@ -129,8 +129,6 @@ export interface SlashCommandHost {
   setThemeImportReply(reply: ((msg: string) => void) | null): void;
 }
 
-/** The composer's slash commands: `handleCommand` runs a typed line, and the
- *  rest is what the composer reads back about it. */
 export function useSlashCommands(host: SlashCommandHost) {
   const networks = useNetworksStore();
   const buffers = useBuffersStore();
@@ -159,16 +157,13 @@ export function useSlashCommands(host: SlashCommandHost) {
     asked,
   } = host;
 
-  // The ignore rules visible from this network, in /ignore-listing order: globals
-  // first (scope null), then this network's own (scope = networkId). The index a
-  // user sees in /ignore maps 1:1 to this array, so /unignore <n> resolves the
-  // right rule and its scope.
+  // Globals first (scope null), then the network's own. Indexes match the /ignore
+  // listing, so /unignore <n> resolves the right rule and scope.
   function combinedIgnores(
     networkId: number | null,
   ): { entry: IgnoreEntry; scope: number | null }[] {
     const globals = ignores.global.map((entry) => ({ entry, scope: null as number | null }));
-    // The app-scoped system buffer has no network, so only global rules are
-    // visible there.
+    // The app-scoped system buffer has no network: globals only.
     if (networkId == null) return globals;
     const own = ignores
       .masksFor(networkId)
@@ -176,10 +171,7 @@ export function useSlashCommands(host: SlashCommandHost) {
     return [...globals, ...own];
   }
 
-  // Highlight rules visible from this network, in /highlight-listing order: globals
-  // first (scope null), then this network's own (scope = networkId). Mirrors
-  // combinedIgnores so /unhighlight <n> maps 1:1 to the listed index. Auto-managed
-  // (network-nick) rules are network-scoped, so they appear in the own section.
+  // Same order as combinedIgnores, so /unhighlight <n> matches the listed index.
   function combinedHighlights(
     networkId: number | null,
   ): { entry: HighlightRule; scope: number | null }[] {
@@ -193,10 +185,8 @@ export function useSlashCommands(host: SlashCommandHost) {
     return [...globals, ...own];
   }
 
-  // Drop a synthetic, non-persisted info line into the current buffer so the
-  // user sees the output of client-resolved commands like /commands or argument
-  // validation errors. id-less so pushMessage's replay guard doesn't trip.
-  // networkId null targets the app-scoped system buffer (issue #355).
+  // A local, non-persisted info line. No id, so pushMessage's replay guard does
+  // not trip. networkId null targets the app-scoped system buffer (#355).
   function localInfo(networkId: number | null, target: string, lineText: string): void {
     buffers.pushMessage({
       networkId,
@@ -207,10 +197,8 @@ export function useSlashCommands(host: SlashCommandHost) {
     });
   }
 
-  // `/export` (#1335): ask the server for the logs, say so here, and hand the
-  // zip to the browser when it is built. The build can take minutes on a large
-  // history; it also waits in Settings › Data, which is where a tab that was
-  // reloaded meanwhile finds it.
+  // `/export` (#1335). The build can take minutes; the result also waits in
+  // Settings › Data, where a tab reloaded meanwhile finds it.
   async function exportLogs(
     scope: ExportScope,
     networkId: number | null,
@@ -221,7 +209,6 @@ export function useSlashCommands(host: SlashCommandHost) {
     if (scope === 'all') {
       request = { scope };
     } else if (!networkId) {
-      // The system buffer: no network, and not chat.
       say('export: nothing to export here. /export all takes every network.');
       return;
     } else if (scope === 'network') {
@@ -261,8 +248,7 @@ export function useSlashCommands(host: SlashCommandHost) {
     }
   }
 
-  // "*zzz*  [global]  NICKS  #chan  [except]" — the rule's dimensions, no index.
-  // `global` tags rules that apply on every network (vs. this network's own).
+  // "*zzz*  [global]  NICKS  #chan  [except]"
   function summarizeIgnoreEntry(entry: IgnoreEntry, global = false): string {
     const parts: string[] = [entry.mask ?? '*'];
     if (global) parts.push('[global]');
@@ -277,14 +263,11 @@ export function useSlashCommands(host: SlashCommandHost) {
     return parts.join('  ');
   }
 
-  // One indexed line for the /ignore listing: "  2. *zzz*  [global]  NICKS  #chan".
   function formatIgnoreEntry(entry: IgnoreEntry, idx: number, global = false): string {
     return `  ${idx}. ${summarizeIgnoreEntry(entry, global)}`;
   }
 
-  // "QUACK! | whole word | #chan" — a highlight rule's dimensions, no index. The
-  // subject (mask/pattern) and scope are framed here; the secondary descriptors
-  // come from the shared formatter the settings pane also uses.
+  // "QUACK! | whole word | #chan"
   function summarizeHighlightEntry(entry: HighlightRule, global = false): string {
     const subject = entry.mask ? `${entry.mask} (mask)` : (entry.pattern ?? '*');
     const parts = [subject];
@@ -293,37 +276,22 @@ export function useSlashCommands(host: SlashCommandHost) {
     return joinMeta(parts);
   }
 
-  // One indexed line for the /highlight listing.
   function formatHighlightEntry(entry: HighlightRule, idx: number, global = false): string {
     return `  ${idx}. ${summarizeHighlightEntry(entry, global)}`;
   }
 
   /**
-   * Whether a COMMAND ARGUMENT names a channel — `/part &local`, `/kick &local bob`.
-   *
-   * ⚠ Distinct from the completion sigil tests further up this file, which stay `#`-only on
-   * purpose: those ask "did the user type a `#`" about text being edited, and widening them would
-   * pop a channel picker on any `+` in ordinary prose. This one asks "is this token a channel
-   * name", which is the shared question.
+   * Whether a command argument names a channel. The completion sigil tests stay
+   * `#`-only: widening them would pop a channel picker on any `+` in prose.
    */
   function isChannelArg(t: string | undefined): boolean {
     return isChannelTarget(t);
   }
 
   /**
-   * The same question for commands whose first argument may instead be FREE TEXT — `/part [reason]`,
-   * `/topic [text]`.
-   *
-   * ⚠⚠ These cannot use the plain prefix test, and the reason is the mirror of why widening was
-   * right everywhere else. `#` is effectively never how a sentence starts, so reading a leading `#`
-   * as "this is a channel" is safe; `+` and `!` absolutely are — `/part +brb` would part a channel
-   * named `+brb` instead of leaving the current one with reason "+brb", and `/topic !!! maintenance
-   * !!!` would set the topic of a channel called `!!!`. Both fail silently and do the wrong thing.
-   *
-   * So: `#` always addresses a channel (unambiguous, and the long-standing behaviour), and the
-   * other three prefixes only do so when they name a channel this network actually has open. That
-   * keeps `/part &local` working where `&local` exists, without letting punctuation-led prose
-   * hijack the argument.
+   * For commands whose first argument may be free text (`/part [reason]`,
+   * `/topic [text]`). `#` always addresses a channel; `&`, `+` and `!` only when the
+   * network has that channel open, so `/part +brb` parts here with reason "+brb".
    */
   function isChannelArgAmbiguous(t: string | undefined, networkId: number | null): boolean {
     if (!t) return false;
@@ -332,12 +300,9 @@ export function useSlashCommands(host: SlashCommandHost) {
     return !!buffers.findByTarget(networkId, t);
   }
 
-  // Shared builder for the op/voice/ban-family MODE shortcuts (/op, /voice, /ban,
-  // …). The channel defaults to the current buffer; an explicit #chan may lead
-  // the args (so `/op #other alice` works from anywhere). Each nick/mask consumes
-  // one mode letter, so `/op a b` → `MODE #c +oo a b`, split into as many lines
-  // as the network's MODES allows (3 before its 005 has arrived). Bare nicks
-  // passed to +b/+q are left verbatim — ircds auto-complete them to `nick!*@*`.
+  // The channel defaults to the current buffer; a leading #chan overrides it.
+  // Lines are split by the network's MODES limit (3 before its 005 arrives).
+  // Bare nicks for +b/+q go verbatim: ircds complete them to `nick!*@*`.
   function modeShortcut(
     networkId: number,
     target: string,
@@ -348,8 +313,7 @@ export function useSlashCommands(host: SlashCommandHost) {
     line: string,
   ): boolean {
     let channel = isChannelTarget(target) ? target : null;
-    // A completed nick leaves a space after it, which is not one more nick:
-    // `/op alice ` ops alice, once.
+    // A completed nick leaves a trailing space, which is not another nick.
     let args = rest.filter(Boolean);
     if (isChannelArg(args[0])) {
       channel = args[0];
@@ -373,10 +337,9 @@ export function useSlashCommands(host: SlashCommandHost) {
     return lines.every((l) => sendRaw(networkId, target, l, line));
   }
 
-  // /quiet and /unquiet speak solanum's +q quiet LIST. On InspIRCd and Unreal +q
-  // is the owner rank, so `/quiet bob` would try to make bob an owner — refuse
-  // unless the network lists q among its list modes. Before the network's 005
-  // has arrived there's nothing to check against, so the command goes through.
+  // +q is solanum's quiet list but the owner rank on InspIRCd and Unreal, so
+  // refuse unless q is a list mode. Before the 005 arrives there is nothing to
+  // check, and the command goes through.
   function quietUnavailable(networkId: number, target: string): boolean {
     const spec = networks.states[networkId]?.modeSpec;
     if (!spec || spec.list.includes('q')) return false;
@@ -390,25 +353,9 @@ export function useSlashCommands(host: SlashCommandHost) {
     return Array.from(buf, (b) => b.toString(16).padStart(2, '0')).join('');
   }
 
-  // /react <emoji|:shortcode:|text> — react to the most recent line someone else
-  // said in this buffer (the picker on a line's React action reaches any other).
-  // Only lines the server gave a msgid can be reacted to; an encrypted one can't.
-  // "Most recent" is the last one the list SHOWS, for both commands
-  // (lastShownLine).
-  // /delete [reason] — ask the network to delete the most recent line you said
-  // here (#1013). Nothing happens locally: the network's REDACT blanks the line
-  // when it comes back, and a refusal lands here as an error line. No confirm —
-  // typing the command is the ask; the menu's Delete confirms because a tap is
-  // not.
-  // The last stored line of speech in a buffer that the message list shows and
-  // `want` accepts. "Last" and "shows" are the list's (MessageList renderRows),
-  // not the store's:
-  //   - order is by time (orderByTime): a line fetched after the fact holds a
-  //     newer id than the lines shown under it (#1290);
-  //   - a line above the /clear marker and one an ignore rule hides are in
-  //     the store and not on screen, and a command typed at the screen must
-  //     not land on one.
-  // ⚠ A hard hide added to renderRows belongs here too.
+  // The last line of speech the message list shows, as MessageList renderRows has
+  // it: ordered by time (#1290), skipping lines above the /clear marker or hidden
+  // by an ignore rule. A hard hide added there belongs here.
   function lastShownLine(
     networkId: number,
     target: string,
@@ -425,8 +372,7 @@ export function useSlashCommands(host: SlashCommandHost) {
       if (m.type !== 'message' && m.type !== 'action' && m.type !== 'notice') continue;
       if (!want(m)) continue;
       if (clearedBeforeId > 0 && Number(m.id) <= clearedBeforeId) continue;
-      // BufferMessage carries these as extra fields; the list reads them the
-      // same way (its ChatMessage cast).
+      // BufferMessage carries these as untyped extra fields.
       const row = m as BufferMessage & {
         userhost?: string | null;
         text?: string;
@@ -447,9 +393,8 @@ export function useSlashCommands(host: SlashCommandHost) {
     return undefined;
   }
 
-  // Scrolled back past the ring (#1711), the newest lines aren't held, and the
-  // last one that is would be some old line. Say so; the command itself brings
-  // the newest back (commitInput), so a second go finds the right one.
+  // Scrolled back past the ring (#1711), the newest lines are not held. The
+  // command itself brings them back (commitInput), so a retry finds the right one.
   function newestNotHeld(networkId: number, target: string): boolean {
     if (!buffers.findByTarget(networkId, target)?.pagedAway) return false;
     localInfo(
@@ -502,9 +447,8 @@ export function useSlashCommands(host: SlashCommandHost) {
       return true;
     }
     if (newestNotHeld(networkId, target)) return true;
-    // The last line someone else said — and if THAT one can't take a reaction,
-    // say why rather than quietly reaching back to an older line the user never
-    // meant (an e2e run, a trailing notice, a line with no msgid).
+    // If the last line from someone else cannot take a reaction, say why instead
+    // of reaching back to an older line.
     const parent = lastShownLine(networkId, target, (m) => !m.self);
     if (!parent) {
       localInfo(networkId, target, 'nothing here to react to');
@@ -532,55 +476,33 @@ export function useSlashCommands(host: SlashCommandHost) {
     return sendOrToast({ type: 'react', messageId: Number(parent.id), value, remove: false }, line);
   }
 
-  // Best-effort send for control commands (/join, /raw, /away, ...). Returns
-  // false if the socket isn't open — so the caller can keep the typed text in
-  // the input rather than silently swallowing it.
+  // Returns false if the socket is not open, so the caller can keep the typed
+  // text in the input.
   function sendOrToast(payload: Record<string, unknown>, body: string): boolean {
     const ok = socketSend(payload);
     if (!ok) toastSendFailure('disconnected', body);
     return ok;
   }
 
-  // A raw IRC line, with the buffer it was typed in: the server says an error
-  // that names no channel or nick there, where the user is looking (#816).
+  // issuingTarget is the buffer where the server reports an error that names no
+  // channel or nick (#816).
   function sendRaw(networkId: number, target: string, ircLine: string, typed: string): boolean {
     return sendOrToast({ type: 'raw', networkId, issuingTarget: target, line: ircLine }, typed);
   }
 
-  // ACK-tracked send used by anything that puts a visible message into a
-  // channel/DM (/me, /msg <body>, /jitsi). Same shape as the main submit path:
-  // returns false synchronously if the socket is closed; otherwise kicks off
-  // the await and toasts asynchronously on a non-ok ACK.
-  // How many chat messages slash commands have put on the wire this session.
-  // Read as a before/after pair around handleCommand (see submit) to answer "did
-  // that command actually say something?", which decides whether the scroll rule
-  // treats it as a send or as a command (#628).
-  //
-  // Counted here, at the one seam every message-shaped command goes through,
-  // rather than by re-reading the verb: /me, /slap, /shrug, /jitsi, /talk, /msg
-  // and /query all say something, and a list of them maintained anywhere else is
-  // a list that goes stale the first time somebody adds the eighth. A counter
-  // rather than a flag so the reader owns the whole question — take a reading,
-  // run the command, compare — with no reset for a future call site to forget or
-  // to sequence wrongly against the read.
+  // Chat messages slash commands have put on the wire this session. submit reads
+  // it before and after handleCommand to tell a send from a command for the scroll
+  // rule (#628). A counter, not a flag, so there is no reset to sequence.
   let chatMessagesSent = 0;
 
-  // The ACK of each command that put something on the wire, plus the buffer it
-  // was TYPED IN and the line as typed. One per typed line, unless the line was an
-  // alias (#276) that says several things. submit() picks these up AFTER commitInput.
-  //
-  // ⚠⚠ Handed up rather than restored inside ackedSend, and the ordering is the
-  // reason. submit does `await handleCommand(...)` — one microtask — and only then
-  // calls commitInput to clear the composer. An ACK that resolves inside that
-  // window would be restored and then immediately cleared again. A real socket
-  // can't answer that fast, but "correct because the network is slow" is not an
-  // invariant worth shipping.
+  // The ACK of each command that put something on the wire; more than one only
+  // for an alias (#276). submit() takes these after commitInput: a restore inside
+  // ackedSend could land before commitInput clears the composer.
   interface CommandAck {
     promise: Promise<AckResult>;
     origin: CommandOrigin;
   }
-  // `reply`: the pending reply (#993) the command's line was sent as — a /me —
-  // given back with the text if the send fails.
+  // `reply`: the pending reply (#993) the line was sent as, given back if the send fails.
   interface CommandOrigin {
     networkId: number;
     target: string;
@@ -591,23 +513,20 @@ export function useSlashCommands(host: SlashCommandHost) {
   }
   let pendingCommandAcks: CommandAck[] = [];
 
-  // The alias line being run, while one is: what a failed send hands back is what
-  // was typed (`/greet bob`), not the command it came to (`/me waves at bob`).
+  // The alias line being run: a failed send hands back what was typed
+  // (`/greet bob`), not the command it expanded to.
   let typedAliasLine: string | null = null;
 
-  // Read-and-clear. A function rather than a bare read because TypeScript narrows
-  // the module-level `let` to `[]` at the reset in submit() and doesn't widen it
-  // back across the `await handleCommand(...)` that fills it in.
+  // A function, not a bare read: TypeScript narrows the `let` to `[]` at the reset
+  // in submit() and does not widen it across the await.
   function takeCommandAcks(): CommandAck[] {
     const acks = pendingCommandAcks;
     pendingCommandAcks = [];
     return acks;
   }
 
-  // `origin` is the buffer the command was TYPED IN plus the line as typed, so a
-  // failure can hand the whole thing back — `/notice bob hi`, not the bare `hi`
-  // that `body` carries. Not the payload's target: `/notice bob …` is addressed to
-  // bob but was written in #chan, and #chan is where the text belongs.
+  // `origin` is the buffer the command was typed in plus the line as typed, not
+  // the payload's target, so a failure can hand the whole line back.
   function ackedSend(
     payload: Record<string, unknown>,
     body: string,
@@ -618,8 +537,7 @@ export function useSlashCommands(host: SlashCommandHost) {
       toastSendFailure('disconnected', body);
       return false;
     }
-    // 'notice' is deliberately not counted: it's addressed to someone else and
-    // puts nothing in the buffer the command was run from.
+    // 'notice' is not counted: it puts nothing in the buffer the command was run from.
     if (payload.type === 'send' || payload.type === 'action') chatMessagesSent += 1;
     const settled = pending.then((result) => {
       if (!result.ok) toastSendFailure(result.error ?? 'unknown', body);
@@ -634,17 +552,8 @@ export function useSlashCommands(host: SlashCommandHost) {
     return true;
   }
 
-  // /ignore and /unignore operate on the per-user ignore list (global by default;
-  // `-network` scopes to the active network), so they're network-agnostic and run
-  // from the system buffer too — networkId is null there.
-  // /relay (#277) — mark, unmark, or list relay/bridge bots on this network. The
-  // store writes go over WS and echo back through `relay-bot-updated`, so the
-  // confirmation here is optimistic-but-authoritative just like /ignore.
-  // /category (#1531): make, rename, delete and order custom categories, and
-  // file buffers in them. Every change goes over WS and comes back as
-  // `categories-changed`, so what is said here is said on the strength of the
-  // store as it stands: a name already taken or not found is caught before
-  // anything is sent. Returns false when nothing went out, so the line stays.
+  // /category (#1531). Checked against the store before anything is sent.
+  // Returns false when nothing went out, so the line stays.
   function runCategory(argLine: string, networkId: number | null, target: string): boolean {
     const cmd = parseCategoryCommand(argLine);
     const reply = (msg: string) => localInfo(networkId, target, msg);
@@ -655,8 +564,7 @@ export function useSlashCommands(host: SlashCommandHost) {
     };
     const named = (name: string) => categories.byName(name);
     const missing = (name: string) => fail(`no category named "${name}". /category list`);
-    // The buffer a subcommand acts on: the one named, on this network, or the
-    // one the command was typed in. A string is why there isn't one.
+    // A string return is the reason there is no buffer.
     const bufferFor = (name: string | null): { networkId: number; target: string } | string => {
       if (networkId == null) return 'run this from a buffer on the network, not here.';
       if (name == null) {
@@ -795,13 +703,7 @@ export function useSlashCommands(host: SlashCommandHost) {
     return true;
   }
 
-  // /dcc (#270) — the slash-command surface over the DCC download manager. `list`
-  // opens the DCC window and echoes the current transfers into the buffer
-  // (slash-command-first: the GUI is a view over the same core); accept/reject/
-  // cancel act on one transfer by id and report the resulting state. User-wide, so
-  // networkId may be null (running from the system buffer). The store writes go
-  // over REST and the authoritative row echoes back through both the response and
-  // the live `dcc-transfer` frame, so the output here is settled, not optimistic.
+  // /dcc (#270). User-wide, so networkId is null from the system buffer.
   async function runDcc(argLine: string, networkId: number | null, target: string): Promise<void> {
     const cmd = parseDccCommand(argLine);
     if (cmd.kind === 'error') {
@@ -842,14 +744,12 @@ export function useSlashCommands(host: SlashCommandHost) {
       }
       return;
     }
-    // Send rides a network's connection, like chat below (#1086).
     if (cmd.kind === 'send') {
       if (networkId == null) {
         localInfo(networkId, target, '/dcc send: run this from a network buffer');
         return;
       }
-      // Without -passive, the server still makes it passive when it can't listen
-      // (#1154).
+      // Without -passive, the server still goes passive when it can't listen (#1154).
       const { passive, secure } = cmd;
       if (cmd.file === null) {
         dcc.openToSend({ networkId, nick: cmd.nick, passive, secure });
@@ -873,9 +773,7 @@ export function useSlashCommands(host: SlashCommandHost) {
       }
       return;
     }
-    // ⚠ chat verbs ride a specific network's connection, so they cannot run from
-    // the network-agnostic system buffer the way the transfer verbs can. Refuse
-    // with a hint rather than POSTing a null networkId.
+    // Chat verbs ride a network's connection, so they cannot run from the system buffer.
     if (cmd.kind === 'chat' || cmd.kind === 'chatClose') {
       if (networkId == null) {
         localInfo(
@@ -888,8 +786,7 @@ export function useSlashCommands(host: SlashCommandHost) {
       if (cmd.kind === 'chat') {
         try {
           await dcc.openChat(networkId, cmd.nick, cmd.passive, cmd.secure);
-          // The `=nick` buffer materializes from the server's first notice, so
-          // activate by target — it may not exist locally for another tick.
+          // The `=nick` buffer may not exist locally until the server's first notice.
           buffers.activate(networkId, `=${cmd.nick}`);
         } catch (e: any) {
           localInfo(networkId, target, `/dcc chat: ${e?.message || 'failed'}`);
@@ -947,8 +844,8 @@ export function useSlashCommands(host: SlashCommandHost) {
       }
       return;
     }
-    // A queued pack that ended without its file, asked for again at the front
-    // of its bot's queue (#1085) — what Retry does in the DCC window.
+    // Asks again for a queued pack that ended without its file, at the front of
+    // its bot's queue (#1085).
     if (cmd.kind === 'retry') {
       try {
         const t = await dcc.retry(cmd.id);
@@ -962,8 +859,7 @@ export function useSlashCommands(host: SlashCommandHost) {
       }
       return;
     }
-    // accept / reject / cancel — the parser guarantees a numeric id here. They all
-    // route through the store's shared act() path.
+    // accept / reject / cancel: the parser guarantees a numeric id.
     const verb = cmd.kind;
     try {
       const t = await dcc.act(cmd.id, verb);
@@ -977,10 +873,8 @@ export function useSlashCommands(host: SlashCommandHost) {
     }
   }
 
-  // /xdcc (#1085) — the XDCC queue, in EasyXdcc's verbs (lib/commands/xdcc.ts).
-  // Adding and removing ride the network's connection, which runs the queue;
-  // the bot's DM gets the stored lines saying what happened, so the reply here
-  // is a short receipt.
+  // /xdcc (#1085), in EasyXdcc's verbs. The bot's DM gets the stored lines saying
+  // what happened, so the reply here is a short receipt.
   async function runXdcc(argLine: string, networkId: number | null, target: string): Promise<void> {
     const cmd = parseXdccCommand(argLine);
     const say = (text: string) => localInfo(networkId, target, text);
@@ -1034,8 +928,7 @@ export function useSlashCommands(host: SlashCommandHost) {
     }
   }
 
-  // A bot's queue as /xdcc queue prints it: the bot, then its packs in order,
-  // the one out first.
+  // Per bot, its packs in queue order, the one in flight first.
   function xdccQueueLines(rows: DccTransfer[]): string[] {
     const byBot: DccTransfer[][] = [];
     for (const t of rows) {
@@ -1066,15 +959,13 @@ export function useSlashCommands(host: SlashCommandHost) {
     return lines;
   }
 
-  // One row for the /dcc list output: "#3  movie.mkv  receiving  alice  42%".
+  // "#3  movie.mkv  receiving  alice  42%"
   function dccListRow(t: DccTransfer): string[] {
     const pct = t.advertised_size > 0 ? `${percentReceived(t)}%` : '';
     const peer = t.direction === 'send' ? `to ${t.peer_nick}` : `from ${t.peer_nick}`;
     return [`#${t.id}`, t.filename, t.state, peer, pct];
   }
 
-  // A kept file (#1133): its id (what /dcc send takes), name, size, and who sent
-  // it, if anyone did.
   function dccFileRow(f: DccFile): string[] {
     return [
       `#${f.id}`,
@@ -1085,9 +976,8 @@ export function useSlashCommands(host: SlashCommandHost) {
   }
 
   function runSheep(argLine: string, networkId: number | null, target: string): void {
-    // The undocumented /sheep (a port of the 1995 eSheep screen mate). The
-    // flock is a synced setting (stores/sheep.ts), so every verb that changes
-    // it is a settings write: fire it off and report when it lands, like /theme.
+    // Undocumented. The flock is a synced setting (stores/sheep.ts), so each
+    // change is a settings write, reported when it lands.
     const cmd = parseSheepCommand(argLine);
     const reply = (msg: string) => localInfo(networkId, target, msg);
     const sheep = useSheepStore();
@@ -1168,13 +1058,6 @@ export function useSlashCommands(host: SlashCommandHost) {
     }
   }
 
-  // /theme — theme presets over the themes store (slash-command-first; the
-  // Themes section in Settings > Appearance is a GUI over the same operations).
-  // User-wide like /set, so it runs from anywhere including the system buffer.
-  // REST-backed + async → fire-and-forget from handleCommand, reports when
-  // settled.
-  // /avatars (#607): list the tile sets, point at one, or delete an upload.
-  // Names match case-insensitively; a bundled id works as a name too.
   async function runAvatars(
     argLine: string,
     networkId: number | null,
@@ -1230,10 +1113,8 @@ export function useSlashCommands(host: SlashCommandHost) {
     if (cmd.kind === 'error') return reply(`/theme: ${cmd.message}`);
     const themes = useThemesStore();
     // foldThemeName, not toLowerCase(): the server's uniqueness domain is SQLite
-    // NOCASE (ASCII-only), and a wider Unicode fold here would silently take the
-    // destructive overwrite branch in `save` for a name the server considers new.
-    // Built-in ids double as aliases (`/theme apply dark`) — 'dark'/'light' are
-    // reserved names, so the shorthand can never collide with a saved theme.
+    // NOCASE (ASCII-only), so a wider fold would overwrite a name the server considers new.
+    // Built-in ids double as aliases; 'dark'/'light' are reserved names.
     const findByName = (name: string): ThemePreset | null =>
       themes.all.find(
         (t) =>
@@ -1290,8 +1171,7 @@ export function useSlashCommands(host: SlashCommandHost) {
         if (!t) return reply(`/theme: no theme named "${cmd.name}" — /theme lists them`);
         if (t.builtin) return reply(`/theme: ${t.name} is built-in and can't be deleted`);
         const wasActive = t.id === themes.activeThemeId;
-        // The dangling pointer resets to ITS default — per-slot, so a system-mode
-        // device in light scheme reverts to the light built-in, not the dark one.
+        // The dangling pointer resets to its own slot's default.
         const revertsTo = themes.byId(
           themes.activePointerKey === 'look.theme.light' ? 'light' : 'dark',
         )!.name;
@@ -1353,8 +1233,6 @@ export function useSlashCommands(host: SlashCommandHost) {
       localInfo(networkId, target, `/ignore: ${parsed.error}`);
       return true;
     }
-    // Default scope is global (null); -network scopes to the current network,
-    // which the system buffer doesn't have.
     if (parsed.scopeNetwork && networkId == null) {
       localInfo(
         networkId,
@@ -1388,8 +1266,6 @@ export function useSlashCommands(host: SlashCommandHost) {
       );
       return true;
     }
-    // Remove-by-mask matches the stored mask exactly (case-insensitive) across the
-    // visible scope. Count local matches so we confirm or report nothing-removed.
     const matches = list.filter(
       ({ entry }) => (entry.mask ?? '').toLowerCase() === arg.toLowerCase(),
     );
@@ -1406,11 +1282,6 @@ export function useSlashCommands(host: SlashCommandHost) {
     return true;
   }
 
-  // /highlight and /unhighlight manage the per-user highlight rules (global by
-  // default; `-network` scopes to the active network), the same list the settings
-  // pane edits. Network-agnostic, so they run from the system buffer too. CRUD is
-  // REST-backed (async); the server fans `highlight-rules-changed` to keep other
-  // sessions in sync.
   function runHighlight(argLine: string, networkId: number | null, target: string): boolean {
     const args = argLine.trim();
     if (!args) {
@@ -1487,8 +1358,7 @@ export function useSlashCommands(host: SlashCommandHost) {
         .catch((e: any) => localInfo(networkId, target, `/unhighlight: ${e?.message || 'failed'}`));
       return true;
     }
-    // Remove by keyword/mask text (case-insensitive, exact match of pattern OR
-    // mask — check both, since a rule can carry both and `??` would hide the mask).
+    // Pattern and mask are checked separately: a rule can carry both.
     const lc = arg.toLowerCase();
     const matches = list.filter(
       ({ entry }) =>
@@ -1515,8 +1385,6 @@ export function useSlashCommands(host: SlashCommandHost) {
     return true;
   }
 
-  // /alias and /unalias (#276) manage the per-user alias list, the same one the
-  // Settings pane edits. Network-agnostic, so they run from the system buffer.
   function runAlias(
     argLine: string,
     networkId: number | null,
@@ -1562,9 +1430,6 @@ export function useSlashCommands(host: SlashCommandHost) {
     return true;
   }
 
-  // Resolve a /network ref to a configured network. Prefer a case-insensitive
-  // name match (folds inconsistent server casing like the rest of the app), then
-  // fall back to a numeric id so `/network connect 3` works too.
   function resolveNetwork(nameOrId: string): Network | null {
     const lower = nameOrId.toLowerCase();
     const byName = networks.networks.find((n) => n.name.toLowerCase() === lower);
@@ -1573,7 +1438,6 @@ export function useSlashCommands(host: SlashCommandHost) {
     return Number.isInteger(id) ? networks.networkById(id) : null;
   }
 
-  // Render the configured networks as an aligned table into the system buffer.
   function listNetworks(networkId: number | null, target: string): void {
     const list = networks.networks;
     if (!list.length) {
@@ -1597,10 +1461,7 @@ export function useSlashCommands(host: SlashCommandHost) {
     for (const line of formatColumns(rows)) localInfo(networkId, target, line);
   }
 
-  // Move a network to a 1-based position by rebuilding the full id order and
-  // handing it to reorder() — the same store action the drag-to-reorder UI uses.
-  // Returns the effective (clamped) 1-based position so the caller reports where
-  // it actually landed, not the requested slot.
+  // Returns the clamped 1-based position where the network landed.
   async function moveNetwork(net: Network, position: number): Promise<number> {
     const ids = networks.networks.map((n) => n.id).filter((id) => id !== net.id);
     const index = Math.min(position - 1, ids.length);
@@ -1609,11 +1470,6 @@ export function useSlashCommands(host: SlashCommandHost) {
     return index + 1;
   }
 
-  // /network — manage IRC networks from the input bar, driving the same store as
-  // the sidebar (#356, slash-command-first per #353). It's
-  // network-agnostic (runs from the system buffer); output lands in the buffer the
-  // command came from. Store writes are async, so — like ackedSend — we kick them
-  // off and report success/failure via localInfo when they settle.
   async function runNetwork(
     argLine: string,
     networkId: number | null,
@@ -1629,10 +1485,9 @@ export function useSlashCommands(host: SlashCommandHost) {
       try {
         const net = await networks.create({ ...cmd.input, name: cmd.name } as Partial<Network>);
         const tls = cmd.input.tls ? ' (tls)' : '';
-        // create() is an explicit "save & connect" server-side, so it dials now.
+        // create() also connects, server-side.
         reply(`added ${net.name} — ${cmd.input.host}:${cmd.input.port}${tls}, connecting…`);
-        // Minted before that dial, so it is already on the wire — print it here
-        // rather than making the user go and ask for it.
+        // The certificate is minted before that dial, so it is already on the wire.
         const minted = (net as Record<string, unknown>).client_cert as ClientCertInfo | null;
         if (minted && !('unusable' in minted)) {
           reply('client certificate:');
@@ -1645,8 +1500,6 @@ export function useSlashCommands(host: SlashCommandHost) {
       return;
     }
 
-    // Everything else acts on an existing network — resolve it up front so a typo
-    // gives a clean "no network matching" instead of a raw 404.
     const net = resolveNetwork(cmd.ref);
     if (!net) return reply(`/network: no network matching "${cmd.ref}"`);
 
@@ -1669,10 +1522,8 @@ export function useSlashCommands(host: SlashCommandHost) {
           return reply(`moved ${net.name} to position ${landed}`);
         }
         case 'cert':
-          // `return await`, not `return`: a promise returned out of a try block
-          // settles after the block has exited, so its rejection would skip the
-          // catch below — and the sole caller is `void runNetwork(...)`, so the
-          // user would get no output at all when the server said no.
+          // `return await`: a bare returned promise settles after the try block exits
+          // and its rejection would skip the catch below.
           return await runNetworkCert(cmd.action, net, reply);
       }
     } catch (err) {
@@ -1680,9 +1531,6 @@ export function useSlashCommands(host: SlashCommandHost) {
     }
   }
 
-  // CertFP (#459). The fingerprint is the whole point of the command: it is what
-  // the user pastes into `/msg NickServ CERT ADD`, and it only exists once the
-  // pair has been written.
   async function runNetworkCert(
     action: 'show' | 'generate' | 'remove',
     net: Network,
@@ -1696,9 +1544,8 @@ export function useSlashCommands(host: SlashCommandHost) {
       const cert = await networks.attachCertificate(net.id, { mode: 'generate' });
       reply(`new client certificate for ${net.name}`);
       printFingerprints(cert, reply);
-      // No fingerprint on the command: services take it from the connection
-      // itself, which is the one form that works on every network regardless of
-      // which digest it wants.
+      // No fingerprint argument: services read it from the connection, which
+      // works whichever digest the network wants.
       return reply('reconnect, then: /msg NickServ CERT ADD');
     }
     const stored = (net as Record<string, unknown>).client_cert as
@@ -1717,24 +1564,17 @@ export function useSlashCommands(host: SlashCommandHost) {
     printFingerprints(stored, reply);
   }
 
-  // All three digests, because which one a network accepts is its own business —
-  // Libera takes SHA-512 only, ergo and most Atheme networks SHA-256, older
-  // ratbox-family ones SHA-1 — and none is derivable from another.
+  // Networks differ in the digest they accept: Libera SHA-512 only, ergo and
+  // most Atheme SHA-256, older ratbox-family SHA-1.
   function printFingerprints(cert: ClientCertDigest, reply: (msg: string) => void): void {
     reply(`  sha512 ${cert.sha512}`);
     reply(`  sha256 ${cert.sha256}`);
     reply(`  sha1   ${cert.sha1}`);
   }
 
-  // Whether a registry option is exposed to /set, /get, and the listing — the
-  // same surface the Settings UI shows. An option qualifies only if it lives under
-  // a real sidebar category (this excludes internal keys whose category is
-  // intentionally absent from CATEGORIES, e.g. system.timezone, which the client
-  // auto-syncs) AND is visible in this edition (selfHostedOnly knobs are hidden in
-  // the hosted build). Category *kind* is irrelevant: bespoke panes like
-  // Notifications still own registry-backed keys, which belong in the surface.
-  // The category a setting is listed under: its own, or for a key a bespoke
-  // section draws (the message layout, the avatars), the pane that section is in.
+  // settingExposed drops keys whose category is absent from CATEGORIES (e.g. the
+  // auto-synced system.timezone). A key drawn by a bespoke section is listed under
+  // that section's pane.
   function commandCategory(opt: SettingOption): string {
     return COMMAND_CATEGORY_HOME[opt.category] ?? opt.category;
   }
@@ -1742,9 +1582,7 @@ export function useSlashCommands(host: SlashCommandHost) {
   function settingExposed(opt: SettingOption): boolean {
     return (
       CATEGORIES.some((c) => c.id === commandCategory(opt)) &&
-      // ⚠ Same visibility rule as the settings pane, deliberately. `/set` is a first-class way to
-      // operate every setting, so a key hidden in one surface and offered in the other is a
-      // half-hidden feature — and `requiresFeature` keys have no server behind them at all.
+      // Same visibility rule as the settings pane; `requiresFeature` keys have no server behind them.
       optionVisible(opt, {
         isNode: config.isNode,
         features: config.features,
@@ -1757,9 +1595,8 @@ export function useSlashCommands(host: SlashCommandHost) {
     return opt && settingExposed(opt) ? opt : null;
   }
 
-  // /set with no value lists every exposed registry key + current value, grouped
-  // by Settings category. Passkeys, push subscriptions, and drag-to-reorder stay
-  // GUI-only by design (#357) — they aren't registry-driven, so they don't appear.
+  // Passkeys, push subscriptions and drag-to-reorder are not registry-driven
+  // and stay GUI-only (#357).
   function listSettings(networkId: number | null, target: string): void {
     localInfo(networkId, target, 'settings — /set <key> <value> to change, /get <key> to read:');
     for (const cat of CATEGORIES) {
@@ -1774,8 +1611,6 @@ export function useSlashCommands(host: SlashCommandHost) {
     }
   }
 
-  // /set <key> <value> — coerce to the typed value and write through the same
-  // store the Settings panes use. /set alone (or `?`) lists keys (#357).
   function runSet(argLine: string, networkId: number | null, target: string): void {
     const reply = (msg: string) => localInfo(networkId, target, msg);
     const args = splitSetArgs(argLine);
@@ -1783,8 +1618,7 @@ export function useSlashCommands(host: SlashCommandHost) {
     const opt = lookupSetting(args.key);
     if (!opt) return reply(`/set: unknown setting "${args.key}" — /set lists available keys`);
     if (args.kind === 'keyonly') {
-      // A text key's empty value is only reachable as `""` — a bare `/set key `
-      // trims down to exactly this branch — so say so where the user is stuck.
+      // A bare `/set key ` trims down to this branch, so a text key's empty value needs `""`.
       const empty = opt.type === 'string' || opt.type === 'string-list' ? '; "" to empty it' : '';
       return reply(`usage: /set ${opt.key} <value>  (or /get ${opt.key} to read it${empty})`);
     }
@@ -1798,30 +1632,24 @@ export function useSlashCommands(host: SlashCommandHost) {
       );
   }
 
-  // /get <key> — read a setting into the buffer, noting the default when changed.
   function runGet(argLine: string, networkId: number | null, target: string): void {
     const reply = (msg: string) => localInfo(networkId, target, msg);
     const parts = argLine.trim().split(/\s+/).filter(Boolean);
     if (!parts.length) return reply('usage: /get <key>  (/set lists available keys)');
-    // Reject extra tokens (parity with /network) so a missing-quote typo doesn't
-    // silently read just the first word.
     if (parts.length > 1) return reply('usage: /get <key>  (one key at a time)');
     const opt = lookupSetting(parts[0]);
     if (!opt) return reply(`/get: unknown setting "${parts[0]}" — /set lists available keys`);
     reply(`${opt.key} = ${formatSettingValue(opt, settings.effective(opt.key))}`);
     if (settings.isModified(opt.key)) {
-      // Baseline, not opt.default: a themed key under a non-default theme resets
-      // to the THEME's value, and this line advertises what reset restores.
+      // baseline, not opt.default: a themed key resets to the theme's value.
       reply(`  default: ${formatSettingValue(opt, settings.baseline(opt.key))}`);
     }
   }
 
-  // Where an alias (#276) is being run, for `$channel`, `$nick` and `$network`.
   function aliasContext(networkId: number | null, target: string): AliasContext {
     if (networkId == null) return { channel: '', nick: '', network: '' };
     return {
-      // A `:server:` buffer is no place to send to; a channel, a nick and a
-      // `=nick` DCC chat all are.
+      // A `:server:` buffer is not a send target; a `=nick` DCC chat is.
       channel: target.startsWith(':') ? '' : target,
       nick: networks.states[networkId]?.nick || '',
       network: networks.networks.find((n) => n.id === networkId)?.name ?? '',
@@ -1830,9 +1658,8 @@ export function useSlashCommands(host: SlashCommandHost) {
 
   function cmdCommands(networkId: number | null, target: string): boolean {
     for (const commandLine of helpLines()) localInfo(networkId, target, commandLine);
-    // The input bar's "try /commands" has done its job (#1494). Best-effort:
-    // a failed write leaves the hint up until the next run. Not held for the
-    // settings to load: writing it twice is harmless, missing it is not.
+    // Clears the input bar's "try /commands" hint (#1494). Best-effort, and not
+    // held for settings to load: a double write is harmless.
     if (settings.effective(COMMANDS_SEEN_SETTING) !== true) {
       settings.setValue(COMMANDS_SEEN_SETTING, true).catch(() => {});
     }
@@ -1846,9 +1673,9 @@ export function useSlashCommands(host: SlashCommandHost) {
     argLine: string,
     verb: 'away' | 'back',
   ): boolean {
-    // The network it's typed on, which the server widens to every network for
-    // -all or the away.all_networks setting (#994). From the system buffer
-    // there's no network, so it's every network. Empty message → clear away.
+    // Applies to this network; the server widens it to every network for -all or
+    // away.all_networks (#994). No network (system buffer) means every network.
+    // An empty message clears away.
     const { all, rest } = parseAwayFlag(argLine);
     if (all === false && networkId == null) {
       localInfo(
@@ -1878,8 +1705,7 @@ export function useSlashCommands(host: SlashCommandHost) {
   ): boolean {
     // FiSH (#1607). The server holds the keys and answers in this buffer.
     const here = networkId ? buffers.byKey(bufferKey(networkId, target)) : null;
-    // History keeps the command without its key, whatever was typed to get
-    // here (an alias, a key with spaces that is about to be refused).
+    // History never keeps the key, even for an alias or a key about to be refused.
     if (verb === 'setkey') host.setHistoryKeeps(withoutFishKey(`/setkey ${argLine}`));
     const parsed = parseFishCommand(
       verb,
@@ -1904,8 +1730,8 @@ export function useSlashCommands(host: SlashCommandHost) {
   }
 
   function cmdMe(line: string, networkId: number, target: string, argLine: string): boolean {
-    // A /me can be the reply (#993) — any other command leaves it pending, and
-    // so does an empty /me, which the server refuses without sending anything.
+    // A /me can carry the reply (#993). An empty one leaves it pending: the
+    // server refuses it without sending anything.
     const taken = argLine.trim() ? takeReply() : null;
     const sent = ackedSend(
       {
@@ -1923,8 +1749,7 @@ export function useSlashCommands(host: SlashCommandHost) {
   }
 
   function cmdCtcp(line: string, networkId: number, target: string, rest: string[]): boolean {
-    // /ctcp <nick> <type> [args] — send a CTCP query (#263). The cell frames
-    // and sends it, echoes locally, and routes the reply back to this buffer.
+    // The cell echoes it and routes the reply back to this buffer (#263).
     const who = rest[0];
     const type = rest[1];
     if (!who || !type) {
@@ -1946,10 +1771,8 @@ export function useSlashCommands(host: SlashCommandHost) {
   }
 
   function cmdPing(line: string, networkId: number, target: string, rest: string[]): boolean {
-    // /ping [nick] — CTCP PING for round-trip latency (#263). Defaults to the
-    // current DM's peer when no nick is given — never a channel, so /ping in an
-    // `&local` channel doesn't ping the whole channel, and never a `=nick` DCC
-    // chat's buffer name, which isn't a nick (see bufferPeer).
+    // Defaults to the DM's peer (#263). Never a channel, which would ping everyone
+    // in it, nor a `=nick` DCC chat buffer name, which is not a nick.
     const who = rest[0] || bufferPeer(target);
     if (!who) {
       localInfo(networkId, target, 'usage: /ping <nick> (a nick is only optional inside a DM)');
@@ -1999,10 +1822,8 @@ export function useSlashCommands(host: SlashCommandHost) {
     cmd: string,
     argLine: string,
   ): boolean {
-    // /ns and /cs are the near-universal shortcuts for messaging NickServ
-    // and ChanServ. Route as a raw PRIVMSG rather than a `send` so the body
-    // (often `identify <password>`) is never echoed into a buffer and no
-    // service DM buffer is forced open.
+    // A raw PRIVMSG, not a `send`: the body (often `identify <password>`) is
+    // never echoed into a buffer and no service DM buffer opens.
     const service = cmd.toLowerCase() === 'ns' ? 'NickServ' : 'ChanServ';
     if (!argLine) {
       localInfo(networkId, target, `usage: /${cmd.toLowerCase()} <text> — message ${service}`);
@@ -2014,12 +1835,9 @@ export function useSlashCommands(host: SlashCommandHost) {
   function cmdJoin(line: string, networkId: number, rest: string[]): boolean {
     if (rest[0]) {
       const ch = ensureChannelPrefix(rest[0]);
-      // A channel key is a single whitespace-free token — take just the next
-      // arg, not the rest joined (which would fold trailing words into an
-      // invalid, space-bearing key).
+      // A channel key is one whitespace-free token, so only the next arg.
       const key = rest[1] || undefined;
-      // Switch to the channel if we're already in it; otherwise join. Returns
-      // false only when a JOIN had to be sent but the socket was closed.
+      // False only when a JOIN had to be sent and the socket was closed.
       if (buffers.joinOrActivate(networkId, ch, key)) return true;
       toastSendFailure('disconnected', line);
       return false;
@@ -2035,15 +1853,8 @@ export function useSlashCommands(host: SlashCommandHost) {
     rest: string[],
     argLine: string,
   ): boolean {
-    // /part leaves the channel but KEEPS the buffer so the user can scroll
-    // history and rejoin later. The buffer just renders dimmed in the
-    // sidebar. Use /close to actually drop a buffer.
-    //
-    // /part [reason]        — leave the CURRENT channel with that reason
-    // /part <#chan> [reason] — leave a named channel (same shape as /kick,
-    // /topic). Reading the first word as a channel unconditionally meant
-    // `/part heading out` tried to part a channel named "heading" and
-    // silently stayed put; a leading # now distinguishes the two.
+    // /part keeps the buffer; /close drops it. A first word that is not a
+    // channel is the reason, as in `/part heading out`.
     let channel;
     let reason;
     if (isChannelArgAmbiguous(rest[0], networkId)) {
@@ -2065,10 +1876,7 @@ export function useSlashCommands(host: SlashCommandHost) {
   }
 
   function cmdClear(line: string, networkId: number, target: string, argLine: string): boolean {
-    // /clear            — hide everything currently in the buffer up to now;
-    //                     a "cleared at …" divider and an undo affordance
-    //                     replace the hidden region.
-    // /clear off|undo   — drop the marker so hidden messages reappear.
+    // Hides the buffer up to now behind a divider; off|undo drops the marker.
     const arg = argLine.trim().toLowerCase();
     if (arg === 'off' || arg === 'undo') {
       return sendOrToast({ type: 'unclear-buffer', networkId, target }, line);
@@ -2077,8 +1885,7 @@ export function useSlashCommands(host: SlashCommandHost) {
   }
 
   function cmdMerge(networkId: number, target: string, argLine: string): boolean {
-    // /merge [nick|#chan] — fold another buffer's history into this one
-    // (#1007). Never done from here: it opens the form, which is the confirm.
+    // Opens the form, which is the confirm; nothing merges from here (#1007).
     const buf = networkId ? buffers.byKey(bufferKey(networkId, target)) : null;
     useMergeBuffersStore().openPrompt({
       networkId,
@@ -2089,9 +1896,6 @@ export function useSlashCommands(host: SlashCommandHost) {
   }
 
   function cmdExport(networkId: number, target: string, argLine: string): boolean {
-    // /export           — this buffer's logs as text (#1335)
-    // /export network   — every buffer on this network
-    // /export all       — every network
     const scope = parseExportScope(argLine);
     if (!scope) {
       localInfo(networkId, target, 'usage: /export [network|all]');
@@ -2102,19 +1906,13 @@ export function useSlashCommands(host: SlashCommandHost) {
   }
 
   function cmdRetention(line: string, networkId: number, target: string, argLine: string): boolean {
-    // /retention           — what's kept in THIS buffer, and why
-    // /retention <lines>   — cap this buffer (0 or >= 1000; deletion is permanent)
-    // /retention off       — unlimited here (still under any server ceiling)
-    // /retention default   — drop the override, inherit Settings → Data
-    // Server/system pseudo-buffers don't hold prunable history (the server
-    // verb refuses them SILENTLY, like every malformed verb) — say so here
-    // instead of letting a set look like it worked.
+    // Server and system pseudo-buffers hold no prunable history, and the server
+    // verb refuses them silently.
     if (!networkId || target.startsWith(':server:') || target === SYSTEM_KEY) {
       localInfo(networkId, target, 'retention: not available in this buffer');
       return true;
     }
-    // The registry's own bounds — the same numbers the server validates
-    // with, so this guard can't drift from what the verb accepts.
+    // The registry's bounds, the same ones the server validates with.
     const linesOpt = getOption('data.retention.lines');
     const floor = linesOpt?.type === 'int' ? (linesOpt.minNonzero ?? 0) : 1000;
     const maxLines = (linesOpt?.type === 'int' ? linesOpt.max : undefined) ?? 10_000_000;
@@ -2178,7 +1976,7 @@ export function useSlashCommands(host: SlashCommandHost) {
   }
 
   // Metadata set on somebody else (#1449): kept by Lurker, never sent to the
-  // network. The server echoes a save to every session.
+  // network.
   function cmdNickmeta(networkId: number, target: string, argLine: string): boolean {
     if (networkId == null) {
       localInfo(networkId, target, "/nickmeta: there's no network here.");
@@ -2216,10 +2014,9 @@ export function useSlashCommands(host: SlashCommandHost) {
     return true;
   }
 
-  // IRCv3 metadata (#607): our own keys. The reply (a 761, or a FAIL) is
-  // echoed by the server where a /command's reply goes. A change is saved
-  // per network (#1189): by the server as it goes out, or here by REST when
-  // the network isn't connected, to be set at the next connect.
+  // IRCv3 metadata (#607) on own keys. A change is saved per network (#1189):
+  // by the server as it goes out, or by REST when the network isn't connected,
+  // to be set at the next connect.
   function cmdMetadata(
     line: string,
     networkId: number,
@@ -2250,7 +2047,7 @@ export function useSlashCommands(host: SlashCommandHost) {
       return true;
     }
     const netState = networks.states[networkId];
-    // A write only: reading someone's metadata needs no room for our own keys.
+    // Only a write needs room for own keys.
     const refusal = parsed.write ? ownMetadataRefusal(netState) : null;
     if (refusal) {
       localInfo(networkId, target, `/${verb}: ${refusal}.`);
@@ -2260,9 +2057,8 @@ export function useSlashCommands(host: SlashCommandHost) {
   }
 
   function cmdFlushq(line: string, networkId: number, target: string): boolean {
-    // HexChat's name for it (#1322). The server marks each dropped message
-    // not sent in its own buffer; this line is the count, or that there was
-    // nothing to drop.
+    // HexChat's name for it (#1322). The server marks each dropped message not
+    // sent in its own buffer; this line is only the count.
     const pending = socketSendWithAck({ type: 'flush-send-queue', networkId });
     if (!pending) {
       toastSendFailure('disconnected', line);
@@ -2291,16 +2087,12 @@ export function useSlashCommands(host: SlashCommandHost) {
       localInfo(networkId, target, 'usage: /whois <nick>');
       return true;
     }
-    // openViewer kicks the WHOIS itself (issue #92) so we don't double-fire.
-    // The modal renders whatever's cached immediately and replaces it when
-    // the new whois_result lands.
+    // openViewer sends the WHOIS itself (#92).
     useWhoisStore().openViewer(networkId, who);
     return true;
   }
 
   function cmdKick(line: string, networkId: number, target: string, rest: string[]): boolean {
-    // /kick <nick> [reason]            (in a channel buffer)
-    // /kick <#chan> <nick> [reason]    (anywhere)
     let channel;
     let nick;
     let reason;
@@ -2326,11 +2118,8 @@ export function useSlashCommands(host: SlashCommandHost) {
   }
 
   function cmdRename(line: string, networkId: number, target: string, rest: string[]): boolean {
-    // /rename <#newname> [reason]          (in a channel buffer)
-    // /rename <#chan> <#newname> [reason]  (anywhere)
-    // IRCv3 draft/channel-rename (#858). The server's answer does the rest:
-    // a RENAME moves the buffer for everyone in it, a refusal is said in
-    // the channel.
+    // IRCv3 draft/channel-rename (#858). A RENAME moves the buffer for everyone
+    // in it; a refusal is said in the channel.
     const parsed = parseRename(rest, target, (name) => !!buffers.findByTarget(networkId, name));
     if ('error' in parsed) {
       localInfo(networkId, target, parsed.error);
@@ -2340,9 +2129,6 @@ export function useSlashCommands(host: SlashCommandHost) {
   }
 
   function cmdInvite(line: string, networkId: number, target: string, rest: string[]): boolean {
-    // /invite <nick>             (in a channel buffer → invite to it)
-    // /invite <nick> <#chan>     (anywhere)
-    // /invite <#chan> <nick>     (channel-first, mirroring /kick)
     let channel;
     let nick;
     if (isChannelArg(rest[0])) {
@@ -2360,8 +2146,8 @@ export function useSlashCommands(host: SlashCommandHost) {
       localInfo(networkId, target, 'usage: /invite <nick> [#channel] — no channel context');
       return true;
     }
-    // Wire order is INVITE <nick> <channel> (note: irc-framework's own
-    // .invite() flips the args — we build the raw line directly so it can't).
+    // Wire order is INVITE <nick> <channel>. irc-framework's .invite() flips the
+    // args, so the raw line is built here.
     return sendRaw(networkId, target, `INVITE ${nick} ${channel}`, line);
   }
 
@@ -2373,10 +2159,7 @@ export function useSlashCommands(host: SlashCommandHost) {
     rest: string[],
     argLine: string,
   ): boolean {
-    // /topic                        — ask for the current channel's topic; the
-    //                                 server says it in the channel (#1270)
-    // /topic <text>                 — set on current channel
-    // /topic <#chan> [text]         — set/show on another channel
+    // A bare /topic asks for the topic; the server says it in the channel (#1270).
     let channel;
     let body;
     if (isChannelArgAmbiguous(rest[0], networkId)) {
@@ -2404,12 +2187,9 @@ export function useSlashCommands(host: SlashCommandHost) {
     rest: string[],
     verb: 'channel' | 'chan',
   ): boolean {
-    // /channel          — Channel Settings for the current channel
-    // /channel <#chan>  — for another channel with a buffer here
     // mIRC's /channel opens its Channel Central the same way (#1270).
     const usage = `usage: /${verb} [#chan]`;
-    // Completing a channel name leaves a space behind it, and with it an
-    // empty last word.
+    // Completing a channel name leaves a trailing space, hence an empty last word.
     const named = rest.filter(Boolean);
     if (named.length > 1 || (named[0] && !isChannelArg(named[0]))) {
       localInfo(networkId, target, usage);
@@ -2436,16 +2216,12 @@ export function useSlashCommands(host: SlashCommandHost) {
     rest: string[],
     argLine: string,
   ): boolean {
-    // /mode <flags>                  — apply to current channel
-    // /mode <target> <flags...>      — apply to target (channel or self)
     if (!rest.length) {
       localInfo(networkId, target, 'usage: /mode [target] <flags> [args]');
       return true;
     }
-    // ⚠ `+local` is both a valid flag string and a valid channel name, so the leading-sign
-    // heuristic alone sent `/mode +local +m` as flags against the CURRENT buffer (#724). Same
-    // disambiguation /part and /topic use: a channel wins only when one by that name is open,
-    // so real flags (`+m`, `-nt`) are untouched — no buffer is ever called that.
+    // `+local` is both a flag string and a channel name: a channel wins only when one by that
+    // name is open (#724).
     const looksLikeFlagsOnly = /^[+-]/.test(rest[0]) && !isChannelArgAmbiguous(rest[0], networkId);
     if (looksLikeFlagsOnly && isChannelTarget(target)) {
       return sendRaw(networkId, target, `MODE ${target} ${rest.join(' ')}`, line);
@@ -2453,23 +2229,15 @@ export function useSlashCommands(host: SlashCommandHost) {
     return sendRaw(networkId, target, `MODE ${argLine}`, line);
   }
 
-  // `/disconnect` is the word people reach for when a network is stuck in a
-  // reconnect loop, and until #785 it fell through to the raw-line default —
-  // so it went out as an unknown IRC command (and during a backoff, nowhere at
-  // all). It means the same thing as /quit here: stop this network.
   function cmdDisconnect(
     networkId: number,
     target: string,
     argLine: string,
     verb: 'disconnect' | 'quit',
   ): boolean {
-    // Route through the intentional-disconnect path (POST .../disconnect →
-    // ircManager.stopNetwork → client.quit()), which sets irc-framework's
-    // requested_disconnect flag. Sending a raw QUIT line instead leaves that
-    // flag unset, so the socket close looks unexpected and auto-reconnects.
-    // With no reason given, send none so the server falls back to its
-    // default quit message (DEFAULT_QUIT_MESSAGE) — the same line used for
-    // an auto-disconnect.
+    // A raw QUIT leaves irc-framework's requested_disconnect unset, so the
+    // close looks unexpected and auto-reconnects. With no reason the server
+    // uses its default quit message.
     const reason = argLine || undefined;
     networks.disconnect(networkId, reason).catch((err) => {
       localInfo(networkId, target, `/${verb} failed: ${err.message || 'could not disconnect'}`);
@@ -2478,8 +2246,6 @@ export function useSlashCommands(host: SlashCommandHost) {
   }
 
   function cmdReconnect(networkId: number, target: string): boolean {
-    // restartNetwork is idempotent: it works whether the network is still
-    // connected, mid-reconnect, or fully stopped after /quit.
     networks.reconnect(networkId).catch((err) => {
       localInfo(networkId, target, `/reconnect failed: ${err.message || 'could not reconnect'}`);
     });
@@ -2487,10 +2253,7 @@ export function useSlashCommands(host: SlashCommandHost) {
   }
 
   function cmdList(networkId: number, argLine: string): boolean {
-    // Open the channel-list browser (the same surface as the network context
-    // menu) rather than piping a raw LIST into the buffer (#335). The modal
-    // self-fetches on open; an argument pre-seeds its filter via the chanlist
-    // store, which the modal reads as its initial query.
+    // Opens the channel-list browser instead of sending a raw LIST (#335).
     const q = argLine.trim();
     if (q) chanlist.setQuery(networkId, q);
     channelListModal.open(networkId);
@@ -2570,8 +2333,7 @@ export function useSlashCommands(host: SlashCommandHost) {
   }
 
   function cmdKickban(line: string, networkId: number, target: string, rest: string[]): boolean {
-    // Ban first (so they can't instantly rejoin), then kick. A leading #chan
-    // is optional; otherwise the current channel is used.
+    // Ban first so they can't rejoin before the kick.
     let channel = isChannelTarget(target) ? target : null;
     let args = rest;
     if (isChannelArg(rest[0])) {
@@ -2589,8 +2351,7 @@ export function useSlashCommands(host: SlashCommandHost) {
     }
     const reason = args.slice(1).join(' ');
     const trailer = reason ? ` :${reason}` : '';
-    // The ban send returns false only if the socket is closed — skip the KICK
-    // so we don't half-apply against a dead connection.
+    // False only when the socket is closed: skip the KICK.
     if (!sendRaw(networkId, target, `MODE ${channel} +b ${nick}`, line)) {
       return false;
     }
@@ -2598,11 +2359,9 @@ export function useSlashCommands(host: SlashCommandHost) {
   }
 
   function cmdCycle(line: string, networkId: number, target: string, argLine: string): boolean {
-    // Part then immediately rejoin the CURRENT channel; the whole arg line is
-    // an optional part reason. Both legs go through the structured part/join
-    // WS types — NOT a raw JOIN — so the persisted joined flag flips false and
-    // back to true. A raw JOIN bypasses ircManager.joinChannel and would leave
-    // joined=false in the DB, breaking reconnect auto-join after a cycle.
+    // Structured part/join, not a raw JOIN, which bypasses
+    // ircManager.joinChannel and leaves joined=false in the DB, breaking
+    // reconnect auto-join.
     if (!isChannelTarget(target)) {
       localInfo(networkId, target, 'usage: /cycle [reason] — run inside a channel');
       return true;
@@ -2620,15 +2379,11 @@ export function useSlashCommands(host: SlashCommandHost) {
     cmd: string,
     rest: string[],
   ): boolean {
-    // Routed through the server's send_notice verb (not a raw NOTICE) so it
-    // publishes a self-copy back to every tab — IRC servers don't echo your
-    // own NOTICE, so a raw forward would vanish with nothing in the buffer.
-    // ackedSend (not sendOrToast) so a not-connected / validation failure
-    // surfaces as a toast instead of silently clearing the input — there's no
-    // optimistic bubble, the server's self-publish is what renders on success.
+    // The server's send_notice verb publishes a self-copy to every tab; IRC
+    // servers don't echo a NOTICE. ackedSend so a failure toasts: there is no
+    // optimistic bubble.
     const who = rest[0];
-    // Preserve the body's internal spacing by slicing past the target rather
-    // than re-joining the \s+-split rest (mirrors /topic).
+    // Slice past the target to keep the body's internal spacing.
     const body = line
       .slice(1 + cmd.length)
       .trim()
@@ -2646,8 +2401,6 @@ export function useSlashCommands(host: SlashCommandHost) {
   }
 
   function cmdSlap(line: string, networkId: number, target: string, rest: string[]): boolean {
-    // mIRC's classic: a CTCP ACTION with the canonical trout line, so it rides
-    // the same path as /me into the current channel or DM.
     if (isServer.value) {
       localInfo(networkId, target, 'usage: /slap <nick> — run inside a channel or DM');
       return true;
@@ -2666,9 +2419,7 @@ export function useSlashCommands(host: SlashCommandHost) {
   }
 
   function cmdSay(line: string, networkId: number, target: string, argLine: string): boolean {
-    // The text, said here. What an alias (#276) reaches for to speak in the
-    // buffer it was run in; typed by hand it is the text with more keystrokes,
-    // except that a leading slash stays text.
+    // What an alias (#276) uses to speak in its buffer. A leading slash stays text.
     if (isServer.value) {
       localInfo(networkId, target, 'usage: /say <text> — run inside a channel or DM');
       return true;
@@ -2688,9 +2439,8 @@ export function useSlashCommands(host: SlashCommandHost) {
     argLine: string,
     verb: 'format' | 'f' | 'plain',
   ): boolean {
-    // The text, said here, read for typed formatting whatever
-    // input.auto_format says (#1610): /format reads markdown and `$` tokens,
-    // /plain reads neither. Like a typed line, it can be the reply.
+    // /format reads markdown and `$` tokens, /plain reads neither, whatever
+    // input.auto_format says (#1610).
     if (isServer.value) {
       localInfo(networkId, target, `usage: /${verb} <text> — run inside a channel or DM`);
       return true;
@@ -2713,9 +2463,7 @@ export function useSlashCommands(host: SlashCommandHost) {
   }
 
   function cmdShrug(line: string, networkId: number, target: string, argLine: string): boolean {
-    // A plain message, not an ACTION: everywhere this convention comes from
-    // (Slack, Discord, mIRC scripts) /shrug SAYS the kaomoji, optionally after
-    // your own text — "/shrug no idea" reads as "no idea ¯\_(ツ)_/¯".
+    // A plain message, not an ACTION, as in Slack, Discord and mIRC scripts.
     if (isServer.value) {
       localInfo(networkId, target, 'usage: /shrug [text] — run inside a channel or DM');
       return true;
@@ -2728,10 +2476,8 @@ export function useSlashCommands(host: SlashCommandHost) {
     });
   }
 
-  // `expanded`: the line is a command an alias (#276) came to, and is run as it
-  // stands. resolveAliases has been all the way down already, and what is left
-  // that still names an alias is that alias's own name in its body, which is the
-  // command it replaced.
+  // `expanded`: the line came out of an alias (#276) and runs as it stands. An
+  // alias's own name in its body is the command it replaced.
   function handleCommand(
     line: string,
     networkId: number | null,
@@ -2740,7 +2486,7 @@ export function useSlashCommands(host: SlashCommandHost) {
   ): boolean {
     const [cmd, ...rest] = line.slice(1).split(/\s+/);
     const argLine = line.slice(1 + cmd.length).trim();
-    // An alias wins over a command of its name, so it is looked up first.
+    // An alias wins over a command of its name.
     if (!expanded && aliases.find(cmd)) {
       const { lines, stoppedAt, tooMany } = resolveAliases(
         line,
@@ -2761,9 +2507,8 @@ export function useSlashCommands(host: SlashCommandHost) {
           `/${name}: /${stoppedAt} not run, ${MAX_ALIAS_DEPTH} aliases deep.`,
         );
       }
-      // A command that couldn't be sent means the socket is closed, and it was
-      // closed for the ones before it too: this loop never yields. So the run
-      // ends there and the typed line stays in the composer.
+      // A failed send means the socket is closed: the run ends and the typed
+      // line stays in the composer.
       const before = pendingCommandAcks.length;
       typedAliasLine = line;
       try {
@@ -2773,22 +2518,19 @@ export function useSlashCommands(host: SlashCommandHost) {
       } finally {
         typedAliasLine = null;
       }
-      // Commands that went out with no ACK to wait on (a raw line, a join) can't
-      // be seen failing, so the ones that can don't speak for the whole line.
+      // Commands with no ACK (a raw line, a join) can't be seen failing, so the
+      // tracked ones don't speak for the whole line.
       const tracked = pendingCommandAcks.slice(before);
       if (tracked.length < lines.length) for (const ack of tracked) ack.origin.partial = true;
       return true;
     }
-    // Typed against the command table (lib/commands/registry.ts): every verb the
-    // table names needs a case below, and every case needs a verb in the table,
-    // or this file stops type-checking. Null is a word the table doesn't know.
+    // Every verb in the command table (lib/commands/registry.ts) needs a case
+    // below and the reverse, or this file stops type-checking. Null is a word
+    // the table doesn't know.
     const verb = resolveVerb(cmd);
 
-    // Network-agnostic commands act on global / user-wide state (the local command
-    // cheatsheet, away on every network, the per-user ignore list), so they run
-    // whether or not a network is active — including from the system buffer.
-    // Handled before the network gate, which then narrows networkId to a number
-    // for the switch below.
+    // Network-agnostic commands run with no active network, including from the
+    // system buffer. The gate below then narrows networkId to a number.
     switch (verb) {
       case 'commands':
         return cmdCommands(networkId, target);
@@ -2816,50 +2558,36 @@ export function useSlashCommands(host: SlashCommandHost) {
         return runUnhighlight(argLine, networkId, target);
       case 'category':
       case 'cat':
-        // Custom categories (#1531). They span networks, so this runs from the
-        // system buffer too; only filing "this buffer" needs to be in one.
         return runCategory(argLine, networkId, target);
       case 'network':
       case 'net':
-        // Network CRUD + connection control. REST-backed and async, so fire it
-        // off and let it report into the buffer when it settles; the command is
-        // "handled" the moment we recognize it. runNetwork catches its own errors.
+        // Async: reports into the buffer when it settles and catches its own errors.
         void runNetwork(argLine, networkId, target);
         return true;
       case 'set':
-        // Registry-wide setting writes (#357), app-scoped like the others.
         runSet(argLine, networkId, target);
         return true;
       case 'get':
         runGet(argLine, networkId, target);
         return true;
       case 'dcc':
-        // DCC download manager (#270). User-wide (transfers aren't tied to the
-        // active buffer), so it runs from anywhere including the system buffer.
-        // REST-backed + async, so fire-and-forget like /network; it reports into
-        // the buffer when it settles.
         void runDcc(argLine, networkId, target);
         return true;
       case 'xdcc':
-        // The XDCC queue (#1085). Per network, like /dcc send; `queue` alone
-        // runs from anywhere.
         void runXdcc(argLine, networkId, target);
         return true;
       case 'theme':
-        // Theme presets. App-scoped like /set; async like /dcc.
         void runTheme(argLine, networkId, target);
         return true;
       case 'avatars':
-        // Avatar tile sets (#607). App-scoped and async like /theme.
         void runAvatars(argLine, networkId, target);
         return true;
       case 'sheep':
-        // Undocumented. App-scoped; runs from anywhere, including the system buffer.
+        // Undocumented.
         runSheep(argLine, networkId, target);
         return true;
     }
 
-    // Everything else acts on a specific network/buffer.
     if (networkId == null) {
       localInfo(
         null,
@@ -2879,8 +2607,6 @@ export function useSlashCommands(host: SlashCommandHost) {
       case 'keyx':
         return cmdSetkey(line, networkId, target, argLine, verb);
       case 'relay':
-        // Mark/unmark/list relay bots on this network (#277). Network-scoped: a
-        // relay mark is per-(network, nick), so it needs an active network.
         return runRelay(argLine, networkId, target);
       case 'react':
         return runReact(argLine, networkId, target, line);
@@ -2906,8 +2632,7 @@ export function useSlashCommands(host: SlashCommandHost) {
       case 'p':
         return cmdPart(line, networkId, target, cmd, rest, argLine);
       case 'close':
-        // Close the current buffer. For channels this also PARTs; for DMs it
-        // just hides the buffer. Server pseudo-buffers can't be closed.
+        // Channels also PART; DMs are only hidden.
         return sendOrToast({ type: 'close-buffer', networkId, target }, line);
       case 'clear':
         return cmdClear(line, networkId, target, argLine);
@@ -2921,9 +2646,8 @@ export function useSlashCommands(host: SlashCommandHost) {
       case 'quote':
         return sendRaw(networkId, target, argLine, line);
       case 'accept': {
-        // Caller ID (#206): /accept alice bob -carol → ACCEPT alice,bob,-carol.
-        // The wire wants one comma list (a second word is ignored), and no
-        // argument asks for the list, as irssi's /accept does.
+        // Caller ID (#206). The wire takes one comma list, and no argument asks
+        // for the list, as in irssi.
         const nicks = rest.join(',').split(',').filter(Boolean).join(',');
         return sendRaw(networkId, target, nicks ? `ACCEPT ${nicks}` : 'ACCEPT *', line);
       }
@@ -2936,8 +2660,7 @@ export function useSlashCommands(host: SlashCommandHost) {
       case 'displayname':
         return cmdMetadata(line, networkId, target, argLine, verb);
       case 'save':
-        // Keep the password just given to NickServ as the network's login
-        // (#1412). The server holds the offer and answers in this buffer.
+        // Keeps the password just given to NickServ as the network's login (#1412).
         return sendOrToast({ type: 'save-login', networkId, issuingTarget: target }, line);
       case 'flushq':
         return cmdFlushq(line, networkId, target);
@@ -3011,12 +2734,6 @@ export function useSlashCommands(host: SlashCommandHost) {
         return cmdFormat(line, networkId, target, argLine, verb);
       case 'shrug':
         return cmdShrug(line, networkId, target, argLine);
-      // Info/query commands. These already function via the raw fallback now that
-      // unhandled server numerics surface in the server buffer (#269) — listing
-      // them explicitly uppercases the verb, documents them in /commands, and gives a
-      // single home for any future per-command argument handling. Each forwards
-      // its IRC verb plus whatever args were typed (server/target/mask/nick…); a
-      // missing-arg server error (e.g. bare /whowas) now surfaces on its own.
       case 'time':
       case 'version':
       case 'motd':
@@ -3031,9 +2748,7 @@ export function useSlashCommands(host: SlashCommandHost) {
       case 'stats':
       case 'userhost':
       case 'ison':
-      // `/help` queries the network's own HELP system (704/705/706 render in the
-      // server buffer like any other server reply); the local slash-command
-      // cheatsheet lives under `/commands` below (#316).
+      // The network's own HELP (704/705/706); the local cheatsheet is /commands (#316).
       case 'help': {
         const rawVerb = cmd.toUpperCase();
         return sendRaw(networkId, target, argLine ? `${rawVerb} ${argLine}` : rawVerb, line);

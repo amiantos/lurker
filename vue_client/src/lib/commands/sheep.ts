@@ -1,9 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Parser for the undocumented /sheep command (deliberately absent from
-// /commands). Pure like the other command parsers; the SFC's runSheep maps
-// the parsed intent onto the sheep store.
+// Parser for /sheep, an easter egg left out of /commands.
 
 import { isSheepColor, SHEEP_COLORS, type SheepColor, type SheepScale } from '../sheep/colors.js';
 
@@ -52,7 +50,6 @@ export function parseSheepCommand(argLine: string): SheepCommand {
     if (isSheepColor(arg)) return { kind: 'spawn', color: arg };
     return { kind: 'error', message: `no ${arg} sheep — ${SHEEP_COLORS.join(', ')}, or random` };
   }
-  // A bare color spawns one: /sheep blue.
   if (isSheepColor(verb)) return { kind: 'spawn', color: verb };
   if (verb === 'random') return { kind: 'spawn', color: 'random' };
 

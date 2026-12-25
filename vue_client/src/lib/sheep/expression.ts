@@ -1,15 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Evaluator for the arithmetic expressions in a desktopPet animations.xml:
-// `+ - * / %`, parentheses, unary minus, integer and decimal literals, the
-// screen/pet identifiers below, and `Convert(expr, System.Int32)`.
-//
-// The original evaluates these with .NET's DataTable.Compute, where Int32
-// arithmetic stays integer (truncating division) and anything touching a
-// decimal literal promotes to double. Pet authors lean on that: `random/5+10`
-// is a whole number of repeats, `imageX-imageW*0.9` is a fraction. The Mac
-// port's Expression.swift reproduces it with a tagged number; so does this.
+// Evaluates the arithmetic expressions in a desktopPet animations.xml.
+// Matches .NET's DataTable.Compute, which pet files rely on: Int32 arithmetic
+// stays integer (truncating division), a decimal literal promotes to double.
 
 export interface ExpressionContext {
   screenW: number;
@@ -19,7 +13,7 @@ export interface ExpressionContext {
   areaH: number;
   imageW: number;
   imageH: number;
-  /** Parent position — only meaningful for child pets, -1 otherwise. */
+  /** Parent position; -1 unless this is a child pet. */
   imageX: number;
   imageY: number;
   /** 0…99, drawn once per evaluation. */
@@ -47,7 +41,6 @@ export function emptyContext(): ExpressionContext {
   };
 }
 
-/** True if the text contains anything that changes at runtime. */
 export function isDynamic(text: string): boolean {
   return (
     text.includes('random') ||
@@ -57,18 +50,14 @@ export function isDynamic(text: string): boolean {
   );
 }
 
-/** True if the text depends on the screen. */
 export function isScreen(text: string): boolean {
   return text.includes('screen') || text.includes('area');
 }
 
-// A tagged number: `int` keeps Int32 semantics, `double` is IEEE.
 type Num = { int: true; v: number } | { int: false; v: number };
 
 const INT_LIMIT = 2 ** 31;
 const wrap32 = (n: number): number => {
-  // Mirror Int32 overflow (`&+` in the Swift port) — pet files never reach
-  // it, but a faithful port shouldn't produce a different number if one did.
   const m = n % 2 ** 32;
   const u = m < 0 ? m + 2 ** 32 : m;
   return u >= INT_LIMIT ? u - 2 ** 32 : u;
@@ -181,7 +170,7 @@ function tokenize(text: string): Token[] {
         tokens.push({ kind: 'op', op: c });
         break;
       default:
-        break; // anything unknown is ignored, as upstream
+        break; // unknown characters are ignored, as upstream
     }
     i++;
   }
@@ -257,7 +246,7 @@ class Parser {
       case 'ident': {
         this.advance();
         if (t.name.toLowerCase() === 'convert') {
-          // Convert(expr, System.Int32) → truncate to int.
+          // Convert(expr, System.Int32) truncates to int.
           if (this.current?.kind === 'lparen') this.advance();
           const v = this.parseExpression();
           if (this.current?.kind === 'comma') this.advance();
@@ -309,8 +298,7 @@ export function evaluate(source: string, ctx: ExpressionContext): number {
   if (!text) return 0;
   if (/^-?\d+$/.test(text)) return Number(text);
 
-  // A child placed relative to a flipped parent mirrors imageW (the original's
-  // string-replace trick, kept verbatim so pet files behave the same).
+  // A child of a flipped parent mirrors imageW, by string replace as upstream does.
   if (ctx.parentFlipped) {
     text = text.includes('-imageW')
       ? text.replaceAll('-imageW', '+imageW')

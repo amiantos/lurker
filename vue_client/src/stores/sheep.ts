@@ -20,14 +20,8 @@ import type { Pet, PetView } from '../lib/sheep/pet.js';
 import { DomStage, SheepWorld } from '../lib/sheep/world.js';
 import { useSettingsStore } from './settings.js';
 
-// The flock behind the undocumented /sheep command — a port of the 1995
-// eSheep screen mate, running the gSheep pets from desktopPet (see
-// public/sheep/README.md). The flock is a synced setting (`sheep.flock`, one
-// "<id>:<color>" entry per sheep) so the same sheep walk every desktop
-// client: every write goes through the settings store and every client,
-// this one included, reconciles its running pets to the list when it
-// changes. Nothing loads until there is a sheep to show: the graph, sprite
-// sheets and sounds all sit in public/sheep/.
+// The flock behind the undocumented /sheep command, a port of the eSheep screen mate (public/sheep/README.md).
+// The flock is a synced setting; every client, this one included, reconciles its running pets to it.
 
 const GRAPH_URL = '/sheep/gsheep.json';
 const VOLUME = 0.5;
@@ -35,7 +29,6 @@ const FLOCK_KEY = 'sheep.flock';
 const SOUNDS_KEY = 'sheep.sounds';
 const SCALE_KEY = 'sheep.scale';
 
-/** What the overlay draws: the pet's view plus what it needs to pick a sprite sheet. */
 export interface SheepSprite extends PetView {
   id: number;
   /** The flock entry this sheep (or its parent) belongs to. */
@@ -59,38 +52,32 @@ function playSoundFile(file: string, loop: number): void {
   }
 }
 
-// The world holds timers and pets; it is deliberately outside the reactive
-// state (the overlay reads the `sprites` snapshots instead).
+// Outside reactive state: the world holds timers and pets. The overlay reads the `sprites` snapshots.
 let world: SheepWorld | null = null;
 let loading: Promise<SheepWorld> | null = null;
 let listening = false;
 /** Running top-level pets by flock entry id. */
 const petByKey = new Map<string, Pet>();
 /**
- * Flock writes are read-modify-write against a settings store that is not
- * optimistic, so two overlapping writes would each start from the same stale
- * list and the later one would drop the earlier. They queue up instead, each
- * reading the flock afresh when its turn comes.
+ * Flock writes are read-modify-write against a non-optimistic settings store,
+ * so they queue: overlapping writes would start from the same stale list.
  */
 let writes: Promise<unknown> = Promise.resolve();
-/** Each running pet's entry as last seen in the flock — a shooed sheep keeps its color through its fade. */
+/** Each running pet's entry as last seen in the flock: a shooed sheep keeps its color through its fade. */
 const entryByPet = new Map<number, FlockEntry>();
 /** Bumped by reset(): a flock write queued under an earlier session must not run. */
 let generation = 0;
 /** The phone layout has no room for a flock: nothing runs while parked. */
 let parked = false;
 
-/** Close every running pet and forget which flock entries they were. */
 function closeFlock(): void {
   for (const p of world?.pets.values() ?? []) p.close();
   petByKey.clear();
   entryByPet.clear();
 }
 
-// A hot reload of this module (dev server) would otherwise leave the old
-// world's pets running on their timers, drawing into the new sprites — and
-// Pinia keeps the store instance, so the entries must go too or a reconcile
-// would find its closed pets and spawn nothing.
+// A hot reload would leave the old world's pets drawing into the new sprites. Pinia keeps
+// the store instance, so the entries go too or a reconcile finds closed pets and spawns nothing.
 if (import.meta.hot) {
   import.meta.hot.dispose(() => {
     closeFlock();
@@ -112,14 +99,12 @@ export function resetSheepWorldForTests(): void {
 
 export const useSheepStore = defineStore('sheep', {
   state: () => ({
-    /** The sprite sheet's geometry, once the pet file has loaded. The graph itself stays with the engine. */
     frame: null as { w: number; h: number; tilesX: number; tilesY: number } | null,
-    /** The pet file's name for each color (Rick is the red sheep), once it has loaded. */
+    /** Pet name by color; empty until the pet file loads. */
     petNames: {} as Record<string, string>,
     sprites: {} as Record<number, SheepSprite>,
   }),
   getters: {
-    /** The flock as the synced setting has it. */
     flock(): FlockEntry[] {
       return parseFlock(useSettingsStore().effective(FLOCK_KEY));
     },
@@ -135,7 +120,7 @@ export const useSheepStore = defineStore('sheep', {
     tilesX: (state) => state.frame?.tilesX ?? 16,
     tilesY: (state) => state.frame?.tilesY ?? 19,
     colors: () => SHEEP_COLORS,
-    /** How a sheep is referred to: its pet name, or "the blue sheep" before the pet file loads. */
+    /** A sheep's pet name, or "the blue sheep" before the pet file loads. */
     describe:
       (state) =>
       (e: FlockEntry): string =>
@@ -176,17 +161,11 @@ export const useSheepStore = defineStore('sheep', {
       return loading;
     },
 
-    /**
-     * Make the running pets match the flock setting: spawn the sheep we don't
-     * have, shoo the ones no longer listed, recolor the rest. Runs on every
-     * change of the setting, from this client's own writes and from others'.
-     */
     async reconcile(): Promise<void> {
       if (parked) return;
       if (this.flock.length === 0 && !world) return; // nothing to show: don't load the assets
       const w = await this.ensureWorld();
-      // Read the flock after the await: it may have changed while the pet
-      // file loaded, and a reconcile queued behind this one sees the same list.
+      // Read the flock and the parked flag after the await: both may have changed while the pet file loaded.
       if (parked) return;
       const entries = this.flock;
       const wanted = new Set(entries.map((e) => e.id));
@@ -199,8 +178,7 @@ export const useSheepStore = defineStore('sheep', {
         let pet = petByKey.get(entry.id);
         if (!pet) {
           pet = w.spawn();
-          // listen() only pauses on a visibility CHANGE: a sheep that arrives
-          // while the tab is already hidden would otherwise run and bleat unseen.
+          // listen() only pauses on a visibility change; a sheep spawned in a hidden tab would run unseen.
           if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
             pet.pause();
           }
@@ -208,19 +186,18 @@ export const useSheepStore = defineStore('sheep', {
         }
         entryByPet.set(pet.id, entry);
       }
-      // Colors live on the entries, so a recolor is just a republish.
+      // Colors live on the entries, so a recolor is a republish.
       for (const pet of w.pets.values()) if (!pet.isClosed) this.publish(pet);
     },
 
-    /** The flock entry a pet (or its parent) belongs to — or belonged to, while it fades out. */
+    /** The flock entry a pet (or its parent) belongs to, or belonged to while it fades out. */
     entryOf(pet: Pet): FlockEntry | undefined {
       return entryByPet.get(pet.root.id);
     },
 
     publish(pet: Pet): void {
       const entry = this.entryOf(pet);
-      // A pet spawns (and draws) before reconcile records its entry; the
-      // republish right after shows it. Nothing draws as a nameless red sheep.
+      // A pet draws before reconcile records its entry; the republish right after shows it.
       if (!entry) return;
       this.sprites[pet.id] = {
         id: pet.id,
@@ -237,37 +214,26 @@ export const useSheepStore = defineStore('sheep', {
       entryByPet.delete(pet.id);
     },
 
-    /** Close every running pet; the flock setting is untouched. */
+    /** Leaves the flock setting untouched. */
     closeAll(): void {
       closeFlock();
       this.sprites = {};
     },
 
-    /**
-     * The phone layout has no room for sheep (and a sprite would take the
-     * touches): park the flock there, and let it back out on a desktop
-     * layout — the overlay reconciles when the switch flips.
-     */
+    /** On the phone layout a sprite would take the touches. The overlay reconciles on unpark. */
     park(on: boolean): void {
       parked = on;
       if (on) this.closeAll();
     },
 
-    /**
-     * The session ended (sign-out, invite redemption): the flock is the
-     * account's, so it leaves with it instead of walking the login page. The
-     * next account's flock spawns when its settings load.
-     */
+    /** Session end (sign-out, invite redemption): the flock belongs to the account and leaves with it. */
     reset(): void {
       generation++;
       this.closeAll();
       writes = Promise.resolve();
     },
 
-    /**
-     * Change the flock: `change` gets the current list when its turn in the
-     * write queue comes and returns the new one (or null for no change).
-     */
+    /** `change` gets the current list when its turn in the write queue comes; a null `next` writes nothing. */
     async changeFlock<T>(
       change: (flock: FlockEntry[]) => { next: FlockEntry[] | null; result: T },
     ): Promise<T> {
@@ -283,10 +249,8 @@ export const useSheepStore = defineStore('sheep', {
       return turn;
     },
 
-    /** One more sheep. Resolves to the newcomer. */
     async spawn(color: SheepColor | 'random'): Promise<FlockEntry> {
-      // The pet file first: if it can't load, say so instead of writing a
-      // sheep into the flock that nothing can show.
+      // Pet file first: a failed load must not leave an unshowable sheep in the flock.
       const gen = generation;
       await this.ensureWorld();
       if (gen !== generation) throw new Error('signed out');
@@ -296,7 +260,7 @@ export const useSheepStore = defineStore('sheep', {
       return this.changeFlock((flock) => ({ next: [...flock, entry], result: entry }));
     },
 
-    /** Shoo one sheep. Resolves to its entry, or null if it was already gone. */
+    /** Resolves to the entry, or null if it was already gone. */
     shoo(id: string): Promise<FlockEntry | null> {
       return this.changeFlock((flock) => {
         const entry = flock.find((e) => e.id === id) ?? null;
@@ -304,7 +268,6 @@ export const useSheepStore = defineStore('sheep', {
       });
     },
 
-    /** Shoo the newest sheep. */
     shooLast(): Promise<FlockEntry | null> {
       return this.changeFlock((flock) => {
         const last = flock[flock.length - 1] ?? null;
@@ -312,7 +275,7 @@ export const useSheepStore = defineStore('sheep', {
       });
     },
 
-    /** Shoo every sheep. Resolves to how many there were. */
+    /** Resolves to how many there were. */
     shooAll(): Promise<number> {
       return this.changeFlock((flock) => ({
         next: flock.length ? [] : null,
@@ -338,11 +301,7 @@ export const useSheepStore = defineStore('sheep', {
       await useSettingsStore().setValue(SCALE_KEY, scale);
     },
 
-    /**
-     * What every running pet is doing right now, then the last few things any
-     * of them did — for /sheep debug, so a glitch can be reported after the
-     * fact instead of caught in the act.
-     */
+    /** For /sheep debug: what each running pet is doing, then the recent trace. */
     status(): string[] {
       if (!world) return [];
       const w = world;
@@ -380,12 +339,10 @@ export const useSheepStore = defineStore('sheep', {
       return lines;
     },
 
-    /** The scale setting changed (here or elsewhere): resize the running pets. */
     applyScale(): void {
       world?.setScale(this.scale);
     },
 
-    // Pointer handling from the overlay.
     dragStart(id: number, x: number, y: number): void {
       world?.petById(id)?.dragStart(x, y);
     },
@@ -399,7 +356,7 @@ export const useSheepStore = defineStore('sheep', {
       world?.petById(id)?.dragCancel();
     },
 
-    /** Page Visibility pauses the flock (a hidden tab's timers are throttled anyway); resize pulls strays back. */
+    /** A hidden tab pauses the flock; resize pulls strays back. */
     listen(): void {
       if (listening || typeof document === 'undefined') return;
       listening = true;

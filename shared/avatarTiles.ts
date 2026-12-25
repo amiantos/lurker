@@ -1,33 +1,26 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Generated avatar tiles (#607): which image of a set a nick gets. A tile is
-// one image from the active set drawn over the nick's colour, so every nick
-// has an avatar on every network, and a metadata avatar replaces it where one
-// is set. Shared so the web client, the apps and the server pick the same
-// image for the same nick.
+// Generated avatar tiles (#607): which image of a set a nick gets. Shared so
+// the web client, the apps and the server pick the same image for a nick.
 //
-// The nick is trimmed and lowercased the way the nick colour is (weechat's
-// gui_nick_find_color: `bob_` and `bob` share one), then hashed with djb2 like
-// the colour — but salted. The palette has 16 entries and a set may have 100,
-// which share a factor, so the colour's own hash value modulo the count would
-// leave three in four colour-and-tile pairs unreachable.
+// The nick is trimmed and lowercased as the nick colour is (weechat's
+// gui_nick_find_color), then hashed with djb2, salted: the 16-entry palette and
+// a 100-tile set share a factor, so the colour's own hash modulo the count
+// would leave three in four colour-and-tile pairs unreachable.
 
-// What look.avatars.set points at out of the box, and where a dangling
-// pointer falls back to.
+// Also the fallback for a dangling look.avatars.set pointer.
 export const DEFAULT_AVATAR_SET = 'initial';
-// The art set: Ealain pieces with the colour keyed out (tools/build-avatar-set.mjs).
+// Ealain pieces with the colour keyed out (tools/build-avatar-set.mjs).
 export const EALAIN_AVATAR_SET = 'ealain';
 
-// What a letter, a silhouette or a placeholder glyph is drawn in over a tile's
-// colour: near-white or near-black, whichever reads on it.
+// What a letter or glyph is drawn in over a tile's colour.
 export type AvatarInk = 'light' | 'dark';
 
 /**
- * The sets that ship with the client. A `tiles` set is static files under
- * `url` with a manifest.json; an `initial` set has no files — the client draws
- * the first letter of the name in the box; a `plain` set is one silhouette
- * kept in both inks (`urls`), and the tile's colour says which file.
+ * `tiles`: static files under `url` with a manifest.json. `initial`: no files,
+ * the client draws the name's first letter. `plain`: one silhouette in both
+ * inks (`urls`), picked by the tile's colour.
  */
 export interface BuiltinAvatarSet {
   id: string;
@@ -38,23 +31,18 @@ export interface BuiltinAvatarSet {
 }
 export const BUILTIN_AVATAR_SETS: readonly BuiltinAvatarSet[] = [
   { id: EALAIN_AVATAR_SET, name: 'Ealain', kind: 'tiles', url: '/avatars/ealain' },
-  // One tile, a bust silhouette — the generic avatar every chat app has — for
-  // anyone who finds the art too much.
   {
     id: 'plain',
     name: 'Plain',
     kind: 'plain',
     urls: { light: '/avatars/plain-light', dark: '/avatars/plain-dark' },
   },
-  // The first letter of the display name (or the nick), as many clients do.
   { id: 'initial', name: 'Initial', kind: 'initial' },
 ];
 export function isBuiltinAvatarSetId(id: string): boolean {
   return BUILTIN_AVATAR_SETS.some((set) => set.id === id);
 }
-// Initial and Plain each came in a light and a dark ink the user chose between,
-// until the ink followed the tile's colour. A pointer stored under one of the
-// old ids means the set it became; any other id is returned as it is.
+// Retired per-ink set ids a stored pointer may still hold, and the set each became.
 const LEGACY_AVATAR_SETS: Readonly<Record<string, string>> = {
   'initial-light': 'initial',
   'initial-dark': 'initial',
@@ -66,13 +54,10 @@ export function currentAvatarSetId(id: string): string {
   return Object.prototype.hasOwnProperty.call(LEGACY_AVATAR_SETS, id) ? LEGACY_AVATAR_SETS[id] : id;
 }
 
-// Above this relative luminance a tile's colour takes dark ink, at or below it
-// light. The two built-in nick palettes sit either side: the dark theme's
-// pastels start at 0.305 and the light theme's stop at 0.268, so each keeps
-// the ink it was drawn for, and a palette that mixes both gets each tile right.
-// Nearer the light palette's end than the middle of that gap, so the dark
-// theme's muted grey (#939293, 0.289) keeps dark ink too: the apps draw a
-// server line's mark on it. Every client carries this number.
+// Above this relative luminance a tile takes dark ink. It sits between the
+// built-in palettes (light stops at 0.268, dark starts at 0.305) and below the
+// dark theme's muted grey (#939293, 0.289), which must keep dark ink: the apps
+// draw a server line's mark on it. Every client carries this number.
 export const AVATAR_INK_LUMINANCE = 0.28;
 
 function linearChannel(c: number): number {
@@ -83,15 +68,12 @@ function linearChannel(c: number): number {
 export function relativeLuminance({ r, g, b }: { r: number; g: number; b: number }): number {
   return 0.2126 * linearChannel(r) + 0.7152 * linearChannel(g) + 0.0722 * linearChannel(b);
 }
-/**
- * The ink for a tile of this colour. Null (a colour nothing could resolve)
- * takes dark ink, what the default palette's tiles take.
- */
+/** Null (an unresolvable colour) takes dark ink, as the default palette's tiles do. */
 export function avatarInk(color: { r: number; g: number; b: number } | null): AvatarInk {
   if (!color) return 'dark';
   return relativeLuminance(color) > AVATAR_INK_LUMINANCE ? 'dark' : 'light';
 }
-// The stop characters the nick colour uses by default (look.nick.color_stop_chars).
+// The nick colour's default stop characters (look.nick.color_stop_chars).
 export const DEFAULT_STOP_CHARS = '_|';
 
 export interface AvatarSetManifest {

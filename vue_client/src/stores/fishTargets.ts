@@ -4,16 +4,12 @@
 import { defineStore } from 'pinia';
 import { sameName } from '../utils/foldName.js';
 
-// Which names have a FiSH key (#1607), so a buffer can be marked. The server
-// holds the keys and is the source of truth: the snapshot carries each
-// network's names as `fishTargets`, and a `fish-targets-changed` frame replaces
-// one network's list whole after `/setkey`, `/delkey` or a key exchange.
-//
-// Not a bufferLifecycle participant: a name here is a
-// key's, which outlives a closed buffer and needs none to exist.
+// Which names have a FiSH key (#1607). The server holds the keys; a
+// `fish-targets-changed` frame replaces one network's list whole.
+// Not a bufferLifecycle participant: a key outlives a closed buffer.
 export const useFishTargetsStore = defineStore('fishTargets', {
   state: () => ({
-    // { [networkId]: names as the key was set for them }
+    // Names as the key was set for them.
     byNetwork: {} as Record<number | string, string[]>,
   }),
   getters: {

@@ -1,19 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Client store for the DCC download manager (#270 phase 2), for sending
-// (#1086), and for the XDCC queue (#1085). Mirrors the server's dcc_transfers
-// rows and backs the DCC window: the initial list comes from
-// GET /api/dcc, then live state changes arrive over the WS as `dcc-transfer`
-// frames (applyTransfer). Acting on a transfer (accept / reject / cancel) goes
-// over POST and the authoritative row echoes back — both through the action's
-// response and, redundantly, the live frame the server publishes on the change.
-//
-// DCC is OFF for almost everyone (a self-host opt-in + per-user grant; dark on
-// hosted cells), so the UI affordance stays hidden until the account has a
-// transfer or a file. On an instance that runs DCC, both lists load with every
-// snapshot (resync), so the affordance is there from the start whenever there
-// is something in it; live frames keep it current.
+// Client store for DCC transfers, kept files and the XDCC queue. Mirrors the
+// server's dcc_transfers rows: loaded from GET /api/dcc, then kept current by
+// `dcc-transfer` WS frames.
 
 import { defineStore } from 'pinia';
 import { api } from '../api.js';
@@ -25,10 +15,8 @@ import { useBuffersStore } from './buffers.js';
 
 export { describePacks } from '../../../shared/xdcc.js';
 
-// Mirror of the server DccTransferState union (db/dccTransfers.ts). Two entry
-// states (requested / pending_approval), an active receive path, a send's
-// offered / sending (#1086), and terminal states. Kept in sync by hand — the
-// wire is plain JSON.
+// Mirror of the server DccTransferState union (db/dccTransfers.ts), kept in
+// sync by hand.
 export type DccState =
   | 'queued'
   | 'requested'
@@ -44,19 +32,17 @@ export type DccState =
   | 'rejected'
   | 'cancelled';
 
-// How a completed transfer verified against the filename CRC32 (server's
-// DccCrcStatus). Only meaningful once `completed`.
+// How a completed transfer verified against the filename CRC32. Only
+// meaningful once `completed`.
 export type DccCrcStatus = 'ok' | 'mismatch' | 'absent' | 'unverified';
 
-// The subset of the server row the UI reads. The server ships the whole row;
-// extra columns (peer_host/port, token, trigger_text, …) are ignored here.
+// The subset of the server row the UI reads.
 export interface DccTransfer {
   id: number;
   /** Null once the network was deleted: the row and its file stay (#1125). */
   network_id: number | null;
   peer_nick: string;
-  /** A file received, or one of ours sent (#1086). For a send,
-   *  received_bytes is what the peer has confirmed. */
+  /** For a send, received_bytes is what the peer has confirmed. */
   direction: 'recv' | 'send';
   filename: string;
   advertised_size: number;
@@ -74,11 +60,9 @@ export interface DccTransfer {
   /** Non-null while this row owns a file on the server. Used only as that
    *  signal: the path itself is never shown. */
   destination_path?: string | null;
-  /** The kept file a completed receive produced, or the one a send sends,
-   *  while it is kept (#1133). */
+  /** The kept file a completed receive produced, or the one a send sends (#1133). */
   file_id?: number | null;
-  /** The XDCC pack, on a row the queue owns or a typed `xdcc send #N` made
-   *  (#1085). */
+  /** The XDCC pack number (#1085). */
   pack?: number | null;
   /** Its place in the bot's queue; the lowest queued goes next. */
   queue_seq?: number | null;
@@ -125,9 +109,8 @@ export interface DccAccountConfig {
   limitBytes?: number | null;
 }
 
-// The file `/dcc send <nick> <file>` means (#1086): one named exactly that,
-// the newest if several are (two receives of one name are two files), else
-// the id /dcc files shows, with or without its `#`.
+// Resolves `/dcc send <nick> <file>` (#1086): an exact name, the newest if
+// several match, else the id with or without its `#`.
 export function findDccFile(files: readonly DccFile[], ref: string): DccFile | null {
   const named = files.filter((f) => f.name === ref).toSorted((a, b) => b.id - a.id);
   if (named.length) return named[0];
@@ -135,13 +118,10 @@ export function findDccFile(files: readonly DccFile[], ref: string): DccFile | n
   return m ? (files.find((f) => f.id === Number(m[1])) ?? null) : null;
 }
 
-// Where a kept file downloads from (#1133).
 export function keptFileUrl(id: number): string {
   return `/api/dcc/files/${id}/file`;
 }
 
-// States that can still change — a transfer in one of these is "active" (drives
-// the affordance badge) and is the only thing /dcc cancel meaningfully targets.
 export const ACTIVE_STATES: ReadonlySet<DccState> = new Set([
   'queued',
   'requested',
@@ -154,9 +134,8 @@ export const ACTIVE_STATES: ReadonlySet<DccState> = new Set([
   'sending',
 ]);
 
-// Terminal states a transfer never legitimately leaves (a row id is one-shot).
-// Used to drop a stale snapshot that would rewind a finished row — see
-// applyTransfer.
+// A row never leaves a terminal state; applyTransfer drops a snapshot that
+// would rewind one.
 const TERMINAL_STATES: ReadonlySet<DccState> = new Set([
   'completed',
   'failed',
@@ -164,56 +143,43 @@ const TERMINAL_STATES: ReadonlySet<DccState> = new Set([
   'cancelled',
 ]);
 
-// True while a transfer is non-terminal — i.e. `/dcc cancel` (or the modal's
-// Cancel button) can still act on it. This INCLUDES a pending_approval offer:
-// cancelling one declines it, same as reject. The modal surfaces Reject rather
-// than Cancel for a pending offer (its pending_approval branch takes precedence
-// over the isCancellable branch), but the predicate itself is just "not yet in a
-// terminal state", so it's true for pending too.
+// Includes pending_approval: cancelling an offer declines it.
 export function isCancellable(t: DccTransfer): boolean {
   return ACTIVE_STATES.has(t.state);
 }
 
-// Download progress as a clamped 0–100 integer. Shared by the modal's progress
-// bar and the /dcc list output so the two never diverge (and a bot that
-// over-sends can't render >100%).
+// Clamped to 0–100: a bot can over-send.
 export function percentReceived(t: DccTransfer): number {
   if (!t.advertised_size || t.advertised_size <= 0) return 0;
   return Math.max(0, Math.min(100, Math.round((t.received_bytes / t.advertised_size) * 100)));
 }
 
-// Whether a finished transfer holds part of a download (#1133): bytes on disk
-// that are its own, not a kept file, as the server decides it. A path with
-// nothing received is only a reservation. Clearing one from the list deletes
-// the bytes, so it takes the user's say-so.
+// Whether a finished transfer holds partial bytes that are not a kept file
+// (#1133). A path with nothing received is only a reservation. Clearing it
+// deletes the bytes, so it needs the user's consent.
 export function holdsPartial(t: DccTransfer): boolean {
   return hasFile(t) && t.file_id == null && t.received_bytes > 0;
 }
 
-// Whether a finished transfer left a file on the server to download or delete
-// (#1125): a completed one, or a partial from one that failed or was cancelled.
-// A row stops owning its file when the user deletes it, or when a newer
-// transfer takes over the path (a resume continuing its partial).
+// Whether a finished transfer owns a file on the server (#1125): a completed
+// one, or a partial from a failure or cancel.
 export function hasFile(t: DccTransfer): boolean {
   return !ACTIVE_STATES.has(t.state) && !!t.destination_path;
 }
 
-// A row in flight: anything active but an offer still waiting for an answer.
 export function inFlight(t: DccTransfer): boolean {
   return ACTIVE_STATES.has(t.state) && t.state !== 'pending_approval';
 }
 
-// A queued pack that ended without its file, which Retry can ask for again
-// (#1085).
+// A queued pack that ended without its file (#1085).
 export function retryable(t: DccTransfer): boolean {
   return (
     t.pack != null && t.direction === 'recv' && (t.state === 'failed' || t.state === 'stalled')
   );
 }
 
-// Whether two nicks on a network are one peer: the same DM, as the buffers
-// store's findDm resolves each (the house rule for matching a nick), and as
-// findDm folds them when either has no DM open.
+// Whether two nicks on a network are one peer, as the buffers store's findDm
+// resolves them.
 export function samePeer(networkId: number | null, a: string, b: string): boolean {
   if (a === b) return true;
   if (networkId != null) {
@@ -225,8 +191,8 @@ export function samePeer(networkId: number | null, a: string, b: string): boolea
   return a.toLowerCase() === b.toLowerCase();
 }
 
-// Bytes per second over recent progress frames, and the time left at that
-// rate, in seconds. Null until two frames have come in.
+// Bytes per second over recent progress frames, and the seconds left at that
+// rate.
 export interface DccRate {
   bps: number;
   etaSeconds: number | null;
@@ -240,14 +206,12 @@ export function formatEta(seconds: number): string {
   return `${s}s`;
 }
 
-// Where a completed transfer's file downloads from (#1079). The modal's link
-// and `/dcc download` both use it.
 export function dccFileUrl(id: number): string {
   return `/api/dcc/${id}/file`;
 }
 
-// Why GET /api/dcc/:id/file refused, by status. The download is checked with a
-// HEAD, which carries no body, so the server's reason has to be restated here.
+// The download is checked with a HEAD, which carries no body, so the server's
+// reasons are restated here by status.
 const DOWNLOAD_REFUSALS: Record<number, string> = {
   // Downloads need only the instance switch, never a grant.
   403: 'DCC is turned off on this server',
@@ -258,38 +222,29 @@ const DOWNLOAD_REFUSALS: Record<number, string> = {
 
 type DccAction = 'accept' | 'reject' | 'cancel';
 
-// Dedupe concurrent loads (the `/dcc list` command and the modal's mount both
-// fetch) so every awaiter shares one in-flight request and sees the same rows.
-// Held module-local, not in state — same rationale as the toasts store's action
-// handlers and the drafts store's timers (Pinia state stays serializable).
+// Shared in-flight request, so concurrent loads see the same rows.
+// Module-local so Pinia state stays serializable.
 let inflightLoad: Promise<DccTransfer[]> | null = null;
-// Transfer frames that land while the list loads, applied again on top of it:
-// the response may predate them (a completion arriving as a reconnect refetch
-// is on its way would otherwise rewind the row).
+// Transfer frames that land while the list loads, reapplied on top of it: the
+// response may predate them.
 let transfersMissed: DccTransfer[] = [];
-// Transfers cleared from the list (#1133). Ids are never reused, so a row
-// arriving late for one of these (a list read before the clear, an action's
-// response slower than the clear's frame) is history already gone.
+// Transfers cleared from the list (#1133). Ids are never reused, so a late row
+// for one is dropped.
 const clearedIds = new Set<number>();
 let inflightFiles: Promise<DccFile[]> | null = null;
-// Frames that land while the files list loads: the response was read before
-// them, so they are applied again on top of it.
+// Frames that land while the files list loads, reapplied on top of it. A
+// number is a deletion.
 let filesMissed: Array<DccFile | number> = [];
-// Progress samples per transfer, for speed and time left: when the last frame
-// came and how many bytes it said. Module-local: they are a reading of the
-// frames' timing, not state anyone else needs.
+// Last progress sample per transfer, for speed and time left.
 const progressSamples = new Map<number, { at: number; bytes: number }>();
-// The toast standing for each offer still waiting for an answer (#1085), by
-// transfer id, so it goes when the offer is answered anywhere.
+// Offer toast id by transfer id (#1085), so the toast is dismissed when the
+// offer is answered anywhere.
 const offerToasts = new Map<number, number>();
-// Offers put off with Later: their toast doesn't come back when the lists
-// reload (every reconnect resyncs them), only their row in the DCC window stays.
+// Offers put off with Later: their toast does not return on resync.
 const offersPutOff = new Set<number>();
 
-// Hand a file to the browser's download manager, after a HEAD: a refusal
-// handed to the browser is saved as a .json file of the error (or, without
-// `download`, navigates the app to it), so it has to be caught here and shown
-// instead. Throws the refusal, restated, since a HEAD carries no body.
+// HEAD first: a refusal handed to the browser is saved as a .json file of the
+// error, or without `download` navigates the app to it.
 async function saveThroughBrowser(url: string, refusals: Record<number, string>): Promise<void> {
   try {
     await api(url, { method: 'HEAD' });
@@ -302,7 +257,6 @@ async function saveThroughBrowser(url: string, refusals: Record<number, string>)
   a.click();
 }
 
-// Why GET /api/dcc/files/:id/file refused, by status.
 const KEPT_DOWNLOAD_REFUSALS: Record<number, string> = {
   403: 'DCC is turned off on this server',
   404: 'file not found',
@@ -315,63 +269,46 @@ export const useDccStore = defineStore('dcc', {
     loaded: false,
     loading: false,
     listError: '',
-    // Whether the DCC window is open. Lives in the store (not a view-local
-    // ref) so `/dcc`, `/xdcc`, the status bar and offer toasts can open it,
-    // mirroring the composable-backed opens (useMediaViewer, useChannelListModal).
     panelOpen: false,
-    // The files the account keeps (#1133), newest first.
+    // Newest first (#1133).
     files: [] as DccFile[],
     filesLoaded: false,
     filesLoading: false,
     filesError: '',
-    // Per-file action in flight, and its last error, as for transfers.
     fileBusy: {} as Record<number, boolean>,
     fileError: {} as Record<number, string>,
-    // Per-transfer action in flight (disables that row's buttons).
+    // Per-transfer action in flight.
     busy: {} as Record<number, boolean>,
-    // Per-transfer last action error (cleared on the next attempt / success).
     actionError: {} as Record<number, string>,
-    // Clear all is in flight, and its last error.
     clearing: false,
     clearError: '',
-    // What the account may do, from /api/dcc/config, once asked (#1086).
+    // From /api/dcc/config; null until asked (#1086).
     account: null as DccAccountConfig | null,
-    // Speed and time left per transfer in flight, from its progress frames.
     rates: {} as Record<number, DccRate>,
     // Set while the DCC window is picking a file to send (#1086).
     pick: null as DccSendPick | null,
-    // A file going up to be sent, and how far (0–100), or its failure.
+    // A file being uploaded; percent is 0–100.
     uploading: null as { name: string; percent: number } | null,
     uploadError: '',
   }),
   getters: {
     hasAny: (s): boolean => s.transfers.length > 0 || s.files.length > 0,
-    // Whether this account can send a file over DCC (#1085): what offers
-    // "Send File (DCC)…" on a nick.
     canSend: (s): boolean => useConfigStore().features.dcc && !!s.account?.send,
-    // Whether this account can offer a DCC chat: what offers "Chat (DCC)" on a
-    // nick. Accepting one someone offers is gated the same way, server-side.
+    // Accepting an offered chat is gated the same way, server-side.
     canChat: (s): boolean => useConfigStore().features.dcc && !!s.account?.chat,
-    // Whether the DCC button shows: DCC runs here, and the account has some
-    // of it (a grant), or something from before a grant went.
+    // True with a grant, or with something left from before a grant was removed.
     hasDcc(s): boolean {
       if (!useConfigStore().features.dcc) return false;
       const a = s.account;
       return !!(a && (a.chat || a.receive || a.send)) || this.hasAny;
     },
-    // Whether the way into the DCC window is offered: the desktop's DCC button
-    // and the phone's menu row. While the window is open too, so it is not
-    // left with nothing that opened it.
+    // Also true while the window is open, so it is never left without its entry.
     entryShown(): boolean {
       return this.hasDcc || this.panelOpen;
     },
-    // Unsolicited offers awaiting a decision — the urgent, you-must-act count
-    // that warn-colors the affordance.
     pendingCount: (s): number => s.transfers.filter((t) => t.state === 'pending_approval').length,
   },
   actions: {
-    // Fetch the user's transfers (newest first; the server already orders by id
-    // DESC). Idempotent under concurrency via the shared in-flight promise.
     async load(): Promise<DccTransfer[]> {
       if (inflightLoad) return inflightLoad;
       this.loading = true;
@@ -400,16 +337,8 @@ export const useDccStore = defineStore('dcc', {
       return inflightLoad;
     },
 
-    // Upsert a single row from a live `dcc-transfer` frame or an action response.
-    // The id is immutable, so an existing row is replaced in place; a new one is
-    // spliced in keeping the list id-DESC (a fresh offer has the largest id, so
-    // this is usually a prepend).
-    //
-    // WS frames and POST action responses are independent, unordered channels, so
-    // a stale snapshot can arrive after a newer one. Guard against the one case
-    // that matters: a terminal row must never rewind to an active state (e.g. a
-    // cancel/accept POST response carrying 'receiving' resolving after the live
-    // 'cancelled'/'completed' frame already landed). Drop such a regression.
+    // WS frames and POST responses are unordered, so a stale snapshot can arrive
+    // after a newer one: a terminal row never rewinds to an active state.
     applyTransfer(t: DccTransfer): void {
       if (!t || typeof t.id !== 'number' || clearedIds.has(t.id)) return;
       if (inflightLoad) transfersMissed.push(t);
@@ -426,9 +355,7 @@ export const useDccStore = defineStore('dcc', {
       this.syncOfferToast(t);
     },
 
-    // Speed and time left from consecutive progress frames (the server
-    // checkpoints every few seconds). A smoothed rate, so one slow checkpoint
-    // doesn't swing the estimate.
+    // Smoothed, so one slow checkpoint does not swing the estimate.
     sampleProgress(t: DccTransfer): void {
       const moving = t.state === 'receiving' || t.state === 'sending';
       if (!moving) {
@@ -447,10 +374,8 @@ export const useDccStore = defineStore('dcc', {
       this.rates[t.id] = { bps, etaSeconds: bps > 0 && left > 0 ? left / bps : null };
     },
 
-    // An offer waiting for an answer has a toast (#1085): Accept · Decline ·
-    // Later, the way a DCC chat offer does. It goes once the offer is answered,
-    // from here or anywhere else. Later only puts the toast away; the offer
-    // stays in the DCC window.
+    // A pending offer has a toast (#1085), dismissed once the offer is answered
+    // anywhere. Later only hides the toast.
     syncOfferToast(t: DccTransfer): void {
       const toasts = useToastsStore();
       const shown = offerToasts.get(t.id);
@@ -461,8 +386,8 @@ export const useDccStore = defineStore('dcc', {
         }
         return;
       }
-      // A toast counts only while it is still up: the toasts can be cleared
-      // from under this map (a sign-out), and the offer then needs a new one.
+      // The toasts can be cleared from under this map (a sign-out); the offer
+      // then needs a new one.
       if (shown != null && toasts.items.some((x) => x.id === shown)) return;
       if (t.direction !== 'recv' || offersPutOff.has(t.id)) return;
       const size = t.advertised_size > 0 ? ` · ${formatBytes(t.advertised_size)}` : '';
@@ -498,9 +423,8 @@ export const useDccStore = defineStore('dcc', {
       offerToasts.set(t.id, toastId);
     },
 
-    // Every offer's toast against the list as it now stands: one for each offer
-    // still waiting (an offer pending when the app loads gets its toast here),
-    // none for one answered elsewhere while this tab wasn't listening.
+    // Reconciles toasts with the list: one per pending offer, none for an offer
+    // answered while this tab was not listening.
     syncOfferToasts(): void {
       const byId = new Map(this.transfers.map((t) => [t.id, t]));
       for (const id of offerToasts.keys()) {
@@ -513,9 +437,8 @@ export const useDccStore = defineStore('dcc', {
       for (const t of this.transfers) if (t.state === 'pending_approval') this.syncOfferToast(t);
     },
 
-    // Sign-out: every offer's toast goes, and what was put off is forgotten.
-    // Sticky, they would otherwise sit on the next account's screen with
-    // buttons bound to this one's transfers.
+    // Sign-out: sticky toasts would otherwise stay on the next account's screen,
+    // bound to this account's transfers.
     dropOfferToasts(): void {
       const toasts = useToastsStore();
       for (const id of offerToasts.values()) toasts.dismiss(id);
@@ -523,7 +446,6 @@ export const useDccStore = defineStore('dcc', {
       offersPutOff.clear();
     },
 
-    // Queue XDCC packs from a bot (#1085). Resolves with the rows queued.
     async queueXdcc(networkId: number, bot: string, packs: number[]): Promise<DccTransfer[]> {
       const { transfers } = await api<{ transfers: DccTransfer[] }>('/api/dcc/xdcc', {
         method: 'POST',
@@ -533,8 +455,7 @@ export const useDccStore = defineStore('dcc', {
       return transfers || [];
     },
 
-    // Take packs out of a bot's queue, or (null) all of them. Resolves with
-    // how many went.
+    // `packs` null removes all of them.
     async unqueueXdcc(networkId: number, bot: string, packs: number[] | null): Promise<number> {
       this.clearError = '';
       try {
@@ -549,8 +470,7 @@ export const useDccStore = defineStore('dcc', {
       }
     },
 
-    // Ask again for a queued pack that ended without its file: a new row at
-    // the front of its bot's queue.
+    // Creates a new row at the front of its bot's queue.
     async retry(id: number): Promise<DccTransfer> {
       return this.changeRow(id, `/api/dcc/${id}/retry`, 'POST', 'retry failed');
     },
@@ -565,22 +485,17 @@ export const useDccStore = defineStore('dcc', {
       return this.act(id, 'cancel');
     },
 
-    // Shared accept/reject/cancel path: POST /api/dcc/:id/<action>, apply the
-    // returned authoritative row, and surface a per-row error on failure (a 409
-    // when accepting on a disconnected network, a 404 for an unknown id).
     async act(id: number, action: DccAction): Promise<DccTransfer> {
       return this.changeRow(id, `/api/dcc/${id}/${action}`, 'POST', `${action} failed`);
     },
 
-    // Remove a finished transfer's file from the server (#1125). The row stays,
-    // marked deleted.
+    // The row stays, marked deleted (#1125).
     async deleteFile(id: number): Promise<DccTransfer> {
       return this.changeRow(id, dccFileUrl(id), 'DELETE', 'delete failed');
     },
 
-    // Clear a finished transfer from the list (#1133). Its file stays in Files.
-    // A partial it holds goes with it only when `deletePartial` says the user
-    // agreed; otherwise the server refuses (409, `partial: true`).
+    // The file stays in Files (#1133). Without `deletePartial` the server
+    // refuses a row holding a partial (409, `partial: true`).
     async clearTransfer(id: number, deletePartial = false): Promise<void> {
       this.busy[id] = true;
       delete this.actionError[id];
@@ -595,8 +510,7 @@ export const useDccStore = defineStore('dcc', {
       }
     },
 
-    // Clear every finished transfer but those still holding a partial. Files
-    // stay. Resolves with how many went.
+    // Skips transfers still holding a partial.
     async clearFinished(): Promise<number> {
       this.clearing = true;
       this.clearError = '';
@@ -612,8 +526,6 @@ export const useDccStore = defineStore('dcc', {
       }
     },
 
-    // Transfers gone from the list, from a `dcc-transfers-cleared` frame or
-    // our own clear.
     dropTransfers(ids: number[]): void {
       for (const id of ids) clearedIds.add(id);
       this.transfers = this.transfers.filter((t) => !clearedIds.has(t.id));
@@ -624,9 +536,7 @@ export const useDccStore = defineStore('dcc', {
       }
     },
 
-    // A request that answers with the transfer's authoritative row: the row's
-    // buttons are disabled while it runs, the row is applied, and a refusal
-    // shows on the row.
+    // A request that answers with the transfer's authoritative row.
     async changeRow(
       id: number,
       url: string,
@@ -647,11 +557,6 @@ export const useDccStore = defineStore('dcc', {
       }
     },
 
-    // Save a completed transfer's file through the browser's download manager
-    // (#1079). Checked with a HEAD first: a refusal handed to the browser is
-    // saved as a .json file of the error (or, without `download`, navigates the
-    // app to it), so a file removed on the box has to be caught here and shown
-    // on the row instead.
     async download(id: number): Promise<void> {
       this.busy[id] = true;
       delete this.actionError[id];
@@ -665,7 +570,6 @@ export const useDccStore = defineStore('dcc', {
       }
     },
 
-    // The files the account keeps (#1133), shared in-flight like load().
     async loadFiles(): Promise<DccFile[]> {
       if (inflightFiles) return inflightFiles;
       this.filesLoading = true;
@@ -694,7 +598,6 @@ export const useDccStore = defineStore('dcc', {
       return inflightFiles;
     },
 
-    // A file from a live `dcc-file` frame: new, kept in id-DESC order.
     applyFile(f: DccFile): void {
       if (!f || typeof f.id !== 'number') return;
       if (inflightFiles) filesMissed.push(f);
@@ -708,7 +611,6 @@ export const useDccStore = defineStore('dcc', {
       else this.files.splice(at, 0, f);
     },
 
-    // A file gone, from a `dcc-file-deleted` frame or our own delete.
     dropFile(id: number): void {
       if (inflightFiles) filesMissed.push(id);
       this.files = this.files.filter((f) => f.id !== id);
@@ -729,8 +631,8 @@ export const useDccStore = defineStore('dcc', {
       }
     },
 
-    // Remove a kept file from the server. The transfer that received it stays,
-    // marked deleted; its new row arrives as a `dcc-transfer` frame.
+    // The receiving transfer stays, marked deleted; its new row arrives as a
+    // `dcc-transfer` frame.
     async deleteKeptFile(id: number): Promise<void> {
       this.fileBusy[id] = true;
       delete this.fileError[id];
@@ -745,8 +647,7 @@ export const useDccStore = defineStore('dcc', {
       }
     },
 
-    // What the account may do. Asked once per panel open, so a grant an admin
-    // changed shows the next time.
+    // Asked on every panel open, so a changed grant shows the next time.
     async loadAccount(): Promise<DccAccountConfig | null> {
       try {
         this.account = await api<DccAccountConfig>('/api/dcc/config');
@@ -756,8 +657,8 @@ export const useDccStore = defineStore('dcc', {
       return this.account;
     },
 
-    // Offer one of the account's files to a peer (#1086). Resolves with the
-    // transfer, `offered`; it goes on through the live frames.
+    // Resolves with the transfer in `offered` (#1086); later states arrive as
+    // live frames.
     async sendFile(
       networkId: number,
       nick: string,
@@ -782,9 +683,7 @@ export const useDccStore = defineStore('dcc', {
       }
     },
 
-    // Upload a file to become one of the account's DCC files, in chunks
-    // through an upload session (#650), so no proxy's limit caps it and a
-    // dropped request costs a chunk. Resolves with the kept file.
+    // Chunked through an upload session (#650), so no proxy limit caps it.
     async uploadFile(file: File): Promise<DccFile> {
       this.uploading = { name: file.name, percent: 0 };
       this.uploadError = '';
@@ -806,8 +705,6 @@ export const useDccStore = defineStore('dcc', {
       }
     },
 
-    // The DCC window's pick: send `fileId` to who it is picking for, and show
-    // the transfer.
     async sendPicked(fileId: number): Promise<DccTransfer | null> {
       const pick = this.pick;
       if (!pick) return null;
@@ -822,9 +719,8 @@ export const useDccStore = defineStore('dcc', {
       return transfer;
     },
 
-    // "Send File (DCC)…" on a nick (#1085): pick a file for them. The server
-    // makes it passive when it can't listen (#1154). `secure` is the "Secure
-    // Send File" entry: an SSEND (#1157).
+    // The server makes it passive when it cannot listen (#1154). `secure` is an
+    // SSEND (#1157).
     openSendTo(networkId: number, nick: string, secure = false): void {
       this.openToSend({ networkId, nick, passive: false, secure });
     },
@@ -835,10 +731,8 @@ export const useDccStore = defineStore('dcc', {
       this.pick = pick;
     },
 
-    // Offer a DCC chat to a peer. Resolves as soon as the offer is away — the
-    // outcome (connected, refused, timed out) arrives as notices in the `=nick`
-    // buffer, which materializes from those notices, so there is nothing useful
-    // to await here.
+    // Resolves once the offer is sent; the outcome arrives as notices in the
+    // `=nick` buffer.
     async openChat(
       networkId: number,
       nick: string,
@@ -852,9 +746,6 @@ export const useDccStore = defineStore('dcc', {
       await api('/api/dcc/chat/close', { method: 'POST', body: { networkId, nick } });
     },
 
-    // Open the DCC window, and (re)load the DCC lists when DCC runs here. Used
-    // by the DCC button, the status bar, offer toasts, `/dcc` and `/xdcc`.
-    // Load errors surface in the window (listError, filesError).
     open(): void {
       this.panelOpen = true;
       this.pick = null;
@@ -872,9 +763,8 @@ export const useDccStore = defineStore('dcc', {
       this.pick = null;
     },
 
-    // With every snapshot, on an instance that runs DCC: both lists, so the
-    // panel's button shows whenever the account has anything in it, and what
-    // changed while the socket was down (frames nobody heard) is caught up.
+    // Runs with every snapshot: catches up on frames missed while the socket was
+    // down.
     async resync(): Promise<void> {
       const config = useConfigStore();
       await config.fetch();

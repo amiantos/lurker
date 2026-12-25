@@ -35,12 +35,9 @@ registerVerb({
   },
   handler(ctx: VerbContext, input: Record<string, unknown>) {
     const networkId = Number(input.networkId);
-    // Check the host allowlist BEFORE force reaches restartNetwork. That call
-    // disposes the live connection and only then re-dials through the gate, so
-    // on a locked-down host it would destroy a working connection and be unable
-    // to rebuild it — leaving the caller worse off than before, with nothing but
-    // "failed" to explain it. The REST routes pre-check for the same reason
-    // (routes/networks.ts); startNetwork still enforces it, but silently.
+    // The host allowlist is checked before restartNetwork, which disposes the
+    // live connection before re-dialing through the same gate: on a locked-down
+    // host a forced restart would drop a working connection it cannot rebuild.
     const network = getNetwork(networkId, ctx.userId);
     if (!network) return { ok: false, error: 'unknown-network' };
     ircManager.connectAsked(ctx.userId, networkId);

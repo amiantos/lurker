@@ -1,17 +1,10 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The Ogg part of services/media/mediaScrub.ts (#553): Vorbis, Opus, Theora and Speex.
-//
-// An Ogg file is a sequence of pages. Each belongs to one logical stream (its
-// serial number) and carries segments of that stream's packets; a packet runs on
-// through segments, and across pages, until a segment shorter than 255 bytes. All
-// four codecs put their tags in the stream's SECOND packet — see
-// blankCommentHeader for what is in it.
-//
-// That packet is emptied without changing its length, so no page moves. What does
-// change is each touched page's checksum, which is recomputed; a decoder drops a
-// page whose checksum is wrong.
+// The Ogg part of mediaScrub.ts (#553). Vorbis, Opus, Theora and Speex keep their tags
+// in a stream's second packet (a packet ends at a segment shorter than 255 bytes). It
+// is emptied at the same length so no page moves. Each touched page's checksum is
+// recomputed; a decoder drops a page whose checksum is wrong.
 
 import { MediaScrubError, ScrubFile, blankCommentHeader } from './mediaScrubIo.js';
 
@@ -24,11 +17,8 @@ interface Codec {
   framing: boolean;
 }
 
-// ⚠ A stream that is none of these is REFUSED, not skipped. FLAC-in-Ogg spreads its
-// metadata over several packets, a Skeleton track describes the other streams in
-// free-form headers, and an OGM stream is none of our business; passing any of them
-// through because the walker did not know where to look is the outcome this module
-// exists to prevent.
+// Any other stream is refused, not skipped: FLAC-in-Ogg, Skeleton and OGM keep
+// metadata where this walker does not look.
 const CODECS: Codec[] = [
   { id: '\x01vorbis', magic: '\x03vorbis', framing: true },
   { id: 'OpusHead', magic: 'OpusTags', framing: false },
@@ -36,7 +26,7 @@ const CODECS: Codec[] = [
   { id: 'Speex   ', magic: '', framing: false },
 ];
 
-// A comment packet is read whole. They are small unless they hold a cover image.
+// A comment packet is read whole, and can hold a cover image.
 const MAX_COMMENT_BYTES = 32 * 1024 * 1024;
 
 const PAGE_HEADER = 27;
@@ -56,8 +46,8 @@ interface Stream {
   pages: Span[];
 }
 
-// Ogg's CRC-32: polynomial 0x04C11DB7, not reflected, initial value and final XOR
-// both zero. Not zlib's, so node:zlib's crc32 is no use here.
+// Ogg's CRC-32 is not zlib's: polynomial 0x04C11DB7, not reflected, initial value
+// and final XOR both zero.
 const CRC_TABLE = new Uint32Array(256);
 for (let i = 0; i < 256; i++) {
   let r = i << 24;
@@ -71,15 +61,13 @@ export function oggCrc(page: Buffer): number {
   return crc;
 }
 
-/** Add a run of packet bytes, joined to the previous run when they touch. */
 function pushBody(spans: Span[], start: number, end: number): void {
   const last = spans[spans.length - 1];
   if (last && last.end === start) last.end = end;
   else spans.push({ start, end });
 }
 
-/** Note a page as holding part of the packet. Never joined: each is checksummed
- *  on its own. */
+/** Never joined: each page is checksummed on its own. */
 function pushPage(spans: Span[], start: number, end: number): void {
   if (spans[spans.length - 1]?.start !== start) spans.push({ start, end });
 }
@@ -120,11 +108,8 @@ async function finishPacket(file: ScrubFile, stream: Stream): Promise<void> {
 }
 
 /**
- * Strip the tags from every stream in an Ogg file.
- *
- * Walks every page, not just the first few: a chained file (one recording appended
- * to another, which is what a captured radio stream is) starts new streams, each
- * with comments of its own, anywhere.
+ * Walks every page: a chained file starts new streams, each with its own comments,
+ * anywhere.
  */
 export async function scrubOgg(file: ScrubFile): Promise<void> {
   const streams = new Map<number, Stream>();
@@ -132,8 +117,7 @@ export async function scrubOgg(file: ScrubFile): Promise<void> {
 
   while (pos < file.size) {
     const header = await file.peek(pos, PAGE_HEADER);
-    // A file cut off inside its last page. Whether that matters is decided below,
-    // by whether every stream got as far as its comments.
+    // Cut off inside its last page; fine if every stream reached its comments.
     if (header.length < PAGE_HEADER) break;
     if (header.toString('latin1', 0, 4) !== 'OggS' || header[4] !== 0) {
       throw new MediaScrubError(`not an Ogg page at offset ${pos}`);

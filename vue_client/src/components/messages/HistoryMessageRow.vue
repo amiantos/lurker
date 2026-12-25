@@ -4,11 +4,8 @@
 -->
 
 <!--
-  Single row for a historical message shown out of buffer context
-  (search results, highlights list, etc). Header strip shows where
-  and when the message happened ("network/channel" matching the
-  status bar, plus the time); the body reads like a real chat line —
-  nick with its standard color, then the message text.
+  Row for a message shown outside its buffer (search results, highlights,
+  bookmarks).
 -->
 
 <template>
@@ -46,8 +43,7 @@
       <span class="text"> on “{{ message.text ?? '' }}”</span>
     </div>
     <div v-else class="body">
-      <!-- IRCv3 reply (#998): the line it answers, as in the timeline. Static —
-           the row's click jumps to the reply, where the quote jumps on. -->
+      <!-- Static: the row's click already jumps to the reply (#998). -->
       <ReplyQuote
         v-if="message.replyTo"
         :parent="shown.parent"
@@ -56,7 +52,6 @@
       />
       <span class="nick" :style="nickStyle">{{ line.nick }}</span>
       <span class="sep">|</span>
-      <!-- A deleted line (#1013): its placeholder, where its words were. -->
       <span v-if="deleted" class="text deleted">{{ deleted }}</span>
       <span v-else class="text"
         ><span
@@ -91,9 +86,6 @@ import { redactionLabel } from '../../../../shared/redaction.js';
 import type { Redaction } from '../../../../shared/redaction.js';
 import { XIcon } from '@lucide/vue';
 
-// Shared row shape from search/highlights/bookmarks. All callers pass at
-// minimum { id, networkId, target, nick, time, text }; `self` and
-// `networkName` are optional extras some callers include.
 export interface HistoryMessage {
   id?: number | string | null;
   networkId: number;
@@ -104,9 +96,9 @@ export interface HistoryMessage {
   self?: boolean;
   networkName?: string;
   type?: string;
-  // An IRCv3 reply's quote, resolved by the server as on the timeline (#998).
+  // An IRCv3 reply's quote, resolved by the server (#998).
   replyTo?: ReplyContext;
-  // The line was deleted (#1013); the row shows the placeholder instead.
+  // Set when the line was deleted (#1013).
   redaction?: Redaction;
   [key: string]: unknown;
 }
@@ -115,10 +107,9 @@ const props = withDefaults(
   defineProps<{
     message: HistoryMessage;
     removable?: boolean;
-    // A reactions-tab row: `message.nick` reacted with this on `message.text`
-    // (one of the user's own lines), and `message.time` is when.
+    // Reactions tab: `message.nick` reacted with this on `message.text`.
     reaction?: string | null;
-    // Past its buffer's read marker (the activity feed, #1529).
+    // Past its buffer's read marker (#1529).
     unread?: boolean;
   }>(),
   { removable: false, reaction: null, unread: false },
@@ -136,35 +127,32 @@ const replyQuote = useReplyQuote();
 const relayBots = useRelayBotsStore();
 const redactions = useRedactionsStore();
 
-// The placeholder for a deleted line (#1013), or null for one with its words.
+// Placeholder for a deleted line (#1013), or null.
 const deleted = computed(() => {
   const r = redactions.get(props.message);
   return r ? redactionLabel(r, props.message.nick) : null;
 });
 
-// The line as the timeline shows it: from a marked relay bot, as the person
-// inside the envelope (#996), with the `[source]` label the timeline shows.
+// A marked relay bot's line reads as the person inside the envelope (#996).
 const line = computed(() => {
   const m = props.message;
-  // With the deletion the store holds, so a deleted relay line names who it
-  // spoke for here as it does in the timeline (#1593).
+  // The store's redaction lets a deleted relay line still name who it spoke
+  // for (#1593).
   const relayed = relayBots.unwrap(m.networkId, { ...m, redaction: redactions.get(m) });
   if (!relayed) return { nick: m.nick, text: m.text ?? '', type: m.type, self: m.self };
   return {
     nick: relayed.nick,
     text: relayed.text,
     type: relayed.action ? 'action' : m.type,
-    // You, echoed back through the bridge, on the row's own network — not the
-    // open buffer's.
-    // A marked bot's, that is: a RELAYMSG name (#1700) is anyone's to take.
+    // Own nick on the row's network, not the open buffer's. Marked bots only:
+    // anyone can take a RELAYMSG name (#1700).
     self: !relayed.bot && networks.isOwnNick(m.networkId, relayed.nick),
     relayBot: relayed.bot ?? m.nick,
     relaySource: relayed.source,
   };
 });
 
-// A reply reads as it does in the timeline: its quote, and its text without
-// the address the quote makes redundant.
+// A reply's text drops the address its quote makes redundant.
 const shown = computed(() => {
   const m = props.message;
   if (!m.replyTo) return { parent: null, text: line.value.text };
@@ -185,9 +173,8 @@ const timeTitle = computed(() => {
     : undefined;
 });
 
-// History rows are out-of-buffer (search/highlights), so a bare HH:mm is
-// ambiguous — prepend the calendar date. Skipped if the user's format
-// already includes a year token to avoid doubling up.
+// A bare HH:mm is ambiguous outside a buffer, so the date is prepended unless
+// the user's format already has a year.
 const time = computed(() => {
   const fmt = tsFormat.value as string;
   const iso = props.message.time ?? '';
@@ -207,8 +194,7 @@ const networkLabel = computed((): string => {
   );
 });
 
-// Drop the `:server:<id>` pseudo-target so server messages render as just
-// the network name (matches StatusBar.vue's buffer segment).
+// The `:server:<id>` pseudo-target renders as the network name alone.
 const targetLabel = computed(() => {
   const t = props.message.target;
   if (!t || t.startsWith(':server:')) return '';
@@ -234,11 +220,8 @@ const nickStyle = computed((): CSSProperties | null => {
   font-style: italic;
 }
 .row {
-  /* No horizontal padding — the list already insets to the card's content edge
-     (padding: 0 var(--card-pad-x) on its scroll container), so the row content
-     sits flush with its full-width separators rather than adding a second inset.
-     Roomy padding-bottom above the separator plus a margin below it space the
-     rows well apart. */
+  /* No horizontal padding: the list's scroll container already insets to the
+     card's content edge. */
   padding: var(--space-4) 0 var(--space-8);
   border-bottom: 1px solid var(--border);
   margin-bottom: var(--space-4);
@@ -253,8 +236,6 @@ const nickStyle = computed((): CSSProperties | null => {
   color: var(--fg-muted);
   margin-bottom: var(--space-3);
 }
-/* Time + remove icon, grouped at the right edge of the header strip — the
-   xmark sits in the top-right corner and the date is nudged left to clear it. */
 .meta {
   display: flex;
   align-items: baseline;
@@ -272,7 +253,6 @@ const nickStyle = computed((): CSSProperties | null => {
 .remove:hover {
   color: var(--bad);
 }
-/* The colour its buffer's row has in the list while it waits. */
 .unread-dot {
   color: var(--buffer-highlight);
 }
@@ -303,9 +283,6 @@ const nickStyle = computed((): CSSProperties | null => {
   color: var(--border);
   margin: 0 0.5ch;
 }
-/* Mirror the channel-list rows: the message text sits at the secondary fg and
-   lifts to full fg on row hover, so the row still has a hover tell even though
-   the nick keeps its own color. */
 .text {
   color: var(--fg-muted);
 }

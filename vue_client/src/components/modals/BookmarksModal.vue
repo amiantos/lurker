@@ -47,8 +47,6 @@ const visibleItems = computed(() =>
 );
 
 onMounted(() => {
-  // ensureLoaded refetches if the snapshot marked the list as dirty (e.g., an
-  // echo arrived while the modal was closed), otherwise reuses what's loaded.
   store.ensureLoaded();
 });
 

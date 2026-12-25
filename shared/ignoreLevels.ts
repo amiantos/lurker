@@ -1,17 +1,13 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The ignore-level vocabulary (issue #301), shared by the server matcher, the
-// client matcher, and the /ignore command parser so the three never drift on
-// which level tokens exist, their aliases, or how they map to event types.
+// The ignore-level vocabulary shared by the server matcher, the client matcher
+// and the /ignore parser (#301).
 
-// Each level token maps to the persisted event `type`s it covers. PUBLIC vs MSGS
-// split a 'message' by channel-vs-DM (`dm`). ALL and the modifier levels
-// (NOHIGHLIGHT / NOUNREAD / NONOTIFY) are special (handled by the matcher, not
-// event-type tokens). CTCPS covers `ctcp-request`, which is no event at all:
-// it is what the server asks about before Lurker answers a sender on its own
-// (a CTCP reply, a FiSH key exchange), so nothing a client renders matches it
-// (#430). Not `ctcp`, which is the type of Lurker's own CTCP status lines.
+// ALL and the NO* modifier levels are handled by the matcher, not listed here.
+// `ctcp-request` is not a stored event: the server checks it before answering a
+// sender on its own (CTCP reply, FiSH key exchange). `ctcp` is the type of
+// Lurker's own CTCP status lines (#430).
 export const LEVEL_DEFS: Record<string, { types: string[]; dm?: boolean }> = {
   PUBLIC: { types: ['message'], dm: false },
   MSGS: { types: ['message'], dm: true },
@@ -19,10 +15,7 @@ export const LEVEL_DEFS: Record<string, { types: string[]; dm?: boolean }> = {
   ACTIONS: { types: ['action'] },
   JOINS: { types: ['join'] },
   PARTS: { types: ['part'] },
-  // Host changes ride with QUITS rather than getting their own level: a
-  // chghost IS what a client without the cap would have shown you as a
-  // quit/rejoin pair, so someone who silenced a nick's quits already expects
-  // these gone too (#591).
+  // A client without the chghost cap sees a host change as a quit and rejoin (#591).
   QUITS: { types: ['quit', 'chghost'] },
   NICKS: { types: ['nick'] },
   KICKS: { types: ['kick'] },
@@ -31,9 +24,8 @@ export const LEVEL_DEFS: Record<string, { types: string[]; dm?: boolean }> = {
   CTCPS: { types: ['ctcp-request'] },
 };
 
-// The event types an ALL rule covers — everything with a sender to ignore,
-// excluding system/self rows (motd/error/usermode/own-nick/names).
-// `ctcp-request` is the automated-response check, see CTCPS above.
+// Everything with a sender. System and self rows (motd, error, usermode, own
+// nick, names) are excluded.
 export const ALL_TYPES = new Set([
   'message',
   'action',
@@ -51,7 +43,7 @@ export const ALL_TYPES = new Set([
 
 export const HIGHLIGHTABLE = new Set(['message', 'action']);
 
-// alias -> canonical token. Accepts irssi's singular/plural forms.
+// Accepts irssi's singular and plural forms.
 export const LEVEL_ALIASES: Record<string, string> = {
   PUBLIC: 'PUBLIC',
   PUBLICS: 'PUBLIC',
@@ -78,16 +70,13 @@ export const LEVEL_ALIASES: Record<string, string> = {
   CTCP: 'CTCPS',
   CTCPS: 'CTCPS',
   ALL: 'ALL',
-  // Lurker calls them "highlights", so NOHIGHLIGHT(S) is the canonical token;
-  // irssi's NOHILIGHT/NOHILITE spellings are accepted as aliases.
+  // NOHILIGHT and NOHILITE are irssi's spellings.
   NOHIGHLIGHT: 'NOHIGHLIGHT',
   NOHIGHLIGHTS: 'NOHIGHLIGHT',
   NOHILIGHT: 'NOHIGHLIGHT',
   NOHILITE: 'NOHIGHLIGHT',
-  // Modifier levels for muting (issue #359). NOUNREAD suppresses the plain-unread
-  // signal (≙ irssi's NO_ACT, "don't trigger channel activity"); NONOTIFY
-  // suppresses toast/push/sound. Both keep the message visible + counted, like
-  // NOHIGHLIGHT. irssi's NO_ACT spellings are accepted as NOUNREAD aliases.
+  // NOUNREAD suppresses the unread signal (irssi's NO_ACT). NONOTIFY suppresses
+  // toast, push and sound. Both leave the message visible (#359).
   NOUNREAD: 'NOUNREAD',
   NOUNREADS: 'NOUNREAD',
   NO_ACT: 'NOUNREAD',
@@ -99,8 +88,7 @@ export const LEVEL_ALIASES: Record<string, string> = {
   NONOTIFICATIONS: 'NONOTIFY',
 };
 
-// Deterministic order so the stored levels CSV is stable (the DB dedupe compares
-// the CSV string) and listing output reads consistently.
+// The DB dedupe compares the stored levels CSV as a string, so order must be stable.
 export const CANONICAL_ORDER = [
   'ALL',
   'PUBLIC',
@@ -122,12 +110,10 @@ export const CANONICAL_ORDER = [
 
 export const KNOWN_LEVELS = new Set(Object.keys(LEVEL_ALIASES));
 
-/** Resolve a single token to its canonical form, or null if unknown. */
 export function canonicalLevel(token: string): string | null {
   return LEVEL_ALIASES[token.toUpperCase()] ?? null;
 }
 
-/** Normalize a level list: canonicalize aliases, dedupe, sort canonically. */
 export function canonicalizeLevels(levels: string[]): string[] {
   const set = new Set<string>();
   for (const l of levels) {

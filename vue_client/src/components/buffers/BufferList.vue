@@ -5,12 +5,7 @@
 
 <template>
   <div class="buffer-list-frame">
-    <!-- LURKER: the system buffer (#355) as a proper fixed header — it does not
-         scroll with the list (the list scrolls beneath it), matching the pinned
-         sidebar footer. Corner controls: + adds a network, << collapses the
-         sidebar; both always visible (not hover-gated). When the row itself has
-         an unread/highlight badge the + yields the corner to it (the << stays);
-         hovering brings the + back. -->
+    <!-- System buffer (#355): a fixed header; the list scrolls beneath it. -->
     <div class="net system-net">
       <div
         class="net-head"
@@ -88,7 +83,6 @@
       </div>
     </div>
 
-    <!-- The edit mode says it is on, and how to leave (#1658). -->
     <div v-if="listEditMode" class="edit-bar">
       <span class="edit-hint">Drag <GripVerticalIcon aria-hidden="true" /> to reorder</span>
       <span class="btn-bar"><button type="button" @click="listEditMode = false">Done</button></span>
@@ -101,15 +95,10 @@
         :class="{ 'unread-bold': unreadBold, editing: listEditMode }"
         @scroll="scheduleRecompute"
       >
-        <!-- FRIENDS / FAVORITES: two kind-filtered views of the one global
-             favorites list (queries vs channels). Rows are real buffers —
-             presence dots, badges, menus all behave like any DM/channel row —
-             shown here INSTEAD of their network group (dedupe, like the old
-             FRIENDS section). Each section drag-reorders independently: the
-             server floats the sent subset and keeps unmentioned favorites'
-             relative order, so reordering Friends never scrambles Favorites. -->
+        <!-- Two kind-filtered views of the one global favorites list (queries vs
+             channels). A row here is shown instead of under its network. Each
+             reorders alone: the server keeps unmentioned favorites' relative order. -->
         <div v-for="section in favoriteSections" :key="section.name" class="net">
-          <!-- The header folds the section, as a category's does. -->
           <div
             class="net-head section-head category-head"
             :title="section.collapsed ? `Expand ${section.name}` : `Collapse ${section.name}`"
@@ -157,12 +146,9 @@
           </draggable>
         </div>
 
-        <!-- Custom categories (#1531): named groups of buffers from any
-             network, under FAVORITES and above the networks. A row here is
-             shown INSTEAD of under its network, as a favorite's is. A category
-             folds as a network does, and a folded one still lists its unread
-             and highlighted rows and the one you are in. The headers drag to
-             reorder the categories; the rows drag within their own category. -->
+        <!-- Custom categories (#1531). A row here is shown instead of under its
+             network. A folded category still lists its unread and highlighted
+             rows and the active one. -->
         <draggable
           v-if="categoryViews.length"
           :list="categoryViews"
@@ -220,8 +206,6 @@
                   ><GripVerticalIcon
                 /></span>
               </div>
-              <!-- One list for both states: folded, it holds only the rows a
-                   folded category lists, and does not drag. -->
               <draggable
                 v-if="shownCategoryRows(cat).length"
                 :list="shownCategoryRows(cat)"
@@ -251,8 +235,7 @@
           </template>
         </draggable>
 
-        <!-- The networks. Their headers drag to reorder them (#1629), as the
-             categories' do; the order is the one /network move writes. -->
+        <!-- Headers drag to reorder (#1629); the order is the one /network move writes. -->
         <draggable
           :list="networkViews"
           item-key="id"
@@ -335,9 +318,6 @@
                 /></span>
               </div>
 
-              <!-- A finger drags a row only in the list's edit mode, by its grip
-                 (lib/listEditMode): a swipe over the pinned section scrolls the
-                 list, and a hold opens the menu. A mouse drags at once. -->
               <draggable
                 v-if="isNetOpen(net.id) && (pinnedBufsByNet[net.id] || []).length"
                 :list="pinnedBufsByNet[net.id]"
@@ -366,8 +346,8 @@
                 aria-hidden="true"
               ></div>
 
-              <!-- Open: the unpinned rows. Folded: only the network's unread and
-                   highlighted rows, and the one you are in. -->
+              <!-- Folded: only the network's unread and highlighted rows, and the
+                   active one. -->
               <ul v-if="plainRows(net.id).length" class="channels">
                 <BufferRow
                   v-for="buf in plainRows(net.id)"
@@ -456,24 +436,18 @@ import {
 const networks = useNetworksStore();
 const buffers = useBuffersStore();
 
-// What Sortable is told about a press (#1658): which ones start no drag. A
-// mouse is never refused, in the mode or out of it, and drags as it always
-// has. A finger is refused outside the edit mode, and in it anywhere but on a
-// grip. The press refused is left alone to scroll, tap or open the menu
-// (prevent-on-filter is off).
-//
-// A filter and not a change of Sortable's handle: the handle is one for every
-// pointer, and a mouse would lose the header and the row body in the mode.
+// Sortable's filter (#1658): true refuses the drag. A mouse always drags; a finger
+// only in edit mode, on a grip. A refused press still scrolls, taps or opens the menu
+// (prevent-on-filter is off). Not a handle: that would bind the mouse to the grip too.
 const dragFilter = (evt: Event): boolean => {
   if (!isTouchPress(evt)) return false;
-  // A finger has been at the list: the LURKER row shows the way into the mode
-  // from here on, whatever the browser says of its pointers.
+  // Once a touch is seen, the LURKER row shows the edit button.
   touchSeen.value = true;
   if (!listEditMode.value) return true;
   const target = evt.target;
   return !(target instanceof Element && target.closest('.drag-grip'));
 };
-// The mode is a moment of this list: a phone leaving the list screen ends it.
+// A phone leaving the list screen ends edit mode.
 onBeforeUnmount(() => {
   listEditMode.value = false;
 });
@@ -490,23 +464,15 @@ const networkEditor = useNetworkEditor();
 const joinChannelModal = useJoinChannelModal();
 const router = useRouter();
 
-// The + in the LURKER header opens the add-network editor (the button moved off
-// the sidebar footer — #411). The modal itself is rendered by the chat shell
-// (Desktop/MobileChat), which already watches networkEditor.isOpen.
+// The modal is rendered by the chat shell, which watches networkEditor.isOpen.
 function openAddNetwork(): void {
   networkEditor.open();
 }
 
-// The LURKER header's sliders is the app-scoped "settings" affordance — the
-// system buffer's scope is the whole app, so its settings are the global ones
-// (#411). Moved here off the sidebar footer; the collapsed rail keeps its own
-// copy since this header is unmounted while collapsed (see DesktopChat).
 function openSettings(): void {
   router.push('/settings').catch((err) => console.error('[BufferList] open settings failed', err));
 }
 
-// The shield next to the gear opens the dedicated admin panel. Admin-only: it's
-// the sole entry to instance administration, which no longer lives in Settings.
 const showAdminEntry = computed(() => auth.isAdmin);
 function openAdmin(): void {
   router.push('/admin').catch((err) => console.error('[BufferList] open admin failed', err));
@@ -516,9 +482,8 @@ function isNetworkConnected(net: Network): boolean {
   return networks.states[net.id]?.state === 'connected';
 }
 
-// LURKER system buffer (#355): a real top-of-list row. Its status light tracks
-// the Lurker connection; its unread badge is server-computed (notable lines
-// only). selectSystem routes through activate() so the read-state lifecycle runs.
+// System buffer (#355). Its unread count is server-computed (notable lines only).
+// selectSystem goes through activate() so the read-state lifecycle runs.
 const isSystemActive = computed(() => networks.activeKey === SYSTEM_KEY);
 const systemBuf = computed(() => buffers.byKey(SYSTEM_KEY));
 const systemUnread = computed(() =>
@@ -528,19 +493,12 @@ const systemHighlights = computed(() => systemBuf.value?.highlighted || 0);
 function selectSystem(): void {
   buffers.activate(null, SYSTEM_KEY);
 }
-// The LURKER header's corner control collapses the channel list. (Settings
-// moved to the sidebar footer; the expand control returns to the top of the
-// collapsed rail — see DesktopChat.)
 function collapseSidebar(): void {
   settings.setValue('look.layout.show_channel_list', false);
 }
 
-// Buffer-list display settings — feed both the row CSS (bold gate) and the
-// badge logic. `unread_display` picks between four modes:
-//   full       → highlight ● + total unread count (default, current behavior)
-//   highlights → highlight ● + highlight-only count (hides noisy totals)
-//   badge      → highlight ● only, no numbers
-//   off        → nothing — row color/weight is the only cue
+// look.buffer_list.unread_display: full = highlight dot + unread count,
+// highlights = dot + highlight count, badge = dot only, off = nothing.
 const unreadBold = computed(() => !!settings.effective('look.buffer_list.unread_bold'));
 const unreadDisplay = computed(() => String(settings.effective('look.buffer_list.unread_display')));
 const showHighlightBadge = computed(() => unreadDisplay.value !== 'off');
@@ -550,23 +508,14 @@ function countFor(unread: number, highlights: number): number {
   return 0;
 }
 
-// A muted buffer drops the plain-unread signal from the buffer list: a "full"
-// count downgrades to highlights-only so ordinary traffic stops incrementing
-// the badge, and the `unread` row class (color + bold + off-screen arrow) is
-// withheld below. Highlights pass through untouched — they still color the row
-// and show the ● per the global display mode, which is the whole point of
-// muting a busy-but-followed room. Mute is now an ignore rule carrying NOUNREAD
-// (issue #359): channel, DM, or a network-wide rule that covers every child.
-// A DM's `highlighted` normally equals its unread (every DM line is a mention),
-// which would make this downgrade a no-op — so the server withholds that
-// promotion for a muted DM and reports real highlight matches only (#1192).
+// A muted buffer (an ignore rule carrying NOUNREAD, #359) counts highlights only.
+// Every DM line is a highlight, so the server reports only real highlight
+// matches for a muted DM (#1192).
 function isChannelMuted(buf: Buffer | null): boolean {
   return !!buf && buf.networkId != null && ignores.bufferMutesUnread(buf.networkId, buf.target);
 }
-// Per-network local mirror of the pinned buffer list, kept as concrete buffer
-// objects so vuedraggable can render them directly. We mutate the inner arrays
-// (splice) rather than replace them so vuedraggable's bound array reference
-// stays stable across syncs.
+// The inner arrays are spliced, never replaced, so vuedraggable's bound array
+// reference stays stable across syncs.
 const pinnedBufsByNet = reactive<Record<number, Buffer[]>>({});
 const dragging = ref(false);
 
@@ -595,24 +544,12 @@ function bufferOrder(buf: Buffer): number {
   return 1;
 }
 
-// Strip leading sigils so ##anime sorts next to #anime, not before #aardvark
-// (raw localeCompare would weight every leading '#' as sort-significant).
-//
-// ⚠⚠ This is the RENDERED sidebar's key, and `bufferOrder.ts`'s `bufferSortKey` is the one
-// keyboard nav and the quick switcher use — whose docblock promises they "walk the same order
-// the user sees in the sidebar". Two implementations of one rule: they must be changed together
-// or the promise quietly breaks, which is exactly what happened when only one of them learned
-// about `&`/`+`/`!` (#724). Delegated rather than re-implemented so there is nothing to keep in
-// sync next time.
+// Shared with keyboard nav and the quick switcher so they walk the sidebar's order (#724).
 const sortKey = bufferSortKey;
 
-// A favorited buffer renders in its FRIENDS/FAVORITES section instead of its
-// network group (dedupe, matching the old FRIENDS behavior) — filtered from
-// both the unpinned list and the pinned mirror below.
-// The same goes for a buffer filed in a custom category (#1531).
-// The keys are buffer keys. The set is the one before when it holds the same
-// keys: the stores rebuild theirs when a network's state is replaced (a lag
-// frame will do), and a new set here re-sorts every network's rows.
+// A buffer filed in FRIENDS/FAVORITES or a custom category (#1531) renders
+// there, not under its network. Returns the previous set when the keys match:
+// a new set re-sorts every network's rows.
 const filedKeys = computed<Set<string>>((prev) => {
   const next = new Set([...favorites.favoriteKeys, ...categories.memberKeys]);
   return prev && prev.size === next.size && [...next].every((k) => prev.has(k)) ? prev : next;
@@ -621,8 +558,7 @@ function isFavoriteBuf(b: Buffer): boolean {
   return b.networkId != null && filedKeys.value.has(`${b.networkId}::${b.target}`);
 }
 
-// "Hide Muted Channels" (#1034), a per-network switch in the network's menu.
-// Only ever asked of unpinned, unfavorited rows; see utils/mutedRows.
+// "Hide Muted Channels" (#1034). Only asked of unpinned, unfavorited rows.
 function isHiddenMuted(networkId: number, buf: Buffer): boolean {
   const hideMuted = !!networks.networkById(networkId)?.hide_muted;
   return hidesMutedRow({
@@ -636,19 +572,14 @@ function isHiddenMuted(networkId: number, buf: Buffer): boolean {
 
 const NO_ROWS: Buffer[] = [];
 
-// Every network's casemapping, as one string. A favorite or a category entry
-// finds its buffer by it, so the mirrors below re-sync when one is declared;
-// a string, so that nothing else about a network's state re-runs them.
+// Every network's casemapping as one string: the mirrors re-sync when one is
+// declared, and nothing else about a network's state re-runs them.
 const casemappings = computed(() =>
   networks.networks.map((n) => networks.states[n.id]?.casemapping ?? '').join(','),
 );
 
-// A derived map of row lists, for a computed to return: the lists it had
-// before where they hold the same rows, and the map it had before when all of
-// them do. A computed that reads unread counts or the active buffer to decide
-// what a folded or hide-muted list shows is re-run by every line and every
-// change of buffer, and mostly decides the same thing: handing back the same
-// map then means the list is not re-rendered for it (#1619).
+// Returns the previous lists, and the previous map, where the rows are
+// unchanged, so a computed re-run by every line re-renders nothing (#1619).
 function steady<K, R>(prev: Map<K, R[]> | undefined, next: Map<K, R[]>): Map<K, R[]> {
   if (!prev) return next;
   let same = prev.size === next.size;
@@ -663,8 +594,6 @@ function steady<K, R>(prev: Map<K, R[]> | undefined, next: Map<K, R[]>): Map<K, 
   return same ? prev : next;
 }
 
-// Every buffer, grouped by its network: one pass over the store for all the
-// networks, where a filter per network read every buffer once for each.
 const buffersByNet = computed(() => {
   const out = new Map<number, Buffer[]>();
   for (const b of buffers.list) {
@@ -677,12 +606,8 @@ const buffersByNet = computed(() => {
   return out;
 });
 
-// A network's unpinned rows, in sidebar order, before "Hide Muted Channels"
-// has its say. Reads only what places a row (its name, the pins, the
-// favorites and categories), never its unread state: a line arriving somewhere
-// leaves this as it is, and the render reads the lists it already has (#1619).
-// It used to be built afresh, filter and sort, three times per network on
-// every render.
+// Reads only what places a row, never its unread state, so an arriving line
+// leaves it cached (#1619).
 const placedUnpinnedByNet = computed(() => {
   const out = new Map<number, Buffer[]>();
   for (const net of networks.networks) {
@@ -697,8 +622,6 @@ const placedUnpinnedByNet = computed(() => {
   return out;
 });
 
-// The same once "Hide Muted Channels" has: only a network with the switch on
-// is filtered, and only its rows' mute, highlight and active state are read.
 const unpinnedByNet = computed<Map<number, Buffer[]>>((prev) => {
   const out = new Map<number, Buffer[]>();
   for (const net of networks.networks) {
@@ -711,24 +634,19 @@ function unpinnedBufs(networkId: number): Buffer[] {
   return unpinnedByNet.value.get(networkId) ?? NO_ROWS;
 }
 
-// Folding networks (#1432), by hand per network: a network is open or folded
-// as its chevron left it. See utils/networkFold for what a folded one lists.
 function isNetOpen(networkId: number): boolean {
   return !networks.isFolded(networkId);
 }
-// The chevron.
 function toggleFold(net: Network): void {
   networks.setCollapsed(net.id, isNetOpen(net.id));
 }
-// The header's buttons show while anything in it has focus, and unlike its
-// neighbours this one opens nothing to take the focus away. So a mouse click
-// gives it up, or the buttons would stay after the pointer left. A keyboard
-// press (detail 0) keeps it, to press again.
+// The header's buttons show while anything in it has focus, so a mouse click
+// gives the focus up. A keyboard press (detail 0) keeps it.
 function onFoldClick(net: Network, e: MouseEvent): void {
   toggleFold(net);
   if (e.detail > 0) (e.currentTarget as HTMLElement | null)?.blur();
 }
-// What each closed network shows, by network id. Absent = open.
+// What each closed network lists, by network id. Absent = open.
 const closedRows = computed<Map<number, Buffer[]>>((prev) => {
   const out = new Map<number, Buffer[]>();
   for (const net of networks.networks) {
@@ -743,18 +661,15 @@ const closedRows = computed<Map<number, Buffer[]>>((prev) => {
   }
   return steady(prev, out);
 });
-// The rows of the plain (undraggable) list under a network's header.
 function plainRows(networkId: number): Buffer[] {
   return closedRows.value.get(networkId) ?? unpinnedBufs(networkId);
 }
-// The header's count: the server buffer's own.
 function netHeadCount(networkId: number): number {
   return countFor(serverUnread(networkId), serverHighlights(networkId));
 }
 
-// Mirror pins.byNetwork into a local reactive map of concrete buffer objects.
-// Pinned targets without a matching open buffer (e.g. closed/parted, pin row
-// persists on the server) are filtered out so we don't render empty rows.
+// Pinned targets with no open buffer (the pin persists on the server) are
+// left out.
 function syncPinned(): void {
   if (dragging.value) return;
   for (const net of networks.networks) {
@@ -771,19 +686,14 @@ function syncPinned(): void {
       arr.splice(0, arr.length, ...list);
     }
   }
-  // Drop entries for networks that no longer exist.
   const live = new Set(networks.networks.map((n) => n.id));
   for (const k of Object.keys(pinnedBufsByNet)) {
     if (!live.has(Number(k))) delete pinnedBufsByNet[Number(k)];
   }
 }
 
-// Only re-sync when something structurally relevant changes — pin order, the
-// set of networks, the set of buffer keys, or the favorites the mirror
-// filters out (so favoriting a pinned buffer doesn't leave a stale duplicate
-// row in the pinned section). Per-buffer state churn (unread counts, member
-// list, messages) doesn't affect which buffers belong in the pinned list and
-// shouldn't re-walk this whole map on every keystroke.
+// Re-syncs on structural changes only. Favorites are watched so that
+// favoriting a pinned buffer leaves no duplicate row in the pinned section.
 watch(
   () => [
     pins.byNetwork,
@@ -804,40 +714,25 @@ function onPinDragEnd(networkId: number): void {
     networkId,
     list.map((b) => b.target),
   );
-  // Both mirrors share the one `dragging` guard, so a favorites echo that
-  // landed mid-drag was skipped with nothing left to re-fire its watch —
-  // catch the OTHER mirror up now that the guard is down. Deliberately NOT
-  // this mirror: the store still holds the pre-echo order, and re-splicing
-  // from it would snap the row the user just dropped back to its old slot
-  // for a round-trip (and corrupt a quick second drag). The pins-changed
-  // echo re-syncs it authoritatively.
   catchUpAfterDrag('pins');
 }
 
-// The FRIENDS/FAVORITES sections: the global favorites list resolved to
-// concrete buffers and split by kind. Mirrored into stable reactive arrays
-// (the syncPinned pattern) so vuedraggable's array refs survive re-syncs;
-// entries whose buffer hasn't materialized yet (favorites-changed can outrun
-// hydration) are skipped and picked up when the buffer lands.
+// FRIENDS/FAVORITES rows are mirrored into stable reactive arrays so
+// vuedraggable's array refs survive re-syncs. Entries whose buffer has not
+// materialized (favorites-changed can outrun hydration) are skipped until it lands.
 interface FavoriteRow {
   key: string;
   bufferId: number;
-  // The entry's network id, numeric by construction (only real IRC buffers
-  // are favoritable) — the template needs it non-null where Buffer.networkId
-  // is nullable for the app-scoped system buffer.
+  // Non-null: only real IRC buffers are favoritable.
   networkId: number;
   networkName: string;
   buf: Buffer;
 }
 
-// Section rows are cross-network, so two favorites can share a name (#lurker
-// on two networks) and be otherwise pixel-identical. The network hint renders
-// ONLY for those collisions — when every name is unique it says nothing the
-// row doesn't, and the tooltip still names the network for everyone.
+// Section rows are cross-network, so two can share a name. The network hint
+// renders only for those.
 const duplicateFavoriteNames = computed(() => {
   const counts = new Map<string, number>();
-  // Across FRIENDS, FAVORITES and every category: they are one stretch of
-  // cross-network rows, and a name is ambiguous anywhere in it.
   const categoryRows = categoryViews.flatMap((c) => c.rows);
   for (const r of [...friendRows, ...favoriteChannelRows, ...categoryRows]) {
     // One fold for every network: this asks whether two rows read alike, not
@@ -848,10 +743,8 @@ const duplicateFavoriteNames = computed(() => {
   return new Set([...counts].filter(([, n]) => n > 1).map(([k]) => k));
 });
 
-// The hint text itself: the shortest prefix of the network name that is
-// unique among the user's networks ('l' for libera next to mansionNET, but
-// 'li'/'lu' when libera and lurkernet coexist) — a full name next to a nick
-// read as clutter at every length we tried. Tooltip carries the full name.
+// The shortest prefix of the network name that is unique among the user's
+// networks.
 const networkAbbrevs = computed(() => {
   const names = networks.networks.map((n) => [n.id, n.name.toLowerCase()] as const);
   const out = new Map<number, string>();
@@ -868,19 +761,15 @@ const networkAbbrevs = computed(() => {
   return out;
 });
 
-// The network a section row is from, printed after its label when another row
-// there shares its name. Empty for none.
+// Empty when no other section row shares the name.
 function sectionHint(row: FavoriteRow): string {
   if (!duplicateFavoriteNames.value.has(row.buf.target.toLowerCase())) return '';
   return networkAbbrevs.value.get(row.networkId) || row.networkName;
 }
 const friendRows = reactive<FavoriteRow[]>([]);
 const favoriteChannelRows = reactive<FavoriteRow[]>([]);
-// Only non-empty sections render — an empty `.net` div still carries padding
-// and the `.net + .net` separator, which would stack dead chrome above the
-// first network for everyone with no favorites (the default state).
-// `shown` is what the section lists: the mirror's own array when open (the
-// one a drag reorders); folded, what a folded network would list.
+// Only non-empty sections render: an empty `.net` div still carries padding
+// and the `.net + .net` separator.
 const SECTIONS = [
   { id: 'friends', name: 'FRIENDS', rows: friendRows },
   { id: 'favorites', name: 'FAVORITES', rows: favoriteChannelRows },
@@ -900,8 +789,6 @@ const favoriteSections = computed(() =>
   })),
 );
 
-// A section's entries as rows: each resolved to its buffer, the ones whose
-// buffer hasn't arrived left out.
 function toRows(entries: FavoriteEntry[]): FavoriteRow[] {
   return entries.flatMap((e) => {
     const buf = buffers.findByTarget(e.networkId, e.target);
@@ -931,39 +818,36 @@ watch(() => [favorites.entries, Object.keys(buffers.buffers), casemappings.value
   immediate: true,
 });
 
-// The networks, mirrored for their drag (#1629): vuedraggable reorders this
-// array in place, and the store's is replaced whole by each answer. The
-// mirror holds still during a drag and while a dropped order is on its way
-// up: synced from the store then, the header would jump back for a round trip.
+// Mirrored for drag (#1629): vuedraggable reorders this array in place, and
+// the store's is replaced whole. Not synced during a drag or while a dropped
+// order is in flight, or the header would jump back for a round trip.
 const networkViews = reactive<Network[]>([]);
 let networkReorders = 0;
 function syncNetworks(): void {
   if (dragging.value || networkReorders > 0) return;
   networkViews.splice(0, networkViews.length, ...networks.networks);
 }
-// The list's own identity and its members': a network's fields are read
-// live through the same objects.
+// Watches the list's identity and membership only; a network's fields are
+// read live through the same objects.
 watch(() => [...networks.networks], syncNetworks, { immediate: true });
 
-// The order a drag began with. Whether the drop moved anything is read
-// against this and not the store, which another device may reorder mid-drag:
-// a header put back where it was must not send the old order over theirs.
+// The order a drag began with. A drop is compared against this and not the
+// store, which another device may reorder mid-drag.
 let networkDragFrom: number[] = [];
 function onNetworkDragStart(): void {
   dragging.value = true;
   networkDragFrom = networkViews.map((n) => n.id);
 }
 
-// A network's header was dropped. The whole order goes up; a set that no
-// longer matches (a network added or deleted elsewhere mid-drag) is refused
-// with the true list, which the store takes and this mirror follows.
+// A set that no longer matches (a network added or deleted elsewhere
+// mid-drag) is refused with the true list, which the store takes.
 async function onNetworkDragEnd(): Promise<void> {
   dragging.value = false;
   const ids = networkViews.map((n) => n.id);
   const moved = ids.some((id, i) => id !== networkDragFrom[i]);
   catchUpAfterDrag('networks');
   if (!moved) {
-    // Nothing to send; take whatever the store learned during the drag.
+    // Take whatever the store learned during the drag.
     syncNetworks();
     return;
   }
@@ -982,9 +866,8 @@ async function onNetworkDragEnd(): Promise<void> {
   }
 }
 
-// The custom categories (#1531), mirrored the same way: one stable array of
-// category views, each holding a stable array of rows, so vuedraggable's
-// references survive a re-sync. A view is matched to its category by id.
+// Custom categories (#1531), mirrored like the favorites. A view is matched
+// to its category by id.
 interface CategoryView {
   id: number;
   name: string;
@@ -1019,7 +902,6 @@ watch(
   },
 );
 
-// Whether a folded section or category still lists this row.
 function listedFolded(row: FavoriteRow): boolean {
   return listedWhenFolded({
     highlighted: row.buf.highlighted,
@@ -1035,9 +917,7 @@ function onSectionFoldClick(
   if (e.detail > 0) (e.currentTarget as HTMLElement | null)?.blur();
 }
 
-// What a category lists: every row when open; folded, what a folded network
-// would (utils/networkFold). The open list is the mirror's own array, which
-// is the one a drag reorders.
+// The open list is the mirror's own array, the one a drag reorders.
 const foldedCategoryRows = computed<Map<number, FavoriteRow[]>>((prev) => {
   const out = new Map<number, FavoriteRow[]>();
   for (const cat of categoryViews) {
@@ -1053,14 +933,12 @@ function shownCategoryRows(cat: CategoryView): FavoriteRow[] {
 function toggleCategoryFold(cat: CategoryView): void {
   categories.setCollapsed(cat.id, !cat.collapsed);
 }
-// As a network's chevron: a mouse click gives the focus up (see onFoldClick).
 function onCategoryFoldClick(cat: CategoryView, e: MouseEvent): void {
   toggleCategoryFold(cat);
   if (e.detail > 0) (e.currentTarget as HTMLElement | null)?.blur();
 }
 
-// A category's own menu. Built when it opens, so each row acts on the
-// category as it is then.
+// Built when it opens, so each item acts on the category as it is then.
 function categoryMenuItems(cat: CategoryView): ContextMenuItem[] {
   return [
     {
@@ -1086,19 +964,16 @@ function onCategoryMenuClick(e: MouseEvent, cat: CategoryView): void {
   contextMenu.open(categoryMenuItems(cat), rect.left, rect.bottom + 2, button);
 }
 
-// A header was dropped: the mirror is in its new order. The whole set goes
-// up; anything stale (a category made or deleted elsewhere mid-drag) fails
-// the server's set check and its echo puts this list right.
+// Anything stale (a category made or deleted elsewhere mid-drag) fails the
+// server's set check, and its echo corrects this list.
 function onCategoryDragEnd(): void {
   dragging.value = false;
   categories.reorder(categoryViews.map((c) => c.id));
   catchUpAfterDrag('categories');
 }
 
-// A row was dropped within its category. The full order of the category goes
-// up: the dragged rows in their new order, in the slots they held, with any
-// entry this tab has no buffer for yet left where it was (the reasoning in
-// onFavoriteDragEnd).
+// Sends the category's full order: the dragged rows permuted within the slots
+// they held, entries with no buffer in this tab left in place.
 function onCategoryRowsDragEnd(cat: CategoryView): void {
   dragging.value = false;
   const stored = categories.byId(cat.id)?.buffers ?? [];
@@ -1113,33 +988,24 @@ function onCategoryRowsDragEnd(cat: CategoryView): void {
   catchUpAfterDrag('categories');
 }
 
-// The mirrors share the one `dragging` guard, so an echo that landed mid-drag
-// was skipped by all of them. Once a drag ends, catch up every mirror but the
-// one just dragged: that one keeps its dropped order until its own echo, and
-// re-splicing it from the store would snap the row back for a round trip.
+// The mirrors share one `dragging` guard, so an echo landing mid-drag is
+// skipped by all of them. The dragged mirror is not caught up: it keeps its
+// dropped order until its own echo, or the row would snap back.
 function catchUpAfterDrag(dragged: 'pins' | 'favorites' | 'categories' | 'networks'): void {
   if (dragged !== 'pins') syncPinned();
   if (dragged !== 'favorites') syncFavorites();
   if (dragged !== 'categories') syncCategories();
   if (dragged !== 'networks') syncNetworks();
-  // And measure the unread bars again once the drop has settled: the rows
-  // slide into place (`animation`), and only their final spot counts.
+  // Re-measure the unread bars once the drop animation has settled.
   setTimeout(scheduleRecompute, 200);
 }
 
 function onFavoriteDragEnd(rows: FavoriteRow[]): void {
   dragging.value = false;
-  // Send the FULL global order, not just this section's rows: the store's
-  // entry order with the dragged section's ids permuted in place. A
-  // section-only subset would float those ids to the front — silently and
-  // globally demoting any favorite this tab has no materialized buffer for
-  // yet (favorites-changed can outrun hydration) and every entry of the
-  // OTHER section that sorted ahead. Full-list reorder moves exactly what
-  // the user moved.
-  // The store can have moved under a frozen mirror (an echo landing
-  // mid-drag): drop dragged rows the store no longer knows, so the slot
-  // count always matches and the permutation can't misalign. Anything still
-  // stale after that is caught by the server's set check → authoritative echo.
+  // Sends the full global order with the dragged section's ids permuted in
+  // place: a section-only subset would demote favorites with no materialized
+  // buffer and the other section's entries. Dragged rows the store no longer
+  // knows are dropped so the slot count matches.
   const known = new Set(favorites.entries.map((e) => e.bufferId));
   const dragged = rows.filter((r) => known.has(r.bufferId));
   const draggedIds = new Set(dragged.map((r) => r.bufferId));
@@ -1148,13 +1014,10 @@ function onFavoriteDragEnd(rows: FavoriteRow[]): void {
     draggedIds.has(e.bufferId) ? dragged[i++].bufferId : e.bufferId,
   );
   favorites.reorder(full);
-  // Catch the pins mirror up on any echo skipped mid-drag (see onPinDragEnd);
-  // this mirror keeps its dropped order until the favorites-changed echo.
   catchUpAfterDrag('favorites');
 }
 
-// A click on a network's header opens its server buffer. A folded network
-// stays folded: the chevron is what opens it.
+// A folded network stays folded: only the chevron opens it.
 function selectNetHead(net: Network): void {
   select(net.id, serverTarget(net.id));
 }
@@ -1174,11 +1037,9 @@ function stateClass(networkId: number): string {
   return 'bad';
 }
 
-// The network header doubles as the server buffer's row, so it carries the
-// same unread/highlighted hooks the channel rows do — both the styling and
-// the out-of-view detection below treat it as just another unread row.
-// The network whose server buffer you are in, if you are in one: the headers
-// read this and not the active key, which changes with every buffer.
+// The header doubles as the server buffer's row, so it carries the same
+// unread/highlighted classes. Headers read this and not the active key, which
+// changes with every buffer.
 const activeServerNet = computed(
   () => networks.networks.find((n) => isActive(n.id, serverTarget(n.id)))?.id ?? null,
 );
@@ -1190,20 +1051,16 @@ function netHeadClasses(networkId: number): Record<string, boolean> {
   };
 }
 
-// ── Out-of-view unread indicator ───────────────────────────────────────────
-// When unread buffers are scrolled past the top or bottom edge of the list, a
-// thin accent bar appears at that edge (IRCCloud-style). Detection walks the
-// rendered unread rows and compares each against the scroller's viewport box.
+// An accent bar at the top or bottom edge when unread buffers are scrolled
+// past it.
 const scroller = ref<HTMLElement | null>(null);
 const unreadAbove = ref(false);
 const unreadBelow = ref(false);
 const highlightAbove = ref(false);
 const highlightBelow = ref(false);
 
-// A row counts as out of view only when it's *fully* past an edge — a
-// partially visible unread row is considered seen and raises no bar. The bar
-// takes the highlight colour when any of the off-screen unread rows that way
-// is a highlight, mirroring the row label colours.
+// A row is out of view only when fully past an edge. The bar takes the
+// highlight colour when any off-screen row that way is a highlight.
 function recomputeEdges(): void {
   const sc = scroller.value;
   if (!sc) {
@@ -1233,8 +1090,7 @@ function recomputeEdges(): void {
   highlightBelow.value = hlBelow;
 }
 
-// Coalesce the scroll / resize / re-render triggers into one measure per
-// frame — getBoundingClientRect forces layout, so we don't want it per event.
+// One measure per frame: getBoundingClientRect forces layout.
 let rafId = 0;
 function scheduleRecompute(): void {
   if (rafId) return;
@@ -1244,8 +1100,6 @@ function scheduleRecompute(): void {
   });
 }
 
-// Bring the unread row nearest the clicked edge into view; repeated clicks
-// then walk through the rest.
 function scrollToUnread(dir: 'up' | 'down'): void {
   const sc = scroller.value;
   if (!sc) return;
@@ -1269,21 +1123,9 @@ function scrollToUnread(dir: 'up' | 'down'): void {
   target?.scrollIntoView({ block: 'center', behavior: 'smooth' });
 }
 
-// Keep a "scrolloff" zone of context around the active buffer when it changes
-// from outside the list — Alt+arrow, quick switcher, jump-to-message, etc. Like
-// vim's `scrolloff` or weechat's buffer list, we keep SCROLLOFF_ROWS buffers of
-// context visible both above and below the active row — a symmetric margin, no
-// notion of travel direction — so single-step nav always previews what's coming
-// instead of jamming the selection flush against an edge.
-//
-// We compute the target scrollTop explicitly rather than leaning on
-// scrollIntoView({ block: 'nearest' }) + a CSS scroll-margin (the old #182
-// approach). `nearest` only ever buys the minimum scroll on the leading edge,
-// and with smooth behavior a burst of Alt+arrow presses keeps cancelling the
-// in-flight animation and recomputing from a position where the row is still at
-// the edge — so the look-ahead collapsed to ~1 row (#388). A one-shot scrollTo
-// to a measured target is immune to that, and reading the live row height keeps
-// the zone honest across the 14px desktop / 16px mobile (≤768px) font sizes.
+// Rows of context kept above and below the active row, like vim's scrolloff.
+// The target scrollTop is computed: smooth scrollIntoView({ block: 'nearest' })
+// collapsed the look-ahead to ~1 row under repeated Alt+arrow (#388).
 const SCROLLOFF_ROWS = 3;
 
 function scrollActiveIntoZone(behavior: ScrollBehavior): void {
@@ -1295,24 +1137,18 @@ function scrollActiveIntoZone(behavior: ScrollBehavior): void {
   const elRect = el.getBoundingClientRect();
   const rowH = elRect.height;
   if (rowH <= 0) return;
-  // The LURKER row now lives in a fixed header *outside* this scroller (#411), so
-  // the scroller's own top is the usable top of the viewport — no sticky-header
-  // inset to subtract anymore. The system buffer's header can never be `.active`
-  // inside `sc` (it isn't a descendant), so the query above returns null for it
-  // and we've already bailed; no special-case needed here.
+  // The LURKER header is outside this scroller (#411): no sticky inset to subtract.
   const topEdge = scRect.top;
   const bottomEdge = scRect.bottom;
-  // Never demand more room than centering would, so a viewport too short for the
-  // full zone degrades to "centered" instead of fighting between the two edges.
+  // Capped at what centering needs, so a short viewport centers the row.
   const margin = Math.min(SCROLLOFF_ROWS * rowH, Math.max(0, (bottomEdge - topEdge - rowH) / 2));
   let delta = 0;
   if (elRect.top < topEdge + margin) {
-    delta = elRect.top - (topEdge + margin); // negative → scroll up
+    delta = elRect.top - (topEdge + margin);
   } else if (elRect.bottom > bottomEdge - margin) {
-    delta = elRect.bottom - (bottomEdge - margin); // positive → scroll down
+    delta = elRect.bottom - (bottomEdge - margin);
   }
-  // Already comfortably inside the zone — don't jitter the list on a click or a
-  // same-row reactivation. The browser clamps the target to the scroll range.
+  // The browser clamps the target to the scroll range.
   if (Math.abs(delta) < 1) return;
   sc.scrollTo({ top: sc.scrollTop + delta, behavior });
 }
@@ -1324,9 +1160,6 @@ async function ensureActiveVisible(): Promise<void> {
 watch(
   () => networks.activeKey,
   () => {
-    // Wrap the async call so the watcher gets a sync callback — Vue doesn't
-    // await the returned Promise either way, and explicit catch keeps any
-    // future rejection from becoming an unhandled rejection.
     ensureActiveVisible().catch((err) => console.error('[BufferList] scroll active failed', err));
   },
 );
@@ -1334,26 +1167,21 @@ watch(
 let resizeObserver: ResizeObserver | null = null;
 let rowObserver: MutationObserver | null = null;
 onMounted(() => {
-  // Cold-mount path: when the sidebar re-expands or the page first loads,
-  // bring the previously-selected buffer into its scrolloff zone without
-  // animation. First back to where the list was left: the phone's list has no
-  // selected buffer to find (#1527), and is mounted afresh on every return.
+  // Restores where the list was left first: the phone's list has no selected
+  // buffer to find and is remounted on every return (#1527).
   void (async () => {
     await nextTick();
     if (scroller.value && leftAtScrollTop > 0) scroller.value.scrollTop = leftAtScrollTop;
     scrollActiveIntoZone('auto');
   })();
-  // Guard like MessageList does: ResizeObserver is missing in some SSR/test
-  // contexts.
+  // ResizeObserver is missing in some test contexts.
   if (typeof ResizeObserver !== 'undefined' && scroller.value) {
     resizeObserver = new ResizeObserver(scheduleRecompute);
     resizeObserver.observe(scroller.value);
   }
-  // The rows changing is the cue to remeasure which unread ones are off
-  // screen. Watched in the DOM and not by onUpdated: the sections, categories
-  // and networks render inside draggable lists, whose rows re-render without
-  // this component updating. The bars themselves sit outside the scroller, so
-  // what recomputeEdges writes can't come back round.
+  // Observed in the DOM, not onUpdated: rows inside the draggable lists
+  // re-render without this component updating. The bars sit outside the
+  // scroller, so what recomputeEdges writes cannot retrigger it.
   if (typeof MutationObserver !== 'undefined' && scroller.value) {
     rowObserver = new MutationObserver(scheduleRecompute);
     rowObserver.observe(scroller.value, {
@@ -1376,20 +1204,16 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-/* A row's own elements (.label, .badge, .row-actions, .net-hint) are drawn by
-   BufferRow, a child component, so rules that end on one reach it through
-   :deep(). The row's <li> is that component's root and is styled directly. */
-/* The frame is the component root: a column of [fixed LURKER header] + [scroll
-   region]. The header never scrolls (#411); the scroll region holds the
-   scrollable nav plus the absolutely-pinned out-of-view unread bars. */
+/* BufferRow draws .label, .badge, .row-actions and .net-hint, so rules ending
+   on one need :deep(). The row's <li> is its root and is styled directly. */
+/* A column of the fixed LURKER header (#411) and the scroll region. */
 .buffer-list-frame {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
 }
-/* Positioned wrapper so the out-of-view unread bars pin to the top/bottom of the
-   scroll viewport (below the fixed header), not the whole frame. */
+/* Positioned so the unread bars pin to the scroll viewport, not the frame. */
 .buffer-list-scroll {
   flex: 1;
   min-height: 0;
@@ -1401,16 +1225,11 @@ onBeforeUnmount(() => {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  /* No top padding: the first network group sits flush under the fixed LURKER
-     header so it lines up with the topic bar across the sidebar boundary. */
+  /* No top padding: the first group sits flush under the fixed header, in line
+     with the topic bar. */
   padding: 0 0 var(--space-2);
 }
-/* IRCCloud-style affordance: a thin accent bar pinned to the top or bottom
-   edge of the list when unread buffers are scrolled out of view that way.
-   Clicking it scrolls the nearest off-screen unread buffer into view.
-   The visible bar is drawn by a 3px ::before stripe — the surrounding
-   button is taller (and transparent) purely to give the affordance an
-   easy-to-click/tap hit area without making the visual any thicker. */
+/* The button is taller than its 3px ::before stripe only for the hit area. */
 .unread-edge {
   position: absolute;
   left: 0;
@@ -1423,15 +1242,12 @@ onBeforeUnmount(() => {
   cursor: pointer;
   z-index: var(--z-raised);
 }
-/* The global `button:hover` paints `--bg-soft`, which would show as a 12px
-   strip over the buffer list. Keep the button transparent — the ::before
-   stripe is the only visual. */
+/* Overrides the global button:hover background. */
 .unread-edge:hover {
   background: transparent;
 }
-/* One pixel up, over the LURKER header's rule, with the stripe a pixel taller
-   to match: flush against the header, a seam opened between the two and rows
-   scrolling under showed through it (#1511). */
+/* One pixel up over the LURKER header's rule, the stripe a pixel taller: flush
+   against the header, rows scrolling under show through a seam (#1511). */
 .unread-edge.top {
   top: -1px;
 }
@@ -1444,10 +1260,8 @@ onBeforeUnmount(() => {
   left: 0;
   right: 0;
   height: 3px;
-  /* The list's accent, with its counts and icons: this is a control, not a
-     row. It was the unread ROW colour, which is the colour of a name; a theme
-     whose unread names are white got a white bar. The highlight variant below
-     keeps the highlight colour, which is what tells the two apart. */
+  /* The list's accent, not the unread row colour: a theme with white unread
+     names would get a white bar. */
   background: var(--buffer-accent);
 }
 .unread-edge.top::before {
@@ -1460,8 +1274,6 @@ onBeforeUnmount(() => {
 .unread-edge.is-highlight::before {
   background: var(--buffer-highlight);
 }
-/* Grow the visible stripe a touch on hover/focus so the affordance reads as
-   interactive — the button's own hit area is already comfortably large. */
 .unread-edge:hover::before {
   height: 5px;
 }
@@ -1479,27 +1291,20 @@ onBeforeUnmount(() => {
   padding: var(--space-2) 0 var(--space-3);
 }
 .net + .net,
-/* The categories and the networks each sit in a wrapper of their own (they
-   drag as lists), and the rule carries across the wrappers' edges. */
+/* The categories and the networks each sit in a wrapper of their own; the rule
+   carries across the wrappers' edges. */
 .net + .categories > .net:first-child,
 .net + .networks > .net:first-child,
 .categories + .networks > .net:first-child {
   border-top: 1px solid var(--buffer-border);
   margin-top: var(--space-2);
 }
-/* A network showing only its header (folded, or one with no
-   channels): the bottom padding is there to space the rows off the next rule,
-   and with no rows it leaves the header sitting high in its band. Without it
-   the next group's top margin matches the padding above the header. */
+/* A header-only network (folded or empty) drops the padding that spaces rows
+   off the next rule. */
 .net:not(.system-net):not(:has(> .channels)) {
   padding-bottom: 0;
 }
-/* The LURKER row is the sidebar's header — a real fixed header now (#411): it's
-   a flex child of the frame that sits above the scroll region and never scrolls,
-   the same way the sidebar footer is pinned. Size it to the topic bar beside it:
-   strip the group padding so it sits flush, give its head the topic bar's 8px
-   block padding, and cap it with a 1px rule that lines up with the topic
-   divider. (#355) */
+/* The fixed LURKER header (#411), sized to the topic bar beside it (#355). */
 .system-net {
   padding: 0;
   border-bottom: 1px solid var(--buffer-border);
@@ -1507,11 +1312,8 @@ onBeforeUnmount(() => {
 }
 .system-net .net-head {
   padding-block: var(--space-4);
-  /* Trim the right padding to var(--space-2) so the always-visible inline
-     + / gear / << line up with the absolutely-positioned + that the network
-     headers reveal at right: var(--space-2). Without this the LURKER
-     controls, being in normal flow, end at the wider var(--space-5) content edge
-     and read ~6px too far left. (#411) */
+  /* Lines the inline controls up with the network headers' absolute actions at
+     right: var(--space-2) (#411). */
   padding-inline-end: var(--space-2);
 }
 .net-head {
@@ -1525,38 +1327,25 @@ onBeforeUnmount(() => {
   cursor: pointer;
   border-left: 2px solid transparent;
   position: relative;
-  /* As the rows below. Selectable, a long press on a phone selected the
-     network's name (#1528). */
+  /* A long press on a phone would select the name (#1528). */
   -webkit-user-select: none;
   user-select: none;
 }
-/* FRIENDS/FAVORITES section labels are headings, not buttons — no server
-   buffer behind them to open. */
-/* A custom category's header (#1531) is a button: a click folds it. A phone
-   puts its menu button away as it does a network's, and shows it in the
-   list's edit mode (#1658): iOS gives no long-press menu, and that is the
-   way to its Rename and Delete there. */
-/* Any touch screen, a tablet in the desktop layout included: nothing there
-   hovers or selects a category's header to reveal its buttons. */
+/* Touch screens have no hover to reveal a category's buttons, and iOS gives no
+   long-press menu (#1658). */
 @media (hover: none) {
   .category-head .net-actions {
     opacity: 1;
     pointer-events: auto;
   }
 }
-/* Cross-network disambiguation on section rows: rides INSIDE the label, right
-   after the buffer name — anchored to what it describes, and immune to badges
-   appearing/disappearing at the row's right edge. Quiet; absent entirely on
-   single-network instances. The label's own ellipsis clips it on overflow. */
+/* The network hint sits inside the label, so the label's ellipsis clips it. */
 :deep(.net-hint) {
-  /* One font size across the UI: the hint demotes itself with color alone. */
   color: var(--buffer-muted);
   margin-inline-start: var(--space-2);
 }
-/* Gate :hover behind (hover: hover) so iPad-in-desktop-layout (width > 768px,
-   touch-only) doesn't get the iOS sticky-hover two-tap: with bare :hover the
-   first tap is consumed as a hover preview, only the second activates. See
-   issue #11. */
+/* (hover: hover) avoids the iOS sticky-hover two-tap on touch devices in the
+   desktop layout (#11). */
 @media (hover: hover) {
   .net-head:hover {
     background: var(--buffer-selected-bg);
@@ -1567,16 +1356,8 @@ onBeforeUnmount(() => {
   border-left-color: var(--buffer-accent);
 }
 
-/* Network-row header actions (+ add channel/network, kebab). Hidden by
-   default and revealed only when the row is engaged — hovered, selected
-   (active), or keyboard-focused (#411) — so the corner stays quiet. At rest it
-   shows the unread/highlight badge (or nothing); when the actions appear the
-   badge steps aside so the two never stack.
-   pointer-events:none while hidden is essential, not cosmetic: the actions are
-   absolutely positioned over the badge, so an opacity:0 (but still hit-testable)
-   overlay would swallow taps meant for the row. On a touch device in desktop
-   layout (iPad, width>768) there's no hover, so without this a tap on a network
-   row's right edge could fire "add channel"/options instead of opening it. */
+/* pointer-events: none while hidden: the actions overlay the badge, and an
+   invisible overlay would swallow taps meant for the row on touch devices. */
 .net-actions {
   position: absolute;
   right: var(--space-2);
@@ -1586,10 +1367,9 @@ onBeforeUnmount(() => {
   background: none;
   opacity: 0;
   pointer-events: none;
-  /* No fade, here or on a row's actions below. Starting an opacity transition
-     costs Safari a pass over the whole list (3-5ms at 1,440 rows, against
-     0.2ms without; Chrome and Firefox 0.1ms either way), and one starts on
-     every row the pointer crosses and every change of buffer (#1619). */
+  /* No opacity transition, here or on a row's actions: starting one costs
+     Safari a pass over the whole list (3-5ms at 1,440 rows), on every row the
+     pointer crosses (#1619). */
 }
 .net-action {
   padding: 0 var(--space-2);
@@ -1600,17 +1380,13 @@ onBeforeUnmount(() => {
   font: inherit;
   line-height: 1;
 }
-/* Reveal triggers. Selected (active) and keyboard focus work on every device;
-   hover is desktop-only (gated below) so touch doesn't get a sticky-hover
-   reveal. Each also hides the badge so it doesn't sit under the actions. */
 .net-head.active .net-actions,
 .net-head:focus-within .net-actions {
   opacity: 1;
   pointer-events: auto;
 }
-/* Only the network headers hide their badge when the actions reveal —
-   their actions are absolute and would overlap it. The LURKER header keeps its
-   actions inline and always-visible (below), so its count never needs to hide. */
+/* A network header's actions are absolute and would overlap its badge; the
+   LURKER header's are inline. */
 .net:not(.system-net) .net-head.active .badge,
 .net:not(.system-net) .net-head:focus-within .badge {
   visibility: hidden;
@@ -1633,13 +1409,9 @@ onBeforeUnmount(() => {
 .net-action:disabled {
   pointer-events: none;
 }
-/* The phone layout (#1527). A network's header keeps one control, the fold
-   chevron, always shown: there is no hover to reveal it, and the header is
-   never the selected row there. It sits in the row's flow after the badge,
-   which stays, and reaches the row's edges so a thumb finds it: a miss lands
-   on the header and opens the server buffer. The add and menu buttons stay
-   away: long-press has the menu where the browser gives one (iOS does not),
-   and the server buffer's own kebab has it everywhere. */
+/* Phone layout (#1527): the fold chevron is the header's only control, always
+   shown and stretched to the row's edges. The add and menu buttons stay hidden;
+   the server buffer's kebab has the menu, as iOS gives no long-press. */
 @media (max-width: 768px) {
   .system-net .net-actions {
     display: none;
@@ -1669,23 +1441,15 @@ onBeforeUnmount(() => {
   }
 }
 
-/* LURKER header (#411): its actions ride the normal flex flow (static, not
-   absolute) so they sit beside the unread count without overlapping it (which is
-   also why the count never has to step aside here). The container stays visible
-   because the << collapse control is a persistent affordance — but the + (add
-   network), shield (admin panel) and gear (settings) reveal only on hover /
-   selection / focus, like the other headers' actions. */
+/* LURKER header (#411): the actions are in flow beside the unread count. */
 .system-net .net-actions {
   position: static;
   transform: none;
   opacity: 1;
   pointer-events: auto;
 }
-/* On pointer (hover-capable) devices, declutter the header: hide the +, shield
-   and gear until the row is hovered, selected, or focused. Touch devices have no
-   hover to reveal them (and display:none would make them unfocusable, so
-   :focus-within couldn't help either) — so there the whole block is skipped and
-   they stay visible. The collapse << is always visible on every device. */
+/* Hover devices only: touch has no hover to reveal the buttons, and
+   display: none makes them unfocusable, so :focus-within could not either. */
 @media (hover: hover) {
   .system-net .net-add,
   .system-net .net-admin,
@@ -1705,22 +1469,18 @@ onBeforeUnmount(() => {
   }
 }
 
-/* Every header's name: a network's, the Friends and Favorites headings, and
-   LURKER at the top. One themed colour (#1433); a header's state is its dot. */
+/* One themed colour for every header's name (#1433); a header's state is its dot. */
 .name {
   flex: 1;
   color: var(--buffer-header);
-  /* Ellipsize like .label so a long network name clips instead of wrapping the
-     row to two lines or running under the revealed + / kebab glyphs. min-width:0
-     lets the flex item shrink below its content width so the ellipsis engages. */
+  /* min-width: 0 lets the flex item shrink so the ellipsis engages. */
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* The lights take the list's own three colours (look.color.buffer.connected
-   and its siblings), which default to good / warn / bad: those are chosen to
-   read on the chat's background, and the list can have another. */
+/* The list's own three colours: good / warn / bad are chosen for the chat's
+   background, and the list can have another. */
 .indicator {
   width: 7px;
   height: 7px;
@@ -1753,8 +1513,7 @@ onBeforeUnmount(() => {
   position: relative;
   user-select: none;
 }
-/* Tree guide: top-half vertical + horizontal arm. The arm meets the row's
-   vertical centerline and stops short of the label, producing ├─ / └─. */
+/* Tree guide: top-half vertical and horizontal arm, drawing └─. */
 .channels li::before {
   content: '';
   position: absolute;
@@ -1766,7 +1525,7 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid var(--buffer-border);
   pointer-events: none;
 }
-/* Bottom-half vertical: only when there's a sibling below — turns └─ into ├─. */
+/* Bottom-half vertical when a sibling follows: turns └─ into ├─. */
 .channels li:not(:last-child)::after {
   content: '';
   position: absolute;
@@ -1777,10 +1536,7 @@ onBeforeUnmount(() => {
   border-left: 1px solid var(--buffer-border);
   pointer-events: none;
 }
-/* When the pinned section is followed by a divider (i.e. there are unpinned
-   buffers below), the last pinned row's spine must continue down through the
-   divider — otherwise the └─ terminator would break the line. :has() scopes
-   the override so an all-pinned network still terminates with └─ correctly. */
+/* The last pinned row's spine continues through a following divider. */
 .channels.pinned:has(+ .pin-divider) li:last-child::after {
   content: '';
   position: absolute;
@@ -1800,27 +1556,19 @@ onBeforeUnmount(() => {
   background: var(--buffer-selected-bg);
   border-left-color: var(--buffer-accent);
 }
-/* A row's name at rest, then the states that recolour it (#1433), each a
-   themed colour. Later rules win, so the order is the precedence: a muted
-   row, an away DM peer, an offline row, then anything new in the row. A DM
-   and a channel rank the same: unread and highlight show over all of them. */
+/* Later rules win, so the order is the precedence: muted, away DM peer,
+   offline, then unread and highlight over all of them (#1433). */
 .channels li :deep(.label) {
   color: var(--buffer-name);
 }
 .channels li.muted :deep(.label) {
   color: var(--buffer-muted);
 }
-/* DM peer away: the list's muted colour. By default that is the gray an away
-   member has in the nicklist; it follows the list, not the chat, because the
-   list can have a background of its own. */
+/* The list's muted colour, not the chat's: the list can have its own background. */
 .channels li.peer-away :deep(.label) {
   color: var(--buffer-muted);
 }
-/* Offline: a parted or disconnected channel is a history view rather than a
-   live buffer, as is a DCC chat with no session, and a DM peer who is offline
-   is not there to answer. One colour for all, and italics, which stay under
-   an unread colour. The label alone, not the row: fading the row faded its
-   tree guides too. */
+/* The label alone, not the row: fading the row would fade its tree guides. */
 .channels li.not-joined :deep(.label),
 .channels li.peer-offline :deep(.label),
 .channels li.dcc-closed :deep(.label) {
@@ -1833,8 +1581,6 @@ onBeforeUnmount(() => {
 .channels li.highlighted :deep(.label) {
   color: var(--buffer-highlight);
 }
-/* Bold is opt-in via look.buffer_list.unread_bold — applies to plain unread
-   and highlighted rows alike (highlighted implies unread on the data side). */
 .buffer-list.unread-bold .channels li.unread :deep(.label),
 .buffer-list.unread-bold .channels li.highlighted :deep(.label) {
   font-weight: 600;
@@ -1849,10 +1595,8 @@ onBeforeUnmount(() => {
   color: var(--buffer-accent);
   padding: 0 var(--space-1);
 }
-/* The highlight mark is drawn, as the connection lights are, and at their
-   size. It was the ● character, whose size is the typeface's to decide: about
-   right in a monospace font and half as big again in a sans-serif one, which
-   a theme can now ask for (look.font.base). */
+/* Drawn, not the ● character, whose size varies with the typeface
+   (look.font.base). */
 :deep(.badge.highlight) {
   width: 7px;
   height: 7px;
@@ -1862,21 +1606,12 @@ onBeforeUnmount(() => {
   background: var(--buffer-highlight);
   flex: 0 0 auto;
 }
-/* Draft pencil is a passive "you've got unsent text here" cue, not an alert —
-   render it in the muted text color so it doesn't compete with unread/
-   highlight badges for attention. */
 :deep(.badge.draft) {
   color: var(--buffer-muted);
 }
 
-/* Per-row settings affordance (the sliders on channel/DM rows).
-   Absolute so it overlays the badges rather than displacing them.
-   Same reveal model as the header + buttons (#411): hidden at rest, surfaced
-   when the row is hovered, selected (active), or keyboard-focused, with the
-   badge stepping aside so the two never stack. Background matches the row's
-   hover/active shade so the overlay reads as part of the row. Hidden on phones
-   (mobile uses the topic-bar cog / single-tap); on tablets the active row and
-   long-press cover it. */
+/* Absolute so it overlays the badges rather than displacing them; the badge
+   hides while it shows (#411). */
 .channels :deep(.row-actions) {
   position: absolute;
   right: var(--space-2);
@@ -1890,13 +1625,9 @@ onBeforeUnmount(() => {
   font: inherit;
   line-height: 1;
   opacity: 0;
-  /* pointer-events:none while hidden so the invisible overlay can't swallow taps
-     on the row's right edge — on iPad (width>768) an inactive row's control
-     never reveals, and long-press on the row opens the same menu, so it must
-     never be tappable in its own right. */
+  /* While hidden, the overlay must not swallow taps on the row's right edge. */
   pointer-events: none;
 }
-/* Reveal on select (active) or keyboard focus — works on every device. */
 .channels li.active :deep(.row-actions),
 .channels :deep(.row-actions):focus-visible {
   opacity: 1;
@@ -1905,7 +1636,7 @@ onBeforeUnmount(() => {
 .channels li.active :deep(.badge) {
   visibility: hidden;
 }
-/* Reveal on hover — desktop only, so touch doesn't get a sticky-hover reveal. */
+/* Hover devices only: touch would get a sticky-hover reveal. */
 @media (hover: hover) {
   .channels li:hover :deep(.row-actions) {
     opacity: 1;
@@ -1924,10 +1655,8 @@ onBeforeUnmount(() => {
   }
 }
 
-/* The edit mode (#1658). A grip at the end of everything that drags, in the
-   row's flow, wide enough for a thumb, and the buttons that sat there put
-   away. touch-action: a finger on the grip drags the row and does not scroll
-   the list. */
+/* Edit mode (#1658). touch-action: none on the grip, so a finger drags the row
+   instead of scrolling the list. */
 .edit-bar {
   display: flex;
   align-items: center;
@@ -1955,10 +1684,8 @@ onBeforeUnmount(() => {
   cursor: grab;
   touch-action: none;
 }
-/* What sat at the end steps aside for the grip: a row's kebab, a header's
-   fold and add. A category's menu stays, before the grip, on every screen: it
-   is the one way to Rename and Delete where there is no long press, and a
-   phone shows it nowhere else. */
+/* A category's menu stays while editing: it is the only route to Rename and
+   Delete where there is no long press. */
 .buffer-list.editing :deep(.row-actions),
 .buffer-list.editing .net:not(.system-net) .net-action:not(.category-menu) {
   display: none;
@@ -1979,10 +1706,8 @@ onBeforeUnmount(() => {
   justify-content: center;
   min-width: 48px;
 }
-/* The way in from the LURKER row: only where there is a finger to need it,
-   which is a screen that says it has one, or any screen once a finger has
-   pressed the list (some touch screens report no coarse pointer). A phone has
-   it in the list bar's menu. */
+/* Shown on touch only. Some touch screens report no coarse pointer, so a
+   touch on the list also reveals it (.touch-seen). */
 .system-net .net-edit {
   display: none;
 }
@@ -2012,17 +1737,12 @@ onBeforeUnmount(() => {
   }
 }
 
-/* Separator between the pinned section and the auto-sorted section. The
-   vertical tree spine continues through the divider (so pinned and unpinned
-   read as one connected tree); a short dashed horizontal arm marks the
-   section boundary — like a phantom row that says "section break". */
+/* Between the pinned and auto-sorted sections; the tree spine runs through. */
 .pin-divider {
   position: relative;
   height: 10px;
   pointer-events: none;
-  /* Channel rows carry `border-left: 2px solid transparent` (reserved for the
-     active-row accent), which shifts their content box 2px right. Mirror that
-     here so the divider's left:12px spine lines up with the channel rows'. */
+  /* Matches the channel rows' 2px accent border so the spines line up. */
   border-left: 2px solid transparent;
 }
 .pin-divider::before {
@@ -2041,8 +1761,7 @@ onBeforeUnmount(() => {
   top: 50%;
   border-top: 1px solid var(--buffer-border);
 }
-/* The placeholder vuedraggable inserts during a drag — keep it visually
-   subtle so it doesn't fight with the row hover state. */
+/* The placeholder vuedraggable inserts during a drag. */
 .drag-ghost {
   opacity: 0.4;
   background: var(--buffer-selected-bg);

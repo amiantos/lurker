@@ -5,21 +5,10 @@ import { defineStore } from 'pinia';
 import { socketSend } from '../composables/useSocket.js';
 import { dccChatPeer } from '../../../shared/channels.js';
 
-// Per-(network, nick) free-form notes about a contact. Server is the source
-// of truth — saves ship over WS and a `nick-note-updated` echo fans out to
-// every session belonging to the user so notes stay in sync across devices.
-// Same nick on different networks is two different people, so the keying is
-// network-scoped (mirrors ignores).
-//
-// Editor state lives in the store too — the modal is mounted once at the
-// top of the chat view and watches `editor.open`, so any call site
-// (nicklist menu, DM context menu, sidebar) can open it without owning the
-// component.
-// ⚠ A `=bob` DCC chat is a conversation with bob, so its note IS bob's note.
-// Normalized in the key (every lookup) and again wherever the nick leaves this
-// store (the editor, the server write) — otherwise a note written from a DCC
-// buffer is persisted under `=bob`, a second note about the same person that
-// the DM with bob never shows.
+// Per-(network, nick) notes. Server-authoritative: state changes only on the
+// `nick-note-updated` echo.
+// A `=bob` DCC chat shares bob's note: the nick is normalized in the key and
+// wherever it leaves the store, or bob gets a second note under `=bob`.
 function key(networkId: number | string, nick: string) {
   return `${networkId}::${dccChatPeer(nick || '').toLowerCase()}`;
 }
@@ -37,7 +26,6 @@ export interface NickNoteEditorState {
 
 export const useNickNotesStore = defineStore('nickNotes', {
   state: () => ({
-    // { [networkId::nicklower]: { note: string, updatedAt: string } }
     byKey: {} as Record<string, NickNoteEntry>,
     editor: { open: false, networkId: null, nick: '' } as NickNoteEditorState,
   }),

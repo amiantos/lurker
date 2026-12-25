@@ -8,17 +8,12 @@ function key(networkId: number | string, target: string) {
   return `${networkId}::${target}`;
 }
 
-// Per-buffer history of every line submitted through the input bar (chat,
-// /raw, even client-only lines like /commands). Server is the source of
-// truth; this store mirrors the most-recent slice the server ships on snapshot
-// plus optimistic local appends on submit. MessageInput drives up/down recall
-// off `forBuffer`, and `replyAt` gives back the reply an entry was sent as, so
-// a recalled reply is a reply again.
+// Mirrors the most recent slice the server ships on snapshot, plus optimistic
+// appends on submit.
 export const useInputHistoryStore = defineStore('inputHistory', {
   state: () => ({
     history: {} as Record<string, string[]>,
-    // Index for index with `history`; sparse — a buffer none of whose entries
-    // was a reply has none.
+    // Index-aligned with `history`; absent for a buffer with no replies.
     replies: {} as Record<string, Array<PendingReply | null>>,
   }),
   getters: {
@@ -62,7 +57,6 @@ export const useInputHistoryStore = defineStore('inputHistory', {
       delete this.history[key(networkId, target)];
       delete this.replies[key(networkId, target)];
     },
-    // Lifecycle hooks (lib/bufferLifecycle.ts).
     dropBuffer(networkId: number | string | null, target: string) {
       if (networkId == null) return;
       this.drop(networkId, target);
@@ -72,8 +66,8 @@ export const useInputHistoryStore = defineStore('inputHistory', {
       const fromKey = key(networkId, from);
       const toKey = key(networkId, to);
       if (!this.history[fromKey]) return;
-      // Destination wins on a merge collision; the source mirror is dropped
-      // (the server's merged slice re-seeds on next open anyway).
+      // Destination wins on a merge collision; the server's merged slice
+      // re-seeds on next open.
       if (!this.history[toKey]) {
         this.history[toKey] = this.history[fromKey];
         if (this.replies[fromKey]) this.replies[toKey] = this.replies[fromKey];

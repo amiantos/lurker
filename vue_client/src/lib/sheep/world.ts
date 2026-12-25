@@ -1,18 +1,15 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The flock: owns every running Pet, is the PetHost they report to, and reads
-// the page through a DOM-backed Stage. The sheep store wraps one of these;
-// everything the overlay renders comes out of its callbacks. Framework-free
-// so it can run under vitest with a fake stage.
+// The flock: owns every running Pet and is the PetHost they report to.
+// Framework-free so it can run under vitest with a fake stage.
 
 import type { PetModel, PetChild } from './model.js';
 import { Pet, type PetHost, type Rect, type Stage, type StageWindow } from './pet.js';
 
 /**
  * The viewport as the screen, its bottom edge the floor. The page offers no
- * surfaces: the sheep walk the floor in front of all the chrome, so windows()
- * is always empty and the pet engine's window logic never engages.
+ * surfaces, so windows() is always empty and the engine's window logic never engages.
  */
 export class DomStage implements Stage {
   screen(): Rect {
@@ -33,19 +30,15 @@ export class DomStage implements Stage {
 }
 
 export interface WorldOptions {
-  /** Pixel scale for new pets. */
   scale: () => number;
-  /** Whether to play the pets' sounds right now. */
   soundsEnabled: () => boolean;
   playSound: (file: string, loop: number) => void;
-  /** A pet's view changed (position, frame, flip, opacity). */
   onView: (pet: Pet) => void;
   onClosed: (pet: Pet) => void;
   requestFrame?: (cb: (now: number) => void) => void;
   now?: () => number;
 }
 
-/** One line of the debug trace: what a pet did, and when. */
 export interface TraceEntry {
   at: number;
   petId: number;
@@ -53,21 +46,18 @@ export interface TraceEntry {
 }
 
 const TRACE_SIZE = 120;
-/** No one pet may hold more of the trace than this: a busy sheep must not hide a quiet one's path. */
+/** Per-pet cap, so a busy sheep cannot hide a quiet one's path. */
 const TRACE_PER_PET = 15;
 
-/** How often a pet was drawn over the last few seconds — a flicker is an abnormal rate. */
 export interface DrawRate {
-  /** Draws per second. */
   perSecond: number;
 }
 
-/** The window a draw rate is measured over. */
 export const DRAW_WINDOW_MS = 5000;
 
 export class SheepWorld implements PetHost {
   readonly pets = new Map<number, Pet>();
-  /** The last few things any pet did, oldest first — for /sheep debug. */
+  /** Oldest first; shown by /sheep debug. */
   readonly traces: TraceEntry[] = [];
   private readonly draws = new Map<number, number[]>();
 
@@ -77,12 +67,11 @@ export class SheepWorld implements PetHost {
     private readonly opts: WorldOptions,
   ) {}
 
-  /** Every top-level pet, including the ones fading out. */
+  /** Includes pets that are fading out. */
   get topLevel(): Pet[] {
     return [...this.pets.values()].filter((p) => !p.isChild);
   }
 
-  /** The flock the user sees as theirs: top-level pets not in their kill fade. */
   get flock(): Pet[] {
     return this.topLevel.filter((p) => !p.isDying);
   }
@@ -106,7 +95,7 @@ export class SheepWorld implements PetHost {
     for (const p of this.topLevel) p.resume();
   }
 
-  /** The viewport changed: pull strays back in and let standing pets notice moved surfaces. */
+  /** Called when the viewport changes. */
   recoverLayout(): void {
     for (const p of this.pets.values()) p.recoverLayout();
   }
@@ -114,8 +103,6 @@ export class SheepWorld implements PetHost {
   petById(id: number): Pet | undefined {
     return this.pets.get(id);
   }
-
-  // ---- PetHost ----
 
   render(pet: Pet): void {
     const now = this.now();
@@ -132,7 +119,6 @@ export class SheepWorld implements PetHost {
     if (drop) list.splice(0, drop);
   }
 
-  /** How often a pet was drawn over the last few seconds (less, for a younger pet). */
   drawRate(petId: number): DrawRate | null {
     const list = this.draws.get(petId);
     if (!list || list.length === 0) return null;

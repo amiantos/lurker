@@ -35,11 +35,9 @@ import { socketSend } from './useSocket.js';
 import { isChannelTarget, isDccChatTarget, dccChatPeer } from '../../../shared/channels.js';
 
 export interface BufferLike {
-  // The server's stable buffer id, when the caller's store entry has learned
-  // it (stores/buffers.ts Buffer.id) — attached to buffer-addressed verbs.
+  // The server's stable buffer id, when known.
   id?: number;
-  // null for the app-scoped system buffer (issue #355); buildItems bails on it
-  // since every menu action is network-scoped.
+  // null for the app-scoped system buffer (#355), which gets no menu.
   networkId: number | null;
   target: string;
 }
@@ -50,10 +48,8 @@ export interface BufferActionsAPI {
   openMenuFromButton(buf: BufferLike | null | undefined, buttonEl: Element | null): void;
 }
 
-// Shared menu items for a buffer (channel/DM). Exposed as a composable so the
-// sidebar right-click handler and the topic-bar cog button both surface the
-// same actions. Server buffers have their own dedicated affordances (edit
-// network, browse channels) and aren't handled here.
+// Menu items for a channel/DM buffer, shared by the sidebar right-click and
+// the topic-bar cog. Server buffers are not handled here.
 export function useBufferActions(): BufferActionsAPI {
   const buffers = useBuffersStore();
   const networks = useNetworksStore();
@@ -67,37 +63,22 @@ export function useBufferActions(): BufferActionsAPI {
   const channelModal = useChannelModal();
 
   function buildItems(buf: BufferLike | null | undefined): ContextMenuItem[] {
-    // Capture networkId as a const after the null guard so the narrowing to
-    // `number` survives inside the onClick closures below (a captured parameter
-    // would widen back to number|null). Every menu action is network-scoped, so
-    // the app-scoped system buffer (networkId null) yields no menu.
+    // A const so the narrowing to `number` survives inside the onClick closures.
     const networkId = buf?.networkId;
     if (!buf || networkId == null || buf.target.startsWith(':server:')) return [];
-    // Full channel-prefix test, matching the server's kindForTarget and the
-    // favorites sections getter: '&'/'+'/'!' targets are channels, so they get
-    // channel labels, the channel notify ladder, and channel icons — and are
-    // never offered the DM-only profile/note items (whois on '&local' is
-    // nonsense the old '#'-only test allowed).
+    // '&', '+' and '!' targets are channels too, matching the server's kindForTarget.
     const isChannel = isChannelTarget(buf.target);
-    // A `=nick` DCC chat is neither. It has a real peer behind it, so the
-    // profile/note actions still make sense — but they must act on the PEER,
-    // not on the buffer name: `whois.openViewer` puts its argument straight
-    // into `WHOIS <nick>` on the wire (verbs/whois.ts:41), so passing `=bob`
-    // there would leak a non-nick upstream. It is also not favoritable, for
-    // the reason the server gives in wsHub's favorite-buffer case.
+    // A `=nick` DCC chat: profile/note actions take the peer, since openViewer
+    // puts its argument straight into `WHOIS <nick>` on the wire. Not favoritable.
     const isDccChat = isDccChatTarget(buf.target);
     const peerNick = isDccChat ? dccChatPeer(buf.target) : buf.target;
     const kind = isChannel ? 'Channel' : isDccChat ? 'DCC Chat' : 'DM';
     const pinned = pins.isPinned(networkId, buf.target);
-    // One flag, two labels: a favorited channel surfaces in the FAVORITES
-    // section, a favorited DM under FRIENDS (the Friends/Contacts successor).
     const favorited = !isDccChat && favorites.isFavorite(networkId, buf.target);
     const favoriteSection = isChannel ? 'Favorites' : 'Friends';
     const items: ContextMenuItem[] = [];
-    // A parted channel (a /part, a kick, or a rejoin the server refused — #873)
-    // stays in the sidebar with its history, and getting back in is the usual
-    // reason to open its menu, so Join leads. Same gate as the network menu's
-    // Join Channel…: a JOIN needs a live connection.
+    // A parted channel (#873) stays in the sidebar, so Join leads. A JOIN needs a
+    // live connection.
     if (isChannel && buffers.findByTarget(networkId, buf.target)?.joined === false) {
       items.push(
         {
@@ -109,11 +90,8 @@ export function useBufferActions(): BufferActionsAPI {
         { divider: true },
       );
     }
-    // A favorited buffer can't be pinned (one placement per buffer:
-    // favorite⇒unpin server-side), so the pin item on a favorited buffer is
-    // noise — hidden. The favorite item on a PINNED buffer stays: it's the
-    // sanctioned way to promote a pin into the sections (the server drops the
-    // pin as part of the grant).
+    // A favorited buffer cannot be pinned (the server unpins on favorite).
+    // Favoriting a pinned buffer is allowed: the server drops the pin.
     if (!favorited) {
       items.push(
         pinned
@@ -144,9 +122,7 @@ export function useBufferActions(): BufferActionsAPI {
             },
       );
     }
-    // Custom categories (#1531): file it in one, take it out, or make one
-    // for it. In a submenu, so a long list of categories doesn't make a long
-    // menu of this one.
+    // Custom categories (#1531), in a submenu so a long list does not lengthen this menu.
     const inCategory = categories.categoryOf(networkId, buf.target);
     const categoryItems: ContextMenuItem[] = categories.categories.map((category) => {
       const here = inCategory?.id === category.id;
@@ -171,9 +147,7 @@ export function useBufferActions(): BufferActionsAPI {
       });
     }
     items.push({ divider: true }, { label: 'Category', icon: FolderIcon, submenu: categoryItems });
-    // Notification "quietness" ladder (issue #359): channels get the full 4-rung
-    // ladder (All / Highlights / Nothing / Muted), DMs the 3-rung one (no
-    // "Highlights only" — every DM is already the signal).
+    // Notify ladder (#359): DMs have no "Highlights only" rung, since every DM is a highlight.
     items.push(
       { divider: true },
       ...(isChannel
@@ -181,8 +155,7 @@ export function useBufferActions(): BufferActionsAPI {
         : notify.dmItems(networkId, buf.target)),
     );
     if (isChannel) {
-      // The channel's own topic, modes and lists (#727) — for this channel, not
-      // whichever one is on screen.
+      // For this channel, not the one on screen (#727).
       items.push(
         { divider: true },
         {
@@ -192,10 +165,7 @@ export function useBufferActions(): BufferActionsAPI {
         },
       );
     } else {
-      // DM target is the peer's nick — open the profile/note actions directly.
-      // Channels can't carry a per-nick action from this menu (which nick?),
-      // so these are DM-only; in-channel equivalents flow through the member
-      // list menu.
+      // DM-only: a channel menu has no single nick to act on.
       const hasNote = nickNotes.hasNote(networkId, peerNick);
       items.push(
         { divider: true },
@@ -210,18 +180,13 @@ export function useBufferActions(): BufferActionsAPI {
           onClick: () => nickNotes.openEditor(networkId, peerNick),
         },
       );
-      // The DCC section, as on the nick menu (#1085, #1157). A `=nick` chat's
-      // peer is the nick, as for the profile above. Not on a DM with yourself:
-      // the server ignores its own offer, leaving a `=nick` buffer and a
-      // listener waiting on nobody. Same self test as the member list's.
+      // DCC (#1085, #1157). Not on a DM with yourself: the server ignores its own
+      // offer, leaving a `=nick` buffer and a listener waiting on nobody.
       if (!sameNameLoose(networkId, networks.states[networkId]?.nick, peerNick)) {
         items.push(...dccActionItems(networkId, peerNick));
       }
     }
-    // Close drops the buffer entirely — for a channel that also PARTs it, for
-    // a DM it just stops tracking the peer. Both are reversible (rejoin /
-    // reopen), so no confirmation; the divider sets it apart from the
-    // non-destructive actions above.
+    // Closing a channel also PARTs it. Reversible, so no confirmation.
     items.push(
       { divider: true },
       {
@@ -240,10 +205,7 @@ export function useBufferActions(): BufferActionsAPI {
     menu.open(items, x, y);
   }
 
-  // Anchor the menu to the bottom-left of a triggering button so it drops down
-  // from the cog rather than appearing at the cursor — keeps the menu visually
-  // tethered to the affordance that opened it. The buttonEl is also handed to
-  // useContextMenu so re-clicking the same trigger toggles the menu closed.
+  // buttonEl is passed on so re-clicking the same trigger toggles the menu closed.
   function openMenuFromButton(buf: BufferLike | null | undefined, buttonEl: Element | null): void {
     if (!buttonEl) return;
     const items = buildItems(buf);

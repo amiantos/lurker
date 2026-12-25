@@ -1,35 +1,12 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Operator escape hatch for account recovery (#855).
+// Mints an account recovery link from a shell, for a sole admin locked out of
+// Admin → Users (#855). Only the token's SHA-256 is stored.
 //
-// Recovery links are normally issued from Admin → Users, which covers everyone
-// except the person who would have to click the button: an instance's only
-// admin, locked out of their own account. This is the same link, minted from a
-// shell on the box. Self-hosters have that shell by definition, and holding it
-// is already equivalent to holding the database.
-//
-// Usage (inside the container, or wherever the server runs):
-//   tsx tools/recovery-link.ts alice
-//   tsx tools/recovery-link.ts alice --url https://lurker.example.com
-//   npm run recovery-link -- alice
-//
-// The URL is printed once and nowhere else — only its SHA-256 is stored — so
-// losing it means minting another, which invalidates the first. The link is
-// single-use and expires in 24 hours.
-//
-// DATABASE_PATH selects the database (same env the server uses); the base URL
-// defaults to the first entry in WEBAUTHN_ORIGIN, which is already the public
-// origin on any instance where passkeys work.
-//
-// ⚠ Opens its OWN bare connection rather than importing server/db/index.ts, the
-// same way tools/fold-buffer-case.ts does. That module's body runs the entire
-// migration + seed pipeline, and this tool is documented as `docker compose
-// exec` against a RUNNING server — importing it would make this a second
-// process migrating a database the server is actively writing, risking
-// SQLITE_BUSY at precisely the moment (sole admin locked out) when this has to
-// work. The token rules are shared through server/db/accountRecoveryToken.ts,
-// which is db-free, so there is still exactly one definition of them.
+// Opens a bare connection instead of importing server/db/index.ts, which runs
+// the migration and seed pipeline: a second process migrating a database the
+// running server is writing risks SQLITE_BUSY.
 
 import Database from 'better-sqlite3';
 import path from 'path';
@@ -42,8 +19,6 @@ import { parseRecoveryLinkArgs } from './recoveryLinkArgs.js';
 
 const argv = process.argv.slice(2);
 
-// exitCode 0 for an explicit --help, 1 when the invocation was simply wrong —
-// a script or an operator checking $? has to be able to tell those apart.
 function usage(exitCode = 0): never {
   console.log(
     [
@@ -63,24 +38,19 @@ function usage(exitCode = 0): never {
 }
 
 if (argv.includes('--help') || argv.includes('-h')) usage(0);
-// No arguments is the same class of mistake as a flag with no username: the tool
-// cannot do anything without one, so $? has to say so.
 if (argv.length === 0) usage(1);
 
 const { username, origin, error } = parseRecoveryLinkArgs(argv, process.env);
-// Error first: a malformed flag deserves the specific complaint, not the usage
-// dump. `--url` with nothing after it yields no username either, so checking
-// username first would swallow the useful message.
+// Checked before username: `--url` with no value also yields no username, and
+// the specific error is more useful than the usage text.
 if (error) {
   console.error(error);
   process.exit(1);
 }
 if (!username) usage(1);
 
-// A cell's sign-in belongs to the control plane, which has its own email-based
-// reset — the admin routes refuse there for the same reason. The CLI ships in
-// the same image cells run, so it has to refuse too, rather than minting a link
-// whose redemption would drop CP-injected sessions the CP still believes live.
+// A hosted cell's sign-in belongs to the control plane; redeeming a link here
+// would drop sessions the control plane still believes live.
 if ((process.env.LURKER_EDITION || '').trim().toLowerCase() === 'node') {
   console.error(
     'This is a hosted cell — sign-in is managed by the control plane, which has its own password reset.',
@@ -88,16 +58,10 @@ if ((process.env.LURKER_EDITION || '').trim().toLowerCase() === 'node') {
   process.exit(1);
 }
 
-// Same default as db/index.ts, so `DATABASE_PATH` unset means the same file the
-// server would open.
 const dbPath = process.env.DATABASE_PATH || path.join(import.meta.dirname, '../data/lurker.db');
 
-// fileMustExist: a bare `new Database(path)` CREATES the file, so a wrong or
-// stale DATABASE_PATH silently produced an empty database, failed the table
-// probe below, and told the operator to "start the server once to migrate it" —
-// pointing at a migration problem when the real one is the path, and leaving a
-// stray file behind. On the sole-admin-locked-out path a misleading diagnosis
-// costs the most.
+// fileMustExist: otherwise a wrong DATABASE_PATH creates an empty database and
+// fails the table probe below with a misleading message.
 let db: Database.Database;
 try {
   db = new Database(dbPath, { fileMustExist: true });
@@ -108,8 +72,6 @@ try {
 db.pragma('busy_timeout = 5000');
 db.pragma('foreign_keys = ON');
 
-// The table is created by the server's migration, not here — a tool that runs
-// before the server has ever started has nothing to recover anyway.
 const hasTable = db
   .prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'account_recovery_tokens'`)
   .get();
@@ -120,7 +82,6 @@ if (!hasTable) {
   process.exit(1);
 }
 
-// Case-insensitive, matching findUserByUsername.
 const user = db
   .prepare('SELECT id, username FROM users WHERE username = ? COLLATE NOCASE')
   .get(username) as { id: number; username: string } | undefined;
@@ -129,8 +90,7 @@ if (!user) {
   process.exit(1);
 }
 
-// created_by is null: nobody in the users table issued this one, and recording a
-// stand-in admin would misattribute it in the panel.
+// created_by is null: no user issued it.
 const token = generateRecoveryToken();
 db.prepare(
   `INSERT INTO account_recovery_tokens (token_hash, user_id, created_by, expires_at)

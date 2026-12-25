@@ -1,9 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The FiSH commands (#1607): `/setkey`, `/delkey`, `/showkey`, `/keyx`, as
-// FiSH's users know them from mIRC, HexChat and irssi. Pure so it unit-tests
-// outside the Vue SFC, like the other command helpers.
+// The FiSH commands (#1607): `/setkey`, `/delkey`, `/showkey`, `/keyx`.
 
 export type FishAction = 'setkey' | 'delkey' | 'showkey' | 'keyx';
 
@@ -19,12 +17,9 @@ const USAGE: Record<FishAction, string> = {
 };
 
 /**
- * `argLine` for one of the four commands, typed in the buffer `here` (null
- * when that is not a channel or a DM, so a name has to be given).
- *
- * `/setkey` takes the key last and a name before it: `/setkey secret` is this
- * buffer's, `/setkey #chan secret` that channel's. A key has no spaces, as in
- * every FiSH client, which is what lets one or two words be told apart.
+ * `here` is the current buffer, null when it is not a channel or a DM.
+ * A key has no spaces, as in every FiSH client, so `/setkey` tells a lone key
+ * from a name and a key by the word count.
  */
 export function parseFishCommand(
   action: FishAction,
@@ -44,15 +39,14 @@ export function parseFishCommand(
 }
 
 /**
- * A typed line as input history and the synced draft keep it. Both are stored
- * on the server and sent to every device, and a key has no business there:
- * `/setkey` is kept without it.
+ * Input history and the synced draft are stored on the server and sent to
+ * every device, so `/setkey` is kept without its key.
  */
 export function withoutFishKey(line: string): string {
   const m = /^(\/setkey)\s+(.*)$/is.exec(line);
   if (!m) return line;
   const words = m[2]!.trim().split(/\s+/).filter(Boolean);
-  // Two words are a name and a key. Any other count and there is no telling
-  // which is the key: none is kept.
+  // Two words are a name and a key. With any other count the key cannot be
+  // told apart, so no word is kept.
   return words.length === 2 ? `${m[1]} ${words[0]} ` : `${m[1]} `;
 }

@@ -2,18 +2,13 @@
   Copyright (c) 2026 Brad Root
   SPDX-License-Identifier: MPL-2.0
 
-  Two stages. First, configure an invite link: how long it lasts, and the
-  restrictions the account it creates starts with (shared/accountRestrictions.ts),
-  so a limited account never exists unrestricted between acceptance and the
-  Users pane. Then the link itself, copied to the clipboard on arrival, with a
-  copy button for when that was refused, and done. The store already lists the
-  new invite; the pane needs nothing from here but `close`.
+  Restrictions are set on the invite so a limited account never exists
+  unrestricted between acceptance and the Users pane.
 -->
 
 <template>
-  <!-- To body, as ColorPicker does: the settings layout gives a fixed-position
-       card a containing block, so rendered in place it would cover only the
-       pane's column, not the page. -->
+  <!-- The settings layout gives a fixed-position card a containing block, so
+       rendered in place it would cover only the pane's column. -->
   <Teleport to="body">
     <AppModal
       word="invite"
@@ -85,16 +80,13 @@ const expiresInDays = ref(7);
 const restrictions = ref<AccountRestrictions>({ ...UNRESTRICTED });
 const busy = ref(false);
 const error = ref('');
-// Stage two: the link that was made.
 const created = ref<AdminInvite | null>(null);
 const { copied, copy } = useCopyFeedback();
 const summary = computed(() => describeRestrictions(created.value?.restrictions));
-// A link whose account could connect nowhere is a dead end; the server refuses
-// it too, this just says so before the click.
+// The server also refuses a link whose account could connect nowhere.
 const noNetworks = computed(
   () => restrictions.value.networks !== null && restrictions.value.networks.length === 0,
 );
-// A host the server would refuse (the fields say which); nothing to create yet.
 const badHost = computed(
   () => restrictions.value.networks !== null && !!hostListProblem(restrictions.value.networks),
 );
@@ -109,8 +101,7 @@ async function create(): Promise<void> {
       ...(isUnrestricted(restrictions.value) ? {} : { restrictions: restrictions.value }),
     });
     created.value = invite;
-    // Best effort, like every copy in the app: the button is there for when
-    // the clipboard refuses without a gesture.
+    // Best effort: the clipboard can refuse without a user gesture.
     void copy(invite.url);
   } catch (e: any) {
     error.value = e.message || 'failed to create invite';

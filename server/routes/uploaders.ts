@@ -1,20 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The user-facing half of uploader management (#514): list the uploaders you may
-// send a file to, stand up your own (a catbox account, your Zipline, your S3
-// bucket), and choose which one is yours by default. The admin half — instance
-// uploaders and the policy switches — lives in routes/admin.ts.
-//
-// This router replaces the old `uploads.provider` enum + flat `uploads.*.api_key`
-// settings keys. Two things that were implicit there are explicit here:
-//
-//   1. SECRETS ARE WRITE-ONLY. A response never carries a secret value, only
-//      `secretsSet[field] = true/false`. An edit that omits a secret keeps the
-//      stored one (see db/uploaderConfig.ts#updateUploaderConfig), so changing a
-//      bucket name doesn't require re-typing the key you can't read back.
-//   2. THE FORM IS THE DRIVER'S. `drivers[].configSchema` is served straight from
-//      each driver module, so a new driver is a form with no client change.
+// User-facing uploader management (#514); the admin half is in routes/admin.ts.
+// Secrets are write-only: a response carries only `secretsSet`, and an edit that
+// omits a secret keeps the stored one.
 
 import express, { type Request, type Response } from 'express';
 import { requireAuth } from '../middleware/auth.js';
@@ -37,8 +26,7 @@ import { capText } from '../utils/capText.js';
 const router = express.Router();
 router.use(requireAuth);
 
-/** The user's chosen uploader id (settings key, not a registry setting — it's a
- *  row id, not a preference). Undefined → "use the instance default". */
+/** The chosen uploader's row id. Unset means the instance default. */
 const SELECTION_KEY = 'uploads.uploader_id';
 
 const MAX_LABEL_LEN = 64;
@@ -48,24 +36,12 @@ interface DriverDescriptor {
   driver: string;
   label: string;
   configSchema: UploadDriver['configSchema'];
-  // Whether a human may stand up a NEW one. The client filters the "add an
-  // uploader" menu by this.
   creatable: boolean;
 }
 
 /**
- * Every driver the client might need to describe — NOT just the creatable ones.
- *
- * These are two different questions and conflating them was a bug: "what may I
- * add?" is `creatable`, but "what schema describes this row I already own?" is
- * any driver at all. A self-hoster migrated off the legacy Hoarder settings owns a
- * `hoarder` row — editable, and NOT creatable — so a creatable-only list left the
- * client with no schema to render their edit form from. They are precisely the
- * people this release exists to rescue, so they are precisely the people who must
- * not hit a wall on this pane.
- *
- * Config VALUES still only ever ship for rows the caller owns (projectForUser);
- * a schema is just field metadata — labels and types, never a secret.
+ * Includes non-creatable drivers: an owned row of one (a migrated `hoarder`
+ * row) is still editable and needs its schema for the edit form.
  */
 function visibleDrivers(): DriverDescriptor[] {
   const out: DriverDescriptor[] = [];
@@ -83,9 +59,8 @@ function visibleDrivers(): DriverDescriptor[] {
   return out;
 }
 
-/** A row is editable by its owner, and only its owner: an instance row is the
- *  admin surface's business even when the caller happens to be an admin, so the
- *  two APIs never disagree about who owns a write. */
+/** An instance row is never owned here, even by an admin: it is edited through
+ *  the admin API only. */
 function isOwnedBy(row: UploaderConfigRow, userId: number): boolean {
   return row.scope === 'user' && row.owner_user_id === userId;
 }
@@ -97,17 +72,14 @@ function projectForUser(row: UploaderConfigRow, userId: number) {
     enabled: row.enabled === 1,
     editable: isOwnedBy(row, userId),
   };
-  // Config values (non-secret) only for rows the caller owns. An instance row's
-  // endpoint/bucket is the operator's business, not the tenant's — they get a
-  // name to pick, nothing more.
+  // An instance row's config (endpoint, bucket) is not shown to users.
   if (!isOwnedBy(row, userId)) return base;
   const detail = toDetail(row);
   return { ...base, config: detail.config, secretsSet: detail.secretsSet };
 }
 
-/** Validate a flat values object against a driver's schema. Returns an error
- *  string, or null when it's good. `partial` (a PATCH) skips the required check:
- *  an omitted secret means "keep the stored one", which is only knowable here. */
+/** `partial` (a PATCH) skips the required check: an omitted secret keeps the
+ *  stored one. */
 function validateValues(
   driver: UploadDriver,
   values: Record<string, unknown>,
@@ -141,10 +113,6 @@ function readLabel(body: unknown): string | undefined {
   return trimmed ? capText(trimmed, MAX_LABEL_LEN) : undefined;
 }
 
-// ─── routes ──────────────────────────────────────────────────────────────────
-
-/** Everything the Uploads pane needs in one shot: what you may use, what you've
- *  picked, whether you're allowed to add your own, and the driver forms. */
 router.get('/', (req: Request, res: Response) => {
   const userId = req.user!.id;
   const isAdmin = req.user!.role === 'admin';
@@ -163,7 +131,7 @@ router.get('/', (req: Request, res: Response) => {
   });
 });
 
-/** Choose your default uploader. `id: null` → fall back to the instance default. */
+/** `id: null` selects the instance default. */
 router.put('/selection', (req: Request, res: Response) => {
   const userId = req.user!.id;
   const id = (req.body as { id?: unknown } | null)?.id ?? null;
@@ -177,8 +145,7 @@ router.put('/selection', (req: Request, res: Response) => {
     res.status(400).json({ error: 'id must be an integer or null' });
     return;
   }
-  // Must be in the allowed set — the same set resolveUploader() will consult at
-  // upload time, so a selection the picker accepts can never fail to resolve.
+  // The same set resolveUploader() consults, so an accepted selection resolves.
   const allowed = listAllowedUploaders(userId, req.user!.role === 'admin');
   if (!allowed.some((r) => r.id === id)) {
     res.status(400).json({ error: 'that uploader is not available to you' });
@@ -238,8 +205,7 @@ router.patch('/:id', (req: Request, res: Response) => {
     return;
   }
   const row = getUploaderConfig(id);
-  // Ownership is the 404: a row you don't own is a row that doesn't exist, so
-  // this can't be used to probe for other people's uploaders.
+  // 404 for a row owned by someone else, so ids cannot be probed.
   if (!row || !isOwnedBy(row, userId)) {
     res.status(404).json({ error: 'not found' });
     return;
@@ -282,9 +248,7 @@ router.delete('/:id', (req: Request, res: Response) => {
     return;
   }
   deleteUploaderConfig(id);
-  // Don't leave the user pointed at a row that's gone: resolveUploader() would
-  // quietly fall back to the instance default, which is a different host than the
-  // one they picked. Clearing it makes the fallback explicit in the UI instead.
+  // A dangling selection would fall back to the instance default silently.
   if (getUserSettings(userId)[SELECTION_KEY] === id) deleteUserSetting(userId, SELECTION_KEY);
   res.json({ ok: true });
 });

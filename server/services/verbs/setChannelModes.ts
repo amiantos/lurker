@@ -14,9 +14,6 @@ interface VerbContext {
   scope: string;
 }
 
-// One change as the caller hands it. Checked against the network's modeSpec:
-// the letter must be one the network advertises, and a param must be present
-// exactly when the mode takes one in that direction.
 function checkChange(
   raw: unknown,
   known: (letter: string) => boolean,
@@ -31,21 +28,20 @@ function checkChange(
   if (!known(letter)) return { error: `unknown-mode:${letter}` };
   const needs = takesParam(letter, sign);
   if (param == null || param === '') {
-    // `-k` needs a param the caller rarely has; filled in below.
+    // A bare `-k` is allowed; the handler fills in its param.
     if (needs && !(sign === '-' && letter === 'k')) return { error: `param-required:${letter}` };
     return { sign, letter };
   }
   if (!needs) return { error: `param-not-taken:${sign}${letter}` };
-  // One IRC parameter: no spaces, no CR/LF, and no leading ':' (which would make
-  // it the trailing parameter and swallow any after it).
+  // A leading ':' would make the param trailing and swallow any after it.
   if (typeof param !== 'string' || /[\s\0]/.test(param) || param.startsWith(':')) {
     return { error: `param-malformed:${letter}` };
   }
   return { sign, letter, param };
 }
 
-// The key a bare -k should name. A stored key under a rotated or unknown key-id
-// makes the decrypt throw (db/buffers.ts); `*` is still a usable -k.
+// A stored key under a rotated or unknown key-id makes the decrypt throw; the
+// caller falls back to `*`.
 function storedKey(userId: number, networkId: number, channel: string): string | null {
   try {
     return getBuffer(userId, networkId, channel)?.key ?? null;
@@ -91,7 +87,7 @@ registerVerb({
     const networkId = Number(input.networkId);
     const channel = channelArg(input.channel);
     if ('error' in channel) return { ok: false, error: channel.error };
-    // A nick here would make it a user-mode MODE line (see fetchModeList too).
+    // A nick here would make it a user-mode MODE line.
     if (!isChannelTarget(channel.value)) return { ok: false, error: 'not-a-channel' };
     if (!Array.isArray(input.changes)) return { ok: false, error: 'changes-must-be-an-array' };
     if (input.changes.length === 0) return { ok: false, error: 'no-changes' };
@@ -106,10 +102,9 @@ registerVerb({
     for (const raw of input.changes) {
       const change = checkChange(raw, known, (letter, sign) => modeTakesParam(spec, letter, sign));
       if ('error' in change) return { ok: false, error: change.error };
-      // `-k` with the key we joined with, as irssi's /mode does (modes.c): an
-      // ircu-family server refuses `-k` without the right one. `*` is what
-      // everyone else accepts. Only where the network says `-k` takes a param:
-      // one that doesn't would hand the key to the next param-taking change.
+      // ircu-family servers refuse `-k` without the right key (irssi sends it
+      // too); others accept `*`. Only where `-k` takes a param: otherwise the
+      // key would land on the next param-taking change.
       if (
         change.sign === '-' &&
         change.letter === 'k' &&

@@ -4,19 +4,8 @@
 -->
 
 <!--
-  Previous-input recall menu — opened by tapping the `>` prompt (see
-  MessageInput), it lists the buffer's recent submitted lines so mobile users,
-  who have no arrow keys, can still reach their input history (issue #204).
-  Picking a row replaces the composer outright, exactly like an Up-arrow
-  recall — editable, not sent.
-
-  Thin wrapper over VerticalPopover (issue #212): it owns only the entry list +
-  row look; the shared popover owns positioning, dismissal, the iOS focus
-  contract, and keyboard nav (the `>` toggle and Up/Down still recall inline
-  when the menu is closed; once it's open, Up/Down move the selection). `:ignore`
-  is the toggle button — its own click handler owns open/close, so a tap there
-  must not also dismiss. Entries arrive oldest-first, so the newest (likeliest
-  recall) renders at the bottom, nearest the input — no `reverse`.
+  Input history menu opened from the `>` prompt, for mobile users without arrow keys (#204).
+  Picking a row replaces the composer; it is not sent.
 -->
 
 <template>
@@ -43,14 +32,10 @@ import type { PopoverNav } from '../popoverNav.js';
 const props = withDefaults(
   defineProps<{
     open?: boolean;
-    // Buffer history in chronological order (oldest first) — the same slice
-    // Up-arrow walks. Rendered as-is so the newest line sits at the bottom,
-    // nearest the input bar and matching the first Up-arrow recall.
+    // Oldest first, so the newest renders nearest the input.
     entries?: readonly string[];
-    // The input form, used to position the panel above the bar.
     anchor?: HTMLElement | null;
-    // The `>` toggle button. Taps on it must not dismiss the panel (its own
-    // click handler owns open/close) — everything else outside the panel does.
+    // The `>` toggle button. Its own click handler owns open/close, so a tap on it must not dismiss.
     toggleEl?: HTMLElement | null;
   }>(),
   {
@@ -62,15 +47,12 @@ const props = withDefaults(
 );
 
 // `index` is the entry's place in `entries`: two alike lines can have gone out
-// differently (one of them a reply), and the index says which was picked.
+// differently (one of them a reply).
 const emit = defineEmits<{
   select: [entry: string, index: number];
   close: [];
 }>();
 
-// Cap the list so a long-lived buffer doesn't render hundreds of rows. The
-// newest entries are the likeliest recalls, so keep the tail (oldest first ->
-// newest last) and let the panel scroll for the rest.
 type Row = { text: string; index: number };
 const rows = computed<readonly Row[]>(() => {
   if (!props.open) return [];
@@ -82,8 +64,7 @@ function onSelect(row: Row): void {
   emit('select', row.text, row.index);
 }
 
-// Forward keyboard nav to the popover so MessageInput's textarea keydown
-// handler can drive it (the textarea keeps focus while the menu is open).
+// The textarea keeps focus while the menu is open, so MessageInput drives nav through these.
 const popover = ref<PopoverNav | null>(null);
 defineExpose({
   moveActive: (delta: number) => popover.value?.moveActive(delta),
@@ -93,9 +74,6 @@ defineExpose({
 </script>
 
 <style scoped>
-/* Recalled lines can be long — keep each row to a single line, clipped with an
-   ellipsis. The full text is in the row's title and lands in the composer on
-   pick, so nothing is lost. */
 .entry {
   overflow: hidden;
   text-overflow: ellipsis;

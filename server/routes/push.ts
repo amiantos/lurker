@@ -24,50 +24,35 @@ import {
 const router = Router();
 router.use(requireAuth);
 
-// A device token is provider-issued and has a known shape, so validate it as one
-// rather than accepting any bounded string. It is untrusted input that reaches
-// the APNs request path (`/3/device/${token}`), and Node's http2 neither
-// validates nor encodes `:path` — an unchecked token is a request-path injection
-// against Apple's gateway carrying our own provider JWT (review of #490).
-//
-// Deliberately a little loose on length: an APNs token is 32 bytes / 64 hex
-// today, but Apple has said it may grow, and rejecting a longer one would break
-// push on a future iOS with no way for an operator to tell why.
+// A device token is untrusted and reaches the APNs request path
+// (`/3/device/${token}`). Node's http2 neither validates nor encodes `:path`, so
+// an unchecked token is a path injection (#490). Length is loose: 64 hex today,
+// but Apple may grow it.
 const TOKEN_SHAPES: Record<NativeTransport, RegExp> = {
-  // Hex, and only hex.
   apns: /^[0-9a-fA-F]{64,200}$/,
-  // An FCM registration token is `<instance-id>:<APA91b…>` — base64url plus the
-  // colon separator and dots seen in older tokens.
+  // `<instance-id>:<APA91b…>`: base64url plus the colon and the dots of older tokens.
   fcm: /^[A-Za-z0-9_:.-]{64,4096}$/,
 };
 
 router.get('/config', (_req: Request, res: Response) => {
-  // `transports` tells a client what this server can ACTUALLY deliver on, which
-  // is not knowable from the app's own build (#490). A self-hosted server holds
-  // no Apple key and reports ['webpush'] — so the iOS app can say so plainly
-  // instead of asking for notification permission and then silently never
-  // delivering. publicKey stays for Web Push and is meaningless to native.
-  //
-  // `relay` is present only while the admin has opted in to push.lurker.chat
-  // (lurker-dev/RELAY_PLAN.md §5a). An app with no native transport here uses
-  // the relay only if this names it — without it, the app contacts nothing.
+  // `transports` is what this server can deliver on: a self-hosted server holds
+  // no Apple key and reports ['webpush'] (#490). `relay` is present only while the
+  // admin has opted in to push.lurker.chat; without it an app contacts no relay.
   const transports = PUSH_TRANSPORTS.filter((t) => senderFor(t).isConfigured());
   const relay = advertisedRelay();
   res.json({ publicKey: getPublicKey(), transports, ...(relay ? { relay } : {}) });
 });
 
-// Native device registration (#490 phase 4). Separate from /subscriptions rather
-// than an overload of it: there are no `keys` here, and the cross-user collision
-// rule is the opposite — see upsertSubscription.
+// Separate from /subscriptions (#490): no `keys`, and the cross-user collision
+// rule is the opposite (see upsertSubscription).
 router.post('/devices', (req: Request, res: Response) => {
   const { token, transport } = req.body || {};
   if (!token || typeof token !== 'string') {
     res.status(400).json({ error: 'token is required' });
     return;
   }
-  // 'webpush' is deliberately not accepted here. It would file a Web Push row
-  // with no keypair, which is undeliverable AND unrepresentable — every later
-  // read would skip it, so push would silently never arrive.
+  // 'webpush' is refused: a row with no keypair is undeliverable, and every later
+  // read would skip it.
   if (!isNativeTransport(transport)) {
     res.status(400).json({ error: `transport must be one of: ${NATIVE_TRANSPORTS.join(', ')}` });
     return;
@@ -76,9 +61,7 @@ router.post('/devices', (req: Request, res: Response) => {
     res.status(400).json({ error: `token is not a valid ${transport} device token` });
     return;
   }
-  // Registering against a server that can't deliver is a real case, not an edge
-  // one: a self-hoster's user running the App Store build. Say so rather than
-  // accepting a row that will never push.
+  // Reached by a self-hoster's user on the App Store build.
   if (!senderFor(transport).isConfigured()) {
     res.status(503).json({
       error: `this server is not configured for ${transport} push`,
@@ -96,19 +79,16 @@ router.post('/devices', (req: Request, res: Response) => {
     req.oauthToken?.id ?? null,
   );
   if (!result.ok || !result.sub) {
-    // upsertSubscription rebinds rather than refusing for native, so !ok here is
-    // not the cross-user case — it's a genuine storage failure.
+    // Native upserts rebind across users, so !ok is a storage failure.
     res.status(500).json({ error: 'device could not be registered' });
     return;
   }
   res.status(201).json({ device: { id: result.sub.id, transport: result.sub.transport } });
 });
 
-// Deregister on sign-out. The app is expected to call this BEFORE /auth/logout,
-// while it still has a session to authenticate with. When that fails — a crash,
-// a force-quit, no network — the token stays filed against the old account, and
-// the native rebind rule in upsertSubscription is what stops that from stranding
-// the next user who signs in on the phone.
+// The app calls this before /auth/logout, while it still has a session. When
+// that fails, the native rebind rule in upsertSubscription keeps the stale token
+// from stranding the next user of the phone.
 router.delete('/devices', (req: Request, res: Response) => {
   const { token } = req.body || {};
   if (!token || typeof token !== 'string') {
@@ -120,8 +100,7 @@ router.delete('/devices', (req: Request, res: Response) => {
 });
 
 router.get('/subscriptions', (req: Request, res: Response) => {
-  // Keys are deliberately never projected. `transport` is, so a client can tell
-  // a browser subscription from a phone when listing devices.
+  // Keys are never sent to a client.
   const subs = listAllForUser(req.user!.id).map((s) => ({
     id: s.id,
     endpoint: s.endpoint,
@@ -134,18 +113,14 @@ router.get('/subscriptions', (req: Request, res: Response) => {
   res.json({ subscriptions: subs });
 });
 
-// Web Push registration. Native (APNs/FCM) device registration is its own route
-// (#490 phase 4) rather than an overload of this one: it has no `keys`, and its
-// cross-user collision rule is the opposite of this one's.
 router.post('/subscriptions', (req: Request, res: Response) => {
   const { endpoint, keys, userAgent } = req.body || {};
   if (!endpoint || !keys?.p256dh || !keys?.auth) {
     res.status(400).json({ error: 'endpoint and keys.p256dh + keys.auth are required' });
     return;
   }
-  // The admin's opt-in is enforced here, not just advertised: an app that read
-  // /config before the relay was turned off mustn't be able to put the server
-  // back to sending there.
+  // Enforced as well as advertised: an app that read /config before the relay was
+  // turned off must not register against it.
   if (typeof endpoint === 'string' && !relayAllows(endpoint)) {
     res.status(403).json({ error: "this server's admin hasn't turned on the push relay" });
     return;
@@ -169,8 +144,7 @@ router.post('/subscriptions', (req: Request, res: Response) => {
     return;
   }
   if (!result.sub) {
-    // The row was written and immediately failed to read back — corrupt enough
-    // that reporting success would be a lie.
+    // The row was written but did not read back.
     res.status(500).json({ error: 'subscription could not be stored' });
     return;
   }
@@ -194,15 +168,12 @@ router.post('/heartbeat', (req: Request, res: Response) => {
     return;
   }
   const updated = heartbeatByEndpoint(req.user!.id, endpoint);
-  // `enabled` is false for a row held but no longer delivered to (disabled
-  // after failed pushes): the web client must not count on a push there.
+  // `enabled` is false for a row disabled after failed pushes.
   const enabled = updated && isEnabledByEndpoint(req.user!.id, endpoint);
   res.json({ ok: true, present: updated, enabled });
 });
 
-// The push log (#1272): what this server did with each push that would have
-// reached the user, kept 7 days. A suppressed row names the gate; a sent row
-// is one device with the push service's answer. Newest first.
+// The push log (#1272): kept 7 days, newest first.
 export const PUSH_LOG_DEFAULT_LIMIT = 100;
 export const PUSH_LOG_MAX_LIMIT = 1000;
 
@@ -228,26 +199,15 @@ router.get('/log', (req: Request, res: Response) => {
   res.json({ log });
 });
 
-// The user's open sockets, as push sees them: a client reporting itself
-// visible is why a push was held. Snapshot of the registry, mutates nothing.
+// A client reporting itself visible is why a push was held.
 router.get('/clients', (req: Request, res: Response) => {
   res.json({ clients: liveClientsForUser(req.user!.id) });
 });
 
-// Does push reach this account's devices at all? Every gate maybePush applies
-// is skipped on purpose — a visible tab, quiet hours, a disabled kind are the
-// usual reasons a real push is held, and this asks about the pipe, not the
-// policy. Logged like any other push, so the row is right there to read.
-//
-// `devices` is how many enabled subscriptions the account has, so the pane can
-// tell "nothing to send to" from "every device was held" (relay off, no
-// credentials) when sent and dropped are both zero. `disabled` counts the
-// registrations the strike rule switched off (#441): the test goes where real
-// pushes go, and a device real pushes no longer reach is said so, not tried.
-//
-// Real pushes are paced by IRC; this one is paced here: one per account per
-// TEST_PUSH_COOLDOWN_MS, or the button becomes a way to pour pushes into the
-// relay and APNs/FCM. 429 with Retry-After, like the relay's own cap.
+// Skips every gate maybePush applies: this tests the pipe, not the policy.
+// `devices` counts enabled subscriptions, `disabled` those the strike rule
+// switched off (#441). One test per account per cooldown, so the button cannot
+// flood the relay or APNs/FCM.
 export const TEST_PUSH_COOLDOWN_MS = 5_000;
 const lastTestAt = new Map<number, number>();
 
@@ -267,9 +227,8 @@ router.post('/test', async (req: Request, res: Response) => {
   const disabled = all.length - devices;
   const result = await deliver(userId, {
     kind: 'test',
-    // Routing keys every client parses (the iOS relay extension refuses an
-    // empty target). Nothing to open: sw.js skips the jump for this kind, and
-    // the apps land where they would anyway.
+    // The iOS relay extension refuses an empty target. sw.js skips the jump for
+    // this kind.
     networkId: 0,
     networkName: 'Lurker',
     target: 'test',
@@ -279,7 +238,7 @@ router.post('/test', async (req: Request, res: Response) => {
   res.json({ ...result, devices, disabled });
 });
 
-/** Tests only: forget every cooldown. */
+/** Tests only. */
 export function resetTestPushCooldowns(): void {
   lastTestAt.clear();
 }

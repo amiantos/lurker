@@ -7,11 +7,8 @@ import { requireAuth } from '../middleware/auth.js';
 import { createToken, listForUser, revoke } from '../db/apiTokens.js';
 import { dropSessionsForApiToken } from '../services/bouncer/bouncer.js';
 
-// Admin UI for managing per-user MCP/API bearer tokens. Sibling of bookmarks.ts:
-// authenticated through the browser session cookie (not the bearer it manages),
-// because this is where you mint tokens from. The middleware/apiAuth path is
-// the read path used by /mcp; this router is the write path used by the
-// browser-side settings pane.
+// Authenticated by the browser session cookie, not by the bearer tokens it
+// manages.
 
 const router = Router();
 router.use(requireAuth);
@@ -38,9 +35,7 @@ router.post('/', (req: Request, res: Response) => {
     res.status(400).json({ error: 'invalid scope' });
     return;
   }
-  // createToken returns { id, name, scope, token } — the raw token is shown
-  // exactly once here and never persisted. UI shows it in a one-time-reveal
-  // modal; after the modal closes there's no API path to recover it.
+  // The raw token is returned only here and is never persisted.
   const created = createToken({ userId: req.user!.id, name, scope });
   res.status(201).json(created);
 });

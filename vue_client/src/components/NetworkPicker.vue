@@ -4,10 +4,8 @@
 -->
 
 <!--
-  First step of the add-network flow (#169): a searchable, tag-filterable list
-  of well-known IRC networks. Picking one prefills NetworkForm with its verified
-  host/port/TLS so a new user just enters a nick; "enter details manually" drops
-  to the blank form. Content-only (no modal shell) — NetworkForm hosts it.
+  First step of the add-network flow (#169): picking a network prefills
+  NetworkForm. Content only; NetworkForm hosts it.
 -->
 
 <template>
@@ -23,8 +21,7 @@
         spellcheck="false"
         aria-label="Search networks"
       />
-      <!-- The tag chips are a facet over the builtin catalogue's metadata. With
-           the builtins hidden (locked-down instance) they'd filter nothing. -->
+      <!-- Tags describe the builtin catalogue only. -->
       <button
         v-if="showTagFilter"
         type="button"
@@ -54,10 +51,8 @@
     </div>
 
     <ul class="list">
-      <!-- Instance presets key on their row id, not their host: nothing enforces
-           host uniqueness on instance_network, and an admin may reasonably list
-           the same server twice (two ports, or TLS and plaintext). Builtins key
-           on name, which the catalogue does keep unique. -->
+      <!-- Instance presets key on row id: instance_network does not enforce
+           unique hosts. Builtin names are unique. -->
       <li v-for="net in filtered" :key="net.isInstance ? `i:${net.instanceId}` : net.name">
         <button type="button" class="net-card" @click="$emit('select', net)">
           <span class="net-head">
@@ -84,8 +79,8 @@
                 <HashIcon /> {{ formatCount(net.channels) }}
               </span>
             </span>
-            <!-- An instance preset's badge sits by the name until the admin's
-                 tags take that place, then here, where a builtin's does. -->
+            <!-- An instance preset's badge moves here when its tags take the
+                 place by the name. -->
             <span v-if="isRecommended(net) && displayTags(net).length" class="net-instance">
               recommended
             </span>
@@ -98,9 +93,7 @@
       <li v-if="!filtered.length" class="none">No networks match.</li>
     </ul>
 
-    <!-- Locked down: no manual entry, because the server would refuse the host
-         anyway (403). Say why rather than leaving a dead end where the escape
-         hatch used to be. -->
+    <!-- No manual entry when locked down: the server would refuse the host (403). -->
     <button
       v-if="presets.allowUserDefined && !allowedHosts"
       type="button"
@@ -109,10 +102,8 @@
     >
       Enter details manually →
     </button>
-    <!-- Two lockdowns, two sentences: the instance's is the admin's to change,
-         the account's is this account's alone. On a hosted cell a held account
-         is a free one and paying lifts it, so the sentence says where: the
-         control plane's account page, on this origin. -->
+    <!-- On a hosted cell a host-limited account is a free one; /account is the
+         control plane's page on this origin. -->
     <p v-else-if="allowedHosts" class="locked">
       This account can only connect to the networks listed above.
       <a v-if="config.isNode" href="/account">Subscribe to add any network.</a>
@@ -136,26 +127,21 @@ import { foldHost } from '../../../shared/accountRestrictions.js';
 import { useImeSafeInput } from '../composables/useImeSafeInput.js';
 import { FunnelIcon, HashIcon, UsersIcon } from '@lucide/vue';
 
-// `autoPickSole`: when the list would hold exactly one network and there is
-// no manual entry to fall back on, pick it rather than show a list of one.
-// The emit carries `auto: true` so the parent can hide its "pick a different
-// network" path, which would otherwise land right back here. Opt-in, because
-// the add-network form has a back link to this picker that would loop.
+// `autoPickSole`: select a sole network when there is no manual entry. The emit
+// carries `auto: true` so the parent can hide its way back here. Opt-in, because
+// the add-network form's back link to this picker would loop.
 const props = defineProps<{ autoPickSole?: boolean }>();
 const emit = defineEmits<{ select: [net: NetworkPreset, auto?: boolean]; manual: [] }>();
 
 const presets = useNetworkPresetsStore();
 const auth = useAuthStore();
 const config = useConfigStore();
-// The account's own host list (shared/accountRestrictions.ts), or null for any.
-// Narrows what is offered below; the server refuses the rest regardless.
+// null means any host. The server enforces the list regardless.
 const allowedHosts = computed<Set<string> | null>(() => {
   const hosts = auth.allowedNetworkHosts;
   return hosts ? new Set(hosts) : null;
 });
-// Idempotent (the store coalesces in-flight fetches), and failing is fine: the
-// store stays permissive and empty, so the picker degrades to exactly the
-// builtins-only list it showed before this feature existed.
+// On failure the store stays permissive and empty: builtins only.
 onMounted(() => {
   if (!presets.loaded) presets.fetchAll().catch(() => {});
 });
@@ -168,14 +154,11 @@ function hasLurker(net: NetworkPreset): boolean {
   return net.tags.includes(LURKER_TAG);
 }
 
-// The badge sets the admin's networks apart from the catalogue under them. On
-// a locked-down instance they are the whole list, so it says nothing.
+// On a locked-down instance every network is the admin's, so no badge.
 function isRecommended(net: NetworkPreset): boolean {
   return !!net.isInstance && presets.allowUserDefined;
 }
 
-// A builtin's counts are netsplit.de's averages; an instance preset's are what
-// its admin typed.
 function countTitle(net: NetworkPreset, n: number, what: string): string {
   const count = `${n.toLocaleString()} ${what}`;
   return net.isInstance ? count : `~${count} (netsplit.de average)`;
@@ -187,9 +170,6 @@ const showTagFilter = computed(
 
 const query = ref('');
 const onQueryInput = useImeSafeInput(query);
-// Single-select tag filter: clicking a chip selects it (clearing any other);
-// clicking the active chip again clears the filter. The chip tray is collapsed
-// behind the Filter button by default.
 const active = ref<string | null>(null);
 const showFilters = ref(false);
 
@@ -197,37 +177,25 @@ function toggleTag(tag: string): void {
   active.value = active.value === tag ? null : tag;
 }
 
-// Compact popularity label: 32976 -> "33k", 9208 -> "9.2k", 100 -> "100".
+// 32976 -> "33k", 9208 -> "9.2k", 100 -> "100".
 function formatCount(n: number): string {
   if (n >= 10000) return `${Math.round(n / 1000)}k`;
   if (n >= 1000) return `${(n / 1000).toFixed(1).replace(/\.0$/, '')}k`;
   return String(n);
 }
 
-// Text search matches network name OR any tag (partial), so typing "gam" finds
-// gaming networks too; the (single) selected chip narrows by exact category.
-// The two AND together.
-// Everything on offer, admin-defined presets first (#298). When the instance is
-// locked down the builtins aren't merely deprioritized, they're gone: a private
-// or corporate instance would otherwise show a brand-new user a wall of 95
-// public networks they are not permitted to connect to. The server enforces this
-// independently (services/networkPolicy) — this is the UI keeping its promise
-// not to offer what the connect path would refuse.
+// Admin-defined presets first (#298). A locked-down instance offers no
+// builtins: the server (services/networkPolicy) would refuse them.
 const offered = computed<NetworkPreset[]>(() => {
   const all = presets.allowUserDefined
     ? [...presets.presets, ...builtinNetworks]
     : [...presets.presets];
-  // An account held to a host list sees only those hosts, from either tier.
   const hosts = allowedHosts.value;
   if (!hosts) return all;
   const listed = all.filter((n) => hosts.has(foldHost(n.host)));
-  // A host on the list that is neither a builtin nor an instance preset
-  // (standalone: an admin holding an account to their own server) still has to
-  // be reachable, and manual entry is gone, so it gets a bare row: the host as
-  // its name, TLS on the standard port, the same defaults manual entry starts
-  // from. The server would accept it; the picker must offer it. Not under an
-  // instance lockdown, though: there the presets ARE the allowed hosts, and a
-  // host on the account's list but off the instance's is refused regardless.
+  // An allowed host that is neither builtin nor preset gets a bare row with
+  // manual entry's defaults, since manual entry is unavailable. Not under an
+  // instance lockdown: the server refuses hosts off the instance's list.
   if (!presets.allowUserDefined) return listed;
   const known = new Set(listed.map((n) => foldHost(n.host)));
   for (const host of hosts) {
@@ -247,8 +215,7 @@ const offered = computed<NetworkPreset[]>(() => {
   return listed;
 });
 
-// Once the presets are known: one network, no manual entry, no choice to make.
-// Guarded so it fires once, and only on a settled list.
+// Fires once, and only after the presets have loaded.
 let autoPicked = false;
 watch(
   [() => presets.loaded, offered],
@@ -268,9 +235,7 @@ const filtered = computed<NetworkPreset[]>(() => {
   return offered.value.filter((n) => {
     if (q && !n.name.toLowerCase().includes(q) && !n.tags.some((t) => t.toLowerCase().includes(q)))
       return false;
-    // Tag chips are a facet over the builtin catalogue. An instance preset
-    // stays pinned through them whatever tags its admin gave it: a filter must
-    // not hide the admin's own networks.
+    // The tag filter never hides instance presets.
     if (tag && !n.isInstance && !n.tags.includes(tag)) return false;
     return true;
   });
@@ -317,9 +282,6 @@ const filtered = computed<NetworkPreset[]>(() => {
   border-color: var(--accent);
   color: var(--bg);
 }
-/* Squared tray of toggle buttons, styled after the message-list hover action
-   bar (.row-actions): bordered container, square corners, subtle --bg-soft
-   hover, --accent when on. */
 .tags {
   display: flex;
   flex-wrap: wrap;
@@ -345,7 +307,7 @@ const filtered = computed<NetworkPreset[]>(() => {
   background: var(--accent);
   color: var(--bg);
 }
-/* Breakout so the scrollbar sits against the card edge, matching net-form. */
+/* Negative margin puts the scrollbar against the card edge. */
 .list {
   list-style: none;
   margin: 0 calc(-1 * var(--card-pad-x));
@@ -357,8 +319,6 @@ const filtered = computed<NetworkPreset[]>(() => {
   flex-direction: column;
   gap: var(--space-3);
 }
-/* Whole card selects the network. No border — a filled background distinguishes
-   each card, with a brighter wash on hover. */
 .net-card {
   display: flex;
   flex-direction: column;
@@ -385,8 +345,6 @@ const filtered = computed<NetworkPreset[]>(() => {
   font-weight: 600;
   flex-shrink: 0;
 }
-/* Plain comma-separated tags, top-right opposite the name; one line, ellipsis
-   if they can't fit (never wrap). */
 .net-tags {
   flex: 1;
   min-width: 0;
@@ -396,7 +354,6 @@ const filtered = computed<NetworkPreset[]>(() => {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* Counts (left) and the #lurker badge (right) share the line under the name. */
 .net-statsrow {
   display: flex;
   align-items: baseline;
@@ -413,9 +370,6 @@ const filtered = computed<NetworkPreset[]>(() => {
   color: var(--warn);
   white-space: nowrap;
 }
-/* Marks a network the instance's admin defined, distinguishing it from the
-   bundled catalogue it's pinned above. Opposite the name, or opposite the
-   counts when the preset has tags. */
 .net-instance {
   flex: 1;
   min-width: 0;
@@ -431,7 +385,6 @@ const filtered = computed<NetworkPreset[]>(() => {
   padding: var(--space-4);
   text-align: center;
 }
-/* Stands where "enter details manually" would be on an unrestricted instance. */
 .locked {
   margin: 0;
   padding: var(--space-2) 0;
@@ -453,8 +406,6 @@ const filtered = computed<NetworkPreset[]>(() => {
   text-decoration: underline;
 }
 
-/* Phones: drop the tags and the #lurker badge — too cramped to be worth it —
-   leaving just the name and the counts. */
 @media (max-width: 480px) {
   .net-tags,
   .net-lurker {

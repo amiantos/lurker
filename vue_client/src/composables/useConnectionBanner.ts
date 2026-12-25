@@ -5,27 +5,22 @@ import { computed, effectScope, readonly, ref, watch, type EffectScope, type Ref
 import { connected, everConnected, openFailures } from './useSocket.js';
 import { useAuthStore } from '../stores/auth.js';
 
-// What ConnectionBanner says, and when. One state for the whole page, not one
-// per banner: the banner is mounted per screen, and a screen opened five
-// minutes into an outage must show it at once, not sit out a grace of its own.
+// One state for the whole page: the banner is mounted per screen, and a screen
+// opened mid-outage must show it at once.
 export type ConnectionTrouble = 'offline' | 'connecting' | 'reconnecting' | 'blocked';
 
-// The apps' value. Long enough to swallow a normal connect and a brief blip,
-// short enough that a real outage is named almost at once.
+// Same value as the mobile apps.
 export const CONNECTION_GRACE_MS = 600;
 
-// How many first attempts fail before "Connecting…" gives way to the reason
-// (#1681). With the reconnect backoff that is about three seconds of refusals,
-// or half a minute of attempts that time out.
+// First attempts that fail before "Connecting…" gives way to the reason (#1681).
 export const BLOCKED_AFTER_FAILURES = 3;
 
-// navigator.onLine is only trustworthy when it says no: true means a network
-// interface is up, not that anything answers.
+// navigator.onLine is only trustworthy when false: true means an interface is
+// up, not that anything answers.
 const online = ref(true);
 const visible = ref(true);
 const shown = ref(false);
-// What it last said, kept through the exit so the words don't go before the
-// box does.
+// Kept through the exit so the words outlast the box.
 const lastTrouble = ref<ConnectionTrouble>('connecting');
 let grace: ReturnType<typeof setTimeout> | null = null;
 let scope: EffectScope | null = null;
@@ -54,22 +49,17 @@ function start(): void {
     const trouble = computed<ConnectionTrouble | null>(() => {
       // A working socket outranks the browser's opinion of the network.
       if (connected.value) return null;
-      // Signed out (or the session was revoked): nothing is reconnecting.
+      // Signed out or session revoked: nothing is reconnecting.
       if (!auth.user) return null;
-      // Time off screen doesn't count. A socket the OS killed in the
-      // background is replaced the moment the page is back (useSocket), and
-      // that reconnect gets a grace of its own rather than a box that ran
-      // out its grace while nobody was looking.
+      // Time hidden doesn't count: useSocket replaces a background-killed socket
+      // on return, and that reconnect gets a grace of its own.
       if (!visible.value) return null;
       if (!online.value) return 'offline';
       if (everConnected.value) return 'reconnecting';
-      // Never opened, and not for want of trying: the page and REST got
-      // through and the WebSocket does not, which is a proxy's doing.
+      // The page and REST got through and the WebSocket does not: a proxy.
       return openFailures.value >= BLOCKED_AFTER_FAILURES ? 'blocked' : 'connecting';
     });
-    // Keyed on "should it be up at all": a change of words while the grace
-    // runs must not start the grace over, and once up the box rewords in
-    // place.
+    // A change of words while the grace runs must not restart it.
     watch(
       trouble,
       (now) => {
@@ -98,7 +88,7 @@ export function useConnectionBanner(): {
   return { shown: readonly(shown), trouble: readonly(lastTrouble) };
 }
 
-// Test hook: forget everything, as a fresh page would.
+// Test hook.
 export function resetConnectionBanner(): void {
   scope?.stop();
   scope = null;

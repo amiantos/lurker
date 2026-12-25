@@ -4,10 +4,7 @@
 -->
 
 <!--
-  One mode in the channel modal's Settings tab (#727): a checkbox with the
-  mode's name, a value field for a param mode (the key masked, with a reveal),
-  and the letter as a quiet tag on the right. State lives in ChannelModal; this
-  only draws it and reports edits.
+  One mode row in the channel modal's Settings tab (#727). State lives in ChannelModal.
 -->
 
 <template>
@@ -34,7 +31,7 @@
       @input="$emit('value', ($event.target as HTMLInputElement).value)"
       @keydown.enter="blockImeEnter"
     />
-    <!-- Every value row keeps this slot, so the fields line up in one column. -->
+    <!-- Every value row keeps this slot so the fields line up. -->
     <span class="reveal-slot">
       <button
         v-if="row.kind === 'key' && canReveal"

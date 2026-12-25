@@ -9,7 +9,6 @@ import {
   type AccountRestrictions,
 } from '../../shared/accountRestrictions.js';
 
-/** A row from `invite_tokens` (camelCase aliased columns). */
 export interface InviteToken {
   token: string;
   createdBy: number;
@@ -17,30 +16,25 @@ export interface InviteToken {
   usedByUserId: number | null;
   usedAt: string | null;
   createdAt: string;
-  /** The restrictions the redeeming account is born with, stored form (NULL = none). */
+  /** Serialized restrictions for the redeeming account; null = none. */
   restrictions: string | null;
 }
 
-/** The restrictions an invite hands the account it creates. */
 export function inviteRestrictions(invite: { restrictions: string | null }): AccountRestrictions {
   return restrictionsFromStored(invite.restrictions);
 }
 
-/** InviteToken row joined with creator/redeemer usernames. */
 export interface InviteTokenWithUsers extends InviteToken {
   createdByUsername: string | null;
   usedByUsername: string | null;
 }
 
-/** Result of inviteStatus(). */
 export type InviteStatusResult =
   | { status: 'unknown' }
   | { status: 'consumed' }
   | { status: 'expired' }
   | { status: 'valid'; invite: InviteToken };
 
-// 24 random bytes → 32-char base64url. Plenty of entropy for an invite link
-// that's only valid until first use (or until manually revoked).
 function generateToken(): string {
   return crypto.randomBytes(24).toString('base64url');
 }
@@ -110,13 +104,8 @@ export function deleteInvite(token: string): boolean {
   return info.changes > 0;
 }
 
-// An invite is spent if EITHER half of the consume is on the row. consumeInvite
-// writes used_by_user_id and used_at together, so under normal operation the two
-// always agree — but only the id is a foreign key, so only the id can be rewritten
-// out from under us by a user deletion. Reading both means a row that loses its
-// redeemer stays spent instead of turning back into a live link (#590), and it is
-// the one rule the admin list and the redemption path have to agree on, so they
-// share it rather than each re-deriving it.
+// Spent if either column is set. Only used_by_user_id is a foreign key a user
+// deletion can rewrite; used_at keeps such a row from becoming a live link (#590).
 export function isInviteSpent(row: {
   usedByUserId: number | null;
   usedAt: string | null;
@@ -124,11 +113,6 @@ export function isInviteSpent(row: {
   return row.usedByUserId != null || row.usedAt != null;
 }
 
-// Check status without mutating. Returns one of:
-//   { status: 'unknown' } — no row for this token
-//   { status: 'consumed' } — already redeemed
-//   { status: 'expired' } — expires_at has passed
-//   { status: 'valid', invite } — usable
 export function inviteStatus(token: string): InviteStatusResult {
   const invite = getInvite(token);
   if (!invite) return { status: 'unknown' };
@@ -139,10 +123,8 @@ export function inviteStatus(token: string): InviteStatusResult {
   return { status: 'valid', invite };
 }
 
-// Mark an invite consumed atomically. Returns true if we won the race; false
-// if it was already used or doesn't exist. The UPDATE guards on the same
-// spent-ness rule isInviteSpent() reads, so two simultaneous redemptions can't
-// both succeed AND a row whose redeemer was deleted can't be redeemed again.
+// Atomic: the WHERE applies the isInviteSpent() rule, so only one of two
+// simultaneous redemptions returns true.
 export function consumeInvite(token: string, userId: number): boolean {
   const info = db
     .prepare(

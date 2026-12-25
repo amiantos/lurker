@@ -60,8 +60,7 @@ defineEmits<{ confirm: []; cancel: [] }>();
 const primaryBtn = ref<HTMLButtonElement | null>(null);
 
 onMounted(() => {
-  // Focus the primary action so Enter confirms, matching the user's intent
-  // (they already hit Send once to get here).
+  // Focused so Enter confirms.
   primaryBtn.value?.focus();
 });
 </script>

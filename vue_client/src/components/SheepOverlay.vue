@@ -34,12 +34,8 @@ import { useContextMenu, type ContextMenuItem } from '../composables/useContextM
 import { useViewport } from '../composables/useViewport.js';
 import { CheckIcon, XIcon } from '@lucide/vue';
 
-// The flock's render layer: one fixed, pointer-transparent sheet over the
-// whole app, with a sprite per pet. The engine (lib/sheep) decides where each
-// sheep is and which tile it shows; this maps that to CSS. A sheep moves in
-// discrete steps, as the original's window did: no transition between two
-// engine positions. Right-click a sheep for its menu: shoo it, or give it
-// another color.
+// Renders the positions and tiles the engine (lib/sheep) picks. A sheep moves
+// in discrete steps, as the original's window did: no CSS transition.
 
 const sheep = useSheepStore();
 const settings = useSettingsStore();
@@ -95,7 +91,7 @@ function onUp(s: SheepSprite, e: PointerEvent): void {
 }
 
 // A cancel's coordinates aren't the pointer's last position in every browser:
-// drop the sheep where it is rather than toss it from wherever they point.
+// drop the sheep where it is.
 function onCancel(s: SheepSprite, e: PointerEvent): void {
   const el = e.currentTarget as HTMLElement;
   if (!el.hasPointerCapture(e.pointerId)) return;
@@ -133,10 +129,8 @@ function onMenu(s: SheepSprite, e: MouseEvent): void {
   menu.open(items, e.clientX, e.clientY, e.currentTarget as Element);
 }
 
-// The flock setting is the source of truth: our own writes and other
-// clients' both land there, and the running pets follow it. The flock is a
-// desktop thing: the phone layout parks it (a /sheep typed there still adds
-// to the flock every desktop shows).
+// The flock setting is the source of truth, written by every client. The
+// phone layout parks the flock; a /sheep typed there still adds to it.
 watch(
   () => [settings.loaded, isMobile.value, settings.effective('sheep.flock')] as const,
   ([loaded, mobile]) => {
@@ -159,8 +153,7 @@ watch(
   inset: 0;
   overflow: hidden;
   pointer-events: none;
-  /* Over the dialogs it walks on, under toasts and menus: a sheep's own menu
-     opens on top of it, and the sprite must not take the menu's clicks. */
+  /* Over dialogs, under toasts and menus: a sheep's own menu opens on top of it. */
   z-index: var(--z-sheep);
 }
 

@@ -1,14 +1,11 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Words for a restriction set (shared/accountRestrictions.ts), in two voices:
-// the admin's, terse, for a tag's tooltip; and the member's, a sentence, for
-// the invite landing page. One place, so the Users pane, the Invites pane and
-// the landing page never describe the same set three different ways.
+// Words for a restriction set: terse for the admin's tooltip, a sentence for the member.
 
 import { isUnrestricted, type AccountRestrictions } from '../../../shared/accountRestrictions.js';
 
-/** For an admin: `networks: a, b · no uploads`, or '' for the unrestricted norm. */
+/** `networks: a, b · no uploads`, or '' when unrestricted. */
 export function describeRestrictions(r: AccountRestrictions | null | undefined): string {
   if (!r || isUnrestricted(r)) return '';
   const parts: string[] = [];
@@ -19,7 +16,6 @@ export function describeRestrictions(r: AccountRestrictions | null | undefined):
   return parts.join(' · ');
 }
 
-/** For the member: what their account will be able to do, or '' for the norm. */
 export function describeRestrictionsForMember(r: AccountRestrictions | null | undefined): string {
   if (!r || isUnrestricted(r)) return '';
   const parts: string[] = [];

@@ -1,18 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The active-DCC receive engine (#270, phase 1): one TCP socket → one file on
-// disk. The cell has a public IP, so for a standard XDCC bot we dial out to the
-// address/port in its DCC SEND offer (the common case) and stream the bytes to
-// destPath, sending the DCC 4-byte cumulative ACK back so ACK-gated senders keep
-// going. Deliberately IRC-free and DB-free: the caller (ircConnection) owns the
-// dcc_transfers row and throttles its writes — this just moves bytes and reports
-// progress via callbacks. Passive/reverse DCC (we listen) and RESUME come later.
-//
-// References for the wire details (see ~/Coding/irc-clients): irssi
-// src/irc/dcc/dcc-get.c and WeeChat src/plugins/xfer/xfer-dcc.c — the 4-byte
-// big-endian ACK (wrapping past 4 GiB) and "done when received >= advertised
-// size" completion rule.
+// Active-DCC receive engine (#270): one TCP socket to one file on disk.
+// IRC-free and DB-free; the caller owns the dcc_transfers row.
 
 import fs from 'fs';
 import net from 'net';
@@ -21,32 +11,27 @@ import { crc32Update } from './dcc.js';
 import { dialDccPeer } from './dccTls.js';
 
 export interface DccReceiveOptions {
-  /** Decoded host from the offer (dotted-quad IPv4 or IPv6 literal). Unused
-   *  when `socket` is set. */
+  /** Dotted-quad IPv4 or IPv6 literal. Unused when `socket` is set. */
   host: string;
   port: number;
-  /** A connection the sender already made to us, for a passive offer (#1145):
-   *  we listened, they connected. Used instead of dialing host:port. */
+  /** A connection the sender made to us for a passive offer (#1145), used
+   *  instead of dialing host:port. */
   socket?: net.Socket;
-  /** An `SSEND` (#1157): the dial is wrapped in TLS. A provided socket is
-   *  already whatever the listener made it. */
+  /** An `SSEND` (#1157): the dial is wrapped in TLS. */
   secure?: boolean;
-  /** Advertised total size in bytes; 0 means unknown (finish on clean close). */
+  /** Bytes; 0 means unknown (finish on clean close). */
   size: number;
-  /** Absolute path to write to (already resolved + de-collided by the caller). */
+  /** Absolute, already de-collided by the caller. */
   destPath: string;
-  /** Bytes already on disk to resume from (phase 3); 0 starts fresh. */
+  /** Bytes already on disk to resume from; 0 starts fresh. */
   startOffset?: number;
-  /** Abort if the socket is idle this long (also bounds the initial connect). */
+  /** Also bounds the initial connect. */
   idleTimeoutMs?: number;
-  /** Per-chunk progress (cumulative bytes). The caller throttles DB/UI writes. */
+  /** Called per chunk with cumulative bytes. */
   onProgress?: (received: number) => void;
-  /** Transfer completed (received >= size, or a clean close when size unknown).
-   *  `crc` is the CRC32 of the bytes written this session (only the appended tail
-   *  on a resume), for filename-CRC verification on fresh transfers. */
+  /** `crc` is the CRC32 of the bytes written this session: only the appended
+   *  tail on a resume. */
   onDone?: (received: number, crc: number) => void;
-  /** Transfer failed (connect/socket error, timeout, or early close). Carries the
-   *  byte count reached so the caller can persist it (resume/accuracy). */
   onError?: (err: Error, received: number) => void;
 }
 
@@ -74,21 +59,13 @@ export class DccReceiver {
     this.socket = sock;
     sock.setTimeout(idleTimeoutMs);
     const onConnected = (): void => {
-      // Open the file only once connected, so a failed connect (refused/timeout)
-      // never leaves an empty file behind. 'wx' for a fresh transfer fails safe
-      // if the path raced into existence since the caller resolved it (a
-      // concurrent-receiver guard); 'a' appends for resume.
-      //
-      // Hold the socket paused until the file is confirmed OPEN: otherwise data
-      // could arrive and reach the advertised size (buffered into a stream whose
-      // open is still pending) before a 'wx' open-failure surfaces, completing a
-      // transfer that never actually wrote to disk.
+      // The file opens only once connected, so a failed connect leaves no empty
+      // file. The socket stays paused until the open succeeds: data could
+      // otherwise reach the advertised size before a 'wx' failure surfaces.
       sock.pause();
-      // Resume writes at an EXPLICIT position (startOffset) rather than appending
-      // at EOF, so the write offset can't drift from the byte counter (which is
-      // seeded from startOffset) if the file's length changed since the caller
-      // stat'd it — that drift would corrupt the file and defeat the size cap.
-      // Fresh transfers create exclusively ('wx', concurrent-receiver guard).
+      // A resume writes at an explicit position, not at EOF, so the write
+      // offset cannot drift from the byte counter if the file's length changed
+      // since the caller stat'd it. 'wx' guards against a concurrent receiver.
       const startOffset = this.opts.startOffset ?? 0;
       this.out =
         startOffset > 0
@@ -99,12 +76,9 @@ export class DccReceiver {
         if (!this.settled) sock.resume();
       });
     };
-    // A socket handed to us is connected already. A dialled one is ready at
-    // 'connect', or for TLS only once the handshake is done.
     if (provided) onConnected();
     else sock.on(dial!.ready, onConnected);
-    // We never setEncoding, so chunk is always a Buffer at runtime; the event
-    // type is widened to string|Buffer, so coerce defensively.
+    // Without setEncoding the chunk is always a Buffer; the event type is wider.
     sock.on('data', (chunk) => this.onData(typeof chunk === 'string' ? Buffer.from(chunk) : chunk));
     sock.on('timeout', () => this.settle(new Error('DCC transfer timed out')));
     sock.on('error', (e) => this.settle(e));
@@ -115,7 +89,7 @@ export class DccReceiver {
     });
   }
 
-  /** Cancel an in-flight transfer; surfaces as an error to the caller. */
+  /** Surfaces as an error to the caller. */
   cancel(): void {
     this.settle(new Error('cancelled'));
   }
@@ -123,22 +97,19 @@ export class DccReceiver {
   private onData(chunk: Buffer): void {
     if (this.settled || !this.out || !this.socket) return;
 
-    // Never write past the advertised size: a malicious sender could otherwise
-    // overshoot the size we vetted (disk/cap checks) and append trailing garbage
-    // that breaks later CRC/size verification. Cap the chunk; reaching the size
-    // is completion.
+    // Never write past the advertised size: a sender could otherwise overshoot
+    // the size the caller's disk and cap checks vetted.
     let data = chunk;
     if (this.opts.size > 0) {
       const remaining = this.opts.size - this.received;
-      if (remaining <= 0) return; // already have the whole file; ignore trailers
+      if (remaining <= 0) return;
       if (data.length > remaining) data = data.subarray(0, remaining);
     }
     this.received += data.length;
     this.crc = crc32Update(this.crc, data);
 
-    // Backpressure: pause reads while the disk catches up, and disable the idle
-    // timeout meanwhile (a paused socket emits no 'data', so a slow disk would
-    // otherwise trip the timer on a perfectly healthy transfer).
+    // The idle timeout is off while paused for 'drain': a paused socket emits
+    // no 'data', so a slow disk would trip it on a healthy transfer.
     if (!this.out.write(data)) {
       this.socket.setTimeout(0);
       this.socket.pause();
@@ -150,7 +121,7 @@ export class DccReceiver {
     }
 
     // DCC ACK: cumulative bytes received, 4-byte big-endian, wrapping past 4 GiB
-    // (matches irssi/WeeChat — ACK-gated senders won't advance without it).
+    // (as irssi and WeeChat). ACK-gated senders stall without it.
     const ack = Buffer.alloc(4);
     ack.writeUInt32BE(this.received % 0x1_0000_0000, 0);
     this.socket.write(ack);
@@ -163,8 +134,7 @@ export class DccReceiver {
     if (this.settled) return;
     this.settled = true;
     try {
-      // Success: end() gracefully so the final queued ACK flushes to the sender
-      // (destroy() would discard it). Failure/cancel: destroy() to abort now.
+      // end() on success so the final queued ACK flushes; destroy() discards it.
       if (err) this.socket?.destroy();
       else this.socket?.end();
     } catch {
@@ -175,10 +145,8 @@ export class DccReceiver {
       else this.opts.onDone?.(this.received, this.crc);
     };
     if (err) {
-      // The write stream may already have errored (ENOSPC / 'wx' EEXIST); calling
-      // end(cb) on an errored stream never fires 'finish', which would strand the
-      // transfer (onError never runs, the receiver leaks). Destroy it and finish
-      // directly so onError always fires.
+      // end(cb) on an already errored stream (ENOSPC, 'wx' EEXIST) never fires
+      // 'finish', so onError would never run.
       try {
         this.out?.destroy();
       } catch {
@@ -186,7 +154,6 @@ export class DccReceiver {
       }
       finish();
     } else if (this.out) {
-      // Flush + close the file before declaring done, so the bytes are durable.
       this.out.end(finish);
     } else {
       finish();

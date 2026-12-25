@@ -20,15 +20,12 @@ export const usePushSubscriptionsStore = defineStore('pushSubscriptions', {
     loaded: false,
     loading: false,
     error: '',
-    // The push log and live clients (#1272), for Settings → Notifications.
     log: [] as PushLogRow[],
     logLoaded: false,
-    // False once a page came back short: there is no older row to ask for.
     logHasMore: false,
     clients: [] as LiveClient[],
-    // Answers land in request order or not at all: the test button refetches
-    // while the pane's first load may still be in flight, and the older answer
-    // must not overwrite the newer.
+    // Request counters: a refetch can overlap an earlier load, and the older
+    // answer must not overwrite the newer.
     logSeq: 0,
     clientsSeq: 0,
   }),
@@ -41,7 +38,6 @@ export const usePushSubscriptionsStore = defineStore('pushSubscriptions', {
       this.logLoaded = true;
       this.logHasMore = this.log.length >= LOG_PAGE;
     },
-    /** The page below what's shown, appended. */
     async fetchOlderLog() {
       const last = this.log.at(-1);
       if (!last) return;
@@ -58,8 +54,7 @@ export const usePushSubscriptionsStore = defineStore('pushSubscriptions', {
       if (seq !== this.clientsSeq) return;
       this.clients = clients || [];
     },
-    /** A push to every device, gates skipped. The log gets its rows; the modal
-     *  that shows them fetches when it opens. */
+    /** Pushes to every device, skipping the gates. */
     async sendTest(): Promise<{
       sent: number;
       dropped: number;

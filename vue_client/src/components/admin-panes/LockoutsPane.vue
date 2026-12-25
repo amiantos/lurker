@@ -2,10 +2,7 @@
   Copyright (c) 2026 Brad Root
   SPDX-License-Identifier: MPL-2.0
 
-  Admin panel → Lockouts (#1039). Addresses refused for too many failed logins.
-  The web sign-in and the IRC bouncer each keep their own count; both lift on
-  their own after 15 minutes, and "clear all" lifts them now — before this the
-  only early way out was restarting the server.
+  The web sign-in and the IRC bouncer each keep their own lockout count (#1039).
 -->
 
 <template>
@@ -83,8 +80,7 @@ async function onClear() {
   }
 }
 
-// Refetch on every activation, like the other admin panes: lockouts come and go
-// on their own, so a cached list is wrong within minutes.
+// Lockouts expire on their own, so a cached list is wrong within minutes.
 onMounted(load);
 </script>
 

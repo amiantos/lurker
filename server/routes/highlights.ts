@@ -13,10 +13,8 @@ router.use(requireAuth);
 router.get('/', async (req: Request, res: Response) => {
   const limit = feedLimit(req);
 
-  // Highlights are matched messages; the optional q / nick / target / networkId
-  // params are the same from:/in:/on: + free-text filters search uses, so this
-  // shares searchMessages() (FTS index included) rather than a parallel query
-  // — and, taking free text, runs where search runs: off the event loop.
+  // Highlights are matched messages under search's filters, so this shares
+  // searchMessages() and, taking free text, runs off the event loop.
   const gone = goneSignal(res);
   let items;
   try {
@@ -29,8 +27,7 @@ router.get('/', async (req: Request, res: Response) => {
     if (sendFeedError(res, gone, err)) return;
     throw err;
   }
-  // Cursor for the next page is the id of the oldest row in this page; null
-  // when the page didn't fill the limit (there's nothing older).
+  // null when the page did not fill the limit: nothing older.
   const nextBefore = items.length === limit ? items[items.length - 1].id : null;
   res.json({ items, nextBefore });
 });

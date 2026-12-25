@@ -33,15 +33,10 @@ import { REPLY_EXCERPT_MAX, REPLY_LINE_TYPES_SQL } from '../../shared/replies.js
 import { relayedByOf } from '../../shared/parseRelay.js';
 import type { DraftReply, DraftReplyRef, ReplyContext, ReplyParent } from '../../shared/replies.js';
 
-// Buffer identity is buffers.id as of schema 17: every predicate in this file
-// filters on `buffer_id`, and `target` is written at insert as an observation
-// (the name the network used at that moment) but never read as a key. The
-// exported signatures still take (networkId, target) — callers hold names —
-// so each entry point resolves name → id exactly once, up front, through
-// bufferResolve. A resolution miss means "no such buffer": empty results,
-// false, zero — the same shape an unknown name produced before.
+// Every predicate filters on `buffer_id`; `target` is the name the network
+// used at insert and is never read as a key. Entry points take (networkId,
+// target) and resolve it once; a miss reads as no such buffer (empty, false, 0).
 
-/** A raw row from the `messages` table. */
 interface MessageRow {
   id: number;
   network_id: number;
@@ -60,43 +55,36 @@ interface MessageRow {
   from_ignored: number;
   mirrored: number;
   msgid: string | null;
-  // IRCv3 replies (#993): the msgid this line answers, and whether that line is
-  // one of the owner's own (from someone else) — see the columns in db/index.ts.
+  // IRCv3 replies (#993): the msgid this line answers, and whether that line
+  // is one of the owner's own.
   reply_msgid: string | null;
   reply_to_self: number;
-  // The msgid at the top of this reply's thread (see db/index.ts); rides the
-  // wire as replyTo.root (#1225).
+  // The msgid at the top of this reply's thread; sent as replyTo.root (#1225).
   reply_root_msgid: string | null;
-  // Message redaction (#1013): when the network said this line was deleted,
-  // by whom, and why — see the columns in db/index.ts. `text` is NULL then.
+  // Redaction (#1013): set when the network deleted the line; `text` is NULL.
   redacted_at: string | null;
   redacted_by: string | null;
   redact_reason: string | null;
-  // What it said, kept to one side (#1593); NULL on a line deleted before that.
+  // The deleted text (#1593); NULL on a line deleted before it was kept.
   redacted_text: string | null;
-  // JSON object from the computed `reply_parent` column (REPLY_COL), NULL when
-  // the msgid names no line we hold. Absent — not null — on reads without it.
+  // JSON from REPLY_COL; NULL when the msgid names no stored line, absent on
+  // reads without the column.
   reply_parent?: string | null;
-  // 0/1 from the computed `bookmarked` column — see BOOKMARKED_COL. Optional
-  // because it exists only on the SELECTs that ask for it.
+  // 0/1 from BOOKMARKED_COL; only on the SELECTs that ask for it.
   bookmarked?: number;
-  // JSON array from the computed `reactions` column, NULL when there are none —
-  // see REACTIONS_COL. Optional for the same reason as `bookmarked`.
+  // JSON array from REACTIONS_COL; NULL when there are none.
   reactions?: string | null;
 }
 
-/** A raw message row joined with network_name. */
 interface MessageRowWithNetwork extends MessageRow {
   network_name: string;
 }
 
-/** A message event as returned to callers. */
 export interface MessageEvent {
   id: number;
   networkId: number;
-  // buffers(id) the row belongs to — always present on rows read from the
-  // table; optional because a handful of synthetic events (wsHub's
-  // not-connected warnings) are decorated without ever being persisted.
+  // Absent only on synthetic events that are never persisted (wsHub's
+  // not-connected warnings).
   bufferId?: number;
   target: string;
   time: string;
@@ -110,48 +98,38 @@ export interface MessageEvent {
   matched: boolean;
   matchedRuleId: number | null;
   fromIgnored: boolean;
-  // A duplicate of a closed-buffer NOTICE surfaced in the server buffer (#439).
-  // Excluded from search/highlights so it doesn't double up its real copy.
+  // A duplicate of a closed-buffer NOTICE shown in the server buffer (#439);
+  // excluded from search and highlights.
   mirrored: boolean;
-  // A line Lurker fetched after the fact (#1283): a history backfill, or a
-  // network's playback at attach. Stored and counted like any row; never a
-  // push or a toast (wsHub.decorateMessage). Only on the live frame.
+  // Fetched after the fact (#1283): history backfill or playback at attach.
+  // Never a push or a toast. Only on the live frame.
   replay?: boolean;
-  // IRCv3 server-assigned message id (#450). Only set when the network supplied
-  // one — absent (not null) otherwise, so untagged backlogs don't grow a field.
+  // IRCv3 msgid (#450). Absent, not null, when the network sent none.
   msgid?: string;
   // IRCv3 vendor and relay tags, as decoded by irc-framework.
   tags?: Record<string, string>;
-  // Whether the owning user has saved this line. Absent (not `false`) when they
-  // haven't, on the same reasoning as `msgid`: almost no row is bookmarked, and
-  // a false on every row is pure wire weight. See BOOKMARKED_COL.
+  // Absent, not false, when the owner has not saved the line.
   bookmarked?: true;
-  // IRCv3 reactions standing on this line, oldest first. Absent when there are
-  // none, like `bookmarked`. See REACTIONS_COL.
+  // IRCv3 reactions, oldest first. Absent when there are none.
   reactions?: MessageReaction[];
-  // IRCv3 reply (#993): the line this one answers. Absent on a line that isn't
-  // a reply, and on reads that don't resolve it (search, the bouncer) — see
-  // REPLY_COL.
+  // IRCv3 reply (#993). Absent on a non-reply and on reads without REPLY_COL.
   replyTo?: ReplyContext;
-  // The reply_to_self stamp: this line answers one of the owner's own, and so
-  // is a highlight with no rule behind it. Absent when false, like `bookmarked`.
-  // The stamp, not replyTo.parent — the parent can be gone or late, the stamp
-  // is what every count and feed read.
+  // This line answers one of the owner's own, so it is a highlight with no rule
+  // behind it. Absent when false. Counts and feeds read this stamp, not
+  // replyTo.parent, which can be gone or late.
   replyToSelf?: true;
-  // The line was deleted (#1013): `text` is null and this says when, by whom
-  // and why. Absent on every other line, like `bookmarked`.
+  // The line was deleted (#1013) and `text` is null. Absent otherwise.
   redaction?: Redaction;
-  // The msgid this line replies to, bare — only on the bouncer's history reads
-  // (loadHistoryWindow, listRecentMessages), which replay it as the line's
-  // +reply tag (#991). Every other read resolves it into replyTo or leaves it off.
+  // The bare msgid this line replies to. Only on the bouncer's history reads
+  // (loadHistoryWindow, listRecentMessages), which replay it as the +reply tag
+  // (#991).
   replyMsgid?: string;
   [key: string]: unknown;
 }
 
-// A reaction standing on a line in a history window: the bouncer replays it as
-// the TAGMSG that made it (#991), in time order among the lines, as soju replays
-// the reaction TAGMSGs it stores. `parentMsgid` is the network msgid of the line
-// it's on, which is what the TAGMSG's reply tag names.
+// A reaction in a history window. The bouncer replays it as a TAGMSG in time
+// order among the lines, as soju does (#991). `parentMsgid` is the network
+// msgid of the reacted line, which the TAGMSG's reply tag names.
 export interface HistoryReaction {
   type: 'reaction';
   id: number;
@@ -172,12 +150,10 @@ export function isHistoryReaction(row: HistoryRow): row is HistoryReaction {
   return row.type === 'reaction' && typeof (row as HistoryReaction).parentMsgid === 'string';
 }
 
-/** MessageEvent enriched with the network name. */
 export interface MessageEventWithNetwork extends MessageEvent {
   networkName: string;
 }
 
-/** Input shape for insertMessage. */
 export interface MessageInput {
   networkId: number;
   target: string;
@@ -194,35 +170,29 @@ export interface MessageInput {
   fromIgnored?: boolean;
   mirrored?: boolean;
   msgid?: string | null;
-  // IRCv3 reply (#993): the msgid this line answers, and whether that's one of
-  // the owner's lines (the highlight stamp — see HIGHLIGHTED_SQL).
+  // IRCv3 reply (#993): the msgid this line answers, and whether that line is
+  // the owner's (the highlight stamp).
   replyMsgid?: string | null;
   replyToSelf?: boolean;
   replyRootMsgid?: string | null;
-  // Server-buffer notability (#470). Defaults to notable (true); pass false for
-  // Lurker's own connection-status notices so they render in the server buffer
-  // but don't mark it unread. Read by countServerBufferUnread (the :server: unread
-  // count) and countHighlightsNewer (which excludes notable=0 lines from highlights).
+  // Server-buffer notability (#470), default true. False for Lurker's own
+  // connection-status notices: shown, but neither unread nor a highlight.
   notable?: boolean;
 }
 
-/** Buffer summary row for MCP list_buffers. */
 export interface BufferSummary {
   target: string;
   lastMessageAt: string;
 }
 
-/** (target, maxId) pair for mark-all-read. */
 export interface MaxIdByBufferRow {
   target: string;
   maxId: number;
 }
 
-// Alt parity is computed inline against the buffer's most recent striped row.
-// Better-sqlite3 is synchronous and the IRC pipeline is single-threaded, so
-// the subselect-then-insert can't observe a torn write — no transaction needed.
-// Non-striped types pass through with alt=0; the value is meaningless for them
-// and the client never reads it.
+// Alt parity is read from the buffer's most recent striped row. better-sqlite3
+// is synchronous and the IRC pipeline single-threaded, so no transaction is
+// needed. Non-striped types get alt=0, which is never read.
 const insertStmt = db.prepare(`
   INSERT INTO messages (network_id, buffer_id, target, time, type, nick, text, kind, self, extra, matched_rule_id, userhost, from_ignored, mirrored, notable, msgid, reply_msgid, reply_to_self, reply_root_msgid, alt)
   VALUES (
@@ -246,12 +216,11 @@ export function insertMessage(row: MessageInput): {
   alt: boolean;
   bufferId: number;
 } {
-  // Resolved (or defensively minted) BEFORE the insert: a row that went in
-  // with buffer_id NULL would be invisible to every id-keyed read forever.
+  // Resolved before the insert: a row with buffer_id NULL is invisible to
+  // every id-keyed read.
   const bufferId = resolveOrMintForInsert(row.networkId, row.target, !!row.fromIgnored);
   if (bufferId === undefined) {
-    // Only reachable for a networkId that doesn't exist — the network FK
-    // would reject the insert anyway; fail with a clearer message.
+    // Only reachable for a networkId that does not exist.
     throw new Error(`insertMessage: cannot resolve a buffer for network ${row.networkId}`);
   }
   const result = insertStmt.run({
@@ -269,64 +238,36 @@ export function insertMessage(row: MessageInput): {
     userhost: row.userhost ?? null,
     fromIgnored: row.fromIgnored ? 1 : 0,
     mirrored: row.mirrored ? 1 : 0,
-    // Default notable=1; only an explicit `false` (Lurker's status notices) is 0.
     notable: row.notable === false ? 0 : 1,
-    // `||` not `??`: an empty-string msgid would be stored and indexed
-    // (msgid IS NOT NULL) yet never surfaced — rowToEvent reads truthily.
+    // `||` not `??`: an empty-string msgid would be indexed (msgid IS NOT NULL)
+    // yet never surfaced, since rowToEvent reads it truthily.
     msgid: row.msgid || null,
     replyMsgid: row.replyMsgid || null,
     replyToSelf: row.replyToSelf ? 1 : 0,
     replyRootMsgid: row.replyRootMsgid || null,
   });
   const id = result.lastInsertRowid;
-  // Retention prunes lazily: the sweep only ever looks at buffers that grew.
   markBufferDirty(bufferId);
-  // A noise row whose stored time lies in the past (server-time/replay) can
-  // land below the owner's noise-clock cursor; this rewinds it so the row is
-  // still swept. See noteNoiseInsert.
+  // A noise row with a past stored time (server-time, replay) can land below
+  // the noise-clock cursor; this rewinds it so the row is still swept.
   if (EARLY_PRUNE_TYPES.has(row.type)) noteNoiseInsert(bufferId, row.time);
   const altRow = altByIdStmt.get(id) as { alt: number } | undefined;
-  // bufferId returned so the live publish path can stamp it onto the enriched
-  // event without a second resolve — the wire's `irc` frames carry it.
   return { id, alt: altRow?.alt === 1, bufferId };
 }
 
-// Whether the owning user has bookmarked a row, computed per row rather than
-// shipped as a wholesale id list at connect.
-//
-// The client only ever needs this flag for lines it is actually rendering, and a
-// bookmark set is the one thing in the connect burst that grows without bound
-// over an account's life — every other snapshot there (drafts, contacts) is
-// naturally bounded. So the state travels with the messages that carry it, and
-// the client keeps a Set of what it has seen rather than of everything it owns.
-//
-// The owner is derived from the message's own network, which is why no query in
-// this file has to thread a userId to ask the question. `messages.network_id` is
-// NOT NULL and foreign-keyed, so the subquery always resolves to exactly one
-// user — this is the same join `addBookmark` gates its insert on, so what a row
-// reports here and what the server will let you save can't disagree.
-//
-// System-buffer lines don't come through here at all: they live in their own
-// `system_messages` table, which is also why they can't be bookmarked and why
-// their ids overlap this table's.
-//
-// `alias` is the table's name or alias in the enclosing query, since some
-// callers select from a bare `messages` and others from `messages m`.
+// Whether the owning user has bookmarked a row. Computed per row because a
+// bookmark set grows without bound and is not sent whole at connect. The owner
+// comes from the message's network, the same join addBookmark gates on.
+// `alias` is the table's name or alias in the enclosing query.
 const BOOKMARKED_COL = (alias: string) => `EXISTS (
     SELECT 1 FROM user_bookmarks ub
     WHERE ub.message_id = ${alias}.id
       AND ub.user_id = (SELECT n_own.user_id FROM networks n_own WHERE n_own.id = ${alias}.network_id)
   ) AS bookmarked`;
 
-// The reactions standing on a row, as a JSON array built in SQL — the same
-// ride-along as BOOKMARKED_COL, so every query that yields rows for a client
-// yields their reactions without a second round-trip or any per-caller
-// plumbing. Only on the timeline reads (pages, around, resume) — left off the
-// bouncer's CHATHISTORY/playback reads (loadHistoryWindow, listRecentMessages)
-// and the search/highlights/activity feeds (searchMessages), whose rows never
-// render chips: there the column would be pure cost. The correlated subquery is a seek on idx_message_reactions_key
-// (message_id leads it); a line nobody reacted to costs one empty probe. NULL,
-// not '[]', when there are none, so rowToEvent can leave the field absent.
+// The reactions standing on a row, as a JSON array. Only on the timeline reads
+// (pages, around, resume): the bouncer's history reads and searchMessages never
+// render them. NULL, not '[]', when there are none, so the field stays absent.
 const REACTIONS_COL = (alias: string) => `(
     SELECT json_group_array(
       json_object('nick', r.nick, 'value', r.value, 'self', r.self) ORDER BY r.id
@@ -347,26 +288,19 @@ function parseReactionsCol(raw: string | null | undefined): MessageReaction[] | 
 }
 
 // A row is a highlight when a rule matched it or it answers one of the owner's
-// own lines. Every highlight read uses this, so the two can never disagree about
-// what counts. (countHighlightsNewer and the filter-only searchMessages path
-// probe the halves separately, one partial index each — see there; the OR
-// itself implies neither index.)
+// own lines. countHighlightsNewer and the filter-only searchMessages path probe
+// the halves separately, one partial index each; the OR implies neither index.
 export const HIGHLIGHTED_SQL = (alias: string) =>
   `(${alias}.matched_rule_id IS NOT NULL OR ${alias}.reply_to_self = 1)`;
 
-// The line a reply answers, as JSON, found by msgid in the reply's own buffer.
-// Scoped to the buffer for the reason findReactionParent is: nothing stops a
-// reply naming a msgid seen elsewhere, and #a's reply must not quote #b. The
-// newest copy of a repeated msgid wins, as there. `+p.buffer_id` keeps the
-// planner on idx_messages_msgid (network_id, msgid), which pins it to a row or
-// two; the buffer check then filters those. Chat lines only (a reaction's
-// TAGMSG was never stored as one), and not a line from someone ignored when it
-// arrived — quoting them would put their words back on screen.
-// A RELAYMSG line's `relay` out of its `extra` (#1700), for the quote to name
-// the speaker as the timeline does; NULL on every other row. The same row the
-// rest of the object reads, so no further seek. Nested CASE, not AND: SQLite
-// evaluates json_extract even where json_valid is false, and json() throws on
-// a `relay` that is not an object.
+// The line a reply answers, as JSON, found by msgid in the reply's own buffer:
+// a reply can name a msgid seen elsewhere, and #a's reply must not quote #b.
+// The newest copy of a repeated msgid wins. `+p.buffer_id` keeps the planner on
+// idx_messages_msgid (network_id, msgid). Chat lines only, and not from someone
+// ignored when it arrived: quoting them would put their words back on screen.
+// RELAY_OF_EXTRA is a RELAYMSG line's `relay` out of its `extra` (#1700), NULL
+// on other rows. Nested CASE, not AND: SQLite evaluates json_extract even where
+// json_valid is false, and json() throws on a `relay` that is not an object.
 const RELAY_OF_EXTRA = (col: string) =>
   `json(CASE WHEN json_valid(${col}) THEN
         CASE WHEN json_type(${col}, '$.relay') = 'object' THEN json_extract(${col}, '$.relay') END
@@ -380,12 +314,10 @@ const REPLY_PARENT_JSON = `json_object(
 const REPLY_PARENT_WHERE = `p.type IN ${REPLY_LINE_TYPES_SQL}
       AND p.from_ignored = 0`;
 
-// The line a composer draft or an input-history entry replies to, by its id: the
-// reply the composer would send, found as a reply's quote is (a chat line in that
-// buffer, not from someone ignored) and one a reply can name (it has a msgid).
-// Null when retention took it or it no longer qualifies — the draft then keeps
-// its text and loses the reply. messages.id is the primary key: one seek.
-// ⚠ Pass QUALIFIED columns: the subquery reads messages, so a bare `buffer_id`
+// The line a composer draft or input-history entry replies to, by id: a chat
+// line in that buffer, not from someone ignored, with a msgid. Null when
+// retention took it or it no longer qualifies; the draft then loses the reply.
+// Pass qualified columns: the subquery reads messages, so a bare `buffer_id`
 // would be the message's own and the buffer check would always pass.
 const DRAFT_REPLY_WHERE = `${REPLY_PARENT_WHERE} AND p.msgid IS NOT NULL AND p.msgid != ''`;
 export const DRAFT_REPLY_PARENT_COL = (idCol: string, bufferCol: string) => `CASE
@@ -394,7 +326,6 @@ export const DRAFT_REPLY_PARENT_COL = (idCol: string, bufferCol: string) => `CAS
       WHERE p.id = ${idCol} AND p.buffer_id = ${bufferCol} AND ${DRAFT_REPLY_WHERE}
     ) END`;
 
-// A row's draft reply, from DRAFT_REPLY_PARENT_COL and its addressed flag.
 export function draftReplyFrom(
   parentJson: string | null | undefined,
   addressed: number | null | undefined,
@@ -403,8 +334,8 @@ export function draftReplyFrom(
   return parent ? { messageId: parent.id, addressed: addressed === 1, parent } : null;
 }
 
-// One draft reply a client sent, resolved as a stored one would read back:
-// what the input-history fan-out tells the user's other clients.
+// A draft reply a client sent, resolved as a stored one would read back, for
+// the input-history fan-out.
 const draftReplyParentStmt = db.prepare(`
   SELECT ${REPLY_PARENT_JSON} AS parent FROM messages p
   WHERE p.id = ? AND p.buffer_id = ? AND ${DRAFT_REPLY_WHERE}
@@ -422,17 +353,11 @@ export function resolveDraftReply(
   return draftReplyFrom(row?.parent, ref.addressed ? 1 : 0);
 }
 
-// Resolved at read time rather than stored, so retention taking the parent
-// needs nothing kept in step: the reply just reads as unavailable. Rides the
-// timeline reads like REACTIONS_COL, and search and bookmarks too (#998), so a
-// reply shown out of its buffer still quotes what it answers; a line that
-// isn't a reply costs the CASE and nothing else.
-//
-// ⚠ Only where the rows come out in index order (the timeline reads). SQLite
-// computes result columns BEFORE a sorter, so on a read that sorts, this runs
-// for every candidate row, not the LIMIT's worth (measured: 499 lookups for a
-// 50-row bookmarks page). Those reads select it in an outer query over the
-// LIMITed page instead — see withReplyCol.
+// Resolved at read time, not stored, so retention taking the parent leaves
+// nothing to keep in step. Also on search and bookmarks (#998).
+// Only where rows come out in index order: SQLite computes result columns
+// before a sorter, so a sorting read would run this for every candidate row,
+// not the LIMIT's worth. Those reads use withReplyCol.
 export const REPLY_COL = (alias: string) => `CASE WHEN ${alias}.reply_msgid IS NULL THEN NULL ELSE (
     SELECT ${REPLY_PARENT_JSON}
     FROM messages p
@@ -441,17 +366,14 @@ export const REPLY_COL = (alias: string) => `CASE WHEN ${alias}.reply_msgid IS N
     ORDER BY p.id DESC LIMIT 1
   ) END AS reply_parent`;
 
-// Everything a timeline read carries beside the row itself: the reader's
-// bookmark, the reactions on it and the line it answers.
 const TIMELINE_COLS = (alias: string) =>
   `${BOOKMARKED_COL(alias)}, ${REACTIONS_COL(alias)}, ${REPLY_COL(alias)}`;
 
-// The reply context for a row read with REPLY_COL. Only on reads that resolved
-// it (`reply_parent` present): a reply read without it would otherwise claim its
-// parent was unavailable.
-// A LIMITed page read (`inner`, selecting m.* among its columns) with REPLY_COL
-// added outside it, so the parent lookup runs once per row returned. The outer
-// ORDER BY restores the page's order, which a subquery doesn't promise.
+// replyContextOf is undefined on reads without `reply_parent`: a null parent
+// there would claim the parent was unavailable.
+// withReplyCol wraps a LIMITed page read (`inner`, selecting m.*) so the parent
+// lookup runs once per row returned. The outer ORDER BY restores the page's
+// order, which a subquery does not promise.
 export function withReplyCol(inner: string): string {
   return `SELECT page.*, ${REPLY_COL('page')} FROM (${inner}) page ORDER BY page.id DESC`;
 }
@@ -499,9 +421,8 @@ const replyParentStmt = db.prepare(`
   ORDER BY p.id DESC LIMIT 1
 `);
 
-// The same lookup REPLY_COL makes, for a line being inserted now: its live
-// frame needs the context the stored row will read back with, and the insert
-// needs to know whether the parent is ours (reply_to_self).
+// REPLY_COL's lookup for a line being inserted: the live frame needs the
+// context, and the insert needs to know whether the parent is the owner's.
 export function findReplyParent(
   networkId: number,
   bufferId: number,
@@ -514,9 +435,8 @@ export function findReplyParent(
   return row ? parseReplyParent(row.parent) : null;
 }
 
-// The parent's own root, for a reply being inserted. Unlike the quote lookup
-// this takes a line from someone ignored: it's structure, not display, and
-// skipping it would split their thread in two. Same buffer scope and seek.
+// The parent's own root. Unlike the quote lookup this accepts a line from
+// someone ignored: skipping it would split their thread in two.
 const replyRootStmt = db.prepare(`
   SELECT reply_root_msgid AS root FROM messages
   WHERE network_id = ? AND msgid = ? AND +buffer_id = ?
@@ -524,11 +444,9 @@ const replyRootStmt = db.prepare(`
   ORDER BY id DESC LIMIT 1
 `);
 
-// The thread root for a reply to `parentMsgid` in `bufferId`: the parent's root
-// when it is itself a reply, else the parent — including a parent we don't
-// hold (gone to retention, older than our history, a reaction): as far as we
-// can tell, that's where the thread starts. `bufferId` undefined = no buffer
-// yet, so no parent either.
+// The thread root for a reply to `parentMsgid`: the parent's root when it is
+// itself a reply, else the parent, including a parent not held. `bufferId`
+// undefined means no buffer yet, so no parent.
 export function replyRootFor(
   networkId: number,
   bufferId: number | undefined,
@@ -551,12 +469,11 @@ const replySendStmt = db.prepare(`
     AND (m.extra IS NULL OR NOT json_valid(m.extra) OR json_extract(m.extra, '$.private') IS NULL)
 `);
 
-// The msgid to put on a reply the user is sending to `target`, naming their
-// stored line `messageId`. Null unless that line is theirs to see, carries a
-// msgid, and sits in the very buffer the reply goes to — a reply in #b naming a
-// line from #a would quote, to #b's clients, something only #a saw. For the
-// same reason, not a line sent to the user alone and shown in a channel
-// (+channel-context, #1614).
+// The msgid for a reply the user sends to `target`, naming their stored line
+// `messageId`. Null unless the line is theirs, has a msgid and sits in that
+// buffer: a reply in #b naming a line from #a would quote to #b something only
+// #a saw. For the same reason, not a line sent to the user alone and shown in
+// a channel (+channel-context, #1614).
 export function replySendMsgid(
   userId: number,
   networkId: number,
@@ -599,35 +516,29 @@ function rowToEvent(row: MessageRow): MessageEvent {
       /* ignore malformed */
     }
   }
-  // After the `extra` spread, and it CLEARS rather than merely overwrites.
-  //
-  // `extra` is JSON built from what a network sent us; `bookmarked` is a fact
-  // about the reader's own account, so a stray key in there must never light up
-  // a line nobody saved. Assigning-when-true alone wouldn't do it: on the rows
-  // that matter — the unbookmarked ones — there'd be no assignment to overwrite
-  // the forged value with, and it would sail through. The delete is the part
-  // that makes the column authoritative.
+  // After the `extra` spread, and deleted rather than only overwritten: `extra`
+  // is built from what a network sent, so a stray key there must not mark a
+  // line nobody saved.
   delete event.bookmarked;
   if (row.bookmarked) event.bookmarked = true;
-  // Same rule for reactions: only the column may set them.
+  // Same for reactions: only the column may set them.
   delete event.reactions;
   const reactions = parseReactionsCol(row.reactions);
   if (reactions) event.reactions = reactions;
-  // And for the reply context (replyContextOf: only on reads that resolved it).
+  // And for the reply context.
   delete event.replyTo;
   delete event.replyToSelf;
   if (row.reply_to_self === 1) event.replyToSelf = true;
   const replyTo = replyContextOf(row);
   if (replyTo) event.replyTo = replyTo;
-  // And whether it was deleted (#1013): the columns, never a stray key.
+  // And for redaction (#1013).
   delete event.redaction;
   const redaction = redactionOf(row);
   if (redaction) event.redaction = redaction;
   return event;
 }
 
-// The deletion a row's columns describe (#1013), with the words it had when
-// they were kept (#1593). Undefined on a line that wasn't deleted.
+// A row's deletion (#1013) and its kept words (#1593). Undefined when not deleted.
 export function redactionOf(row: {
   redacted_at: string | null;
   redacted_by: string | null;
@@ -641,31 +552,23 @@ export function redactionOf(row: {
   return redaction;
 }
 
-// --- Message redaction (draft/message-redaction, #1013) ---------------------
-
-// The line a REDACT names, in the buffer it was sent to — the same scoping rule
-// as a reaction's parent (findReactionParent): a msgid is only ever seen by
-// that target's members, and a repeat within a buffer resolves to the newest
-// copy. Only a line someone said can be deleted (the spec: PRIVMSG, NOTICE,
-// TAGMSG — and a TAGMSG is never stored as a line, so a REDACT naming a
-// reaction's msgid finds nothing and is ignored, as the spec says to).
+// Scoped to the buffer the REDACT was sent to; a repeated msgid resolves to the
+// newest copy. A TAGMSG is never stored as a line, so a REDACT naming a
+// reaction's msgid finds nothing, as the spec says (#1013).
 const redactTargetStmt = db.prepare(`
   SELECT id, buffer_id, nick, self, time, text FROM messages
   WHERE network_id = ? AND msgid = ? AND +buffer_id = ? AND type IN ${REPLY_LINE_TYPES_SQL}
   ORDER BY id DESC LIMIT 1
 `);
-// The words move to redacted_text in the same write (#1593): SQLite reads
-// every right-hand side from the row as it was, so `redacted_text = text` sees
-// the text this statement is NULLing.
+// SQLite reads every right-hand side from the row as it was, so
+// `redacted_text = text` sees the text this statement is NULLing (#1593).
 const redactStmt = db.prepare(`
   UPDATE messages SET redacted_text = text, text = NULL,
     redacted_at = @time, redacted_by = @by, redact_reason = @reason
   WHERE id = @id AND redacted_at IS NULL
 `);
-// A notice to a closed DM is stored twice: its home row, and a mirror in the
-// server buffer with no msgid (ircConnection's closed-buffer mirror). The REDACT
-// names the home row; the mirror is the same words under the same nick at the
-// same server time, and goes with it.
+// A notice to a closed DM also has a mirror row in the server buffer with no
+// msgid, matched by nick, time and text.
 const mirrorRowsStmt = db.prepare(`
   SELECT id, buffer_id FROM messages
   WHERE network_id = ? AND mirrored = 1 AND redacted_at IS NULL
@@ -681,30 +584,22 @@ export interface RedactInput {
   time: string;
 }
 
-/** The deleted line, for the frame that tells clients. */
 export interface RedactedLine {
   id: number;
   bufferId: number;
-  // The line's author, as stored, and whether it was the user's own.
   nick: string | null;
   self: boolean;
-  // What it said, as now kept on the row (#1593); null when it had no text.
+  // Null when the line had no text.
   text: string | null;
-  // Server-buffer mirrors of the line (a notice to a closed DM), blanked with
-  // it; each wants a frame of its own, in its buffer.
+  // Server-buffer mirrors blanked with it; each needs its own frame, in its buffer.
   mirrors: Array<{ id: number; bufferId: number }>;
 }
 
-// Apply a REDACT: the text leaves the row for redacted_text (the FTS trigger
-// drops it from search on the same write), the row says who deleted it and when, and every reaction on it
-// comes down — in one transaction, so a read between the two can't see a
-// deleted line still wearing its reactions. Null when the msgid names no line
-// we hold in that buffer, or one already deleted (the UPDATE's own guard: a
-// second REDACT for the same line — two sessions, a replay — changes nothing
-// and publishes nothing).
+// One transaction, so no read sees a deleted line still carrying its reactions.
+// Null when the msgid names no line in that buffer, or one already deleted: a
+// repeated REDACT publishes nothing.
 export const redactMessage = db.transaction((r: RedactInput): RedactedLine | null => {
-  // In the buffer, or in the part of its history a merge has yet to move in
-  // (#1307): a REDACT that found nothing there would leave the words for good.
+  // Also searches the history a merge has yet to move in (#1307).
   const row = findAcrossDrain(
     r.bufferId,
     (id) =>
@@ -748,11 +643,9 @@ export const redactMessage = db.transaction((r: RedactInput): RedactedLine | nul
   };
 });
 
-// The deletions among a set of the user's lines, for a client re-syncing after
-// a resume (the same reason reactionsForMessages exists): a `message-redacted`
-// frame only reaches sockets that were connected, and a resume ships only new
-// rows, so a line deleted while the client held it would keep its words until
-// a reload. Ownership is in the join. Chunked under SQLite's variable limit.
+// For a client re-syncing after a resume: a `message-redacted` frame only
+// reaches connected sockets, and a resume ships only new rows. Chunked under
+// SQLite's variable limit.
 const REDACTION_SYNC_CHUNK = 500;
 export function redactionsForMessages(
   userId: number,
@@ -784,12 +677,9 @@ export function redactionsForMessages(
   return out;
 }
 
-// A line of the user's to send a REDACT for, by its id: the network and target
-// the REDACT goes to, and the msgid it names. Null when the line isn't theirs
-// to ask about (another user's network), has no msgid (an untagged network, a
-// send before echo-message stamped it), sits in a buffer that isn't an IRC
-// target, or is already deleted. Whether the network will ALLOW it is the
-// network's answer (a FAIL), not ours: the spec says to let the user try.
+// Null when the line isn't the user's, has no msgid, sits in a buffer that
+// isn't an IRC target, or is already deleted. Whether the network allows the
+// REDACT is its answer (a FAIL): the spec says to let the user try.
 const redactSendStmt = db.prepare(`
   SELECT m.network_id, m.msgid, m.extra, b.target, b.kind
   FROM messages m
@@ -828,10 +718,8 @@ export function redactSendTarget(userId: number, messageId: number): RedactSendT
   return { networkId: row.network_id, target: row.target, msgid: row.msgid };
 }
 
-// `before` paginates backward (returns up to `limit` events with id < before).
-// `afterId` does the opposite — used by the WS resume path to ship only the
-// gap an existing client missed, instead of re-sending its last 50 known rows.
-// Results are always returned oldest-first regardless of which path was taken.
+// `before` pages backward (id < before), `afterId` forward (the WS resume gap).
+// Always oldest-first.
 export function listMessages(
   networkId: number,
   target: string,
@@ -863,47 +751,16 @@ function listMessagesById(
   return rows.map(rowToEvent).toReversed();
 }
 
-// --- Renderable-counted paging -------------------------------------------
+// Pages sized in rows the client draws: clients consolidate a run of
+// join/part/quit/nick/chghost into one line, so a row-counted page can render
+// as a few lines. `countsTowardPage` defines what counts per unit (#666).
 
-// The same page, sized in the unit the reader perceives.
-//
-// `listMessages` counts rows in the `messages` table. Clients render
-// CONSOLIDATED rows: a run of join/part/quit/nick/chghost collapses to one
-// summary line. So on a channel with heavy presence churn a 100-row page can
-// render as three visible lines — the client sees a short page, asks for
-// another, folds that one too, and the user watches the buffer assemble itself
-// (WS_PROTOCOL_FIXES #10). Only the server can see the type mix in a slice
-// before it ships it, so only the server can size the page correctly.
-//
-// "Renderable" is deliberately the COMPLEMENT of the set the clients fold on,
-// imported from shared/consolidate.ts rather than restated here — a `kick`,
-// `mode`, `topic`, `error` or `invite` each renders as its own standalone line
-// (consolidation excludes them on purpose), so each is worth one slot. Counting
-// only message/action/notice would still under-fill a buffer whose traffic is
-// kicks and topic edits.
-//
-// The `chat` unit (#666) is the same idea one rung stricter: a client on the
-// `none` event tier draws nothing at all for join/part/quit/nick/chghost OR
-// mode, so those must not spend budget either, or the reader pages through
-// screenfuls of rows that render as nothing. `countsTowardPage` owns both
-// definitions so the server and the clients can't disagree about them.
-
-// Bounds both the floor scan and the resulting payload. A netsplit can put tens
-// of thousands of joins between two sentences; past this many rows the page
-// simply ships fewer renderable rows than asked and `hasMoreOlder` stays true,
-// i.e. the pathological buffer degrades to today's behavior instead of shipping
-// a 50 MB frame. Without it the query is unbounded on exactly the buffers that
-// motivated the feature.
+// Bounds the scan and the payload: a netsplit can put tens of thousands of
+// joins between two sentences. Past this many rows the page ships fewer
+// counting rows than asked and `hasMoreOlder` stays true.
 export const RENDERABLE_MAX_SCAN = 2000;
 
-/**
- * A scanned mode row's change list, for the `renderable` count.
- *
- * Only mode rows carry an `extra` here (the scan's CASE sees to that), so this
- * is null for everything else. Malformed JSON reads as "no changes", which makes
- * the row count — the fail-visible direction, and the same way rowToEvent
- * tolerates it.
- */
+/** Null for non-mode rows. Malformed JSON reads as no changes, so the row counts. */
 function parseScannedModes(extra: string | null): ModeChange[] | null {
   if (!extra) return null;
   try {
@@ -914,7 +771,6 @@ function parseScannedModes(extra: string | null): ModeChange[] | null {
   }
 }
 
-/** Cursor + sizing options shared by every paging entry point here. */
 interface PageOptions {
   before?: number;
   afterId?: number;
@@ -923,24 +779,9 @@ interface PageOptions {
 }
 
 /**
- * A page holding up to `limit` rows that COUNT under `unit`, plus every
- * non-counting row interleaved with them (consolidation needs the whole run to
- * summarize it accurately, and at the `chat` unit the extra rows are simply
- * dropped by the client). Oldest-first, like `listMessages`.
- *
- * `before` pages backward (id < before), `afterId` pages forward (id > afterId),
- * neither pages the newest slice — matching `listMessages`' cursor semantics so
- * the two are interchangeable at the call site.
- *
- * The result is a CONTIGUOUS id range within the buffer, exactly like today's
- * slice: `hasMoreOlder`, prepend-and-dedupe, and the `before: <oldest returned
- * id>` paging cursor all keep working untouched, and there is no way for this to
- * open a hole. That property is what makes it worth doing server-side rather
- * than having clients over-fetch and trim.
- *
- * Two indexed reads, both on idx_messages_unread(network_id, target, id DESC, ...):
- * a (id, type) scan to find the boundary row, then a fetch of the range it
- * bounds.
+ * Up to `limit` rows that count under `unit`, plus every non-counting row
+ * between them (consolidation needs the whole run). Oldest-first, with
+ * `listMessages`' cursor semantics. The result is a contiguous id range.
  */
 export function listMessagesCounted(
   networkId: number,
@@ -958,18 +799,13 @@ function listMessagesCountedById(
   unit: PageUnit,
   { before, afterId, limit = 100, maxScan = RENDERABLE_MAX_SCAN }: PageOptions = {},
 ): MessageEvent[] {
-  // 'event' counts every stored row, which is precisely what the plain cursor
-  // pager already does — no scan pass needed.
+  // 'event' counts every stored row, as the plain pager does.
   if (unit === 'event') return listMessagesById(bufferId, { before, afterId, limit });
 
   const forward = afterId != null && afterId > 0;
 
-  // Step 1: walk out from the cursor and stop at whichever comes first — the
-  // `limit`-th COUNTING row, or `maxScan` rows.
-  // `extra` comes back only for mode rows: it is the one type whose countability
-  // depends on its contents (member-status churn and the user limit fold, a ban doesn't), and
-  // pulling the column for every scanned row would cost bytes on a scan bounded
-  // at RENDERABLE_MAX_SCAN for no gain.
+  // `extra` is read only for mode rows, the one type whose countability depends
+  // on its contents (member-status churn and the user limit fold, a ban doesn't).
   const cols = `id, type, CASE WHEN type = 'mode' THEN extra END AS extra`;
   const scanSql = forward
     ? `SELECT ${cols} FROM messages WHERE buffer_id = ? AND id > ? ORDER BY id ASC LIMIT ?`
@@ -987,9 +823,8 @@ function listMessagesCountedById(
   }>;
   if (scanned.length === 0) return [];
 
-  // The last row to include. Landing ON the `limit`-th counting row (rather
-  // than past it) leaves any adjacent noise for the NEXT page, where it will be
-  // consolidated with the rest of its run instead of dangling.
+  // Stopping on the `limit`-th counting row leaves adjacent noise for the next
+  // page, where it consolidates with the rest of its run.
   let boundary = scanned[scanned.length - 1].id;
   let counted = 0;
   for (const row of scanned) {
@@ -1001,7 +836,6 @@ function listMessagesCountedById(
     }
   }
 
-  // Step 2: ship the whole contiguous range, noise included.
   const conds = ['buffer_id = ?'];
   const params: Array<number | string> = [bufferId];
   if (forward) {
@@ -1023,25 +857,19 @@ function listMessagesCountedById(
   return rows.map(rowToEvent);
 }
 
-// Bounded context window around an arbitrary message id. Used by the
-// jump-to-message UX (search results, highlights) — loads halfLimit older rows
-// + the anchor + halfLimit newer rows. The anchor lookup also enforces
-// (networkId, target) so callers can't lift rows out of buffers they don't own
-// just by knowing a message id. Returns oldest-first.
+// `halfLimit` older rows, the anchor, `halfLimit` newer; oldest-first. The
+// anchor lookup is scoped to the buffer, so a bare message id can't read
+// another buffer's rows.
 export function listMessagesAround(
   networkId: number,
   target: string,
   anchorId: number,
   halfLimit = 100,
-  // Sizes each SIDE in the caller's unit (#10). Matters more here than the name
-  // "jump" suggests: a client entering a buffer with a pending jump — a push
-  // notification, a highlight, jump-to-first-unread — hydrates from this slice
-  // and nothing else, so on a channel back from a netsplit an event-counted
-  // window is the same near-blank screenful the feature exists to remove.
+  // Sizes each side in the caller's unit: a client entering a buffer with a
+  // pending jump hydrates from this slice alone.
   countBy: PageUnit = 'event',
-  // The anchor is a place, not a line to find (a read marker): when its row is
-  // gone, to retention most likely, the window is the rows either side of where
-  // it was. The lookup above it is still by buffer, so nothing leaks.
+  // The anchor is a place (a read marker): when its row is gone, the window is
+  // the rows either side of where it was.
   nearest = false,
 ):
   | { events: MessageEvent[]; hasMoreOlder: boolean; hasMoreNewer: boolean }
@@ -1079,9 +907,6 @@ export function listMessagesAround(
   };
 }
 
-// Cheap edge-exists probes for the around/before/after handlers. Using a
-// LIMIT 1 EXISTS-shaped query (rather than COUNT(*)) keeps this O(index seek)
-// regardless of how much history is in the buffer.
 function hasOlderThanById(bufferId: number, id: number): boolean {
   return !!db
     .prepare(`SELECT 1 FROM messages WHERE buffer_id = ? AND id < ? LIMIT 1`)
@@ -1094,8 +919,6 @@ function hasNewerThanById(bufferId: number, id: number): boolean {
     .get(bufferId, id);
 }
 
-// Public wrappers so wsHub can compute hasMoreOlder/Newer for the 'before',
-// 'after', and 'latest' modes without re-declaring the SQL there.
 export function hasOlderRow(networkId: number, target: string, id: number): boolean {
   const bufferId = resolveBufferIdByNetwork(networkId, target);
   return bufferId === undefined ? false : hasOlderThanById(bufferId, id);
@@ -1105,18 +928,9 @@ export function hasNewerRow(networkId: number, target: string, id: number): bool
   return bufferId === undefined ? false : hasNewerThanById(bufferId, id);
 }
 
-// Are there MORE than `count` rows newer than `afterId` in this buffer? Answers
-// buildResumeSlice's "did the gap overflow the cap?" question without reading the
-// gap body: the caller used to fetch all `count` rows, decorate them, discover the
-// overflow from their length, and throw every one away before re-reading a latest
-// slice. On a flooding account every buffer overflows after any real disconnect,
-// so that discarded read was the dominant cost of a resume snapshot.
-//
-// OFFSET, not id arithmetic: message ids are a single GLOBAL sequence shared by
-// every buffer, so `afterId + count` says nothing about how many rows THIS buffer
-// holds in that span. The offset walks the buffer's own rows. Selecting only `id`
-// keeps it inside idx_messages_unread (index-only, no table fetches), so the probe
-// costs a bounded index walk instead of `count` random row reads.
+// Whether more than `count` rows are newer than `afterId`, without reading them.
+// OFFSET, not id arithmetic: message ids are one sequence shared by every
+// buffer. Selecting only `id` keeps the probe index-only.
 export function hasMoreThan(
   networkId: number,
   target: string,
@@ -1136,33 +950,25 @@ export function hasMoreThan(
     .get(bufferId, afterId, count);
 }
 
-// --- IRCv3 draft/chathistory window queries --------------------------------
-
-// Only replayable conversation rows count toward a chathistory window/limit:
-// joins/parts/quits/nick/mode/topic events and mirrored server-buffer dupes are
-// excluded, so a `limit` of N yields up to N real messages (a window full of a
-// netsplit's QUITs must not come back as an empty batch — that would make a
-// client think it reached the start of history and stop paging). Matches what
-// playbackLines will actually emit onto the wire.
+// Only rows playbackLines emits count toward a chathistory limit: a window of
+// a netsplit's QUITs returned as an empty batch would read as the start of
+// history and stop the client paging.
 const chathistoryMsgFilter = (alias = '') => {
   const p = alias ? `${alias}.` : '';
   return `${p}type IN ('message', 'action', 'notice') AND ${p}mirrored = 0 AND ${p}text IS NOT NULL AND ${p}text != ''`;
 };
 
-// The event rows a draft/event-playback client also gets in history, as soju
-// replays them: joins, parts, quits, nick changes, kicks, and mode and topic
-// changes. Not chghost or invite rows: soju keeps neither, and the spec's list
-// names neither.
+// Event rows a draft/event-playback client also gets, as soju replays them.
+// No chghost or invite: soju keeps neither, and the spec's list names neither.
 export const HISTORY_EVENT_TYPES = ['join', 'part', 'quit', 'nick', 'kick', 'mode', 'topic'];
 
-// Who a history window is for. `me` is our current nick on the network.
+// `me` is the user's current nick on the network.
 export interface HistoryEvents {
   me: string | null;
 }
 
-// foldTargetWith as an SQL function, so a nick stored in a row folds exactly as
-// the network folds nicks (#707): ASCII, rfc1459's [ ] \\ ^ pairs, or Unicode
-// for rfc7613 and an undeclared mapping. SQLite's own lower() is ASCII-only.
+// foldTargetWith as an SQL function, so a stored nick folds as the network
+// folds nicks (#707). SQLite's own lower() is ASCII-only.
 const FOLD_NICK_FN = 'lurker_fold_nick';
 db.function(FOLD_NICK_FN, { deterministic: true }, (mapping: unknown, nick: unknown) =>
   typeof nick === 'string'
@@ -1170,28 +976,20 @@ db.function(FOLD_NICK_FN, { deterministic: true }, (mapping: unknown, nick: unkn
     : null,
 );
 
-// isServicesNick as an SQL function, for TARGETS: our own lines to NickServ and
-// friends are never replayed (they carry credentials), so they're no one's news.
+// isServicesNick as an SQL function, for targets: the user's lines to services
+// carry credentials and are never replayed.
 const SERVICES_NICK_FN = 'lurker_is_services_nick';
 db.function(SERVICES_NICK_FN, { deterministic: true }, (nick: unknown) =>
   typeof nick === 'string' && isServicesNick(nick) ? 1 : 0,
 );
 
-// The rows a window holds: messages, and for a draft/event-playback client the
-// event rows too, every one counting toward the limit as soju's do. Filtered
-// here rather than at playback, because a batch shorter than its limit reads as
-// the start of history to halloy and gamja.
+// Event rows count toward the limit, as soju's do. Filtered here rather than at
+// playback: a batch shorter than its limit reads as the start of history to
+// halloy and gamja.
 //
-// Events naming our current nick stay out: a JOIN, PART, QUIT or NICK from it,
-// or a KICK of it, compared under the network's CASEMAPPING as clients compare
-// (goguma's isMyNick), so `foo{bar}` is `foo[bar]` on rfc1459 and `Älice` is
-// `älice` on rfc7613. goguma applies every replayed line to its live state
-// (client_controller.dart:577-721), and those are the ones it takes as ours: an
-// old PART marks the channel as left, an old NICK renames us. HexDroid rejoins
-// on an old JOIN of ours. An event under a nick we no longer use reads as
-// someone else's there. The rest still reach goguma's state as they do from
-// soju: an old TOPIC or MODE, or someone else's JOIN, PART or QUIT, until its
-// next NAMES or TOPIC. The operator accepted that (plan: draft/event-playback).
+// Events naming the current nick (under the network's CASEMAPPING) stay out:
+// goguma applies replayed lines to its live state, so an old PART marks the
+// channel as left and an old NICK renames the user; HexDroid rejoins on an old JOIN.
 function historyFilter(
   alias: string,
   events: HistoryEvents | null | undefined,
@@ -1215,27 +1013,17 @@ function historyFilter(
   return { sql: `((${messages}) OR (${eventSql}))`, params };
 }
 
-// Windowed history fetch for CHATHISTORY. `lower`/`upper` are exclusive ISO time
-// bounds (null = unbounded on that side). `newestFirst` takes the `limit` from
-// the recent end of the window (BEFORE/LATEST) vs the old end (AFTER); the
-// result is ALWAYS returned oldest-first (the batch must be chronological).
+// `lower`/`upper` are exclusive ISO time bounds (null = unbounded). `newestFirst`
+// takes the limit from the recent end of the window (BEFORE/LATEST) rather than
+// the old end (AFTER); the result is always oldest-first.
 //
-// Ordered by `time` (id as a stable tie-breaker for same-millisecond rows), NOT
-// by id: chathistory is a timestamp-semantic API and a client pages by the
-// returned lines' @time, so window selection and ordering must follow time.
-// These usually coincide (id is assigned in receive order), but a chained/ZNC
-// upstream that replays its buffer as live PRIVMSGs with old server-time tags
-// (stored as event.time) breaks that — old-time rows get fresh, high ids. The
-// time sort rides idx_messages_buf_time (buffer_id, time) — one range seek
-// that stops at the LIMIT. Before that index every window walked the whole
-// buffer through the id index and sorted it (#1075).
+// Ordered by time (id breaks ties), not id: clients page by @time, and a ZNC
+// upstream replaying its buffer with old server-time tags gives old rows fresh
+// ids. The sort rides idx_messages_buf_time (#1075).
 //
-// `reactions` (#991): the reactions made in the window join it as rows of their
-// own, in time order among the lines and counting toward the limit, as soju's
-// stored reaction TAGMSGs do. A client pages on the times a batch holds —
-// halloy's continue_chathistory_between starts from its first event, a
-// reaction included — so a reaction must sit at its own time, not beside the
-// line it's on (which could be far older).
+// `reactions` (#991): reactions in the window are rows at their own time and
+// count toward the limit, as soju's stored reaction TAGMSGs do. halloy pages
+// from a batch's first event, a reaction included.
 export interface HistoryWindowOptions {
   newestFirst?: boolean;
   events?: HistoryEvents | null;
@@ -1243,9 +1031,7 @@ export interface HistoryWindowOptions {
   withoutSelf?: boolean;
 }
 
-// The window's message statement, with its bound parameters. Exported so
-// messagesEqp.test.ts pins the plan of what actually runs, across every
-// window shape (the feed plan grid).
+// Exported so messagesEqp.test.ts pins the plan of the statement that runs.
 export function loadHistoryWindowSql(
   bufferId: number,
   mapping: Casemapping | null,
@@ -1257,10 +1043,8 @@ export function loadHistoryWindowSql(
   const filter = historyFilter('', forEvents, mapping);
   const conds = ['buffer_id = ?', filter.sql];
   const params: (string | number | null)[] = [bufferId, ...filter.params];
-  // Our own lines, for a client the bouncer won't replay them to (a DM without
-  // self-message, a services buffer): left out HERE, so they don't use up the
-  // limit and hand back a short batch, which halloy and gamja read as the
-  // start of history (the reason historyFilter filters in SQL too).
+  // Filtered in SQL so own lines don't use up the limit: halloy and gamja read a
+  // short batch as the start of history.
   if (withoutSelf) conds.push('self = 0');
   if (lower !== null) {
     conds.push('time > ?');
@@ -1271,8 +1055,6 @@ export function loadHistoryWindowSql(
     params.push(upper);
   }
   params.push(limit);
-  // The window's direction, handed back so the reaction merge follows the
-  // same one the statement used.
   const dir = newestFirst ? 'DESC' : 'ASC';
   return {
     sql: `SELECT *, ${BOOKMARKED_COL('messages')} FROM messages WHERE ${conds.join(' AND ')}
@@ -1305,48 +1087,38 @@ export function loadHistoryWindow(
   const rows = db.prepare(built.sql).all(...built.params) as MessageRow[];
   let window: HistoryRow[] = rows.map(historyRowToEvent);
   if (reactions) {
-    // The limit's worth from each, merged in the window's order: the first
-    // `limit` of the merge are the first `limit` of both together.
+    // `limit` of each is enough: the first `limit` of the merge are the first
+    // `limit` of both together.
     const reacted = loadReactionWindow(networkId, bufferId, lower, upper, limit, dir, withoutSelf);
     window = mergeHistory(window, reacted, newestFirst).slice(0, limit);
   }
   return newestFirst ? window.toReversed() : window;
 }
 
-// A history row as the bouncer replays it: with the bare msgid it replies to,
-// for its +reply tag (see MessageEvent.replyMsgid).
 function historyRowToEvent(row: MessageRow): MessageEvent {
   const event = rowToEvent(row);
-  // Only the column may say so: rowToEvent spreads `extra`, which a stray key
-  // would otherwise turn into a forged reply tag (as for replyTo, bookmarked).
+  // Only the column may set it: rowToEvent spreads `extra`, where a stray key
+  // would forge a reply tag.
   delete event.replyMsgid;
   if (row.reply_msgid) event.replyMsgid = row.reply_msgid;
   return event;
 }
 
-// A reaction the bouncer can replay: one on a line history replays with its
-// msgid, since the TAGMSG's reply tag names it. So a line with a msgid, of a
-// kind the window holds (chathistoryMsgFilter), and not a decrypted E2E line,
-// which history replays without one (bouncer.ts networkMsgid). A reaction on a
-// line the client never gets would be an orphan, and would use up the limit.
-// `withoutSelf` as in loadHistoryWindow: neither our reactions nor any on our
-// lines. Shared with TARGETS, so it never lists activity a window won't hold.
+// Replayable means on a line history replays with its msgid: a kind the window
+// holds, and not a decrypted E2E line, which replays without one. Shared with
+// TARGETS, so it never lists activity a window won't hold.
 function replayableReactionSql(withoutSelf: boolean): string {
   const conds = [
     'm.msgid IS NOT NULL',
     chathistoryMsgFilter('m'),
     // CASE, not AND: SQLite evaluates json_extract even when json_valid is
-    // false, and one malformed `extra` would throw the whole query.
+    // false, and a malformed `extra` would throw.
     "NOT COALESCE(CASE WHEN json_valid(m.extra) THEN json_extract(m.extra, '$.e2e') END, 0)",
   ];
   if (withoutSelf) conds.push('r.self = 0', 'm.self = 0');
   return conds.join(' AND ');
 }
 
-// The reactions made in a window of one buffer, in the window's order, each
-// with the msgid of the line it's on. Down idx_message_reactions_net_time: the
-// network's reactions in the time range — one account's, since a network row
-// is — the buffer checked on the line each is on.
 function loadReactionWindow(
   networkId: number,
   bufferId: number,
@@ -1356,12 +1128,12 @@ function loadReactionWindow(
   dir: 'ASC' | 'DESC',
   withoutSelf: boolean,
 ): HistoryReaction[] {
-  // Every reaction was made at `time`, a tombstone's included; a tombstone was
-  // also taken back at `removed_at` (#1009). The limit's worth of each, merged.
+  // A tombstone was made at `time` and taken back at `removed_at` (#1009), so it
+  // yields both events.
   const reacts = reactionEvents(networkId, bufferId, lower, upper, limit, dir, withoutSelf, false);
   const unreacts = reactionEvents(networkId, bufferId, lower, upper, limit, dir, withoutSelf, true);
-  // Oldest first: by time, a react before an unreact at the same instant (a
-  // row's own react and unreact can share a millisecond), then by row.
+  // A react sorts before an unreact at the same instant: one row's react and
+  // unreact can share a millisecond.
   const rank = (e: HistoryReaction) => (e.unreact ? 1 : 0);
   const cmp = (a: HistoryReaction, b: HistoryReaction) => {
     const c = a.time < b.time ? -1 : a.time > b.time ? 1 : rank(a) - rank(b) || a.id - b.id;
@@ -1370,10 +1142,8 @@ function loadReactionWindow(
   return [...reacts, ...unreacts].toSorted(cmp).slice(0, limit);
 }
 
-// One kind of reaction event in a window: the reacts (at `time`, down
-// idx_message_reactions_net_time) or the unreacts (tombstones, at `removed_at`,
-// down idx_message_reactions_net_removed). One account's network's, the buffer
-// checked on the line each is on.
+// Reacts run down idx_message_reactions_net_time, unreacts (tombstones, at
+// `removed_at`) down idx_message_reactions_net_removed.
 function reactionEvents(
   networkId: number,
   bufferId: number,
@@ -1426,11 +1196,8 @@ function reactionEvents(
   }));
 }
 
-// Two runs of history rows, each already in the window's order, merged into one.
-// Only a line and a reaction are ever compared. Oldest first, a line sorts
-// before a reaction at the same instant (a reaction stored in the same
-// millisecond as its line comes after it), and newest first is the exact
-// reverse, so a page read either way agrees about order.
+// Oldest first, a line sorts before a reaction at the same instant; newest
+// first is the exact reverse, so a page read either way agrees about order.
 function mergeHistory(
   lines: HistoryRow[],
   reacted: HistoryReaction[],
@@ -1454,12 +1221,9 @@ function mergeHistory(
   return out;
 }
 
-// The newest `limit` conversation rows in a buffer, oldest first: the rows a
-// chathistory window counts, for the bouncer's attach playback, so a buffer's
-// joins and parts don't use up its share. In id order, down
-// idx_messages_buf_unread, which carries `type`: it reads the rows it returns and
-// the events it passes on the way. A window in time order reads and sorts every
-// row in the buffer, once per buffer on every attach.
+// Counts only the rows a chathistory window counts, so joins and parts don't use
+// up the limit. In id order down idx_messages_buf_unread: a time-ordered window
+// would read and sort the whole buffer on every attach.
 export function listRecentMessages(
   networkId: number,
   target: string,
@@ -1477,11 +1241,9 @@ export function listRecentMessages(
   return rows.map(historyRowToEvent).toReversed();
 }
 
-// Buffers with real message activity inside a time window (exclusive), newest
-// first, for CHATHISTORY TARGETS. Excludes :server: pseudo-buffers and applies
-// the same filter as a window: a buffer whose only in-window rows are JOINs isn't
-// "active", except to a draft/event-playback client (soju). The two bounds may
-// arrive in either order; we normalize.
+// For CHATHISTORY TARGETS. Bounds are exclusive and may arrive in either order.
+// Applies the window's filter: a buffer whose only in-window rows are JOINs is
+// active only to a draft/event-playback client (soju).
 export function listActiveTargetsInWindow(
   networkId: number,
   isoA: string,
@@ -1495,30 +1257,17 @@ export function listActiveTargetsInWindow(
 ): BufferSummary[] {
   const [lo, hi] = isoA <= isoB ? [isoA, isoB] : [isoB, isoA];
   const filter = historyFilter('m', events, events?.me ? networkCasemapping(networkId) : null);
-  // Grouped by buffer_id and named from the registry row, so the summary
-  // carries the canonical casing rather than whichever casing the window's
-  // rows happened to arrive under. Sentinels are excluded by kind — the
-  // registry's classification, not a name-shape LIKE.
-  //
-  // ⚠ And by SHAPE, not just kind: #528 was public and minted `=nick` rows as
-  // kind 'dm' (it predates the 'dcc' kind), so an install that ever ran it has
-  // rows the kind filter alone would hand straight to bouncer clients and MCP.
-  //
-  // ⚠ 'dcc' is excluded for a different reason than the sentinels: this feeds
-  // the bouncer's CHATHISTORY TARGETS, and a `=nick` target advertised there is
-  // one an attached client will happily open a query on and then PRIVMSG — a
-  // name that must never reach the wire. A DCC chat is a live socket this
-  // process owns, not account state to mirror to other clients.
-  // And not a row a merge is still draining (#1307): it keeps the name its
-  // survivor now holds, and would list that conversation twice.
+  // Grouped by buffer_id so the summary carries the registry's canonical casing.
+  // Excluded by shape as well as kind: #528 minted `=nick` rows as kind 'dm'.
+  // A `=nick` (DCC) target must never reach the wire: an attached client would
+  // open a query on it and PRIVMSG it.
+  // A row a merge is still draining (#1307) would list its survivor twice.
   const buffersOnly = `b.kind NOT IN ('server', 'system', 'dcc')
           AND substr(b.target, 1, 1) <> '='
           AND b.merged_into IS NULL`;
-  // Our own lines where the bouncer never replays them — a DM, to a client that
-  // takes no self-messages, or a services buffer, to anyone — are no one's news
-  // either: TARGETS mustn't list a buffer, or a time, its window won't deliver.
-  // The rule loadChatHistory applies per target (replaysSelfLine), per row here.
-  // `?` is withoutSelfInDms.
+  // TARGETS must not list a buffer or a time its window won't deliver: own lines
+  // in a DM to a client without self-messages, or in a services buffer
+  // (replaysSelfLine). `?` is withoutSelfInDms.
   const selfHidden = (isSelf: string) =>
     `(b.kind = 'dm' AND (${isSelf}) AND (? OR ${SERVICES_NICK_FN}(b.target)))`;
   const hideSelf = withoutSelfInDms ? 1 : 0;
@@ -1539,15 +1288,10 @@ export function listActiveTargetsInWindow(
       )
       .all(networkId, hideSelf, ...filter.params, lo, hi, limit) as BufferSummary[];
   }
-  // A client whose windows hold reactions (#991) counts a reaction made in the
-  // window as activity, as soju counts the reaction TAGMSGs it stores for an
-  // event-playback client — or goguma, which asks TARGETS what changed while it
-  // was away, would never fetch a buffer whose only news is a reaction. A
-  // reaction is its line's buffer's; idx_message_reactions_net_time finds them.
-  // Only one a window would replay (replayableReactionSql), and not our own or
-  // one on our line where our lines aren't replayed (selfHidden).
-  // One reaction part per kind of event: a react at `time`, an unreact at a
-  // tombstone's `removed_at` (#1009, NULL on a standing reaction, so no match).
+  // A reaction in the window counts as activity (#991), as in soju: goguma asks
+  // TARGETS what changed and would never fetch a buffer whose only news is one.
+  // One arm per event: a react at `time`, an unreact at `removed_at` (#1009,
+  // NULL on a standing reaction).
   const reactionArm = (at: string) => `         SELECT b.id, b.target, ${at}
            FROM message_reactions r
            JOIN messages m ON m.id = r.message_id
@@ -1611,12 +1355,7 @@ export function listRecentForBuffers(
   return out;
 }
 
-// Distinct buffer targets (channels/DMs/:server:) that have history on a
-// network — the sidebar's buffer list. Enumerated from the registry with an
-// existence probe per row: O(buffers) index seeks against the head of each
-// buffer's idx_messages_buf_unread run. This retires the recursive skip-scan
-// workaround that used to live here — the loose-index-scan CTE existed only
-// because "which buffers exist" had to be derived from the messages table.
+// An existence probe per registry row: O(buffers) seeks on idx_messages_buf_unread.
 const listBufferTargetsStmt = db.prepare(`
   SELECT target FROM buffers b
   WHERE b.network_id = ? AND b.merged_into IS NULL
@@ -1627,12 +1366,9 @@ export function listBufferTargets(networkId: number): string[] {
   return (listBufferTargetsStmt.all(networkId) as Array<{ target: string }>).map((r) => r.target);
 }
 
-// Per-(network, target) summary for the MCP list_buffers verb and the bouncer's
-// DM playback. Aggregates every buffer that has at least one message, with the
-// freshest message timestamp. Sentinel buffers are filtered by kind so they
-// never leak into the agent-facing surface; clients reach them via the snapshot
-// only. 'dcc' is filtered for the same reason it is in listActiveTargetsInWindow
-// — neither an agent nor an attached IRC client may be handed a `=nick` target.
+// For the MCP list_buffers verb and the bouncer's DM playback. Sentinel and
+// `=nick` (DCC) buffers are excluded: neither an agent nor an attached IRC
+// client may be handed one.
 export function listBuffersForNetwork(networkId: number): BufferSummary[] {
   return db
     .prepare(
@@ -1648,11 +1384,8 @@ export function listBuffersForNetwork(networkId: number): BufferSummary[] {
     .all(networkId) as BufferSummary[];
 }
 
-// (target, max_id) per buffer in this network. Used by /mark-all-read so the
-// server can clamp every buffer's read pointer to its tail in one pass. The
-// correlated MAX is the first entry of each buffer's `id DESC` index run —
-// O(buffers) seeks, where the old GROUP BY scanned the network's whole
-// message partition.
+// The correlated MAX is the first entry of each buffer's `id DESC` index run:
+// O(buffers) seeks, where a GROUP BY scans the network's whole partition.
 export function maxIdByBuffer(networkId: number): MaxIdByBufferRow[] {
   return db
     .prepare(
@@ -1666,12 +1399,9 @@ export function maxIdByBuffer(networkId: number): MaxIdByBufferRow[] {
     .all(networkId) as MaxIdByBufferRow[];
 }
 
-// MAX(id) across the whole messages table, or 0 when empty. message ids are a
-// single global monotonic sequence, so this is a safe "caught up to now" cursor
-// value: a fresh (shell) connect ships no message rows, so we hand the client
-// this so its next reconnect's ?since only pulls genuinely-new events rather
-// than re-gap-filling everything. Not user-scoped by design — it's only a
-// threshold number (>= any of the caller's own ids), never row data.
+// 0 when empty. Ids are one global monotonic sequence, so this is a safe
+// "caught up" cursor for a fresh connect that ships no rows. Not user-scoped:
+// it is only a threshold, never row data.
 export function maxMessageId(): number {
   const row = db.prepare('SELECT MAX(id) AS maxId FROM messages').get() as
     | { maxId: number | null }
@@ -1679,8 +1409,6 @@ export function maxMessageId(): number {
   return row?.maxId || 0;
 }
 
-// MAX(id) for a single buffer, or 0 when the buffer has no rows. Used by
-// /clear to anchor the marker at the current tail.
 export function maxIdForBuffer(networkId: number, target: string): number {
   const bufferId = resolveBufferIdByNetwork(networkId, target);
   if (bufferId === undefined) return 0;
@@ -1690,9 +1418,9 @@ export function maxIdForBuffer(networkId: number, target: string): number {
   return row?.maxId || 0;
 }
 
-// The time of the newest row at or below a read pointer, or null when there is
-// none. MARKREAD carries a time where the pointer is an id (bouncer.ts), and the
-// pointer's own row may have been pruned since, so the row below it stands in.
+// MARKREAD carries a time where the pointer is an id, and the pointer's own row
+// may have been pruned, so the newest row at or below it stands in. Null when
+// there is none.
 export function readMarkerTime(
   networkId: number,
   target: string,
@@ -1707,23 +1435,14 @@ export function readMarkerTime(
   return row?.time ?? null;
 }
 
-// How far a buffer's times may run out of order. Rows get ids in arrival order,
-// but their times come from the network's servers and from Lurker's own clock,
-// which can disagree. newestIdAtOrBefore is exact while no row's time is more
-// than this far behind an earlier row's.
+// How far a buffer's times may run out of order: ids follow arrival, but times
+// come from the network's servers and Lurker's clock. newestIdAtOrBefore is
+// exact while no row's time is more than this far behind an earlier row's.
 const READ_MARKER_SKEW_MS = 60_000;
 
-// Where a MARKREAD's time puts the read pointer: the newest row above `afterId`
-// whose time is at or before `iso`, or 0 when there is none.
-//
-// messages.time has no index, so walking the whole buffer down from its tail
-// reads a table row per step: for a buffer far behind its pointer, every unread
-// row, on the one shared connection. Instead:
-// - Bisect the buffer's ids for the last row at or before `iso` plus the skew,
-//   one index seek a step. No row above one later than that can be at or before
-//   `iso`, so nothing the bisection skips is the answer.
-// - Walk down from there to the first row at or before `iso`. That reads only
-//   rows within twice the skew of `iso`.
+// The newest row above `afterId` whose time is at or before `iso`, or 0.
+// messages.time has no index, so the ids are bisected for the last row at or
+// before `iso` plus the skew, then walked down to the first at or before `iso`.
 export function newestIdAtOrBefore(
   networkId: number,
   target: string,
@@ -1762,16 +1481,8 @@ export function newestIdAtOrBefore(
   return row?.id ?? 0;
 }
 
-// Cheap "does the user have any history with this target?" check used by the
-// no_such_nick router: only route a DM-shaped error into a per-nick buffer if
-// the user has actually conversed with that nick. Stops typo /whois replies
-// from spawning empty DM buffers.
-//
-// These two used to be `target = ? COLLATE NOCASE` — the one predicate shape
-// in this file that defeated the index prefix and scanned the network's whole
-// partition. Resolution now folds through the registry, so they're index-only
-// seeks, and the case-insensitivity is the registry's (foldTarget), not
-// SQLite's ASCII NOCASE.
+// Lets the no_such_nick router skip nicks with no history, so a typo /whois
+// reply doesn't spawn an empty DM buffer.
 export function hasMessageForTarget(networkId: number, target: string): boolean {
   if (!networkId || !target) return false;
   const bufferId = resolveBufferIdByNetwork(networkId, target);
@@ -1779,15 +1490,10 @@ export function hasMessageForTarget(networkId: number, target: string): boolean 
   return !!db.prepare('SELECT 1 FROM messages WHERE buffer_id = ? LIMIT 1').get(bufferId);
 }
 
-// Whether this message is already stored: the same msgid in the same buffer,
-// with the same kind, sender and text (IrcConnection.alreadyPersisted). A server
-// can send a message twice. The buffer, sender and text have to match too, so a
-// server that reuses a msgid for a different message loses nothing. A deleted
-// row (#1013) has no text to match and counts anyway: an upstream replaying the
-// line with its words (a bouncer's playback after a drop) must not bring back,
-// beside the placeholder, what was deleted. A seek on idx_messages_msgid:
-// `+buffer_id` keeps the planner off the per-buffer index, which would walk the
-// buffer.
+// A server can send a message twice. Buffer, sender and text must match too, so
+// a server reusing a msgid for a different message loses nothing. A deleted row
+// (#1013) matches without text, so a replay can't bring back what was deleted.
+// `+buffer_id` keeps the planner on idx_messages_msgid, off the per-buffer index.
 const sameMessageStmt = db.prepare(
   `SELECT 1 FROM messages
    WHERE network_id = ? AND msgid = ?
@@ -1808,12 +1514,9 @@ export function hasSameMessageWithMsgid(
   return !!sameMessageStmt.get(networkId, msgid, bufferId, type, nick, text);
 }
 
-// Whether a msgid is stored anywhere on the network. The engine catch-up window
-// uses this, not the buffer-scoped match: the backlog handed to the next
-// process can hold, after a line the last process stored, a NICK that renamed
-// that line's DM buffer, or our own NICK, which routes a notice elsewhere. The
-// stored row is then no longer in the buffer its copy resolves to. A seek on
-// idx_messages_msgid.
+// Network-wide, for the engine catch-up window: a NICK in the backlog can rename
+// a stored line's DM buffer or reroute a notice, so the stored row is no longer
+// in the buffer its copy resolves to.
 const hasMsgidStmt = db.prepare(
   'SELECT 1 FROM messages WHERE network_id = ? AND msgid = ? LIMIT 1',
 );
@@ -1822,12 +1525,9 @@ export function hasMessageWithMsgid(networkId: number, msgid: string): boolean {
   return !!hasMsgidStmt.get(networkId, msgid);
 }
 
-// A notice between the user and a nick is not always in that nick's buffer
-// (chat.notice_buffer, #1174): it can be the server buffer's row, and one the
-// user sent then says who it was for, with the line as sent kept in `extra`
-// (`sentTo`). So a notice that history brings back is looked for by msgid
-// across the network, by the words it had on the wire. A seek on
-// idx_messages_msgid.
+// A notice may be stored in the server buffer (chat.notice_buffer, #1174), the
+// line as sent kept in `extra.sentTo`, so it is matched by msgid across the
+// network, by its wire text.
 const SENT_TO_TEXT_SQL = `CASE WHEN json_valid(extra) THEN json_extract(extra, '$.sentTo.text') END`;
 const sameNoticeAnywhereStmt = db.prepare(
   `SELECT 1 FROM messages
@@ -1845,8 +1545,8 @@ export function hasSameNoticeAnywhere(
   return !!sameNoticeAnywhereStmt.get(networkId, msgid, nick, text, text);
 }
 
-// The line as sent, of a notice of the user's kept in the server buffer. Null
-// for every other row, and for an `extra` that is not ours to read.
+// A notice of the user's own kept in the server buffer, as sent. Null for any
+// other row or an unreadable `extra`.
 export interface SentTo {
   target: string;
   text: string;
@@ -1863,8 +1563,8 @@ export function sentToOf(extra: string | null | undefined): SentTo | null {
   }
 }
 
-// The notice a msgid names, wherever on the network its row is: for a REDACT
-// of one that is not in the buffer of the nick it was to or from.
+// The notice a msgid names, wherever on the network its row is: a REDACT can
+// name one outside the buffer of the nick it was to or from.
 const noticeByMsgidStmt = db.prepare(`
   SELECT m.buffer_id, m.nick, m.self, m.extra, b.target, b.kind
   FROM messages m JOIN buffers b ON b.id = m.buffer_id
@@ -1903,23 +1603,13 @@ export function findNoticeByMsgid(networkId: number, msgid: string): NoticeElsew
   };
 }
 
-// The msgid-less version of the same question, for networks that don't tag
-// messages (Libera, OFTC, ZNC…): the same target, sender, kind and text within
-// a short window of the same time. Only ever consulted in the catch-up window,
-// where a repeat means a re-delivery, not a user saying the same thing twice.
-// By buffer, not by name: the network's casemapping folds `#foo[bar]` and
-// `#foo{bar}` into one buffer, and each row keeps the spelling it arrived under.
-//
-// Bounded, two ways. No index covers `time`, so the unbounded form read every
-// row of that type in the buffer for each line that ISN'T a repeat — nearly
-// all of them — and a long detach (2.4.0's migration on a large cell) hands
-// over thousands: minutes of synchronous reads, the whole process frozen.
-// - `maxId`: only rows stored before this catch-up began (the connection reads
-//   maxMessageId() at `attached`). A re-delivery repeats one of those; the
-//   catch-up's own rows are never its original, so two identical new lines in
-//   the backlog both stay.
-// - `tailRows`: only the buffer's newest rows below that, where a re-delivered
-//   line's original sits — it was stored just before the hand-over.
+// Msgid-less repeat probe for networks that don't tag messages (Libera, OFTC,
+// ZNC): same sender, type and text within a short window. Only valid in the
+// catch-up window, where a repeat is a re-delivery.
+// By buffer, not name: casemapping folds `#foo[bar]` and `#foo{bar}` into one.
+// No index covers `time`, so the probe is bounded: `maxId` to rows stored
+// before the catch-up began (two identical new lines in the backlog both
+// stay), `tailRows` to the buffer's newest rows below that.
 export const CATCH_UP_TAIL_ROWS = 1000;
 export const HAS_LIKE_SQL = `SELECT 1 FROM (
      SELECT type, nick, text, time FROM messages
@@ -1930,8 +1620,7 @@ const hasLikeStmt = db.prepare(HAS_LIKE_SQL);
 
 export interface RepeatProbeOptions {
   toleranceMs?: number;
-  /** Only rows with an id at or below this: the newest stored when the
-   *  catch-up began. Unset = every row. */
+  /** Only rows with an id at or below this. Unset = every row. */
   maxId?: number;
   tailRows?: number;
 }
@@ -1959,10 +1648,9 @@ export function hasRecentMessageLike(
   return !!hasLikeStmt.get({ bufferId, maxId, tailRows, type, nick, text, lo, hi });
 }
 
-// The same for a notice of the user's own kept in the server buffer
-// (chat.notice_buffer, #1174), whose row reads `→ bob: hi`: known by the line
-// as sent, kept in `extra`, with the nick compared as the network folds it. A
-// replay can spell it another way than it was typed. The same bounded tail.
+// The same for the user's own notice kept in the server buffer
+// (chat.notice_buffer, #1174): matched on the line as sent in `extra`, with the
+// nick folded per network, since a replay can spell it differently.
 const ownNoticeKeptStmt = db.prepare(
   `SELECT extra FROM (
      SELECT type, self, extra, time FROM messages
@@ -2000,20 +1688,11 @@ export function hasRecentOwnNoticeKept(
   });
 }
 
-// The time of the newest conversation line a buffer holds (the rows a
-// CHATHISTORY window counts, chathistoryMsgFilter), or null when it holds none.
-// The anchor of a history backfill (#1283): what was missed is what the
-// network has after this. One seek on idx_messages_buf_time, from the newest
-// end; the filter drops at most a few event rows on the way.
-// `maxId` bounds it to rows stored before a point: the engine's backlog hole
-// (#1283) sits between the last row the previous process stored and the
-// first the backlog kept, and the kept tail is above the attach's maxMessageId.
-// ⚠ The `+` on `+id` is load-bearing. Without it the `id <= ?` range lets the
-// planner pick idx_messages_buf_unread (buffer_id, id DESC) instead, then sort
-// every row of the buffer by time in a temp B-tree to find the newest one: on a
-// buffer of a few hundred thousand rows that is seconds per call, synchronous,
-// once per buffer at registration and again per JOIN. The unary plus keeps `id`
-// out of index selection, so the bound is checked per row on the time walk.
+// Time of the newest conversation line in a buffer (the rows
+// chathistoryMsgFilter counts), or null: the anchor of a history backfill
+// (#1283). `maxId` bounds it to rows stored before a point.
+// The unary `+` on `+id` keeps `id` out of index selection. Without it the
+// planner picks idx_messages_buf_unread and sorts the whole buffer by time.
 export const NEWEST_CONVERSATION_SQL = `SELECT time FROM messages
    WHERE buffer_id = ? AND +id <= ? AND ${chathistoryMsgFilter()}
    ORDER BY time DESC LIMIT 1`;
@@ -2030,11 +1709,10 @@ export function newestConversationTime(
   return row?.time ?? null;
 }
 
-// The same for every channel and DM buffer of a network, by folded target:
-// the anchors of a history backfill, read in one go before the socket can
-// add to any of them (a live line landing meanwhile would move an anchor
-// past the whole outage). One seek per buffer, never a scan of the network's
-// rows (idx_messages_net is by id, and MAX(time) over it would read them all).
+// The same for every channel and DM buffer of a network, by folded target.
+// Read in one go before the socket can add rows: a live line would move an
+// anchor past the whole outage. One seek per buffer; MAX(time) over
+// idx_messages_net would read every row.
 const networkBuffersStmt = db.prepare(
   `SELECT id, target_folded AS target FROM buffers
    WHERE network_id = ? AND kind IN ('channel', 'dm') AND merged_into IS NULL`,
@@ -2055,10 +1733,8 @@ export function newestConversationTimes(
   return anchors;
 }
 
-// Whether a target has a real (non-notice) conversation — at least one PRIVMSG or
-// ACTION. NOTICE-only buffers (services like NickServ/ChanServ, which now get a
-// buffer of their own, #439) are NOT conversations: presence-tracking keys off
-// this so services don't consume MONITOR slots or show a presence dot.
+// Whether a target holds at least one PRIVMSG or ACTION. Notice-only buffers
+// (services, #439) don't count, so they take no MONITOR slot or presence dot.
 export function hasConversationForTarget(networkId: number, target: string): boolean {
   if (!networkId || !target) return false;
   const bufferId = resolveBufferIdByNetwork(networkId, target);
@@ -2078,35 +1754,22 @@ export function countOlder(networkId: number, target: string, beforeId: number):
   ).n;
 }
 
-// What counts as unread lives in unreadRule.ts, shared with the stored counter
-// (unreadCounts.ts) and the triggers that keep it. Re-exported for the callers
-// that already import it from here.
 export { COUNTABLE_TYPES };
 
-// The capped unread walk. Since #1436 a buffer's unread count is stored on its
-// row and kept by triggers (unreadCounts.ts), so this is only what a badge shows
-// while a deep buffer's count is still being built — and the reason it is capped
-// is the reason the stored count exists: an unbounded COUNT scans the buffer's
-// ENTIRE unread range (every row with id > the read pointer). The inner ORDER BY
-// id DESC + LIMIT lets SQLite walk idx_messages_buf_unread and stop once that
-// many countable rows are found. Below the cap it is exact.
+// Cap of the unread walk shown while a buffer's stored count (#1436,
+// unreadCounts.ts) is still being built. An uncapped COUNT scans every row past
+// the read pointer. Exact below the cap.
 export const UNREAD_COUNT_CAP = 1000;
 
-// Does an event of `type` count toward `target`'s unread badge? This is the same
-// rule countNewer / countServerBufferUnread apply, exposed so the live read-state
-// broadcast trigger (wsHub) can tell whether an event changed the count without
-// re-implementing it. Crucially a `:server:` 'error' counts here — otherwise its
-// badge wouldn't refresh until the next ordinary countable event landed (a
-// reconnect's "Connecting…" notice), which is the delayed-badge bug (#470).
+// Whether an event of `type` counts toward `target`'s unread badge. A
+// `:server:` 'error' counts (#470).
 export function typeCountsForUnread(target: string, type: string): boolean {
   return isServerTarget(target) ? SERVER_COUNTABLE_TYPES.has(type) : COUNTABLE_TYPES.has(type);
 }
 
-// Shared unread-count core for countNewer and countServerBufferUnread. Both need
-// the same cap guard and the same ORDER BY id DESC LIMIT index walk; they differ
-// only in the countable type set and whether the notability filter applies. Kept
-// as one body so the LIMIT-guard invariant (a bad cap must not become SQLite's
-// unbounded `LIMIT -1`) lives in exactly one place.
+// The inner ORDER BY id DESC + LIMIT walks idx_messages_buf_unread and stops at
+// the cap. An invalid cap falls back to the default: it must not become
+// SQLite's unbounded `LIMIT -1`.
 function countUnreadRows(
   networkId: number,
   target: string,
@@ -2144,9 +1807,8 @@ export function countNewer(
   return countUnreadRows(networkId, target, afterId, COUNTABLE_TYPES_SQL, false, cap);
 }
 
-// A buffer's unread count past `afterId`: the stored count when there is one
-// for that pointer (exact, however large), else the capped walk above while
-// the fill builds it (readUnreadCount queues that).
+// The stored count when there is one for that pointer (exact), else the capped
+// walk while the fill builds it (readUnreadCount queues that).
 export function countUnread(networkId: number, target: string, afterId: number): number {
   const bufferId = resolveBufferIdByNetwork(networkId, target);
   if (bufferId === undefined) return 0;
@@ -2158,13 +1820,9 @@ export function countUnread(networkId: number, target: string, afterId: number):
     : countNewer(networkId, target, afterId);
 }
 
-// Unread count for a `:server:` pseudo-buffer (#470). Differs from countNewer in
-// two ways: it also counts `error` rows (a killed/banned/connection-failed line
-// SHOULD mark the server buffer unread — those are type 'error', which countNewer
-// excludes), and it counts only `notable = 1` rows so Lurker's own routine
-// connection-status notices (connecting/reconnecting/nick-status/monitor-limit,
-// stamped notable=0 at publish) don't. Genuine inbound notices/messages and
-// closed-buffer NOTICE mirrors are notable by default, so they still badge.
+// Unread count for a `:server:` pseudo-buffer (#470): also counts `error` rows,
+// and only `notable = 1` rows, so Lurker's own connection-status notices
+// (notable=0) don't badge.
 export function countServerBufferUnread(
   networkId: number,
   target: string,
@@ -2174,19 +1832,11 @@ export function countServerBufferUnread(
   return countUnreadRows(networkId, target, afterId, SERVER_COUNTABLE_TYPES_SQL, true, cap);
 }
 
-// Cheap indexed count of unread highlights since `afterId`. Index-only on the
-// partial idx_messages_matched_buf, whose payload carries every column the
-// probe filters (#1073) — the old scan+decorate approach was replaced
-// once match state moved to insert time. Ignored senders are excluded so the
-// red highlight pip doesn't fire for someone the user can't see. notable=0 lines
-// are excluded too (#470): a Lurker status notice that happens to match a self-
-// nick rule ("Reclaimed nick <you>.") must not highlight the server buffer when
-// it's deliberately not even counted as unread.
-//
-// A reply to the user counts too (HIGHLIGHTED_SQL). Two probes rather than one
-// OR, so each half walks its own partial index — idx_messages_matched_buf and
-// idx_messages_reply_self_buf — instead of every unread row; the second skips
-// rule-matched rows so a line that is both isn't counted twice.
+// Unread highlights since `afterId`, excluding ignored senders and notable=0
+// rows (#470). Index-only on the partial idx_messages_matched_buf (#1073).
+// A reply to the user counts too. Two probes rather than one OR so each walks
+// its own partial index; the second skips rule-matched rows to avoid double
+// counting.
 const countHighlightsNewerStmt = db.prepare(`
   SELECT
     (SELECT COUNT(*) FROM messages
@@ -2208,11 +1858,9 @@ export function countHighlightsNewer(networkId: number, target: string, afterId:
   return row.n;
 }
 
-// Turn a free-text query into an FTS5 MATCH string. Each whitespace-separated
-// term is wrapped in double quotes (embedded quotes doubled to escape them),
-// which neutralizes FTS5 operator characters in user input and ANDs the terms
-// together implicitly. NULs are dropped: FTS5 reads one as the end of the
-// string and rejects the query as unterminated.
+// Quotes each term, so FTS5 operators in user input are inert and the terms AND
+// together. NULs are dropped: FTS5 reads one as the end of the string and
+// rejects the query.
 function toFtsMatch(text: string): string {
   return text
     .replace(/\0/g, '')
@@ -2222,25 +1870,12 @@ function toFtsMatch(text: string): string {
     .join(' ');
 }
 
-// Full-text search across the caller's message history. Free-text `query` runs
-// against the messages_fts index; `networkId` / `target` / `nick` are
-// structured filters (the inline from:/in:/on: search syntax). The networks
-// join scopes every result to the caller's own networks — this is the
-// access-control boundary, so a missing networkId means "all my networks", not
-// "all networks". Cursor pagination via `before` (a message id); rows ordered
-// newest-first, restricted to chat-shaped types. Ignored senders are excluded
-// via the insert-time from_ignored stamp (same as the unread counts) so an ignored user stays ignored everywhere, including for
-// non-UI consumers of the search verb that have no client-side ignore filter.
-//
-// The `in:` scope's network enumeration (unscoped = "this name on any of my
-// networks"); prepared once like every other statement in this module.
+// Search is scoped to the caller's own networks: the access-control boundary.
+// A missing networkId means all of the caller's networks.
 const userNetworkIdsStmt = db.prepare(`SELECT id FROM networks WHERE user_id = ?`);
 
-// `matched: true` restricts to highlight rows (HIGHLIGHTED_SQL: a rule matched,
-// or the line replies to one of the user's own) —
-// this is what powers filterable highlights, which reuse the same from:/in:/on:
-// + free-text machinery as search. Unlike plain search, an all-empty filter set
-// is valid when `matched` is set: it means "all my highlights".
+// `matched` restricts to highlight rows (HIGHLIGHTED_SQL). With it an all-empty
+// filter set is valid: all of the user's highlights.
 export interface SearchMessagesOptions {
   query?: string;
   networkId?: number;
@@ -2252,37 +1887,28 @@ export interface SearchMessagesOptions {
   limit?: number;
 }
 
-// The per-row filters every search applies, on the given alias. ONE list on
-// purpose: the multi-buffer in: path below LIMITs each buffer's contribution
-// before the outer query filters it, so a half that admitted a row the page
-// then dropped would cut that buffer's tail short — silently, on every later
-// page too. Deriving both from here means they can't diverge.
+// One list for the bounded halves and the outer page: a half that admitted a
+// row the page then dropped would cut that buffer's tail short.
 const SEARCH_ROW_FILTERS = (alias: string) => [
   `${alias}.type IN ${COUNTABLE_TYPES_SQL}`,
   `${alias}.from_ignored = 0`,
-  // Skip server-buffer mirror duplicates of closed-buffer NOTICEs (#439) so a
-  // mirrored notice doesn't surface twice — its real copy in the sender's
-  // buffer is the searchable one. Genuine server-buffer notices (mirrored = 0)
-  // stay searchable.
+  // Server-buffer mirrors of closed-buffer NOTICEs (#439) are skipped; the copy
+  // in the sender's buffer is the searchable one.
   `${alias}.mirrored = 0`,
 ];
 
-// One bounded half for idInHalves: the newest page of the rows a driver
-// predicate selects, walked newest-first on whichever index serves it, under
-// EXACTLY the row filters the outer page applies (see idInHalves for why).
-// Every list-driven path builds its halves here, so the invariant has one
-// definition. (Wrapped, because a compound select's members can't carry their
-// own ORDER BY / LIMIT.) Binds: the predicate's params, then the cursor when
-// `cursor`, then the LIMIT.
+// One bounded half for idInHalves: the newest page of the rows a predicate
+// selects, under the same row filters as the outer page. Wrapped because a
+// compound select's members can't carry their own ORDER BY / LIMIT. Binds: the
+// predicate's params, the cursor when `cursor`, then the LIMIT.
 const pagedHalf = (predicate: string, cursor: boolean) =>
   `SELECT id FROM (
           SELECT id FROM messages h
           WHERE ${predicate} AND ${SEARCH_ROW_FILTERS('h').join(' AND ')}${cursor ? ' AND h.id < ?' : ''}
           ORDER BY h.id DESC LIMIT ?)`;
 
-// The statement searchMessages runs, with its bound parameters — null when the
-// filter set can't match anything. Exported so messagesEqp.test.ts pins the
-// plan of the statement actually issued, not a copy of its shape.
+// Null when the filter set can't match anything. Exported so
+// messagesEqp.test.ts pins the plan of the statement actually issued.
 export function searchMessagesSql(
   userId: number,
   {
@@ -2298,9 +1924,6 @@ export function searchMessagesSql(
 ): { sql: string; params: (string | number)[] } | null {
   const text = typeof query === 'string' ? query.trim() : '';
   const nickList = (nicks ?? []).filter((n) => typeof n === 'string' && n);
-  // Nothing to search on — no free text and no structured filter. With
-  // `matched` the empty case is meaningful ("all my highlights"), so skip the
-  // early-out for it.
   if (!text && !networkId && !target && !nick && nickList.length === 0 && !matched) return null;
 
   let from = 'messages m JOIN networks n ON n.id = m.network_id';
@@ -2311,19 +1934,12 @@ export function searchMessagesSql(
   const match = hasText ? toFtsMatch(text) : '';
   if (hasText && !match) return null;
 
-  // `in:` resolves through the registry once per candidate network — folds
-  // are per-network (#707), so ONE folded string can't probe several
-  // networks: a Libera '#chat[dev]' is stored under its rfc1459 fold
-  // '#chat{dev}', which a legacy fold of the query would silently miss.
-  // The scoped case is the one-network instance of the same loop, so both
-  // shapes share one mechanism. An empty id list matches nothing.
-  // The caller's own networks, narrowed to on: when given. Every path that
-  // names a network derives it from here, so a request-supplied networkId
-  // that isn't theirs resolves to nothing — ownership by construction (PR
-  // #798 review) — and there's one place to change what "own" means.
+  // Folds are per-network (#707), so in: resolves once per candidate network.
+  // Every path derives its networks from the caller's own list, so a
+  // request-supplied networkId that isn't theirs resolves to nothing.
   const own = (userNetworkIdsStmt.all(userId) as { id: number }[]).map((n) => n.id);
   const nets = networkId ? own.filter((id) => id === networkId) : own;
-  // in:'s buffer on each network that holds it; the halves below seek by it.
+  // in:'s buffer on each network that holds it.
   const bufferByNet = new Map<number, number>();
   let bufferIds: number[] | undefined;
   if (target) {
@@ -2336,29 +1952,14 @@ export function searchMessagesSql(
   const nickFiltered = nickList.length > 0 || !!nick;
 
   if (hasText) {
-    // The word AND where to look, in one MATCH (#1302). The index carries
-    // each row's buffer and network as terms beside the text, `buf<id>` and
-    // `net<id>` (MESSAGES_FTS_OBJECTS, db/index.ts), so FTS5 intersects the
-    // posting lists and only ever hands back rows inside the scope: in:'s buffers when given, else the caller's
-    // networks (one, with on:). Asked for the word alone, it handed back
-    // every hit on the INSTANCE, and the checks below threw the rest away
-    // after a table fetch each — minutes of cold reads for a word common
-    // elsewhere and rare here.
-    //
-    // This narrows the work; it is not the access boundary. `n.user_id = ?`
-    // and the row checks below still decide what the caller may see, so an
-    // index that had somehow fallen out of step could cost rows, never leak
-    // them.
-    //
-    // A scope that holds nothing — an on: that isn't the caller's network, an
-    // in: no network of theirs holds, no networks at all — has no rows to
-    // find, and is answered here. Left to run on the word alone it would walk
-    // every hit on the instance to return none of them.
-    //
+    // The index carries each row's buffer and network as terms (`buf<id>`,
+    // `net<id>`, MESSAGES_FTS_OBJECTS in db/index.ts), so one MATCH scopes the
+    // word to in:'s buffers or the caller's networks (#1302) instead of
+    // returning every hit on the instance.
+    // This narrows the work only; `n.user_id = ?` stays the access boundary.
     // `text:` always, or a search for "buf33" would match buffer 33's every row.
-    //
-    // FTS5's MATCH operator must reference the virtual table by its real name,
-    // not an alias — `alias MATCH ?` parses `alias` as a column.
+    // FTS5's MATCH must name the virtual table, not an alias: `alias MATCH ?`
+    // parses `alias` as a column.
     const scopeIds = bufferIds ?? nets;
     if (scopeIds.length === 0) return null;
     const [column, prefix] = bufferIds ? ['buffer', 'buf'] : ['network', 'net'];
@@ -2368,34 +1969,15 @@ export function searchMessagesSql(
     params.push(`text:(${match}) AND ${scope}`);
   }
 
-  // Which predicate DRIVES a filter-only search is decided here, not left to
-  // the planner: this schema never runs ANALYZE (plans stay deterministic
-  // across installs), and a stats-less planner picks plausible indexes with
-  // scan-shaped worst cases. Fixed priority — text > highlights > from: > in:
-  // > on: — most selective in the worst case first. With free text the FTS
-  // join above drives and the structured filters stay plain per-row checks.
-  //
-  // Highlights drive every filter-only `matched` read (#1070). Left to the
-  // planner, the OR in HIGHLIGHTED_SQL implies neither partial index, so "all
-  // my highlights" walked every message on every network through
-  // idx_messages_net and sorted the lot to return 50 rows — 139s on a 2.9M-row
-  // cell, long enough for every IRC connection's ping timer to expire. Instead
-  // the two stamps are read the way countHighlightsNewer reads them, one probe
-  // per partial index, and the ids are handed to the outer query as an IN
-  // list: SQLite walks that list in id order, so the ORDER BY needs no sort
-  // and the LIMIT stops the table fetches at a page's worth. Both indexes are
-  // keyed (buffer_id, id DESC), so each half seeks the caller's buffers — the
-  // in: ids when given, else every buffer on their networks (one network's
-  // with on:) — and the list holds the CALLER's highlights, not the
-  // instance's: on a multi-user host another user's 300k highlights would
-  // otherwise be enumerated, and walked past, on every page. The cursor
-  // rides the same seek. The reply half is index-only; the rule half fetches
-  // the row to check its stamp (SQLite never drops an IS NOT NULL as implied),
-  // so the list costs the caller's highlight count, never the table. INDEXED
-  // BY, so a change to either index that no longer serves this fails to
-  // prepare — per request here (the statement is built per call), and in CI
-  // where messagesEqp.test.ts issues the real statement.
-  // Which list drives, in priority order (text drives through FTS, not a list).
+  // The driving predicate is chosen here, not by the planner: the schema never
+  // runs ANALYZE, and a stats-less planner picks indexes with scan-shaped worst
+  // cases. Priority: text > highlights > from: > in: > on:. With free text FTS
+  // drives and the structured filters are per-row checks.
+  // Highlights (#1070): the OR in HIGHLIGHTED_SQL implies neither partial
+  // index, so each stamp gets its own probe over the caller's buffers and the
+  // ids reach the outer query as an IN list, which SQLite walks in id order: no
+  // sort, and the LIMIT stops the fetches. INDEXED BY, so an index change that
+  // no longer serves this fails to prepare.
   const highlightDriven = !!matched && !hasText;
   const nickDriven = nickFiltered && !hasText && !highlightDriven;
   const bufferDriven = bufferIds !== undefined && !hasText && !nickFiltered && !highlightDriven;
@@ -2435,36 +2017,26 @@ export function searchMessagesSql(
                 UNION ALL ${probe('idx_messages_reply_self_buf', 'reply_to_self = 1')})`,
     );
     params.push(...halfParams, ...halfParams);
-    // on: and from: are plain row checks over the page; with a network term
-    // the planner seeks idx_messages_net by (network_id, id) per listed id,
-    // which rejects the other networks' highlights in-index.
+    // With a network term the planner seeks idx_messages_net per listed id,
+    // rejecting other networks' highlights in-index.
     if (networkId) {
       where.push('m.network_id = ?');
       params.push(networkId);
     }
   } else if (hasText) {
-    // Hidden from index selection with the unary `+`: left visible, on: plus
-    // a cursor tempted the planner off FTS onto idx_messages_net
-    // (network_id=? AND id<?), walking the network's whole history below the
-    // cursor with an FTS probe per row — page 2 of every scoped text search.
+    // The unary `+` hides the network term from index selection: visible, on:
+    // plus a cursor pulls the planner off FTS onto idx_messages_net, walking
+    // the network's history below the cursor.
     if (networkId) {
       where.push('+m.network_id = ?');
       params.push(networkId);
     }
   } else if (nickDriven) {
-    // Nick drives, via idx_messages_net_nick (network_id, nick, id DESC, …):
-    // one half per (network, nick), each a walk of that prefix that stops at
-    // the LIMIT, index-only since the row filters, buffer_id and the cursor
-    // are all payload columns. The earlier single statement seeked the same
-    // index through a `network_id IN (subquery)`, which can't stream the
-    // ORDER BY: it gathered every line the nick ever spoke across the
-    // caller's networks, fetched each row, and sorted — from:<a bot> on
-    // years of history. The network list is the caller's own, filtered to
-    // on: when given, so a request-supplied networkId that isn't theirs
-    // yields no halves and no rows. A multi-value nick IN inside one half
-    // would sort again, hence a half per nick. With in:, each half binds
-    // ITS network's buffer (a payload column, rejected in-index) — a network
-    // that doesn't hold the channel contributes no half.
+    // One half per (network, nick) on idx_messages_net_nick, index-only and
+    // stopping at the LIMIT. A `network_id IN (...)` or a multi-value nick IN
+    // can't stream the ORDER BY and would sort every line the nick spoke.
+    // With in:, each half binds its network's buffer; a network that doesn't
+    // hold the channel contributes no half.
     const senders = nickList.length > 0 ? nickList : [nick as string];
     const halves: string[] = [];
     for (const net of nets) {
@@ -2487,11 +2059,9 @@ export function searchMessagesSql(
     if (halves.length === 0) where.push('0');
     else where.push(idInHalves('m.id', halves));
   } else if (bufferIds === undefined && networkId) {
-    // on:-only — idx_messages_net drives. When buffer ids are present instead,
-    // NO network predicate is emitted at all: the ids above were already
-    // resolved per-network, and leaving `m.network_id = ?` in tempts the
-    // planner away from the buffer index into idx_messages_net, which for a
-    // quiet buffer on a busy network walks the whole network's history.
+    // on:-only: idx_messages_net drives. With buffer ids no network predicate
+    // is emitted: it would pull the planner off the buffer index onto
+    // idx_messages_net.
     where.push('m.network_id = ?');
     params.push(networkId);
   }
@@ -2499,15 +2069,10 @@ export function searchMessagesSql(
   if (bufferIds !== undefined) {
     if (bufferIds.length === 0) where.push('0');
     else if (bufferDriven && bufferIds.length > 1) {
-      // in: alone, resolved on several networks. A multi-value `buffer_id IN`
-      // can't stream `ORDER BY id DESC` across buffers, so the planner walked
-      // EVERY listed buffer's whole history through idx_messages_buf_unread
-      // and sorted the lot — seconds of blocked event loop for a channel the
-      // user sits in on two networks. Instead each buffer contributes its own
-      // newest page — a walk of idx_messages_buf_unread that stops at the
-      // LIMIT, with type and from_ignored rejected in-index and a row fetch
-      // for `mirrored`, which the index doesn't carry — and the outer query
-      // pages the union by id as the highlight path does.
+      // A multi-value `buffer_id IN` can't stream `ORDER BY id DESC` across
+      // buffers and would sort every listed buffer's history. Each buffer
+      // contributes its newest page from idx_messages_buf_unread instead, and
+      // the outer query pages the union by id.
       const half = pagedHalf('h.buffer_id = ?', !!before);
       cursorInHalves = true;
       where.push(
@@ -2522,21 +2087,16 @@ export function searchMessagesSql(
         params.push(limit);
       }
     } else if (!highlightDriven) {
-      // Plain row check when a half list (from:) or FTS drives; the unary `+`
-      // hides it from index selection so the planner can't abandon the driver
-      // for idx_messages_buf_unread. Visible only on the single-buffer in:
-      // path, where that index IS the driver.
+      // The unary `+` hides the check from index selection when a half list or
+      // FTS drives. Visible only on the single-buffer in: path, where
+      // idx_messages_buf_unread is the driver.
       const col = !hasText && !nickFiltered ? 'm.buffer_id' : '+m.buffer_id';
       where.push(`${col} IN (${bufferIds.map(() => '?').join(', ')})`);
       params.push(...bufferIds);
     }
   }
-  // `nicks` OR-matches several senders (a friend's alts); `nick` is the single
-  // case. COLLATE NOCASE binds to the column so the IN comparison is case-fold
-  // — and matches the collation on idx_messages_net_nick's nick column, which
-  // an index without it would be invisible to.
-  // (Hidden from index selection like the buffer term: redundant with the
-  // from: halves, and a bare nick term could tempt the planner elsewhere.)
+  // COLLATE NOCASE matches the collation of idx_messages_net_nick's nick
+  // column. The `+` hides the term from index selection, like the buffer term.
   if (nickList.length > 0) {
     where.push(`+m.nick COLLATE NOCASE IN (${nickList.map(() => '?').join(', ')})`);
     params.push(...nickList);
@@ -2544,23 +2104,16 @@ export function searchMessagesSql(
     where.push('+m.nick = ? COLLATE NOCASE');
     params.push(nick);
   }
-  // The cursor: inside the halves on the list-driven paths (already applied
-  // there), on the FTS rowid with free text — FTS5 takes a rowid range
-  // natively, so the stream starts below the cursor — and a plain index
-  // range on the single-buffer / on:-only streams.
+  // With free text the cursor goes on the FTS rowid, which FTS5 ranges natively.
   if (before && !cursorInHalves) {
     where.push(hasText ? 'messages_fts.rowid < ?' : 'm.id < ?');
     params.push(before);
   }
 
-  // With free text the ORDER BY targets the FTS table's rowid — the same value
-  // as m.id (the join equates them), but FTS5 can stream matches in rowid
-  // order natively, so the query stops at the LIMIT instead of materializing
-  // and sorting every message that ever contained the term (measured 2126ms →
-  // 1.6ms for a common word on a 2M-row database).
-  // The page is picked first, and the reply quote added over it (withReplyCol):
-  // a column computed inside the page query would run for every candidate row
-  // the driver visits, not the LIMIT's worth.
+  // With free text, ordering by the FTS rowid (equal to m.id) lets FTS5 stream
+  // matches in order and stop at the LIMIT.
+  // The reply quote is added over the picked page (withReplyCol), not computed
+  // for every candidate row.
   const sql = withReplyCol(`SELECT m.*, n.name AS network_name, ${BOOKMARKED_COL('m')}
                FROM ${from}
                WHERE ${where.join(' AND ')}
@@ -2579,9 +2132,8 @@ export function searchMessages(
   return searchRowsToEvents(db.prepare(built.sql).all(...built.params));
 }
 
-// The rows of a searchMessagesSql statement, as the events searchMessages
-// returns. Apart so the statement can run elsewhere (services/searchRunner.ts
-// runs it in the search process) and its rows be mapped here.
+// Separate from searchMessages so the statement can run in the search process
+// (services/searchRunner.ts) and its rows be mapped here.
 export function searchRowsToEvents(rows: unknown[]): MessageEventWithNetwork[] {
   return (rows as MessageRowWithNetwork[]).map((row) => ({
     ...rowToEvent(row),
@@ -2589,19 +2141,9 @@ export function searchRowsToEvents(rows: unknown[]): MessageEventWithNetwork[] {
   }));
 }
 
-// Autocomplete speakers, derived from message history. This is now called when
-// the user OPENS a buffer (the 'history' latest reply seeds nick completion) — the
-// connect snapshot no longer ships speakers — so it's one buffer at a time, not
-// every buffer at once. Still, bound the work to the most recent
-// SPEAKER_SCAN_WINDOW *chat* rows, THEN group, so it's O(window) regardless of how
-// deep the buffer is. The window is small: autocomplete only cares about the last
-// handful of speakers, and the client keeps building the list live via
-// recordSpeaker as the conversation continues. The filters live INSIDE the
-// windowed subquery on purpose: SQLite walks the tail of idx_messages_unread(
-// network_id, target, id DESC, ...) applying them, so a burst of non-chat rows (a
-// netsplit's join/quit flood) is skipped rather than eating the window and
-// starving the speaker set. (Backfilled CHATHISTORY isn't a concern: those batches
-// are dropped, not inserted, so id order tracks time order — see ircConnection.ts.)
+// Nick-completion speakers from the most recent SPEAKER_SCAN_WINDOW chat rows
+// of a buffer. The filters sit inside the windowed subquery so a join/quit
+// flood doesn't eat the window.
 const SPEAKER_SCAN_WINDOW = 300;
 const listSpeakersStmt = db.prepare(`
   -- Exactly one MAX() aggregate, so SQLite takes the bare (non-grouped) \`nick\`
@@ -2627,9 +2169,8 @@ const listSpeakersStmt = db.prepare(`
 export function listSpeakers(
   networkId: number,
   target: string,
-  // Recent distinct speakers for nick autocomplete. Currently-present users
-  // already come from the channel member list (NAMES); this only adds people who
-  // spoke recently and have since left, so a small count is plenty.
+  // Present users come from NAMES; this only adds recent speakers who have
+  // left, so a small count is enough.
   limit = 20,
   scanWindow = SPEAKER_SCAN_WINDOW,
 ): Array<{ nick: string; lastTime: number }> {

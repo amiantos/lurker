@@ -1,20 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Chat logs as plain text (#1335): one buffer, one network, or every network,
-// written as a zip with a folder per network and a `.txt` per buffer. For
-// reading, where the .lurk archive (exportService) is for moving an account —
-// so it carries no settings and no passwords, only what was said.
-//
-// Every line the message list would show is a line of the log, in the list's
-// order (by time, #1283) and words (shared/logLine, which the list's own
-// copy-as-log writes with). So the reader's ignore rules as they stand now
-// decide what is left out, and a relayed line names who spoke. A deleted
-// line's text is never written.
-//
-// Like exportService this takes the connection to read from, and reads a
-// buffer in keyset pages with a yield between them: no cursor is ever open
-// across a write (lurker#175).
+// Chat logs as plain text (#1335): a zip with a folder per network and a `.txt`
+// per buffer, holding the lines the message list would show, in its order.
 
 import type { Writable } from 'stream';
 import { Readable } from 'stream';
@@ -40,7 +28,7 @@ import { parseUserHost } from '../../../shared/userhost.js';
 import { isValidTimeZone, wallClockReader } from '../../utils/timeZone.js';
 import type { ExportProgressFn } from './exportService.js';
 
-/** What a log export covers. Ids are checked against the user by listLogBuffers. */
+/** Ids are checked against the user by listLogBuffers. */
 export type LogScope =
   | { kind: 'buffer'; bufferId: number }
   | { kind: 'network'; networkId: number }
@@ -55,32 +43,24 @@ export interface LogBuffer {
 }
 
 export interface LogExportOptions {
-  // The user's system.timezone; anything that isn't a zone means the server's.
+  // Anything that is not a valid zone means the server's.
   timeZone?: unknown;
-  // chat.show_event_host and chat.show_join_account: a log line carries the
-  // ` (user@host)` and ` [account]` the list would.
   showEventHost?: boolean;
   showJoinAccount?: boolean;
-  // chat.mode_words: false writes a mode change as its letters, as the list does.
+  // False writes a mode change as its letters.
   modeWords?: boolean;
-  // The user's ignore rules for a network, as they stand (globals included):
-  // the list hides by these at render time, and so does a log.
+  // A network's ignore rules, globals included.
   ignoreRules?: (networkId: number) => CompiledIgnoreRule[];
-  // The relay-bot mark on a nick of a network, if it has one (/relay).
   relayMark?: (networkId: number, nick: string) => RelayMark | null | undefined;
-  // Rows per page. Injectable so a test spans pages on a handful of rows (#820).
+  // Injectable so a test spans pages on a handful of rows (#820).
   pageSize?: number;
 }
 
 const LOG_PAGE = 2000;
 
 /**
- * The buffers `scope` names that belong to `userId`, in the order they are
- * written. A buffer or network that isn't the user's comes back as nothing.
- * Closed buffers are included: their history is still held. Not the system
- * buffer (it has no network, and is the app's log, not chat), and not a row a
- * merge is draining (#1307): its lines are written under the buffer they are
- * moving to.
+ * Closed buffers are included. A row a merge is draining (#1307) is not: its
+ * lines are written under the buffer they are moving to.
  */
 export function listLogBuffers(db: Database, userId: number, scope: LogScope): LogBuffer[] {
   const where = ['b.user_id = ?', 'n.user_id = ?', 'b.merged_into IS NULL', "b.kind != 'system'"];
@@ -102,8 +82,8 @@ export function listLogBuffers(db: Database, userId: number, scope: LogScope): L
     .all(...params) as LogBuffer[];
 }
 
-// A buffer's own id, and the ids of the rows still draining into it (#1307):
-// those hold part of its history, and are read alongside it (bufferLog).
+// A buffer's own id and the rows still draining into it (#1307), which hold
+// part of its history.
 function sourceIds(db: Database, bufferId: number): number[] {
   const draining = db
     .prepare(`SELECT id FROM buffers WHERE merged_into = ? ORDER BY id`)
@@ -111,17 +91,14 @@ function sourceIds(db: Database, bufferId: number): number[] {
   return [...draining.map((r) => r.id), bufferId];
 }
 
-/** Whether `buffers` hold any line at all: a probe per buffer, stopping at the first. */
 export function hasLogLines(db: Database, buffers: LogBuffer[]): boolean {
   const stmt = db.prepare(`SELECT 1 FROM messages WHERE buffer_id = ? LIMIT 1`);
   return buffers.some((b) => sourceIds(db, b.id).some((id) => stmt.get(id)));
 }
 
 /**
- * How many stored lines an export of `buffers` will read (the progress
- * denominator; the ones an ignore rule hides are read and not written). A
- * count per buffer off its index, with the loop handed back between buffers:
- * over a whole account it is a walk of the whole message index.
+ * The progress denominator: stored lines read, including those an ignore rule
+ * hides. Yields between buffers, since a whole account walks the message index.
  */
 export async function countLogLines(db: Database, buffers: LogBuffer[]): Promise<number> {
   const stmt = db.prepare(`SELECT COUNT(*) AS n FROM messages WHERE buffer_id = ?`);
@@ -133,14 +110,11 @@ export async function countLogLines(db: Database, buffers: LogBuffer[]): Promise
   return total;
 }
 
-// ---- file names -----------------------------------------------------------
-
-// The names Windows keeps for devices, whatever extension follows.
+// Windows reserves these device names, whatever extension follows.
 const DEVICE_NAME = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)/i;
 
-// A name as one path segment every filesystem takes: a channel name may hold
-// `/`, `:` or `*`, and Windows refuses a trailing dot or space, and a device
-// name (a DM with `aux`).
+// One path segment every filesystem takes. Windows refuses a trailing dot or
+// space and a device name.
 function safeSegment(name: string): string {
   // By code point, so the cut never lands inside a surrogate pair.
   const cleaned = Array.from(
@@ -154,8 +128,7 @@ function safeSegment(name: string): string {
   return DEVICE_NAME.test(cleaned) ? `_${cleaned}` : cleaned;
 }
 
-// `wanted`, or `wanted (2)`, `wanted (3)`… when a name that differs only in
-// case (or only in the characters safeSegment replaced) was already taken.
+// Appends ` (2)`, ` (3)`… when a name differing only in case is taken.
 function unique(wanted: string, taken: Set<string>, suffix = ''): string {
   let name = wanted;
   for (let n = 2; taken.has((name + suffix).toLowerCase()); n++) name = `${wanted} (${n})`;
@@ -182,12 +155,9 @@ export function logFileNames(buffers: LogBuffer[]): Map<number, string> {
   return out;
 }
 
-/** What a buffer is called to its reader: `#lurker`, or `server` for the server buffer. */
 export function logBufferLabel(b: LogBuffer): string {
   return b.kind === 'server' ? 'server' : b.target;
 }
-
-// ---- lines ----------------------------------------------------------------
 
 interface LogRowSql {
   id: number;
@@ -216,9 +186,8 @@ interface ServerLogMessage extends LogMessage {
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
 
-// A row as the line the list would draw. Only the keys a log line reads are
-// taken out of `extra`, each by name: it is JSON built from what a network
-// sent, and nothing in it may stand in for a column (a deletion least of all).
+// `extra` is JSON built from what a network sent: keys are read by name so
+// none can stand in for a column, a deletion least of all.
 function rowToLogMessage(row: LogRowSql): ServerLogMessage {
   let extra: Record<string, unknown> = {};
   if (row.extra) {
@@ -226,7 +195,7 @@ function rowToLogMessage(row: LogRowSql): ServerLogMessage {
       const parsed: unknown = JSON.parse(row.extra);
       if (parsed && typeof parsed === 'object') extra = parsed as Record<string, unknown>;
     } catch (_) {
-      /* ignore malformed, as rowToEvent does */
+      /* ignore malformed */
     }
   }
   const m: ServerLogMessage = {
@@ -255,7 +224,7 @@ function rowToLogMessage(row: LogRowSql): ServerLogMessage {
   if (newHost) m.newHost = newHost;
   const relay = relayedByOf(extra.relay);
   if (relay) m.relay = relay;
-  // The words a deleted line had are kept on the row (#1593) and stay there.
+  // A deleted line's text stays on the row (#1593) and is never written.
   if (row.redacted_at) {
     const redaction: Redaction = { by: row.redacted_by ?? '', time: row.redacted_at };
     if (row.redact_reason) redaction.reason = row.redact_reason;
@@ -264,7 +233,6 @@ function rowToLogMessage(row: LogRowSql): ServerLogMessage {
   return m;
 }
 
-// What decides, per buffer, whether a row is written and who it names.
 interface BufferReader {
   buffer: LogBuffer;
   isDm: boolean;
@@ -272,8 +240,8 @@ interface BufferReader {
   relayMark: (nick: string) => RelayMark | null | undefined;
 }
 
-// The list's render-time ignore filter (MessageList, #301): never the user's
-// own line, and a deleted line is judged by what it said (#1593).
+// Matches MessageList's ignore filter (#301): never the user's own line, and
+// a deleted line is judged by what it said (#1593).
 function hiddenByIgnore(row: LogRowSql, reader: BufferReader): boolean {
   if (row.self || !row.nick || reader.ignoreRules.length === 0) return false;
   return evaluateIgnores(reader.ignoreRules, {
@@ -286,13 +254,11 @@ function hiddenByIgnore(row: LogRowSql, reader: BufferReader): boolean {
   }).hide;
 }
 
-// A marked relay bot's line as the person it spoke for (the client's
-// relayBots.unwrap): a message or /me, not the user's own, whose text is an
-// envelope. A /me the bot spelled out in a message becomes the action it
-// relays. A deleted one is read by the words it had, and only for the name.
+// Mirrors the client's relayBots.unwrap. A deleted line is parsed from its
+// old text for the name only.
 function unwrapRelay(row: LogRowSql, m: ServerLogMessage, reader: BufferReader): void {
   if ((row.type !== 'message' && row.type !== 'action') || row.self || !row.nick) return;
-  // A RELAYMSG line (#1700): the network named the speaker; the text is whole.
+  // RELAYMSG (#1700): the network named the speaker; the text is not an envelope.
   if (m.relay) {
     m.relayBot = m.relay.bot;
     m.nick = m.relay.nick;
@@ -310,13 +276,13 @@ function unwrapRelay(row: LogRowSql, m: ServerLogMessage, reader: BufferReader):
   if (!m.redaction) m.text = parsed.text;
 }
 
-// One row as its log line, or null for a row the list shows nothing for.
+// Null for a row the list shows nothing for.
 function rowLine(
   row: LogRowSql,
   reader: BufferReader,
   ctx: LogLineContext<ServerLogMessage>,
 ): string | null {
-  // State with no text; the list skips the ones still stored (#1518).
+  // State with no text; the list skips it too (#1518).
   if (row.type === 'usermode') return null;
   if (hiddenByIgnore(row, reader)) return null;
   const m = rowToLogMessage(row);
@@ -324,14 +290,12 @@ function rowLine(
   return messageLogLine(m, ctx);
 }
 
-/** The zone a log's times are written in: the user's when it is one, else the server's. */
 export function logTimeZone(timeZone: unknown): string {
   return isValidTimeZone(timeZone) ? timeZone : Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
 
-// `2026-12-09 12:04:05` in `timeZone`. A log isn't split by day, so every line
-// carries its date. Lines arrive in bursts within a second, so the last answer
-// is kept.
+// `2026-12-09 12:04:05` in `timeZone`. Lines cluster within a second, so the
+// last result is cached.
 function logClock(timeZone: string): (iso: string | undefined) => string {
   const read = wallClockReader(timeZone);
   let lastSecond = NaN;
@@ -353,9 +317,8 @@ function logContext(opts: LogExportOptions, timeZone: string): LogLineContext<Se
   return {
     time: logClock(timeZone),
     prefix: (m) => eventMark(m.type),
-    // Rank is the member list's, as it is now: not something a stored line knows.
+    // A stored line does not know the nick's rank at the time.
     nickPrefix: () => '',
-    // Both halves or nothing, as in the list (eventHostSuffix).
     hostSuffix: (m) => {
       if (!opts.showEventHost) return '';
       const { user, host } = parseUserHost(m.userhost);
@@ -371,7 +334,6 @@ function logContext(opts: LogExportOptions, timeZone: string): LogLineContext<Se
   };
 }
 
-/** The first line of a buffer's file: what it is a log of, and the zone its times are in. */
 export function logHeader(buffer: LogBuffer, timeZone: string): string {
   return `--- ${logBufferLabel(buffer)} on ${buffer.networkName}, times in ${timeZone} ---`;
 }
@@ -385,16 +347,11 @@ interface Progress {
 const byTime = (a: LogRowSql, b: LogRowSql): number =>
   a.time !== b.time ? (a.time < b.time ? -1 : 1) : a.id - b.id;
 
-// One buffer's file, a page of lines at a time, in the list's order: by time,
-// then id (#1283: a replayed line is stored after the JOIN it precedes). Each
-// page is a discrete `.all()` that has finished before the yield, as
-// exportService's is.
-//
-// Nearly always one source. During a merge's drain (#1307) the absorbed row is
-// a second, and the two interleave: a page is read from each past ONE cursor,
-// and only what no source could still come before is written. A row the drain
-// moves between pages is past the cursor in whichever source holds it, or
-// behind it in both, so it is written once.
+// Ordered by time, then id (#1283: a replayed line is stored after the JOIN it
+// precedes). Each page is a finished `.all()`, so no cursor is open across the
+// yield (lurker#175).
+// During a merge's drain (#1307) there are two sources read past one shared
+// cursor; a row the drain moves between pages is still written once.
 async function* bufferLog(
   pageStmt: Statement,
   limit: number,
@@ -431,8 +388,7 @@ async function* bufferLog(
     time = last.time;
     id = last.id;
     progress.processed += rows.length;
-    // A line arriving mid-export can take the count past the one taken up
-    // front; the denominator follows rather than trail the numerator.
+    // A line arriving mid-export can take the count past the total.
     progress.report?.(progress.processed, Math.max(progress.total, progress.processed));
     if (page) yield page;
     await new Promise<void>((resolve) => setImmediate(resolve));
@@ -440,8 +396,7 @@ async function* bufferLog(
 }
 
 /**
- * A page of one buffer's rows past a (time, id) cursor, in that order: off
- * idx_messages_buf_time (buffer_id, time), whose rows already come in rowid
+ * Reads off idx_messages_buf_time (buffer_id, time), whose rows come in rowid
  * order within a time, so there is no sort. Bound: buffer id, time, id.
  */
 export function logPageSql(limit: number): string {
@@ -453,9 +408,8 @@ export function logPageSql(limit: number): string {
 }
 
 /**
- * Write the logs of `buffers` to `destStream` as a zip. A buffer that holds no
- * line gets no file. Resolves once the archive is finalized, with the number
- * of stored lines read.
+ * A buffer that holds no line gets no file. Resolves once the archive is
+ * finalized, with the number of stored lines read.
  */
 export async function buildLogZip(
   db: Database,
@@ -476,7 +430,7 @@ export async function buildLogZip(
   });
   archive.pipe(destStream);
 
-  // Coerced like exportService's page size: it is interpolated into the SQL.
+  // Coerced to an integer because it is interpolated into the SQL.
   const requested = Math.floor(opts.pageSize ?? LOG_PAGE);
   const limit =
     Number.isFinite(requested) && requested >= 1 ? Math.min(requested, 100_000) : LOG_PAGE;
@@ -489,9 +443,8 @@ export async function buildLogZip(
   const progress: Progress = { processed: 0, total: 0, report: onProgress };
 
   try {
-    // Raced with archiveDone, here and below: a destination that fails (a full
-    // disk) rejects it at once, and a rejection nothing is waiting on yet
-    // would take the process down.
+    // Raced with archiveDone, here and below: a failed destination rejects it
+    // at once, and an unawaited rejection would take the process down.
     progress.total = await Promise.race([countLogLines(db, buffers), archiveDone.then(() => 0)]);
     onProgress?.(0, progress.total);
 
@@ -500,16 +453,14 @@ export async function buildLogZip(
       if (!sources.some((id) => anyStmt.get(id))) continue;
       const reader: BufferReader = {
         buffer,
-        // As the list has it: a conversation with a person, not the server buffer.
         isDm: buffer.kind !== 'server' && !isChannelTarget(buffer.target),
         ignoreRules: opts.ignoreRules?.(buffer.networkId) ?? [],
         relayMark: (nick) => opts.relayMark?.(buffer.networkId, nick),
       };
       const header = logHeader(buffer, timeZone);
       const lines = bufferLog(pageStmt, limit, sources, header, reader, ctx, progress);
-      // One entry at a time. Archiver starts every stream it is handed at
-      // once (it pipes each into a buffer of its own), so appending them all
-      // up front would have every buffer's first pages read and held together.
+      // One entry at a time: archiver starts every appended stream at once,
+      // which would read and hold every buffer's first pages together.
       const written = new Promise<void>((resolve) => archive.once('entry', () => resolve()));
       archive.append(Readable.from(lines, { encoding: 'utf8' }), { name: names.get(buffer.id)! });
       await Promise.race([written, archiveDone]);
@@ -517,7 +468,6 @@ export async function buildLogZip(
 
     await Promise.all([archive.finalize(), archiveDone]);
   } catch (err) {
-    // Stop reading: nothing is left to write to.
     archive.abort();
     throw err;
   }
@@ -525,7 +475,7 @@ export async function buildLogZip(
   return progress.processed;
 }
 
-/** `lurker-logs-<user>-<what>-<yyyymmdd>.zip`. `what` is the buffer or network, or `all`. */
+/** `what` is the buffer or network, or `all`. */
 export function buildLogFilename(username: string, what: string): string {
   const date = new Date().toISOString().slice(0, 10).replace(/-/g, '');
   const safe = (s: string, fallback: string) =>

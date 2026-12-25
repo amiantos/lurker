@@ -95,13 +95,10 @@ const onFilterInput = useImeSafeInput(filterInput);
 let filterTimer: ReturnType<typeof setTimeout> | null = null;
 let prevInProgress = false;
 
-// Lazy-init the store entry so v-if/.rows reads don't return null.
 chanlist.ensure(props.networkId);
-// ensure() guarantees forNetwork returns non-null; cast away the null.
+// ensure() makes forNetwork non-null.
 const state = computed(() => chanlist.forNetwork(props.networkId)!);
 
-// Seed the filter input from any prior session so reopening the modal doesn't
-// silently throw away a search the user had typed before they closed it.
 filterInput.value = state.value.query;
 
 const networkLabel = computed(() => {
@@ -157,9 +154,8 @@ watch(filterInput, (next) => {
   }, FILTER_DEBOUNCE_MS);
 });
 
-// When a refresh completes (inProgress flips true→false), re-pull page 1 so
-// the just-cached rows replace whatever was on screen. The transition matters
-// — running on every false reading would also fire on initial open.
+// Re-pull page 1 when a refresh completes. Only the true→false transition
+// counts; a plain false would also fire on open.
 watch(
   () => state.value.inProgress,
   (next) => {
@@ -179,24 +175,16 @@ function onScroll() {
 }
 
 function onJoin(ch: ChanlistRow): void {
-  // If we're already in the channel (or have its buffer parted), just switch to
-  // it; otherwise join and wait for the channel-joined confirmation before
-  // focusing, so a refused join doesn't strand the user in a blank buffer
-  // (#260). joinOrToast handles both, plus rejection toasts, and warns if the
-  // socket is closed so the click isn't a silent no-op (the modal still closes).
+  // Focus waits for channel-joined, so a refused join leaves no blank buffer (#260).
   buffers.joinOrToast(props.networkId, ch.channel);
   emit('close');
 }
 
 onMounted(() => {
   prevInProgress = state.value.inProgress;
-  // Always pull a fresh first page on open so the rows match whatever the
-  // current search snapshot is, and so a stale `rows` list left over from a
-  // prior session is replaced by current cache state.
+  // Rows left over from a prior open may be stale.
   sendSearch(0);
-  // If we've never refreshed for this network, kick a LIST so the user sees
-  // results without an explicit click. fetchedAt is null until the first
-  // chanlist-end persists.
+  // fetchedAt is null until the first chanlist-end persists.
   if (!state.value.fetchedAt && !state.value.inProgress && state.value.totalCount === 0) {
     refresh();
   }
@@ -253,9 +241,6 @@ onBeforeUnmount(() => {
   color: var(--fg-muted);
 }
 
-/* On mobile the filter + refresh button consume the full row; push the
-   match/total/fetched line under them rather than letting it squeeze in
-   and overflow. */
 @media (max-width: 768px) {
   .meta {
     flex-basis: 100%;
@@ -293,8 +278,7 @@ onBeforeUnmount(() => {
 }
 
 .list-wrap {
-  /* Break out of card padding so the scrollbar sits against the card
-     border; padding keeps row content visually aligned with the rest. */
+  /* Negative margin puts the scrollbar on the card border; padding realigns the rows. */
   margin: 0 calc(-1 * var(--card-pad-x));
   padding: 0 var(--card-pad-x);
   overflow-y: auto;
@@ -302,10 +286,6 @@ onBeforeUnmount(() => {
   min-height: 0;
 }
 
-/* Stacked list-item format: title + right-aligned meta on the first
-   row, optional sub line beneath. Built here for the channel list but
-   intentionally generic — same shape should slot in anywhere we list
-   selectable rows with a primary + secondary line. */
 .list-stack {
   list-style: none;
   margin: 0;

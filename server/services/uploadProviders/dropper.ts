@@ -1,20 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The `dropper` driver — the adapter that speaks the in-house upload protocol:
-// POST /api/upload, `Authorization: Bearer <api_key>`, JSON `{ id, ext, url,
-// thumb_url, … }` where `url` is already the public CDN URL.
-//
-// It has two speakers: the HOSTED dropper (control-plane/dropper), which is what
-// every app.lurker.chat cell uploads through, and a self-hoster's own Hoarder
-// instance — the service the protocol was first written for, and where this
-// driver's old name came from.
-//
-// ⚠ The id used to be `hoarder`, which was a historical accident: decision 12
-// retired it from the self-host menu (S3 replaces it) and it survives as the
-// hosted transport. Renamed in #537. `hoarder` is still accepted as a driver id
-// (see the alias in index.ts) because it is PERSISTED — in uploader_config rows
-// and in old .lurk exports — so it can arrive from data we don't control.
+// The in-house upload protocol, spoken by the hosted dropper and by a
+// self-hosted Hoarder instance. The response `url` is the public CDN URL.
 
 import { USER_AGENT } from '../../utils/userAgent.js';
 import { postMultipart, isOk, jsonBody, type StreamPart } from './multipart.js';
@@ -28,9 +16,8 @@ export const capabilities: DriverCapabilities = {
   storesRemotely: true,
   supportsDelete: false,
   mintsKeys: false,
-  // The hosted dropper accepts the same media set the cell scrubs (control-plane
-  // #56). ⚠ The dropper has to be DEPLOYED before a cell running this code, or the
-  // cell will happily send a video to a dropper that still 415s it.
+  // The hosted dropper must be deployed before a cell that sends it media, or
+  // it answers 415 (control-plane #56).
   acceptsContentClasses: ['image', 'text', 'media'],
 };
 export const configSchema: ConfigField[] = [

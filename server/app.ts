@@ -1,11 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Express app construction, split out from server.ts so the route wiring can be
-// built and exercised in isolation (integration tests) without booting the HTTP
-// server, WebSocket hub, or IRC manager. server.ts owns the process lifecycle;
-// this module owns "what routes exist and how requests are handled" — including
-// the edition-aware gating of operator-only surfaces.
+// Express app construction, split from server.ts so tests can build the routes
+// without booting the HTTP server, WebSocket hub or IRC manager.
 
 import express from 'express';
 import type { Express, ErrorRequestHandler } from 'express';
@@ -54,10 +51,8 @@ import { isBodyParseError, refuseCompressedBodies } from './middleware/requestBo
 import { timeHandlers } from './middleware/timeHandlers.js';
 
 const errorHandler: ErrorRequestHandler = (err, _req, res, next) => {
-  // A body that didn't parse is answered with the parser's 4xx and never logged
-  // (see middleware/requestBody.ts). This has to live here: the JSON parser runs
-  // app-wide, ahead of every router, so an error it raises never reaches a
-  // router's own handler.
+  // The JSON parser runs app-wide, ahead of every router, so its errors only
+  // reach this handler. Answered with the parser's 4xx and not logged.
   if (isBodyParseError(err)) {
     if (res.headersSent) return next(err);
     res.status(err.status).json({ error: 'invalid_request' });
@@ -74,45 +69,31 @@ export interface BuildAppOptions {
 }
 
 /**
- * Build the fully-wired Express app. `sessionSecret` keys cookie-parser for the
- * signed `lurker_session` cookie (the same secret server.ts hands to the WS
- * hub). Route gating reads the cached edition, so set LURKER_EDITION before the
- * first getEdition() call. Tests pass `clientDist` to serve a stand-in client,
- * because CI runs the suite without building vue_client.
+ * `sessionSecret` keys the signed `lurker_session` cookie. Route gating reads the
+ * cached edition, so LURKER_EDITION must be set before the first getEdition() call.
  */
 export function buildApp(sessionSecret: string, options: BuildAppOptions = {}): Express {
   const app = express();
 
-  // CORS_ORIGIN is a comma-separated allowlist, normalized to URL origins (see
-  // utils/corsOrigins). The WS upgrade origin check reads the same source, so the
-  // HTTP and WebSocket layers agree exactly on what's allowed.
+  // The WS upgrade origin check reads the same allowlist.
   const corsOrigins = allowedBrowserOrigins();
-  // A set-but-unparseable CORS_ORIGIN (e.g. a bare host with no scheme) normalizes
-  // to nothing, silently rejecting every cross-origin request. Surface it once at
-  // startup rather than leaving the operator to debug a mystery 403/CORS failure.
   if (process.env.CORS_ORIGIN && corsOrigins.length === 0) {
     console.warn(
       `[lurker] CORS_ORIGIN is set ("${process.env.CORS_ORIGIN}") but no valid origin parsed from it — cross-origin requests will be rejected. Each entry needs a scheme, e.g. https://irc.example.com`,
     );
   }
-  // First of all, and again below the body parsers: see timeHandlers.
   app.use(timeHandlers);
-  // Ahead of everything that reads a body, filehost included: a compressed
-  // request body is refused here, never decompressed (middleware/requestBody.ts).
+  // Ahead of everything that reads a body, filehost included.
   app.use(refuseCompressedBodies);
-  // soju.im/FILEHOST, the bouncer's upload URL for IRC clients. Ahead of cors()
-  // and the JSON parser: it answers its own preflight with CORS for any origin
-  // (it takes no cookies), and its body is the file, which a `.json` upload's
-  // Content-Type would otherwise hand to express.json. Self-host only, like the
-  // bouncer's credentials: a hosted cell holds no account password and no API
-  // tokens, and the proxy can't route a Basic header to a cell. Only with the
-  // bouncer on: nothing else advertises it, and it takes the bouncer's logins.
+  // soju.im/FILEHOST upload URL for IRC clients. Ahead of cors(), since it answers its own
+  // preflight for any origin (it takes no cookies), and ahead of express.json, which would
+  // parse a .json upload. It takes the bouncer's logins, which a hosted cell does not hold.
   if (!isNodeMode() && isBouncerEnabled()) app.use('/api/filehost', filehostRouter);
   app.use(cors({ origin: corsOrigins, credentials: true }));
   app.use(express.json({ limit: '1mb' }));
   app.use(cookieParser(sessionSecret));
-  // Again: a request with a body reaches its handler from express.json's own,
-  // later, `next()`.
+  // Mounted twice: a request with a body reaches its handler from express.json's
+  // own, later next().
   app.use(timeHandlers);
 
   app.use('/api/auth', authRouter);
@@ -134,18 +115,12 @@ export function buildApp(sessionSecret: string, options: BuildAppOptions = {}): 
   app.use('/api/uploads', uploadsRouter);
   app.use('/api/upload-sessions', uploadSessionsRouter);
   app.use('/api/uploaders', uploadersRouter);
-  // Public (no-auth) serving of local-driver files. Off /api by design: the URL
-  // is opened by anyone the uploader shares it with, protected only by its
-  // non-guessable key. Mounted before the SPA fallback so it wins the route.
-  // Self-host only — the `local` driver isn't offered on the (ephemeral) hosted
-  // fleet, so the route would only ever 404 there; don't expose it at all.
+  // Unauthenticated serving of local-driver files, protected only by the
+  // non-guessable key. Mounted before the SPA fallback. The local driver is not
+  // offered in node edition.
   if (!isNodeMode()) {
-    // /uploads/local was the original mount (#582 dropped the redundant segment).
-    // It stays mounted forever as an alias: upload_history.url stores the fully
-    // absolutized link and nothing reparses it, so every link already pasted into
-    // IRC — including ones read by other clients we can't rewrite — still resolves.
-    // The two-segment path can't match the new mount's single-segment '/:key', so
-    // order between them doesn't matter.
+    // /uploads/local is the original mount (#582), kept as an alias: links already
+    // pasted into IRC cannot be rewritten.
     app.use('/uploads/local', localUploadsRouter);
     app.use('/uploads', localUploadsRouter);
   }
@@ -155,40 +130,32 @@ export function buildApp(sessionSecret: string, options: BuildAppOptions = {}): 
   app.use('/api/imports', importRouter);
   app.use('/api/config', configRouter);
   app.use('/api/about', aboutRouter);
-  // Only where there's a bouncer to describe (the hosted edition runs none).
+  // The hosted edition runs no bouncer.
   if (!isNodeMode() && isBouncerEnabled()) app.use('/api/bouncer', bouncerRouter);
-  // ⚠ Not mounted at all when the feature is off, so both endpoints 404 rather than existing
-  // and refusing. The in-route and resolver guards stay as defence in depth — this is the outer
-  // one, and it's what makes "off" mean the surface isn't there.
+  // Unmounted when the feature is off, so both endpoints 404. The in-route and
+  // resolver guards remain as defence in depth.
   if (previewsEnabled()) {
     app.use('/api/link-preview', linkPreviewRouter);
   }
 
-  // API tokens are minted in Settings and sent as a bearer. The hosted service
-  // routes a customer to their cell by the cp_session cookie, and nothing in an API
-  // token says which cell it belongs to, so node edition doesn't mount them (A7; A3
-  // hides the matching UI).
+  // The hosted proxy routes by the cp_session cookie and an API token does not
+  // name its cell, so node edition mounts no token routes.
   if (!isNodeMode()) {
     app.use('/api/api-tokens', apiTokensRouter);
   }
-  // The MCP server takes an API token or an OAuth access token. In node edition
-  // only the second exists, and it names the cell that issued it, so the hosted
-  // proxy can route it here.
+  // Takes an API token or an OAuth access token. Node edition has only the
+  // latter, which names its issuing cell so the hosted proxy can route it.
   app.use('/mcp', requireApiAuth, mcpRouter);
 
-  // OAuth sign-in for third-party clients (#891). A cell in node edition approves,
-  // exchanges and revokes exactly as a self-hosted server does, but registration and
-  // discovery belong to the orchestrator in front of the cells: one registration is
-  // valid on every cell, and discovery has to name the public origin (see
-  // routes/oauth.ts). Discovery sits under /.well-known and has to be mounted before
-  // express.static below, or the SPA fallback answers it with index.html.
+  // OAuth for third-party clients (#891). In node edition, registration and
+  // discovery belong to the orchestrator in front of the cells. Discovery has to be
+  // mounted before express.static, or the SPA fallback answers it with index.html.
   app.use('/api/oauth', oauthRouter);
   if (!isNodeMode()) {
     app.use('/.well-known', wellKnownRouter);
   }
 
-  // Orchestrator-only control surface. Mounted exclusively in node edition so a
-  // standalone self-hosted instance never exposes it at all.
+  // Orchestrator-only control surface.
   if (isNodeMode()) {
     app.use('/api/node', nodeRouter);
   }
@@ -197,30 +164,15 @@ export function buildApp(sessionSecret: string, options: BuildAppOptions = {}): 
     res.json({ status: 'ok', time: new Date().toISOString() });
   });
 
-  // SPA fallback for client-side routes. `mcp` joins `api`/`ws` in the exclusion:
-  // it's an endpoint, never a page, and the mounted /mcp middleware answers it
-  // before this anyway.
-  //
-  // `assets` is excluded for a different reason: everything under it is a real
-  // hashed build artifact served by express.static above, never a client route.
-  // Without the exclusion a missing chunk falls through to here and gets
-  // index.html back with a 200 and Content-Type: text/html, so the browser
-  // reports a confusing module-type refusal instead of a plain 404 — and the
-  // client can't cleanly tell "chunk is gone" from "page is fine" (#571).
-  //
-  // `.well-known` is for machines, never a page. A client probing for a document
-  // this server doesn't publish (an MCP client asking for OAuth protected-resource
-  // metadata before falling back to the authorization-server document, #891)
-  // needs a 404 it can act on, not the SPA's HTML with a 200.
+  // `assets` is excluded so a missing chunk gets a 404, not index.html with a 200
+  // (#571). `.well-known` likewise: a client probing for a document this server
+  // does not publish needs a 404 it can act on (#891).
   const clientDist = options.clientDist ?? path.join(import.meta.dirname, '../vue_client/dist');
   app.use(express.static(clientDist));
   app.get(/^\/(?!api|ws|mcp|assets|[.]well-known).*/, (req, res, next) => {
-    // The OAuth approval page (#891) must never render inside someone else's
-    // frame, where an Approve click could be steered. Scoped to this one path so
-    // self-hosters can keep embedding the rest of the app; the page's route forces
-    // a full document load when reached client-side, so these always apply to it.
-    // Compared the way the client router matches routes (case-insensitive, trailing
-    // slash optional), or /OAuth/Authorize/ would render the page without them.
+    // The OAuth approval page (#891) must not render in a foreign frame, where an
+    // Approve click could be steered. Only this path, so the rest stays embeddable.
+    // Compared as the client router matches: case-insensitive, trailing slash optional.
     if (req.path.toLowerCase().replace(/\/+$/, '') === '/oauth/authorize') {
       res.set({
         'Content-Security-Policy': "frame-ancestors 'none'",

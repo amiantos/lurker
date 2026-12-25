@@ -8,24 +8,12 @@ import { MAX_CLIENT_TAG_BYTES } from './constants.js';
 export interface ParsedClientLine {
   command: string;
   params: string[];
-  // Client-only message tags (the `+`-prefixed ones, e.g. `+typing`,
-  // `+draft/react`) exactly as the client sent them, joined by `;` with no
-  // leading `@`. Preserved so a relayed TAGMSG keeps its payload (a reaction or
-  // typing is sent again the web app's way, see handleClientTagmsg), as does
-  // any other command routed through the verbatim `default:` relay.
-  // A PRIVMSG or /me routes through ircManager instead, which carries only the
-  // reply tag (handleClientMessage, #483), and a NOTICE none; any other tag on
-  // them is dropped. A non-ACTION CTCP is relayed verbatim, tags and all.
-  // Server-authoritative tags (time, account, msgid, label, batch) are dropped
-  // here — mirrors soju's copyClientTags.
+  // Client-only (`+`-prefixed) tags as sent, joined by `;` with no leading `@`.
+  // Server-authoritative tags (time, account, msgid, label, batch) are dropped,
+  // as in soju's copyClientTags.
   clientTags?: string;
 }
 
-/**
- * Parse one client→server IRC line. The `:prefix` is ignored; message tags are
- * dropped EXCEPT client-only (`+`-prefixed) tags, which are retained on
- * `clientTags` so they can be relayed upstream (typing, reactions, …).
- */
 export function parseClientLine(raw: string): ParsedClientLine | null {
   // eslint-disable-next-line no-control-regex
   let line = raw.replace(/[\r\n\u0000]/g, '');
@@ -33,18 +21,13 @@ export function parseClientLine(raw: string): ParsedClientLine | null {
   if (line.startsWith('@')) {
     const sp = line.indexOf(' ');
     if (sp === -1) return null;
-    // Keep only client-only tags (IRCv3 `+`-prefixed); server-authoritative
-    // tags a client must not set (time, account, msgid, label, batch, …) are
-    // discarded. Matches soju's copyClientTags.
     const kept = line
       .slice(1, sp)
       .split(';')
       .filter((t) => t.startsWith('+') && t.length > 1);
-    // Bound what we'll relay upstream. The IRCv3 client-tag section is capped
-    // at 4096 bytes (`@` + tags + space); a client could otherwise pad a line
-    // up to MAX_INPUT_BUFFER with `+`-tags and have us forward an oversized
-    // line that the network drops — killing the upstream socket shared by
-    // every other session on this account. Over the limit → forward tagless.
+    // IRCv3 caps the tag section at 4096 bytes. The network drops an oversized
+    // line and with it the upstream socket every session on the account
+    // shares, so over the limit the line goes out tagless.
     const joined = kept.join(';');
     if (kept.length > 0 && joined.length <= MAX_CLIENT_TAG_BYTES) clientTags = joined;
     line = line.slice(sp + 1);
@@ -72,11 +55,6 @@ export function parseClientLine(raw: string): ParsedClientLine | null {
   return { command, params, clientTags };
 }
 
-/**
- * Rebuild a parsed client line for verbatim upstream forwarding, re-attaching
- * any preserved client-only tags as an `@tag;tag ` prefix so typing/reaction
- * payloads survive the round-trip to the network.
- */
 export function rebuildLine({ command, params, clientTags }: ParsedClientLine): string {
   const prefix = clientTags ? `@${clientTags} ` : '';
   if (params.length === 0) return prefix + command;
@@ -92,11 +70,9 @@ export interface ParsedLogin {
   client: string | null;
 }
 
-// Parse a bouncer login part `username[/network][@client]`, matching soju's
-// unmarshalUsername: `/` (network) and `@` (per-device client id) may appear in
-// either order, and only the FIRST separator bounds the username. `@client` is
-// a backlog-cursor hint parsed for soju parity but not yet acted on. Applies to
-// the ZNC-combined PASS login, the USER field, and the SASL authcid alike.
+// `username[/network][@client]`, as soju's unmarshalUsername: `/` and `@` may
+// come in either order, and the first separator ends the username. `@client`
+// is parsed for parity and unused.
 export function unmarshalLogin(raw: string): ParsedLogin {
   let username = raw;
   let network: string | null = null;
@@ -137,8 +113,7 @@ export function parseBouncerCredentials(
   if (!loginPart) loginPart = userField || '';
   const parsed = unmarshalLogin(loginPart);
   let network = parsed.network;
-  // The network selector may also ride the USER field while the login came
-  // from PASS (`PASS user:secret` + `USER user/libera …`).
+  // The network may ride the USER field while the login came from PASS.
   if (!network && userField) network = unmarshalLogin(userField).network;
   if (!parsed.username || !secret) return null;
   return { username: parsed.username, secret, network };

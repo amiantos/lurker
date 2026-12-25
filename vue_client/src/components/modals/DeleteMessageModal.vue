@@ -4,11 +4,8 @@
 -->
 
 <!--
-  The confirm for the menu's Delete (#1591): the line, an optional reason, and
-  the one button that sends the redact. `/delete [reason]` is the same ask
-  typed out and never comes here. No reason field on an end-to-end encrypted
-  channel: a reason would travel as cleartext, so the server leaves it off the
-  wire (ircManager.redact) and there is nothing to type one for.
+  Confirm for the menu's Delete (#1591). On an end-to-end encrypted channel the
+  server drops the reason (ircManager.redact): it would travel as cleartext.
 -->
 
 <template>
@@ -52,8 +49,6 @@ import { stripFormatting } from '../../../../shared/textMatch.js';
 const redactions = useRedactionsStore();
 const prompt = computed(() => redactions.prompt);
 
-// Whose line and what it says, as plain text: an op deleting someone else's
-// line should see the name, and colour codes are noise here.
 const quote = computed(() => {
   const text = stripFormatting(prompt.value.text);
   if (!text) return '';
@@ -70,7 +65,7 @@ function confirm() {
   const id = prompt.value.messageId;
   if (id == null) return;
   const given = reason.value.trim();
-  // The socket is down: stay open, with the reason, and say so.
+  // Socket down: stay open and say so.
   notSent.value = !socketSend({
     type: 'redact',
     messageId: id,
@@ -80,15 +75,12 @@ function confirm() {
 }
 
 onMounted(() => {
-  // With a pointer only (as ReactModal): Enter then deletes, with or without
-  // a reason typed. On a touch screen a focused field would raise the keyboard
-  // over a two-button sheet.
+  // Pointer devices only: on touch, focus would raise the keyboard over the sheet.
   if (!window.matchMedia?.('(hover: hover)').matches) return;
   setTimeout(() => (inputEl.value ?? confirmEl.value)?.focus(), 0);
 });
 
-// The prompt belongs to the view it was opened in: leaving chat (or the
-// desktop/mobile swap) must not bring it back later for the old line.
+// Leaving the view (or the desktop/mobile swap) must not bring the prompt back later.
 onBeforeUnmount(() => redactions.closePrompt());
 </script>
 

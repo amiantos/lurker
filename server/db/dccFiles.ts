@@ -1,10 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The DCC files an account keeps (#1133): every completed receive, and every
-// file uploaded to send (#1086). A file owns its path; the transfer that
-// received it points here (dcc_transfers.file_id) and stays as history. The
-// user deletes a file; nothing expires.
+// Files an account keeps from DCC (#1133): completed receives and uploads to
+// send (#1086). Nothing expires; the receiving transfer row stays as history.
 
 import db from './index.js';
 import type { DccCrcStatus } from './dccTransfers.js';
@@ -24,22 +22,20 @@ export interface DccFileRow {
   crc_status: DccCrcStatus | null;
 }
 
-/** A file as clients see it: never its path, and for a received one, who it
- *  came from and on which network. */
+/** A file as clients see it: never its path. */
 export interface DccFile {
   id: number;
   name: string;
   size: number;
   origin: DccFileOrigin;
   created_at: string;
-  /** The transfer that received it; null for an upload, or once that row is
-   *  cleared from the list. */
+  /** Null for an upload, or once the receiving transfer is cleared from the list. */
   transfer_id: number | null;
   peer_nick: string | null;
   /** Null for an upload, or once the network was deleted. */
   network_id: number | null;
-  /** How a received file checked out against the CRC32 in its name (#1082);
-   *  null for an upload, or a file kept before the check was recorded. */
+  /** Result of the CRC32-in-name check (#1082); null for an upload, or a file
+   *  kept before the check was recorded. */
   crc_status: DccCrcStatus | null;
 }
 
@@ -50,9 +46,7 @@ const VIEW = `
   LEFT JOIN dcc_transfers t ON t.file_id = f.id AND t.direction = 'recv'
 `;
 
-/** Keep a received transfer's file: the file row, with who sent it, and the
- *  transfer pointing at it. Returns the file, or null when the user has no
- *  such transfer. */
+/** Returns null when the user has no such transfer. */
 export function keepReceivedDccFile(
   userId: number,
   transferId: number,
@@ -80,7 +74,6 @@ export function keepReceivedDccFile(
   return id == null ? null : getDccFile(userId, id)!;
 }
 
-/** Keep a file the user uploaded to send (#1086). */
 export function keepUploadedDccFile(
   userId: number,
   f: { path: string; name: string; size: number },
@@ -93,19 +86,16 @@ export function keepUploadedDccFile(
   return getDccFile(userId, Number(inserted.lastInsertRowid))!;
 }
 
-/** The user's files, newest first. */
 export function listDccFiles(userId: number): DccFile[] {
   return db.prepare(`${VIEW} WHERE f.user_id = ? ORDER BY f.id DESC`).all(userId) as DccFile[];
 }
 
-/** One of the user's files, as clients see it. */
 export function getDccFile(userId: number, id: number): DccFile | undefined {
   return db.prepare(`${VIEW} WHERE f.user_id = ? AND f.id = ?`).get(userId, Number(id)) as
     | DccFile
     | undefined;
 }
 
-/** One of the user's files with its path, for serving or removing it. */
 export function getDccFileRow(userId: number, id: number): DccFileRow | undefined {
   return db
     .prepare('SELECT * FROM dcc_files WHERE user_id = ? AND id = ?')
@@ -113,10 +103,8 @@ export function getDccFileRow(userId: number, id: number): DccFileRow | undefine
 }
 
 /**
- * Forget a file the caller has removed from disk. Every transfer pointing at
- * it loses it too, and stays as history: the one that received it is marked
- * deleted, as a deleted received file always was (#1125). Returns the ids of
- * those transfers, for the caller to publish.
+ * Forgets a file the caller has already removed from disk. Returns the ids of
+ * the transfers that pointed at it, for the caller to publish.
  */
 export function forgetDccFile(userId: number, id: number): number[] {
   const forget = db.transaction(() => {
@@ -135,20 +123,15 @@ export function forgetDccFile(userId: number, id: number): number[] {
   return forget();
 }
 
-/** Whether one of the user's files is at `path`. */
 export function dccFileAt(userId: number, path: string): boolean {
   return !!db
     .prepare('SELECT 1 FROM dcc_files WHERE user_id = ? AND path = ? LIMIT 1')
     .get(userId, path);
 }
 
-/** Every path on disk the user's DCC rows own: kept files, and the partials of
- *  transfers that never finished (#1152). Read before the account is deleted,
- *  as that takes the rows with it. Two accounts can share a folder, so a path
- *  another account's rows also name is left out: a kept file when the other
- *  keeps it too, a partial when the other names it at all (an offer of theirs
- *  that never connected can name the file this one came to fill). Compared
- *  without case, as a case-insensitive disk sees them. */
+/** Kept files plus partials of unfinished transfers (#1152). Read before the account's rows are deleted.
+ *  Accounts can share a folder: a kept file another account also keeps, or a partial another
+ *  names at all, is left out. Compared case-insensitively, as a case-insensitive disk sees them. */
 export function dccPathsOwnedBy(userId: number): string[] {
   const rows = db
     .prepare(

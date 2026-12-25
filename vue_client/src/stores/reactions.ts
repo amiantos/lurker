@@ -8,27 +8,15 @@ import { useBuffersStore } from './buffers.js';
 import { tagSupport, useNetworksStore } from './networks.js';
 import type { MessageReaction } from '../../../shared/reactions.js';
 
-// IRCv3 reactions, two tracks — the same split as bookmarks:
-//
-// `byMessage` is what's standing on each line we've seen, keyed by message id.
-// It lives beside the message rows rather than on them because the buffers
-// store swaps whole slices (jumps, reattach, history pages) and never patches a
-// row in place; a side map survives all of that. Each row that arrives says
-// what's on it (`reactions`, absent when none), and a `reaction` frame adds or
-// removes one live. Like the bookmark Set it's a cache of what we've SEEN.
-//
-// Other people's reactions to the user's own lines also show in the activity
-// feed (the highlights store), which the server merges — see applyFrame.
+// IRCv3 reactions by message id, kept beside the message rows: the buffers
+// store swaps whole slices and never patches a row in place.
 
-// One chip on a line's reaction row: a value, how many reacted with it, who, and
-// whether we're among them.
 export interface ReactionGroup {
   value: string;
   nicks: string[];
   mine: boolean;
 }
 
-// The live frame (wsHub fans it out for every change handleReaction records).
 export interface ReactionFrame {
   networkId: number;
   bufferId: number;
@@ -44,16 +32,13 @@ export interface ReactionFrame {
 
 const sameNick = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
-// resync(): how far back per buffer, and in all — the latter is the server's
-// MAX_REACTION_SYNC_IDS, past which it ignores the rest.
+// SYNC_MAX_IDS matches the server's MAX_REACTION_SYNC_IDS; the server ignores ids past it.
 const SYNC_PER_BUFFER = 200;
 const SYNC_MAX_IDS = 5000;
 
 export const useReactionsStore = defineStore('reactions', {
   state: () => ({
     byMessage: new Map<number, MessageReaction[]>(),
-    // The react picker (ReactModal), opened from a line's React action or the
-    // add chip on its reaction row.
     picker: {
       open: false,
       messageId: null as number | null,
@@ -63,7 +48,7 @@ export const useReactionsStore = defineStore('reactions', {
     },
   }),
   getters: {
-    // The groups for one line: reactions grouped by value, first-reacted first.
+    // Grouped by value, first-reacted first.
     groupsFor:
       (state) =>
       (messageId: number | string | null | undefined): ReactionGroup[] => {
@@ -84,11 +69,9 @@ export const useReactionsStore = defineStore('reactions', {
       },
   },
   actions: {
-    // Reconcile against a page of message rows. Each row is authoritative for
-    // itself: no `reactions` means none stand on it now (one removed while this
-    // tab was away arrives exactly like that). Rows the page doesn't carry are
-    // left alone. Skipped for the system buffer, whose ids are a separate
-    // sequence that overlaps this one — see bookmarks.noteFromEvents.
+    // Each row is authoritative for itself: no `reactions` means none stand on
+    // it. Skipped for the system buffer, whose ids are a separate, overlapping
+    // sequence.
     noteFromEvents(
       events: Array<{ id?: number | string | null; reactions?: MessageReaction[] }>,
       networkId: number | null | undefined,
@@ -109,24 +92,22 @@ export const useReactionsStore = defineStore('reactions', {
       const current = this.byMessage.get(id) ?? [];
       const same = (r: MessageReaction) => r.value === frame.value && sameNick(r.nick, frame.nick);
       if (frame.remove) {
-        // Ours goes by `self`, not nick — we may have reacted under an older
-        // nick (see the server's removeReaction).
+        // The user's own goes by `self`, not nick: it may have been made under
+        // an older nick.
         const list = current.filter((r) =>
           frame.self ? !(r.self && r.value === frame.value) : !same(r),
         );
         if (list.length) this.byMessage.set(id, list);
         else this.byMessage.delete(id);
       } else if (!current.some(same)) {
-        // Appended, so a group keeps its place and a new one goes last.
         this.byMessage.set(id, [
           ...current,
           { nick: frame.nick, value: frame.value, self: frame.self },
         ]);
       }
 
-      // The activity feed lists other people's reactions to our lines. A new
-      // one can't be spliced in — the frame doesn't carry the line's text — so
-      // it waits for the next load (every modal open is one). A removal can be.
+      // Only a removal is spliced out of the activity feed; an addition waits
+      // for the next load, since the frame does not carry the line's text.
       if (frame.toSelf && !frame.self && frame.remove) {
         const feed = useHighlightsStore();
         const idx = feed.items.findIndex(
@@ -140,11 +121,8 @@ export const useReactionsStore = defineStore('reactions', {
       }
     },
 
-    // After a resume: ask what stands now on the lines we already hold. A
-    // `reaction` frame only reaches a connected socket, and the resume ships
-    // only NEW rows, so a react/unreact on a loaded line while we were away
-    // would otherwise never land. The newest SYNC_PER_BUFFER lines of each
-    // loaded buffer — where reactions land — within the server's cap.
+    // After a resume, which ships only new rows: a react/unreact on an
+    // already-loaded line while the socket was away would otherwise never land.
     resync() {
       const buffers = useBuffersStore();
       const ids: number[] = [];
@@ -163,7 +141,7 @@ export const useReactionsStore = defineStore('reactions', {
         socketSend({ type: 'sync-reactions', messageIds: ids.slice(0, SYNC_MAX_IDS) });
     },
 
-    // The answer: every id asked about is authoritative, present or not.
+    // Every id asked about is authoritative, present or not.
     applySync(frame: { messageIds: number[]; reactions: Record<string, MessageReaction[]> }) {
       for (const id of frame.messageIds ?? []) {
         const list = frame.reactions?.[String(id)];
@@ -172,10 +150,8 @@ export const useReactionsStore = defineStore('reactions', {
       }
     },
 
-    // Whether toggling `value` on a line would do anything on its network right
-    // now: taking ours back needs +draft/unreact, which a network can deny while
-    // still taking a new reaction (irc.so, #1101). Every chip, picker button
-    // and typed submit asks this, so none offers what toggle() would refuse.
+    // Removing a reaction needs +draft/unreact, which a network can deny while
+    // still allowing +draft/react (irc.so, #1101).
     canToggle(messageId: number | string, value: string, networkId: number | null | undefined) {
       if (networkId == null) return false;
       const support = tagSupport(useNetworksStore().states[networkId]);
@@ -187,8 +163,7 @@ export const useReactionsStore = defineStore('reactions', {
       return (this.byMessage.get(id) ?? []).some((r) => r.self && r.value === value);
     },
 
-    // React with `value` on a line, or take ours back if it's already there.
-    // Never optimistic: the server's echo is what lights the reaction up.
+    // Not optimistic: the server's echo is what shows the reaction.
     toggle(messageId: number | string, value: string, networkId: number | null | undefined) {
       const id = Number(messageId);
       if (!Number.isFinite(id) || !this.canToggle(id, value, networkId)) return false;

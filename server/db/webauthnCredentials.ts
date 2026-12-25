@@ -3,7 +3,6 @@
 
 import db from './index.js';
 
-/** A row from the `webauthn_credentials` table. */
 export interface WebAuthnCredentialRow {
   id: number;
   user_id: number;
@@ -18,7 +17,6 @@ export interface WebAuthnCredentialRow {
   last_used_at: string | null;
 }
 
-/** Projected credential shape returned to callers (camelCase). */
 export interface WebAuthnCredential {
   id: number;
   userId: number;
@@ -33,7 +31,6 @@ export interface WebAuthnCredential {
   lastUsedAt: string | null;
 }
 
-/** Fields required to insert a new credential. */
 export interface InsertCredentialFields {
   userId: number;
   credentialId: string;
@@ -140,13 +137,9 @@ export function updateLabel(id: number, userId: number, label: string | null): b
 }
 
 /**
- * Remove every passkey on an account, returning how many went.
- *
- * For account recovery (#855), which assumes the account was taken over: a
- * passkey the attacker enrolled is a way back in that survives a password
- * change, and nothing distinguishes it from the member's own. Note this has no
- * last-credential guard, unlike deleteById — the recovery path re-establishes a
- * credential in the same transaction, so the account is never left unreachable.
+ * For account recovery (#855): an attacker-enrolled passkey would survive a
+ * password change. No last-credential guard; recovery sets a new credential in
+ * the same transaction.
  */
 export function deleteAllForUser(userId: number): number {
   return db.prepare('DELETE FROM webauthn_credentials WHERE user_id = ?').run(userId).changes;

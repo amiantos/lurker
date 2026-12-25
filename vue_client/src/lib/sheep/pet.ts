@@ -1,13 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// One running pet: the animation state machine of desktopPet's FormPet.cs, as
-// the Mac port's PetWindow.swift carries it, with the windowing stripped out.
-// Positions are viewport pixels, origin top-left. The pet knows nothing about
-// the DOM: it reads the world through a Stage (viewport, surfaces it can land
-// on), tells its Host when something needs rendering, and schedules itself
-// with setTimeout. Names follow the original so the two can be read side by
-// side.
+// One running pet: the animation state machine of desktopPet's FormPet.cs,
+// names kept. Positions are viewport pixels, origin top-left.
 
 import type { ExpressionContext } from './expression.js';
 import {
@@ -25,16 +20,16 @@ export interface Rect {
   h: number;
 }
 
-/** A surface the pet can fall onto and walk along — a "window" in the original. */
+/** A surface the pet can fall onto and walk along: a "window" in the original. */
 export interface StageWindow {
   id: string;
   rect: Rect;
 }
 
 export interface Stage {
-  /** The screen: the viewport. */
+  /** The viewport. */
   screen(): Rect;
-  /** The working area (the screen minus any taskbar); the viewport too, in a browser. */
+  /** The screen minus any taskbar; in a browser, the viewport. */
   area(): Rect;
   /** Surfaces in stacking order, the topmost last. */
   windows(): StageWindow[];
@@ -43,21 +38,18 @@ export interface Stage {
 }
 
 export interface PetHost {
-  /** Something about the pet's view changed. */
   render(pet: Pet): void;
-  /** A sound attached to an animation (already through its probability roll); `loop` extra replays. */
+  /** The probability roll has already passed; `loop` is the number of extra replays. */
   playSound(file: string, loop: number): void;
-  /** The current animation spawns a child pet. */
   spawnChild(parent: Pet, child: PetChild): void;
   petClosed(pet: Pet): void;
-  /** Something worth a line in /sheep debug happened (an animation change, a respawn, a pause). */
+  /** A line for /sheep debug. */
   trace?(pet: Pet, event: string): void;
-  /** requestAnimationFrame for the toss physics (tests drive it by hand). */
+  /** requestAnimationFrame for the toss physics; tests drive it by hand. */
   requestFrame(cb: (now: number) => void): void;
   now(): number;
 }
 
-/** What the renderer needs: where the pet is and what it shows. */
 export interface PetView {
   x: number;
   y: number;
@@ -72,7 +64,7 @@ interface DragSample {
   y: number;
 }
 
-/** Release velocity from recent timestamped drag samples (upstream DragVelocity). Force = px/ms × 10. */
+/** Port of upstream DragVelocity. Force = px/ms × 10. */
 export class DragVelocity {
   private samples: DragSample[] = [];
 
@@ -99,26 +91,18 @@ export class DragVelocity {
   }
 }
 
-// Ids are keys for sprites and maps. They start from a per-load base so a
-// pet from a hot-reloaded copy of this module can never collide with one
-// still running from the previous copy.
+// A per-load base keeps a pet from a hot-reloaded copy of this module from
+// colliding with one still running from the previous copy.
 let nextPetId = Math.floor(Math.random() * 1_000_000) * 1000 + 1;
 
 /**
- * How far past a surface's edge the pet may hang before the edge counts:
- * half its width, i.e. the edge is reached when its centre reaches it. The
- * original used the whole bounding box, which on a web page (no invisible
- * window borders) made the sheep fall, peek or cling with its body still
- * entirely over the surface. Screen edges are walls and keep the full box.
+ * Fraction of the pet's width that may hang past a surface's edge before the
+ * edge counts. The original used the whole bounding box, which reads wrong
+ * without invisible window borders. Screen edges keep the full box.
  */
 const EDGE_OVERHANG = 0.5;
 
-/**
- * Two surfaces whose tops are within this many pixels continue one another
- * (rounding between adjacent boxes); any larger difference is an edge. The
- * boxes are platforms, never walls: the pet walks on top of them or in
- * front of them, and gets from one to another by jumping or falling.
- */
+/** Surfaces whose tops are within this many pixels continue one another; more is an edge. */
 const SEAM_PX = 2;
 
 export class Pet {
@@ -127,7 +111,6 @@ export class Pet {
   readonly childDepth: number;
   readonly view: PetView = { x: 0, y: 0, frame: 0, flipped: false, opacity: 0 };
 
-  // Engine state (names follow the original).
   private animationStep = 0;
   private current: PetAnimation;
   private currentWindow: string | null = null;
@@ -152,11 +135,9 @@ export class Pet {
   private parentY = -1;
   private parentFlipped = false;
   /**
-   * True while the spawn animation starts: a pet facing right spawns at the
-   * mirror image of the spawn point, so a child placed on the screen by that
-   * animation (the bathtub a dive aims for) is mirrored with it. The original
-   * mirrors the pet but not the child, and its dive misses whenever the sheep
-   * happens to face right.
+   * True while the spawn animation of a right-facing pet starts, so a child it
+   * places on the screen (the bathtub a dive aims for) is mirrored with it.
+   * The original mirrors only the pet, and the dive misses.
    */
   private spawnMirrored = false;
   private readonly children: Pet[] = [];
@@ -216,12 +197,9 @@ export class Pet {
     return this.children;
   }
 
-  /** The top-level pet this one descends from (itself for a top-level pet). */
   get root(): Pet {
     return this.parent ? this.parent.root : this;
   }
-
-  // ---- Screen helpers ----
 
   get petWidth(): number {
     return this.model.frameWidth * this.scale;
@@ -231,7 +209,6 @@ export class Pet {
     return this.model.frameHeight * this.scale;
   }
 
-  /** Bottom limit for the pet (the working area's floor). */
   private floorY(): number {
     const a = this.stage.area();
     return a.y + a.h - this.petHeight;
@@ -256,9 +233,6 @@ export class Pet {
     };
   }
 
-  // ---- Public control ----
-
-  /** Port of FormPet.Play(): choose a spawn point and start. */
   play(forceSpawn = -1): void {
     this.stopTimer();
     this.animationStep = 0;
@@ -287,7 +261,6 @@ export class Pet {
     this.scheduleTimer(this.intervalMs);
   }
 
-  /** Port of FormPet.PlayChild(). */
   playChild(child: PetChild): void {
     this.stopTimer();
     this.animationStep = 0;
@@ -295,8 +268,8 @@ export class Pet {
     const ctx = this.context();
     const b = this.stage.screen();
     const cx = child.x.get(ctx);
-    // A screen-placed child of a mirrored spawn mirrors like the spawn point
-    // did; one placed by the parent's own position is already where it should be.
+    // Only a screen-placed child mirrors with the spawn; one placed relative
+    // to the parent is already in the right place.
     const mirrored = this.parent?.spawnMirrored === true && !child.x.isRelative;
     this.positionX = mirrored ? b.x + b.w - cx - this.petWidth : b.x + cx;
     this.positionY = b.y + child.y.get(ctx);
@@ -304,18 +277,16 @@ export class Pet {
     this.isLeaving = false;
     this.setNewAnimation(child.next);
     // The original shows a child at full opacity until its first tick, which
-    // flashes a child that fades in (the UFOs); start where its animation starts.
+    // flashes one that fades in (the UFOs).
     this.view.opacity = this.current.start.opacity;
     this.applyPosition();
     this.scheduleTimer(this.intervalMs);
   }
 
-  /** Port of FormPet.Kill(): play the kill animation if there is one, otherwise close. */
   kill(): void {
     for (const c of this.children.slice()) c.close(); // close() splices itself out
     this.children.length = 0;
-    // A shoo from another client can land mid-drag or mid-toss: the fade must
-    // not wait for the gesture to end, and the toss frames must stop.
+    // A shoo from another client can land mid-drag or mid-toss.
     this.isDragging = false;
     this.isTossing = false;
     if (this.model.animationKill > 1) {
@@ -326,7 +297,6 @@ export class Pet {
     }
   }
 
-  /** Jump to an animation by id (the debug menu's "jump"). */
   jumpTo(id: number): void {
     if (this.model.has(id)) {
       this.setNewAnimation(id);
@@ -335,19 +305,15 @@ export class Pet {
   }
 
   /**
-   * An animation set from outside a tick starts on its own interval: the
-   * original's timer restarts when its interval is assigned, so a kill or a
-   * drag never waits out the rest of a long sleep step.
+   * An animation set from outside a tick starts on its own interval, so a kill
+   * or a drag does not wait out the rest of a long sleep step.
    */
   private restartTimer(): void {
     if (this.closed || this.paused || this.isTossing) return;
     this.scheduleTimer(this.intervalMs);
   }
 
-  /**
-   * The viewport changed: bring a pet that ended up outside back onto it
-   * (port of upstream RecoverDisplayLayout).
-   */
+  /** Brings a pet left outside a changed viewport back onto it (upstream RecoverDisplayLayout). */
   recoverLayout(): void {
     if (this.closed) return;
     const area = this.stage.area();
@@ -358,9 +324,8 @@ export class Pet {
       fx < area.x + area.w &&
       fy + this.petHeight > area.y &&
       fy < area.y + area.h;
-    // A child is anchored by its parent (a saucer descending from above the
-    // viewport is on its way in), and a pet leaving the screen is on its way
-    // out: neither is a stray to pull back.
+    // A child is anchored by its parent and may start off screen; a leaving
+    // pet is on its way out.
     if (this.isDragging || this.isChild || this.isLeaving || inside) return;
     this.currentWindow = null;
     const x = Math.min(Math.max(fx, area.x), area.x + area.w - this.petWidth);
@@ -370,24 +335,22 @@ export class Pet {
     this.applyPosition();
   }
 
-  /** Resize the pet. Its moves pick up the new scale from the next animation on. */
+  /** Moves pick up the new scale from the next animation on. */
   setScale(s: number): void {
     const oldHeight = this.petHeight;
     this.scale = Math.max(1, s);
-    // A bigger sheep standing on the floor or at the right edge would otherwise
-    // grow past them and sit half outside until something pulls it back.
+    // A pet on the floor or at the right edge would otherwise grow past them.
     const area = this.stage.area();
     this.positionX = Math.min(this.positionX, area.x + area.w - this.petWidth);
     if (this.currentWindow === null) {
       this.positionY = Math.min(this.positionY, this.floorY());
     } else {
-      // On a surface: keep the feet where they are and grow (or shrink) upward.
+      // On a surface the feet stay put.
       this.positionY += oldHeight - this.petHeight;
     }
     this.applyPosition();
   }
 
-  /** Stop the clock while the page is hidden; resume() picks up where it left off. */
   pause(): void {
     if (this.closed || this.paused) return;
     this.paused = true;
@@ -417,8 +380,6 @@ export class Pet {
     this.host.petClosed(this);
   }
 
-  // ---- Timer ----
-
   private scheduleTimer(ms: number): void {
     this.stopTimer();
     if (this.paused) return;
@@ -440,8 +401,6 @@ export class Pet {
     this.scheduleTimer(this.intervalMs);
   }
 
-  // ---- Animation switching ----
-
   private setNewAnimation(id: number): void {
     if (this.closed) return;
     const kill = this.model.animationKill;
@@ -461,7 +420,6 @@ export class Pet {
     const sound = this.model.soundFor(id);
     if (sound) this.host.playSound(sound.file, sound.loop ?? 0);
 
-    // Child pets spawned by this animation (max 5 levels deep).
     const infos = this.model.children.get(id);
     if (infos && this.childDepth < 5) {
       for (const info of infos) this.host.spawnChild(this, info);
@@ -482,18 +440,12 @@ export class Pet {
     this.view.flipped = !this.isMovingLeft;
   }
 
-  /**
-   * Places the pet at the engine position. Every step ends here: the pet
-   * moves in discrete steps, as the original's window did — no interpolation
-   * between them.
-   */
+  /** The pet moves in discrete steps, as the original's window did. */
   private applyPosition(): void {
     this.view.x = this.positionX;
     this.view.y = this.positionY + this.offsetY;
     this.host.render(this);
   }
-
-  // ---- Toss physics (upstream AdvanceToss; runs per animation frame, not per tick) ----
 
   private queueTossFrame(): void {
     if (this.tossFrameQueued || this.closed) return;
@@ -506,7 +458,7 @@ export class Pet {
     });
   }
 
-  /** Force units stay "pixels per 30 ms"; pauses are capped so a stalled tab cannot teleport the pet. */
+  /** Port of upstream AdvanceToss. Force is pixels per 30 ms; dt is capped so a stalled tab cannot teleport the pet. */
   advanceToss(now: number): void {
     const dt = Math.max(0, Math.min(50, now - this.tossUpdatedAt)) / 30;
     this.tossUpdatedAt = now;
@@ -516,7 +468,7 @@ export class Pet {
     const left = area.x;
     const right = area.x + area.w - this.petWidth;
     if (nextX < left || nextX > right) {
-      // Bounce, and use up the remaining travel instead of pausing a frame.
+      // The bounce uses up the remaining travel instead of pausing a frame.
       const edge = nextX < left ? left : right;
       nextX = edge - (nextX - edge) * 0.3;
       this.tossForce.dx *= -0.3;
@@ -552,14 +504,11 @@ export class Pet {
     }
   }
 
-  // ---- The step function (port of NextStep) ----
-
   private nextStep(): void {
     const seq = this.current.sequence;
     const frameCount = seq.frames.length;
     if (frameCount === 0) return;
 
-    // Which frame to show.
     if (this.animationStep < frameCount) {
       this.showFrame(this.animationStep);
     } else {
@@ -583,7 +532,7 @@ export class Pet {
       cur.start.offsetY +
       Math.trunc(((cur.end.offsetY - cur.start.offsetY) * this.animationStep) / total);
 
-    // Dragging: the position follows pointer events, not animation frames.
+    // While dragging, the position follows pointer events.
     if (this.isDragging) {
       this.offsetY = 0;
       this.host.render(this);
@@ -595,10 +544,8 @@ export class Pet {
     // Toss physics run on animation frames (advanceToss), not on ticks.
     if (this.isTossing) return;
 
-    // The surface we stand on moved or resized (the composer grew, a dialog
-    // re-laid out): follow it on every step, whatever the animation. The
-    // original did this on its motion timer; the gravity branch below still
-    // handles the surface vanishing or getting covered.
+    // Follow a moved or resized surface on every step, whatever the animation.
+    // The gravity branch handles one that vanished or got covered.
     if (this.currentWindow !== null && !this.isLeaving) {
       const rct = this.stage.windowRect(this.currentWindow);
       if (rct && !sameRect(rct, this.currentWindowFrame)) this.followWindow(rct);
@@ -615,13 +562,12 @@ export class Pet {
 
     if (!this.isMovingLeft) x = -x;
 
-    // The floor rose under us (the viewport shrank): stand on it again. Not
-    // while moving down — an exit through the floor is how some pets leave.
+    // The viewport shrank and the floor rose. Not while moving down: some
+    // pets leave through the floor.
     if (this.currentWindow === null && y <= 0 && this.positionY > this.floorY()) {
       this.positionY = this.floorY();
     }
 
-    // ---- Horizontal borders ----
     if (x < 0) {
       if (this.currentWindow === null) {
         if (this.positionX + x < area.x) {
@@ -640,7 +586,7 @@ export class Pet {
         if (rct) {
           const hang = this.petWidth * EDGE_OVERHANG;
           if (this.positionX + x < area.x) {
-            // The surface runs to the screen edge: that edge is a wall, not a drop.
+            // A surface that runs to the screen edge ends in a wall, not a drop.
             const next = this.model.pick(cur.endBorder, PLACE.vertical);
             if (next >= 0) {
               this.positionX = area.x;
@@ -712,7 +658,6 @@ export class Pet {
       }
     }
 
-    // ---- Vertical borders ----
     if (newAnimation || leavingScreen) {
       // nothing more to check
     } else if (y > 0) {
@@ -723,8 +668,8 @@ export class Pet {
           this.positionY = floor;
           this.offsetY = 0;
           y = 0;
-          // A jump keeps the surface it left through the air; landing on the
-          // floor ends that, or the floor walk would use the surface's edges.
+          // A jump keeps the surface it left; without this the floor walk
+          // would use that surface's edges.
           this.currentWindow = null;
           this.setNewAnimation(next);
           newAnimation = true;
@@ -742,18 +687,16 @@ export class Pet {
             newAnimation = true;
             if (this.current.start.y.value !== 0) this.currentWindow = null;
           } else {
-            // fallDetect took the surface, as the original's does; an
-            // animation with nowhere to land (a dive aimed at the floor)
-            // passes through it and must not come out standing on it.
+            // fallDetect took the surface, but an animation with nowhere to
+            // land (a dive aimed at the floor) passes through it.
             this.currentWindow = was;
           }
         }
       }
     } else if (y < 0) {
-      // Going up: once the pet is a body height above the surface it stood on
-      // (a jump, a climb), it is no longer on it. The original keeps the
-      // window through a jump; with surfaces near the top of the page that
-      // let a ceiling walk hit the surface's side edge in mid-air.
+      // A body height above its surface, the pet is off it. The original
+      // keeps the window through a jump, which lets a ceiling walk hit the
+      // surface's side edge in mid-air.
       if (this.currentWindow !== null) {
         const rct = this.stage.windowRect(this.currentWindow);
         if (!rct || this.positionY + y + this.petHeight < rct.y - this.petHeight) {
@@ -774,7 +717,6 @@ export class Pet {
       }
     }
 
-    // ---- End of sequence ----
     if (this.animationStep >= seq.totalSteps) {
       let nextAni: number;
       if (seq.action === 'flip') this.flipImages();
@@ -795,7 +737,7 @@ export class Pet {
 
       const kill = this.model.animationKill;
       if (kill > 0 && cur.id === kill) {
-        // 1.0, 0.9 … 0.1, then gone: ten ticks, like the original.
+        // Ten ticks from 1.0 to 0.1, like the original.
         this.view.opacity = Math.max(0, this.killOpacity);
         this.killOpacity -= 0.1;
         if (this.killOpacity < 0.05) {
@@ -812,9 +754,7 @@ export class Pet {
         this.play();
         return;
       }
-    }
-    // ---- Gravity ----
-    else if (cur.hasGravity) {
+    } else if (cur.hasGravity) {
       if (this.currentWindow === null) {
         const floor = this.floorY();
         if (this.positionY + y < floor) {
@@ -830,27 +770,23 @@ export class Pet {
         if (rct) {
           const feet = this.positionY + this.petHeight;
           if (!sameRect(rct, this.currentWindowFrame)) {
-            // The surface we stand on moved or resized: follow it.
             this.followWindow(rct);
           } else if (this.coveringSurface(this.currentWindow) !== null) {
             this.currentWindow = null;
             this.setNewAnimation(this.model.pick(cur.endGravity, PLACE.window));
             newAnimation = true;
           } else if (feet < rct.y - 3) {
-            // Standing on a surface means feet on its top edge, as it means
-            // feet on the floor below. A jump that keeps meeting the surface's
-            // side edge restarts mid-air and leaves the pet "on" it well above
-            // it (the original checks only the window, never the pet): it is
-            // in the air, so it falls.
+            // A jump that keeps meeting the surface's side edge restarts
+            // mid-air and leaves the pet "on" it well above it; the original
+            // never checks the pet's height.
             this.currentWindow = null;
             this.setNewAnimation(this.model.pick(cur.endGravity, PLACE.window));
             newAnimation = true;
           } else if (feet > rct.y + 3) {
-            // Below the top edge: in front of the box, not on it.
+            // Below the top edge the pet is in front of the box, not on it.
             this.currentWindow = null;
           }
         } else {
-          // Surface disappeared.
           this.currentWindow = null;
           this.setNewAnimation(this.model.pick(cur.endGravity, PLACE.window));
           newAnimation = true;
@@ -867,11 +803,9 @@ export class Pet {
 
     this.positionX += x;
     this.positionY += y;
-    // A pet with no sideways motion of its own is never left partly outside
-    // the screen: only a pet in motion can be crossing its edge, on its way in
-    // or out. The ceiling corner leans the sheep a few pixels into the wall
-    // before the wall walk starts; the original leaves it clipped there, with
-    // its hooves off the edge.
+    // Only a pet moving sideways may be partly off screen. The ceiling corner
+    // leans the sheep a few pixels into the wall, where the original leaves
+    // it clipped.
     if (x === 0 && !leavingScreen) {
       const left = area.x;
       const right = area.x + area.w - this.petWidth;
@@ -882,20 +816,15 @@ export class Pet {
     this.applyPosition();
   }
 
-  // ---- Surfaces (ports of FallDetect / FollowWindow) ----
-
   /** Top edge of a surface the pet would land on while moving down by `dy`, or -1. */
   private fallDetect(dy: number): number {
     const area = this.stage.area();
     const bottom = this.positionY + this.petHeight;
     const windows = this.stage.windows();
-    // Topmost first, so overlapping surfaces resolve to the one that's visible.
+    // Topmost first, so overlapping surfaces resolve to the visible one.
     for (const w of [...windows].reverse()) {
       const rct = w.rect;
-      // The original refused any window whose top edge was within 20px of
-      // the screen top (the pet would stand above the screen). Here the
-      // surfaces near the top are the point — a sheep standing on the message
-      // list fills the topic bar — so the rule is only that the sheep fits.
+      // The original refused surfaces within 20px of the screen top; here the pet only has to fit.
       if (
         bottom < rct.y &&
         bottom + dy >= rct.y &&
@@ -914,10 +843,8 @@ export class Pet {
   }
 
   /**
-   * The surface above `id` that hides its top edge where the pet stands, if
-   * any: one reaching above the edge with the pet well inside it (a dialog
-   * that opened around it). A taller box merely beside the ledge is not a
-   * cover: the pet reaches the ledge's edge and jumps or falls off it there.
+   * The surface above `id` that hides its top edge where the pet stands, or null.
+   * A taller box merely beside the ledge is not a cover.
    */
   private coveringSurface(id: string, windows = this.stage.windows()): StageWindow | null {
     const idx = windows.findIndex((w) => w.id === id);
@@ -934,14 +861,8 @@ export class Pet {
     return null;
   }
 
-  /**
-   * Walking off the surface we stand on: if another surface's top edge
-   * continues the same line under where the pet is heading (the member list
-   * beside the message list, the icon bar beside the status bar), step onto
-   * it and keep walking instead of treating the seam as an edge.
-   */
+  /** Steps onto a neighbour whose top edge continues this one, so a seam is not an edge. */
   private stepOntoNeighbour(rct: Rect, dx: number): boolean {
-    // The edge of the pet that is leaving the surface.
     const lead = dx < 0 ? this.positionX + dx : this.positionX + dx + this.petWidth;
     for (const w of [...this.stage.windows()].reverse()) {
       if (w.id === this.currentWindow) continue;
@@ -957,11 +878,8 @@ export class Pet {
   }
 
   /**
-   * Dropping past a surface's top edge while still partly over it (the
-   * fall-off animations move straight down from the half-overhang position):
-   * slip sideways to clear the edge, so the sheep falls beside the surface
-   * rather than through its face. Only for an overlap of up to one body
-   * width; anything deeper is a fall through the middle and is left alone.
+   * Sideways shift that clears a surface edge the pet is dropping past, so it
+   * falls beside the surface, not through its face. 0 when the overlap exceeds one body width.
    */
   private slipOffEdge(dx: number, dy: number): number {
     const bottom = this.positionY + this.petHeight;
@@ -970,7 +888,7 @@ export class Pet {
     for (const w of this.stage.windows()) {
       const r = w.rect;
       if (bottom > r.y + 1 || bottom + dy <= r.y) continue; // not crossing its top edge
-      if (nx1 <= r.x || nx0 >= r.x + r.w) continue; // not over it
+      if (nx1 <= r.x || nx0 >= r.x + r.w) continue;
       const area = this.stage.area();
       // Only to a side that keeps the sheep on screen.
       const toLeft = r.x - this.petWidth >= area.x ? r.x - nx1 : null; // ≤ 0
@@ -1002,14 +920,12 @@ export class Pet {
     this.applyPosition();
   }
 
-  // ---- Pointer (called by the overlay) ----
-
   dragStart(px: number, py: number, now = this.host.now()): void {
     if (this.isChild || this.closed || this.isDying) return;
     this.currentWindow = null;
     this.isDragging = true;
     this.isTossing = false;
-    // Keep the exact grab point, like dragging a normal window.
+    // Keep the exact grab point.
     this.positionY += this.offsetY;
     this.offsetY = 0;
     this.dragAnchor = { x: px - this.positionX, y: py - this.positionY };
@@ -1032,7 +948,7 @@ export class Pet {
     this.applyPosition();
   }
 
-  /** The browser took the pointer away (palm rejection, a system gesture): drop the pet where it is, no toss. */
+  /** The browser took the pointer away (palm rejection, a system gesture): drop in place, no toss. */
   dragCancel(): void {
     if (!this.isDragging) return;
     this.isDragging = false;

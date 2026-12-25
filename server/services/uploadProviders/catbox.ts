@@ -1,19 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// catbox.moe provider — anonymous, optional userhash for "logged-in" uploads
-// that can later be deleted via the user's account. The response body is the
-// bare URL on success or an error string on failure (200 in both cases for
-// anonymous uploads, so we sniff the prefix).
-//
-// We use Node's built-in https module rather than native fetch (undici). Two
-// observed issues with undici against catbox:
-//   1. WHATWG FormData defaults to chunked Transfer-Encoding, which catbox's
-//      PHP backend stalls reading.
-//   2. Even with a hand-built body and explicit Content-Length, undici
-//      occasionally surfaces a generic "fetch failed" with no useful cause,
-//      while the same bytes via https.request succeed.
-// Both go away when we hand the body off to https.request directly.
+// catbox answers 200 with the bare URL on success and an error string on
+// failure. Uploads go through https.request, not fetch: catbox stalls on
+// chunked transfer-encoding and undici fails intermittently against it.
 
 import { buildMultipart, postBuffer, postMultipart } from './multipart.js';
 import type { StreamPart } from './multipart.js';
@@ -30,10 +20,7 @@ export const label = 'catbox.moe';
 export const capabilities: DriverCapabilities = {
   creatable: true,
   storesRemotely: true,
-  // Deletable only for uploads made with a userhash — upload() signals that per
-  // upload by returning a ref only when one was used. Anonymous uploads are
-  // permanently undeletable on catbox's side, so they carry no ref and the row
-  // never offers delete.
+  // Only userhash uploads can be deleted; upload() returns a ref for those alone.
   supportsDelete: true,
   mintsKeys: false,
   acceptsContentClasses: ['image', 'text', 'media'],
@@ -67,10 +54,6 @@ export async function upload(
 
   let resp;
   try {
-    // postMultipart streams the file and still sends an exact Content-Length,
-    // which is the property catbox's PHP backend needs (it stalls on chunked
-    // transfer-encoding) — so this keeps the reason postBuffer existed while
-    // dropping the "whole file in a Buffer" part of it.
     resp = await postMultipart(ENDPOINT, parts, {
       headers: {
         'User-Agent': USER_AGENT,
@@ -100,30 +83,20 @@ export async function upload(
       code: 'PROVIDER_ERROR',
     });
   }
-  // The delete handle is the served filename (the deletefiles API addresses
-  // files by name) — but only a userhash upload can ever be deleted, so an
-  // anonymous upload gets no ref and its row never offers delete.
+  // catbox's deletefiles API addresses files by served filename.
   const name = config.userhash ? text.split('/').pop() : undefined;
   return { url: text, ...(name ? { ref: name } : {}) };
 }
 
-// A row is only deletable while the config still holds a userhash — declared
-// here so the shared deletability predicate (and thus the client's trash
-// button) tracks the config instead of offering a button that must fail.
 export function canDeleteWith(config: Record<string, string>): boolean {
   return Boolean(config.userhash);
 }
 
 const FILE_BASE = 'https://files.catbox.moe';
 
-/** Delete a file by the served filename upload() captured. Catbox answers 200
- *  with a plain-text body for both outcomes, so success is sniffed from the
- *  text. A "doesn't exist" reply is AMBIGUOUS: catbox says the same thing for a
- *  genuinely-deleted file and for one the current userhash doesn't own (e.g.
- *  the user swapped accounts since uploading) — and the second case must NOT
- *  count as success, or we'd drop the record while the file stays live. So the
- *  ambiguity is resolved by probing the public URL: gone → already deleted;
- *  still served → refuse. */
+/** catbox answers 200 with plain text either way. "Doesn't exist" covers both
+ *  a deleted file and one the current userhash does not own, so the public URL
+ *  is probed: only a file that is gone counts as deleted. */
 async function deleteFile(ref: string, config: { userhash?: string } = {}): Promise<void> {
   if (!config.userhash) {
     throw Object.assign(new Error('catbox delete requires the uploader’s userhash'), {
@@ -158,17 +131,8 @@ async function deleteFile(ref: string, config: { userhash?: string } = {}): Prom
   const text = (resp.text || '').trim();
   if (resp.status >= 200 && resp.status < 300 && /successful/i.test(text)) return;
 
-  // Not a clean success — check whether the file is actually gone before
-  // failing. If the public URL 404s the delete already happened (out of band or
-  // on a lost prior attempt) and the caller may safely drop the record; any
-  // other outcome keeps the record.
-  //
-  // ⚠ A GET, not a HEAD. files.catbox.moe answers a HEAD for a missing file
-  // with `200` and `content-length: 0`, and only a GET gets the 404 — so a HEAD
-  // probe could never prove a file gone, and a row catbox had already lost
-  // stayed undeletable forever (#1289). The range asks for one byte and the body
-  // is cancelled unread: when the file IS still there, its status is all this
-  // needs.
+  // GET, not HEAD: files.catbox.moe answers a HEAD for a missing file with 200
+  // and content-length 0; only a GET gets the 404 (#1289).
   try {
     const probe = await fetch(`${FILE_BASE}/${encodeURIComponent(ref)}`, {
       method: 'GET',
@@ -178,7 +142,7 @@ async function deleteFile(ref: string, config: { userhash?: string } = {}): Prom
     await probe.body?.cancel().catch(() => {});
     if (probe.status === 404 || probe.status === 410) return;
   } catch {
-    // Probe failed → we can't prove the file is gone; fall through to the error.
+    // A failed probe proves nothing; fall through to the error.
   }
   throw Object.assign(new Error(`catbox delete failed: ${capText(text, 200) || resp.status}`), {
     code: 'PROVIDER_ERROR',

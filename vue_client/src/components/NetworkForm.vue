@@ -154,14 +154,9 @@
               Remove it, then generate a new one.
             </p>
             <template v-else-if="certInfo">
-              <!-- No fingerprints here on purpose. `CERT ADD` with no argument,
-                   from the connection the certificate is on, is what nearly
-                   every network wants — TheLounge shows none for the same
-                   reason. The exceptions (ergo requires the argument;
-                   registering from another client is the only way onto a
-                   network that refuses unauthenticated connections) are served
-                   by `/network cert <network>`, which prints all three the way
-                   soju's `certfp fingerprint` does. -->
+              <!-- No fingerprints: a bare `CERT ADD` from the certificate's own
+                   connection suits nearly every network. `/network cert <network>`
+                   prints them for the rest (ergo requires the argument). -->
               <p class="cert-actions">
                 <button type="button" class="btn-secondary" @click="downloadCertificate">
                   <DownloadIcon />
@@ -189,11 +184,8 @@
                   Import
                 </button>
                 <span v-if="!form.tls" class="cert-note">TLS only.</span>
-                <!-- Picking the file IS the import: every guide to CertFP hands
-                     you one .pem, and weechat and irssi both take exactly that.
-                     `multiple` covers the other shape irssi documents ("the
-                     private key, if not included in the certificate file") and
-                     that ergo's own openssl instructions produce. -->
+                <!-- `multiple`: irssi and ergo's openssl instructions produce the
+                     key in a separate file. -->
                 <input
                   ref="certFile"
                   type="file"
@@ -352,11 +344,9 @@ const config = useConfigStore();
 
 const isEdit = computed(() => !!props.network);
 
-// Cast to a loose record so we can read extra API fields not declared in
-// the typed Network interface (sasl_account, autoconnect, connect_commands, etc.).
+// Loose record for API fields the typed Network interface does not declare.
 const netRaw = props.network as Record<string, unknown> | null;
-// The server sends the proxy as parts with the password reduced to a boolean —
-// never the password itself. See routes/networks.ts networkPayload.
+// The proxy password arrives as a boolean, never the password itself.
 const proxyRaw = (netRaw?.proxy ?? null) as Record<string, unknown> | null;
 
 const form = reactive({
@@ -372,37 +362,27 @@ const form = reactive({
   sasl_password: '',
   default_channel: LURKER_CHANNEL,
   autoconnect: netRaw ? !!netRaw.autoconnect : true,
-  // Off only where the server exempts the user (#1193); applies live.
+  // Off only where the server exempts the user (#1193).
   flood_protection: netRaw ? netRaw.flood_protection !== false : true,
   connect_commands: (netRaw?.connect_commands as string | undefined) ?? '',
-  // Add flow only: the routes need a network to write to, so at this point the
-  // certificate is an intent the create request carries. It is minted server
-  // side BEFORE the first dial — every network's instructions are "connect with
-  // it, then register it from that connection", so a certificate attached
-  // afterwards misses the one connect that matters.
+  // Add flow only: carried on the create request so the server mints the
+  // certificate before the first dial, the connection it is registered from.
   generate_client_cert: false,
-  // An imported pair waiting on the create request, same idea.
+  // An imported pair, carried on the create request the same way.
   client_cert: '',
   client_key: '',
-  // Proxy (#303). Parts rather than a URL, because the server never hands the
-  // password back — with a single URL, changing the port would mean retyping
-  // the password. `proxy_enabled` is what the dial path asks: details can sit
-  // here saved while the network stays direct.
+  // Parts, not a URL (#303): the server never returns the password, so a URL
+  // would need it retyped on any edit. Details can stay saved while disabled.
   proxy_enabled: !!proxyRaw?.enabled,
   proxy_type: (proxyRaw?.type as string | undefined) ?? 'socks5',
   proxy_host: (proxyRaw?.host as string | undefined) ?? '',
   proxy_port: (proxyRaw?.port as number | undefined) ?? 1080,
-  // ⚠ `proxy_port` is `number | ''` in practice: `v-model.number` on an emptied
-  // number input yields ''. Coerced at save (proxyPortValue) rather than
-  // guarded at every read.
+  // `proxy_port` is `number | ''` in practice: `v-model.number` on an emptied
+  // input yields ''. Coerced in proxyPortValue.
   proxy_username: (proxyRaw?.username as string | undefined) ?? '',
   proxy_password: '',
 });
 
-// Auto-expand advanced when editing a row that already has any advanced value
-// set, so the user doesn't have to hunt for a saved password or connect script
-// they configured previously. SASL now lives outside advanced, so it no longer
-// forces the section open.
 const showAdvanced = ref(
   !!props.network &&
     (!!netRaw?.has_password ||
@@ -414,22 +394,17 @@ const showAdvanced = ref(
       netRaw?.flood_protection === false),
 );
 
-// "Leave blank to keep", the same contract server_password has: the field
-// starts empty because the server never sent the password, so an empty box
-// means "unchanged" and this button is the only way to actually remove one.
+// The server never sends the password, so an empty field means unchanged and
+// this flag is the only way to remove one.
 const clearProxyPassword = ref(false);
 const proxyHasPassword = computed(() => !!proxyRaw?.has_password);
 function toggleClearProxyPassword(): void {
   clearProxyPassword.value = !clearProxyPassword.value;
   if (clearProxyPassword.value) form.proxy_password = '';
 }
-// Tor is the reason most people will use this, so the empty state is its
-// address rather than a generic example.
 const proxyPortPlaceholder = computed(() => (form.proxy_type === 'http' ? '3128' : '1080'));
 
-// The default follows the type, or picking "HTTP CONNECT" silently saves 1080
-// while the placeholder — which never shows, the field being pre-filled — says
-// 3128. Only rewrites an untouched default, never a port the user chose.
+// The default port follows the type; a port the user chose is left alone.
 watch(
   () => form.proxy_type,
   (next, prev) => {
@@ -438,20 +413,13 @@ watch(
   },
 );
 
-/** The port to send: an emptied number input gives '', which would otherwise be
- *  written straight into an INTEGER column and only surface much later, when
- *  the proxy is next enabled and validation calls it invalid. */
+/** An emptied number input gives '', which must not reach the INTEGER column. */
 function proxyPortValue(): number {
   const n = Number(form.proxy_port);
   return Number.isInteger(n) && n > 0 ? n : form.proxy_type === 'http' ? 3128 : 1080;
 }
 
-/** The proxy columns, but only when this save actually changes them.
- *
- *  ⚠⚠ Sending all six on every save made every save 403 on a locked-down
- *  instance, because the server gated on the keys being PRESENT. The server now
- *  gates on the proxy actually changing, so this is belt and braces — but it is
- *  also just correct: a rename should not carry a proxy payload. */
+/** Only the proxy columns this save changes: a rename carries no proxy payload. */
 function proxyPatch(): Record<string, unknown> {
   const next: Record<string, unknown> = {};
   const before = proxyRaw;
@@ -462,10 +430,8 @@ function proxyPatch(): Record<string, unknown> {
   if (form.proxy_host !== ((before?.host as string | undefined) ?? '')) {
     next.proxy_host = form.proxy_host;
   }
-  // ⚠ Only when the network HAS a proxy, or the user is setting one up.
-  // Comparing the default against `undefined` on a network with no proxy sent
-  // `proxy_port` on every single save — a rename writing 1080 into an
-  // untouched column, which is exactly the churn this function exists to stop.
+  // Only when the network has a proxy or one is being set up; otherwise the
+  // default compares against `undefined` and is sent on every save.
   if ((before || form.proxy_enabled) && proxyPortValue() !== (before?.port as number | undefined)) {
     next.proxy_port = proxyPortValue();
   }
@@ -477,19 +443,15 @@ function proxyPatch(): Record<string, unknown> {
   return next;
 }
 
-// CertFP (#459). These four buttons write straight through to the server rather
-// than waiting for Save: a certificate is not a form field, it is a stored pair
-// with its own routes, and the fingerprint the user has to register only exists
-// once it has been written. Kept in a local ref so the block re-renders from
-// what the action returned, without depending on the parent refetching.
+// CertFP (#459): these actions write straight to the server instead of waiting
+// for Save, since the fingerprint to register exists only once the pair is stored.
 const cert = ref<ClientCertInfo | null>((netRaw?.client_cert as ClientCertInfo | null) ?? null);
 const certBusy = ref(false);
 const certError = ref('');
 const certFile = ref<HTMLInputElement | null>(null);
 
 const certUnusable = computed(() => !!cert.value && 'unusable' in cert.value);
-// The readable variant, or null — `v-if="cert"` can't narrow the union in a
-// template, and an attached-but-unparseable certificate has no digests to show.
+// The readable variant, or null; a template `v-if` cannot narrow the union.
 const certInfo = computed(() => (cert.value && !('unusable' in cert.value) ? cert.value : null));
 const certExpiry = computed(() => (certInfo.value ? userDate(certInfo.value.validTo) : ''));
 
@@ -505,11 +467,6 @@ async function runCertAction(action: () => Promise<void>): Promise<void> {
   }
 }
 
-// Generate and Import mean the same two things in both flows; only the timing
-// differs, and it has to — while adding, there is no network to write to yet,
-// so the choice rides along with the create request and the server applies it
-// BEFORE the first dial (which is the connect the user registers the
-// fingerprint from).
 function generateCertificate(): Promise<void> {
   if (!isEdit.value) {
     form.generate_client_cert = true;
@@ -522,10 +479,8 @@ function generateCertificate(): Promise<void> {
   });
 }
 
-// Picking the file is the whole import. The halves are pulled out here so a
-// file missing one can be named on the spot rather than at save time; the
-// server splits and validates again on arrival, and stays the only thing that
-// decides whether the pair actually works.
+// Split here only to name a missing half immediately; the server validates
+// the pair again.
 async function onCertFiles(event: Event): Promise<void> {
   const input = event.target as HTMLInputElement;
   const files = Array.from(input.files ?? []);
@@ -549,8 +504,6 @@ async function onCertFiles(event: Event): Promise<void> {
 
 function importCertificate(certPem: string, keyPem: string): Promise<void> {
   if (!isEdit.value) {
-    // No network to write to yet, so it rides along with the create request,
-    // which validates it the same way and applies it before the first dial.
     form.client_cert = certPem;
     form.client_key = keyPem;
     form.generate_client_cert = false;
@@ -565,7 +518,6 @@ function importCertificate(certPem: string, keyPem: string): Promise<void> {
   });
 }
 
-// What the add flow has queued up, in words, or '' when nothing is.
 const pendingCert = computed(() => {
   if (isEdit.value) return '';
   if (form.generate_client_cert) return 'A certificate will be created with this network.';
@@ -587,9 +539,8 @@ function removeCertificate(): Promise<void> {
   });
 }
 
-// A button rather than a link, to sit with the copy row. The server names the
-// file in its Content-Disposition; the anchor exists only to start the download
-// without navigating away from the form.
+// The server names the file in Content-Disposition; the anchor starts the
+// download without navigating away from the form.
 function downloadCertificate(): void {
   const link = document.createElement('a');
   link.href = `/api/networks/${props.network!.id}/certificate/export`;
@@ -599,9 +550,6 @@ function downloadCertificate(): void {
   link.remove();
 }
 
-// Add-flow opens on the network picker (#169); editing jumps straight to the
-// form. Picking a built-in prefills the connection fields so the user only has
-// to supply a nick.
 const step = ref<'pick' | 'form'>(isEdit.value ? 'form' : 'pick');
 const picked = ref<NetworkPreset | null>(null);
 
@@ -610,18 +558,15 @@ function onPick(net: NetworkPreset): void {
   form.host = net.host;
   form.port = net.port;
   form.tls = net.tls;
-  // Always land the user in a channel rather than an empty server buffer: the
-  // channels we can vouch for (#lurker, the network's own — #308), else #chat as
-  // a common-enough lobby. The server splits this on commas, so a network with
-  // both gets both.
+  // Suggested channels, else #chat, so the user lands in a channel rather than
+  // an empty server buffer. The server splits this on commas.
   const suggested = suggestedChannels(net);
   form.default_channel = suggested.length ? suggested.join(', ') : FALLBACK_CHANNEL;
   picked.value = net;
   step.value = 'form';
 }
 function onManual(): void {
-  // Clear anything a prior pick prefilled so "enter manually" starts blank
-  // (the connection fields onPick touches); user-typed nick/realname/creds stay.
+  // Resets only the fields onPick prefills; typed nick/realname/credentials stay.
   picked.value = null;
   form.name = '';
   form.host = '';
@@ -631,12 +576,9 @@ function onManual(): void {
   step.value = 'form';
 }
 
-// Node (hosted-cell) clients connect from a datacenter IP, where some networks
-// (e.g. Libera) refuse unauthenticated connections — nudge the user to fill in
-// SASL. Self-hosted (standalone) connections don't hit this, so for a builtin
-// it's node-only. An admin-defined instance preset (#298) is different: ticking
-// "requires an account" there is a statement about their own network, true on
-// every edition.
+// Hosted cells connect from datacenter IPs, where some networks (e.g. Libera)
+// refuse unauthenticated connections, so a built-in's hint is node-only. An
+// admin-defined preset (#298) states its own requirement on every edition.
 const showSaslHint = computed(() => {
   if (step.value !== 'form') return false;
   const net = picked.value;
@@ -644,40 +586,30 @@ const showSaslHint = computed(() => {
   return net.isInstance === true || config.isNode;
 });
 
-// When SASL is effectively required (a hosted cell on a network that blocks
-// unauthenticated cloud IPs), drop the "(optional)" qualifier on the labels.
 const saslRequired = computed(() => showSaslHint.value);
 
-// A worked example beats prose here: raw wire lines, not slash commands, and
-// the WAIT pseudo-command in context. (#540)
+// Raw wire lines, not slash commands (#540).
 const connectCommandsPlaceholder = [
   'PRIVMSG NickServ :IDENTIFY hunter2',
   'WAIT 5',
   'OPER admin hunter2',
 ].join('\n');
 
-// Placeholder echoes the prefilled default if the user clears the field.
 const channelPlaceholder = computed(() => {
   if (!picked.value) return LURKER_CHANNEL;
   const suggested = suggestedChannels(picked.value);
   return suggested.length ? suggested.join(', ') : FALLBACK_CHANNEL;
 });
 
-// Passwords are write-only as far as the client is concerned: the API returns
-// only has_password / has_sasl_password booleans, never the secret, so the
-// fields start blank and a blank field means "keep the saved value". That
-// overload left no way to *remove* a saved password (#363). These flags add an
-// explicit "clear" intent — when set, submit() sends an empty string, which the
-// server stores verbatim (clearing the column). Typing a replacement still just
-// overwrites it as before. Only reachable when editing a row that has a saved
-// secret, so the toggle is hidden otherwise.
+// The API never returns the secrets, so a blank field means "keep the saved
+// value". These flags make submit() send '' to clear one instead (#363).
 const clearServerPassword = ref(false);
 const clearSaslPassword = ref(false);
 
 function toggleClearServer(): void {
   clearServerPassword.value = !clearServerPassword.value;
-  // Blank the field when arming clear so a previously-typed value can't win the
-  // truthiness check in submit() and silently override the clear.
+  // A previously typed value would win the truthiness check in submit() and
+  // override the clear.
   if (clearServerPassword.value) form.server_password = '';
 }
 function toggleClearSasl(): void {
@@ -700,12 +632,8 @@ const saslPasswordPlaceholder = computed(() =>
       : '',
 );
 
-// The visible toggle text is just "clear"/"keep" — fine sighted (it sits beside
-// the field it acts on) but ambiguous to a screen reader, where two such buttons
-// read identically (#420 review). A descriptive accessible name names the field;
-// keeping the leading verb in sync with the visible label satisfies WCAG 2.5.3
-// (Label in Name) and conveys the toggle's state without an aria-pressed that
-// would fight the changing label.
+// Accessible names say which field the toggle acts on; the leading verb matches
+// the visible label (WCAG 2.5.3) (#420).
 const serverPasswordClearLabel = computed(() =>
   clearServerPassword.value ? 'keep saved server password' : 'clear saved server password',
 );
@@ -734,23 +662,17 @@ async function submit(): Promise<void> {
         flood_protection: form.flood_protection,
         connect_commands: form.connect_commands,
       };
-      // A typed value replaces; an explicit clear sends '' to wipe the saved
-      // secret; a blank field with no clear intent is omitted so the existing
-      // value is preserved.
       if (form.server_password) patch.server_password = form.server_password;
       else if (clearServerPassword.value) patch.server_password = '';
       if (form.sasl_password) patch.sasl_password = form.sasl_password;
       else if (clearSaslPassword.value) patch.sasl_password = '';
       Object.assign(patch, proxyPatch());
-      // Saving only persists the row — it never cycles the live connection.
-      // Connection-relevant edits (host/port/nick/credentials) take effect on
-      // the next connect; the explicit "Reconnect" button below applies them
-      // now if the user wants that.
+      // Saving never cycles the live connection; connection edits apply on the
+      // next connect.
       await networks.update(props.network.id, patch);
     } else {
-      // ⚠ The proxy columns are omitted entirely unless one was configured, so
-      // creating an ordinary network on a locked-down instance carries no proxy
-      // payload to be refused.
+      // Proxy columns are omitted unless a proxy is configured, so a locked-down
+      // instance has no proxy payload to refuse.
       const {
         proxy_enabled,
         proxy_type,
@@ -812,8 +734,6 @@ async function remove(): Promise<void> {
 </script>
 
 <style scoped>
-/* Scroll within the card when advanced options stretch the form past the
-   modal's max-height; the AppModal shell already clips and centers. */
 .net-form {
   display: flex;
   flex-direction: column;
@@ -821,15 +741,12 @@ async function remove(): Promise<void> {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  /* Match the breakout pattern from SearchModal/RecentUploadsModal so the
-     scrollbar sits against the card border instead of inside the padding.
-     Bottom padding keeps the last field off the footer divider when scrolled. */
+  /* Negative margin puts the scrollbar against the card border; bottom padding
+     keeps the last field off the footer divider. */
   margin: 0 calc(-1 * var(--card-pad-x));
   padding: 0 var(--card-pad-x) var(--space-7);
 }
-/* .certfp labels a GROUP of buttons rather than one control, so it is a <div>
-   and not a <label> — and has to opt into the field styling every other title
-   in the form gets for free, or it reads as body text among them. */
+/* .certfp labels a group of buttons, so it is a <div>, not a <label>. */
 label,
 .certfp {
   display: flex;
@@ -842,9 +759,8 @@ label span,
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
-/* width:100% + border-box keeps inputs sized to their label rather than their
-   intrinsic (size=20) width, so flex columns can't be pushed wider than the
-   card. */
+/* Keeps inputs sized to their label rather than their intrinsic (size=20)
+   width, so flex columns cannot widen the card. */
 label input,
 label textarea {
   color: var(--fg);
@@ -862,9 +778,6 @@ label small {
   text-transform: none;
   letter-spacing: normal;
 }
-/* Field title sharing its row with an inline "clear" affordance (saved
-   passwords, #363). The inner <span> keeps the uppercase label styling; the
-   button overrides it to read as a lowercase accent link. */
 .field-label {
   display: flex;
   align-items: baseline;
@@ -916,8 +829,8 @@ label small {
   gap: var(--space-4);
   align-items: end;
 }
-/* min-width:0 lets a flex item shrink below its content's intrinsic width —
-   without it two side-by-side inputs (the SASL row) overflow the card. */
+/* min-width: 0 lets side-by-side inputs (the SASL row) shrink instead of
+   overflowing the card. */
 .grow {
   flex: 1;
   min-width: 0;
@@ -964,8 +877,6 @@ label small {
   align-items: center;
   gap: var(--space-3);
   margin: 0;
-  /* Three copy buttons plus a download link don't fit a narrow modal in one
-     line. */
   flex-wrap: wrap;
 }
 .cert-bad {

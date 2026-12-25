@@ -1,18 +1,13 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The channel modal's mode form (#727), as pure functions: which rows to draw
-// from the network's modeSpec, and what MODE changes an edit amounts to.
-//
-// The form holds only the rows the user TOUCHED (a draft), never a copy of the
-// channel's modes taken when it opened. Everything else reads the live state,
-// and Save diffs the draft against the live state at that moment. So another
-// op's change while the modal is open shows up, and Save never re-sends or
-// reverts it — the stale-baseline bug obby's modal has.
+// The channel modal's mode form (#727). The draft holds only the rows the user
+// touched; Save diffs it against the live state, so another op's change made
+// while the modal is open is never re-sent or reverted.
 
 import type { ModeSpec, OutgoingModeChange } from '../../../shared/channelModes.js';
 
-/** The names a letter has on every ircd we know. Anything else shows as `+X`. */
+/** Letters that mean the same on every ircd. Anything else shows as `+X`. */
 const MODE_NAMES: Record<string, string> = {
   n: 'No outside messages',
   t: 'Only operators set the topic',
@@ -24,7 +19,7 @@ const MODE_NAMES: Record<string, string> = {
   l: 'User limit',
 };
 
-/** A list mode's tab label, for the letters the server can fetch. */
+/** Tab labels for the list modes the server can fetch. */
 export const LIST_NAMES: Record<string, string> = {
   b: 'Bans',
   e: 'Exceptions',
@@ -36,7 +31,6 @@ export function modeName(letter: string): string | null {
   return Object.hasOwn(MODE_NAMES, letter) ? MODE_NAMES[letter] : null;
 }
 
-/** How a row is edited. */
 export type RowKind = 'flag' | 'param' | 'key';
 
 export interface ModeRow {
@@ -45,11 +39,7 @@ export interface ModeRow {
   name: string | null;
 }
 
-/**
- * The rows to draw: every flag and param mode the network advertises, the
- * well-known ones first. List modes have their own tabs, and prefix modes are
- * people, not the channel.
- */
+/** Flag and param modes only, the named ones first. List modes have their own tabs. */
 export function modeRows(spec: ModeSpec): ModeRow[] {
   const rows: ModeRow[] = [];
   for (const letter of spec.flags) rows.push({ letter, kind: 'flag', name: modeName(letter) });
@@ -63,7 +53,7 @@ function namedFirst(row: ModeRow): number {
   return row.name ? 0 : 1;
 }
 
-/** One row as the user left it. For the key, '' or the current key keeps it. */
+/** For the key, '' or the current key keeps it. */
 export interface DraftRow {
   on: boolean;
   value: string;
@@ -72,9 +62,8 @@ export interface DraftRow {
 export interface LiveModes {
   /** Every set letter, e.g. 'ntkl'. */
   modes: string;
-  /** Values of set param modes. The server never sends the key; the modal puts
-   *  the one we joined with here once it has fetched it, so an untouched key
-   *  field reads as "keep". */
+  /** Values of set param modes. The server never sends the key; the modal
+   *  fills in the one used to join, so an untouched key field reads as "keep". */
   params: Record<string, string>;
 }
 
@@ -82,10 +71,7 @@ export function liveRow(live: LiveModes, letter: string): DraftRow {
   return { on: live.modes.includes(letter), value: live.params[letter] ?? '' };
 }
 
-/**
- * The MODE changes that turn the live state into the draft, or the first
- * problem that stops it. Rows the draft left alone are not looked at.
- */
+/** Rows absent from the draft are left alone. */
 export function modeChanges(
   spec: ModeSpec,
   live: LiveModes,
@@ -104,24 +90,24 @@ export function modeChanges(
     }
     if (!want.on) {
       if (!was.on) continue;
-      // A B-group mode names its value to unset it (`*` when we never learned
-      // it); the server fills in -k's.
+      // A B-group mode names its value to unset it (`*` when unknown); the
+      // server fills in -k's.
       const needsParam = spec.always.includes(letter) && kind !== 'key';
       changes.push(
         needsParam ? { sign: '-', letter, param: was.value || '*' } : { sign: '-', letter },
       );
       continue;
     }
-    // Only now: a value being turned off doesn't need to be a valid one.
+    // Validated only here: a value being turned off need not be valid.
     if (/\s/.test(value)) return { error: `+${letter} can't contain spaces` };
     if (kind === 'key') {
       if (!value) {
         if (!was.on) return { error: 'Enter a key' };
-        continue; // on, and no new key: keep the one it has
+        continue;
       }
       if (was.on && value === was.value) continue;
-      // Replacing a key: several ircds answer a bare +k over an existing one
-      // with 467, so take the old one off first.
+      // Several ircds answer a bare +k over an existing key with 467, so the old
+      // one comes off first.
       if (was.on) changes.push({ sign: '-', letter });
       changes.push({ sign: '+', letter, param: value });
       continue;
@@ -132,7 +118,7 @@ export function modeChanges(
   return { changes };
 }
 
-/** A topic's length as the server counts it: bytes, not characters. */
+/** The server counts a topic's length in bytes, not characters. */
 export function topicBytes(topic: string): number {
   return new TextEncoder().encode(topic).length;
 }

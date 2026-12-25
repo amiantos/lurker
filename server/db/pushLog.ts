@@ -1,23 +1,16 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The push log (#1272): one row per push attempt per user, kept 7 days, so a
-// "the relay is flaky" report can be answered with what this server actually
-// did. Most of the rows are 'suppressed' — a highlight that would have pushed
-// but didn't, with the gate that stopped it named (maybePush in wsHub, deliver
-// in pushService). The rest are one row per device with the push service's
-// answer: a 201 from push.lurker.chat means the relay forwarded the push and
-// APNs/FCM accepted it, which is where this server's evidence ends.
-//
-// Never the message text. The admin view shows every user's rows.
+// One row per push attempt per user (#1272). A suppressed row names the gate that
+// stopped the push; the rest are one row per device with the push service's answer.
+// Never holds the message text: the admin view shows every user's rows.
 
 import db from './index.js';
 import type { Statement } from 'better-sqlite3';
 
 export const PUSH_LOG_DAYS = 7;
 
-// Prepared once, on first use: a write per held highlight sits on the WS
-// fan-out path, and better-sqlite3 re-plans anything prepared per call.
+// Prepared once: a write per held highlight sits on the WS fan-out path.
 const stmts: Record<string, Statement> = {};
 function stmt(key: string, sql: string): Statement {
   return (stmts[key] ??= db.prepare(sql));
@@ -26,10 +19,8 @@ function stmt(key: string, sql: string): Statement {
 export type PushLogOutcome = 'sent' | 'failed' | 'suppressed';
 
 /**
- * Why a push didn't go out. The maybePush gates in the order they're checked,
- * then deliver()'s own. Spelled out here so the panes can turn each into words
- * and a reason added server-side fails typecheck in the client until it has
- * some.
+ * The maybePush gates in the order they are checked, then deliver()'s own. The
+ * client maps each to copy, so a new reason fails its typecheck until it has some.
  */
 export type PushSuppressedReason =
   | 'visible_client'
@@ -57,11 +48,11 @@ export interface PushLogRow {
   transport: string | null;
   /** The endpoint host for Web Push, a token prefix for native (pushService.describeSub). */
   device: string | null;
-  /** The push service's HTTP status, when there was one. */
+  /** The push service's HTTP status. */
   status: number | null;
 }
 
-/** What a push is about — the same for every row an attempt writes. */
+/** The same for every row an attempt writes. */
 export interface PushLogSubject {
   kind: string;
   networkId?: number | null;
@@ -102,11 +93,7 @@ export function recordPushLog(userId: number, entry: PushLogEntry, at = new Date
   );
 }
 
-/**
- * Newest first. `before` is a keyset cursor — the smallest id the caller has —
- * so a week that outgrows one page stays reachable; ids rise with time, so
- * ordering by id alone is ordering by time.
- */
+/** `before` is a keyset cursor: the smallest id the caller has. Ids rise with time. */
 export function listPushLogForUser(
   userId: number,
   limit: number,
@@ -119,7 +106,7 @@ export function listPushLogForUser(
   ).all(userId, before, before, limit) as PushLogRow[];
 }
 
-/** Every user's rows (admin), optionally one user's, with the username joined on. */
+/** A null `userId` lists every user's rows (admin). */
 export function listPushLog(
   limit: number,
   userId: number | null = null,
@@ -133,7 +120,6 @@ export function listPushLog(
   ).all(userId, userId, before, before, limit) as (PushLogRow & { username: string | null })[];
 }
 
-/** Drop rows older than PUSH_LOG_DAYS. Returns how many went. */
 export function prunePushLog(now = new Date()): number {
   const cutoff = new Date(now.getTime() - PUSH_LOG_DAYS * 24 * 60 * 60 * 1000).toISOString();
   return stmt('prune', 'DELETE FROM push_log WHERE at < ?').run(cutoff).changes;

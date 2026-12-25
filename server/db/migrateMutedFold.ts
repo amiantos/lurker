@@ -4,25 +4,13 @@
 import type Database from 'better-sqlite3';
 import { canonicalizeLevels } from '../../shared/ignoreLevels.js';
 
-// The mute rung's levels, serialized in canonical order — derived (not a literal)
-// so it can't drift from what the GUI/parser store, keeping the dedupe guard and
-// the two write paths byte-identical.
+// Derived so it stays byte-identical to what the GUI and parser store.
 const MUTE_CSV = canonicalizeLevels(['NOUNREAD', 'NONOTIFY']).join(',');
 
-// Issue #359: fold the deprecated per-channel display-only `muted` flag into the
-// ignore engine. A muted channel becomes a network-scoped NOUNREAD+NONOTIFY rule
-// (mute now also silences notifications, matching Discord/The Lounge). Called at
-// DB init, after the ignored_masks table is in its final shape.
-//
-// A row that ALSO had notify_always=1 is a pre-#359 contradiction ("push every
-// message" + a display-only badge hide). notify_always is the explicit opt-in to
-// notifications, so we preserve it and do NOT create a suppressor rule for those
-// rows — only drop the deprecated muted bit. A silent NONOTIFY there would freeze
-// the push the user explicitly asked for.
-//
-// Idempotent and self-gating: converting a row clears/deletes it, so a re-run
-// finds nothing — no schema_version needed, and it self-heals a half-migrated DB.
-// Returns the number of muted rows processed.
+// Folds the deprecated per-channel `muted` flag into a network-scoped NOUNREAD+NONOTIFY
+// ignore rule (#359). Runs after ignored_masks is in its final shape. A row with
+// notify_always=1 gets no rule: NONOTIFY would silence the push the user asked for.
+// Idempotent with no schema_version gate: converting a row clears or deletes it.
 export function foldMutedIntoIgnoreRules(db: Database.Database): number {
   const mutedRows = db
     .prepare(
@@ -56,14 +44,10 @@ export function foldMutedIntoIgnoreRules(db: Database.Database): number {
       for (const row of rows) {
         const rowKey = { userId: row.userId, networkId: row.networkId, target: row.target };
         if (row.notifyAlways) {
-          // Preserve the explicit always-notify choice; just drop the deprecated
-          // muted bit, keeping the row.
           clearMuted.run(rowKey);
           continue;
         }
-        // Pure mute → a network-scoped NOUNREAD+NONOTIFY rule, then drop the now-
-        // empty settings row. Ignore channels are stored lowercased; match the
-        // GUI/parser so a later GUI toggle dedupes onto the same rule.
+        // Ignore channels are stored lowercased, so a later GUI toggle dedupes onto this rule.
         const ruleParams = {
           userId: row.userId,
           networkId: row.networkId,
@@ -75,7 +59,7 @@ export function foldMutedIntoIgnoreRules(db: Database.Database): number {
       }
     },
   );
-  // .immediate(): reads (findRule) before it writes (#603, #748).
+  // Immediate: reads (findRule) before it writes (#603, #748).
   migrate.immediate(mutedRows);
   return mutedRows.length;
 }

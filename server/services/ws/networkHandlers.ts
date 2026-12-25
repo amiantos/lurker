@@ -37,12 +37,9 @@ export function onPresence(ws: LurkerWebSocket, user: User, msg: WsPayload): voi
 
 export function onNames(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
   const userId = user.id;
-  // The channel's list from the server's own state — no IRC traffic — for a
-  // client that needs it without hydrating the buffer: Channel Settings on a
-  // channel never opened, a nicklist left behind by some path the memo did
-  // not cover (lurker#1292). Always answered (`force`), with the same
-  // `names` frame; nothing for a channel the connection is not in, which
-  // the client already renders as parted.
+  // Answered from server state, with no IRC traffic, for a client that has
+  // not hydrated the buffer (#1292). Nothing is sent for a channel the
+  // connection is not in.
   const addr = verbBuffer(userId, msg);
   if (addr === null) return;
   const namesNetworkId = addr ? Number(addr.networkId) : Number(msg.networkId);
@@ -59,18 +56,15 @@ export function onNames(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
 }
 
 export function onPing(ws: LurkerWebSocket): void {
-  // The cheapest request with a guaranteed reply, to this socket alone.
-  // A page back on screen asks it to learn whether its socket is still
-  // there: a mobile OS kills a backgrounded page's connection without
-  // always telling it (#1519). Not the WS-level heartbeat, which a
-  // browser answers on its own and a page cannot see.
+  // A page back on screen asks this to learn whether its socket survived:
+  // a mobile OS can kill a backgrounded connection silently (#1519), and a
+  // page cannot see the WS-level heartbeat.
   send(ws, { kind: 'pong' });
 }
 
 export function onSaveLogin(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
   const userId = user.id;
-  // `/save` (#1412): keep the NickServ login this connection just offered
-  // as the network's own. A network that isn't connected has none.
+  // `/save` (#1412): stores the NickServ login this connection last offered.
   const networkId = Number(msg.networkId);
   const conn = ircManager.getConnection(userId, networkId);
   const where = typeof msg.issuingTarget === 'string' ? msg.issuingTarget : undefined;
@@ -79,10 +73,8 @@ export function onSaveLogin(ws: LurkerWebSocket, user: User, msg: WsPayload): vo
 
 export function onProbePresence(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
   const userId = user.id;
-  // Client just activated a DM — refresh its presence cache so the
-  // banner/sidebar dim reflect current state rather than whatever stale
-  // value was last broadcast. The whois reply is silent (no server-
-  // buffer dump); just the side effect of updating presence.
+  // Sent when a DM is activated. The whois reply only updates presence; it
+  // is not written to the server buffer.
   if (!msg.networkId) return;
   const nick = typeof msg.nick === 'string' ? msg.nick : '';
   if (!nick) return;
@@ -128,13 +120,13 @@ export function onChanlistSearch(ws: LurkerWebSocket, user: User, msg: WsPayload
 export function onAway(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
   const userId = user.id;
   // `networkId` is the network the command was typed on; `all` is its
-  // -all (true) or -one (false) flag. See resolveAwayScope.
+  // -all (true) or -one (false) flag.
   const scope = resolveAwayScope(
     userId,
     msg.networkId as number | null | undefined,
     typeof msg.all === 'boolean' ? msg.all : undefined,
   );
-  // Empty/whitespace-only message → treat as /back (idiomatic IRC).
+  // An empty or whitespace-only message means /back.
   if (msg.type === 'away' && msg.message != null && typeof msg.message !== 'string') {
     rejectField(ws, msg, 'message');
     return;
@@ -146,11 +138,11 @@ export function onAway(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
 
 export function onSetNetworkCollapsed(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
   const userId = user.id;
-  // Sidebar view state (#1432), synced so a folded network is folded on
-  // every device. The UPDATE is its own ownership check.
+  // Synced so a folded network is folded on every device (#1432). The
+  // UPDATE is its own ownership check.
   const networkId = Number(msg.networkId);
   if (!Number.isInteger(networkId)) return;
-  // A frame without the value says nothing; it must not unfold.
+  // A frame without the value must not unfold.
   if (typeof msg.collapsed !== 'boolean') return;
   const collapsed = msg.collapsed;
   if (!setNetworkCollapsed(networkId, userId, collapsed)) return;
@@ -159,7 +151,6 @@ export function onSetNetworkCollapsed(ws: LurkerWebSocket, user: User, msg: WsPa
 
 export function onSetNetworkHideMuted(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
   const userId = user.id;
-  // Sidebar view state (#1034), synced like the fold above.
   const networkId = Number(msg.networkId);
   if (!Number.isInteger(networkId)) return;
   if (typeof msg.hideMuted !== 'boolean') return;
@@ -168,11 +159,9 @@ export function onSetNetworkHideMuted(ws: LurkerWebSocket, user: User, msg: WsPa
   fanOut(userId, { kind: 'network-hide-muted-changed', networkId, hideMuted });
 }
 
-// The channel modal (#727). Each result rides the send-result ACK with the
-// verb's whole answer as `data`: the list's entries, or how many MODE
-// lines went out. get-mode-list waits for the server, so it answers late.
-// set-topic is the modal's topic Save: unlike a `raw` TOPIC it says when
-// the network is down, rather than dropping the line.
+// The channel modal's verbs (#727). The send-result ACK carries the verb's
+// whole answer as `data`. get-mode-list waits for the server, so it answers
+// late.
 export function onGetModeList(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
   const userId = user.id;
   const [verbName, input] = CHANNEL_MODAL_VERBS[msg.type as keyof typeof CHANNEL_MODAL_VERBS](msg);
@@ -201,9 +190,7 @@ export function onGetModeList(ws: LurkerWebSocket, user: User, msg: WsPayload): 
 
 export function onSetNickNote(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
   const userId = user.id;
-  // Verb owns the 4 KB cap, the empty-string-deletes rule, and the
-  // fanOut to other open tabs. WS handler is now a thin delegator —
-  // identical behavior whether the change came from this tab or MCP.
+  // The verb owns the 4 KB cap, the empty-string-deletes rule and the fan-out.
   try {
     callVerb(
       'set_nick_note',
@@ -221,8 +208,7 @@ export function onSetNickNote(ws: LurkerWebSocket, user: User, msg: WsPayload): 
 
 export function onSetNickMetadata(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
   const userId = user.id;
-  // Metadata set on somebody else (#1449). The verb vets the value and
-  // fans the nick's record out; a refused one changes nothing.
+  // Metadata set on another nick (#1449).
   try {
     callVerb(
       'set_nick_metadata',
@@ -241,9 +227,6 @@ export function onSetNickMetadata(ws: LurkerWebSocket, user: User, msg: WsPayloa
 
 export function onSetRelayBot(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
   const userId = user.id;
-  // Relay-bot mark (#277). Same thin-delegator shape as set-nick-note:
-  // the verb owns validation, the mark/unmark + custom-pattern logic, and
-  // the relay-bot-updated fanOut to every open tab.
   try {
     callVerb(
       'set_relay_bot',
@@ -263,13 +246,12 @@ export function onSetRelayBot(ws: LurkerWebSocket, user: User, msg: WsPayload): 
 
 export function onAddIgnore(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
   const userId = user.id;
-  // null networkId = a global rule (every network); a positive number
-  // scopes it to one. `null` is a valid scope, so distinguish it from a
-  // malformed/missing id rather than the old truthiness check.
+  // A null networkId is a global rule; a positive number scopes it to one
+  // network.
   const networkId = msg.networkId == null ? null : Number(msg.networkId);
   if (networkId !== null && !(networkId > 0)) return;
-  // New clients send a full `rule` object; the quick-ignore modal and
-  // older clients send a bare `mask` string (an ALL-level rule).
+  // The quick-ignore modal and older clients send a bare `mask` string (an
+  // ALL-level rule) instead of a `rule` object.
   const input =
     msg.rule !== undefined
       ? parseIgnoreInput(msg.rule)
@@ -277,9 +259,6 @@ export function onAddIgnore(ws: LurkerWebSocket, user: User, msg: WsPayload): vo
         ? maskToRuleInput(msg.mask)
         : null;
   if (!input) return;
-  // The client parser pre-validates; a server-side rejection (bad regex /
-  // levels) just doesn't add and skips the fan-out. add() invalidates the
-  // compiled cache so the insert path sees the new rule immediately.
   const result = ircManager.addIgnore(userId, networkId, input);
   if (!result.ok) return;
   fanOutIgnoreList(userId, networkId);
@@ -294,9 +273,8 @@ export function onRemoveIgnore(ws: LurkerWebSocket, user: User, msg: WsPayload):
   const id = typeof msg.id === 'number' ? msg.id : undefined;
   const mask = typeof msg.mask === 'string' && msg.mask.trim() ? msg.mask.trim() : undefined;
   if (id === undefined && mask === undefined) return;
-  // Read the rule's shape before it goes: only a whole-buffer mute moves a
-  // DM's highlight count (#1192). A by-mask delete names a sender, which is
-  // never that shape, so it skips the re-serve without a lookup.
+  // Read before the removal. Only a whole-buffer mute moves a DM's highlight
+  // count (#1192), and a by-mask delete never names one.
   const removingMute =
     id !== undefined &&
     (networkId == null
@@ -304,9 +282,8 @@ export function onRemoveIgnore(ws: LurkerWebSocket, user: User, msg: WsPayload):
       : ignoreRulesService.list(userId, networkId)
     ).some((r) => r.id === id && isWholeBufferMuteRule(r));
   ircManager.removeIgnore(userId, networkId, { id, mask });
-  // A by-mask delete on a network scope clears matching globals AND that
-  // network's rules (removeByMask spans both), so refresh both buckets.
-  // by-id, or a global-scoped delete, touches just one.
+  // A by-mask delete on a network also clears matching globals
+  // (removeByMask spans both), so both lists are refreshed.
   if (mask !== undefined && networkId !== null) {
     fanOutIgnoreList(userId, null);
     fanOutIgnoreList(userId, networkId);

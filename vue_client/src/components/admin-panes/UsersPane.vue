@@ -1,11 +1,6 @@
 <!--
   Copyright (c) 2026 Brad Root
   SPDX-License-Identifier: MPL-2.0
-
-  Admin panel → Users. Member management (delete / pause / resume) for the
-  instance. Split out of the old combined settings-panes/UsersPane so the admin
-  panel can give members and invites their own tabs (#299 milestone). Drives the
-  same `admin` Pinia store; the route/sidebar already gate this to admins.
 -->
 
 <template>
@@ -21,29 +16,22 @@
       operator tell your members apart — assigned by you, not chosen by them. It defaults to the
       account name.
     </p>
-    <!-- Nothing on this server answers ident lookups, so the idents would be
-         inert: one line saying how to turn one on, and the rest of the ident
-         surface stays out of the way (most self-hosts never enable it). -->
     <p v-else-if="adminStore.usersLoaded && !config.isNode" class="muted small">
       Networks can't ask this server who its users are — set
       <code>LURKER_IDENTD_ENABLED</code> (or <code>LURKER_OIDENTD_FILE</code>)
       <template v-if="identOnEngine">on the engine</template> to run an ident daemon, and each
       account gets an ident you can assign here.
-      <!-- The engine holds the sockets, so it answers ident; the same variables
-           on this server start nothing while an engine is configured (#1139). -->
+      <!-- The engine holds the sockets, so it answers ident (#1139). -->
       <template v-if="identOnEngine">Setting them on this server does nothing.</template>
     </p>
-    <!-- Asked for, but not working: :113 would not bind, or the oidentd file
-         can't be written. With both modes on, one of them may still answer,
-         so this doesn't claim nothing does (#1139).
-         Operator guidance, so not for a hosted cell's admin, who has no logs. -->
+    <!-- With both modes on, one may still answer, so this doesn't claim nothing does (#1139).
+         Hidden on a hosted cell, whose admin has no logs. -->
     <p v-if="adminStore.ident.status === 'failed' && !config.isNode" class="error inline">
       Ident is set up on {{ identOnEngine ? 'the engine' : 'this server' }} but isn't working, so
       networks may not be able to verify these idents. Its <code>[identd]</code> or
       <code>[oidentd]</code> log line says why.
     </p>
-    <!-- The engine link is down, or the engine is too old to say (#1138). Keep
-         the editor, but don't present it as confirmed. -->
+    <!-- 'unknown': the engine link is down or the engine is too old to report (#1138). -->
     <p
       v-if="canAssignIdents && identOnEngine && adminStore.ident.status === 'unknown'"
       class="muted small"
@@ -94,15 +82,8 @@
           </span>
         </span>
 
-        <!-- Inline ident editor for this row. Empty input = clear the override
-             and go back to deriving it from the account name.
-
-             The placeholder is the DERIVED ident, not the username: the two
-             differ whenever the username isn't ident-legal ("bob smith" →
-             "bobsmith", a 20-char name → 16), so showing the username would
-             both misstate what clearing produces and hand the admin a string
-             that 400s if they retype it. effectiveIdent equals the derived
-             default whenever no override is set — exactly when it's visible. -->
+        <!-- The placeholder is the derived ident, not the username: they differ when the
+             username isn't ident-legal, and retyping the username would 400. -->
         <form
           v-if="canAssignIdents && editingIdentFor === u.id"
           class="ident-edit"
@@ -127,9 +108,6 @@
           </small>
         </form>
 
-        <!-- Inline limits editor: the same fields an invite is created with
-             (RestrictionsFields), so what an account was born with and what it
-             is changed to are edited the same way. -->
         <form
           v-if="editingLimitsFor === u.id"
           class="limits-edit"
@@ -146,9 +124,7 @@
           </small>
         </form>
 
-        <!-- Shown once, under the row it belongs to. Only the hash is stored, so
-             there is no later screen that can show this URL again — an admin who
-             loses it issues another, which kills this one. -->
+        <!-- Only the hash is stored, so this URL cannot be shown again. -->
         <div v-if="freshRecovery && freshRecovery.userId === u.id" class="recovery-fresh">
           <code>{{ freshRecovery.url }}</code>
           <button @click="onCopyRecovery(freshRecovery.url)">
@@ -158,10 +134,8 @@
             Send this to {{ u.username }} over a channel you trust. Single use, expires in 24 hours,
             and shown only now.
           </small>
-          <!-- Said out loud rather than swallowed: the clipboard API is absent
-               outside a secure context, which includes plain-HTTP LAN installs.
-               Elsewhere a failed copy costs a convenience; here it is the only
-               copy of a value nothing can re-fetch. -->
+          <!-- The clipboard API is absent outside a secure context (plain-HTTP LAN installs),
+               and this is the only copy of the URL. -->
           <small v-if="freshRecovery.copyFailed" class="error">
             clipboard unavailable — select and copy the link above manually
           </small>
@@ -245,8 +219,6 @@ import { useAdminStore } from '../../stores/admin.js';
 import { useConfigStore } from '../../stores/config.js';
 import type { AdminUser } from '../../stores/admin.js';
 import { formatRelative } from '../../utils/timestamp.js';
-// Same module the server derives and validates idents with, so the input's cap
-// can't drift from what the route accepts.
 import { MAX_IDENT_LENGTH } from '../../../../shared/ident.js';
 import {
   isUnrestricted,
@@ -258,23 +230,14 @@ import RestrictionsFields from '../RestrictionsFields.vue';
 
 const auth = useAuthStore();
 const adminStore = useAdminStore();
-// Pause/resume and the ident are self-hosted controls only — in node edition the
-// control plane owns account state and derives idents from the hosted account id,
-// so those buttons are hidden (their routes 409 there anyway).
+// Node edition hides pause/resume and ident editing: the control plane owns them (routes 409).
 const config = useConfigStore();
 
 const users = computed(() => adminStore.users);
 
-// Two separate questions, deliberately not collapsed into one flag:
-//   • does anything answer ident lookups? — if not, the idents are inert and the
-//     whole surface (per-row tag included) stays hidden.
-//   • may they be ASSIGNED here? — standalone only; a hosted cell answers with
-//     `lu<accountId>` from the control plane, so the tag is worth showing there
-//     but the editor isn't (its route 409s).
-// Only 'off' hides it. 'unknown' (the server can't see its engine's ident)
-// counts as on: hiding the editor from an operator whose engine does answer is
-// the bug in #1138. 'failed' keeps it too: the operator set ident up, and the
-// idents take effect the moment it answers.
+// Idents are shown whenever anything may answer lookups, but assigned only standalone:
+// a hosted cell derives `lu<accountId>` from the control plane.
+// 'unknown' (engine ident not visible, #1138) and 'failed' still count as shown.
 const identShown = computed(() => adminStore.ident.status !== 'off');
 const identOnEngine = computed(() => adminStore.ident.host === 'engine');
 const canAssignIdents = computed(() => identShown.value && !config.isNode);
@@ -282,11 +245,9 @@ const canAssignIdents = computed(() => identShown.value && !config.isNode);
 const adminError = ref('');
 const adminBusy = ref(false);
 
-// id of the row whose ident is being edited (one at a time), plus its draft.
 const editingIdentFor = ref<number | null>(null);
 const identDraft = ref('');
 
-// Same shape for the limits editor.
 const editingLimitsFor = ref<number | null>(null);
 const limitsDraft = ref<AccountRestrictions>({ ...UNRESTRICTED });
 
@@ -315,9 +276,7 @@ async function onSaveLimits(user: AdminUser) {
   }
 }
 
-// The one recovery link minted this session, if any. Held in the component
-// rather than the store because it is not state — it is a value that exists for
-// exactly as long as this screen is open, and nothing can fetch it back.
+// Not in the store: it lives only while this screen is open and cannot be re-fetched.
 const freshRecovery = ref<{
   userId: number;
   url: string;
@@ -327,8 +286,7 @@ const freshRecovery = ref<{
 
 function onEditIdent(user: AdminUser) {
   adminError.value = '';
-  // Seed with the override only — showing the derived value would make "save"
-  // silently pin an ident that's currently just tracking the account name.
+  // Seed with the override only: saving a derived value would pin it as an override.
   identDraft.value = user.ident || '';
   editingIdentFor.value = editingIdentFor.value === user.id ? null : user.id;
 }
@@ -347,20 +305,13 @@ async function onSaveIdent(user: AdminUser) {
 }
 
 onMounted(() => {
-  // Refetch on every pane activation. The store cache stays correct for THIS
-  // session's own mutations (delete/pause/resume), but an invite accepted
-  // elsewhere — or another admin's change — leaves it stale until a full browser
-  // reload. The admin panel route-swaps panes, so re-mount is the natural place
-  // to re-sync; the request is cheap and keeps the screen honest (#613).
+  // Refetch on every mount: changes made elsewhere leave the store cache stale (#613).
   adminStore.fetchUsers().catch((e: any) => {
     adminError.value = e.message;
   });
 });
 
 async function onIssueRecovery(user: AdminUser) {
-  // Reissuing is destructive to a link that may already be in the member's
-  // hands, so say so — the copy names what breaks rather than asking "are you
-  // sure".
   if (
     user.recoveryExpiresAt &&
     !confirm(`Issue a new recovery link for ${user.username}? The one already sent stops working.`)
@@ -372,12 +323,8 @@ async function onIssueRecovery(user: AdminUser) {
   try {
     const recovery = await adminStore.createRecoveryLink(user.id);
     freshRecovery.value = { userId: user.id, url: recovery.url, copied: false, copyFailed: false };
-    // Speculative: `reportFailure: false` because this copy runs after an
-    // awaited network call, and Safari (and anything else enforcing transient
-    // user activation) revokes activation across that await — writeText rejects
-    // with NotAllowedError even though the clipboard is perfectly available. A
-    // scary "clipboard unavailable" here would be wrong, and the copy button
-    // below, which calls writeText synchronously inside its own click, works.
+    // reportFailure is false: Safari revokes transient user activation across the await,
+    // so writeText rejects with NotAllowedError though the clipboard works.
     await onCopyRecovery(recovery.url, false);
   } catch (e: any) {
     adminError.value = e.message || 'failed to issue recovery link';
@@ -409,8 +356,6 @@ async function onCopyRecovery(url: string, reportFailure = true) {
     freshRecovery.value.copyFailed = false;
   } catch (_) {
     freshRecovery.value.copied = false;
-    // Only a copy the admin actually clicked is worth an error. That one is a
-    // real signal — no activation excuse, and this URL cannot be re-fetched.
     if (reportFailure) freshRecovery.value.copyFailed = true;
   }
 }

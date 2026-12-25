@@ -1,12 +1,6 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-/**
- * Put `insert` in place of the selection [start, end) of `text`, with a space
- * either side where the neighbouring character isn't already whitespace: an
- * uploaded file's URL dropped into a composer mid-sentence. Returns the new
- * text and where the caret goes (just after the insert and its padding).
- */
 export function insertWithPadding(
   text: string,
   start: number,

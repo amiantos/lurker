@@ -1,23 +1,12 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Per-user data import. Reads a zip produced by exportService and replays it
-// into the database under the *importing* user's id. Refuses to import into an
-// account that already has data — keep the flow simple and predictable: fresh
-// accounts only.
+// Per-user data import: replays a zip from exportService into the database
+// under the importing user's id. Fresh accounts only.
 //
-// The archive is read straight from disk (yauzl.open, not fromBuffer) and the
-// potentially-huge messages.ndjson is streamed line-by-line, inserted in
-// batched transactions with a yield to the event loop between batches. That's
-// the fix for lurker#180: the old path buffered the whole zip in memory and
-// inserted every message in ONE synchronous transaction, which froze the event
-// loop (and starved every other user's WebSocket/IRC) on a large restore.
-//
-// We can no longer wrap the entire import in a single transaction (you can't
-// `await` a yield inside better-sqlite3's synchronous transaction), so atomicity
-// is preserved differently: on any failure we wipe the account back to empty
-// (resetImportedData) so the user can retry — same end state the single
-// transaction's rollback used to give.
+// Messages are inserted in batched transactions with a yield between batches,
+// so a large restore does not freeze the event loop (#180). With no single
+// transaction, a failure wipes the account back to empty (resetImportedData).
 
 import yauzl from 'yauzl';
 import type { ZipFile, Entry } from 'yauzl';
@@ -79,31 +68,20 @@ import { migrateSmartFilterToEventMode } from '../db/migrateEventMode.js';
 import ignoreRulesService from './rules/ignoreRulesService.js';
 import type { IgnorePatternKind } from '../db/ignoredMasks.js';
 
-// Messages inserted per transaction before yielding to the event loop. Big
-// enough that per-tx overhead is negligible, small enough that the loop never
-// stalls long enough to drop a heartbeat.
+// Messages per transaction between event-loop yields.
 const MESSAGE_BATCH = 1000;
 
-// What an archive may make this process hold in memory at once. The upload
-// route caps the COMPRESSED archive (500 MB); DEFLATE reaches ~1000:1 on
-// repetitive JSON, so without these a few megabytes inflated to gigabytes in
-// the heap of the one process serving every user. Each bound is on bytes
-// actually read: the zip header's uncompressedSize is the archive's claim, not
-// a measurement. Overridable per call so a test can hit them with a small
-// archive rather than a large one.
+// Memory bounds on an archive. DEFLATE reaches ~1000:1 on repetitive JSON, so
+// the upload route's cap on the compressed archive does not bound the heap.
+// Each bound is on bytes read; the zip header's uncompressedSize is a claim.
 export interface ImportLimits {
-  /** manifest.json: a handful of fields. */
   manifestBytes: number;
-  /** data.json and each <section>.json (bookmarks, reactions): every
-   *  non-message row of the account, read whole. */
+  /** data.json and each <section>.json, read whole. */
   jsonBytes: number;
-  /** One upload thumbnail; the pipeline renders them at 512px. */
   thumbnailBytes: number;
-  /** All thumbnails together — they are held until phase C. */
+  /** All thumbnails together: they are held until phase C. */
   thumbnailsTotalBytes: number;
-  /** One messages.ndjson line: a row is one IRC line plus its columns. */
   ndjsonLineBytes: number;
-  /** Central-directory entries, each a yauzl object held for the import. */
   entries: number;
 }
 
@@ -126,12 +104,10 @@ interface ExportTableDefFull {
   encryptedColumns?: string[];
   rekeyOnImport?: boolean;
   fkRekey?: Record<string, string>;
-  // FK columns that should be set to NULL — rather than causing the whole
-  // row to be dropped — when their referenced id is missing from the map.
+  // FK columns set to NULL, rather than dropping the row, when the referenced
+  // id is unmapped.
   fkRekeyNullable?: string[];
-  // A row the table already holds (by a UNIQUE key) is skipped, not an error —
-  // as the table's live insert treats one — so a duplicate in the archive can't
-  // fail the whole import.
+  // A row that collides on a UNIQUE key is skipped rather than failing the import.
   insertOrIgnore?: boolean;
 }
 
@@ -143,28 +119,22 @@ export class ImportError extends Error {
   }
 }
 
-// Enumerate every entry in the zip up front (reads the central directory only —
-// no entry bodies). yauzl Entry objects stay valid for openReadStream while the
-// ZipFile is open, so we can then read entries in the order WE need (manifest +
-// data before messages), not the order archiver happened to write them.
+// Reads the central directory only. Entries stay valid for openReadStream
+// while the ZipFile is open, so they can be read in any order.
 function openZipEntries(
   zipPath: string,
   maxEntries: number,
 ): Promise<{ zip: ZipFile; entries: Map<string, Entry> }> {
   return new Promise((resolve, reject) => {
-    // autoClose:false — we enumerate ALL entries first (reading past the last
-    // entry), then openReadStream them in our own order. With the default
-    // autoClose the ZipFile would close as soon as enumeration finished and
-    // every later openReadStream would throw "closed". We close it ourselves in
-    // importFromZipFile's finally.
+    // autoClose would close the ZipFile when enumeration ends, and every later
+    // openReadStream would throw. importFromZipFile closes it.
     yauzl.open(zipPath, { lazyEntries: true, autoClose: false }, (err, zip) => {
       if (err || !zip) {
         reject(new ImportError('not_a_zip', 'file is not a valid zip archive'));
         return;
       }
       const entries = new Map<string, Entry>();
-      // Every central-directory record counts, directories included: each is
-      // parsed on the event loop whether or not it is kept.
+      // Directories count too: each record is parsed on the event loop.
       let seen = 0;
       zip.on('error', reject);
       zip.on('entry', (entry: Entry) => {
@@ -197,8 +167,7 @@ function openEntryStream(zip: ZipFile, entry: Entry): Promise<NodeJS.ReadableStr
 
 async function readEntryBuffer(zip: ZipFile, entry: Entry): Promise<Buffer>;
 async function readEntryBuffer(zip: ZipFile, entry: Entry, max: number): Promise<Buffer | null>;
-// With `max`, an entry whose bytes run past it (whatever its header said)
-// answers null, read no further than that.
+// With `max`, an entry whose bytes run past it answers null.
 async function readEntryBuffer(zip: ZipFile, entry: Entry, max?: number): Promise<Buffer | null> {
   const stream = await openEntryStream(zip, entry);
   const chunks: Buffer[] = [];
@@ -214,8 +183,6 @@ async function readEntryBuffer(zip: ZipFile, entry: Entry, max?: number): Promis
   return Buffer.concat(chunks);
 }
 
-// The read every whole-entry consumer makes: past `max` bytes the archive is
-// refused, whatever its headers claimed.
 async function readEntryBounded(
   zip: ZipFile,
   entry: Entry,
@@ -230,9 +197,8 @@ async function readEntryBounded(
 }
 
 // readline buffers a line until its newline arrives, so one newline-less line
-// is the whole entry in memory. This passes bytes through until a line runs
-// past `max`, then ends the stream early and reports the overflow; the caller
-// checks `overflowed()` after the last line and refuses the archive.
+// would be the whole entry in memory. Ends the stream once a line passes `max`;
+// the caller checks `overflowed()` after the last line.
 function boundLineLength(
   input: NodeJS.ReadableStream,
   max: number,
@@ -244,8 +210,7 @@ function boundLineLength(
       let pos = 0;
       let over = false;
       while (pos < chunk.length) {
-        // readline ends a line at \n, \r or \r\n; a bare \r must count here
-        // too, or a CR-separated archive reads as one long line.
+        // readline ends a line at \n, \r or \r\n, so a bare \r counts too.
         const lf = chunk.indexOf(10, pos);
         const cr = chunk.indexOf(13, pos);
         const term = lf === -1 ? cr : cr === -1 ? lf : Math.min(lf, cr);
@@ -270,11 +235,9 @@ function boundLineLength(
       callback(null, chunk);
     },
   });
-  // pipe() installs no error handler on its source. yauzl reports a corrupt
-  // entry (bad DEFLATE bytes, a size that disagrees with the header) as an
-  // 'error' on the entry stream, which readline used to re-emit so the import
-  // failed cleanly; with nothing listening it is an uncaughtException. Hand it
-  // to the Transform so readline still sees it.
+  // pipe() installs no error handler on its source, and yauzl reports a corrupt
+  // entry as an 'error' on the entry stream: unhandled, an uncaughtException.
+  // Forwarded so readline sees it.
   input.on('error', (err) => stream.destroy(err as Error));
   input.pipe(stream);
   return { stream, overflowed: () => overflowed };
@@ -288,10 +251,8 @@ function parseJson<T>(buf: Buffer, code: string, label: string): T {
   }
 }
 
-// "Empty" means the user hasn't set up IRC on this instance yet. We
-// deliberately don't check user_settings because the client auto-syncs
-// system.timezone on every bootstrap, so a fresh account always has at
-// least one row there. Networks is the meaningful signal.
+// Empty means no networks. user_settings is not checked: the client syncs
+// system.timezone on every bootstrap, so a fresh account has a row there.
 export function accountIsEmpty(userId: number): boolean {
   const row = db.prepare('SELECT COUNT(*) AS n FROM networks WHERE user_id = ?').get(userId) as {
     n: number;
@@ -299,8 +260,7 @@ export function accountIsEmpty(userId: number): boolean {
   return row.n === 0;
 }
 
-// Build a positional INSERT for the columns we actually have. Always skips an
-// autoincrement PK so the target DB assigns a fresh id.
+// Skips an autoincrement PK so the target DB assigns a fresh id.
 function buildInsertStatement(
   table: string,
   def: ExportTableDefFull,
@@ -342,14 +302,9 @@ function rekeyRow(
   return out;
 }
 
-// What a column takes when an archive predates it: the table's own default,
-// read once per table from the schema. An older archive lacks every column
-// added since it was written (trusted_certificates, position, proxy_enabled,
-// flood_protection, …), and binding NULL for a NOT NULL one refused the row
-// and so the whole restore. Only literal defaults are honoured — a number or a
-// quoted string, which is what the ensureColumn migrations declare; an
-// expression (created_at's strftime) is left to NULL as before, and every
-// archive carries that column anyway.
+// What a column takes when an archive predates it: the table's own default.
+// Binding NULL for a NOT NULL column would refuse the row and the whole restore.
+// Only literal defaults (a number or a quoted string) are honoured.
 const tableDefaults = new Map<string, Map<string, unknown>>();
 function columnDefaults(table: string): Map<string, unknown> {
   let defaults = tableDefaults.get(table);
@@ -379,8 +334,8 @@ function dependsOnMessages(def: ExportTableDefFull): boolean {
   return !!(def.fkRekey && Object.values(def.fkRekey).includes('messages'));
 }
 
-// The buffer_id-keyed view-state tables (schema 18). Only these get the
-// v1-archive name→id derivation below.
+// The buffer_id-keyed view-state tables (schema 18), which get the v1-archive
+// name→id derivation.
 const SATELLITE_BUFFER_TABLES = new Set([
   'buffer_reads',
   'input_history',
@@ -390,9 +345,8 @@ const SATELLITE_BUFFER_TABLES = new Set([
   'user_drafts',
 ]);
 
-/** Resolve an archive row's (networkId, target) — already mapped to THIS
- *  install's network id — to a buffer id. Sentinel targets mint/attach to
- *  this install's own consoles. */
+/** Resolves an archive row's (networkId, target) to a buffer id; networkId is
+ *  already this install's. Sentinel targets attach to this install's consoles. */
 function resolveArchiveBufferId(
   userId: number,
   networkId: number | null,
@@ -407,7 +361,6 @@ function resolveArchiveBufferId(
   return resolveBuffer(userId, networkId, target)?.id;
 }
 
-// Insert all rows of one data.json table, building its id map for FK rekeying.
 // Caller runs this inside a transaction.
 function insertTable(
   table: string,
@@ -420,9 +373,8 @@ function insertTable(
   const rows = data[table] || [];
   const { stmt, cols } = buildInsertStatement(table, def);
 
-  // Settings keys the archive holds under their current name. A row under a
-  // key's old name is dropped where the archive has both (an older server can
-  // end up with both), not re-keyed onto the same (user, key) twice.
+  // Settings keys the archive holds under their current name. Where it also
+  // holds a key's old name, that row is dropped.
   const currentKeys =
     table === 'user_settings'
       ? new Set(
@@ -436,44 +388,27 @@ function insertTable(
   for (const original of rows) {
     const row = rekeyRow(original, def, idMaps, targetUserId);
 
-    // A column the archive predates takes the table's default (a pre-toggle
-    // archive imports with trusted_certificates on, flood protection on).
     for (const [col, value] of columnDefaults(table)) {
       if (row[col] === undefined) row[col] = value;
     }
 
-    // target_folded is derived state (the registry's one folded lookup key);
-    // recompute rather than trusting the archive so a hand-edited or corrupted
-    // file can't plant a row the folded lookups will never find. Folded
-    // per-network (#707): network_id is already rekeyed and networks import
-    // before buffers, so the just-imported casemapping governs — a legacy
-    // toLowerCase here would write folds the message import's own resolver
-    // then misses, minting duplicate buffers mid-restore (and colliding
-    // outright on ascii-network case-twins), while the healing refold never
-    // runs because the imported mapping makes the next connect a no-op.
+    // target_folded is derived state, recomputed so an edited archive cannot plant
+    // a row the folded lookups never find. Folded per network (#707): networks
+    // import first, and a plain toLowerCase would mint duplicate buffers mid-restore.
     if (table === 'buffers') {
       row.target_folded = foldTargetFor(
         (row.network_id as number | null) ?? null,
         String(row.target ?? ''),
       );
-      // Sentinel rows (:system:, :server:<id>) are install-local: the target
-      // account already owns its :system: row (minted at account creation —
-      // inserting the archive's copy violates idx_buffers_key), and an
-      // archived ':server:<oldNetId>' target embeds the SOURCE install's
-      // network id, which nothing on this install will ever ask for. The
-      // target install mints its own sentinels on first use.
+      // Sentinel rows (:system:, :server:<id>) are install-local: the account
+      // already owns its :system: row (a second violates idx_buffers_key), and
+      // ':server:<id>' embeds the source install's network id.
       if (String(row.target ?? '').startsWith(':')) continue;
     }
 
-    // v1-archive fallback for the buffer_id-keyed view-state tables: pre-v2
-    // rows carry (network_id, target) instead of buffer_id. Derive it against
-    // the already-imported registry (Phase A puts `buffers` before all of
-    // these) — the old network id maps through idMaps.networks explicitly,
-    // since most of these tables no longer declare network_id as a column.
-    // ':'-prefixed targets route to this install's own sentinels, which is
-    // strictly better than v1-era behavior: an archived server-console read
-    // pointer used to strand under ':server:<oldNetId>'; now it lands on the
-    // network's real console. Unresolvable rows drop, same as any unmapped FK.
+    // v1 archives carry (network_id, target) instead of buffer_id. Derived from
+    // the already-imported buffers; the old network id maps through idMaps.networks
+    // because most of these tables have no network_id column.
     if (SATELLITE_BUFFER_TABLES.has(table) && row.buffer_id === undefined) {
       const target = typeof original.target === 'string' ? original.target : '';
       const oldNet = original.network_id;
@@ -485,18 +420,15 @@ function insertTable(
       if (table === 'pinned_buffers' && row.network_id == null) row.network_id = mappedNet;
     }
 
-    // Export carries at-rest secrets (network passwords, +k channel keys) as
-    // plaintext; re-encrypt them when importing onto a keyed (hosted) cell.
-    // No-op without a key. Which columns is declared per-table via
-    // `encryptedColumns` in exportSchema.ts.
+    // The export carries at-rest secrets as plaintext; re-encrypted on a keyed
+    // (hosted) cell. No-op without a key.
     if (def.encryptedColumns) {
       for (const col of def.encryptedColumns) {
         if (typeof row[col] === 'string') row[col] = encryptSecret(row[col] as string);
       }
     }
 
-    // If any required FK ended up undefined (referenced row wasn't in the
-    // export), drop the row.
+    // A required FK left undefined means its row was not in the export.
     let drop = false;
     if (def.fkRekey) {
       for (const col of Object.keys(def.fkRekey)) {
@@ -508,28 +440,23 @@ function insertTable(
     }
     if (drop) continue;
 
-    // `uploads.uploader_id` is an uploader_config row id that lives inside a
-    // user_settings VALUE, so the column-based FK-rekey machinery above can't see
-    // it — this is the one id in the archive that has to be rewritten by hand
-    // (#514). Unmapped means it pointed at an INSTANCE uploader (never exported),
-    // so drop the setting entirely and let the user land on the target instance's
-    // default rather than on a dangling id.
+    // uploads.uploader_id is an uploader_config row id inside a settings value,
+    // so the column FK rekey cannot see it (#514). Unmapped means an instance
+    // uploader, which is never exported: the setting drops.
     if (table === 'user_settings' && row.key === 'uploads.uploader_id') {
       let oldId: unknown;
       try {
         oldId = JSON.parse(String(row.value));
       } catch {
-        continue; // malformed archive value — drop the setting, fall back to default
+        continue;
       }
       const mapped = idMaps.uploader_config?.get(oldId);
       if (mapped === undefined) continue;
       row.value = JSON.stringify(mapped);
     }
 
-    // Same in-VALUE rewrite for the theme pointers: their value is a user_themes
-    // row id as a decimal STRING (or a built-in id, which travels as-is). A
-    // pointer whose theme didn't survive the trip drops and falls back to its
-    // registry default — the resolver treats that as the built-in Dark theme.
+    // Theme pointers: the value is a user_themes row id as a decimal string, or a
+    // built-in id, which travels as-is. An unmapped pointer drops to the default.
     if (
       table === 'user_settings' &&
       typeof row.key === 'string' &&
@@ -543,9 +470,8 @@ function insertTable(
       }
       if (typeof oldId !== 'string') continue;
       if (!isBuiltinThemeId(oldId)) {
-        // Only a canonical decimal string is a pointer. '012' or '2e0' never
-        // resolved on any client (exact-string byId), so rewriting them through
-        // Number() would turn a dead value into a live pointer.
+        // Only a canonical decimal string is a pointer: '012' or '2e0' never resolved
+        // on any client, and Number() would turn a dead value into a live pointer.
         const n = Number(oldId);
         if (!Number.isInteger(n) || String(n) !== oldId) continue;
         const mapped = idMaps.user_themes?.get(n);
@@ -554,10 +480,9 @@ function insertTable(
       }
     }
 
-    // An archive from before the layouts were renamed (schema v28) lands as
-    // that migration would have left the install it came from: a setting under
-    // the key it has now, and the layout itself under its new name, or dropped
-    // to the default where the old choice is gone.
+    // An archive from before the layout rename (schema v28): the setting moves to
+    // its current key and the layout to its new name, or drops where the old
+    // choice is gone.
     if (table === 'user_settings' && typeof row.key === 'string') {
       const now = currentSettingKey(row.key);
       if (now !== row.key && currentKeys?.has(now)) continue;
@@ -575,9 +500,8 @@ function insertTable(
       }
     }
 
-    // The avatar-set pointer (#607): same shape as the theme pointers, with
-    // the built-in ids ('ealain', 'plain', 'initial') travelling as-is, and
-    // one from before Initial and Plain were a set each moved to its set.
+    // The avatar-set pointer (#607): same shape as the theme pointers. An id from
+    // before Initial and Plain were sets maps to its set.
     if (
       table === 'user_settings' &&
       typeof row.key === 'string' &&
@@ -601,13 +525,9 @@ function insertTable(
       }
     }
 
-    // Saved themes route through the service (same reasoning as ignored_masks
-    // below): a crafted/edited archive must not plant what POST /api/themes
-    // would 400 — non-themed keys, type-invalid values, reserved/over-long
-    // names, rows past the cap, or case-twin names that would abort the whole
-    // import on the NOCASE UNIQUE constraint. An invalid theme drops alone;
-    // its pointer rewrite above then misses and the pointer falls back to the
-    // built-in Dark theme.
+    // Saved themes go through the service so an edited archive cannot plant what
+    // POST /api/themes would reject, or abort the import on the NOCASE UNIQUE name.
+    // An invalid theme drops alone and its pointer falls back to the default.
     if (table === 'user_themes') {
       let values: unknown;
       try {
@@ -615,16 +535,13 @@ function insertTable(
       } catch {
         continue;
       }
-      // Under the keys the settings have now: the service drops a key it does
-      // not know, and an older archive's density values would go with it.
+      // Renamed first: the service drops a key it does not know.
       if (values && typeof values === 'object' && !Array.isArray(values)) {
         values = withCurrentSettingKeys(values as Record<string, unknown>);
       }
-      // An archive from before schema v30 holds font size, weight and smoothing
-      // inside its themes, and the service lets those go. Kept here first, by
-      // the theme's id IN THE ARCHIVE, for the lift after the settings are in:
-      // a theme that held nothing else does not survive the service at all,
-      // and its font values are still the user's.
+      // A pre-v30 archive holds font size, weight and smoothing inside its themes,
+      // and the service drops those. Kept by the theme's archive id for the lift
+      // after the settings are in; a theme holding nothing else does not survive.
       if (
         values &&
         typeof values === 'object' &&
@@ -641,12 +558,9 @@ function insertTable(
       continue;
     }
 
-    // Route ignore rules through the service rather than a raw INSERT, so a
-    // crafted/legacy archive can't plant an unvalidated regex (ReDoS surface), a
-    // non-ISO expires_at that never lapses and never sweeps, or a duplicate —
-    // the service runs the same validation/normalization/dedupe as live /ignore.
-    // Pre-overhaul archives carry only mask/created_at; the defaults below
-    // reproduce the migration's "ALL-level substring rule".
+    // Ignore rules go through the service so an archive cannot plant an
+    // unvalidated regex (ReDoS), a non-ISO expires_at that never lapses, or a
+    // duplicate. Rows carrying only mask/created_at become ALL-level substring rules.
     if (table === 'ignored_masks') {
       const csv = (v: unknown): string[] | null =>
         typeof v === 'string' && v ? v.split(',').filter(Boolean) : null;
@@ -663,9 +577,8 @@ function insertTable(
       continue;
     }
 
-    // nick_folded is derived state, folded as the live insert folds it
-    // (db/reactions.ts addReaction) — recomputed rather than trusted, or an edited
-    // archive could plant a reaction its sender's unreact never matches.
+    // nick_folded is derived state, folded as db/reactions.ts addReaction folds
+    // it; an edited archive could otherwise plant a reaction unreact never matches.
     if (table === 'message_reactions') {
       row.nick_folded = String(row.nick ?? '').toLowerCase();
     }
@@ -682,24 +595,17 @@ function insertTable(
   counts[table] = inserted;
 }
 
-// Legacy-archive conversion: build buffers-registry rows for an export that
-// predates the registry (no `buffers` table; existence derived from messages,
-// autojoin/key in `channels`, hide flags in `closed_buffers`). Mirrors the
-// schema-16 backfill: message targets → open rows; channels rows → autojoin/key
-// carriers ('closed' + NULL closed_at when history-less, i.e. never surfaced);
-// closed_buffers → closed (flag wins, archive closed_at preserved). Folding
-// dedupe happens inside importBufferRow's folded conflict handling; canonical
-// casing = first-seen (listBufferTargets is target ASC), which is deterministic
-// — the operator fold tool can re-canonicalize a pre-v9 archive's forks.
+// Builds buffers-registry rows for an archive that predates the registry,
+// mirroring the schema-16 backfill. Canonical casing is first-seen
+// (listBufferTargets is target ASC).
 function convertLegacyBuffers(
   data: Record<string, Record<string, unknown>[]>,
   idMaps: Record<string, Map<unknown, unknown>>,
   counts: Record<string, number>,
   targetUserId: number,
 ): void {
-  // Legacy is detected by the presence of the legacy TABLES, not by
-  // data.buffers being empty — a modern archive from a user with zero buffer
-  // rows must not have registry rows synthesized from its message history.
+  // Detected by the legacy tables, not an empty data.buffers: a modern archive
+  // with zero buffer rows must not get rows synthesized from its messages.
   if (!('channels' in data) && !('closed_buffers' in data)) return;
   const legacyChannels = data.channels || [];
   const legacyClosed = data.closed_buffers || [];
@@ -707,12 +613,8 @@ function convertLegacyBuffers(
   if (!networkMap || (!legacyChannels.length && !legacyClosed.length && !networkMap.size)) return;
 
   let converted = 0;
-  // A: every imported message target becomes an open row. The message stream
-  // already minted these rows (insertMessage's defensive mint materializes
-  // unknown targets CLOSED so it can never conjure a surfaced buffer), and
-  // importRow's conflict policy deliberately never flips closed→open — so the
-  // "message targets are open" rule is applied with an explicit reopen. The
-  // closed_buffers pass below still wins last, exactly as before.
+  // The message stream minted these rows closed, and the import conflict
+  // policy never flips closed to open, so reopen explicitly.
   for (const newNetworkId of networkMap.values()) {
     for (const target of listBufferTargets(newNetworkId as number)) {
       if (target.startsWith(':')) continue; // sentinel rows keep their own state
@@ -726,7 +628,7 @@ function convertLegacyBuffers(
       converted += 1;
     }
   }
-  // B: channels rows carry autojoin + key; history decides surfaced-ness.
+  // A history-less channel is closed with NULL closed_at: never surfaced.
   for (const ch of legacyChannels) {
     const networkId = networkMap.get(ch.network_id);
     if (networkId === undefined || typeof ch.name !== 'string' || !ch.name) continue;
@@ -741,7 +643,7 @@ function convertLegacyBuffers(
     });
     converted += 1;
   }
-  // C: closed flags win last.
+  // Last, so closed flags win.
   for (const cb of legacyClosed) {
     const networkId = networkMap.get(cb.network_id);
     if (networkId === undefined || typeof cb.target !== 'string' || !cb.target) continue;
@@ -757,10 +659,7 @@ function convertLegacyBuffers(
   if (converted > 0) counts.buffers = (counts.buffers ?? 0) + converted;
 }
 
-// Stream messages.ndjson line-by-line and insert in batched transactions,
-// yielding to the event loop between batches so a large restore never stalls
-// the loop. Returns the number of rows inserted. Throws ImportError on a
-// malformed line (the caller wipes + retries).
+// Yields between batches so a large restore does not stall the event loop.
 async function streamMessagesInBatches(
   zip: ZipFile,
   entry: Entry,
@@ -769,13 +668,9 @@ async function streamMessagesInBatches(
   maxLineBytes: number,
 ): Promise<number> {
   const def = EXPORT_TABLES.messages as ExportTableDefFull;
-  // buffer_id is not an archive column (archives carry names; ids are
-  // install-local), but the live table's invariant is "never NULL" — an
-  // imported row with a NULL buffer_id would be invisible to every id-keyed
-  // read. Stamped per row below, resolved against the already-imported
-  // buffers rows (IMPORT_ORDER puts `buffers` in Phase A, before messages);
-  // anything a legacy archive fails to resolve gets the same defensive
-  // closed-mint the insert path uses.
+  // buffer_id is not an archive column (ids are install-local) but must never
+  // be NULL: a row without one is invisible to every id-keyed read. Resolved
+  // against the buffers rows Phase A imported.
   const defWithBufferId = { ...def, columns: [...def.columns, 'buffer_id'] };
   const { stmt, cols } = buildInsertStatement('messages', defWithBufferId);
   const messagesMap = idMaps.messages;
@@ -791,21 +686,15 @@ async function streamMessagesInBatches(
         throw new ImportError('bad_messages', 'messages.ndjson contains a non-JSON line');
       }
       const row = rekeyRow(original, def, idMaps, targetUserId);
-      // network_id is required; if it didn't map, drop the row.
+      // Unmapped network: drop the row.
       if (row.network_id === undefined) continue;
-      // matched_rule_id is nullable; fall back to null if its rule wasn't exported.
+      // Null when its rule was not exported.
       if (row.matched_rule_id === undefined) row.matched_rule_id = null;
-      // from_ignored was added later; older archives omit it and the column is
-      // NOT NULL, so a missing key would fail the insert.
+      // The columns below are NOT NULL and absent from older archives.
       if (row.from_ignored === undefined) row.from_ignored = 0;
-      // mirrored (#439) was added later too — same NOT NULL fallback so a
-      // pre-#439 archive (no `mirrored` key) doesn't fail the insert.
       if (row.mirrored === undefined) row.mirrored = 0;
-      // notable (#470) was added later — pre-#470 archives omit it and the column
-      // is NOT NULL. Default to 1 (notable), matching the column default: old
-      // history predates the server-buffer notability model, so it all counts.
+      // 1 matches the column default: old history all counts as notable (#470).
       if (row.notable === undefined) row.notable = 1;
-      // reply_to_self (#993) is NOT NULL too; a pre-reply archive has no replies.
       if (row.reply_to_self === undefined) row.reply_to_self = 0;
       row.buffer_id = resolveOrMintForInsert(row.network_id as number, String(row.target ?? ''));
       const result = insertOne(stmt, cols, row);
@@ -835,21 +724,12 @@ async function streamMessagesInBatches(
   return inserted;
 }
 
-// Roll a partial import back to an empty account so the user can retry.
-// Deleting the user's networks cascades every network-scoped table
-// (channels/messages/buffer_reads/pinned_buffers/drafts/ignores/notes/
-// input_history/highlight_rule_networks, and user_bookmarks via messages); the
-// remaining tables are user-scoped roots that only cascade on user deletion, so
-// we clear them explicitly. Must cover every importable user-scoped root in
-// EXPORT_TABLES.
+// Rolls a partial import back to an empty account for a retry. Deleting
+// networks cascades the network-scoped tables; the rest are cleared here.
+// Must cover every importable user-scoped root in EXPORT_TABLES.
 function resetImportedData(userId: number): void {
-  // The buffers import folds through the casemapping cache mid-transaction,
-  // and the rollback that lands us here reverts sqlite_sequence — so the
-  // rolled-back network ids (cached with the rolled-back mappings) are
-  // exactly the ids the next createNetwork or retried import will mint.
-  // A stale hit there folds new rows under a dead network's rule AND makes
-  // the healing refold's stored===declared compare read the lie. Clear it
-  // all; the cache is lazy and refills on first use.
+  // The rollback reverts sqlite_sequence, so the next network reuses ids
+  // still cached with the rolled-back casemappings.
   invalidateCasemappingCache();
   const wipe = db.transaction(() => {
     db.prepare('DELETE FROM networks WHERE user_id = ?').run(userId);
@@ -857,22 +737,18 @@ function resetImportedData(userId: number): void {
     db.prepare('DELETE FROM user_aliases WHERE user_id = ?').run(userId);
     db.prepare('DELETE FROM user_settings WHERE user_id = ?').run(userId);
     db.prepare('DELETE FROM user_themes WHERE user_id = ?').run(userId);
-    // Categories outlive their buffers (an empty one is kept), and their
-    // names are unique: one left here would fail the retry's insert.
+    // Categories outlive their buffers and their names are unique: one left
+    // here fails the retry's insert.
     db.prepare('DELETE FROM buffer_categories WHERE user_id = ?').run(userId);
     db.prepare('DELETE FROM sidebar_sections WHERE user_id = ?').run(userId);
     db.prepare('DELETE FROM avatar_sets WHERE user_id = ?').run(userId);
     db.prepare('DELETE FROM upload_history WHERE user_id = ?').run(userId);
     db.prepare('DELETE FROM network_away_state WHERE user_id = ?').run(userId);
-    // Network-scoped buffers cascade with networks above, but an app-scoped row
-    // (network_id NULL — the reserved system/server kinds) only cascades on
-    // user delete; without this a failed-then-retried import of an archive
-    // carrying one would hit the idx_buffers_key UNIQUE constraint on retry.
+    // App-scoped rows (network_id NULL) do not cascade with networks and would
+    // hit the idx_buffers_key UNIQUE constraint on retry.
     db.prepare('DELETE FROM buffers WHERE user_id = ?').run(userId);
-    // Same class of problem as contacts: uploader_config only cascades on user
-    // delete, so without this a failed-then-retried import would leave the user
-    // with two copies of every personal uploader. Scoped to 'user' — the
-    // instance's own rows are not this user's to wipe.
+    // Does not cascade with networks. Scoped to 'user': the instance's rows are
+    // not this user's to wipe.
     db.prepare("DELETE FROM uploader_config WHERE scope = 'user' AND owner_user_id = ?").run(
       userId,
     );
@@ -893,11 +769,11 @@ export async function importFromZipFile(
 ): Promise<ImportResult> {
   // Reads the central directory only, bounded by limits.entries.
   const { zip, entries } = await openZipEntries(zipPath, limits.entries);
-  // Pauses the retention sweeper for the duration — see importInProgress.
+  // Pauses the retention sweeper for the duration.
   beginImport();
   try {
-    // ---- empty-account guard — before any entry BODY is read, so an account
-    // the import would refuse anyway can't make it inflate the archive. ----
+    // Before any entry body is read, so an account the import would refuse
+    // cannot make it inflate the archive.
     if (!accountIsEmpty(targetUserId)) {
       throw new ImportError(
         'account_not_empty',
@@ -905,7 +781,6 @@ export async function importFromZipFile(
       );
     }
 
-    // ---- manifest ----
     const manifestEntry = entries.get('manifest.json');
     if (!manifestEntry) {
       throw new ImportError('missing_manifest', 'archive does not contain manifest.json');
@@ -925,7 +800,6 @@ export async function importFromZipFile(
       );
     }
 
-    // ---- data.json ----
     const dataEntry = entries.get('data.json');
     if (!dataEntry) {
       throw new ImportError('missing_data', 'archive does not contain data.json');
@@ -936,12 +810,8 @@ export async function importFromZipFile(
       'data.json',
     );
 
-    // ---- <section>.json: bookmarks, reactions (#992) — optional, small ----
-    // Each is its table's rows, inserted in Phase C like any other table (the
-    // generic path rekeys through the messages map and drops a row whose line
-    // didn't make the trip). A history-less archive, or one from before a file
-    // existed, simply has none. data.json never carries these tables, so this
-    // doesn't overwrite anything.
+    // Optional per-section files: bookmarks, reactions (#992). data.json never
+    // carries these tables.
     for (const [table, def] of historyFileTables()) {
       const name = `${def.section}.json`;
       const entry = entries.get(name);
@@ -953,14 +823,9 @@ export async function importFromZipFile(
       );
     }
 
-    // ---- thumbnails — read up front so phase C can apply them inside a
-    // synchronous transaction. Accepts .webp (since #560) and .jpg (everything
-    // exported before it, which must keep importing). The extension only locates
-    // the entry; the bytes go into the BLOB as-is and the serving route sniffs
-    // their type, so a mismatch here can't corrupt anything. ----
-    // A thumbnail is a preview, so one past its bound is skipped rather than
-    // failing the import, and one that would overrun the total budget is
-    // skipped while a smaller one after it may still fit.
+    // Read up front: Phase C applies them in a synchronous transaction. .jpg is
+    // the pre-#560 format; the extension only locates the entry. An oversize or
+    // over-budget thumbnail is skipped, not fatal.
     const thumbs = new Map<number, Buffer>();
     let thumbBytes = 0;
     for (const [name, entry] of entries) {
@@ -973,14 +838,9 @@ export async function importFromZipFile(
       thumbBytes += buf.length;
       thumbs.set(parseInt(m[1], 10), buf);
     }
-    // ---- avatar set tiles (#607), by the archive's set id. They go back
-    // through the service with the rows, which re-judges every image the way
-    // an upload is judged, so a crafted archive can't plant what POST
-    // /api/avatar-sets would refuse. ----
-    // Bounded like an upload: only sets the archive's data.json names, at
-    // most the tile limit per set, each entry no larger than one image, and
-    // the whole lot no more than one upload may unpack to. A crafted
-    // archive's oversize entries are left in the zip unread.
+    // Avatar set tiles (#607) go back through the service, which re-judges
+    // every image like an upload. Bounded like one too: only sets data.json
+    // names, the tile limit per set, one image per entry, one upload in total.
     const avatarTiles = new Map<number, Array<{ name: string; data: Buffer }>>();
     const archivedSets = new Set(
       ((data.avatar_sets ?? []) as Array<Record<string, unknown>>)
@@ -1010,12 +870,9 @@ export async function importFromZipFile(
 
     const avatarSetIds = new Map<unknown, unknown>();
     try {
-      // ---- avatar sets (#607): through the service, ahead of Phase A, since
-      // the image normaliser is async and Phase A is one synchronous
-      // transaction. An invalid set drops alone; the pointer rewrite in Phase
-      // A then misses and falls back to the bundled set. The wipe runs first,
-      // so a retried import can't collide on the NOCASE UNIQUE name. Inside
-      // the try: a failure after the first set is rolled back with the rest.
+      // Avatar sets (#607) go in ahead of Phase A: the image normaliser is async
+      // and Phase A is one synchronous transaction. Inside the try so a failure
+      // rolls them back too. The wipe keeps a retry off the NOCASE UNIQUE name.
       db.prepare('DELETE FROM avatar_sets WHERE user_id = ?').run(targetUserId);
       for (const row of (data.avatar_sets ?? []) as Array<Record<string, unknown>>) {
         if (!row || typeof row !== 'object') continue;
@@ -1023,9 +880,8 @@ export async function importFromZipFile(
         if (!Number.isInteger(oldId)) continue;
         const tiles = avatarTiles.get(oldId) ?? [];
         let result = await avatarSetsService.createFromImages(targetUserId, row.name, tiles);
-        // An upload could be named Plain or Initial until those became the
-        // bundled sets' own names. It comes back under a name that says so
-        // rather than not at all.
+        // Plain and Initial are the bundled sets' names; an upload carrying one
+        // is renamed.
         if (
           !result.ok &&
           typeof row.name === 'string' &&
@@ -1040,22 +896,16 @@ export async function importFromZipFile(
         if (result.ok) avatarSetIds.set(row.id, result.set.id);
       }
 
-      // ---- Phase A: data.json tables that don't depend on messages (one tx). ----
+      // Phase A: data.json tables that do not depend on messages.
       db.transaction(() => {
-        // Fresh accounts usually have an auto-synced system.timezone row; wipe
-        // before insert — import replaces, doesn't merge. Same for saved
-        // themes: accountIsEmpty only checks networks, so a zero-network
-        // account can still hold themes whose names would collide with the
-        // archive's on the NOCASE UNIQUE constraint (or silently merge).
+        // Import replaces, it does not merge. accountIsEmpty only checks
+        // networks, so the account can still hold settings (an auto-synced
+        // system.timezone), themes, aliases and categories with unique names.
         db.prepare('DELETE FROM user_settings WHERE user_id = ?').run(targetUserId);
         db.prepare('DELETE FROM user_themes WHERE user_id = ?').run(targetUserId);
-        // And aliases (#276), for the same reason: a name in both would fail
-        // the primary key, and one in neither would merge.
         db.prepare('DELETE FROM user_aliases WHERE user_id = ?').run(targetUserId);
-        // And custom categories (#1531): their names are unique too.
         db.prepare('DELETE FROM buffer_categories WHERE user_id = ?').run(targetUserId);
         db.prepare('DELETE FROM sidebar_sections WHERE user_id = ?').run(targetUserId);
-        // avatar_sets were wiped and re-ingested just above, outside this tx.
         for (const table of IMPORT_ORDER) {
           const def = EXPORT_TABLES[table as keyof typeof EXPORT_TABLES] as
             | ExportTableDefFull
@@ -1064,20 +914,16 @@ export async function importFromZipFile(
           if (def.section && def.section !== 'data') continue;
           if (dependsOnMessages(def)) continue;
           if (table === 'avatar_sets') {
-            // Ingested before the transaction (the normaliser is async); the
-            // sets are already in, so only the id map is needed here.
+            // Already ingested above; only the id map is needed here.
             idMaps.avatar_sets = avatarSetIds;
             counts.avatar_sets = avatarSetIds.size;
             continue;
           }
           insertTable(table, data, idMaps, counts, targetUserId);
         }
-        // What the v30 migration does for an installed database, for an
-        // archive made before it: the active theme's font size, weight and
-        // smoothing become the user's own settings. After the loop, so the
-        // archive's own settings (which win) are in. Which theme was active is
-        // read from the ARCHIVE's settings, by its ids: a theme that did not
-        // survive the trip has no new id and its pointer was dropped.
+        // The v30 migration for an older archive: the active theme's font values
+        // become the user's settings. After the loop, so the archive's own settings
+        // win. The active theme is read from the archive's settings, by its ids.
         const fonts = idMaps.user_theme_fonts as Map<unknown, Record<string, unknown>> | undefined;
         if (fonts?.size) {
           const archived = new Map<string, unknown>();
@@ -1095,7 +941,7 @@ export async function importFromZipFile(
         }
       })();
 
-      // ---- Phase B: messages.ndjson (batched, yielding). ----
+      // Phase B: messages.ndjson.
       idMaps.messages = new Map();
       const messagesEntry = entries.get('messages.ndjson');
       counts.messages = messagesEntry
@@ -1108,8 +954,7 @@ export async function importFromZipFile(
           )
         : 0;
 
-      // ---- Phase C: the tables that hang off messages — bookmarks, reactions,
-      // buffer_reads — then thumbnails (one tx). ----
+      // Phase C: the tables that hang off messages, then thumbnails.
       db.transaction(() => {
         for (const table of IMPORT_ORDER) {
           const def = EXPORT_TABLES[table as keyof typeof EXPORT_TABLES] as
@@ -1131,23 +976,14 @@ export async function importFromZipFile(
           }
         }
 
-        // Legacy archives (pre-buffers-registry) carry channels + closed_buffers
-        // instead of a buffers table; synthesize the registry the same way the
-        // schema-16 migration backfills a live DB. Runs after the messages
-        // stream because buffer existence in those archives IS the message
-        // history. Modern archives skip this (their buffers table imported in
-        // Phase A).
+        // A legacy archive's buffer existence is its message history, so this
+        // runs after the message stream.
         convertLegacyBuffers(data, idMaps, counts, targetUserId);
 
-        // An archive taken before #666 carries a live `chat.smart_filter` row,
-        // which the boot migration has already retired everywhere else — so
-        // importing one reintroduces a key nothing reads, and the user's smart
-        // filtering silently reverts to "show everything" until the next restart
-        // happens to re-run it. Idempotent and self-terminating, so calling it
-        // here just converts whatever this import brought in.
+        // A pre-#666 archive carries a chat.smart_filter row the boot migration
+        // has already retired everywhere else. Idempotent.
         migrateSmartFilterToEventMode(db);
-        // Likewise `chat.threads`, from an archive taken before reply threads
-        // were removed (2.9.0): a row nothing reads, carried into every export.
+        // chat.threads from a pre-2.9.0 archive is a row nothing reads.
         db.prepare(`DELETE FROM user_settings WHERE user_id = ? AND key = 'chat.threads'`).run(
           targetUserId,
         );
@@ -1158,20 +994,14 @@ export async function importFromZipFile(
       throw new ImportError('insert_failed', `import failed: ${(err as Error).message}`);
     }
 
-    // The message stream above bypasses insertMessage, so nothing marked the
-    // imported buffers for the retention sweeper — without this, an over-cap
-    // archive sits unexamined until the next restart or a live line lands in
-    // each buffer. The noise-clock cursor needs the matching treatment:
-    // imported noise can be older than the account's low-water mark, and the
-    // insert-side rewind never saw it — forget the cursor so the next pass
-    // walks from the beginning.
+    // The message stream bypasses insertMessage, so nothing marked the imported
+    // buffers for the retention sweeper. Imported noise can be older than the
+    // noise-clock cursor, so forget it.
     seedAllBuffersDirty();
     clearNoiseCursorForUser(targetUserId);
-    // Imported buffer_retention rows arrive through the generic table copy,
-    // which enforces no value constraints — clamp them into the registry
-    // knob's validity hole (0 or >= minNonzero, <= max) by DROPPING invalid
-    // rows back to "inherit" rather than letting a crafted archive plant a
-    // 1-line cap the UI could never have written.
+    // The generic table copy enforces no value constraints: caps outside the
+    // option's range (0, or minNonzero..max) drop back to inherit, so a crafted
+    // archive cannot plant one the UI could not write.
     {
       const opt = getOption('data.retention.lines');
       if (opt?.type === 'int' && typeof opt.max === 'number') {
@@ -1189,17 +1019,14 @@ export async function importFromZipFile(
   }
 }
 
-// Back-compat entrypoint: accepts an in-memory buffer (used by tests and any
-// caller that already has the bytes). Spills to a temp file and delegates to
-// the streaming path so there's a single import implementation.
+// Spills to a temp file so there is a single import implementation.
 export async function importFromZipBuffer(
   targetUserId: number,
   zipBuffer: Buffer,
   limits: ImportLimits = DEFAULT_IMPORT_LIMITS,
 ): Promise<ImportResult> {
   const tmp = path.join(os.tmpdir(), `lurker-import-${randomBytes(8).toString('hex')}.lurk`);
-  // 0600 — the archive carries decrypted network passwords; don't leave it
-  // world-readable under a permissive umask.
+  // 0600: the archive carries decrypted network passwords.
   await fs.promises.writeFile(tmp, zipBuffer, { mode: 0o600 });
   try {
     return await importFromZipFile(targetUserId, tmp, limits);

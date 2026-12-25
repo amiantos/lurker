@@ -3,7 +3,6 @@
 
 import db from './index.js';
 
-/** A row from the `network_away_state` table: one network's away cycle. */
 export interface NetworkAwayState {
   network_id: number;
   user_id: number;
@@ -25,8 +24,7 @@ const listStmt = db.prepare(`
   WHERE user_id = ?
 `);
 
-// New /away: replace the prior row entirely. back_datetime is forced null so a
-// completed pair from a previous away/back cycle gets cleared in the same write.
+// back_datetime is nulled so a completed pair from the previous cycle is cleared.
 const writeAwayStmt = db.prepare(`
   INSERT INTO network_away_state
     (network_id, user_id, away_datetime, back_datetime, away_message, auto_set)
@@ -38,9 +36,7 @@ const writeAwayStmt = db.prepare(`
     auto_set = excluded.auto_set
 `);
 
-// /back only fills in the matching back_datetime; away_datetime, away_message,
-// and auto_set stay so the client can render the completed pair. No-op if
-// no row exists (writeAwayMarker hasn't run yet).
+// Leaves the away fields so the client can render the completed pair. No-op without a row.
 const writeBackStmt = db.prepare(`
   UPDATE network_away_state
   SET back_datetime = @backDatetime
@@ -51,12 +47,11 @@ export function getNetworkAwayState(networkId: number): NetworkAwayState | null 
   return (getStmt.get(networkId) as NetworkAwayState | undefined) ?? null;
 }
 
-/** Every network's away row for a user. A network that was never away has none. */
+/** A network that was never away has no row. */
 export function listNetworkAwayStates(userId: number): NetworkAwayState[] {
   return listStmt.all(userId) as NetworkAwayState[];
 }
 
-/** Whether a row stands for an away that hasn't ended. */
 export function isAwayRow(row: NetworkAwayState | null | undefined): boolean {
   return !!row?.away_datetime && !row.back_datetime;
 }

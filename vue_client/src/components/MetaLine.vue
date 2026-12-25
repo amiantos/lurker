@@ -4,14 +4,9 @@
 -->
 
 <!--
-  A secondary line of facts — "from Bot | libera | 4.0 KB | 2h ago" — with the
-  separators drawn in the border colour, the way the status bar draws its pipes,
-  so the facts stand out from what divides them. Parts that aren't there are
-  dropped; a part may carry a tone (good / bad) or a class of its own.
-
-  The separator keeps its spaces as text so a copied line reads the same as
-  the rendered one. Everything sits on one template line: Vue condenses the
-  whitespace between elements, so a line break here would show up as a gap.
+  A line of facts ("from Bot | libera | 4.0 KB | 2h ago") with dim separators.
+  The separator's spaces are text so a copied line reads as rendered. The
+  template has no whitespace between elements: Vue would condense it to a gap.
 -->
 
 <template>

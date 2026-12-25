@@ -4,11 +4,7 @@
 -->
 
 <!--
-  Decorative tiled-word backdrop borrowed from Postalgic's modal look.
-  Renders the given `word` (uppercased, repeated, rotated) at a very low
-  contrast as a watermark/texture. Absolutely positioned to fill its
-  nearest positioned ancestor — caller is responsible for stacking
-  (the content is intentionally pointer-events: none).
+  Fills its nearest positioned ancestor; the caller handles stacking.
 -->
 
 <template>

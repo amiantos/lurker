@@ -1,81 +1,51 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Who each reply on a network connection is for. Three kinds of asker share the
-// connection: Lurker itself (the MODE and WHO it sends when it joins a channel,
-// a restore's NAMES, TOPIC and MODE, the AWAY carrying the network's away state),
-// the user (the web and iOS apps, MCP, connect commands), and each IRC client
-// attached through the bouncer. A server's replies don't say who asked, so each
-// one used to reach all of them:
-// a client got the answers to Lurker's queries and to other clients', and the
-// web app showed a client's WHO as if the user had typed it (#931).
-//
-// Every query goes out through send(), and noteServerLine() says who each line
-// from the server is for. A server answers one connection's commands in order,
-// so a reply belongs to the oldest query on the wire it can answer: the one
-// naming the same channel or nick, where the reply names one. Replies that name
-// nothing to match by (WHO's, LIST's, ISON's, USERHOST's) can't be told apart
-// that way, so a query of those kinds waits until the last one is answered, as
-// soju queues WHO and LIST (enqueueCommand, upstream.go) and ZNC's route_replies
-// holds its requests. LIST has to wait anyway: solanum ignores a second LIST
-// while one runs, and UnrealIRCd cancels the first. Everything else goes out at
-// once, so a query a server never answers doesn't hold up the ones after it.
-//
-// ⚠ A query that reaches the network any other way (a bare client.raw) isn't
+// Routes each server reply to whoever asked: Lurker itself, the user, or a
+// bouncer client (#931). A query sent any other way (a bare client.raw) isn't
 // tracked, and its replies are taken for another query's.
 
 import { ircLineParser } from 'irc-framework';
 import { isChannelTarget } from '../../../shared/channels.js';
 import { envInt } from '../../utils/envInt.js';
 
-/** An IRC client attached through the bouncer, as one of the askers. */
 export interface ReplyClient {
   /** Lines the network sent earlier that answer this client's query (a MODE #chan). */
   replyFromCache(lines: string[]): void;
-  /** This client's query ended without its reply: its end numeric, before the text. */
+  /** The query ended without its reply: its end numeric, before the text. */
   replyAborted(numeric: string, params: string[]): void;
   /**
-   * Each server line that is this client's, as it arrives. For an in-process
-   * asker (modeList.ts), which has no socket to relay the line to. A bouncer
-   * client leaves it out and relays through its own raw listener instead.
+   * For an in-process asker (modeList.ts), which has no socket. A bouncer
+   * client relays through its own raw listener instead.
    */
   onReply?(command: string, params: string[]): void;
 }
 
-/** Who asked: Lurker's own automation, the user, or an attached IRC client. */
 export type Asker = 'lurker' | 'user' | ReplyClient;
 
 /**
- * Who a server line is for: an asker; `unasked` for a line that answers no
- * query (a PRIVMSG, the NAMES a JOIN brings); `nobody` for a reply to a query
- * nobody here is waiting on (a previous process's, a detached client's).
+ * `unasked`: the line answers no query (a PRIVMSG, the NAMES a JOIN brings).
+ * `nobody`: a reply to a query nobody here waits on (a detached client's).
  */
 export type ReplyOwner = Asker | 'unasked' | 'nobody';
 
-// How a query ended, for its `onEnd`: its reply came whole, the server put it
-// off (a 774 for a SYNC), an error ended it, or nothing came in time.
+// `postponed`: the server put the query off (a 774 for a SYNC).
 export type QueryEnd = 'replied' | 'postponed' | 'error' | 'timeout';
 
 import type { SendHandle, SendPriority, WriteOptions } from './sendPacer.js';
 
-/** A line handed to the connection's queue, which can be taken back before it goes. */
 export type Written = SendHandle;
 
-/** What goes with a line handed to send(): the send queue's own options that
- *  pass through (a `lurker` asker's lane is `low` unless said), and how the
- *  query ended, if the line is one. */
+/** A `lurker` asker's priority defaults to `low`. */
 export type SendOptions = Pick<WriteOptions, 'onSent' | 'onDropped' | 'priority' | 'unpaced'> & {
   /** `by` is the numeric that ended it, when an error did. */
   onEnd?: (how: QueryEnd, by?: string) => void;
-  /** The asker's own mark on this query, read back as `lineTag`. */
+  /** Read back as `lineTag`. */
   tag?: string;
 };
 
 export interface ReplyRouterOptions {
-  /**
-   * Put a line on the wire: now, or in its turn behind what waits (#1149). A
-   * function makes the line when it goes. `onSent` runs once it has gone.
-   */
+  /** A function makes the line when it goes, which may be behind a queue (#1149). */
   write(
     line: string | (() => string),
     onSent?: (at: number) => void,
@@ -83,34 +53,30 @@ export interface ReplyRouterOptions {
     priority?: SendPriority,
     unpaced?: boolean,
   ): Written | void;
-  /** Whether a query can go out now. One that can't ends at once. */
+  /** A query that can't go out ends at once. */
   canSend(): boolean;
-  /** The network's case fold, for channel names and nicks. */
   fold(name: string): string;
   isJoined(channel: string): boolean;
   ownNick(): string;
-  /** The network's list modes (CHANMODES A) and prefix modes (PREFIX). */
+  /** CHANMODES A, and PREFIX. */
   listModes(): Set<string>;
   prefixModes(): Set<string>;
-  /** For tests; otherwise QUERY_TIMEOUT_MS (LURKER_REPLY_TIMEOUT_MS) and SETTLE_MS. */
+  /** For tests. */
   timeoutMs?: number;
   settleMs?: number;
 }
 
-// A query that hears nothing for this long ends, and a client waiting on it is
-// sent its end numeric. Silence, not age: a LIST of every channel on Libera runs
-// for minutes, all of it progress. soju gives up on a query after 30 s too.
+// Silence, not age: a full LIST on Libera runs for minutes. soju also gives up
+// after 30 s.
 const QUERY_TIMEOUT_MS = 30_000;
-// How long a query that has ended keeps its claim on the line right after it:
-// the 329 after a 324, the 318 after a 401. A server writes the pair together,
-// so the second line normally arrives with the first; this only bounds the wait
-// on a quiet connection.
+// How long an ended query keeps its claim on the line right after it: the 329
+// after a 324, the 318 after a 401. Servers write the pair together, so this
+// only bounds the wait on a quiet connection.
 const SETTLE_MS = 1_000;
 
-// Replies to other commands that name a nick where a WHOIS line does. Any other
-// 3xx naming the nick asked about is part of its WHOIS: each ircd adds lines of
-// its own (UnrealIRCd's 310, InspIRCd's 343 and 344, solanum's 337), and a list
-// of them leaks whatever it misses.
+// Any 3xx naming the nick asked about is part of its WHOIS except these: ircds
+// add WHOIS lines of their own (UnrealIRCd's 310, InspIRCd's 343 and 344,
+// solanum's 337), so an allow-list would leak whatever it misses.
 const NOT_WHOIS = new Set([
   '302',
   '303',
@@ -145,9 +111,7 @@ const WHOIS_OTHER_REPLIES = new Set(['276', '569', '671', '760']);
 function isWhoisReply(command: string): boolean {
   return (/^3\d\d$/.test(command) && !NOT_WHOIS.has(command)) || WHOIS_OTHER_REPLIES.has(command);
 }
-// WHOWAS reply lines, each naming the nick.
 const WHOWAS_REPLIES = new Set(['312', '314', '330', '338']);
-// A list-mode query's entries and its end, by mode letter.
 const LIST_MODE_NUMERICS: Record<string, { item: string; end: string } | undefined> = {
   b: { item: '367', end: '368' },
   e: { item: '348', end: '349' },
@@ -155,19 +119,16 @@ const LIST_MODE_NUMERICS: Record<string, { item: string; end: string } | undefin
   q: { item: '728', end: '729' },
 };
 
-/** A list mode's entry and end numerics, or null for a list this router can't track. */
+/** Null for a list this router can't track. */
 export function listModeNumerics(letter: string): { item: string; end: string } | null {
   return Object.hasOwn(LIST_MODE_NUMERICS, letter) ? (LIST_MODE_NUMERICS[letter] ?? null) : null;
 }
 // Errors that name the command they refuse, and errors that name its target.
 const COMMAND_ERRORS = new Set(['263', '400', '421', '461']);
 const TARGET_ERRORS = new Set(['401', '402', '403', '407', '442', '476', '479', '482']);
-// Lines that only ever answer a query. With none of their kind on the wire,
-// nobody here asked. Every other line can come unasked: the NAMES and topic a
-// JOIN brings, a 324 some servers volunteer, a 301 for a PRIVMSG to someone away.
-// A WHOIS on the wire takes any 3xx naming its nick, but that can't decide a line
-// with no query, since MOTD, 328 and 396 come unasked. So the WHOIS lines some
-// ircds add are listed here by number.
+// Lines that only ever answer a query; any other can come unasked (a JOIN's
+// NAMES, a volunteered 324, a 301 for a PRIVMSG). Ircd-specific WHOIS lines are
+// listed by number, since other 3xx (MOTD, 328, 396) come unasked.
 const QUERY_ONLY = new Set([
   '276',
   '302',
@@ -226,24 +187,21 @@ type Form =
   | 'userhost'
   | 'away'
   | 'accept'
-  // METADATA (draft/metadata-2): SUB/UNSUB answer with a 770/771, SUBS with a
-  // `metadata-subs` batch, and GET/LIST/SYNC/CLEAR/SET with a `metadata` batch
-  // (a SET's single 761 comes bare on ergo). The batch's own BATCH lines carry
-  // the query; a 774 ends a SYNC the server postpones.
+  // draft/metadata-2: SUB/UNSUB answer with a 770/771, SUBS with a
+  // `metadata-subs` batch, the rest with a `metadata` batch (a SET's single 761
+  // comes bare on ergo). A 774 ends a SYNC the server postpones.
   | 'metadata'
-  // CHATHISTORY (draft/chathistory, #1283): a `chathistory <target>` batch
-  // answers BETWEEN/AFTER/LATEST/BEFORE, a `draft/chathistory-targets` batch
-  // answers TARGETS; a FAIL CHATHISTORY ends either. Lurker's gap-fill is the
-  // only asker (chathistoryBackfill.ts), one request at a time.
+  // draft/chathistory (#1283): answered by a `chathistory <target>` batch, or a
+  // `draft/chathistory-targets` batch for TARGETS; a FAIL CHATHISTORY ends either.
   | 'chathistory';
 
-// The kinds whose replies name nothing to match them by. One of these waits for
-// the last of its kind to be answered. A 221 names nothing either: without its
-// turn, a restore's unanswered MODE <nick> would take a client's reply.
+// Kinds whose replies name nothing to match by (a 221 included): one waits for
+// the last of its kind to be answered, as soju queues WHO and LIST. Solanum
+// ignores a second LIST while one runs, and UnrealIRCd cancels the first.
 const WAITS = new Set<Form>(['who', 'list', 'ison', 'userhost', 'umode', 'accept']);
 
 // The end numeric a server may send right after an error ends a query: 401 then
-// 318, 263 then 315. A list-mode query's is by letter.
+// 318, 263 then 315.
 const END_AFTER_ERROR: Partial<Record<Form, string>> = {
   who: '315',
   whois: '318',
@@ -254,9 +212,9 @@ const END_AFTER_ERROR: Partial<Record<Form, string>> = {
 
 interface Spec {
   form: Form;
-  // The command as the network sees it: what a 461 or a 421 names.
+  // What a 461 or a 421 names.
   command: string;
-  // Folded names the query's replies and errors carry: the channel, the nicks.
+  // Folded names the query's replies and errors carry.
   targets: Set<string>;
   // For WHOIS, the folded names a 318 ends it on: the last nick, or the list.
   ends: Set<string>;
@@ -266,13 +224,12 @@ interface Spec {
   anyChannel: boolean;
   // What a client is sent if the query ends without its end numeric.
   abort: { numeric: string; params: string[] } | null;
-  // The reference of the batch a metadata query's replies arrive in, once its
-  // BATCH + line has come; the matching BATCH - ends the query.
+  // Empty until the query's BATCH + has come; the matching BATCH - ends it.
   batchRef: string;
-  // A METADATA query's subcommand: what ends it differs by one.
+  // A METADATA query's subcommand.
   sub: string;
-  // Batches opened inside the query's own (a multiline message in a
-  // chathistory batch): their lines are the query's too.
+  // Batches nested in the query's own (a multiline message in a chathistory
+  // batch): their lines are the query's too.
   inner: Set<string>;
 }
 
@@ -282,10 +239,10 @@ interface Query extends Spec {
   build: () => string;
   heardAt: number;
   timer: ReturnType<typeof setTimeout> | null;
-  // Whether any of its reply has come. A 301 counts for a WHOIS only after that.
+  // A 301 counts for a WHOIS only once this is set.
   started: boolean;
-  // Whether the line has gone. Until then no reply can be its, its timeout
-  // isn't running, and `written` takes it back out of the queue.
+  // Until the line has gone no reply can be its, its timeout isn't running,
+  // and `written` takes it back out of the queue.
   sent: boolean;
   written: Written | null;
   onSent: ((at: number) => void) | undefined;
@@ -293,7 +250,7 @@ interface Query extends Spec {
   priority: SendPriority | undefined;
   onEnd: ((how: QueryEnd, by?: string) => void) | undefined;
   tag: string | undefined;
-  /** Past the send queue's clock (sendPacer.ts): the replies pace this one. */
+  /** Skips the send queue's clock (sendPacer.ts): the replies pace this one. */
   unpaced: boolean | undefined;
 }
 
@@ -303,7 +260,6 @@ interface Settle {
   timer: ReturnType<typeof setTimeout> | null;
 }
 
-// The `batch=<ref>` tag on a line, or undefined.
 function batchTagOf(line: string): string | undefined {
   if (!line.startsWith('@')) return undefined;
   const end = line.indexOf(' ');
@@ -337,37 +293,28 @@ function isClient(asker: Asker | null): asker is ReplyClient {
 
 export class ReplyRouter {
   private readonly opts: ReplyRouterOptions;
-  // The queries on the wire, oldest first. A line goes to the oldest it
-  // answers: a restore's TOPIC and MODE for one channel go out together, and
-  // the server answers them in that order.
+  // Oldest first: a line goes to the oldest query it answers.
   private wire: Query[] = [];
-  // Queries waiting their turn, oldest first (see mustWait).
+  // Oldest first.
   private waiting: Query[] = [];
-  // The query that ended on the last line, owed the line right after it. One
-  // line ends at most one query, so there's never more than one.
+  // The query that ended on the last line, owed the line right after it.
   private settle: Settle | null = null;
-  // Folded channel → the last 324 and 329 lines the network sent for it, until
-  // a mode change or our own JOIN makes them stale.
+  // Folded channel → the network's last 324 and 329 lines for it.
   private readonly modes = new Map<string, { mode: string; created: string | null }>();
-  // The `batch=` tag of the line being noted (see noteServerLine).
   private lineBatch: string | undefined;
   /**
-   * Whether the line just noted ended a query that had no line before it: a
-   * list's end numeric with no entries ahead of it. False for an end that
-   * follows an error (a 482, then the 349 some servers still send), which ends
-   * a refusal and not an empty list. Read beside the owner noteServerLine
-   * returned, by a caller that says "the list is empty" (#315).
+   * Whether the line just noted ended a query with no line before it (an empty
+   * list). False for an end that follows an error: a 482, then the 349 some
+   * servers still send (#315).
    */
   endedEmpty = false;
   /**
-   * The `tag` of the query the line just given to noteServerLine is part of
-   * the reply to, its end included (and the end that follows an error, not the
-   * error itself). Read beside the owner, by a caller that marked a query.
+   * The `tag` of the query the line just noted replies to. Set on its end and
+   * on the end that follows an error, not on the error itself.
    */
   lineTag: string | null = null;
-  // Batches whose query timed out before they closed, by reference, with the
-  // asker: a late line inside one is still that asker's (a history page's
-  // lines must never become someone's live traffic), until its BATCH -.
+  // Batch reference → asker, for a query that timed out before its batch
+  // closed: a late history line must not become live traffic.
   private readonly orphanBatches = new Map<string, Asker | null>();
 
   constructor(opts: ReplyRouterOptions) {
@@ -375,14 +322,9 @@ export class ReplyRouter {
   }
 
   /**
-   * Send a line for `asker`. A query may wait its turn, and `build`, if given,
-   * makes the line when it goes out; anything else is written at once.
-   * `onSent` runs when the line has gone (#1149): a timer that waits on the
-   * reply starts there. Lurker's own queries wait in the queue's `low` lane,
-   * behind what the user says, unless `priority` says otherwise. `onEnd` runs
-   * once the query is over, told how — its reply ended, the server postponed
-   * it, an error ended it, or it timed out — and never when its socket went
-   * first.
+   * A query may wait its turn, and `build` makes its line when it goes out
+   * (#1149); anything else is written at once. `onEnd` never runs for a query
+   * whose socket went first.
    */
   send(asker: Asker, line: string, build?: () => string, opts: SendOptions = {}): void {
     const { onSent, onDropped, priority, onEnd, unpaced, tag } = opts;
@@ -410,23 +352,21 @@ export class ReplyRouter {
     });
   }
 
-  /** Who a line from the server is for. Call for every line, in order. */
+  /** Call for every server line, in order. */
   noteServerLine(line: string, command: string, params: string[], source?: string): ReplyOwner {
     this.noteModes(line, command, params, source);
-    // The batch this line is inside, if any: a metadata query's replies are
-    // the lines tagged with ITS batch, not whatever arrives while it's open.
+    // A metadata query's replies are the lines tagged with its batch, not
+    // whatever arrives while it's open.
     this.lineBatch = batchTagOf(line);
     this.endedEmpty = false;
     this.lineTag = null;
     let owner: ReplyOwner | undefined;
-    // This is the line the last query's end was waiting on, or the wait is over.
     const settle = this.settle;
     if (settle) {
       if (settle.timer) clearTimeout(settle.timer);
       this.settle = null;
       if (this.settles(settle, command, params)) {
         owner = settle.query.asker ?? 'nobody';
-        // The 318 that follows a WHOIS's 401, say.
         this.lineTag = settle.query.tag ?? null;
       }
     }
@@ -439,19 +379,13 @@ export class ReplyRouter {
     return QUERY_ONLY.has(command) ? 'nobody' : 'unasked';
   }
 
-  /**
-   * The socket is gone, and every query with it. A client still waiting gets
-   * its end numeric.
-   */
+  /** The socket is gone. A client still waiting gets its end numeric. */
   reset(): void {
-    // The query waiting on the line after its error counts too: that 318 or 315
-    // never came.
     const ended = [...(this.settle ? [this.settle.query] : []), ...this.wire, ...this.waiting];
     for (const query of this.wire) {
       if (query.timer) clearTimeout(query.timer);
-      // Still in the queue: it must not go out on the next socket, where its
-      // reply would be nobody's. Its sender is told, as of any line dropped
-      // with its socket (a user's /whois behind a paste: "not sent").
+      // Still queued: it must not go out on the next socket, where its reply
+      // would be nobody's.
       if (query.written?.cancel()) query.onDropped?.();
       query.written = null;
     }
@@ -464,8 +398,7 @@ export class ReplyRouter {
     for (const query of ended) this.abort(query);
   }
 
-  /** A client detached. Its waiting queries go, one still in the queue goes
-   *  with them, and replies to one on the wire go nowhere. */
+  /** A client detached. Replies to its queries already sent go nowhere. */
   dropClient(client: ReplyClient): void {
     this.waiting = this.waiting.filter((query) => query.asker !== client);
     let released = false;
@@ -488,11 +421,9 @@ export class ReplyRouter {
   private dispatch(query: Query): void {
     if (query.asker === null) return;
     if (this.answerFromCache(query)) return;
-    // Lurker's own query of the kind this one would wait for, still in the
-    // queue (the low lane, #1149): it steps aside, so a client's WHO after a
-    // join goes ahead of the away-sync WHO waiting behind a paste, and Lurker's
-    // waits behind the client's instead. Only one still in the queue: one on
-    // the wire is being answered.
+    // Lurker's own unsent query of the kind this one would wait for steps
+    // aside, so a client's WHO goes ahead of an away-sync WHO queued behind a
+    // paste (#1149).
     const aside =
       query.asker === 'lurker'
         ? []
@@ -515,14 +446,11 @@ export class ReplyRouter {
     }
     if (!this.opts.canSend()) {
       this.abort(query);
-      // Over before it began, and said so: a sender waiting on the end of
-      // its query (the history gap-fill, which sends the next behind it)
-      // must not wait on one that never went.
+      // The history gap-fill sends its next request from onEnd.
       query.onEnd?.('error');
       return;
     }
-    // On the wire from here, so what follows it waits its turn; its timeout
-    // runs from when it has actually gone, which behind a backlog is later.
+    // On the wire before it is sent, so what follows waits its turn.
     this.wire.push(query);
     const written = this.opts.write(
       query.build,
@@ -530,9 +458,8 @@ export class ReplyRouter {
         query.sent = true;
         query.written = null;
         query.heardAt = Date.now();
-        // To the back: the wire is in the order lines went, which, with the
-        // queue's lanes, is not the order they were handed to it. A reply
-        // goes to the oldest SENT query it can answer (claim).
+        // To the back: the wire is in the order lines went, which with the
+        // queue's lanes is not the order they were handed over.
         const index = this.wire.indexOf(query);
         if (index !== -1) {
           this.wire.splice(index, 1);
@@ -549,17 +476,14 @@ export class ReplyRouter {
     if (!query.sent) query.written = written ?? null;
   }
 
-  // Whether a query waits for one already out, or for the line that may still
-  // follow that one's end. A kind whose replies name nothing waits for the last
-  // of its kind. A client's MODE #chan waits for one already asking about that
-  // channel, whose reply then answers it from cache.
+  // A settling query still blocks: the line after its end may yet come.
   private mustWait(query: Query): boolean {
     const ahead = this.settle ? [...this.wire, this.settle.query] : this.wire;
     return ahead.some((other) => this.blocks(other, query));
   }
 
-  // Whether `query` waits for `other`: its kind, or a client's MODE #chan
-  // behind one asking about that channel.
+  // A client's MODE #chan waits for one already asking about that channel,
+  // whose reply then answers it from cache.
   private blocks(other: Query, query: Query): boolean {
     if (WAITS.has(query.form)) return other.form === query.form;
     if (query.form === 'mode' && isClient(query.asker)) {
@@ -570,7 +494,6 @@ export class ReplyRouter {
     return false;
   }
 
-  // Every waiting query goes out, or waits again, in order.
   private releaseWaiting(): void {
     if (this.waiting.length === 0) return;
     const waiting = this.waiting;
@@ -578,16 +501,13 @@ export class ReplyRouter {
     for (const query of waiting) this.dispatch(query);
   }
 
-  // A client's MODE #chan, answered with the network's last 324 and 329, as
-  // soju and ZNC do. One sent right after our JOIN waits for Lurker's own MODE
-  // and is answered by its reply. The user's isn't: the web app shows the
-  // network's own reply.
+  // A client's MODE #chan is answered with the network's last 324 and 329, as
+  // soju and ZNC do. The user's isn't: the web app shows the network's reply.
   private answerFromCache(query: Query): boolean {
     if (query.form !== 'mode' || !isClient(query.asker)) return false;
     if (!this.opts.isJoined(query.channel)) return false;
-    // A MODE for this channel has its 324 and may still be owed the 329, a
-    // read behind it: answered now, the client would get half the reply. It
-    // waits for that line (mustWait) and is answered from here after it.
+    // A MODE for this channel may still be owed its 329: answered now, the
+    // client would get half the reply.
     if (this.settle && this.blocks(this.settle.query, query)) return false;
     const cached = this.modes.get(this.opts.fold(query.channel));
     if (!cached) return false;
@@ -598,8 +518,8 @@ export class ReplyRouter {
   private armTimeout(query: Query, delay: number): void {
     query.timer = setTimeout(() => {
       query.timer = null;
-      // After whatever the loop has read: a stall can run this timer before the
-      // lines that arrived during it, and those may be the reply.
+      // A stall can run this timer before the lines that arrived during it,
+      // which may be the reply.
       setImmediate(() => {
         if (!this.wire.includes(query)) return;
         const quiet = Date.now() - query.heardAt;
@@ -644,7 +564,7 @@ export class ReplyRouter {
   private claim(command: string, params: string[]): ReplyOwner | undefined {
     if (this.wire.length === 0) return undefined;
     for (const query of this.wire) {
-      // A reply to a line that hasn't gone yet can't be.
+      // An unsent query has no replies yet.
       if (!query.sent) continue;
       const role = this.roleOf(query, command, params);
       if (!role) continue;
@@ -728,9 +648,8 @@ export class ReplyRouter {
           return names(1) ? 'body' : null;
         }
         if (!isWhoisReply(command) || !names(1)) return null;
-        // A PRIVMSG to someone away draws a 301 too. A server writes a WHOIS's
-        // lines together, starting with its 311, so a 301 before any of them
-        // isn't the WHOIS's.
+        // A PRIVMSG to someone away draws a 301 too. A WHOIS's lines start
+        // with its 311, so a 301 before any of them isn't the WHOIS's.
         return command !== '301' || query.started ? 'body' : null;
       case 'whowas':
         if (command === '369') return names(1) ? 'end' : null;
@@ -763,9 +682,9 @@ export class ReplyRouter {
         if (command === '281') return 'body';
         return command === '282' ? 'end' : null;
       case 'metadata': {
-        // Several METADATA queries can be on the wire at once — the user's
-        // LIST, Lurker's SUB, a bouncer client's SYNC — so every reply is
-        // matched on what it names, by subcommand, as the other forms are.
+        // Several METADATA queries can be on the wire at once (the user's
+        // LIST, Lurker's SUB, a bouncer client's SYNC), so replies are matched
+        // by subcommand and target.
         if (command === 'BATCH') {
           const ref = params[0] ?? '';
           const type = params[1] ?? '';
@@ -786,9 +705,8 @@ export class ReplyRouter {
           return ref.startsWith('-') && query.batchRef === ref.slice(1) ? 'end' : null;
         }
         if (query.batchRef) {
-          // Inside the query's batch — tagged with its reference — its,
-          // whatever shape the server chose. A bare line while the batch is
-          // open is someone else's.
+          // Lines tagged with the batch's reference are the query's. A bare
+          // line while the batch is open is someone else's.
           if (this.lineBatch !== query.batchRef) return null;
           return command === '761' ||
             command === '766' ||
@@ -809,9 +727,8 @@ export class ReplyRouter {
       }
       case 'chathistory': {
         // One on the wire at a time, so its batch is the first of its type
-        // naming its target. A network that replays history unasked at a JOIN
-        // (ergo's autoreplay) does so only for a client WITHOUT the cap
-        // (channel.go, HasHistoryCaps), so no stray batch can be taken for it.
+        // naming its target. ergo's autoreplay at JOIN only goes to a client
+        // without the cap (channel.go, HasHistoryCaps), so no stray batch matches.
         if (command === 'BATCH') {
           const ref = params[0] ?? '';
           const type = params[1] ?? '';
@@ -825,8 +742,8 @@ export class ReplyRouter {
               query.batchRef = ref.slice(1);
               return 'body';
             }
-            // A batch opened inside ours (a multiline message): its lines are
-            // ours as well, and its start and end lines come tagged with ours.
+            // A batch nested in the query's (a multiline message) belongs to
+            // it too; its start and end lines are tagged with the outer ref.
             if (this.lineBatch === query.batchRef || query.inner.has(this.lineBatch ?? '')) {
               query.inner.add(ref.slice(1));
               return 'body';
@@ -851,8 +768,7 @@ export class ReplyRouter {
     if (command === 'FAIL') {
       if ((params[0] ?? '').toUpperCase() !== query.command) return false;
       // FAIL CHATHISTORY <code> <sub> [<target>]: two CHATHISTORY queries can
-      // be on the wire (Lurker's walk, a user's own), so the subcommand must
-      // be this one's, and a channel it names must be this one's.
+      // be on the wire (Lurker's walk, a user's own), so match sub and channel.
       if (query.form === 'chathistory') {
         const sub = (params[2] ?? '').toUpperCase();
         if (sub && sub !== query.sub) return false;
@@ -879,9 +795,8 @@ export class ReplyRouter {
     query.asker.replyAborted(query.abort.numeric, query.abort.params);
   }
 
-  // The cached 324 and 329 answer a client's MODE #chan until they're stale: a
-  // change to a mode a 324 shows, or our own JOIN (a channel we left and
-  // rejoined may have been recreated).
+  // The cached 324 and 329 answer a client's MODE #chan until stale: a change
+  // to a mode a 324 shows, or an own JOIN (the channel may have been recreated).
   private noteModes(line: string, command: string, params: string[], source?: string): void {
     switch (command) {
       case '324': {
@@ -902,9 +817,8 @@ export class ReplyRouter {
         return;
       }
       case 'RENAME':
-        // draft/channel-rename (#858): no JOIN comes for the new name, and
-        // what is cached under it is some earlier channel's. The old name's
-        // describes nothing any more.
+        // draft/channel-rename (#858): no JOIN comes for the new name, so
+        // anything cached under it belongs to an earlier channel.
         this.modes.delete(this.opts.fold(params[0] ?? ''));
         this.modes.delete(this.opts.fold(params[1] ?? ''));
         return;
@@ -918,8 +832,7 @@ export class ReplyRouter {
     }
   }
 
-  // Whether a mode change touches a mode a 324 shows. Prefix modes (+o) land on
-  // a member and list modes (+b) on a list, and neither is in a 324.
+  // Prefix modes (+o) and list modes (+b) are not in a 324.
   private changesShownModes(modes: string): boolean {
     const prefix = this.opts.prefixModes();
     const list = this.opts.listModes();
@@ -999,8 +912,8 @@ export class ReplyRouter {
             abort: { numeric: numerics.end, params: [target] },
           });
         }
-        // Our own user modes. A MODE with no target at all draws a 461 naming
-        // MODE, so it's tracked with the rest.
+        // Own user modes. A MODE with no target draws a 461 naming MODE, so it
+        // is tracked too.
         if (params.length === 0) return spec('umode', command);
         if (params.length === 1 && this.opts.fold(target) === this.opts.fold(this.opts.ownNick())) {
           return spec('umode', command);
@@ -1028,22 +941,20 @@ export class ReplyRouter {
           ? spec('accept', command, { abort: { numeric: '282', params: [] } })
           : null;
       case 'CHATHISTORY': {
-        // CHATHISTORY <sub> <target> …, or CHATHISTORY TARGETS <from> <to>
-        // <limit>, which names no target: its batch type says it is ours.
+        // CHATHISTORY TARGETS <from> <to> <limit> names no target; its batch
+        // type identifies it.
         const sub = (params[0] ?? '').toUpperCase();
         if (!sub) return null;
         const target = sub === 'TARGETS' ? '' : (params[1] ?? '');
         return spec('chathistory', command, { targets: fold(target ? [target] : []), sub });
       }
       case 'METADATA': {
-        // METADATA <target> <sub> …: every subcommand answers something, so
-        // each is a query. A SET's reply is a bare 761 naming the target
-        // (`*` for ourselves, which the server answers with our nick).
+        // METADATA <target> <sub> …: every subcommand draws a reply.
         const target = params[0] ?? '';
         const sub = (params[1] ?? '').toUpperCase();
         if (!target || !sub) return null;
-        // `*` is us (the server answers with our nick); `*ALL` is ergo's
-        // sync-everything target, answered with a batch labelled the same.
+        // `*` is the own nick, and the server answers with that nick. `*ALL`
+        // is ergo's sync-everything target, answered with a batch named the same.
         const own = target === '*' ? [this.opts.ownNick()] : [];
         return spec('metadata', command, { targets: fold([target, ...own]), sub });
       }

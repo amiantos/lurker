@@ -7,13 +7,9 @@ import { idFor, useBuffersStore } from './buffers.js';
 import { sameName } from '../utils/foldName.js';
 
 // Custom categories (#1531): named, ordered groups of buffers from any
-// network, shown in the sidebar under FRIENDS and FAVORITES and above the
-// networks. A buffer in one leaves its network group, and has one home: a
-// category, or Favorites/Friends, or its network.
-//
-// The server is the source of truth. Every change is a WS message answered
-// with `categories-changed`, the whole state, which replaces this store's
-// wholesale; the same frame seeds the connect burst.
+// network. A buffer has one home: a category, Favorites/Friends, or its network.
+// The server answers every change with `categories-changed`, the whole state,
+// which replaces this store's.
 
 export interface CategoryEntry {
   networkId: number;
@@ -28,15 +24,13 @@ export interface Category {
   buffers: CategoryEntry[];
 }
 
-/** The built-in sections, which fold as a category does. */
 export type SidebarSection = 'friends' | 'favorites';
 export type SectionFolds = Partial<Record<SidebarSection, { collapsed?: boolean }>>;
 
-/** The longest name a category takes; the server cuts at the same length. */
+/** The server cuts at the same length. */
 export const CATEGORY_NAME_MAX = 64;
 
-// The name dialog: a new category (optionally filing a buffer in it once it
-// exists), or a rename of one.
+// A null `renameId` is a new category; `place` is a buffer to file in it.
 interface NameEditor {
   open: boolean;
   renameId: number | null;
@@ -46,18 +40,16 @@ interface NameEditor {
 export const useCategoriesStore = defineStore('categories', {
   state: () => ({
     categories: [] as Category[],
-    // Whether FRIENDS and FAVORITES are folded.
     sectionCollapsed: { friends: false, favorites: false } as Record<SidebarSection, boolean>,
     editor: { open: false, renameId: null, place: null } as NameEditor,
   }),
   getters: {
     byId: (state) => (id: number) => state.categories.find((c) => c.id === id),
-    // By name, without case, as the server holds names unique.
+    // Case-insensitive, as the server holds names unique.
     byName: (state) => (name: string) => {
       const want = name.trim().toLowerCase();
       return state.categories.find((c) => c.name.toLowerCase() === want);
     },
-    /** The category a buffer is in, or undefined. */
     categoryOf: (state) => (networkId: number | string | null, target: string) =>
       networkId == null
         ? undefined
@@ -66,10 +58,8 @@ export const useCategoriesStore = defineStore('categories', {
               (e) => e.networkId === Number(networkId) && sameName(networkId, e.target, target),
             ),
           ),
-    // Each category with its entries resolved to this client's buffers, in
-    // order: what the sidebar draws and keyboard nav walks. An entry whose
-    // buffer hasn't arrived yet is skipped, and `target` takes the local
-    // buffer's casing (see favorites.sections for why).
+    // An entry whose buffer has not arrived yet is skipped, and `target`
+    // takes the local buffer's casing.
     sections(state): Category[] {
       const buffers = useBuffersStore();
       return state.categories.map((c) => ({
@@ -81,10 +71,8 @@ export const useCategoriesStore = defineStore('categories', {
         }),
       }));
     },
-    // The buffer key of every buffer in any category: what the network groups
-    // leave out. Keyed as favorites.favoriteKeys is, from `sections`, so the
-    // name is the local buffer's own as it is spelled: an entry the server
-    // spells another way under the network's casemapping still matches.
+    // Built from `sections` so the key uses the local buffer's spelling: an
+    // entry the server spells differently under the casemapping still matches.
     memberKeys(): Set<string> {
       return new Set(
         this.sections.flatMap((c) => c.buffers.map((e) => `${e.networkId}::${e.target}`)),
@@ -93,7 +81,7 @@ export const useCategoriesStore = defineStore('categories', {
   },
   actions: {
     apply(categories: Category[], sections?: SectionFolds) {
-      // Absent says nothing (an older frame): the folds stay as they are.
+      // Absent (an older frame) leaves the folds as they are.
       for (const section of ['friends', 'favorites'] as const) {
         const collapsed = sections?.[section]?.collapsed;
         if (typeof collapsed === 'boolean') this.sectionCollapsed[section] = collapsed;
@@ -107,8 +95,7 @@ export const useCategoriesStore = defineStore('categories', {
           }))
         : [];
     },
-    // Make a category. With `place`, the buffer is filed in it in the same
-    // step: the server mints the id, and does both.
+    // With `place`, the server files the buffer in the same step, since it mints the id.
     create(name: string, place: { networkId: number; target: string } | null = null): boolean {
       return socketSend({
         type: 'create-category',
@@ -131,19 +118,17 @@ export const useCategoriesStore = defineStore('categories', {
     reorder(ids: number[]): boolean {
       return socketSend({ type: 'reorder-categories', ids });
     },
-    // Fold or unfold. Applied here at once, as a network's fold is, so the
-    // click doesn't wait on the round trip; the echo settles it.
+    // Applied optimistically; the echo settles it.
     setCollapsed(id: number, collapsed: boolean) {
       if (!socketSend({ type: 'set-category-collapsed', id, collapsed })) return;
       const category = this.byId(id);
       if (category) category.collapsed = collapsed;
     },
-    // The same for FRIENDS or FAVORITES.
     setSectionCollapsed(section: SidebarSection, collapsed: boolean) {
       if (!socketSend({ type: 'set-section-collapsed', section, collapsed })) return;
       this.sectionCollapsed[section] = collapsed;
     },
-    /** File a buffer in a category; `null` takes it out of the one it is in. */
+    /** A null `categoryId` takes the buffer out of its category. */
     place(networkId: number | string, target: string, categoryId: number | null): boolean {
       return socketSend({
         type: 'set-buffer-category',
@@ -165,9 +150,8 @@ export const useCategoriesStore = defineStore('categories', {
     closeEditor() {
       this.editor = { open: false, renameId: null, place: null };
     },
-    // Lifecycle hooks (lib/bufferLifecycle.ts), as the favorites store has
-    // them: the server's echo is authoritative, and these keep the mirror
-    // honest until it lands.
+    // Lifecycle hooks (lib/bufferLifecycle.ts): these keep the mirror current
+    // until the server's echo lands.
     dropBuffer(networkId: number | string | null, target: string) {
       if (networkId == null) return;
       for (const c of this.categories) {
@@ -181,8 +165,8 @@ export const useCategoriesStore = defineStore('categories', {
       const on = (e: CategoryEntry, name: string) =>
         e.networkId === Number(networkId) && sameName(networkId, e.target, name);
       // The destination wins a collision: if another entry is filed as `to`,
-      // the source's goes rather than making a second row for one buffer. A
-      // rename that only changes case finds no other entry, and is a rekey.
+      // the source's is dropped. A case-only rename finds no other entry and
+      // is a rekey.
       const toFiled = this.categories.some((c) => c.buffers.some((e) => on(e, to) && !on(e, from)));
       for (const c of this.categories) {
         c.buffers = toFiled

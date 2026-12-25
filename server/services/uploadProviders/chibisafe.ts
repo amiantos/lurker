@@ -1,13 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Chibisafe driver — self-hosted file host
-// (https://github.com/chibisafe/chibisafe). Authenticates with the user's API
-// key in the `x-api-key` header (generated under Credentials in the Chibisafe
-// dashboard). A plain single multipart POST with field `file[]` is the same
-// shape Chibisafe's own generated ShareX config uses; the chunked-upload
-// protocol only matters past the server's chunk size and Lurker's uploads sit
-// far below it. The response is `{ name, uuid, url, … }` where `url` is public.
+// Self-hosted file host (https://github.com/chibisafe/chibisafe). A single
+// multipart POST with field `file[]`, the shape of Chibisafe's own ShareX
+// config; its chunked protocol only applies past the server's chunk size.
 
 import { USER_AGENT } from '../../utils/userAgent.js';
 import { postMultipart, isOk, jsonBody } from './multipart.js';
@@ -79,13 +75,11 @@ export async function upload(
   if (!body || typeof body.url !== 'string' || !body.url) {
     throw Object.assign(new Error('chibisafe returned no url'), { code: 'PROVIDER_ERROR' });
   }
-  // The uuid is the delete handle; an older server that omits it just makes the
-  // upload non-deletable (no ref).
+  // Older servers omit the uuid; without it the upload is not deletable.
   const ref = typeof body.uuid === 'string' && body.uuid ? (body.uuid as string) : undefined;
   return { url: body.url as string, ...(ref ? { ref } : {}) };
 }
 
-/** Delete a file by the uuid upload() captured. 404 = already gone = success. */
 async function deleteFile(
   ref: string,
   config: { url?: string; api_key?: string } = {},

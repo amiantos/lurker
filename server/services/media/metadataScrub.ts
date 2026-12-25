@@ -1,48 +1,28 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Frame-preserving metadata scrub for the image-pipeline passthrough paths
-// (animated raster + SVG). The static-raster path already drops EXIF/GPS as a
-// side effect of the sharp re-encode, but animated images (pages > 1) and
-// standalone SVG pass through byte-for-byte and would otherwise keep any
-// embedded EXIF/XMP/GPS. Animated WebP and APNG in particular can carry GPS
-// EXIF, so "we strip metadata to protect your privacy" must hold for them too.
-//
-// This is deliberately container surgery, NOT a decode + re-encode: we drop the
-// metadata chunks and leave every frame's pixel data untouched, so animation and
-// quality are preserved exactly. Every scrubber is fail-safe — if the bytes look
-// malformed or unexpected in any way, it returns the input unchanged rather than
-// risk corrupting a valid upload. A scrub that can't run is a privacy miss; a
-// scrub that corrupts frames is data loss, and the latter is worse.
+// Strips EXIF/XMP/GPS from images that skip the sharp re-encode (animated
+// raster, SVG) by dropping container chunks, so frames stay byte-identical.
+// Malformed input is returned unchanged: a missed scrub beats a corrupted upload.
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
-// PNG ancillary chunks that carry user metadata. Frame/structural chunks
-// (IHDR, PLTE, IDAT, IEND, acTL, fcTL, fdAT, tRNS) and colour-management chunks
-// (iCCP, sRGB, gAMA, cHRM) are kept so rendering and animation are unaffected.
+// Colour-management chunks (iCCP, sRGB, gAMA, cHRM) are kept: dropping them changes rendering.
 const PNG_METADATA_CHUNKS = new Set(['tEXt', 'zTXt', 'iTXt', 'eXIf', 'tIME']);
 
-// The formats we can scrub surgically (in-container, no re-encode). sharp
-// format names. Anything outside this set has no targeted scrubber, so a
-// passthrough of it must be metadata-stripped some other way (e.g. re-encode).
+// sharp format names. A passthrough of any other format must be stripped by re-encoding.
 const SURGICAL_FORMATS = new Set(['webp', 'png', 'gif', 'svg']);
 
-/** Whether scrubMetadata has an in-place scrubber for this sharp format name. */
 export function canScrubInPlace(format: string | undefined): boolean {
   return format !== undefined && SURGICAL_FORMATS.has(format);
 }
 
-/**
- * Strip embedded metadata from an image without recompressing or de-animating
- * it. `format` is sharp's format name (`webp` | `png` | `gif` | `svg`, …).
- * Formats we don't have a targeted scrubber for are returned unchanged.
- */
 export function scrubMetadata(buffer: Buffer, format: string | undefined): Buffer {
   try {
     switch (format) {
       case 'webp':
         return scrubWebp(buffer);
-      case 'png': // also covers APNG (animated PNG shares the container)
+      case 'png': // also APNG
         return scrubPng(buffer);
       case 'gif':
         return scrubGif(buffer);
@@ -52,17 +32,13 @@ export function scrubMetadata(buffer: Buffer, format: string | undefined): Buffe
         return buffer;
     }
   } catch {
-    // Any unforeseen parsing error → hand back the original bytes untouched.
     return buffer;
   }
 }
 
-// ---- WebP (RIFF container) -------------------------------------------------
-// Structure: 'RIFF' <uint32 LE size> 'WEBP' then a sequence of chunks, each
-// 'FourCC' <uint32 LE size> <payload> plus a pad byte when size is odd. EXIF and
-// XMP live in dedicated 'EXIF' / 'XMP ' chunks; the VP8X header chunk carries
-// flag bits announcing their presence. We drop the metadata chunks and clear the
-// corresponding VP8X flags; every frame chunk (VP8/VP8L/ANIM/ANMF/ALPH) is kept.
+// 'RIFF' <uint32 LE size> 'WEBP', then chunks of FourCC <uint32 LE size> <payload>
+// plus a pad byte when size is odd. The VP8X header flags announce the EXIF and
+// XMP chunks, so they are cleared along with dropping the chunks.
 function scrubWebp(buffer: Buffer): Buffer {
   if (buffer.length < 12) return buffer;
   if (buffer.toString('latin1', 0, 4) !== 'RIFF') return buffer;
@@ -80,19 +56,18 @@ function scrubWebp(buffer: Buffer): Buffer {
     const size = buffer.readUInt32LE(offset + 4);
     const dataStart = offset + 8;
     const dataEnd = dataStart + size;
-    if (dataEnd > buffer.length) return buffer; // truncated chunk → bail
-    // Chunks are padded to an even boundary; the pad byte may be absent on the
-    // final chunk of some encoders, so clamp to the buffer end.
+    if (dataEnd > buffer.length) return buffer;
+    // Some encoders omit the pad byte on the final chunk.
     const next = Math.min(dataStart + size + (size % 2), buffer.length);
 
     if (fourcc === 'EXIF' || fourcc === 'XMP ') {
-      changed = true; // drop it
+      changed = true;
     } else if (fourcc === 'VP8X' && size >= 1) {
       const flags = buffer[dataStart];
       const cleared = flags & ~(VP8X_EXIF_FLAG | VP8X_XMP_FLAG);
       if (cleared !== flags) {
         const chunk = Buffer.from(buffer.subarray(offset, next));
-        chunk[8] = cleared; // byte 0 of the payload = offset 8 within the chunk
+        chunk[8] = cleared; // first payload byte
         kept.push(chunk);
         changed = true;
       } else {
@@ -106,15 +81,12 @@ function scrubWebp(buffer: Buffer): Buffer {
 
   if (!changed) return buffer;
   const out = Buffer.concat(kept);
-  out.writeUInt32LE(out.length - 8, 4); // fix the RIFF payload size
+  out.writeUInt32LE(out.length - 8, 4); // RIFF payload size
   return out;
 }
 
-// ---- PNG / APNG ------------------------------------------------------------
-// Structure: 8-byte signature then chunks of <uint32 BE length> <4-byte type>
-// <payload> <uint32 BE CRC>. Metadata lives in ancillary text/time/EXIF chunks;
-// we drop those and keep every structural and frame chunk byte-for-byte (kept
-// chunks retain their original CRCs, so nothing needs recomputing).
+// 8-byte signature, then chunks of <uint32 BE length> <4-byte type> <payload>
+// <uint32 BE CRC>. CRCs are per chunk, so dropping chunks needs no recomputing.
 function scrubPng(buffer: Buffer): Buffer {
   if (buffer.length < 8 || !buffer.subarray(0, 8).equals(PNG_SIGNATURE)) return buffer;
 
@@ -125,42 +97,37 @@ function scrubPng(buffer: Buffer): Buffer {
   while (offset + 8 <= buffer.length) {
     const len = buffer.readUInt32BE(offset);
     const type = buffer.toString('latin1', offset + 4, offset + 8);
-    const chunkEnd = offset + 12 + len; // 4 len + 4 type + len + 4 CRC
-    if (chunkEnd > buffer.length) return buffer; // truncated chunk → bail
+    const chunkEnd = offset + 12 + len;
+    if (chunkEnd > buffer.length) return buffer;
 
     if (PNG_METADATA_CHUNKS.has(type)) {
-      changed = true; // drop it
+      changed = true;
     } else {
       kept.push(buffer.subarray(offset, chunkEnd));
     }
 
     offset = chunkEnd;
-    if (type === 'IEND') break; // ignore any trailing bytes past the end chunk
+    if (type === 'IEND') break; // trailing bytes are dropped
   }
 
   return changed ? Buffer.concat(kept) : buffer;
 }
 
-// ---- GIF -------------------------------------------------------------------
-// GIF carries no standard EXIF, but Comment Extensions (0x21 0xFE) hold
-// arbitrary text and an XMP payload rides in an Application Extension
-// (0x21 0xFF, app-id "XMP DataXMP"). We drop those two and keep everything else
-// — crucially the NETSCAPE looping extension, graphic-control extensions and all
-// image data — so animation and timing survive untouched.
+// GIF has no EXIF. Comment Extensions (0x21 0xFE) and the XMP Application
+// Extension (0x21 0xFF, app-id "XMP DataXMP") are dropped; other extensions
+// (NETSCAPE looping, graphic control) carry animation and timing.
 function scrubGif(buffer: Buffer): Buffer {
   if (buffer.length < 13) return buffer;
   const sig = buffer.toString('latin1', 0, 6);
   if (sig !== 'GIF87a' && sig !== 'GIF89a') return buffer;
 
-  // Logical Screen Descriptor: the packed byte at offset 10 says whether a
-  // Global Colour Table follows and how big it is.
+  // Logical Screen Descriptor packed byte: Global Colour Table flag and size.
   const packed = buffer[10];
   const gctSize = (packed & 0x80) !== 0 ? 3 * (1 << ((packed & 0x07) + 1)) : 0;
   let p = 13 + gctSize;
   if (p > buffer.length) return buffer;
 
-  // Walk a run of size-prefixed data sub-blocks; return the offset just past the
-  // 0x00 terminator, or -1 if the bytes run out first.
+  // Returns the offset past the 0x00 terminator of a sub-block run, or -1 if truncated.
   const skipSubBlocks = (start: number): number => {
     let q = start;
     for (;;) {
@@ -178,19 +145,19 @@ function scrubGif(buffer: Buffer): Buffer {
     const marker = buffer[p];
 
     if (marker === 0x3b) {
-      // Trailer — copy it and stop; anything after is trailing junk.
+      // Trailer; bytes after it are dropped.
       kept.push(buffer.subarray(p, p + 1));
       p += 1;
       break;
     }
 
     if (marker === 0x2c) {
-      // Image Descriptor: 10-byte header, optional Local Colour Table, then an
-      // LZW-minimum-code-size byte and the image data sub-blocks.
+      // Image Descriptor: 10-byte header, optional Local Colour Table, LZW
+      // min-code-size byte, then data sub-blocks.
       if (p + 10 > buffer.length) return buffer;
       const lpacked = buffer[p + 9];
       const lctSize = (lpacked & 0x80) !== 0 ? 3 * (1 << ((lpacked & 0x07) + 1)) : 0;
-      const dataStart = p + 10 + lctSize + 1; // +1 skips the LZW min-code byte
+      const dataStart = p + 10 + lctSize + 1;
       const end = skipSubBlocks(dataStart);
       if (end < 0) return buffer;
       kept.push(buffer.subarray(p, end));
@@ -213,7 +180,7 @@ function scrubGif(buffer: Buffer): Buffer {
         buffer.toString('latin1', dataStart + 1, dataStart + 12) === 'XMP DataXMP';
 
       if (isComment || isXmp) {
-        changed = true; // drop it
+        changed = true;
       } else {
         kept.push(buffer.subarray(p, end));
       }
@@ -221,17 +188,14 @@ function scrubGif(buffer: Buffer): Buffer {
       continue;
     }
 
-    return buffer; // unexpected marker → bail rather than risk corruption
+    return buffer;
   }
 
   return changed ? Buffer.concat(kept) : buffer;
 }
 
-// ---- SVG -------------------------------------------------------------------
-// SVG is XML text. Editors (Inkscape, Illustrator) embed author, title, and RDF
-// document metadata in <metadata> elements and XML comments. Strip both; leave
-// the drawing untouched. This runs only on the standalone passthrough (hosted
-// rejects SVG outright).
+// Editors (Inkscape, Illustrator) put author and RDF metadata in <metadata>
+// elements and XML comments.
 function scrubSvg(buffer: Buffer): Buffer {
   const text = buffer.toString('utf8');
   const scrubbed = text
