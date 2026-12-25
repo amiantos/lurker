@@ -709,7 +709,8 @@ describe('importFromZipBuffer — roundtrip', () => {
 
   it('keeps a line with U+2028 or U+2029 in it whole', async () => {
     const { alice, net } = seedAlice();
-    const text = 'one\u2028two\u2029three';
+    // Long enough to cross stream chunks, with 3-byte characters at the cuts.
+    const text = 'one\u2028two\u2029three' + '€\u2028'.repeat(20_000);
     insertMessage({
       networkId: net.id,
       target: '#general',
