@@ -16,7 +16,7 @@ import {
   pushBody,
   type NotificationContent,
   type PushPayload,
-} from '../notificationContent.js';
+} from './notificationContent.js';
 import type { FailureClass, PushSender } from './types.js';
 
 interface WebPushErrorish {

@@ -20,8 +20,8 @@ import {
   redactSendTarget,
 } from '../db/messages.js';
 import type { MessageEvent } from '../db/messages.js';
-import { IrcConnection } from './ircConnection.js';
-import ircManager from './ircManager.js';
+import { IrcConnection } from './irc/ircConnection.js';
+import ircManager from './irc/ircManager.js';
 import { DEFAULT_CAPS, FakeIrcd } from '../test-utils/fakeIrcd.js';
 import { until } from '../test-utils/until.js';
 

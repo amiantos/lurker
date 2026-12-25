@@ -13,7 +13,7 @@ import type { MockInstance } from 'vitest';
 import { createUser } from '../db/users.js';
 import { createNetwork } from '../db/networks.js';
 import type { Network } from '../db/networks.js';
-import { IrcConnection } from './ircConnection.js';
+import { IrcConnection } from './irc/ircConnection.js';
 import { engineConnectionId } from './engineLink.js';
 import { configureReattachLogForTests } from './engineReattachLog.js';
 import { startEngineHarness } from '../test-utils/engineHarness.js';

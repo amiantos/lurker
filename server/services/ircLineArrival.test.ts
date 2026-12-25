@@ -17,12 +17,12 @@ import { until } from '../test-utils/until.js';
 
 type Ev = Record<string, unknown>;
 
-let IrcConnection: typeof import('./ircConnection.js').IrcConnection;
+let IrcConnection: typeof import('./irc/ircConnection.js').IrcConnection;
 let ircd: FakeIrcd;
 let userId: number;
 
 beforeAll(async () => {
-  ({ IrcConnection } = await import('./ircConnection.js'));
+  ({ IrcConnection } = await import('./irc/ircConnection.js'));
   ircd = await FakeIrcd.start({});
   userId = createUser('line-arrival').id;
 });

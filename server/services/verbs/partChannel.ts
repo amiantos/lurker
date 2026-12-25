@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { registerVerb } from '../verbRegistry.js';
-import ircManager from '../ircManager.js';
+import ircManager from '../irc/ircManager.js';
 import { channelArg, singleLine } from './args.js';
 import { writableConnection } from './liveConn.js';
 

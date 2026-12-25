@@ -16,7 +16,7 @@ import crypto from 'node:crypto';
 import multer from 'multer';
 import { requireAuth } from '../middleware/auth.js';
 import avatarSetsService, { discardZip } from '../services/avatarSetsService.js';
-import { UPLOAD_TMP_DIR } from '../services/uploadService.js';
+import { UPLOAD_TMP_DIR } from '../services/uploads/uploadService.js';
 import { AVATAR_SET_ZIP_MAX_BYTES, AVATAR_TILE_EXT } from '../../shared/avatarSets.js';
 
 const router = Router();

@@ -24,7 +24,7 @@ let alice: User;
 let bob: User;
 let aliceNet: Network;
 
-let buildExportZip: typeof import('../services/exportService.js').buildExportZip;
+let buildExportZip: typeof import('../services/exports/exportService.js').buildExportZip;
 
 // Build an export buffer to attach to the import tests. A one-shot read on a
 // throwaway connection — no concurrent writers, so a readonly handle is fine.
@@ -65,7 +65,7 @@ beforeAll(async () => {
   const { createNetwork } = await import('../db/networks.js');
   const { insertMessage } = await import('../db/messages.js');
   const { exportsRouter, importRouter } = await import('./exports.js');
-  ({ buildExportZip } = await import('../services/exportService.js'));
+  ({ buildExportZip } = await import('../services/exports/exportService.js'));
 
   alice = createUser('exports-alice');
   bob = createUser('exports-bob');
@@ -323,7 +323,7 @@ describe('POST /api/imports', () => {
     const carol = createUser('exports-carol');
     const carolAgent = await createAuthedAgent(app, carol.id);
     const buf = await exportToBuffer(alice.id, true);
-    const ircManager = (await import('../services/ircManager.js')).default;
+    const ircManager = (await import('../services/irc/ircManager.js')).default;
     const announced: unknown[] = [];
     const onChanged = (change: unknown) => announced.push(change);
     ircManager.on('network-changed', onChanged);

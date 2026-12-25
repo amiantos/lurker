@@ -18,8 +18,8 @@ const ctx = setupTestDb('routes-dcc');
 const fanOut = vi.hoisted(() =>
   vi.fn<(userId: number, payload: Record<string, unknown>) => void>(),
 );
-vi.mock('../services/wsHub.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../services/wsHub.js')>()),
+vi.mock('../services/ws/wsHub.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../services/ws/wsHub.js')>()),
   fanOutToUser: fanOut,
 }));
 
@@ -633,14 +633,14 @@ describe('POST /api/dcc/send', () => {
   let insertDccSend: typeof import('../db/dccTransfers.js').insertDccSend;
   let setUserCapability: typeof import('../db/userCapabilities.js').setUserCapability;
   let CAPABILITY_DCC_SEND: string;
-  let ircManager: typeof import('../services/ircManager.js').default;
+  let ircManager: typeof import('../services/irc/ircManager.js').default;
   const offers: Array<{ nick: string; fileId: number; passive?: boolean }> = [];
 
   beforeAll(async () => {
     ({ keepUploadedDccFile } = await import('../db/dccFiles.js'));
     ({ insertDccSend } = await import('../db/dccTransfers.js'));
     ({ setUserCapability, CAPABILITY_DCC_SEND } = await import('../db/userCapabilities.js'));
-    ircManager = (await import('../services/ircManager.js')).default;
+    ircManager = (await import('../services/irc/ircManager.js')).default;
     setUserCapability(alice.id, CAPABILITY_DCC_SEND, true);
     // A connection that records the offer as the real one would.
     const conn = {
@@ -753,7 +753,7 @@ describe('POST /api/dcc/send', () => {
 
 // #1085: the XDCC queue's routes, over a connection that records the calls.
 describe('the XDCC queue routes', () => {
-  let ircManager: typeof import('../services/ircManager.js').default;
+  let ircManager: typeof import('../services/irc/ircManager.js').default;
   let enqueueXdccPacks: typeof import('../db/dccTransfers.js').enqueueXdccPacks;
   let updateDccTransferState: typeof import('../db/dccTransfers.js').updateDccTransferState;
   let getDccTransfer: typeof import('../db/dccTransfers.js').getDccTransfer;
@@ -762,7 +762,7 @@ describe('the XDCC queue routes', () => {
   let conn: unknown;
 
   beforeAll(async () => {
-    ircManager = (await import('../services/ircManager.js')).default;
+    ircManager = (await import('../services/irc/ircManager.js')).default;
     ({ enqueueXdccPacks, updateDccTransferState, getDccTransfer } =
       await import('../db/dccTransfers.js'));
     conn = {

@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-import ircManager from '../ircManager.js';
-import type { IrcConnection } from '../ircConnection.js';
+import ircManager from '../irc/ircManager.js';
+import type { IrcConnection } from '../irc/ircConnection.js';
 
 // Resolve the connection a verb may actually WRITE to.
 //

@@ -38,9 +38,13 @@ server/            TypeScript on Node, run via tsx (no build step)
   engine/          The engine: config, line buffer, wire protocol, upstream
                    dial, topology; version.ts carries a hand-set ENGINE_VERSION
   routes/          One Express router per resource (auth, networks, uploads…)
-  services/        IRC manager + connection, WS hub, image pipeline, identd,
-                   MCP server, push (web push, APNs, FCM, relay), DCC, bouncer,
-                   link-preview client, upload providers
+  services/        One folder per domain: irc/ (manager + connection), ws/
+                   (the WS hub), bouncer/, dcc/, media/ (image pipeline, scrub),
+                   uploads/, previews/, push/, rules/ (ignore + highlight),
+                   auth/, exports/, fish/. Single-file services stay at the top
+                   (MCP server, settings, search runner, engine link…).
+                   identd.ts stays at the top: it is in the engine's closure,
+                   and moving an engine file moves the engine tag.
   services/verbs/  Shared ACTION registry (sendMessage, searchMessages, …)
                    consumed by BOTH the WS command path and the MCP server
   db/              better-sqlite3 data access, one module per table
@@ -59,7 +63,9 @@ shared/            Code imported by BOTH server and client: settingsRegistry.ts
                    highlight / relay parsers, proxy, uploadKinds, wsCloseCodes…
 vue_client/        Vue 3 + Vite + Pinia + vue-router SPA
   src/stores/      Pinia stores, one per domain (buffers, auth, settings…)
-  src/components/  Vue components (+ settings-panes/, admin-panes/)
+  src/components/  Vue components: messages/, composer/, buffers/, pickers/,
+                   modals/, settings-panes/, admin-panes/; shared primitives
+                   (AppModal, ContextMenu, IconButton…) at the top
   src/composables/ useSocket, useBufferRoute, useContextMenu, …
   src/views/       Login, Chat (Desktop/Mobile), Settings, Admin, InviteAccept,
                    AccountRecovery, OAuthAuthorize
@@ -143,6 +149,10 @@ green gate — run them yourself when your change touches them:
   other SPDX identifier should appear.
 - **Match the surrounding code.** Mirror the existing naming, comment density,
   and idiom of the file you're editing rather than importing your own style.
+- **Comments say why.** A comment explains why the code is the way it is. How
+  it used to be, and what a change did, go in the commit message.
+- **A new file goes in its domain folder**, under `services/` and
+  `components/` alike. The top level is for what belongs to no one domain.
 
 ## Testing
 

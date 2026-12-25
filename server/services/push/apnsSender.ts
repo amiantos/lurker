@@ -21,7 +21,7 @@ import {
   PUSH_TTL_SECONDS,
   type NotificationContent,
   type PushPayload,
-} from '../notificationContent.js';
+} from './notificationContent.js';
 import type { FailureClass, PushSender } from './types.js';
 import { configuredApns, type ApnsCredentials } from './credentials.js';
 import { signJwt, TokenCache } from './jwt.js';

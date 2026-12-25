@@ -34,8 +34,8 @@ import {
   deleteRecoveryTokensForUser,
   listRecoveryExpiries,
 } from '../db/accountRecovery.js';
-import ircManager from '../services/ircManager.js';
-import { presenceDiagnostics } from '../services/wsHub.js';
+import ircManager from '../services/irc/ircManager.js';
+import { presenceDiagnostics } from '../services/ws/wsHub.js';
 import { identStatus, isIdentConfigured } from '../services/identd.js';
 import type { IdentStatus } from '../engine/protocol.js';
 import { EngineLink, engineConfigured } from '../services/engineLink.js';
@@ -54,7 +54,7 @@ import adminStorageRouter from './adminStorage.js';
 import adminDccRouter from './adminDcc.js';
 import adminPushRouter from './adminPush.js';
 import adminGeneralRouter from './adminGeneral.js';
-import { deleteAccount } from '../services/deleteAccount.js';
+import { deleteAccount } from '../services/auth/deleteAccount.js';
 
 const router = Router();
 router.use(requireAuth, requireAdmin);

@@ -143,7 +143,7 @@
 import { ref, computed, onMounted } from 'vue';
 import { api } from '../../api.js';
 import RegistryPane from './RegistryPane.vue';
-import UploaderModal from '../UploaderModal.vue';
+import UploaderModal from '../modals/UploaderModal.vue';
 import { hasUploaderChoice } from '../../utils/uploaders.js';
 import type { Uploader, UploaderDriver, UploaderDraft } from '../../utils/uploaders.js';
 

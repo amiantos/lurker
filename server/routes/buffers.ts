@@ -9,7 +9,7 @@ import { Router } from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import { requireAuth } from '../middleware/auth.js';
 import { requireBufferForUser, resolveBuffer } from '../db/bufferResolve.js';
-import { mergeBuffersForUser } from '../services/wsHub.js';
+import { mergeBuffersForUser } from '../services/ws/wsHub.js';
 
 const router = Router();
 router.use(requireAuth);

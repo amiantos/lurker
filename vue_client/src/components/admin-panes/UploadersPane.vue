@@ -146,7 +146,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue';
 import { useAdminStore } from '../../stores/admin.js';
-import UploaderModal from '../UploaderModal.vue';
+import UploaderModal from '../modals/UploaderModal.vue';
 import type { AdminUploader, UploaderDriver, UploaderDraft } from '../../utils/uploaders.js';
 
 const store = useAdminStore();

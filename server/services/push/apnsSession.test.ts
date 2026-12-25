@@ -15,7 +15,7 @@ import { generate as generateSelfSigned } from 'selfsigned';
 import { apnsSender, setApnsGatewayForTests } from './apnsSender.js';
 import { resetCredentialCache } from './credentials.js';
 import type { PushSubscription } from '../../db/pushSubscriptions.js';
-import { composeNotification, type PushPayload } from '../notificationContent.js';
+import { composeNotification, type PushPayload } from './notificationContent.js';
 
 const ec = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
 const APNS_ENV: Record<string, string> = {

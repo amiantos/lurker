@@ -47,9 +47,9 @@ import {
   deleteById as deleteCredentialById,
 } from '../db/webauthnCredentials.js';
 import { createSession, deleteSession, deleteSessionsForUser } from '../db/sessions.js';
-import { closeSocketsForUser, closeSocketsForOAuthTokens } from '../services/wsHub.js';
+import { closeSocketsForUser, closeSocketsForOAuthTokens } from '../services/ws/wsHub.js';
 import { isNodeMode } from '../utils/edition.js';
-import { dropSessionsForUser as dropBouncerSessionsForUser } from '../services/bouncer.js';
+import { dropSessionsForUser as dropBouncerSessionsForUser } from '../services/bouncer/bouncer.js';
 import { revokeAllForUser as revokeApiTokensForUser } from '../db/apiTokens.js';
 import { deleteOAuthForUser, deleteTokenByRaw as deleteOAuthTokenByRaw } from '../db/oauth.js';
 import { deleteAllForUser as deletePushSubscriptionsForUser } from '../db/pushSubscriptions.js';
@@ -60,13 +60,13 @@ import {
   consumeChallenge,
   hasLiveChallenge,
   userIdToHandle,
-} from '../services/webauthn.js';
+} from '../services/auth/webauthn.js';
 import {
   hashPassword,
   verifyPassword,
   isValidPassword,
   passwordRequirementsMessage,
-} from '../services/password.js';
+} from '../services/auth/password.js';
 import {
   guardCredentialAttempt,
   limitRequests,

@@ -249,7 +249,7 @@ export async function runRetentionTick(
   };
 
   // A with-history export pages the messages table by ascending id with no
-  // snapshot isolation (services/exportService.ts) — deleting rows ahead of
+  // snapshot isolation (services/exports/exportService.ts) — deleting rows ahead of
   // its cursor would silently hole the archive, and "export your data first"
   // is exactly what the retention setting's own copy tells a user about to
   // lower their cap. Skip the whole tick; the dirty set is untouched, so

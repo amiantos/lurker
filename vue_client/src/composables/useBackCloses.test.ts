@@ -9,7 +9,7 @@ import { createRouter, createWebHistory, type Router } from 'vue-router';
 import { createPinia, setActivePinia } from 'pinia';
 
 import AppModal from '../components/AppModal.vue';
-import MediaViewerModal from '../components/MediaViewerModal.vue';
+import MediaViewerModal from '../components/modals/MediaViewerModal.vue';
 import ContextMenu from '../components/ContextMenu.vue';
 import { useContextMenu } from './useContextMenu.js';
 import { installOverlayHistory, resetOverlayHistoryForTest } from '../lib/overlayHistory.js';

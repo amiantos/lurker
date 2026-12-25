@@ -18,7 +18,7 @@ import { until } from '../test-utils/until.js';
 
 type Ev = Record<string, unknown>;
 
-let IrcConnection: typeof import('./ircConnection.js').IrcConnection;
+let IrcConnection: typeof import('./irc/ircConnection.js').IrcConnection;
 let ircd: FakeIrcd;
 let userId: number;
 let seq = 0;
@@ -28,7 +28,7 @@ beforeAll(async () => {
   process.env.LURKER_METADATA_JOIN_SYNC_MS = '50';
   // The cache's write-behind (#1246), shortened likewise.
   process.env.LURKER_METADATA_FLUSH_MS = '20';
-  ({ IrcConnection } = await import('./ircConnection.js'));
+  ({ IrcConnection } = await import('./irc/ircConnection.js'));
   ircd = await FakeIrcd.start({ metadata: true });
   userId = createUser('metadata-wiring').id;
 });

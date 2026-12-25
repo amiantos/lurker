@@ -13,7 +13,7 @@ import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vites
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import type { PushPayload } from './notificationContent.js';
+import type { PushPayload } from './push/notificationContent.js';
 import type { User } from '../db/users.js';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lurker-containment-'));
@@ -28,7 +28,7 @@ vi.mock('web-push', () => ({
   sendNotification: (...args: unknown[]) => sendNotification(...(args as [])),
 }));
 
-let pushService: typeof import('./pushService.js');
+let pushService: typeof import('./push/pushService.js');
 let pushDb: typeof import('../db/pushSubscriptions.js');
 let resetCredentialCache: typeof import('./push/credentials.js').resetCredentialCache;
 let createUser: typeof import('../db/users.js').createUser;
@@ -37,7 +37,7 @@ let user: User;
 beforeAll(async () => {
   ({ createUser } = await import('../db/users.js'));
   pushDb = await import('../db/pushSubscriptions.js');
-  pushService = await import('./pushService.js');
+  pushService = await import('./push/pushService.js');
   ({ resetCredentialCache } = await import('./push/credentials.js'));
 });
 

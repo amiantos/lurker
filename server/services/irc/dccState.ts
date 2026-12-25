@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import net from 'net';
-import type { DccSend } from '../dcc.js';
-import type { DccListenHandle } from '../dccListener.js';
+import type { DccSend } from '../dcc/dcc.js';
+import type { DccListenHandle } from '../dcc/dccListener.js';
 
 // How long a passive DCC chat offer waits for the peer to reply with a port
 // before we stop expecting one. Matches the listener's own default so the two

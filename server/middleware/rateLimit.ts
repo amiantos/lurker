@@ -12,7 +12,7 @@
 //     window, BEFORE any scrypt work runs. A successful auth clears the slate, so a
 //     legitimate user who fat-fingers a password a few times is never locked out for
 //     long, and a correct login is never throttled. This is the brute-force guard,
-//     shared with the IRC bouncer (services/bouncer.ts), which serves the same
+//     shared with the IRC bouncer (services/bouncer/bouncer.ts), which serves the same
 //     credentials over its own budget.
 //   - RequestThrottle — a coarse per-IP request cap across the whole auth surface
 //     (options, invite probing, setup, auth-methods, ...), so the cheaper probe
@@ -322,7 +322,7 @@ export const authRequestThrottle = new RequestThrottle({
   maxRequests: 60,
 });
 
-// The IRC bouncer's own budget (services/bouncer.ts). Same tuning, separate key
+// The IRC bouncer's own budget (services/bouncer/bouncer.ts). Same tuning, separate key
 // space: a client stuck in a reconnect loop with a stale password would otherwise
 // lock its owner out of the web sign-in too, which is where they'd go to fix it.
 export const bouncerAuthThrottle = new FailureThrottle({

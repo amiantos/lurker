@@ -10,7 +10,7 @@ import type { Express } from 'express';
 import sharp from 'sharp';
 import { setupTestDb, createTestApp, createAuthedAgent } from '../test-utils/testApp.js';
 import type { User } from '../db/users.js';
-import type { DecoderResolve } from '../services/previewClient.js';
+import type { DecoderResolve } from '../services/previews/previewClient.js';
 import type { ContentClass } from '../services/uploadProviders/types.js';
 
 const ctx = setupTestDb('routes-uploads-poster');
@@ -45,8 +45,8 @@ vi.mock('../services/uploadProviders/index.js', () => ({
 }));
 
 const fanOutSpy = vi.fn<(userId: number, payload: unknown) => void>();
-vi.mock('../services/wsHub.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../services/wsHub.js')>()),
+vi.mock('../services/ws/wsHub.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../services/ws/wsHub.js')>()),
   fanOutToUser: (userId: number, payload: unknown) => fanOutSpy(userId, payload),
 }));
 
@@ -55,7 +55,7 @@ const decoder = vi.hoisted(() => ({
   answers: [] as unknown[],
   calls: [] as Array<{ url: string; wantPoster: boolean }>,
 }));
-vi.mock('../services/previewClient.js', () => ({
+vi.mock('../services/previews/previewClient.js', () => ({
   decoderResolve: async (url: string, wantPoster: boolean) => {
     decoder.calls.push({ url, wantPoster });
     const next = decoder.answers.length > 1 ? decoder.answers.shift() : decoder.answers[0];
@@ -287,7 +287,7 @@ describe('posterForUpload', () => {
   };
 
   it('tries once more after the wait a busy decoder asked for', async () => {
-    const { posterForUpload } = await import('../services/uploadPoster.js');
+    const { posterForUpload } = await import('../services/uploads/uploadPoster.js');
     decoder.answers = [{ status: 'backoff', retryAfterS: 7 }, ok(jpeg)];
     const waits: number[] = [];
     const id = await row();
@@ -306,7 +306,7 @@ describe('posterForUpload', () => {
   });
 
   it('gives up on a decoder still busy after the retry', async () => {
-    const { posterForUpload } = await import('../services/uploadPoster.js');
+    const { posterForUpload } = await import('../services/uploads/uploadPoster.js');
     decoder.answers = [{ status: 'backoff', retryAfterS: 600 }];
     const waits: number[] = [];
     const done = await posterForUpload({
@@ -325,7 +325,7 @@ describe('posterForUpload', () => {
   });
 
   it('stores the thumbnail with an uploader that hosts them, and reports it again', async () => {
-    const { posterForUpload } = await import('../services/uploadPoster.js');
+    const { posterForUpload } = await import('../services/uploads/uploadPoster.js');
     const { markUploadSynced, getThumbnail } = await import('../db/uploadHistory.js');
     const id = await row();
     markUploadSynced(id, null);
@@ -350,7 +350,7 @@ describe('posterForUpload', () => {
   });
 
   it('keeps the thumbnail inline when the uploader fails to store it', async () => {
-    const { posterForUpload } = await import('../services/uploadPoster.js');
+    const { posterForUpload } = await import('../services/uploads/uploadPoster.js');
     const { getThumbnail } = await import('../db/uploadHistory.js');
     const id = await row();
     const done = await posterForUpload({
@@ -376,7 +376,7 @@ describe('posterForUpload', () => {
   });
 
   it('only dials an absolute http(s) URL', async () => {
-    const { posterableUrl } = await import('../services/uploadPoster.js');
+    const { posterableUrl } = await import('../services/uploads/uploadPoster.js');
     expect(posterableUrl('https://files.example/a.mp4')).toBe(true);
     expect(posterableUrl('http://files.example/a.mp4')).toBe(true);
     // A local upload on an instance with no public base.

@@ -11,13 +11,13 @@
 // below open the database.
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, vi, beforeAll } from 'vitest';
-import { IrcConnection } from './ircConnection.js';
+import { IrcConnection } from './irc/ircConnection.js';
 import { dmRefusalReason, parseCallerIdNotice } from './irc/replyLines.js';
 import { createUser } from '../db/users.js';
 import { createNetwork } from '../db/networks.js';
 import { ensureExists } from '../db/buffers.js';
 import { favoriteBuffer } from '../db/favoriteBuffers.js';
-import ignoreRulesService from './ignoreRulesService.js';
+import ignoreRulesService from './rules/ignoreRulesService.js';
 import { stubCtcpRequest } from '../test-utils/ctcpStub.js';
 
 let userId: number;

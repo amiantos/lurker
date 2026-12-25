@@ -23,7 +23,7 @@ let setNetworkClientCert: typeof import('../db/networks.js').setNetworkClientCer
 let getNetwork: typeof import('../db/networks.js').getNetwork;
 let buffers: typeof import('../db/buffers.js');
 let isEncrypted: typeof import('../utils/secretCrypto.js').isEncrypted;
-let buildExportZip: typeof import('./exportService.js').buildExportZip;
+let buildExportZip: typeof import('./exports/exportService.js').buildExportZip;
 let importFromZipBuffer: typeof import('./importService.js').importFromZipBuffer;
 
 const SECRETS = {
@@ -39,7 +39,7 @@ beforeAll(async () => {
   ({ createNetwork, getNetwork, setNetworkClientCert } = await import('../db/networks.js'));
   buffers = await import('../db/buffers.js');
   ({ isEncrypted } = await import('../utils/secretCrypto.js'));
-  ({ buildExportZip } = await import('./exportService.js'));
+  ({ buildExportZip } = await import('./exports/exportService.js'));
   ({ importFromZipBuffer } = await import('./importService.js'));
 });
 

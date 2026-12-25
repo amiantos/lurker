@@ -10,7 +10,7 @@
 // reading those unasked would rewrite text nobody typed as markup, and hide a
 // literal `||` a client had already escaped.
 
-import ircManager from './ircManager.js';
+import ircManager from './irc/ircManager.js';
 import { isServicesNick } from '../utils/servicesNick.js';
 import { channelReadings } from '../../shared/channels.js';
 import { markupLevelOf, markupLiterals, outgoingMarkup } from '../../shared/formatMarkup.js';

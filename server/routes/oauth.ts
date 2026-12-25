@@ -5,7 +5,7 @@ import express, { Router } from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import { requireAuth, requireCookieSession } from '../middleware/auth.js';
 import { RequestThrottle, limitRequests } from '../middleware/rateLimit.js';
-import { closeSocketsForOAuthTokens } from '../services/wsHub.js';
+import { closeSocketsForOAuthTokens } from '../services/ws/wsHub.js';
 import { isNodeMode } from '../utils/edition.js';
 import { publicBaseUrl } from '../utils/publicOrigin.js';
 import {
@@ -31,8 +31,8 @@ import {
   validateRegistration,
   verifyPkceS256,
   withQuery,
-} from '../services/oauth.js';
-import type { AuthorizeRequest } from '../services/oauth.js';
+} from '../services/auth/oauth.js';
+import type { AuthorizeRequest } from '../services/auth/oauth.js';
 
 // OAuth 2 authorization server for third-party clients (#891), on Mastodon's
 // model: any client registers itself, the member approves it in the browser, and

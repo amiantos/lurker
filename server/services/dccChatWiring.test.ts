@@ -22,15 +22,15 @@ import {
   CAPABILITY_DCC_RECEIVE,
   setUserCapability,
 } from '../db/userCapabilities.js';
-import { encodeDccAddress } from './dcc.js';
-import { IrcConnection } from './ircConnection.js';
+import { encodeDccAddress } from './dcc/dcc.js';
+import { IrcConnection } from './irc/ircConnection.js';
 import { stubCtcpRequest } from '../test-utils/ctcpStub.js';
-import ircManager from './ircManager.js';
-import { activeDccListenerCount, resetDccListeners } from './dccListener.js';
-import { resetDccChatHosts } from './dccChatSessions.js';
+import ircManager from './irc/ircManager.js';
+import { activeDccListenerCount, resetDccListeners } from './dcc/dccListener.js';
+import { resetDccChatHosts } from './dcc/dccChatSessions.js';
 import { startTlsPeer, tlsDial, type TlsPeer } from '../test-utils/dccTlsPeer.js';
 import { ensureOpen, isClosed } from '../db/buffers.js';
-import { closeBuffer } from './wsHub.js';
+import { closeBuffer } from './ws/wsHub.js';
 
 beforeAll(() => {
   createUser('dcc-chat-alice'); // id 1

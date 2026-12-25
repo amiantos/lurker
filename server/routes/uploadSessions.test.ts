@@ -51,14 +51,14 @@ let app: Express;
 let alice: LurkerTestAgent;
 let bob: LurkerTestAgent;
 let aliceId: number;
-let sessions: typeof import('../services/uploadSessions.js');
-let limits: typeof import('../services/uploadLimits.js');
+let sessions: typeof import('../services/uploads/uploadSessions.js');
+let limits: typeof import('../services/uploads/uploadLimits.js');
 
 beforeAll(async () => {
   const { createUser } = await import('../db/users.js');
   const router = (await import('./uploadSessions.js')).default;
-  sessions = await import('../services/uploadSessions.js');
-  limits = await import('../services/uploadLimits.js');
+  sessions = await import('../services/uploads/uploadSessions.js');
+  limits = await import('../services/uploads/uploadLimits.js');
   limits.setUploadChunkBytesForTests(CHUNK);
   aliceId = createUser('sess-alice').id;
   const bobId = createUser('sess-bob').id;

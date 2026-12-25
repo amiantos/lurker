@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-import type { MetadataRecord } from '../ircMetadata.js';
+import type { MetadataRecord } from './ircMetadata.js';
 import type { ModeChange } from '../../../shared/modes.js';
 import { isChannelTarget, CHANNEL_PREFIX_CLASS } from '../../../shared/channels.js';
 

@@ -7,7 +7,7 @@
 // SSRF in the classic shape — the cell connects, and the result comes back to a
 // user:
 //
-//   - DCC SEND offers (services/dcc.ts): the host comes from a CTCP message any
+//   - DCC SEND offers (services/dcc/dcc.ts): the host comes from a CTCP message any
 //     IRC user can send, and the response is written to a downloadable file.
 //   - Link previews (services/linkFetch.ts): the host comes from a URL any IRC
 //     user can paste, and the response is parsed into a card or proxied to a

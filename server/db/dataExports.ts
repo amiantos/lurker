@@ -3,7 +3,7 @@
 
 // Data-access for the data_exports table — per-user export jobs and their
 // on-disk .lurk artifacts. See db/index.ts for the schema and
-// services/exportJobs.ts for the lifecycle that drives these rows.
+// services/exports/exportJobs.ts for the lifecycle that drives these rows.
 
 import { randomBytes } from 'crypto';
 import db from './index.js';

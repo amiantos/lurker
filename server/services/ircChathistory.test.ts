@@ -16,10 +16,10 @@ import type { Network } from '../db/networks.js';
 import { FakeIrcd, rawClient } from '../test-utils/fakeIrcd.js';
 import type { FakeIrcdOptions } from '../test-utils/fakeIrcd.js';
 import { until } from '../test-utils/until.js';
-import { ReplyRouter } from './replyRouter.js';
+import { ReplyRouter } from './irc/replyRouter.js';
 
 type Ev = Record<string, unknown>;
-let ircManager: typeof import('./ircManager.js').default;
+let ircManager: typeof import('./irc/ircManager.js').default;
 let userId: number;
 let seq = 0;
 
@@ -52,7 +52,7 @@ const reactionsOn = (messageId: number) =>
 beforeAll(async () => {
   process.env.LURKER_RECONNECT_BASE_MS = '50';
   process.env.LURKER_RECONNECT_JITTER_MS = '1';
-  ircManager = (await import('./ircManager.js')).default;
+  ircManager = (await import('./irc/ircManager.js')).default;
   userId = createUser('chathistory').id;
 });
 

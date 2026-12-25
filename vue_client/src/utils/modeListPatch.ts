@@ -5,7 +5,7 @@
 // fetched once when the tab opens; after that every `mode` row the channel
 // receives patches it, so another op's ban — or our own — shows up without a
 // refetch. That's also why Save never refetches: a fetch on the wire would take
-// a 482 aimed at the MODE change just sent (see server/services/modeList.ts).
+// a 482 aimed at the MODE change just sent (see server/services/irc/modeList.ts).
 
 export interface ListEntry {
   mask: string;

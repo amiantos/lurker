@@ -29,7 +29,7 @@ const ctx = setupTestDb('routes-link-preview-media');
 
 let app: Express;
 let agent: LurkerTestAgent;
-let mintProxyToken: typeof import('../services/mediaProxyToken.js').mintProxyToken;
+let mintProxyToken: typeof import('../services/media/mediaProxyToken.js').mintProxyToken;
 let stub: StubDecoder;
 
 type Handler = (req: http.IncomingMessage, res: http.ServerResponse) => void;
@@ -42,7 +42,7 @@ const tokenFor = (path: string): string => mintProxyToken(`${base}${path}`);
 beforeAll(async () => {
   stub = await startStubDecoder();
   const { createUser } = await import('../db/users.js');
-  ({ mintProxyToken } = await import('../services/mediaProxyToken.js'));
+  ({ mintProxyToken } = await import('../services/media/mediaProxyToken.js'));
   const router = (await import('./linkPreview.js')).default;
 
   const alice = createUser('alice-media');

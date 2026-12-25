@@ -32,7 +32,7 @@ import {
   send,
   sendNames,
   fanOut,
-} from '../wsHub.js';
+} from './wsHub.js';
 import { ackDraft } from './replies.js';
 
 export function onInputHistoryAdd(ws: LurkerWebSocket, user: User, msg: WsPayload): void {

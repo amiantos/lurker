@@ -12,7 +12,7 @@ import type { UploadSource } from './source.js';
 
 // image  — decoded + re-encoded by the sharp pipeline (optimize + metadata strip)
 // text    — passthrough, .txt
-// media   — passthrough, metadata scrubbed in place (services/mediaScrub.ts)
+// media   — passthrough, metadata scrubbed in place (services/media/mediaScrub.ts)
 // binary  — RESERVED and deliberately unused: arbitrary binary is not a feature,
 //           DCC is the file-transfer path (design decision 20). No driver declares it.
 export type ContentClass = 'image' | 'text' | 'media' | 'binary';
@@ -40,7 +40,7 @@ export interface DriverCapabilities {
   // supportsDelete AND canDeleteWith(config) AND ref present — since a config
   // can lose the credential delete() needs after refs were captured. x0 has no
   // delete API at all. Hosted dropper uploads are deleted through the control
-  // plane instead (services/hostedUploadDelete.ts, control-plane #55).
+  // plane instead (services/uploads/hostedUploadDelete.ts, control-plane #55).
   supportsDelete: boolean;
   // true only where WE construct the storage key (s3, local — none in P0). The
   // preserve-original-filename option (#517) is a no-op where the remote host

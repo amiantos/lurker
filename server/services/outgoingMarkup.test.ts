@@ -21,7 +21,7 @@ const I = '\x1D';
 const SPOILER = '\x0314,14';
 const END = '\x03';
 
-let ircManager: typeof import('./ircManager.js').default;
+let ircManager: typeof import('./irc/ircManager.js').default;
 let ircd: FakeIrcd;
 let userId: number;
 let networkId: number;
@@ -31,7 +31,7 @@ const NICK = '_mark_';
 const cleanups: Array<() => void> = [];
 
 beforeAll(async () => {
-  ircManager = (await import('./ircManager.js')).default;
+  ircManager = (await import('./irc/ircManager.js')).default;
   ircd = await FakeIrcd.start({});
   userId = createUser('outgoing-markup').id;
   const network = createNetwork(userId, {

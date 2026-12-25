@@ -4,8 +4,8 @@
 // archiver v8 ships no types of its own, and @types/archiver still describes
 // the v7 CommonJS API (a single default factory function). v8 is ESM and
 // exposes a per-format archive class as a named export. This declares the
-// subset Lurker uses — the streaming zip archiver in services/exportService.ts
-// and services/logExport.ts.
+// subset Lurker uses — the streaming zip archiver in services/exports/exportService.ts
+// and services/exports/logExport.ts.
 
 declare module 'archiver' {
   import type { Readable, Transform } from 'stream';

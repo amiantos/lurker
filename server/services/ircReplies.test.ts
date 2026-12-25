@@ -16,11 +16,11 @@ import { createNetwork } from '../db/networks.js';
 import type { Network } from '../db/networks.js';
 import { countHighlightsNewer, listMessages, searchMessages } from '../db/messages.js';
 import type { MessageEvent } from '../db/messages.js';
-import { IrcConnection } from './ircConnection.js';
+import { IrcConnection } from './irc/ircConnection.js';
 
-import ignoreRulesService from './ignoreRulesService.js';
-import ircManager from './ircManager.js';
-import { maskToRuleInput } from './ignoreRuleInput.js';
+import ignoreRulesService from './rules/ignoreRulesService.js';
+import ircManager from './irc/ircManager.js';
+import { maskToRuleInput } from './rules/ignoreRuleInput.js';
 import { FakeIrcd, DEFAULT_CAPS } from '../test-utils/fakeIrcd.js';
 import { until } from '../test-utils/until.js';
 

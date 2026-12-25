@@ -42,7 +42,7 @@ let resetAuthRateLimits: () => void;
 
 let seq = 0;
 async function seedUser(): Promise<User> {
-  const { hashPassword } = await import('../services/password.js');
+  const { hashPassword } = await import('../services/auth/password.js');
   const user = users.createUser(`filehost_${++seq}`);
   users.setPasswordHash(user.id, hashPassword(PASSWORD));
   settings.setUserSetting(user.id, 'uploads.uploader_id', localRowId);
@@ -348,7 +348,7 @@ describe('POST', () => {
   // the server carries on.
   it('survives a client that resets partway through a body', async () => {
     const user = await seedUser();
-    const { UPLOAD_TMP_DIR } = await import('../services/uploadService.js');
+    const { UPLOAD_TMP_DIR } = await import('../services/uploads/uploadService.js');
     const temps = () => fs.readdirSync(UPLOAD_TMP_DIR).filter((f) => f.startsWith('up-'));
     const until = async (done: () => boolean) => {
       for (let i = 0; i < 200 && !done(); i++) await new Promise((r) => setTimeout(r, 10));

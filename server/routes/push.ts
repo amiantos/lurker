@@ -4,10 +4,10 @@
 import { Router } from 'express';
 import type { Request, Response } from 'express';
 import { requireAuth } from '../middleware/auth.js';
-import { getPublicKey, deliver } from '../services/pushService.js';
+import { getPublicKey, deliver } from '../services/push/pushService.js';
 import { senderFor } from '../services/push/index.js';
 import { listPushLogForUser } from '../db/pushLog.js';
-import { liveClientsForUser } from '../services/wsHub.js';
+import { liveClientsForUser } from '../services/ws/wsHub.js';
 import { advertisedRelay, relayAllows } from '../services/push/relay.js';
 import {
   upsertSubscription,

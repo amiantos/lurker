@@ -12,7 +12,7 @@
  * cannot keep.
  *
  * The kind is DERIVED from the mime, never stored. The mime is already the
- * magic-byte truth (services/contentClass.ts sniffs it), so a `kind` column would be
+ * magic-byte truth (services/media/contentClass.ts sniffs it), so a `kind` column would be
  * a second source of the same fact, free to disagree with it.
  */
 export const UPLOAD_KINDS = ['image', 'video', 'audio', 'text'] as const;

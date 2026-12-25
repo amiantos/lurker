@@ -24,8 +24,8 @@ import { until } from '../test-utils/until.js';
 
 type Ev = Record<string, unknown>;
 
-let IrcConnection: typeof import('./ircConnection.js').IrcConnection;
-let ircManager: typeof import('./ircManager.js').default;
+let IrcConnection: typeof import('./irc/ircConnection.js').IrcConnection;
+let ircManager: typeof import('./irc/ircManager.js').default;
 let ircd: FakeIrcd;
 let userId: number;
 let seq = 0;
@@ -35,8 +35,8 @@ beforeAll(async () => {
   // reconnects in tens of ms instead of the production 2–5 s.
   process.env.LURKER_RECONNECT_BASE_MS = '50';
   process.env.LURKER_RECONNECT_JITTER_MS = '1';
-  ({ IrcConnection } = await import('./ircConnection.js'));
-  ircManager = (await import('./ircManager.js')).default;
+  ({ IrcConnection } = await import('./irc/ircConnection.js'));
+  ircManager = (await import('./irc/ircManager.js')).default;
   ircd = await FakeIrcd.start({});
   userId = createUser('channel-membership').id;
 });

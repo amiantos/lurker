@@ -26,8 +26,8 @@ let origin: http.Server;
 let base: string;
 let png: Buffer;
 let webp: Buffer;
-let avatarClientUrl: typeof import('../services/avatarProxy.js').avatarClientUrl;
-let mintProxyToken: typeof import('../services/mediaProxyToken.js').mintProxyToken;
+let avatarClientUrl: typeof import('../services/media/avatarProxy.js').avatarClientUrl;
+let mintProxyToken: typeof import('../services/media/mediaProxyToken.js').mintProxyToken;
 let whenStoresSettle: typeof import('../services/previewCache/index.js').whenStoresSettle;
 let countCached: typeof import('../db/previewCache.js').countCached;
 
@@ -45,8 +45,8 @@ beforeAll(async () => {
   base = `http://127.0.0.1:${(origin.address() as AddressInfo).port}`;
 
   const { createUser } = await import('../db/users.js');
-  ({ avatarClientUrl } = await import('../services/avatarProxy.js'));
-  ({ mintProxyToken } = await import('../services/mediaProxyToken.js'));
+  ({ avatarClientUrl } = await import('../services/media/avatarProxy.js'));
+  ({ mintProxyToken } = await import('../services/media/mediaProxyToken.js'));
   ({ whenStoresSettle } = await import('../services/previewCache/index.js'));
   ({ countCached } = await import('../db/previewCache.js'));
   const router = (await import('./linkPreview.js')).default;

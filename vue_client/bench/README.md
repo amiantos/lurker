@@ -38,7 +38,7 @@ disconnected network, a folded one) and runs nothing, for a screenshot.
 the list. Shoot both builds headless and compare the files:
 
 ```sh
-git show <ref>:vue_client/src/components/BufferList.vue > vue_client/src/components/BufferListOld.vue
+git show <ref>:vue_client/src/components/buffers/BufferList.vue > vue_client/src/components/BufferListOld.vue
 (cd vue_client && BENCH_LIST=src/components/BufferListOld.vue npx vite build -c vite.bench.config.ts)
 ```
 
@@ -110,7 +110,7 @@ scrolls it there, `width=<px>` sizes the pane). To compare two builds of the
 list, build the page over the other copy:
 
 ```sh
-git show main:vue_client/src/components/MessageList.vue > vue_client/src/components/MessageListOld.vue
+git show main:vue_client/src/components/messages/MessageList.vue > vue_client/src/components/MessageListOld.vue
 (cd vue_client && BENCH_MESSAGES=src/components/MessageListOld.vue npx vite build -c vite.bench.config.ts)
 ```
 

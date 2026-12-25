@@ -22,7 +22,7 @@ import {
   prepareNotification,
   RELAY_APNS_WRAPPER,
   type PushPayload,
-} from '../notificationContent.js';
+} from './notificationContent.js';
 import { webpushBody } from './webpushSender.js';
 
 const FILE = fileURLToPath(new URL('./relayVectors.json', import.meta.url));

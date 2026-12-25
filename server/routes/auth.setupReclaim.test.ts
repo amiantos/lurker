@@ -56,7 +56,7 @@ describe('abandoned first-run setup', () => {
   it('a live setup challenge means in progress, not abandoned', async () => {
     const { id } = users.listUsers()[0];
     users.setPasswordHash(id, null);
-    const { saveChallenge, consumeChallenge } = await import('../services/webauthn.js');
+    const { saveChallenge, consumeChallenge } = await import('../services/auth/webauthn.js');
     const token = saveChallenge({ purpose: 'setup', challenge: 'c', userId: id });
     const status = await testRequest(app).get('/api/auth/setup-status');
     expect(status.body.needsSetup).toBe(false);

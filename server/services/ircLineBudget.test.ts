@@ -19,7 +19,7 @@ import { until } from '../test-utils/until.js';
 
 type Ev = Record<string, unknown>;
 
-let ircManager: typeof import('./ircManager.js').default;
+let ircManager: typeof import('./irc/ircManager.js').default;
 let plain: FakeIrcd;
 // Every client's host here is 200 bytes: a 350-byte line behind it is ~570.
 let longHost: FakeIrcd;
@@ -28,7 +28,7 @@ let userId: number;
 let seq = 0;
 
 beforeAll(async () => {
-  ircManager = (await import('./ircManager.js')).default;
+  ircManager = (await import('./irc/ircManager.js')).default;
   plain = await FakeIrcd.start({});
   longHost = await FakeIrcd.start({ clientHost: LONG_HOST });
   userId = createUser('line-budget').id;

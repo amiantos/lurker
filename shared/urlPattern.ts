@@ -5,7 +5,7 @@
 // renderer and the Node server alike. Two consumers rely on the *same*
 // definition so they stay consistent:
 //   - vue_client/src/utils/nickColor.ts — auto-links URLs in rendered messages
-//   - server/services/highlightEngine.ts — excludes URLs from highlight word
+//   - server/services/rules/highlightEngine.ts — excludes URLs from highlight word
 //     matching, so a nick appearing inside a link doesn't trigger a highlight
 //
 // Covers http(s)/ftp(s)/mailto, bare www.* hosts, and bare email addresses.

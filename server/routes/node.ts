@@ -27,10 +27,10 @@ import {
 } from '../../shared/accountRestrictions.js';
 import { markUploadRemovedById } from '../db/uploadHistory.js';
 import { deleteOAuthForUser, upsertAppFromFleet } from '../db/oauth.js';
-import { validateRegistration } from '../services/oauth.js';
-import { closeSocketsForOAuthTokens } from '../services/wsHub.js';
-import ircManager from '../services/ircManager.js';
-import { deleteAccount } from '../services/deleteAccount.js';
+import { validateRegistration } from '../services/auth/oauth.js';
+import { closeSocketsForOAuthTokens } from '../services/ws/wsHub.js';
+import ircManager from '../services/irc/ircManager.js';
+import { deleteAccount } from '../services/auth/deleteAccount.js';
 import { sign as signCookie } from 'cookie-signature';
 import { createSession } from '../db/sessions.js';
 import { SESSION_COOKIE, getCookieOptions } from '../middleware/auth.js';

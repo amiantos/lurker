@@ -6,7 +6,7 @@
 // client POSTs the raw file with the credentials of its IRC connection and puts
 // the URL we answer with into its composer. goguma, gamja and halloy use it.
 //
-// It runs the same pipeline as POST /api/uploads (services/uploadService.ts):
+// It runs the same pipeline as POST /api/uploads (services/uploads/uploadService.ts):
 // the user's default uploader, the same cap, the same accepted types, images
 // re-encoded and media scrubbed, and a row in the uploads list.
 //
@@ -31,16 +31,16 @@ import { findUserByUsername } from '../db/users.js';
 import { findTokenByRaw, touchTokenLastUsed } from '../db/oauth.js';
 import { loadBearerCredential } from '../middleware/auth.js';
 import { clientIp, loginFailureThrottle } from '../middleware/rateLimit.js';
-import { verifyBouncerLogin } from '../services/bouncerLogin.js';
-import { unmarshalLogin } from '../services/bouncer.js';
-import { effectiveUploadCapBytes, formatCapMb } from '../services/uploadLimits.js';
-import { acceptedMimeRanges } from '../services/contentClass.js';
+import { verifyBouncerLogin } from '../services/bouncer/bouncerLogin.js';
+import { unmarshalLogin } from '../services/bouncer/bouncer.js';
+import { effectiveUploadCapBytes, formatCapMb } from '../services/uploads/uploadLimits.js';
+import { acceptedMimeRanges } from '../services/media/contentClass.js';
 import {
   processUpload,
   UploadRequestError,
   UPLOAD_TMP_DIR,
   uploadTempName,
-} from '../services/uploadService.js';
+} from '../services/uploads/uploadService.js';
 import { publicBaseUrl } from '../utils/publicOrigin.js';
 import { capText } from '../utils/capText.js';
 import { hasFreeSpaceFor } from '../utils/diskSpace.js';

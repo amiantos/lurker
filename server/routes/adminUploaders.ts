@@ -38,8 +38,8 @@ import {
   setAllowUserDefinedUploaders,
   setUploadCeilingMb,
 } from '../db/instanceSettings.js';
-import { uploadCeilingMb } from '../services/uploadLimits.js';
-import { fanOutUploadLimitsToAll } from '../services/wsHub.js';
+import { uploadCeilingMb } from '../services/uploads/uploadLimits.js';
+import { fanOutUploadLimitsToAll } from '../services/ws/wsHub.js';
 import { BUILT_IN_INSTANCE_DRIVERS } from '../db/uploaderConfigSeed.js';
 import { getDriver, driverIds } from '../services/uploadProviders/index.js';
 import { isNodeMode } from '../utils/edition.js';

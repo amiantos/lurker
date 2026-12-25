@@ -23,7 +23,7 @@ import {
   pushBody,
   type NotificationContent,
   type PushPayload,
-} from '../notificationContent.js';
+} from './notificationContent.js';
 import type { FailureClass, PushSender } from './types.js';
 import { configuredFcm } from './credentials.js';
 import { signJwt, TokenCache } from './jwt.js';

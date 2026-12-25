@@ -9,8 +9,8 @@
 
 import { describe, it, expect } from 'vitest';
 import type { IgnoreRuleRow } from '../db/ignoredMasks.js';
-import type { IgnoreInput } from './ignoreMatch.js';
-import { compileIgnoreRules, evaluateIgnores } from './ignoreMatch.js';
+import type { IgnoreInput } from './rules/ignoreMatch.js';
+import { compileIgnoreRules, evaluateIgnores } from './rules/ignoreMatch.js';
 import { parseIgnoreArgs, type ParsedIgnore } from '../../shared/parseIgnore.js';
 
 const NOW = Date.parse('2026-06-18T00:00:00.000Z');

@@ -27,7 +27,7 @@ import { describe, it, expect, beforeAll } from 'vitest';
 
 import { createUser } from '../db/users.js';
 import { createNetwork } from '../db/networks.js';
-import { IrcConnection } from './ircConnection.js';
+import { IrcConnection } from './irc/ircConnection.js';
 
 beforeAll(() => {
   createUser('collide');

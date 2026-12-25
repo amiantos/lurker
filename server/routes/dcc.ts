@@ -20,7 +20,7 @@ import {
 } from 'express';
 
 import { requireAuth } from '../middleware/auth.js';
-import ircManager from '../services/ircManager.js';
+import ircManager from '../services/irc/ircManager.js';
 import {
   dccActiveListenAvailable,
   dccAllowPrivateHosts,
@@ -29,10 +29,10 @@ import {
   dccReceiveEnabledForUser,
   dccSendEnabledForUser,
   dccMaxFileBytes,
-} from '../services/dccConfig.js';
-import { resolveDccDestination, sanitizeDccFilename } from '../services/dccPaths.js';
+} from '../services/dcc/dccConfig.js';
+import { resolveDccDestination, sanitizeDccFilename } from '../services/dcc/dccPaths.js';
 import { hasFreeSpaceFor } from '../utils/diskSpace.js';
-import { fanOutToUser } from '../services/wsHub.js';
+import { fanOutToUser } from '../services/ws/wsHub.js';
 import {
   DCC_ACTIVE_STATES,
   clearDccTransfer,

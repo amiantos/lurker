@@ -579,11 +579,11 @@ describe('node control API — revoke a tenant’s OAuth apps', () => {
 });
 
 describe('node control API — restrictions', () => {
-  let ircManager: typeof import('../services/ircManager.js').default;
+  let ircManager: typeof import('../services/irc/ircManager.js').default;
   let restrictionsOf: typeof import('../db/users.js').restrictionsOf;
 
   beforeAll(async () => {
-    ircManager = (await import('../services/ircManager.js')).default;
+    ircManager = (await import('../services/irc/ircManager.js')).default;
     ({ restrictionsOf } = await import('../db/users.js'));
   });
 

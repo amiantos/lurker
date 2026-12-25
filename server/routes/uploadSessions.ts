@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Chunked, resumable uploads (#650); see services/uploadSessions.ts.
+// Chunked, resumable uploads (#650); see services/uploads/uploadSessions.ts.
 //
 //   POST   /                  {purpose, size, filename, mime?, uploaderId?}
 //                             → 201 {id, purpose, size, offset, chunkBytes, state}
@@ -26,8 +26,8 @@ import {
   createUploadSession,
   finishUploadSession,
   uploadSessionStatus,
-} from '../services/uploadSessions.js';
-import { processUpload, UploadRequestError } from '../services/uploadService.js';
+} from '../services/uploads/uploadSessions.js';
+import { processUpload, UploadRequestError } from '../services/uploads/uploadService.js';
 import { requestBaseUrl } from './uploads.js';
 import { answerImport } from './exports.js';
 import { answerDccUpload } from './dcc.js';

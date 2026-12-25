@@ -95,7 +95,7 @@ vi.mock('../services/uploadProviders/index.js', () => ({
 const pipelineCapture = {
   opts: null as { maxDim: number; quality: number; format?: string; rasterOnly?: boolean } | null,
 };
-vi.mock('../services/imagePipeline.js', () => ({
+vi.mock('../services/media/imagePipeline.js', () => ({
   optimize: async (
     _buf: Buffer,
     opts: { maxDim: number; quality: number; format?: string; rasterOnly?: boolean },

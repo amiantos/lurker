@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import db from './index.js';
-import type { MetadataRecord } from '../services/ircMetadata.js';
+import type { MetadataRecord } from '../services/irc/ircMetadata.js';
 
 // Other nicks' IRCv3 metadata on a network, remembered (#1246, #1269). The
 // connection's `userMetadata` map is the live copy; these rows mirror it so a

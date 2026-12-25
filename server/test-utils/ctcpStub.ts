@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-import type { IrcConnection } from '../services/ircConnection.js';
+import type { IrcConnection } from '../services/irc/ircConnection.js';
 
 /**
  * Observe the CTCP requests a connection sends. They go through the outbound

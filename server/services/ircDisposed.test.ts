@@ -21,7 +21,7 @@ import * as systemLog from './systemLog.js';
 import { FakeIrcd } from '../test-utils/fakeIrcd.js';
 import { until } from '../test-utils/until.js';
 
-let ircManager: typeof import('./ircManager.js').default;
+let ircManager: typeof import('./irc/ircManager.js').default;
 let ircd: FakeIrcd;
 let seq = 0;
 
@@ -29,7 +29,7 @@ const uncaught: unknown[] = [];
 const onUncaught = (err: unknown) => uncaught.push(err);
 
 beforeAll(async () => {
-  ircManager = (await import('./ircManager.js')).default;
+  ircManager = (await import('./irc/ircManager.js')).default;
   ircd = await FakeIrcd.start({});
   process.on('uncaughtException', onUncaught);
 });

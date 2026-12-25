@@ -14,7 +14,7 @@
 // #1043) and tells us the one input we can't know — the bytes of our
 // user@host — as `userhostBytes`; textBudgetFor measures by the same formula.
 // Without it (a server from before #1043) we fall back to the fixed budgets
-// irc-framework split by, which server/services/messageSplit.ts keeps as its
+// irc-framework split by, which server/services/irc/messageSplit.ts keeps as its
 // defaults too.
 import {
   LEGACY_ACTION_BUDGET,

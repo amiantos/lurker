@@ -26,10 +26,10 @@ import {
   markDccReceiving,
   updateDccTransferState,
 } from '../db/dccTransfers.js';
-import { encodeDccAddress } from './dcc.js';
-import { IrcConnection } from './ircConnection.js';
+import { encodeDccAddress } from './dcc/dcc.js';
+import { IrcConnection } from './irc/ircConnection.js';
 import { stubCtcpRequest } from '../test-utils/ctcpStub.js';
-import { activeDccListenerCount, resetDccListeners } from './dccListener.js';
+import { activeDccListenerCount, resetDccListeners } from './dcc/dccListener.js';
 import { tlsDial } from '../test-utils/dccTlsPeer.js';
 
 // Below 32768 (see dccChatWiring.test.ts), and apart from the other DCC test

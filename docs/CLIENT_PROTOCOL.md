@@ -2475,14 +2475,14 @@ Suggested build order: config check → token mint → `GET /api/networks` → s
 
 ## 13. Source-of-truth map
 
-| Area                                                     | Files                                                                                                                       |
-| -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| WS upgrade, auth, snapshot burst, verb dispatch, fan-out | `server/services/wsHub.ts`                                                                                                  |
-| IRC event production, network snapshot blob              | `server/services/ircConnection.ts`, `server/services/ircManager.ts`                                                         |
-| Protocol version & compat rules                          | `server/protocol.ts`, `server/routes/config.ts`                                                                             |
-| Message shape & id sequence                              | `server/db/messages.ts`                                                                                                     |
-| Session auth (cookie + Bearer)                           | `server/middleware/auth.ts`, `server/routes/auth.ts`, `server/db/sessions.ts`                                               |
-| REST routers                                             | `server/routes/*.ts` (mounted in `server/app.ts`)                                                                           |
-| Shared portable data                                     | `shared/settingsRegistry.ts`, `shared/urlPattern.ts`                                                                        |
-| Reference web client                                     | `vue_client/src/composables/useSocket.ts`, `vue_client/src/stores/buffers.ts`, `vue_client/src/components/MessageInput.vue` |
-| Reference native client                                  | `lurker-ios/LurkerKit` (`LurkerClient.swift`, `LurkerStore.swift`, `FrameParser.swift`)                                     |
+| Area                                                     | Files                                                                                                                                |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| WS upgrade, auth, snapshot burst, verb dispatch, fan-out | `server/services/ws/wsHub.ts`                                                                                                        |
+| IRC event production, network snapshot blob              | `server/services/irc/ircConnection.ts`, `server/services/irc/ircManager.ts`                                                          |
+| Protocol version & compat rules                          | `server/protocol.ts`, `server/routes/config.ts`                                                                                      |
+| Message shape & id sequence                              | `server/db/messages.ts`                                                                                                              |
+| Session auth (cookie + Bearer)                           | `server/middleware/auth.ts`, `server/routes/auth.ts`, `server/db/sessions.ts`                                                        |
+| REST routers                                             | `server/routes/*.ts` (mounted in `server/app.ts`)                                                                                    |
+| Shared portable data                                     | `shared/settingsRegistry.ts`, `shared/urlPattern.ts`                                                                                 |
+| Reference web client                                     | `vue_client/src/composables/useSocket.ts`, `vue_client/src/stores/buffers.ts`, `vue_client/src/components/composer/MessageInput.vue` |
+| Reference native client                                  | `lurker-ios/LurkerKit` (`LurkerClient.swift`, `LurkerStore.swift`, `FrameParser.swift`)                                              |

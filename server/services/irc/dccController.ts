@@ -5,11 +5,11 @@ import type { Client as IrcClient } from 'irc-framework';
 import type { Network } from '../../db/networks.js';
 import { foldTargetFor } from '../../db/buffers.js';
 import { evaluateIgnores } from '../../../shared/ignoreMatch.js';
-import ignoreRulesService from '../ignoreRulesService.js';
+import ignoreRulesService from '../rules/ignoreRulesService.js';
 import { findUserById } from '../../db/users.js';
 import type { ProxyConfig } from '../../../shared/proxy.js';
-import type { WriteOptions } from '../sendPacer.js';
-import { formatCtcpRequestLine, parseCtcp } from '../ctcp.js';
+import type { WriteOptions } from './sendPacer.js';
+import { formatCtcpRequestLine, parseCtcp } from './ctcp.js';
 import fs from 'fs';
 import path from 'path';
 import net from 'net';
@@ -38,7 +38,7 @@ import {
   type DccParse,
   type DccResume,
   type DccSend,
-} from '../dcc.js';
+} from '../dcc/dcc.js';
 import {
   dccActiveListenAvailable,
   dccAllowPrivateHosts,
@@ -47,26 +47,26 @@ import {
   dccSendEnabledForUser,
   dccExternalHost,
   dccMaxFileBytes,
-} from '../dccConfig.js';
-import { dccFileBytes, resolveDccDestination } from '../dccPaths.js';
+} from '../dcc/dccConfig.js';
+import { dccFileBytes, resolveDccDestination } from '../dcc/dccPaths.js';
 import { hasFreeSpaceFor } from '../../utils/diskSpace.js';
 import { getDccStorageLimit } from '../../db/dccStorageLimits.js';
-import { DccChat } from '../dccChat.js';
+import { DccChat } from '../dcc/dccChat.js';
 import {
   DccListenerClosedError,
   DccListenerTimeoutError,
   openDccListener,
   type DccListenHandle,
-} from '../dccListener.js';
-import { describeDccTls, dialDccPeer } from '../dccTls.js';
+} from '../dcc/dccListener.js';
+import { describeDccTls, dialDccPeer } from '../dcc/dccTls.js';
 import {
   dccChatHostFor,
   dccChatKey,
   registerDccChatHost,
   unregisterDccChatHost,
-} from '../dccChatSessions.js';
-import { DccReceiver } from '../dccReceiver.js';
-import { DccSender } from '../dccSender.js';
+} from '../dcc/dccChatSessions.js';
+import { DccReceiver } from '../dcc/dccReceiver.js';
+import { DccSender } from '../dcc/dccSender.js';
 import type { DccFile } from '../../db/dccFiles.js';
 import {
   type DccTransferRow,

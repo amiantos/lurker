@@ -103,7 +103,8 @@ beforeAll(async () => {
   const drafts = await import('./db/drafts.js');
   const push = await import('./db/pushSubscriptions.js');
   const { createExportJob } = await import('./db/dataExports.js');
-  const { default: highlightRulesService } = await import('./services/highlightRulesService.js');
+  const { default: highlightRulesService } =
+    await import('./services/rules/highlightRulesService.js');
   // Side-effecting import registers every verb into the shared registry.
   await import('./services/verbs/index.js');
   const registry = await import('./services/verbRegistry.js');

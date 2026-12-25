@@ -16,7 +16,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createUser } from '../db/users.js';
 import { createNetwork, setNetworkClientCert } from '../db/networks.js';
 import type { Network } from '../db/networks.js';
-import { IrcConnection } from './ircConnection.js';
+import { IrcConnection } from './irc/ircConnection.js';
 import { FakeIrcd } from '../test-utils/fakeIrcd.js';
 import { generateClientCert, describeClientCert } from '../utils/clientCert.js';
 import { until } from '../test-utils/until.js';

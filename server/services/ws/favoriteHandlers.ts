@@ -5,7 +5,7 @@
 
 import type { User } from '../../db/users.js';
 import { isDccChatTarget } from '../../../shared/channels.js';
-import ircManager from '../ircManager.js';
+import ircManager from '../irc/ircManager.js';
 import { unpinBufferCaseInsensitive } from '../../db/pinnedBuffers.js';
 import { favoriteBuffer, reorderFavorites } from '../../db/favoriteBuffers.js';
 import {
@@ -29,7 +29,7 @@ import {
   fileBuffer,
   verbBuffer,
   fanOut,
-} from '../wsHub.js';
+} from './wsHub.js';
 
 export function onFavoriteBuffer(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
   const userId = user.id;

@@ -70,7 +70,7 @@
 import { onMounted, ref } from 'vue';
 import { useAvatarSetsStore, type AvatarSetEntry } from '../../stores/avatarSets.js';
 import { useImeSafeInput } from '../../composables/useImeSafeInput.js';
-import NickAvatar from '../NickAvatar.vue';
+import NickAvatar from '../messages/NickAvatar.vue';
 import {
   AVATAR_SET_MAX_TILES,
   AVATAR_SET_MIN_TILES,

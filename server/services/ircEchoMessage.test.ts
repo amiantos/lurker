@@ -10,13 +10,13 @@
 // MUST be first: isolate the DB before ircConnection pulls in db/index.js.
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
-import { IrcConnection } from './ircConnection.js';
-import ircManager from './ircManager.js';
+import { IrcConnection } from './irc/ircConnection.js';
+import ircManager from './irc/ircManager.js';
 import { createUser } from '../db/users.js';
 import { createNetwork } from '../db/networks.js';
 import { listMessages } from '../db/messages.js';
 import { ensureOpen } from '../db/buffers.js';
-import { partitionMultiline, splitAction, splitSay } from './messageSplit.js';
+import { partitionMultiline, splitAction, splitSay } from './irc/messageSplit.js';
 import settingsService from './settingsService.js';
 
 // Presence lives in its own class now; the stubs below go on it.

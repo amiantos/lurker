@@ -299,7 +299,7 @@ import { clientLabel } from '../../utils/pushLog.js';
 import { getOption } from '../../utils/settingsRegistry.js';
 import { playSound } from '../../composables/useHighlightNotifier.js';
 import IconButton from '../IconButton.vue';
-import PushLogModal from '../PushLogModal.vue';
+import PushLogModal from '../modals/PushLogModal.vue';
 import type { SettingValue, EnumOption } from '../../../../shared/settingsRegistry.js';
 import {
   isSupported as isPushSupported,

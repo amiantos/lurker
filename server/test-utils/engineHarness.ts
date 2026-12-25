@@ -8,8 +8,8 @@
 
 import { EngineServer } from '../engine/server.js';
 import { EngineLink, engineConfigured } from '../services/engineLink.js';
-import ircManager from '../services/ircManager.js';
-import type { IrcConnection } from '../services/ircConnection.js';
+import ircManager from '../services/irc/ircManager.js';
+import type { IrcConnection } from '../services/irc/ircConnection.js';
 import { FakeIrcd } from './fakeIrcd.js';
 import type { FakeIrcdOptions } from './fakeIrcd.js';
 import { setEnvAll } from './env.js';

@@ -24,7 +24,7 @@ import { until } from '../test-utils/until.js';
 
 type Ev = Record<string, unknown>;
 
-let ircManager: typeof import('./ircManager.js').default;
+let ircManager: typeof import('./irc/ircManager.js').default;
 let EngineLink: typeof import('./engineLink.js').EngineLink;
 let engineConnectionId: typeof import('./engineLink.js').engineConnectionId;
 let harness: EngineHarness;
@@ -40,7 +40,7 @@ beforeAll(async () => {
   process.env.LURKER_RECONNECT_BASE_MS = '50';
   process.env.LURKER_RECONNECT_JITTER_MS = '1';
   const { startEngineHarness } = await import('../test-utils/engineHarness.js');
-  ircManager = (await import('./ircManager.js')).default;
+  ircManager = (await import('./irc/ircManager.js')).default;
   ({ EngineLink, engineConnectionId } = await import('./engineLink.js'));
   harness = await startEngineHarness({
     secret: 'membership-secret',

@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-import { METADATA_NUMERICS } from '../ircMetadata.js';
-import { listModeNumerics } from '../replyRouter.js';
+import { METADATA_NUMERICS } from './ircMetadata.js';
+import { listModeNumerics } from './replyRouter.js';
 import { unixSecondsToIso } from '../../utils/unixTime.js';
 import { isChannelTarget } from '../../../shared/channels.js';
 

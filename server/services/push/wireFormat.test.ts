@@ -27,7 +27,7 @@ import {
   pushBody,
   RELAY_APNS_WRAPPER,
   type PushPayload,
-} from '../notificationContent.js';
+} from './notificationContent.js';
 
 const creds: ApnsCredentials = {
   keyPem: '-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----',

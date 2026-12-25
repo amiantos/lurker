@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-import type { IrcConnection } from '../ircConnection.js';
+import type { IrcConnection } from '../irc/ircConnection.js';
 import type { Network } from '../../db/networks.js';
 import { closedFoldedSetForNetwork, foldTargetFor } from '../../db/buffers.js';
 import {

@@ -93,8 +93,8 @@ const stub = {
 // wsHub real — createTestApp wires the actual hub, so replacing the whole module
 // would take attachWsHub with it.
 const fanOutSpy = vi.fn<(userId: number, payload: unknown) => void>();
-vi.mock('../services/wsHub.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../services/wsHub.js')>()),
+vi.mock('../services/ws/wsHub.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../services/ws/wsHub.js')>()),
   fanOutToUser: (userId: number, payload: unknown) => fanOutSpy(userId, payload),
 }));
 

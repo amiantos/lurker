@@ -30,7 +30,7 @@ import { usePageTitle } from './composables/usePageTitle.js';
 import ToastContainer from './components/ToastContainer.vue';
 import ConnectionBanner from './components/ConnectionBanner.vue';
 import ContextMenu from './components/ContextMenu.vue';
-import MergeBuffersModal from './components/MergeBuffersModal.vue';
+import MergeBuffersModal from './components/modals/MergeBuffersModal.vue';
 import { useMergeBuffersStore } from './stores/mergeBuffers.js';
 import PausedBanner from './components/PausedBanner.vue';
 import SheepOverlay from './components/SheepOverlay.vue';

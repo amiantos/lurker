@@ -42,22 +42,22 @@ refresh.
   list, so hostmasks are known the moment you join rather than after a round-trip.
   <br>`irc-framework/src/commands/handlers/channel.js` (`RPL_NAMEREPLY`)
 - **`away-notify`** — away state updates live, with no polling.
-  <br>`server/services/ircConnection.ts` (the `away` and `back` handlers)
+  <br>`server/services/irc/ircConnection.ts` (the `away` and `back` handlers)
 - **`whox`** — on joining, Lurker issues a single extended `WHO` to learn away state
   for the whole channel at once, instead of one query per member. `away-notify` keeps
   it current from then on.
-  <br>`server/services/ircConnection.ts` (`sendAwaySyncWho`)
+  <br>`server/services/irc/ircConnection.ts` (`sendAwaySyncWho`)
 - **`chghost`** — when someone's hostmask changes (typically a cloak applied after
   they identify), you see one clean line and the nicklist updates in place, rather
   than a fake disconnect-and-rejoin.
-  <br>`server/services/ircConnection.ts` (the `user updated` handler)
+  <br>`server/services/irc/ircConnection.ts` (the `user updated` handler)
 - **`extended-join`**, **`account-notify`** — a member's registered account is known
   on join and stays current if they identify or log out later, without Lurker having
   to run `WHOIS` at you. Account changes update the nicklist **silently**: on
   networks like Libera, identifying fires an account change and a cloak change
   back-to-back, and rendering both would print two lines per identify in every
   channel you share.
-  <br>`server/services/ircConnection.ts` (the `join` and `account` handlers)
+  <br>`server/services/irc/ircConnection.ts` (the `join` and `account` handlers)
 
 ### People have names and faces, where the network keeps them
 
@@ -112,8 +112,8 @@ kept with your notes: per network, per nick.
   budget. Nothing is re-sent before registration (`before-connect`): Ergo never
   lets a pre-registration value replace one it kept. A change made from another
   session while Lurker is connected is saved too.
-  <br>`server/services/ircConnection.ts` (`reconcileOwnMetadata`), `server/db/networkMetadata.ts`
-  <br>`server/services/ircMetadata.ts`, `server/services/ircConnection.ts` (`applyMetadata`)
+  <br>`server/services/irc/ircConnection.ts` (`reconcileOwnMetadata`), `server/db/networkMetadata.ts`
+  <br>`server/services/irc/ircMetadata.ts`, `server/services/irc/ircConnection.ts` (`applyMetadata`)
 
 ### Your history is in the right order, on every device
 
@@ -126,18 +126,18 @@ only works if timestamps are trustworthy.
   ordering. Lurker normalises these to a canonical UTC form on the way in, and falls
   back to receive time for implausibly far-future stamps so one clock-skewed server
   can't reorder your buffer list.
-  <br>`server/services/ircConnection.ts` (`normalizeEventTime`)
+  <br>`server/services/irc/ircConnection.ts` (`normalizeEventTime`)
 - **`echo-message`** — your own sent messages come back from the server, and _that_
   copy is the one Lurker stores. It's the only way your own messages learn their
   server-assigned ID and authoritative timestamp, which is what keeps them ordered
   identically across every device you're signed in on.
-  <br>`server/services/ircConnection.ts` (`echoActive`, the `message` handler)
+  <br>`server/services/irc/ircConnection.ts` (`echoActive`, the `message` handler)
 - **`msgid`** — on networks that send one, each message's server-assigned ID is
   stored and indexed. Messages on networks that don't send them, and messages from
   before Lurker kept them, have none. A message the network sends twice under the
   same ID, in the same channel or conversation, is stored once. Reactions and replies
   are anchored on it.
-  <br>`server/services/ircConnection.ts` (the `message` handler)
+  <br>`server/services/irc/ircConnection.ts` (the `message` handler)
 - **`draft/chathistory`** — what you missed while Lurker was off the network comes
   back. On a network that keeps history (ergo, soju, another Lurker), every rejoin
   asks for the lines between the newest one the channel holds and the join, and
@@ -161,7 +161,7 @@ only works if timestamps are trustworthy.
   Without the cap ergo renders each as chat from HistServ ("x joined the
   channel"), and a reaction as "x sent a TAGMSG". One known hole: a multi-line message inside a page (a batch inside the batch) is
   dropped by irc-framework before Lurker sees it; the rest of the page lands.
-  <br>`server/services/chathistoryBackfill.ts`, `server/services/ircConnection.ts`
+  <br>`server/services/irc/chathistoryBackfill.ts`, `server/services/irc/ircConnection.ts`
 
 ### Multi-line messages stay one message
 
@@ -171,7 +171,7 @@ other people's chatter. One line too long for a single IRC message goes the same
 way. Incoming multi-line messages are reassembled the same way.
 
 - **`batch`**, **`draft/multiline`**, **`message-tags`**
-  <br>`server/services/ircConnection.ts` (`sendMultiline`, `accumulateMultiline`, `flushMultiline`)
+  <br>`server/services/irc/ircConnection.ts` (`sendMultiline`, `accumulateMultiline`, `flushMultiline`)
 
 ### Replies show what they answer
 
@@ -187,7 +187,7 @@ as a highlight, even when it doesn't mention your nick.
   Replies you send start with `nick: ` too, so people on clients without reply support
   still see who you're answering. On a network whose `CLIENTTAGDENY` refuses the tag,
   the reply goes out as a plain message.
-  <br>`server/services/ircConnection.ts` (the `message` handler, `replyTags`),
+  <br>`server/services/irc/ircConnection.ts` (the `message` handler, `replyTags`),
   `server/db/messages.ts` (`replyContextOf`)
 - **Through ZNC, or on a network without `echo-message`,** a reply to one of your own
   messages shows without the quote, and you can't react to your own messages. Lurker
@@ -204,8 +204,8 @@ as a highlight, even when it doesn't mention your nick.
   starts with `> ` is drawn as a block quote — faded like the reply quote, with a bar
   where the `> ` was — whichever client wrote it.
   <br>`vue_client/src/utils/replyText.ts` (`quoteLineFor`, `quoteBlocks`),
-  `vue_client/src/components/MessageInput.vue` (`quoteIntoDraft`),
-  `vue_client/src/components/RenderSegments.vue` (the block)
+  `vue_client/src/components/composer/MessageInput.vue` (`quoteIntoDraft`),
+  `vue_client/src/components/messages/RenderSegments.vue` (the block)
 
 ### Reactions sit under the message
 
@@ -221,7 +221,7 @@ messages show up in the activity view beside your highlights. They don't ping yo
   most 64 characters (graphemes) and is dropped, not cut short, when longer.
 - You can't react to notices. New reactions from someone you ignore are dropped; ones they gave before
   you ignored them stay. Reactions aren't replayed to bouncer clients yet (#991).
-  <br>`server/services/ircConnection.ts` (the `tagmsg` handler, `sendReaction`)
+  <br>`server/services/irc/ircConnection.ts` (the `tagmsg` handler, `sendReaction`)
 
 ### A deleted message is deleted here too
 
@@ -247,8 +247,8 @@ arrow.
   (logged in), channel ops, and opers, and only with `allow-individual-delete` on.
   Attached IRC clients that negotiate the cap get the network's `REDACT`s and can send
   their own; a deleted line is left out of their playback and `CHATHISTORY`.
-  <br>`server/services/ircConnection.ts` (`onRedactLine`, `sendRedact`),
-  `server/db/messages.ts` (`redactMessage`), `server/services/bouncer.ts`
+  <br>`server/services/irc/ircConnection.ts` (`onRedactLine`, `sendRedact`),
+  `server/db/messages.ts` (`redactMessage`), `server/services/bouncer/bouncer.ts`
   (`handleClientRedact`)
 
 ### A renamed channel stays the same channel
@@ -273,9 +273,9 @@ An op can do it from Lurker with `/rename #newname [reason]`.
   the spec's fallback, a `PART` of the old name and a `JOIN` of the new with its topic
   and names. With the IRC engine, the cap is asked for only once the engine is on
   protocol 1.9, which follows these renames across an app restart.
-  <br>`server/services/ircConnection.ts` (`onRenameLine`, `wantChannelRenameCap`),
+  <br>`server/services/irc/ircConnection.ts` (`onRenameLine`, `wantChannelRenameCap`),
   `server/db/renameBuffer.ts`, `server/db/ruleScopeRename.ts`,
-  `server/services/bouncer.ts` (`relayChannelRename`)
+  `server/services/bouncer/bouncer.ts` (`relayChannelRename`)
 
 ### You can see when someone is typing
 
@@ -292,7 +292,7 @@ displays other people's.
   At most one notification goes to a target every three seconds, carrying your
   newest state (the spec's rule), so typing never uses up the flood allowance your
   message needs; a message you send takes back any typing notification still waiting.
-  <br>`server/services/ircConnection.ts` (`sendTyping`, the `tagmsg` handler)
+  <br>`server/services/irc/ircConnection.ts` (`sendTyping`, the `tagmsg` handler)
 
 ### You can see when your DM peers are around
 
@@ -302,11 +302,11 @@ Presence dots on DMs, without Lurker hammering the network with `WHOIS` polls.
   specific people connect or disconnect. Networks without it get no presence
   tracking at all; we deliberately don't fall back to polling, because polling
   every open DM's peer is abusive to the network.
-  <br>`server/services/ircConnection.ts` (`monitorLimitFromIsupport`, `seedMonitorWatch`)
+  <br>`server/services/irc/ircConnection.ts` (`monitorLimitFromIsupport`, `seedMonitorWatch`)
 - **`extended-monitor`** — extends that to away/back state for people you share no
   channel with, which is what makes presence useful for DM peers rather than just
   channel regulars.
-  <br>`server/services/ircConnection.ts` (the constructor's `requestCap` calls)
+  <br>`server/services/irc/ircConnection.ts` (the constructor's `requestCap` calls)
 
 ### A bot's private answer shows up where you asked
 
@@ -318,7 +318,7 @@ would otherwise land in a separate buffer.
   when you are in that channel, marked "only visible to you", and offers no
   reply or reaction to it, since the channel never saw it. Lurker reads the tag
   and does not send it.
-  <br>`server/services/ircConnection.ts` (`resolveChannelContext`)
+  <br>`server/services/irc/ircConnection.ts` (`resolveChannelContext`)
 
 ### Connecting works, and failure is legible
 
@@ -329,7 +329,7 @@ would otherwise land in a separate buffer.
   offered, instead of hanging. A
   genuine authentication failure is treated as _terminal_ — Lurker stops retrying
   and tells you, rather than looping against a password that will never work.
-  <br>`server/services/ircConnection.ts` (`connect`, the `sasl failed` handler, `isTerminalSaslFailure`),
+  <br>`server/services/irc/ircConnection.ts` (`connect`, the `sasl failed` handler, `isTerminalSaslFailure`),
   `irc-framework/src/commands/handlers/registration.js`
 - **`cap-3.1` / `cap-3.2`** — versioned capability negotiation, which is how the
   SASL mechanism list is readable at all.
@@ -337,7 +337,7 @@ would otherwise land in a separate buffer.
   after a services upgrade), it's picked up without you reconnecting.
 - **`invite-notify`** — invites are recorded as a real "X invited Y" line that
   survives in your history.
-  <br>`server/services/ircConnection.ts` (the `invite` handler)
+  <br>`server/services/irc/ircConnection.ts` (the `invite` handler)
 
 ---
 
@@ -383,10 +383,10 @@ Implementation notes worth knowing if you're writing against it:
   one, or the message predates Lurker keeping them), or if it's a line the old `/e2e`
   encryption decrypted, whose ID belongs to the encrypted line. Message references are
   `timestamp` only, as with soju.
-  <br>`server/services/bouncer.ts` (`MAX_CHATHISTORY`, `handleChatHistory`)
+  <br>`server/services/bouncer/bouncer.ts` (`MAX_CHATHISTORY`, `handleChatHistory`)
 - A client that negotiates `draft/chathistory` gets no playback on attach, as with
   soju. It fetches the history it wants itself, so it doesn't see the same lines twice.
-  <br>`server/services/bouncer.ts` (`sendPlayback`)
+  <br>`server/services/bouncer/bouncer.ts` (`sendPlayback`)
 - With `draft/event-playback`, history also has joins, parts, quits, nick changes,
   kicks, and mode and topic changes, and they count toward the limit, as with soju.
   Events that name your current nick are left out: your own join, part, quit or nick
@@ -395,35 +395,35 @@ Implementation notes worth knowing if you're writing against it:
   invites aren't replayed, a JOIN is sent without extended-join's account and
   realname, and by default join, part, quit, nick and mode lines are kept for 7 days.
   Playback on attach stays messages only.
-  <br>`server/db/messages.ts` (`loadHistoryWindow`), `server/services/bouncer.ts` (`sendChatHistoryBatch`)
+  <br>`server/db/messages.ts` (`loadHistoryWindow`), `server/services/bouncer/bouncer.ts` (`sendChatHistoryBatch`)
 - Tags that only a server may set — `time`, `account`, `msgid`, `label`, `batch` —
   are stripped from anything an attached client sends, so a downstream client can't
   forge them.
-  <br>`server/services/bouncer.ts` (`parseClientLine`)
+  <br>`server/services/bouncer/bouncer.ts` (`parseClientLine`)
 - Caps whose lines come from the network (`away-notify`, `account-notify`,
   `account-tag`, `chghost`, `extended-join`, `multi-prefix`, `userhost-in-names`) are
   offered only while the network you bind has them, as soju does. `CAP LS 302` lists
   them before you pick a network, then `CAP DEL` takes back any that network lacks, and
   `CAP NEW` offers them again when it reconnects.
-  <br>`server/services/bouncer.ts` (`PASSTHROUGH_CAPS`, `updateSupportedCaps`)
+  <br>`server/services/bouncer/bouncer.ts` (`PASSTHROUGH_CAPS`, `updateSupportedCaps`)
 - What the network sends is trimmed to the caps your client negotiated, as soju and ZNC
   do: no `AWAY` without `away-notify`, a bare `JOIN` without `extended-join`, one prefix
   per nick in NAMES and WHO without `multi-prefix`, and so on. Without `chghost`, a host
   change arrives as the `QUIT`, `JOIN` and `MODE` a network sends in its place. Lurker
   never offers `draft/multiline`, so multiline messages arrive as separate lines.
-  <br>`server/services/bouncerClientFilter.ts`
+  <br>`server/services/bouncer/bouncerClientFilter.ts`
 - Each attached client has its own `MONITOR` list, as in soju. Lurker merges the lists
   with its own watches (DM presence, nick regain) onto the network's one list, answers
   `L` and `S` from the client's list, and sends `730` and `731` only to the clients
   watching that nick. Everyone shares the network's limit, a client's list holds at most
   1000 nicks, and a nick that doesn't fit gets `734`.
-  <br>`server/services/bouncer.ts` (`handleMonitor`), `server/services/monitorList.ts`
+  <br>`server/services/bouncer/bouncer.ts` (`handleMonitor`), `server/services/irc/monitorList.ts`
 - Someone's away, account, host and realname changes reach a client that shares a
   channel with them. With `extended-monitor`, they also reach a client whose own
   `MONITOR` list has them, but not other clients: the network sends them for every nick
   on its one list, including Lurker's DM contacts and other clients' watches (soju
   sends them to every client). Both names are offered while the network has either.
-  <br>`server/services/bouncerClientFilter.ts` (`inAudience`)
+  <br>`server/services/bouncer/bouncerClientFilter.ts` (`inAudience`)
 - `PART` leaves the channel and the channel stays in Lurker's list, dimmed, with its
   scrollback — the same thing `/part` does in the web app, and no longer rejoining on
   connect. Closing that window (in the web or mobile apps; there's no way to ask for it
@@ -433,21 +433,21 @@ Implementation notes worth knowing if you're writing against it:
   command, and the server's answer to it is yours to see. ZNC and gamja both decline
   to send a `PART` for a channel they aren't on; soju and The Lounge never get there,
   because their own `PART` drops the channel outright.
-  <br>`server/services/wsHub.ts` (`closeBuffer`), `server/services/ircManager.ts` (`partChannel`)
+  <br>`server/services/ws/wsHub.ts` (`closeBuffer`), `server/services/irc/ircManager.ts` (`partChannel`)
 
 - Read markers are the account's, the same unread position the web and mobile apps show.
   `MARKREAD` with a time moves it to the newest message at or before that time, and
   every client on the network that negotiated `draft/read-marker` hears the move, as do
   the apps. A channel's marker comes after its `JOIN`, before `NAMES`; ask for a DM's
   with `MARKREAD <nick>`.
-  <br>`server/services/bouncer.ts` (`handleMarkRead`), `server/services/ircManager.ts` (`markRead`)
+  <br>`server/services/bouncer/bouncer.ts` (`handleMarkRead`), `server/services/irc/ircManager.ts` (`markRead`)
 - Away is the account's, as it is in the web and mobile apps. `AWAY` from any client sets
   or clears it on every network. That client gets its `305` or `306`, and so does every
   other client, including one that attaches while you're away. `AWAY *` (from
   `draft/pre-away`) marks a connection that isn't you, such as goguma's background sync:
   it leaves your away alone. Any other attached client counts as you being here, so
   auto-away waits until the last one goes.
-  <br>`server/services/bouncer.ts` (`handleAway`), `server/services/presence.ts` (`evaluatePresence`)
+  <br>`server/services/bouncer/bouncer.ts` (`handleAway`), `server/services/presence.ts` (`evaluatePresence`)
 - A reply goes only to whoever asked: your client, another attached client, the web
   app, or Lurker itself, which sends `MODE` and `WHO` when it joins a channel. A
   network's replies don't say who asked, so Lurker matches them to its queries in the
@@ -461,7 +461,7 @@ Implementation notes worth knowing if you're writing against it:
   - A query the network never answers ends after 30 seconds. `WHO`, `WHOIS`, `WHOWAS`,
     `LIST`, `NAMES` and list-mode queries then get their end numeric, marked
     `Command aborted`; the others get nothing.
-    <br>`server/services/replyRouter.ts`
+    <br>`server/services/irc/replyRouter.ts`
 - A CTCP request such as `VERSION` gets one answer. While an IRC client is attached, it
   gets the request and Lurker stays quiet, as with ZNC, and its `VERSION` reply goes out
   with `via Lurker <version>` added. If that client doesn't answer (goguma and gamja
@@ -469,13 +469,13 @@ Implementation notes worth knowing if you're writing against it:
   reply in settings, that type stays Lurker's and no client sees the request: Lurker sends
   your reply, or nothing if it's empty or CTCP replies are off. A connection that sent
   `AWAY *` doesn't count as attached.
-  <br>`server/services/ctcp.ts`, `server/services/ircConnection.ts`
+  <br>`server/services/irc/ctcp.ts`, `server/services/irc/ircConnection.ts`
 - With `soju.im/bouncer-networks-notify`, your client hears when a network is added,
   edited or deleted in Lurker, and each notice carries only what changed. A network
   that failed to connect says why in its `error` attribute until it connects. A client
   attached to a network that's deleted is disconnected. Networks are managed in Lurker
   itself, so `ADDNETWORK`, `CHANGENETWORK` and `DELNETWORK` are refused.
-  <br>`server/services/bouncer.ts` (`onNetworkChanged`)
+  <br>`server/services/bouncer/bouncer.ts` (`onNetworkChanged`)
 - `soju.im/FILEHOST` points your client at `<PUBLIC_BASE_URL>/api/filehost`. It's only
   advertised when `PUBLIC_BASE_URL` is set to an https URL and your account has an
   uploader. Your client uploads there with the credentials it logged in with: HTTP Basic
@@ -486,7 +486,7 @@ Implementation notes worth knowing if you're writing against it:
   `201 Created` with a `Location`; errors are plain text. Failed logins count toward the
   same limit as the web sign-in. A network's own `FILEHOST` token is never passed on, so
   your client can't send your Lurker password to the network's upload server.
-  <br>`server/routes/filehost.ts`, `server/services/bouncer.ts` (`filehostToken`)
+  <br>`server/routes/filehost.ts`, `server/services/bouncer/bouncer.ts` (`filehostToken`)
 
 ---
 

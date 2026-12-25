@@ -13,7 +13,7 @@
 // chain) is transport-neutral already, and everything downstream is per-provider.
 
 import type { PushSubscription, PushTransport } from '../../db/pushSubscriptions.js';
-import type { NotificationContent, PushPayload } from '../notificationContent.js';
+import type { NotificationContent, PushPayload } from './notificationContent.js';
 
 /**
  * What a failure MEANS for the subscription that produced it. This vocabulary is
