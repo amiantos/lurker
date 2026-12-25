@@ -1828,6 +1828,906 @@ export function useSlashCommands(host: SlashCommandHost) {
     };
   }
 
+  function cmdCommands(networkId: number | null, target: string): boolean {
+    for (const commandLine of helpLines()) localInfo(networkId, target, commandLine);
+    // The input bar's "try /commands" has done its job (#1494). Best-effort:
+    // a failed write leaves the hint up until the next run. Not held for the
+    // settings to load: writing it twice is harmless, missing it is not.
+    if (settings.effective(COMMANDS_SEEN_SETTING) !== true) {
+      settings.setValue(COMMANDS_SEEN_SETTING, true).catch(() => {});
+    }
+    return true;
+  }
+
+  function cmdAway(
+    line: string,
+    networkId: number | null,
+    target: string,
+    argLine: string,
+    verb: 'away' | 'back',
+  ): boolean {
+    // The network it's typed on, which the server widens to every network for
+    // -all or the away.all_networks setting (#994). From the system buffer
+    // there's no network, so it's every network. Empty message → clear away.
+    const { all, rest } = parseAwayFlag(argLine);
+    if (all === false && networkId == null) {
+      localInfo(
+        networkId,
+        target,
+        `/${verb} -one: there's no network here. Run it in a network's buffer.`,
+      );
+      return true;
+    }
+    return sendOrToast(
+      {
+        type: verb,
+        ...(verb === 'away' ? { message: rest } : {}),
+        ...(networkId != null ? { networkId } : {}),
+        ...(all !== undefined ? { all } : {}),
+      },
+      line,
+    );
+  }
+
+  function cmdSetkey(
+    line: string,
+    networkId: number,
+    target: string,
+    argLine: string,
+    verb: 'setkey' | 'delkey' | 'showkey' | 'keyx',
+  ): boolean {
+    // FiSH (#1607). The server holds the keys and answers in this buffer.
+    const here = networkId ? buffers.byKey(bufferKey(networkId, target)) : null;
+    // History keeps the command without its key, whatever was typed to get
+    // here (an alias, a key with spaces that is about to be refused).
+    if (verb === 'setkey') host.setHistoryKeeps(withoutFishKey(`/setkey ${argLine}`));
+    const parsed = parseFishCommand(
+      verb,
+      argLine,
+      here && (here.kind === 'channel' || here.kind === 'dm') ? target : null,
+    );
+    if (!parsed.ok) {
+      localInfo(networkId, target, parsed.usage);
+      return true;
+    }
+    return sendOrToast(
+      {
+        type: 'fish',
+        action: parsed.action,
+        networkId,
+        target: parsed.target,
+        issuingTarget: target,
+        ...(parsed.key ? { key: parsed.key } : {}),
+      },
+      withoutFishKey(line),
+    );
+  }
+
+  function cmdMe(line: string, networkId: number, target: string, argLine: string): boolean {
+    // A /me can be the reply (#993) — any other command leaves it pending, and
+    // so does an empty /me, which the server refuses without sending anything.
+    const taken = argLine.trim() ? takeReply() : null;
+    const sent = ackedSend(
+      {
+        type: 'action',
+        networkId,
+        target,
+        ...asked(argLine),
+        ...(taken ? { replyTo: taken.reply.messageId } : {}),
+      },
+      argLine,
+      { networkId, target, line, reply: taken },
+    );
+    if (!sent) giveBackReply(taken);
+    return sent;
+  }
+
+  function cmdCtcp(line: string, networkId: number, target: string, rest: string[]): boolean {
+    // /ctcp <nick> <type> [args] — send a CTCP query (#263). The cell frames
+    // and sends it, echoes locally, and routes the reply back to this buffer.
+    const who = rest[0];
+    const type = rest[1];
+    if (!who || !type) {
+      localInfo(networkId, target, 'usage: /ctcp <nick> <type> [args] — e.g. /ctcp bob VERSION');
+      return true;
+    }
+    const ctcpArgs = rest.slice(2).join(' ');
+    return sendOrToast(
+      {
+        type: 'ctcp',
+        networkId,
+        target: who,
+        issuingTarget: target,
+        ctcpType: type,
+        args: ctcpArgs,
+      },
+      line,
+    );
+  }
+
+  function cmdPing(line: string, networkId: number, target: string, rest: string[]): boolean {
+    // /ping [nick] — CTCP PING for round-trip latency (#263). Defaults to the
+    // current DM's peer when no nick is given — never a channel, so /ping in an
+    // `&local` channel doesn't ping the whole channel, and never a `=nick` DCC
+    // chat's buffer name, which isn't a nick (see bufferPeer).
+    const who = rest[0] || bufferPeer(target);
+    if (!who) {
+      localInfo(networkId, target, 'usage: /ping <nick> (a nick is only optional inside a DM)');
+      return true;
+    }
+    return sendOrToast(
+      {
+        type: 'ctcp',
+        networkId,
+        target: who,
+        issuingTarget: target,
+        ctcpType: 'PING',
+        args: '',
+      },
+      line,
+    );
+  }
+
+  function cmdMsg(line: string, networkId: number, target: string, rest: string[]): boolean {
+    const [who, ...msgParts] = rest;
+    if (!who) return true;
+    const body = msgParts.join(' ');
+    // To `@#chan`, the line is the channel's (STATUSMSG, #1408).
+    const channel = statusmsgChannel(who, networks.states[networkId]?.modeSpec?.statusmsg ?? '');
+    if (body) {
+      if (
+        !ackedSend({ type: 'send', networkId, target: who, ...asked(body) }, body, {
+          networkId,
+          target,
+          line,
+        })
+      )
+        return false;
+      buffers.activate(networkId, channel ?? who);
+    } else if (channel) {
+      buffers.activate(networkId, channel);
+    } else {
+      buffers.openDm(networkId, who);
+    }
+    return true;
+  }
+
+  function cmdNs(
+    line: string,
+    networkId: number,
+    target: string,
+    cmd: string,
+    argLine: string,
+  ): boolean {
+    // /ns and /cs are the near-universal shortcuts for messaging NickServ
+    // and ChanServ. Route as a raw PRIVMSG rather than a `send` so the body
+    // (often `identify <password>`) is never echoed into a buffer and no
+    // service DM buffer is forced open.
+    const service = cmd.toLowerCase() === 'ns' ? 'NickServ' : 'ChanServ';
+    if (!argLine) {
+      localInfo(networkId, target, `usage: /${cmd.toLowerCase()} <text> — message ${service}`);
+      return true;
+    }
+    return sendRaw(networkId, target, `PRIVMSG ${service} :${argLine}`, line);
+  }
+
+  function cmdJoin(line: string, networkId: number, rest: string[]): boolean {
+    if (rest[0]) {
+      const ch = ensureChannelPrefix(rest[0]);
+      // A channel key is a single whitespace-free token — take just the next
+      // arg, not the rest joined (which would fold trailing words into an
+      // invalid, space-bearing key).
+      const key = rest[1] || undefined;
+      // Switch to the channel if we're already in it; otherwise join. Returns
+      // false only when a JOIN had to be sent but the socket was closed.
+      if (buffers.joinOrActivate(networkId, ch, key)) return true;
+      toastSendFailure('disconnected', line);
+      return false;
+    }
+    return true;
+  }
+
+  function cmdPart(
+    line: string,
+    networkId: number,
+    target: string,
+    cmd: string,
+    rest: string[],
+    argLine: string,
+  ): boolean {
+    // /part leaves the channel but KEEPS the buffer so the user can scroll
+    // history and rejoin later. The buffer just renders dimmed in the
+    // sidebar. Use /close to actually drop a buffer.
+    //
+    // /part [reason]        — leave the CURRENT channel with that reason
+    // /part <#chan> [reason] — leave a named channel (same shape as /kick,
+    // /topic). Reading the first word as a channel unconditionally meant
+    // `/part heading out` tried to part a channel named "heading" and
+    // silently stayed put; a leading # now distinguishes the two.
+    let channel;
+    let reason;
+    if (isChannelArgAmbiguous(rest[0], networkId)) {
+      channel = rest[0];
+      reason = line
+        .slice(1 + cmd.length)
+        .trim()
+        .slice(channel.length)
+        .trim();
+    } else {
+      channel = isChannelTarget(target) ? target : null;
+      reason = argLine;
+    }
+    if (!channel) {
+      localInfo(networkId, target, 'usage: /part [#chan] [reason] — no channel context');
+      return true;
+    }
+    return sendOrToast({ type: 'part', networkId, channel, reason }, line);
+  }
+
+  function cmdClear(line: string, networkId: number, target: string, argLine: string): boolean {
+    // /clear            — hide everything currently in the buffer up to now;
+    //                     a "cleared at …" divider and an undo affordance
+    //                     replace the hidden region.
+    // /clear off|undo   — drop the marker so hidden messages reappear.
+    const arg = argLine.trim().toLowerCase();
+    if (arg === 'off' || arg === 'undo') {
+      return sendOrToast({ type: 'unclear-buffer', networkId, target }, line);
+    }
+    return sendOrToast({ type: 'clear-buffer', networkId, target }, line);
+  }
+
+  function cmdMerge(networkId: number, target: string, argLine: string): boolean {
+    // /merge [nick|#chan] — fold another buffer's history into this one
+    // (#1007). Never done from here: it opens the form, which is the confirm.
+    const buf = networkId ? buffers.byKey(bufferKey(networkId, target)) : null;
+    useMergeBuffersStore().openPrompt({
+      networkId,
+      intoId: buf && isMergeable(buf) ? buf.id : null,
+      fromName: argLine.trim(),
+    });
+    return true;
+  }
+
+  function cmdExport(networkId: number, target: string, argLine: string): boolean {
+    // /export           — this buffer's logs as text (#1335)
+    // /export network   — every buffer on this network
+    // /export all       — every network
+    const scope = parseExportScope(argLine);
+    if (!scope) {
+      localInfo(networkId, target, 'usage: /export [network|all]');
+      return true;
+    }
+    void exportLogs(scope, networkId, target);
+    return true;
+  }
+
+  function cmdRetention(line: string, networkId: number, target: string, argLine: string): boolean {
+    // /retention           — what's kept in THIS buffer, and why
+    // /retention <lines>   — cap this buffer (0 or >= 1000; deletion is permanent)
+    // /retention off       — unlimited here (still under any server ceiling)
+    // /retention default   — drop the override, inherit Settings → Data
+    // Server/system pseudo-buffers don't hold prunable history (the server
+    // verb refuses them SILENTLY, like every malformed verb) — say so here
+    // instead of letting a set look like it worked.
+    if (!networkId || target.startsWith(':server:') || target === SYSTEM_KEY) {
+      localInfo(networkId, target, 'retention: not available in this buffer');
+      return true;
+    }
+    // The registry's own bounds — the same numbers the server validates
+    // with, so this guard can't drift from what the verb accepts.
+    const linesOpt = getOption('data.retention.lines');
+    const floor = linesOpt?.type === 'int' ? (linesOpt.minNonzero ?? 0) : 1000;
+    const maxLines = (linesOpt?.type === 'int' ? linesOpt.max : undefined) ?? 10_000_000;
+    const arg = argLine.trim().toLowerCase();
+    if (!arg) {
+      void (async () => {
+        try {
+          const info = await api(
+            `/api/retention/buffer?networkId=${networkId}&target=${encodeURIComponent(target)}`,
+          );
+          const cap =
+            info.effectiveLines > 0
+              ? `the last ${info.effectiveLines.toLocaleString()} lines`
+              : 'everything (no line cap)';
+          const src =
+            info.overrideLines === null
+              ? 'inherited from Settings → Data'
+              : info.overrideLines === 0
+                ? 'override: unlimited here'
+                : `override: ${info.overrideLines.toLocaleString()}`;
+          localInfo(networkId, target, `retention: keeping ${cap} (${src})`);
+          if (info.effectiveEventHours > 0) {
+            localInfo(
+              networkId,
+              target,
+              `retention: join/part/quit noise is pruned after ${info.effectiveEventHours}h`,
+            );
+          }
+          if (info.recentLinesPerDay > 0 && info.effectiveLines > 0) {
+            const days = info.effectiveLines / info.recentLinesPerDay;
+            localInfo(
+              networkId,
+              target,
+              `retention: recent pace ~${info.recentLinesPerDay.toLocaleString()} lines/day` +
+                ` — the cap holds ${days >= 1 ? `≈ ${Math.round(days)} day(s)` : 'under a day'} here`,
+            );
+          }
+        } catch {
+          localInfo(networkId, target, 'retention: could not load info for this buffer');
+        }
+      })();
+      return true;
+    }
+    if (arg === 'default' || arg === 'inherit') {
+      return sendOrToast({ type: 'set-buffer-retention', networkId, target, maxLines: null }, line);
+    }
+    if (arg === 'off' || arg === 'unlimited') {
+      return sendOrToast({ type: 'set-buffer-retention', networkId, target, maxLines: 0 }, line);
+    }
+    const n = Number(arg);
+    if (!Number.isInteger(n) || n < 0 || n > maxLines || (n !== 0 && n < floor)) {
+      localInfo(
+        networkId,
+        target,
+        `usage: /retention [lines | off | default] — lines is 0 or ` +
+          `${floor.toLocaleString()}–${maxLines.toLocaleString()}; deletion is permanent`,
+      );
+      return true;
+    }
+    return sendOrToast({ type: 'set-buffer-retention', networkId, target, maxLines: n }, line);
+  }
+
+  // Metadata set on somebody else (#1449): kept by Lurker, never sent to the
+  // network. The server echoes a save to every session.
+  function cmdNickmeta(networkId: number, target: string, argLine: string): boolean {
+    if (networkId == null) {
+      localInfo(networkId, target, "/nickmeta: there's no network here.");
+      return true;
+    }
+    const palette = settings.effective('look.nick.colors') as string[];
+    const parsed = parseNickMetaCommand(argLine, {
+      paletteSize: palette.length,
+      snap: (hex) => nickColors.slotNearest(normalizeMetadataColor(hex)),
+      isSelf: (nick) => networks.isOwnNick(networkId, nick),
+    });
+    if ('error' in parsed) {
+      localInfo(networkId, target, parsed.error);
+      return true;
+    }
+    if (parsed.op === 'list') {
+      const set = Object.entries(nickMetadata.valuesFor(networkId, parsed.nick) ?? {});
+      localInfo(
+        networkId,
+        target,
+        set.length
+          ? `${parsed.nick}: ${set
+              .map(([key, value]) =>
+                value === null
+                  ? `${key} hidden`
+                  : `${key} ${key === METADATA_COLOR_KEY ? Number(value) + 1 : value}`,
+              )
+              .join(', ')}`
+          : `You have set nothing on ${parsed.nick}.`,
+      );
+      return true;
+    }
+    if (parsed.op === 'reset') nickMetadata.reset(networkId, parsed.nick, parsed.key);
+    else nickMetadata.set(networkId, parsed.nick, parsed.key, parsed.value);
+    return true;
+  }
+
+  // IRCv3 metadata (#607): our own keys. The reply (a 761, or a FAIL) is
+  // echoed by the server where a /command's reply goes. A change is saved
+  // per network (#1189): by the server as it goes out, or here by REST when
+  // the network isn't connected, to be set at the next connect.
+  function cmdMetadata(
+    line: string,
+    networkId: number,
+    target: string,
+    argLine: string,
+    verb: 'metadata' | 'avatar' | 'color' | 'tz' | 'displayname',
+  ): boolean {
+    if (networkId == null) {
+      localInfo(
+        networkId,
+        target,
+        `/${verb}: there's no network here. Run it in a network's buffer.`,
+      );
+      return true;
+    }
+    const parsed =
+      verb === 'avatar'
+        ? parseAvatarCommand(argLine)
+        : verb === 'displayname'
+          ? parseDisplayNameCommand(argLine)
+          : verb === 'color'
+            ? parseColorCommand(argLine)
+            : verb === 'tz'
+              ? parseTzCommand(argLine)
+              : parseMetadataCommand(argLine);
+    if ('error' in parsed) {
+      localInfo(networkId, target, parsed.error);
+      return true;
+    }
+    const netState = networks.states[networkId];
+    // A write only: reading someone's metadata needs no room for our own keys.
+    const refusal = parsed.write ? ownMetadataRefusal(netState) : null;
+    if (refusal) {
+      localInfo(networkId, target, `/${verb}: ${refusal}.`);
+      return true;
+    }
+    return sendRaw(networkId, target, parsed.line, line);
+  }
+
+  function cmdFlushq(line: string, networkId: number, target: string): boolean {
+    // HexChat's name for it (#1322). The server marks each dropped message
+    // not sent in its own buffer; this line is the count, or that there was
+    // nothing to drop.
+    const pending = socketSendWithAck({ type: 'flush-send-queue', networkId });
+    if (!pending) {
+      toastSendFailure('disconnected', line);
+      return false;
+    }
+    void pending.then((result) => {
+      if (!result.ok) {
+        toastSendFailure(result.error ?? 'unknown', line);
+        return;
+      }
+      const dropped = (result.data as { dropped?: number } | undefined)?.dropped ?? 0;
+      localInfo(
+        networkId,
+        target,
+        dropped === 0
+          ? 'nothing of yours is waiting to be sent'
+          : `dropped ${dropped} waiting ${dropped === 1 ? 'message' : 'messages'}`,
+      );
+    });
+    return true;
+  }
+
+  function cmdWhois(networkId: number, target: string, rest: string[]): boolean {
+    const who = rest[0];
+    if (!who) {
+      localInfo(networkId, target, 'usage: /whois <nick>');
+      return true;
+    }
+    // openViewer kicks the WHOIS itself (issue #92) so we don't double-fire.
+    // The modal renders whatever's cached immediately and replaces it when
+    // the new whois_result lands.
+    useWhoisStore().openViewer(networkId, who);
+    return true;
+  }
+
+  function cmdKick(line: string, networkId: number, target: string, rest: string[]): boolean {
+    // /kick <nick> [reason]            (in a channel buffer)
+    // /kick <#chan> <nick> [reason]    (anywhere)
+    let channel;
+    let nick;
+    let reason;
+    if (isChannelArg(rest[0])) {
+      channel = rest[0];
+      nick = rest[1];
+      reason = rest.slice(2).join(' ');
+    } else {
+      channel = isChannelTarget(target) ? target : null;
+      nick = rest[0];
+      reason = rest.slice(1).join(' ');
+    }
+    if (!channel) {
+      localInfo(networkId, target, 'usage: /kick [#chan] <nick> [reason] — no channel context');
+      return true;
+    }
+    if (!nick) {
+      localInfo(networkId, target, 'usage: /kick [#chan] <nick> [reason]');
+      return true;
+    }
+    const trailer = reason ? ` :${reason}` : '';
+    return sendRaw(networkId, target, `KICK ${channel} ${nick}${trailer}`, line);
+  }
+
+  function cmdRename(line: string, networkId: number, target: string, rest: string[]): boolean {
+    // /rename <#newname> [reason]          (in a channel buffer)
+    // /rename <#chan> <#newname> [reason]  (anywhere)
+    // IRCv3 draft/channel-rename (#858). The server's answer does the rest:
+    // a RENAME moves the buffer for everyone in it, a refusal is said in
+    // the channel.
+    const parsed = parseRename(rest, target, (name) => !!buffers.findByTarget(networkId, name));
+    if ('error' in parsed) {
+      localInfo(networkId, target, parsed.error);
+      return true;
+    }
+    return sendRaw(networkId, target, parsed.line, line);
+  }
+
+  function cmdInvite(line: string, networkId: number, target: string, rest: string[]): boolean {
+    // /invite <nick>             (in a channel buffer → invite to it)
+    // /invite <nick> <#chan>     (anywhere)
+    // /invite <#chan> <nick>     (channel-first, mirroring /kick)
+    let channel;
+    let nick;
+    if (isChannelArg(rest[0])) {
+      channel = rest[0];
+      nick = rest[1];
+    } else {
+      nick = rest[0];
+      channel = isChannelArg(rest[1]) ? rest[1] : isChannelTarget(target) ? target : null;
+    }
+    if (!nick) {
+      localInfo(networkId, target, 'usage: /invite <nick> [#channel]');
+      return true;
+    }
+    if (!channel) {
+      localInfo(networkId, target, 'usage: /invite <nick> [#channel] — no channel context');
+      return true;
+    }
+    // Wire order is INVITE <nick> <channel> (note: irc-framework's own
+    // .invite() flips the args — we build the raw line directly so it can't).
+    return sendRaw(networkId, target, `INVITE ${nick} ${channel}`, line);
+  }
+
+  function cmdTopic(
+    line: string,
+    networkId: number,
+    target: string,
+    cmd: string,
+    rest: string[],
+    argLine: string,
+  ): boolean {
+    // /topic                        — ask for the current channel's topic; the
+    //                                 server says it in the channel (#1270)
+    // /topic <text>                 — set on current channel
+    // /topic <#chan> [text]         — set/show on another channel
+    let channel;
+    let body;
+    if (isChannelArgAmbiguous(rest[0], networkId)) {
+      channel = rest[0];
+      body = line
+        .slice(1 + cmd.length)
+        .trim()
+        .slice(channel.length)
+        .trim();
+    } else {
+      channel = isChannelTarget(target) ? target : null;
+      body = argLine;
+    }
+    if (!channel) {
+      localInfo(networkId, target, 'usage: /topic [#chan] [text] — no channel context');
+      return true;
+    }
+    const trailer = body ? ` :${body}` : '';
+    return sendRaw(networkId, target, `TOPIC ${channel}${trailer}`, line);
+  }
+
+  function cmdChannel(
+    networkId: number,
+    target: string,
+    rest: string[],
+    verb: 'channel' | 'chan',
+  ): boolean {
+    // /channel          — Channel Settings for the current channel
+    // /channel <#chan>  — for another channel with a buffer here
+    // mIRC's /channel opens its Channel Central the same way (#1270).
+    const usage = `usage: /${verb} [#chan]`;
+    // Completing a channel name leaves a space behind it, and with it an
+    // empty last word.
+    const named = rest.filter(Boolean);
+    if (named.length > 1 || (named[0] && !isChannelArg(named[0]))) {
+      localInfo(networkId, target, usage);
+      return true;
+    }
+    const channel = named[0] || (isChannelTarget(target) ? target : null);
+    if (!channel) {
+      localInfo(networkId, target, `${usage} — no channel context`);
+      return true;
+    }
+    const held = buffers.findByTarget(networkId, channel);
+    if (!held) {
+      localInfo(networkId, target, `/${verb}: ${channel} isn't open here.`);
+      return true;
+    }
+    channelModal.open(networkId, held.target);
+    return true;
+  }
+
+  function cmdMode(
+    line: string,
+    networkId: number,
+    target: string,
+    rest: string[],
+    argLine: string,
+  ): boolean {
+    // /mode <flags>                  — apply to current channel
+    // /mode <target> <flags...>      — apply to target (channel or self)
+    if (!rest.length) {
+      localInfo(networkId, target, 'usage: /mode [target] <flags> [args]');
+      return true;
+    }
+    // ⚠ `+local` is both a valid flag string and a valid channel name, so the leading-sign
+    // heuristic alone sent `/mode +local +m` as flags against the CURRENT buffer (#724). Same
+    // disambiguation /part and /topic use: a channel wins only when one by that name is open,
+    // so real flags (`+m`, `-nt`) are untouched — no buffer is ever called that.
+    const looksLikeFlagsOnly = /^[+-]/.test(rest[0]) && !isChannelArgAmbiguous(rest[0], networkId);
+    if (looksLikeFlagsOnly && isChannelTarget(target)) {
+      return sendRaw(networkId, target, `MODE ${target} ${rest.join(' ')}`, line);
+    }
+    return sendRaw(networkId, target, `MODE ${argLine}`, line);
+  }
+
+  // `/disconnect` is the word people reach for when a network is stuck in a
+  // reconnect loop, and until #785 it fell through to the raw-line default —
+  // so it went out as an unknown IRC command (and during a backoff, nowhere at
+  // all). It means the same thing as /quit here: stop this network.
+  function cmdDisconnect(
+    networkId: number,
+    target: string,
+    argLine: string,
+    verb: 'disconnect' | 'quit',
+  ): boolean {
+    // Route through the intentional-disconnect path (POST .../disconnect →
+    // ircManager.stopNetwork → client.quit()), which sets irc-framework's
+    // requested_disconnect flag. Sending a raw QUIT line instead leaves that
+    // flag unset, so the socket close looks unexpected and auto-reconnects.
+    // With no reason given, send none so the server falls back to its
+    // default quit message (DEFAULT_QUIT_MESSAGE) — the same line used for
+    // an auto-disconnect.
+    const reason = argLine || undefined;
+    networks.disconnect(networkId, reason).catch((err) => {
+      localInfo(networkId, target, `/${verb} failed: ${err.message || 'could not disconnect'}`);
+    });
+    return true;
+  }
+
+  function cmdReconnect(networkId: number, target: string): boolean {
+    // restartNetwork is idempotent: it works whether the network is still
+    // connected, mid-reconnect, or fully stopped after /quit.
+    networks.reconnect(networkId).catch((err) => {
+      localInfo(networkId, target, `/reconnect failed: ${err.message || 'could not reconnect'}`);
+    });
+    return true;
+  }
+
+  function cmdList(networkId: number, argLine: string): boolean {
+    // Open the channel-list browser (the same surface as the network context
+    // menu) rather than piping a raw LIST into the buffer (#335). The modal
+    // self-fetches on open; an argument pre-seeds its filter via the chanlist
+    // store, which the modal reads as its initial query.
+    const q = argLine.trim();
+    if (q) chanlist.setQuery(networkId, q);
+    channelListModal.open(networkId);
+    return true;
+  }
+
+  function cmdJitsi(line: string, networkId: number, target: string): boolean {
+    if (isServer.value) {
+      localInfo(networkId, target, 'usage: /jitsi — run inside a channel or DM');
+      return true;
+    }
+    const own = settings.effective('chat.jitsi_url');
+    const url = jitsiRoomUrl(randomRoomId(), own, config.jitsiUrl);
+    if (!url) {
+      localInfo(networkId, target, `your Jitsi server setting is not a URL: ${String(own)}`);
+      return true;
+    }
+    return ackedSend({ type: 'send', networkId, target, text: url }, url, {
+      networkId,
+      target,
+      line,
+    });
+  }
+
+  function cmdDeop(line: string, networkId: number, target: string, rest: string[]): boolean {
+    return modeShortcut(networkId, target, rest, '-', 'o', 'usage: /deop [#chan] <nick…>', line);
+  }
+
+  function cmdVoice(line: string, networkId: number, target: string, rest: string[]): boolean {
+    return modeShortcut(networkId, target, rest, '+', 'v', 'usage: /voice [#chan] <nick…>', line);
+  }
+
+  function cmdDevoice(line: string, networkId: number, target: string, rest: string[]): boolean {
+    return modeShortcut(networkId, target, rest, '-', 'v', 'usage: /devoice [#chan] <nick…>', line);
+  }
+
+  function cmdHalfop(line: string, networkId: number, target: string, rest: string[]): boolean {
+    return modeShortcut(networkId, target, rest, '+', 'h', 'usage: /halfop [#chan] <nick…>', line);
+  }
+
+  function cmdDehalfop(line: string, networkId: number, target: string, rest: string[]): boolean {
+    return modeShortcut(
+      networkId,
+      target,
+      rest,
+      '-',
+      'h',
+      'usage: /dehalfop [#chan] <nick…>',
+      line,
+    );
+  }
+
+  function cmdBan(line: string, networkId: number, target: string, rest: string[]): boolean {
+    return modeShortcut(networkId, target, rest, '+', 'b', 'usage: /ban [#chan] <nick|mask>', line);
+  }
+
+  function cmdUnban(line: string, networkId: number, target: string, rest: string[]): boolean {
+    return modeShortcut(networkId, target, rest, '-', 'b', 'usage: /unban [#chan] <mask>', line);
+  }
+
+  function cmdQuiet(line: string, networkId: number, target: string, rest: string[]): boolean {
+    if (quietUnavailable(networkId, target)) return true;
+    return modeShortcut(
+      networkId,
+      target,
+      rest,
+      '+',
+      'q',
+      'usage: /quiet [#chan] <nick|mask>',
+      line,
+    );
+  }
+
+  function cmdUnquiet(line: string, networkId: number, target: string, rest: string[]): boolean {
+    if (quietUnavailable(networkId, target)) return true;
+    return modeShortcut(networkId, target, rest, '-', 'q', 'usage: /unquiet [#chan] <mask>', line);
+  }
+
+  function cmdKickban(line: string, networkId: number, target: string, rest: string[]): boolean {
+    // Ban first (so they can't instantly rejoin), then kick. A leading #chan
+    // is optional; otherwise the current channel is used.
+    let channel = isChannelTarget(target) ? target : null;
+    let args = rest;
+    if (isChannelArg(rest[0])) {
+      channel = rest[0];
+      args = rest.slice(1);
+    }
+    if (!channel) {
+      localInfo(networkId, target, 'usage: /kickban [#chan] <nick> [reason] — no channel context');
+      return true;
+    }
+    const nick = args[0];
+    if (!nick) {
+      localInfo(networkId, target, 'usage: /kickban [#chan] <nick> [reason]');
+      return true;
+    }
+    const reason = args.slice(1).join(' ');
+    const trailer = reason ? ` :${reason}` : '';
+    // The ban send returns false only if the socket is closed — skip the KICK
+    // so we don't half-apply against a dead connection.
+    if (!sendRaw(networkId, target, `MODE ${channel} +b ${nick}`, line)) {
+      return false;
+    }
+    return sendRaw(networkId, target, `KICK ${channel} ${nick}${trailer}`, line);
+  }
+
+  function cmdCycle(line: string, networkId: number, target: string, argLine: string): boolean {
+    // Part then immediately rejoin the CURRENT channel; the whole arg line is
+    // an optional part reason. Both legs go through the structured part/join
+    // WS types — NOT a raw JOIN — so the persisted joined flag flips false and
+    // back to true. A raw JOIN bypasses ircManager.joinChannel and would leave
+    // joined=false in the DB, breaking reconnect auto-join after a cycle.
+    if (!isChannelTarget(target)) {
+      localInfo(networkId, target, 'usage: /cycle [reason] — run inside a channel');
+      return true;
+    }
+    if (!sendOrToast({ type: 'part', networkId, channel: target, reason: argLine }, line)) {
+      return false;
+    }
+    return sendOrToast({ type: 'join', networkId, channel: target }, line);
+  }
+
+  function cmdNotice(
+    line: string,
+    networkId: number,
+    target: string,
+    cmd: string,
+    rest: string[],
+  ): boolean {
+    // Routed through the server's send_notice verb (not a raw NOTICE) so it
+    // publishes a self-copy back to every tab — IRC servers don't echo your
+    // own NOTICE, so a raw forward would vanish with nothing in the buffer.
+    // ackedSend (not sendOrToast) so a not-connected / validation failure
+    // surfaces as a toast instead of silently clearing the input — there's no
+    // optimistic bubble, the server's self-publish is what renders on success.
+    const who = rest[0];
+    // Preserve the body's internal spacing by slicing past the target rather
+    // than re-joining the \s+-split rest (mirrors /topic).
+    const body = line
+      .slice(1 + cmd.length)
+      .trim()
+      .slice(who?.length ?? 0)
+      .trim();
+    if (!who || !body) {
+      localInfo(networkId, target, 'usage: /notice <target> <text>');
+      return true;
+    }
+    return ackedSend({ type: 'notice', networkId, target: who, ...asked(body) }, body, {
+      networkId,
+      target,
+      line,
+    });
+  }
+
+  function cmdSlap(line: string, networkId: number, target: string, rest: string[]): boolean {
+    // mIRC's classic: a CTCP ACTION with the canonical trout line, so it rides
+    // the same path as /me into the current channel or DM.
+    if (isServer.value) {
+      localInfo(networkId, target, 'usage: /slap <nick> — run inside a channel or DM');
+      return true;
+    }
+    const who = rest[0];
+    if (!who) {
+      localInfo(networkId, target, 'usage: /slap <nick>');
+      return true;
+    }
+    const slapText = `slaps ${who} around a bit with a large trout`;
+    return ackedSend({ type: 'action', networkId, target, text: slapText }, slapText, {
+      networkId,
+      target,
+      line,
+    });
+  }
+
+  function cmdSay(line: string, networkId: number, target: string, argLine: string): boolean {
+    // The text, said here. What an alias (#276) reaches for to speak in the
+    // buffer it was run in; typed by hand it is the text with more keystrokes,
+    // except that a leading slash stays text.
+    if (isServer.value) {
+      localInfo(networkId, target, 'usage: /say <text> — run inside a channel or DM');
+      return true;
+    }
+    if (!argLine) return true;
+    return ackedSend({ type: 'send', networkId, target, ...asked(argLine) }, argLine, {
+      networkId,
+      target,
+      line,
+    });
+  }
+
+  function cmdFormat(
+    line: string,
+    networkId: number,
+    target: string,
+    argLine: string,
+    verb: 'format' | 'f' | 'plain',
+  ): boolean {
+    // The text, said here, read for typed formatting whatever
+    // input.auto_format says (#1610): /format reads markdown and `$` tokens,
+    // /plain reads neither. Like a typed line, it can be the reply.
+    if (isServer.value) {
+      localInfo(networkId, target, `usage: /${verb} <text> — run inside a channel or DM`);
+      return true;
+    }
+    if (!argLine.trim()) return true;
+    const taken = takeReply();
+    const sent = ackedSend(
+      {
+        type: 'send',
+        networkId,
+        target,
+        ...asked(argLine, verb === 'plain' ? 'spoiler' : 'all'),
+        ...(taken ? { replyTo: taken.reply.messageId } : {}),
+      },
+      argLine,
+      { networkId, target, line, reply: taken },
+    );
+    if (!sent) giveBackReply(taken);
+    return sent;
+  }
+
+  function cmdShrug(line: string, networkId: number, target: string, argLine: string): boolean {
+    // A plain message, not an ACTION: everywhere this convention comes from
+    // (Slack, Discord, mIRC scripts) /shrug SAYS the kaomoji, optionally after
+    // your own text — "/shrug no idea" reads as "no idea ¯\_(ツ)_/¯".
+    if (isServer.value) {
+      localInfo(networkId, target, 'usage: /shrug [text] — run inside a channel or DM');
+      return true;
+    }
+    const shrugText = shrugBody(argLine);
+    return ackedSend({ type: 'send', networkId, target, ...asked(shrugText) }, shrugText, {
+      networkId,
+      target,
+      line,
+    });
+  }
+
   // `expanded`: the line is a command an alias (#276) came to, and is run as it
   // stands. resolveAliases has been all the way down already, and what is left
   // that still names an alias is that alias's own name in its body, which is the
@@ -1891,38 +2791,10 @@ export function useSlashCommands(host: SlashCommandHost) {
     // for the switch below.
     switch (verb) {
       case 'commands':
-        for (const commandLine of helpLines()) localInfo(networkId, target, commandLine);
-        // The input bar's "try /commands" has done its job (#1494). Best-effort:
-        // a failed write leaves the hint up until the next run. Not held for the
-        // settings to load: writing it twice is harmless, missing it is not.
-        if (settings.effective(COMMANDS_SEEN_SETTING) !== true) {
-          settings.setValue(COMMANDS_SEEN_SETTING, true).catch(() => {});
-        }
-        return true;
+        return cmdCommands(networkId, target);
       case 'away':
-      case 'back': {
-        // The network it's typed on, which the server widens to every network for
-        // -all or the away.all_networks setting (#994). From the system buffer
-        // there's no network, so it's every network. Empty message → clear away.
-        const { all, rest } = parseAwayFlag(argLine);
-        if (all === false && networkId == null) {
-          localInfo(
-            networkId,
-            target,
-            `/${verb} -one: there's no network here. Run it in a network's buffer.`,
-          );
-          return true;
-        }
-        return sendOrToast(
-          {
-            type: verb,
-            ...(verb === 'away' ? { message: rest } : {}),
-            ...(networkId != null ? { networkId } : {}),
-            ...(all !== undefined ? { all } : {}),
-          },
-          line,
-        );
-      }
+      case 'back':
+        return cmdAway(line, networkId, target, argLine, verb);
       case 'ignore':
         return runIgnore(argLine, networkId, target);
       case 'unignore':
@@ -2004,33 +2876,8 @@ export function useSlashCommands(host: SlashCommandHost) {
       case 'setkey':
       case 'delkey':
       case 'showkey':
-      case 'keyx': {
-        // FiSH (#1607). The server holds the keys and answers in this buffer.
-        const here = networkId ? buffers.byKey(bufferKey(networkId, target)) : null;
-        // History keeps the command without its key, whatever was typed to get
-        // here (an alias, a key with spaces that is about to be refused).
-        if (verb === 'setkey') host.setHistoryKeeps(withoutFishKey(`/setkey ${argLine}`));
-        const parsed = parseFishCommand(
-          verb,
-          argLine,
-          here && (here.kind === 'channel' || here.kind === 'dm') ? target : null,
-        );
-        if (!parsed.ok) {
-          localInfo(networkId, target, parsed.usage);
-          return true;
-        }
-        return sendOrToast(
-          {
-            type: 'fish',
-            action: parsed.action,
-            networkId,
-            target: parsed.target,
-            issuingTarget: target,
-            ...(parsed.key ? { key: parsed.key } : {}),
-          },
-          withoutFishKey(line),
-        );
-      }
+      case 'keyx':
+        return cmdSetkey(line, networkId, target, argLine, verb);
       case 'relay':
         // Mark/unmark/list relay bots on this network (#277). Network-scoped: a
         // relay mark is per-(network, nick), so it needs an active network.
@@ -2039,277 +2886,37 @@ export function useSlashCommands(host: SlashCommandHost) {
         return runReact(argLine, networkId, target, line);
       case 'delete':
         return runDelete(argLine, networkId, target, line);
-      case 'me': {
-        // A /me can be the reply (#993) — any other command leaves it pending, and
-        // so does an empty /me, which the server refuses without sending anything.
-        const taken = argLine.trim() ? takeReply() : null;
-        const sent = ackedSend(
-          {
-            type: 'action',
-            networkId,
-            target,
-            ...asked(argLine),
-            ...(taken ? { replyTo: taken.reply.messageId } : {}),
-          },
-          argLine,
-          { networkId, target, line, reply: taken },
-        );
-        if (!sent) giveBackReply(taken);
-        return sent;
-      }
-      case 'ctcp': {
-        // /ctcp <nick> <type> [args] — send a CTCP query (#263). The cell frames
-        // and sends it, echoes locally, and routes the reply back to this buffer.
-        const who = rest[0];
-        const type = rest[1];
-        if (!who || !type) {
-          localInfo(
-            networkId,
-            target,
-            'usage: /ctcp <nick> <type> [args] — e.g. /ctcp bob VERSION',
-          );
-          return true;
-        }
-        const ctcpArgs = rest.slice(2).join(' ');
-        return sendOrToast(
-          {
-            type: 'ctcp',
-            networkId,
-            target: who,
-            issuingTarget: target,
-            ctcpType: type,
-            args: ctcpArgs,
-          },
-          line,
-        );
-      }
-      case 'ping': {
-        // /ping [nick] — CTCP PING for round-trip latency (#263). Defaults to the
-        // current DM's peer when no nick is given — never a channel, so /ping in an
-        // `&local` channel doesn't ping the whole channel, and never a `=nick` DCC
-        // chat's buffer name, which isn't a nick (see bufferPeer).
-        const who = rest[0] || bufferPeer(target);
-        if (!who) {
-          localInfo(networkId, target, 'usage: /ping <nick> (a nick is only optional inside a DM)');
-          return true;
-        }
-        return sendOrToast(
-          {
-            type: 'ctcp',
-            networkId,
-            target: who,
-            issuingTarget: target,
-            ctcpType: 'PING',
-            args: '',
-          },
-          line,
-        );
-      }
+      case 'me':
+        return cmdMe(line, networkId, target, argLine);
+      case 'ctcp':
+        return cmdCtcp(line, networkId, target, rest);
+      case 'ping':
+        return cmdPing(line, networkId, target, rest);
       case 'msg':
-      case 'query': {
-        const [who, ...msgParts] = rest;
-        if (!who) return true;
-        const body = msgParts.join(' ');
-        // To `@#chan`, the line is the channel's (STATUSMSG, #1408).
-        const channel = statusmsgChannel(
-          who,
-          networks.states[networkId]?.modeSpec?.statusmsg ?? '',
-        );
-        if (body) {
-          if (
-            !ackedSend({ type: 'send', networkId, target: who, ...asked(body) }, body, {
-              networkId,
-              target,
-              line,
-            })
-          )
-            return false;
-          buffers.activate(networkId, channel ?? who);
-        } else if (channel) {
-          buffers.activate(networkId, channel);
-        } else {
-          buffers.openDm(networkId, who);
-        }
-        return true;
-      }
+      case 'query':
+        return cmdMsg(line, networkId, target, rest);
       case 'ns':
-      case 'cs': {
-        // /ns and /cs are the near-universal shortcuts for messaging NickServ
-        // and ChanServ. Route as a raw PRIVMSG rather than a `send` so the body
-        // (often `identify <password>`) is never echoed into a buffer and no
-        // service DM buffer is forced open.
-        const service = cmd.toLowerCase() === 'ns' ? 'NickServ' : 'ChanServ';
-        if (!argLine) {
-          localInfo(networkId, target, `usage: /${cmd.toLowerCase()} <text> — message ${service}`);
-          return true;
-        }
-        return sendRaw(networkId, target, `PRIVMSG ${service} :${argLine}`, line);
-      }
+      case 'cs':
+        return cmdNs(line, networkId, target, cmd, argLine);
       case 'join':
       case 'j':
-        if (rest[0]) {
-          const ch = ensureChannelPrefix(rest[0]);
-          // A channel key is a single whitespace-free token — take just the next
-          // arg, not the rest joined (which would fold trailing words into an
-          // invalid, space-bearing key).
-          const key = rest[1] || undefined;
-          // Switch to the channel if we're already in it; otherwise join. Returns
-          // false only when a JOIN had to be sent but the socket was closed.
-          if (buffers.joinOrActivate(networkId, ch, key)) return true;
-          toastSendFailure('disconnected', line);
-          return false;
-        }
-        return true;
+        return cmdJoin(line, networkId, rest);
       case 'part':
       case 'leave':
-      case 'p': {
-        // /part leaves the channel but KEEPS the buffer so the user can scroll
-        // history and rejoin later. The buffer just renders dimmed in the
-        // sidebar. Use /close to actually drop a buffer.
-        //
-        // /part [reason]        — leave the CURRENT channel with that reason
-        // /part <#chan> [reason] — leave a named channel (same shape as /kick,
-        // /topic). Reading the first word as a channel unconditionally meant
-        // `/part heading out` tried to part a channel named "heading" and
-        // silently stayed put; a leading # now distinguishes the two.
-        let channel;
-        let reason;
-        if (isChannelArgAmbiguous(rest[0], networkId)) {
-          channel = rest[0];
-          reason = line
-            .slice(1 + cmd.length)
-            .trim()
-            .slice(channel.length)
-            .trim();
-        } else {
-          channel = isChannelTarget(target) ? target : null;
-          reason = argLine;
-        }
-        if (!channel) {
-          localInfo(networkId, target, 'usage: /part [#chan] [reason] — no channel context');
-          return true;
-        }
-        return sendOrToast({ type: 'part', networkId, channel, reason }, line);
-      }
+      case 'p':
+        return cmdPart(line, networkId, target, cmd, rest, argLine);
       case 'close':
         // Close the current buffer. For channels this also PARTs; for DMs it
         // just hides the buffer. Server pseudo-buffers can't be closed.
         return sendOrToast({ type: 'close-buffer', networkId, target }, line);
-      case 'clear': {
-        // /clear            — hide everything currently in the buffer up to now;
-        //                     a "cleared at …" divider and an undo affordance
-        //                     replace the hidden region.
-        // /clear off|undo   — drop the marker so hidden messages reappear.
-        const arg = argLine.trim().toLowerCase();
-        if (arg === 'off' || arg === 'undo') {
-          return sendOrToast({ type: 'unclear-buffer', networkId, target }, line);
-        }
-        return sendOrToast({ type: 'clear-buffer', networkId, target }, line);
-      }
-      case 'merge': {
-        // /merge [nick|#chan] — fold another buffer's history into this one
-        // (#1007). Never done from here: it opens the form, which is the confirm.
-        const buf = networkId ? buffers.byKey(bufferKey(networkId, target)) : null;
-        useMergeBuffersStore().openPrompt({
-          networkId,
-          intoId: buf && isMergeable(buf) ? buf.id : null,
-          fromName: argLine.trim(),
-        });
-        return true;
-      }
-      case 'export': {
-        // /export           — this buffer's logs as text (#1335)
-        // /export network   — every buffer on this network
-        // /export all       — every network
-        const scope = parseExportScope(argLine);
-        if (!scope) {
-          localInfo(networkId, target, 'usage: /export [network|all]');
-          return true;
-        }
-        void exportLogs(scope, networkId, target);
-        return true;
-      }
-      case 'retention': {
-        // /retention           — what's kept in THIS buffer, and why
-        // /retention <lines>   — cap this buffer (0 or >= 1000; deletion is permanent)
-        // /retention off       — unlimited here (still under any server ceiling)
-        // /retention default   — drop the override, inherit Settings → Data
-        // Server/system pseudo-buffers don't hold prunable history (the server
-        // verb refuses them SILENTLY, like every malformed verb) — say so here
-        // instead of letting a set look like it worked.
-        if (!networkId || target.startsWith(':server:') || target === SYSTEM_KEY) {
-          localInfo(networkId, target, 'retention: not available in this buffer');
-          return true;
-        }
-        // The registry's own bounds — the same numbers the server validates
-        // with, so this guard can't drift from what the verb accepts.
-        const linesOpt = getOption('data.retention.lines');
-        const floor = linesOpt?.type === 'int' ? (linesOpt.minNonzero ?? 0) : 1000;
-        const maxLines = (linesOpt?.type === 'int' ? linesOpt.max : undefined) ?? 10_000_000;
-        const arg = argLine.trim().toLowerCase();
-        if (!arg) {
-          void (async () => {
-            try {
-              const info = await api(
-                `/api/retention/buffer?networkId=${networkId}&target=${encodeURIComponent(target)}`,
-              );
-              const cap =
-                info.effectiveLines > 0
-                  ? `the last ${info.effectiveLines.toLocaleString()} lines`
-                  : 'everything (no line cap)';
-              const src =
-                info.overrideLines === null
-                  ? 'inherited from Settings → Data'
-                  : info.overrideLines === 0
-                    ? 'override: unlimited here'
-                    : `override: ${info.overrideLines.toLocaleString()}`;
-              localInfo(networkId, target, `retention: keeping ${cap} (${src})`);
-              if (info.effectiveEventHours > 0) {
-                localInfo(
-                  networkId,
-                  target,
-                  `retention: join/part/quit noise is pruned after ${info.effectiveEventHours}h`,
-                );
-              }
-              if (info.recentLinesPerDay > 0 && info.effectiveLines > 0) {
-                const days = info.effectiveLines / info.recentLinesPerDay;
-                localInfo(
-                  networkId,
-                  target,
-                  `retention: recent pace ~${info.recentLinesPerDay.toLocaleString()} lines/day` +
-                    ` — the cap holds ${days >= 1 ? `≈ ${Math.round(days)} day(s)` : 'under a day'} here`,
-                );
-              }
-            } catch {
-              localInfo(networkId, target, 'retention: could not load info for this buffer');
-            }
-          })();
-          return true;
-        }
-        if (arg === 'default' || arg === 'inherit') {
-          return sendOrToast(
-            { type: 'set-buffer-retention', networkId, target, maxLines: null },
-            line,
-          );
-        }
-        if (arg === 'off' || arg === 'unlimited') {
-          return sendOrToast(
-            { type: 'set-buffer-retention', networkId, target, maxLines: 0 },
-            line,
-          );
-        }
-        const n = Number(arg);
-        if (!Number.isInteger(n) || n < 0 || n > maxLines || (n !== 0 && n < floor)) {
-          localInfo(
-            networkId,
-            target,
-            `usage: /retention [lines | off | default] — lines is 0 or ` +
-              `${floor.toLocaleString()}–${maxLines.toLocaleString()}; deletion is permanent`,
-          );
-          return true;
-        }
-        return sendOrToast({ type: 'set-buffer-retention', networkId, target, maxLines: n }, line);
-      }
+      case 'clear':
+        return cmdClear(line, networkId, target, argLine);
+      case 'merge':
+        return cmdMerge(networkId, target, argLine);
+      case 'export':
+        return cmdExport(networkId, target, argLine);
+      case 'retention':
+        return cmdRetention(line, networkId, target, argLine);
       case 'raw':
       case 'quote':
         return sendRaw(networkId, target, argLine, line);
@@ -2320,240 +2927,33 @@ export function useSlashCommands(host: SlashCommandHost) {
         const nicks = rest.join(',').split(',').filter(Boolean).join(',');
         return sendRaw(networkId, target, nicks ? `ACCEPT ${nicks}` : 'ACCEPT *', line);
       }
-      // Metadata set on somebody else (#1449): kept by Lurker, never sent to the
-      // network. The server echoes a save to every session.
-      case 'nickmeta': {
-        if (networkId == null) {
-          localInfo(networkId, target, "/nickmeta: there's no network here.");
-          return true;
-        }
-        const palette = settings.effective('look.nick.colors') as string[];
-        const parsed = parseNickMetaCommand(argLine, {
-          paletteSize: palette.length,
-          snap: (hex) => nickColors.slotNearest(normalizeMetadataColor(hex)),
-          isSelf: (nick) => networks.isOwnNick(networkId, nick),
-        });
-        if ('error' in parsed) {
-          localInfo(networkId, target, parsed.error);
-          return true;
-        }
-        if (parsed.op === 'list') {
-          const set = Object.entries(nickMetadata.valuesFor(networkId, parsed.nick) ?? {});
-          localInfo(
-            networkId,
-            target,
-            set.length
-              ? `${parsed.nick}: ${set
-                  .map(([key, value]) =>
-                    value === null
-                      ? `${key} hidden`
-                      : `${key} ${key === METADATA_COLOR_KEY ? Number(value) + 1 : value}`,
-                  )
-                  .join(', ')}`
-              : `You have set nothing on ${parsed.nick}.`,
-          );
-          return true;
-        }
-        if (parsed.op === 'reset') nickMetadata.reset(networkId, parsed.nick, parsed.key);
-        else nickMetadata.set(networkId, parsed.nick, parsed.key, parsed.value);
-        return true;
-      }
-      // IRCv3 metadata (#607): our own keys. The reply (a 761, or a FAIL) is
-      // echoed by the server where a /command's reply goes. A change is saved
-      // per network (#1189): by the server as it goes out, or here by REST when
-      // the network isn't connected, to be set at the next connect.
+      case 'nickmeta':
+        return cmdNickmeta(networkId, target, argLine);
       case 'metadata':
       case 'avatar':
       case 'color':
       case 'tz':
-      case 'displayname': {
-        if (networkId == null) {
-          localInfo(
-            networkId,
-            target,
-            `/${verb}: there's no network here. Run it in a network's buffer.`,
-          );
-          return true;
-        }
-        const parsed =
-          verb === 'avatar'
-            ? parseAvatarCommand(argLine)
-            : verb === 'displayname'
-              ? parseDisplayNameCommand(argLine)
-              : verb === 'color'
-                ? parseColorCommand(argLine)
-                : verb === 'tz'
-                  ? parseTzCommand(argLine)
-                  : parseMetadataCommand(argLine);
-        if ('error' in parsed) {
-          localInfo(networkId, target, parsed.error);
-          return true;
-        }
-        const netState = networks.states[networkId];
-        // A write only: reading someone's metadata needs no room for our own keys.
-        const refusal = parsed.write ? ownMetadataRefusal(netState) : null;
-        if (refusal) {
-          localInfo(networkId, target, `/${verb}: ${refusal}.`);
-          return true;
-        }
-        return sendRaw(networkId, target, parsed.line, line);
-      }
+      case 'displayname':
+        return cmdMetadata(line, networkId, target, argLine, verb);
       case 'save':
         // Keep the password just given to NickServ as the network's login
         // (#1412). The server holds the offer and answers in this buffer.
         return sendOrToast({ type: 'save-login', networkId, issuingTarget: target }, line);
-      case 'flushq': {
-        // HexChat's name for it (#1322). The server marks each dropped message
-        // not sent in its own buffer; this line is the count, or that there was
-        // nothing to drop.
-        const pending = socketSendWithAck({ type: 'flush-send-queue', networkId });
-        if (!pending) {
-          toastSendFailure('disconnected', line);
-          return false;
-        }
-        void pending.then((result) => {
-          if (!result.ok) {
-            toastSendFailure(result.error ?? 'unknown', line);
-            return;
-          }
-          const dropped = (result.data as { dropped?: number } | undefined)?.dropped ?? 0;
-          localInfo(
-            networkId,
-            target,
-            dropped === 0
-              ? 'nothing of yours is waiting to be sent'
-              : `dropped ${dropped} waiting ${dropped === 1 ? 'message' : 'messages'}`,
-          );
-        });
-        return true;
-      }
-      case 'whois': {
-        const who = rest[0];
-        if (!who) {
-          localInfo(networkId, target, 'usage: /whois <nick>');
-          return true;
-        }
-        // openViewer kicks the WHOIS itself (issue #92) so we don't double-fire.
-        // The modal renders whatever's cached immediately and replaces it when
-        // the new whois_result lands.
-        useWhoisStore().openViewer(networkId, who);
-        return true;
-      }
-      case 'kick': {
-        // /kick <nick> [reason]            (in a channel buffer)
-        // /kick <#chan> <nick> [reason]    (anywhere)
-        let channel;
-        let nick;
-        let reason;
-        if (isChannelArg(rest[0])) {
-          channel = rest[0];
-          nick = rest[1];
-          reason = rest.slice(2).join(' ');
-        } else {
-          channel = isChannelTarget(target) ? target : null;
-          nick = rest[0];
-          reason = rest.slice(1).join(' ');
-        }
-        if (!channel) {
-          localInfo(networkId, target, 'usage: /kick [#chan] <nick> [reason] — no channel context');
-          return true;
-        }
-        if (!nick) {
-          localInfo(networkId, target, 'usage: /kick [#chan] <nick> [reason]');
-          return true;
-        }
-        const trailer = reason ? ` :${reason}` : '';
-        return sendRaw(networkId, target, `KICK ${channel} ${nick}${trailer}`, line);
-      }
-      case 'rename': {
-        // /rename <#newname> [reason]          (in a channel buffer)
-        // /rename <#chan> <#newname> [reason]  (anywhere)
-        // IRCv3 draft/channel-rename (#858). The server's answer does the rest:
-        // a RENAME moves the buffer for everyone in it, a refusal is said in
-        // the channel.
-        const parsed = parseRename(rest, target, (name) => !!buffers.findByTarget(networkId, name));
-        if ('error' in parsed) {
-          localInfo(networkId, target, parsed.error);
-          return true;
-        }
-        return sendRaw(networkId, target, parsed.line, line);
-      }
-      case 'invite': {
-        // /invite <nick>             (in a channel buffer → invite to it)
-        // /invite <nick> <#chan>     (anywhere)
-        // /invite <#chan> <nick>     (channel-first, mirroring /kick)
-        let channel;
-        let nick;
-        if (isChannelArg(rest[0])) {
-          channel = rest[0];
-          nick = rest[1];
-        } else {
-          nick = rest[0];
-          channel = isChannelArg(rest[1]) ? rest[1] : isChannelTarget(target) ? target : null;
-        }
-        if (!nick) {
-          localInfo(networkId, target, 'usage: /invite <nick> [#channel]');
-          return true;
-        }
-        if (!channel) {
-          localInfo(networkId, target, 'usage: /invite <nick> [#channel] — no channel context');
-          return true;
-        }
-        // Wire order is INVITE <nick> <channel> (note: irc-framework's own
-        // .invite() flips the args — we build the raw line directly so it can't).
-        return sendRaw(networkId, target, `INVITE ${nick} ${channel}`, line);
-      }
-      case 'topic': {
-        // /topic                        — ask for the current channel's topic; the
-        //                                 server says it in the channel (#1270)
-        // /topic <text>                 — set on current channel
-        // /topic <#chan> [text]         — set/show on another channel
-        let channel;
-        let body;
-        if (isChannelArgAmbiguous(rest[0], networkId)) {
-          channel = rest[0];
-          body = line
-            .slice(1 + cmd.length)
-            .trim()
-            .slice(channel.length)
-            .trim();
-        } else {
-          channel = isChannelTarget(target) ? target : null;
-          body = argLine;
-        }
-        if (!channel) {
-          localInfo(networkId, target, 'usage: /topic [#chan] [text] — no channel context');
-          return true;
-        }
-        const trailer = body ? ` :${body}` : '';
-        return sendRaw(networkId, target, `TOPIC ${channel}${trailer}`, line);
-      }
+      case 'flushq':
+        return cmdFlushq(line, networkId, target);
+      case 'whois':
+        return cmdWhois(networkId, target, rest);
+      case 'kick':
+        return cmdKick(line, networkId, target, rest);
+      case 'rename':
+        return cmdRename(line, networkId, target, rest);
+      case 'invite':
+        return cmdInvite(line, networkId, target, rest);
+      case 'topic':
+        return cmdTopic(line, networkId, target, cmd, rest, argLine);
       case 'channel':
-      case 'chan': {
-        // /channel          — Channel Settings for the current channel
-        // /channel <#chan>  — for another channel with a buffer here
-        // mIRC's /channel opens its Channel Central the same way (#1270).
-        const usage = `usage: /${verb} [#chan]`;
-        // Completing a channel name leaves a space behind it, and with it an
-        // empty last word.
-        const named = rest.filter(Boolean);
-        if (named.length > 1 || (named[0] && !isChannelArg(named[0]))) {
-          localInfo(networkId, target, usage);
-          return true;
-        }
-        const channel = named[0] || (isChannelTarget(target) ? target : null);
-        if (!channel) {
-          localInfo(networkId, target, `${usage} — no channel context`);
-          return true;
-        }
-        const held = buffers.findByTarget(networkId, channel);
-        if (!held) {
-          localInfo(networkId, target, `/${verb}: ${channel} isn't open here.`);
-          return true;
-        }
-        channelModal.open(networkId, held.target);
-        return true;
-      }
+      case 'chan':
+        return cmdChannel(networkId, target, rest, verb);
       case 'nick': {
         const newNick = rest[0];
         if (!newNick) {
@@ -2562,323 +2962,55 @@ export function useSlashCommands(host: SlashCommandHost) {
         }
         return sendRaw(networkId, target, `NICK ${newNick}`, line);
       }
-      case 'mode': {
-        // /mode <flags>                  — apply to current channel
-        // /mode <target> <flags...>      — apply to target (channel or self)
-        if (!rest.length) {
-          localInfo(networkId, target, 'usage: /mode [target] <flags> [args]');
-          return true;
-        }
-        // ⚠ `+local` is both a valid flag string and a valid channel name, so the leading-sign
-        // heuristic alone sent `/mode +local +m` as flags against the CURRENT buffer (#724). Same
-        // disambiguation /part and /topic use: a channel wins only when one by that name is open,
-        // so real flags (`+m`, `-nt`) are untouched — no buffer is ever called that.
-        const looksLikeFlagsOnly =
-          /^[+-]/.test(rest[0]) && !isChannelArgAmbiguous(rest[0], networkId);
-        if (looksLikeFlagsOnly && isChannelTarget(target)) {
-          return sendRaw(networkId, target, `MODE ${target} ${rest.join(' ')}`, line);
-        }
-        return sendRaw(networkId, target, `MODE ${argLine}`, line);
-      }
-      // `/disconnect` is the word people reach for when a network is stuck in a
-      // reconnect loop, and until #785 it fell through to the raw-line default —
-      // so it went out as an unknown IRC command (and during a backoff, nowhere at
-      // all). It means the same thing as /quit here: stop this network.
+      case 'mode':
+        return cmdMode(line, networkId, target, rest, argLine);
       case 'disconnect':
-      case 'quit': {
-        // Route through the intentional-disconnect path (POST .../disconnect →
-        // ircManager.stopNetwork → client.quit()), which sets irc-framework's
-        // requested_disconnect flag. Sending a raw QUIT line instead leaves that
-        // flag unset, so the socket close looks unexpected and auto-reconnects.
-        // With no reason given, send none so the server falls back to its
-        // default quit message (DEFAULT_QUIT_MESSAGE) — the same line used for
-        // an auto-disconnect.
-        const reason = argLine || undefined;
-        networks.disconnect(networkId, reason).catch((err) => {
-          localInfo(networkId, target, `/${verb} failed: ${err.message || 'could not disconnect'}`);
-        });
-        return true;
-      }
+      case 'quit':
+        return cmdDisconnect(networkId, target, argLine, verb);
       case 'reconnect':
-        // restartNetwork is idempotent: it works whether the network is still
-        // connected, mid-reconnect, or fully stopped after /quit.
-        networks.reconnect(networkId).catch((err) => {
-          localInfo(
-            networkId,
-            target,
-            `/reconnect failed: ${err.message || 'could not reconnect'}`,
-          );
-        });
-        return true;
-      case 'list': {
-        // Open the channel-list browser (the same surface as the network context
-        // menu) rather than piping a raw LIST into the buffer (#335). The modal
-        // self-fetches on open; an argument pre-seeds its filter via the chanlist
-        // store, which the modal reads as its initial query.
-        const q = argLine.trim();
-        if (q) chanlist.setQuery(networkId, q);
-        channelListModal.open(networkId);
-        return true;
-      }
+        return cmdReconnect(networkId, target);
+      case 'list':
+        return cmdList(networkId, argLine);
       case 'jitsi':
-      case 'talk': {
-        if (isServer.value) {
-          localInfo(networkId, target, 'usage: /jitsi — run inside a channel or DM');
-          return true;
-        }
-        const own = settings.effective('chat.jitsi_url');
-        const url = jitsiRoomUrl(randomRoomId(), own, config.jitsiUrl);
-        if (!url) {
-          localInfo(networkId, target, `your Jitsi server setting is not a URL: ${String(own)}`);
-          return true;
-        }
-        return ackedSend({ type: 'send', networkId, target, text: url }, url, {
-          networkId,
-          target,
-          line,
-        });
-      }
+      case 'talk':
+        return cmdJitsi(line, networkId, target);
       case 'op':
         return modeShortcut(networkId, target, rest, '+', 'o', 'usage: /op [#chan] <nick…>', line);
       case 'deop':
-        return modeShortcut(
-          networkId,
-          target,
-          rest,
-          '-',
-          'o',
-          'usage: /deop [#chan] <nick…>',
-          line,
-        );
+        return cmdDeop(line, networkId, target, rest);
       case 'voice':
-        return modeShortcut(
-          networkId,
-          target,
-          rest,
-          '+',
-          'v',
-          'usage: /voice [#chan] <nick…>',
-          line,
-        );
+        return cmdVoice(line, networkId, target, rest);
       case 'devoice':
-        return modeShortcut(
-          networkId,
-          target,
-          rest,
-          '-',
-          'v',
-          'usage: /devoice [#chan] <nick…>',
-          line,
-        );
+        return cmdDevoice(line, networkId, target, rest);
       case 'halfop':
-        return modeShortcut(
-          networkId,
-          target,
-          rest,
-          '+',
-          'h',
-          'usage: /halfop [#chan] <nick…>',
-          line,
-        );
+        return cmdHalfop(line, networkId, target, rest);
       case 'dehalfop':
-        return modeShortcut(
-          networkId,
-          target,
-          rest,
-          '-',
-          'h',
-          'usage: /dehalfop [#chan] <nick…>',
-          line,
-        );
+        return cmdDehalfop(line, networkId, target, rest);
       case 'ban':
-        return modeShortcut(
-          networkId,
-          target,
-          rest,
-          '+',
-          'b',
-          'usage: /ban [#chan] <nick|mask>',
-          line,
-        );
+        return cmdBan(line, networkId, target, rest);
       case 'unban':
-        return modeShortcut(
-          networkId,
-          target,
-          rest,
-          '-',
-          'b',
-          'usage: /unban [#chan] <mask>',
-          line,
-        );
+        return cmdUnban(line, networkId, target, rest);
       case 'quiet':
-        if (quietUnavailable(networkId, target)) return true;
-        return modeShortcut(
-          networkId,
-          target,
-          rest,
-          '+',
-          'q',
-          'usage: /quiet [#chan] <nick|mask>',
-          line,
-        );
+        return cmdQuiet(line, networkId, target, rest);
       case 'unquiet':
-        if (quietUnavailable(networkId, target)) return true;
-        return modeShortcut(
-          networkId,
-          target,
-          rest,
-          '-',
-          'q',
-          'usage: /unquiet [#chan] <mask>',
-          line,
-        );
-      case 'kickban': {
-        // Ban first (so they can't instantly rejoin), then kick. A leading #chan
-        // is optional; otherwise the current channel is used.
-        let channel = isChannelTarget(target) ? target : null;
-        let args = rest;
-        if (isChannelArg(rest[0])) {
-          channel = rest[0];
-          args = rest.slice(1);
-        }
-        if (!channel) {
-          localInfo(
-            networkId,
-            target,
-            'usage: /kickban [#chan] <nick> [reason] — no channel context',
-          );
-          return true;
-        }
-        const nick = args[0];
-        if (!nick) {
-          localInfo(networkId, target, 'usage: /kickban [#chan] <nick> [reason]');
-          return true;
-        }
-        const reason = args.slice(1).join(' ');
-        const trailer = reason ? ` :${reason}` : '';
-        // The ban send returns false only if the socket is closed — skip the KICK
-        // so we don't half-apply against a dead connection.
-        if (!sendRaw(networkId, target, `MODE ${channel} +b ${nick}`, line)) {
-          return false;
-        }
-        return sendRaw(networkId, target, `KICK ${channel} ${nick}${trailer}`, line);
-      }
+        return cmdUnquiet(line, networkId, target, rest);
+      case 'kickban':
+        return cmdKickban(line, networkId, target, rest);
       case 'cycle':
-      case 'hop': {
-        // Part then immediately rejoin the CURRENT channel; the whole arg line is
-        // an optional part reason. Both legs go through the structured part/join
-        // WS types — NOT a raw JOIN — so the persisted joined flag flips false and
-        // back to true. A raw JOIN bypasses ircManager.joinChannel and would leave
-        // joined=false in the DB, breaking reconnect auto-join after a cycle.
-        if (!isChannelTarget(target)) {
-          localInfo(networkId, target, 'usage: /cycle [reason] — run inside a channel');
-          return true;
-        }
-        if (!sendOrToast({ type: 'part', networkId, channel: target, reason: argLine }, line)) {
-          return false;
-        }
-        return sendOrToast({ type: 'join', networkId, channel: target }, line);
-      }
-      case 'notice': {
-        // Routed through the server's send_notice verb (not a raw NOTICE) so it
-        // publishes a self-copy back to every tab — IRC servers don't echo your
-        // own NOTICE, so a raw forward would vanish with nothing in the buffer.
-        // ackedSend (not sendOrToast) so a not-connected / validation failure
-        // surfaces as a toast instead of silently clearing the input — there's no
-        // optimistic bubble, the server's self-publish is what renders on success.
-        const who = rest[0];
-        // Preserve the body's internal spacing by slicing past the target rather
-        // than re-joining the \s+-split rest (mirrors /topic).
-        const body = line
-          .slice(1 + cmd.length)
-          .trim()
-          .slice(who?.length ?? 0)
-          .trim();
-        if (!who || !body) {
-          localInfo(networkId, target, 'usage: /notice <target> <text>');
-          return true;
-        }
-        return ackedSend({ type: 'notice', networkId, target: who, ...asked(body) }, body, {
-          networkId,
-          target,
-          line,
-        });
-      }
-      case 'slap': {
-        // mIRC's classic: a CTCP ACTION with the canonical trout line, so it rides
-        // the same path as /me into the current channel or DM.
-        if (isServer.value) {
-          localInfo(networkId, target, 'usage: /slap <nick> — run inside a channel or DM');
-          return true;
-        }
-        const who = rest[0];
-        if (!who) {
-          localInfo(networkId, target, 'usage: /slap <nick>');
-          return true;
-        }
-        const slapText = `slaps ${who} around a bit with a large trout`;
-        return ackedSend({ type: 'action', networkId, target, text: slapText }, slapText, {
-          networkId,
-          target,
-          line,
-        });
-      }
-      case 'say': {
-        // The text, said here. What an alias (#276) reaches for to speak in the
-        // buffer it was run in; typed by hand it is the text with more keystrokes,
-        // except that a leading slash stays text.
-        if (isServer.value) {
-          localInfo(networkId, target, 'usage: /say <text> — run inside a channel or DM');
-          return true;
-        }
-        if (!argLine) return true;
-        return ackedSend({ type: 'send', networkId, target, ...asked(argLine) }, argLine, {
-          networkId,
-          target,
-          line,
-        });
-      }
+      case 'hop':
+        return cmdCycle(line, networkId, target, argLine);
+      case 'notice':
+        return cmdNotice(line, networkId, target, cmd, rest);
+      case 'slap':
+        return cmdSlap(line, networkId, target, rest);
+      case 'say':
+        return cmdSay(line, networkId, target, argLine);
       case 'format':
       case 'f':
-      case 'plain': {
-        // The text, said here, read for typed formatting whatever
-        // input.auto_format says (#1610): /format reads markdown and `$` tokens,
-        // /plain reads neither. Like a typed line, it can be the reply.
-        if (isServer.value) {
-          localInfo(networkId, target, `usage: /${verb} <text> — run inside a channel or DM`);
-          return true;
-        }
-        if (!argLine.trim()) return true;
-        const taken = takeReply();
-        const sent = ackedSend(
-          {
-            type: 'send',
-            networkId,
-            target,
-            ...asked(argLine, verb === 'plain' ? 'spoiler' : 'all'),
-            ...(taken ? { replyTo: taken.reply.messageId } : {}),
-          },
-          argLine,
-          { networkId, target, line, reply: taken },
-        );
-        if (!sent) giveBackReply(taken);
-        return sent;
-      }
-      case 'shrug': {
-        // A plain message, not an ACTION: everywhere this convention comes from
-        // (Slack, Discord, mIRC scripts) /shrug SAYS the kaomoji, optionally after
-        // your own text — "/shrug no idea" reads as "no idea ¯\_(ツ)_/¯".
-        if (isServer.value) {
-          localInfo(networkId, target, 'usage: /shrug [text] — run inside a channel or DM');
-          return true;
-        }
-        const shrugText = shrugBody(argLine);
-        return ackedSend({ type: 'send', networkId, target, ...asked(shrugText) }, shrugText, {
-          networkId,
-          target,
-          line,
-        });
-      }
+      case 'plain':
+        return cmdFormat(line, networkId, target, argLine, verb);
+      case 'shrug':
+        return cmdShrug(line, networkId, target, argLine);
       // Info/query commands. These already function via the raw fallback now that
       // unhandled server numerics surface in the server buffer (#269) — listing
       // them explicitly uppercases the verb, documents them in /commands, and gives a
