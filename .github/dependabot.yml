@@ -102,3 +102,15 @@ updates:
         update-types:
           - version-update:semver-major
           - version-update:semver-minor
+
+  # Nix flake inputs
+  - package-ecosystem: nix
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      nix:
+        patterns:
+          - '*'

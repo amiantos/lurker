@@ -1,0 +1,40 @@
+# Copyright (c) 2026 Brad Root
+# SPDX-License-Identifier: MPL-2.0
+
+name: Nix
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-26]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          enable_kvm: ${{ matrix.os == 'ubuntu-latest' }}
+          extra_nix_config: ${{ matrix.os == 'ubuntu-latest' && 'extra-system-features = kvm nixos-test' || '' }}
+
+      - name: Check the flake
+        if: matrix.os != 'ubuntu-24.04-arm'
+        run: nix flake check -L
+
+      - name: Check ARM Linux packages and formatting without KVM
+        if: matrix.os == 'ubuntu-24.04-arm'
+        run: nix build -L --no-link '.#lurker' '.#lurker-engine' '.#checks.aarch64-linux.nixfmt'
