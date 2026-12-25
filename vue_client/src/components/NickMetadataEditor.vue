@@ -260,7 +260,7 @@ const draft = ref('');
 const firstInput = ref<HTMLInputElement | null>(null);
 const fieldSelect = ref<HTMLSelectElement | null>(null);
 const zonesId = useId();
-// Read only while the form is open: a few hundred names.
+// Read only while the time zone form is open: a few hundred names.
 const zones = computed(() => (editing.value === TZ ? knownTimeZones() : []));
 // Minus the zone already in the field: Chrome would keep offering it, alone, under it.
 const zoneOptions = computed(() => zonesBut(zones.value, draft.value));

@@ -89,7 +89,8 @@ const typedMatch = computed(() => {
   if (!name) return null;
   return fromChoices.value.find((b) => sameName(b.networkId, b.target, name)) ?? null;
 });
-// Any open buffer with the name rules out the closed one, even one that is not a valid source.
+// Any open buffer on the network with the name rules out the closed one, even one that is
+// not a valid source.
 const typedOnly = computed(() => {
   const name = prompt.value.fromName;
   if (!name || !into.value) return false;

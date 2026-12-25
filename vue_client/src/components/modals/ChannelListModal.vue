@@ -175,7 +175,8 @@ function onScroll() {
 }
 
 function onJoin(ch: ChanlistRow): void {
-  // Focus waits for channel-joined, so a refused join leaves no blank buffer (#260).
+  // An existing buffer is focused at once; a new channel waits for
+  // channel-joined, so a refused join leaves no blank buffer (#260).
   buffers.joinOrToast(props.networkId, ch.channel);
   emit('close');
 }

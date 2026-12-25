@@ -6,6 +6,7 @@
 // Auth is the Authorization header only, never a cookie, so CORS is open to any
 // origin. goguma and halloy require 201 with a Location; gamja needs Location
 // exposed and sends credentialed requests, so Allow-Credentials stays.
+// Errors are text/plain, which is what goguma shows.
 
 import fs from 'node:fs';
 import path from 'node:path';

@@ -250,7 +250,8 @@ router.delete('/:id/file', (req: Request, res: Response) => {
 });
 
 /** Removes what the cleared transfers held on disk that was not a kept file.
- *  The files they received are re-sent because they no longer name a transfer. */
+ *  The files they received are fanned out again because they no longer name a
+ *  transfer. */
 function afterCleared(userId: number, cleared: ClearedDccTransfer[]): void {
   for (const t of cleared) {
     if (t.destination_path && t.file_id == null) fs.rmSync(t.destination_path, { force: true });
@@ -553,9 +554,9 @@ export async function answerDccUpload(
     if ((err as NodeJS.ErrnoException).code !== 'EXDEV') {
       return { status: 503, body: { error: (err as Error).message } };
     }
-    // EXDEV: the DCC folder is on another disk. Copy under a temporary name, then
-    // pick the final one: the copy is slow, and a name chosen before it could be
-    // taken meanwhile.
+    // EXDEV: the DCC folder is on another disk. Copy into it under a temporary
+    // name, then pick the final one: the copy is slow, and a name chosen before it
+    // could be taken meanwhile.
     const dir = path.dirname(resolveDccDestination(username, row.filename));
     if (!hasFreeSpaceFor(dir, row.size)) {
       return {

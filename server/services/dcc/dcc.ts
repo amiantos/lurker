@@ -255,8 +255,8 @@ export function encodeDccAddress(host: string): string | null {
 
 /** A file's name in an outgoing offer (#1086): whitespace becomes `_` because
  *  Quassel and znc's bouncedcc split a quoted name on spaces, and irssi and
- *  halloy answer a passive offer with the name unquoted; WeeChat and KVIrc do
- *  the same. No `"` either, for receivers that do quote. */
+ *  halloy answer a passive offer with the name unquoted; WeeChat and KVIrc send
+ *  `_` by default too. No `"` either, for receivers that do quote. */
 export function dccWireFilename(name: string): string {
   return sanitizeDccFilename(name).replace(/"/g, "'").replace(/\s/g, '_');
 }

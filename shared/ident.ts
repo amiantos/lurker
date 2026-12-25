@@ -9,8 +9,8 @@
 // so the ident survives a cell move and is unique fleet-wide; the override is
 // ignored there for the same reason.
 //
-// Standalone derived idents can collide (truncation, stripped leading
-// punctuation). They are not disambiguated: bans are keyed on the ident, so it
+// Standalone derived idents can collide (truncation, stripped characters).
+// They are not disambiguated: bans are keyed on the ident, so it
 // must not change when another account signs up. The admin API refuses to
 // create a collision.
 //

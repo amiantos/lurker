@@ -3,6 +3,7 @@
 
 // Signed capabilities for the byte proxy. A token is minted at resolve time, after the URL
 // passed the SSRF guard, so the proxy is not an open fetcher for anyone with a session.
+// The proxy still re-runs the guard at connect time: the DNS answer may have changed since.
 // The key is HKDF-derived from the session secret so a token is never session material.
 
 import crypto from 'node:crypto';

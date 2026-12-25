@@ -120,8 +120,9 @@ export function buildApnsRequest(
   return {
     headers: {
       ':method': 'POST',
-      // Node's http2 neither validates nor encodes `:path`, and the request
-      // carries the provider JWT (#490).
+      // Encoded although the route validates the token as hex: Node's http2
+      // neither validates nor encodes `:path`, and this untrusted string goes
+      // into a request carrying the provider JWT (#490).
       ':path': `/3/device/${encodeURIComponent(sub.endpoint)}`,
       authorization: `bearer ${jwt}`,
       'apns-topic': creds.bundleId,

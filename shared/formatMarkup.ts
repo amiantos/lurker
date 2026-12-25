@@ -383,7 +383,7 @@ function render(items: readonly Item[]): string {
   };
   // A colour code reads on into what follows: a bare \x03 takes a digit for its
   // colour, and \x0304 takes `,5` for a background (`$m$c`5` items`). `colour`
-  // is the code `out` ends with; the next text written pads it out.
+  // is the code `out` ends with; text that starts that way pads it out first.
   let colour: 'bare' | 'fg' | null = null;
   const write = (t: string): void => {
     if (!t) return;

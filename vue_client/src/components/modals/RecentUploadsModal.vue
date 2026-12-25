@@ -406,7 +406,7 @@ function onToggleFavoritesFilter() {
   });
 }
 
-// The gallery is the current result set, so the filters scope it.
+// The gallery is the viewable rows of the loaded result set, so the filters scope it.
 const galleryItems = computed(() =>
   recentRows.value.filter(isViewable).map((u) => ({ url: u.url, filename: u.filename })),
 );

@@ -42,6 +42,8 @@ export function resetSession(): void {
   useSettingsStore().$reset();
   useHighlightsStore().$reset();
   useReactionsStore().$reset();
+  // Holds fetched rows, not just ids: left in place, the next user would see
+  // the previous account's saved messages.
   useBookmarksStore().$reset();
   useHighlightRulesStore().$reset();
   resetAliases();

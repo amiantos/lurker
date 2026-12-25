@@ -302,7 +302,7 @@ router.post('/setup/password', (req: Request, res: Response) => {
 });
 
 // Public probe. Reveals nothing about who created the invite or for whom. The restrictions
-// the account will be born with ride along; they are the link holder's business.
+// the account will be born with ride along when there are any; they are the link holder's business.
 router.get('/invite/:token', (req: Request<{ token: string }>, res: Response) => {
   const result = inviteStatus(req.params.token);
   if (result.status === 'valid') {
@@ -769,6 +769,8 @@ router.post(
 // Native-app login: the session token is returned in the body and presented as
 // `Authorization: Bearer <token>` on REST calls and the /ws upgrade. It is an
 // ordinary session row, so expiry and revocation match the web client.
+// Public and password-in, token-out, so a credential-stuffing target: it keeps
+// /login/password's constant-time miss and per-IP failure throttle (#568).
 router.post(
   '/login/token',
   guardCredentialAttempt(loginFailureThrottle),

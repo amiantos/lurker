@@ -113,7 +113,9 @@ db.exec(
 // The stored unread count (#1436). Kept by triggers on `messages` because rows
 // also arrive by import, leave by retention and move between buffers in a merge.
 //   unread_after_id  the read pointer the count is relative to; a count is used
-//                    only by a caller asking about this same pointer.
+//                    only by a caller asking about this same pointer, so a
+//                    pointer moved by an import, a merge or an older build
+//                    reads as not counted, never as a wrong number.
 //   unread_count     countable rows with id > unread_after_id. NULL: not counted.
 //   unread_fill_id   set while a count is built in chunks: it covers ids up to it.
 ensureColumn('buffers', 'unread_after_id', 'INTEGER NOT NULL DEFAULT 0');

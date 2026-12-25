@@ -779,7 +779,8 @@ export const IMPORT_ORDER = Object.freeze([
   'buffers',
   'highlight_rules',
   'highlight_rule_networks',
-  // Before user_settings, whose uploads.uploader_id is rewritten through its id map.
+  // Before user_settings, whose uploads.uploader_id is rewritten through its id
+  // map, and before upload_history, which rekeys against it.
   'uploader_config',
   // Before user_settings: look.theme.* pointers are rewritten through its id map.
   'user_themes',

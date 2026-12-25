@@ -59,7 +59,7 @@ watch(
     draft.value = url ?? '';
   },
 );
-// Picks up a change another admin made, from the config frame every client gets.
+// Picks up a change made by another admin or session, from the config frame every client gets.
 watch(
   () => useConfigStore().jitsiUrl,
   (url) => {

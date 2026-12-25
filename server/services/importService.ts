@@ -375,7 +375,8 @@ function insertTable(
   const { stmt, cols } = buildInsertStatement(table, def);
 
   // Settings keys the archive holds under their current name. Where it also
-  // holds a key's old name, that row is dropped.
+  // holds a key's old name, that row is dropped: re-keyed, it would land on the
+  // same (user, key) twice.
   const currentKeys =
     table === 'user_settings'
       ? new Set(

@@ -673,6 +673,8 @@ function measureColumns() {
   const font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
   if (font !== nickColumnFont) {
     nickColumnFont = font;
+    // Before the reads: a time cell fills its column, so under a stale floor
+    // it would measure as that floor.
     resetColumnFloors();
   }
   let nickFloor = nickColumnFloor;
@@ -1321,7 +1323,8 @@ function onMessageRowClick(e: MouseEvent, m: ChatMessage | undefined | null): vo
 // right click selects the word under the pointer before `contextmenu`. Only a
 // selection under the pointer counts: the browser's menu over a link leaves the
 // link selected. Null when no press came first (the keyboard's menu key).
-// The browser keeps its own menu on touch, where a long press selects text.
+// The browser keeps its own menu over selected text, a link or media, and on
+// touch, where a long press selects text.
 let selectedAtPress: boolean | null = null;
 // True while a right-click opens a nick's menu.
 let nickRightClick = false;

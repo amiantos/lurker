@@ -6,8 +6,8 @@ import { socketSend } from '../composables/useSocket.js';
 import { dccChatPeer } from '../../../shared/channels.js';
 import type { NickMetadataKey, NickMetadataValues } from '../../../shared/nickMetadata.js';
 
-// Metadata the user set on other people (#1449). Server-authoritative: state
-// changes only on the `nick-metadata-updated` echo.
+// Metadata the user set on other people (#1449). Server-authoritative: a save
+// changes state only on the `nick-metadata-updated` echo.
 // A `=bob` DCC chat keys as bob.
 function key(networkId: number | string, nick: string) {
   return `${networkId}::${dccChatPeer(nick || '').toLowerCase()}`;
@@ -45,7 +45,7 @@ export const useNickMetadataStore = defineStore('nickMetadata', {
       if (values && Object.keys(values).length) this.byKey[k] = values;
       else delete this.byKey[k];
     },
-    // A null value hides the one they published.
+    // A null value hides the one they published (display name or avatar only).
     set(networkId: number | string, nick: string, metaKey: NickMetadataKey, value: string | null) {
       if (!networkId || !nick) return;
       socketSend({

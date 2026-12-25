@@ -17,8 +17,8 @@ interface Codec {
   framing: boolean;
 }
 
-// Any other stream is refused, not skipped: FLAC-in-Ogg, Skeleton and OGM keep
-// metadata where this walker does not look.
+// Any other stream is refused, not skipped: FLAC-in-Ogg and Skeleton keep metadata
+// where this walker does not look, and OGM is not handled at all.
 const CODECS: Codec[] = [
   { id: '\x01vorbis', magic: '\x03vorbis', framing: true },
   { id: 'OpusHead', magic: 'OpusTags', framing: false },

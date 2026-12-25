@@ -173,7 +173,7 @@ export function readUnreadCount(bufferId: number, afterId: number): UnreadCount 
   const w = walk(row, bufferId, afterId, Number.MAX_SAFE_INTEGER);
   if (complete(w)) return store(bufferId, afterId, w.n);
   // A caller a tick behind the stored pointer must not discard a count that
-  // is right for it.
+  // is right for that pointer.
   const pointer = (pointerStmt.get(row.userId, bufferId) as { id: number } | undefined)?.id ?? 0;
   if (!(known(row) && row.afterId === pointer)) beginFill(bufferId, pointer);
   return null;

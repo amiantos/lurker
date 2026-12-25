@@ -710,8 +710,8 @@ export class IrcConnection {
     // at JOIN on ergo and soju.
     this.client.requestCap('draft/chathistory');
     // draft/event-playback (IRCv3, #1283): without it ergo renders a history
-    // page's joins, parts and reactions as PRIVMSGs from HistServ, which would
-    // be stored as chat.
+    // page's events (joins, parts, quits, nick changes, kicks, topics, modes)
+    // and reactions as PRIVMSGs from HistServ, which would be stored as chat.
     this.client.requestCap('draft/event-playback');
     // draft/relaymsg (IRCv3, #1700): read only, RELAYMSG is never sent. A
     // network may keep the relay tag for clients that asked.
@@ -837,9 +837,9 @@ export class IrcConnection {
     return !NON_PERSISTED_TYPES.has(event.type);
   }
 
-  // Servers relay one channel under differing case (DALnet echoes a JOIN as
-  // sent and everything else under the registered name). Targets take the
-  // known case so a channel stays one buffer (#268).
+  // Servers relay one channel under differing case (DALnet echoes an own JOIN
+  // as sent and relays everyone else's lines under the registered name).
+  // Targets take the known case so a channel stays one buffer (#268).
   normalizeChannelTarget(event: IrcEvent): IrcEvent {
     const target = canonicalChannelTarget(event.target, this.channels);
     if (target === event.target) return event;
@@ -1209,7 +1209,7 @@ export class IrcConnection {
       // A raw MONITOR + (connect command, /quote) for these fails too.
       this.presence.dropRefusedRawMonitors(refused, listLimit);
     }
-    // The message's msgid and @time ride the BATCH line, and irc-framework drops
+    // A draft/multiline message's msgid and @time ride the BATCH line, and irc-framework drops
     // them. Capped so a server opening batches it never fills cannot grow the map.
     if (rawCommand === 'BATCH' && msg?.params?.[0]?.startsWith('+')) {
       if (msg.params[1] === 'draft/multiline') {
@@ -1463,8 +1463,8 @@ export class IrcConnection {
     ) {
       return;
     }
-    // The topic a JOIN volunteers shows in the topic bar; one the user asked for
-    // keeps its line.
+    // The topic a JOIN volunteers for a joined channel shows in the topic bar; one
+    // the user asked for keeps its line.
     if (
       (rawCommand === '332' || rawCommand === '333') &&
       this.replyOwner === 'unasked' &&
@@ -2235,10 +2235,8 @@ export class IrcConnection {
         : {};
     const type = eventType === 'action' ? 'action' : eventType === 'notice' ? 'notice' : 'message';
 
-    // Self-echoes: without echo-message the send path already published the
-    // local copy, so a reflection is dropped. With it the echo is the message,
-    // and the only source of the msgid of our own sends (#450).
-    // Any line from a bot asked for a pack means it has the request (#1085).
+    // Any private line from a bot asked for a pack means it has the request
+    // (#1085).
     if (eventNick && !targetIsChannel && !replay && this.dcc.awaitsXdcc()) {
       this.dcc.noteXdccBotSpoke(eventNick, typeof eventMessage === 'string' ? eventMessage : '');
     }
@@ -2254,6 +2252,9 @@ export class IrcConnection {
     ) {
       this.unsendableTargets.delete(eventNick.toLowerCase());
     }
+    // Self-echoes: without echo-message the send path already published the
+    // local copy, so a reflection is dropped. With it the echo is the message,
+    // and the only source of the msgid of our own sends (#450).
     if (eventNick && me && eventNick.toLowerCase() === me.toLowerCase()) {
       // The echo's prefix keeps up with an unannounced host change. Not from
       // history: an old prefix may predate a cloak (#1283).
@@ -4251,8 +4252,9 @@ export class IrcConnection {
     this.presence.syncPeerAccount(nick);
   }
 
-  // A CASEMAPPING token from a raw 005 line (#707). No latch: a later line of
-  // the burst may correct an earlier token. Unknown values store nothing.
+  // A CASEMAPPING token from a raw 005 line (#707), so a declaration and never
+  // irc-framework's default. No latch: a later line of the burst may correct
+  // an earlier token. Unknown values store nothing.
   // The refold stores the mapping and rewrites the registry in one
   // transaction, so a failed refold is retried on the next 005.
   private adoptDeclaredCasemapping(rawValue: string): void {
@@ -4436,7 +4438,7 @@ export class IrcConnection {
   private awaitingIdentification(): boolean {
     // sasl_password too: connect() attempts SASL whenever a password is set,
     // falling back to the nick as authcid. A server may answer SASL with 903
-    // and no 900.
+    // and no 900, and identifiedToServices is set by 900 alone.
     if (this.network.sasl_account || this.network.sasl_password) return true;
     // CertFP: SASL EXTERNAL leaves sasl_account empty, and NickServ may
     // recognise the fingerprint with no account field (#459).
@@ -4939,7 +4941,8 @@ export class IrcConnection {
   }
 
   // Offers to save a password given by hand. Replaces a saved one only if it
-  // differs and did not log this socket in (`already`). Never with a client
+  // differs and did not log this socket in (`already`): after a saved login,
+  // a hand login is a second account's. Never with a client
   // certificate: a saved password would switch the mechanism to PLAIN. Read
   // from the row: `this.network` is this connection's copy and may be stale.
   private offerLoginSave(account: string, already: boolean): void {
@@ -5399,16 +5402,18 @@ export class IrcConnection {
         this.restoring = false;
         // Held lines go now: the transport has stopped swallowing registration commands.
         this.sendPacer.resume();
-        // A synthesised JOIN draws no 353/366, 332 or MODE, so each channel is
-        // asked in turn (drainRestoreQueue). Own umodes were set after the burst
-        // and are not in the replay either.
+        // A synthesised JOIN draws no 353/366 or 332, and the join handler's MODE
+        // is skipped on a restore, so each channel is asked in turn
+        // (drainRestoreQueue). Own umodes were set after the burst and are not in
+        // the replay either.
         this.restoreQuiet.set('*', {
           until: Date.now() + reconnectEnvInt('LURKER_RESTORE_QUIET_MS', RESTORE_QUIET_MS),
           mode: true,
           topic: false,
         });
         this.requestOwnModes(() => this.refreshRestoreQuiet('*', false));
-        // This socket missed any away change made while the link was down.
+        // This socket missed any away change made while the link was down or no
+        // process was attached.
         this.sendAwayState();
         this.wantChannelRenameCap();
         this.requestUnnegotiatedCaps();
@@ -5570,7 +5575,8 @@ export class IrcConnection {
       };
       this.restoreStep = step;
       // The deadline starts when the last request has gone (#1149), which behind
-      // a backlog is later than now. Until then the slot is held for at most
+      // a backlog is later than now: counted from here it would move the walk on
+      // with nothing asked. Until then the slot is held for at most
       // RESTORE_STEP_SLOT_CAP_MS; the step itself stays.
       const moveOn = () => {
         this.restoreTimer = null;
@@ -6296,8 +6302,9 @@ export class IrcConnection {
     });
   }
 
-  /** The wire lines a PRIVMSG/NOTICE body to `target` goes out as. The bouncer
-   *  keys its echoes by them, so both must cut in the same place. */
+  /** The wire lines a PRIVMSG/NOTICE body to `target` goes out as. The send
+   *  path writes them and the bouncer keys its echoes by them, so both cut in
+   *  the same place. */
   sayChunks(command: 'PRIVMSG' | 'NOTICE', target: string, text: string): string[] {
     return splitSay(text, this.textBudget(command, target));
   }
@@ -6634,7 +6641,8 @@ export class IrcConnection {
 
   // Returns the display text of each batch, for one self echo per batch. `tags`
   // go on the first batch's BATCH line only, where the spec puts a multiline
-  // message's client-only tags. (#381)
+  // message's client-only tags. CR/LF/NUL is stripped from every line, so a body
+  // cannot inject a command. (#381)
   // Each batch is one unit of the outbound queue: nothing shows until `BATCH -`. (#1149)
   sendMultiline(
     target: string,
@@ -6797,7 +6805,8 @@ export class IrcConnection {
 
   // A `MODE <own nick> <modes>` going out is remembered, so the next registration
   // asks for the same (#1181), as irssi's wanted_usermode does. A letter is kept
-  // only once the server's MODE confirms it; undoing a kept one forgets it at once.
+  // only once the server's MODE confirms it, so one the ircd refuses (a 501) is
+  // not replayed on every connect; undoing a kept one forgets it at once.
   noteUserModeRequest(line: string): void {
     const req = parseUserModeRequest(line);
     if (!req || !this.currentNick) return;
@@ -6815,7 +6824,8 @@ export class IrcConnection {
     if (undone) this.storeUserModes(mergeUserModes(this.network.user_modes, undone));
   }
 
-  // Whether the server's `<sign><letter>` answers a pending request, consuming it.
+  // Whether the server's `<sign><letter>` answers a request still in the window,
+  // consuming it.
   private takePendingUserMode(sign: string, letter: string): boolean {
     const pending = this.pendingUserModes.get(letter);
     if (!pending) return false;
@@ -6835,7 +6845,7 @@ export class IrcConnection {
 
   // Asks a fresh registration for the stored user modes (#1181). High lane, so
   // later connect commands can override a mode; built at write, so it names the
-  // nick held after a regain. Not through raw(), which would note it again. A
+  // nick held after a regain. Not through raw(): what it asks for is already kept. A
   // stored value that is not a plain mode string (archive import) is not sent.
   replayUserModes(): void {
     const modes = this.network.user_modes;

@@ -4,6 +4,8 @@
 /**
  * router.push resolves asynchronously, so the route reports the previous buffer
  * while a push is in flight. The in-flight target, when set, is the one to compare.
+ * Checking the route as well would skip a return to the buffer being left, and the
+ * landing push would then undo that choice.
  */
 export function shouldPushBuffer(
   id: number,

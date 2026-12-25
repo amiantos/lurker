@@ -3,7 +3,8 @@
 
 // Strips metadata from audio/video in place, without decoding or transcoding.
 // Scrubbed here because a storage driver strips only after the bytes have left
-// this machine; phone video carries GPS in `moov/udta` (#516).
+// this machine; phone video carries GPS in `moov/udta`, the leak #516 closed
+// for photos.
 // Every edit is size-preserving, so chunk offsets (`stco`/`co64`) stay valid:
 // boxes are retyped to `free` and zeroed, ID3v2 frames become padding.
 

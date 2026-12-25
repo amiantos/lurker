@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// `/metadata`, `/avatar`, `/displayname`, `/color` and `/tz` (IRCv3
-// draft/metadata-2, #607): the lines they put on the wire. A SET with no value
-// unsets the key. `write` is what the server saves once the reply arrives (#1189).
+// `/metadata`, `/avatar`, `/displayname` (#607), `/color` (#1452) and `/tz`
+// (#1450), over IRCv3 draft/metadata-2: the lines they put on the wire. A SET
+// with no value unsets the key. `write` is what the server saves once the reply
+// arrives (#1189).
 
 import {
   METADATA_COLOR_KEY,

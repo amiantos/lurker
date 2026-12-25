@@ -2060,7 +2060,7 @@ export function useSlashCommands(host: SlashCommandHost) {
 
   function cmdFlushq(line: string, networkId: number, target: string): boolean {
     // HexChat's name for it (#1322). The server marks each dropped message not
-    // sent in its own buffer; this line is only the count.
+    // sent in its own buffer; this line is the count, or that nothing was waiting.
     const pending = socketSendWithAck({ type: 'flush-send-queue', networkId });
     if (!pending) {
       toastSendFailure('disconnected', line);

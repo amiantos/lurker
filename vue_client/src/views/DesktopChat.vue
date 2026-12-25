@@ -304,7 +304,7 @@
       v-if="profileEditor.networkId.value != null"
       :network-id="profileEditor.networkId.value"
     />
-    <!-- Last so it lands on top of the profile modal: AppModal's z-index is
+    <!-- After the profile modal so it lands on top of it: AppModal's z-index is
          fixed, so DOM order breaks the tie. -->
     <NickNoteModal
       v-if="nickNotes.editor.open && nickNotes.editor.networkId != null"
@@ -901,7 +901,8 @@ button.topic-text:focus-visible {
 
 /* Through :deep(): Vue gives a child's root the parent's scoped attribute only
    when the child has a single root, and MessageList has a second conditional
-   root, so a bare `.message-list` never matches. */
+   root, so a bare `.message-list` never matches. Grid auto-placement fills the
+   same cell only while no cell ahead of it is empty. */
 .chat > :deep(.message-list) {
   grid-area: messages;
 }

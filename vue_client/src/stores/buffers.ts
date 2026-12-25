@@ -482,7 +482,7 @@ export const useBuffersStore = defineStore('buffers', {
       return null;
     },
     // Sum of every buffer's server-owned `highlighted` count; the active buffer
-    // reads 0. Drives the PWA app-icon badge (#451).
+    // reads 0 while someone is at this client. Drives the PWA app-icon badge (#451).
     totalHighlights: (state) =>
       Object.values(state.buffers).reduce((sum, b) => sum + (b.highlighted || 0), 0),
     // The same over channels alone, which is what the activity feed lists.

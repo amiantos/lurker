@@ -144,8 +144,8 @@ export const ACCEPTED_FILE_TYPES = [
 ].join(',');
 
 // For the `capture` input that opens a phone's camera (desktop browsers ignore
-// `capture`). Must stay a subset of ACCEPTED_FILE_TYPES: iOS records QuickTime
-// `.mov`, Android `.mp4`.
+// `capture`). Must stay a subset of ACCEPTED_FILE_TYPES or the upload route
+// rejects the recording: iOS records QuickTime `.mov`, Android `.mp4`.
 export const CAMERA_CAPTURE_TYPES = [
   'image/*',
   'video/mp4',

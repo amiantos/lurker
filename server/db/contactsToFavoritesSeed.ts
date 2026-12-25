@@ -7,6 +7,8 @@ import { normalizeCasemapping, foldTargetWith } from './casemapping.js';
 // v19 migration: each contact's primary target becomes a favorited DM buffer,
 // then the contacts tables are dropped. Safe to re-run after a partial failure.
 // Takes `db`: it runs during db/index.ts evaluation, where importing buffers.ts would cycle.
+// Folding uses the network's declared casemapping, as foldTargetFor does: a wrong fold
+// mints a case-twin buffer or writes a target_folded the unique index disagrees with.
 export function seedFavoritesFromContacts(db: Database.Database): number {
   const primaries = db
     .prepare(

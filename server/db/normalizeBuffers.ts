@@ -258,7 +258,7 @@ function satelliteResolveSql(r: string): string {
 }
 
 /** Mints closed buffers rows for satellite targets that resolve to nothing,
- *  so their view-state is kept. */
+ *  so their view-state is kept. ':'-prefixed targets are not minted. */
 export function mintOrphanBuffersFromSatellites(db: Database, tables: readonly string[]): number {
   const insert = db.prepare(
     `INSERT INTO buffers (user_id, network_id, target, target_folded, kind, state, autojoin, key)

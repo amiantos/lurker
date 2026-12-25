@@ -66,8 +66,8 @@
       </div>
     </div>
 
-    <!-- Siblings of the stage: the stage owns pan/zoom pointer handling, which would
-         swallow their clicks. -->
+    <!-- Siblings of the stage: the stage owns pan/zoom pointer handling, which an arrow
+         inside it would have to fight for its clicks. -->
     <button
       v-if="hasPrev"
       class="nav nav-prev"

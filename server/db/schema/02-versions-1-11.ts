@@ -31,7 +31,7 @@ if (schemaVersion < 1) {
              WHERE auto_managed_network_id IS NOT NULL`);
   }
 
-  // Keep the lowest id per (user, pattern, case_sensitive) and repoint the junction rows to it.
+  // Among auto-managed rules, keep the lowest id per (user, pattern, case_sensitive) and repoint the junction rows to it.
   db.exec(`
     WITH canonical AS (
       SELECT MIN(id) AS keep_id, user_id, pattern, case_sensitive

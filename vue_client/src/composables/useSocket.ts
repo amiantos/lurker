@@ -316,8 +316,8 @@ function takeLive(
   return { news: outcome === 'shown' || outcome === 'detached', shown: outcome === 'shown' };
 }
 
-// Returns whether the event was news, which is all the onIrcEvent listeners
-// hear. An event without a row (ephemeral state) always is.
+// Returns whether the event was news: the onIrcEvent listeners are told only
+// of news. An event without a row (ephemeral state) always is.
 function applyEvent(event: any): boolean {
   const networks = useNetworksStore();
   const buffers = useBuffersStore();

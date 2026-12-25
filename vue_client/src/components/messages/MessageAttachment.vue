@@ -309,6 +309,8 @@ const reserveStyle = computed(() => {
 /**
  * No `@error` handling on an inline image: a proxied `src` is byte-identical on re-delivery, so a
  * failure flag could never reset, and dropping `role`/`tabindex` would drop keyboard focus.
+ * Nor is a failed inline image dropped as a card picture is: its URL text is hidden, so the
+ * message would show nothing.
  */
 
 /**

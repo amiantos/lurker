@@ -237,8 +237,9 @@ if (!hadNotableColumn) demoteLegacyServerStatusNotices();
 
 db.exec(`DROP INDEX IF EXISTS idx_messages_buffer`);
 
-// Exported for tests. The nick heuristic applies to historical rows only; new
-// rows have `notable` stamped at publish.
+// Exported for tests. A hoisted declaration, so the gated call above reaches
+// it. The nick heuristic applies to historical rows only; new rows have
+// `notable` stamped at publish.
 export function demoteLegacyServerStatusNotices(): void {
   db.exec(
     `UPDATE messages SET notable = 0

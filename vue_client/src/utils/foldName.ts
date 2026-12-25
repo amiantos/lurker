@@ -53,9 +53,9 @@ export function sameName(
 }
 
 /**
- * sameName, or equal ignoring letter case. For "is this me" checks, where a miss
- * costs more than a false match: ergo declares `CASEMAPPING=ascii` and still
- * folds `Élan` to `élan`. Not for keying.
+ * sameName, or equal ignoring letter case. For "is this me" and "is this the
+ * open channel" checks, where a miss costs more than a false match: ergo
+ * declares `CASEMAPPING=ascii` and still folds `Élan` to `élan`. Not for keying.
  */
 export function sameNameLoose(
   networkId: number | string | null | undefined,

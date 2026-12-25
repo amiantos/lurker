@@ -35,7 +35,7 @@ const routes: RouteRecordRaw[] = [
     component: chatShell,
     meta: { requiresAuth: true },
   },
-  // A saved link to a removed reply thread opens its buffer.
+  // Reply threads were removed; a saved link to one opens its buffer.
   {
     path: '/buffer/:id/thread/:root',
     redirect: (to) => ({ name: 'buffer', params: { id: to.params.id } }),

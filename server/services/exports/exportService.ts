@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Per-user data export: streams a zip of the tables EXPORT_TABLES declares.
+// Per-user data export: streams a zip of the tables EXPORT_TABLES marks exported.
 // Every function takes its connection as an argument and the db singleton is
 // not imported, so a worker thread can import this with its own connection.
 
@@ -183,7 +183,7 @@ function getSchemaVersion(db: Database): number {
   return row ? parseInt(row.value, 10) || 0 : 0;
 }
 
-// Resolves once the archive is finalized and `destStream` has finished.
+// Resolves once the archive is finalized and `destStream` has finished or closed.
 export async function buildExportZip(
   db: Database,
   userId: number,

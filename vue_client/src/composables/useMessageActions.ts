@@ -46,7 +46,7 @@ export interface MessageLike {
   // server buffer (#1174).
   sentTo?: { target: string; text: string };
   // Sent to the user alone and shown in a channel (+channel-context, #1614);
-  // the channel never saw it.
+  // a reply or a reaction would tell the channel about a line it never saw.
   private?: boolean;
   type?: string;
   // The row's own deletion (#1013); the live overlay is in useRedactionsStore.

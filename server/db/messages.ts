@@ -518,7 +518,8 @@ function rowToEvent(row: MessageRow): MessageEvent {
   }
   // After the `extra` spread, and deleted rather than only overwritten: `extra`
   // is built from what a network sent, so a stray key there must not mark a
-  // line nobody saved.
+  // line nobody saved. Assigning only when true would leave a forged key on
+  // every unbookmarked row, where nothing overwrites it.
   delete event.bookmarked;
   if (row.bookmarked) event.bookmarked = true;
   // Same for reactions: only the column may set them.

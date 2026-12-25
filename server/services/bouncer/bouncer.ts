@@ -951,6 +951,8 @@ class BouncerSession implements MonitorHolder, ReplyClient {
       // A replayed line is relayed only if it's news: a JOIN for a channel not yet
       // sent (irssi rebuilds a channel on a second self-JOIN), a self-NICK off the
       // nick the client was told, or anything else when it hasn't had a welcome.
+      // The replayed 001 carries the nick the socket registered with and the NICK
+      // behind it the live one; a client that attached between the two was told the first.
       if (replaying) {
         const news = joined
           ? !this.joinsSent.has(foldTargetFor(this.networkId, joined))

@@ -412,8 +412,9 @@ function isInQuietWindow(currentMin: number, startMin: number, endMin: number): 
 // notice must not fire a DM notification.
 export const DM_ELIGIBLE_TYPES = new Set(['message', 'action']);
 
-// A persisted message or action, or a self-join, reopens a closed buffer, matching the
-// snapshot walk (eachUserBufferTarget). Ephemeral traffic (typing, away, names)
+// A persisted message or action reopens a closed buffer. So does a self-join,
+// as in the snapshot walk (eachUserBufferTarget); channel-joined carries no id,
+// so it is tested before the id check. Ephemeral traffic (typing, away, names)
 // does not.
 export function reopensClosedBuffer(type: string, id: unknown): boolean {
   if (type === 'channel-joined') return true;
@@ -1505,16 +1506,16 @@ export function closeBuffer(
   fanOut(userId, { kind: 'buffer-closed', networkId, target, bufferId: closedBufferId });
 }
 
+// Grace for a client to acknowledge the close frame before the terminate.
+const REVOKED_TERMINATE_MS = 2000;
+
 /**
- * closeSocketsForUser: sessions are checked only at the /ws upgrade, so
- * deleting session rows leaves an open socket authenticated (#855).
+ * Sessions are checked only at the /ws upgrade, so deleting session rows
+ * leaves an open socket authenticated (#855).
  * Not the 'user-disposed' path, which also tears down IRC connections.
  * WS_CLOSE_SESSION_REVOKED, not 1000, so the client stops reconnecting: /ws
  * would 401 forever.
  */
-// Grace for a client to acknowledge the close frame before the terminate.
-const REVOKED_TERMINATE_MS = 2000;
-
 export function closeSocketsForUser(userId: number, reason = 'session revoked'): number {
   return closeSocketsWhere(userId, reason, () => true);
 }
@@ -1611,11 +1612,6 @@ export function runFishCommand(
   });
 }
 
-/**
- * fishCommandFromRaw: a client that does not know the FiSH commands sends
- * `/setkey #chan secret` as a raw line, which sent on would hand the key to
- * the IRC server. True when the line was one.
- */
 export function sayE2eRemoved(
   ws: LurkerWebSocket,
   userId: number,
@@ -1634,6 +1630,11 @@ export function sayE2eRemoved(
   send(ws, { ...decorateMessage(userId, evt), kind: 'irc' });
 }
 
+/**
+ * A client that does not know the FiSH commands sends `/setkey #chan secret`
+ * as a raw line, which sent on would hand the key to the IRC server. True
+ * when the line was one.
+ */
 export function fishCommandFromRaw(
   ws: LurkerWebSocket,
   userId: number,

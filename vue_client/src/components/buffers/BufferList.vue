@@ -346,8 +346,8 @@
                 aria-hidden="true"
               ></div>
 
-              <!-- Folded: only the network's unread and highlighted rows, and the
-                   active one. -->
+              <!-- Open: the unpinned rows. Folded: only the network's unread and
+                   highlighted rows, and the active one. -->
               <ul v-if="plainRows(net.id).length" class="channels">
                 <BufferRow
                   v-for="buf in plainRows(net.id)"
@@ -1332,8 +1332,8 @@ onBeforeUnmount(() => {
   -webkit-user-select: none;
   user-select: none;
 }
-/* Touch screens have no hover to reveal a category's buttons, and iOS gives no
-   long-press menu (#1658). */
+/* Any touch screen, a tablet in the desktop layout included: nothing there
+   hovers or selects a category's header to reveal its buttons. */
 @media (hover: none) {
   .category-head .net-actions {
     opacity: 1;

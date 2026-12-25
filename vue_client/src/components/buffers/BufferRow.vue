@@ -90,7 +90,8 @@ const row = computed(() => {
 
   // A mute is an ignore rule carrying NOUNREAD (#359): a "full" count drops to
   // highlights-only. For a muted DM the server reports real highlight matches
-  // only (#1192). A timed mute ends when the server's sweep removes the rule.
+  // only (#1192). A timed mute lapses by the clock, which nothing here watches:
+  // the row follows when the server's sweep removes the rule.
   const muted = buf.networkId != null && ignores.bufferMutesUnread(buf.networkId, buf.target);
   const display = String(settings.effective('look.buffer_list.unread_display'));
   const mode = muted && display === 'full' ? 'highlights' : display;

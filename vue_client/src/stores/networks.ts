@@ -108,7 +108,8 @@ export interface NetworkState {
   // a chat socket outlives the IRC link.
   dccChats?: string[];
   // Peers whose current or last session was over TLS (SCHAT, #1157). The snapshot lists only
-  // live ones; ended ones stay here until a plain session with that peer replaces them.
+  // live ones; ended ones stay here until a plain session with that peer replaces them, so a
+  // re-offer suggests `-secure` and does not quietly drop to plain.
   dccSecureChats?: string[];
   // Peers whose DCC chat offer to the user still awaits an answer.
   dccChatOffers?: string[];

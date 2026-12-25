@@ -95,6 +95,7 @@ export function useNetworkActions() {
     const isConnected = state === 'connected';
     return [
       // Only Join is gated: the channel list is browsable from cache while disconnected.
+      // The gate is `connected`, a socket to send JOIN on, not canDisconnect.
       {
         label: 'Join Channel…',
         icon: PlusIcon,

@@ -800,7 +800,8 @@ function addressSuffix(): string {
 
 // Whether `draft` already opens by addressing `nick`, so Reply is idempotent. Any
 // punctuation run after the nick counts, since a synced draft can carry another
-// client's form. The bare `nick ` form counts only when it is the configured one.
+// client's form. The bare `nick ` form counts only when it is the configured one,
+// or a draft opening with a word that is also a nick would swallow the Reply.
 function isAddressedTo(draft: string, nick: string): boolean {
   return addressRegex(nick).test(draft);
 }
@@ -1880,7 +1881,7 @@ function onPickerSelect(nick: string): void {
   const networkId = active.value?.networkId;
   // A nick at the start of a line is being addressed; mid-sentence gets a space.
   // The suffix rides on the completion session so a Tab walk seeded here
-  // reproduces it.
+  // reproduces it: re-derived, in-place Tab would append nothing mid-sentence.
   const suffix = isAtLineStart(text.value.slice(0, pickerTokenStart)) ? addressSuffix() : ' ';
   // pickerQuery is read before commitCompletion, which clears it.
   commitCompletion({

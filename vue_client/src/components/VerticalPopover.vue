@@ -141,7 +141,8 @@ function recomputePosition(): void {
   panelBottom.value = Math.max(distance + 4, 8);
 }
 
-// The anchor grows as a draft wraps while a pinned panel is up (#1369).
+// The anchor grows as a draft wraps while a pinned panel is up (#1369), so
+// its top is followed, not read once on open.
 let anchorSize: ResizeObserver | null = null;
 watch(
   () => (visible.value ? props.anchor : null),

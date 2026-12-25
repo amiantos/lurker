@@ -384,7 +384,7 @@ export class MetadataController {
     this.conn.replies.send(asker, lineFor(value), build);
   }
 
-  // FAIL METADATA RATE_LIMITED <target> <key> <retry-after> on a re-set: retried
+  // FAIL METADATA RATE_LIMITED <target> <key> <retry-after> on Lurker's or the user's SET: retried
   // once after the wait, from the saved row as it is then. No wait given: 121s,
   // past ergo's default window (10 per 2 min).
   private retryOwnMetadata(key: string | undefined, retryAfterSec: number): void {

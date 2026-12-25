@@ -34,8 +34,9 @@ export function serverTimeMs(s: string): number {
 export type ChatBound = { star: true } | { iso: string };
 
 // soju.im/FILEHOST. Sent bound and unbound (halloy reads it unbound); clients
-// match the name case-sensitively. Needs an https PUBLIC_BASE_URL, the only
-// origin known without an HTTP request. A hosted cell doesn't mount the route,
+// match the name case-sensitively. Needs an https PUBLIC_BASE_URL: a client on
+// a TLS connection must insist on https, and it is the only origin known
+// without an HTTP request. A hosted cell doesn't mount the route,
 // and an account with no usable uploader gets none: its uploads would only fail.
 export function filehostToken(userId: number): string | null {
   if (isNodeMode()) return null;

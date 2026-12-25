@@ -124,7 +124,7 @@ export function resetBandWalksForTests(): void {
   bandWalks.clear();
 }
 
-// No ORDER BY: everything below the ceiling goes eventually. The bookmark probe
+// No ORDER BY: every unbookmarked row below the ceiling goes eventually. The probe
 // is scoped by user_id because user_bookmarks has no index on message_id
 // alone; a buffer's owner is the only user able to bookmark its rows.
 const deleteBelowStmt = db.prepare(`

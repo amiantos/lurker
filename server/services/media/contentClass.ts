@@ -46,10 +46,10 @@ const IMAGE_SNIFF_MIMES = new Set([
 ]);
 
 /**
- * Sniffed MIME → served extension. Only formats mediaScrub.ts can scrub
- * (WebM/Matroska, Ogg, FLAC and WAV: #553).
- * file-type labels ISO-BMFF by its major `ftyp` brand, so most audio-only files sniff
- * as `video/mp4`; an audio-only WebM is still `video/webm`. Ogg is labelled by its
+ * Sniffed MIME → served extension. Only formats mediaScrub.ts can scrub: ISO-BMFF,
+ * MP3 and, since #553, WebM/Matroska, Ogg, FLAC and WAV.
+ * file-type labels ISO-BMFF by its major `ftyp` brand, so most audio-only MP4 files
+ * sniff as `video/mp4`; an audio-only WebM is still `video/webm`. Ogg is labelled by its
  * first stream's codec, so an Ogg label does not mean the scrubber knows the codec.
  * Samsung's voice recorder writes `3gp4`-branded AAC named `.m4a`, hence the 3GPP entries.
  */

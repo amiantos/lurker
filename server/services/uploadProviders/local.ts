@@ -64,7 +64,8 @@ export function resolveStorageDir(): string {
 }
 
 /** Refuses a key that would escape the storage root. Files are sharded into 256
- *  subdirs by the key's first two chars so no directory holds every upload. */
+ *  subdirs by the key's first two chars so no directory holds every upload.
+ *  Callers regex-validate the key; the containment check is defense in depth. */
 export function resolveDiskPath(key: string, storageDir = resolveStorageDir()): string {
   const root = path.resolve(storageDir);
   const full = path.resolve(root, key.slice(0, 2), key);

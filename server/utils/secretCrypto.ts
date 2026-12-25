@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // At-rest AES-256-GCM for stored IRC network secrets, keyed by LURKER_SECRET_KEY. Hosted
-// cells replicate their SQLite to R2, so the file must hold only ciphertext. With no key
+// cells replicate their SQLite to R2, so the file must hold them only as ciphertext. With no key
 // (self-host) values stay plaintext. This protects backups and dumps, not a live cell.
 //
 // Stored form: lk1.<keyid>.<base64url(iv | tag | ciphertext)>, keyid = first 8 hex of

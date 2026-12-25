@@ -368,7 +368,7 @@ export class ClientLineFilter {
 
   // The network's one MONITOR list holds Lurker's nicks and every client's, so a presence
   // line can be about someone this client never asked for (soju relays those
-  // to everyone). HexDroid and irssi print them in the server buffer.
+  // to everyone). HexDroid prints them in its server buffer, irssi in its status window.
   private inAudience(msg: ClientLine): boolean {
     const source = msg.source ?? '';
     const bang = source.indexOf('!');
