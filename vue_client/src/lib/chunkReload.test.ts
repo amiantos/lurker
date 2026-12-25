@@ -11,16 +11,14 @@ import {
 } from './chunkReload.js';
 
 describe('isChunkLoadError', () => {
-  // The real strings each engine produces. If a browser rewords one of these
-  // the route goes back to silently dying, so pin them.
+  // The real strings each engine produces.
   it.each([
     'Failed to fetch dynamically imported module: https://lurker.chat/assets/Settings-CT7MEjB_.js',
     'error loading dynamically imported module',
     'Importing a module script failed.',
     "Failed to load module script: Expected a JavaScript module script but the server responded with a MIME type of 'text/html'.",
-    // Vite's own, thrown from __vitePreload when a route's CSS dep 404s rather
-    // than its JS. Shares no wording with the browser strings above, so it
-    // needs its own alternate or half the failure modes go unrecovered.
+    // Vite's own, thrown from __vitePreload when a route's CSS dep 404s.
+    // Shares no wording with the browser strings, so it needs its own alternate.
     'Unable to preload CSS for /assets/Settings-CbbeX7a5.css',
   ])('detects %s', (message) => {
     expect(isChunkLoadError(new Error(message))).toBe(true);
@@ -65,16 +63,9 @@ describe('shouldReloadFor', () => {
   });
 
   it('stays bounded through a slow fail→reload→fail cycle', () => {
-    // The regression this replaces: the guard used a 30s window, so a 45s reload
-    // cycle read every stamp as stale and reloaded forever. A slow connection is
-    // both the likeliest cause of the chunk failing AND the likeliest reason the
-    // cycle is slow, so the old guard was weakest exactly where it mattered.
-    //
-    // Counting attempts doesn't care how slow the cycle is. Note the bound is
-    // per episode, not for all time: a refusal deliberately does NOT refresh the
-    // stamp, so a client that goes quiet and returns much later gets a fresh
-    // budget — otherwise a tab could never recover once the deploy was fixed.
-    // This walks a realistic boot loop that stays inside one episode.
+    // A guard on a 30s window reads every stamp of a 45s reload cycle as stale
+    // and reloads forever. The bound is per episode: a refusal does not refresh
+    // the stamp, so a client idle past ATTEMPT_RESET_MS gets a fresh budget.
     const slowCycleMs = 45_000;
     let now = 1000;
     let reloads = 0;
@@ -99,9 +90,8 @@ describe('shouldReloadFor', () => {
   });
 
   it('treats a pre-upgrade stamp with no attempts count as one attempt', () => {
-    // A tab that reloaded under the old window-based build carries a stamp with
-    // no `attempts` field. Reading it as 0 would hand that path a full fresh
-    // budget on top of the reload it already did.
+    // Reading a stamp with no `attempts` field as 0 would grant a full budget
+    // on top of the reload already done.
     storage.setItem('lurker:chunk-reload', JSON.stringify({ path: '/settings', at: 1000 }));
     for (let i = 1; i < MAX_RELOAD_ATTEMPTS; i++) {
       expect(shouldReloadFor('/settings', 1000 + i, storage)).toBe(true);
@@ -131,9 +121,7 @@ describe('shouldReloadFor', () => {
   });
 });
 
-// This suite runs in the node project (no DOM by design — see
-// vue_client/vitest.config.ts), so `window` is stubbed per-case rather than
-// pulling in happy-dom for what is pure logic.
+// Runs in the node project (no DOM), so `window` is stubbed per case.
 describe('safeSessionStorage', () => {
   afterEach(() => vi.unstubAllGlobals());
 
@@ -145,11 +133,8 @@ describe('safeSessionStorage', () => {
 
   it('returns null when merely READING window.sessionStorage throws', () => {
     // Safari with cookies blocked throws a SecurityError on the property
-    // access itself, not on getItem/setItem. If the caller reaches for
-    // window.sessionStorage directly, the throw escapes the whole onError
-    // handler and NO recovery runs at all — on iOS Safari, which is where a
-    // PWA is most likely to lose a chunk to begin with. Regression guard for
-    // that call-site mistake (PR #600 review).
+    // access itself, not on getItem/setItem. A direct window.sessionStorage
+    // read would throw out of the onError handler and skip recovery (PR #600).
     vi.stubGlobal('window', {
       get sessionStorage(): Storage {
         throw new DOMException('The operation is insecure.', 'SecurityError');
@@ -157,7 +142,6 @@ describe('safeSessionStorage', () => {
     });
     expect(safeSessionStorage()).toBeNull();
     expect(() => shouldReloadFor('/settings', 1000, safeSessionStorage())).not.toThrow();
-    // ...and having swallowed it, we still recover rather than giving up.
     expect(shouldReloadFor('/settings', 1000, safeSessionStorage())).toBe(true);
   });
 

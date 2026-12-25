@@ -1,9 +1,6 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The web client's side of an upload session (#650): chunks at the server's
-// offset, carrying on from wherever the server got to after a failure.
-
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 type Opts = { method?: string; body?: unknown };
@@ -20,13 +17,11 @@ vi.mock('../api.js', () => ({ api: h.api, apiSend: h.apiSend }));
 import { uploadInChunks } from './chunkedUpload.js';
 
 const SESSION = '/api/upload-sessions/s1';
-const file = new Blob(['0123456789abcdefghij']); // 20 bytes, chunks of 8
+const file = new Blob(['0123456789abcdefghij']);
 
-// A server holding `held` bytes. A chunk is taken only at its offset; `drop`
-// makes the next n chunks fail as a lost connection would, after `keep` of
-// their bytes arrived. `lostCompletes` complete calls are processed but their
-// answer never arrives, and the session then reads 'processing' for
-// `processingPolls` looks before it is done with `result`.
+// A chunk is taken only at its offset. `drop` chunks fail as a lost connection
+// would, after `keep` of their bytes arrived. `lostCompletes` completes are
+// processed but unanswered; the session then reads 'processing' for `processingPolls` polls.
 function server({
   drop = 0,
   keep = 0,
@@ -126,7 +121,7 @@ describe('uploadInChunks', () => {
   it('carries on from what the server kept of a chunk that was cut off', async () => {
     const s = server({ drop: 1, keep: 3 });
     await send();
-    // The first try left "012" behind; the rest went from there.
+    // The first try left "012" behind.
     expect(s.sent).toEqual(['3456789a', 'bcdefghi', 'j']);
     expect(s.held).toBe(20);
     expect(s.completes).toBe(1);
@@ -148,11 +143,11 @@ describe('uploadInChunks', () => {
     expect(s.held).toBe(20);
   });
 
-  // A 500 MB import outlasts Cloudflare's 100 s: the answer is lost, the work isn't.
+  // A large import outlasts Cloudflare's 100 s: the answer is lost, the work is not.
   it('reads the answer from the session when complete’s own answer is lost', async () => {
     const s = server({ lostCompletes: 1, processingPolls: 2 });
     await expect(send()).resolves.toEqual({ url: 'https://x/stored' });
-    expect(s.completes).toBe(1); // asked once; the session had the rest
+    expect(s.completes).toBe(1);
     expect(s.deleted).toBe(false);
   });
 

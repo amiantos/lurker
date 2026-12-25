@@ -90,17 +90,14 @@ describe('exportJobs lifecycle', () => {
     const done = dataExports.getExportJob(job.id)!;
     expect(done.total_rows).toBe(2500);
     expect(done.processed_rows).toBe(2500);
-    // The invariant the relay fix guarantees: the denominator never trails.
     expect(done.processed_rows).toBeLessThanOrEqual(done.total_rows);
   });
 
   it('updateProgress overwrites a stale initial total with the worker-reported one', () => {
-    // Guards the relay fix deterministically: the worker's count is
-    // authoritative, so a progress frame carrying a total corrects a wrong
-    // initial markRunning estimate; a frame without one leaves it intact.
+    // The worker's count is authoritative; a frame without a total leaves it intact.
     const u = createUser('jobs-progress');
     const j = dataExports.createExportJob(u.id, true);
-    dataExports.markRunning(j.id, 1); // deliberately wrong estimate
+    dataExports.markRunning(j.id, 1);
     dataExports.updateProgress(j.id, 2000, 5000);
     expect(dataExports.getExportJob(j.id)!.total_rows).toBe(5000);
     expect(dataExports.getExportJob(j.id)!.processed_rows).toBe(2000);
@@ -109,8 +106,7 @@ describe('exportJobs lifecycle', () => {
     expect(dataExports.getExportJob(j.id)!.processed_rows).toBe(3000);
   });
 
-  // The error reaches clients as the job's `error`, so the cap must not leave
-  // half of an emoji (from a path, say) behind (#1038).
+  // The error reaches clients as the job's `error` (#1038).
   it('caps a long error without splitting an emoji', () => {
     const u = createUser('jobs-error-cap');
     const j = dataExports.createExportJob(u.id, false);
@@ -145,7 +141,6 @@ describe('exportJobs lifecycle', () => {
     const second = jobs.startExport(u.id, false).job;
     await waitFor(() => dataExports.getExportJob(second.id)?.status === 'done');
 
-    // The earlier export's row + artifact are gone; only the newest survives.
     expect(dataExports.getExportJob(first.id)).toBeUndefined();
     expect(fs.existsSync(firstPath)).toBe(false);
     expect(dataExports.getExportJob(second.id)?.status).toBe('done');

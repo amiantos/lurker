@@ -1,13 +1,10 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// IRCv3 reactions (client-tags/react) end to end: a real IrcConnection over a
-// real socket to the fake ircd, so the tags go through irc-framework's parser
-// and unescaping exactly as they would from a network. What's asserted is what
-// the user would see — the reactions a line carries when it's read back, the
-// live frames, the reactions feed — plus what went out on the wire.
+// A real IrcConnection over a real socket to the fake ircd, so the tags go
+// through irc-framework's parser and unescaping.
 
-// MUST be first: redirects DATABASE_PATH before anything opens the db.
+// Must be first: redirects DATABASE_PATH before anything opens the db.
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import { createUser } from '../db/users.js';
@@ -34,12 +31,9 @@ let seq = 0;
 
 beforeAll(async () => {
   ircd = await FakeIrcd.start();
-  // A network that forbids every client-only tag.
   denyIrcd = await FakeIrcd.start({ isupport: ['CLIENTTAGDENY=*'] });
-  // A network that allows the ratified reply tag but forbids the draft name.
   draftDenyIrcd = await FakeIrcd.start({ isupport: ['CLIENTTAGDENY=draft/reply'] });
-  // irc.so's UnrealIRCd, verbatim (#1101): react and both reply names
-  // allowed, draft/unreact not.
+  // irc.so's UnrealIRCd, verbatim (#1101).
   unrealIrcd = await FakeIrcd.start({
     isupport: [
       'CLIENTTAGDENY=*,-draft/react,-draft/typing,-typing,-draft/channel-context,-draft/reply,-reply',
@@ -73,8 +67,7 @@ interface Rig {
   nick: string;
 }
 
-// Connected, through the end of the registration burst (react-support is
-// published once the MOTD closes it), and in `chan` if given.
+// react-support is published once the MOTD closes the registration burst.
 async function connect(nick: string, chan?: string, port = ircd.port): Promise<Rig> {
   const network = makeNetwork(nick, port);
   const events: Ev[] = [];
@@ -102,7 +95,6 @@ function rowByMsgid(rig: Rig, target: string, msgid: string): MessageEvent {
   return row;
 }
 
-// A peer's line, stored — returns its msgid.
 async function peerSays(rig: Rig, from: string, target: string, text: string): Promise<string> {
   const msgid = ircd.say(from, target, text);
   const where = target.startsWith('#') ? target : from;
@@ -112,10 +104,9 @@ async function peerSays(rig: Rig, from: string, target: string, text: string): P
 
 const reactionFrames = (rig: Rig) => rig.events.filter((e) => e.type === 'reaction');
 
-// A negative assertion needs a barrier: a reaction the handler DOES record,
-// sent after the one under test on the same socket. Once it's in, anything
-// sent before it has been handled too. Each call uses a fresh value so it can
-// never be satisfied by an earlier barrier.
+// A negative assertion needs a barrier: a recorded reaction sent after the one
+// under test on the same socket, so anything before it has been handled. The
+// value is fresh per call so an earlier barrier cannot satisfy it.
 let barrierSeq = 0;
 async function barrier(rig: Rig, from: string, target: string, msgid: string): Promise<void> {
   const value = `probe${++barrierSeq}`;
@@ -211,31 +202,28 @@ describe('receiving reactions', () => {
       const here = await peerSays(rig, 'bob', '#r4', 'in r4');
       const elsewhere = await peerSays(rig, 'bob', '#r4b', 'in r4b');
 
-      // Both tags on one message: the spec forbids it, and there's no telling
-      // which was meant — so a standing `a` must survive it.
+      // The spec forbids both tags on one message; a standing `a` must survive it.
       ircd.tagmsg('bob', '#r4', [`+draft/reply=${here}`, '+draft/react=a']);
       await until(() => reactionFrames(rig).length === 1, 5000, 'standing a');
       ircd.tagmsg('bob', '#r4', [`+draft/reply=${here}`, '+draft/react=a', '+draft/unreact=a']);
-      // No reply tag: nothing to hang it on.
+      // No reply tag.
       ircd.tagmsg('bob', '#r4', ['+draft/react=b']);
-      // 65 graphemes — one over the cap.
+      // 65 graphemes: one over the cap.
       ircd.tagmsg('bob', '#r4', [`+draft/reply=${here}`, `+draft/react=${'x'.repeat(65)}`]);
       // Blank.
       ircd.tagmsg('bob', '#r4', [`+draft/reply=${here}`, '+draft/react=\\s']);
       // Sent to #r4, replying to a line that lives in #r4b.
       ircd.tagmsg('bob', '#r4', [`+draft/reply=${elsewhere}`, '+draft/react=c']);
-      // A msgid nobody has.
       ircd.tagmsg('bob', '#r4', ['+draft/reply=nope', '+draft/react=d']);
       await barrier(rig, 'erin', '#r4', here);
 
-      // Only the standing `a` and the barrier landed.
       expect(reactionFrames(rig).map((e) => e.value)).toEqual(['a', `probe${barrierSeq}`]);
       expect(rowByMsgid(rig, '#r4', here).reactions?.map((r) => r.value)).toEqual([
         'a',
         `probe${barrierSeq}`,
       ]);
       expect(rowByMsgid(rig, '#r4b', elsewhere).reactions).toBeUndefined();
-      // 64 graphemes is fine — and a flag counts as one, not two code points.
+      // A flag counts as one grapheme, not two code points.
       ircd.tagmsg('bob', '#r4', [`+draft/reply=${here}`, `+draft/react=${'🇩🇪'.repeat(64)}`]);
       await until(() => reactionFrames(rig).length === 3, 5000, '64-grapheme reaction');
     } finally {
@@ -258,8 +246,8 @@ describe('receiving reactions', () => {
     }
   });
 
-  // An ignore added AFTER someone reacted blocks their new reactions, never
-  // their unreact — or the old one could never come off.
+  // An ignore blocks new reactions but not an unreact, or a reaction given
+  // before the ignore could never come off.
   it('still takes an unreact from someone ignored after they reacted', async () => {
     const rig = await connect('recv7', '#r7');
     try {
@@ -271,7 +259,6 @@ describe('receiving reactions', () => {
       ircd.tagmsg('trent', '#r7', [`+draft/reply=${msgid}`, '+draft/unreact=👍']);
       await until(() => reactionFrames(rig).length === 2, 5000, 'trent unreacted');
       expect(rowByMsgid(rig, '#r7', msgid).reactions).toBeUndefined();
-      // …while a NEW reaction from them is still refused.
       ircd.tagmsg('trent', '#r7', [`+draft/reply=${msgid}`, '+draft/react=🎉']);
       await barrier(rig, 'erin', '#r7', msgid);
       expect(rowByMsgid(rig, '#r7', msgid).reactions?.map((r) => r.nick)).toEqual(['erin']);
@@ -280,11 +267,9 @@ describe('receiving reactions', () => {
     }
   });
 
-  // A server-pushed replay (Ergo autoreplay, ZNC playback) repeats a window of
-  // history on reconnect. None of its TAGMSGs count, as none of its lines do: a
-  // window that ends between an unreact and the re-react after it would take
-  // back a reaction that stands, and Ergo's history keeps reacts but not
-  // unreacts, so a reaction taken back would come back. Typing is stale.
+  // A replay window (Ergo autoreplay, ZNC playback) that ends between an unreact
+  // and its re-react would take back a standing reaction, and Ergo's history
+  // keeps reacts but not unreacts, so a reaction taken back would return.
   it.each(['chathistory', 'draft/chathistory', 'znc.in/playback'])(
     'ignores reactions and typing replayed inside a %s batch',
     async (batchType) => {
@@ -293,21 +278,19 @@ describe('receiving reactions', () => {
       const rig = await connect(nick, chan);
       try {
         const msgid = await peerSays(rig, 'bob', chan, 'the build is green');
-        // Standing now: carol's 👍 and our own 👀, both given live.
         ircd.tagmsg('carol', chan, [`+draft/reply=${msgid}`, '+draft/react=👍']);
         expect(rig.conn.sendReaction(chan, msgid, '👀', false)).toBe(true);
         await until(() => reactionFrames(rig).length === 2, 5000, 'live reactions');
 
-        // The window: times long past, as a replay's are.
         const at = (s: number) => `time=2020-01-01T00:00:0${s}.000Z`;
         const reply = `+draft/reply=${msgid}`;
         const line = (from: string, id: string, tags: string) =>
           `@batch=h1;msgid=${id};${tags} :${from}!~${from}@peer.fake TAGMSG ${chan}`;
         ircd.sendRaw(nick, `BATCH +h1 ${batchType} ${chan}`);
-        // Unreacts of reactions given again since.
+        // Unreacts of reactions that stand: both were given again after the window.
         ircd.sendRaw(nick, line('carol', 'old1', `${at(1)};${reply};+draft/unreact=👍`));
         ircd.sendRaw(nick, line(nick, 'old2', `${at(2)};${reply};+draft/unreact=👀`));
-        // A react with no unreact after it (Ergo never stores one).
+        // Ergo never stores the unreact that followed this react.
         ircd.sendRaw(nick, line('carol', 'old3', `${at(3)};${reply};+draft/react=🎉`));
         // Given and taken back inside the window.
         ircd.sendRaw(nick, line('dave', 'old4', `${at(4)};${reply};+draft/react=🔥`));
@@ -378,7 +361,6 @@ describe('reactions to our own lines', () => {
         value: '❤️',
         text: 'my line',
       });
-      // Filters: from: is who reacted, in: is where the line is.
       expect(
         listReactionsToUser(userId, { nicks: ['BOB'], networkId: rig.network.id }),
       ).toHaveLength(1);
@@ -428,7 +410,6 @@ describe('sending reactions', () => {
       expect(rowByMsgid(rig, '#s1', msgid).reactions).toEqual([
         { nick: 'send1', value: '🎉', self: true },
       ]);
-      // Our reactions are never in our own feed.
       expect(listReactionsToUser(userId, { networkId: rig.network.id })).toHaveLength(0);
 
       rig.conn.sendReaction('#s1', msgid, '🎉', true);
@@ -531,13 +512,12 @@ describe('sending reactions', () => {
     }
   });
 
-  // #1101: a network that allows +draft/react but not +draft/unreact still
-  // takes a reaction, and a reply; only taking a reaction back is refused.
+  // irc.so's UnrealIRCd allows +draft/react but denies +draft/unreact (#1101).
   it('reacts and replies where only draft/unreact is denied, and refuses the unreact', async () => {
     const rig = await connect('unreal1', '#u1', unrealIrcd.port);
     try {
-      // canReact keeps its old meaning (both directions), so a client that
-      // predates the split offers nothing here rather than a dead take-back.
+      // canReact means both directions, so a client that predates the split
+      // offers nothing here rather than a dead take-back.
       const support = {
         canReact: false,
         canAddReaction: true,
@@ -564,8 +544,7 @@ describe('sending reactions', () => {
     }
   });
 
-  // One reply name allowed is enough to react, but the forbidden one stays off
-  // the wire — the same per-name filter a reply's tags go through.
+  // One allowed reply name is enough to react.
   it('leaves off the reply tag name CLIENTTAGDENY forbids', async () => {
     const rig = await connect('deny2', '#d2', draftDenyIrcd.port);
     try {
@@ -625,7 +604,7 @@ describe('ircManager.react', () => {
   });
 
   // A network in reconnect backoff keeps its connection object, but a TAGMSG
-  // written to it is dropped: the reaction must be refused, not reported sent.
+  // written to it is dropped.
   it('refuses while the network is not connected', () => {
     const network = makeNetwork('mgr3');
     const id = storedLine(network, '#plain');

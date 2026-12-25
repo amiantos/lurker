@@ -1,9 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Storage for the OAuth authorization server (#891): single-use codes, hashed
-// tokens, revocation that takes codes along with tokens, and the purge that
-// bounds what the open registration endpoint lets anyone write.
+// Storage for the OAuth authorization server (#891).
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { setupTestDb } from '../test-utils/testApp.js';

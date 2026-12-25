@@ -5,8 +5,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-// Pure, no DB side effects — safe to import statically alongside the lazy
-// db-layer imports below.
+// No DB side effects, so a static import is safe beside the lazy db-layer imports.
 import { CONSOLIDATABLE_TYPES } from '../../shared/consolidate.js';
 import { NOISE_TYPES } from '../../shared/eventFilter.js';
 
@@ -141,18 +140,16 @@ describe('countServerBufferUnread (#470)', () => {
   it('counts errors, inbound notices/messages, and mirrors; skips Lurker status notices', () => {
     const n = net();
     const target = `:server:${n}`;
-    put(n, target, 'error'); // killed/banned/etc. — countNewer would NOT count this
-    put(n, target, 'notice', { nick: 'NickServ' }); // inbound notice
-    put(n, target, 'message', { nick: 'irc.server' }); // server message
-    put(n, target, 'notice', { nick: 'ChanServ', mirrored: true }); // closed-buffer mirror → still counts
-    put(n, target, 'notice', { nick: 'lurker', notable: false }); // "Connecting…" — must NOT count
-    put(n, target, 'notice', { nick: 'lurker', notable: false }); // "Reconnecting…" — must NOT count
+    put(n, target, 'error');
+    put(n, target, 'notice', { nick: 'NickServ' });
+    put(n, target, 'message', { nick: 'irc.server' });
+    put(n, target, 'notice', { nick: 'ChanServ', mirrored: true });
+    put(n, target, 'notice', { nick: 'lurker', notable: false });
+    put(n, target, 'notice', { nick: 'lurker', notable: false });
 
     expect(countServerBufferUnread(n, target, 0)).toBe(4);
-    // The generic channel count disagrees on BOTH axes: it drops the 'error' but
-    // counts the two notable=0 Lurker status notices (it ignores the flag) — so it
-    // sees the 5 notice/message rows and misses the error. Exactly why :server:
-    // needs its own count.
+    // countNewer drops the error but counts the two notable=0 status notices,
+    // which is why :server: has its own count.
     expect(countNewer(n, target, 0)).toBe(5);
   });
 
@@ -161,9 +158,9 @@ describe('countServerBufferUnread (#470)', () => {
     const target = `:server:${n}`;
     const a = put(n, target, 'notice', { nick: 'a' });
     put(n, target, 'notice', { nick: 'b' });
-    put(n, target, 'notice', { nick: 'spammer', fromIgnored: true }); // ignored → not counted
+    put(n, target, 'notice', { nick: 'spammer', fromIgnored: true });
     expect(countServerBufferUnread(n, target, 0)).toBe(2);
-    expect(countServerBufferUnread(n, target, a)).toBe(1); // only lines after `a`
+    expect(countServerBufferUnread(n, target, a)).toBe(1);
   });
 
   it('returns 0 when every server line is a non-notable Lurker status notice', () => {
@@ -175,15 +172,12 @@ describe('countServerBufferUnread (#470)', () => {
   });
 
   it('typeCountsForUnread: :server: counts errors, other buffers do not — matches the count queries', () => {
-    // This is the rule the live read-state-broadcast trigger uses (wsHub). A
-    // :server: 'error' (a disconnect/quit echo, a kill/ban) must count here, or
-    // its badge wouldn't refresh until the next ordinary countable event — the
-    // delayed-badge bug. Everything countNewer counts still counts everywhere.
+    // wsHub's read-state broadcast uses this rule: a :server: 'error' that did not
+    // count would leave the badge stale until the next countable event.
     expect(typeCountsForUnread(':server:1', 'error')).toBe(true);
     expect(typeCountsForUnread(':server:1', 'notice')).toBe(true);
     expect(typeCountsForUnread(':server:1', 'message')).toBe(true);
-    expect(typeCountsForUnread(':server:1', 'motd')).toBe(false); // motd never counts
-    // Channels/DMs keep the narrower set: an error there doesn't badge.
+    expect(typeCountsForUnread(':server:1', 'motd')).toBe(false);
     expect(typeCountsForUnread('#chan', 'error')).toBe(false);
     expect(typeCountsForUnread('#chan', 'message')).toBe(true);
     expect(typeCountsForUnread('bob', 'notice')).toBe(true);
@@ -192,20 +186,18 @@ describe('countServerBufferUnread (#470)', () => {
   it('backfill demotes historical Lurker :server: status notices, sparing inbound and channel rows', () => {
     const n = net();
     const server = `:server:${n}`;
-    // Simulate PRE-migration rows: all notable=1 (the column default), including
-    // Lurker's own status notices, which were only tagged notable=false going
-    // forward. A real inbound :server: notice and a #channel notice from a
-    // (coincidentally) 'lurker'-nicked sender must survive the backfill.
-    put(n, server, 'notice', { nick: 'lurker' }); // status notice → should be demoted
-    put(n, server, 'notice', { nick: 'NickServ' }); // inbound → keep
-    put(n, '#room', 'notice', { nick: 'lurker' }); // wrong buffer → keep (LIKE ':server:%' scope)
+    // Pre-migration rows are all notable=1 (the column default), Lurker's own
+    // status notices included.
+    put(n, server, 'notice', { nick: 'lurker' });
+    put(n, server, 'notice', { nick: 'NickServ' });
+    put(n, '#room', 'notice', { nick: 'lurker' }); // same nick outside :server:
     expect(countServerBufferUnread(n, server, 0)).toBe(2);
     expect(countServerBufferUnread(n, '#room', 0)).toBe(1);
 
     demoteLegacyServerStatusNotices();
 
-    expect(countServerBufferUnread(n, server, 0)).toBe(1); // only the status notice dropped
-    expect(countServerBufferUnread(n, '#room', 0)).toBe(1); // channel row untouched
+    expect(countServerBufferUnread(n, server, 0)).toBe(1);
+    expect(countServerBufferUnread(n, '#room', 0)).toBe(1);
   });
 });
 
@@ -219,15 +211,12 @@ describe('hasConversationForTarget (#439)', () => {
       tls: true,
       nick: 'conv-target',
     });
-    // Notice-only buffer (a service) → not a conversation.
     chat(net!.id, 'NickServ', 'NickServ', 'you are now identified', 'notice');
     expect(hasConversationForTarget(net!.id, 'NickServ')).toBe(false);
-    // A real PRIVMSG promotes it to a conversation; an ACTION counts too.
     chat(net!.id, 'bob', 'bob', 'hey there');
     expect(hasConversationForTarget(net!.id, 'bob')).toBe(true);
     chat(net!.id, 'carol', 'carol', 'waves', 'action');
     expect(hasConversationForTarget(net!.id, 'carol')).toBe(true);
-    // Case-insensitive match; unknown target is false.
     expect(hasConversationForTarget(net!.id, 'BOB')).toBe(true);
     expect(hasConversationForTarget(net!.id, 'nobody')).toBe(false);
   });
@@ -242,17 +231,14 @@ describe('listBufferTargets (loose-index-scan)', () => {
 
   it('returns the distinct targets, sorted, deduped across many rows', () => {
     const n = net();
-    // Interleave several targets with duplicates; the scan must return each once.
     for (let i = 0; i < 30; i++) {
       chat(n, '#zeta', 'a', 'x');
       chat(n, '#alpha', 'b', 'y');
       chat(n, 'dave', 'dave', 'z');
     }
     chat(n, ':server:1', 'lurker', 'notice');
-    // Binary collation: '#'(0x23) < ':'(0x3A) < 'a' < 'd'. The stray
-    // ':server:1' (a foreign network number, the shape a legacy import
-    // produces) resolves into THIS network's own server buffer — targets come
-    // back canonical from the registry, so the list reports :server:<n>.
+    // Binary collation: '#' < ':' < letters. The foreign ':server:1' (the shape a
+    // legacy import produces) resolves to this network's own server buffer.
     expect(listBufferTargets(n)).toEqual(['#alpha', '#zeta', `:server:${n}`, 'dave']);
   });
 
@@ -262,8 +248,6 @@ describe('listBufferTargets (loose-index-scan)', () => {
 });
 
 describe('listSpeakers', () => {
-  // Deterministic unique user per network — no Math.random (reproducible, no
-  // rare collision flake).
   let seq = 0;
   function net() {
     const user = createUser(`spk-${++seq}`);
@@ -273,9 +257,9 @@ describe('listSpeakers', () => {
   it('returns recent distinct speakers, case-folded, excluding self and non-chat', () => {
     const n = net();
     chat(n, '#c', 'Alice', 'hi');
-    chat(n, '#c', 'alice', 'again'); // same speaker, divergent case → one entry
+    chat(n, '#c', 'alice', 'again');
     chat(n, '#c', 'Bob', 'yo');
-    event(n, '#c', 'join', 'Carol'); // non-chat → not a speaker
+    event(n, '#c', 'join', 'Carol');
     insertMessage({
       networkId: n,
       target: '#c',
@@ -283,7 +267,7 @@ describe('listSpeakers', () => {
       type: 'message',
       nick: 'me',
       text: 'self line',
-      self: true, // our own line → excluded
+      self: true,
     });
     const nicks = listSpeakers(n, '#c').map((s) => s.nick.toLowerCase());
     expect(new Set(nicks)).toEqual(new Set(['alice', 'bob']));
@@ -291,24 +275,20 @@ describe('listSpeakers', () => {
 
   it('bounds the scan to the recent window — older speakers outside it drop off', () => {
     const n = net();
-    chat(n, '#c', 'oldtimer', 'first'); // oldest chat line
+    chat(n, '#c', 'oldtimer', 'first');
     for (let i = 0; i < 5; i++) chat(n, '#c', `recent${i}`, 'x');
-    // With a scan window of 3, only the 3 newest rows are considered, so
-    // 'oldtimer' (6 rows back) is excluded even though it's real chat history.
+    // Scan window of 3.
     const nicks = listSpeakers(n, '#c', 20, 3).map((s) => s.nick);
     expect(nicks).not.toContain('oldtimer');
-    // Unbounded (default window) still finds it.
     expect(listSpeakers(n, '#c').map((s) => s.nick)).toContain('oldtimer');
   });
 
   it('window counts CHAT rows only — an event flood does not starve speakers', () => {
     const n = net();
-    chat(n, '#c', 'speaker', 'hi'); // one chat line...
-    for (let i = 0; i < 8; i++) event(n, '#c', 'join', `joiner${i}`); // ...then a join flood
-    // Window of 2. The filters run INSIDE the window, so the 8 joins are skipped
-    // rather than filling it; the one chat row still lands in-window. If the
-    // filters ran AFTER the id-DESC LIMIT (the netsplit-starvation bug), a window
-    // of 2 would be [join7, join6] → filtered to empty → no speaker.
+    chat(n, '#c', 'speaker', 'hi');
+    for (let i = 0; i < 8; i++) event(n, '#c', 'join', `joiner${i}`);
+    // Window of 2. The filters run inside the window; run after the id-DESC LIMIT,
+    // the window would be two joins and no speaker (the netsplit-starvation bug).
     const nicks = listSpeakers(n, '#c', 20, 2).map((s) => s.nick);
     expect(nicks).toContain('speaker');
     expect(nicks.some((x) => x.startsWith('joiner'))).toBe(false);
@@ -404,8 +384,6 @@ describe('searchMessages', () => {
       tls: true,
       nick: 'search-mirror',
     });
-    // The real copy in the sender's (closed) buffer, plus the mirrored duplicate
-    // in the server buffer — same text. Search must return only the real one.
     insertMessage({
       networkId: net!.id,
       target: 'NickServ',
@@ -499,9 +477,8 @@ describe('searchMessages', () => {
   });
 
   it('unscoped in: folds per network, not with one legacy fold (#707)', async () => {
-    // On an rfc1459 network '#chat[dev]' is stored under fold '#chat{dev}'.
-    // The unscoped search used to bind ONE legacy-folded string, which
-    // matches no per-network fold — zero results that look like missing data.
+    // On an rfc1459 network '#chat[dev]' is stored under fold '#chat{dev}'; one
+    // legacy-folded string matches no per-network fold.
     const user = createUser('search-refold');
     const net = createNetwork(user.id, {
       name: 'n',
@@ -514,7 +491,6 @@ describe('searchMessages', () => {
     const { refoldNetworkBuffers } = await import('./refoldBuffers.js');
     refoldNetworkBuffers(user.id, net!.id, 'rfc1459');
 
-    // Either bracket spelling finds it, with and without the network scope.
     expect(searchMessages(user.id, { query: 'deploy', target: '#chat[dev]' })).toHaveLength(1);
     expect(searchMessages(user.id, { query: 'deploy', target: '#chat{dev}' })).toHaveLength(1);
     expect(
@@ -639,7 +615,6 @@ describe('searchMessages', () => {
 
     const hitsA = searchMessages(userA.id, { query: 'apple' });
     expect(hitsA.map((m) => m.networkId)).toEqual([netA!.id]);
-    // Even an explicit networkId for a network they don't own returns nothing.
     expect(searchMessages(userA.id, { query: 'apple', networkId: netB!.id })).toEqual([]);
   });
 
@@ -700,20 +675,14 @@ describe('searchMessages', () => {
       fromIgnored: true,
     });
 
-    // Free-text search skips the ignored row...
     expect(searchMessages(user.id, { query: 'keyword' }).map((m) => m.nick)).toEqual(['alice']);
-    // ...and so does a structured-only filter (no FTS join).
+    // Structured-only filter: no FTS join.
     expect(searchMessages(user.id, { target: '#a' }).map((m) => m.nick)).toEqual(['alice']);
   });
 
-  // The driving-filter construction (SEARCH_FILTER_INDEX_PLAN in lurker-dev)
-  // adds planner-steering predicates — a pushed-down network-id IN list, a
-  // `+`-demoted buffer term — that are supposed to be semantically invisible.
-  // These tests pin the semantics; messagesEqp.test.ts pins the plans.
+  // The planner-steering predicates (pushed-down network-id IN list, `+`-demoted
+  // buffer term) must not change results. messagesEqp.test.ts pins the plans.
   it('a filter-only nick search never crosses the tenant boundary', () => {
-    // Two users, same nick speaking on each of their networks. The pushed-down
-    // network-id list must be the CALLER'S networks, so each user sees only
-    // their own copy.
     const userA = createUser('search-tenant-a');
     const userB = createUser('search-tenant-b');
     const netA = createNetwork(userA.id, {
@@ -788,9 +757,8 @@ describe('searchMessages', () => {
 });
 
 describe('searchMessages in: across networks', () => {
-  // The channel held on two networks, in: with no on:. Each buffer pages
-  // itself (#1070 follow-up), so the merged page must still be the newest
-  // rows across both, in id order, with the cursor honoured in each.
+  // Each buffer pages itself (#1070): the merged page is the newest rows across
+  // both in id order, with the cursor applied in each.
   it('merges the newest rows of every buffer the name resolves to', () => {
     const user = createUser('in-multi');
     const mk = (name: string) =>
@@ -818,17 +786,13 @@ describe('searchMessages in: across networks', () => {
     expect(page.map((m) => m.text)).toEqual(['a3', 'b2', 'a2']);
     const rest = searchMessages(user.id, { target: '#shared', limit: 3, before: page[2].id });
     expect(rest.map((m) => m.text)).toEqual(['b1', 'a1']);
-    // on: narrows it back to one buffer.
     expect(
       searchMessages(user.id, { target: '#shared', networkId: b.id }).map((m) => m.text),
     ).toEqual(['b2', 'b1']);
   });
 
-  // A half with a looser filter than the page would cut its tail short: a
-  // buffer whose newest two rows are noise would fill its LIMIT 2 with them,
-  // the page would drop both, and its chat line would never be reached — on
-  // the first page, and on a later one through the cursor. (Checked to fail
-  // with the type filter removed from the halves.)
+  // Catches a missing type filter in the per-buffer halves: noise would fill a
+  // half's LIMIT and hide the chat line beneath, on page one and past the cursor.
   it('a buffer whose newest rows are noise still contributes its chat lines', () => {
     const user = createUser('in-multi-noise');
     const mk = (name: string) =>
@@ -891,9 +855,7 @@ describe('searchMessages from: across networks', () => {
     return { user, a, b, say };
   };
 
-  // The nick drives through one LIMITed half per (network, nick): the merged
-  // page must be the newest lines across networks in id order, the cursor
-  // must apply in each half, on: narrows, and alts (several nicks) merge.
+  // One LIMITed half per (network, nick); the cursor applies in each half.
   it('merges the newest lines of a nick across networks, pages, narrows, and takes alts', () => {
     const { user, a, b, say } = rig('from-multi');
     say(a.id, 'alice', 'a1');
@@ -920,9 +882,8 @@ describe('searchMessages from: across networks', () => {
     ).toEqual(['a2', 'a1']);
   });
 
-  // A nick's newest rows on a network can be its own joins and parts (they
-  // carry the nick). A half that didn't filter type would fill its LIMIT
-  // with them and the page would never reach the chat line beneath.
+  // Joins and parts carry the nick: a half that did not filter type would fill
+  // its LIMIT with them.
   it('a nick whose newest rows on a network are noise still yields its chat lines', () => {
     const { user, a, b, say } = rig('from-noise');
     say(b.id, 'alice', 'b1');
@@ -936,8 +897,6 @@ describe('searchMessages from: across networks', () => {
     ]);
   });
 
-  // A networkId that isn't the caller's yields nothing — not another user's
-  // lines, not an error.
   it('on: with a network the caller does not own matches nothing', () => {
     const { user, a, say } = rig('from-foreign');
     say(a.id, 'alice', 'mine');
@@ -956,8 +915,6 @@ describe('searchMessages from: across networks', () => {
 });
 
 describe('searchMessages free text with on: and a cursor', () => {
-  // Page 2 of a text search scoped to a network (the shape the planner used
-  // to take off FTS): the cursor rides the FTS rowid and the page is right.
   it('pages a scoped text search by the FTS rowid', () => {
     const user = createUser('text-cursor');
     const mk = (name: string) =>
@@ -1001,9 +958,8 @@ describe('searchMessages free text with on: and a cursor', () => {
   });
 });
 
-// SQLite caps one compound SELECT at 500 terms. A channel held on more
-// networks than that is a chain of nested chunks, not a prepare error (local
-// Codex review of #1070 reproduced the throw on 501).
+// SQLite caps one compound SELECT at 500 terms; 501 networks threw at prepare
+// (#1070).
 describe('searchMessages in: across more networks than one compound allows', () => {
   it('still pages a channel held on 501 networks', () => {
     const user = createUser('in-501');
@@ -1032,8 +988,7 @@ describe('searchMessages in: across more networks than one compound allows', () 
     expect(page).toHaveLength(50);
     const next = searchMessages(user.id, { target: '#shared', limit: 50, before: page[49].id });
     expect(next[0].text).toBe('hi 450');
-    // from: + in: on the same 501 networks: one half per network, each
-    // binding its own buffer, so the variable count stays linear.
+    // from: + in: binds one buffer per half, so the variable count stays linear.
     const from = searchMessages(user.id, { nick: 'bob', target: '#shared', limit: 50 });
     expect(from.map((m) => m.text).slice(0, 2)).toEqual(['hi 500', 'hi 499']);
   });
@@ -1092,10 +1047,8 @@ describe('searchMessages matched (highlights)', () => {
     ).toEqual(['deploy finished']);
   });
 
-  // The filter-only path reads the two highlight stamps through their own
-  // partial indexes and unions the ids (#1070). Both halves must answer, the
-  // in: scope and the cursor must apply inside each half, and a line that
-  // carries both stamps must come back once.
+  // The two highlight stamps are read through separate partial indexes and
+  // unioned (#1070); a line carrying both must come back once.
   it('unions the rule and reply halves under in: and the cursor', () => {
     const user = createUser('hl-halves');
     const net = createNetwork(user.id, {
@@ -1156,7 +1109,7 @@ describe('listMessagesAround', () => {
     });
     const ids = [];
     for (let i = 1; i <= 101; i += 1) ids.push(chat(net!.id, '#a', 'alice', `m${i}`).id);
-    const anchorId = ids[50]; // 51st insert, 50 older + 50 newer
+    const anchorId = ids[50];
 
     const slice = listMessagesAround(net!.id, '#a', anchorId, 100);
     expect(slice.events.length).toBe(101);
@@ -1200,7 +1153,7 @@ describe('listMessagesAround', () => {
 
     const slice = listMessagesAround(net!.id, '#a', anchorId, 100);
     expect(slice.events[0].id).toBe(anchorId);
-    expect(slice.events.length).toBe(100); // 0 older + anchor + 99 newer
+    expect(slice.events.length).toBe(100);
     expect(slice.hasMoreOlder).toBe(false);
     expect(slice.hasMoreNewer).toBe(false);
   });
@@ -1248,10 +1201,8 @@ describe('listMessagesAround', () => {
   });
 
   it('refuses to lift a row out of a buffer the caller did not name', () => {
-    // Anchor exists in #a but the caller asks for it scoped to #b. The
-    // (network_id, target) guard on the anchor lookup is the access boundary
-    // here — without it, knowing any message id would expose its content via
-    // jump-to-message regardless of which buffer was queried.
+    // The (network_id, target) guard on the anchor lookup is the access boundary:
+    // without it any message id exposes its content through jump-to-message.
     const user = createUser('around-scope');
     const net = createNetwork(user.id, {
       name: 'n',
@@ -1341,7 +1292,7 @@ describe('messages.msgid (#450)', () => {
     });
     const [tagged, untagged] = listMessages(net!.id, '#m');
     expect(tagged.msgid).toBe('abc-123');
-    // Absent, not null — untagged backlogs must not grow a msgid field.
+    // Absent, not null: untagged backlogs must not grow a msgid field.
     expect(untagged).not.toHaveProperty('msgid');
   });
 
@@ -1411,13 +1362,10 @@ describe('from_ignored excludes ignored senders from unread/highlight counts', (
       nick: 'me',
     })!;
     for (let i = 0; i < 5; i++) chat(net.id, '#cap', 'alice', `m${i}`);
-    // Below the cap → exact.
     expect(countNewer(net.id, '#cap', 0)).toBe(5);
-    // At/over the cap → returns the cap, not the true count (the client renders
-    // both as ">999", so it's invisible; the point is the scan stops early).
     expect(countNewer(net.id, '#cap', 0, 3)).toBe(3);
-    // Guard: a non-positive cap must NOT become SQLite's `LIMIT -1` (unbounded) —
-    // it falls back to the default, so the count is still bounded (here, all 5).
+    // A non-positive cap must not become SQLite's `LIMIT -1` (unbounded); it
+    // falls back to the default.
     expect(countNewer(net.id, '#cap', 0, -1)).toBe(5);
     expect(countNewer(net.id, '#cap', 0, 0)).toBe(5);
   });
@@ -1510,8 +1458,7 @@ describe('maxIdForBuffer', () => {
 
 type ReadRow = { id: number; time: string };
 
-// A row in #read at each time, with another buffer's rows landing between them
-// so #read's ids are sparse, as they are on a cell.
+// Another buffer's rows land between #read's, so its ids are sparse, as on a cell.
 function seedReadRows(networkId: number, times: string[]): ReadRow[] {
   return times.map((time, i) => {
     const { id } = insertMessage({
@@ -1528,13 +1475,10 @@ function seedReadRows(networkId: number, times: string[]): ReadRow[] {
   });
 }
 
-// `seconds` after midnight on 2024-01-01, as a stored time.
 function secondsIn(seconds: number): string {
   return new Date(Date.UTC(2024, 0, 1, 0, 0, seconds)).toISOString();
 }
 
-// Where newestIdAtOrBefore disagrees with walking every row above the pointer,
-// for each pointer and time.
 function disagreementsWithWalk(
   networkId: number,
   rows: ReadRow[],
@@ -1575,15 +1519,13 @@ describe('newestIdAtOrBefore (MARKREAD)', () => {
   });
 
   it('lands on the newest row at or before the time when times run out of order', () => {
-    // Ids in arrival order with times 10:00, 10:02, 10:01. A MARKREAD at 10:01
-    // lands on the third row, not the first.
+    // Times 10:00, 10:02, 10:01 in id order: a MARKREAD at 10:01 lands on the third row.
     const net = readMarkerNetwork('niab-disorder');
     const rows = seedReadRows(net.id, [secondsIn(36_000), secondsIn(36_120), secondsIn(36_060)]);
     expect(newestIdAtOrBefore(net.id, '#read', 0, secondsIn(36_060))).toBe(rows[2].id);
   });
 
   it('agrees with a full walk while clocks disagree by less than a minute', () => {
-    // Rows five seconds apart, each time off by up to 20 seconds either way.
     const net = readMarkerNetwork('niab-jitter');
     let state = 7;
     const jitter = () => {
@@ -1618,8 +1560,6 @@ describe('newestIdAtOrBefore (MARKREAD)', () => {
 });
 
 describe('chathistory window queries', () => {
-  // Insert a message at a controlled ISO time so the timestamp resolvers are
-  // deterministic; ids stay monotonic in insertion order.
   function at(networkId: number, target: string, iso: string, text: string) {
     return Number(
       insertMessage({ networkId, target, time: iso, type: 'message', nick: 'n', text, self: false })
@@ -1643,15 +1583,12 @@ describe('chathistory window queries', () => {
     const ids = [1, 2, 3, 4, 5].map((n) =>
       at(net.id, '#w', `2023-05-23T06:00:0${n}.000Z`, `m${n}`),
     );
-    // upper bound (BEFORE): strictly earlier than :03, newest-first cap → oldest-first out.
     const before = loadHistoryWindow(net.id, '#w', null, '2023-05-23T06:00:03.000Z', 100, {
       newestFirst: true,
     });
     expect(before.map((m) => m.id)).toEqual([ids[0], ids[1]]);
-    // lower bound (AFTER): strictly later than :02, earliest-first.
     const after = loadHistoryWindow(net.id, '#w', '2023-05-23T06:00:02.000Z', null, 100);
     expect(after.map((m) => m.id)).toEqual([ids[2], ids[3], ids[4]]);
-    // newestFirst caps from the recent end but still returns oldest-first.
     const latest2 = loadHistoryWindow(net.id, '#w', null, null, 2, { newestFirst: true });
     expect(latest2.map((m) => m.id)).toEqual([ids[3], ids[4]]);
   });
@@ -1665,16 +1602,15 @@ describe('chathistory window queries', () => {
       tls: true,
       nick: 'me',
     })!;
-    // Insert out of chronological order (a chained/ZNC upstream replaying old
-    // buffered messages as live lines): the OLD-time row gets the highest id.
+    // Out of chronological order, as a chained/ZNC upstream replays old buffered
+    // messages as live lines: the old-time row gets the highest id.
     at(net.id, '#o', '2023-05-23T06:00:02.000Z', 'newer');
-    const oldId = at(net.id, '#o', '2023-05-23T06:00:01.000Z', 'older'); // higher id, older time
-    // LATEST must return them oldest-first BY TIME, not by id.
+    const oldId = at(net.id, '#o', '2023-05-23T06:00:01.000Z', 'older');
     const latest = loadHistoryWindow(net.id, '#o', null, null, 10, {
       newestFirst: true,
     }) as Array<{ text: string | null }>;
     expect(latest.map((m) => m.text)).toEqual(['older', 'newer']);
-    // BEFORE :02 selects the older-time row (id-ordering would have missed it).
+    // Ordering by id would miss this row.
     const before = loadHistoryWindow(net.id, '#o', null, '2023-05-23T06:00:02.000Z', 10, {
       newestFirst: true,
     });
@@ -1691,10 +1627,9 @@ describe('chathistory window queries', () => {
       nick: 'me',
     })!;
     const m1 = at(net.id, '#n', '2023-05-23T06:00:01.000Z', 'hello');
-    // A flood of joins/quits after the message must not fill the window.
     for (let i = 2; i <= 9; i++) evt(net.id, '#n', `2023-05-23T06:00:0${i}.000Z`, 'join');
     const rows = loadHistoryWindow(net.id, '#n', null, null, 3, { newestFirst: true });
-    expect(rows.map((r) => r.id)).toEqual([m1]); // the joins are skipped, not counted
+    expect(rows.map((r) => r.id)).toEqual([m1]);
   });
 
   it('listActiveTargetsInWindow returns buffers active in the window, newest first', () => {
@@ -1717,28 +1652,24 @@ describe('chathistory window queries', () => {
       '2023-05-24T00:00:00.000Z',
       100,
     );
-    expect(targets.map((t) => t.target)).toEqual(['#b', '#a']); // #old outside window; :server:/#joinonly excluded
+    expect(targets.map((t) => t.target)).toEqual(['#b', '#a']);
   });
 });
 
-// A page sized in the unit the reader perceives (WS_PROTOCOL_FIXES #10). The
-// property under test throughout is the one that makes it safe to do at the
-// server: the result is a CONTIGUOUS id range, exactly like a listMessages
-// slice, so it can never open a hole in the client's scrollback.
+// Property under test: the page is a contiguous id range, like a listMessages
+// slice, so it cannot open a hole in the client's scrollback (WS_PROTOCOL_FIXES #10).
 describe("listMessagesCounted unit: 'renderable'", () => {
   function netFor(name: string): number {
     const user = createUser(name);
     return createNetwork(user.id, { name: 'n', host: 'h', port: 6697, tls: true, nick: name })!.id;
   }
 
-  /** Every id in the buffer between the slice's ends, in order. */
   function idRange(networkId: number, target: string, from: number, to: number): number[] {
     return listMessages(networkId, target, { limit: 10_000 })
       .map((e) => e.id)
       .filter((id) => id >= from && id <= to);
   }
 
-  /** Assert the slice is a gapless run of the buffer's ids. */
   function expectContiguous(rows: Array<{ id: number }>, networkId: number, target: string): void {
     expect(rows.length).toBeGreaterThan(0);
     const ids = rows.map((r) => r.id);
@@ -1747,8 +1678,7 @@ describe("listMessagesCounted unit: 'renderable'", () => {
 
   it('fills the page with renderable rows where an event-counted page would not', () => {
     const net = netFor('rend-fill');
-    // 20 messages, each buried under a netsplit's worth of presence churn — the
-    // shape that made the client fetch, fold to nothing, and fetch again.
+    // Each message sits under a netsplit's worth of presence churn.
     for (let i = 1; i <= 20; i += 1) {
       for (let j = 0; j < 30; j += 1) event(net, '#a', 'join', `n${j}`);
       chat(net, '#a', 'alice', `m${i}`);
@@ -1757,10 +1687,8 @@ describe("listMessagesCounted unit: 'renderable'", () => {
     const eventCounted = listMessages(net, '#a', { limit: 10 });
     const renderable = listMessagesCounted(net, '#a', 'renderable', { limit: 10 });
 
-    // Today's page: ten rows, nine of them noise that folds into one line.
     expect(eventCounted).toHaveLength(10);
     expect(eventCounted.filter((e) => e.type === 'message')).toHaveLength(1);
-    // The new page: ten actual messages, with their runs along for the ride.
     expect(renderable.filter((e) => e.type === 'message')).toHaveLength(10);
     expectContiguous(renderable, net, '#a');
   });
@@ -1772,9 +1700,8 @@ describe("listMessagesCounted unit: 'renderable'", () => {
       chat(net, '#a', 'alice', `m${i}`);
     }
     const rows = listMessagesCounted(net, '#a', 'renderable', { limit: 2 });
-    // Oldest row is the boundary message itself, not the joins that precede it:
-    // the next page picks that run up whole, so consolidation summarizes it once
-    // rather than splitting it across two pages.
+    // The oldest row is the boundary message, not the parts before it: the next
+    // page takes that run whole, so consolidation summarizes it once.
     expect(rows[0].type).toBe('message');
     expect(rows[0].text).toBe('m4');
     expect(rows.filter((e) => e.type === 'message').map((e) => e.text)).toEqual(['m4', 'm5']);
@@ -1800,8 +1727,6 @@ describe("listMessagesCounted unit: 'renderable'", () => {
       'm7',
       'm8',
     ]);
-    // Joined end to end, the two pages are still one gapless run — the paging
-    // cursor is unchanged from the event-counted case (`before: oldest id`).
     expectContiguous([...page2, ...page1], net, '#a');
     expect(page2[page2.length - 1].id).toBeLessThan(page1[0].id);
   });
@@ -1829,8 +1754,7 @@ describe("listMessagesCounted unit: 'renderable'", () => {
   });
 
   it('returns an all-noise buffer rather than an empty page', () => {
-    // No renderable row exists to spend the budget on. Returning [] here would
-    // read to a client as "start of history" and stop its pager dead.
+    // [] would read to a client as start of history and stop its pager.
     const net = netFor('rend-allnoise');
     for (let j = 0; j < 40; j += 1) event(net, '#a', 'join', `n${j}`);
     const rows = listMessagesCounted(net, '#a', 'renderable', { limit: 100 });
@@ -1843,10 +1767,8 @@ describe("listMessagesCounted unit: 'renderable'", () => {
   });
 
   it('bounds the scan (and so the payload) at maxScan', () => {
-    // The whole safety story: a netsplit can put tens of thousands of joins
-    // between two sentences. Past the cap the page ships fewer renderable rows
-    // than asked and the caller's hasMoreOlder stays true — the pathological
-    // buffer degrades to today's behavior instead of a 50 MB frame.
+    // Past the cap the page ships fewer renderable rows than asked, so a netsplit's
+    // join run cannot inflate the frame.
     const net = netFor('rend-cap');
     for (let j = 0; j < 300; j += 1) event(net, '#a', 'join', `n${j}`);
     chat(net, '#a', 'alice', 'the one message');
@@ -1854,13 +1776,11 @@ describe("listMessagesCounted unit: 'renderable'", () => {
     expect(rows).toHaveLength(100);
     expect(rows.filter((e) => e.type === 'message')).toHaveLength(1);
     expectContiguous(rows, net, '#a');
-    // Still contiguous with the tail, so the next page's cursor is valid.
+    // Contiguous with the tail, so the next page's cursor is valid.
     expect(rows[rows.length - 1].text).toBe('the one message');
   });
 
   it('spends the budget on standalone lines that consolidation deliberately excludes', () => {
-    // kick/mode/topic each render as their own line — counting only
-    // message/action/notice would under-fill a buffer whose traffic is those.
     const net = netFor('rend-standalone');
     for (const type of ['kick', 'mode', 'topic', 'kick', 'mode']) {
       event(net, '#a', type, 'alice');
@@ -1871,8 +1791,6 @@ describe("listMessagesCounted unit: 'renderable'", () => {
   });
 
   it('treats every type shared/consolidate folds — and only those — as free', () => {
-    // Drift guard: the server must fold on the EXACT set the clients fold on,
-    // or a page is sized in a unit nobody renders.
     const net = netFor('rend-types');
     for (const type of CONSOLIDATABLE_TYPES) event(net, '#a', type, 'alice');
     const noiseCount = CONSOLIDATABLE_TYPES.size;
@@ -1881,7 +1799,7 @@ describe("listMessagesCounted unit: 'renderable'", () => {
     const rows = listMessagesCounted(net, '#a', 'renderable', { limit: 1 });
     expect(rows).toHaveLength(1);
     expect(rows[0].text).toBe('the only renderable row');
-    // ...and asking for two pulls in the whole noise run behind it.
+    // Asking for two pulls in the whole noise run behind it.
     expect(listMessagesCounted(net, '#a', 'renderable', { limit: 2 })).toHaveLength(noiseCount + 1);
   });
 });
@@ -1893,8 +1811,7 @@ describe("listMessagesCounted unit: 'chat' (#666)", () => {
   }
 
   it("delegates to the plain pager at unit 'event'", () => {
-    // 'event' has no scan pass to do — every stored row counts — so it must be
-    // indistinguishable from listMessages, cursor semantics included.
+    // 'event' counts every stored row, so it must match listMessages, cursors included.
     const net = netFor('unit-event');
     for (let i = 1; i <= 6; i += 1) chat(net, '#a', 'alice', `m${i}`);
     expect(listMessagesCounted(net, '#a', 'event', { limit: 3 })).toEqual(
@@ -1903,9 +1820,8 @@ describe("listMessagesCounted unit: 'chat' (#666)", () => {
   });
 
   it('excludes mode rows from the budget where renderable would spend it', () => {
-    // The reason this unit exists: a reader on the `none` tier draws nothing for
-    // a mode row, so counting it hands them a page that renders short. An op
-    // handing out +v to a room is exactly the shape that produces this.
+    // A reader on the `none` tier draws nothing for a mode row, so counting it renders
+    // a short page.
     const net = netFor('unit-chat-mode');
     for (let i = 1; i <= 10; i += 1) {
       for (let j = 0; j < 5; j += 1) event(net, '#a', 'mode', `n${j}`);
@@ -1915,18 +1831,15 @@ describe("listMessagesCounted unit: 'chat' (#666)", () => {
     const renderable = listMessagesCounted(net, '#a', 'renderable', { limit: 6 });
     const chatUnit = listMessagesCounted(net, '#a', 'chat', { limit: 6 });
 
-    // 'renderable' counts modes as their own line, so six slots buy one message.
+    // 'renderable' counts each mode as its own line, so six slots buy one message.
     expect(renderable.filter((e) => e.type === 'message')).toHaveLength(1);
-    // 'chat' spends all six on messages.
     expect(chatUnit.filter((e) => e.type === 'message')).toHaveLength(6);
   });
 
   it('stops spending `renderable` budget on op churn that folds away (#673)', () => {
-    // The regression this guards: a netsplit rejoin on an auto-op channel is one
-    // ChanServ `+o` per join, and a folding client draws the whole run as ONE
-    // summary line. While those rows still counted, a `limit`-unit page could be
-    // satisfied entirely by rows that render as nothing — the short-page loop
-    // that `renderable` exists to prevent.
+    // A netsplit rejoin on an auto-op channel is one ChanServ `+o` per join, which a
+    // folding client draws as one summary line. Counted, the run fills a page that
+    // renders as nothing.
     const net = netFor('unit-renderable-modefold');
     for (let i = 1; i <= 10; i += 1) {
       for (let j = 0; j < 5; j += 1) {
@@ -1940,8 +1853,7 @@ describe("listMessagesCounted unit: 'chat' (#666)", () => {
   });
 
   it('still spends `renderable` budget on mode rows that stand alone', () => {
-    // Bans, channel flags, mixed messages and unstamped backlog never fold, so
-    // making them free would push the unit the other way and over-fetch.
+    // Bans, channel flags, mixed messages and unstamped backlog never fold.
     const net = netFor('unit-renderable-modestand');
     for (let i = 1; i <= 3; i += 1) {
       modeEvent(net, '#a', [{ mode: '+b', param: '*!*@host', kind: 'list' }]);
@@ -1953,15 +1865,12 @@ describe("listMessagesCounted unit: 'chat' (#666)", () => {
       chat(net, '#a', 'alice', `m${i}`);
     }
     const rows = listMessagesCounted(net, '#a', 'renderable', { limit: 4 });
-    // Four slots buy the three standalone mode rows plus one message, not four
-    // messages.
     expect(rows.filter((e) => e.type === 'message')).toHaveLength(1);
     expect(rows.filter((e) => e.type === 'mode')).toHaveLength(3);
   });
 
   it('still spends the budget on kicks, topics and invites', () => {
-    // The `none` tier hides churn, not events that carry information. If these
-    // were free the page would over-fetch on a buffer made mostly of them.
+    // The `none` tier hides churn, not events that carry information.
     const net = netFor('unit-chat-standalone');
     for (const type of ['kick', 'topic', 'invite', 'kick', 'topic']) {
       event(net, '#a', type, 'alice');
@@ -1971,8 +1880,7 @@ describe("listMessagesCounted unit: 'chat' (#666)", () => {
   });
 
   it('treats exactly NOISE_TYPES as free', () => {
-    // Drift guard, matching the renderable one above: the server must size the
-    // page in the same unit the client renders, or the whole exercise is moot.
+    // The server must size the page in the unit the client renders.
     const net = netFor('unit-chat-types');
     for (const type of NOISE_TYPES) event(net, '#a', type, 'alice');
     chat(net, '#a', 'alice', 'the only chat row');
@@ -1984,8 +1892,7 @@ describe("listMessagesCounted unit: 'chat' (#666)", () => {
   });
 
   it('returns an all-noise buffer rather than an empty page', () => {
-    // Same trap as the renderable case: [] reads to a client as "start of
-    // history" and stops its pager dead.
+    // [] would read to a client as start of history and stop its pager.
     const net = netFor('unit-chat-allnoise');
     for (let j = 0; j < 12; j += 1) event(net, '#a', 'mode', `n${j}`);
     expect(listMessagesCounted(net, '#a', 'chat', { limit: 50 })).toHaveLength(12);
@@ -2015,9 +1922,8 @@ describe("listMessagesCounted unit: 'chat' (#666)", () => {
 
 describe('listMessagesAround countBy', () => {
   it('sizes each side in renderable rows when asked', () => {
-    // A jump is a hydrate for any client that enters a buffer with a pending
-    // anchor (push tap, highlight, jump-to-first-unread), so an event-counted
-    // window lands them on the same near-blank screen (#10).
+    // A jump hydrates a buffer entered with a pending anchor, so an event-counted
+    // window can land on a near-blank screen (#10).
     const user = createUser('around-renderable');
     const net = createNetwork(user.id, {
       name: 'n',
@@ -2039,21 +1945,19 @@ describe('listMessagesAround countBy', () => {
       events: ReadonlyArray<{ type: string; text: string | null }>;
     }): unknown[] => s.events.filter((e) => e.type === 'message').map((e) => e.text);
 
-    // 11 rows a side is one message either way — the churn ate the window.
+    // 11 rows a side is one message either way: the churn ate the window.
     expect(texts(eventCounted)).toEqual(['m9', 'm10', 'm11']);
-    // 3 renderable a side is three messages either way, anchor in the middle.
     expect(texts(renderable)).toEqual(['m7', 'm8', 'm9', 'm10', 'm11', 'm12', 'm13']);
     expect(renderable.events.find((e) => e.id === anchorId)).toBeDefined();
-    // Still one contiguous run, so the paging cursors either side stay valid.
+    // One contiguous run, so the paging cursors either side stay valid.
     const rendIds = renderable.events.map((e) => e.id);
     expect(rendIds.at(-1)! - rendIds[0] + 1).toBe(rendIds.length);
   });
 });
 
 describe('hasMoreThan (#469 resume-gap probe)', () => {
-  // The connect snapshot decides append-vs-replace on this one boolean, so its
-  // boundary IS the protocol decision: one off-by-one silently flips a gap-fill
-  // into a wholesale replace and throws away the client's scrollback.
+  // The connect snapshot decides append-vs-replace on this boolean; an off-by-one
+  // turns a gap-fill into a wholesale replace.
   const setup = (name: string) => {
     const user = createUser(name);
     const net = createNetwork(user.id, {
@@ -2070,19 +1974,18 @@ describe('hasMoreThan (#469 resume-gap probe)', () => {
     const net = setup('hmt-boundary');
     const since = chat(net, '#b', 'a', 'cursor').id;
     const ids = Array.from({ length: 10 }, (_, i) => chat(net, '#b', 'a', `m${i}`).id);
-    expect(hasMoreThan(net, '#b', since, 10)).toBe(false); // exactly 10 after
-    expect(hasMoreThan(net, '#b', since, 9)).toBe(true); // 10 > 9
+    expect(hasMoreThan(net, '#b', since, 10)).toBe(false);
+    expect(hasMoreThan(net, '#b', since, 9)).toBe(true);
     chat(net, '#b', 'a', 'one more');
-    expect(hasMoreThan(net, '#b', since, 10)).toBe(true); // now 11
-    // Anchored on the CURSOR, not on the buffer's size.
-    expect(hasMoreThan(net, '#b', ids[4], 6)).toBe(false); // 6 rows after ids[4]
+    expect(hasMoreThan(net, '#b', since, 10)).toBe(true);
+    // Anchored on the cursor, not on the buffer's size.
+    expect(hasMoreThan(net, '#b', ids[4], 6)).toBe(false);
     expect(hasMoreThan(net, '#b', ids[4], 5)).toBe(true);
   });
 
   it('counts only THIS buffer, since message ids are a global sequence', () => {
-    // The reason the probe uses OFFSET rather than id arithmetic. Interleaving a
-    // second buffer inflates the id span without adding rows here, so any
-    // `afterId + count` shortcut would report the gap as overflowed.
+    // Interleaving a second buffer inflates the id span without adding rows here, so
+    // an `afterId + count` shortcut would report overflow.
     const net = setup('hmt-global-ids');
     const since = chat(net, '#quiet', 'a', 'cursor').id;
     for (let i = 0; i < 50; i++) chat(net, '#loud', 'a', `noise${i}`);
@@ -2096,16 +1999,13 @@ describe('hasMoreThan (#469 resume-gap probe)', () => {
   it('handles an empty gap, an unknown buffer, and a cursor past the tail', () => {
     const net = setup('hmt-edges');
     const tail = chat(net, '#e', 'a', 'only').id;
-    expect(hasMoreThan(net, '#e', tail, 0)).toBe(false); // nothing after the tail
-    expect(hasMoreThan(net, '#e', 0, 0)).toBe(true); // one row from the start
-    expect(hasMoreThan(net, '#e', tail + 1000, 0)).toBe(false); // cursor past the end
-    expect(hasMoreThan(net, '#nope', 0, 0)).toBe(false); // no such buffer
+    expect(hasMoreThan(net, '#e', tail, 0)).toBe(false);
+    expect(hasMoreThan(net, '#e', 0, 0)).toBe(true);
+    expect(hasMoreThan(net, '#e', tail + 1000, 0)).toBe(false);
+    expect(hasMoreThan(net, '#nope', 0, 0)).toBe(false);
   });
 
   it('agrees with the read-then-measure test it replaced', () => {
-    // The probe exists to avoid READING the gap, so pin it against the thing it
-    // replaced: "the capped read filled up AND another row exists past its last".
-    // Any divergence here is a behaviour change wearing a performance label.
     const net = setup('hmt-oracle');
     const since = chat(net, '#o', 'a', 'cursor').id;
     const CAP = 8;

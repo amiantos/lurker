@@ -2,8 +2,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// A `> …` line in a message (#1119) through the real MessageList: drawn as a
-// block quote with the mark gone, the answer under it plain.
+// A `> …` line in a message is drawn as a block quote (#1119).
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
@@ -74,8 +73,7 @@ describe('MessageList — block quotes', () => {
     expect(row.find('.body').text().replace(quote.text(), '').trim()).toBe('noon');
   });
 
-  // On a network without draft/multiline the quote and the answer are two
-  // messages, and only the first is a quote.
+  // Without draft/multiline the quote and the answer arrive as two messages.
   it('quotes a line of its own, and leaves the next line alone', () => {
     const q = line('bob', '> <alice> hi');
     const a = line('bob', 'hi yourself');
@@ -84,8 +82,8 @@ describe('MessageList — block quotes', () => {
     expect(rowOf(w, a.id).find('.msg-quote').exists()).toBe(false);
   });
 
-  // Only a message quotes: a notice is a service's text (`> help` is HelpServ's
-  // own mark), an action is prose with the author in front.
+  // A notice is a service's text (`> help` is HelpServ's own mark); an action
+  // is prose with the author in front.
   it('does not quote greentext, an action, or a notice', () => {
     const green = line('bob', '>implying');
     const act = line('bob', '> waves\n> again', { type: 'action' });

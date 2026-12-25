@@ -45,7 +45,6 @@ const serviceAccount = (over: Record<string, unknown> = {}): string =>
 
 describe('apnsCredentials', () => {
   it('is null when nothing is set — a self-hosted server holds no Apple key', () => {
-    // Unset is normal operation, not an error. Web Push still works.
     expect(apnsCredentials()).toBeNull();
   });
 
@@ -61,8 +60,7 @@ describe('apnsCredentials', () => {
   });
 
   it('reads a base64-encoded PEM', () => {
-    // The form an env var can actually carry: `docker run -e` will not preserve
-    // a multi-line PEM.
+    // `docker run -e` does not preserve a multi-line PEM.
     setApns({ LURKER_APNS_KEY: Buffer.from(P8_PEM).toString('base64') });
     expect(apnsCredentials()?.keyPem).toBe(P8_PEM.trim());
   });
@@ -84,8 +82,6 @@ describe('apnsCredentials', () => {
   });
 
   it('names the missing piece when only partly configured', () => {
-    // Partially set is a mistake, not a choice. Silently disabling push for
-    // every iOS device would be the wrong read of it.
     setApns();
     delete process.env.LURKER_APNS_TEAM_ID;
     delete process.env.LURKER_APNS_BUNDLE_ID;
@@ -94,8 +90,6 @@ describe('apnsCredentials', () => {
   });
 
   it('rejects a key that is neither a PEM nor base64 of one', () => {
-    // Fails loud at boot rather than as a mystery 403 on the first push six
-    // hours later.
     setApns({ LURKER_APNS_KEY: 'not-a-key' });
     expect(() => apnsCredentials()).toThrow(/LURKER_APNS_KEY/);
   });
@@ -129,9 +123,7 @@ describe('fcmCredentials', () => {
   });
 
   it('unescapes the literal \\n Google ships in private_key', () => {
-    // Google's JSON carries the PEM with escaped newlines, and anything that has
-    // round-tripped through an env var or YAML may too. Hand that to crypto
-    // as-is and it rejects the key as malformed.
+    // crypto rejects a PEM with escaped newlines as malformed.
     process.env.LURKER_FCM_SERVICE_ACCOUNT = serviceAccount();
     resetCredentialCache();
     const pem = fcmCredentials()!.privateKeyPem;

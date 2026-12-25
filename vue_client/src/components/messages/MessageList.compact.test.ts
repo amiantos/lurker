@@ -2,9 +2,6 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Compact layout: a message that opens an author run carries its time on the
-// head line beside the nick, always; continuation rows carry none.
-
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
@@ -47,8 +44,8 @@ function mountCompact(opts: { keepSettings?: boolean } = {}) {
   networks.networks = [{ id: 1, name: 'testnet' }] as never;
   networks.states = { 1: { nick: 'me', state: 'connected', peerPresence: {} } } as never;
   const b = useBuffersStore().ensure(1, '#chan', 9);
-  // dave is a local op; the relayed `dave` below is someone else entirely.
-  // bot holds op too, which its notice mark must not wear.
+  // dave is a local op, distinct from the relayed `dave` below. bot holds op,
+  // which its notice mark must not show.
   b.members = [
     { nick: 'dave', modes: ['o'], away: false },
     { nick: 'bot', modes: ['o'], away: false },
@@ -69,11 +66,11 @@ function mountCompact(opts: { keepSettings?: boolean } = {}) {
     { ...message(11, 'bot', 5, 30), type: 'notice' },
     { ...message(12, 'bot', 5, 40), type: 'action' },
     { ...message(13, 'bot', 5, 50), type: 'action' },
-    // A notice the user sent under a nick they no longer hold (me is `me`).
+    // A self notice under a nick other than the current one (`me`).
     { ...message(14, 'oldme', 6), type: 'notice', self: true },
-    // The server's own notice: its "nick" is a hostname, nobody to look up.
+    // A server notice: its "nick" is a hostname.
     { ...message(15, 'irc.example.net', 6, 10), type: 'notice' },
-    // The server buffer's own text (numerics, MOTD): no nick at all.
+    // The server buffer's own text (numerics, MOTD) has no nick.
     { ...message(16, '', 7), type: 'motd' },
     { ...message(17, '', 7, 10), type: 'motd' },
     { ...message(18, '', 7, 20), type: 'error' },
@@ -96,8 +93,6 @@ function row(id: number) {
   };
 }
 
-// An event row (a join) in the compact layout: the time trails the text
-// inside the body; the right-edge time track carries nothing readable.
 function eventRow(id: number) {
   const el = wrapper!.find(`[data-msg-id="${id}"]`).element;
   return {
@@ -129,12 +124,11 @@ describe('MessageList — compact head timestamp', () => {
     mountCompact();
     const join = eventRow(5);
     expect(join.trailing).toBeTruthy();
-    // The track is still in the DOM (the standard layout reads it) but blank
-    // of meaning here: compact hides it.
+    // The right-edge track stays in the DOM for the standard layout; compact hides it.
     expect(join.leading).toBe(join.trailing);
   });
 
-  // The fixture is dated 2026-10-05, which is never today: the date leads.
+  // The fixture's date, 2026-10-05, is never today, so the date leads.
   it('puts the date before the time on a line from another day, in the set format', () => {
     mountCompact();
     expect(row(1).headTime).toMatch(/^2026-10-05 \d\d:\d\d$/);
@@ -148,22 +142,19 @@ describe('MessageList — compact head timestamp', () => {
     expect(row(1).headTime).toMatch(/^\d\d:\d\d$/);
   });
 
-  // A relayed line names where the speaker is from beside the name, as the
-  // iOS app does — not in the body, where it reads as part of what was said.
   it('puts a relayed line’s source in the head, next to the nick', () => {
     mountCompact();
     const el = wrapper!.find('[data-msg-id="6"]').element;
     const source = el.querySelector(':scope > .head .relay-source');
     expect(source?.textContent).toBe('github');
     expect(source?.getAttribute('title')).toBe('Relayed via bridge');
-    // It can be squeezed to four characters and no further.
     expect((source as HTMLElement).style.minWidth).toBe('4ch');
     expect(el.querySelector(':scope > .body .relay-via')).toBeNull();
     // No mode glyph on the visitor, though a local dave holds op.
     expect(el.querySelector(':scope > .head .mode-glyph')).toBeNull();
   });
 
-  // A fixed 4ch floor padded `Web` out to four, a gap ahead of the time.
+  // A fixed 4ch floor would pad `Web`, leaving a gap ahead of the time.
   it('never holds a short source wider than it is', () => {
     mountCompact();
     const source = wrapper!
@@ -175,7 +166,6 @@ describe('MessageList — compact head timestamp', () => {
 
   it('never folds a local nick into a bridged one’s run, or the reverse', () => {
     mountCompact();
-    // The local dave gets a head of his own, with his glyph and no source.
     const local = wrapper!.find('[data-msg-id="7"]').element;
     expect(local.querySelector(':scope > .head')).not.toBeNull();
     expect(local.querySelector(':scope > .head .relay-source')).toBeNull();
@@ -189,9 +179,7 @@ describe('MessageList — compact head timestamp', () => {
   });
 });
 
-// Notices in the compact layout (#1180): a head of their own, `-nick-` and the
-// time, and a bot's consecutive notices under one head — never shared with
-// its messages, as the apps group them.
+// #1180
 describe('MessageList — compact notice runs', () => {
   beforeEach(() => setActivePinia(createPinia()));
   afterEach(() => {
@@ -209,11 +197,9 @@ describe('MessageList — compact notice runs', () => {
     expect(h!.querySelector('.prefix')?.textContent).toBe('-bot-');
     expect(h!.querySelector('.time')?.textContent).toMatch(/\d\d:\d\d$/);
     expect(h!.querySelector('.mode-glyph')).toBeNull();
-    // Plain text, as the standard layout prints the mark: no nick widget to
-    // resolve a display name or open a menu.
+    // Plain text: no nick widget to resolve a display name or open a menu.
     expect(h!.querySelector('.nick-ref')).toBeNull();
     expect(line(8).querySelector(':scope > .body')?.textContent).toBe('line 8');
-    // Nothing of the standard layout's line-level prefix remains.
     expect(line(8).querySelector(':scope > .prefix')).toBeNull();
     expect(line(8).querySelector('.time.trailing')).toBeNull();
   });
@@ -227,7 +213,6 @@ describe('MessageList — compact notice runs', () => {
 
   it('starts a new run when the bot speaks, and again when it notices', () => {
     mountCompact();
-    // The message head wears the op glyph the notice mark did not.
     const spoke = head(10);
     expect(spoke).not.toBeNull();
     expect(spoke!.querySelector('.prefix')?.textContent).toBe('@bot');
@@ -250,7 +235,7 @@ describe('MessageList — compact notice runs', () => {
       'look.message.avatars': true,
       'look.avatars.set': 'ealain',
     } as never;
-    // Every bundled tile set, as if its manifest had loaded (no fetch here).
+    // Manifests set as if loaded: nothing fetches here.
     useAvatarSetsStore().builtinManifests = {
       '/avatars/ealain': { count: 32, ext: 'webp' },
       '/avatars/plain-light': { count: 1, ext: 'webp' },
@@ -261,23 +246,21 @@ describe('MessageList — compact notice runs', () => {
     expect(head(15)!.querySelector('.nick-ref')).toBeNull();
     const tile = line(15).querySelector(':scope > .avatar') as HTMLElement;
     expect(tile.classList.contains('mark-notice')).toBe(true);
-    // Never the list's own `.notice` (its dividers' class): a child's root wears the
-    // parent's scoped rules, and that one centres, pads and re-homes the tile.
+    // Not the list's own `.notice` (its dividers' class): a child's root takes
+    // the parent's scoped rules, which would centre, pad and re-home the tile.
     expect(tile.classList.contains('notice')).toBe(false);
     expect(tile.classList.contains('interactive')).toBe(false);
     expect(tile.querySelector('svg.mark')).not.toBeNull();
     expect(tile.querySelector('img')).toBeNull();
     expect(tile.style.background).not.toBe('');
-    // Only the run's first row: the folded notice reserves the gutter, no tile.
+    // The folded notice reserves the gutter but draws no tile.
     expect(line(9).querySelector(':scope > .avatar')).toBeNull();
-    // A message head in the same list draws its face from the set.
     const face = line(10).querySelector(':scope > .avatar') as HTMLElement;
     expect(face.classList.contains('mark-notice')).toBe(false);
     expect(face.querySelector('img')).not.toBeNull();
   });
 
-  // The server buffer's own text (#1180): the network's name over a run of
-  // it, as the apps caption it; an error stays a `!!` line of its own.
+  // #1180; an error stays a `!!` line of its own.
   it('folds the server’s own text under one head captioned with the network', () => {
     mountCompact();
     const h = head(16)!;
@@ -314,17 +297,16 @@ describe('MessageList — compact notice runs', () => {
     expect(tile.style.background).toContain(caption.style.color);
     expect(tile.getAttribute('aria-label')).toBe('testnet');
     expect(line(18).querySelector(':scope > .avatar')).toBeNull();
-    // A self notice under an old nick: the tile agrees with the mark beside
-    // it (the row's stored flag, not a guess from the current nick).
+    // A self notice under an old nick: the tile follows the row's stored flag,
+    // not the current nick.
     const mine = line(14).querySelector(':scope > .avatar') as HTMLElement;
     expect(mine.style.background).toContain(
       useSettingsStore().effective('look.nick.self_color') as string,
     );
   });
 
-  // A placeholder tile is not a person: a tap on it reaches the row, where a
-  // phone opens the message menu from any part of it. The author's tile
-  // keeps the tap for the nick menu.
+  // A tap on a placeholder tile reaches the row, where a phone opens the
+  // message menu. An author's tile keeps the tap for the nick menu.
   it('lets a tap on a placeholder tile fall through to the row', () => {
     useSettingsStore().values = {
       'look.message.layout': 'modern',
@@ -371,7 +353,7 @@ describe('MessageList — compact notice runs', () => {
       expect(line(id).classList.contains('cont-author')).toBe(false);
       expect(line(id).querySelector(':scope > .prefix')?.textContent).toBe('-bot-');
     }
-    // The toggle still groups plain messages there.
+    // collapse_authors still groups plain messages.
     expect(line(2).classList.contains('cont-author')).toBe(true);
   });
 });

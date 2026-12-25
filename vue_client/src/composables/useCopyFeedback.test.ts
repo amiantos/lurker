@@ -29,8 +29,7 @@ describe('useCopyFeedback', () => {
     expect(c.isCopied()).toBe(false);
   });
 
-  // The reason `key` exists: one instance serves a whole grid, and only the tile that
-  // was actually copied may tick.
+  // One instance serves a whole grid of tiles.
   it('confirms only the key that was copied', async () => {
     const c = useCopyFeedback();
     await c.copy('https://x.test/7.webp', 7);
@@ -49,8 +48,7 @@ describe('useCopyFeedback', () => {
     expect(c.isCopied(2)).toBe(true);
   });
 
-  // The image viewer resets on navigation: arrowing to the next photo while the tick
-  // is still up would leave a green check sitting over a link the user has NOT copied.
+  // The image viewer resets on navigation, so the tick never sits over an uncopied link.
   it('can drop the confirmation early', async () => {
     const c = useCopyFeedback();
     await c.copy('a');
@@ -59,14 +57,13 @@ describe('useCopyFeedback', () => {
     c.reset();
     expect(c.copied.value).toBe(false);
 
-    // The pending timer must not resurrect anything — or fire on a stale key later.
+    // The pending timer must not resurrect the confirmation.
     vi.advanceTimersByTime(5000);
     expect(c.copied.value).toBe(false);
   });
 
   // The Clipboard API rejects without a user gesture and is absent outside secure
-  // contexts entirely (LAN dev mode serves plain HTTP). A failed convenience must not
-  // claim success, and must not throw at the call site either.
+  // contexts (LAN dev mode serves plain HTTP).
   it('reports failure without throwing, and shows no confirmation', async () => {
     writeText.mockRejectedValue(new Error('not allowed'));
     const c = useCopyFeedback();

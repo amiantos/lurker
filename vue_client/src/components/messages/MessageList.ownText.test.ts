@@ -2,9 +2,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The body of a message we sent carries `own` (#1268), the hook the
-// own-message colour reads. Text only: someone else's line, and our own
-// action (whose body starts with our nick), are left alone.
+// The body of a sent message carries `own` (#1268), the hook the own-message
+// colour reads. An own action, whose body starts with the nick, is left alone.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';

@@ -1,16 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Integration test for the schema-18 satellite rebuild: a DB shaped like a
-// real v17 install (messages already buffer_id-keyed, view-state satellites
-// still name-keyed) is built RAW before db/index.ts is imported; importing it
-// runs the rebuild against that data. app_meta pins schema_version=17 and the
-// v17 done-flag so no earlier block interferes.
-//
-// The interesting inputs are the ones the rebuild's merge policies exist for:
-// case-twin rows (the old binary PKs let '#Chan' and '#chan' coexist),
-// sentinel read pointers (:system: with NULL network, :server:<id>), and a
-// row whose target resolves to nothing.
+// A v17-shaped DB is built raw before db/index.ts is imported; the import runs
+// the schema-18 rebuild against it. app_meta pins schema_version=17 and the
+// v17 done-flag so no earlier migration block runs.
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'fs';
@@ -223,8 +216,6 @@ describe('schema 18 — satellite rebuild', () => {
   it('merges read-pointer case twins: furthest pointer, winning boundary KEEPS ITS OWN timestamp', async () => {
     const { getReadState, getClearedState } = await import('./bufferReads.js');
     expect(getReadState(1, 10, '#CHAN')).toBe(90);
-    // Boundary 40 wins (further than 25), and its cleared_at rides with it —
-    // NOT the other twin's later 2026-03-01 timestamp.
     expect(getClearedState(1, 10, '#chan')).toEqual({
       clearedBeforeId: 40,
       clearedAt: '2026-01-01T00:00:00Z',
@@ -271,8 +262,6 @@ describe('schema 18 — satellite rebuild', () => {
 
   it('merges pin twins keeping the earliest slot, then re-densifies positions', async () => {
     const { listPinnedForUserNetwork } = await import('./pinnedBuffers.js');
-    // '#chan' (pos 0) and '#Chan' (pos 2) merge into position 0; 'bob' slides
-    // from 1 into the dense order after renumbering.
     expect(listPinnedForUserNetwork(1, 10)).toEqual(['#Chan', 'bob']);
     const rows = db
       .prepare(`SELECT position FROM pinned_buffers WHERE user_id = 1 ORDER BY position`)
@@ -302,10 +291,6 @@ describe('schema 18 — satellite rebuild', () => {
 
   it('coalesces a foreign-numbered :server: stray onto the canonical sentinel', async () => {
     const { listForUser } = await import('./drafts.js');
-    // The ':server:99' draft (a legacy-import artifact) attaches to this
-    // network's real console — the same coalescing the v17 messages backfill
-    // and the live insert path apply — rather than dropping or minting a
-    // hidden ':' row.
     expect(listForUser(1).find((d) => d.target === ':server:10')).toMatchObject({
       body: 'console draft',
     });

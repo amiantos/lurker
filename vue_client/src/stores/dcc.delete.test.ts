@@ -40,8 +40,8 @@ describe('hasFile', () => {
     expect(hasFile(row('cancelled', at))).toBe(true);
   });
 
-  // Deleted, never written, or taken over by a newer transfer (a resume): the
-  // server cleared the path, so there is nothing for this row to offer.
+  // The server clears the path on delete, when nothing was written, or when a resume
+  // takes the file over.
   it('is false in flight, or once the row no longer owns a file', () => {
     expect(hasFile(row('receiving', at))).toBe(false);
     expect(hasFile(row('stalled', at))).toBe(false);

@@ -2,8 +2,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Message search is Cmd/Ctrl + Shift + F (#1310). Plain Cmd/Ctrl + F is the
-// browser's find-in-page and must reach it untouched.
+// Message search shortcut (#1310).
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { defineComponent, h } from 'vue';
@@ -71,8 +70,7 @@ describe('useKeyboardShortcuts — message search', () => {
   });
 });
 
-// "Hide muted channels" (#1034): Alt+arrow walks past a row the sidebar is
-// not showing, so stepping never pops a hidden channel into the list.
+// "Hide muted channels" (#1034): Alt+arrow skips rows the sidebar is not showing.
 describe('useKeyboardShortcuts — rows the sidebar is not listing', () => {
   let activated: string[] = [];
 

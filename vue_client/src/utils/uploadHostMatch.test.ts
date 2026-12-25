@@ -48,9 +48,7 @@ describe('isImageUrl', () => {
   });
 });
 
-// #563. The viewer shows four kinds now, and this is the one rule that decides which —
-// a link clicked in a message and a tile clicked in the uploads grid both come here, so
-// they cannot disagree about what a URL is.
+// The one rule behind both message links and uploads-grid tiles (#563).
 describe('mediaKindForUrl', () => {
   it.each([
     ['https://x.test/a.png', 'image'],
@@ -61,18 +59,16 @@ describe('mediaKindForUrl', () => {
     ['https://x.test/a.mp3', 'audio'],
     ['https://x.test/a.m4a', 'audio'],
     ['https://x.test/a.txt', 'text'],
-    // VIDEO, deliberately, even though the ones we serve are audio-only voice memos:
-    // 3gp can carry a picture, and <video> on audio-only content still plays where
-    // <audio> on a real clip would silently drop the video. See uploadHostMatch.ts.
+    // 3gp can carry a picture: <video> still plays an audio-only one, while
+    // <audio> would drop the picture of a real clip.
     ['https://x.test/a.3gp', 'video'],
     ['https://x.test/a.3g2', 'video'],
   ] as const)('classifies %s as %s', (url, kind) => {
     expect(mediaKindForUrl(url)).toBe(kind);
   });
 
-  // Deliberately WIDER than what the uploader accepts. The viewer renders links; it is
-  // not a gate on uploads. These were once refused as uploads (#553) and played as
-  // links all the same; the table must not narrow to whatever the uploader takes.
+  // Wider than what the uploader accepts (#553): the viewer renders links, it
+  // does not gate uploads.
   it.each([
     ['https://x.test/a.webm', 'video'],
     ['https://x.test/a.mkv', 'video'],
@@ -89,8 +85,6 @@ describe('mediaKindForUrl', () => {
     expect(mediaKindForUrl('https://x.test/CLIP.MP4?v=2')).toBe('video');
   });
 
-  // Anything we can't name stays an ordinary link that opens in a new tab — the
-  // behaviour every URL had before the viewer existed.
   it.each([
     'https://x.test/page.html',
     'https://x.test/archive.zip',
@@ -100,13 +94,9 @@ describe('mediaKindForUrl', () => {
     expect(mediaKindForUrl(url)).toBeNull();
   });
 
-  // ⚠ Regression guard, NOT an oversight. The uploader mints `.md` and `.json`
-  // (#788) and it is tempting to list them here so our own upload opens in-app —
-  // but this table judges arbitrary chat links, and those extensions are
-  // overwhelmingly PAGE urls. Listing them swallows the click on a GitHub blob and
-  // lands the user on "could not read this file" instead of GitHub, and makes
-  // previewUrls count the same link as media so it loses its preview card. See the
-  // note in uploadHostMatch.ts before changing this.
+  // The uploader mints `.md` and `.json` (#788), but in chat links those are
+  // mostly page URLs: listing them swallows the click on a GitHub blob and
+  // makes previewUrls count the link as media, losing its preview card.
   it.each([
     'https://github.com/o/r/blob/main/README.md',
     'https://x.test/docs/guide.markdown',

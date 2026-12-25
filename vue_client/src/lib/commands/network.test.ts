@@ -107,7 +107,7 @@ describe('parseNetworkCommand', () => {
     });
 
     it('still accepts a dash-leading value that is not a known flag', () => {
-      // odd-but-valid value, and irssi's bare `-` sentinel to clear a field
+      // A bare `-` is irssi's sentinel to clear a field.
       expect(parseNetworkCommand('add -host h -nick n -password -weird Net')).toMatchObject({
         kind: 'add',
         input: { server_password: '-weird' },
@@ -212,8 +212,7 @@ describe('parseNetworkCommand', () => {
       ).toBeUndefined();
     });
 
-    // Minting has to happen before the first dial, so it rides on creation
-    // only; replacing one later is a different command.
+    // Minting has to precede the first dial, so -cert is create-only.
     it('is refused on modify, and says what to use instead', () => {
       const cmd = parseNetworkCommand('modify Libera -cert');
       expect(cmd).toMatchObject({ kind: 'error' });
@@ -242,7 +241,7 @@ describe('parseNetworkCommand', () => {
     });
 
     it('rejects an action it does not have', () => {
-      // Importing a PEM is form-only on purpose — a composer keeps history.
+      // PEM import is form-only: a composer keeps history.
       expect(parseNetworkCommand('cert Libera import')).toMatchObject({ kind: 'error' });
       expect(parseNetworkCommand('cert Libera new extra')).toMatchObject({ kind: 'error' });
     });
@@ -280,9 +279,6 @@ describe('parseNetworkCommand', () => {
 
   describe('-proxy / -noproxy (#303)', () => {
     it('splits a URL into the stored columns and enables the proxy', () => {
-      // A URL is how a proxy is written everywhere else (ALL_PROXY, curl -x),
-      // so that is what the flag takes — the columns are parts because the
-      // server never hands the password back.
       const cmd = parseNetworkCommand('modify Libera -proxy socks5://127.0.0.1:9050');
       expect(cmd).toMatchObject({
         kind: 'modify',
@@ -302,8 +298,7 @@ describe('parseNetworkCommand', () => {
     });
 
     it('-noproxy turns it off AND clears it, port included', () => {
-      // So "stop going through a proxy" does not leave credentials — or a
-      // stale port that would reappear as a default — behind.
+      // A stale port would reappear as a default.
       expect(parseNetworkCommand('modify Libera -noproxy')).toMatchObject({
         input: {
           proxy_enabled: false,
@@ -317,8 +312,6 @@ describe('parseNetworkCommand', () => {
     });
 
     it('rejects a URL the dialer could not use', () => {
-      // The client says what is wrong before sending anything; the server
-      // checks again because it cannot trust that this happened.
       expect(parseNetworkCommand('modify Libera -proxy socks4://10.0.0.5')).toMatchObject({
         kind: 'error',
       });

@@ -1,9 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Metadata set on somebody else (#1449) over real sockets: `set-nick-metadata`
-// from one session reaches every session of the user as the nick's whole
-// record, a refused value reaches nobody, and the next snapshot carries it.
+// Metadata set on another nick (#1449), over real sockets.
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import http from 'http';
@@ -55,7 +53,6 @@ afterAll(() => {
   testDb.cleanup();
 });
 
-// A session, open once its snapshot is in. `frames` is everything it was sent.
 async function session(forUser: number): Promise<{ ws: WebSocket; frames: Frame[] }> {
   const { token } = createSession(forUser);
   const ws = new WebSocket(url, { headers: { Authorization: `Bearer ${token}` } });
@@ -123,8 +120,8 @@ describe('set-nick-metadata', () => {
       }
       expect(updates(stranger.frames)).toEqual([]);
 
-      // Refused: a hex is not a slot, an avatar is only ever hidden, and a
-      // missing value is not a statement. No frame, nothing saved.
+      // Refused: a hex is not a palette slot, an avatar can only be hidden, and
+      // a missing value is not a statement.
       for (const bad of [
         { key: 'color', value: '#ff0000' },
         { key: 'avatar', value: 'https://example.org/a.png' },

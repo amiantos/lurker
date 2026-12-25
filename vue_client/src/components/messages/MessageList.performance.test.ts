@@ -77,8 +77,8 @@ describe('MessageList — incremental text parsing', () => {
     await nextTick();
     const original = segments(400);
     split.mockClear();
-    // With no layout the view never fills, so the list has asked for an older
-    // page, and the ring holds still while one is on its way.
+    // With no layout the view never fills, so the list requests an older page,
+    // and the ring does not evict while one is loading.
     for (let id = 501; id <= 503; id++) {
       useBuffersStore().setLoadingHistory(1, '#chan', false);
       useBuffersStore().pushMessage(line(id));
@@ -300,8 +300,8 @@ describe('MessageList — incremental text parsing', () => {
     expect(cached).toEqual(expected);
     expect(split).toHaveBeenCalledTimes(1);
 
-    // First restore within MessageBody, then take MessageList's bare-renderer
-    // branch. Neither path should need to reconstruct the original segments.
+    // Restores within MessageBody first, then through MessageList's bare-renderer
+    // branch; neither may rebuild the segments.
     settings.values['chat.inline_media.enabled'] = false;
     await nextTick();
     expect(row.find('img.inline-image').exists()).toBe(false);

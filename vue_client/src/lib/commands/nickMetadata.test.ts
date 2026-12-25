@@ -28,7 +28,7 @@ describe('/nickmeta', () => {
     expect(parse('bob name')).toEqual({ error: NICKMETA_USAGE });
   });
 
-  // The server refuses these without a frame, so the command has to say it.
+  // The server refuses these without a frame.
   it('says why a name the server would refuse is refused', () => {
     expect(parse(`bob name ${'x'.repeat(64)}`)).toMatchObject({ op: 'set' });
     expect(parse(`bob name ${'x'.repeat(65)}`)).toHaveProperty('error');

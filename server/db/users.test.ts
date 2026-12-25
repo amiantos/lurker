@@ -37,8 +37,7 @@ describe('createUser / findUser', () => {
   });
 
   it('uniqueness is CASE-INSENSITIVE at the schema level too', () => {
-    // The DB index is the backstop for any path that forgets to call
-    // usernameTaken — 'Casey' and 'casey' must not be two accounts.
+    // The index is the backstop for a path that skips usernameTaken.
     users.createUser('casey');
     expect(() => users.createUser('CASEY')).toThrow(/UNIQUE constraint failed/);
   });
@@ -68,8 +67,7 @@ describe('usernameTaken', () => {
 
 describe('listGrandfatheredUsernames', () => {
   it('names a legacy username with a space', async () => {
-    // Inserted straight past the route validation, which is exactly how such a
-    // row got there: it was legal when it was created.
+    // Inserted directly: route validation rejects a username with a space.
     const db = (await import('./index.js')).default;
     db.prepare('INSERT INTO users (username, role) VALUES (?, ?)').run('legacy name', 'user');
     const flagged = users.listGrandfatheredUsernames();

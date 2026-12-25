@@ -1,12 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// draft/metadata-2 through the bouncer (#607). A bouncer is a mirror of the
-// account: a client that subscribes to a key gets the network's lines for it,
-// on the people it can see, and only those; its own GET/LIST replies come back
-// to it alone; a client without the cap gets none of it. Against a real
-// IrcConnection on the fake ircd (which speaks metadata the way ergo does),
-// with the real bouncer in front.
+// draft/metadata-2 through the bouncer (#607): a real IrcConnection on the
+// fake ircd (which speaks metadata the way ergo does), the real bouncer in front.
 
 import { describe, it, expect, beforeAll, afterAll, afterEach, beforeEach } from 'vitest';
 import { setupTestDb } from '../../test-utils/testApp.js';
@@ -93,7 +89,6 @@ async function seedAccount(): Promise<Account> {
   return { userId: user.id, username: user.username, name, nick, networkId: network.id, conn };
 }
 
-/** Attach over SASL, asking for `caps` beside it. */
 async function attach(acct: Account, caps: string[] = []): Promise<Client> {
   const c = await harness.connect();
   cleanups.push(() => c.close());
@@ -116,9 +111,8 @@ async function attach(acct: Account, caps: string[] = []): Promise<Client> {
 const commandOf = (line: string) => harnessMod.commandOf(line);
 
 let probeSeq = 0;
-// A round trip after the line under test: once the probe's 366 lands, anything
-// the network wrote earlier has reached this client. A fresh name each time
-// (waitFor matches past lines too).
+// Once the probe's 366 lands, anything the network wrote earlier has reached
+// this client. A fresh name each time: waitFor matches past lines too.
 async function roundTrip(c: Client): Promise<void> {
   const probe = `#probe${++probeSeq}`;
   c.send(`NAMES ${probe}`);
@@ -152,8 +146,7 @@ describe('bouncer metadata', () => {
     expect(await client.waitForCommand('771')).toContain(`771 ${acct.nick} display-name`);
     client.send('METADATA * SUB Bad%Key');
     expect(await client.waitForCommand('FAIL')).toContain('FAIL METADATA KEY_INVALID bad%key');
-    // None of that went upstream as a SUB of its own beyond the keys Lurker
-    // doesn't hold (none here: both are Lurker's).
+    // Both keys are Lurker's, so the only upstream SUB is Lurker's own.
     const me = ircd.client(acct.nick)!;
     expect(me.sent.filter((l) => l.startsWith('METADATA * SUB'))).toHaveLength(1);
   });
@@ -180,7 +173,7 @@ describe('bouncer metadata', () => {
     expect(unsubscribed.lines.filter((l) => commandOf(l) === '761')).toEqual([]);
     expect(noCap.lines.filter((l) => commandOf(l) === '761')).toEqual([]);
 
-    // A nick it shares no channel with: not its.
+    // A nick it shares no channel with.
     const stranger = await rawClient(ircd.port, `far${seq}`);
     cleanups.push(() => stranger.socket.destroy());
     const before = subscribed.lines.filter((l) => commandOf(l) === '761').length;
@@ -232,15 +225,13 @@ describe('bouncer metadata', () => {
     await until(() => me.sent.some((l) => l === 'METADATA * SUB bot'), 5000, 'bot SUB upstream');
     ircd.setMetadata(`kp${seq}`, 'bot', 'yes');
     expect(await client.waitFor((l) => l.includes(' bot '))).toContain(`761 * kp${seq} bot * :yes`);
-    // Kept beside Lurker's own keys, so a later SUB can be answered from
-    // state; the web client's view never carries it (ircMetadata.test.ts).
+    // Kept beside Lurker's own keys, so a later SUB can be answered from state.
     expect(acct.conn.userMetadataRecord(`kp${seq}`)).toEqual({
       'display-name': 'Known Peer',
       bot: 'yes',
     });
 
-    // A second client attaching later: the join burst carries nothing until it
-    // subscribes, then its SUB replays.
+    // The join burst carries nothing until the client subscribes; then its SUB replays.
     const late = await attach(acct, ['draft/metadata-2']);
     await roundTrip(late);
     expect(late.lines.filter((l) => commandOf(l) === '761')).toEqual([]);
@@ -276,7 +267,6 @@ describe('bouncer metadata, the harder cases', () => {
     const inBatch = a.lines.filter((l) => l.startsWith(`@batch=${ref}`));
     expect(inBatch).toHaveLength(1);
     expect(inBatch[0]).toContain(`761 ${acct.nick} sp${seq} display-name * :Synced Peer`);
-    // Nothing went up: the answer came from state.
     expect(me.sent.filter((l) => l.includes('SYNC'))).toHaveLength(upstreamBefore);
   });
 
@@ -317,7 +307,7 @@ describe('bouncer metadata, the harder cases', () => {
     acct.conn.raw('METADATA * SET display-name :Web Me');
     const got = await a.waitFor((l) => l.includes('Web Me'), 5000);
     expect(got).toContain(`761 * ${acct.nick} display-name * :Web Me`);
-    // Once, not twice (the raw relay gave it to nobody: the user asked).
+    // Once, not twice: the raw relay gave it to nobody.
     await roundTrip(a);
     expect(a.lines.filter((l) => l.includes('Web Me'))).toHaveLength(1);
   });

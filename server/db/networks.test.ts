@@ -6,9 +6,8 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
-// Point the DB layer at a throwaway file before importing anything that
-// touches it. db/index.js reads DATABASE_PATH at module-load time, so this
-// must happen before the dynamic imports below.
+// db/index.js reads DATABASE_PATH at module load, so it is set before the
+// dynamic imports.
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lurker-test-'));
 process.env.DATABASE_PATH = path.join(tmpDir, 'test.db');
 
@@ -65,7 +64,6 @@ describe('ownsNetwork', () => {
   });
 
   it('returns false for falsy or invalid inputs', () => {
-    // The implementation guards !userId || !networkId at runtime
     expect(ownsNetwork(null as unknown as number, 1)).toBe(false);
     expect(ownsNetwork(undefined as unknown as number, 1)).toBe(false);
     expect(ownsNetwork(1, null as unknown as number)).toBe(false);
@@ -98,7 +96,6 @@ describe('reorderNetworks', () => {
       tls: true,
       nick: 'erin',
     });
-    // Sanity: initial order matches creation order.
     expect(listNetworksForUser(erin.id).map((n) => n.id)).toEqual([a!.id, b!.id, c!.id]);
 
     const result = reorderNetworks(erin.id, [c!.id, a!.id, b!.id]);
@@ -125,7 +122,6 @@ describe('reorderNetworks', () => {
 
     expect(reorderNetworks(frank.id, [n1!.id])).toBeNull();
     expect(reorderNetworks(frank.id, [n1!.id, n2!.id, 9999])).toBeNull();
-    // Order stays untouched after rejected calls.
     expect(listNetworksForUser(frank.id).map((n) => n.id)).toEqual([n1!.id, n2!.id]);
   });
 
@@ -147,7 +143,6 @@ describe('reorderNetworks', () => {
       nick: 'henri',
     });
 
-    // henri can't pass gina's id even alongside his own.
     expect(reorderNetworks(henri.id, [gNet!.id, hNet!.id])).toBeNull();
     expect(listNetworksForUser(gina.id).map((n) => n.id)).toEqual([gNet!.id]);
     expect(listNetworksForUser(henri.id).map((n) => n.id)).toEqual([hNet!.id]);
@@ -156,7 +151,7 @@ describe('reorderNetworks', () => {
 
 describe('network secrets without an encryption key (self-host)', () => {
   it('stores and returns secrets as plaintext (no envelope)', () => {
-    // This suite sets no LURKER_SECRET_KEY, so encryption is a no-op.
+    // This file sets no LURKER_SECRET_KEY, so encryption is a no-op.
     const iris = createUser('iris');
     const net = createNetwork(iris.id, {
       name: 'libera',

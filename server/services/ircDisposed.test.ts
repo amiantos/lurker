@@ -1,17 +1,11 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Deleting a user disposes their connections and deletes the rows in the same
-// tick, but a socket takes longer than that to die. Everything it still
-// delivers reaches a connection whose network and user rows are already gone,
-// and a write for either fails its foreign key — thrown from a socket event,
-// that is an uncaught exception, and the process exits (#936). Against a real
-// IrcConnection and the fake ircd, both ways it arrived:
-//   - the socket's own close, which logged "Disconnected" for the user;
-//   - a line the server sent before it read our QUIT, here a tracked peer's
-//     QUIT, which wrote the peer's presence row.
+// A deleted user's socket outlives its rows. A write from a socket event then
+// fails its foreign key, and the uncaught exception exits the process (#936).
+// A tracked peer's QUIT writes the peer's presence row, hence trackDmPeer.
 
-// MUST be first: redirects DATABASE_PATH before anything opens the db.
+// Must be first: redirects DATABASE_PATH before anything opens the db.
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
 import { createUser, deleteUser } from '../db/users.js';
@@ -59,8 +53,8 @@ async function liveUser(nick: string) {
   return { user, conn };
 }
 
-// The close handlers set the state before anything that writes, so this is
-// true as soon as they have started; the macrotask lets them finish.
+// The close handlers set the state before they write; the macrotask lets them
+// finish.
 async function socketClosed(conn: { state: string }) {
   await until(() => conn.state === 'disconnected', 5000, 'socket closed');
   await new Promise((resolve) => setImmediate(resolve));
@@ -93,8 +87,8 @@ describe('a user deleted with a live connection', () => {
 
 describe('a connection disposed while it registers', () => {
   it('rejoins nothing when the welcome arrives after the dispose', async () => {
-    // A network edit mid-registration: the network's 001 was already on its
-    // way when our QUIT went out. The rows are still there to rejoin from.
+    // A network edit mid-registration: the 001 crosses the QUIT, and the rows
+    // are still there to rejoin from.
     const nick = 'midreg';
     const user = createUser(`disposed-${seq++}`);
     const network = createNetwork(user.id, {

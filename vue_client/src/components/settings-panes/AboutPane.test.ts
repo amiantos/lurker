@@ -3,8 +3,7 @@
 
 // @vitest-environment happy-dom
 
-// The engine line in Settings → About (#920): what GET /api/about's answer
-// turns into, including the answers that should leave no line at all.
+// The engine line in Settings → About (#920).
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
@@ -37,8 +36,7 @@ describe('AboutPane engine line', () => {
     expect(w.find('.engine-version').text()).toBe('engine 2.3.0');
   });
 
-  // The server keeps the last version a dropped engine reported; naming it
-  // here would read as an engine that is running fine.
+  // The server keeps the last version a dropped engine reported.
   it('says the engine is not connected rather than naming the version it last had', async () => {
     const w = await mountWith(async () => ({ engine: { connected: false, version: '2.3.0' } }));
     expect(w.find('.engine-version').text()).toBe('engine not connected');

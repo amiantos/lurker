@@ -119,7 +119,6 @@ describe('SheepWorld', () => {
     b.kill();
     expect(world.flock).toEqual([]);
     expect(world.topLevel).toHaveLength(2);
-    // A new sheep during the fade is the whole flock.
     const c = world.spawn();
     expect(world.flock).toEqual([c]);
     vi.advanceTimersByTime(2000);
@@ -131,8 +130,7 @@ describe('SheepWorld', () => {
     const { world } = makeWorld();
     const a = world.spawn();
     expect(world.drawRate(a.id)?.perSecond).toBeGreaterThan(0);
-    // Past the window, the spawn's own placement has dropped out: one step
-    // per 100ms — ten draws a second.
+    // Past the window the spawn's own placement has dropped out: one step per 100ms.
     vi.advanceTimersByTime(5200);
     expect(world.drawRate(a.id)!.perSecond).toBeCloseTo(10, 0);
     a.kill();

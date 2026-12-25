@@ -29,14 +29,12 @@ import {
   PASSIVE_DCC_FAKE_HOST,
 } from './dcc.js';
 
-// Convenience: assert a parse succeeded as a CHAT and return it narrowed.
 function chat(args: string): DccChat {
   const r = parseDcc(args);
   expect(r.kind).toBe('chat');
   return r as DccChat;
 }
 
-// Convenience: assert a parse succeeded as a SEND and return it narrowed.
 function send(args: string): DccSend {
   const r = parseDcc(args);
   expect(r.kind).toBe('send');
@@ -64,8 +62,8 @@ describe('decodeDccAddress', () => {
   it('rejects junk and out-of-range values', () => {
     expect(decodeDccAddress('')).toBeNull();
     expect(decodeDccAddress('4294967296')).toBeNull(); // > 2^32-1
-    expect(decodeDccAddress('999.1.1.1')).toBeNull(); // octet > 255
-    expect(decodeDccAddress('1:2')).toBeNull(); // not a real v6 literal
+    expect(decodeDccAddress('999.1.1.1')).toBeNull();
+    expect(decodeDccAddress('1:2')).toBeNull(); // not a v6 literal
     expect(decodeDccAddress('hello')).toBeNull();
   });
 });
@@ -95,7 +93,6 @@ describe('parseDcc — SEND (active)', () => {
   });
 
   it('takes an unquoted filename as the first token only', () => {
-    // Per the convention a spaced name must be quoted; unquoted ⇒ first token.
     expect(send('SEND scene_release_-_01.mkv 16843009 5000 1234').filename).toBe(
       'scene_release_-_01.mkv',
     );
@@ -156,8 +153,7 @@ describe('parseDcc — non-SEND subtypes', () => {
 });
 
 describe('parseDcc — secure DCC (#1157)', () => {
-  // KVIrc's spellings (libkvidcc.cpp:1475-1527): the same grammar, an `S` in
-  // front, and the connection in TLS.
+  // KVIrc's spellings (libkvidcc.cpp:1475-1527): the same grammar, an `S` in front, over TLS.
   it('reads SSEND as a SEND over TLS', () => {
     expect(parseDcc('SSEND file.mkv 3232235777 50000 1024')).toMatchObject({
       kind: 'send',
@@ -275,12 +271,12 @@ describe('parseDcc — ACCEPT (resume confirmation)', () => {
   });
 
   it('rejects a malformed ACCEPT', () => {
-    expect(parseDcc('ACCEPT file.mkv 50612').kind).toBe('invalid'); // missing position
-    expect(parseDcc('ACCEPT file.mkv 70000 1').kind).toBe('invalid'); // bad port
+    expect(parseDcc('ACCEPT file.mkv 50612').kind).toBe('invalid');
+    expect(parseDcc('ACCEPT file.mkv 70000 1').kind).toBe('invalid');
   });
 });
 
-// A receiver asking to resume a file we offered (#1086). Same fields as ACCEPT.
+// A receiver asking to resume an offered file (#1086). Same fields as ACCEPT.
 describe('parseDcc — RESUME', () => {
   it('parses an active resume', () => {
     expect(parseDcc('RESUME file.mkv 50612 1024')).toEqual({
@@ -309,7 +305,7 @@ describe('parseDcc — RESUME', () => {
 });
 
 describe('DCC SEND builders', () => {
-  // Quassel, bouncedcc and the irssi/halloy passive reply all break on one.
+  // Quassel, bouncedcc and the irssi/halloy passive reply all break on a space.
   it('sends a space as _, as WeeChat and KVIrc do', () => {
     expect(dccWireFilename('my file.mkv')).toBe('my_file.mkv');
     expect(dccWireFilename('file.mkv')).toBe('file.mkv');
@@ -337,7 +333,7 @@ describe('DCC SEND builders', () => {
     );
   });
 
-  // #1145: our answer to a peer's passive offer, and our RESUME of one.
+  // Answering and resuming a peer's passive offer (#1145).
   it('answers a passive offer with our address and port, and their name, size and token', () => {
     expect(buildDccSendReply('f.bin', '203.0.113.5', 30001, 99, 0)).toBe(
       'SEND f.bin 3405803781 30001 99 0',
@@ -397,8 +393,8 @@ describe('parseDcc — invalid', () => {
   });
 
   it('rejects too few or too many fields', () => {
-    expect(parseDcc('SEND f 16843009 50612').kind).toBe('invalid'); // missing size
-    expect(parseDcc('SEND f 16843009 50612 1024 42 99').kind).toBe('invalid'); // extra
+    expect(parseDcc('SEND f 16843009 50612').kind).toBe('invalid');
+    expect(parseDcc('SEND f 16843009 50612 1024 42 99').kind).toBe('invalid');
   });
 
   // irssi's reply to a passive offer never quotes the name (dcc-get.c:364-366),
@@ -553,7 +549,7 @@ describe('parseCrcFromFilename', () => {
 
   it('is null when there is no CRC token', () => {
     expect(parseCrcFromFilename('movie.mkv')).toBeNull();
-    expect(parseCrcFromFilename('[1080p][x264].mkv')).toBeNull(); // not 8 hex chars
+    expect(parseCrcFromFilename('[1080p][x264].mkv')).toBeNull();
   });
 });
 
@@ -580,8 +576,7 @@ describe('parseDcc — CHAT', () => {
   });
 
   // Four of the six implementations that speak DCC CHAT never read the protocol
-  // token; irssi labels it `<unused>`. Rejecting an unexpected value would only
-  // lose us peers, so every one of these is a valid offer.
+  // token; irssi labels it `<unused>`.
   it('never validates the protocol token', () => {
     expect(chat('CHAT chat 16843009 5000').protocol).toBe('chat');
     expect(chat('CHAT CHAT 16843009 5000').protocol).toBe('CHAT'); // irssi + repartee
@@ -589,8 +584,7 @@ describe('parseDcc — CHAT', () => {
     expect(chat('CHAT banana 16843009 5000').protocol).toBe('banana');
   });
 
-  // irssi accepts a 5th+ field (dcc-chat.c:627 only tests `paramcount < 3`), so
-  // refusing one would drop offers a real client considers well-formed.
+  // irssi accepts a 5th+ field (dcc-chat.c:627 only tests `paramcount < 3`).
   it('ignores trailing junk past the token', () => {
     const c = chat('CHAT chat 16843009 0 42 and some junk');
     expect(c.passive).toBe(true);
@@ -602,9 +596,8 @@ describe('parseDcc — CHAT', () => {
     expect(chat('CHAT chat 2001:db8::1 5000').host).toBe('2001:db8::1');
   });
 
-  // ⚠⚠ The one shape a careless parser turns into a dial to port 0. A passive
-  // offer is only meaningful with a token to correlate the reverse reply; port 0
-  // without one is malformed and must never reach the dial path.
+  // A passive offer needs a token to correlate the reverse reply; port 0
+  // without one must not reach the dial path.
   it('REFUSES port 0 with no token rather than treating it as passive', () => {
     const r = parseDcc('CHAT chat 16843009 0');
     expect(r.kind).toBe('invalid');
@@ -612,14 +605,14 @@ describe('parseDcc — CHAT', () => {
   });
 
   it('rejects malformed CHAT', () => {
-    expect(parseDcc('CHAT chat').kind).toBe('invalid'); // missing addr/port
-    expect(parseDcc('CHAT chat 16843009 70000').kind).toBe('invalid'); // bad port
-    expect(parseDcc('CHAT chat notanip 5000').kind).toBe('invalid'); // bad addr
+    expect(parseDcc('CHAT chat').kind).toBe('invalid');
+    expect(parseDcc('CHAT chat 16843009 70000').kind).toBe('invalid');
+    expect(parseDcc('CHAT chat notanip 5000').kind).toBe('invalid');
     expect(parseDcc('CHAT chat 16843009 5000 nope').kind).toBe('invalid'); // bad token
   });
 
-  // A hostname in the address field is a remotely-triggerable DNS lookup. WeeChat
-  // runs the field through getaddrinfo and accepts one; we must not.
+  // A hostname in the address field is a remotely-triggerable DNS lookup.
+  // WeeChat runs the field through getaddrinfo and accepts one.
   it('refuses a hostname in the address field', () => {
     expect(parseDcc('CHAT chat evil.example.com 5000').kind).toBe('invalid');
   });
@@ -650,8 +643,8 @@ describe('encodeDccAddress', () => {
 });
 
 describe('DCC CHAT offer builders', () => {
-  // ⚠⚠ The address must be the uint32 form: irssi decodes a colon-free address
-  // with strtoul, so a dotted quad would reach it as 0.0.0.192.
+  // irssi decodes a colon-free address with strtoul, so a dotted quad would
+  // reach it as 0.0.0.192.
   it('builds an active offer as exactly five wire tokens, uint32 address', () => {
     const body = buildDccChat('192.168.1.1', 30001);
     expect(body).toBe('CHAT chat 3232235777 30001');
@@ -662,8 +655,8 @@ describe('DCC CHAT offer builders', () => {
     expect(buildDccChat('1.1.1.1', 5000)).toMatch(/^CHAT chat /);
   });
 
-  // ⚠ irssi detects passive with a literal string compare against "0"
-  // (dcc-chat.c:634), so the port must be exactly `0` — never padded.
+  // irssi detects passive with a literal string compare against "0"
+  // (dcc-chat.c:634), so the port is never padded.
   it('builds a passive offer with a literal 0 port', () => {
     expect(buildDccChatPassive('1.1.1.1', 42)).toBe('CHAT chat 16843009 0 42');
   });
@@ -706,13 +699,12 @@ describe('parseDccChatLine', () => {
     expect(parseDccChatLine('just talking')).toEqual({ text: 'just talking', action: false });
   });
 
-  // The mIRC dialect — the only one WeeChat, HexChat, HexDroid and repartee parse.
+  // The mIRC dialect, the only one WeeChat, HexChat, HexDroid and repartee parse.
   it('reads a bare \\x01ACTION\\x01', () => {
     expect(parseDccChatLine('\u0001ACTION waves\u0001')).toEqual({ text: 'waves', action: true });
   });
 
-  // irssi's default (dcc_mirc_ctcp = FALSE, dcc-chat.c:154-157). Nothing else
-  // emits it, but refusing to read it would render irssi's /me as literal junk.
+  // irssi's default (dcc_mirc_ctcp = FALSE, dcc-chat.c:154-157). Nothing else emits it.
   it("reads irssi's CTCP_MESSAGE-prefixed action", () => {
     expect(parseDccChatLine('CTCP_MESSAGE \u0001ACTION nods\u0001')).toEqual({
       text: 'nods',
@@ -729,8 +721,7 @@ describe('parseDccChatLine', () => {
     expect(parseDccChatLine('\u0001ACTION\u0001')).toEqual({ text: '', action: true });
   });
 
-  // WeeChat strips the delimiters from any CTCP and shows the payload rather
-  // than dropping the line; showing the user control characters is worse.
+  // WeeChat also strips the delimiters from any CTCP and shows the payload.
   it('unwraps a non-ACTION CTCP instead of dropping it', () => {
     expect(parseDccChatLine('\u0001VERSION\u0001')).toEqual({ text: 'VERSION', action: false });
   });
@@ -753,11 +744,10 @@ describe('PASSIVE_DCC_FAKE_HOST', () => {
   });
 });
 
-// Copilot's second pass on #973 named "invalid IPv6 configuration validation".
-// Both directions took anything of hex, colons and dots as an IPv6 literal.
+// A pattern match took anything of hex, colons and dots as an IPv6 literal, in
+// both directions (#973).
 describe('IPv6 literals are validated, not pattern-matched', () => {
-  // ⚠⚠ `1.2.3.4:5` is the realistic one: host:port pasted into
-  // LURKER_DCC_EXTERNAL_HOST. It passed as configured and went out in offers.
+  // `1.2.3.4:5` is a host:port pasted into LURKER_DCC_EXTERNAL_HOST.
   it.each(['1.2.3.4:5', '1:2', ':::', 'abc:def', ':', 'f:f:f'])(
     'refuses to advertise %s',
     (bad) => {
@@ -766,8 +756,6 @@ describe('IPv6 literals are validated, not pattern-matched', () => {
     },
   );
 
-  // The inbound side reached the dialler, which called them "private or
-  // reserved" — a misleading reason for what simply isn't an address.
   it.each([':::', 'f:f:f'])('refuses to parse %s from an offer', (bad) => {
     expect(decodeDccAddress(bad)).toBeNull();
     expect(parseDcc(`CHAT chat ${bad} 5000`).kind).toBe('invalid');

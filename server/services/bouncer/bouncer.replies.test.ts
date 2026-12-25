@@ -1,9 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// A reply goes only to whoever asked for it (replyRouter.ts, #931): Lurker, the
-// user, or one attached IRC client. Against a real IrcConnection on the fake
-// ircd, with the real bouncer in front of it. See bouncerHarness.ts.
+// A reply goes only to whoever asked for it (#931): Lurker, the user, or one
+// attached IRC client. A real IrcConnection on the fake ircd, behind the real bouncer.
 
 import { describe, it, expect, beforeAll, afterAll, afterEach, beforeEach } from 'vitest';
 import { setupTestDb } from '../../test-utils/testApp.js';
@@ -67,7 +66,6 @@ afterEach(() => {
 
 let seq = 0;
 
-// A user whose network is a real IrcConnection, registered on the fake ircd.
 async function seedLive(): Promise<Live> {
   seq += 1;
   const nick = `lurk${seq}`;
@@ -105,7 +103,6 @@ async function seedLive(): Promise<Live> {
   };
 }
 
-// Someone else on the fake ircd, in `channel`.
 async function peer(name: string, channel?: string): Promise<string> {
   const nick = `${name}${seq}`;
   const client = await rawClient(ircd.port, nick);
@@ -140,8 +137,8 @@ async function attach(live: Live): Promise<Client> {
 
 const commandOf = (line: string) => harnessMod.commandOf(line);
 
-// Wait until each client has everything the network sent Lurker before now:
-// the fake ircd writes this NOTICE after every earlier line.
+// Waits until each client has everything the network sent Lurker so far: the
+// fake ircd writes this NOTICE after every earlier line.
 let sentinels = 0;
 async function sentinel(live: Live, clients: Client[]): Promise<void> {
   const text = `sentinel${++sentinels}`;
@@ -150,7 +147,7 @@ async function sentinel(live: Live, clients: Client[]): Promise<void> {
   await until(() => live.events.some((e) => e.text === text), 5000, text);
 }
 
-// What Lurker sent the network, and what it wrote to the web app's server buffer.
+// What Lurker sent the network, and the web app's server buffer rows (`motd` events).
 const sentBy = (live: Live) => ircd.client(live.nick)?.sent ?? [];
 const serverRows = (live: Live) =>
   live.events.filter((e) => e.type === 'motd').map((e) => String(e.text));
@@ -160,7 +157,7 @@ describe('replies go only to whoever asked', () => {
     const live = await seedLive();
     await peer('bob', '#room');
     const c = await attach(live);
-    // rekkals' exchange: JOIN, then MODE and WHO as soon as the JOIN is back.
+    // The reported exchange: MODE and WHO as soon as the JOIN is back.
     c.send('JOIN #room');
     await c.waitFor((l) => commandOf(l) === 'JOIN' && l.includes('#room'));
     c.send('MODE #room');
@@ -174,12 +171,11 @@ describe('replies go only to whoever asked', () => {
     expect(lines('354')).toEqual([]);
     expect(lines('315')).toHaveLength(1);
     expect(lines('352')).toHaveLength(2);
-    // Lurker's own WHOX went out, and the client's MODE was answered from its reply.
+    // The client's MODE is answered from the reply to Lurker's own.
     const sent = sentBy(live);
     expect(sent.some((l) => /^WHO #room %tcuhsnfdaor,\d+$/.test(l))).toBe(true);
     expect(sent.filter((l) => l === 'WHO #room')).toHaveLength(1);
     expect(sent.filter((l) => l === 'MODE #room')).toHaveLength(1);
-    // Nor did any of it reach the web app's server buffer.
     expect(
       serverRows(live).filter((t) => t.includes('#room') || t.includes('End of /WHO')),
     ).toEqual([]);
@@ -235,7 +231,6 @@ describe('replies go only to whoever asked', () => {
       5000,
       "erin's host from Lurker's WHOX",
     );
-    // The client got its own reply, and none of Lurker's.
     expect(c.lines.filter((l) => commandOf(l) === '354')).toHaveLength(1);
   });
 
@@ -275,10 +270,10 @@ describe('replies go only to whoever asked', () => {
     await c.waitFor((l) => commandOf(l) === '301');
     await sentinel(live, [c]);
     expect(rows('gone fishing')).toEqual([]);
-    // The DM is where it shows instead, reason and all.
+    // It shows in the DM instead.
     expect(away()).toBe('gone fishing');
 
-    // Already away, and a different reason: the row is not the only place it was.
+    // A new reason from someone already away gets no row either.
     dave.send('AWAY :at the dentist');
     dave.send('PING dentist');
     await dave.waitFor(/PONG .*dentist/);
@@ -292,8 +287,7 @@ describe('replies go only to whoever asked', () => {
     await sentinel(live, [c]);
     expect(rows('at the dentist')).toHaveLength(1);
 
-    // One the profile asked for is the profile's: no more rows, and the reason
-    // rides the whois_result.
+    // A WHOIS the profile asked for adds no rows: the reason rides the whois_result.
     const before = rows(nick).length;
     const results = () => live.events.filter((e) => e.type === 'whois_result');
     const had = results().length;
@@ -312,9 +306,8 @@ describe('replies go only to whoever asked', () => {
     erin.send('AWAY :out to lunch');
     await erin.waitFor(/ 306 /);
     live.conn.raw(`PRIVMSG ${nick} :\u0001VERSION\u0001`);
-    // The sentinel only follows what the network has already sent, and the 301
-    // is sent when the PRIVMSG is read: without this wait the sentinel could be
-    // written first, and under load the row was not there yet (#1474).
+    // The 301 is sent when the PRIVMSG is read: without this wait the sentinel
+    // can be written first and the row is not there yet (#1474).
     await until(() => sentBy(live).some((l) => l.startsWith(`PRIVMSG ${nick} `)), 5000, 'the CTCP');
     await sentinel(live, []);
     expect(serverRows(live).filter((t) => t.includes('out to lunch'))).toHaveLength(1);
@@ -459,7 +452,6 @@ describe('queries that can’t finish', () => {
     const held = await a.waitFor((l) => / 315 \S+ #held :Command aborted$/.test(l));
     const queued = await a.waitFor((l) => / 315 \S+ #queued :Command aborted$/.test(l));
     expect(a.lines.indexOf(held)).toBeLessThan(a.lines.indexOf(queued));
-    // The WHO still waiting never reached the network.
     expect(ircd.clients.some((client) => client.sent.includes('WHO #queued'))).toBe(false);
   });
 });
@@ -566,14 +558,12 @@ describe('the attach burst', () => {
     up.addChannel('#known', { members: ['bob'] });
     // Its burst has #known.
     const burst = await attachAccount(acct);
-    // Attached while the network was down (the engine link dropped), then saw a
-    // live line.
+    // Attached while the network was down, then saw a live line.
     up.state = 'reconnecting';
     const early = await attachAccount(acct);
     await flush(acct, burst);
     await flush(acct, early);
-    // A JOIN the network sent live reaches the two clients attached now, and
-    // welcomes neither again.
+    // A live JOIN reaches both clients and welcomes neither again.
     up.pushUpstream(`:${nick}!~u@fake.host JOIN #live`);
     await flush(acct, burst);
     await flush(acct, early);
@@ -608,8 +598,8 @@ describe('a disposed connection', () => {
   it('relays nothing its socket still delivers, a reply to Lurker included (#936)', async () => {
     const live = await seedLive();
     const c = await attach(live);
-    // The network answers Lurker's WHO only after our QUIT: a reply still on
-    // its way when the connection was thrown away (a network edit, a reconnect).
+    // The network answers Lurker's WHO only after the QUIT: a reply still on its
+    // way when the connection was disposed.
     let whoHeld = false;
     ircd.hold = (cmd, p) => {
       if (cmd === 'WHO' && p[0] === '#late') return (whoHeld = true);

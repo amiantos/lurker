@@ -43,7 +43,6 @@ describe('modeChanges', () => {
   });
 
   it('diffs against the live state, so a row someone else changed meanwhile is left alone', () => {
-    // The draft set +m; meanwhile another op set it too. Nothing to send.
     expect(modeChanges(SPEC, { ...LIVE, modes: 'ntklm' }, { m: on() })).toEqual({ changes: [] });
   });
 
@@ -76,7 +75,7 @@ describe('modeChanges', () => {
         { sign: '+', letter: 'k', param: 'hunter3' },
       ],
     });
-    // The field pre-filled with the key we joined with, untouched: keep it.
+    // The field pre-filled with the joined key, untouched: keep it.
     const known = { modes: 'ntk', params: { k: 'hunter2' } };
     expect(modeChanges(SPEC, known, { k: on('hunter2') })).toEqual({ changes: [] });
     // Off: the server fills in -k's param.

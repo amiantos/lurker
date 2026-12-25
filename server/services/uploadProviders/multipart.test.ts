@@ -1,14 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Real sockets, real temp files. The driver tests stub multipart.postMultipart to
-// assert what each provider ASKS for; this file asserts that the asking actually
-// works — and, crucially, that it streams.
-//
-// The streaming test is the regression guard for #543. Every other test in the
-// repo passes just as happily if someone rewrites postMultipart on top of fetch —
-// and the upload path silently goes back to holding the whole file in memory
-// (5x the file size, as shipped). This one fails.
+// Real sockets and temp files: the driver tests stub postMultipart, so only this
+// file fails if the body is buffered instead of streamed (#543).
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createServer, type Server } from 'node:http';
@@ -21,9 +15,8 @@ import vm from 'node:vm';
 import { postMultipart, putSource, isOk } from './multipart.js';
 import { bufferSource, fileSource } from './source.js';
 
-// Force a GC on demand without needing `node --expose-gc` on the test runner:
-// live `arrayBuffers` is only meaningful after collection, otherwise it counts
-// dead chunks and a streaming upload looks identical to a buffering one.
+// Exposes gc without `node --expose-gc`. Uncollected, `arrayBuffers` counts dead
+// chunks and a streaming upload measures the same as a buffering one.
 v8.setFlagsFromString('--expose-gc');
 const forceGc = vm.runInNewContext('gc') as () => void;
 
@@ -96,9 +89,8 @@ function writeTemp(name: string, contents: Buffer): { path: string; size: number
 
 describe('postMultipart', () => {
   it('streams a file source with an exact Content-Length and no chunked encoding', async () => {
-    // Both properties matter: catbox's PHP backend stalls on chunked transfer
-    // encoding (the original reason this module exists), so streaming must NOT
-    // cost us the Content-Length.
+    // catbox's PHP backend stalls on chunked transfer encoding, so streaming must
+    // keep the Content-Length.
     const bytes = Buffer.alloc(200_000, 0xab);
     const f = writeTemp('a.bin', bytes);
     respondWith = { status: 200, text: 'https://example.test/a' };
@@ -120,7 +112,6 @@ describe('postMultipart', () => {
     expect(Number(last.contentLength)).toBe(last.bytes);
     expect(last.contentType).toMatch(/^multipart\/form-data; boundary=/);
 
-    // The parts arrived intact and in order, and the file bytes round-tripped.
     const text = last.body.toString('binary');
     expect(text).toContain('name="reqtype"');
     expect(text).toContain('fileupload');
@@ -145,10 +136,8 @@ describe('postMultipart', () => {
     expect(text).not.toMatch(/^X-Injected/m);
   });
 
-  // #545: the byte count that drives the client's "Sending… NN%" for the slow half of
-  // an upload. Asserted against a REAL socket (this suite's http server), because the
-  // whole claim is that a yielded-and-resumed chunk is a chunk the socket took — that
-  // is a property of the transport, not of the generator, and a fake would assume it.
+  // #545: needs a real socket. That a yielded-and-resumed chunk is one the socket
+  // took is a property of the transport, which a fake would assume.
   it('reports send progress that ends at exactly Content-Length', async () => {
     const bytes = Buffer.alloc(300_000, 0xcd);
     const f = writeTemp('prog.bin', bytes);
@@ -169,19 +158,16 @@ describe('postMultipart', () => {
     );
     expect(isOk(resp)).toBe(true);
 
-    // It actually streamed — a single 0→100 jump would mean the body was buffered
-    // whole, which is the memory blowup #543 removed.
+    // A single 0→100 report means the body was buffered whole (#543).
     expect(seen.length).toBeGreaterThan(1);
-    // Monotonic, and it lands on the exact total the server received. A count that
-    // overshoots or stops short is a bar that ends at 103% or stalls at 98%.
     for (let i = 1; i < seen.length; i++) {
       expect(seen[i].sent).toBeGreaterThan(seen[i - 1].sent);
     }
     const total = seen[0].total;
     expect(seen.at(-1)!.sent).toBe(total);
     expect(total).toBe(Number(last.contentLength));
-    // Every part of the body counts, not just the file: Content-Length covers the
-    // headers and boundaries too, so counting only file bytes would never reach 100%.
+    // Content-Length covers part headers and boundaries, so a count of file bytes
+    // alone never reaches 100%.
     expect(total).toBeGreaterThan(bytes.length);
   });
 
@@ -199,28 +185,19 @@ describe('postMultipart', () => {
     expect(last.body.includes(bytes)).toBe(true);
   });
 
-  // A provider rejecting an oversized upload is the most common error there is, and
-  // it arrives while we are still sending. There are two shapes of it, and they have
-  // genuinely different outcomes — the first version of this test asserted only the
-  // happy one and flaked ~1 run in 6, which is how the distinction got found.
-
   it('surfaces the provider’s 413 when it rejects early but keeps draining', async () => {
     const bytes = Buffer.alloc(8 * 1024 * 1024, 0x11);
     const f = writeTemp('rejected.bin', bytes);
 
-    // A well-behaved server: answer immediately, but keep reading the body so the
-    // client's writes never fail. The response is reliably delivered.
-    //
-    // This only holds because we no longer send `Connection: close`: a server told
-    // to close destroys the socket as soon as it has written its answer, draining
-    // or not, and the 413 dies with it (~30% of the time on a body this size). So
-    // this test doubles as the guard on that — bring the header back and it flakes.
+    // Answers at once but keeps draining, so the client's writes never fail. Flakes
+    // if the client sends `Connection: close`: the server then destroys the socket
+    // after answering and the 413 is lost ~30% of the time on a body this size.
     const polite = createServer((req, res) => {
       req.once('data', () => {
         res.writeHead(413, { 'content-type': 'text/plain' });
         res.end('Files larger than 200MB are not allowed.');
       });
-      req.resume(); // drain
+      req.resume();
     });
     await new Promise<void>((r) => polite.listen(0, '127.0.0.1', () => r()));
     const url = `http://127.0.0.1:${(polite.address() as AddressInfo).port}/`;
@@ -241,12 +218,9 @@ describe('postMultipart', () => {
     }
   });
 
-  // …and the shape we CANNOT rescue. When the peer hangs up abruptly, node's socket
-  // takes the EPIPE and destroys itself, discarding the response bytes already in
-  // the receive buffer — the same reason an nginx client_max_body_size rejection so
-  // often reaches a client as "connection reset" rather than the 413 it sent. We
-  // can't recover the answer, so the contract is: never leak a bare `write EPIPE`,
-  // always name the likely cause.
+  // On an abrupt hangup node's socket takes the EPIPE and destroys itself,
+  // discarding the response already in the receive buffer, so the 413 is
+  // unrecoverable (as with an nginx client_max_body_size rejection).
   it('explains a mid-upload hangup instead of surfacing a raw socket errno', async () => {
     const bytes = Buffer.alloc(24 * 1024 * 1024, 0x11);
     const f = writeTemp('hangup.bin', bytes);
@@ -255,17 +229,15 @@ describe('postMultipart', () => {
       req.once('data', () => {
         res.writeHead(413, { 'content-type': 'text/plain', connection: 'close' });
         res.end('too big');
-        req.socket.destroy(); // abrupt: the response may never be parsed
+        req.socket.destroy();
       });
     });
     await new Promise<void>((r) => rude.listen(0, '127.0.0.1', () => r()));
     const url = `http://127.0.0.1:${(rude.address() as AddressInfo).port}/`;
 
     try {
-      // BOTH outcomes are legitimate and which one you get is a matter of whether
-      // the parser got to the response before the socket died. What must never
-      // happen is an unexplained errno reaching the user — so collapse the two into
-      // one description and assert on that, rather than branching the assertions.
+      // Either outcome is legitimate: it depends on whether the parser reached the
+      // response before the socket died.
       const outcome = await postMultipart(url, [
         {
           name: 'fileToUpload',
@@ -298,12 +270,8 @@ describe('postMultipart', () => {
     ).rejects.toMatchObject({ code: 'ECONNREFUSED' });
   });
 
-  // ── The one that defends the PR ───────────────────────────────────────────────
-  // A 64 MB file through a throttled sink. Streaming keeps only the pipe's queue
-  // live (single-digit MB, independent of file size); anything that buffers the
-  // body — which is EVERY fetch/undici body shape, measured — holds ~1x the file
-  // (and the pre-#543 Blob path held 5x). The gap is enormous, so the threshold
-  // can be generous and still catch a regression.
+  // Streaming keeps only the pipe's queue live, independent of file size; every
+  // fetch/undici body shape buffers at least 1x the file (#543).
   it('holds constant memory: a large file is streamed, never buffered', async () => {
     const FILE_MB = 96;
     const chunk = Buffer.alloc(1024 * 1024);
@@ -313,8 +281,8 @@ describe('postMultipart', () => {
     for (let i = 0; i < FILE_MB; i++) fs.appendFileSync(p, chunk);
     const size = fs.statSync(p).size;
 
-    // Throttle the sink and drop the body, so what we measure is the CLIENT's
-    // retained memory while the upload is genuinely in flight.
+    // The sink is throttled and drops the body, so the measurement is the client's
+    // retained memory while the upload is in flight.
     throttleBytesPerTick = 8 * 1024 * 1024;
     keepBody = false;
     respondWith = { status: 200, text: 'ok' };
@@ -323,7 +291,7 @@ describe('postMultipart', () => {
     const baseline = process.memoryUsage().arrayBuffers;
     let peakLive = baseline;
     const sampler = setInterval(() => {
-      forceGc(); // collect first, THEN read: we want live bytes, not churn
+      forceGc(); // collect before reading: live bytes, not churn
       const live = process.memoryUsage().arrayBuffers;
       if (live > peakLive) peakLive = live;
     }, 30);
@@ -347,10 +315,8 @@ describe('postMultipart', () => {
 
     expect(last.bytes).toBeGreaterThan(size); // the whole file plus part headers
     const liveMb = (peakLive - baseline) / 1024 / 1024;
-    // What stays live while streaming is the pipe's queue, which is bounded and
-    // does NOT grow with the file (a 300 MB upload measured 7.6 MB live). Buffering
-    // holds at least the whole file. So the bar is a constant, comfortably above
-    // the observed queue depth (~16 MB under full-suite load) and far below 96 MB.
+    // Above the observed queue depth (~16 MB under full-suite load), far below
+    // the 96 MB that buffering would hold.
     expect(liveMb).toBeLessThan(32);
   });
 });
@@ -367,7 +333,6 @@ describe('putSource', () => {
     });
 
     expect(isOk(resp)).toBe(true);
-    // A raw PUT body is the object itself — no multipart framing, exact length.
     expect(Number(last.contentLength)).toBe(size(bytes));
     expect(last.transferEncoding).toBeUndefined();
     expect(last.body.equals(bytes)).toBe(true);

@@ -3,10 +3,8 @@
 
 // @vitest-environment happy-dom
 
-// Cancel is disabled while a save is out, but Escape and the header's X are
-// closes too. A close in that window drops the form the answer belongs to: a
-// refusal has nowhere to show, and a success can close whatever form was opened
-// since.
+// A close while a save is out drops the form the answer belongs to: a refusal
+// has nowhere to show, and a success can close a form opened since.
 
 import { describe, it, expect, beforeEach } from 'vitest';
 import { mount } from '@vue/test-utils';

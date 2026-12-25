@@ -6,9 +6,8 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
-// Point the DB layer at a throwaway file and configure an encryption key before
-// importing anything that touches them — db/index.js reads DATABASE_PATH and
-// secretCrypto.js reads LURKER_SECRET_KEY on first use.
+// db/index.js reads DATABASE_PATH and secretCrypto.js reads LURKER_SECRET_KEY
+// on first use, so both are set before the dynamic imports.
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lurker-test-netsecrets-'));
 process.env.DATABASE_PATH = path.join(tmpDir, 'test.db');
 process.env.LURKER_SECRET_KEY = Buffer.alloc(32, 9).toString('base64');
@@ -42,7 +41,7 @@ afterAll(() => {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
-// Read the raw on-disk row, bypassing the decrypt chokepoint.
+// The raw on-disk row, bypassing decryption.
 function rawRow(id: number): Record<string, string | null> {
   return db.prepare('SELECT * FROM networks WHERE id = ?').get(id) as Record<string, string | null>;
 }
@@ -67,7 +66,6 @@ describe('network secret encryption at rest (key configured)', () => {
       expect(raw[col]).not.toBe(SECRETS[col]);
     }
 
-    // getNetwork and listNetworksForUser both decrypt.
     const fetched = getNetwork(net.id, alice.id)!;
     const listed = listNetworksForUser(alice.id).find((n) => n.id === net.id)!;
     for (const col of SECRET_COLS) {
@@ -106,7 +104,6 @@ describe('network secret encryption at rest (key configured)', () => {
       tls: true,
       nick: 'carol',
     })!;
-    // Simulate a legacy plaintext row (written before the key was configured).
     db.prepare('UPDATE networks SET server_password = ?, connect_commands = ? WHERE id = ?').run(
       'legacy-plain',
       'PRIVMSG NickServ :identify legacy',
@@ -121,7 +118,6 @@ describe('network secret encryption at rest (key configured)', () => {
     expect(isEncrypted(raw.connect_commands)).toBe(true);
     expect(getNetwork(net.id, carol.id)!.server_password).toBe('legacy-plain');
 
-    // Second run finds nothing left to wrap.
     expect(backfillEncryptColumns().encrypted).toBe(0);
   });
 });

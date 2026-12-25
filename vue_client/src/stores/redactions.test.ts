@@ -83,8 +83,7 @@ describe('redactions store', () => {
       self: false,
       time: t,
     });
-    // Reaction items quoting the line go; the highlight item stays, and draws
-    // the placeholder from the store like any row.
+    // The highlight item stays and draws the placeholder from the store.
     expect(feed.items.map((it) => `${it.kind}:${it.id}`)).toEqual(['reaction:6', 'highlight:5']);
     expect(reactions.picker.open).toBe(false);
     expect(drafts.replyForKey('1::#chan')).toBeNull();

@@ -5,13 +5,11 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 beforeEach(() => vi.resetModules());
 
-// Load a fresh useHighlightChip over refs we control, following useAppBadge's
-// pattern: `vue` is imported AFTER the module reset so the refs come from the
-// same reactivity instance the composable's `computed` will track.
+// `vue` is imported after the module reset so the refs come from the same
+// reactivity instance the composable's `computed` tracks.
 async function load(total = 0, unreadDisplay = 'full') {
   const { ref } = await import('vue');
   const totalRef = ref(total);
-  // What of the total is in channels; all of it unless a test says otherwise.
   const dmRef = ref(0);
   const displayRef = ref(unreadDisplay);
   vi.doMock('../stores/buffers.js', () => ({
@@ -70,8 +68,7 @@ describe('useHighlightChip', () => {
     expect(chip.activityTitle.value).toBe('Activity — 1 highlight');
     totalRef.value = 3;
     expect(chip.activityTitle.value).toBe('Activity — 3 highlights');
-    // Not the chip's `off` gate: row colour stays the cue there, and so does
-    // the bell's.
+    // `off` hides the chip but not the bell's count.
     displayRef.value = 'off';
     expect(chip.show.value).toBe(false);
     expect(chip.waiting.value).toBe(true);
@@ -85,8 +82,7 @@ describe('useHighlightChip', () => {
       displayRef.value = mode;
       expect(chip.show.value).toBe(true);
     }
-    // "off" means row color/weight is the only cue — the chip is exactly the
-    // numeric cue that mode turns down.
+    // "off" leaves row color/weight as the only cue.
     displayRef.value = 'off';
     expect(chip.show.value).toBe(false);
   });

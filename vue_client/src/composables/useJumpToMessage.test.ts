@@ -5,9 +5,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { setActivePinia, createPinia } from 'pinia';
 import { ref, nextTick } from 'vue';
 
-// Mirror buffers.test.ts: the store reaches into networks/toasts/socket. Keep a
-// stable toast spy so the closed-buffer notice is assertable, and make socketSend
-// report success so loadAround mints a token instead of bailing.
+// socketSend reports success so loadAround mints a token instead of bailing.
 const h = vi.hoisted(() => ({ activeKey: null as string | null, push: vi.fn<() => void>() }));
 
 vi.mock('../stores/networks.js', () => ({
@@ -70,18 +68,16 @@ describe('useJumpToMessage', () => {
 
   it('arms after the around-slice lands when the message is off-screen (not by length)', async () => {
     const store = useBuffersStore();
-    store.ensure(NET, '#chan'); // open but empty — target message is not in memory
+    store.ensure(NET, '#chan'); // target message is not in memory
 
     const pendingScrollId = ref<number | null>(null);
     const jump = useJumpToMessage({ pendingScrollId });
     jump({ networkId: NET, target: '#chan', messageId: 100 });
 
-    // Not armed yet — we're waiting on the history fetch to settle.
     expect(pendingScrollId.value).toBe(null);
     const buf = store.findByTarget(NET, '#chan')!;
     expect(buf.loadingHistory).toBe(true);
 
-    // Land the slice via the real token the store minted.
     store.applyAroundSlice(NET, '#chan', {
       token: buf.pendingHistoryToken,
       events: [{ id: 100, networkId: NET, target: '#chan', type: 'message' }],
@@ -104,9 +100,8 @@ describe('useJumpToMessage', () => {
     const buf = store.findByTarget(NET, '#chan')!;
     const token = buf.pendingHistoryToken;
 
-    // An in-flight loadOlder response lands first: prependHistory clears
-    // loadingHistory with NO token guard, but leaves pendingHistoryToken alone.
-    // A loadingHistory watch would have stopped here and lost the jump.
+    // prependHistory clears loadingHistory with no token guard but leaves
+    // pendingHistoryToken alone: a loadingHistory watch would lose the jump here.
     store.prependHistory(
       NET,
       '#chan',
@@ -117,7 +112,6 @@ describe('useJumpToMessage', () => {
     await nextTick();
     expect(pendingScrollId.value).toBe(null);
 
-    // Our around-slice finally lands (token match) and arms.
     store.applyAroundSlice(NET, '#chan', {
       token,
       events: [{ id: 100, networkId: NET, target: '#chan', type: 'message' }],
@@ -137,7 +131,6 @@ describe('useJumpToMessage', () => {
     jump({ networkId: NET, target: '#chan', messageId: 100 });
 
     const buf = store.findByTarget(NET, '#chan')!;
-    // A slice that settles loadingHistory but lacks message 100 must not scroll.
     store.applyAroundSlice(NET, '#chan', {
       token: buf.pendingHistoryToken,
       events: [{ id: 7, networkId: NET, target: '#chan', type: 'message' }],
@@ -155,8 +148,8 @@ describe('useJumpToMessage', () => {
     buf.messages = [{ id: 200, networkId: NET, target: '#chan', type: 'message' }];
     const jump = useJumpToMessage({ pendingScrollId: ref<number | null>(null) });
     jump({ networkId: NET, target: '#chan', messageId: 100 });
-    // A line lands meanwhile, so the tail is fetched again: that request must
-    // not pass for a newer jump and swallow the notice.
+    // A live line refetches the tail: that request must not pass for a newer
+    // jump and swallow the notice.
     store.pushLive({ id: 201, networkId: NET, target: '#chan', type: 'message' });
     store.applyAroundSlice(NET, '#chan', {
       token: buf.pendingHistoryToken,
@@ -182,9 +175,8 @@ describe('useJumpToMessage', () => {
 
   it('warns "Not connected" instead of silently failing when the slice can\'t be sent', () => {
     const store = useBuffersStore();
-    store.ensure(NET, '#chan'); // open, but target message is off-screen
-    // Socket closed: every send fails, so loadAround returns null. (Force it for
-    // the whole call — activate() also sends, which would eat a one-shot mock.)
+    store.ensure(NET, '#chan'); // target message is not in memory
+    // Not a one-shot mock: activate() also sends and would consume it.
     (socketSend as any).mockReturnValue(false);
     try {
       const pendingScrollId = ref<number | null>(null);

@@ -3,9 +3,8 @@
 
 // @vitest-environment happy-dom
 
-// /avatar, /displayname and /metadata through the real composer (#1189):
-// connected, the line goes out (the server saves it from the answer); not
-// connected, or on a network that can't carry it, it's refused here.
+// Metadata commands through the real composer (#1189). The server saves the
+// value from the network's answer, so the client makes no API call.
 
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';

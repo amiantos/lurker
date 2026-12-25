@@ -1,11 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The reactions table's own rules: what rides a message row, what dies with
-// it, and which lines a user may send a reaction to. The IRC side (parsing,
-// routing, the echo) is ircReactions.test.ts.
-
-// MUST be first: redirects DATABASE_PATH before anything opens the db.
+// Must be first: redirects DATABASE_PATH before anything opens the db.
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, beforeAll } from 'vitest';
 import db from './index.js';
@@ -79,8 +75,7 @@ describe('reactions on message rows', () => {
   });
 
   it('come only from the table, never from a line’s stored extras', () => {
-    // `extra` is built from what a network sent; a `reactions` key in it must
-    // not surface as reactions nobody gave.
+    // `extra` is built from what a network sent, so it can carry a `reactions` key.
     const forged = line({ extra: { reactions: [{ nick: 'x', value: 'forged', self: true }] } });
     expect(rowById(forged)!.reactions).toBeUndefined();
     react(forged, 'dave', 'real');
@@ -96,8 +91,7 @@ describe('reactions on message rows', () => {
     expect(removeReaction(id, 'bob', '👍', false, T)).toBe(false);
   });
 
-  // #1009: an unreact leaves a tombstone for bouncer history, and nothing that
-  // shows where reactions stand sees it.
+  // #1009: the tombstone is for bouncer history.
   it('leave a tombstone when taken back, which nothing standing shows', () => {
     const id = line({ self: true });
     // On our line, so the activity feed would list the others'.
@@ -127,8 +121,7 @@ describe('reactions on message rows', () => {
     ).toEqual(['carol']);
   });
 
-  // A react older than the unreact that took it back — an upstream's playback,
-  // a stale TAGMSG — must not bring it back.
+  // An older react arrives from an upstream's playback or a stale TAGMSG.
   it('stay taken back when an older react arrives', () => {
     const id = line();
     const at = (s: number) => `2026-09-29T10:00:0${s}.000Z`;
@@ -146,7 +139,6 @@ describe('reactions on message rows', () => {
     removeReaction(id, 'bob', '👍', false, at(3));
     expect(put(at(2))).toBe(false);
     expect(rowById(id)!.reactions).toBeUndefined();
-    // A newer one does.
     expect(put(at(4))).toBe(true);
     expect(rowById(id)!.reactions).toEqual([{ nick: 'bob', value: '👍', self: false }]);
   });
@@ -194,7 +186,6 @@ describe('reactions on message rows', () => {
     expect(rows[0].removed_at).toBeNull();
     expect(rows[0].id).toBeGreaterThan(firstId);
     expect(rowById(id)!.reactions!.map((r) => r.nick)).toEqual(['carol', 'Bob']);
-    // A repeat is still no change.
     expect(react(id, 'bob', '👍')).toBe(false);
   });
 
@@ -223,12 +214,11 @@ describe('reactionSendTarget', () => {
     expect(reactionSendTarget(otherId, line())).toBeNull();
   });
 
-  // Not IRC targets, or not ours to answer in public — see reactionSendTarget.
+  // Not IRC targets, or not ours to answer in public.
   it('refuses a notice, a server-console line, and a DCC chat line', () => {
     expect(reactionSendTarget(userId, line({ type: 'notice' }))).toBeNull();
     expect(reactionSendTarget(userId, line({ target: `:server:${net.id}` }))).toBeNull();
     expect(reactionSendTarget(userId, line({ target: '=bob' }))).toBeNull();
-    // …while a /me in a DM is fine.
     expect(reactionSendTarget(userId, line({ type: 'action', target: 'bob' }))).not.toBeNull();
   });
 
@@ -289,8 +279,7 @@ describe('listReactionsToUser', () => {
 });
 
 describe('reactionsForMessages', () => {
-  // A resumed client re-reads the reactions on lines it holds: every id it has
-  // gets its current list, and nothing from anyone else's account comes back.
+  // A resumed client re-reads the reactions on the lines it holds.
   it('returns what stands on the user’s lines, and nothing on another user’s', () => {
     const a = line();
     const b = line();

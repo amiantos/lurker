@@ -4,9 +4,8 @@
 import { describe, it, expect } from 'vitest';
 import { applySpoilerMarkup } from './spoilerMarkup.js';
 
-// A spoiler on the wire is any run whose foreground and background match. We
-// emit grey on grey (14,14) rather than black on black — see the note in
-// spoilerMarkup.ts for why the colour is the sender's problem now.
+// A spoiler on the wire is any run whose foreground and background match;
+// grey on grey (14,14) is what gets emitted.
 const OPEN = '\x0314,14';
 const CLOSE = '\x03';
 
@@ -32,7 +31,6 @@ describe('applySpoilerMarkup', () => {
   });
 
   it('pairs non-greedily — the nearest closing || wins', () => {
-    // ||a||b||c|| -> spoiler(a), literal b, spoiler(c)
     expect(applySpoilerMarkup('||a||b||c||')).toBe(`${OPEN}a${CLOSE}b${OPEN}c${CLOSE}`);
   });
 

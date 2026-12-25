@@ -1,12 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// A malformed WebSocket frame from a signed-in user must never take the
-// process down. The dispatcher used to read `msg.type` off whatever JSON.parse
-// returned, so the literal `null` threw out of the ws 'message' listener — an
-// uncaughtException, which the fatal handler turns into process.exit: one frame
-// from one user dropping every user's IRC. Each case here sends a bad frame,
-// then proves the socket still serves by asking for a snapshot.
+// A throw out of the ws 'message' listener is an uncaughtException, which the
+// fatal handler turns into process.exit: one user's frame drops every user's IRC.
+// Each case sends a bad frame, then requests a snapshot to prove the socket serves.
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import http from 'http';
@@ -81,8 +78,7 @@ async function waitFor(heard: Frame[], pred: (f: Frame) => boolean): Promise<Fra
   throw new Error('frame never arrived');
 }
 
-// The hub answers a 'snapshot' request with a fresh burst ending in
-// backlog-complete — a reply that proves the listener survived the bad frame.
+// A 'snapshot' request is answered with a burst ending in backlog-complete.
 async function stillServes(ws: WebSocket, heard: Frame[]): Promise<void> {
   heard.length = 0;
   ws.send(JSON.stringify({ type: 'snapshot' }));
@@ -123,10 +119,8 @@ describe('malformed frames', () => {
     }
   });
 
-  // The unknown-type error used to format `msg.type` into a template literal,
-  // and the catch around the dispatcher used to String() it again: a type
-  // whose toString is not callable threw in both, the second time outside any
-  // protection. No coercion of the raw value anywhere now.
+  // Coercing this type to a string throws, so neither the error text nor a
+  // catch around the dispatcher may format the raw value.
   it('a type whose toString throws is an unknown type, not a crash', async () => {
     const { ws, heard } = await attach(alice);
     let uncaught: unknown = null;
@@ -146,9 +140,7 @@ describe('malformed frames', () => {
     expect(uncaught).toBeNull();
   });
 
-  // The cases the verb registry does not type: a number where the dispatcher
-  // handed a string straight to a string method. Answered like any other
-  // rejection, so a client bug is visible rather than a silent no-op.
+  // Fields the verb registry does not type, which would reach a string method.
   for (const [label, frame] of [
     ['raw with a numeric line', { type: 'raw', networkId, line: 5 }],
     ['join with a numeric channel', { type: 'join', networkId, channel: 5 }],
@@ -178,9 +170,8 @@ describe('malformed frames', () => {
     });
   }
 
-  // The WS `search` command is gone as of protocol version 2 (#799). A version 1
-  // client that still sends it is served, and told so with its own token, so a
-  // wait matched on that token ends.
+  // Protocol version 2 has no WS `search` command (#799). The error carries the
+  // token so a version 1 client's wait matched on it ends.
   it('answers the removed search command with an error carrying its token', async () => {
     const { PROTOCOL_VERSION } = await import('../../protocol.js');
     const { ws, heard } = await attach(alice, '?v=1', true);
@@ -199,8 +190,7 @@ describe('malformed frames', () => {
   });
 });
 
-// A client only stops holding a draft as unsaved when it hears this: a write
-// sent into a socket that was already dead is never answered, and is sent again.
+// A client holds a draft as unsaved, and sends it again, until it is answered.
 describe('draft writes are answered', () => {
   it('answers a draft-set and a draft-clear that carry a clientId', async () => {
     (await import('../../db/buffers.js')).ensureOpen(alice, networkId, '#chan');
@@ -221,7 +211,7 @@ describe('draft writes are answered', () => {
       });
       ws.send(JSON.stringify({ type: 'draft-clear', networkId, target: '#chan', clientId: 'b' }));
       expect(await waitFor(heard, (f) => f.clientId === 'b')).toMatchObject({ ok: true });
-      // Nothing is stored for a name with no buffer, and the answer says so.
+      // A name with no buffer stores nothing.
       ws.send(
         JSON.stringify({
           type: 'draft-set',
@@ -250,14 +240,14 @@ describe('draft writes are answered', () => {
       expect(first.ok).toBe(true);
       expect(typeof rev).toBe('number');
 
-      // Another device writes, and this one hears of it with the new revision.
       other.ws.send(
         JSON.stringify({ type: 'draft-set', networkId, target: '#late', body: 'theirs' }),
       );
       const news = await waitFor(heard, (f) => f.kind === 'draft-updated' && f.body === 'theirs');
       expect(news.rev).not.toBe(rev);
 
-      // Text typed five minutes ago against the old revision arrives now.
+      // Typed five minutes ago against the old revision: a write is refused only
+      // when its base is old and the standing draft was typed later.
       heard.length = 0;
       write({ type: 'draft-set', body: 'typed offline', base: rev, age: 300_000, clientId: 'r2' });
       expect(await waitFor(heard, (f) => f.clientId === 'r2')).toMatchObject({
@@ -270,7 +260,7 @@ describe('draft writes are answered', () => {
         rev: news.rev,
       });
 
-      // Against the revision it now has, the same text stands.
+      // The same age against the current revision is accepted: a matching base stands at any age.
       write({ type: 'draft-set', body: 'typed now', base: news.rev, age: 300_000, clientId: 'r3' });
       expect(await waitFor(heard, (f) => f.clientId === 'r3')).toMatchObject({ ok: true });
     } finally {

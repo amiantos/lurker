@@ -1,13 +1,11 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The saved registration burst, which the bouncer replays to a client that
-// attaches mid-session (IrcConnection.registrationLines). Servers re-send 005
-// while connected — solanum sends its whole ISUPPORT again after every VERSION
-// reply — and the burst used to grow by a copy each time, replaying the pile on
-// every attach. Against a real IrcConnection and the fake ircd.
+// The bouncer replays the saved registration burst to a client attaching
+// mid-session. Servers re-send 005 while connected: solanum sends its whole
+// ISUPPORT again after every VERSION reply.
 
-// MUST be first: redirects DATABASE_PATH before anything opens the db.
+// Must be first: redirects DATABASE_PATH before anything opens the db.
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createUser } from '../db/users.js';
@@ -47,30 +45,26 @@ describe('the saved registration burst', () => {
     try {
       await until(() => conn.state === 'connected', 5000, 'connected');
 
-      // ⚠ 'connected' is 001: the rest of the registration burst is still on
-      // its way, so counting the lines here races it (CI caught that on PR
-      // #956). One connection delivers in order, so once OUR line has landed
-      // every line before it has too — that is the moment to count from.
+      // 'connected' is 001: the rest of the burst is still arriving, so counting
+      // here races it (PR #956). Delivery is in order, so once this line has
+      // landed every earlier one has too.
       const repeated = isupport('AWAYLEN=200 CHANNELLEN=64');
       ircd.sendRaw('burst', repeated);
       await until(() => conn.registrationLines.includes(repeated), 5000, 'the 005');
       const registered = conn.registrationLines.length - 1;
-      // What solanum does after each VERSION, and a tag on the copy doesn't
-      // make it a different line.
+      // A tag on the copy does not make it a different line.
       ircd.sendRaw('burst', repeated);
       ircd.sendRaw('burst', `@time=2026-09-17T12:00:00.000Z ${repeated}`);
-      // A token that CHANGED is news, and lands.
+      // A changed token is a new line.
       const changed = isupport('AWAYLEN=300');
       ircd.sendRaw('burst', changed);
       await until(() => conn.registrationLines.length === registered + 2, 5000, 'the new 005');
 
-      // The same line addressed to a new nick is the same line: a server
-      // re-sending ISUPPORT addresses it to the nick of the moment, and the
-      // replay rewrites the target anyway.
+      // Addressed to a new nick it is still the same line: the server uses the
+      // nick of the moment, and the replay rewrites the target.
       ircd.sendRaw('burst', repeated.replace(' 005 burst ', ' 005 burst_ '));
 
-      // A token that goes back to a value the burst has seen wins again: the
-      // repeat keeps its one place, at the end.
+      // A value the burst has already seen moves to the end, still held once.
       ircd.sendRaw('burst', repeated);
       await until(
         () => conn.registrationLines.at(-1) === repeated,
@@ -79,7 +73,7 @@ describe('the saved registration burst', () => {
       );
       expect(conn.registrationLines.length).toBe(registered + 2);
 
-      // Nothing arrived behind the last line: give the repeats a turn to land.
+      // No later line to wait on: give the repeats a turn to land.
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(conn.registrationLines.length).toBe(registered + 2);
       expect(conn.registrationLines.filter((l) => l.endsWith(repeated))).toHaveLength(1);
@@ -87,7 +81,6 @@ describe('the saved registration burst', () => {
     } finally {
       conn.dispose();
     }
-    // A real connect and four round trips: comfortably under a second locally,
-    // but CI runners are loaded and the default 5s timed out (PR #955's run).
+    // The default 5s timed out on a loaded CI runner (PR #955).
   }, 20000);
 });

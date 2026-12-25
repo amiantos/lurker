@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// MUST be first — dccListener → dccConfig → userCapabilities → db/index opens
-// the real DB at module load unless DATABASE_PATH is redirected before then.
+// Must be first: dccListener's imports open the real DB at module load unless
+// DATABASE_PATH is redirected before then.
 import '../../test-utils/isolateDb.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import net from 'net';
@@ -16,13 +16,9 @@ import {
 } from './dccListener.js';
 import { tlsDial } from '../../test-utils/dccTlsPeer.js';
 
-// ⚠⚠ Below 32768, deliberately. A fixed test port must sit OUTSIDE the OS
-// ephemeral range, which the kernel hands out as the LOCAL port of every
-// outgoing connection — any concurrent test's client socket can land on it,
-// and this listen then fails with EADDRINUSE. Linux's range is 32768-60999
-// and macOS's 49152-65535, so the old 458xx ports were safe on a Mac and
-// collided under CI's parallel suite on Linux (reproduced in Docker, Node 24:
-// EADDRINUSE 127.0.0.1:45822). Keep any replacement below 32768.
+// Below 32768, outside the OS ephemeral range (Linux 32768-60999, macOS
+// 49152-65535): a concurrent test's outgoing socket can take an ephemeral
+// port as its local port, and the listen then fails with EADDRINUSE.
 const MIN = 24820;
 const MAX = 24829;
 
@@ -39,8 +35,8 @@ afterEach(() => {
   delete process.env.LURKER_DCC_LISTEN_PORT_MAX;
 });
 
-// Land Date.now() on a millisecond whose remainder mod `span` is `wanted`, so
-// the allocator's rotating start is deterministic.
+// Pins Date.now() % span to `wanted`, so the allocator's rotating start is
+// deterministic.
 function pinRotation(span: number, wanted: number): void {
   const base = 1_000_000_000_000;
   vi.setSystemTime(new Date(base + ((wanted - base) % span) + span));
@@ -66,14 +62,12 @@ describe('openDccListener', () => {
     const server = await handle.accepted;
     expect(server).toBeInstanceOf(net.Socket);
 
-    // Bytes flow both ways over the accepted socket.
     const got = new Promise<string>((res) => server.once('data', (d) => res(d.toString())));
     client.write('ping');
     expect(await got).toBe('ping');
 
     server.destroy();
     client.destroy();
-    // Port released once the one connection was accepted (server closed).
     expect(activeDccListenerCount()).toBe(0);
   });
 
@@ -103,22 +97,17 @@ describe('openDccListener', () => {
     await expect(b.accepted).rejects.toThrow(/closed/);
   });
 
-  // The rotating start exists so concurrent offers don't all probe the same low
-  // port first. The subtlety is that `free` has a GAP once we hold a mid-range
-  // port: rotating over port VALUES (free[0] + offset) then picks a number that
-  // isn't in the list at all, `indexOf` returns -1, and `slice(-1)` silently
-  // collapses the candidates to the single highest port. Rotating over INDICES
-  // is the fix, and only a gapped free set can tell the two apart.
+  // Only a gapped free set tells them apart: rotating over values picks a
+  // held port, `indexOf` returns -1, and `slice(-1)` leaves only the highest port.
   it('rotates over free-list indices, not port values, when the range has a gap', async () => {
     vi.useFakeTimers();
     try {
-      // First listener takes MIN+5, leaving free = [MIN..MIN+4, MIN+6..MAX].
       pinRotation(MAX - MIN + 1, 5);
       const held = await openDccListener({ timeoutMs: 5000 });
       expect(held.port).toBe(MIN + 5);
 
-      // Nine ports remain. Offset 5 indexes MIN+6; the old value-based rotation
-      // would compute MIN+5, miss (it's held), and fall back to MAX.
+      // Nine ports remain. Offset 5 indexes MIN+6; value rotation would compute
+      // MIN+5, which is held, and fall back to MAX.
       pinRotation(MAX - MIN, 5);
       const next = await openDccListener({ timeoutMs: 5000 });
       expect(next.port).toBe(MIN + 6);
@@ -133,9 +122,8 @@ describe('openDccListener', () => {
     }
   });
 
-  // The range doubles as the concurrency cap, so EVERY port in it has to be
-  // reachable no matter where the rotation starts. Rotating over port VALUES
-  // rather than indices breaks this the moment the free set has a gap.
+  // The range doubles as the concurrency cap, so every port has to be reachable
+  // wherever the rotation starts.
   it('can allocate every port in the range, then refuses', async () => {
     const handles = [];
     for (let i = 0; i <= MAX - MIN; i++) handles.push(await openDccListener({ timeoutMs: 1000 }));
@@ -147,9 +135,7 @@ describe('openDccListener', () => {
     expect(activeDccListenerCount()).toBe(0);
   });
 
-  // A port held by ANOTHER process is invisible to our in-use set, so the bind
-  // fails with EADDRINUSE and the allocator must fall through to the next
-  // candidate rather than giving up.
+  // Another process's port is not in the in-use set, so the bind itself fails.
   it('skips a port squatted by another process (EADDRINUSE) and keeps going', async () => {
     const squatter = net.createServer();
     const mid = MIN + 5;
@@ -173,17 +159,14 @@ describe('openDccListener', () => {
   });
 
   it('drops a connection from an unexpected peer and keeps waiting', async () => {
-    // Loopback connections all report 127.0.0.1; expecting a different host
-    // means the localhost dial is dropped and the offer times out.
+    // Loopback peers all report 127.0.0.1, so the dial is dropped.
     const handle = await openDccListener({ timeoutMs: 200, expectPeerHost: '203.0.113.5' });
     const client = await connect(handle.port);
     await expect(handle.accepted).rejects.toThrow(/timed out/);
     client.destroy();
   });
 
-  // Secure DCC (#1157): the listener is the TLS server, and `accepted` is the
-  // socket once the peer's handshake is done, so the engines never see a byte
-  // of it in the clear.
+  // Secure DCC (#1157): the listener is the TLS server.
   it('secure: resolves accepted with a TLS socket once the handshake is done', async () => {
     const handle = await openDccListener({ timeoutMs: 2000, secure: true });
     const client = await tlsDial(handle.port);
@@ -197,9 +180,8 @@ describe('openDccListener', () => {
     expect(activeDccListenerCount()).toBe(0);
   });
 
-  // ⚠ `settled` is set at the TCP accept, so a close() during the handshake
-  // must still reach the owner as a close — and stop the handshake — or the
-  // chat the user just cancelled opens seconds later.
+  // `settled` is set at the TCP accept, so a close() during the handshake must
+  // still stop it, or a cancelled chat opens seconds later.
   it('secure: close() during the handshake rejects accepted as closed, and drops the peer', async () => {
     const handle = await openDccListener({ timeoutMs: 2000, secure: true });
     const client = await connect(handle.port); // connected, no ClientHello yet

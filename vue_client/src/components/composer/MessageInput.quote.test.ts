@@ -3,10 +3,7 @@
 
 // @vitest-environment happy-dom
 
-// The composer's side of Quote (#1119), through the real component: the quoted
-// line lands above the draft with the caret under it, and the two-line send it
-// makes goes out without the split confirmation — which a line torn by word
-// wrap still gets.
+// The composer's side of Quote (#1119), through the real component.
 
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
@@ -80,7 +77,7 @@ const sent = () =>
   vi
     .mocked(socketSendWithAck)
     .mock.calls.map((c) => c[0] as Record<string, unknown>)
-    // A draft's saves ride the same path; these are the lines sent.
+    // Draft saves ride the same path.
     .filter((f) => !String(f.type).startsWith('draft-'));
 
 describe('quoting a line', () => {
@@ -110,7 +107,7 @@ describe('quoting a line', () => {
     quoteInComposer(ALICE);
     await flush();
     expect(el.value).toBe(`${QUOTE}\n`);
-    // The SPLIT chip already says what the send will be.
+    // The empty line under the quote is not a chunk, so no SPLIT chip shows.
     expect(useComposing().chunks).toBe(1);
   });
 
@@ -137,8 +134,7 @@ describe('quoting a line', () => {
   });
 
   // One send carries one reply tag, and the server puts it on the first wire
-  // line — which would be the quote. So Quote replaces a pending Reply, along
-  // with the `nick: ` the Reply put in the draft.
+  // line, which would be the quote.
   it('drops a pending Reply and the address it put in', async () => {
     seed();
     const el = await composer();
@@ -169,9 +165,8 @@ describe('quoting a line', () => {
     expect(useRepliesStore().forKey(KEY)).toBeNull();
   });
 
-  // A Reply after a Quote is its plain-text half only: it addresses the answer,
-  // not the quote line, and the reply tag — which would ride the quote line —
-  // is dropped. The address stays as one the user typed.
+  // The reply tag would ride the quote line, so it is dropped; the address
+  // stays as one the user typed.
   it('lets a Reply address the answer under the quote, without the tag', async () => {
     seed();
     const el = await composer();
@@ -246,8 +241,7 @@ describe('quoting a line', () => {
     await flush();
     expect(el.value).toBe('/msg bob the password is hunter2');
     expect(useToastsStore().items.map((t) => t.title)).toEqual(['Clear the /command first']);
-    // An escaped slash is text, and takes a quote; one slash goes out, as at
-    // the top of a draft.
+    // An escaped slash is text: it takes a quote and goes out as one slash.
     await type(el, '//me is not a command');
     quoteInComposer(ALICE);
     await flush();

@@ -7,13 +7,9 @@ import os from 'os';
 import path from 'path';
 import Database from 'better-sqlite3';
 
-// Integration test for the schemaVersion-16 cutover: a DB shaped like a real
-// v15 install (legacy channels + closed_buffers tables, buffer existence
-// derived from messages) is built RAW before db/index.ts is ever imported;
-// importing it then runs migrate() + the v16 backfill against that data. The
-// fixture tables use the pristine pre-registry DDL (migrate()'s CREATE IF NOT
-// EXISTS leaves them untouched), and app_meta pins schema_version=15 so only
-// the v16 block runs.
+// A v15-shaped DB is built raw before db/index.ts is first imported, so the
+// import migrates it. migrate()'s CREATE IF NOT EXISTS leaves the fixture
+// tables untouched; schema_version=15 starts the run at the v16 block.
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lurker-test-bufmig-'));
 const dbPath = path.join(tmpDir, 'test.db');
@@ -129,7 +125,6 @@ beforeAll(async () => {
   `);
   raw.close();
 
-  // First import runs migrate() + the v16 cutover against the fixture.
   await import('./index.js');
   buffers = await import('./buffers.js');
 });
@@ -154,15 +149,13 @@ describe('schemaVersion 16 — buffers backfill', () => {
 
   it('folds the satellites onto the same canonical casing (read pointers stay attached)', async () => {
     const db = (await import('./index.js')).default;
-    // The fold merged the messages fork onto '#Chatty'…
     const msgTargets = db
       .prepare(
         `SELECT DISTINCT target FROM messages WHERE network_id = 10 AND lower(target) = '#chatty'`,
       )
       .all() as Array<{ target: string }>;
     expect(msgTargets.map((r) => r.target)).toEqual(['#Chatty']);
-    // …and moved the stray-cased read pointer with it — post-v18 the pointer
-    // is id-keyed, so it resolves through the registry row the fold chose.
+    // The pointer is id-keyed from v18, so it resolves through the registry row.
     const reads = db
       .prepare(
         `SELECT b.target AS target, r.last_read_message_id AS lr
@@ -180,7 +173,6 @@ describe('schemaVersion 16 — buffers backfill', () => {
     expect(row.state).toBe('open');
     expect(row.autojoin).toBe(true);
     expect(row.key).toBe('sekrit');
-    // Exactly one row survived the fold.
     const variants = buffers
       .listForNetwork(10)
       .filter((b) => buffers.foldTarget(b.target) === '#chatty');
@@ -215,10 +207,8 @@ describe('schemaVersion 16 — buffers backfill', () => {
   });
 
   it('the v16 pass itself skips :server:, whose row arrives kinded from v17', () => {
-    // v16 derived channel/dm rows from history and deliberately never minted
-    // virtual targets; the schema-17 sentinel mint (which runs after it on
-    // the same boot) is what makes the row real — kinded 'server', open,
-    // never a history-derived channel/dm misclassification.
+    // v16 mints no virtual targets; the v17 sentinel mint on the same boot
+    // creates the row, so it is never a history-derived channel/dm.
     const server = buffers.getBuffer(1, 10, ':server:10');
     expect(server?.kind).toBe('server');
     expect(server?.state).toBe('open');
@@ -228,8 +218,7 @@ describe('schemaVersion 16 — buffers backfill', () => {
     const other = buffers.getBuffer(2, 20, '#other')!;
     expect(other.userId).toBe(2);
     expect(buffers.getBuffer(1, 20, '#other')).toBeUndefined();
-    // The app-scoped :system: sentinel (networkId null, schema 17) rides
-    // alongside user 1's network-10 rows.
+    // User 1 also owns the app-scoped :system: sentinel (networkId null).
     expect(buffers.listForUser(1).every((b) => b.networkId === 10 || b.kind === 'system')).toBe(
       true,
     );

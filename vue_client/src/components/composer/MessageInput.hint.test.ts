@@ -3,9 +3,7 @@
 
 // @vitest-environment happy-dom
 
-// The input bar's "try /commands" is a one-time hint (#1494): it shows until
-// the account has run /commands, which writes a per-account flag, and never
-// again.
+// "try /commands" is a one-time hint, ended by a per-account flag (#1494).
 
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
@@ -86,13 +84,12 @@ describe('the /commands hint', () => {
     expect(el.placeholder).toBe('');
   });
 
-  // Before the settings land, "unset" also means "not fetched yet".
+  // Before the settings load, an unset flag can mean "not fetched yet".
   it('stays out until the settings have loaded', async () => {
     expect((await composer()).placeholder).toBe('');
   });
 
-  // Mobile channels carry the nick there and never showed the hint. The
-  // server buffer leads with the hint, then falls back to the nick like them.
+  // Mobile channels put the nick in the placeholder and never show the hint.
   it('on mobile, only the server buffer shows the hint, then the nick', async () => {
     useViewport().isMobile.value = true;
     const settings = useSettingsStore();

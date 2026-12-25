@@ -47,7 +47,7 @@ describe('prefixOf', () => {
     expect(prefixOf(undefined, LIBERA)).toBe('');
   });
 
-  // #1032: the issue's example network.
+  // #1032
   it("reads the glyph from the network's PREFIX", () => {
     expect(prefixOf(['Y'], WITH_Y)).toBe('!');
     expect(prefixOf(['v', 'Y'], WITH_Y)).toBe('!');
@@ -94,7 +94,6 @@ describe('prefixClass', () => {
   it('keeps op coloured as op on a two-rank network', () => {
     expect(prefixClass(['o'], LIBERA)).toBe('mode-op');
     expect(prefixClass(['v'], LIBERA)).toBe('mode-voice');
-    // Another symbol for op is still op.
     expect(prefixClass(['o'], prefixFrom('(ov)*+'))).toBe('mode-op');
   });
 

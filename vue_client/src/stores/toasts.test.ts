@@ -25,7 +25,6 @@ describe('toasts store', () => {
       ttlMs: 0,
     });
     const t = toasts.items[0];
-    // Pinia state holds only { label } — no function leaks into the store.
     expect(t.actions).toEqual([{ label: 'Join', tone: undefined }]);
     toasts.runAction(id);
     expect(onClick).toHaveBeenCalledTimes(1);
@@ -36,7 +35,7 @@ describe('toasts store', () => {
     const onClick = vi.fn<() => void>();
     const id = toasts.push({ title: 'x', body: '', action: { label: 'Go', onClick }, ttlMs: 0 });
     toasts.dismiss(id);
-    toasts.runAction(id); // no-op — handler was cleaned up
+    toasts.runAction(id);
     expect(onClick).not.toHaveBeenCalled();
   });
 
@@ -46,7 +45,7 @@ describe('toasts store', () => {
     expect(toasts.items[0].actions).toBeUndefined();
   });
 
-  // #1085: an offer asks a question with three answers, and no ×.
+  // #1085: an offer toast carries several answers and no ×.
   it('runs the action at the index pressed', () => {
     const toasts = useToastsStore();
     const accept = vi.fn<() => void>();

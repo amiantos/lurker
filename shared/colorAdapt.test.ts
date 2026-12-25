@@ -40,7 +40,7 @@ describe('adaptToPalette', () => {
     ...palette.map((p) => Math.hypot(...(srgbToOklab(p).slice(1) as [number, number]))),
   );
 
-  // The colour that started this: snapped to the nearest entry it came out blue.
+  // Snapped to the nearest palette entry, #3b5940 once came out blue.
   it('keeps a dark green green, and makes it readable', () => {
     const before = lch('#3b5940');
     const after = lch(adapt('#3b5940'));
@@ -100,7 +100,7 @@ describe('snapToPalette', () => {
   it('lands a colour on the entry of its own tint, however dark it is', () => {
     expect(snapToPalette(rgb('#ff1060'), palette)).toBe(0); // crimson → the pink-red
     expect(snapToPalette(rgb('#00ff00'), palette)).toBe(3); // green
-    expect(snapToPalette(rgb('#3b5940'), palette)).toBe(3); // dark green: still green
+    expect(snapToPalette(rgb('#3b5940'), palette)).toBe(3); // dark green
     expect(snapToPalette(rgb('#00ffff'), palette)).toBe(4); // cyan
     expect(snapToPalette(rgb('#008080'), palette)).toBe(4); // teal
     expect(snapToPalette(rgb('#8000ff'), palette)).toBe(5); // violet

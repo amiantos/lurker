@@ -1,11 +1,10 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// A nick the user asks for with /nick is the network's nick from then on
-// (#1418): the next connect asks for it, instead of the one in the settings.
-// A rename the network makes on its own is not the user's, and is not kept.
+// A nick the user asks for with /nick is saved as the network's nick (#1418).
+// A rename the network makes on its own is not kept.
 
-// MUST be first: redirects DATABASE_PATH before anything opens the db.
+// Must be first: redirects DATABASE_PATH before anything opens the db.
 import '../../test-utils/isolateDb.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createUser } from '../../db/users.js';
@@ -105,7 +104,7 @@ describe('saving a nick the user asked for', () => {
       // Asked for as it goes out, and dropped by the 433 that answers it.
       await until(() => t.refusals() === 1, 5000, 'the refusal');
       expect(asked.nickAsked.size).toBe(0);
-      // The nick comes free and the network moves us onto it: not our asking.
+      // The nick comes free and the network forces the rename: not asked for.
       holder.conn.dispose();
       await until(() => !ircd.client(holder.nick), 5000, 'the nick freed');
       ircd.forceNick(t.nick, holder.nick);
@@ -160,11 +159,10 @@ describe('saving a nick the user asked for', () => {
     }
   });
 
-  // The network answers a NICK for the nick we hold with silence.
+  // A NICK for the nick already held gets no reply from the network.
   it('keeps a fallback the user asks to stay on, and stops trying for the old nick', async () => {
     const t = await connect();
     try {
-      // On a nick the network gave us, with a watch out for the saved one.
       const fallback = `${t.nick}1`;
       ircd.forceNick(t.nick, fallback);
       await until(() => t.conn.currentNick === fallback, 5000, 'the fallback');

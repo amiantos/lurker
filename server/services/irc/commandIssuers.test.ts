@@ -1,12 +1,10 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Which buffer a command was typed in (#816): the bookkeeping on its own, then
-// wired through IrcConnection the way a socket line arrives, so both of
-// irc-framework's handlers see it ('raw', then the parsed event).
+// Which buffer a command was typed in (#816). The IrcConnection tests feed socket
+// lines so both of irc-framework's handlers see them ('raw', then the parsed event).
 
-// MUST be first — redirect DATABASE_PATH before the static imports below open
-// the real data/lurker.db.
+// Must be first: redirects DATABASE_PATH before the static imports open the real data/lurker.db.
 import '../../test-utils/isolateDb.js';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { CommandIssuers, isErrorNumeric, refusedCommand } from './commandIssuers.js';
@@ -17,7 +15,6 @@ import * as buffers from '../../db/buffers.js';
 
 const WINDOW = 15_000;
 
-// A line the user typed in `buffer`, as raw() notes one: sent, then given its buffer.
 function typed(issuers: CommandIssuers, line: string, buffer: string, at: number) {
   issuers.sent(line, at);
   issuers.typedIn(line, buffer);
@@ -48,9 +45,7 @@ describe('CommandIssuers', () => {
     typed(issuers, 'FROB a', '#one', 1000);
     typed(issuers, 'KICK #two bob', '#two', 1001);
     expect(issuers.take('421', ['me', 'FROB', 'Unknown command'], 1002)).toBe('#one');
-    // Spent: a second 421 for it is nobody's.
     expect(issuers.take('421', ['me', 'FROB', 'Unknown command'], 1003)).toBe(null);
-    // The other command is still there for its own error.
     expect(issuers.take('461', ['me', 'KICK', 'Not enough parameters'], 1004)).toBe('#two');
   });
 
@@ -69,7 +64,6 @@ describe('CommandIssuers', () => {
     // Lurker's own JOIN, by a path that is not raw(): noted, with no buffer.
     issuers.sent('JOIN #a,#bad*name', 1002);
     expect(issuers.take('479', ['me', '#bad*name', 'Illegal channel name'], 1003)).toBe(null);
-    // A refusal naming something no line here named is nobody's.
     expect(issuers.take('442', ['me', '#other', "You're not on that channel"], 1004)).toBe(null);
     expect(issuers.take('403', ['me', '#elsewhere', 'No such channel'], 1005)).toBe('#one');
   });
@@ -79,7 +73,7 @@ describe('CommandIssuers', () => {
     typed(issuers, 'MODE #one +m', '#one', 1000);
     typed(issuers, 'OPER me pw', '#two', 1001);
     expect(issuers.take('481', ['me', 'Permission Denied'], 1002)).toBe('#two');
-    // Something else went out after the user's command: the error is its.
+    // A line with no buffer went out after the user's command, so the error is that line's.
     typed(issuers, 'OPER me pw', '#two', 1003);
     issuers.sent('ACCEPT bob', 1004);
     expect(issuers.take('456', ['me', 'Accept list is full'], 1005)).toBe(null);
@@ -164,14 +158,13 @@ function harness() {
     },
     onEvent: () => {},
   });
-  // Connected: a command is read as it goes out (#1149).
+  // Connected, so a command is noted as it goes out (#1149).
   conn.state = 'connected';
   conn.client.raw = vi.fn<(line: string) => void>();
   const publish = vi.fn<(event: Record<string, unknown>) => void>();
   const publishEphemeral = vi.fn<(event: Record<string, unknown>) => void>();
   conn.publish = publish as unknown as typeof conn.publish;
   conn.publishEphemeral = publishEphemeral;
-  // A server line as the socket delivers it.
   const receive = (line: string) => conn.client.connection.addReadBuffer(line);
   const said = () =>
     publishEphemeral.mock.calls
@@ -193,7 +186,6 @@ describe('an error is said where its command was typed (#816)', () => {
     receive(':irc.example.test 421 alice FROB :Unknown command');
 
     expect(said()).toEqual([{ target: '#anime', text: 'FROB Unknown command' }]);
-    // The server buffer keeps its own lines, as before.
     expect(serverBuffer()).toContain('FROB Unknown command');
   });
 
@@ -332,7 +324,7 @@ describe('an error is said where its command was typed (#816)', () => {
   it("gives a refusal of Lurker's own JOIN to nobody's buffer", () => {
     const { conn, receive, said } = harness();
     conn.raw('NAMES #anime', 'user', { issuingTarget: '#anime' });
-    // By a path that is not raw(), as client.join() goes.
+    // Written past raw(), as client.join() does.
     (conn as unknown as { sendPacer: { write(line: string): void } }).sendPacer.write(
       'JOIN #bad*name',
     );

@@ -1,13 +1,10 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Our own metadata, saved per network and set again after a fresh
-// registration (#1189), against the fake ircd. Its metadata store outlives a
-// connection, so a reconnect sees the server keep our values the way an
-// always-on ergo account does; deleting the nick's store is a server that
-// forgot them, as ergo does for everyone else.
+// The fake ircd's metadata store outlives a connection, like an always-on ergo
+// account; deleting a nick's store models a server that forgot them (#1189).
 
-// MUST be first: redirects DATABASE_PATH before anything opens the db.
+// Must be first: redirects DATABASE_PATH before anything opens the db.
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createUser } from '../db/users.js';
@@ -46,7 +43,6 @@ function makeNetwork(nick: string, port = ircd.port): Network {
   })!;
 }
 
-// A fresh process's connection to the network: nothing held but the saved rows.
 async function connect(network: Network, server = ircd) {
   const events: Ev[] = [];
   const conn = new IrcConnection({ network, onEvent: (e) => events.push(e as Ev) });
@@ -83,7 +79,7 @@ describe('saving', () => {
       await until(() => saved(network)['display-name'] === null, 5000, 'unset saved');
       conn.raw('METADATA * CLEAR');
       await until(() => saved(network).avatar === null, 5000, 'cleared');
-      // Every key Lurker shows is a saved unset now, saved or not before.
+      // CLEAR saves an unset for every key Lurker shows, saved before or not.
       expect(saved(network).pronouns).toBeNull();
     } finally {
       conn.disconnect();
@@ -97,7 +93,7 @@ describe('saving', () => {
       const client = {};
       conn.raw('METADATA halloyish SET pronouns :they/them', client as never);
       await until(() => saved(network).pronouns === 'they/them', 5000, 'saved');
-      // Someone else's target is never ours to save.
+      // A SET for another target is not saved.
       conn.raw('METADATA otherperson SET pronouns :he/him');
       conn.raw('METADATA #chan SET display-name :Channel');
       await until(() => metadataSent(ircd.client('halloyish')!).length >= 3, 5000, 'sent');
@@ -119,7 +115,6 @@ describe('saving', () => {
         'the FAIL reached the user',
       );
       expect(saved(network)).toEqual({});
-      // And the next one, which the server takes, is.
       conn.raw('METADATA * SET status :now');
       await until(() => saved(network).status === 'now', 5000, 'saved from the answer');
     } finally {
@@ -149,8 +144,7 @@ describe('saving', () => {
     saveNetworkMetadata(userId, network.id, 'status', 'old');
     ircd.setMetadata('mirror', 'status', 'old');
     const { conn, me } = await connect(network);
-    // Four round trips through the fake ircd; on CI this once sat at the 5 s
-    // test budget with no step named, so each wait says where it stood and
+    // Four round trips through the fake ircd, slow on CI: each wait reports
     // what crossed the wire last.
     const heard: string[] = [];
     conn.client.on('raw', (ev: { line: string; from_server: boolean }) => {
@@ -162,10 +156,9 @@ describe('saving', () => {
     try {
       await until(() => conn.ownMetadataOnServer()?.status === 'old', 5000, 'listed', wire);
       // The fake answers the SUB with a 774 pointing at `*ALL SYNC`, and the
-      // sync's batch replays its store. Under load that landed AFTER the read
-      // injected below and put `old` back, so the wait for it timed out
-      // (#1474). The fake answers a SYNC as it reads it, so once it has the
-      // line, anything injected follows the replay.
+      // sync's batch replays its store. The fake answers a SYNC as it reads it,
+      // so once it has the line, anything injected follows the replay instead
+      // of being overwritten by it (#1474).
       await until(() => me.sent.includes('METADATA *ALL SYNC'), 5000, 'synced', wire);
       // A batched 761 is a read (a burst, a LIST): not saved.
       ircd.inject('mirror', ':fake.server BATCH +r1 metadata mirror');
@@ -218,11 +211,8 @@ describe('saving', () => {
   });
 
   it("saves nothing for a CLEAR typed right after /disconnect, and says it wasn't sent", async () => {
-    // #1259, deterministically. The test above raced this: it waited for the
-    // SERVER to see us go, and our own socket's 'close' — which is what moved
-    // the state off 'connected' — could still be a tick away. Here nothing is
-    // waited for at all: the QUIT has been handed to the socket and the CLEAR
-    // follows it, to a server that has stopped reading us.
+    // #1259: the CLEAR follows the QUIT with no wait, before the socket's
+    // 'close' moves the state off 'connected'.
     const network = makeNetwork('quitter');
     saveNetworkMetadata(userId, network.id, 'status', 'kept');
     const { conn, events } = await connect(network);
@@ -242,9 +232,8 @@ describe('saving', () => {
   });
 
   it("a CLEAR that waits its turn doesn't undo a profile value saved meanwhile", async () => {
-    // The save happens when the CLEAR GOES (see the test above), so a value
-    // saved while it waited behind a backlog is newer than it — and the
-    // re-set that save queued follows the CLEAR out, so the server keeps it.
+    // The CLEAR is saved when it goes out, so a value saved while it waited
+    // is newer, and the re-set that save queued follows the CLEAR out.
     const network = makeNetwork('queued');
     saveNetworkMetadata(userId, network.id, 'status', 'old');
     const { conn } = await connect(network);
@@ -254,7 +243,7 @@ describe('saving', () => {
       // Five lines fill the budget; the CLEAR waits its 2 s behind them.
       for (let i = 0; i < 5; i++) conn.raw(`PRIVMSG someone :fill ${i}`);
       conn.raw('METADATA * CLEAR');
-      // The profile editor, while it waits.
+      // The profile editor saving while the CLEAR waits.
       saveNetworkMetadata(userId, network.id, 'status', 'new');
       conn.reconcileOwnMetadata();
       await until(
@@ -263,7 +252,7 @@ describe('saving', () => {
         'new on server',
       );
       expect(saved(network).status).toBe('new');
-      // The CLEAR still cleared what it was typed over.
+      // The CLEAR still saved an unset for the other keys.
       expect(saved(network).avatar).toBeNull();
     } finally {
       process.env.LURKER_SEND_PACING = '0';
@@ -359,8 +348,8 @@ describe('after a fresh registration', () => {
         'METADATA * SET avatar :https://example.org/mine.png',
         'METADATA * SET status',
       ]);
-      // A key we never saved is left as the server has it, and the server's
-      // LIST of it isn't saved either.
+      // A key never saved is left as the server has it, and the server's LIST
+      // of it isn't saved either.
       expect(ircd.metadata.get('winner')?.get('pronouns')).toBe('set elsewhere');
       expect(saved(network)).toEqual({ avatar: 'https://example.org/mine.png', status: null });
     } finally {
@@ -456,7 +445,7 @@ describe('after a fresh registration', () => {
         expect(conn.canSetOwnMetadata()).toBe(false);
         await new Promise((r) => setTimeout(r, 200));
         expect(metadataSent(me)).toEqual([]);
-        // And a SET typed there goes out unsaved: the server's FAIL says why.
+        // A SET typed there goes out unsaved: the server's FAIL says why.
         conn.raw('METADATA * SET pronouns :any');
         expect(saved(network)).toEqual({ 'display-name': 'Not Here' });
       } finally {
@@ -474,23 +463,17 @@ describe('after a fresh registration', () => {
     const { conn, me } = await connect(network);
     try {
       await until(() => conn.ownMetadataOnServer()?.status === 'old', 5000, 'listed');
-      // The server's record moves on without a change Lurker saves (a read).
-      // ⚠ The fake's own store moves with it. Like ergo, the fake answers the
-      // SUB with a 774 pointing at `*ALL SYNC`, and the sync's batch replays
-      // its store a few ms on — under load that landed AFTER the injected read
-      // and put `old` back, so the wait below never saw `elsewhere` (#1259).
-      // Written to the store directly: `setMetadata` would also broadcast a
-      // bare 761, which Lurker saves as another session's SET, and then there
-      // is nothing stale left for the reconcile to be tempted by.
+      // A read moves the server's record without a save. The store moves too,
+      // or the fake's `*ALL SYNC` replay puts `old` back (#1259); written
+      // directly, since `setMetadata` broadcasts a bare 761, which Lurker saves.
       ircd.metadata.get('racer')!.set('status', 'elsewhere');
       ircd.inject('racer', ':fake.server BATCH +r2 metadata racer');
       ircd.inject('racer', '@batch=r2 :fake.server 761 racer racer status * :elsewhere');
       ircd.inject('racer', ':fake.server BATCH -r2');
       await until(() => conn.ownMetadataOnServer()?.status === 'elsewhere', 5000, 'read');
-      // The saved row is stale now: exactly what the reconcile below would
-      // re-set, were the user's SET not pending.
+      // The saved row is stale: the reconcile below would re-set it, were the
+      // user's SET not pending.
       expect(saved(network).status).toBe('old');
-      // The user's SET goes, and a reconcile runs before its answer.
       conn.raw('METADATA * SET status :typed-new');
       conn.reconcileOwnMetadata();
       await until(() => saved(network).status === 'typed-new', 5000, 'answered');

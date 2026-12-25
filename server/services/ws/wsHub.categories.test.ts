@@ -1,9 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Custom categories (#1531) over real sockets: every command answers with the
-// whole state to every session of the user, a buffer has one home (a category,
-// a favorite or a pin), and a refused change still echoes so the asker snaps back.
+// Custom categories (#1531) over real sockets. A refused change still echoes,
+// so the asker snaps back.
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import http from 'http';
@@ -75,13 +74,11 @@ afterAll(() => {
 interface Session {
   ws: WebSocket;
   frames: Frame[];
-  /** Send a command and wait for the categories it answers with. */
   ask(msg: Frame): Promise<Category[]>;
   categories(): Category[];
   count(kind: string): number;
 }
 
-// A session, open once its snapshot is in. `frames` is everything it was sent.
 async function session(forUser: number): Promise<Session> {
   const { token } = createSession(forUser);
   const ws = new WebSocket(url, { headers: { Authorization: `Bearer ${token}` } });
@@ -147,7 +144,7 @@ describe('custom categories', () => {
       await a.ask({ type: 'create-category', name: '  Work  ' });
       let cats = await a.ask({ type: 'create-category', name: 'Play' });
       expect(shape(cats)).toEqual(['Work', 'Play']);
-      // A name already taken, in any case, and an empty one: nothing made.
+      // A taken name, in any case, and an empty one make nothing.
       await a.ask({ type: 'create-category', name: 'work' });
       cats = await a.ask({ type: 'create-category', name: '   ' });
       expect(shape(cats)).toEqual(['Work', 'Play']);
@@ -166,11 +163,10 @@ describe('custom categories', () => {
         bufferId: bufferIds['#ops'],
       });
 
-      // One category per buffer: placing it again moves it, to the end.
+      // Placing it again moves it, to the end.
       cats = await a.ask(place('#ops', play));
       expect(shape(cats)).toEqual(['Work alice #meta', 'Play #dev #ops']);
 
-      // Order: the categories, and the rows of one.
       cats = await a.ask({ type: 'reorder-categories', ids: [play, work] });
       expect(shape(cats)).toEqual(['Play #dev #ops', 'Work alice #meta']);
       cats = await a.ask({
@@ -179,7 +175,7 @@ describe('custom categories', () => {
         bufferIds: [bufferIds['#ops'], bufferIds['#dev']],
       });
       expect(shape(cats)).toEqual(['Play #ops #dev', 'Work alice #meta']);
-      // A stale list (one row short, or a row that isn't there) writes nothing.
+      // A stale list (a row short, or a row that isn't there) writes nothing.
       await a.ask({ type: 'reorder-categories', ids: [work] });
       cats = await a.ask({
         type: 'reorder-category-buffers',
@@ -188,16 +184,14 @@ describe('custom categories', () => {
       });
       expect(shape(cats)).toEqual(['Play #ops #dev', 'Work alice #meta']);
 
-      // Fold and rename.
       await a.ask({ type: 'set-category-collapsed', id: work, collapsed: true });
       cats = await a.ask({ type: 'rename-category', id: work, name: 'Office' });
       expect(cats.find((c) => c.id === work)).toMatchObject({ name: 'Office', collapsed: true });
-      // Onto a name another has: refused. Its own name in another case: taken.
+      // Another's name is refused; its own name in another case is accepted.
       await a.ask({ type: 'rename-category', id: work, name: 'play' });
       cats = await a.ask({ type: 'rename-category', id: work, name: 'OFFICE' });
       expect(shape(cats)).toEqual(['Play #ops #dev', 'OFFICE alice #meta']);
 
-      // The other session saw every answer; the stranger saw none.
       await until(
         () => (shape(b.categories())[1] === 'OFFICE alice #meta' ? true : undefined),
         'the second session',
@@ -234,16 +228,13 @@ describe('custom categories', () => {
       const pins = () =>
         (a.frames.filter((f) => f.kind === 'pins-changed').at(-1)?.pinned ?? []) as string[];
 
-      // Favoriting takes it out of its category…
       a.ws.send(JSON.stringify({ type: 'favorite-buffer', networkId, target: '#ops' }));
       await until(() => (shape(a.categories())[0] === 'Play #dev' ? true : undefined), '#ops out');
       expect(favorites()).toEqual(['#ops']);
-      // …and filing it again unfavorites it.
       let cats = await a.ask(place('#ops', play));
       expect(shape(cats)[0]).toBe('Play #dev #ops');
       expect(favorites()).toEqual([]);
 
-      // Pinning, the same both ways.
       a.ws.send(JSON.stringify({ type: 'pin-buffer', networkId, target: '#ops' }));
       await until(() => (shape(a.categories())[0] === 'Play #dev' ? true : undefined), 'pinned');
       expect(pins()).toEqual(['#ops']);
@@ -251,10 +242,9 @@ describe('custom categories', () => {
       expect(shape(cats)[0]).toBe('Play #dev #ops');
       await until(() => (pins().length === 0 ? true : undefined), 'unpinned');
 
-      // Taken out by hand, it is back under its network: in no category.
       cats = await a.ask(place('#ops', null));
       expect(shape(cats)[0]).toBe('Play #dev');
-      // Out of none is no change, and is answered like any other.
+      // Out of none is no change, and is still answered.
       expect(shape(await a.ask(place('#ops', null)))[0]).toBe('Play #dev');
       cats = await a.ask(place('#ops', play));
     } finally {
@@ -268,8 +258,7 @@ describe('custom categories', () => {
     try {
       const play = idOf(mine.categories(), 'Play');
       const was = shape(mine.categories());
-      // Their buffer into my category, by name and by id. (A network that
-      // isn't the sender's is dropped at the door, so nothing answers.)
+      // A network that isn't the sender's is dropped at the door, so nothing answers.
       mine.ws.send(JSON.stringify(place('#theirs', play, otherNetworkId)));
       mine.ws.send(
         JSON.stringify({
@@ -282,7 +271,6 @@ describe('custom categories', () => {
       mine.ws.send(JSON.stringify(place(`:server:${networkId}`, play)));
       expect(shape(await mine.ask(place('alice', 999_999)))).toEqual(was);
 
-      // My category, from their session: every verb.
       await stranger.ask(place('#theirs', play, otherNetworkId));
       await stranger.ask({ type: 'rename-category', id: play, name: 'Mine now' });
       await stranger.ask({ type: 'set-category-collapsed', id: play, collapsed: true });
@@ -324,7 +312,6 @@ describe('custom categories', () => {
       const c = await session(userId);
       expect(sections(c)).toEqual(folded);
       c.ws.close();
-      // Another user's are their own.
       const stranger = await session(otherUserId);
       expect(sections(stranger)?.favorites).toEqual({ collapsed: false });
       stranger.ws.close();

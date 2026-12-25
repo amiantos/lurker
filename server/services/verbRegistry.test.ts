@@ -98,7 +98,6 @@ describe('verbRegistry', () => {
       scope: 'read',
       handler: (_ctx, input) => ({ saw: input.networkId }),
     });
-    // Owner can call against their own network.
     expect(
       callVerb(
         'read-net',
@@ -106,7 +105,6 @@ describe('verbRegistry', () => {
         { networkId: net.id },
       ),
     ).toEqual({ saw: net.id });
-    // Intruder cannot.
     let caughtErr: unknown;
     try {
       callVerb(
@@ -164,9 +162,8 @@ describe('verbRegistry', () => {
   });
 
   it('the required-field check fires before the ownership check (so missing networkId is invalid_input, not unknown_network)', () => {
-    // Reproduces Copilot review comment: omitting networkId entirely used to
-    // bypass the ownership branch and let the handler see NaN. Now the
-    // registry rejects it cleanly with a distinguishable error code.
+    // Without the check, an omitted networkId skips the ownership branch and
+    // the handler sees NaN.
     registerVerb({
       name: 'needs-net',
       scope: 'read',

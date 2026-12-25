@@ -1,9 +1,6 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Integration test for the admin storage stats: real router (inheriting the
-// admin gate from routes/admin.ts), real temp DB, real per-network counts.
-
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import type { Express } from 'express';
 import { setupTestDb, createTestApp, createAuthedAgent } from '../test-utils/testApp.js';
@@ -16,9 +13,8 @@ let adminAgent: Awaited<ReturnType<typeof createAuthedAgent>>;
 let userAgent: Awaited<ReturnType<typeof createAuthedAgent>>;
 let aliceId: number;
 
-// The ceilings assertions read live env; a deploy-adjacent shell exporting
-// the operator knobs must not fail a correct test — and other files in the
-// same worker share this process env, so the pre-existing values go back.
+// The ceilings assertions read live env, so the operator knobs are unset here.
+// Other files in the same worker share process.env, so they are restored after.
 const SAVED_ENV = {
   LURKER_MAX_RETENTION_LINES: process.env.LURKER_MAX_RETENTION_LINES,
   LURKER_MAX_EVENT_RETENTION_HOURS: process.env.LURKER_MAX_EVENT_RETENTION_HOURS,
@@ -75,13 +71,13 @@ describe('GET /api/admin/storage', () => {
       maxClosedBufferDays: null,
       maxClosedBufferDaysState: 'none',
     });
-    // Too few rows for a meaningful per-instance ratio → no ≈ estimates.
+    // Too few rows for a per-instance ratio.
     expect(res.body.approxBytesPerRow).toBeNull();
     const alice = res.body.users.find((u: { id: number }) => u.id === aliceId);
     expect(alice.messageRows).toBe(20);
     // #chan plus the account's system buffer.
     expect(alice.buffers).toBeGreaterThanOrEqual(1);
-    // Sorted heaviest-first: alice (20 rows) outranks the empty admin.
+    // Sorted heaviest-first.
     expect(res.body.users[0].id).toBe(aliceId);
   });
 

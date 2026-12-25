@@ -1,14 +1,11 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// An engine re-attach, as a client attached through the bouncer sees it. When
-// the link between the app and the engine drops but the IRC socket survives, the
-// app re-attaches and the engine replays the session into it: the registration
-// burst, LUSERS, MOTD and a JOIN for every channel. A client that stayed
-// attached has all of that already, and irssi rebuilds any channel it gets a
-// second self-JOIN for. What the network said during the gap is news, though.
+// When the app-engine link drops but the IRC socket survives, the engine replays
+// the session (registration burst, LUSERS, MOTD, a JOIN per channel). A client
+// that stayed attached has it already; irssi rebuilds a channel on a second self-JOIN.
 
-// MUST be first: redirects DATABASE_PATH before anything opens the db.
+// Must be first: redirects DATABASE_PATH before anything opens the db.
 import '../../test-utils/isolateDb.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createUser, setPasswordHash } from '../../db/users.js';
@@ -39,9 +36,8 @@ const sockets: Array<{ destroy(): void }> = [];
 beforeAll(async () => {
   harness = await startEngineHarness({
     secret: 'bouncer-reattach-secret',
-    // The link comes back after 2.5 s rather than 0.1 s, so what the network
-    // says in between is the engine's backlog, not live traffic, and a client
-    // has time to attach while the link is down.
+    // A 2.5 s retry rather than 0.1 s: the gap's traffic lands in the engine's
+    // backlog, and a client has time to attach while the link is down.
     env: { LURKER_ENGINE_RETRY_BASE_MS: '2500' },
   });
   ircd = harness.ircd;
@@ -130,7 +126,6 @@ describe('an engine re-attach', () => {
     const bufferedBefore = buffered();
     ircd.say('bob', '#one', 'while away');
     await until(() => buffered() > bufferedBefore, 5000, 'the engine buffered the gap');
-    // This one attaches while there's no network to tell it about.
     const attachedMeanwhile = await attach();
     expect(conn.state).not.toBe('connected');
     await until(() => conn.state === 'connected' && !conn.catchingUp, 10000, 'live again');
@@ -141,7 +136,7 @@ describe('an engine re-attach', () => {
     );
     await sentinel([stayed, attachedMeanwhile]);
 
-    // A re-attach, not a reconnect, and both clients are still there.
+    // A re-attach, not a reconnect: no new registration.
     expect(ircd.registrations).toHaveLength(registrations);
     expect(bouncer.attachedSessionCount(userId, network.id)).toBe(2);
     const whileAway = (lines: string[]) =>
@@ -152,15 +147,11 @@ describe('an engine re-attach', () => {
         .map((l) => l.split(' ').find((word) => word.startsWith('#')))
         .toSorted();
 
-    // The client that stayed gets what the network said in the gap, once, and
-    // nothing the replay carried.
     const after = stayed.lines.slice(mark);
     expect(whileAway(after)).toHaveLength(1);
     const replayed = ['251', '375', '372', '376', 'JOIN', 'NICK', '353', '366'];
     expect(after.filter((l) => replayed.includes(commandOf(l)))).toEqual([]);
 
-    // The one that attached meanwhile learns its channels from the replay, and
-    // their members once the restore has them.
     const lines = attachedMeanwhile.lines;
     expect(channelsIn(lines, 'JOIN')).toEqual(['#one', '#two']);
     expect(channelsIn(lines, '366')).toEqual(['#one', '#two']);

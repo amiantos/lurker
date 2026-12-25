@@ -21,8 +21,8 @@ function write(name: string, bytes: Buffer): string {
   return p;
 }
 
-/** A minimal ISO-BMFF file: an ftyp box with the given brand, plus a moov. This is
- *  exactly what file-type keys off, so it's a faithful fixture. */
+/** A minimal ISO-BMFF file: an ftyp box with the given brand, plus a moov.
+ *  file-type keys off the ftyp. */
 function bmff(brand: string, compat: string[] = ['isom', 'mp42']): Buffer {
   const brands = [brand, ...compat].map((b) => Buffer.from(b.padEnd(4, ' ')));
   const payload = Buffer.concat([Buffer.from(brand.padEnd(4, ' ')), Buffer.alloc(4), ...brands]);
@@ -43,7 +43,7 @@ function bmff(brand: string, compat: string[] = ['isom', 'mp42']): Buffer {
 
 const mp3Frame = Buffer.concat([Buffer.from([0xff, 0xfb, 0x90, 0x00]), Buffer.alloc(400, 0x55)]);
 
-/** An EBML header with the given DocType and the start of a Segment — as far as
+/** An EBML header with the given DocType and the start of a Segment: as far as
  *  file-type reads to tell WebM from Matroska. */
 function ebml(docType: string): Buffer {
   const doc = Buffer.from(docType);
@@ -129,17 +129,15 @@ describe('classifyUpload — images', () => {
     }
   });
 
-  // ⚠ THE trap. file-type reports APNG as `image/apng`, which is NOT a key in
-  // imagePipeline's FORMAT_INFO — so a naive FORMAT_INFO-derived alias set drops
-  // APNG out of the image class entirely, into passthrough, silently un-doing
-  // #516's frame-preserving metadata scrub for exactly the animated format it was
-  // written for.
+  // file-type reports APNG as `image/apng`, which is not a key in imagePipeline's
+  // FORMAT_INFO. An alias set derived from FORMAT_INFO alone drops APNG into
+  // passthrough, skipping the frame-preserving metadata scrub (#516).
   it('routes APNG to the image pipeline (image/apng is not a sharp format name)', async () => {
     const c = await classifyUpload(write('anim.png', await apngBytes()), 'image/png');
     expect(c.contentClass).toBe('image');
   });
 
-  // Same shape of trap: an iPhone photo sniffs as image/heic; sharp calls it heif.
+  // An iPhone photo sniffs as image/heic; sharp calls it heif.
   it('routes HEIC to the image pipeline (image/heic is not a sharp format name)', async () => {
     const c = await classifyUpload(write('photo.heic', bmff('heic', ['mif1'])), 'image/heic');
     expect(c.contentClass).toBe('image');
@@ -152,10 +150,9 @@ describe('classifyUpload — images', () => {
     expect(c.mime).toBe('image/svg+xml');
   });
 
-  // ⚠ A REAL SVG — what Illustrator and Inkscape write — opens with an XML
-  // declaration, and file-type reports THAT as `application/xml`. Treating every
-  // recognized-but-unaccepted type as a refusal would have 415'd every real SVG
-  // file, breaking an upload that works today.
+  // Illustrator and Inkscape SVGs open with an XML declaration, which file-type
+  // reports as `application/xml`. Refusing every recognized-but-unaccepted type
+  // would 415 them.
   it('detects an SVG with an XML prolog (file-type calls it application/xml)', async () => {
     const svg = Buffer.from(
       '<?xml version="1.0" encoding="UTF-8"?>\n' +
@@ -167,7 +164,6 @@ describe('classifyUpload — images', () => {
     expect(c.mime).toBe('image/svg+xml');
   });
 
-  // …and the same bytes claimed as text/plain (the long-message flow) stay text.
   it('an XML document that is not an SVG is text', async () => {
     const xml = Buffer.from('<?xml version="1.0"?>\n<note><to>you</to></note>');
     const c = await classifyUpload(write('doc.xml', xml), 'application/xml');
@@ -183,16 +179,15 @@ describe('classifyUpload — media', () => {
       ['v.mov', bmff('qt  ', []), 'video/quicktime', 'mov'],
       ['v.m4v', bmff('M4V '), 'video/x-m4v', 'm4v'],
       ['a.m4a', bmff('M4A '), 'audio/x-m4a', 'm4a'],
-      // An ISO-BMFF stamped with one of the four audio brands (M4B/F4A/F4B) sniffs as
-      // audio/mp4, not audio/x-m4a. Same box structure → served as .m4a.
+      // The M4B/F4A/F4B brands sniff as audio/mp4, not audio/x-m4a. Same box
+      // structure, so served as .m4a.
       ['a.m4b', bmff('M4B ', []), 'audio/mp4', 'm4a'],
       ['a.f4a', bmff('F4A ', []), 'audio/mp4', 'm4a'],
       // Samsung's stock voice recorder writes a 3GPP container and names it `.m4a`.
-      // Still ISO-BMFF → scrubbable, and served under its honest extension.
       ['rec.m4a', bmff('3gp4', ['isom', '3gp4']), 'video/3gpp', '3gp'],
       ['v.3g2', bmff('3g2a', []), 'video/3gpp2', '3g2'],
       ['a.mp3', mp3Frame, 'audio/mpeg', 'mp3'],
-      // #553. A screen recording, an OBS capture, and the three audio containers.
+      // #553
       ['v.webm', ebml('webm'), 'video/webm', 'webm'],
       ['v.mkv', ebml('matroska'), 'video/matroska', 'mkv'],
       ['a.ogg', oggPage('\x01vorbis'), 'audio/ogg', 'ogg'],
@@ -207,32 +202,25 @@ describe('classifyUpload — media', () => {
   });
 
   it('does NOT treat audio/mp4 as "the audio-only MIME"', async () => {
-    // The trap this pins: file-type keys ISO-BMFF off the major `ftyp` brand alone and
-    // has no idea whether there's a video track. An audio-only recording with an
-    // ordinary `mp42`/`isom` brand — which is most of them — falls to the switch's
-    // DEFAULT and sniffs as video/mp4. Only M4B/F4A/F4B ever produce audio/mp4.
-    //
-    // A comment in contentClass.ts once claimed otherwise, and the claim is invisible
-    // in production because both MIMEs are accepted and scrub identically. It would
-    // only surface as a wrong `ext`, so it needs a test rather than prose.
+    // file-type keys ISO-BMFF off the major `ftyp` brand alone, not the tracks. An
+    // audio-only recording with an ordinary `mp42`/`isom` brand sniffs as video/mp4;
+    // only M4B/F4A/F4B produce audio/mp4.
     const c = await classifyUpload(write('audio-only.m4a', bmff('mp42', ['isom'])), 'audio/x-m4a');
     expect(c.mime).toBe('video/mp4');
     expect(c.ext).toBe('mp4');
   });
 
-  // file-type hands Opus back with its codec parameter attached. That string is a
-  // fine Content-Type and a poor identity: the scrubber dispatches on the mime, the
-  // uploads browser files the row by it, and a driver may match it against a list of
-  // bare types. The parameter is kept where it is useful, as the extension.
+  // file-type returns Opus with its codec parameter attached. The scrubber and the
+  // uploads browser match on the bare mime, so the parameter survives only as the
+  // extension.
   it('records Opus under the bare audio/ogg, and keeps .opus as the extension', async () => {
     const c = await classifyUpload(write('memo.opus', oggPage('OpusHead')), 'audio/ogg');
     expect(c).toEqual({ contentClass: 'media', mime: 'audio/ogg', ext: 'opus' });
   });
 
   it('rejects media we have no scrubber for, rather than leaking its metadata', async () => {
-    // AVI: a RIFF container like WAV, with `LIST`/`INFO` chunks like WAV — and an
-    // index of absolute offsets the WAV scrubber knows nothing about. "Everything we
-    // accept, we clean" is the rule, and nothing here cleans it.
+    // AVI is a RIFF container with `LIST`/`INFO` chunks like WAV, plus an index of
+    // absolute offsets the WAV scrubber cannot handle.
     const avi = Buffer.concat([
       Buffer.from('RIFF'),
       Buffer.from([64, 0, 0, 0]),
@@ -246,8 +234,8 @@ describe('classifyUpload — media', () => {
 });
 
 describe('classifyUpload — the client cannot talk us out of the truth', () => {
-  // The whole reason this module exists. If a claimed MIME could pick the class, it
-  // would be a route around imagePipeline.optimize() — i.e. around the EXIF scrub.
+  // A claimed MIME that could pick the class would be a route around the EXIF scrub
+  // in imagePipeline.optimize().
   it('sends an image through the image pipeline however it is announced', async () => {
     const jpg = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#00f' } })
       .jpeg()
@@ -260,17 +248,14 @@ describe('classifyUpload — the client cannot talk us out of the truth', () => 
   });
 
   it('will not let a claimed text/plain smuggle arbitrary bytes through as .txt', async () => {
-    // Invalid UTF-8, no signature. The old route trusted the claim and passed it
-    // through with a .txt extension; now the whole file has to actually be text.
+    // Invalid UTF-8, no signature.
     const junk = Buffer.from([0xc3, 0x28, 0xa0, 0xa1, 0xff, 0xfe, 0x00, 0x01]);
     await expect(classifyUpload(write('junk.txt', junk), 'text/plain')).rejects.toBeInstanceOf(
       UnsupportedTypeError,
     );
   });
 
-  // file-type 22.1 reads `CD001` at byte 32769 as an ISO image, with nothing else to
-  // check. A long paste with those bytes there is still text, and binary bytes behind
-  // the same signature still don't get in.
+  // file-type 22.1 reads `CD001` at byte 32769 as an ISO image, checking nothing else.
   it('decides an ISO 9660 signature by the UTF-8 check, not the sniff', async () => {
     const at = (fill: Buffer) =>
       Buffer.concat([fill.subarray(0, 32769), Buffer.from('CD001'), Buffer.from(' tail\n')]);
@@ -281,9 +266,8 @@ describe('classifyUpload — the client cannot talk us out of the truth', () => 
     ).rejects.toBeInstanceOf(UnsupportedTypeError);
   });
 
-  // The long-message → .txt flow ALWAYS claims text/plain. Someone pasting raw SVG
-  // markup into the composer must not have it reclassified as an image (which on
-  // hosted, where SVG is refused, would turn a working upload into a 415).
+  // The long-message → .txt flow always claims text/plain. Reclassifying pasted SVG
+  // markup as an image would 415 it on hosted, where SVG is refused.
   it('keeps SVG markup pasted into the composer as text', async () => {
     const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>');
     const c = await classifyUpload(write('pasted.txt', svg), 'text/plain');
@@ -299,8 +283,8 @@ describe('classifyUpload — text and refusals', () => {
   });
 
   it('handles a multibyte char straddling the streaming read boundary', async () => {
-    // 64 KB is the chunk size; land a 3-byte '€' across the seam. A naive
-    // per-chunk UTF-8 check would call this binary and refuse a perfectly good file.
+    // 64 KB is the chunk size; the 3-byte '€' lands across the seam. A per-chunk
+    // UTF-8 check would call this binary.
     const head = Buffer.from('a'.repeat(64 * 1024 - 1));
     const c = await classifyUpload(
       write('big.txt', Buffer.concat([head, Buffer.from('€ trailing text')])),
@@ -309,9 +293,7 @@ describe('classifyUpload — text and refusals', () => {
     expect(c.contentClass).toBe('text');
   });
 
-  // #788. These bytes were ALWAYS accepted — signature-less UTF-8 is what the text
-  // branch takes — so this is about the label, not the gate. A README came back as
-  // `README.txt`, and a `.json` lost the one thing telling an editor how to read it.
+  // #788: a README came back as `README.txt`, and a `.json` as `.txt`.
   it('names the text dialects from the claimed mime', async () => {
     const cases: [string, string, string][] = [
       ['text/plain', 'text/plain', 'txt'],
@@ -324,10 +306,8 @@ describe('classifyUpload — text and refusals', () => {
     }
   });
 
-  // ⚠ The portability gap the filename fallback exists for: macOS and Linux register
-  // a mime for `.md`, Windows registers none — so the same file arrives claiming
-  // `text/plain` or `application/octet-stream` and would flatten back to `.txt`. The
-  // feature would simply not work there, silently.
+  // macOS and Linux register a mime for `.md`; Windows registers none, so the same
+  // file arrives claiming `text/plain` or `application/octet-stream`.
   it('falls back to the filename extension when the platform sends no mime', async () => {
     const bytes = Buffer.from('# heading\n');
     for (const claim of ['text/plain', 'application/octet-stream', '']) {
@@ -342,9 +322,6 @@ describe('classifyUpload — text and refusals', () => {
     expect(j.ext).toBe('json');
   });
 
-  // The rule the dialect map is a bounded exception to: the served extension can only
-  // ever be one of the three, whatever the caller says it is. An `.html` that decodes
-  // as UTF-8 is still text, and still lands as `.txt`.
   it('never lets an unlisted extension become the served one', async () => {
     for (const name of ['evil.html', 'evil.svg', 'x.tar.gz', 'no-extension', '.bashrc']) {
       const c = await classifyUpload(write('claim.txt', Buffer.from('plain words')), '', name);
@@ -356,21 +333,17 @@ describe('classifyUpload — text and refusals', () => {
     }
   });
 
-  // The claim, not the filename, decides whether the SVG probe runs — so a name can
-  // never suppress it for bytes that really are SVG.
   it("keeps the SVG probe on the claim, out of the filename's reach", async () => {
     const svg = Buffer.from('<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg"/>');
     const hijack = await classifyUpload(write('a.svg', svg), 'image/svg+xml', 'notes.txt');
     expect(hijack).toEqual({ contentClass: 'image', mime: 'image/svg+xml', ext: 'svg' });
 
-    // …and the exemption widened with the map: a file the user explicitly named `.md`
-    // stays markdown rather than being called an image. Served as text/markdown it is
-    // every bit as inert, and "your README is an SVG" is the more surprising answer.
+    // A text-dialect claim skips the SVG probe, so SVG bytes claimed as markdown
+    // stay markdown. Served as text/markdown they are inert.
     const md = await classifyUpload(write('b.svg', svg), 'text/markdown', 'notes.md');
     expect(md).toEqual({ contentClass: 'text', mime: 'text/markdown', ext: 'md' });
   });
 
-  // The bytes still rule the CLASS. A dialect claim is not a way past the UTF-8 gate.
   it('will not let a dialect claim smuggle binary through', async () => {
     const junk = Buffer.from([0x00, 0x01, 0xff, 0xfe, 0x00, 0x99]);
     for (const claim of ['text/markdown', 'application/json']) {
@@ -380,15 +353,13 @@ describe('classifyUpload — text and refusals', () => {
     }
   });
 
-  // #788's actual bug: bytes fine, label incomplete. A browser handed bare
-  // `text/plain` decodes it with a legacy fallback encoding (Latin-1 on Safari), so
-  // every `—` in a UTF-8 paste renders as `â€"`.
+  // #788: a browser handed bare `text/plain` decodes it with a legacy fallback
+  // encoding (Latin-1 on Safari), so `—` in a UTF-8 paste renders as `â€"`.
   it('states the charset on stored text, but not on JSON', () => {
     expect(storedContentType('text/plain')).toBe('text/plain; charset=utf-8');
     expect(storedContentType('text/markdown')).toBe('text/markdown; charset=utf-8');
     // RFC 8259 defines no charset parameter for application/json and mandates UTF-8.
     expect(storedContentType('application/json')).toBe('application/json');
-    // Untouched for everything else — it is a header helper, not a mime rewriter.
     expect(storedContentType('image/png')).toBe('image/png');
   });
 

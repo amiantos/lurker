@@ -3,8 +3,7 @@
 
 // @vitest-environment happy-dom
 
-// A row with a submenu (#1531): it opens a second menu beside itself, and a
-// pick in that menu acts and closes both.
+// A row with a submenu (#1531).
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
@@ -73,7 +72,6 @@ describe('ContextMenu submenu', () => {
     expect(row('Category').getAttribute('aria-expanded')).toBe('true');
     expect(picked).not.toHaveBeenCalled();
     expect(menu.state.open).toBe(true);
-    // A second click puts it away.
     row('Category').click();
     await flush();
     expect(panels()).toHaveLength(1);
@@ -110,7 +108,6 @@ describe('ContextMenu submenu', () => {
     vi.advanceTimersByTime(1000);
     await flush();
     expect(panels()).toHaveLength(2);
-    // Resting on another row shuts it.
     pointer(row('Pin'), 'pointerenter', 'mouse');
     vi.advanceTimersByTime(1000);
     await flush();

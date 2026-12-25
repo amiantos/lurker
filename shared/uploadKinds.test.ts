@@ -13,9 +13,7 @@ describe('mimeMatchesKind', () => {
     expect(mimeMatchesKind('text/markdown', 'text')).toBe(true);
   });
 
-  // ⚠ The whole reason this module exists (#788). JSON is a text file IANA files under
-  // `application/`, so a prefix match misses it and an uploaded `.json` is invisible
-  // under every filter the uploads browser offers.
+  // IANA files JSON under `application/`, so a prefix match misses it (#788).
   it('matches JSON under text, which its prefix does not', () => {
     expect(mimeMatchesKind('application/json', 'text')).toBe(true);
   });
@@ -31,8 +29,6 @@ describe('mimeMatchesKind', () => {
     expect(mimeMatchesKind('application/zip', 'text')).toBe(false);
   });
 
-  // A prefix match must be on the SEGMENT, so a kind can't match a mime that merely
-  // starts with its letters.
   it('will not match a mime that only starts with the kind name', () => {
     expect(mimeMatchesKind('imagefoo/bar', 'image')).toBe(false);
     expect(mimeMatchesKind('textual/plain', 'text')).toBe(false);
@@ -45,14 +41,12 @@ describe('mimeMatchesKind', () => {
     }
   });
 
-  // The server interpolates extras into a SQL clause as bound literals. Any mime with
-  // a LIKE metacharacter in it would be a bug there, so pin the shape at the source.
+  // The server puts extras into a SQL clause; a LIKE metacharacter would be a bug there.
   it('exposes extras as plain literal mimes', () => {
     for (const kind of UPLOAD_KINDS) {
       for (const mime of extraMimesForKind(kind)) {
         expect(mime).toMatch(/^[a-z]+\/[a-z0-9.+-]+$/);
-        // An extra that its own prefix already covers is dead weight, and a sign the
-        // table and the kind list have drifted.
+        // An extra its own prefix covers means the table and the kind list have drifted.
         expect(mime.startsWith(`${kind}/`)).toBe(false);
       }
     }
@@ -64,8 +58,7 @@ describe('isUploadKind', () => {
     for (const kind of UPLOAD_KINDS) expect(isUploadKind(kind)).toBe(true);
   });
 
-  // It guards a query parameter that becomes part of a SQL clause, so everything else
-  // has to fail — including the near-misses.
+  // It guards a query parameter that becomes part of a SQL clause.
   it('rejects anything else', () => {
     for (const value of ['', 'texts', 'TEXT', 'application', null, undefined, 7, {}]) {
       expect(isUploadKind(value)).toBe(false);

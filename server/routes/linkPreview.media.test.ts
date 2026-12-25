@@ -1,21 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The byte relay against a live origin, through a contract-faithful decoder stub.
-//
-// Since the lurker-previews split the cell never dials an origin — the decoder
-// does — so what this file pins is the CELL's half of the byte path: the token,
-// the throttles, the pool, the hardening headers, the cache tee, and the
-// translation of the decoder's precise statuses into what an <img> can act on.
-// The decoder's own half (the SSRF guard, the caps at the origin side, the
-// cooldown, the Accept-Ranges token match) is pinned in the lurker-previews repo;
-// the stub here implements its documented contract, and origin fixtures stay
-// because the stub relays them — so an origin misbehaving still reaches the cell
-// as the decoder would report it.
-//
-// ⚠ No ipGuard mock any more, and that is the feature: nothing in this process
-// judges addresses now. The stub dials the loopback origins the way the real
-// decoder dials real ones.
+// The cell's half of the byte relay. The stub decoder implements the decoder's
+// contract and dials the loopback origins, so a misbehaving origin reaches the
+// cell as the real decoder would report it. No ipGuard mock: the cell judges no addresses.
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import http from 'node:http';
@@ -36,7 +24,6 @@ type Handler = (req: http.IncomingMessage, res: http.ServerResponse) => void;
 let handler: Handler;
 let origin: http.Server;
 let base: string;
-/** A token for a path on the live origin. */
 const tokenFor = (path: string): string => mintProxyToken(`${base}${path}`);
 
 beforeAll(async () => {
@@ -89,10 +76,8 @@ describe('serving bytes', () => {
   });
 
   it('answers the token whatever query follows it, which the lightbox leans on', async () => {
-    // ⚠ The web client opens the lightbox on `src?view=full` — a URL distinct from the inline
-    // image's, so Safari gives it a decode of its own (lurker#1163). The route matches the
-    // PATH; this pins that nothing here starts reading the query, or that fix 404s every
-    // lightbox at once.
+    // The web client opens the lightbox on `src?view=full` so Safari gives it its own
+    // decode (lurker#1163).
     handler = (_req, res) => {
       res.writeHead(200, { 'content-type': 'image/png', 'content-length': String(PNG.length) });
       res.end(PNG);
@@ -106,9 +91,7 @@ describe('serving bytes', () => {
   });
 
   it('refuses SVG even though the origin calls it an image', async () => {
-    // The allowlist is the point: these bytes are served under OUR origin, and SVG executes
-    // script. The decoder refuses it at its end (that's what the stub implements); the test
-    // two below proves the cell would refuse it AGAIN if the decoder didn't.
+    // SVG executes script under the cell's origin. Here the stub decoder does the refusing.
     handler = (_req, res) => {
       res.writeHead(200, { 'content-type': 'image/svg+xml' });
       res.end('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
@@ -118,10 +101,7 @@ describe('serving bytes', () => {
   });
 
   it('re-checks the content type itself when a MISBEHAVING decoder relays one', async () => {
-    // ⚠⚠ The trust boundary points the unusual way on this seam: the decoder is the box
-    // built to be compromised first, so its responses are DATA. A decoder that answers
-    // `text/html` — through a bug, a skew, or an owner — must not get script under the
-    // cell's origin just because the guard on its side stopped guarding.
+    // The decoder is untrusted: its responses are data, so the cell applies the allowlist itself.
     stub.onFetch = (_url, res) => {
       res.writeHead(200, { 'content-type': 'text/html' });
       res.end('<script>alert(1)</script>');
@@ -132,10 +112,8 @@ describe('serving bytes', () => {
   });
 
   it('refuses SVG whose content-type carries a charset parameter', async () => {
-    // ⚠⚠ Regression guard. `kindForContentType` refuses SVG by an EXACT `=== 'image/svg+xml'`
-    // match, so a relay handing back `image/svg+xml; charset=utf-8` (parameters intact) slips
-    // past it into `startsWith('image/')` and is served inline under our origin. The route now
-    // strips parameters before the allowlist; a param-less test could never have caught this.
+    // `kindForContentType` refuses SVG by exact match, so with parameters intact it would
+    // fall through to `startsWith('image/')`. The route must strip them first.
     stub.onFetch = (_url, res) => {
       res.writeHead(200, { 'content-type': 'image/svg+xml; charset=utf-8' });
       res.end('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
@@ -146,8 +124,6 @@ describe('serving bytes', () => {
   });
 
   it('serves an image whose content-type is uppercase or parameterised', async () => {
-    // The other side of normalising: `IMAGE/PNG` and `image/png; name=x` are the same allowed
-    // kind, and a bare equality check would 404 them. (The pre-normalisation code did.)
     stub.onFetch = (_url, res) => {
       res.writeHead(200, { 'content-type': 'IMAGE/PNG; name=shot.png' });
       res.end(PNG);
@@ -157,33 +133,23 @@ describe('serving bytes', () => {
     expect(res.headers['content-type']).toBe('image/png');
   });
 
-  // ⚠⚠ THE MEDIA-POLICY CONTRACT, asserted at the enforcement point rather than only at the
-  // mint. `toDescriptor` no longer hands out a `src` for these kinds, so in normal operation
-  // nothing asks — but a token is a pure HMAC of the URL, so a descriptor minted before the
-  // change (sitting in an open tab, or replayed by anyone who kept one) still verifies. The
-  // route is what has to say no, and saying no here is what makes the relay actually gone
-  // rather than merely unadvertised. The policy is stated for operators under "Link previews
-  // & inline media" in docs/SELF_HOSTING.md.
+  // No descriptor carries a `src` for these kinds, but a token is a pure HMAC of the URL
+  // and anyone can replay one, so the route itself must refuse.
   for (const [kind, contentType, path] of [
     ['video', 'video/mp4', '/clip.mp4'],
     ['video', 'video/quicktime', '/phone.mov'],
     ['audio', 'audio/mpeg', '/song.mp3'],
   ] as const) {
     it(`refuses ${contentType}: ${kind} is never relayed, at any size`, async () => {
-      // ⚠ A TINY body, deliberately. Refusing a 44 MB clip could be explained by a size
-      // ceiling; refusing five bytes can only be explained by the kind. That is the property
-      // under test — there is no longer a size at which video is served.
+      // A tiny body, so the refusal can only be by kind and not by a size ceiling.
       handler = (_req, res) => {
         res.writeHead(200, { 'content-type': contentType, 'content-length': '5' });
         res.end('bytes');
       };
       const res = await agent.get(`/api/link-preview/media/${tokenFor(path)}`);
-      // ⚠ 404, not 413. A size ceiling would be the wrong answer twice over: it implies a
-      // smaller clip would be served, and `MAX_MEDIA_PROXY_BYTES` no longer exists to name one.
+      // 404, not 413, which would imply a smaller clip is served.
       expect(res.status).toBe(404);
-      // ⚠⚠ None of the origin's bytes reached the client, and the response does not wear the
-      // media type. Status alone would pass if the route 404'd a header while still piping the
-      // body — which is exactly the shape of the bug this whole change is about.
+      // Status alone would pass a route that sends 404 and still pipes the body.
       expect(res.text ?? '').not.toContain('bytes');
       expect(res.headers['content-type'] ?? '').not.toContain(contentType);
     });
@@ -199,10 +165,8 @@ describe('serving bytes', () => {
   });
 
   it('does not claim to accept ranges when the origin ignored them', async () => {
-    // ⚠ Advertising `Accept-Ranges: bytes` for a source that ignores Range makes a media
-    // element seek by asking for a range and then silently receive the whole file from byte
-    // zero — a seek that jumps back to the start. The token-match rule lives in the decoder
-    // now; what this pins is that the cell forwards its absence as absence.
+    // Advertising `Accept-Ranges: bytes` for a source that ignores Range makes a seek
+    // restart from byte zero. The cell must forward the decoder's missing header as missing.
     handler = (_req, res) => {
       res.writeHead(200, { 'content-type': 'image/png' });
       res.end(PNG);
@@ -235,11 +199,8 @@ describe('serving bytes', () => {
   });
 
   it('refuses a partial response whose RESOURCE is over the cap', async () => {
-    // ⚠⚠ Regression guard. The cap only ever looked at Content-Length, which on a 206 is the
-    // length of the PART — so a client asking for a 1 GB file one megabyte at a time satisfied
-    // `declared <= cap` every single time and walked straight past a limit named for the
-    // resource. The real size is the figure after the slash in Content-Range. The check runs
-    // in the decoder now; the 413 must survive the seam untranslated.
+    // On a 206, Content-Length is the part's length; the resource size is the figure after
+    // the slash in Content-Range. The decoder checks it, and its 413 must pass through untranslated.
     handler = (_req, res) => {
       res.writeHead(206, {
         'content-type': 'image/png',
@@ -268,8 +229,7 @@ describe('serving bytes', () => {
   });
 
   it('passes an unsatisfiable range through as 416 rather than 404', async () => {
-    // A media element knows what to do with 416 — it means "that range doesn't exist", not
-    // "the file doesn't exist", and collapsing the two makes a bad seek look like a dead link.
+    // Folding 416 into 404 would make a bad seek look like a dead link.
     handler = (_req, res) => {
       res.writeHead(416, { 'content-range': 'bytes */500' });
       res.end();
@@ -282,17 +242,14 @@ describe('serving bytes', () => {
   });
 
   it('answers 404, not 500, when the origin is simply not there', async () => {
-    // A dead origin is the decoder's 502, and 502 is a permanent verdict for an <img> —
-    // the one status the cell folds to 404 on purpose.
+    // A dead origin is the decoder's 502, a permanent verdict for an <img>, so the cell folds it to 404.
     const token = mintProxyToken('http://127.0.0.1:1/nothing.png');
     const res = await agent.get(`/api/link-preview/media/${token}`);
     expect(res.status).toBe(404);
   });
 
   it('answers 503 with Retry-After when the DECODER itself is unreachable', async () => {
-    // ⚠ The new failure mode this seam introduces, and it must not wear 404: the decoder
-    // being mid-deploy for thirty seconds must not become "this image does not exist" in
-    // every open tab for a day.
+    // A 404 here would be cached for a day by every open tab while the decoder is only mid-deploy.
     const saved = process.env.LURKER_PREVIEWS_URL;
     process.env.LURKER_PREVIEWS_URL = 'http://127.0.0.1:1';
     try {
@@ -305,10 +262,8 @@ describe('serving bytes', () => {
   });
 
   it('survives a token whose signature is the right length in the wrong encoding', async () => {
-    // ⚠ Regression guard, reached through the ROUTE because that is where it hurt: the length
-    // guard compared UTF-16 code units while timingSafeEqual compares bytes, so this threw a
-    // RangeError from above the handler's try — a 500 and a logged stack, where the endpoint's
-    // whole answer to a bad token is 403.
+    // A length guard that counts UTF-16 code units lets this through to timingSafeEqual,
+    // which compares bytes and throws a RangeError outside the handler's try: a 500, not a 403.
     const token = tokenFor('/a.png');
     const payload = token.slice(0, token.lastIndexOf('.'));
     const sig = token.slice(token.lastIndexOf('.') + 1);
@@ -321,24 +276,17 @@ describe('serving bytes', () => {
 
 describe('holding and releasing the relay slot', () => {
   it('tears the whole chain down when the client goes away mid-FETCH', async () => {
-    // ⚠⚠ Regression guard, and the timing is the whole test. The leak lives in the window
-    // BEFORE the upstream resolves — while there is a live request but no stream to
-    // destroy. An origin that answers immediately closes that window, so a version of this
-    // test with a fast handler passes against the bug. This origin sits on the headers.
-    //
-    // The chain is a hop longer now (client → cell → stub → origin) and the property is the
-    // same: the abort must PROPAGATE, because a torn-down cell request that leaves the
-    // decoder's origin fetch running has just moved the amplifier one box over.
+    // The leak lives in the window before the upstream resolves, when there is a request
+    // but no stream to destroy. A fast origin closes that window and the test passes
+    // against the bug, so this origin sits on its headers. The abort must reach the origin.
     let closedEarly = false;
     const settled = new Promise<void>((resolve) => {
       handler = (req, res) => {
         res.on('error', () => {});
-        // Torn down from our end before the origin ever answered.
         req.on('close', () => {
           closedEarly = !res.headersSent;
           resolve();
         });
-        // Deliberately slow: the fetch is still in flight when the client leaves.
         setTimeout(() => {
           if (!res.destroyed) {
             res.writeHead(200, { 'content-type': 'image/png' });
@@ -348,15 +296,12 @@ describe('holding and releasing the relay slot', () => {
       };
     });
 
-    // ⚠ `.end()` to DISPATCH. A superagent request is lazy — it isn't sent until something
-    // subscribes — so building one and aborting it proves nothing at all.
+    // A superagent request is lazy: `.end()` is what sends it.
     const req = agent.get(`/api/link-preview/media/${tokenFor('/abandoned.png')}`);
     req.end(() => {});
     await new Promise((r) => setTimeout(r, 150));
     req.abort();
 
-    // Bounded, because "leaked" here means "still open", and waiting forever cannot tell the
-    // two apart.
     const raced = await Promise.race([
       settled.then(() => 'closed' as const),
       new Promise<'leaked'>((r) => setTimeout(() => r('leaked'), 2_000)),
@@ -366,8 +311,7 @@ describe('holding and releasing the relay slot', () => {
   }, 20_000);
 
   it('gives the slot back after an ordinary response, so the pool does not leak', async () => {
-    // A pool that never releases looks fine until the 24th request of the process. Serving more
-    // than the pool size in sequence is the cheapest assertion that release actually runs.
+    // 30 exceeds the pool size, so a slot that is never released fails a later request.
     handler = (_req, res) => {
       res.writeHead(200, { 'content-type': 'image/png', 'content-length': String(PNG.length) });
       res.end(PNG);
@@ -379,8 +323,6 @@ describe('holding and releasing the relay slot', () => {
   }, 30_000);
 
   it('gives the slot back after a refusal too', async () => {
-    // The error paths release through the same `close` listener. If they didn't, a run of dead
-    // origins would retire the pool a slot at a time.
     handler = (_req, res) => {
       res.writeHead(200, { 'content-type': 'text/html' });
       res.end('<script>alert(1)</script>');
@@ -393,11 +335,9 @@ describe('holding and releasing the relay slot', () => {
 });
 
 describe('a rate-limiting origin', () => {
-  // ⚠⚠ FROM A REAL FAILURE ON A LIVE INSTANCE (opengraph.githubassets.com's budget of 100).
-  // The cooldown that stops re-asking a 429ing host MOVED to the decoder along with the
-  // fetches — its own repo pins that behaviour now. What must survive on THIS side of the
-  // seam is the status translation: a 503 stays a 503 with its Retry-After, because 404 is
-  // what an <img> caches as "this does not exist" and never re-asks.
+  // Seen live against opengraph.githubassets.com's budget of 100. The cooldown lives in the
+  // decoder; the cell must keep the 503 and its Retry-After, because an <img> caches a 404
+  // and never re-asks.
 
   it('reports a 429 as 503 with Retry-After, not as a 404', async () => {
     handler = (_req, res) => {
@@ -410,8 +350,6 @@ describe('a rate-limiting origin', () => {
   });
 
   it('keeps reporting a 404 as a 404', async () => {
-    // ⚠ "Not now" and "not ever" must stay distinguishable. A genuinely missing
-    // image is a fact about that URL, and an <img> that stops asking is correct.
     handler = (_req, res) => {
       res.writeHead(404);
       res.end();
@@ -419,7 +357,7 @@ describe('a rate-limiting origin', () => {
     const res = await agent.get(`/api/link-preview/media/${tokenFor('/gone.png')}`);
     expect(res.status).toBe(404);
 
-    // ...and a permanent failure must NOT bench the host for everything else.
+    // A permanent failure must not put the whole host on cooldown.
     handler = (_req, res) => {
       res.writeHead(200, { 'content-type': 'image/png', 'content-length': String(PNG.length) });
       res.end(PNG);

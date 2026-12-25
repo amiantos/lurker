@@ -1,12 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// End-to-end cover for the /ws upgrade itself (#489). wsHub.test.ts exercises
-// authenticateUpgrade as a function; this drives a real `ws` client against a
-// real http server running attachWsHub, because the whole promise of native
-// bearer auth is that an actual socket opens when the ONLY credential on the
-// upgrade is an Authorization header. A function-level test cannot prove that:
-// it would still pass if the header never reached the upgrade handler.
+// A real `ws` client against a real http server (#489): a function-level test
+// of authenticateUpgrade still passes if the Authorization header never reaches
+// the upgrade handler.
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import http from 'http';
@@ -20,9 +17,9 @@ let server: http.Server;
 let userId: number;
 let createSession: typeof import('../../db/sessions.js').createSession;
 let url: string;
-// Every console.warn of the file, for the refusal lines (#1682). Swapped by
-// hand, not spied: a refusal is logged once per quiet window, so the line may
-// belong to an earlier test, and a spy's calls are cleared between tests.
+// Refusal lines (#1682). Swapped by hand, not spied: a refusal is logged once
+// per quiet window, so the line may belong to an earlier test, and a spy's
+// calls are cleared between tests.
 const warned: string[] = [];
 const realWarn = console.warn;
 
@@ -35,10 +32,7 @@ beforeAll(async () => {
   userId = createUser('nativeuser').id;
   server = http.createServer();
   attachWsHub(server, TEST_SESSION_SECRET);
-  // listen(0) binds synchronously with no host argument, so address() is live on
-  // return (same reasoning as test-utils/testApp.ts). If it ever isn't, say so —
-  // casting the null away would build a `ws://127.0.0.1:undefined/ws` URL and
-  // surface a bind failure as an inscrutable connection error in every test below.
+  // listen(0) with no host binds synchronously, so address() is live on return.
   server.listen(0);
   const address = server.address();
   if (address === null || typeof address === 'string') {
@@ -54,8 +48,7 @@ afterAll(() => {
   testDb.cleanup();
 });
 
-// Resolves to the first frame the server sends (hydration starts with
-// `snapshot`), or rejects with the HTTP status when the upgrade is refused.
+// Resolves to the first frame, or rejects with the HTTP status of a refusal.
 function connect(headers: Record<string, string>): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(url, { headers });
@@ -79,7 +72,6 @@ function connect(headers: Record<string, string>): Promise<Record<string, unknow
   });
 }
 
-// Every frame until `kind` arrives (or the timer runs out).
 function connectUntil(
   headers: Record<string, string>,
   kind: string,
@@ -109,9 +101,8 @@ function connectUntil(
 }
 
 describe('/ws connect', () => {
-  // A tab away when the account was paused or restricted learns the current
-  // state on reconnect, not on the next change; a fresh login's response
-  // carries neither field, so this is where it comes from.
+  // A reconnecting tab learns a pause or restriction here: a login response
+  // carries neither field.
   it("seeds the account's state after the snapshot", async () => {
     const { setUserRestrictions } = await import('../../db/users.js');
     const held = { networks: ['irc.lurker.chat'], uploads: false };
@@ -136,8 +127,7 @@ describe('/ws upgrade', () => {
   it('opens for a native client presenting ONLY a bearer token', async () => {
     const { token } = createSession(userId);
     const frame = await connect({ Authorization: `Bearer ${token}` });
-    // Getting a snapshot means the socket opened AND hydration ran for the right
-    // user — the bearer resolved all the way through to a session.
+    // A snapshot means hydration ran: the bearer resolved to a session.
     expect(frame.kind).toBe('snapshot');
   });
 
@@ -156,7 +146,6 @@ describe('/ws upgrade', () => {
     await expect(connect({ Authorization: 'Bearer not-a-real-token' })).rejects.toThrow(/401/);
   });
 
-  // #1682: a refusal used to leave the log empty.
   it('logs why it refused a session, once', async () => {
     await expect(connect({})).rejects.toThrow(/401/);
     await expect(connect({})).rejects.toThrow(/401/);

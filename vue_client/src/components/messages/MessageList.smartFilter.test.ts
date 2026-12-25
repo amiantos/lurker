@@ -2,10 +2,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The smart event tier through the real MessageList, for the one event whose
-// actor has two names: a rename. The store carries the speaker entry to the new
+// A rename's actor has two names: the store copies the speaker entry to the new
 // nick as the event lands, and own-nick can land before the row renders, so
-// both names have to be asked.
+// the smart filter has to ask both names.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
@@ -74,7 +73,7 @@ describe('MessageList — smart filter and renames', () => {
     const said = row('message', 'alice', 0);
     const renamed = row('nick', 'alice', 1, { newNick: 'alice_afk' });
     buffers.recordSpeaker(1, '#chan', 'alice', at(0));
-    // What useSocket does as the nick event lands: the speaker entry is copied to the new name.
+    // What useSocket does as the nick event lands.
     buffers.renameMember(1, '#chan', 'alice', 'alice_afk');
     const w = mountWith([said, renamed]);
     expect(shown(w, said.id)).toBe(true);
@@ -82,8 +81,8 @@ describe('MessageList — smart filter and renames', () => {
   });
 
   it('keeps showing it after the new nick speaks too', () => {
-    // One time per nick: had the store MOVED the entry, the new nick's next line would overwrite
-    // the only record of the line before the rename, and the row would hide again.
+    // Catches the store moving the entry instead of copying it: the new nick's next line would
+    // overwrite the only record of the line before the rename.
     const buffers = useBuffersStore();
     const said = row('message', 'alice', 0);
     const renamed = row('nick', 'alice', 1, { newNick: 'alice_afk' });
@@ -97,7 +96,7 @@ describe('MessageList — smart filter and renames', () => {
 
   it('shows it in a buffer seeded from history, where each nick has its own time', () => {
     // The server groups speakers by the nick each line was sent under. Taking the later of the two
-    // times would judge the rename by a line spoken AFTER it.
+    // times would judge the rename by a line spoken after it.
     const buffers = useBuffersStore();
     const said = row('message', 'alice', 0);
     const renamed = row('nick', 'alice', 1, { newNick: 'alice_afk' });
@@ -111,8 +110,7 @@ describe('MessageList — smart filter and renames', () => {
   });
 
   it('does not credit a rename with what an earlier holder of the new nick said', () => {
-    // bob talks and renames away; silent alice takes the nick. bob's entry is still under `bob`,
-    // and it is not alice's.
+    // bob talks and renames away; silent alice takes the nick. The entry still under `bob` is his.
     const buffers = useBuffersStore();
     const said = row('message', 'bob', 0);
     const away = row('nick', 'bob', 1, { newNick: 'bob_away' });
@@ -136,7 +134,7 @@ describe('MessageList — smart filter and renames', () => {
   });
 
   it('shows our own rename after own-nick has already moved us', () => {
-    // A nick row carries no self flag, and own-nick landing first leaves the row's OLD name
+    // A nick row carries no self flag, and own-nick landing first leaves the row's old name
     // failing the own-nick comparison.
     const renamed = row('nick', 'me', 1, { newNick: 'me_away' });
     const w = mountWith([renamed], 'me_away');

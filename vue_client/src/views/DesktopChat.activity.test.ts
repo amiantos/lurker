@@ -2,9 +2,6 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The desktop shell's Activity bell (#1529): it takes the highlight colour
-// while a highlight waits in a buffer other than the one on screen.
-
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';

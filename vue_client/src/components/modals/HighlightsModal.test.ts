@@ -3,9 +3,6 @@
 
 // @vitest-environment happy-dom
 
-// The activity modal's ignore filter. A reaction row is judged as what it is —
-// the reactor sending the reaction — not as the user's own line it sits on.
-
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
@@ -116,8 +113,7 @@ describe('activity modal unread dots (#1529)', () => {
         highlight(20, '#chan'),
         // No buffer on this client holds its place.
         highlight(40, '#closed'),
-        // Stored under the name its buffer had then; another buffer has that
-        // name now, and has read past it.
+        // Stored under its buffer's old name; another buffer has that name and has read past it.
         { ...highlight(45, '#old'), bufferId: 9 },
         // A status line in a server buffer counts as unread nowhere.
         highlight(60, ':server:1'),

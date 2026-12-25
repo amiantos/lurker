@@ -1,12 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// ensureMessagesFts: a database carrying the index in its first shape (text
-// alone, the v3 triggers) is rebuilt at boot to the scoped shape (#1302), in
-// resumable chunks, and a database already there is left untouched.
-//
-// The fixture is a REAL schema with only the index downgraded: boot once,
-// swap the four objects for their v3 text over existing rows, boot again.
+// The fixture is a real schema with only the index downgraded to its v3 shape
+// (text alone), which boot rebuilds to the scoped shape (#1302).
 
 import { describe, it, expect, afterAll, vi } from 'vitest';
 import fs from 'fs';
@@ -20,7 +16,7 @@ process.env.DATABASE_PATH = dbPath;
 
 afterAll(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
 
-// What v3 and the old update-trigger reconcile left on every deployed database.
+// The index as v3 and the update-trigger reconcile left it on deployed databases.
 const V3 = `
   CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
     text,
@@ -42,7 +38,6 @@ const V3 = `
 
 describe('ensureMessagesFts', () => {
   it('rebuilds a v3 index to the scoped shape, once', async () => {
-    // Boot 1: the real schema, with rows on two users' networks.
     let mod = await import('./index.js');
     const users = await import('./users.js');
     const networks = await import('./networks.js');
@@ -67,13 +62,12 @@ describe('ensureMessagesFts', () => {
     add(theirNet.id, '#one', 'turbot elsewhere');
     mod.default.close();
 
-    // Downgrade only the index.
     const raw = new Database(dbPath);
     raw.exec(`DROP TRIGGER messages_ai; DROP TRIGGER messages_ad; DROP TRIGGER messages_au;
               DROP TABLE messages_fts;`);
     raw.exec(V3);
     raw.exec(`INSERT INTO messages_fts(messages_fts) VALUES('rebuild')`);
-    // The fixture is the old shape: a scoped MATCH cannot even be asked.
+    // Proves the fixture is the old shape: a scoped MATCH throws.
     expect(() =>
       raw
         .prepare(`SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?`)
@@ -81,7 +75,6 @@ describe('ensureMessagesFts', () => {
     ).toThrow(/no such column/);
     raw.close();
 
-    // Boot 2: the rebuild.
     vi.resetModules();
     mod = await import('./index.js');
     messages = await import('./messages.js');
@@ -109,7 +102,6 @@ describe('ensureMessagesFts', () => {
     expect(fillCursor()).toBeUndefined();
     integrity();
 
-    // The rows that were there before the rebuild are found, by scope.
     const ids = (opts: Parameters<typeof messages.searchMessages>[1]) =>
       messages
         .searchMessages(mine.id, opts)
@@ -118,20 +110,17 @@ describe('ensureMessagesFts', () => {
     expect(ids({ query: 'turbot' })).toEqual([a, b]);
     expect(ids({ query: 'turbot', target: '#one' })).toEqual([a]);
     expect(ids({ query: 'turbot', networkId: theirNet.id })).toEqual([]);
-    // New rows go through the new triggers.
     const c = add(myNet.id, '#one', 'turbot again');
     expect(ids({ query: 'turbot', target: '#one' })).toEqual([a, c]);
 
-    // Already current: nothing is written (schema_version counts every
-    // schema change this connection has seen committed).
+    // schema_version counts every schema change this connection has seen committed.
     const before = db.pragma('schema_version', { simple: true });
     expect(mod.ensureMessagesFts('drop')).toBe(false);
     expect(mod.ensureMessagesFts()).toBe(false);
     expect(db.pragma('schema_version', { simple: true })).toBe(before);
 
-    // One trigger gone is a stale shape too: the index can no longer be
-    // trusted, so the early half drops all of it and the late half rebuilds —
-    // here two rows to a chunk, so the fill takes several commits.
+    // One missing trigger is a stale shape too: 'drop' removes the whole index
+    // and 'build' refills it, two rows to a chunk so the fill spans several commits.
     for (let i = 0; i < 7; i++) add(myNet.id, '#two', `filler ${i}`);
     db.exec(`DROP TRIGGER messages_ad`);
     expect(mod.ensureMessagesFts('drop')).toBe(true);
@@ -153,8 +142,8 @@ describe('ensureMessagesFts', () => {
       (r) => r.id,
     );
     expect(all.length).toBeGreaterThan(6);
-    // What the INDEX holds (a plain SELECT would read the content view): every
-    // row carries a network term.
+    // MATCH reads the index itself; a plain SELECT would read the content view.
+    // Every row carries a network term.
     const indexed = () =>
       (
         db
@@ -164,7 +153,7 @@ describe('ensureMessagesFts', () => {
           .all() as { rowid: number }[]
       ).map((r) => r.rowid);
 
-    // What a kill after the second chunk leaves: table and view, no
+    // The state a kill after the second chunk leaves: table and view, no
     // triggers, the first rows indexed, the cursor on the last of them.
     const half = all.slice(0, 4);
     db.exec(`DROP TRIGGER messages_ai; DROP TRIGGER messages_ad; DROP TRIGGER messages_au;`);
@@ -177,10 +166,9 @@ describe('ensureMessagesFts', () => {
       String(half[3]),
     );
 
-    // The early half leaves a fill in progress alone...
+    // 'drop' leaves a fill in progress alone.
     expect(mod.ensureMessagesFts('drop')).toBe(true);
     expect(indexed()).toEqual(half);
-    // ...and the late half indexes the rest, each row once.
     expect(mod.ensureMessagesFts('build', 2)).toBe(true);
     expect(indexed()).toEqual(all);
     db.exec(`INSERT INTO messages_fts(messages_fts) VALUES('integrity-check')`);

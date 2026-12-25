@@ -29,17 +29,14 @@ describe('foldTargetWith', () => {
   it('ascii folds A-Z and nothing else', () => {
     expect(foldTargetWith('ascii', '#FooBar')).toBe('#foobar');
     expect(foldTargetWith('ascii', '#foo[BAR]\\^~')).toBe('#foo[bar]\\^~');
-    // Unicode stays: ascii means ascii.
     expect(foldTargetWith('ascii', '#Ärger')).toBe('#Ärger');
   });
 
   it('rfc1459 additionally folds [ \\ ] ^ down to { | } ~', () => {
-    // The Scandinavian pairing: #foo[bar] and #foo{bar} are the same channel.
     expect(foldTargetWith('rfc1459', '#foo[bar]')).toBe('#foo{bar}');
     expect(foldTargetWith('rfc1459', '#a\\b')).toBe('#a|b');
-    // ⚠ Direction: ^ is the UPPERCASE of ~ (ircd tolower tables and
-    // irc-framework's bound of 94), despite RFC 2812's prose reading the
-    // other way. ^ folds down; ~ is already lowercase and stays.
+    // ^ is the uppercase of ~ (ircd tolower tables, irc-framework's bound of
+    // 94), despite RFC 2812's prose reading the other way.
     expect(foldTargetWith('rfc1459', 'nick^')).toBe('nick~');
     expect(foldTargetWith('rfc1459', 'nick~')).toBe('nick~');
   });
@@ -50,8 +47,8 @@ describe('foldTargetWith', () => {
   });
 
   it('rfc7613 and no-mapping use the legacy Unicode fold', () => {
-    // The rule every pre-#707 target_folded row was built with — an
-    // undeclared network's registry must not churn.
+    // Every pre-#707 target_folded row was built with this fold; changing it
+    // would churn an undeclared network's registry.
     expect(foldTargetWith('rfc7613', '#Ärger')).toBe('#ärger');
     expect(foldTargetWith(null, '#Ärger')).toBe('#ärger');
     expect(foldTargetWith(undefined, '#foo[BAR]')).toBe('#foo[bar]');

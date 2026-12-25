@@ -53,7 +53,7 @@ describe('parseCategoryCommand', () => {
       name: 'Side Projects',
       to: 'Night Work',
     });
-    // Three bare words: which two are one name?
+    // Three bare words are ambiguous: either pair could be one name.
     expect(parseCategoryCommand('rename Side Projects Work')).toMatchObject({ kind: 'error' });
     expect(parseCategoryCommand('rename Work')).toMatchObject({ kind: 'error' });
   });
@@ -115,7 +115,7 @@ describe('splitMoveArgs', () => {
 
   it('reads one word as the category, for the current buffer', () => {
     expect(splitMoveArgs(['Work'], known('Work'))).toEqual({ buffer: null, category: 'Work' });
-    // Unknown too: the caller says so by name.
+    // An unknown name is still returned, so the caller can report it by name.
     expect(splitMoveArgs(['Nope'], known())).toEqual({ buffer: null, category: 'Nope' });
   });
 

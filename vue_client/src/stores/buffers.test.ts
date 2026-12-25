@@ -5,13 +5,10 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { nextTick, watch } from 'vue';
 import { setActivePinia, createPinia } from 'pinia';
 
-// buffers.ts reaches into the networks/toasts stores and the socket. The actions
-// under test only consult useNetworksStore().activeKey and setActive(), so a
-// minimal mutable mock covers it; toasts/socket are stubbed so importing the
-// store doesn't stand up the rest of the graph.
+// The actions under test only read activeKey and setActive() from the networks
+// store; toasts and the socket are stubbed to keep the import graph small.
 const h = vi.hoisted(() => ({
   activeKey: null as string | null,
-  // Per-network state, as far as the buffers store reads it: the casemapping.
   states: {} as Record<number, { casemapping?: string | null }>,
 }));
 
@@ -26,7 +23,6 @@ vi.mock('./networks.js', () => ({
     set activeKey(v: string | null) {
       h.activeKey = v;
     },
-    // Mirrors the real store: activeKey = `${networkId}::${target}`.
     setActive(networkId: number | string, target: string) {
       h.activeKey = `${networkId}::${target}`;
     },
@@ -54,8 +50,8 @@ import { setAttendedForTests } from '../composables/useAttention.js';
 import { setViewedBuffer } from '../composables/useViewedBuffer.js';
 import { setUnreadDividerShown, unreadDividerShown } from '../lib/unreadDivider.js';
 
-// The store always seeds the app-scoped system buffer (#355). These tests assert
-// on network-buffer counts (fork/removal semantics), so filter it out.
+// The store always seeds the app-scoped system buffer (#355); exclude it from
+// network-buffer counts.
 const netBuffers = (store: ReturnType<typeof useBuffersStore>) =>
   store.list.filter((b) => b.networkId != null);
 
@@ -67,9 +63,8 @@ beforeEach(() => {
 });
 
 describe('names fold by the network’s casemapping (#1425)', () => {
-  // The fold is the network's own (#1425): under rfc1459 `[ \ ] ^` are the
-  // upper case of `{ | } ~`, on an ascii network only A-Z fold, and a network that
-  // declared nothing folds with toLowerCase.
+  // rfc1459: `[ \ ] ^` are the upper case of `{ | } ~`. ascii folds only A-Z.
+  // Neither folds Unicode case; an undeclared network folds with toLowerCase.
   it('folds names by the network’s casemapping', () => {
     h.states = { 1: { casemapping: 'rfc1459' }, 2: { casemapping: 'ascii' }, 3: {} };
     const store = useBuffersStore();
@@ -77,15 +72,12 @@ describe('names fold by the network’s casemapping (#1425)', () => {
       store.replaceBacklog(net, '#Foo[bar]', [], undefined, undefined, undefined);
       store.replaceBacklog(net, 'Élan^', [], undefined, undefined, undefined);
     }
-    // rfc1459: the bracket twins are one name; Unicode case is not folded.
     expect(store.findByTarget(1, '#foo{BAR}')?.target).toBe('#Foo[bar]');
     expect(store.findDm(1, 'Élan~')?.target).toBe('Élan^');
     expect(store.findDm(1, 'élan^')).toBeNull();
-    // ascii: neither.
     expect(store.findByTarget(2, '#foo{bar}')).toBeNull();
     expect(store.findByTarget(2, '#FOO[BAR]')?.target).toBe('#Foo[bar]');
     expect(store.findDm(2, 'élan^')).toBeNull();
-    // Undeclared: toLowerCase, as before.
     expect(store.findByTarget(3, '#foo{bar}')).toBeNull();
     expect(store.findDm(3, 'élan^')?.target).toBe('Élan^');
   });
@@ -129,8 +121,7 @@ describe('setMembers provisional (#863)', () => {
 });
 
 // The connect snapshot ships every channel with `members: []` + `membersPending`;
-// the list arrives with the buffer's first hydration (lurker#1292). Until then
-// the list is not held, whatever joins have landed in it.
+// the list arrives with the buffer's first hydration.
 describe('membersKnown (lurker#1292)', () => {
   const alice = { nick: 'alice', modes: [], away: false };
   const me = { nick: 'me', modes: [], away: false };
@@ -195,10 +186,8 @@ describe('membersKnown (lurker#1292)', () => {
 });
 
 describe('applyReadState', () => {
-  // Regression for #319: mark-all-read fans out a read-state for every target
-  // with history, including closed buffers (absent from the store). Applying
-  // one must NOT materialize the buffer, or the closed buffer pops back into
-  // the sidebar.
+  // #319: mark-all-read fans out a read-state for every target with history,
+  // closed buffers included; applying one must not reopen the buffer.
   it('does not create a buffer that is not open', () => {
     const store = useBuffersStore();
     expect(store.isOpen(1, '#closed')).toBe(false);
@@ -211,8 +200,6 @@ describe('applyReadState', () => {
 
   it('updates the badge on an open buffer', () => {
     const store = useBuffersStore();
-    // replaceBacklog ensures the buffer exists (the snapshot path), so this is
-    // an "open" buffer.
     store.replaceBacklog(1, '#open', [], undefined, undefined, undefined);
     expect(store.isOpen(1, '#open')).toBe(true);
 
@@ -236,10 +223,8 @@ describe('applyReadState', () => {
     expect(buf.highlighted).toBe(0);
   });
 
-  // Servers hand us inconsistently-cased channel/nick names (#289). A read-state
-  // broadcast whose target case differs from the buffer's stored key must still
-  // resolve to the open buffer (findByTarget), not silently drop the badge or
-  // fork a phantom lowercase entry.
+  // Servers send inconsistently-cased names (#289): a read-state in another case
+  // must not drop the badge or fork a lowercase entry.
   it('updates a buffer opened under a different target case', () => {
     const store = useBuffersStore();
     store.replaceBacklog(1, '#Chan', [], undefined, undefined, undefined);
@@ -251,13 +236,12 @@ describe('applyReadState', () => {
     expect(buf.unread).toBe(4);
     expect(buf.highlighted).toBe(1);
     expect(buf.lastReadId).toBe(7);
-    expect(store.byKey('1::#chan')).toBeNull(); // no phantom lowercase entry
+    expect(store.byKey('1::#chan')).toBeNull();
     expect(netBuffers(store)).toHaveLength(1);
   });
 
-  // While a buffer is active its unread divider is pinned (dividerAfterId set on
-  // activate); a late read-state carrying a lower lastReadId must not slide the
-  // divider backward out from under the reader (the Math.max branch).
+  // An active buffer's divider is pinned (dividerAfterId); a late read-state
+  // with a lower lastReadId must not move it back (the Math.max branch).
   it('does not move lastReadId backwards while the divider is pinned', () => {
     const store = useBuffersStore();
     store.replaceBacklog(1, '#pinned', [], undefined, undefined, undefined);
@@ -274,9 +258,8 @@ describe('applyReadState', () => {
 });
 
 // The divider follows the tail while the user reads, unless a boundary is on
-// screen to keep. A row past the boundary that the list hides (an ignored
-// sender's line) is no boundary: kept, the divider landed over the user's own
-// next line, with the ignored line invisible between them.
+// screen. A row past the boundary that the list hides (an ignored sender's
+// line) is no boundary: as one, it put the divider over the user's own next line.
 const chanLine = (id: number, nick = 'alice') => ({
   networkId: 1,
   target: '#chan',
@@ -285,8 +268,8 @@ const chanLine = (id: number, nick = 'alice') => ({
   nick,
   text: 'x',
 });
-// A status line (a usage message, a /topic answer) has no id, and one at the
-// tail is not "this buffer holds nothing" (#1270).
+// A status line (a usage message, a /topic answer) has no id; one at the tail
+// does not mean the buffer holds nothing (#1270).
 describe('a status line at the tail', () => {
   const status = () => ({
     networkId: 1,
@@ -323,9 +306,8 @@ describe('a status line at the tail', () => {
   });
 });
 
-// A buffer opened before its backlog (#1611): a live line that beats the reply
-// is one stray line, with the unread lines between it and the read pointer
-// still to come.
+// #1611: a live line that beats the backlog reply is one stray line; the unread
+// lines between it and the read pointer are still to come.
 describe('a live line in the active buffer before its backlog', () => {
   const markReads = () =>
     vi
@@ -558,7 +540,6 @@ describe('the active buffer with nobody at the client', () => {
     store.pauseReading();
     expect(buf.dividerHeldId).toBe(5);
 
-    // Leaving the buffer drops both.
     store.leaveActive();
     expect(buf.dividerAfterId).toBeNull();
     expect(buf.dividerHeldId).toBeNull();
@@ -622,8 +603,7 @@ describe('the unread divider on a live line', () => {
     expect(buf.dividerAfterId).toBe(10);
   });
 
-  // No list has said (unmounted, or not yet drawn this visit): rows past the
-  // boundary keep it, as before.
+  // No list has said: unmounted, or not yet drawn this visit.
   it('keeps the boundary when no list has said', () => {
     const { store, buf } = readingWithTail();
     store.pushMessage(ownLine());
@@ -648,14 +628,9 @@ describe('the unread divider on a live line', () => {
   });
 });
 
-// Regression for #327: IRC targets are case-insensitive but buffer identity used
-// to key by exact case, so a live DM (or a member-list/`/query` activation)
-// arriving under a different nick-case than the open buffer forked a duplicate.
-// ensureBuffer/activate/isOpen/drop now fold case via resolveExistingKey, so
-// every write, the active-buffer pointer, the open/closed guard, and the close
-// all resolve to the single canonical (first-seen) buffer. "No fork" is asserted
-// with the exact-key byKey() (which stays a key primitive), since isOpen() now
-// correctly reports the canonical buffer as open under any casing.
+// IRC targets are case-insensitive: any casing resolves to the canonical
+// (first-seen) buffer. "No fork" is asserted with the exact-key byKey(), since
+// isOpen() folds case.
 describe('case-insensitive buffer identity (#327)', () => {
   const dm = (target: string, id: number, nick = target) => ({
     networkId: 1,
@@ -671,27 +646,24 @@ describe('case-insensitive buffer identity (#327)', () => {
     store.pushMessage(dm('Bob', 1));
     expect(store.isOpen(1, 'Bob')).toBe(true);
 
-    // Same peer, server-relayed under a different casing — must land in the open
-    // buffer rather than fork a second `bob` entry.
     const fresh = store.pushMessage(dm('bob', 2));
     expect(fresh).toBe(true);
 
     expect(netBuffers(store)).toHaveLength(1);
     expect(store.byKey('1::Bob')!.messages).toHaveLength(2);
-    expect(store.byKey('1::bob')).toBeNull(); // no lowercase fork
+    expect(store.byKey('1::bob')).toBeNull();
   });
 
   it('records a speaker under a divergent case without forking a buffer', () => {
     const store = useBuffersStore();
     store.pushMessage(dm('Bob', 1));
 
-    // recordSpeaker is the sibling side effect fired right after pushMessage in
-    // the socket handler; it funnels through ensureBuffer too, so it must not
-    // fork its own lowercase shell.
+    // The socket handler calls recordSpeaker right after pushMessage; it also
+    // goes through ensureBuffer.
     store.recordSpeaker(1, 'bob', 'bob', 1000);
 
     expect(netBuffers(store)).toHaveLength(1);
-    expect(store.byKey('1::bob')).toBeNull(); // no lowercase fork
+    expect(store.byKey('1::bob')).toBeNull();
     expect(store.byKey('1::Bob')!.speakers['bob']).toBeTruthy();
   });
 
@@ -702,8 +674,6 @@ describe('case-insensitive buffer identity (#327)', () => {
 
     store.pushMessage(dm('bob', 2));
 
-    // The read pointer advances and a mark-read goes out under the buffer's
-    // canonical target, even though the event arrived as `bob`.
     expect(store.byKey('1::Bob')!.lastReadId).toBe(2);
     expect(socketSend).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'mark-read', networkId: 1, target: 'Bob', messageId: 2 }),
@@ -717,12 +687,12 @@ describe('case-insensitive buffer identity (#327)', () => {
 
     store.activate(1, 'bob');
 
-    // activeKey must point at the key the buffer is actually stored under, or
-    // useActiveBuffer's byKey(activeKey) returns null and blanks the chat view.
+    // A non-canonical activeKey makes useActiveBuffer's byKey(activeKey) return
+    // null and blanks the chat view.
     expect(h.activeKey).toBe('1::Bob');
     expect(store.byKey(h.activeKey!)).toBeTruthy();
     expect(netBuffers(store)).toHaveLength(1);
-    expect(store.byKey('1::bob')).toBeNull(); // no lowercase fork
+    expect(store.byKey('1::bob')).toBeNull();
   });
 
   it('isOpen resolves a buffer open under a divergent case (toast/jump focus guard)', () => {
@@ -730,13 +700,11 @@ describe('case-insensitive buffer identity (#327)', () => {
     store.pushMessage(dm('Bob', 1));
 
     // ToastContainer/useJumpToMessage gate activate() on isOpen() with the raw
-    // server-cased target (highlight toast → event.target, friend-online →
-    // event.nick). Folding keeps a live buffer from being reported "closed" and
-    // refusing to focus its own notification — the regression the read-path
-    // fold otherwise introduces by merging the fork away.
+    // server-cased target; a buffer reported closed would not focus its own
+    // notification.
     expect(store.isOpen(1, 'bob')).toBe(true);
     expect(store.isOpen(1, 'BOB')).toBe(true);
-    expect(store.byKey('1::bob')).toBeNull(); // still one canonical buffer
+    expect(store.byKey('1::bob')).toBeNull();
   });
 
   it('drop removes the buffer when the close target case diverges', () => {
@@ -744,9 +712,8 @@ describe('case-insensitive buffer identity (#327)', () => {
     store.pushMessage(dm('Bob', 1));
     expect(netBuffers(store)).toHaveLength(1);
 
-    // The server doesn't canonicalize DM casing, so a buffer-closed broadcast
-    // can carry a different case than the stored buffer; an exact-key delete
-    // would leave a sidebar ghost.
+    // The server does not canonicalize DM casing, so buffer-closed can carry a
+    // different case; an exact-key delete would leave a sidebar ghost.
     store.drop(1, 'bob');
 
     expect(netBuffers(store)).toHaveLength(0);
@@ -766,9 +733,8 @@ describe('case-insensitive buffer identity (#327)', () => {
   });
 });
 
-// #724: deriveKind tested a bare `#`, so an `&`/`+`/`!` channel was kinded a DM — and that
-// cascaded. The nicklist pane keys off kind, and activate() fires a `probe-presence` for DMs,
-// which meant WHOIS-probing the channel NAME as if it were a nick.
+// The nicklist pane keys off kind, and activate() fires a `probe-presence`
+// (WHOIS) for DMs.
 describe('non-# channels are kinded as channels (#724)', () => {
   const line = (target: string, id: number) => ({
     networkId: 1,
@@ -799,7 +765,6 @@ describe('non-# channels are kinded as channels (#724)', () => {
 
     store.activate(1, '&local');
 
-    // The probe is DMs-only. Sending it for a channel asks the server to WHOIS `&local`.
     const probes = vi
       .mocked(socketSend)
       .mock.calls.filter(([p]) => (p as { type?: string })?.type === 'probe-presence');
@@ -807,7 +772,7 @@ describe('non-# channels are kinded as channels (#724)', () => {
   });
 
   it('still probes a real DM', () => {
-    // Positive control: without this, "no probe" could just mean activate() did nothing at all.
+    // Positive control: without it, "no probe" could mean activate() did nothing.
     const store = useBuffersStore();
     store.pushMessage(line('bob', 1));
     vi.mocked(socketSend).mockClear();
@@ -821,9 +786,7 @@ describe('non-# channels are kinded as channels (#724)', () => {
   });
 });
 
-// Feeds the PWA app-icon badge (#451). The sum must track each buffer's
-// server-owned `highlighted` count and inherit applyReadState's active-buffer
-// suppression, so the focused conversation never inflates the badge.
+// Feeds the PWA app-icon badge (#451).
 describe('totalHighlights', () => {
   it('is zero with only the seeded system buffer', () => {
     const store = useBuffersStore();
@@ -844,7 +807,6 @@ describe('totalHighlights', () => {
     const store = useBuffersStore();
     store.replaceBacklog(1, '#a', [], undefined, undefined, undefined);
     store.replaceBacklog(1, '#b', [], undefined, undefined, undefined);
-    // User is sitting in #a, so its read-state echo is suppressed to 0.
     h.activeKey = '1::#a';
     store.applyReadState(1, '#a', { lastReadId: 0, unread: 5, highlights: 2 });
     store.applyReadState(1, '#b', { lastReadId: 0, unread: 9, highlights: 3 });
@@ -854,10 +816,9 @@ describe('totalHighlights', () => {
   });
 });
 
-// Offline buffers now arrive as SHELLS (events:[], hasMoreOlder:true) that the
-// client hydrates on open. The empty-seed branch of replaceBacklog must honor
-// the server's explicit hasMoreOlder instead of the `length >= 50` heuristic,
-// or a zero-message shell would report hasMoreOlder:false and never lazy-load.
+// Offline buffers arrive as shells (events:[], hasMoreOlder:true) hydrated on
+// open. The `length >= 50` heuristic would report a zero-message shell as
+// hasMoreOlder:false, and it would never lazy-load.
 describe('replaceBacklog empty-seed honors server hasMoreOlder', () => {
   const ev = (id: number) => ({
     networkId: 1,
@@ -873,7 +834,6 @@ describe('replaceBacklog empty-seed honors server hasMoreOlder', () => {
     store.replaceBacklog(1, '#shell', [], undefined, undefined, false, { hasMoreOlder: true });
     const buf = store.byKey('1::#shell')!;
     expect(buf.messages).toHaveLength(0);
-    // Without honoring the flag this would be false (0 >= 50), stranding the shell.
     expect(buf.hasMoreOlder).toBe(true);
   });
 
@@ -886,8 +846,8 @@ describe('replaceBacklog empty-seed honors server hasMoreOlder', () => {
   it('honors an explicit hasMoreOlder:false even when the slice is long', () => {
     const store = useBuffersStore();
     const slice = Array.from({ length: 60 }, (_, i) => ev(i + 1));
-    // Server says there is nothing older; the old `length >= 50` heuristic would
-    // wrongly report true and offer a page-up that returns nothing.
+    // The `length >= 50` heuristic would report true and offer a page-up that
+    // returns nothing.
     store.replaceBacklog(1, '#full', slice, undefined, undefined, true, { hasMoreOlder: false });
     const buf = store.byKey('1::#full')!;
     expect(buf.messages.length).toBeGreaterThan(0);
@@ -895,10 +855,8 @@ describe('replaceBacklog empty-seed honors server hasMoreOlder', () => {
   });
 });
 
-// A fresh-connect shell (empty backlog frame + hasMoreOlder) can receive a live
-// line before the user opens it. `unseeded` (not messages.length) must decide
-// hydration so opening still fetches the real backlog and doesn't mark-read the
-// unshown gap.
+// A fresh-connect shell can receive a live line before it is opened, so
+// `unseeded`, not messages.length, decides hydration.
 describe('shell unseeded lifecycle', () => {
   const shellFrame = (store: ReturnType<typeof useBuffersStore>, target: string) =>
     store.replaceBacklog(
@@ -935,7 +893,7 @@ describe('shell unseeded lifecycle', () => {
     store.pushMessage(live('#a', 5002));
     const buf = store.byKey('1::#a')!;
     expect(buf.messages.length).toBe(1);
-    expect(buf.unseeded).toBe(true); // a stray live line does not hydrate it
+    expect(buf.unseeded).toBe(true);
   });
 
   it('on open, refetches the real backlog and does NOT mark-read the stray line', () => {
@@ -950,8 +908,8 @@ describe('shell unseeded lifecycle', () => {
     expect(sends).toContainEqual(
       expect.objectContaining({ type: 'history', mode: 'latest', networkId: 1, target: '#a' }),
     );
-    // The bug: without the unseeded guard, activate() would mark-read up to 5002,
-    // clearing unread for the whole unshown gap (1001..5001).
+    // Without the unseeded guard, activate() would mark-read up to 5002,
+    // clearing unread for the unshown gap (1001..5001).
     expect(sends.some((s) => s.type === 'mark-read')).toBe(false);
   });
 
@@ -973,9 +931,7 @@ describe('shell unseeded lifecycle', () => {
     shellFrame(store, '#a');
     store.activate(1, '#a');
     const token = store.byKey('1::#a')!.pendingHistoryToken;
-    // The connect snapshot no longer ships speakers, so opening the buffer (this
-    // reply) is where they must load — otherwise nick autocomplete is empty until
-    // someone talks. applyLatestReplace previously dropped payload.speakers.
+    // The connect snapshot ships no speakers; this reply is where they load.
     store.applyLatestReplace(1, '#a', {
       token,
       events: [live('#a', 5000)],
@@ -990,7 +946,6 @@ describe('shell unseeded lifecycle', () => {
 });
 
 describe('joinOrActivate channel key', () => {
-  // /join #chan <key> must forward the key so keyed (+k) channels are joinable.
   it('includes the key in the JOIN payload for a brand-new channel', () => {
     const store = useBuffersStore();
     store.joinOrActivate(1, '#secret', 'sekret');
@@ -1004,7 +959,6 @@ describe('joinOrActivate channel key', () => {
 
   it('re-sends JOIN with the key when the buffer exists but we are not in it', () => {
     const store = useBuffersStore();
-    // Open the buffer but leave it un-joined (e.g. after a part/kick).
     store.replaceBacklog(1, '#secret', [], undefined, undefined, undefined);
     store.byKey('1::#secret')!.joined = false;
     vi.mocked(socketSend).mockClear();
@@ -1044,19 +998,19 @@ describe('member attribute patching (#591, #508)', () => {
 
     const m = store.byKey('1::#chan')!.members[0];
     expect(m.host).toBe('user/bob');
-    expect(m.user).toBe('ident'); // untouched
+    expect(m.user).toBe('ident');
   });
 
   it('matches the nick case-insensitively', () => {
     const store = useBuffersStore();
     store.setMembers(1, '#chan', [member('Bob', { host: 'old.host' })]);
 
-    // A CHGHOST/ACCOUNT echoes the nick as the server holds it, which needn't
-    // match the case NAMES gave us.
+    // CHGHOST/ACCOUNT carry the nick in the server's case, which need not match
+    // the case NAMES gave.
     store.updateMember(1, '#chan', 'bob', { host: 'user/bob' });
 
     expect(store.byKey('1::#chan')!.members[0].host).toBe('user/bob');
-    expect(store.byKey('1::#chan')!.members[0].nick).toBe('Bob'); // case preserved
+    expect(store.byKey('1::#chan')!.members[0].nick).toBe('Bob');
   });
 
   it('never lets a patch overwrite the nick', () => {
@@ -1074,15 +1028,13 @@ describe('member attribute patching (#591, #508)', () => {
 
     store.updateMember(1, '#never-opened', 'bob', { host: 'user/bob' });
 
-    // A pure attribute patch has no business creating a buffer — doing so
-    // would leave an empty one in the sidebar.
     expect(netBuffers(store)).toHaveLength(before);
     expect(store.isOpen(1, '#never-opened')).toBe(false);
   });
 
   it('finds an account from any shared channel on the network', () => {
     const store = useBuffersStore();
-    store.setMembers(1, '#one', [member('bob')]); // joined before us — no data
+    store.setMembers(1, '#one', [member('bob')]); // joined before the user: no account data
     store.setMembers(1, '#two', [member('bob', { account: 'bobaccount' })]);
 
     expect(store.accountFor(1, 'bob')).toBe('bobaccount');
@@ -1093,7 +1045,7 @@ describe('member attribute patching (#591, #508)', () => {
     store.setMembers(1, '#one', [member('bob', { account: 'bobaccount' })]);
 
     // Buffers store networkId as a number; `'1' !== 1` would silently match
-    // nothing rather than fail loudly.
+    // nothing.
     expect(store.accountFor('1', 'bob')).toBe('bobaccount');
   });
 
@@ -1102,8 +1054,8 @@ describe('member attribute patching (#591, #508)', () => {
     store.setMembers(1, '#one', [member('bob', { account: null })]);
     store.setMembers(1, '#two', [member('carol')]);
 
-    expect(store.accountFor(1, 'bob')).toBeNull(); // server said logged out
-    expect(store.accountFor(1, 'carol')).toBeUndefined(); // we never learned
+    expect(store.accountFor(1, 'bob')).toBeNull(); // logged out
+    expect(store.accountFor(1, 'carol')).toBeUndefined(); // never learned
   });
 });
 
@@ -1128,7 +1080,7 @@ describe('hydration lifecycle (blank-buffer fix)', () => {
 
       vi.mocked(socketSend).mockReturnValue(true);
       store.reattachToLive(1, '#a');
-      // In flight: not "in need" — the pending fetch will resolve or be failed.
+      // A fetch is in flight, so the buffer is not in need.
       expect(bufferNeedsHydration(buf)).toBe(false);
       store.applyLatestReplace(1, '#a', {
         token: buf.pendingHistoryToken,
@@ -1151,7 +1103,6 @@ describe('hydration lifecycle (blank-buffer fix)', () => {
         events: [],
         hasMoreOlder: false,
       });
-      // No refetch loop: hydrated-and-empty is a terminal state.
       expect(bufferNeedsHydration(buf)).toBe(false);
     });
 
@@ -1162,11 +1113,9 @@ describe('hydration lifecycle (blank-buffer fix)', () => {
       vi.mocked(socketSend).mockReturnValue(true);
       store.reattachToLive(1, '#a');
 
-      // Legacy away/back rows at the tail: the server ships them (it doesn't
-      // filter by type) with hasMoreOlder=true, the client filters them ALL
-      // out. Without the terminal clamp this left messages empty +
-      // hasMoreOlder true — permanently "needy", spinning the reconciler on a
-      // refetch every throttle window while the pane claimed settled-empty.
+      // The server ships legacy away/back rows with hasMoreOlder=true and the
+      // client filters them all out. Unclamped, empty messages + hasMoreOlder
+      // has the reconciler refetch every throttle window.
       store.applyLatestReplace(1, '#a', {
         token: buf.pendingHistoryToken,
         events: [
@@ -1177,7 +1126,7 @@ describe('hydration lifecycle (blank-buffer fix)', () => {
       });
 
       expect(buf.messages.length).toBe(0);
-      expect(buf.hasMoreOlder).toBe(false); // clamped: hydration is terminal
+      expect(buf.hasMoreOlder).toBe(false);
       expect(bufferNeedsHydration(buf)).toBe(false);
     });
 
@@ -1222,8 +1171,8 @@ describe('hydration lifecycle (blank-buffer fix)', () => {
       store.clearDetached(1, '#a', { wipeMessages: true });
       expect(buf.pendingRefetch).toBe(true);
 
-      // Socket closed: socketSend reports false. The intent flag must survive
-      // so the reconciler's reconnect attempt still knows to refetch.
+      // Socket closed: socketSend returns false. The flag survives so the
+      // reconciler's reconnect attempt still refetches.
       vi.mocked(socketSend).mockReturnValue(false);
       store.ensureHydrated(1, '#a');
       expect(buf.pendingRefetch).toBe(true);
@@ -1232,7 +1181,7 @@ describe('hydration lifecycle (blank-buffer fix)', () => {
       vi.mocked(socketSend).mockReturnValue(true);
       store.ensureHydrated(1, '#a');
       expect(buf.pendingRefetch).toBe(false);
-      expect(buf.loadingHistory).toBe(true); // fetch in flight
+      expect(buf.loadingHistory).toBe(true);
     });
 
     it('no-ops while a fetch is already in flight', () => {
@@ -1274,13 +1223,9 @@ describe('hydration lifecycle (blank-buffer fix)', () => {
       store.reattachToLive(1, '#a');
       const buf = store.byKey('1::#a')!;
 
-      // Socket died mid-flight: the reply never arrives. Historically this
-      // wedged the buffer forever (every fetch guard early-returns on
-      // loadingHistory). The close handler now sweeps the flags…
       store.failInFlightHistory();
       expect(bufferNeedsHydration(buf)).toBe(true);
 
-      // …so the reconciler's post-reconnect attempt goes through.
       vi.mocked(socketSend).mockClear().mockReturnValue(true);
       store.ensureHydrated(1, '#a');
       expect(socketSend).toHaveBeenCalledWith(
@@ -1290,11 +1235,9 @@ describe('hydration lifecycle (blank-buffer fix)', () => {
   });
 });
 
-// WS_PROTOCOL_FIXES #10. Two halves of one rule: ask the server to size a page
-// in the unit we render it in, and don't let our own ring silently swallow the
-// extra rows that unit brings with it.
+// WS_PROTOCOL_FIXES #10: pages are sized in rendered rows, and the ring must
+// not swallow the extra rows that brings.
 describe('renderable-counted history paging', () => {
-  /** Settings as they are once the bootstrap has landed. */
   const settingsLoaded = (consolidate: boolean) => {
     const settings = useSettingsStore();
     settings.loaded = true;
@@ -1314,9 +1257,8 @@ describe('renderable-counted history paging', () => {
   });
 
   it('falls back to event counting when the user turned consolidation off', () => {
-    // With every event rendering as its own line, 'event' IS the unit we render
-    // in — and asking for 'renderable' would drag the server's whole scan window
-    // into a page the user then sees in full.
+    // With consolidation off every event renders as its own line; 'renderable'
+    // would pull the server's whole scan window into the page.
     const store = useBuffersStore();
     settingsLoaded(false);
     vi.mocked(socketSend).mockReturnValue(true);
@@ -1327,11 +1269,9 @@ describe('renderable-counted history paging', () => {
   });
 
   it('holds off on renderable pages until the settings bootstrap lands', () => {
-    // The registry default is `true`, so `effective` would answer 'renderable'
-    // here — for a user who may well have turned consolidation off. Of the two
-    // wrong guesses that's the damaging one (a scan window rendered line by
-    // line); guessing 'event' just means the first page is sized the way every
-    // page used to be, and the next scroll corrects it.
+    // The registry default is `true`, but the user may have turned consolidation
+    // off. A wrong 'renderable' renders a scan window line by line; a wrong 'event'
+    // only missizes the first page.
     const store = useBuffersStore();
     expect(useSettingsStore().loaded).toBe(false);
     vi.mocked(socketSend).mockReturnValue(true);
@@ -1342,10 +1282,8 @@ describe('renderable-counted history paging', () => {
   });
 
   it('re-arms the upward pager when a latest slice overflows the ring', () => {
-    // The server computes hasMoreOlder against the WHOLE slice it sent. A
-    // renderable-counted page can exceed our 500-row ring (a netsplit's noise
-    // rides along), and honoring a `false` after trimming would strand the pager
-    // on history we evicted ourselves.
+    // The server computes hasMoreOlder against the whole slice it sent, which can
+    // exceed the 500-row ring; honoring `false` after trimming would strand the pager.
     const store = useBuffersStore();
     vi.mocked(socketSend).mockReturnValue(true);
     store.reattachToLive(1, '#a');
@@ -1363,7 +1301,7 @@ describe('renderable-counted history paging', () => {
 
     const buf = store.byKey('1::#a')!;
     expect(buf.messages).toHaveLength(500);
-    expect(buf.messages[0].id).toBe(101); // oldest 100 evicted
+    expect(buf.messages[0].id).toBe(101);
     expect(buf.hasMoreOlder).toBe(true);
   });
 
@@ -1386,11 +1324,11 @@ describe('renderable-counted history paging', () => {
       hasMoreOlder: false,
     });
     const buf = store.byKey('1::#a')!;
-    expect(buf.hasMoreOlder).toBe(false); // nothing evicted yet
+    expect(buf.hasMoreOlder).toBe(false);
 
     store.detachForJump(1, '#a');
     store.appendHistory(1, '#a', [row(501), row(502)], false, undefined);
-    expect(buf.hasMoreOlder).toBe(false); // nor by the page itself
+    expect(buf.hasMoreOlder).toBe(false);
 
     store.releaseOldest(1, '#a', 400);
     expect(buf.messages).toHaveLength(500);
@@ -1400,10 +1338,6 @@ describe('renderable-counted history paging', () => {
   });
 });
 
-// The other half of "a page can now be bigger than the ring": what an
-// INCREMENTAL merge does with one. Both of these are silent when wrong — the
-// reader just ends up looking at the wrong content, or at a buffer with a hole
-// in it — so they're pinned rather than reasoned about.
 describe('oversized history pages vs the in-memory ring', () => {
   const row = (id: number) => ({
     networkId: 1,
@@ -1414,7 +1348,6 @@ describe('oversized history pages vs the in-memory ring', () => {
     body: 'x',
   });
 
-  /** Hydrate '#a' with `count` rows, ids 1..count. */
   const seed = (store: ReturnType<typeof useBuffersStore>, count: number) => {
     vi.mocked(socketSend).mockReturnValue(true);
     store.reattachToLive(1, '#a');
@@ -1427,8 +1360,8 @@ describe('oversized history pages vs the in-memory ring', () => {
   };
 
   it('takes a newer page whole, and drops only rows the list can spare', () => {
-    // A renderable-counted `after` page can be thousands of rows, and where they
-    // fold it is the rows on screen that a count would evict.
+    // A renderable-counted `after` page can be thousands of rows; where they fold,
+    // a count-based trim would evict the rows on screen.
     const store = useBuffersStore();
     const buf = seed(store, 500);
     store.detachForJump(1, '#a');
@@ -1464,7 +1397,7 @@ describe('oversized history pages vs the in-memory ring', () => {
 
   it('takes the adjacent end of an oversized prepend page and stays contiguous', () => {
     const store = useBuffersStore();
-    // Hold ids 1000..1099 (seed() emits 1..100, so shift them up).
+    // seed() emits ids from 1; this needs 1000..1099.
     vi.mocked(socketSend).mockReturnValue(true);
     store.reattachToLive(1, '#a');
     store.applyLatestReplace(1, '#a', {
@@ -1474,7 +1407,6 @@ describe('oversized history pages vs the in-memory ring', () => {
     });
     const buf = store.byKey('1::#a')!;
 
-    // 900 older rows, ids 100..999 — contiguous, ending right below what we hold.
     store.prependHistory(
       1,
       '#a',
@@ -1483,24 +1415,22 @@ describe('oversized history pages vs the in-memory ring', () => {
       undefined,
     );
 
-    // We took the NEWEST 250 of the page, so the merged slice is one gapless run
-    // ending where it did before. Taking the oldest 250 instead would have left
-    // a 650-row hole in the middle with nothing to signal it.
+    // The newest 250 of the page are taken, keeping one gapless run. Taking the
+    // oldest 250 would leave a silent 650-row hole.
     const ids = buf.messages.map((m) => m.id);
     expect(ids[0]).toBe(750);
     expect(ids.at(-1)).toBe(1099);
     expect(ids).toEqual(Array.from({ length: 350 }, (_, i) => 750 + i));
     expect(buf.oldestId).toBe(750);
-    // We deliberately didn't take the whole page, so the pager stays armed even
-    // though the server said there was nothing older.
+    // The page was not taken whole, so the pager stays armed although the server
+    // said nothing was older.
     expect(buf.hasMoreOlder).toBe(true);
   });
 
   it('re-anchors the paging cursor when a live line evicts the rows it pointed at', () => {
-    // prependHistory doesn't trim (the reader is walking backwards), so paging
-    // up grows the buffer past the ring and the NEXT live line re-imposes it.
-    // Leaving oldestId pointing at an evicted row makes the following upward
-    // page non-contiguous — a silent hole with nothing to signal it.
+    // prependHistory does not trim, so paging up grows the buffer past the ring and
+    // the next live line re-imposes it. An oldestId left on an evicted row would
+    // make the next upward page non-contiguous.
     const store = useBuffersStore();
     const buf = seed(store, 500);
     store.prependHistory(
@@ -1510,14 +1440,14 @@ describe('oversized history pages vs the in-memory ring', () => {
       true,
       undefined,
     );
-    expect(buf.messages).toHaveLength(700); // over the ring, by design
+    expect(buf.messages).toHaveLength(700);
     const staleOldest = buf.oldestId;
 
     store.pushMessage(row(501));
 
     expect(buf.messages).toHaveLength(500);
     expect(buf.oldestId).not.toBe(staleOldest);
-    expect(buf.oldestId).toBe(buf.messages[0].id); // the cursor tracks what survived
+    expect(buf.oldestId).toBe(buf.messages[0].id);
     expect(buf.hasMoreOlder).toBe(true);
   });
 
@@ -1536,7 +1466,7 @@ describe('oversized history pages vs the in-memory ring', () => {
       store.releaseNewest(1, '#a', 20);
 
       expect(buf.messages).toHaveLength(500);
-      expect(buf.messages[0].id).toBe(-199); // the page just asked for
+      expect(buf.messages[0].id).toBe(-199);
       expect(buf.newestId).toBe(300);
       expect(buf.hasMoreNewer).toBe(true);
       expect(buf.detached).toBe(true);
@@ -1614,7 +1544,7 @@ describe('oversized history pages vs the in-memory ring', () => {
       expect(buf.oldestId).toBe(3);
       expect(buf.messages).toHaveLength(508);
       expect(buf.hasMoreOlder).toBe(true);
-      // And back to the ring once there is room above.
+      // Back to the ring once there is room above.
       drop = setReaderPlace(() => 400);
       store.pushLive(row(511));
       expect(buf.messages).toHaveLength(500);
@@ -1625,7 +1555,7 @@ describe('oversized history pages vs the in-memory ring', () => {
       const buf = seed(store, 500);
       drop = setReaderPlace(() => 'hold');
       for (let id = 501; id <= 1200; id++) store.pushLive(row(id));
-      buf.hasMoreOlder = false; // all there is
+      buf.hasMoreOlder = false;
       const gap = (id: number) =>
         store.replaceBacklog(1, '#a', [row(id)] as never, undefined, undefined, undefined);
       gap(1201);
@@ -1747,7 +1677,7 @@ describe('oversized history pages vs the in-memory ring', () => {
       });
       expect(buf.messages.map((m) => m.text ?? m.id)).toEqual([501, 'usage']);
       expect(buf.newestId).toBe(501);
-      // Once.
+      // The output is shown once: the next latest page does not bring it back.
       store.reattachToLive(1, '#a');
       store.applyLatestReplace(1, '#a', { token: buf.pendingHistoryToken, events: [row(501)] });
       expect(buf.messages).toHaveLength(1);
@@ -1755,11 +1685,8 @@ describe('oversized history pages vs the in-memory ring', () => {
   });
 });
 
-// `buffer-opened` means two different things depending on who asked, and the
-// frame looks identical either way (lurker WS_PROTOCOL_FIXES #1). Getting this
-// wrong is not subtle to the user — their active buffer changes under them
-// because they opened something on another device — but it is completely silent
-// in code, so it's pinned here.
+// `buffer-opened` looks identical whether this tab or another device asked
+// (WS_PROTOCOL_FIXES #1); a wrong claim moves the active buffer under the user.
 describe('open-buffer focus correlation', () => {
   it('claims exactly one reply for a target this tab asked to open', () => {
     const store = useBuffersStore();
@@ -1770,10 +1697,9 @@ describe('open-buffer focus correlation', () => {
     expect(socketSend).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'open-buffer', networkId: 1, target: '#chan' }),
     );
-    // Case-insensitively, since the server answers with the row's canonical
-    // casing rather than the casing that was clicked.
+    // Case-insensitive: the server answers with the row's canonical casing.
     expect(store.claimPendingOpen(1, '#CHAN')).toBe(true);
-    // ...and only once: a second frame for the same target is somebody else's.
+    // A second frame for the same target is another client's.
     expect(store.claimPendingOpen(1, '#chan')).toBe(false);
   });
 
@@ -1792,10 +1718,9 @@ describe('open-buffer focus correlation', () => {
   });
 
   it('forgets a request the server never answered', () => {
-    // `open-buffer` can be refused outright — a paused account gets `{kind:'error'}` and no
-    // `buffer-opened` — and without a backstop that request would sit armed for the life of
-    // the session, then claim an unrelated open from another device. Same backstop as
-    // pendingJoins.
+    // `open-buffer` can be refused (a paused account gets `{kind:'error'}` and no
+    // `buffer-opened`); without a timeout the request would stay armed and claim an
+    // unrelated open from another device.
     vi.useFakeTimers();
     try {
       const store = useBuffersStore();
@@ -1811,9 +1736,9 @@ describe('open-buffer focus correlation', () => {
   });
 
   it('forgets pending requests on logout, which never reaches the socket-close path', () => {
-    // resetSession aborts the socket listeners, so 'close' — and therefore
-    // failInFlightHistory — never fires. A latch surviving into the next account's session
-    // would let a cross-device open steal that user's focus.
+    // resetSession aborts the socket listeners, so 'close' and failInFlightHistory
+    // never fire; a surviving latch would let a cross-device open steal the next
+    // account's focus.
     const store = useBuffersStore();
     vi.mocked(socketSend).mockReturnValue(true);
     store.openBuffer(1, '#previous-account');
@@ -1824,8 +1749,6 @@ describe('open-buffer focus correlation', () => {
   });
 
   it('forgets pending requests when the socket drops', () => {
-    // A reply that can no longer arrive must not leave us primed to treat some
-    // unrelated open — days later, from another device — as our own.
     const store = useBuffersStore();
     vi.mocked(socketSend).mockReturnValue(true);
     store.openBuffer(1, '#stale');
@@ -1843,7 +1766,6 @@ describe('applyClearedState — unclearing resets to the latest page', () => {
     const { useBuffersStore } = await import('./buffers.js');
     const store = useBuffersStore();
     const buf = store.ensure(1, '#deep');
-    // Simulate the pile a cleared-state session can accumulate.
     for (let i = 1; i <= 500; i++) {
       buf.messages.push({ id: i, networkId: 1, target: '#deep', type: 'message' });
     }
@@ -1852,8 +1774,7 @@ describe('applyClearedState — unclearing resets to the latest page', () => {
 
     store.applyClearedState(1, '#deep', { clearedBeforeId: 0, clearedAt: null });
 
-    // The buffer comes back as "latest chat", not an archaeology dig: one
-    // standard page, with older history reachable through the normal pager.
+    // One standard page; older history stays reachable through the pager.
     expect(buf.messages.length).toBe(200);
     expect(buf.messages[0].id).toBe(301);
     expect(buf.hasMoreOlder).toBe(true);
@@ -1882,12 +1803,10 @@ describe('userhostFor — the DM header identity', () => {
     const { useBuffersStore } = await import('./buffers.js');
     const store = useBuffersStore();
 
-    // Peer visible in a shared channel: member data wins.
     const chan = store.ensure(1, '#shared');
     chan.members = [{ nick: 'Bob', modes: [], away: false, user: 'rob', host: 'host.example' }];
     expect(store.userhostFor(1, 'bob')).toBe('rob@host.example');
 
-    // No shared channel: the DM's own rows answer, mask stripped to ident@host.
     const dm = store.ensure(2, 'carol');
     dm.messages.push({
       id: 1,
@@ -1925,12 +1844,9 @@ describe('byId — the reactive counterpart to the keyById index', () => {
   });
 
   it('re-fires a watcher when a buffer arrives — the whole reason it exists', async () => {
-    // The module-level keyById Map is invisible to Vue, so a watcher built on
-    // bufferKeyForId never re-runs when an id is learned. That silently broke
-    // the cold-start deep link (#744): the socket connects FIRST, buffers land
-    // after, and the resolver had already taken its only look. This getter must
-    // track reactive state instead — asserted here against the real store,
-    // because a test double is free to be more reactive than production is.
+    // The keyById Map is invisible to Vue: on a cold-start deep link (#744) the
+    // socket connects before buffers land, and a watcher on it never re-ran.
+    // Uses the real store, since a double could be more reactive than it.
     const store = useBuffersStore();
     const seen: boolean[] = [];
     const stop = watch(
@@ -1946,8 +1862,7 @@ describe('byId — the reactive counterpart to the keyById index', () => {
   });
 
   it('re-fires when an already-open buffer LEARNS its id', async () => {
-    // The optimistic path: "Send DM" materializes the buffer, and the row id
-    // only arrives with the server's answer.
+    // "Send DM" materializes the buffer; the id arrives with the server's reply.
     const store = useBuffersStore();
     store.ensure(1, 'newpal');
     const seen: boolean[] = [];
@@ -1981,13 +1896,11 @@ describe('windowAroundAnchor — trimming an around slice', () => {
   });
 
   it('centres the window on the anchor', () => {
-    // THE bug: `slice(-max)` kept the newest rows, so a 963-row around slice
-    // trimmed to 500 left the anchor ~18 rows from the top with no context
-    // above it — "loaded high up in the list, but not at the message".
+    // A tail trim (`slice(-max)`) would leave the anchor ~18 rows from the top
+    // with no context above it.
     const r = run(963, 482, 500);
     const ids = r.events.map((e: any) => e.id);
     expect(ids).toContain(482);
-    // Roughly centred: a comfortable block of context on each side.
     expect(ids.indexOf(482)).toBeGreaterThan(200);
     expect(ids.length - ids.indexOf(482)).toBeGreaterThan(200);
     expect(r.trimmedOlder).toBe(true);
@@ -2011,8 +1924,7 @@ describe('windowAroundAnchor — trimming an around slice', () => {
   });
 
   it('never drops the anchor, wherever it falls', () => {
-    // The failure mode behind the "couldn't load that message" toast: when more
-    // than max rows follow the anchor, tail-trimming discarded it outright.
+    // Tail-trimming drops the anchor when more than max rows follow it.
     for (const anchor of [1, 250, 481, 700, 963]) {
       expect(run(963, anchor, 500).events.map((e: any) => e.id)).toContain(anchor);
     }
@@ -2035,17 +1947,15 @@ describe('windowAroundAnchor — trimming an around slice', () => {
 
 describe('applyAroundSlice — the anchor survives the ring', () => {
   it('keeps the anchor centred rather than trimming to the newest rows', () => {
-    // Exercised through the store, not just the helper: the bug was in which
-    // window applyAroundSlice asked for, so a helper-only test lets the old
-    // `slice(-MAX)` back in unnoticed.
+    // Through the store: the window applyAroundSlice asks for is what broke,
+    // and a helper-only test would let `slice(-MAX)` back in.
     vi.mocked(socketSend).mockReturnValue(true);
     const store = useBuffersStore();
     store.ensure(1, '#busy', 47);
     const token = store.loadAround(1, '#busy', 250528);
     expect(token).not.toBeNull();
 
-    // A noisy channel: far more rows come back than the ring holds, spread
-    // either side of the anchor.
+    // More rows than the ring holds, either side of the anchor.
     const events = Array.from({ length: 963 }, (_, i) => ({
       id: 250528 - 481 + i,
       networkId: 1,
@@ -2060,8 +1970,7 @@ describe('applyAroundSlice — the anchor survives the ring', () => {
     const buf = store.findByTarget(1, '#busy')!;
     const ids = buf.messages.map((m) => m.id);
     expect(ids).toContain(250528);
-    // And with real context above it — landing the anchor at the top of the
-    // pane is the visible half of this bug.
+    // Catches the anchor landing at the top of the pane.
     expect(ids.indexOf(250528)).toBeGreaterThan(100);
     expect(buf.hasMoreOlder).toBe(true);
     expect(buf.hasMoreNewer).toBe(true);
@@ -2121,8 +2030,7 @@ describe('applyAroundSlice — a jump the server has nothing for', () => {
     expect(buf.hasMoreNewer).toBe(true);
   });
 
-  // What can happen while the reply is out that makes the old rows no place to
-  // go back to. Each goes to the present instead.
+  // Events while the reply is out that leave the old rows no place to return to.
   type Opened = ReturnType<typeof open>;
   it.each<[string, (o: Opened) => void, (o: Opened) => void]>([
     ['Return was pressed', () => {}, ({ store }) => store.returnToPresent(1, '#p')],
@@ -2187,7 +2095,7 @@ describe('speakers across a rename', () => {
   });
 
   it('stays capped, evicting neither half of the rename', () => {
-    // Every rename adds a key, so a nick-cycling bot would otherwise grow the map without bound.
+    // Every rename adds a key; a nick-cycling bot would grow the map without bound.
     const store = useBuffersStore();
     store.recordSpeaker(1, '#a', 'alice', 1);
     for (let i = 0; i < 127; i++) store.recordSpeaker(1, '#a', `u${i}`, 100 + i);
@@ -2199,8 +2107,8 @@ describe('speakers across a rename', () => {
     expect(sp['u0']).toBeUndefined();
   });
   it('keeps the newest times when a stale speaker arrives at the cap', () => {
-    // Only a rename protects keys. A new nick with an OLDER time than everyone held is the one
-    // that goes, not the oldest of the rest.
+    // Only a rename protects keys. A new nick older than everyone held is the one evicted,
+    // not the oldest of the rest.
     const store = useBuffersStore();
     for (let i = 0; i < 128; i++) store.recordSpeaker(1, '#a', `u${i}`, 100 + i);
     store.recordSpeaker(1, '#a', 'late', 1);

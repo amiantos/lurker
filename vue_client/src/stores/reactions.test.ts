@@ -33,8 +33,6 @@ function frame(fields: Partial<ReactionFrame>): ReactionFrame {
   };
 }
 
-// What stands on each line is a cache of what this tab has SEEN: rows say what's
-// on them, live frames change it. These are the rules that keep it honest.
 describe('reactions store', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
@@ -63,8 +61,7 @@ describe('reactions store', () => {
     expect(store.groupsFor(11)).toEqual([]);
   });
 
-  // A row that arrives without reactions is telling us none stand on it now —
-  // how a removal made while this tab was away reaches it.
+  // A bare row is how a removal made while this tab was away reaches it.
   it('clears a line when its row comes back bare, and leaves lines the page doesn’t carry', () => {
     const store = useReactionsStore();
     const reactions = [{ nick: 'bob', value: '👍', self: false }];
@@ -115,8 +112,6 @@ describe('reactions store', () => {
     expect(feed.items.map((i) => i.kind)).toEqual(['highlight']);
   });
 
-  // Toggle: react when it isn't ours yet, take it back when it is. Nothing is
-  // shown until the server's echo comes back as a frame.
   it('toggles by sending, never by rendering', () => {
     const store = useReactionsStore();
     useNetworksStore().states[NET] = {
@@ -143,8 +138,8 @@ describe('reactions store', () => {
     });
   });
 
-  // #1101: one gate for every way in. Taking ours back needs canRemoveReaction;
-  // adding needs canAddReaction; a server that predates them sent canReact for both.
+  // #1101: a take-back needs canRemoveReaction, an add canAddReaction; a server
+  // that predates them sends canReact for both.
   it('refuses a take-back the network denies, and still adds', () => {
     const store = useReactionsStore();
     const networks = useNetworksStore();
@@ -178,8 +173,8 @@ describe('resync after a resume', () => {
     vi.mocked(socketSend).mockClear();
   });
 
-  // Reaction changes made while the socket was down reach no one, and a resume
-  // ships only new rows — so the client asks about the lines it already holds.
+  // Changes made while the socket was down reach no one, and a resume ships
+  // only new rows, so the client asks about the lines it holds.
   it('asks about the newest loaded lines on networks, and trusts every id answered', () => {
     const buffers = useBuffersStore();
     buffers.buffers['1::#c'] = {
@@ -208,7 +203,7 @@ describe('resync after a resume', () => {
       messageIds: [240, 250],
       reactions: { 250: [{ nick: 'new', value: '🎉', self: false }] },
     });
-    // Asked about and answered with nothing: removed while we were away.
+    // Asked about and answered with nothing: removed while away.
     expect(store.groupsFor(240)).toEqual([]);
     expect(store.groupsFor(250).map((g) => g.value)).toEqual(['🎉']);
     // Not asked about: untouched.

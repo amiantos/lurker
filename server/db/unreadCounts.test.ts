@@ -1,9 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The stored unread count (#1436) against a count made the slow way. Every
-// case ends by comparing the two, so what is pinned is "the stored number is
-// the true number", not how it got there.
+// Every case ends by comparing the stored unread count (#1436) with a slow
+// recount: the number is pinned, not how it got there.
 
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import fs from 'fs';
@@ -103,7 +102,6 @@ function truth(target: string, after = pointer(target)): { count: number } {
   return { count: counted.length };
 }
 
-/** The stored count is whole, for the real pointer, and right. */
 function expectExact(target: string): void {
   // The first ask may only queue a fill; the answer is what follows it.
   unread.readUnreadCount(bufferId(target), pointer(target));
@@ -221,8 +219,7 @@ describe('the read pointer', () => {
   it('a count for another pointer is never used', () => {
     const ids = [say('#stale'), say('#stale'), say('#stale')];
     expectExact('#stale');
-    // The pointer moves without the count hearing of it (an import, a merge,
-    // an older build after a rollback).
+    // The pointer moves behind the count's back (import, merge, rollback).
     db.prepare(
       `INSERT INTO buffer_reads (user_id, buffer_id, last_read_message_id) VALUES (?, ?, ?)
        ON CONFLICT(user_id, buffer_id) DO UPDATE SET last_read_message_id = excluded.last_read_message_id`,
@@ -254,7 +251,6 @@ describe('a buffer too deep to count in one statement', () => {
     expect(unread.readUnreadCount(id, 0)).toBeNull();
     expect(stored('#deep')).toMatchObject({ afterId: 0, count: 0, fillId: 0 });
     expect(unread.nextFillBuffer()).toBe(id);
-    // What the badge shows meanwhile.
     expect(messages.countUnread(netId, '#deep', 0)).toBe(truth('#deep').count);
 
     let steps = 0;
@@ -335,7 +331,7 @@ describe('a buffer too deep to count in one statement', () => {
     expect(unread.fillUnreadStep(id)).toBe('more');
     bufferReads.setReadState(userId, netId, '#moved', ids[9]!);
     expect(stored('#moved')).toMatchObject({ afterId: ids[9], count: 0, fillId: ids[9] });
-    // …and reading to the end mid-fill ends it.
+    // Reading to the end mid-fill ends it.
     bufferReads.setReadState(userId, netId, '#moved', ids[29]!);
     expect(stored('#moved')).toMatchObject({ afterId: ids[29], count: 0, fillId: null });
     expect(unread.fillUnreadStep(id)).toBe('idle');
@@ -360,7 +356,7 @@ describe('a buffer too deep to count in one statement', () => {
 describe('a soak: random traffic, every buffer checked after every step', () => {
   it('never disagrees with the slow count', () => {
     unread.setUnreadWalkRowsForTests(7);
-    // Deterministic: a failure here must be the same failure on the next run.
+    // Seeded, so a failure repeats on the next run.
     let state = 0x2f6e2b1;
     const rand = (n: number) => {
       state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
@@ -393,7 +389,7 @@ describe('a soak: random traffic, every buffer checked after every step', () => 
         const ids = idsIn(t);
         if (ids.length) bufferReads.setReadState(userId, netId, t, ids[rand(ids.length)]!);
       } else if (op < 16) {
-        // Retention: the oldest few go, read or not.
+        // Retention.
         db.prepare(
           `DELETE FROM messages WHERE id IN (
              SELECT id FROM messages WHERE buffer_id = ? ORDER BY id LIMIT ?)`,

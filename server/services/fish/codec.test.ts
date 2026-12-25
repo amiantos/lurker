@@ -45,9 +45,8 @@ describe('fishBody', () => {
 
 describe('ECB', () => {
   it('writes FiSH’s own base64: 12 characters a block, right word first', () => {
-    // One block of known ciphertext, encoded by hand from the reference
-    // (hexchat fishlim, fish_base64_encode): the cipher's output for this key
-    // and text, then six low-first sextets of the right word and of the left.
+    // Encoded by hand per the reference (hexchat fishlim, fish_base64_encode):
+    // six low-first sextets of the right word, then of the left.
     const key = 'key';
     const cipher = new Blowfish(Buffer.from(key)).ecb(Buffer.from('hello\0\0\0'), false);
     const word = (o: number) =>

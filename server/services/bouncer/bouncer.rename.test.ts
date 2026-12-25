@@ -1,15 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// A channel rename through the bouncer (draft/channel-rename, #858).
-//
-// Lurker asks the network for the cap, so the network sends it one RENAME
-// line. An attached client gets that line only if it negotiated the cap with
-// the bouncer; any other gets what the spec has a server send such a client:
-// a PART of the old name, then the new channel as if just joined.
-//
-// Against a real IrcConnection on the fake ircd, with the real bouncer in
-// front. The RENAME lines are ergo 2.18's, probed live.
+// draft/channel-rename (#858): a client without the cap gets the spec's
+// fallback, a PART of the old name then the new channel as if just joined.
+// The RENAME lines are ergo 2.18's.
 
 import { describe, it, expect, beforeAll, afterAll, afterEach, beforeEach } from 'vitest';
 import { setupTestDb } from '../../test-utils/testApp.js';
@@ -73,7 +67,6 @@ const PASSWORD = 'hunter2hunter2';
 const NUL = String.fromCharCode(0);
 let seq = 0;
 
-/** A user with one network, a real IrcConnection registered on the fake ircd. */
 async function seedAccount(): Promise<Account> {
   seq += 1;
   const user = users.createUser(`ren_${seq}`);
@@ -97,7 +90,6 @@ async function seedAccount(): Promise<Account> {
   return { userId: user.id, username: user.username, name, nick, networkId: network.id, conn };
 }
 
-/** Log in over SASL to the account's network, with `caps`, and wait out the welcome. */
 async function attach(acct: Account, caps: string[] = []): Promise<Client> {
   const c = await harness.connect();
   cleanups.push(() => c.close());
@@ -119,7 +111,6 @@ async function attach(acct: Account, caps: string[] = []): Promise<Client> {
 
 const commandOf = (line: string) => harnessMod.commandOf(line);
 
-/** Join `chan` through the account's connection and wait for the echo. */
 async function join(acct: Account, chan: string): Promise<void> {
   ircManager.joinChannel(acct.userId, acct.networkId, chan);
   await until(() => acct.conn.isChannelJoined(chan), 5000, `joined ${chan}`);
@@ -131,14 +122,13 @@ async function join(acct: Account, chan: string): Promise<void> {
 }
 
 let chanSeq = 0;
-/** A pair of channel names no other test has used: waitFor matches lines
- *  already received, so a reused name would answer for an earlier test. */
+/** Unused channel names: waitFor matches lines already received, so a
+ *  reused name would match an earlier test's lines. */
 function names(): { from: string; to: string } {
   chanSeq += 1;
   return { from: `#before${chanSeq}`, to: `#after${chanSeq}` };
 }
 
-/** The lines the client got from index `at` on, by command. */
 const since = (c: Client, at: number) => c.lines.slice(at);
 
 describe('a channel rename through the bouncer (#858)', () => {
@@ -177,7 +167,6 @@ describe('a channel rename through the bouncer (#858)', () => {
     expect(got.filter((l) => commandOf(l) === 'RENAME')).toEqual([
       expect.stringContaining(`:op!o@peer.fake RENAME ${from} ${to} :tidy up`),
     ]);
-    // One line, not the fallback too.
     expect(got.filter((l) => ['PART', 'JOIN'].includes(commandOf(l)))).toEqual([]);
     expect(acct.conn.isChannelJoined(to)).toBe(true);
   });
@@ -198,7 +187,7 @@ describe('a channel rename through the bouncer (#858)', () => {
     const part = got.findIndex((l) => commandOf(l) === 'PART');
     const joinAt = got.findIndex((l) => commandOf(l) === 'JOIN');
     const namesAt = got.findIndex((l) => commandOf(l) === '353');
-    // From us, not from whoever renamed it: the client's own PART and JOIN.
+    // The PART and JOIN come from the client's own nick, not the renamer's.
     expect(got[part]).toContain(`:${acct.nick}!`);
     expect(got[part]).toContain(`PART ${from} :Channel renamed: tidy up`);
     expect(got[joinAt]).toContain(`:${acct.nick}!`);
@@ -228,10 +217,9 @@ describe('a channel rename through the bouncer (#858)', () => {
   ])(
     'a client %s that was already joined to the new name is only parted from the old',
     async (_what, caps) => {
-      // An engine replay joins the client to the new name, and the RENAME
-      // comes through after it, in the backlog. A RENAME onto a channel the
-      // client has open, or a second JOIN of it, would have it rebuild the
-      // window.
+      // An engine replay joins the client to the new name before the RENAME
+      // arrives in the backlog; a RENAME or second JOIN would make it rebuild
+      // the window.
       const acct = await seedAccount();
       const { from, to } = names();
       await join(acct, from);
@@ -252,8 +240,6 @@ describe('a channel rename through the bouncer (#858)', () => {
   );
 
   it('a client that was once in a channel of the new name, and left, is joined to it', async () => {
-    // Having been there before is not being there now: the client must not be
-    // taken for one that already has the channel open.
     const acct = await seedAccount();
     const { from, to } = names();
     await join(acct, from);
@@ -267,7 +253,7 @@ describe('a channel rename through the bouncer (#858)', () => {
 
     ircd.sendRaw(acct.nick, `:op!o@peer.fake RENAME ${from} ${to}`);
     // Not waitFor: it matches lines already received, and this channel's
-    // NAMES was sent once before, at the attach.
+    // NAMES was already sent at the attach.
     await until(
       () => since(c, at).some((l) => commandOf(l) === '366' && l.includes(to)),
       5000,
@@ -310,7 +296,7 @@ describe('a channel rename through the bouncer (#858)', () => {
 
     ircd.sendRaw(acct.nick, `:op!o@peer.fake RENAME ${from} ${to}`);
     await until(() => acct.conn.channelState(from)?.name === to, 5000, 'renamed upstream');
-    // A round trip behind it: whatever the rename sent this client is here.
+    // A round trip after the rename, so anything it sent has arrived.
     c.send('NAMES #probe-case');
     await c.waitFor((l) => commandOf(l) === '366' && l.includes('#probe-case'), 5000);
 

@@ -1,12 +1,11 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// irc-framework raises one event, 'users online', for MONITOR's 730 and for
-// an ISON reply (303). Only the 730 is presence: an ISON reply was taken for
-// one, and on a network without MONITOR nothing marked the peer offline again
-// (#933). Against a real IrcConnection and the fake ircd.
+// irc-framework raises 'users online' for MONITOR's 730 and for an ISON reply
+// (303). Only the 730 is presence: without MONITOR nothing marks an ISON-seen
+// peer offline again (#933).
 
-// MUST be first: redirects DATABASE_PATH before anything opens the db.
+// Must be first: redirects DATABASE_PATH before anything opens the db.
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createUser } from '../db/users.js';

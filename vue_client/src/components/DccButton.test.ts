@@ -2,8 +2,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The DCC button (#1085), in the desktop rail. It opens the DCC window, shows for an account with DCC, and warns
-// while an offer waits for an answer.
+// The DCC button (#1085), in the desktop rail.
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { mount } from '@vue/test-utils';

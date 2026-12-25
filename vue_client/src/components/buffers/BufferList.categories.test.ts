@@ -3,9 +3,7 @@
 
 // @vitest-environment happy-dom
 
-// Custom categories at the mounted sidebar (#1531): a filed buffer shows under
-// its category and not its network, a category folds as a network does, and
-// keyboard nav walks the list as drawn.
+// Custom categories in the mounted sidebar (#1531).
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { defineComponent, h, nextTick } from 'vue';
@@ -127,7 +125,7 @@ describe('BufferList custom categories', () => {
     expect(rows()).toEqual([
       'LURKER:',
       'Work: #ops alice #meta',
-      // A category with nothing in it still has its header.
+      // An empty category keeps its header.
       'Empty:',
       'alpha: #dev',
       'beta: #ops',
@@ -154,7 +152,7 @@ describe('BufferList custom categories', () => {
   });
 
   it('names the network on rows that share a name across the sections', async () => {
-    // beta's #ops favorited: two #ops rows above the networks now.
+    // Favoriting beta's #ops puts two #ops rows above the networks.
     useFavoritesStore().apply([entry(2, '#ops')]);
     await nextTick();
     expect(rows()).toEqual([
@@ -179,13 +177,12 @@ describe('BufferList custom categories', () => {
     buffers.buffers['2::#meta'].highlighted = 1;
     await nextTick();
     expect(rows()[1]).toBe('Work: alice #meta');
-    // The one you are in stays listed, read or not.
+    // The active buffer stays listed, read or not.
     useNetworksStore().activeKey = '1::#ops';
     buffers.buffers['1::alice'].unread = 0;
     await nextTick();
     expect(rows()[1]).toBe('Work: #ops #meta');
 
-    // The chevron unfolds it.
     await wrapper!.find('.category-head .net-fold').trigger('click');
     expect(sent().at(-1)).toEqual({ type: 'set-category-collapsed', id: 7, collapsed: false });
     await nextTick();
@@ -196,14 +193,12 @@ describe('BufferList custom categories', () => {
     useNetworksStore().activeKey = '1::#ops';
     expect(await down()).toBe('1::alice');
     expect(await down()).toBe('2::#meta');
-    // Out of the categories, to the one row alpha has left.
     expect(await down()).toBe('1::#dev');
 
     useCategoriesStore().setCollapsed(7, true);
     useBuffersStore().buffers['2::#meta'].unread = 1;
     useNetworksStore().activeKey = '1::#ops';
     await nextTick();
-    // alice is folded away; #meta is listed for its unread line.
     expect(await down()).toBe('2::#meta');
   });
 
@@ -220,7 +215,7 @@ describe('BufferList custom categories', () => {
       { type: 'set-section-collapsed', section: 'favorites', collapsed: true },
     ]);
     await nextTick();
-    // You are in #dev: it stays listed.
+    // #dev is the active buffer, so it stays listed.
     expect(rows().slice(1, 3)).toEqual(['FRIENDS: alice', 'FAVORITES: #dev']);
 
     // Stepping down from alice walks past both folded rows, to alpha's #ops.

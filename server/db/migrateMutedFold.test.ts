@@ -1,12 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// foldMutedIntoIgnoreRules runs only on databases that still carry the
-// deprecated channel_notify_settings.muted column — its index.ts call is gated
-// on that column existing, which is only true BEFORE the v18 satellite rebuild
-// reshapes the table. So this test builds the legacy-shape tables in a scratch
-// database (the function takes its db handle) rather than running against the
-// live migrated schema, where the column is unrepresentable.
+// foldMutedIntoIgnoreRules runs only while channel_notify_settings.muted
+// exists, which the v18 rebuild removes. The legacy-shape tables are built in a
+// scratch database because the migrated schema cannot represent the column.
 
 import { describe, it, expect, beforeEach, afterEach, afterAll } from 'vitest';
 import fs from 'fs';
@@ -80,7 +77,7 @@ function rules(userId: number, networkId: number): Array<{ channels: string; lev
 
 describe('foldMutedIntoIgnoreRules (issue #359 migration)', () => {
   it('converts a muted channel into a NOUNREAD+NONOTIFY ignore rule and drops the row', () => {
-    setRawMuted(1, 10, '#Radio', 0); // mixed case, notify_always off
+    setRawMuted(1, 10, '#Radio', 0); // mixed case
 
     const converted = foldMutedIntoIgnoreRules(db);
     expect(converted).toBeGreaterThanOrEqual(1);
@@ -88,17 +85,16 @@ describe('foldMutedIntoIgnoreRules (issue #359 migration)', () => {
     const muteRule = rules(1, 10).find((r) => r.channels === '#radio');
     expect(muteRule).toBeTruthy();
     expect(muteRule!.levels.split(',').toSorted()).toEqual(['NONOTIFY', 'NOUNREAD']);
-    // notify_always was off, so the now-empty settings row is gone entirely.
+    // With notify_always off the settings row is left empty, so it is deleted.
     expect(mutedFlag(1, 10, '#Radio')).toBeUndefined();
   });
 
   it('preserves notify_always: clears muted, keeps the row, creates NO suppressor rule', () => {
-    setRawMuted(1, 10, '#keep', 1); // notify_always on
+    setRawMuted(1, 10, '#keep', 1);
 
     foldMutedIntoIgnoreRules(db);
-    expect(mutedFlag(1, 10, '#keep')).toBe(0); // row kept, muted cleared
-    // notify_always is the explicit opt-in to push; muting it would contradict it,
-    // so no NONOTIFY/NOUNREAD rule is created for this channel.
+    expect(mutedFlag(1, 10, '#keep')).toBe(0);
+    // notify_always is the explicit opt-in to push; a suppressor rule would contradict it.
     expect(rules(1, 10).find((r) => r.channels === '#keep')).toBeUndefined();
   });
 
@@ -106,7 +102,7 @@ describe('foldMutedIntoIgnoreRules (issue #359 migration)', () => {
     setRawMuted(1, 10, '#once', 0);
 
     expect(foldMutedIntoIgnoreRules(db)).toBeGreaterThanOrEqual(1);
-    expect(foldMutedIntoIgnoreRules(db)).toBe(0); // nothing left to convert
+    expect(foldMutedIntoIgnoreRules(db)).toBe(0);
     expect(rules(1, 10).filter((r) => r.channels === '#once')).toHaveLength(1);
   });
 });

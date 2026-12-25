@@ -42,13 +42,9 @@ describe('local driver', () => {
     expect(res.ref).toMatch(/^[0-9a-f]{12}\.txt$/);
     expect(res.bytes).toBe(bytes.length);
 
-    // The ref locates the file on disk (under its shard subdir) and it round-trips
-    // byte-for-byte.
     const onDisk = fs.readFileSync(local.resolveDiskPath(res.ref!));
     expect(onDisk.equals(bytes)).toBe(true);
-    // The file lives in a 2-char shard dir, not flat in the root.
     expect(local.resolveDiskPath(res.ref!)).toBe(path.join(dir, res.ref!.slice(0, 2), res.ref!));
-    // No stray temp file was left behind in that shard dir.
     const shardDir = path.dirname(local.resolveDiskPath(res.ref!));
     expect(fs.readdirSync(shardDir).some((f) => f.includes('.tmp'))).toBe(false);
   });
@@ -56,8 +52,7 @@ describe('local driver', () => {
   it('takes the extension from the pipeline filename, not a hostile claim', async () => {
     const res = await local.upload(
       bufferSource(Buffer.from('x')),
-      // The route always passes {basename}.{pipeline-ext}; even a traversal-y
-      // basename can only affect the (re-sanitized) extension, never the path.
+      // A traversal basename can only reach the re-sanitized extension, never the path.
       { filename: '../../etc/passwd.png', mime: 'image/png' },
       {},
     );
@@ -100,8 +95,8 @@ describe('local driver', () => {
     expect(port.url).toBe(`https://files.example.com:8443/uploads/${port.ref}`);
   });
 
-  // Each of these would put something other than /uploads/<key> after the host,
-  // or an http link in an https page.
+  // Each puts something other than /uploads/<key> after the host, or an http link
+  // in an https page.
   const BAD_BASES = [
     'files.example.com',
     'http://files.example.com',
@@ -147,7 +142,6 @@ describe('local driver', () => {
   it('resolveDiskPath refuses traversal outside the storage root', () => {
     expect(() => local.resolveDiskPath('../escape.png')).toThrow(/unsafe/);
     expect(() => local.resolveDiskPath('../../etc/passwd')).toThrow(/unsafe/);
-    // A legitimate key resolves inside a 2-char shard dir under the root.
     expect(local.resolveDiskPath('a1b2c3d4e5f6.png')).toBe(
       path.join(dir, 'a1', 'a1b2c3d4e5f6.png'),
     );

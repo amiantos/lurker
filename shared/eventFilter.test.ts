@@ -23,9 +23,6 @@ describe('the noise set', () => {
   });
 
   it('spares the event types that carry information rather than churn', () => {
-    // A reader asking for no event noise wants a quieter buffer, not one that
-    // lies about what happened. Being kicked, a topic change, and an invite
-    // addressed to you all survive every tier.
     for (const type of ['kick', 'topic', 'invite', 'error', 'message', 'action', 'notice']) {
       expect(isNoiseType(type)).toBe(false);
     }
@@ -45,9 +42,7 @@ describe('tier resolution', () => {
   });
 
   it('falls back to `all` for anything unrecognized', () => {
-    // Stored values arrive from a DB row and the wire, neither of which is
-    // guaranteed to have been written by this version. Degrading to today's
-    // behavior beats throwing inside a render pass.
+    // Stored values come from a DB row and the wire, possibly written by another version.
     for (const bad of [undefined, null, '', 'smart-ish', 42, true]) {
       expect(asEventMode(bad)).toBe('all');
     }
@@ -55,8 +50,7 @@ describe('tier resolution', () => {
   });
 
   it('exposes both tier keys as enum settings with matching choices', () => {
-    // Drift guard: the tier's values live in two places by necessity (the
-    // registry validates writes, this module drives rendering).
+    // Drift guard: the tier's values live in both the registry and this module.
     for (const key of [EVENT_MODE_KEY, EVENT_MODE_KEY_MOBILE]) {
       const opt = REGISTRY.find((o) => o.key === key);
       expect(opt?.type).toBe('enum');
@@ -69,9 +63,7 @@ describe('tier resolution', () => {
     expect(REGISTRY.find((o) => o.key === 'chat.smart_filter')).toBeUndefined();
   });
 
-  /// The tier's values stay ids and its wording lives in `choiceLabels`. Renaming
-  /// a stored enum value to improve wording would be a migration paid for in
-  /// orphaned rows — the same trap `chat.image_modal.enabled` documents.
+  /// Renaming a stored enum value would orphan saved rows; wording lives in `choiceLabels`.
   it('labels the tier choices without renaming the stored values', () => {
     for (const key of [EVENT_MODE_KEY, EVENT_MODE_KEY_MOBILE]) {
       const opt = REGISTRY.find((o) => o.key === key);
@@ -83,9 +75,7 @@ describe('tier resolution', () => {
     }
   });
 
-  /// Every event setting lives in its own category, in narrowing order: the
-  /// filter, then how survivors are folded, then the tuning for the one rung
-  /// that needs it. Registry order IS render order, so this pins both.
+  /// Registry order is render order.
   it('collects every event setting into the Events category, in narrowing order', () => {
     const events = REGISTRY.filter((o) => o.category === 'events');
     expect(events.map((o) => o.key)).toEqual([
@@ -100,8 +90,7 @@ describe('tier resolution', () => {
       'chat.smart_filter_join',
       'chat.smart_filter_quit',
       'chat.smart_filter_nick',
-      // The event kinds read in wire order — join, part/quit, nick, mode — with
-      // the join-specific unmask tuning left trailing behind them.
+      // Event kinds in wire order; the join-specific unmask tuning trails them.
       'chat.smart_filter_mode',
       'chat.smart_filter_join_unmask',
     ]);
@@ -116,16 +105,14 @@ describe('tier resolution', () => {
       label: 'Events',
       kind: 'registry',
     });
-    // ...and nothing event-shaped is left behind in Chat.
     expect(REGISTRY.filter((o) => o.category === 'chat' && o.group === 'consolidate')).toEqual([]);
   });
 });
 
 describe('page sizing', () => {
   it('matches the unit to what the client actually draws', () => {
-    // The invariant the whole feature rests on: ask for a coarser unit than you
-    // render and pages arrive looking empty; ask for a finer one and a single
-    // page can drag in the server's entire scan window.
+    // A coarser unit than the client renders makes pages look empty; a finer
+    // one lets a single page drag in the server's entire scan window.
     expect(pageUnitFor('all', true)).toBe('renderable');
     expect(pageUnitFor('all', false)).toBe('event');
     expect(pageUnitFor('smart', true)).toBe('renderable');
@@ -159,16 +146,13 @@ describe('page sizing', () => {
   });
 
   it('stops counting folded op/voice churn under `renderable`', () => {
-    // The unit has to be no FINER than what the client draws. A folding client
-    // collapses a whole run of `+o` rows into one summary line, so counting
-    // them would hand back a page of `limit` units that renders as two lines —
-    // exactly the short-page loop this unit exists to prevent.
+    // A folding client collapses a run of `+o` rows into one summary line, so
+    // counting them would return a page that renders short.
     expect(countsTowardPage(churnMode, 'renderable')).toBe(false);
   });
 
   it('stops counting a folded user limit under `renderable` (#1586)', () => {
-    // Same rule, and the same direction: a limit bot's `+l` rows fold into the
-    // run around them, so a page that counted them would render short.
+    // A limit bot's `+l` rows fold into the run around them.
     const limit = { type: 'mode', modes: [{ mode: '+l', param: '50', kind: 'chan' as const }] };
     expect(countsTowardPage(limit, 'renderable')).toBe(false);
     expect(countsTowardPage(limit, 'event')).toBe(true);
@@ -219,8 +203,7 @@ describe('page sizing', () => {
   });
 
   it('falls back to `event` for an unrecognized wire value', () => {
-    // The field is additive: an older client never sends it, and a newer one
-    // might send a unit this build has never heard of.
+    // An older client never sends the field; a newer one may send an unknown unit.
     for (const bad of [undefined, null, 'renderable-ish', 7]) {
       expect(asPageUnit(bad)).toBe('event');
     }

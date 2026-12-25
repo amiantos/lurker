@@ -142,8 +142,7 @@ describe('parseDccCommand', () => {
     expect(parseDccCommand('chat')).toMatchObject({ kind: 'error' });
   });
 
-  // Opt-in, never a fallback: WeeChat and HexDroid mishandle a passive offer
-  // into a silent dial to port 0, so the user has to ask for it by name.
+  // Opt-in only: WeeChat and HexDroid mishandle a passive offer into a silent dial to port 0.
   it('parses the -passive flag, in either position', () => {
     expect(parseDccCommand('chat -passive alice')).toEqual({
       kind: 'chat',
@@ -159,7 +158,7 @@ describe('parseDccCommand', () => {
     });
   });
 
-  // KVIrc's `/dcc chat -s` (#1157), spelled out like -passive; the two combine.
+  // KVIrc's `/dcc chat -s` (#1157).
   it('parses the -secure flag, alone or with -passive', () => {
     expect(parseDccCommand('chat -secure alice')).toEqual({
       kind: 'chat',
@@ -179,15 +178,11 @@ describe('parseDccCommand', () => {
     expect((r as { message: string }).message).toMatch(/-active/);
   });
 
-  // The chat verbs follow irssi exactly. The two non-irssi spellings that
-  // existed briefly are gone, and must not quietly do something else instead.
   it('no longer accepts the non-irssi /dcc close <nick> shorthand', () => {
     expect(parseDccCommand('close bob')).toMatchObject({ kind: 'error' });
     expect(parseDccCommand('close')).toMatchObject({ kind: 'error' });
   });
 
-  // ⚠ Read literally, `/dcc chat close bob` would OFFER a chat to a peer named
-  // "close" — worse than an error. Point at the real spelling instead.
   it('catches /dcc chat close <nick> rather than offering a chat to "close"', () => {
     const r = parseDccCommand('chat close alice');
     expect(r).toMatchObject({ kind: 'error' });
@@ -203,10 +198,7 @@ describe('parseDccCommand', () => {
     });
   });
 
-  // ⚠⚠ QA: `/dcc close chat ami|shellter` answered "no live DCC chat" and left
-  // the chat open, because the word after `close` was read as the nick — it
-  // tried to close a chat with a peer called "chat". Type-first is irssi's
-  // syntax (DCC CLOSE <type> <nick>, dcc.c:490), so it's the form people type.
+  // irssi's DCC CLOSE <type> <nick>: the word after `close` is the type, not the nick.
   it("parses irssi's /dcc close <type> <nick>", () => {
     expect(parseDccCommand('close chat ami|shellter')).toEqual({
       kind: 'chatClose',
@@ -233,15 +225,13 @@ describe('parseDccCommand', () => {
     expect(parseDccCommand('chat bob extra')).toMatchObject({ kind: 'error' });
   });
 
-  // `=bob` is the BUFFER; the peer is `bob`. Opening a chat with a peer
-  // literally named "=bob" is never what was meant.
+  // `=bob` is the buffer; the peer is `bob`.
   it('refuses a =-prefixed nick', () => {
     expect(parseDccCommand('chat =bob')).toMatchObject({ kind: 'error' });
     expect(parseDccCommand('close =bob')).toMatchObject({ kind: 'error' });
   });
 
-  // Copilot review on #973: `/dcc chat #room` would broadcast the offer to the
-  // whole channel. All four sigils.
+  // `/dcc chat #room` would broadcast the offer to the whole channel (#973).
   it.each(['#room', '&local', '+nomodes', '!safe'])('refuses a channel: %s', (target) => {
     expect(parseDccCommand(`chat ${target}`)).toMatchObject({ kind: 'error' });
   });

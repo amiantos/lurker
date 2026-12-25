@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// set-network-collapsed (#1432): sidebar view state, stored on the network row
-// and echoed to every socket the user has open.
+// Sidebar view state per network (#1432).
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import http from 'http';
@@ -52,13 +51,12 @@ afterAll(() => {
 
 type Frame = { kind?: string; networkId?: number; collapsed?: boolean };
 
-// A socket for `forUser`, past its connect burst, with every later frame kept.
 async function connect(forUser: number) {
   const { token } = createSession(forUser);
   const ws = new WebSocket(url, { headers: { Authorization: `Bearer ${token}` } });
   const frames: Frame[] = [];
   ws.on('message', (data) => frames.push(JSON.parse(String(data)) as Frame));
-  // A verb that replies, sent after `what`, proves `what` was handled.
+  // A verb that replies, sent after a frame, proves that frame was handled.
   const barrier = async () => {
     const before = frames.filter((f) => f.kind === 'snapshot').length;
     ws.send(JSON.stringify({ type: 'snapshot' }));

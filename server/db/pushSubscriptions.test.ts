@@ -111,11 +111,8 @@ describe('listEnabledForUser', () => {
 
 describe('cross-user collision is decided by the STORED row (#490 review)', () => {
   it('refuses to let a native registration claim another user webpush endpoint', () => {
-    // The bug: the guard tested the INCOMING transport, so declaring 'apns'
-    // walked straight past the webpush refusal and rebound Alice's browser
-    // subscription to Bob — nulling her keys and silently ending her push, with
-    // no UI anywhere showing why. What a caller CLAIMS to be cannot be what
-    // decides whether it may take someone else's row.
+    // A guard on the incoming transport would let a declared 'apns' rebind
+    // Alice's webpush row to Bob and null her keys.
     mod.upsertSubscription(alice.id, {
       transport: 'webpush',
       endpoint: 'https://push.test/alice-owned',
@@ -154,7 +151,6 @@ describe('cross-user collision is decided by the STORED row (#490 review)', () =
   });
 
   it('lets the SAME user change a subscription transport on their own row', () => {
-    // Not a collision at all — no ownership question to answer.
     mod.upsertSubscription(alice.id, { transport: 'apns', endpoint: 'alice-retransport' });
     const out = mod.upsertSubscription(alice.id, {
       transport: 'fcm',
@@ -207,7 +203,7 @@ describe('failure tracking (#441)', () => {
     const sub = freshSub('https://example.test/fail-resub');
     mod.recordFailure(sub.id);
     mod.disableSubscription(sub.id);
-    freshSub('https://example.test/fail-resub'); // same endpoint → upsert UPDATE path
+    freshSub('https://example.test/fail-resub'); // same endpoint takes the upsert UPDATE path
     const after = mod.getByEndpoint('https://example.test/fail-resub')!;
     expect(after.enabled).toBe(true);
     expect(after.fail_count).toBe(0);

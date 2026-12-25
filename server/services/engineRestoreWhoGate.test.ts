@@ -1,14 +1,10 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The restore's eager away-sync WHO is size-gated: on a re-attach, a channel
-// over RESTORE_WHO_MAX_MEMBERS is not WHO'd (its 352-per-member reply is the
-// heaviest part of the reconnect burst), while a fresh interactive join still
-// WHOs at any size. Driven with the threshold pinned to 0, so every restored
-// channel is "over" it and the gate is exercised deterministically without
-// seeding hundreds of members.
+// On a re-attach, a channel over RESTORE_WHO_MAX_MEMBERS is not WHO'd: its
+// 352-per-member reply is the heaviest part of the reconnect burst.
 
-// MUST be first: redirects DATABASE_PATH before anything opens the db.
+// Must be first: redirects DATABASE_PATH before anything opens the db.
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createUser } from '../db/users.js';
@@ -35,10 +31,10 @@ beforeAll(async () => {
     secret: SECRET,
     env: {
       LURKER_RESTORE_STEP_DEADLINE_MS: '1500',
-      // 0 → every restored channel (>= 1 member: us) is over the threshold.
+      // 0: every restored channel is over the threshold.
       LURKER_RESTORE_WHO_MAX_MEMBERS: '0',
-      // 1 → the marks for the previous process's replies are gone at once, so
-      // the gate goes on the restore's own NAMES replies alone (replyRouter.ts).
+      // 1: the marks for the previous process's replies expire at once, so the
+      // gate goes on the restore's own NAMES replies alone (replyRouter.ts).
       LURKER_RESTORE_QUIET_MS: '1',
     },
   });
@@ -66,10 +62,9 @@ describe('engine restore WHO size-gate', () => {
     await until(() => conn.state === 'connected', 5000, 'connected');
     for (const ch of CHANNELS) conn.join(ch);
     await until(() => CHANNELS.every((ch) => conn.isChannelJoined(ch)), 5000, 'joins');
-    // A normal join DID WHO (the gate is restore-only) — proves the ircd/route
-    // work. Waited, not asserted immediately: irc-framework serialises WHO
-    // behind each 315, so later channels' WHOs trail the joins (and this also
-    // ensures no initial WHO is still queued when we snapshot below).
+    // irc-framework serialises WHO behind each 315, so later channels' WHOs
+    // trail the joins. Waiting also keeps an initial WHO out of the snapshot
+    // below.
     await until(
       () => CHANNELS.every((ch) => sentBy('gate').includes(`WHO ${ch}`)),
       5000,
@@ -82,32 +77,27 @@ describe('engine restore WHO size-gate', () => {
 
     const conn2 = ircManager.startNetwork(userId, network.id)!;
     await until(() => conn2.state === 'connected', 5000, 'reattached');
-    // Restore runs one channel at a time; wait until the last channel's MODE
-    // request (the final line of the final step) has gone out.
+    // The restore runs one channel at a time; MODE is the last line of a step.
     const last = CHANNELS[CHANNELS.length - 1];
     await until(
       () => sentBy('gate').slice(sentBefore).includes(`MODE ${last}`),
       5000,
       'restore reached the last channel',
     );
-    // Give any (skipped) WHO a beat to NOT appear.
+    // Time for a wrongly sent WHO to show up.
     await new Promise((r) => setTimeout(r, 100));
 
     const since = sentBy('gate').slice(sentBefore);
     for (const ch of CHANNELS) {
-      // The state requests still went out — the gate only drops the WHO.
       expect(since, `NAMES ${ch}`).toContain(`NAMES ${ch}`);
       expect(since, `TOPIC ${ch}`).toContain(`TOPIC ${ch}`);
       expect(since, `MODE ${ch}`).toContain(`MODE ${ch}`);
-      // ...but the away-sync WHO was skipped for this restored channel.
       expect(
         since.some((l) => l === `WHO ${ch}`),
         `WHO ${ch} skipped`,
       ).toBe(false);
     }
 
-    // A fresh interactive join still WHOs, at any size and threshold — the gate
-    // is restore-scoped (only the restore's own NAMES reply counts).
     const beforeFresh = sentBy('gate').length;
     conn2.join('#fresh');
     await until(() => conn2.isChannelJoined('#fresh'), 5000, 'fresh join');

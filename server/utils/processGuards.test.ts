@@ -10,12 +10,8 @@ import {
   resetStdioSuppressionForTests,
 } from './processGuards.js';
 
-// These suites prove the module's own decision logic (swallow-everything, the
-// one-time notifier, the fatal-exit ordering) against injected fakes. What
-// they deliberately cannot prove is the INSTALL ORDER on the real process —
-// that the side-effect import in server.ts really precedes dotenv's banner
-// and the boot migration's writes — which lives in import-declaration order
-// and is documented in both files.
+// Not covered: the install order on the real process, where the side-effect import in
+// server.ts has to precede dotenv's banner and the boot migration's writes.
 
 function errWithCode(code: string): NodeJS.ErrnoException {
   const e: NodeJS.ErrnoException = new Error(code);
@@ -91,10 +87,8 @@ describe('installFatalExceptionExit', () => {
   });
 
   it('names an unhandled rejection as such and survives a non-Error reason', () => {
-    // Under Node's default --unhandled-rejections=throw, rejections land here
-    // with origin 'unhandledRejection' — and reject('nope') has no stack, so
-    // the record must say what kind of value arrived rather than logging a
-    // bare, hint-free string.
+    // Under Node's default --unhandled-rejections=throw, rejections arrive as uncaughtException
+    // with origin 'unhandledRejection'. reject('nope') has no stack, so the record names the value's kind.
     const target = new EventEmitter();
     const records: string[] = [];
     installFatalExceptionExit(

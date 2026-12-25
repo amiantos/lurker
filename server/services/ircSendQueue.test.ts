@@ -1,13 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The outbound queue on a connection (#1149): what each timer that waits on a
-// reply does when its line waits behind a backlog, and what a line told it was
-// sent does when its socket goes. Each case builds a backlog (five short lines
-// fill the 10 s budget; the next waits 2 s) and then does the thing.
+// The outbound queue on a connection (#1149).
 
-// MUST be first — redirect DATABASE_PATH before the static imports below open
-// the real data/lurker.db.
+// Must be first: redirects DATABASE_PATH before the imports below open the real database.
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import { IrcConnection } from './irc/ircConnection.js';
@@ -84,9 +80,9 @@ interface Wire {
   registered(on: boolean): void;
 }
 
-// A registered connection with its wire captured, and short lines sent to
-// fill the 10 s budget, so the next line waits 2 s. `join` names channels we
-// are in; our own JOIN sends a line or two, which count toward the budget.
+// A registered connection with its wire captured and the 10 s budget spent by
+// five short lines, so the next line waits 2 s. Joining the `join` channels
+// sends a line or two, which count toward the five.
 function backlog(
   opts: { state?: string; join?: string[]; peers?: string[]; flood_protection?: number } = {},
 ): Wire {
@@ -137,9 +133,8 @@ describe('resume on registration', () => {
   it('sends the held lines once the framework has marked the connection registered', () => {
     const { conn, lines, registered } = backlog();
     conn.say('#c', 'held');
-    // The link drops before its turn: the line waits for the next
-    // registration, which the real 001 path delivers in the framework's
-    // order ('all' first, then the listener that sets `registered`).
+    // The link drops before the line's turn. The real 001 path runs 'all'
+    // first, then the listener that sets `registered`.
     registered(false);
     vi.advanceTimersByTime(2000);
     expect(lines).toHaveLength(5);
@@ -181,7 +176,7 @@ describe('every timer starts at send', () => {
     expect(lines.at(-1)).toBe('WHOIS bob');
     conn.client.connection.addReadBuffer(':irc.example.test 311 alice bob b b.host * :Bob');
     expect(asker.replies).toEqual(['311']);
-    // 30 s of silence from the send, not from the write.
+    // 30 s of silence from when the line went, not from when it was queued.
     vi.advanceTimersByTime(29_000);
     expect(asker.aborted).toEqual([]);
     vi.advanceTimersByTime(1001);
@@ -207,10 +202,9 @@ describe('every timer starts at send', () => {
   });
 
   it('what the registered handler itself writes is charged, its connect commands ahead of held chat', () => {
-    // Our 'registered' handler runs before the framework marks the connection
-    // registered, so without its own flag the connect commands it runs would
-    // bypass the queue and go uncharged. They go in the high lane, ahead of
-    // the chat that was held (sendPacer.ts).
+    // The 'registered' handler runs before the framework marks the connection
+    // registered; without its own flag its connect commands would bypass the
+    // queue uncharged. They go in the high lane, ahead of held chat.
     const { conn, lines, registered } = backlog();
     conn.say('#c', 'held');
     registered(false);
@@ -218,8 +212,7 @@ describe('every timer starts at send', () => {
     conn.network.connect_commands = 'PRIVMSG NickServ :IDENTIFY pw\nWAIT 5\nJOIN #a';
     (conn.client as unknown as { options: unknown }).options = { ping_interval: 0 };
     conn.client.connection.addReadBuffer(':irc.example.test 001 alice :Welcome');
-    // The handler's lag PING went at once (unpaced, charged); nothing else
-    // did: the IDENTIFY queued, in the high lane, ahead of the held chat.
+    // The handler's lag PING goes at once (unpaced, charged); the IDENTIFY queues.
     expect(lines.at(-1)).toMatch(/^PING lurker-lag-/);
     vi.advanceTimersByTime(1999);
     expect(lines).not.toContain('PRIVMSG NickServ :IDENTIFY pw');
@@ -239,8 +232,8 @@ describe('every timer starts at send', () => {
   });
 
   it('the kept user modes go ahead of the connect commands, under the nick of the moment', () => {
-    // #1181: a connect command can still override a kept mode, and a NICK
-    // that went first (a regain) doesn't leave the MODE naming the old nick.
+    // #1181: a connect command can override a kept mode, and a NICK that went
+    // first (a regain) does not leave the MODE naming the old nick.
     const { conn, lines, registered } = backlog();
     registered(false);
     conn.network.user_modes = '+g';
@@ -265,9 +258,8 @@ describe('every timer starts at send', () => {
         restoreQuiet: Map<string, { until: number }>;
       };
       priv.onEnginePhase('restored', {});
-      // The umode MODE goes at once (unpaced); the AWAY waits its turn on the
-      // spent budget, and #a's three requests, unpaced themselves, wait behind
-      // it in the lane and go with it.
+      // The umode MODE goes at once (unpaced). The AWAY waits on the spent
+      // budget; #a's three unpaced requests wait behind it and go with it.
       expect(lines).toHaveLength(6);
       expect(lines.at(-1)).toBe('MODE alice');
       vi.advanceTimersByTime(2000);
@@ -301,21 +293,19 @@ describe('every timer starts at send', () => {
       priv.onEnginePhase('restored', {});
       expect(priv.restoreStep?.key).toBe('#a');
       expect(priv.restoreSlot).not.toBeNull();
-      // #a's requests wait behind the paste; the cap gives the shared slot
-      // back, but the walk stays on #a — a second channel's requests queued
-      // now would go with #a's in one burst once the paste cleared.
+      // The cap gives the shared slot back, but the walk stays on #a: #b's
+      // requests queued now would go with #a's in one burst after the paste.
       vi.advanceTimersByTime(100);
       expect(lines).not.toContain('NAMES #a');
       expect(priv.restoreSlot).toBeNull();
       expect(priv.restoreStep?.key).toBe('#a');
-      // The six pasted lines and the AWAY ahead in the low lane, 2 s each;
-      // #a's requests go with the AWAY, unpaced.
+      // Six pasted lines and the AWAY, 2 s each; #a's requests go with the AWAY, unpaced.
       vi.advanceTimersByTime(7 * 2000);
       // Nothing of #b's walk yet (its join-time MODE is the join's, not the walk's).
       expect(lines.filter((l) => /^(NAMES|TOPIC) #b$/.test(l))).toEqual([]);
       expect(lines.slice(-3)).toEqual(['NAMES #a', 'TOPIC #a', 'MODE #a']);
-      // Their replies are the restore's: the quiet window moves with the last
-      // of them (the window set when the restore began, 10 s from then, is past).
+      // The quiet window moves with the last request; the one set when the
+      // restore began is already past.
       expect(priv.restoreQuiet.get('#a')?.until).toBeGreaterThan(Date.now() + 9_000);
       // Unanswered, the deadline moves the walk on to #b, under a new slot.
       vi.advanceTimersByTime(500);
@@ -411,14 +401,13 @@ describe('what the user sees', () => {
   });
 
   it('reports a line typed after /disconnect as not sent, rather than writing it behind the QUIT', () => {
-    // #1259. The framework drops a line in silence once its QUIT has gone,
-    // and the one that squeezes out first reaches a server that has already
-    // read the QUIT. Neither arrives; both used to be called sent.
+    // #1259. The framework silently drops a line once its QUIT has gone, and
+    // one that gets out first reaches a server that has already read the QUIT.
     const { conn, lines, published } = backlog();
     conn.disconnect();
     expect(lines.at(-1)).toMatch(/^QUIT\b/);
-    // Both wait behind the budget. The first is refused at its turn and told;
-    // the drain stops there, and the second is told once, at the close.
+    // The first is refused at its turn and reported; the drain stops there,
+    // and the second is reported once, at the close.
     conn.say('#c', 'late');
     conn.raw('PRIVMSG carol :late raw');
     vi.advanceTimersByTime(2000);
@@ -440,8 +429,8 @@ describe('what the user sees', () => {
   });
 
   it('reports what was still waiting when the app lets go of an engine-held socket', () => {
-    // An engine-mode shutdown detaches; the socket lives on in the engine but
-    // the queue dies with this process, so its lines are reported, not lost.
+    // An engine-mode shutdown detaches: the socket lives on in the engine, but
+    // the queue dies with this process.
     const { conn, published } = backlog();
     conn.say('#c', 'held');
     conn.detach();
@@ -475,8 +464,8 @@ describe('what the user sees', () => {
     vi.advanceTimersByTime(2000);
     expect(published.at(-1)).toMatchObject({ type: 'send-queue', waiting: 1 });
     vi.advanceTimersByTime(2000);
-    // The last line went; empty is reported once it has stayed empty 2 s, so
-    // a walk that sends one line at a time doesn't blink.
+    // Empty is reported only after EMPTY_HOLD_MS of staying empty, so a walk
+    // that sends one line at a time does not blink.
     expect(published.at(-1)).toMatchObject({ type: 'send-queue', waiting: 1 });
     vi.advanceTimersByTime(EMPTY_HOLD_MS);
     expect(published.at(-1)).toMatchObject({ type: 'send-queue', waiting: 0 });
@@ -487,10 +476,9 @@ describe('what the user sees', () => {
 
 describe('an engine restore', () => {
   it('keeps a held NICK waiting while the transport would swallow it, whatever is written meanwhile', () => {
-    // The replayed 001 registers the Client, so ready() is true; what the
-    // replayed 005 makes the connection write (the MONITOR seed) must not
-    // drain a held NICK into the swallowing transport. What waits behind the
-    // NICK waits with it.
+    // The replayed 001 registers the Client, so ready() is true; the MONITOR
+    // seed the replayed 005 triggers must not drain a held NICK into the
+    // swallowing transport. What waits behind the NICK waits with it.
     const { conn, lines } = backlog();
     conn.raw('NICK bob', 'user');
     conn.say('#c', 'held');
@@ -546,10 +534,8 @@ describe('lanes', () => {
   });
 
   it("the restore's own MODE asks about the nick we have when it goes", () => {
-    // A NICK goes ahead of it (the high lane); built at write it would ask
-    // about the old nick and get a 502. Unpaced, it goes at once when nothing
-    // is ahead of it, with the nick we have then; behind a NICK waiting on the
-    // budget, it goes after it, with the nick that NICK asked for.
+    // A NICK goes ahead of it in the high lane. Built when queued, the MODE
+    // would name the old nick and get a 502. Unpaced, it goes with the NICK.
     const { conn, lines } = backlog();
     conn.raw('NICK bob');
     (conn as unknown as { requestOwnModes(): void }).requestOwnModes();
@@ -610,9 +596,8 @@ describe('flood protection off (#1193)', () => {
     conn.networkEdited({ ...conn.network, flood_protection: 0 });
     expect(lines.slice(-2)).toEqual(['PRIVMSG #c :waiting', 'PRIVMSG #c :too']);
     expect(conn.network.flood_protection).toBe(0);
-    // Turned back on, the next burst is paced again. What the backlog was
-    // charged before the flip still stands (the server may have counted it),
-    // so once that has decayed five go and the sixth waits.
+    // What the backlog was charged before the flip still stands, so once
+    // that has decayed five go and the sixth waits.
     conn.networkEdited({ ...conn.network, flood_protection: 1 });
     vi.advanceTimersByTime(BURST_BUDGET_MS);
     for (let i = 0; i < 6; i++) conn.say('#c', `again ${i}`);
@@ -657,8 +642,8 @@ describe('a held message shows as pending (#1326)', () => {
   it('announces a message the queue holds, on the server buffer, naming its own', () => {
     const { conn, published } = backlog();
     conn.say('#c', 'held');
-    // Never addressed to the buffer itself, which may be closed: the hub
-    // drops what is, and the end of the wait must always arrive.
+    // Not addressed to the buffer itself: the hub drops frames for a closed
+    // buffer, and the end of the wait must arrive.
     expect(pendingFrames(published)).toEqual([
       {
         type: 'send-pending',
@@ -676,8 +661,8 @@ describe('a held message shows as pending (#1326)', () => {
     conn.dispose();
   });
 
-  // backlog() records publish() in place of the real one, so an echo's row is
-  // handed to what the real one calls once it is out.
+  // backlog() replaces publish(), so the echo's row is handed to what the
+  // real one calls after publishing.
   const echoed = (conn: IrcConnection, event: ReturnType<typeof ownRow>) => {
     conn.publish(event);
     (conn as unknown as { settlePendingEcho(e: object): void }).settlePendingEcho(event);
@@ -703,10 +688,9 @@ describe('a held message shows as pending (#1326)', () => {
     const { id } = heldOf(published)[0];
     vi.advanceTimersByTime(2000);
     expect(lines.at(-1)).toBe('PRIVMSG #c :held');
-    // Gone, and still pending: the row is a round trip away.
+    // Sent, and still pending until the echo's row.
     expect(pendingFrames(published)).toHaveLength(1);
     expect(conn.snapshot().sendPending).toHaveLength(1);
-    // Another line's echo is not it; nor the same words to another buffer.
     echoed(conn, ownRow('#c', 'something else'));
     echoed(conn, ownRow('#d', 'held'));
     echoed(conn, ownRow('#c', 'held', 'notice'));
@@ -718,7 +702,6 @@ describe('a held message shows as pending (#1326)', () => {
       pendingId: id,
       sent: true,
     });
-    // After the row, not before.
     const types = published.map((e) => e.type);
     expect(types.lastIndexOf('send-pending-done')).toBeGreaterThan(types.lastIndexOf('message'));
     expect(conn.snapshot().sendPending).toEqual([]);
@@ -808,8 +791,7 @@ describe('a held message shows as pending (#1326)', () => {
       ]);
       vi.advanceTimersByTime(2000);
       expect(lines.at(-1)).toBe('NOTICE nobuffer :psst');
-      // Known by the line as sent: other words are not it, and the network
-      // spelling the nick its own way still is.
+      // Matched on the line as sent, the nick case-folded.
       const row = (to: string, text: string) => ({
         ...ownRow(':server:1', `→ ${to}: ${text}`, 'notice'),
         sentTo: { target: to, text },
@@ -894,8 +876,8 @@ describe('a held message shows as pending (#1326)', () => {
     const c = conn as unknown as { restoring: boolean; onEnginePhase(p: string, d: object): void };
     c.restoring = true;
     vi.advanceTimersByTime(2000);
-    // Gone, but its row cannot be stored yet: still pending, so no device
-    // loses the dimmed row before the stored one exists.
+    // Sent, but a restore cannot store its row: it stays pending so no
+    // device loses the dimmed row before the stored one exists.
     expect(row).not.toHaveBeenCalled();
     expect(pendingFrames(published)).toHaveLength(1);
     expect(conn.snapshot().sendPending).toHaveLength(1);
@@ -1139,7 +1121,6 @@ describe('SAFERATE (#1320)', () => {
     ).replies;
     for (let i = 0; i < 3; i++) replies.send('lurker', `AWAY :gone ${i}`);
     expect(lines.filter((l) => l.startsWith('AWAY'))).toHaveLength(0);
-    // What the user types goes at once, past them.
     conn.say('#c', 'typed');
     expect(lines.at(-1)).toBe('PRIVMSG #c :typed');
     vi.advanceTimersByTime(2000);
@@ -1182,8 +1163,8 @@ describe('SAFERATE (#1320)', () => {
     conn.client.emit('close');
     lines.length = 0;
     registered(true);
-    // The next server's 005 says nothing of it. The framework keeps the last
-    // socket's tokens in its options, which is why they are not read there.
+    // The framework keeps the last socket's tokens in its options, so they
+    // are not read from there.
     isupport(conn, 'CHANTYPES=# NETWORK=Example');
     for (let i = 0; i < 6; i++) conn.say('#c', `again ${i}`);
     expect(lines.filter((l) => l.startsWith('PRIVMSG #c :again'))).toHaveLength(5);
@@ -1192,8 +1173,7 @@ describe('SAFERATE (#1320)', () => {
 });
 
 describe('typing notifications (#1301)', () => {
-  // A registered connection that speaks message-tags, in #c and #d, its
-  // budget unspent.
+  // Speaks message-tags; the advance leaves the burst budget unspent.
   function typist(join = ['#c', '#d']): Wire & { typing(): string[] } {
     const wire = backlog({ join });
     (wire.conn.client as unknown as { network: { cap: { enabled: string[] } } }).network = {
@@ -1211,10 +1191,9 @@ describe('typing notifications (#1301)', () => {
       conn.sendTyping('#c', 'done');
     }
     expect(typing()).toEqual(['@+typing=active TAGMSG #c']);
-    // The message goes at once: nothing waits ahead of it.
     conn.say('#c', 'hello');
     expect(lines.at(-1)).toBe('PRIVMSG #c :hello');
-    // The message ended the typing for its readers; no `done` follows it.
+    // The message ended the typing for its readers: no `done` follows it.
     vi.advanceTimersByTime(TYPING_MIN_GAP_MS * 3);
     expect(typing()).toHaveLength(1);
     expect(published.filter((e) => e.type === 'send-queue' && e.waiting)).toEqual([]);
@@ -1232,7 +1211,6 @@ describe('typing notifications (#1301)', () => {
     expect(typing()).toHaveLength(1);
     vi.advanceTimersByTime(1);
     expect(typing()).toEqual(['@+typing=active TAGMSG #c', '@+typing=done TAGMSG #c']);
-    // Nothing further is owed.
     vi.advanceTimersByTime(TYPING_MIN_GAP_MS * 3);
     expect(typing()).toHaveLength(2);
     conn.dispose();
@@ -1240,8 +1218,7 @@ describe('typing notifications (#1301)', () => {
 
   it('keeps the gap after a done: typing and erasing at leisure is one line per gap', () => {
     const { conn, lines, typing } = typist();
-    // A word, erased a second later, the next begun a tenth of a second
-    // after the `done` went: for a minute.
+    // Each word is erased after 1 s; the next begins 0.1 s after the `done` went.
     conn.sendTyping('#c', 'active');
     for (let t = 0; t < 60_000; t += 3100) {
       vi.advanceTimersByTime(1000);
@@ -1251,8 +1228,7 @@ describe('typing notifications (#1301)', () => {
     }
     const sent = typing();
     expect(sent.length).toBeLessThanOrEqual(22);
-    // No two closer than the gap would allow in a minute, and the message
-    // typed at the end of it goes at once.
+    // The typing left the burst budget: the messages go at once.
     const before = lines.length;
     conn.say('#c', 'one');
     conn.say('#c', 'two');
@@ -1305,8 +1281,7 @@ describe('typing notifications (#1301)', () => {
       conn.sendTyping('#[x]', 'active');
       conn.sendTyping('#{X}', 'paused');
       expect(typing()).toEqual(['@+typing=active TAGMSG #[x]']);
-      // And a message under one spelling takes back the typing owed under
-      // the other.
+      // A message under one spelling takes back the typing owed under the other.
       conn.say('#[x]', 'hello');
       vi.advanceTimersByTime(TYPING_MIN_GAP_MS * 2);
       expect(typing()).toHaveLength(1);
@@ -1320,8 +1295,7 @@ describe('typing notifications (#1301)', () => {
 
   it('a minute of typing in fits and starts leaves the budget for the message', () => {
     const { conn, lines, typing } = typist();
-    // A few keys, a three-second pause, a few more: the web client reports
-    // `active` at the first key and `paused` three seconds after the last.
+    // The web client reports `active` at the first key and `paused` 3 s after the last.
     for (let i = 0; i < 20; i++) {
       conn.sendTyping('#c', 'active');
       vi.advanceTimersByTime(3000);
@@ -1348,8 +1322,7 @@ describe('typing notifications (#1301)', () => {
     conn.sendTyping('#c', 'active');
     expect(typing()).toEqual([]);
     conn.say('#c', 'hello');
-    // The message goes when the first line would have: the typing ahead of
-    // it had nothing left to say, and cost nothing.
+    // The message goes when the first line would have: the typing ahead cost nothing.
     vi.advanceTimersByTime(2000);
     expect(lines.at(-1)).toBe('PRIVMSG #c :hello');
     vi.advanceTimersByTime(BURST_BUDGET_MS);
@@ -1378,8 +1351,7 @@ describe('typing notifications (#1301)', () => {
     for (const state of ['active', 'paused', 'active', 'paused', 'active', 'paused', 'active'])
       conn.sendTyping('nick', state);
     expect(typing()).toEqual(['@+typing=active TAGMSG nick']);
-    // The newest report was another `active`: sent when the gap allows, which
-    // keeps the reader's six-second indicator alive.
+    // The newest report, another `active`, keeps the reader's six-second indicator alive.
     vi.advanceTimersByTime(TYPING_MIN_GAP_MS);
     expect(typing()).toHaveLength(2);
     conn.dispose();
@@ -1400,7 +1372,6 @@ describe('typing notifications (#1301)', () => {
     registered(false);
     conn.sendTyping('#c', 'active');
     registered(true);
-    // Nobody was told: a `done` now has no news.
     conn.sendTyping('#c', 'done');
     vi.advanceTimersByTime(TYPING_MIN_GAP_MS * 2);
     expect(typing()).toEqual([]);
@@ -1423,7 +1394,7 @@ describe('typing notifications (#1301)', () => {
     const { conn, typing } = typist();
     conn.sendTyping('#c', 'active');
     conn.sendTyping('#c', 'paused');
-    // The server refuses our lines to #c; the composer is then emptied.
+    // The server refuses lines to #c; the composer is then emptied.
     conn.unsendableTargets.add('#c');
     conn.sendTyping('#c', 'done');
     conn.unsendableTargets.delete('#c');

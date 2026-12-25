@@ -2,12 +2,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The "Unread ↑" button and a buffer opened before its backlog (#1611). A
-// channel that has not been opened since connect is a shell: it holds only the
-// live lines that reached it, and the marker sits just above them. Judged
-// there, the marker was "seen" (a few lines, marker in view) or its button was
-// raised and then dropped by the backlog's scroll reset (a screenful, marker
-// above), and either way the real backlog arrived with no button.
+// A channel not opened since connect is a shell: it holds only the live lines
+// that reached it, with the marker just above them. Judging the marker there
+// leaves the real backlog with no "Unread ↑" button (#1611).
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
@@ -31,7 +28,7 @@ vi.mock('../../composables/useSocket.js', () => ({
 
 type Observed = (entries: Array<Partial<IntersectionObserverEntry>>) => void;
 let observed: Observed | null = null;
-// Where the marker is, as the list would measure it. The scroller is 0–500.
+// The marker's measured top. The scroller is 0–500.
 let dividerTop = 0;
 let wrapper: VueWrapper | null = null;
 
@@ -70,7 +67,6 @@ function openShell(stray: number[]) {
   return { b, w: wrapper };
 }
 
-// The marker reports itself to the observer, as it does when it mounts.
 function report() {
   const intersecting = dividerTop >= 0 && dividerTop < 500;
   observed?.([
@@ -189,9 +185,8 @@ describe('MessageList — jump to unread on a buffer opened before its backlog (
   });
 
   it('offers it on a buffer entered from one whose marker was off screen too', async () => {
-    // Both buffers came with their rows. The marker is one element, moved from
-    // list to list: off screen before the switch and after it, the observer
-    // has no change to report.
+    // The marker is one element moved from list to list: off screen before the
+    // switch and after it, the observer has no change to report.
     dividerTop = -400;
     const { b, w } = openShell(Array.from({ length: 30 }, (_, i) => 11 + i));
     b.unseeded = false;
@@ -391,7 +386,7 @@ describe('MessageList — jump to unread on a buffer opened before its backlog (
     expect(held.length).toBeGreaterThan(0);
     expect(new Set(held)).toEqual(new Set(['marker']));
 
-    // And none once they go back to the present.
+    // No hold survives a return to the present.
     await w.setProps({ pendingScrollId: 21 });
     await frames();
     expect(held).toContain('21');

@@ -58,8 +58,7 @@ describe('parseModeSpec', () => {
   });
 
   it('treats a letter listed in both PREFIX and CHANMODES as a prefix', () => {
-    // weechat irc-mode.c:110-116 / irssi irc-servers.c:1159 — some ircds list
-    // prefix letters in group A.
+    // Some ircds list prefix letters in group A (weechat irc-mode.c, irssi irc-servers.c).
     const spec = parseModeSpec({ CHANMODES: ['beIqa', 'k', 'l', 'imnst'], PREFIX: QAOHV });
     expect(spec.list).toBe('beI');
   });

@@ -3,31 +3,15 @@
 
 // @vitest-environment happy-dom
 
-// The composing guard, from both sides.
-//
-// The fix itself is an absence — with v-model gone there is no composing flag
-// left to freeze anything, so a compositionstart-driven test of the fixed
-// binding passes trivially. On its own that proves nothing: a test that cannot
-// fail is not a regression guard.
-//
-// So every case here runs against BOTH bindings. The v-model harness is the
-// positive control: it is a faithful hand-assembly of what the compiler emits
-// for `v-model="model"` on a native input (the vModelText directive, plus the
-// `onUpdate:modelValue` assigner it reads out of the vnode), and it is expected
-// to FAIL the same assertions the real binding passes. That contrast is what
-// gives the passing half its meaning, and it is what fails loudly if someone
-// puts v-model back on one of these fields.
-//
-// What none of this can prove is that a real Android keyboard behaves the way
-// these synthetic events say it does. It doesn't need to: the guard lives
-// entirely in Vue, not the browser. Device QA covers the other half.
+// The read and write halves run against both bindings. Without v-model nothing
+// is left to freeze, so a test of the fixed binding alone passes trivially; the
+// v-model harness is the positive control: its cases assert the freeze.
 
 import { describe, it, expect } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { defineComponent, h, nextTick, ref, vModelText, withDirectives, type Ref } from 'vue';
 import { blockImeEnter, isImeKey, useImeSafeInput } from './useImeSafeInput.js';
 
-// `:value` + an unconditional @input — what all twelve live-derived fields bind.
 function mountImeSafe(model: Ref<string>) {
   return mount(
     defineComponent({
@@ -40,10 +24,9 @@ function mountImeSafe(model: Ref<string>) {
   );
 }
 
-// The control: `v-model="model"` on a native input, as the SFC compiler emits
-// it. vModelText's created hook pulls its assigner off `onUpdate:modelValue`,
-// so the prop is not decoration — without it the directive has nothing to
-// write the model through and the harness would fail for the wrong reason.
+// `v-model="model"` on a native input, as the SFC compiler emits it.
+// vModelText's created hook reads its assigner off `onUpdate:modelValue`;
+// without that prop the harness fails for the wrong reason.
 function mountVModel(model: Ref<string>) {
   return mount(
     defineComponent({
@@ -63,10 +46,9 @@ function mountVModel(model: Ref<string>) {
   );
 }
 
-// One composed word, as a soft keyboard delivers it: compositionstart, then an
-// input event per keystroke with the DOM value already updated. No
-// compositionend — that is the point. Everything a user sees mid-word happens
-// in here, and on Android "mid-word" is most of the time they spend typing.
+// One composed word as a soft keyboard delivers it: compositionstart, then an
+// input event per keystroke with the DOM value already updated, and no
+// compositionend.
 async function composeWord(el: HTMLInputElement, word: string) {
   el.dispatchEvent(new Event('compositionstart', { bubbles: true }));
   for (let i = 1; i <= word.length; i++) {
@@ -84,8 +66,6 @@ describe('useImeSafeInput', () => {
 
       await composeWord(wrapper.find('input').element as HTMLInputElement, 'zebra');
 
-      // A live filter, a submit button's :disabled, a computed preview: all of
-      // them read this, and all of them were a whole word stale.
       expect(model.value).toBe('zebra');
       wrapper.unmount();
     });
@@ -108,8 +88,6 @@ describe('useImeSafeInput', () => {
       const el = wrapper.find('input').element as HTMLInputElement;
       await composeWord(el, 'zebra');
 
-      // The uploads browser's clear button and Esc handler, the settings
-      // sidebar's reset, the "" after a token or theme is saved.
       model.value = '';
       await nextTick();
 
@@ -123,9 +101,8 @@ describe('useImeSafeInput', () => {
       const el = wrapper.find('input').element as HTMLInputElement;
       await composeWord(el, 'zebra');
 
-      // Nothing to clear as far as the model is concerned — the read half
-      // already froze it at '' — so drive the divergence the other way and
-      // give it a value the DOM does not have.
+      // The read half froze the model at '', so there is nothing to clear:
+      // give it a value the DOM does not have instead.
       model.value = 'mango';
       await nextTick();
 
@@ -134,11 +111,8 @@ describe('useImeSafeInput', () => {
     });
   });
 
-  // The other half of unfreezing the model. v-model used to answer the Enter
-  // that confirms a CJK candidate with the PRE-composition value — usually ''
-  // — so a submit handler's own `if (!name) return` swallowed it. Now the
-  // model holds live preedit, and that same keypress would run the action for
-  // real.
+  // The model holds live preedit, so the Enter that confirms a CJK candidate
+  // would run a submit handler for real.
   describe("the IME's own Enter", () => {
     const key = (init: KeyboardEventInit) =>
       new KeyboardEvent('keydown', { key: 'Enter', ...init });
@@ -161,7 +135,6 @@ describe('useImeSafeInput', () => {
       blockImeEnter(composing);
       expect(composing.defaultPrevented).toBe(true);
 
-      // A real Enter must still submit the form it sits in.
       const real = key({ cancelable: true });
       blockImeEnter(real);
       expect(real.defaultPrevented).toBe(false);
@@ -169,9 +142,8 @@ describe('useImeSafeInput', () => {
   });
 
   it('leaves the caret alone when the model already matches', async () => {
-    // Why `:value` is safe to bind on every keystroke: patchDOMProp skips the
-    // write when el.value already equals the incoming value, so re-rendering
-    // does not reset the selection out from under the user mid-word.
+    // patchDOMProp skips the write when el.value already equals the incoming
+    // value, so a re-render does not reset the selection mid-word.
     const model = ref('');
     const wrapper = mountImeSafe(model);
     const el = wrapper.find('input').element as HTMLInputElement;

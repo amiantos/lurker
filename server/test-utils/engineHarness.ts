@@ -1,10 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The rig an engine-mode test runs on: a fake ircd, an engine holding sockets
-// to it, this process switched into engine mode against that engine, and a
-// log of the wire between them. Importers must load '../test-utils/isolateDb.js'
-// first, as with any test that touches ircManager.
+// Engine-mode test rig: a fake ircd, an engine dialled into it, this process in
+// engine mode against that engine, and a log of the wire between them.
+// Importers must load '../test-utils/isolateDb.js' first.
 
 import { EngineServer } from '../engine/server.js';
 import { EngineLink, engineConfigured } from '../services/engineLink.js';
@@ -15,13 +14,10 @@ import type { FakeIrcdOptions } from './fakeIrcd.js';
 import { setEnvAll } from './env.js';
 import { until } from './until.js';
 
-// One line on the wire, tagged with the connection's nick. '<' is stamped as
-// the fake ircd sends it — before the relay hop, so a reply is always logged
-// ahead of the request it releases — and '>' as the Client writes it, the
-// same synchronous chain that arms a restore step's deadline, so timing
-// assertions read one clock. (Recording both at the Client would log them the
-// other way round: Lurker's own 'raw' handler runs first and writes the next
-// request inside it.)
+// '<' is stamped as the fake ircd sends, '>' as the Client writes, in the same
+// synchronous chain that arms a restore step's deadline. Stamping both at the
+// Client would log a reply after the request it releases: Lurker's own 'raw'
+// handler runs first and writes the next request inside it.
 export interface WireLine {
   t: number;
   dir: '>' | '<';
@@ -32,30 +28,24 @@ export interface WireLine {
 export interface EngineHarness {
   ircd: FakeIrcd;
   engine: EngineServer;
-  // Every line the ircd wrote, from the start, plus every line a tapped
-  // connection's Client wrote. A test that only cares about its second
-  // session clears it (`wire.length = 0`) once the first has let go.
+  // Every line the ircd wrote, plus every line a tapped connection's Client wrote.
   wire: WireLine[];
-  // Record what this connection's Client writes, as `nick`.
+  // Records what this connection's Client writes, as `nick`.
   tap(conn: IrcConnection, nick: string): void;
   wireTail(): string;
   // until() with the wire tail as the timeout's detail.
   until(pred: () => boolean, ms: number, what: string): Promise<void>;
-  // Detach every connection, stop the engine and the ircd, and put back every
-  // env var start set — to what it was, or unset — so a knob one test file
-  // sets cannot leak into the next file of a full-suite run.
+  // Restores every env var start set, so one test file's knob cannot leak
+  // into the next file of a full-suite run.
   stop(): Promise<void>;
 }
 
 export async function startEngineHarness(opts: {
   secret: string;
-  // Per-test knobs (LURKER_RESTORE_*, …), set alongside the engine ones.
   env?: Record<string, string>;
-  // What the engine dials. Defaults to a plaintext ircd; a CertFP test wants
-  // TLS and a listener that asks for a client certificate.
+  // Defaults to a plaintext ircd.
   ircd?: FakeIrcdOptions;
-  // The engine's per-connection backlog cap. A gap test wants it small enough
-  // to overflow with a few hundred lines.
+  // The engine's per-connection backlog cap.
   bufferBytes?: number;
 }): Promise<EngineHarness> {
   const ircd = await FakeIrcd.start(opts.ircd);
@@ -75,8 +65,8 @@ export async function startEngineHarness(opts: {
     LURKER_ENGINE_URL: `tcp://127.0.0.1:${port}`,
     LURKER_ENGINE_SECRET: opts.secret,
     LURKER_ENGINE_RETRY_BASE_MS: '100',
-    // A full-suite CI run starves the event loop; keep the link's heartbeat
-    // well clear of the run so it can't drop a healthy idle link mid-test.
+    // A full-suite CI run starves the event loop; a short heartbeat would drop
+    // a healthy idle link mid-test.
     LURKER_ENGINE_HEARTBEAT_MS: '600000',
     ...opts.env,
   });

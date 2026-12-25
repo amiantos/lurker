@@ -2,9 +2,6 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// useTheme turns the compact density settings (#1186) into the CSS lengths
-// MessageList's compact rules read: px, a unitless line-height, ch.
-
 import { describe, it, expect, beforeAll } from 'vitest';
 import { nextTick } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
@@ -15,8 +12,7 @@ const root = document.documentElement;
 const read = (name: string) => root.style.getPropertyValue(name);
 
 describe('useTheme — compact density variables', () => {
-  // useTheme installs once per page, so one pinia serves every test here and
-  // the tests mutate the same settings store.
+  // useTheme installs once per page, so every test shares one pinia and store.
   beforeAll(() => {
     setActivePinia(createPinia());
     useTheme();
@@ -29,8 +25,8 @@ describe('useTheme — compact density variables', () => {
     expect(read('--modern-indent')).toBe('1ch');
   });
 
-  // #1268: unset by default, so the rule reading it falls back to the row's
-  // own colour (an alternating row's included) instead of forcing var(--fg).
+  // Unset, the CSS rule falls back to the row's own colour, alternating rows
+  // included, instead of forcing var(--fg) (#1268).
   it('leaves the own-message colour variable unset until one is chosen', async () => {
     await nextTick();
     expect(read('--self-fg')).toBe('');
@@ -54,8 +50,7 @@ describe('useTheme — compact density variables', () => {
     expect(read('--modern-indent')).toBe('0ch');
   });
 
-  // #1405: the traditional layout's nick column limits. The floor counts the
-  // cell's 1ch of padding; the cap is the text alone.
+  // The floor counts the cell's 1ch of padding; the cap is the text alone (#1405).
   it('writes the nick column limits, and none by default', async () => {
     useSettingsStore().values = {} as never;
     await nextTick();
@@ -80,8 +75,7 @@ describe('useTheme — compact density variables', () => {
     expect(read('--nick-col-max')).toBe('16ch');
   });
 
-  // #1521: the scheme goes on the root for the rules that differ by it (the
-  // drop shadow), read from the background and not from which theme is on.
+  // The scheme comes from the background, not from which theme is on (#1521).
   it('marks the root light or dark from the background', async () => {
     useSettingsStore().values = { 'look.color.bg': '#fcfcfa' } as never;
     await nextTick();
@@ -92,7 +86,6 @@ describe('useTheme — compact density variables', () => {
     expect(root.dataset.scheme).toBe('dark');
   });
 
-  // #1433: the buffer list's resting colours, each a setting of its own.
   it('writes the buffer list colours, following the palette by default', async () => {
     useSettingsStore().values = {} as never;
     await nextTick();

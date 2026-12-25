@@ -1,9 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Upload sessions (#650) below the router: a chunk cut off partway, two
-// writers at once, and the sweep. The router's own tests are in
-// routes/uploadSessions.test.ts.
+// Upload sessions (#650) below the router.
 
 import '../../test-utils/isolateDb.js';
 import fs from 'node:fs';
@@ -11,7 +9,6 @@ import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-// The free-disk floor, watched: what each check asked for, and the answer.
 const disk = vi.hoisted(() => ({ full: false, asked: [] as number[] }));
 vi.mock('../../utils/diskSpace.js', () => ({
   FREE_DISK_FLOOR_BYTES: 1024 ** 3,
@@ -146,8 +143,7 @@ describe('the disk', () => {
     }
   });
 
-  // The client is still there; telling it its chunk was cut off would be a lie
-  // it treats as final.
+  // The client is still there and treats a cut-off answer as final.
   it('reports its own write failing as the server’s fault, not a cut-off chunk', async () => {
     const id = open(64);
     fs.chmodSync(uploadSessionPath(id), 0o400);
@@ -198,8 +194,8 @@ describe('finishing', () => {
     expect(uploadSessionStatus(user.id, id).result?.status).toBe(500);
   });
 
-  // A restart mid-complete, or an answer the DB wouldn't take: nothing is
-  // working on it, and a client polling must not wait forever.
+  // A restart mid-complete, or an answer the DB wouldn't take: a polling client
+  // must not wait forever.
   it('reads as done with a 500 once processing with nothing working on it', async () => {
     const id = await full();
     db.prepare(`UPDATE upload_sessions SET state = 'processing' WHERE id = ?`).run(id);

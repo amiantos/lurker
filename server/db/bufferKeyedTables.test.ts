@@ -1,13 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Drift test for the buffer-scoped table registry. Introspects the LIVE
-// migrated schema in both directions, so the registry cannot quietly diverge
-// from reality — its predecessor (a hand-copied list inside foldBufferCase)
-// did exactly that, and by schema 16 named two tables that had been dropped.
-//
-// The registry, not this file, is where a decision gets recorded; this file is
-// what makes an unrecorded decision fail CI.
+// Drift test: checks the buffer-scoped table registry against the live
+// migrated schema in both directions.
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'fs';
@@ -63,17 +58,14 @@ describe('registry completeness (schema → registry)', () => {
       if (declared.has(table) || exempt.has(table)) continue;
       const hit = columns(table).find((c) => BUFFER_TARGET_COLUMN_NAMES.includes(c.name));
       if (hit) undeclared.push(`${table}.${hit.name}`);
-      // Independently: any table that grows a buffer_id must be declared too —
-      // an id-keyed table that isn't in the registry would be invisible to the
-      // satellite-rebuild worklist and the export contract.
+      // An undeclared id-keyed table is invisible to the satellite-rebuild
+      // worklist and the export contract.
       const idHit = columns(table).find((c) => c.name === 'buffer_id');
       if (idHit && !hit) undeclared.push(`${table}.buffer_id`);
     }
 
-    // A new buffer-scoped table must be declared in BUFFER_SCOPED_TABLES —
-    // keyed by buffer_id, or 'pending' with an explicit note. If the column
-    // only looks like a buffer target, add the table to
-    // NON_BUFFER_TARGET_TABLES with a reason.
+    // On failure: declare the table in BUFFER_SCOPED_TABLES, or exempt it in
+    // NON_BUFFER_TARGET_TABLES if the column only looks like a buffer target.
     expect(undeclared).toEqual([]);
   });
 });
@@ -98,9 +90,6 @@ describe('registry accuracy (registry → schema)', () => {
   });
 
   it("keeps 'pending' entries honest: their name column is still the key", () => {
-    // When a rebuild flips a table to buffer_id, its registry entry must flip
-    // in the same PR — a 'pending' table that has grown a buffer_id (or lost
-    // its name column) is an undeclared migration.
     const wrong: string[] = [];
     for (const t of PENDING_BUFFER_TABLES) {
       const names = new Set(columns(t.table).map((c) => c.name));
@@ -113,11 +102,8 @@ describe('registry accuracy (registry → schema)', () => {
   });
 
   it("keeps 'wire-context' tables on the IRC side of the boundary", () => {
-    // These key on protocol context strings (a nick or a channel a FiSH
-    // key is for), which only sometimes coincide with buffer
-    // names — a buffer_id here would be a category error. If one legitimately
-    // needs normalizing someday, that is a design decision to record in the
-    // registry, not a column to slip in.
+    // These key on protocol context strings (the nick or channel a FiSH key is
+    // for), which only sometimes coincide with buffer names.
     const wrong: string[] = [];
     for (const t of BUFFER_SCOPED_TABLES.filter((x) => x.status === 'wire-context')) {
       const names = new Set(columns(t.table).map((c) => c.name));
@@ -130,7 +116,6 @@ describe('registry accuracy (registry → schema)', () => {
   });
 
   it('the rebuilt view-state tables carry no name column at all', () => {
-    // The whole point of v18: for these, the name lives in `buffers` alone.
     const wrong: string[] = [];
     for (const t of BUFFER_SCOPED_TABLES.filter((x) => x.status === 'buffer_id' && !x.tombstone)) {
       const names = new Set(columns(t.table).map((c) => c.name));
@@ -209,10 +194,8 @@ describe('the retired tables really are retired', () => {
 
 describe('the dead muted column stays dead', () => {
   it('is not resurrected by any every-boot ensureColumn', () => {
-    // The v18 rebuild dropped channel_notify_settings.muted, but an ungated
-    // ensureColumn used to RE-ADD it on the next boot — which re-armed the
-    // muted→ignore fold against a table whose network_id no longer exists
-    // (a warn on every startup). This pins the gate.
+    // An ungated ensureColumn would re-add the column the v18 rebuild dropped
+    // and re-arm the muted→ignore fold against a table without network_id.
     const cols = (
       db.prepare(`PRAGMA table_info(channel_notify_settings)`).all() as Array<{ name: string }>
     ).map((c) => c.name);

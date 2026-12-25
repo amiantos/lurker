@@ -6,7 +6,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
-// Node edition + operator upload env, set before the DB (and its seed) load.
+// Set before the DB import: the seed runs at DB init and reads this env.
 process.env.LURKER_EDITION = 'node';
 process.env.LURKER_NODE_UPLOAD_URL = 'https://dropper.test';
 process.env.LURKER_NODE_UPLOAD_API_KEY = 'operator-key-123';
@@ -29,7 +29,6 @@ interface Row {
 }
 
 beforeAll(async () => {
-  // The seed runs at DB init (below), in the hosted branch, from the env above.
   db = (await import('./index.js')).default;
 });
 
@@ -60,7 +59,6 @@ describe('seedUploaderConfig (hosted)', () => {
     expect(cfg['policy.maxMb']).toBe('1');
     expect(cfg['policy.maxDim']).toBe('512');
     expect(cfg['policy.quality']).toBe('40');
-    // api_key is a secret → secrets_enc, never config_json.
     expect(row!.secrets_enc).toContain('operator-key-123');
     expect(row!.config_json).not.toContain('operator-key-123');
   });

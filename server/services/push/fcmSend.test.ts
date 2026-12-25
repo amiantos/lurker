@@ -1,12 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// What send() reads off an FCM rejection, fed Google's own error bodies.
-//
-// INVALID_ARGUMENT is both "this token is garbage" (the device's fault — delete
-// it) and "this message is over 4 KB / uses a reserved key" (ours — identical for
-// every device). classify() can only tell them apart if send() carried the
-// difference out of the response body, so that is the part pinned here.
+// INVALID_ARGUMENT covers both a bad token (delete the device) and a bad message
+// (over 4 KB or a reserved key, identical for every device). Only the response
+// body tells them apart.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import crypto from 'crypto';
@@ -40,7 +37,6 @@ const payload: PushPayload = {
   text: 'hey',
 };
 
-// The OAuth exchange answers first, then the send answers with `rejection`.
 function stubFetch(rejection: unknown, status = 400) {
   const fetch = vi.fn<(url: string) => Promise<Response>>(async (url: string) =>
     url.includes('oauth2')
@@ -78,8 +74,8 @@ afterEach(() => {
 
 describe('fcm send reads INVALID_ARGUMENT', () => {
   it('deletes a device whose token Google names as invalid', async () => {
-    // Captured from live FCM v1 on 2026-10-05, answering a send to a made-up
-    // token. It carries BOTH signals namesTheToken reads.
+    // Captured from live FCM v1 on 2026-10-05 for a made-up token. Carries both
+    // signals namesTheToken reads.
     const verdict = await verdictFor({
       error: {
         code: 400,

@@ -1,12 +1,6 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Integration tests for the retention sweep: real inserts through
-// insertMessage (which feeds the dirty set), real deletes through
-// runRetentionTick, assertions against the real messages + messages_fts
-// tables. Batch/budget constants are INJECTED tiny — test cost must never
-// scale with the production constants.
-
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -43,22 +37,18 @@ afterAll(() => {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
-// The pacing controller is module-global and carried across ticks on purpose,
-// so without this a test inherits whatever size the previous one settled on —
-// silently running at someone else's batch size rather than its own.
+// The pacing controller is module-global and carries across ticks; without a
+// reset a test runs at the batch size the previous one settled on.
 beforeEach(() => {
   resetSweepPacingForTests();
 });
 
-// Tiny knobs so the budget/backlog behavior is exercised with dozens of rows,
-// not hundreds of thousands. noiseIntervalMs Infinity keeps the noise clock
-// out of the count-sweep tests; the noise tests pass 0 to force it.
-// Pacing is OFF here on purpose: these tests assert the statement-count budget,
-// and a wall-clock budget would make them depend on how fast the box is. The
-// pacing behaviour has its own describe block, which sets the knobs it needs.
+// Tiny knobs exercise budget and backlog with dozens of rows. noiseIntervalMs
+// Infinity keeps the noise clock out of the count-sweep tests. Pacing is off:
+// a wall-clock budget would tie the statement-count assertions to machine speed.
 const OPTS = {
   batchRows: 4,
-  minBatchRows: 4, // == batchRows: pacing fully inert for the legacy tests
+  minBatchRows: 4, // equal to batchRows: pacing inert
   targetStatementMs: Infinity,
   maxTickMs: Infinity,
   maxBatchesPerTick: 100,
@@ -69,10 +59,8 @@ const OPTS = {
 
 const BASE = Date.parse('2026-08-26T00:00:00Z');
 
-/** A user with their own network and `count` chat lines in #chan. Returns the
- *  ascending message ids and the buffer id they landed in. Each line's first
- *  word is `<name-sans-punctuation><i>` — unique across the whole test file,
- *  so an FTS hit count can never bleed in from another test's buffer. */
+/** Each line's first word is `<name-sans-punctuation><i>`, unique across the
+ *  file, so an FTS hit count cannot bleed in from another test's buffer. */
 function seedBuffer(
   name: string,
   count: number,
@@ -136,9 +124,8 @@ describe('a merge that takes the buffer mid-visit (#1307)', () => {
     takeDirtyBuffers();
     retentionDb.markBufferDirty(bufferId);
 
-    // The visit gives the loop back before its owner lookup, before its
-    // ceiling walk, and before each delete. The merge goes in ahead of the
-    // first delete: two turns of the loop after the tick began.
+    // The visit yields before its owner lookup, before its ceiling walk and
+    // before each delete: two loop turns put the merge ahead of the first delete.
     const tick = runRetentionTick(OPTS);
     await new Promise<void>((r) => setImmediate(r));
     await new Promise<void>((r) => setImmediate(r));
@@ -146,7 +133,7 @@ describe('a merge that takes the buffer mid-visit (#1307)', () => {
     expect(rowIds(bufferId)).toHaveLength(35);
     const result = await tick;
 
-    // Over its cap by 30 when the visit began, and none of them deleted.
+    // Over its cap by 30 when the visit began.
     expect(result.rowsDeleted).toBe(0);
     expect(rowIds(bufferId)).toHaveLength(35);
     drainMergesNow(5);
@@ -170,9 +157,6 @@ describe('runRetentionTick', () => {
 
     expect(result.rowsDeleted).toBe(20);
     expect(rowIds(bufferId)).toEqual(ids.slice(20));
-    // The delete trigger kept the external-content FTS table in step: a word
-    // that only ever appeared in a pruned row is unfindable, a retained one
-    // still hits.
     expect(ftsHits('retcapped3')).toBe(0);
     expect(ftsHits('retcapped29')).toBe(1);
   });
@@ -186,8 +170,7 @@ describe('runRetentionTick', () => {
 
     expect(rowIds(bufferId)).toEqual([ids[2], ...ids.slice(20)]);
 
-    // Steady state: with no new inserts the saved row is never deletable and
-    // repeat ticks change nothing.
+    // Steady state: a repeat tick with no new inserts deletes nothing.
     const { markBufferDirty } = await import('../db/retention.js');
     markBufferDirty(bufferId);
     const again = await runRetentionTick(OPTS);
@@ -213,8 +196,7 @@ describe('runRetentionTick', () => {
   });
 
   describe('reply threads', () => {
-    /** A user whose #chan holds `lines` plain chat lines, each with a msgid
-     *  (`<name>-<i>`) so any of them can start a thread. */
+    /** Each line has a msgid (`<name>-<i>`) so any of them can start a thread. */
     function seedTagged(name: string, lines: number) {
       const user = createUser(name);
       const net = createNetwork(user.id, { name, host: 'h', port: 6697, tls: true, nick: name });
@@ -244,8 +226,6 @@ describe('runRetentionTick', () => {
       }
     }
 
-    // The review's case against the first cut: at a cap of 5, a reply to the
-    // oldest line pushes that line over the cap — and took the reply with it.
     it('a reply to a line at the edge keeps both', async () => {
       const { userId, ids, line } = seedTagged('thr-edge', 5);
       setUserSetting(userId, 'data.retention.lines', 5);
@@ -285,8 +265,8 @@ describe('runRetentionTick', () => {
 
       await settle();
 
-      // Eight lines kept, four over the cap — the first line and the oldest
-      // replies are further back than that, and go.
+      // Eight lines kept, four over the cap; the first line and the three
+      // oldest replies are further back and go.
       expect(rowIds(last.bufferId)).toEqual([...replies.slice(3), last.id]);
       expect(rowIds(last.bufferId)).not.toContain(ids[0]);
     });
@@ -325,7 +305,7 @@ describe('runRetentionTick', () => {
       setUserSetting(userId, 'data.retention.lines', 6);
       const live = line({ reply: 'thr-walk-4', root: 'thr-walk-4' });
 
-      // Six spared lines sit between the cap and the plain lines under them —
+      // Six spared lines sit between the cap and the plain lines under them,
       // more than a batch of four (OPTS.batchRows).
       await settle();
 
@@ -351,7 +331,7 @@ describe('runRetentionTick', () => {
     });
 
     it('a walk resumed under a moved boundary still reaches what it moved over the cap', async () => {
-      const { userId, line } = seedTagged('thr-resume', 1); // R, the root
+      const { userId, line } = seedTagged('thr-resume', 1);
       const replies = Array.from({ length: 10 }, () =>
         line({ reply: 'thr-resume-0', root: 'thr-resume-0' }),
       ).map((l) => l.id);
@@ -402,9 +382,8 @@ describe('runRetentionTick', () => {
       expect(rowIds(loop.bufferId)).toEqual(tail.map((l) => l.id));
     });
 
-    // What survives can't depend on where a tick's budget ran out: the
-    // decision reads only the two boundaries, which deleting below them never
-    // moves.
+    // The decision reads only the two boundaries, which deleting below them
+    // never moves.
     for (const budget of [100, 2]) {
       it(`spares the same rows whatever the budget (${budget} statements a tick)`, async () => {
         const { userId, ids, line } = seedTagged(`thr-budget-${budget}`, 12);
@@ -423,9 +402,8 @@ describe('runRetentionTick', () => {
 
   it('a tick drains the dirty set; only inserts refill it', async () => {
     const { bufferId } = seedBuffer('ret-dirty', 3);
-    // Everything seeded above (and here) is pending until a tick runs…
     expect(takeDirtyBuffers()).toContain(bufferId);
-    // …and takeDirtyBuffers drained it, so a tick now examines nothing.
+    // takeDirtyBuffers drained the set, so the tick examines nothing.
     const result = await runRetentionTick(OPTS);
     expect(result.buffersExamined).toBe(0);
   });
@@ -439,10 +417,7 @@ describe('runRetentionTick', () => {
     await runRetentionTick(OPTS);
     expect(rowIds(bufferId)).toHaveLength(12);
 
-    // The settings write alone must re-mark the user's buffers — the copy
-    // promises deletion, not "deletion once the buffer next sees traffic".
-    // 1000 is the smallest nonzero value validate() accepts (minNonzero);
-    // the prune math itself is covered above with injected tiny caps.
+    // 1000 is the smallest nonzero value validate() accepts (minNonzero).
     wireRetentionSettingsListener();
     const updated = settingsService.update(userId, { 'data.retention.lines': 1000 });
     expect(updated.ok).toBe(true);
@@ -454,21 +429,20 @@ describe('runRetentionTick', () => {
     const { markBufferDirty } = await import('../db/retention.js');
     const { userId, ids, bufferId } = seedBuffer('ret-override', 12);
 
-    // Tighter than the (unlimited) global.
+    // Tighter than the unlimited global.
     setBufferRetentionById(userId, bufferId, 5);
     markBufferDirty(bufferId);
     await runRetentionTick(OPTS);
     expect(rowIds(bufferId)).toEqual(ids.slice(7));
 
-    // Looser than a tight global: override 0 = explicitly unlimited HERE, so
-    // the global of 3 must not touch this buffer.
+    // Override 0 is explicitly unlimited, so the global of 3 leaves this buffer alone.
     setUserSetting(userId, 'data.retention.lines', 3);
     setBufferRetentionById(userId, bufferId, 0);
     markBufferDirty(bufferId);
     await runRetentionTick(OPTS);
     expect(rowIds(bufferId)).toEqual(ids.slice(7));
 
-    // Cleared override → the global governs again.
+    // Cleared override: the global governs again.
     setBufferRetentionById(userId, bufferId, null);
     markBufferDirty(bufferId);
     await runRetentionTick(OPTS);
@@ -597,10 +571,8 @@ describe('runRetentionTick', () => {
   });
 
   it('a noise pass under budget resumes where it stopped instead of restarting', async () => {
-    // Three fresh users, one old noise row each. With a budget of 2 the pass
-    // MUST span ticks: the pre-fix code restarted from the first user every
-    // tick, so once users outnumbered the budget the tail was never pruned
-    // and backlog never cleared.
+    // Three users against a budget of 2, so the pass spans ticks. A pass that
+    // restarts from the first user each tick never prunes the tail or clears backlog.
     const seeded = ['noise-q1', 'noise-q2', 'noise-q3'].map((name) => {
       const u = createUser(name);
       const net = createNetwork(u.id, { name, host: 'h', port: 6697, tls: true, nick: 'n' });
@@ -627,11 +599,8 @@ describe('runRetentionTick', () => {
   });
 
   it('replayed noise below the cursor rewinds it and still gets swept', async () => {
-    // Stored times may lie in the past (server-time tags, bouncer replay), so
-    // a noise row can be INSERTED below the low-water mark a completed pass
-    // left behind — territory the sweep believes is already clear. The
-    // insert-side rewind is what keeps the "deleted once older than N hours"
-    // promise for those rows.
+    // Stored times can lie in the past (server-time tags, bouncer replay), so a
+    // noise row can be inserted below the cursor a completed pass left behind.
     const user = createUser('noise-replay');
     const net = createNetwork(user.id, {
       name: 'noise-replay',
@@ -650,23 +619,21 @@ describe('runRetentionTick', () => {
         text: null,
         self: false,
       });
-    // A completed pass advances this user's cursor to their 168h-default cutoff.
+    // A completed pass advances the cursor to the 168h-default cutoff.
     const fresh = row(new Date().toISOString());
     await runRetentionTick({ ...OPTS, noiseIntervalMs: 0 });
     expect(rowIds(fresh.bufferId)).toEqual([Number(fresh.id)]);
 
-    // Replay lands a rows-old quit BELOW that cursor…
     const replayed = row(new Date(Date.now() - 30 * 24 * 3_600_000).toISOString());
-    // …and the next pass still deletes it.
     await runRetentionTick({ ...OPTS, noiseIntervalMs: 0 });
     expect(rowIds(fresh.bufferId)).toEqual([Number(fresh.id)]);
     expect(rowIds(replayed.bufferId)).not.toContain(Number(replayed.id));
   });
 
   it('the rewind watermark is the LARGEST cursor, not the smallest', async () => {
-    // Two users with different cursors; a replayed row for the high-cursor
-    // user timed BETWEEN them. A min-based watermark early-outs on it (time
-    // >= min) and the row evades the noise clock — the bug Copilot caught.
+    // A replayed row for the high-cursor user is timed between the two cursors.
+    // A min-based watermark early-outs on it (time >= min) and the row evades
+    // the noise clock.
     const { setNoiseCursor, getNoiseCursor } = await import('../db/retention.js');
     const low = createUser('noise-wm-low');
     const high = createUser('noise-wm-high');
@@ -692,27 +659,23 @@ describe('runRetentionTick', () => {
   });
 
   it('pass completion cannot clobber a concurrent cursor rewind', async () => {
-    // The pass writes its cutoff via compare-and-advance: if a replayed row
-    // rewound the cursor while the pass's deletes were in flight, the window
-    // [since, cutoff) never covered it, and a blind set would re-hide it.
+    // A row replayed while the pass's deletes were in flight rewinds the cursor;
+    // the window [since, cutoff) never covered it, so a blind set would re-hide it.
     const { setNoiseCursor, getNoiseCursor, advanceNoiseCursor, clearNoiseCursorForUser } =
       await import('../db/retention.js');
     const user = createUser('noise-cas');
     setNoiseCursor(user.id, '2026-08-01T00:00:00.000Z');
-    // Cursor moved since the pass read it → the advance must be a no-op.
+    // The cursor moved since the pass read it.
     advanceNoiseCursor(user.id, '2026-08-10T00:00:00.000Z', '2026-08-20T00:00:00.000Z');
     expect(getNoiseCursor(user.id)).toBe('2026-08-01T00:00:00.000Z');
-    // Unmoved → advances normally.
     advanceNoiseCursor(user.id, '2026-08-01T00:00:00.000Z', '2026-08-20T00:00:00.000Z');
     expect(getNoiseCursor(user.id)).toBe('2026-08-20T00:00:00.000Z');
     clearNoiseCursorForUser(user.id);
     expect(getNoiseCursor(user.id)).toBe('');
   });
 
-  // ── Closed-buffer GC ──────────────────────────────────────────────────────
-
-  /** Close a buffer as of `daysAgo` days, in the exact form the close path
-   *  writes (SQLite datetime, not ISO) — the eligibility query must handle it. */
+  /** Writes closed_at in the close path's form (SQLite datetime, not ISO); the
+   *  eligibility query must handle it. */
   function closeBuffer(bufferId: number, daysAgo: number): void {
     db.prepare(
       `UPDATE buffers SET state = 'closed', closed_at = datetime('now', ?) WHERE id = ?`,
@@ -724,7 +687,6 @@ describe('runRetentionTick', () => {
 
   it('GC collects a buffer closed past the age — row, rows, and FTS — and nothing else', async () => {
     const { userId, bufferId: old } = seedBuffer('gc-old', 6);
-    // A second buffer for the same user (its own network): closed too recently.
     const recentNet = createNetwork(userId, {
       name: 'gc-r',
       host: 'h',
@@ -741,7 +703,6 @@ describe('runRetentionTick', () => {
       text: 'gcrecent keep',
       self: false,
     });
-    // And one that is simply open — never eligible.
     const openNet = createNetwork(userId, {
       name: 'gc-o',
       host: 'h',
@@ -795,10 +756,9 @@ describe('runRetentionTick', () => {
   });
 
   it('GC protects a bookmark placed MID-drain: drain stops short, row delete refuses', async () => {
-    // Search reaches closed buffers by design, so a user can bookmark a line
-    // while its buffer is being drained. The exemption lives in the drain
-    // statement itself, not just the listing — and the row delete refuses
-    // while rows remain, so the bookmark can never be cascaded away.
+    // Search reaches closed buffers, so a line can be bookmarked mid-drain. The
+    // drain statement carries the exemption, not only the listing, and the row
+    // delete refuses while rows remain, so the bookmark is never cascaded away.
     const { drainBufferBatch, gcDeleteClosedBuffer } = await import('../db/retention.js');
     const { userId, ids, bufferId } = seedBuffer('gc-middrain', 5);
     closeBuffer(bufferId, 30);
@@ -822,8 +782,8 @@ describe('runRetentionTick', () => {
   });
 
   it('GC makes progress even under a budget of 2 (no busy-cadence livelock)', async () => {
-    // Reviewer's repro: noise probe + listing exhausted a budget of 2 before
-    // any drain ran, so every tick reported backlog and deleted nothing.
+    // The noise probe and listing exhausted a budget of 2 before any drain
+    // ran, so every tick reported backlog and deleted nothing.
     const { userId, bufferId } = seedBuffer('gc-tiny-budget', 14);
     closeBuffer(bufferId, 10);
     setUserSetting(userId, 'data.retention.closed_buffer_days', 7);
@@ -880,27 +840,20 @@ describe('runRetentionTick', () => {
     expect(paused.rowsDeleted).toBe(0);
     expect(rowIds(bufferId)).toHaveLength(12);
 
-    // Job gone → the untouched dirty set prunes on the very next tick.
     deleteJob(job.id);
     await runRetentionTick(OPTS);
     expect(rowIds(bufferId)).toEqual(ids.slice(7));
   });
 });
 
-// The 2026-08-28 incident: the statement-count budget assumes each statement is
-// cheap, and on a cold start it is not — one 500-row delete cascading into the
-// FTS triggers blocked the loop for ~800ms a second on a 2.1 GB database. These
-// pin what makes the measured budget hold: which statements may size the batch,
-// in which direction, and that neither an unbatchable probe nor a finished
-// noise window can spend a tick's time budget on something else.
+// On a cold start one 500-row delete cascading into the FTS triggers blocked the
+// loop for ~800ms a second on a 2.1 GB database. These pin which statements may size the
+// batch, in which direction, and that the tick's time budget holds.
 describe('pacing', () => {
   /**
-   * Replace the delete with one that blocks for `ms(rows)` of REAL synchronous
-   * time and records the size it was handed. Burning wall-clock is the point —
-   * it is what the sweeper measures. `full` decides whether it reports a full
-   * batch (the loop continues) or a short one (the buffer's tail is done).
-   * The boundary probe is pinned cheap and constant so these assertions are
-   * about the DELETE path and cannot flake on a loaded box.
+   * Blocks for `ms(rows)` of real synchronous time, which is what the sweeper
+   * measures. `full` picks a full batch (loop continues) or a short one (tail
+   * done). The boundary probe is pinned cheap so a loaded box cannot flake.
    */
   function mockDelete(ms: (rows: number) => number, full = true): number[] {
     const seen: number[] = [];
@@ -942,15 +895,14 @@ describe('pacing', () => {
     vi.restoreAllMocks();
   }
 
-  /** Seed a capped buffer, then warm the size up to `batchRows` on it. */
   async function warmUpToMaxOn(name: string): Promise<void> {
     capped(name);
     await warmUpToMax();
   }
 
   beforeEach(() => {
-    // Drop dirty buffers left by earlier tests BEFORE seeding this one, so the
-    // deliberately tiny budgets below are spent on the buffer under test.
+    // Drop dirty buffers left by earlier tests before seeding, so the tiny
+    // budgets below are spent on the buffer under test.
     takeDirtyBuffers();
   });
 
@@ -964,9 +916,8 @@ describe('pacing', () => {
 
     await runRetentionTick(PACED);
 
-    // Nothing has been measured yet, so the first statement must NOT assume the
-    // maximum works — that assumption is what this file exists to stop making,
-    // and boot re-marks every buffer dirty so it would be re-paid every restart.
+    // Nothing is measured yet, so the first statement must not assume the
+    // maximum; boot re-marks every buffer dirty, so every restart would pay it.
     expect(seen[0]).toBe(PACED.minBatchRows);
     expect(seen.at(-1)!).toBeGreaterThan(seen[0]);
     expect(Math.max(...seen)).toBeLessThanOrEqual(PACED.batchRows);
@@ -1014,7 +965,7 @@ describe('pacing', () => {
     capped('pace-band-fast');
     const fast = mockBandWindow(0);
     await runRetentionTick({ ...PACED, maxBatchesPerTick: 6 });
-    expect(new Set(fast).size).toBe(1); // cheap, and deleted nothing: no growth
+    expect(new Set(fast).size).toBe(1); // cheap, but deleted nothing: no growth
   });
 
   it('never shrinks below minBatchRows', async () => {
@@ -1033,7 +984,7 @@ describe('pacing', () => {
 
     await runRetentionTick({ ...PACED, targetStatementMs: Infinity });
 
-    // Nothing can overrun Infinity, so it only ever grows — up to the ceiling.
+    // Nothing can overrun Infinity, so the size only grows, up to the ceiling.
     expect(seen.at(-1)).toBe(64);
     expect(Math.max(...seen)).toBe(64);
   });
@@ -1046,9 +997,8 @@ describe('pacing', () => {
     await runRetentionTick({ ...PACED, maxBatchesPerTick: 4 });
     vi.restoreAllMocks();
 
-    // A tickful of buffers that each end on ONE cheap short batch. Short means
-    // it deleted almost nothing, so it proves nothing about the size — if it
-    // grew it, boot (every buffer dirty, most over cap by a handful of rows)
+    // Each buffer ends on one cheap short batch, which proves nothing about the
+    // size. If it grew it, boot (every buffer dirty, most barely over cap)
     // would ratchet straight back to the maximum.
     const seen = mockDelete(() => 0, false);
     for (let i = 0; i < 6; i++) capped(`pace-short-${i}`, 30);
@@ -1062,9 +1012,8 @@ describe('pacing', () => {
     await warmUpToMaxOn('pace-slowshort-seed');
 
     // The terminal deleteNoiseBatch of a user's window matches nothing, so its
-    // LIMIT never trips and it scans the whole time range of an index that has
-    // no user_id — slow for reasons no batch size can change. Shrinking on it
-    // would walk the line-cap sweep down to the floor for free.
+    // LIMIT never trips and it scans the whole time range of an index without
+    // user_id: slow at any batch size. Shrinking on it would floor the size.
     const seen = mockDelete(() => 30, false);
     for (let i = 0; i < 6; i++) capped(`pace-slowshort-${i}`, 30);
     await runRetentionTick(PACED);
@@ -1083,22 +1032,21 @@ describe('pacing', () => {
     const shrunk = seen.at(-1)!;
     expect(shrunk).toBeLessThan(64);
 
-    // The mocked delete always reports a full batch, so the buffer is still
-    // dirty and the next tick re-probes it. That probe is instant and takes no
-    // row limit — it must teach the controller NOTHING.
+    // The mocked delete always reports a full batch, so the buffer stays dirty
+    // and the next tick re-probes it. The probe is instant and takes no row
+    // limit, so it must not move the size.
     seen.length = 0;
     await runRetentionTick({ ...PACED, maxBatchesPerTick: 4 });
 
     // Not `shrunk`: the controller halved again after that last statement.
-    // A probe that grew it would land ABOVE this, which is the regression.
+    // A probe that grew the size would land above this.
     expect(seen[0]).toBe(shrunk / 2);
   });
 
   it('does not enter closed-buffer GC on a tick the noise clock already exhausted', async () => {
-    // outOfBudget() is only consulted at the TOP of the per-user queue loop, so
+    // outOfBudget() is consulted only at the top of the per-user queue loop, so
     // a noiseStep that finishes its window while blowing maxTickMs would still
-    // be followed by gcStep — whose listing, guaranteed drain and row delete
-    // are exactly the synchronous work the backstop exists to stop.
+    // be followed by gcStep's synchronous listing, drain and row delete.
     const user = createUser('gc-after-noise');
     const net = createNetwork(user.id, {
       name: 'gc-after-noise',
@@ -1117,9 +1065,9 @@ describe('pacing', () => {
       self: false,
     });
     setUserSetting(user.id, 'data.retention.event_hours', 24);
-    setUserSetting(user.id, 'data.retention.closed_buffer_days', 7); // GC ON
+    setUserSetting(user.id, 'data.retention.closed_buffer_days', 7);
 
-    // One slow noise statement that returns SHORT: the window is finished (so
+    // One slow noise statement that returns short: the window is finished (so
     // noiseStep returns true) but the tick's time budget is gone.
     vi.spyOn(retentionDb, 'deleteNoiseBatch').mockImplementation(() => {
       const end = performance.now() + 60;
@@ -1143,9 +1091,8 @@ describe('pacing', () => {
     const b = seedBuffer('pace-livelock', 30);
     setUserSetting(b.userId, 'data.retention.lines', 10);
     // The probe is O(cap) and cannot be batched. If it can spend the whole tick
-    // budget by itself, a pre-test delete loop runs ZERO times, the buffer is
-    // re-marked dirty, and the next tick repeats it — pruning stops forever
-    // while still blocking the loop every busyDelayMs.
+    // budget, a pre-test delete loop runs zero times, the buffer is re-marked
+    // dirty, and every tick repeats that: pruning stops while the loop blocks.
     const realBoundary = retentionDb.retentionBoundaryId;
     vi.spyOn(retentionDb, 'retentionBoundaryId').mockImplementation((buf: number, cap: number) => {
       const end = performance.now() + 60;
@@ -1166,15 +1113,15 @@ describe('pacing', () => {
 
     expect(r.rowsDeleted).toBeGreaterThan(0);
     expect(rowIds(b.bufferId).length).toBeLessThan(30);
-    expect(r.backlog).toBe(true); // still more to do, but it MOVED
+    expect(r.backlog).toBe(true);
   });
 
   it('ends a tick on elapsed statement time even with batches to spare', async () => {
     capped('pace-tick', 30);
     const seen = mockDelete(() => 30);
 
-    // 500 batches available, but only ~90ms of statement time allowed: the
-    // statement COUNT cannot end this tick, so only the time budget can.
+    // 500 batches but only ~90ms of statement time: the statement count cannot
+    // end this tick, so only the time budget can.
     const result = await runRetentionTick({
       ...OPTS,
       batchRows: 4,
@@ -1184,7 +1131,7 @@ describe('pacing', () => {
       maxBatchesPerTick: 500,
     });
 
-    expect(seen.length).toBeLessThan(10); // ~3 x 30ms, nowhere near 500
+    expect(seen.length).toBeLessThan(10); // ~3 x 30ms
     expect(result.backlog).toBe(true);
   });
 });

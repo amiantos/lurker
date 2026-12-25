@@ -68,9 +68,6 @@ describe('resolveUploader', () => {
     expect(() => resolve.resolveUploader({ userId })).toThrow(resolve.UploaderUnavailableError);
   });
 
-  // The legacy `uploads.provider` dropdown (and the P0 bridge that read it) is
-  // gone: selection is `uploads.uploader_id`, an id, written by the picker in
-  // routes/uploaders.ts. The key is dead, so it must not steer anything.
   it('ignores the removed uploads.provider key entirely', () => {
     const x0 = cfg.createUploaderConfig({
       scope: 'instance',
@@ -84,7 +81,7 @@ describe('resolveUploader', () => {
       offeredToUsers: true,
     });
     setUserSetting(userId, 'uploads.uploader_id', catbox);
-    // A stale row left behind by an old archive import must not override the id.
+    // A stale row left behind by an old archive import.
     setUserSetting(userId, 'uploads.provider', 'x0');
     expect(resolve.resolveUploader({ userId }).configId).toBe(catbox);
     expect(x0).not.toBe(catbox);
@@ -122,7 +119,7 @@ describe('resolveUploader', () => {
       expect(ids).not.toContain(adminOnly);
       expect(ids).not.toContain(theirs);
 
-      // An admin additionally sees instance rows that aren't offered to users.
+      // An admin also sees instance rows not offered to users.
       expect(resolve.listAllowedUploaders(userId, true).map((r) => r.id)).toContain(adminOnly);
     });
 
@@ -153,14 +150,13 @@ describe('resolveUploader', () => {
     expect(() => resolve.resolveUploader({ userId, requestedId: hidden })).toThrow(
       resolve.UploaderUnavailableError,
     );
-    // ...but an admin may use a non-offered instance row.
     expect(resolve.resolveUploader({ userId, isAdmin: true, requestedId: hidden }).configId).toBe(
       hidden,
     );
   });
 
   it('surfaces policy metadata separately from driver config', () => {
-    // Simulate the hosted locked uploader: driver field + policy.* metadata.
+    // Simulates the hosted locked uploader: driver field + policy.* metadata.
     const id = cfg.createUploaderConfig({
       scope: 'instance',
       driver: 'hoarder',
@@ -168,8 +164,7 @@ describe('resolveUploader', () => {
       locked: true,
       values: { url: 'https://dropper.test' },
     });
-    // Bake the policy + secret the way the seed does (raw, bypassing the schema
-    // split which would drop the policy.* keys).
+    // Written raw, as the seed does: the schema split would drop the policy.* keys.
     db.prepare('UPDATE uploader_config SET config_json = ? WHERE id = ?').run(
       JSON.stringify({
         url: 'https://dropper.test',
@@ -202,7 +197,6 @@ describe('resolveUploader', () => {
       driver: 'hoarder', // url + api_key required
       isDefault: true,
       locked: true,
-      // no values → required fields empty
     });
     expect(() => resolve.resolveUploader({ userId })).toThrow(resolve.UploaderNotConfiguredError);
   });

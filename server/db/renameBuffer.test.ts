@@ -76,10 +76,8 @@ describe('plain rename', () => {
       merged: false,
     });
 
-    // The old name is gone, the new one resolves to the SAME id.
     expect(buffers.getBuffer(userId, networkId, 'oldnick')).toBeUndefined();
     expect(buffers.getBuffer(userId, networkId, 'newnick')?.id).toBe(before.id);
-    // Satellites were never name-keyed, so they simply follow.
     expect(listMessages(networkId, 'newnick').map((m) => m.text)).toEqual(['hello']);
     expect(bufferReads.getReadState(userId, networkId, 'newnick')).toBe(1_000_000);
     expect(drafts.listForUser(userId).find((d) => d.target === 'newnick')?.body).toBe('wip');
@@ -106,8 +104,6 @@ describe('plain rename', () => {
 
 describe('merge (a buffer already holds the new name): SOURCE survives', () => {
   it('keeps the live id, repoints history, merges pointers, unions visibility', () => {
-    // The absorbed side: an old CLOSED dm under the new nick, with history,
-    // a further clear marker, a pin, and a favorite.
     buffers.ensureOpen(userId, networkId, 'erin_away');
     const absorbedId = buffers.getBuffer(userId, networkId, 'erin_away')!.id;
     const oldMsg = seed('erin_away', 'ancient chat');
@@ -116,7 +112,6 @@ describe('merge (a buffer already holds the new name): SOURCE survives', () => {
     favorites.favoriteBuffer(userId, networkId, 'erin_away');
     buffers.close(userId, networkId, 'erin_away');
 
-    // The live side: the current conversation.
     buffers.ensureOpen(userId, networkId, 'erin');
     const liveId = buffers.getBuffer(userId, networkId, 'erin')!.id;
     const liveMsg = seed('erin', 'current chat');
@@ -132,28 +127,23 @@ describe('merge (a buffer already holds the new name): SOURCE survives', () => {
       to: 'erin_away',
     });
 
-    // One buffer remains, under the live conversation's id, OPEN (union).
     const survivor = buffers.getBuffer(userId, networkId, 'erin_away')!;
     expect(survivor.id).toBe(liveId);
     expect(survivor.state).toBe('open');
     expect(db.prepare(`SELECT 1 FROM buffers WHERE id = ?`).get(absorbedId)).toBeUndefined();
 
-    // Histories interleave (global id order) on the survivor.
     expect(listMessages(networkId, 'erin_away').map((m) => m.text)).toEqual([
       'ancient chat',
       'current chat',
     ]);
-    // Furthest read pointer wins (liveMsg > oldMsg).
+    // The furthest read pointer wins.
     expect(bufferReads.getReadState(userId, networkId, 'erin_away')).toBe(liveMsg);
-    // The absorbed pin transferred to the survivor and positions are dense.
     expect(pinned.listPinnedForUserNetwork(userId, networkId)).toContain('erin_away');
-    // Same for the absorbed favorite: it rides to the survivor's id.
     expect(favorites.listFavoritesForUser(userId)).toContainEqual({
       networkId,
       target: 'erin_away',
       bufferId: liveId,
     });
-    // The survivor's draft wins.
     expect(drafts.getDraftForBuffer(userId, liveId)?.body).toBe('live draft');
     expect(result.draftChanged).toBe(false);
   });
@@ -171,8 +161,7 @@ describe('merge (a buffer already holds the new name): SOURCE survives', () => {
   });
 });
 
-// Custom categories (#1531): a merge adopts each placement on its own, and a
-// buffer still ends with one home.
+// Custom categories (#1531): a merge adopts each placement on its own.
 describe('merge keeps one home per buffer', () => {
   let categories: typeof import('./categories.js');
   beforeAll(async () => {
@@ -224,8 +213,7 @@ describe('mergeBuffers: a merge the user asked for (#1007)', () => {
   const idOf = (target: string, net = networkId) => buffers.getBuffer(userId, net, target)!.id;
 
   it('folds one DM into another: the destination keeps its id and name', () => {
-    // Two rows for one person: the nick they left under, and the one they
-    // came back with.
+    // Two rows for one person: the nick they left under and the one they came back with.
     buffers.ensureOpen(userId, networkId, 'lou_');
     const oldMsg = seed('lou_', 'said as lou_');
     bufferReads.setReadState(userId, networkId, 'lou_', oldMsg);
@@ -256,8 +244,6 @@ describe('mergeBuffers: a merge the user asked for (#1007)', () => {
       'said as lou_',
       'said as lou',
     ]);
-    // The source's read pointer does not pull the destination's back, and
-    // its pin and draft come along.
     expect(bufferReads.getReadState(userId, networkId, 'lou')).toBe(oldMsg);
     expect(newMsg).toBeGreaterThan(oldMsg);
     expect(pinned.listPinnedForUserNetwork(userId, networkId)).toContain('lou');
@@ -319,15 +305,15 @@ describe('mergeBuffers: a merge the user asked for (#1007)', () => {
     const fromId = idOf('jo_');
     const result = mergeBuffers(userId, fromId, idOf('jo'), 2);
     expect(result).toMatchObject({ mergedFromBufferId: fromId });
-    // The row stays behind, draining, out of every lookup by name or id.
+    // The source row stays while it drains, hidden from lookups by name or id.
     expect(buffers.getBuffer(userId, networkId, 'jo_')).toBeUndefined();
     expect(
       (db.prepare(`SELECT merged_into FROM buffers WHERE id = ?`).get(fromId) as any).merged_into,
     ).toBe(idOf('jo'));
-    // Not a buffer to merge again while it drains.
+    // A draining row cannot be merged again.
     expect(mergeBuffers(userId, fromId, idOf('jo'))).toEqual({ refused: 'not_found' });
-    // What is still draining shows under the name that stays: it is where a
-    // REDACT or a reaction on one of those lines is sent.
+    // A draining row carries the name that stays: a REDACT or a reaction on one
+    // of its lines is sent there.
     expect((db.prepare(`SELECT target FROM buffers WHERE id = ?`).get(fromId) as any).target).toBe(
       'jo',
     );
@@ -428,10 +414,10 @@ describe('mergeBuffers: a merge the user asked for (#1007)', () => {
       refused: 'different_network',
     });
     expect(mergeBuffers(userId, idOf('#kim'), kim)).toEqual({ refused: 'kind' });
-    // The server buffer is no conversation, though it is a buffer of the network.
+    // The server buffer is not a conversation.
     expect(mergeBuffers(userId, server, idOf('kim_'))).toEqual({ refused: 'kind' });
     expect(mergeBuffers(userId, idOf('kim_'), server)).toEqual({ refused: 'kind' });
-    // Nothing above changed anything.
+    // A refusal changes nothing.
     expect(idOf('kim')).toBe(kim);
     expect(buffers.getBuffer(stranger, strangerNet, 'kim')!.id).toBe(theirs);
     expect(buffers.getBuffer(userId, networkId, 'kim_')).toBeDefined();

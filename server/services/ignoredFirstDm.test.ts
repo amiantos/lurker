@@ -1,12 +1,11 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// An ignored nick's first DM must not open a DM. Driven through a real
-// IrcConnection, unmocked, so the insert-time ignore stamp (decideStamp) is part
-// of what's tested: the row it mints is closed, and wsHub's closed-row gate then
-// drops the line (that half is in wsHub.push.test.ts).
+// Driven through a real IrcConnection, unmocked, so the insert-time ignore stamp
+// (decideStamp) is under test. wsHub's closed-row gate then drops the line; that
+// half is in wsHub.push.test.ts.
 
-// MUST be first — redirect DATABASE_PATH before the static imports below open
+// Must be first: redirects DATABASE_PATH before the static imports below open
 // the real data/lurker.db.
 import '../test-utils/isolateDb.js';
 import { beforeAll, describe, expect, it } from 'vitest';

@@ -7,14 +7,10 @@ import os from 'os';
 import path from 'path';
 import Database from 'better-sqlite3';
 
-// Integration test for the schemaVersion-30 block: font size, weight and
-// smoothing left themes. A saved theme could be the only place a user's font
-// size lived, so the active theme's values move to the user's own settings
-// before the keys are taken out of every theme.
-//
-// The fixture is the real schema with schema_version wound back to 29 (see
-// inviteRevivalMigration.test.ts for why a hand-written old DB doesn't work).
-// No table changes shape here.
+// A saved theme could be the only place a user's font size lived, so the active
+// theme's values move to the user's settings before the keys leave every theme.
+// The fixture is the real schema with schema_version wound back to 29; a
+// hand-written old DB does not work (see inviteRevivalMigration.test.ts).
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lurker-test-unthemefont-'));
 const dbPath = path.join(tmpDir, 'test.db');
@@ -45,20 +41,20 @@ beforeAll(async () => {
   );
   for (let id = 1; id <= 9; id++) user.run(id, `user${id}`);
 
-  // 1: on their own theme, nothing of their own set. Everything carries over.
+  // 1: on their own theme, nothing of their own set.
   theme.run(11, 1, 'Big', JSON.stringify(BIG));
   setting.run(1, 'look.theme.active', JSON.stringify('11'));
 
-  // 2: on their own theme, with a size of their own. Theirs stays.
+  // 2: on their own theme, with a size of their own.
   theme.run(21, 2, 'Big', JSON.stringify(BIG));
   setting.run(2, 'look.theme.active', JSON.stringify('21'));
   setting.run(2, 'look.font.size', JSON.stringify(12));
 
-  // 3: owns a theme but is on a built-in. Nothing to carry.
+  // 3: owns a theme but is on a built-in.
   theme.run(31, 3, 'Big', JSON.stringify(BIG));
   setting.run(3, 'look.theme.active', JSON.stringify('light'));
 
-  // 4: follows the system, with a different size in each theme. Dark wins.
+  // 4: follows the system, with a different size in each theme.
   theme.run(41, 4, 'Day', JSON.stringify({ 'look.color.bg': '#ffffff', 'look.font.size': 20 }));
   theme.run(42, 4, 'Night', JSON.stringify({ 'look.color.bg': '#000000', 'look.font.size': 15 }));
   setting.run(4, 'look.theme.mode', JSON.stringify('system'));
@@ -67,7 +63,7 @@ beforeAll(async () => {
   // In single mode this pointer would win; in system mode it is not looked at.
   setting.run(4, 'look.theme.active', JSON.stringify('41'));
 
-  // 5: the theme only restates the defaults. No row is made for a default.
+  // 5: the theme only restates the defaults.
   theme.run(
     51,
     5,
@@ -76,7 +72,7 @@ beforeAll(async () => {
   );
   setting.run(5, 'look.theme.active', JSON.stringify('51'));
 
-  // 6: values the settings would refuse are not carried.
+  // 6: values the settings would refuse.
   theme.run(
     61,
     6,
@@ -91,7 +87,7 @@ beforeAll(async () => {
   );
   setting.run(6, 'look.theme.active', JSON.stringify('61'));
 
-  // 7: points at somebody else's theme (never valid, never resolved).
+  // 7: points at somebody else's theme.
   setting.run(7, 'look.theme.active', JSON.stringify('11'));
   theme.run(71, 7, 'Mine', JSON.stringify({ 'look.color.bg': '#101010' }));
 
@@ -99,9 +95,8 @@ beforeAll(async () => {
   theme.run(81, 8, 'Broken', '{not json');
   setting.run(8, 'look.theme.active', JSON.stringify('81'));
 
-  // 10: already has a size row, but one that cannot be read. The settings
-  // reader skips such a row, so the theme was what supplied the size: the
-  // migration must not fail on the row, and must not lose the size to it.
+  // 10: has a size row that cannot be read. The settings reader skips such a
+  // row, so the theme was what supplied the size.
   user.run(10, 'user10');
   theme.run(101, 10, 'Big', JSON.stringify(BIG));
   setting.run(10, 'look.theme.active', JSON.stringify('101'));

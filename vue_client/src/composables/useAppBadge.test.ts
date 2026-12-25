@@ -7,8 +7,7 @@ let setAppBadge: Mock<(count?: number) => Promise<void>>;
 let clearAppBadge: Mock<() => Promise<void>>;
 
 beforeEach(() => {
-  // Reset the module registry so each test gets a fresh useAppBadge with a fresh
-  // module-level effect scope — no cross-test ordering dependency.
+  // useAppBadge holds a module-level effect scope, so each test needs a fresh module.
   vi.resetModules();
   setAppBadge = vi.fn<(count?: number) => Promise<void>>(() => Promise.resolve());
   clearAppBadge = vi.fn<() => Promise<void>>(() => Promise.resolve());
@@ -16,10 +15,8 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals());
 
-// A minimal EventTarget stand-in — the suite runs in a node environment (no DOM),
-// so we stub document/window like navigator. It records listeners and lets a test
-// fire an event, without pulling in a DOM impl. A fresh one per load() means a
-// listener registered in one test can never fire in another.
+// The suite runs in node, with no DOM. A fresh target per load() keeps one
+// test's listeners from firing in another.
 function makeEventTarget() {
   const listeners = new Map<string, Set<() => void>>();
   return {
@@ -37,11 +34,9 @@ function makeEventTarget() {
   };
 }
 
-// Load a fresh useAppBadge wired to a ref we control. `vue` is imported AFTER the
-// module reset and the ref is created from that same fresh instance, so the
-// composable's `watch` (which imports the same post-reset `vue`) tracks it — a
-// statically-imported ref would belong to a different reactivity instance and
-// never trigger the watcher. `supported:false` models a browser without the API.
+// `vue` is imported after the module reset so the ref and the composable's
+// `watch` share one reactivity instance; a statically imported ref would never
+// trigger the watcher. `supported: false` is a browser without the Badging API.
 async function load(supported = true) {
   const { ref, nextTick } = await import('vue');
   const total = ref(0);
@@ -65,7 +60,7 @@ describe('useAppBadge', () => {
   it('wires a watcher that sets the badge to the highlight total and clears at zero', async () => {
     const { startAppBadge, total, nextTick } = await load();
     startAppBadge();
-    // immediate:true fires at the current total (0) → clear, not set.
+    // immediate: true fires at the current total, 0, which clears.
     expect(clearAppBadge).toHaveBeenCalledTimes(1);
     expect(setAppBadge).not.toHaveBeenCalled();
 
@@ -83,10 +78,9 @@ describe('useAppBadge', () => {
     startAppBadge();
     startAppBadge();
     startAppBadge();
-    setAppBadge.mockClear(); // ignore the immediate fire from wiring
+    setAppBadge.mockClear(); // drops the immediate fire
     total.value = 7;
     await nextTick();
-    // Exactly one watcher → exactly one setAppBadge for the single change.
     expect(setAppBadge).toHaveBeenCalledTimes(1);
     expect(setAppBadge).toHaveBeenLastCalledWith(7);
   });
@@ -99,11 +93,9 @@ describe('useAppBadge', () => {
   });
 
   it('re-clears the badge on return to visibility even when the total did not change (#463)', async () => {
-    // The bug: the service worker sets the badge from a push while hidden, then
-    // the app returns to the foreground with total still 0. The change-only
-    // watcher never re-fires, so the stale SW-set count lingers. The visibility
-    // reconcile must re-assert the store total (0 → clear) regardless of change.
-    const { startAppBadge, nextTick, doc } = await load(); // total defaults to 0
+    // The service worker sets the badge from a push while hidden. Back in the
+    // foreground the total is still 0, so the change-only watcher never fires.
+    const { startAppBadge, nextTick, doc } = await load();
     startAppBadge();
     await nextTick();
     clearAppBadge.mockClear();
@@ -128,9 +120,8 @@ describe('useAppBadge', () => {
   });
 
   it('re-asserts the total on window focus (desktop PWA that never went hidden)', async () => {
-    // A desktop window can regain the foreground via `focus` without ever having
-    // been document.hidden (e.g. across OS sleep with the socket dropped), so
-    // visibilitychange alone would miss it — the platform in the #463 report.
+    // A desktop window can regain the foreground without ever having been
+    // document.hidden, e.g. across OS sleep, so visibilitychange misses it (#463).
     const { startAppBadge, total, nextTick, win } = await load();
     total.value = 3;
     startAppBadge();
@@ -149,12 +140,11 @@ describe('useAppBadge', () => {
     await nextTick();
     setAppBadge.mockClear();
 
-    // Visible → the reconcile listener fires (proves it's actually wired).
+    // Proves the listener is wired, so the hidden case below is not vacuous.
     doc.fire('visibilitychange');
     expect(setAppBadge).toHaveBeenCalledTimes(1);
     expect(setAppBadge).toHaveBeenLastCalledWith(4);
 
-    // Hidden → the same event must NOT reconcile.
     setAppBadge.mockClear();
     doc.hidden = true;
     doc.fire('visibilitychange');

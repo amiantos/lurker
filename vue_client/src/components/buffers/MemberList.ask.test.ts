@@ -2,9 +2,8 @@
 // SPDX-License-Identifier: MPL-2.0
 // @vitest-environment happy-dom
 
-// The nicklist's fallback ask for a member list (lurker#1292): only for a buffer
-// that is hydrated AND idle. While `history latest` is in flight the reply
-// brings the list, and asking as well would send a big room's list twice.
+// The fallback ask (lurker#1292) waits for `history latest`: its reply brings
+// the list, and asking as well would send a big room's list twice.
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { nextTick } from 'vue';
@@ -38,8 +37,7 @@ describe('MemberList — asking for the list', () => {
     expect(socketSend).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'names' }));
     expect(wrapper.text()).toContain('Loading members…');
 
-    // The reply landed without a list (some path that did not carry one); the
-    // buffer is hydrated and idle now.
+    // The history reply landed without a list.
     buf.loadingHistory = false;
     buf.hasMoreOlder = false;
     await nextTick();

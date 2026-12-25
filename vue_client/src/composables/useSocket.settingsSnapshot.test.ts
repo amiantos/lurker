@@ -3,9 +3,8 @@
 
 // @vitest-environment happy-dom
 
-// #1464: a `settings` frame sent while this device was disconnected never
-// arrived, so the connect snapshot restates the stored overrides. These drive
-// real frames through the socket's message listener.
+// A `settings` frame sent while this device was disconnected never arrives,
+// so the connect snapshot restates the stored overrides (#1464).
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { defineComponent, nextTick } from 'vue';
@@ -123,9 +122,8 @@ describe('settings on the connect snapshot', () => {
     expect(settings.values).toEqual({ [KEY]: true });
   });
 
-  // A theme saved and applied elsewhere while this device was away: the
-  // pointer and the theme it names arrive together, so nothing renders against
-  // a theme still in flight.
+  // A theme applied elsewhere while this device was away: the pointer and the
+  // theme it names arrive together, so nothing renders against a missing theme.
   it('takes the saved themes from the snapshot, ahead of the pointer at one', async () => {
     const settings = useSettingsStore();
     settings.loaded = true;

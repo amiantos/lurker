@@ -1,9 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The FiSH verb (#1607): `/setkey`, `/delkey`, `/showkey` and `/keyx` over the
-// socket, the names with a key in the snapshot, and the frame that follows a
-// change to them.
+// The FiSH verb over the socket (#1607).
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import http from 'http';
@@ -117,7 +115,6 @@ describe('the FiSH verb', () => {
       });
       expect(status(a.heard)[0]).toMatchObject({ target: '#typed', level: 'info' });
       expect(String(status(a.heard)[0]!.text)).toContain('ECB');
-      // The key itself is in no frame, and nothing reaches another account.
       expect(JSON.stringify([...a.heard, ...a2.heard])).not.toContain('s3kr1t');
       expect(b.heard).toEqual([]);
     } finally {
@@ -230,8 +227,7 @@ describe('the FiSH verb', () => {
   });
 });
 
-// RPE2E was removed in 2.9.0. A client that still has it is answered, on its
-// own socket, and nothing is sent to the network.
+// A client that still sends an RPE2E verb is answered on its own socket; nothing goes to the network.
 describe('the removed /e2e verbs', () => {
   it('e2e is answered with a status line, on the asking socket only', async () => {
     const a = await attach(alice);
@@ -244,7 +240,7 @@ describe('the removed /e2e verbs', () => {
 
       // With no network named there is nowhere to say it.
       a.ws.send(JSON.stringify({ type: 'e2e', target: '#typed', args: 'on' }));
-      // Typed in the web client, which no longer has the command: a raw line.
+      // The web client sends a command it does not know as a raw line.
       a.ws.send(JSON.stringify({ type: 'raw', networkId, line: 'e2e on', issuingTarget: '#raw' }));
       await until(() => status(a.heard).length === 2);
       expect(status(a.heard)[1]).toMatchObject({ target: '#raw' });
@@ -271,8 +267,7 @@ describe('the removed /e2e verbs', () => {
   });
 });
 
-// Reply threads were removed in 2.9.0 too. A tab left open across the upgrade
-// still asks; it is answered empty, in the shapes it knows.
+// A tab left open across the upgrade still sends these; a query is answered empty in its old shape.
 describe('the removed thread verbs', () => {
   it('thread and threads are answered empty, and thread-read with nothing', async () => {
     const a = await attach(alice);

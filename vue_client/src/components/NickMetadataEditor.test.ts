@@ -75,7 +75,6 @@ describe('NickMetadataEditor (#1449)', () => {
     open({ displayName: 'Bobby' });
     await add('Display name');
     const input = wrapper!.find('.editor input');
-    // Starts from theirs: usually you are fixing it, not replacing it.
     expect((input.element as HTMLInputElement).value).toBe('Bobby');
     await input.setValue('  Robert ');
     await wrapper!.find('.editor').trigger('submit');
@@ -110,7 +109,7 @@ describe('NickMetadataEditor (#1449)', () => {
     await input.setValue('Berlin');
     expect(button('Save').attributes('disabled')).toBeDefined();
     expect(wrapper!.find('.editor small').text()).toMatch(/Not a time zone/);
-    // An offset reads as a zone to Intl; the server refuses it, so Save does too.
+    // Intl accepts an offset as a zone; the server refuses it, so Save does too.
     await input.setValue('+01:00');
     expect(button('Save').attributes('disabled')).toBeDefined();
     await input.setValue('Europe/Berlin');
@@ -127,7 +126,6 @@ describe('NickMetadataEditor (#1449)', () => {
     ]);
   });
 
-  // The note is a row of the same list, and both adds are one bar of buttons.
   it('offers both adds as outlined buttons, each only while there is something to add', async () => {
     open();
     const adds = () => wrapper!.findAll('.adds button').map((b) => b.text());
@@ -141,7 +139,7 @@ describe('NickMetadataEditor (#1449)', () => {
     expect(adds()).toEqual(['Add metadata']);
     const note = wrapper!.find('dd[data-key="note"]');
     expect(note.find('.note-body').text()).toBe('lives in Berlin');
-    // Edit only: the note's own editor deletes it, a long note isn't one click from gone.
+    // Edit only: a note is deleted from its own editor.
     expect(note.findAll('button').map((b) => b.text())).toEqual(['Edit']);
 
     useNickMetadataStore().applyUpdate(1, 'bob', {
@@ -161,7 +159,6 @@ describe('NickMetadataEditor (#1449)', () => {
     expect(wrapper!.find('dd[data-key="color"]').exists()).toBe(false);
   });
 
-  // What Reset would bring back is said beside what stands in front of it.
   it('shows theirs beside yours where they set something else', async () => {
     open({ displayName: 'Bobby', color: '#00ff00', tz: 'Europe/Berlin' });
     useNickMetadataStore().applyUpdate(1, 'bob', {
@@ -208,7 +205,7 @@ describe('NickMetadataEditor (#1449)', () => {
     expect(sent()).toEqual([
       { type: 'set-nick-metadata', networkId: 1, nick: 'bob', key: 'color', reset: true },
     ]);
-    // Nothing is left to add (no avatar to hide), so it isn't offered.
+    // No avatar to hide, so nothing is left to add.
     expect(wrapper!.find('[data-add="metadata"]').exists()).toBe(false);
   });
 });

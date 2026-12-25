@@ -1,13 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Revoking an OAuth app (#891) has to reach the sockets its token already opened:
-// a socket authenticates at the upgrade and is never checked again, so deleting
-// the token alone would leave a revoked app streaming. Real sockets against a real
-// hub, like wsHub.revoke.test.ts, because that is the only way to observe it.
-//
-// Tokens are minted straight from storage here. The HTTP flow that produces them
-// is covered in routes/oauth.test.ts; this file is about what revoking does.
+// Revoking an OAuth app (#891) must close the sockets its token already opened:
+// a socket authenticates only at the upgrade.
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import http from 'http';
@@ -34,8 +29,7 @@ beforeAll(async () => {
   const { oauthRouter } = await import('../../routes/oauth.js');
   const authRouter = (await import('../../routes/auth.js')).default;
 
-  // The routes ride the SAME http server as the hub, so a revoke over HTTP and the
-  // socket it has to close are genuinely the same process.
+  // The routes share the hub's http server, so an HTTP revoke reaches the hub's sockets.
   server = http.createServer(createTestApp({ '/api/oauth': oauthRouter, '/api/auth': authRouter }));
   wsHub.attachWsHub(server, TEST_SESSION_SECRET);
   server.listen(0);
@@ -57,8 +51,7 @@ function appToken(userId: number, name = 'Socket app') {
   return { app, token: oauth.createToken(app.id, userId) };
 }
 
-// Open a socket and resolve once it has received its first frame, so the server
-// has definitely registered it before anything tries to close it.
+// Resolves on the first frame, so the server has registered the socket before anything closes it.
 function connect(bearer: string): Promise<WebSocket> {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(url, { headers: { Authorization: `Bearer ${bearer}` } });

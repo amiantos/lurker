@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The pure half of IRCv3 metadata (#607): what the cap says, how the three
-// line shapes parse, and what a value has to be to reach state.
+// The pure half of IRCv3 metadata (#607).
 
 import { describe, it, expect } from 'vitest';
 import {
@@ -72,7 +71,7 @@ describe('the three line shapes', () => {
       key: 'display-name',
       value: null,
     });
-    // A WHOIS line is current too.
+    // 760 is the WHOIS line.
     expect(parseMetadataLine('760', ['me', 'bob', 'pronouns', '*', 'they/them'])).toEqual({
       target: 'bob',
       key: 'pronouns',
@@ -152,7 +151,7 @@ describe('what a client is sent', () => {
     expect(tz('America/Los_Angeles')).toBe('America/Los_Angeles');
     expect(tz('UTC')).toBe('UTC');
     // Never the runtime's canonical zone: ICU answers a renamed zone with its
-    // OLD name, and an alias with another place.
+    // old name, and an alias with another place.
     expect(tz('Europe/Kyiv')).toBe('Europe/Kyiv');
     expect(tz('Asia/Kolkata')).toBe('Asia/Kolkata');
     expect(tz('EST')).toBe('EST');
@@ -235,7 +234,6 @@ describe('our own metadata on its way out (#1189)', () => {
     expect(ownMetadataToSave('constructor', 'x'.repeat(512))).toBe('x'.repeat(512));
     // A key Lurker doesn't show is kept, bounded like a status.
     expect(ownMetadataToSave('city', 'Berlin')).toBe('Berlin');
-    // As typed, whatever a client of ours would make of it.
     expect(ownMetadataToSave('color', '#FF0000')).toBe('#FF0000');
     expect(ownMetadataToSave('color', 'red')).toBe('red');
     expect(ownMetadataToSave('status', '')).toBeNull();

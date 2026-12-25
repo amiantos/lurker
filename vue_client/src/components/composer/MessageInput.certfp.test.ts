@@ -3,15 +3,9 @@
 
 // @vitest-environment happy-dom
 
-// `/network cert` through the real composer (#459).
-//
-// This file exists for the failure it catches, which is silence. The command
-// runs inside a try/catch that reports what the server said — but a promise
-// RETURNED out of a try block settles after the block has exited, so a `return`
-// without `await` skips that catch entirely, and the only call site is
-// `void runNetwork(...)`. A rejected request then produced no output at all:
-// the user typed a command, the server refused it, and the buffer stayed empty.
-// Only driving the command end to end can see that.
+// `/network cert` through the real composer (#459). Catches a `return` without
+// `await` in the command's try/catch: the rejection skips the catch and, the
+// call site being `void runNetwork(...)`, a refused request prints nothing.
 
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';

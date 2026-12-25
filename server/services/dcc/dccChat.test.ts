@@ -5,7 +5,6 @@ import { describe, it, expect } from 'vitest';
 import net from 'net';
 import { DccChat } from './dccChat.js';
 
-// A connected socket pair over loopback.
 function socketPair(): Promise<{ a: net.Socket; b: net.Socket; server: net.Server }> {
   return new Promise((resolve) => {
     const server = net.createServer((a) => {
@@ -21,9 +20,7 @@ function socketPair(): Promise<{ a: net.Socket; b: net.Socket; server: net.Serve
   });
 }
 
-// Resolve once `lines` has reached `n` entries. A fixed sleep here is the
-// classic Mac-passes / Linux-fails flake: it encodes a guess about scheduling
-// rather than the condition the assertion actually depends on.
+// Polls for the condition: a fixed sleep passes on macOS and flakes on Linux.
 function untilLines(lines: string[], n: number, timeoutMs = 2000): Promise<void> {
   return new Promise((resolve, reject) => {
     const deadline = Date.now() + timeoutMs;
@@ -45,14 +42,13 @@ describe('DccChat', () => {
     const chat = new DccChat({ socket: a, onLine: (t) => linesA.push(t) });
     chat.start();
 
-    // b (the peer) sends two lines in one packet, split across a boundary.
+    // The first line is split across two writes.
     b.write('hello ');
     b.write('world\r\nsecond line\r\n');
 
     await untilLines(linesA, 2);
     expect(linesA).toEqual(['hello world', 'second line']);
 
-    // a sends back; b receives with CRLF framing.
     const gotB = new Promise<string>((r) => b.once('data', (d) => r(d.toString())));
     expect(chat.send('reply here')).toBe('reply here');
     expect(await gotB).toBe('reply here\r\n');
@@ -89,7 +85,7 @@ describe('DccChat', () => {
   });
 
   // irssi force-splits an over-long unterminated line rather than dropping the
-  // session or silently truncating; the heap stays bounded either way.
+  // session or truncating.
   it('force-splits a peer that streams past the cap with no newline', async () => {
     const { a, b } = await socketPair();
     const lines: string[] = [];
@@ -103,14 +99,13 @@ describe('DccChat', () => {
     });
     chat.start();
 
-    // 80 KB with no newline, against a 64 KB cap: one forced split, and the
-    // 16 KB remainder stays buffered until a terminator (or close) arrives.
+    // 80 KB against a 64 KB cap: one forced split, and the 16 KB remainder
+    // stays buffered until a terminator arrives.
     b.write('x'.repeat(80 * 1024));
     await untilLines(lines, 1);
     expect(lines[0]).toHaveLength(64 * 1024);
     expect(errored).toBeNull();
 
-    // The session is still usable — a terminator flushes the remainder.
     b.write('\n');
     await untilLines(lines, 2);
     expect(lines[1]).toHaveLength(16 * 1024);
@@ -176,7 +171,7 @@ describe('DccChat', () => {
     chat.close();
   });
 
-  // irssi splits at 65536 BYTES, so a non-ASCII /me capped in UTF-16 units still
+  // irssi splits at 65536 bytes, so a non-ASCII /me capped in UTF-16 units still
   // overran it and lost its \x01.
   it('caps an outgoing line in bytes, not UTF-16 units', async () => {
     const { a, b } = await socketPair();

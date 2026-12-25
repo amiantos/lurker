@@ -14,10 +14,6 @@ import type { User } from '../db/users.js';
 
 const ctx = setupTestDb('routes-networks');
 
-// Stand-in ircManager so route handlers can call into it without opening real
-// IRC sockets. Methods record their calls so individual tests can assert on
-// them; joinChannel/partChannel default to "connected" (true) but tests can
-// flip them to false to exercise the 409 path.
 const fakeManager = {
   calls: Array<unknown[]>(),
   reset() {
@@ -27,10 +23,8 @@ const fakeManager = {
   },
   startNetwork(userId: number, networkId: number) {
     this.calls.push(['startNetwork', userId, networkId]);
-    // What the row looked like AT DIAL TIME. A certificate is presented during
-    // the TLS handshake, so one written after this point misses the connect it
-    // was created for — and that is the connect the user has to run
-    // `CERT ADD` from. (#459)
+    // The row's certificate at dial time: it is presented in the TLS handshake,
+    // so one written later misses the connect it was created for (#459).
     this.certAtDial = certOnRow(networkId);
   },
   stopNetwork(userId: number, networkId: number, reason: string) {
@@ -45,15 +39,13 @@ const fakeManager = {
   disposeNetwork(userId: number, networkId: number, reason: string) {
     this.calls.push(['disposeNetwork', userId, networkId, reason]);
   },
-  // Records whether the row still existed: a DCC chat socket that outlived a
-  // Disconnect has to be ended BEFORE the row goes, or the peer's next line
-  // publishes into a network that no longer exists.
+  // Records whether the row still existed: DCC chats must end before the row
+  // goes, or the peer's next line publishes into a missing network.
   endDccChats(userId: number, networkId: number, reason: string) {
     this.calls.push(['endDccChats', userId, networkId, reason, rowExists(networkId)]);
   },
-  // Records whether the row was there when the change was announced: a bouncer
-  // client is told about a new or edited network from its row, and a deleted
-  // one by its absence.
+  // Records whether the row existed when the change was announced: a bouncer
+  // client reads a deleted network from the row's absence.
   networkChanged(userId: number, networkId: number) {
     this.calls.push(['networkChanged', userId, networkId, rowExists(networkId)]);
   },
@@ -84,8 +76,7 @@ const fakeManager = {
 
 vi.mock('../services/irc/ircManager.js', () => ({ default: fakeManager }));
 
-// Read straight from the row: the point is what was STORED by the time the dial
-// went out, not what an API response said afterwards.
+// Reads the stored row, not an API response.
 function certOnRow(networkId: number): string | null {
   const row = dbRef?.prepare('SELECT client_cert FROM networks WHERE id = ?').get(networkId) as
     | { client_cert: string | null }
@@ -158,9 +149,8 @@ describe('POST /api/networks', () => {
     expect(res.status).toBe(400);
   });
 
-  // Creating a network is the explicit "Save & connect" action, so it connects
-  // now whether or not autoconnect is set. autoconnect only governs automatic
-  // connection at cold-start / un-pause resume, not this initial setup.
+  // Creating a network is the "Save & connect" action; autoconnect only
+  // governs cold start and un-pause resume.
   it('starts the connection on create when autoconnect is true', async () => {
     const res = await makeNet(aliceAgent, { autoconnect: true, name: 'autoconn' });
     expect(res.status).toBe(201);
@@ -183,9 +173,8 @@ describe('POST /api/networks', () => {
     expect(fakeManager.calls.some(([m]) => m === 'startNetwork')).toBe(true);
   });
 
-  // The body goes to createNetwork unvalidated, and a client that sends a
-  // number is taken at its word: 0 is off (it read as on until #894 found
-  // it), and a null is "unset", which is the default — on.
+  // The body reaches createNetwork unvalidated (#894). A null is unset, and
+  // the default is on.
   it('stores a numeric 0 as off and a null as the default', async () => {
     const off = await makeNet(aliceAgent, { autoconnect: 0, name: 'num-off' });
     expect(off.status).toBe(201);
@@ -195,9 +184,7 @@ describe('POST /api/networks', () => {
     expect(unset.body.network.autoconnect).toBe(true);
   });
 
-  // The same null on an update means "unchanged", for all three flags: the
-  // old coercion read it as false, which for `tls` turned "leave it" into
-  // "drop the encryption".
+  // Coercing a null to false would turn `tls` off.
   it('a null flag on PATCH leaves that flag alone', async () => {
     const net = await makeNet(aliceAgent, { autoconnect: false, tls: true, name: 'null-patch' });
     expect(net.status).toBe(201);
@@ -215,8 +202,7 @@ describe('POST /api/networks', () => {
     expect(off.body.network.autoconnect).toBe(false);
   });
 
-  // Flood protection (#1193): on unless asked off, a boolean in the payload,
-  // and a null on PATCH leaves it alone like the other flags.
+  // Flood protection (#1193).
   it('flood_protection is on by default, off when asked, and a PATCH flips it', async () => {
     const dflt = await makeNet(aliceAgent, { name: 'flood-default' });
     expect(dflt.status).toBe(201);
@@ -242,10 +228,8 @@ describe('POST /api/networks', () => {
     try {
       const res = await makeNet(aliceAgent, { name: 'doomed-create' });
       expect(res.status).toBe(500);
-      // A failed creation must not leave a dangling connection attempt behind.
       expect(fakeManager.calls.some(([m]) => m === 'startNetwork')).toBe(false);
     } finally {
-      // Restore in finally so a thrown assertion can't leak the spy into later tests.
       spy.mockRestore();
     }
   });
@@ -257,9 +241,8 @@ describe('POST /api/networks', () => {
     ).toBeTruthy();
   });
 
-  // default_channel is a channel *list* (IRC's own "JOIN #a,#b" syntax), which is
-  // how the first-run flow (#300) joins several at once. Before this, a
-  // comma-separated value produced a single channel literally named "#a,#b".
+  // default_channel is a channel list in IRC's "JOIN #a,#b" syntax; the
+  // first-run flow (#300) joins several at once.
   it('splits a comma-separated default_channel into one channel each', async () => {
     const created = await makeNet(aliceAgent, {
       name: 'multi-default',
@@ -277,15 +260,13 @@ describe('POST /api/networks', () => {
       default_channel: ' #lurker ,, #Dev  #lurker,#LURKER ',
     });
     const names = created.body.network.channels.map((c: { name: string }) => c.name).toSorted();
-    // Whitespace separates too (it's what people type), empties are dropped, and
-    // a channel repeated in another casing is the same channel — the first
-    // spelling seen is the one stored. Sorted because listChannels() picks the
-    // row order, which isn't what this test is about.
+    // The first spelling seen is the one stored. Sorted because listChannels()
+    // picks the row order.
     expect(names).toStrictEqual(['#Dev', '#lurker']);
   });
 
-  // The native apps' network forms send the Channels field as typed; Join Channel
-  // adds the # there, so people expect it here too (client sweep L17).
+  // The native apps send the Channels field as typed, and Join Channel adds
+  // the # there.
   it('gives bare names in default_channel a #', async () => {
     const created = await makeNet(aliceAgent, {
       name: 'bare-default',
@@ -295,8 +276,8 @@ describe('POST /api/networks', () => {
     expect(names).toStrictEqual(['#linux', '#lurker']);
   });
 
-  // IRC's own syntax puts a channel's key after it, so a bare word beside a channel may be
-  // a secret: prefixed, it would autojoin a public channel named after the key.
+  // In IRC syntax a channel's key follows it, so a bare word beside a channel
+  // may be a key: prefixed, it would autojoin a public channel named after it.
   it('takes default_channel as typed once any name has a prefix', async () => {
     const created = await makeNet(aliceAgent, {
       name: 'keyed-default',
@@ -326,18 +307,15 @@ describe('paused accounts are read-only', () => {
     const paula = createUser('net-paula');
     const paulaAgent = await createAuthedAgent(app, paula.id);
 
-    // Create a network while still active, capture its id, then pause.
     const net = await makeNet(paulaAgent, { name: 'paula-net' });
     expect(net.status).toBe(201);
     const netId = net.body.network.id;
     setUserPaused(paula.id, true);
     fakeManager.reset();
 
-    // Reads still work — the sidebar must render for read-only browsing.
     const list = await paulaAgent.get('/api/networks');
     expect(list.status).toBe(200);
 
-    // Every mutation is blocked with a clean 403, and no IRC call leaks through.
     expect((await paulaAgent.post(`/api/networks/${netId}/connect`)).status).toBe(403);
     expect((await paulaAgent.post(`/api/networks/${netId}/reconnect`)).status).toBe(403);
     expect(
@@ -346,7 +324,6 @@ describe('paused accounts are read-only', () => {
     expect((await makeNet(paulaAgent, { name: 'should-fail' })).status).toBe(403);
     expect(fakeManager.calls.length).toBe(0);
 
-    // Un-pausing restores write access.
     setUserPaused(paula.id, false);
     expect((await paulaAgent.post(`/api/networks/${netId}/connect`)).status).toBe(200);
     expect(fakeManager.calls.some(([m]) => m === 'startNetwork')).toBe(true);
@@ -392,7 +369,7 @@ describe('DELETE /api/networks/:id', () => {
     const res = await aliceAgent.delete(`/api/networks/${net.body.network.id}`);
     expect(res.status).toBe(200);
     expect(fakeManager.calls.some(([m]) => m === 'disposeNetwork')).toBe(true);
-    // DCC chats end while the row is still there (the trailing `true`).
+    // The trailing `true`: the row still existed when the DCC chats ended.
     expect(fakeManager.calls).toContainEqual([
       'endDccChats',
       alice.id,
@@ -400,7 +377,7 @@ describe('DELETE /api/networks/:id', () => {
       'network removed',
       true,
     ]);
-    // Announced once the row is gone, so the bouncer reads it as deleted.
+    // The trailing `false`: the row was gone when the change was announced.
     expect(fakeManager.calls).toContainEqual([
       'networkChanged',
       alice.id,
@@ -442,8 +419,7 @@ describe('connect / disconnect / reconnect', () => {
     await aliceAgent.post(`/api/networks/${id}/disconnect`).send({ reason: 'bye' });
     await aliceAgent.post(`/api/networks/${id}/reconnect`);
     const methods = fakeManager.calls.map(([m]) => m);
-    // Connect and reconnect are the user asking, which ends a disconnect they
-    // asked for earlier (#1588).
+    // Connect and reconnect end a disconnect the user asked for earlier (#1588).
     expect(methods).toEqual([
       'connectAsked',
       'startNetwork',
@@ -521,10 +497,8 @@ describe('POST /api/networks/reorder', () => {
   });
 });
 
-// The instance network lockdown (#298). The predicate itself is covered in
-// services/networkPolicy.test.ts; what's tested here is that every route which
-// could get a user onto an off-list host actually consults it. Each of these was
-// a bypass before it was closed.
+// Instance network lockdown (#298). The predicate is covered in
+// services/networkPolicy.test.ts; these check that each route consults it.
 describe('instance network lockdown', () => {
   let lockdownAgent: LurkerTestAgent;
   let carol: User;
@@ -563,8 +537,6 @@ describe('instance network lockdown', () => {
     expect(res.body.network.blocked).toBe(false);
   });
 
-  // The bypass that makes the whole thing a formality if it's missed: create an
-  // approved network, then simply edit its host to wherever you actually wanted.
   it('refuses to repoint an approved network at an unlisted host', async () => {
     const created = await makeNet(lockdownAgent, { name: 'corp', host: 'irc.corp.example' });
     const res = await lockdownAgent
@@ -583,9 +555,8 @@ describe('instance network lockdown', () => {
   });
 
   describe('a network that predates the lockdown', () => {
-    // Created while the instance was still open, then locked down underneath it.
-    // The row survives — the policy blocks connections, it doesn't confiscate
-    // networks or (via ON DELETE CASCADE) destroy their history.
+    // Created while the instance was open, then locked down. The policy blocks
+    // connections; deleting the row would cascade to its history.
     async function makeStranded() {
       const { setAllowUserDefinedNetworks } = await import('../db/instanceSettings.js');
       setAllowUserDefinedNetworks(true);
@@ -617,8 +588,6 @@ describe('instance network lockdown', () => {
       expect(fakeManager.calls.some(([m]) => m === 'restartNetwork')).toBe(false);
     });
 
-    // Blocked is not the same as owned-by-the-admin: the user can still get rid
-    // of it, which is their only way out if they don't want it sitting there.
     it('can still be deleted by its owner', async () => {
       const id = await makeStranded();
       const res = await lockdownAgent.delete(`/api/networks/${id}`);
@@ -627,9 +596,8 @@ describe('instance network lockdown', () => {
   });
 });
 
-// CertFP (#459). The cert deliberately does NOT ride the PATCH allowlist, so
-// these routes are the whole write surface — and the private key must never
-// leave through any of the read ones.
+// CertFP (#459). The cert is not on the PATCH allowlist, so these routes are
+// the whole write surface.
 describe('client certificate', () => {
   async function netWithCert(agent: LurkerTestAgent = aliceAgent) {
     const id = (await makeNet(agent, { name: `cert-${Math.random()}`, nick: 'certnick' })).body
@@ -643,7 +611,6 @@ describe('client certificate', () => {
     const { res } = await netWithCert();
     expect(res.body.certificate.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(res.body.network.client_cert.sha256).toBe(res.body.certificate.sha256);
-    // CN borrows the nick so the cert is recognisable in another client's list.
     expect(res.body.certificate.subject).toContain('certnick');
   });
 
@@ -682,9 +649,8 @@ describe('client certificate', () => {
     ).toBe(null);
   });
 
-  // A certificate is presented during a TLS handshake; a plaintext network has
-  // none, so attaching one would hand the user a fingerprint to register that
-  // the network is never shown.
+  // A plaintext network never presents a certificate, so its fingerprint would
+  // be registered for nothing.
   it('refuses to attach a certificate to a plaintext network', async () => {
     const id = (await makeNet(aliceAgent, { name: 'plaintext', tls: false, port: 6667 })).body
       .network.id;
@@ -693,27 +659,23 @@ describe('client certificate', () => {
     expect(res.body.error).toMatch(/TLS/);
   });
 
-  // Turning TLS off would strand the network: every dial is then refused
-  // because the certificate can't be presented, and PATCH can't clear it.
+  // Without TLS every dial is refused for the unpresentable certificate, and
+  // PATCH cannot clear it.
   it('refuses to turn TLS off while a certificate is attached', async () => {
     const { id } = await netWithCert();
     const res = await aliceAgent.patch(`/api/networks/${id}`).send({ tls: false });
     expect(res.status).toBe(400);
     expect(res.body.error).toMatch(/remove/i);
-    // Still TLS, still connectable.
     const after = (await aliceAgent.get('/api/networks')).body.networks.find(
       (n: { id: number }) => n.id === id,
     );
     expect(after.tls).toBe(true);
-    // And the order that does work.
     expect((await aliceAgent.delete(`/api/networks/${id}/certificate`)).status).toBe(200);
     expect((await aliceAgent.patch(`/api/networks/${id}`).send({ tls: false })).status).toBe(200);
   });
 
-  // Archive import writes both columns verbatim, so a stored certificate that
-  // doesn't parse is reachable without anyone pasting one. Reading as "no
-  // certificate" would leave the user looking at a network that claims to have
-  // none and refuses to connect because of one.
+  // Archive import writes both columns verbatim, so an unparseable stored
+  // certificate is reachable.
   it('says a stored certificate is unusable rather than pretending there is none', async () => {
     const { id } = await netWithCert();
     const db = (await import('../db/index.js')).default;
@@ -725,9 +687,7 @@ describe('client certificate', () => {
     expect(listed.client_key).toBeUndefined();
   });
 
-  // Half a pair refuses every dial too, so it must not read as a healthy
-  // fingerprint (a Download link that 404s, next to a network that won't
-  // connect) or as no certificate at all (nothing on screen to remove).
+  // Half a pair refuses every dial too.
   it('calls half a stored pair unusable, whichever half is missing', async () => {
     const db = (await import('../db/index.js')).default;
     const read = async (id: number) =>
@@ -741,14 +701,11 @@ describe('client certificate', () => {
     const other = await netWithCert();
     db.prepare('UPDATE networks SET client_cert = NULL WHERE id = ?').run(other.id);
     expect(await read(other.id)).toEqual({ unusable: true });
-    // ...and the export route agrees there is nothing to hand over.
     expect((await aliceAgent.get(`/api/networks/${other.id}/certificate/export`)).status).toBe(404);
   });
 
-  // The reason this exists: every network's instructions are "connect with the
-  // certificate, then register it from that connection". A certificate attached
-  // after the network is created misses the first connect, which is the one the
-  // user is sitting in front of.
+  // A certificate attached after create misses the first connect, the one used
+  // to register it.
   it('mints one during create, and has it stored before the dial goes out', async () => {
     const res = await makeNet(aliceAgent, {
       name: 'born-with-cert',
@@ -757,16 +714,10 @@ describe('client certificate', () => {
     });
     expect(res.status).toBe(201);
     expect(res.body.network.client_cert.sha512).toMatch(/^[0-9a-f]{128}$/);
-    // The assertion that matters — not that the row has a certificate now, but
-    // that it had one when startNetwork ran.
     expect(fakeManager.certAtDial).toBeTruthy();
     expect(fakeManager.certAtDial).toContain('BEGIN CERTIFICATE');
   });
 
-  // Someone arriving from another client already has a pair, and their
-  // fingerprint is already registered — making them create the network first,
-  // connect once without it, then attach, wastes exactly the connect this is
-  // all about.
   it('takes an existing pair at create, and has it stored before the dial', async () => {
     const { generateClientCert, describeClientCert } = await import('../utils/clientCert.js');
     const pair = await generateClientCert('from-elsewhere');
@@ -855,8 +806,6 @@ describe('client certificate', () => {
     expect((await aliceAgent.get(`/api/networks/${id}/certificate/export`)).status).toBe(404);
   });
 
-  // Ownership, on every verb: a fingerprint identifies its owner to services,
-  // and the key IS the credential.
   it("refuses another user's network on every verb", async () => {
     const { id } = await netWithCert();
     expect(
@@ -864,7 +813,6 @@ describe('client certificate', () => {
     ).toBe(404);
     expect((await bobAgent.get(`/api/networks/${id}/certificate/export`)).status).toBe(404);
     expect((await bobAgent.delete(`/api/networks/${id}/certificate`)).status).toBe(404);
-    // ...and alice still has hers.
     expect((await aliceAgent.get(`/api/networks/${id}/certificate/export`)).status).toBe(200);
   });
 
@@ -880,9 +828,7 @@ describe('client certificate', () => {
   });
 });
 
-// Proxy support (#303). Three things are being pinned here: the payload never
-// carries the password, the two write paths refuse identically, and a PATCH is
-// validated against the row it will PRODUCE rather than the body it received.
+// Proxy support (#303).
 describe('network proxy', () => {
   const PROXY = {
     proxy_enabled: true,
@@ -904,8 +850,6 @@ describe('network proxy', () => {
       username: 'u',
       has_password: true,
     });
-    // Parts, not a URL, is what makes "leave blank to keep" possible in the
-    // form — and the password must not survive the trip in any shape.
     expect(JSON.stringify(res.body)).not.toContain('sup3rsecret');
     expect(res.body.network.proxy_password).toBeUndefined();
     expect(res.body.network.proxy_host).toBeUndefined();
@@ -927,8 +871,7 @@ describe('network proxy', () => {
   });
 
   it('accepts proxy details while the network stays direct', async () => {
-    // A half-finished proxy is not an error: proxy_enabled is what decides, so
-    // saving the form with the box unticked must work like any other draft.
+    // proxy_enabled decides: incomplete proxy details with it off are a draft.
     const res = await makeNet(aliceAgent, {
       name: 'draft-proxy',
       proxy_enabled: false,
@@ -940,8 +883,6 @@ describe('network proxy', () => {
   });
 
   it('refuses an unusable proxy on PATCH too', async () => {
-    // A rule enforced on create but not on edit is a rule you can edit your way
-    // around — the same reasoning the host lockdown's PATCH arm exists for.
     const created = await makeNet(aliceAgent, { name: 'patch-proxy' });
     const id = created.body.network.id;
     const res = await aliceAgent
@@ -950,8 +891,7 @@ describe('network proxy', () => {
     expect(res.status).toBe(400);
   });
 
-  // ⚠ A PATCH is partial. Switching a configured proxy back on sends only the
-  // flag, and validating the BODY alone would refuse it for having no type.
+  // A PATCH is partial: switching a configured proxy back on sends only the flag.
   it('validates the row a PATCH will produce, not the body it received', async () => {
     const created = await makeNet(aliceAgent, { name: 'toggle-proxy', ...PROXY });
     const id = created.body.network.id;
@@ -964,8 +904,6 @@ describe('network proxy', () => {
   });
 
   it('leaves the stored password alone when a PATCH omits it', async () => {
-    // The whole reason the columns are parts rather than a URL: changing the
-    // port must not mean retyping a password the client was never given.
     const created = await makeNet(aliceAgent, { name: 'keep-pw', ...PROXY });
     const id = created.body.network.id;
     const res = await aliceAgent.patch(`/api/networks/${id}`).send({ proxy_port: 1080 });
@@ -973,12 +911,8 @@ describe('network proxy', () => {
     expect(res.body.network.proxy).toMatchObject({ port: 1080, has_password: true });
   });
 
-  // ⚠⚠ The regression the first cut shipped: the form sends all six proxy
-  // columns on every save (it must — that is the only way it can send
-  // proxy_enabled:false), and gating the lockdown on key PRESENCE made every
-  // save 403 on a locked instance. It also trapped anyone whose stored proxy
-  // the connect path refuses, since turning it off is itself a body that
-  // mentions a proxy.
+  // The form sends all six proxy columns on every save, so gating the lockdown
+  // on key presence 403s every save on a locked instance.
   it('allows an unrelated save that repeats the stored proxy, even when locked down', async () => {
     const { setAllowUserDefinedNetworks } = await import('../db/instanceSettings.js');
     const created = await makeNet(aliceAgent, { name: 'locked-repeat', ...PROXY });
@@ -1001,9 +935,8 @@ describe('network proxy', () => {
   });
 
   it('compares the proxy by meaning, so a restated port in another shape is not a change', async () => {
-    // validateProxy accepts a string port and any case of type, so a client
-    // may legitimately send either — and a raw !== would read that as a change
-    // and 403 a save that altered nothing.
+    // validateProxy accepts a string port and any case of type; a raw !== would
+    // read either as a change.
     const { setAllowUserDefinedNetworks } = await import('../db/instanceSettings.js');
     const created = await makeNet(aliceAgent, { name: 'locked-restate', ...PROXY });
     const id = created.body.network.id;
@@ -1051,10 +984,8 @@ describe('network proxy', () => {
         proxy_host: '',
         proxy_port: 1080,
       });
-      // Under lockdown with no presets the HOST allowlist refuses this first,
-      // which is correct and unrelated. The claim under test is that the empty
-      // proxy fields did NOT add a refusal of their own, so assert on WHICH
-      // refusal came back rather than on the status alone.
+      // With no presets the host allowlist refuses this first, so assert on which
+      // refusal came back, not on the status.
       expect(res.body.error ?? '').not.toMatch(/proxy/i);
     } finally {
       setAllowUserDefinedNetworks(true);
@@ -1062,8 +993,7 @@ describe('network proxy', () => {
   });
 
   it('refuses a user-set proxy on a locked-down instance', async () => {
-    // On a locked instance a proxy is a second, unapproved destination that
-    // nothing else gates — the escape hatch the lockdown exists to close.
+    // A proxy is a second destination that the host allowlist does not gate.
     const { setAllowUserDefinedNetworks } = await import('../db/instanceSettings.js');
     const created = await makeNet(aliceAgent, { name: 'locked-proxy' });
     const id = created.body.network.id;
@@ -1073,7 +1003,6 @@ describe('network proxy', () => {
       expect(patched.status).toBe(403);
       const posted = await makeNet(aliceAgent, { name: 'locked-new', ...PROXY });
       expect(posted.status).toBe(403);
-      // A body that says nothing about the proxy is unaffected by the switch.
       const renamed = await aliceAgent
         .patch(`/api/networks/${id}`)
         .send({ name: 'still-editable' });
@@ -1097,10 +1026,9 @@ describe('own metadata (#1189)', () => {
       avatar: 'https://example.org/a/{size}.png',
     });
     expect(put.body.live).toEqual({ 'display-name': 'On The Server' });
-    // The user's own act: its FAILs reach the user.
+    // A user-initiated reconcile reports its FAILs to the user.
     expect(fakeManager.calls).toContainEqual(['reconcile', alice.id, net.id, 'user']);
 
-    // An empty value unsets one key; the other stays.
     const unset = await aliceAgent
       .put(`/api/networks/${net.id}/metadata`)
       .send({ values: { avatar: '' } });
@@ -1172,7 +1100,7 @@ describe('own metadata (#1189)', () => {
 });
 
 // An account held to a host list (shared/accountRestrictions.ts) on an
-// otherwise open instance: the same gates as the lockdown, per account.
+// otherwise open instance.
 describe('account network restrictions', () => {
   let heldAgent: LurkerTestAgent;
   let held: User;
@@ -1199,9 +1127,8 @@ describe('account network restrictions', () => {
     expect(res.body.network.blocked).toBe(false);
   });
 
-  // A proxy of the user's own is a destination the list never named: an
-  // older proxied row on an allowed host reads as blocked and Connect says
-  // why, rather than answering ok and failing at the dial.
+  // A proxied row that predates the restriction: the proxy is a destination
+  // the list never named.
   it('marks a proxied row blocked and refuses to connect it, naming the proxy', async () => {
     const { createNetwork } = await import('../db/networks.js');
     const row = createNetwork(held.id, {
@@ -1244,8 +1171,6 @@ describe('account network restrictions', () => {
     expect(res.status).toBe(403);
   });
 
-  // Restricted after the fact: the row survives, reads as blocked, and cannot
-  // connect — the lockdown's contract, per account.
   describe('a network the account owned before it was restricted', () => {
     async function makeStranded(): Promise<number> {
       const { setUserRestrictions } = await import('../db/users.js');

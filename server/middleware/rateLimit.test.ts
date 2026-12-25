@@ -11,8 +11,6 @@ import {
   resetAuthRateLimits,
 } from './rateLimit.js';
 
-// --- Unit: the throttle classes with an injected clock (the tricky edges) -----
-
 describe('FailureThrottle', () => {
   const cfg = { windowMs: 1000, maxFailures: 3, backoffMs: 5000 };
 
@@ -20,12 +18,12 @@ describe('FailureThrottle', () => {
     let now = 0;
     const t = new FailureThrottle(cfg, () => now);
     expect(t.retryAfter('ip')).toBeNull();
-    t.recordFailure('ip'); // 1
-    t.recordFailure('ip'); // 2
+    t.recordFailure('ip');
+    t.recordFailure('ip');
     expect(t.retryAfter('ip')).toBeNull();
-    t.recordFailure('ip'); // 3 -> trips
+    t.recordFailure('ip');
     const retry = t.retryAfter('ip');
-    expect(retry).toBe(5); // 5000ms backoff -> 5s
+    expect(retry).toBe(5); // seconds
   });
 
   it('auto-clears once the backoff elapses', () => {
@@ -33,18 +31,18 @@ describe('FailureThrottle', () => {
     const t = new FailureThrottle(cfg, () => now);
     for (let i = 0; i < cfg.maxFailures; i++) t.recordFailure('ip');
     expect(t.retryAfter('ip')).not.toBeNull();
-    now += cfg.backoffMs; // block horizon reached
+    now += cfg.backoffMs;
     expect(t.retryAfter('ip')).toBeNull();
   });
 
   it('ages out failures older than the window (never trips on slow drips)', () => {
     let now = 0;
     const t = new FailureThrottle(cfg, () => now);
-    t.recordFailure('ip'); // t=0
+    t.recordFailure('ip');
     now += 600;
-    t.recordFailure('ip'); // t=600
-    now += 600; // t=1200 — the first failure is now >windowMs old
-    t.recordFailure('ip'); // only 2 live failures -> no trip
+    t.recordFailure('ip');
+    now += 600; // the first failure is older than windowMs
+    t.recordFailure('ip');
     expect(t.retryAfter('ip')).toBeNull();
   });
 
@@ -54,7 +52,7 @@ describe('FailureThrottle', () => {
     t.recordFailure('ip');
     t.recordFailure('ip');
     t.reset('ip');
-    t.recordFailure('ip'); // back to 1, not 3
+    t.recordFailure('ip');
     expect(t.retryAfter('ip')).toBeNull();
   });
 
@@ -75,7 +73,7 @@ describe('FailureThrottle.blocked', () => {
     const t = new FailureThrottle(cfg, () => now);
     t.recordFailure('a');
     t.recordFailure('a'); // trips at t=0
-    t.recordFailure('b'); // one failure: not blocked
+    t.recordFailure('b');
     now = 2000;
     t.recordFailure('c');
     t.recordFailure('c'); // trips at t=2000
@@ -83,7 +81,7 @@ describe('FailureThrottle.blocked', () => {
       { key: 'a', retryAfter: 3 },
       { key: 'c', retryAfter: 5 },
     ]);
-    now = 5000; // a's backoff is over
+    now = 5000;
     expect(t.blocked()).toEqual([{ key: 'c', retryAfter: 2 }]);
   });
 });
@@ -97,12 +95,10 @@ describe('RequestThrottle', () => {
     const blocked = t.allow('ip') as { ok: false; retryAfter: number };
     expect(blocked.ok).toBe(false);
     expect(blocked.retryAfter).toBe(1);
-    now += 1000; // window frees
+    now += 1000;
     expect(t.allow('ip').ok).toBe(true);
   });
 });
-
-// --- Integration: the wired auth endpoints -----------------------------------
 
 const ctx = setupTestDb('middleware-ratelimit');
 
@@ -111,7 +107,6 @@ let app: Express;
 beforeAll(async () => {
   const router = (await import('../routes/auth.js')).default;
   app = createTestApp({ '/api/auth': router });
-  // First admin with a known password, so we can drive real failed logins.
   await testRequest(app)
     .post('/api/auth/setup/password')
     .send({ username: 'admin', password: 'correct-horse' });
@@ -137,7 +132,6 @@ describe('POST /api/auth/login/password rate limiting', () => {
   });
 
   it('does not throttle a correct login, and a success clears the slate', async () => {
-    // A few failures, then a success — which resets the counter...
     for (let i = 0; i < LOGIN_FAILURE_MAX - 1; i++) {
       await testRequest(app)
         .post('/api/auth/login/password')
@@ -147,7 +141,6 @@ describe('POST /api/auth/login/password rate limiting', () => {
       .post('/api/auth/login/password')
       .send({ username: 'admin', password: 'correct-horse' });
     expect(ok.status).toBe(200);
-    // ...so the next failure starts from zero rather than immediately tripping.
     const after = await testRequest(app)
       .post('/api/auth/login/password')
       .send({ username: 'admin', password: 'wrong' });
@@ -155,8 +148,8 @@ describe('POST /api/auth/login/password rate limiting', () => {
   });
 
   it('keys per client IP so one attacker cannot lock out another user', async () => {
-    // Standalone honors X-Forwarded-For only under LURKER_TRUST_PROXY — opt in so
-    // the two simulated clients get distinct keys instead of sharing 127.0.0.1.
+    // X-Forwarded-For is honored only under LURKER_TRUST_PROXY; without it both
+    // simulated clients share 127.0.0.1.
     const prevTrustProxy = process.env.LURKER_TRUST_PROXY;
     process.env.LURKER_TRUST_PROXY = 'true';
     try {
@@ -171,7 +164,6 @@ describe('POST /api/auth/login/password rate limiting', () => {
         .set('X-Forwarded-For', '10.0.0.1')
         .send({ username: 'admin', password: 'wrong' });
       expect(attacker.status).toBe(429);
-      // A different IP is unaffected.
       const other = await testRequest(app)
         .post('/api/auth/login/password')
         .set('X-Forwarded-For', '10.0.0.2')

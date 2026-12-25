@@ -1,10 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// When a burst of engine re-attaches writes its total (#1069), on a fake
-// clock. engineReattachLog.test.ts drives the real attach flow; this pins the
-// burst's edges: what joins it, what ends it, and that nothing can hold it
-// open for good.
+// The edges of a re-attach burst (#1069) on a fake clock: what joins it, what
+// ends it, and that nothing holds it open for good.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import type { MockInstance } from 'vitest';
@@ -86,7 +84,7 @@ describe('the re-attach burst total', () => {
       '[engine] 1 connection re-attached in 0.0s (replay 10, backlog 4, gap on 0, 1 still catching up)',
     ]);
 
-    // Nothing left over: the next burst is its own.
+    // The stuck catch-up does not leak into the next burst.
     log.mockClear();
     const c = reattachStarted(3, 0, 10);
     const d = reattachStarted(4, 0, 10);
@@ -97,8 +95,7 @@ describe('the re-attach burst total', () => {
       '[engine] 2 connections re-attached in 0.0s (replay 20, backlog 2, gap on 0)',
     ]);
 
-    // And should the stuck one ever go live, it still writes its own line,
-    // into no one's total.
+    // The stuck one going live later writes its own line, into no total.
     log.mockClear();
     reattachLive(stuck, 9);
     vi.advanceTimersByTime(3 * QUIET_MS);
@@ -106,9 +103,6 @@ describe('the re-attach burst total', () => {
       '[engine] network 2: re-attached (away 0ms, replay 10, backlog 9, gap none)',
     ]);
   });
-  // A stale catch-up still belongs to its burst until the total: one that goes
-  // live meanwhile is counted, one that is abandoned is not — and neither is
-  // "still catching up".
   it('counts a stale catch-up that goes live before the total', () => {
     const a = reattachStarted(1, 0, 10);
     const late = reattachStarted(2, 0, 10);

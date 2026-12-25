@@ -1,30 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// A stand-in for the lurker-previews decoder, faithful to its CONTRACT
-// (lurker-dev/LINK_PREVIEWS_ISOLATION.md — the status table in resolve.ts there).
-//
-// ⚠⚠ This stub is the contract's second copy, on purpose: the cell's suites pin
-// "what the cell does GIVEN a conformant decoder", and the decoder's own repo pins
-// conformance. If the contract changes, BOTH change, and this header is the
-// tripwire. What the stub deliberately does NOT reimplement is the decoder's
-// judgement — no SSRF guard, no scrape, no cooldown state — because the cell
-// tests' origins are loopback fixtures the real guard would refuse.
-//
-//   /resolve  → whatever the test's `onResolve` rule says, serialized per contract
-//   /fetch    → a transparent relay of the requested (loopback) origin, with the
-//               decoder's documented status mapping applied — the stub speaks the
-//               DECODER's side of the seam (502 for a dead origin, 404 for a
-//               non-image); folding those to the client-facing 404 is the cell's
-//               job and exactly what the route tests assert:
-//                 200/206 image → relayed with its headers
-//                 416           → forwarded with Content-Range
-//                 429/5xx       → 503 + Retry-After   (transient, never collapsed)
-//                 other non-ok / non-image → 404
-//                 dead origin   → 502
-//                 declared size > 8 MB (or Content-Range total) → 413
-//   /avatar   → the test's `onAvatar`, or — unset — 404, which is what a decoder that
-//               predates lurker#1190 answers (the real one never 404s there)
+// Stand-in for the lurker-previews decoder, a second copy of the decoder's side of its contract
+// (lurker-dev/LINK_PREVIEWS_ISOLATION.md): a contract change must land here too. It omits the
+// SSRF guard, scrape and cooldown: the cell tests' loopback origins would be refused by the guard.
 
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -43,7 +22,6 @@ export interface StubResolveOk {
     embedUrl: string | null;
     mime: string | null;
   }>;
-  /** Raw JPEG bytes; the stub base64s them the way the decoder does. */
   poster?: { jpeg: Buffer; width: number | null; height: number | null };
 }
 
@@ -53,25 +31,18 @@ export type StubResolveAnswer =
   | { status: 'refused'; reason?: string }
   | { status: 'dead' }
   | { status: 'backoff'; retryAfterS: number }
-  /** Answer HTTP-500-shaped nonsense, which the cell must read as `down`. */
+  /** A 500 with a junk body, which the cell must read as `down`. */
   | { status: 'garbage' };
 
 export interface StubDecoder {
-  /** Value for LURKER_PREVIEWS_URL. */
   url: string;
-  /** Every URL /resolve was asked about, in order. */
   resolveAsks: Array<{ url: string; wantPoster: boolean }>;
-  /** Every URL /fetch was asked to relay, in order. */
   fetchAsks: Array<{ url: string; range?: string }>;
-  /** Rule for /resolve answers. Default: everything is `dead`. */
   onResolve: (url: string, wantPoster: boolean) => StubResolveAnswer;
-  /** When set, /fetch answers this instead of relaying — for simulating a decoder
-   *  that MISBEHAVES (wrong content type, oversize body), so the cell's own
-   *  re-checks can be pinned. Cleared by setting null. */
+  /** When set, /fetch answers this instead of relaying, to simulate a misbehaving decoder. */
   onFetch: ((url: string, res: import('node:http').ServerResponse) => void) | null;
-  /** Every URL /avatar was asked about, in order. */
   avatarAsks: string[];
-  /** How /avatar answers. Null: 404, a decoder without the endpoint. */
+  /** Null: 404, as a decoder that predates lurker#1190 answers. */
   onAvatar: ((url: string, res: import('node:http').ServerResponse) => void) | null;
   close: () => Promise<void>;
 }
@@ -87,10 +58,8 @@ function readBody(req: http.IncomingMessage): Promise<Buffer> {
   });
 }
 
-/** The decoder's `contentRangeTotal`, faithfully: a number, 'unknown' (absent or
- *  a legal `/*`), or 'unusable' — which the decoder REFUSES with 413, the
- *  more-absurd-the-claim-the-more-permissive-the-answer inversion being the bug
- *  class those tests exist for. */
+/** Mirrors the decoder's `contentRangeTotal`: 'unknown' is an absent header or a legal
+ *  `/*`; 'unusable' is refused with 413. */
 function rangeTotal(header: string | undefined): number | 'unknown' | 'unusable' {
   if (!header) return 'unknown';
   const first = header.split(',')[0];
@@ -152,7 +121,6 @@ function answerResolve(res: http.ServerResponse, answer: StubResolveAnswer): voi
   }
 }
 
-/** Relay one loopback origin the way the decoder's /fetch contract says. */
 function relayFetch(res: http.ServerResponse, url: string, range: string | undefined): void {
   const req = http.get(url, { headers: range ? { range } : {} }, (origin) => {
     const status = origin.statusCode || 0;
@@ -202,24 +170,21 @@ function relayFetch(res: http.ServerResponse, url: string, range: string | undef
     if (Number.isFinite(declared) && declared <= MAX_IMAGE_BYTES) {
       head['content-length'] = String(declared);
     }
-    // The framing attestation, faithfully: present iff the ORIGIN's body framing was
-    // verifiable. Without it a relay launders connection-close truncation into clean
-    // chunked — the seam bug the cell's unframed-body cache test exists to catch.
+    // Set only when the origin's body framing was verifiable. Without it a relay turns
+    // connection-close truncation into clean chunked.
     const chunkedOrigin = String(origin.headers['transfer-encoding'] ?? '')
       .toLowerCase()
       .includes('chunked');
     if (chunkedOrigin || Number.isFinite(declared)) {
       head['x-lurker-origin-framed'] = '1';
     }
-    // Forwarded so the cell's STORE decision can consult it, exactly as the real decoder
-    // does. GitHub marks the placeholder it serves for a card it could not render
-    // `cache-control: public, max-age=0` — the only thing distinguishing it from a real
-    // card, since the bytes are a perfectly valid PNG either way.
+    // Forwarded for the cell's store decision: GitHub marks its placeholder card
+    // `cache-control: public, max-age=0`, and its bytes are otherwise a valid PNG.
     if (origin.headers['cache-control']) {
       head['cache-control'] = String(origin.headers['cache-control']);
     }
-    // The decoder's advertisement rule, faithfully: a 206, or a TOKEN match on the
-    // origin's (possibly comma-joined) Accept-Ranges — never an echo of the raw value.
+    // A 206, or a token match on the possibly comma-joined Accept-Ranges, as the decoder does,
+    // not an echo of the raw value.
     const upstreamRanges =
       status === 206 ||
       String(origin.headers['accept-ranges'] || '')
@@ -234,9 +199,8 @@ function relayFetch(res: http.ServerResponse, url: string, range: string | undef
     origin.pipe(res);
     origin.on('error', () => res.destroy());
   });
-  // The decoder tears its origin request down when its caller leaves — the stub must
-  // propagate the same way or the cell's mid-fetch-abandonment test would watch a
-  // socket the STUB is leaking and blame the cell.
+  // The decoder destroys its origin request when its caller leaves. Without this the cell's
+  // mid-fetch-abandonment test would see a socket the stub leaks.
   res.on('close', () => req.destroy());
   req.on('error', () => {
     if (!res.headersSent) res.writeHead(502).end();
@@ -244,10 +208,7 @@ function relayFetch(res: http.ServerResponse, url: string, range: string | undef
   });
 }
 
-/**
- * Start a stub and point the cell at it: sets LURKER_PREVIEWS_URL, and `close()`
- * restores whatever was there before.
- */
+/** Sets LURKER_PREVIEWS_URL; `close()` restores the previous value. */
 export async function startStubDecoder(): Promise<StubDecoder> {
   const stub: StubDecoder = {
     url: '',

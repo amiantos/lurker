@@ -1,12 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// OAuth sign-in (#891) on a cell in node edition, through the app as buildApp wires
-// it. The orchestrator in front of the cells keeps the app registry and routes each
-// code and token by the cell name it starts with. This file covers the cell's half:
-// it takes an app from the orchestrator, approves and exchanges exactly as a
-// self-hosted server does, mints codes and tokens the orchestrator can route, and
-// revokes every app a member approved when told to, sockets included.
+// OAuth sign-in (#891) on a cell in node edition. The orchestrator keeps the app
+// registry and routes each code and token by the cell name it starts with; this
+// file covers the cell's half.
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 
@@ -27,7 +24,6 @@ const ctx = setupTestDb('routes-oauth-node');
 
 const FLEET = 'Bearer test-node-secret';
 const OOB = 'urn:ietf:wg:oauth:2.0:oob';
-// The cell's name, a `~`, and the 43-character base64url secret.
 const ROUTABLE = /^cell-1~[A-Za-z0-9_-]{43}$/;
 
 let app: Express;
@@ -42,8 +38,7 @@ beforeAll(async () => {
   const { buildApp } = await import('../app.js');
   const wsHub = await import('../services/ws/wsHub.js');
   app = buildApp(TEST_SESSION_SECRET);
-  // HTTP and the hub on one server, so the sockets a revoke has to close are the
-  // ones this process opened.
+  // HTTP and the hub share one server, so a revoke closes sockets this process opened.
   server = http.createServer(app);
   wsHub.attachWsHub(server, TEST_SESSION_SECRET);
   server.listen(0);
@@ -60,7 +55,6 @@ afterAll(() => {
   ctx.cleanup();
 });
 
-// The orchestrator hands the cell an app it registered.
 async function handOver(name: string): Promise<string> {
   const clientId = crypto.randomBytes(32).toString('base64url');
   const res = await request(server)
@@ -71,7 +65,6 @@ async function handOver(name: string): Promise<string> {
   return clientId;
 }
 
-// The member approves the app in the browser, out-of-band.
 async function approve(
   userId: number,
   clientId: string,
@@ -118,8 +111,7 @@ function me(token: string) {
   return request(server).get('/api/auth/me').set('Authorization', `Bearer ${token}`);
 }
 
-// Open a socket and resolve once it has received its first frame, so the server
-// has definitely registered it before anything tries to close it.
+// Resolves on the first frame, so the server has registered the socket before a close.
 function connect(bearer: string): Promise<WebSocket> {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(wsUrl, { headers: { Authorization: `Bearer ${bearer}` } });
@@ -231,12 +223,10 @@ describe('OAuth on a cell', () => {
     expect(res.status).toBe(200);
     expect(res.body.revoked).toBe(1);
 
-    // The app's socket closes; the member's own session stays connected.
     expect(await evicted).toBe(WS_CLOSE_SESSION_REVOKED);
     expect(sessionSocket.readyState).toBe(WebSocket.OPEN);
     sessionSocket.close();
     expect((await me(token)).status).toBe(401);
-    // A code approved but not yet exchanged is gone too.
     const late = await exchange(pendingClientId, unexchanged.code, unexchanged.verifier);
     expect(late.status).toBe(400);
     expect(late.body.error).toBe('invalid_grant');

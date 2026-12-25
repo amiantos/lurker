@@ -19,11 +19,8 @@ let db: typeof import('./index.js').default;
 let user: ReturnType<typeof import('./users.js').createUser>;
 let net: ReturnType<typeof import('./networks.js').createNetwork>;
 
-// The v19 migration runs against a DB that still carries the (dropped-from-DDL)
-// contacts tables, so the fixture recreates them exactly as an old install
-// would have them, seeds representative friends, and runs the seed the way
-// index.ts does. Three contact states matter: an existing open DM, a closed
-// DM (must reopen), and a never-conversed friend (must mint a buffer).
+// The contacts tables are gone from the DDL, so the fixture recreates them as
+// a pre-v19 install had them.
 beforeAll(async () => {
   ({ createUser } = await import('./users.js'));
   ({ createNetwork } = await import('./networks.js'));
@@ -65,27 +62,26 @@ beforeAll(async () => {
     }
   };
 
-  // Zoe: open DM already exists (stored casing differs from the target's) —
-  // and is PINNED, which the seed must drop (favorite implies unpin; a hidden
-  // pin row would be silently demoted by every later subset reorder).
+  // Zoe: an open DM whose stored casing differs from the contact's, and pinned.
+  // The seed must drop the pin: a hidden pin row would be demoted by every
+  // later subset reorder.
   ensureBuffer(user.id, net!.id, 'zoe');
   const { pinBuffer } = await import('./pinnedBuffers.js');
   pinBuffer(user.id, net!.id, 'zoe');
   addContact('Zoe', [[net!.id, 'ZOE', 1]]);
-  // Bram: DM exists but is closed — the seed must reopen it.
+  // Bram: a closed DM, which the seed must reopen.
   ensureBuffer(user.id, net!.id, 'bram');
   closeBuffer(user.id, net!.id, 'bram');
   addContact('Bram', [[net!.id, 'bram', 1]]);
-  // Ada: never conversed — no buffer row at all; the seed must mint one. Also
-  // carries a non-primary alt that must NOT become a favorite.
+  // Ada: no buffer row, so the seed must mint one. The non-primary alt must
+  // not become a favorite.
   addContact('Ada', [
     [net!.id, 'ada', 1],
     [net!.id, 'ada_alt', 0],
   ]);
-  // Wren: TWO is_primary rows — schema-legal and importable through the old
-  // unvalidated archive path, though live setContact never wrote this. Only
-  // the first by (network, nick) may become a favorite; duplicating the
-  // person in the migrated Friends list is the bug this guards against.
+  // Wren: two is_primary rows, schema-legal and importable through the old
+  // unvalidated archive path. Only the first by (network, nick) may become a
+  // favorite, or the person is duplicated in the Friends list.
   addContact('Wren', [
     [net!.id, 'wren', 1],
     [net!.id, 'wren2', 1],
@@ -99,14 +95,11 @@ describe('seedFavoritesFromContacts', () => {
     const seeded = db.transaction(() => seedFavoritesFromContacts(db))();
     expect(seeded).toBe(4);
 
-    // Alphabetical by display name: Ada, Bram, Wren, Zoe. Targets resolve to
-    // the stored buffer casing (zoe's row wins over the contact's 'ZOE'), and
-    // Wren's duplicate primary contributes ONE favorite (first by nick), not
-    // two entries for the same person.
+    // Ordered by display name; targets take the stored buffer casing ('zoe',
+    // not the contact's 'ZOE').
     const favs = listFavoritesForUser(user.id);
     expect(favs.map((f) => f.target)).toEqual(['ada', 'bram', 'wren', 'zoe']);
 
-    // Every favorited buffer is a real, OPEN dm row now.
     for (const f of favs) {
       const row = db.prepare(`SELECT kind, state FROM buffers WHERE id = ?`).get(f.bufferId) as {
         kind: string;
@@ -114,7 +107,6 @@ describe('seedFavoritesFromContacts', () => {
       };
       expect(row).toEqual({ kind: 'dm', state: 'open' });
     }
-    // The alt did not surface anywhere.
     const alt = db
       .prepare(
         `SELECT id FROM buffers WHERE user_id = ? AND network_id = ? AND target_folded = 'ada_alt'`,
@@ -122,7 +114,6 @@ describe('seedFavoritesFromContacts', () => {
       .get(user.id, net!.id);
     expect(alt).toBeUndefined();
 
-    // Zoe's pin was dropped along with the favorite grant (favorite⇒unpin).
     const pins = db
       .prepare(`SELECT COUNT(*) AS n FROM pinned_buffers WHERE user_id = ?`)
       .get(user.id) as { n: number };

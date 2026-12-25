@@ -13,7 +13,6 @@ import {
 
 describe('isChannelTarget (#724)', () => {
   it('accepts all four RFC 2811 prefixes, not just #', () => {
-    // The whole point: `#`-only is the bug this replaced, in ~30 client sites.
     expect(isChannelTarget('#lurker')).toBe(true);
     expect(isChannelTarget('&local')).toBe(true);
     expect(isChannelTarget('+nomodes')).toBe(true);
@@ -23,14 +22,13 @@ describe('isChannelTarget (#724)', () => {
   it('rejects nicks', () => {
     expect(isChannelTarget('bob')).toBe(false);
     expect(isChannelTarget('bob_')).toBe(false);
-    // A nick may legally contain a prefix character — only position one counts.
+    // A nick may contain a prefix character; only position one counts.
     expect(isChannelTarget('a#b')).toBe(false);
     expect(isChannelTarget('nick+tag')).toBe(false);
   });
 
   it('rejects the `:`-prefixed sentinels', () => {
-    // `:server:` / `:system:` are real buffers but neither channel nor DM, and the callers that
-    // ask this question rely on them answering false.
+    // `:server:` / `:system:` are buffers but neither channel nor DM.
     expect(isChannelTarget(':server:1')).toBe(false);
     expect(isChannelTarget(':system:')).toBe(false);
   });
@@ -42,7 +40,7 @@ describe('isChannelTarget (#724)', () => {
   });
 });
 
-// What a DCC offer may go to (#1086): one person, never a channel by any route.
+// A DCC offer goes to one person, never a channel (#1086).
 describe('isSinglePeerTarget', () => {
   it('takes a nick', () => {
     for (const nick of ['bob', 'Bob[m]', 'b0b', '^_^', 'a|b']) {
@@ -87,7 +85,7 @@ describe('stripChannelPrefix', () => {
   });
 
   it('sorts &local next to #local rather than under punctuation', () => {
-    // The sidebar/quick-switcher sort key. `&local` used to keep its sigil and file under `&`.
+    // The sidebar/quick-switcher sort key.
     expect(stripChannelPrefix('&local')).toBe(stripChannelPrefix('#local'));
   });
 });
@@ -105,8 +103,7 @@ describe('ensureChannelPrefix', () => {
   });
 
   it('does not validate — a lone prefix or empty string passes through / gets prefixed', () => {
-    // Prefix-only concern: input validation (empty, whitespace, lone prefix)
-    // stays with the caller, so these are intentionally not rejected here.
+    // Validation stays with the caller.
     expect(ensureChannelPrefix('#')).toBe('#');
     expect(ensureChannelPrefix('')).toBe('#');
   });
@@ -122,7 +119,7 @@ describe('parseChannelNames (sweep L17)', () => {
   it('takes the list as typed once any name has a prefix, so a key is never made a channel', () => {
     expect(parseChannelNames('#secret hunter2')).toStrictEqual(['#secret', 'hunter2']);
     expect(parseChannelNames('#a,#b ka,kb')).toStrictEqual(['#a', '#b', 'ka', 'kb']);
-    // A lone prefix still marks the list as IRC syntax, though it's dropped (Codex on L17).
+    // A lone prefix still marks the list as IRC syntax, though it is dropped.
     expect(parseChannelNames('# hunter2')).toStrictEqual(['hunter2']);
     expect(parseChannelNames('&local +modeless !12345chan')).toStrictEqual([
       '&local',

@@ -62,11 +62,9 @@ describe('create', () => {
   it('scopes to an owned network but rejects an unknown/foreign one', () => {
     const ok = highlightRulesService.create(user.id, { pattern: 'c', networkId: net.id });
     expect(ok.ok && ok.rule!.networkIds).toEqual([net.id]);
-    // nonexistent id
     expect(highlightRulesService.create(user.id, { pattern: 'd', networkId: 999999 }).ok).toBe(
       false,
     );
-    // another user's network
     const bob = createUser('hrs-bob');
     const bobNet = createNetwork(bob.id, {
       name: 'oftc',
@@ -93,7 +91,6 @@ describe('update', () => {
     expect(highlightRulesService.update(auto.id, user.id, { pattern: 'new' }).ok).toBe(false);
     expect(highlightRulesService.update(auto.id, user.id, { kind: 'regex' }).ok).toBe(false);
     expect(highlightRulesService.update(auto.id, user.id, { case_sensitive: true }).ok).toBe(false);
-    // Auto rules are fully system-managed: enable/disable and re-scope are locked too.
     expect(highlightRulesService.update(auto.id, user.id, { enabled: false }).ok).toBe(false);
     expect(highlightRulesService.update(auto.id, user.id, { networkId: null }).ok).toBe(false);
   });
@@ -105,7 +102,7 @@ describe('update', () => {
     expect(toNet.ok && toNet.rule!.networkIds).toEqual([net.id]);
     const toGlobal = highlightRulesService.update(id, user.id, { networkId: null });
     expect(toGlobal.ok && toGlobal.rule!.networkIds).toEqual([]);
-    // re-scope to an unknown network is rejected (not an FK 500)
+    // An unknown network is rejected, not an FK 500.
     const bad = highlightRulesService.update(id, user.id, { networkId: 999999 });
     expect(bad.ok).toBe(false);
   });
@@ -136,7 +133,6 @@ describe('getCompiled (caching)', () => {
     const before = highlightRulesService.getCompiled(user.id, net.id);
     const cached = highlightRulesService.getCompiled(user.id, net.id);
     expect(cached).toBe(before);
-    // Create a new rule → cache invalidated.
     highlightRulesService.create(user.id, { pattern: 'fresh' });
     const after = highlightRulesService.getCompiled(user.id, net.id);
     expect(after).not.toBe(before);

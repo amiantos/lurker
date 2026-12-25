@@ -2,8 +2,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Deletions reaching the client over the socket (#1013): the live frame, the
-// resume sync, and rows read back as deleted.
+// Deletions reaching the client over the socket (#1013).
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { defineComponent, nextTick } from 'vue';

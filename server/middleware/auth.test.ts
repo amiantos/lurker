@@ -30,8 +30,8 @@ beforeAll(async () => {
 
 afterAll(() => ctx.cleanup());
 
-// clearCookie emits the cookie with an expiry in the past; the value is a signed
-// empty string (getCookieOptions has signed:true), so match on name + past Expires.
+// clearCookie emits a signed empty value with a past expiry, so match on name
+// and Expires.
 const clears = (setCookie: string[] | undefined, name: string): boolean =>
   (setCookie ?? []).some((c) => c.startsWith(`${name}=`) && /Expires=Thu, 01 Jan 1970/i.test(c));
 
@@ -45,7 +45,7 @@ describe('requireAuth stale-session recovery', () => {
   });
 
   it('clears BOTH lurker_session and cp_session on a stale (bad-signature) cookie', async () => {
-    // A cookie signed with a different secret — what a rebuilt cell with a fresh
+    // Signed with a different secret: what a rebuilt cell with a fresh
     // SESSION_SECRET sees from a browser holding the old lurker_session.
     const res = await testRequest(app)
       .get('/protected')
@@ -63,9 +63,6 @@ describe('requireAuth stale-session recovery', () => {
   });
 });
 
-// Native clients (iOS/Android) present the session token as a bearer instead of
-// a cookie. Same session row, same lookup — the only difference is where the
-// token rides on the request.
 describe('requireAuth bearer auth (native clients)', () => {
   it('accepts a session token presented as a bearer', async () => {
     const { createSession } = await import('../db/sessions.js');
@@ -78,8 +75,7 @@ describe('requireAuth bearer auth (native clients)', () => {
   it('rejects an unknown bearer token without clearing cookies', async () => {
     const res = await testRequest(app).get('/protected').set('Authorization', 'Bearer nonsense');
     expect(res.status).toBe(401);
-    // No cookie was sent, so there is no stale cookie to clear — a native client
-    // has no cookie jar and must not be handed Set-Cookie headers.
+    // A native client has no cookie jar and must not be handed Set-Cookie headers.
     expect(res.headers['set-cookie']).toBeUndefined();
   });
 
@@ -101,8 +97,8 @@ describe('requireAuth bearer auth (native clients)', () => {
   });
 
   it('falls through to the bearer when the cookie is stale', async () => {
-    // Not a shape a real native client produces (it sends no cookie at all), but
-    // it pins the precedence: a dead cookie must not shadow a good bearer.
+    // A real native client sends no cookie; this pins the precedence: a dead
+    // cookie must not shadow a good bearer.
     const { createSession } = await import('../db/sessions.js');
     const { token } = createSession(userId);
     const res = await testRequest(app)

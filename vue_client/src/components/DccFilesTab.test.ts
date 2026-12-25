@@ -2,9 +2,6 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The body of the DCC window (#1085): offers waiting, what is moving
-// grouped by peer (a bot's block is its queue), and the kept files.
-
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
@@ -68,9 +65,8 @@ function mountTab(query = '', kind: 'video' | null = null) {
   return mount(DccFilesTab, { props: { query, kind } });
 }
 
-// A row's ⋮ opens the app's one context menu; its items are read off the
-// composable, since ContextMenu.vue itself isn't mounted here. Closed first:
-// ContextMenu.vue closes on an item's click, and ⋮ on an open menu toggles it.
+// Items are read off the composable: ContextMenu.vue isn't mounted here.
+// Closed first, since ⋮ on an open menu toggles it.
 async function openMore(w: VueWrapper, i = 0) {
   useContextMenu().close();
   await w.findAll('button.more')[i]!.trigger('click');
@@ -315,7 +311,6 @@ describe('DccFilesTab', () => {
     expect(menu.state.triggerEl).toBe(two.element);
     expect(one.attributes('aria-expanded')).toBe('false');
     expect(two.attributes('aria-expanded')).toBe('true');
-    // The same ⋮ again closes it; so does anything else that closes the menu.
     await two.trigger('click');
     expect(menu.state.open).toBe(false);
     expect(two.attributes('aria-expanded')).toBe('false');
@@ -345,8 +340,8 @@ describe('DccFilesTab', () => {
     ];
     const w = mountTab();
     await w.vm.$nextTick();
-    // Only the failed one is a partial Delete partial can free; the rest of
-    // the one coming in is on the way, which the limit holds back too.
+    // Only the failed one is a partial; the unreceived rest of the incoming
+    // one is on the way.
     expect(w.findAll('.group').at(-1)!.text()).toBe(
       'kept4.0 KB of 10.0 KB | 1.0 KB in partials | 3.0 KB on the way',
     );

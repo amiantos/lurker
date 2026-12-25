@@ -3,8 +3,7 @@
 
 // @vitest-environment happy-dom
 
-// /accept through the real composer (#206): words become ACCEPT's one comma
-// list, and no argument asks for the list.
+// /accept through the real composer (#206).
 
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';

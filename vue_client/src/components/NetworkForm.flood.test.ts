@@ -3,9 +3,7 @@
 
 // @vitest-environment happy-dom
 
-// The flood protection switch in the network form (#1193): on unless the
-// network says off, under Advanced, with a warning only while it is off, and
-// carried on the save request both ways.
+// The flood protection switch in the network form (#1193).
 
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { mount } from '@vue/test-utils';

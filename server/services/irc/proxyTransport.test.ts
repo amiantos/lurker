@@ -1,14 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Dial path A (#303): the app's own socket through a proxy.
-//
-// Two jobs here. One is the ordinary one — a Client dialled through a proxy
-// reaches the ircd, and a proxy failure closes the connection the way a refused
-// TCP connect does. The other is a PIN on irc-framework's internals: this
-// transport subclasses an unpublished module and relies on specific members of
-// it, so a version bump that moves them must fail here rather than on someone's
-// connection.
+// Dial path A (#303): the app's own socket through a proxy. Also pins the
+// irc-framework internals ProxyTransport subclasses, so a version bump that
+// moves them fails here.
 
 import net from 'node:net';
 import { describe, it, expect, afterEach } from 'vitest';
@@ -22,8 +17,7 @@ afterEach(async () => {
   for (const fn of cleanups.splice(0).toReversed()) await fn();
 });
 
-/** A plaintext ircd that greets and echoes what it is told, so a test can prove
- *  both directions of the tunnel. */
+/** A plaintext ircd that greets first and records the lines it is sent. */
 async function fakeIrcServer(): Promise<{ host: string; port: number; lines: string[] }> {
   const lines: string[] = [];
   const live = new Set<net.Socket>();
@@ -58,9 +52,7 @@ async function proxyTo(
   return { proxy, config: { type: protocol, host: '127.0.0.1', port: proxy.port } };
 }
 
-// ⚠ The pin. Each of these is something ProxyTransport calls or assigns on the
-// base class. They have no published types and no compatibility promise, so
-// this test is the early-warning system for an irc-framework bump.
+// ProxyTransport calls or assigns each of these on the unpublished base class.
 describe('irc-framework net transport internals', () => {
   it('still has the members ProxyTransport builds on', () => {
     const t = new NetTransport({ host: 'h', port: 1 });
@@ -73,8 +65,7 @@ describe('irc-framework net transport internals', () => {
       'close',
       'debugOut',
     ];
-    // One assertion listing the missing names, so a failure says WHICH member
-    // an irc-framework bump moved rather than just the first one.
+    // One assertion, so a failure lists every missing member.
     const missing = members.filter(
       (m) => typeof (t as unknown as Record<string, unknown>)[m] !== 'function',
     );
@@ -82,10 +73,8 @@ describe('irc-framework net transport internals', () => {
   });
 
   it('still accepts an ALREADY-CONNECTED socket', async () => {
-    // The property the whole approach rests on: a proxied dial hands back an
-    // open socket, and `_onSocketCreate` has to notice that its readyState is
-    // not 'opening' and fire the connect callbacks itself rather than waiting
-    // for a 'connect' event that has already been and gone.
+    // A proxied dial hands back an open socket, so `_onSocketCreate` has to
+    // fire the connect callbacks itself when readyState is not 'opening'.
     const ircd = await fakeIrcServer();
     const t = new NetTransport({ host: ircd.host, port: ircd.port });
     const sock = net.connect(ircd);
@@ -93,9 +82,6 @@ describe('irc-framework net transport internals', () => {
     const opened = new Promise<boolean>((resolve) => t.once('open', () => resolve(true)));
     t.socket = sock;
     t._onSocketCreate(t.options, sock);
-    // Resolving at all is the point — it means _onSocketCreate noticed the
-    // socket was already open instead of waiting for a 'connect' that has been
-    // and gone — but assert explicitly so this reads as a check, not a hang.
     expect(await opened).toBe(true);
     expect(t.isConnected()).toBe(true);
     t.close(true);
@@ -114,13 +100,11 @@ describe.each(['socks5', 'http'] as const)('ProxyTransport over %s', (protocol) 
 
     const first = new Promise<string>((resolve) => transport.once('line', resolve));
     transport.connect();
-    // ⚠ The pipelined-greeting case in disguise: the ircd speaks first, so this
-    // line only arrives if the tunnelled socket's buffered bytes survived the
-    // hand-off from proxyDial.
+    // The ircd speaks first, so this line arrives only if the tunnelled
+    // socket's buffered bytes survived the hand-off from proxyDial.
     expect(await first).toContain('020');
 
-    // And the destination reached the proxy as a NAME, not as something we
-    // resolved on the way past.
+    // The proxy gets the hostname, not a locally resolved address.
     expect(proxy.lastRequest).toMatchObject({ addressType: 'domain', host: 'irc.example.org' });
 
     transport.writeLine('NICK someone');
@@ -130,8 +114,7 @@ describe.each(['socks5', 'http'] as const)('ProxyTransport over %s', (protocol) 
   });
 
   it('closes with the proxy error when the proxy refuses', async () => {
-    // A proxy failure has to end as a socket failure, or the Client sits
-    // waiting for an 'open' that never comes.
+    // Otherwise the Client waits for an 'open' that never comes.
     const proxy = await FakeProxy.start({ protocol, reject: protocol === 'socks5' ? 0x02 : 403 });
     cleanups.push(() => proxy.stop());
     const transport = new ProxyTransport({
@@ -144,14 +127,13 @@ describe.each(['socks5', 'http'] as const)('ProxyTransport over %s', (protocol) 
     transport.connect();
     const err = (await closed) as { code?: string; message?: string };
     expect(err.code).toMatch(/^PROXY_/);
-    // The proxy is named, so nobody goes and debugs the ircd.
+    // The message names the proxy, not the ircd.
     expect(err.message).toContain('127.0.0.1');
   });
 
   it('abandons a dial that is closed while still in flight', async () => {
-    // The base class's close() opens with `if (!this.socket) return`, and
-    // during a proxy dial there is no socket yet — so without the abandon flag
-    // this resolves into an orphan socket nobody owns.
+    // The base close() returns early when there is no socket, as during a
+    // proxy dial; without the abandon flag the dial resolves into an orphan.
     const ircd = await fakeIrcServer();
     const { config } = await proxyTo(protocol, ircd);
     const transport = new ProxyTransport({
@@ -171,8 +153,7 @@ describe.each(['socks5', 'http'] as const)('ProxyTransport over %s', (protocol) 
   });
 
   it('dials directly when no proxy is configured', async () => {
-    // Reachable if a network's proxy is cleared without the Client being
-    // rebuilt; it must behave exactly like the base transport.
+    // Reachable when a network's proxy is cleared without rebuilding the Client.
     const ircd = await fakeIrcServer();
     const transport = new ProxyTransport({
       host: ircd.host,

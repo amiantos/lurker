@@ -3,9 +3,8 @@
 
 // @vitest-environment happy-dom
 
-// socketSendWithAck for request-shaped messages (#727): get-mode-list answers
-// on the send-result ACK with a `data` payload, and can wait on the IRC server
-// longer than a send's 8 s.
+// get-mode-list answers on the send-result ACK with a `data` payload, and can
+// wait on the IRC server longer than a send's 8 s (#727).
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { defineComponent, nextTick } from 'vue';
@@ -127,7 +126,7 @@ describe('socketSendWithAck', () => {
     ws.deliver(frame(500)); // the same row again, as a resume can send it
     ws.deliver(frame(499));
     ws.deliver(frame(501));
-    // A lower id in ANOTHER buffer is still new to that buffer: replay is per buffer.
+    // A lower id in another buffer is still new to that buffer: replay is per buffer.
     ws.deliver({ ...frame(450), target: '#other' });
     stop();
     ws.deliver(frame(502));

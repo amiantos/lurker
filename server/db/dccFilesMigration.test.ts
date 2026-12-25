@@ -7,13 +7,9 @@ import os from 'os';
 import path from 'path';
 import Database from 'better-sqlite3';
 
-// Integration test for the schemaVersion-24 block (#1133): a completed receive
-// still holding its file becomes a kept file the transfer points at. A partial
-// stays its transfer's, and a file the user already deleted stays deleted.
-//
 // The fixture is the real schema with dcc_transfers put back in its v23 shape
-// (no file_id), dcc_files gone, and schema_version wound back to 23 (see
-// inviteRevivalMigration.test.ts for why a hand-written old DB doesn't work).
+// and schema_version wound back to 23; a hand-written old DB does not work
+// (see inviteRevivalMigration.test.ts).
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lurker-test-dccfiles-'));
 const dbPath = path.join(tmpDir, 'test.db');
@@ -22,11 +18,9 @@ process.env.DATABASE_PATH = dbPath;
 let db: typeof import('./index.js').default;
 
 beforeAll(async () => {
-  // Phase 1 — real, fully-migrated schema.
   const fresh = (await import('./index.js')).default;
   fresh.close();
 
-  // Phase 2 — the v23 shape, with one of each kind of row.
   const raw = new Database(dbPath);
   raw.pragma('foreign_keys = OFF');
   raw.exec(`
@@ -73,7 +67,6 @@ beforeAll(async () => {
   `);
   raw.close();
 
-  // Phase 3 — boot again; this is the run under test.
   vi.resetModules();
   ({ default: db } = await import('./index.js'));
 });
@@ -92,9 +85,8 @@ describe('dcc_files v24 migration (#1133)', () => {
         name: 'done.mkv',
         size: 900,
         origin: 'received',
-        // ISO, like every file kept since, whatever the transfer row held.
+        // Converted to ISO from the transfer row's format.
         created_at: '2026-10-01T12:00:00.000Z',
-        // Who sent it travels with the file, past the transfer's clearing.
         peer_nick: 'bot',
         network_id: null,
       }),

@@ -1,15 +1,10 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Across re-attached connections the channel-state refresh takes turns at a
-// process-wide cap, one STEP at a time (restoreGate, #842). With the cap at 1:
-// steps round-robin across connections, a step's turn ends only with its last
-// reply or the deadline (not its first reply), the attach itself never waits,
-// and a connection that drops mid-step gives its turn up at once rather than
-// at the step deadline. Read off the wire against the engine + fake ircd, like
-// engineRestorePacing.test.ts.
+// The channel-state refresh of re-attached connections takes turns at a
+// process-wide cap, one step at a time (restoreGate, #842). The cap is 1 here.
 
-// MUST be first: redirects DATABASE_PATH before anything opens the db.
+// Must be first: redirects DATABASE_PATH before anything opens the db.
 import '../test-utils/isolateDb.js';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -23,9 +18,7 @@ import type { EngineHarness, WireLine } from '../test-utils/engineHarness.js';
 import { setEnv } from '../test-utils/env.js';
 
 const SECRET = 'restore-concurrency-secret';
-// The first test's held step can only end by this deadline: long enough to
-// tell "released by the deadline" from "released by a reply", short enough
-// not to slow the suite. The second test sets its own, longer one.
+// Long enough to tell a release by the deadline from a release by a reply.
 const DEADLINE_MS = 1500;
 
 interface Net {
@@ -55,9 +48,8 @@ function makeNet(nick: string, channels: string[]): Net {
   return { nick, channels, network };
 }
 
-// A first session per network: connect, join, let the join-time WHOs finish
-// (a WHO in flight at detach has its 315 land in the engine backlog and
-// replay to the next session), then let go so the engine holds the socket.
+// The join-time WHOs finish before the detach: a WHO in flight at detach has
+// its 315 land in the engine backlog and replay to the next session.
 async function holdInEngine(nets: Net[]): Promise<void> {
   const conns = nets.map((n) => {
     const conn = new IrcConnection({ network: n.network, onEvent: () => {} });
@@ -133,16 +125,14 @@ describe('engine restore concurrency', () => {
     ];
     await holdInEngine(nets);
 
-    // One step — ga's #ga1 — never gets its 324: its NAMES and TOPIC are
-    // answered at once, and the turn must still not pass until the deadline.
-    // (MODE rather than WHO: the WHO is outside the gate, and irc-framework
-    // serialises WHOs behind their 315.) Everything else answers instantly.
+    // #ga1 never gets its 324, so its turn can only end by the deadline. MODE
+    // rather than WHO: the WHO is outside the gate, and irc-framework
+    // serialises WHOs behind their 315.
     const HELD = '#ga1';
     harness.ircd.hold = (cmd, p, c) =>
       c.nick === 'ga' && cmd === 'MODE' && (p[0] ?? '').toLowerCase() === HELD;
     try {
-      // The app "restarts": every held network comes back in the same tick,
-      // as on a cell.
+      // Every held network comes back in the same tick, as on a cell.
       const conns = nets.map(reattach);
       await until(() => conns.every((c) => c.state === 'connected'), 5000, 'all re-attached');
       // Done when every network's last channel had its WHO answered.
@@ -158,7 +148,6 @@ describe('engine restore concurrency', () => {
       };
       await until(() => nets.every(done), DEADLINE_MS + 10000, 'every refresh answered');
 
-      // Each network asked about every channel.
       for (const n of nets) {
         for (const ch of n.channels) {
           for (const cmd of ['NAMES', 'TOPIC', 'MODE', 'WHO']) {
@@ -167,8 +156,8 @@ describe('engine restore concurrency', () => {
         }
       }
 
-      // Round-robin: at every point of the NAMES sequence no connection is
-      // more than one step ahead of another (all have the same channel count).
+      // Round-robin: no connection is ever more than one step ahead of another
+      // (all have the same channel count).
       const seq = namesSends();
       const counts = new Map(nets.map((n) => [n.nick, 0]));
       for (const w of seq) {
@@ -178,10 +167,7 @@ describe('engine restore concurrency', () => {
       }
       expect(seq).toHaveLength(6);
 
-      // One step in flight: each step's turn ended before the next NAMES went
-      // out — with all three replies in, or, for the held step, with the
-      // deadline and not a moment sooner, its two answered replies
-      // notwithstanding.
+      // One step in flight: each turn ended before the next NAMES went out.
       for (let i = 1; i < seq.length; i++) {
         const prev = seq[i - 1];
         const next = seq[i];
@@ -193,9 +179,8 @@ describe('engine restore concurrency', () => {
         const names = gotBy(prev.nick, '366', chan);
         expect(names, `366 ${chan}`).toBeGreaterThanOrEqual(0);
         expect(names, `366 ${chan} before ${next.nick}'s NAMES`).toBeLessThan(nextIdx);
-        // The held step alone has no 324 and waits out the deadline (one
-        // clock on both sides, and a timer never fires early); every other
-        // step has its 324 in before the next NAMES and hands over promptly.
+        // The held step waits out the deadline despite its two answered
+        // replies. One clock on both sides, and a timer never fires early.
         const held = chan === HELD;
         const mode = gotBy(prev.nick, '324', chan);
         const gap = next.t - prev.t;
@@ -223,8 +208,8 @@ describe('engine restore concurrency', () => {
   }, 30000);
 
   it('a connection that drops mid-step gives its turn up at once, not at the step deadline; the attach never waited', async () => {
-    // Long enough that a turn given up "at the deadline" rather than on the
-    // drop is unmistakable.
+    // Long enough to tell a turn given up at the deadline from one given up on
+    // the drop.
     const LONG_DEADLINE_MS = 8000;
     const restoreDeadline = setEnv('LURKER_RESTORE_STEP_DEADLINE_MS', String(LONG_DEADLINE_MS));
     const a = makeNet('gd', ['#gd1', '#gd2']);
@@ -237,9 +222,8 @@ describe('engine restore concurrency', () => {
     try {
       const connA = reattach(a);
       await until(() => sentBy(a.nick, 'NAMES #gd1') >= 0, 5000, "A's first step started");
-      // A holds the only slot. B attaches — live at once, its umode asked at
-      // once (that is one line, not what the cap bounds) — and its first step
-      // waits.
+      // A holds the only slot. B's umode request is one line, outside the cap;
+      // its first step waits.
       const connB = reattach(b);
       await until(() => connB.state === 'connected', 5000, 'B re-attached');
       await sleep(500);
@@ -247,8 +231,6 @@ describe('engine restore concurrency', () => {
       expect(sentBy(b.nick, `MODE ${b.nick}`)).toBeGreaterThanOrEqual(0);
       expect(namesSentBy(b.nick)).toHaveLength(0);
 
-      // The server drops A. Its turn comes back with the socket, and B's step
-      // goes out — long before A's held step would have timed out.
       const tDrop = Date.now();
       harness.ircd.drop(a.nick);
       await until(() => namesSentBy(b.nick).length > 0, 5000, "B's first step started");
@@ -261,12 +243,9 @@ describe('engine restore concurrency', () => {
   }, 30000);
 
   it("replies the last process's in-flight step left in the engine backlog are the restore's, even while the first step is still queued", async () => {
-    // The previous process let go with a step out; its 353/366 arrived at
-    // the engine afterwards and replay to this one right after `restored`.
-    // With the cap full, the channel's own step is still queued when they
-    // land — and they must still be read as the restore's: here, the WHO
-    // size gate (pinned to 0, so every restore WHO is skipped) has to apply
-    // to the replayed 366 as it does to the step's own.
+    // The 353/366 replay right after `restored`, while the channel's own step
+    // is still queued behind the full cap. The WHO size gate (pinned to 0, so
+    // every restore WHO is skipped) must apply to the replayed 366 too.
     const restoreDeadline = setEnv('LURKER_RESTORE_STEP_DEADLINE_MS', '8000');
     const restoreWhoMax = setEnv('LURKER_RESTORE_WHO_MAX_MEMBERS', '0');
     const blocker = makeNet('gy', ['#gy1']);
@@ -285,13 +264,12 @@ describe('engine restore concurrency', () => {
       const connX = reattach(x);
       await until(() => connX.state === 'connected', 5000, 'X re-attached');
       await sleep(500);
-      // X's step is queued, the replayed 366 has been through the userlist
-      // handler, and no WHO went out for it.
+      // By now the replayed 366 has been through the userlist handler.
       expect(namesSentBy(x.nick)).toHaveLength(0);
       expect(sentBy(x.nick, 'WHO #gx1')).toBe(-1);
 
-      // Once its turn comes the step still asks (the replay is not credited
-      // to it), and its own 366 is gated the same way.
+      // The replay is not credited to the step: it still asks, and its own
+      // 366 is gated the same way.
       harness.ircd.drop(blocker.nick);
       await until(() => sentBy(x.nick, 'NAMES #gx1') >= 0, 5000, "X's step started");
       await until(

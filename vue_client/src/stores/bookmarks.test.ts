@@ -4,16 +4,14 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { setActivePinia, createPinia } from 'pinia';
 
-// The store sends verbs over the socket; nothing here needs a real one.
 vi.mock('../composables/useSocket.js', () => ({
   socketSend: vi.fn<(payload: Record<string, unknown>) => boolean>(),
 }));
 
 import { useBookmarksStore } from './bookmarks.js';
 
-// The id set is a cache of what the client has SEEN — there is no bookmark snapshot in
-// the connect burst, so it is fed entirely by the `bookmarked` flag riding on message
-// rows plus the `bookmark-updated` echo. These are the rules that keep it honest.
+// The connect burst carries no bookmark snapshot: the id set is fed only by the
+// `bookmarked` flag on message rows and the `bookmark-updated` echo.
 describe('bookmarks store', () => {
   beforeEach(() => setActivePinia(createPinia()));
 
@@ -26,10 +24,8 @@ describe('bookmarks store', () => {
     expect(store.isSaved(1)).toBe(false);
   });
 
-  // A row that arrives WITHOUT the flag is authoritative for itself: the server omits it
-  // when false. Without this, an unsave made on another device while this tab was
-  // disconnected would never land — the echo was missed, and the reconnect backlog that
-  // carries the truth was only ever read for additions.
+  // The server omits the flag when false. An unsave made on another device while this
+  // tab was disconnected arrives only as an unflagged row in the reconnect backlog.
   it('clears a bookmark when the row comes back unflagged', () => {
     const store = useBookmarksStore();
     store.noteFromEvents([{ id: 2, bookmarked: true }], NET);
@@ -37,9 +33,8 @@ describe('bookmarks store', () => {
     expect(store.isSaved(2)).toBe(false);
   });
 
-  // …but only for the rows it actually contains. A page knows its own slice and no more,
-  // so silence about an id is not an unsave — otherwise paging up would unlight every
-  // bookmark above the fold.
+  // A page speaks only for its own rows; otherwise paging up would clear every
+  // bookmark outside it.
   it('does not touch ids the page says nothing about', () => {
     const store = useBookmarksStore();
     store.noteFromEvents([{ id: 2, bookmarked: true }], NET);
@@ -47,9 +42,8 @@ describe('bookmarks store', () => {
     expect(store.isSaved(2)).toBe(true);
   });
 
-  // System-buffer rows come from a different table with its own id sequence, overlapping
-  // the message ids this set is keyed by. They never carry the flag, so reconciling
-  // against them would clear real bookmarks that happen to share an id.
+  // System-buffer rows have their own id sequence, overlapping message ids, and never
+  // carry the flag: reconciling against them would clear a real bookmark sharing an id.
   it('ignores system-buffer pages entirely', () => {
     const store = useBookmarksStore();
     store.noteFromEvents([{ id: 2, bookmarked: true }], NET);
@@ -57,9 +51,8 @@ describe('bookmarks store', () => {
     expect(store.isSaved(2)).toBe(true);
   });
 
-  // The list holds fetched ROWS of someone's private conversations, and `ensureLoaded`
-  // skips the refetch while it believes them current — so a connect (a new session, or
-  // a gap during which another device saved something) has to re-arm it.
+  // `ensureLoaded` skips the refetch while the list looks current, so a connect has to
+  // mark it stale.
   it('markListStale forces the next open to refetch', () => {
     const store = useBookmarksStore();
     store.listDirty = false;
@@ -75,8 +68,8 @@ describe('bookmarks store', () => {
     expect(store.isSaved(7)).toBe(false);
   });
 
-  // Unsaving splices the row out of the loaded page so the modal updates without a
-  // refetch — the echo carries no row payload to re-add it with.
+  // An unsave splices the row out of the loaded page, so the modal needs no refetch;
+  // the echo carries no row payload.
   it('an unsave echo removes the row from the loaded list', () => {
     const store = useBookmarksStore();
     store.items = [{ id: 7, networkId: NET, target: '#a', nick: 'alice' }];

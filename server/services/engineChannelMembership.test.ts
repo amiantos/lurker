@@ -1,17 +1,10 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The engine's half of #908 (ircChannelMembership.test.ts has the direct
-// socket). The joined set belongs to the IRC socket, so what ends it depends on
-// which socket died:
-//   - the link to the engine blips: the IRC socket lives on in the engine, so
-//     nothing is parted and the re-attach carries on;
-//   - the engine reports the IRC socket closed: every channel is parted, and
-//     the reconnect's rejoin lights it again;
-//   - the IRC socket dies while the link is down: nothing could say so at the
-//     time, so the re-attach that has to dial afresh parts them.
+// The engine's half of #908: the joined set belongs to the IRC socket, not to
+// the link to the engine.
 
-// MUST be first: redirects DATABASE_PATH before anything opens the db.
+// First import: redirects DATABASE_PATH before anything opens the db.
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createUser } from '../db/users.js';
@@ -35,8 +28,8 @@ let seq = 0;
 const events: Ev[] = [];
 
 beforeAll(async () => {
-  // Read once at module load, so set before the imports: a closed IRC socket
-  // redials in tens of ms instead of the production 2–5 s.
+  // Read once at module load, so set before the dynamic imports: a closed IRC
+  // socket redials in tens of ms instead of the production 2–5 s.
   process.env.LURKER_RECONNECT_BASE_MS = '50';
   process.env.LURKER_RECONNECT_JITTER_MS = '1';
   const { startEngineHarness } = await import('../test-utils/engineHarness.js');
@@ -44,9 +37,9 @@ beforeAll(async () => {
   ({ EngineLink, engineConnectionId } = await import('./engineLink.js'));
   harness = await startEngineHarness({
     secret: 'membership-secret',
-    // Long enough for the IRC socket to die, and the engine to let go of it,
-    // while the link is still down; well inside the transport's 10 s wait for
-    // the link, so the re-attach dials rather than giving up as unreachable.
+    // Long enough for the IRC socket to die and the engine to drop it while the
+    // link is down; inside the transport's 10 s wait for the link, so the
+    // re-attach dials instead of giving up as unreachable.
     env: { LURKER_ENGINE_RETRY_BASE_MS: '1500' },
   });
   ircd = harness.ircd;
@@ -140,8 +133,8 @@ describe('channel membership through the engine', () => {
       const mark = events.length;
       EngineLink.shared().simulateLoss();
       await until(() => conn.state === 'reconnecting', 5000, 'noticed the loss');
-      // Nobody is listening when the IRC socket goes, so the app still
-      // believes it is in #gap — the state only the re-attach can correct.
+      // The link is down when the IRC socket goes, so the app still believes it
+      // is in #gap until the re-attach.
       ircd.drop('outage', false);
       await until(() => !engine.hasConnection(id), 5000, 'the engine let go of the dead socket');
       expect(conn.isChannelJoined('#gap')).toBe(true);

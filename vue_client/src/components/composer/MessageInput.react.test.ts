@@ -2,9 +2,6 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// `/react <emoji|text>`: the most recent line someone else said here takes the
-// reaction.
-
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
@@ -116,8 +113,7 @@ describe('/react', () => {
     expect(sentReacts()).toEqual([{ type: 'react', messageId: 1, value: '👍', remove: false }]);
   });
 
-  // Rows the list hides are in the store all the same; a command typed at the
-  // screen never lands on one.
+  // Rows the list hides are still in the store.
   it('leaves a line above the /clear marker alone', async () => {
     seed([line(1, 'bob', 'before the clear', { msgid: 'm1' })]);
     Object.assign(useBuffersStore().buffers[KEY]!, { clearedBeforeId: 1, clearedAt: T });
@@ -147,8 +143,8 @@ describe('/react', () => {
     expect(sentReacts()).toEqual([{ type: 'react', messageId: 1, value: '👍', remove: false }]);
   });
 
-  // Not skipped: the last line is the deleted one, and reaching past it would
-  // react to a line the user never meant.
+  // Not skipped: reaching past the deleted line would react to one the user
+  // never meant.
   it('says so when the last line was deleted', async () => {
     seed([line(1, 'bob', 'older', { msgid: 'm1' }), line(2, 'bob', 'gone', { msgid: 'm2' })]);
     useRedactionsStore().byMessage.set(2, { by: 'bob', time: T });

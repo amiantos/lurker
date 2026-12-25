@@ -3,9 +3,8 @@
 
 // @vitest-environment happy-dom
 
-// Settings → Bouncer sends people here for a token to log an IRC client in
-// with, and the bouncer refuses a read-only one — so that link asks for the
-// write box to start ticked.
+// Settings → Bouncer links here with ?scope=read-write: the bouncer refuses a
+// read-only token.
 
 import { describe, it, expect, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
@@ -65,9 +64,8 @@ describe('ApiTokensPane', () => {
     expect(w.text()).not.toContain('lrk_secret');
   });
 
-  // The token is shown once, in the modal. Escape or the X while the request
-  // is out must not close it: the answer would arrive with nowhere to be shown,
-  // leaving a live token nobody ever saw.
+  // The token is shown only in the modal; closing it mid-request would leave a
+  // live token nobody saw.
   it('stays open if closed while the token is being made', async () => {
     const w = await mountWith({});
     await w.find('.add-row button').trigger('click');

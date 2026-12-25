@@ -1,10 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The request rules behind the OAuth authorization server (#891). Registration is
-// open, so these are what keep an attacker-registered app from turning Lurker into
-// a phishing or open-redirect tool — every refusal below is a shape someone could
-// otherwise register.
+// OAuth registration is open (#891): each refusal below is a shape an attacker
+// could otherwise register for phishing or an open redirect.
 
 import { describe, it, expect } from 'vitest';
 import crypto from 'crypto';
@@ -20,8 +18,7 @@ import {
   withQuery,
 } from './oauth.js';
 
-// Built from code points so the test source itself never carries an invisible
-// character a reviewer can't see.
+// Built from code points so the source carries no invisible characters.
 const BELL = String.fromCharCode(0x07);
 const RIGHT_TO_LEFT_OVERRIDE = String.fromCharCode(0x202e);
 const TAB = String.fromCharCode(0x09);
@@ -44,8 +41,8 @@ describe('isValidRedirectUri', () => {
   it.each([
     ['plain http off loopback', 'http://example.com/cb'],
     ['a host that only starts like localhost', 'http://localhost.evil.com/cb'],
-    // The URL parser strips the tab, so a check on the raw string would see
-    // "java<tab>script" while a browser navigating to it runs javascript:.
+    // URL parsers strip the tab, so a raw-string scheme check misses what a
+    // browser runs as javascript:.
     ['a tab hidden inside javascript:', `java${TAB}script:alert(1)`],
     ['javascript:', 'javascript:alert(1)'],
     ['data:', 'data:text/html,hello'],

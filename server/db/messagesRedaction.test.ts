@@ -1,9 +1,6 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Message redaction at the store (#1013): what one REDACT does to the row, its
-// mirror, its reactions and the readers that copy its words.
-
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -72,9 +69,8 @@ function row(networkId: number, target: string, id: number) {
 describe('redactMessage', () => {
   it('blanks the server-buffer mirror of a notice to a closed DM along with the line', () => {
     const { network } = seed();
-    // The home row (a notice from bob, with its msgid) and the mirror the
-    // closed-buffer path stores in the server buffer: same words, nick and
-    // time, no msgid, mirrored.
+    // The closed-buffer path stores the mirror in the server buffer: same
+    // words, nick and time, no msgid.
     const home = messages.insertMessage({
       networkId: network.id,
       target: 'bob',
@@ -106,7 +102,6 @@ describe('redactMessage', () => {
     expect(row(network.id, 'bob', Number(home.id)).text).toBeNull();
     const mirrored = row(network.id, `:server:${network.id}`, Number(mirror.id));
     expect(mirrored.text).toBeNull();
-    // The mirror keeps its words to one side as the line does (#1593).
     expect(mirrored.redaction).toEqual({ by: 'bob', time: T, text: 'psst' });
     expect(out?.text).toBe('psst');
   });
@@ -114,7 +109,6 @@ describe('redactMessage', () => {
   it('keeps what the line said to one side, on the redaction and nowhere else (#1593)', () => {
     const { user, network } = seed();
     const line = say(network.id, '#c', 'bob', 'the zeppelin memo');
-    // A reply that quotes it, to see the quote stays empty.
     const reply = say(network.id, '#c', 'carol', 'bob: noted', { replyMsgid: line.msgid });
     messages.redactMessage({
       networkId: network.id,
@@ -127,7 +121,6 @@ describe('redactMessage', () => {
     const deleted = row(network.id, '#c', line.id);
     expect(deleted.text).toBeNull();
     expect(deleted.redaction).toEqual({ by: 'bob', time: T, text: 'the zeppelin memo' });
-    // Search does not find the words, and a quote of the line does not carry them.
     expect(messages.searchMessages(user.id, { query: 'zeppelin', networkId: network.id })).toEqual(
       [],
     );
@@ -146,7 +139,7 @@ describe('redactMessage', () => {
       by: 'bob',
       time: T,
     });
-    // As every row deleted before the column existed reads.
+    // A row deleted before redacted_text existed reads this way.
     const { default: db } = await import('./index.js');
     db.prepare('UPDATE messages SET redacted_text = NULL WHERE id = ?').run(line.id);
 

@@ -1,9 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Uploaded avatar tile sets (#607): a zip of images in, a numbered set of
-// square WebP tiles out, judged by bytes and sorted by name; per-user; a
-// deleted set takes its pointer with it.
+// Uploaded avatar tile sets (#607).
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import sharp from 'sharp';
@@ -90,7 +88,7 @@ describe('POST /api/avatar-sets', () => {
       { name: 'fake.png', reason: 'not an image' },
       { name: 'notes.txt', reason: 'not an image' },
     ]);
-    // Tile 0 is a.png (red), normalised to a 256 square WebP.
+    // Tile 0 is a.png (red).
     const tile = await aliceAgent.get(`/api/avatar-sets/${res.body.set.id}/000.webp`);
     expect(tile.status).toBe(200);
     expect(tile.headers['content-type']).toBe('image/webp');
@@ -142,7 +140,6 @@ describe('POST /api/avatar-sets', () => {
   });
 
   it('skips an animated image rather than freezing its first frame', async () => {
-    // Two frames, red then blue, as one GIF.
     const frame = (color: string) =>
       sharp({ create: { width: 8, height: 8, channels: 4, background: color } })
         .raw()

@@ -1,25 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The messages_fts AFTER UPDATE trigger (messages_au).
-//
-// The trigger is guarded on the indexed inputs (`id`, `text`, `buffer_id`,
-// `network_id`) so that a buffer rename — which rewrites `messages.target` in
-// bulk and touches no indexed column — doesn't pay a
-// full FTS delete+reinsert per row. These tests pin both halves of that: the
-// guard is actually installed (an already-migrated DB has to be upgraded off the
-// unguarded v3 definition), and skipping the reindex cannot desync the index.
-//
-// Two different assertions, because neither alone is enough:
-//
-//   - Explicit match assertions catch a guard that skips a reindex it needed.
-//     This is the one that does the work. Verified against the obvious wrong
-//     guard: with `old.text <> new.text`, a row whose text goes NULL keeps
-//     matching its old text, and these assertions fail.
-//
-//   - `integrity-check` catches structural damage to the index. It is NOT a
-//     content-agreement check — measured, it returns OK on the `<>` desync
-//     above — so it backstops the match assertions rather than replacing them.
+// The messages_au guard lets a buffer rename (target only) skip the FTS reindex.
+// Match assertions catch a guard that skips a needed reindex; `integrity-check`
+// finds only structural damage and returns OK on a content desync.
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'fs';
@@ -35,12 +19,10 @@ let createNetwork: typeof import('./networks.js').createNetwork;
 let insertMessage: typeof import('./messages.js').insertMessage;
 let networkId: number;
 
-/** Throws if messages_fts disagrees with the messages table. */
 function integrityCheck(): void {
   db.exec(`INSERT INTO messages_fts(messages_fts) VALUES('integrity-check')`);
 }
 
-/** Message ids whose text matches `q`, via the FTS index. */
 function ftsMatches(q: string): number[] {
   return (
     db
@@ -85,8 +67,7 @@ describe('messages_au trigger definition', () => {
       .prepare(`SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'messages_au'`)
       .get() as { sql: string } | undefined;
     expect(row?.sql).toBeTruthy();
-    // The whole point of the guard — without a WHEN clause the trigger fires on
-    // every column update, including a target-only rename.
+    // Without a WHEN clause the trigger fires on a target-only rename.
     expect(row?.sql).toMatch(
       /WHEN old\.id IS NOT new\.id OR old\.text IS NOT new\.text OR old\.buffer_id IS NOT new\.buffer_id OR old\.network_id IS NOT new\.network_id BEGIN/,
     );
@@ -107,18 +88,14 @@ describe('renaming a buffer (target-only update)', () => {
       '#old',
     );
 
-    // Rows moved...
     const moved = db
       .prepare(`SELECT COUNT(*) AS n FROM messages WHERE network_id = ? AND target = ?`)
       .get(networkId, '#new') as { n: number };
     expect(moved.n).toBe(2);
 
-    // ...and the index the trigger deliberately skipped is still correct.
     integrityCheck();
     expect(ftsMatches('renameable')).toEqual([a]);
-    // All three still match, each exactly once — the renamed rows kept their
-    // index entries and no duplicate was left behind. Row identity is by id, so
-    // the moved rows are found under the new target without being reindexed.
+    // Each matches exactly once: rows are indexed by id, so the renamed ones need no reindex.
     expect(ftsMatches('haddock')).toEqual([a, b, c]);
   });
 });
@@ -136,8 +113,7 @@ describe('updates that DO change indexed columns', () => {
   });
 
   it('reindexes when text becomes NULL and back', () => {
-    // `IS NOT` rather than `<>` in the guard exists for exactly this: `NULL <>
-    // NULL` is NULL (falsy), so a `<>` guard would skip these transitions and
+    // `NULL <> NULL` is NULL, so a `<>` guard would skip these transitions and
     // strand the old text in the index.
     const id = add('#edit', 'nullable barramundi');
     expect(ftsMatches('barramundi')).toContain(id);
@@ -162,10 +138,8 @@ describe('updates that DO change indexed columns', () => {
   });
 });
 
-// The scope columns (#1302): each row's buffer and network are indexed as
-// terms (`buf<id>`, `net<id>`), so
-// a search asks for the word and where to look in one MATCH. Anything that
-// moves a row between buffers has to move its index entry with it.
+// Each row's buffer and network are indexed as terms (`buf<id>`, `net<id>`)
+// (#1302). A row moved between buffers must move its index entry with it.
 describe('the scope columns', () => {
   const inBuffer = (word: string, bufferId: number) =>
     ftsMatches(`text:("${word}") AND buffer:("buf${bufferId}")`);
@@ -193,8 +167,7 @@ describe('the scope columns', () => {
     expect(inBuffer('mackerel', from)).toEqual([]);
     expect(inBuffer('mackerel', into)).toEqual([a, kept]);
     integrityCheck();
-    // And the moved row's entry can still be taken out: the delete replays
-    // the buffer it is indexed under NOW.
+    // The delete must replay the buffer the row is currently indexed under.
     db.prepare(`DELETE FROM messages WHERE id = ?`).run(a);
     expect(inBuffer('mackerel', into)).toEqual([kept]);
     integrityCheck();
@@ -206,8 +179,7 @@ describe('the scope columns', () => {
       db.prepare(`SELECT user_id FROM networks WHERE id = ?`).get(networkId) as { user_id: number }
     ).user_id;
     const id = add('#ids', 'plain sprat');
-    // The row's own scope terms, as search words: they are in the index, and
-    // must not be reachable as text.
+    // The row's own scope terms are in the index but must not be reachable as text.
     for (const word of [`buf${bufferOf(id)}`, `net${networkId}`]) {
       expect(searchMessages(user, { query: word }).map((m) => m.id)).not.toContain(id);
     }

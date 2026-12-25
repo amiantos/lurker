@@ -27,7 +27,6 @@ let addRule: typeof import('../../db/ignoredMasks.js').addRule;
 let addBookmark: typeof import('../../db/bookmarks.js').addBookmark;
 let addReaction: typeof import('../../db/reactions.js').addReaction;
 let removeReaction: typeof import('../../db/reactions.js').removeReaction;
-// Seed an ALL-level ignore the way the pre-#301 addMask helper did.
 function addMask(args: { userId: number; networkId: number; mask: string }) {
   return addRule({
     userId: args.userId,
@@ -150,7 +149,6 @@ describe('buildExportZip', () => {
     pinBuffer(alice.id, aliceNetA.id, '#general');
     addBookmark(alice.id, aliceMsg1.id as number);
 
-    // upload_history with a thumbnail blob
     insertUpload(alice.id, {
       provider: 'hoarder',
       url: 'https://example.com/foo.jpg',
@@ -209,8 +207,7 @@ describe('buildExportZip', () => {
     expect(manifest.counts.messages).toBe(2);
   });
 
-  // #992: reactions travel with history, in their own file, and only the
-  // user's own.
+  // #992
   it('writes reactions.json with history, and only the user’s reactions', async () => {
     addReaction({
       messageId: aliceMsg1.id as number,
@@ -281,8 +278,8 @@ describe('buildExportZip', () => {
     const settingsOnly = await readZipToMap(await runExport(alice.id, { includeMessages: false }));
     expect(settingsOnly.has('reactions.json')).toBe(false);
 
-    // A tombstone (#1009) stays behind: an older importer, which knows no
-    // removed_at, would restore it as a reaction standing again.
+    // A tombstone (#1009) is not exported: an older importer, knowing no
+    // removed_at, would restore it as a live reaction.
     addReaction({
       messageId: aliceMsg1.id as number,
       networkId: aliceNetA.id,
@@ -335,8 +332,8 @@ describe('buildExportZip', () => {
     expect(entries.get(`thumbnails/${upload.id}.jpg`)!.length).toBeGreaterThan(0);
   });
 
-  // Thumbnails are WebP since #560, but rows predating it are JPEG and both can
-  // sit in one account — so the entry name is sniffed per blob, not assumed.
+  // Rows predating #560 hold JPEG thumbnails and newer ones WebP, so the entry
+  // name is sniffed per blob.
   it('names a WebP thumbnail .webp while a legacy JPEG one stays .jpg', async () => {
     const webpThumb = await sharp({
       create: { width: 8, height: 8, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } },
@@ -356,7 +353,7 @@ describe('buildExportZip', () => {
 
     const entries = await readZipToMap(await runExport(alice.id, { includeMessages: false }));
     expect(entries.has(`thumbnails/${webpUpload}.webp`)).toBe(true);
-    // The JPEG row seeded in beforeAll is untouched by the new default.
+    // The JPEG row is seeded in beforeAll.
     expect([...entries.keys()].some((k) => k.endsWith('.jpg'))).toBe(true);
   });
 
@@ -376,7 +373,6 @@ describe('buildExportZip', () => {
     };
     expect(dataBob.networks.length).toBe(1);
     expect(dataBob.networks[0].name).toBe('bobnet');
-    // alice's messages don't leak.
     const lines = (entriesBob.get('messages.ndjson') || Buffer.from('')).toString('utf8').trim();
     expect(lines).toBe('');
   });
@@ -392,16 +388,11 @@ describe('export under concurrent IRC writes (lurker#175 regression)', () => {
       tls: true,
       nick: 'c',
     }) as Network;
-    // What this test needs is that the stream crosses page boundaries several
-    // times, so the writer below has room to interleave. It used to buy those
-    // crossings with ROWS — 8000 of them, to clear the production MESSAGE_PAGE
-    // of 2000 four times over — which made its cost scale with a constant while
-    // its 15s timeout stayed fixed, and it duly timed out on a loaded CI runner
-    // (#820). Buy them with the page size instead: 300 rows over pages of 25 is
-    // twelve crossings, three times as many as before, for a twenty-sixth of the
-    // seeding work.
+    // A small page size makes the stream cross page boundaries so the writer can
+    // interleave; seeding enough rows to cross the production page timed out on
+    // CI (#820).
     const PAGE = 25;
-    const SEEDED = 300; // twelve pages of seeded rows before the writer adds any
+    const SEEDED = 300;
     for (let i = 0; i < SEEDED; i += 1) {
       insertMessage({
         networkId: net.id,
@@ -418,24 +409,16 @@ describe('export under concurrent IRC writes (lurker#175 regression)', () => {
     const chunks: Buffer[] = [];
     sink.on('data', (c: Buffer) => chunks.push(c));
 
-    // The denominator must never trail the numerator. `total` is a COUNT(*) taken
-    // before the walk, and the writer below commits rows after it — so this is
-    // the one place the generator's `Math.max(total, processed)` can actually be
-    // observed doing its job. Counting PAGES here would prove nothing (see below).
+    // `total` is a COUNT(*) taken before the walk and the writer commits rows
+    // after it, so the reported total has to be clamped up to `processed`.
     let progressBackwards = 0;
     const onProgress = (processed: number, total: number): void => {
       if (total < processed) progressBackwards += 1;
     };
 
-    // Hammer the SAME shared connection the export reads from. The export pages
-    // its reads with discrete `.all()` queries and never holds a cursor across
-    // a yield, so these writes must not throw "database connection is busy" —
-    // the crash that took the process down on the old `.iterate()` design
-    // (lurker#175).
-    // Finite burst: keyset pagination reads "current" rows, so an unbounded
-    // writer would keep pushing ids past the cursor and the export would never
-    // reach an empty page. A real bouncer writes far slower than the export
-    // pages, so it always catches up; cap the burst to model that.
+    // Same shared connection as the export: a read cursor held across a yield
+    // would throw "database connection is busy" (lurker#175). Capped, because an
+    // unbounded writer keeps pushing ids past the keyset cursor forever.
     const LIVE_WRITE_CAP = 200;
     let liveWrites = 0;
     let writeError: unknown = null;
@@ -477,23 +460,16 @@ describe('export under concurrent IRC writes (lurker#175 regression)', () => {
     expect(writeError).toBeNull();
     expect(liveWrites).toBeGreaterThan(0);
     expect(Buffer.concat(chunks).slice(0, 2).toString()).toBe('PK');
-    // A write that lands after the COUNT(*) must not produce "1200 of 1000".
     expect(progressBackwards).toBe(0);
-    // ⚠ Deliberately NOT asserting the page COUNT here, though this test is the
-    // reason the fixture spans pages at all. The live writer keeps pushing rows
-    // past the keyset cursor, so that count is dominated by the interleaving
-    // rather than by seeded rows crossing page boundaries — it reads ~108 whether
-    // or not the page size is honoured, and passes with the seam broken. The
-    // sibling test below owns that property; this one owns concurrency.
+    // The page count is not asserted here: the live writer pushes rows past the
+    // keyset cursor, so it reads about the same whether or not the page size is
+    // honoured. The next test covers it.
   });
 
   it('pages the stream at the requested size, so the fixture stays cheap', () => {
-    // The guard on #820's fix. The test above needs its stream to cross page
-    // boundaries many times, and buys that with a small page rather than with
-    // thousands of rows — so if the page size ever stopped being honoured, that
-    // test would quietly become a single-page export still passing every one of
-    // its assertions, and the regression it exists to catch would go untested.
-    // No concurrent writer here: nothing must move the cursor but the pages.
+    // If the page size stopped being honoured, the test above would become a
+    // single-page export and still pass (#820). No concurrent writer here, so
+    // only the pages move the cursor.
     const u = createUser('paged-reader');
     const net = createNetwork(u.id, {
       name: 'libera',
@@ -526,10 +502,9 @@ describe('export under concurrent IRC writes (lurker#175 regression)', () => {
   });
 
   it('falls back to the default page rather than building invalid SQL', async () => {
-    // The page size is interpolated into the LIMIT, so a nonsense value has to
-    // degrade to the default instead of failing prepare(). Infinity is the one a
-    // plain positive-integer clamp lets through: it survives Math.max and
-    // interpolates literally, as does anything from 1e21 up in exponent form.
+    // The page size is interpolated into the LIMIT. Infinity survives a plain
+    // positive-integer clamp through Math.max and interpolates literally, as does
+    // anything from 1e21 up in exponent form.
     const u = createUser('bad-page-size');
     createNetwork(u.id, {
       name: 'libera',

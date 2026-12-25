@@ -3,9 +3,7 @@
 
 // @vitest-environment happy-dom
 
-// A reply out of its buffer (#998) — a search hit, an activity item, a
-// bookmark: it quotes what it answers, as the timeline does, and the quote is
-// part of the row rather than a control of its own.
+// A reply shown out of its buffer (#998): a search hit, an activity item, a bookmark.
 
 import { describe, it, expect, beforeEach } from 'vitest';
 import { mount } from '@vue/test-utils';
@@ -77,8 +75,7 @@ describe('HistoryMessageRow — replies', () => {
     expect(w.find('.text').text()).toBe('alice: the release one');
   });
 
-  // Ignores are about other people: a pattern that matches your own quoted
-  // line doesn't take it away.
+  // An ignore pattern that matches your own quoted line doesn't hide it.
   it('always quotes your own line', () => {
     useIgnoresStore().global = [
       {
@@ -99,7 +96,7 @@ describe('HistoryMessageRow — replies', () => {
     expect(mountRow(reply()).find('.reply-text').text()).toBe('original message unavailable');
   });
 
-  // #996: as in the timeline, a relayed line is quoted as the person in it.
+  // #996
   it('quotes a relay bot’s line as the person who said it', () => {
     useRelayBotsStore().byKey['1::bridgebot'] = { nick: 'bridgebot', pattern: '', source: '' };
     const w = mountRow(
@@ -114,7 +111,6 @@ describe('HistoryMessageRow — replies', () => {
     expect(w.find('.text').text()).toBe('the release one');
   });
 
-  // The row itself reads as the timeline shows it, so it agrees with its quote.
   it('shows a relayed line as the person who said it', () => {
     useRelayBotsStore().byKey['1::bridgebot'] = { nick: 'bridgebot', pattern: '', source: '' };
     const w = mountRow(
@@ -148,8 +144,7 @@ describe('HistoryMessageRow — replies', () => {
     expect(w.find('.text').text()).toBe('alice: the release one');
   });
 
-  // The quote knows whose line it is; the open buffer's network nick doesn't
-  // (a search hit can come from another network).
+  // A search hit can come from another network, so the open buffer's nick doesn't decide.
   it('colours a quote of your own line as yours, whatever buffer is open', () => {
     useSettingsStore().values = { 'look.nick.self_color': 'rgb(1, 2, 3)' } as never;
     useNetworksStore().states = { 1: { nick: 'me', state: 'connected' } } as never;
@@ -173,8 +168,7 @@ describe('HistoryMessageRow — replies', () => {
     expect(other.style.color).not.toBe('rgb(1, 2, 3)');
   });
 
-  // IRCv3 RELAYMSG (#1700): the server named the speaker and the bot. A name
-  // on the far side is anyone's to take, so it is never you.
+  // IRCv3 RELAYMSG (#1700): a relayed name is anyone's to take, so it is never you.
   it('shows a RELAYMSG line as its speaker, and never as you', () => {
     const SELF = 'rgb(1, 2, 3)';
     useSettingsStore().values = { 'look.nick.self_color': SELF } as never;
@@ -194,7 +188,6 @@ describe('HistoryMessageRow — replies', () => {
     expect(w.find('.text .relay-via').attributes('title')).toBe('Relayed via ergobridge');
   });
 
-  // A relayed you is judged on the row's network, not the open buffer's.
   it('colours a relayed you by the row’s own network', () => {
     const SELF = 'rgb(1, 2, 3)';
     useSettingsStore().values = { 'look.nick.self_color': SELF } as never;
@@ -219,13 +212,12 @@ describe('HistoryMessageRow — replies', () => {
     const mine = mountRow(quoting('me_'));
     expect(colourOf(mine, '.body > .nick')).toBe(SELF);
     expect(colourOf(mine, '.reply-quote .nick-ref')).toBe(SELF);
-    // Your nick on the OTHER network is someone else here.
+    // Your nick on the other network is someone else here.
     const theirs = mountRow(quoting('me'));
     expect(colourOf(theirs, '.body > .nick')).not.toBe(SELF);
     expect(colourOf(theirs, '.reply-quote .nick-ref')).not.toBe(SELF);
   });
 
-  // The row's click jumps to the reply, where the quote is live again.
   it('leaves clicks on the quote to the row', async () => {
     const message = reply();
     const w = mountRow(message);

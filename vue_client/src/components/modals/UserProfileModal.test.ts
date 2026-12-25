@@ -3,16 +3,9 @@
 
 // @vitest-environment happy-dom
 
-// The modal's no-such-user state (#818).
-//
-// This file exists because of a bug it would have caught. The failure signal
-// was already arriving — irc-framework synthesizes `error: 'not_found'` on
-// RPL_ENDOFWHOIS when nothing filled the whois cache, and the component
-// already computed `isNotFound` from it — but that computed was only ever
-// folded into `isOffline`, so nothing on screen said the lookup had failed.
-// The modal rendered a name, a note prompt, and nothing else: exactly what a
-// profile we simply have no details for looks like. Only a mounted component
-// can see that difference, so this mounts the real one and reads the DOM.
+// The no-such-user state must show in the DOM, not only in a computed (#818).
+// irc-framework synthesizes `error: 'not_found'` on RPL_ENDOFWHOIS when
+// nothing filled the whois cache.
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
@@ -44,9 +37,6 @@ describe('UserProfileModal — no such user', () => {
   });
 
   it('shows the waiting state instead while the reply is still out', () => {
-    // Nothing cached at all is the genuinely-in-the-dark case, and it must not
-    // be reported as a miss — the two are what this whole issue is about
-    // telling apart.
     const w = open('fartboy');
     expect(w.text()).toContain('Waiting for whois reply');
     expect(w.text()).not.toContain("isn't on this network");
@@ -60,9 +50,7 @@ describe('UserProfileModal — no such user', () => {
   });
 
   it('reads the missing nick as offline, not unknown', () => {
-    // The header dot is the other half. With no MONITOR data a not-found nick
-    // fell through to "Unknown" — the one status we can rule out — which is
-    // why the dot could not be left to carry this on its own.
+    // With no MONITOR data a not-found nick would otherwise read as "Unknown".
     useWhoisStore().applyResult(NET, { nick: 'fartboy', error: 'not_found' });
     const dot = open('fartboy').find('.dot');
     expect(dot.classes()).toContain('offline');
@@ -70,10 +58,7 @@ describe('UserProfileModal — no such user', () => {
   });
 
   it('goes back to waiting while a fresh lookup is out over a stale miss', () => {
-    // A cached miss is stale the moment a refresh goes out — they may have
-    // connected since. Asserting "isn't on this network" through that
-    // round-trip is a definite claim about a fact we're in the middle of
-    // re-checking, so the in-flight lookup demotes it.
+    // A cached miss is stale once a refresh is out: they may have connected since.
     const whois = useWhoisStore();
     whois.applyResult(NET, { nick: 'fartboy', error: 'not_found' });
     whois.openViewer(NET, 'fartboy');
@@ -84,10 +69,8 @@ describe('UserProfileModal — no such user', () => {
   });
 
   it('stays quiet for a peer MONITOR already knows is offline', () => {
-    // The pre-existing rule, which the in-flight demotion must not trample: if
-    // MONITOR has told us they're offline, the header dot carries it and the
-    // body lets "Your note" stand on its own. A WHOIS is in flight here — it
-    // always is on open — and that alone must not put a spinner on screen.
+    // A WHOIS is always in flight on open; that alone must not show the
+    // spinner when MONITOR already says offline.
     const networks = useNetworksStore();
     networks.states[NET] = {
       state: 'connected',
@@ -103,8 +86,6 @@ describe('UserProfileModal — no such user', () => {
   });
 
   it('hides Send DM for a nick that is not there', () => {
-    // A DM would bounce. This already worked via isOffline; pinned so the
-    // presence rework above can't quietly undo it.
     useWhoisStore().applyResult(NET, { nick: 'fartboy', error: 'not_found' });
     expect(open('fartboy').find('button[title="Send DM"]').exists()).toBe(false);
   });
@@ -177,8 +158,7 @@ describe('UserProfileModal — local time', () => {
   });
 });
 
-// What the server says of them that has no row of its own. These were read off
-// the raw whois lines in the server buffer, which no longer carries them.
+// What the server says of them that has no row of its own.
 describe('UserProfileModal — the rest of the whois', () => {
   beforeEach(() => setActivePinia(createPinia()));
 

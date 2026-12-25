@@ -5,12 +5,9 @@ import { describe, it, expect } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
-// postcss-hover-media-feature (postcss.config.js) loops forever on a `:hover`
-// nested inside a pseudo-function — `:global(.line:hover) .x`, `:is(a:hover)`,
-// `:not(:hover)` — and the symptom is `vite` / `vite build` sitting at 100% CPU
-// with no error and no file name. Cheaper to refuse the shape here than to
-// bisect a frozen dev server again. Put the `:hover` outside the parentheses
-// (`.line:hover :deep(.x)`) or move the rule to the component that owns it.
+// postcss-hover-media-feature loops forever on a `:hover` nested inside a
+// pseudo-function (`:global(.line:hover) .x`): `vite` sits at 100% CPU with no
+// error and no file name. Put the `:hover` outside: `.line:hover :deep(.x)`.
 const SRC = new URL('.', import.meta.url).pathname;
 const NESTED_HOVER = /:(?:global|deep|slotted|is|where|not|has)\([^)]*:hover/;
 
@@ -22,10 +19,8 @@ function styleFiles(dir: string): string[] {
   });
 }
 
-// Every match in a file's text, as `file:line  match`. The whole text, not line
-// by line: a selector can span lines (`:global(\n  .line:hover\n)`), and
-// `[^)]*` crosses newlines. Comments may name the shape (to warn against it),
-// so they're blanked first — keeping their newlines, so line numbers stay true.
+// Scans the whole text because a selector can span lines. Comments may name
+// the shape, so they are blanked first, keeping newlines so line numbers hold.
 function offendersIn(file: string, text: string): string[] {
   const src = text.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' '));
   const found: string[] = [];
@@ -44,7 +39,6 @@ describe('stylesheets', () => {
     expect(offenders).toEqual([]);
   });
 
-  // The scan itself: a guard that can't see the shape protects nothing.
   it('catches the shape on one line or across several, and not in a comment', () => {
     expect(offendersIn('a.vue', ':global(.line:hover) .x {}')).toHaveLength(1);
     expect(offendersIn('a.vue', '.y {}\n:global(\n  .line:hover\n) .x {}')).toEqual([

@@ -3,8 +3,8 @@
 
 // @vitest-environment happy-dom
 
-// /query through the real composer (#1182): a bare one opens the DM on the
-// server, so an empty DM is a row Pin and Add to Friends can act on.
+// /query through the real composer (#1182). The DM opens on the server so an
+// empty one is a row Pin and Add to Friends can act on.
 
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';

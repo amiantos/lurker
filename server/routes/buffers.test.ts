@@ -23,8 +23,7 @@ let buffers: typeof import('../db/buffers.js');
 let messages: typeof import('../db/messages.js');
 let ircManager: typeof import('../services/irc/ircManager.js').default;
 
-// What the hub was handed to announce: the frames themselves are its own
-// handler's (wsHub's `buffer-renamed` branch), which the merge reuses.
+// Events handed to the hub; the frames are built by wsHub's `buffer-renamed` branch.
 const announced: Array<Record<string, unknown>> = [];
 const onEvent = (e: Record<string, unknown>) => announced.push(e);
 
@@ -110,7 +109,6 @@ describe('POST /api/buffers/merge (#1007)', () => {
   it('merges by name, a closed buffer included, on the destination’s network', async () => {
     dm('cat_', 'long ago');
     buffers.close(aliceId, netId, 'cat_');
-    // The same nick on another network is not the one meant.
     dm('cat_', 'elsewhere', otherNetId);
     const into = dm('cat', 'now');
     const res = await alice.post('/api/buffers/merge').send({ from: 'CAT_', intoBufferId: into });
@@ -181,7 +179,7 @@ describe('POST /api/buffers/merge (#1007)', () => {
       // other buffer kept by inheriting.
       setUserSetting(aliceId, 'data.retention.lines', 0);
       expect(await merged(null, 1000)).toBe(0);
-      // And a capped buffer merged into one that keeps everything caps nothing.
+      // A capped buffer merged into one that keeps everything caps nothing.
       expect(await merged(1000, null)).toBeNull();
       setUserSetting(aliceId, 'data.retention.lines', 5000);
       expect(await merged(0, null)).toBe(0);
@@ -208,7 +206,6 @@ describe('POST /api/buffers/merge (#1007)', () => {
     expect([kind.status, kind.body.code]).toEqual([400, 'kind']);
     const net = await post({ fromBufferId: far, intoBufferId: fay });
     expect([net.status, net.body.code]).toEqual([400, 'different_network']);
-    // Someone else's buffers are not there to merge, by id or by name.
     const theirs = await post({ fromBufferId: chan, intoBufferId: fay }, bob);
     expect([theirs.status, theirs.body.code]).toEqual([404, 'not_found']);
     const theirsByName = await post({ from: '#fay', intoBufferId: fay }, bob);
@@ -242,7 +239,7 @@ describe('POST /api/buffers/merge (#1007)', () => {
         .post('/api/buffers/merge')
         .send({ fromBufferId: leaving, intoBufferId: into });
       expect([mid.status, mid.body.code]).toEqual([409, 'joined']);
-      // The other way round is fine: the channel they are in is the one that stays.
+      // The other way round is allowed: the joined channel is the one that stays.
       const ok = await alice
         .post('/api/buffers/merge')
         .send({ fromBufferId: into, intoBufferId: from });

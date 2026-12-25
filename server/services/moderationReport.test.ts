@@ -3,7 +3,7 @@
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 
-// Node edition + orchestrator config before importing the module under test.
+// Env must be set before the module under test is imported.
 process.env.LURKER_EDITION = 'node';
 process.env.LURKER_NODE_SECRET = 'fleet-secret';
 process.env.LURKER_ORCHESTRATOR_URL = 'http://orchestrator:8020';
@@ -125,8 +125,7 @@ describe('reportUploadSoon', () => {
       width: null,
       height: null,
     });
-    // Fire-and-forget — poll until the inline report has marked the row synced
-    // (deterministic; no fixed sleep that could flake on a loaded CI).
+    // Fire-and-forget: poll, since a fixed sleep flakes on a loaded CI.
     await vi.waitFor(() => {
       expect(listUnsyncedUploads(500).some((r) => r.id === id)).toBe(false);
     });
@@ -134,9 +133,8 @@ describe('reportUploadSoon', () => {
 });
 
 // A row's thumbnail can arrive after its first report (a media poster, #778).
-// The control plane takes the last report's thumb_url and deletes only what it
-// has indexed, so what it is told, and in what order, decides whether that
-// object can ever be removed.
+// The control plane keeps the last report's thumb_url and deletes only what it
+// has indexed, so report content and order decide whether the object is removable.
 describe('a row that gains a thumbnail after its first report', () => {
   type Sent = { cell_upload_id: number; thumb_url: string | null };
   /** A control plane whose answers the test releases one at a time. */

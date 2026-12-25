@@ -12,11 +12,11 @@ import {
   type ModeChange,
 } from './modes.js';
 
-// solanum's actual shape: `q` is a quiet LIST mode and is absent from PREFIX.
+// solanum: `q` is a quiet list mode, absent from PREFIX.
 const SOLANUM_PREFIX = new Set(['o', 'v']);
 const SOLANUM_LIST = new Set(['e', 'I', 'b', 'q']);
 
-// UnrealIRCd-shaped: `q` IS an owner prefix here, and not a list mode.
+// UnrealIRCd: `q` is an owner prefix, not a list mode.
 const UNREAL_PREFIX = new Set(['q', 'a', 'o', 'h', 'v']);
 const UNREAL_LIST = new Set(['b', 'e', 'I']);
 
@@ -27,10 +27,8 @@ describe('modeLetter', () => {
   });
 
   it('passes an unsigned token through rather than eating its first character', () => {
-    // irc-framework always signs its tokens, but slicing blindly would turn a
-    // malformed `o` into the empty letter — which classifies as a channel flag
-    // and would then be tracked as one. Letting it through keeps the letter
-    // meaningful, and keeps this function agreeing with its callers.
+    // Slicing blindly would turn a malformed `o` into the empty letter, which
+    // classifies as a channel flag.
     expect(modeLetter('o')).toBe('o');
   });
 });
@@ -46,9 +44,8 @@ describe('classifyModeChange', () => {
   });
 
   it('routes solanum +q to list, even with a bare nick as its param (#486)', () => {
-    // The case a hardcoded q/a/o/h/v set got wrong: on solanum a quiet's mask
-    // can be a plain nick, so `+q troll` looks exactly like an owner grant and
-    // is nothing of the sort.
+    // On solanum a quiet's mask can be a plain nick, so `+q troll` looks
+    // exactly like an owner grant.
     expect(classifyModeChange({ mode: '+q', param: 'troll' }, SOLANUM_PREFIX, SOLANUM_LIST)).toBe(
       'list',
     );
@@ -80,9 +77,8 @@ describe('classifyModeChange', () => {
   });
 
   it('does not call a param-less member mode a prefix change', () => {
-    // A bare `+o` with no argument is malformed. The handler has always fallen
-    // through and tracked it as a channel flag; the classifier has to agree, or
-    // the row is filtered as one thing and applied as another.
+    // The handler tracks a malformed bare `+o` as a channel flag; if the
+    // classifier disagreed, the row would be filtered as one thing and applied as another.
     expect(classifyModeChange({ mode: '+o' }, SOLANUM_PREFIX, SOLANUM_LIST)).toBe('chan');
   });
 
@@ -100,8 +96,7 @@ describe('isChurnMode', () => {
   });
 
   it('is false when anything else rides along — the whole-message gate', () => {
-    // `+o-b alice *!*@host` must show in full. This is the rule that stops the
-    // filter from swallowing a ban because an op change shared its line.
+    // A per-change gate would let the filter swallow a ban sharing a line with an op change.
     expect(isChurnMode([prefix('+o', 'alice'), { mode: '-b', param: '*!*@h', kind: 'list' }])).toBe(
       false,
     );
@@ -115,8 +110,6 @@ describe('isChurnMode', () => {
   });
 
   it('is false for an unstamped row, so old backlog shows rather than hiding', () => {
-    // Rows written before the server stamped `kind`. Fail-visible: no class
-    // means no filtering, not "assume it was churn".
     expect(isChurnMode([{ mode: '+o', param: 'alice' }])).toBe(false);
   });
 
@@ -158,8 +151,8 @@ describe('modeTargets', () => {
 });
 
 describe('smartHidesMode', () => {
-  // A speaker set standing in for "spoke inside the window ending at this
-  // event" — the comparison each client owns.
+  // Stands in for "spoke inside the window ending at this event", the
+  // comparison each client owns.
   const spoken = (...nicks: string[]) => {
     const set = new Set(nicks.map((n) => n.toLowerCase()));
     return (nick: string) => set.has(nick.toLowerCase());
@@ -171,11 +164,10 @@ describe('smartHidesMode', () => {
   });
 
   it('shows it when the target spoke recently — the target, not the author', () => {
-    // ChanServ never speaks in the channel. Keying on the author would hide
-    // every mode change on the network; keying on the target is what makes the
-    // rung mean anything. This is the test that would have caught halloy's shape.
+    // ChanServ never speaks in the channel, so keying on the author would hide
+    // every mode change on the network.
     expect(smartHidesMode([prefix('+o', 'alice')], 'ChanServ', 'me', spoken('alice'))).toBe(false);
-    // …and the author speaking is NOT what saves it.
+    // The author having spoken does not show it.
     expect(smartHidesMode([prefix('+o', 'alice')], 'ChanServ', 'me', spoken('ChanServ'))).toBe(
       true,
     );
@@ -192,8 +184,7 @@ describe('smartHidesMode', () => {
   });
 
   it('shows a multi-target message when any one target spoke', () => {
-    // `+ooo a b c` where only b spoke. Hiding it would drop a and c's grants on
-    // the floor, so the whole row survives.
+    // `+ooo a b c` where only b spoke: hiding the row would drop the grants to a and c.
     const modes = [prefix('+o', 'a'), prefix('+o', 'b'), prefix('+o', 'c')];
     expect(smartHidesMode(modes, 'ChanServ', 'me', spoken('b'))).toBe(false);
     expect(smartHidesMode(modes, 'ChanServ', 'me', none)).toBe(true);
@@ -219,8 +210,7 @@ describe('smartHidesMode', () => {
   });
 
   it('still filters when our own nick is unknown', () => {
-    // A buffer with no resolved self nick shouldn't stop the rung working; it
-    // just loses the two "it's about me" exemptions.
+    // Without a self nick, only the two self exemptions are lost.
     expect(smartHidesMode([prefix('+o', 'lurker')], 'ChanServ', null, none)).toBe(true);
   });
 });

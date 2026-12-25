@@ -1,9 +1,6 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Socket-driven end-to-end tests for the bouncer: a real TCP client attaches to
-// the real listener against a fake upstream. See test-utils/bouncerHarness.ts.
-
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { setupTestDb } from '../../test-utils/testApp.js';
 import { until } from '../../test-utils/until.js';
@@ -39,7 +36,7 @@ describe('PASS login (ZNC-compat floor)', () => {
     c.send('USER client 0 * :client');
     const welcome = await c.waitForCommand('001');
     expect(welcome).toContain('001');
-    // Nick moves onto the live upstream nick, then MOTD-missing closes the burst.
+    // The nick moves onto the live upstream nick; 422 (no MOTD) closes the burst.
     await c.waitFor((l) => l.includes('NICK') && l.includes('welcomer'));
     await c.waitForCommand('422');
     expect(harnessMod.attachedFor(acct)).toBe(1);
@@ -66,10 +63,8 @@ describe('PASS login (ZNC-compat floor)', () => {
   });
 });
 
-// #1039. The per-IP failed-login throttle. Primed through the limiter itself so
-// the test doesn't pay one scrypt per failure up to the production threshold;
-// each test still lands one real failure, which proves the bouncer counts
-// against the same key it checks.
+// #1039. Primed through the limiter to skip one scrypt per failure; each test
+// still lands one real failure, proving the bouncer counts against the key it checks.
 describe('failed-login throttle', () => {
   const IP = '127.0.0.1';
   let rateLimit: typeof import('../../middleware/rateLimit.js');
@@ -109,7 +104,7 @@ describe('failed-login throttle', () => {
     await good.waitForCommand('001');
     good.close();
 
-    // Without the reset this failure would be the tenth.
+    // Without the reset this failure would trip the throttle.
     const bad = await passLogin(acct.user.username, 'wrongpassword');
     await bad.waitForCommand('464');
     expect(rateLimit.bouncerAuthThrottle.retryAfter(IP)).toBeNull();
@@ -146,11 +141,10 @@ describe('failed-login throttle', () => {
   });
 });
 
-// #892. The attach burst replays the network's own 001–005, saved at
-// registration exactly as they came off the wire. Per-delivery tags on them are
-// stale by the time a client attaches, so, like ZNC, the replay keeps at most
-// `time`, and only for a server-time client. The numeric still has to be
-// pointed at the nick the client asked for.
+// #892. The attach burst replays the network's 001–005 as saved off the wire.
+// Their per-delivery tags are stale by then, so, like ZNC, the replay keeps at
+// most `time`, and only for a server-time client. The numeric is still
+// addressed to the nick the client asked for, not the saved upstream nick.
 describe('replayed registration burst', () => {
   const TIME = '2026-09-06T05:04:37.800Z';
 
@@ -184,7 +178,7 @@ describe('replayed registration burst', () => {
     const acct = harnessMod.seedAccount({ nick: 'livenick' });
     seedTaggedBurst(acct);
     const c = await harness.connect();
-    // The reporter's exchange: list the caps, request none.
+    // The #892 report: CAP LS with no CAP REQ.
     c.send('CAP LS 302');
     c.send(`PASS ${acct.user.username}:${acct.password}`);
     c.send('NICK client');
@@ -272,7 +266,6 @@ describe('SASL PLAIN', () => {
     await c.waitForCommand('903');
     c.send('CAP END');
     await c.waitForCommand('001');
-    // Attached to the network named in the authcid, not the first one.
     expect(harnessMod.attachedFor(acct)).toBe(0);
     expect(bouncerMod.attachedSessionCount(acct.user.id, second.network.id)).toBe(1);
   });
@@ -347,7 +340,7 @@ describe('SASL PLAIN', () => {
     await c.waitFor((l) => l.includes('ACK'));
     c.send('AUTHENTICATE PLAIN');
     await c.waitFor((l) => l === 'AUTHENTICATE +');
-    // 8 KiB cap ÷ 400 per chunk → ~21 full chunks trips it.
+    // The 8 KiB cap trips after ~21 chunks of 400.
     const chunk = 'A'.repeat(400);
     for (let i = 0; i < 25; i++) c.send(`AUTHENTICATE ${chunk}`);
     const line = await c.waitForCommand('904');
@@ -390,9 +383,8 @@ describe('live relay', () => {
     c.send('@+example=1 TAGMSG #chan');
     c.send('@+example=1 TOPIC #chan');
     await until(() => acct.upstream.rawSent.includes('@+example=1 TOPIC #chan'), 5000, 'TOPIC');
-    // Typing goes through the connection's sendTyping, whose gates are its own
-    // (ircConnection.test.ts); the fake records the line it would send. Any
-    // other TAGMSG goes verbatim.
+    // Typing goes through the connection's sendTyping; the fake records the
+    // line it would send. Any other TAGMSG goes verbatim.
     expect(acct.upstream.rawSent).toEqual([
       '@+typing=active TAGMSG #chan',
       '@+example=1 TAGMSG #chan',
@@ -426,14 +418,13 @@ describe('live relay', () => {
     c.send('@+example=1 TOPIC #chan');
     c.send('PING sync');
     await c.waitFor((l) => l.includes('PONG'));
-    // The bare command still forwards; the tag prefix is dropped so a non-IRCv3
-    // server doesn't parse `@+example=1` as the command.
+    // A non-IRCv3 server would parse `@+example=1` as the command.
     expect(acct.upstream.rawSent).toContain('TOPIC #chan');
     expect(acct.upstream.rawSent.some((l) => l.includes('+example'))).toBe(false);
   });
 
-  // A TAGMSG without its tags is nothing, and an unknown command to a network
-  // without message-tags: each keystroke of a client's typing would earn a 421.
+  // To a network without message-tags a TAGMSG is an unknown command: each
+  // typing keystroke would earn a 421.
   it('drops a client TAGMSG when the upstream lacks message-tags', async () => {
     const acct = harnessMod.seedAccount({ nick: 'plaintyper' });
     acct.upstream.messageTags = false;
@@ -446,21 +437,19 @@ describe('live relay', () => {
     c.send('@+draft/reply=m1;+draft/react=👍 TAGMSG #chan');
     c.send('@+example=1 TOPIC #chan');
     c.send('PING tagmsgs');
-    // The TOPIC after them went out, so the TAGMSGs were handled before it,
-    // and the PONG behind it says the client has read what they drew (#1474).
+    // The TOPIC going out shows the TAGMSGs were handled; the PONG behind it
+    // shows the client has read what they drew (#1474).
     await until(() => acct.upstream.rawSent.includes('TOPIC #chan'), 5000, 'TOPIC relayed');
     await c.waitFor((l) => l.includes('PONG') && l.endsWith(':tagmsgs'));
-    // The reaction says it didn't go; typing is quiet about it.
+    // Only the reaction draws a notice; typing is dropped silently.
     expect(c.lines.filter((l) => l.includes('NOTICE')).map((l) => l.split(' :')[1])).toEqual([
       'Reaction not sent to #chan',
     ]);
     expect(acct.upstream.rawSent.some((l) => l.includes('TAGMSG'))).toBe(false);
   });
 
-  // #809. ircManager now refuses a write on a network in reconnect backoff rather
-  // than persisting a message that never reaches IRC. The bouncer ignored the
-  // boolean, so for a BYOC client the line simply evaporated — no error, no echo,
-  // nothing. It has to say so, because unlike the web composer there is no toast.
+  // #809. ircManager refuses a write on a network in reconnect backoff; an IRC
+  // client has no toast, so the bouncer has to say so with a NOTICE.
   it('tells the client when the upstream is not writable, and sends nothing', async () => {
     const acct = harnessMod.seedAccount({ nick: 'downstream' });
     const c = await harness.connect();
@@ -472,8 +461,6 @@ describe('live relay', () => {
     c.send('PRIVMSG #chan :are you there');
     const notice = await c.waitFor((l) => l.includes('NOTICE') && l.includes('not sent'));
     expect(notice).toContain('reconnecting');
-    // ⚠ And nothing left for the network. registerEcho is skipped too, so the
-    // keys don't sit in the pending list waiting to time out.
     expect(acct.upstream.rawSent.some((l) => l.includes('are you there'))).toBe(false);
   });
 
@@ -486,26 +473,23 @@ describe('live relay', () => {
     await c.waitForCommand('422');
     c.send('AUTHENTICATE OHNOACREDENTIAL');
     await c.waitForCommand('904');
-    // The credential-bearing line must not have reached the real network.
     expect(acct.upstream.rawSent.some((l) => l.includes('AUTHENTICATE'))).toBe(false);
   });
 });
 
-// Helpers for the cap tests below.
 type Account = import('../../test-utils/bouncerHarness.js').HarnessAccount;
 type Client = import('../../test-utils/bouncerHarness.js').BouncerClient;
 let syncs = 0;
 
-// Lines reach a client in the order they were written, so once the PONG to a
-// fresh PING arrives, everything written before it has arrived too.
+// Lines arrive in write order, so the PONG to a fresh PING means everything
+// written before it has arrived.
 async function sync(c: Client): Promise<void> {
   const token = `sync-${++syncs}`;
   c.send(`PING ${token}`);
   await c.waitFor((l) => l.includes('PONG') && l.endsWith(`:${token}`));
 }
 
-// Register with `ls` (CAP LS 302 by default) and `caps` requested, and return
-// once the attach burst is through, so it can't land in what relay() returns.
+// Returns once the attach burst is through, so it can't land in what relay() returns.
 async function attach(acct: Account, caps: string[] = [], ls = 'CAP LS 302'): Promise<Client> {
   const c = await harness.connect();
   c.send(ls);
@@ -518,8 +502,8 @@ async function attach(acct: Account, caps: string[] = [], ls = 'CAP LS 302'): Pr
   return c;
 }
 
-// Push `lines` from the network, then a sentinel, and return what the client
-// got in between. Anything filtered out never arrives before the sentinel.
+// Returns what the client got before a trailing sentinel; a filtered line
+// would otherwise have nothing to wait on.
 async function relay(acct: Account, c: Client, lines: string[]): Promise<string[]> {
   const from = c.lines.length;
   const sentinel = `sentinel-${++syncs}`;
@@ -538,14 +522,13 @@ function capsIn(line: string): string[] {
     .map((cap) => cap.split('=')[0]);
 }
 
-// #926. The network talks to Lurker with the caps Lurker negotiated upstream,
-// and the relay used to pass what it sent straight on. A client now gets only
-// what it negotiated itself: soju's SendMessage and ZNC's PutClient rules.
+// #926. The network sends lines shaped by the caps Lurker negotiated upstream;
+// a client gets only what it negotiated itself (soju's SendMessage, ZNC's PutClient).
 describe("relayed lines follow the client's caps", () => {
   it('sends no AWAY to a client that asked only for echo-message', async () => {
     const acct = harnessMod.seedAccount({ nick: 'slakker' });
     const c = await attach(acct, ['echo-message']);
-    // The reporter's lines, plus one going away rather than coming back.
+    // The #926 reporter's lines, plus one setting away rather than clearing it.
     const got = await relay(acct, c, [
       ':meidam!meidam@FXNet.qylxi4wx.cagf6i3v.yehsgrdh.fx AWAY',
       ':Dark77!Dark77@outofspace.1337 AWAY',
@@ -591,7 +574,7 @@ describe("relayed lines follow the client's caps", () => {
     const TIME = '2026-09-12T19:33:25.000Z';
     const got = await relay(acct, c, [
       `@time=${TIME};msgid=h1 :alice!old@old.host CHGHOST new new.host`,
-      // Our own change gets no fallback: the network reports it with a 396.
+      // The user's own change gets no fallback: the network reports it with a 396.
       ':watcher!w@fake.host CHGHOST w cloak/watcher',
     ]);
     expect(got).toEqual([
@@ -676,9 +659,8 @@ describe("relayed lines follow the client's caps", () => {
   });
 });
 
-// soju's pass-through caps: offered while the bound network has them, so a
-// client that supports away-notify, extended-join and the rest gets those lines,
-// and a client on a network without them is told so with CAP DEL.
+// soju's pass-through caps: offered while the bound network has them, taken
+// back with CAP DEL when it lacks them.
 describe('pass-through caps follow the bound network', () => {
   const PASSTHROUGH = [
     'away-notify',

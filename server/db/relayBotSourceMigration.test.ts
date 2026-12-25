@@ -7,11 +7,8 @@ import os from 'os';
 import path from 'path';
 import Database from 'better-sqlite3';
 
-// #1620 added `source` to user_relay_bots. A fresh DB gets it from the base
-// DDL, so this puts the table back into its earlier shape (see
-// inviteRevivalMigration.test.ts for why the fixture is built by downgrading a
-// real schema) and boots again: the column arrives, and a mark that predates it
-// reads as having no source.
+// A fresh DB gets `source` (#1620) from the base DDL, so the table is put back
+// into its earlier shape and the DB booted again.
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lurker-test-relaysrc-'));
 const dbPath = path.join(tmpDir, 'test.db');

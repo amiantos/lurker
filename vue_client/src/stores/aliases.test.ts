@@ -32,7 +32,6 @@ describe('the aliases store', () => {
       .mockResolvedValueOnce(list('new'));
     const store = useAliasesStore();
     const first = store.fetchAll();
-    // An aliases-changed frame lands before the first answer does.
     store.applyServerChanged();
     answerFirst(list('old'));
     await first;
@@ -50,7 +49,7 @@ describe('the aliases store', () => {
     await out;
     expect(store.aliases).toEqual([]);
     expect(store.loaded).toBe(false);
-    // And the next account's load is its own request, not the old one's promise.
+    // The next account's load is its own request, not the old one's promise.
     vi.mocked(api).mockResolvedValueOnce(list('mine'));
     await store.fetchAll();
     expect(store.aliases.map((a) => a.name)).toEqual(['mine']);

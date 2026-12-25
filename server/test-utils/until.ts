@@ -1,13 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Poll a predicate every 10 ms until it holds or `ms` pass. `what` names the
-// wait in the timeout error; `dump` adds context to it (a wire-log tail, a
-// connection's state) so a timeout says where things stood, not just that
-// they did. A predicate that throws rejects with its error rather than
-// throwing out of a timer tick — an uncaught exception plus a promise that
-// never settles is two confusing failures for one cause — and a dump that
-// throws is reported inside the timeout error, never in place of it.
+// `what` names the wait in the timeout error; `dump` adds context to it. A predicate
+// that throws rejects with its error instead of throwing out of a timer tick; a dump
+// that throws is reported inside the timeout error.
 export function until(
   pred: () => boolean,
   ms = 5000,

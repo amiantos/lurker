@@ -19,11 +19,9 @@ describe('stripReplyAddress', () => {
   });
 
   it('keeps a first word that only looks like the nick', () => {
-    // A reply to `will` that opens with the word "will".
     expect(stripReplyAddress('will you come?', 'will')).toBe('will you come?');
-    // A different nick that starts with this one.
     expect(stripReplyAddress('alicia: hi', 'alice')).toBe('alicia: hi');
-    // `bob_` is its own nick (every ghost's), not bob plus punctuation.
+    // `bob_` is its own nick, not bob plus punctuation.
     expect(stripReplyAddress('bob_: hi', 'bob')).toBe('bob_: hi');
   });
 
@@ -49,13 +47,13 @@ describe('replyExcerpt', () => {
   });
 });
 
-// The Quote action's line (#1119): the way IRC writes the line, behind `> `.
+// The Quote action's line (#1119).
 describe('quoteLineFor', () => {
   it('writes a message as <nick> text', () => {
     expect(quoteLineFor({ nick: 'alice', type: 'message', text: 'what time is it?' })).toBe(
       '> <alice> what time is it?',
     );
-    // No type is a message, as everywhere a line's type is read.
+    // A line with no type is a message.
     expect(quoteLineFor({ nick: 'alice', text: 'hi' })).toBe('> <alice> hi');
   });
 
@@ -104,11 +102,9 @@ describe('quoteLineFor', () => {
     const long = quoteLineFor({ nick: 'alice', text: 'x'.repeat(900) }, 100);
     expect(new TextEncoder().encode(long).length).toBeLessThanOrEqual(100);
     expect(long).toMatch(/^> <alice> x+…$/);
-    // Multi-byte text: counted in bytes, never torn mid-character.
     const cjk = quoteLineFor({ nick: 'alice', text: '漢'.repeat(100) }, 40);
     expect(new TextEncoder().encode(cjk).length).toBeLessThanOrEqual(40);
     expect(cjk).toMatch(/^> <alice> 漢+…$/);
-    // One that fits is left alone.
     expect(quoteLineFor({ nick: 'alice', text: 'hi' }, 100)).toBe('> <alice> hi');
   });
 });
@@ -183,7 +179,7 @@ describe('quoteBlocks', () => {
     expect(blocks[1].segments).toEqual([{ text: 'answer', italic: true }]);
   });
 
-  // One spoiler run is one box to reveal: never cut, even across a break.
+  // A spoiler run is one box to reveal, so it is never cut.
   it('keeps a spoiler run that spans a break in one piece', () => {
     const blocks = quoteBlocks(segs('> <alice> hi\n\x0314,14one\ntwo\x03 end'))!;
     expect(blocks[1].segments).toEqual([
@@ -193,7 +189,7 @@ describe('quoteBlocks', () => {
   });
 
   // A block box ends at its last break, so a blank line left there would vanish;
-  // one at the start of the next block already shows. Both sides keep theirs.
+  // one at the start of the next block already shows.
   it('keeps a blank line on either side of a quote block', () => {
     expect(texts(quoteBlocks(segs('she said\n\n> <alice> hi\n\nback')))).toEqual([
       [false, 'she said\n\n'],
@@ -207,8 +203,8 @@ describe('quoteBlocks', () => {
     ]);
   });
 
-  // A quoted link whose picture is shown instead: MessageBody drops the address
-  // and trims the space with it, leaving the mark alone. Still a quote.
+  // MessageBody drops a quoted link shown as a picture and trims the space,
+  // leaving the mark alone.
   it('counts a line that is the mark alone', () => {
     expect(texts(quoteBlocks(segs('>\nnice')))).toEqual([
       [true, ''],
@@ -216,7 +212,7 @@ describe('quoteBlocks', () => {
     ]);
   });
 
-  // `>implying` is greentext, not a quote; a mark hidden in a spoiler is hidden.
+  // `>implying` is greentext, not a quote.
   it('needs the space, and ignores a mark inside a spoiler', () => {
     expect(quoteBlocks(segs('>implying\nno'))).toBeNull();
     expect(quoteBlocks(segs('\x031,1> secret\x03\nno'))).toBeNull();

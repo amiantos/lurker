@@ -4,8 +4,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { setActivePinia, createPinia } from 'pinia';
 
-// The store only reaches the socket for mutations — mock it so we exercise the
-// store's own logic (global∪network union, snapshot/update routing, allEntries).
 const h = vi.hoisted(() => ({ socketSend: vi.fn<(payload: unknown) => void>() }));
 vi.mock('../composables/useSocket.js', () => ({ socketSend: h.socketSend }));
 
@@ -57,7 +55,6 @@ describe('ignores store — global vs network scope (#350)', () => {
     s.applyUpdate(1, [entry({ id: 2, mask: 'localonly' })]);
     expect(s.isHidden(1, ctx('localonly'))).toBe(true);
     expect(s.isHidden(2, ctx('localonly'))).toBe(false);
-    // The global rule still applies on network 1 alongside its own rule.
     expect(s.isHidden(1, ctx('globe'))).toBe(true);
   });
 
@@ -153,7 +150,6 @@ describe('ignores store — mute-rule getters (#359)', () => {
     const s = useIgnoresStore();
     s.applySnapshot([{ networkId: 1, ignoredMasks: [] }], [mute({ id: 7, channels: ['#chan'] })]);
     expect(s.bufferMuteRule(1, '#chan')).toMatchObject({ id: 7, networkId: null });
-    // …and the badge path agrees the buffer is muted.
     expect(s.bufferMutesUnread(1, '#chan')).toBe(true);
   });
 
@@ -164,9 +160,9 @@ describe('ignores store — mute-rule getters (#359)', () => {
         {
           networkId: 1,
           ignoredMasks: [
-            mute({ id: 1, channels: ['#chan'], mask: 'bob' }), // masked → not a whole-buffer mute
-            mute({ id: 2, channels: ['#chan'], isExcept: true }), // except
-            entry({ id: 3, mask: null, channels: ['#chan'], levels: ['PUBLIC'] }), // hide, not mute
+            mute({ id: 1, channels: ['#chan'], mask: 'bob' }),
+            mute({ id: 2, channels: ['#chan'], isExcept: true }),
+            entry({ id: 3, mask: null, channels: ['#chan'], levels: ['PUBLIC'] }),
           ],
         },
       ],
@@ -193,7 +189,7 @@ describe('ignores store — mute-rule getters (#359)', () => {
     const s = useIgnoresStore();
     s.applySnapshot([{ networkId: 1, ignoredMasks: [mute({ id: 8, channels: null })] }], []);
     expect(s.bufferMutesUnread(1, '#anything')).toBe(true);
-    expect(s.bufferMutesUnread(1, 'somenick')).toBe(true); // DM buffer
+    expect(s.bufferMutesUnread(1, 'somenick')).toBe(true);
   });
 
   it('a per-channel mute does not leak to sibling buffers', () => {

@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The files the account keeps (#1133), in the store: the list, live frames,
-// and the Files tab's actions.
+// The files the account keeps (#1133).
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
@@ -11,7 +10,6 @@ const h = vi.hoisted(() => ({
   api: vi.fn<(url: string, opts?: { method?: string }) => Promise<unknown>>(),
 }));
 vi.mock('../api.js', () => ({ api: h.api }));
-// Whether the instance runs DCC, as /api/config said.
 const features = vi.hoisted(() => ({ dcc: true }));
 vi.mock('./config.js', () => ({
   useConfigStore: () => ({ fetch: async () => 'standalone', features }),
@@ -110,15 +108,14 @@ describe('dcc store files, while the list loads', () => {
     let answer!: (v: unknown) => void;
     h.api.mockReturnValueOnce(new Promise((r) => (answer = r)));
     const loading = dcc.loadFiles();
-    dcc.applyFile(file(9)); // received meanwhile
-    dcc.dropFile(2); // deleted from another tab meanwhile
+    dcc.applyFile(file(9));
+    dcc.dropFile(2);
     answer({ files: [file(1), file(2)] });
     await loading;
     expect(dcc.files.map((f) => f.id)).toEqual([9, 1]);
   });
 
-  // So the panel's button is there from the start whenever there is anything
-  // in it, as friends and favorites are.
+  // So the panel's button is there from the start whenever the panel holds anything.
   it('loads both lists with every snapshot, on an instance that runs DCC', async () => {
     const dcc = useDccStore();
     h.api.mockImplementation(async (url) =>
@@ -239,7 +236,7 @@ describe('dcc store, clearing transfers (#1133)', () => {
     h.api.mockReturnValueOnce(new Promise((r) => (answer = r)));
     const cancelling = dcc.cancel(6);
     dcc.applyTransfer(t(6, 'cancelled'));
-    dcc.dropTransfers([6]); // another tab cleared it
+    dcc.dropTransfers([6]);
     answer({ transfer: t(6, 'cancelled') });
     await cancelling;
     expect(dcc.transfers).toEqual([]);
@@ -257,7 +254,7 @@ describe('dcc store, clearing transfers (#1133)', () => {
     let answer!: (v: unknown) => void;
     h.api.mockReturnValueOnce(new Promise((r) => (answer = r)));
     const loading = dcc.load();
-    dcc.dropTransfers([4]); // cleared from another tab meanwhile
+    dcc.dropTransfers([4]);
     answer({ transfers: [t(5), t(4)] });
     await loading;
     expect(dcc.transfers.map((x) => x.id)).toEqual([5]);

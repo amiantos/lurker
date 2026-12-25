@@ -19,12 +19,12 @@ describe('flock entries', () => {
       parseFlock([
         'abc123:red',
         'nocolon',
-        'abc123:blue', // duplicate id
+        'abc123:blue',
         'x:green', // id too short
         'def456:plaid',
         42,
         'UPPER1:red',
-        'ghi789:yellow:Rick Hendricks', // an older entry carried a name
+        'ghi789:yellow:Rick Hendricks', // a trailing name field is dropped
       ]),
     ).toEqual([
       { id: 'abc123', color: 'red' },

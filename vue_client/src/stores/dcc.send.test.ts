@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Sending one of the account's files (#1086), in the store: which file a
-// command names, the Files tab's pick, and a file uploaded to send.
+// Sending one of the account's files (#1086).
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
@@ -90,7 +89,7 @@ describe('sending from the Files tab', () => {
       body: { networkId: 1, nick: 'bob', fileId: 3, passive: true, secure: false },
     });
     expect(dcc.pick).toBeNull();
-    // The send shows in the same DCC window, under in progress.
+    // The send shows in the same DCC window.
     expect(dcc.panelOpen).toBe(true);
     expect(dcc.transfers.map((t) => t.id)).toEqual([10]);
   });

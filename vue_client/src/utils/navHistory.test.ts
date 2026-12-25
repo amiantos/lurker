@@ -10,8 +10,6 @@ import {
   type NavHistory,
 } from './navHistory.js';
 
-// Build a history and replay a sequence of visits through recordVisit, the way
-// the activeKey watcher feeds it live.
 function visiting(...keys: string[]): NavHistory {
   const h = createNavHistory();
   for (const k of keys) recordVisit(h, k);
@@ -46,7 +44,7 @@ describe('recordVisit', () => {
 
   it('truncates the forward branch when navigating somewhere new after going back', () => {
     const h = visiting('1::#a', '1::#b', '1::#c');
-    h.index = 0; // pretend the user pressed back twice to land on #a
+    h.index = 0; // as if back was pressed twice
     recordVisit(h, '1::#z');
     expect(h.stack).toEqual(['1::#a', '1::#z']);
     expect(h.index).toBe(1);
@@ -64,7 +62,7 @@ describe('recordVisit', () => {
     const h = createNavHistory();
     for (let i = 0; i < MAX_HISTORY + 5; i++) recordVisit(h, `1::#c${i}`);
     expect(h.stack.length).toBe(MAX_HISTORY);
-    expect(h.stack[0]).toBe('1::#c5'); // first five dropped
+    expect(h.stack[0]).toBe('1::#c5');
     expect(h.stack[h.stack.length - 1]).toBe(`1::#c${MAX_HISTORY + 4}`);
     expect(h.index).toBe(MAX_HISTORY - 1);
   });
@@ -74,7 +72,7 @@ describe('stepIndex', () => {
   const allLive = () => true;
 
   it('walks back and forward one live entry at a time', () => {
-    const h = visiting('1::#a', '1::#b', '1::#c'); // index 2
+    const h = visiting('1::#a', '1::#b', '1::#c');
     expect(stepIndex(h, -1, allLive)).toBe(1);
     h.index = 1;
     expect(stepIndex(h, -1, allLive)).toBe(0);
@@ -82,10 +80,10 @@ describe('stepIndex', () => {
   });
 
   it('returns -1 at the back and forward boundaries', () => {
-    const h = visiting('1::#a', '1::#b'); // index 1 (tail)
-    expect(stepIndex(h, 1, allLive)).toBe(-1); // already at the front
+    const h = visiting('1::#a', '1::#b');
+    expect(stepIndex(h, 1, allLive)).toBe(-1);
     h.index = 0;
-    expect(stepIndex(h, -1, allLive)).toBe(-1); // already at the back
+    expect(stepIndex(h, -1, allLive)).toBe(-1);
   });
 
   it('returns -1 for an empty history', () => {
@@ -93,14 +91,14 @@ describe('stepIndex', () => {
   });
 
   it('skips dead entries and lands on the nearest live one', () => {
-    const h = visiting('1::#a', '1::#dead', '1::#c'); // index 2
+    const h = visiting('1::#a', '1::#dead', '1::#c');
     const exists = (k: string) => k !== '1::#dead';
-    expect(stepIndex(h, -1, exists)).toBe(0); // hop over #dead
+    expect(stepIndex(h, -1, exists)).toBe(0);
   });
 
   it('returns -1 when every entry in the requested direction is dead', () => {
-    const h = visiting('1::#x', '1::#y', '1::#z'); // index 2
-    const exists = (k: string) => k === '1::#z'; // only the current is live
+    const h = visiting('1::#x', '1::#y', '1::#z');
+    const exists = (k: string) => k === '1::#z';
     expect(stepIndex(h, -1, exists)).toBe(-1);
   });
 });

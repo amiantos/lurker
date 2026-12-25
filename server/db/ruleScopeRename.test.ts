@@ -35,8 +35,8 @@ function rule(overrides: Partial<IgnoreRuleInput> = {}): IgnoreRuleInput {
   };
 }
 
-// A fresh user with two networks per test: rules are per user, and a global
-// one left behind by another test would be in every list here.
+// A fresh user per test: rules are per user, and a global one left by another
+// test would be in every list.
 function world() {
   const user = createUser(`scope-${++counter}`);
   const mk = (name: string) =>
@@ -313,8 +313,7 @@ describe('rule scopes follow a rename (#719)', () => {
 
   it('a casemapping refold moves a mute off the spelling that was absorbed', () => {
     const w = world();
-    // Two rows that only an rfc1459 fold brings together. The newer message
-    // decides the survivor (refoldBuffers), so give it to one of them.
+    // Two rows that only an rfc1459 fold brings together.
     w.channel('#foo[bar]');
     w.channel('#foo{bar}');
     ignores.addRule({
@@ -332,7 +331,7 @@ describe('rule scopes follow a rename (#719)', () => {
 
     expect(merges).toHaveLength(1);
     const survivor = merges[0].survivorTarget.toLowerCase();
-    // Both rules name the spelling that is left, whichever it was.
+    // Both rules name the surviving spelling, whichever it was.
     expect(w.ignoreScopes(w.here.id)).toEqual([[survivor], [survivor]]);
     expect(merges[0].rulesMoved.ignore).toEqual([w.here.id]);
   });

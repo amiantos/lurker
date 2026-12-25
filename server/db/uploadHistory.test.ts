@@ -75,9 +75,8 @@ describe('insertUpload / listUploads', () => {
   });
 });
 
-// #547. Its own user, seeded once: the suites above share alice/bob and keep adding
-// rows to them, so exact-count assertions there would break every time someone adds a
-// test above this line.
+// Its own user: the suites above keep adding rows to alice and bob, which would
+// break exact-count assertions.
 describe('listUploads — search + kind filter (#547)', () => {
   let carol: ReturnType<typeof import('./users.js').createUser>;
   const names = (rows: Array<{ filename: string | null }>) => rows.map((r) => r.filename);
@@ -87,15 +86,14 @@ describe('listUploads — search + kind filter (#547)', () => {
     ['vacation.png', 'image/webp'],
     ['screenshot-march.png', 'image/webp'],
     ['notes.txt', 'text/plain'],
-    // The text dialects (#788). `application/json` is the interesting one: IANA files
-    // JSON outside `text/`, so a bare prefix match drops it out of every filter.
+    // The text dialects. IANA files `application/json` outside `text/`, so a bare
+    // prefix match drops it from every kind filter (#788).
     ['README.md', 'text/markdown'],
     ['data.json', 'application/json'],
     ['clip.mp4', 'video/mp4'],
     ['song.mp3', 'audio/mpeg'],
     ['SCREAMING-SHOT.PNG', 'image/webp'],
-    // Filenames that are made of LIKE metacharacters. These are the entire reason
-    // likeTerm() exists.
+    // Filenames containing LIKE metacharacters.
     ['100%-zoom.png', 'image/webp'],
     ['snap_shot.png', 'image/webp'],
   ];
@@ -108,7 +106,6 @@ describe('listUploads — search + kind filter (#547)', () => {
   });
 
   it('matches a filename substring, newest first', () => {
-    // Substring, not prefix: "sho" is inside screen-SHO-t too.
     expect(names(mod.listUploads(carol.id, { q: 'sho' }))).toEqual([
       'snap_shot.png',
       'SCREAMING-SHOT.PNG',
@@ -116,20 +113,14 @@ describe('listUploads — search + kind filter (#547)', () => {
     ]);
   });
 
-  // SQLite's LIKE is case-insensitive for ASCII, and someone typing "shot" plainly
-  // means to find "SHOT.PNG" as well.
+  // SQLite's LIKE is case-insensitive for ASCII only.
   it('is case-insensitive', () => {
     expect(names(mod.listUploads(carol.id, { q: 'SCREAMING' }))).toEqual(['SCREAMING-SHOT.PNG']);
   });
 
-  // ⚠ The bug likeTerm() exists to prevent. Unescaped, `%` and `_` are LIKE WILDCARDS
-  // rather than characters — searching "100%" would match every filename containing
-  // "100", and a lone "%" would match the entire history. A search box that silently
-  // honours wildcards is a search box that lies about what it found.
   it('treats % as a literal, not a wildcard', () => {
     expect(names(mod.listUploads(carol.id, { q: '100%' }))).toEqual(['100%-zoom.png']);
-    // A bare "%" finds the one file with a literal % in its name — NOT the whole
-    // history, which is what an unescaped wildcard would have returned.
+    // Unescaped, a bare `%` would match the whole history.
     expect(names(mod.listUploads(carol.id, { q: '%' }))).toEqual(['100%-zoom.png']);
   });
 
@@ -147,7 +138,7 @@ describe('listUploads — search + kind filter (#547)', () => {
     ['image', 5],
     ['video', 1],
     ['audio', 1],
-    // .txt + .md + .json — the JSON only arrives here because the clause names it.
+    // .txt, .md and .json.
     ['text', 3],
   ] as const)('filters to kind=%s', (kind, count) => {
     const rows = mod.listUploads(carol.id, { kind });
@@ -155,9 +146,8 @@ describe('listUploads — search + kind filter (#547)', () => {
     expect(rows.every((r) => mimeMatchesKind(r.mime, kind))).toBe(true);
   });
 
-  // ⚠ #788. The filter was a bare `mime LIKE 'text/%'`, so an uploaded `.json` was
-  // invisible under every filter the browser offers — including the one it obviously
-  // belongs to. Asserted by NAME, not by count, so widening the seed can't mask it.
+  // Asserted by name, not count, so widening the seed cannot mask a missing
+  // `.json` (#788).
   it('finds a .json under text, whose mime sits outside the text/ prefix', () => {
     expect(names(mod.listUploads(carol.id, { kind: 'text' }))).toEqual([
       'data.json',
@@ -166,16 +156,13 @@ describe('listUploads — search + kind filter (#547)', () => {
     ]);
   });
 
-  // The OR'd clause must not leak past its own kind: `application/json` belongs to
-  // text and nothing else.
   it('does not leak an extra-mime row into a neighbouring kind', () => {
     for (const kind of ['image', 'video', 'audio'] as const) {
       expect(names(mod.listUploads(carol.id, { kind }))).not.toContain('data.json');
     }
   });
 
-  // The extras are OR'd with the prefix but must stay AND'd with everything else — an
-  // extra-mime row is not a way past the search term or the ownership scope.
+  // The extra mimes are OR'd with the prefix; that group must stay AND'd with the rest.
   it('still ANDs the search term against an extra-mime row', () => {
     expect(names(mod.listUploads(carol.id, { q: 'data', kind: 'text' }))).toEqual(['data.json']);
     expect(mod.listUploads(carol.id, { q: 'data', kind: 'audio' })).toEqual([]);
@@ -183,13 +170,11 @@ describe('listUploads — search + kind filter (#547)', () => {
 
   it('ANDs the search term with the kind', () => {
     expect(names(mod.listUploads(carol.id, { q: 'clip', kind: 'video' }))).toEqual(['clip.mp4']);
-    // Same term, wrong kind → nothing. If the clauses OR'd, this would return the mp4.
+    // If the clauses OR'd, this would return the mp4.
     expect(mod.listUploads(carol.id, { q: 'clip', kind: 'image' })).toEqual([]);
   });
 
-  // Keyset pagination has to keep working once a WHERE clause joins it: a cursor that
-  // ignored the filter would page through the UNFILTERED sequence and silently skip
-  // matches.
+  // A cursor that ignored the filter would page the unfiltered sequence and skip matches.
   it('pages a filtered result set with the id cursor', () => {
     const all = mod.listUploads(carol.id, { kind: 'image' });
     expect(all.length).toBe(5);

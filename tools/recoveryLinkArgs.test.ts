@@ -8,9 +8,8 @@ const ENV = { WEBAUTHN_ORIGIN: 'https://lurker.example.com' };
 
 describe('parseRecoveryLinkArgs', () => {
   it('falls back to WEBAUTHN_ORIGIN for the documented default invocation', () => {
-    // `npm run recovery-link -- your-username`, exactly as SELF_HOSTING.md says.
-    // This is the form that broke: with no --url, argv[urlIndex + 1] read argv[0]
-    // and the username became the origin.
+    // Regression: with no --url, argv[urlIndex + 1] read argv[0] and the username
+    // became the origin.
     expect(parseRecoveryLinkArgs(['alice'], ENV)).toEqual({
       username: 'alice',
       origin: 'https://lurker.example.com',

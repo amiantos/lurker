@@ -221,8 +221,7 @@ describe('one buffer', () => {
       (processed, total) => seen.push([processed, total]),
     );
     expect(paged.get('Libera/#lurker.txt')).toBe(whole.get('Libera/#lurker.txt'));
-    // Stored lines read: the one an ignore rule hides is read and not written.
-    // First the count, before any line is read.
+    // Counts stored lines read, the ignored one included; the first report precedes any read.
     expect(seen.map(([p]) => p)).toEqual([0, 3, 6, 9, 10, 10]);
     expect(seen.every(([, total]) => total === 10)).toBe(true);
   });
@@ -357,9 +356,8 @@ describe('a network, and all of them', () => {
     expect(logs.hasLogLines(db, [])).toBe(false);
   });
 
-  // Archiver starts every stream it is handed at once, so the buffers are
-  // handed over one at a time: a later buffer's rows are not read while an
-  // earlier one is still being written.
+  // Archiver starts every stream it is handed at once, so buffers are handed
+  // over one at a time.
   it('reads one buffer at a time', async () => {
     const starts: number[] = [];
     const seen: number[] = [];
@@ -443,7 +441,7 @@ describe('a merge still draining (#1307)', () => {
         nick: target,
         text,
       }).bufferId;
-    // Two rows for one person, each with lines from the same stretch of time.
+    // Interleaved times: each page has to merge the two rows.
     const old = say('oldnick', 0, 'old 0');
     const kept = say('newnick', 1, 'new 1');
     for (const n of [2, 4, 6, 8]) say('oldnick', n, `old ${n}`);
@@ -461,7 +459,6 @@ describe('a merge still draining (#1307)', () => {
           .map((line) => line.replace(/^.*> /, ''));
         expect(said, `page size ${pageSize}`).toEqual(expected);
       }
-      // The absorbed row is not a buffer of its own.
       const all = await exportLogs(alice.id, { kind: 'network', networkId: oftc.id });
       expect([...all.keys()]).not.toContain('OFTC/oldnick.txt');
     } finally {
@@ -471,8 +468,7 @@ describe('a merge still draining (#1307)', () => {
 });
 
 describe('the page read', () => {
-  // In (time, id) order off the per-buffer time index, with no sort: a sort
-  // would read the whole buffer before the LIMIT could stop it.
+  // A sort would read the whole buffer before the LIMIT could stop it.
   it('walks the per-buffer time index without a sort', () => {
     const detail = (
       db.prepare(`EXPLAIN QUERY PLAN ${logs.logPageSql(2000)}`).all(1, '', 0) as Array<{

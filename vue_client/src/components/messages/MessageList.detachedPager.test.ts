@@ -2,11 +2,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The downward pager of a detached slice (#1666): a page of newer rows on a
-// full ring evicts older ones above the reader, and reaching the present
-// swaps the slice for the live tail. happy-dom lays nothing out, so where a
-// row sits and how tall the list is are stubbed; what is under test is where
-// the list puts the scroll.
+// The downward pager of a detached slice (#1666). happy-dom lays nothing out,
+// so where a row sits and how tall the list is are stubbed.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
@@ -47,7 +44,6 @@ const lines = (from: number, to: number) =>
 const join = (id: number) => ({ ...line(id), type: 'join', text: undefined });
 const joins = (from: number, to: number) => lines(from, to).map((l) => join(l.id));
 
-// A detached slice of rows 1 to 6, open, with the list 900px tall.
 async function slice() {
   const b = useBuffersStore().ensure(1, '#chan', 9);
   b.messages = lines(1, 6) as never;
@@ -81,8 +77,6 @@ describe('MessageList — the detached downward pager', () => {
 
   it("holds the reader's row when a page evicts rows above it", async () => {
     const { b, w, el } = await slice();
-    // The reader's row, 100px down until the two oldest rows are gone, and
-    // 40px down after.
     const anchor = w.find('[data-msg-id="5"]').element as HTMLElement;
     const evicted = () => !w.find('[data-msg-id="1"]').exists();
     Object.defineProperty(anchor, 'offsetTop', {

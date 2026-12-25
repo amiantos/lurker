@@ -3,12 +3,8 @@
 
 // @vitest-environment happy-dom
 
-// Reconnecting when a mobile page comes back on screen. Android resets every
-// socket of a backgrounded app a few seconds after it leaves the screen, so a
-// PWA returns to a dead socket after almost every app switch. Measured before
-// this fix: the reconnect waited 13-33s after the user came back, because each
-// background kill counted as a failed attempt (the backoff climbed to its 30s
-// cap) and the return path only pulled the reconnect forward after > 30s away.
+// Android resets every socket of a backgrounded app a few seconds after it
+// leaves the screen, so a PWA returns to a dead socket after most app switches.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { defineComponent, nextTick } from 'vue';
@@ -65,11 +61,9 @@ class FakeWebSocket {
     this.readyState = FakeWebSocket.OPEN;
     this.emit('open', {});
   }
-  // A frame from the server.
   receive(payload: Record<string, unknown>): void {
     this.emit('message', { data: JSON.stringify(payload) });
   }
-  // The connection dies under the page (the OS reset it, the server went away).
   drop(code = 1006): void {
     this.readyState = FakeWebSocket.CLOSED;
     this.emit('close', { code });
@@ -161,9 +155,8 @@ describe('reconnect on return to the page', () => {
       ws.accept();
       await vi.advanceTimersByTimeAsync(5_000);
       setHidden(true);
-      ws.drop(); // Android resets the socket ~6s after the app leaves the screen
+      ws.drop();
       setHidden(false);
-      // Back on screen: the replacement goes out at once, not after a backoff.
       await vi.advanceTimersByTimeAsync(0);
       expect(sockets).toHaveLength(round + 2);
     }
@@ -174,7 +167,7 @@ describe('reconnect on return to the page', () => {
     ws.accept();
     setHidden(true);
     ws.drop();
-    // Still off screen: the ordinary (base) delay, ~1s with jitter, applies.
+    // Still off screen: the base delay applies, ~1s with jitter.
     await vi.advanceTimersByTimeAsync(500);
     expect(sockets).toHaveLength(1);
     setHidden(false);
@@ -203,8 +196,8 @@ describe('reconnect on return to the page', () => {
     setHidden(false);
     // It answers the ping the return sends: this socket is alive.
     ws.receive({ kind: 'pong' });
-    // Back on screen for a while (but under RECONNECT_STABLE_MS): the drop is
-    // not the background's doing, so it is a failed attempt like any other.
+    // Under RECONNECT_STABLE_MS, but too long after the return to blame the
+    // background: an ordinary failed attempt.
     await vi.advanceTimersByTimeAsync(20_000);
     ws.drop();
     await vi.advanceTimersByTimeAsync(1_400);
@@ -246,12 +239,11 @@ describe('reconnect on return to the page', () => {
   it('a short trip away pulls a pending reconnect forward (it used to need > 30s hidden)', async () => {
     const ws = await signedInSocket();
     ws.accept();
-    // The server drops a young socket while the user is looking: a real
-    // failure, so a backed-off retry is scheduled.
+    // A young socket dropped on screen is a real failure: the retry is backed off.
     ws.drop();
     expect(sockets).toHaveLength(1);
     setHidden(true);
-    await vi.advanceTimersByTimeAsync(200); // gone for well under 30s
+    await vi.advanceTimersByTimeAsync(200);
     setHidden(false);
     await vi.advanceTimersByTimeAsync(0);
     expect(sockets).toHaveLength(2);
@@ -270,8 +262,8 @@ describe('reconnect on return to the page', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(stuck.closeCalls).toBe(1);
     expect(sockets).toHaveLength(3);
-    // The abandoned attempt's close did not schedule a second reconnect (well
-    // inside the replacement's own connect timeout).
+    // The abandoned attempt's close schedules no second reconnect. 9s stays
+    // inside the replacement's own connect timeout.
     await vi.advanceTimersByTimeAsync(9_000);
     expect(sockets).toHaveLength(3);
   });
@@ -291,7 +283,7 @@ describe('reconnect on return to the page', () => {
     expect(ws.closeCalls).toBe(0);
     await vi.advanceTimersByTimeAsync(1);
     expect(ws.closeCalls).toBe(1);
-    // ...and counts as a failed attempt: a backed-off retry, not an instant one.
+    // A failed attempt: the retry is backed off, not instant.
     expect(sockets).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(2_500);
     expect(sockets).toHaveLength(2);
@@ -328,7 +320,6 @@ describe('reconnect on return to the page', () => {
     expect(sockets).toHaveLength(2);
   });
 
-  // How long until the next socket appears, in 100ms steps.
   async function untilNextSocket(): Promise<number> {
     const before = sockets.length;
     let waited = 0;
@@ -442,11 +433,10 @@ describe('reconnect on return to the page', () => {
     await vi.advanceTimersByTimeAsync(12_000);
     setHidden(false);
     expect(ws.sent).toEqual([{ type: 'ping' }]);
-    // The OS reset it in the background and the page was never told: nothing
-    // comes back. Found dead just after a return, it is the background's doing,
-    // so the replacement goes out at once.
+    // The OS reset it in the background without telling the page. Found dead
+    // just after a return, it is replaced at once.
     await vi.advanceTimersByTimeAsync(10_000);
-    // (A zero delay set from inside a timer lands a millisecond on.)
+    // A zero delay set from inside a timer lands a millisecond on.
     await vi.advanceTimersByTimeAsync(1);
     expect(sockets).toHaveLength(2);
   });
@@ -460,8 +450,8 @@ describe('reconnect on return to the page', () => {
     // The user taps a buffer: a history fetch, which arms the probe too.
     await vi.advanceTimersByTimeAsync(8_000);
     socketSend({ type: 'history' });
-    // Still 10s from the return, inside the grace that makes it the
-    // background's doing: replaced at once, not 18s on and after a backoff.
+    // Still 10s from the return, inside the grace that blames the background:
+    // replaced at once, not 18s on and after a backoff.
     await vi.advanceTimersByTimeAsync(2_000);
     await vi.advanceTimersByTimeAsync(1);
     expect(sockets).toHaveLength(2);
@@ -536,7 +526,7 @@ describe('reconnect on return to the page', () => {
     const ws = await signedInSocket();
     ws.accept();
     ws.drop();
-    await untilNextSocket(); // the reconnect timer has fired
+    await untilNextSocket();
     expect(sockets).toHaveLength(2);
     // The recovering tab is the one the revocation leaves where it is.
     window.history.pushState({}, '', '/recover/token');

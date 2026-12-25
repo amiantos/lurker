@@ -1,10 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// soju.im/FILEHOST, through the real app (buildApp) so the mount order is under
-// test: ahead of cors() and express.json. The seeded `local` uploader writes to
-// a temp dir, and the file comes back through the public /uploads route at the
-// Location we answered with.
+// soju.im/FILEHOST, through buildApp so the mount order is under test: ahead of
+// cors() and express.json.
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import http from 'node:http';
@@ -18,7 +16,6 @@ import type { Express } from 'express';
 import { setupTestDb, testRequest, TEST_SESSION_SECRET } from '../test-utils/testApp.js';
 import type { User } from '../db/users.js';
 
-// The free-disk floor, switchable per test (same shape as uploadSessions.test.ts).
 const disk = vi.hoisted(() => ({ full: false }));
 vi.mock('../utils/diskSpace.js', () => ({
   FREE_DISK_FLOOR_BYTES: 1024 ** 3,
@@ -137,16 +134,13 @@ describe('POST', () => {
     const head = await testRequest(app).head(new URL(location).pathname);
     expect(head.status).toBe(200);
 
-    // It's in the uploads list, as a web upload would be.
     const { listUploads } = await import('../db/uploadHistory.js');
     const rows = listUploads(user.id, {});
     expect(rows.map((r) => r.url)).toContain(location);
     expect(rows.find((r) => r.url === location)?.filename).toBe('photo.png');
   });
 
-  // An account held off the uploaders (shared/accountRestrictions.ts) is
-  // refused on this path too, not only on the web app's routes: the gate is in
-  // processUpload, which every uploader-bound path goes through.
+  // The gate is in processUpload, which every uploader-bound path goes through.
   it('answers 403 for an account held off the uploaders', async () => {
     const user = await seedUser();
     users.setUserRestrictions(user.id, { networks: null, uploads: false });
@@ -211,8 +205,8 @@ describe('POST', () => {
     }
   });
 
-  // goguma or a script with no credentials set: it tried no password, so it
-  // doesn't use up the IP's login budget for the client that has one.
+  // goguma or a script with no credentials set tried no password, so it leaves
+  // the IP's login budget to the client that has one.
   it("doesn't count a request with no credentials as a failed login", async () => {
     const user = await seedUser();
     const { LOGIN_FAILURE_MAX } = await import('../middleware/rateLimit.js');
@@ -247,9 +241,8 @@ describe('POST', () => {
     expect((await upload(basic(user.username, PASSWORD))).status).toBe(403);
   });
 
-  // Refused before the body is read, and the connection closed so the client
-  // stops sending. A client may fail to write the rest (EPIPE) before it reads
-  // the 413, which supertest treats as an error, so these go over raw http.
+  // Over raw http: a client may fail to write the rest (EPIPE) before it reads
+  // the 413, which supertest treats as an error.
   it('refuses a file over the cap before reading it, and while reading it', async () => {
     const user = await seedUser();
     settings.setUserSetting(user.id, 'uploads.image.max_upload_mb', 1);
@@ -289,8 +282,8 @@ describe('POST', () => {
       // Refused on the declared length alone, before a byte of the body arrives.
       const unsent = await send({ 'Content-Length': String(2 * 1024 * 1024) }, 0);
       expect(unsent.status).toBe(413);
-      // Chunked, with no Content-Length to refuse on, and never finished: only
-      // stopping once the body passes the cap answers it.
+      // Chunked and never finished: only stopping once the body passes the cap
+      // answers it.
       const chunked = await send({ 'Transfer-Encoding': 'chunked' }, 4, false);
       expect(chunked.status).toBe(413);
     } finally {
@@ -321,7 +314,7 @@ describe('POST', () => {
           socket.on('data', (data) => {
             const first = response === '';
             response += data.toString('latin1');
-            // Keep sending the body after the answer, well past what's thrown away.
+            // Keeps sending after the answer, well past what the server drains.
             if (first) pump();
           });
           socket.on('error', () => {});
@@ -335,7 +328,6 @@ describe('POST', () => {
         },
       );
       expect(outcome.response).toMatch(/^HTTP\/1\.1 413 /);
-      // Closed long before the declared 64 MB was sent.
       expect(outcome.closedAfter).toBeLessThan(32 * 1024 * 1024);
     } finally {
       server.closeAllConnections();
@@ -343,9 +335,7 @@ describe('POST', () => {
     }
   });
 
-  // A client that resets the connection partway through a body, while it's being
-  // received and while a refused one is being drained. The temp file goes, and
-  // the server carries on.
+  // Once while the body is being received, once while a refused one is drained.
   it('survives a client that resets partway through a body', async () => {
     const user = await seedUser();
     const { UPLOAD_TMP_DIR } = await import('../services/uploads/uploadService.js');
@@ -388,8 +378,7 @@ describe('POST', () => {
     }
   });
 
-  // A padded PUBLIC_BASE_URL is what the bouncer advertises, so the URL answered
-  // here has to match it (publicOrigin.configuredBaseUrl).
+  // The bouncer advertises the trimmed value (publicOrigin.configuredBaseUrl).
   it('answers the same base the bouncer advertises when the value has whitespace', async () => {
     const user = await seedUser();
     process.env.PUBLIC_BASE_URL = `  ${BASE}/  `;

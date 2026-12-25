@@ -3,10 +3,7 @@
 
 // @vitest-environment happy-dom
 
-// The CertFP block in the network form (#459). Mounted rather than unit-tested
-// because what matters here is what a user can see and reach: the fingerprint
-// they have to paste into NickServ, and — in the two states where the network
-// cannot connect — something to click that fixes it.
+// The CertFP block in the network form (#459).
 
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
@@ -23,8 +20,6 @@ import NetworkForm from './NetworkForm.vue';
 const CERT_PEM = '-----BEGIN CERTIFICATE-----\nMIIC\n-----END CERTIFICATE-----';
 const KEY_PEM = '-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----';
 
-// Drive the file input the way a picker would: attach the files and fire
-// `change`, which is the event the component listens for.
 async function pickFiles(form: ReturnType<typeof mount>, contents: string[]): Promise<void> {
   const input = form.find('input[type="file"]');
   const files = contents.map(
@@ -68,9 +63,8 @@ function open(extra: Record<string, unknown> = {}) {
   return form;
 }
 
-// The block lives under Advanced, which stays collapsed for a network with
-// nothing advanced set — a certificate is a niche thing to go looking for. It
-// opens by itself once one IS attached, which is asserted on its own below.
+// The block is under Advanced, which is collapsed for a network with nothing
+// advanced set and opens by itself once a certificate is attached.
 async function openWithAdvanced(extra: Record<string, unknown> = {}) {
   const form = open(extra);
   const toggle = form.findAll('button').find((b) => b.text().includes('Advanced options'));
@@ -81,27 +75,18 @@ async function openWithAdvanced(extra: Record<string, unknown> = {}) {
 describe('NetworkForm — client certificate', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
-    // The add flow opens on the network picker, which fetches the instance's
-    // presets on mount. There is no server here, and a request that outlives
-    // its test resolves into a component nobody is watching any more.
+    // The add flow's picker fetches presets on mount; unstubbed, the request
+    // outlives its test.
     vi.spyOn(useNetworkPresetsStore(), 'fetchAll').mockResolvedValue(undefined);
   });
 
-  // A stubbed clipboard is a defineProperty, which restoreAllMocks doesn't
-  // undo — and one left as `undefined` would send another file's copy path
-  // down the reveal branch.
   afterEach(() => {
     for (const wrapper of mounted) wrapper.unmount();
     mounted = [];
   });
 
-  // The add flow has no network to write to yet, so the certificate is an
-  // intent the create request carries — and the server mints it before the
-  // first dial, because "connect with it, then register it from that
-  // connection" is what every network's instructions say.
-  // The add flow offers the SAME two choices as editing. Only the timing
-  // differs, and it has to: there is no network to write to yet, so the choice
-  // rides along with the create request.
+  // With no network to write to yet, the certificate choice rides on the
+  // create request.
   async function openAddForm() {
     const form = mount(NetworkForm, { props: { network: null } });
     mounted.push(form);
@@ -135,7 +120,6 @@ describe('NetworkForm — client certificate', () => {
       .find((b) => b.text() === 'Generate')!
       .trigger('click');
 
-    // Said plainly, and undoable — nothing has been created yet.
     expect(form.text()).toContain('will be created with this network');
     await form.find('form').trigger('submit');
     expect(create).toHaveBeenCalledWith(
@@ -174,8 +158,8 @@ describe('NetworkForm — client certificate', () => {
     expect(form.findAll('button').map((b) => b.text())).toContain('Generate');
   });
 
-  // v-if / v-else-if / v-else is one chain: an element inserted into the middle
-  // of it silently detaches the tail, and two states render at once.
+  // An element inserted into the middle of a v-if / v-else-if / v-else chain
+  // detaches the tail, and two states render at once.
   it('renders exactly one certificate state at a time', () => {
     const bad = open({ client_cert: { unusable: true } });
     expect(bad.text()).toMatch(/can’t be read/);
@@ -193,11 +177,8 @@ describe('NetworkForm — client certificate', () => {
     expect(text).toContain('Import');
   });
 
-  // No fingerprints in the form, deliberately: `CERT ADD` with no argument is
-  // what nearly every network wants, and the exceptions are served by
-  // `/network cert <network>`. TheLounge shows none for the same reason; soju
-  // puts them behind a command. Asserted, not just absent, so putting them back
-  // is a decision rather than a drift.
+  // Fingerprints are absent by design: `CERT ADD` with no argument suits nearly
+  // every network, and `/network cert <network>` serves the rest.
   it('offers the pair to download, and no fingerprints to paste', () => {
     const form = open({ client_cert: DIGEST });
     const labels = form.findAll('button').map((b) => b.text());
@@ -210,8 +191,7 @@ describe('NetworkForm — client certificate', () => {
     expect(form.text()).toMatch(/Expires \d/);
   });
 
-  // Downloading is a button among the copy buttons, not a link off on its own,
-  // and it must not navigate the form away — the anchor is a transient.
+  // The download anchor is transient: none is left in the document afterwards.
   it('downloads the pair without leaving the form', async () => {
     const form = open({ client_cert: DIGEST });
     const clicked: string[] = [];
@@ -231,17 +211,14 @@ describe('NetworkForm — client certificate', () => {
     expect(document.querySelectorAll('a[href*="certificate/export"]')).toHaveLength(0);
   });
 
-  // The section is buried under Advanced, which stays collapsed by default —
-  // but a certificate the user cannot see is one they cannot remove, and two of
-  // its states block connecting.
+  // A certificate hidden under a collapsed Advanced cannot be removed, and two
+  // of its states block connecting.
   it('opens Advanced by itself when a certificate is attached', () => {
-    // Reached without clicking the Advanced toggle first.
     expect(open({ client_cert: DIGEST }).text()).toContain('Client certificate');
   });
 
-  // Reachable through archive import, which writes the columns verbatim. The
-  // dial refuses while it is attached, so this state has to say so and offer
-  // the way out rather than looking like "no certificate".
+  // An unreadable certificate is reachable through archive import, which
+  // writes the columns verbatim. The dial refuses while it is attached.
   it('says an unreadable certificate is blocking the connection, and offers remove', () => {
     const form = open({ client_cert: { unusable: true } });
     expect(form.text()).toMatch(/can’t be read/);
@@ -262,14 +239,12 @@ describe('NetworkForm — client certificate', () => {
     await new Promise((r) => setTimeout(r, 0));
 
     expect(attach).toHaveBeenCalledWith(7, { mode: 'generate' });
-    // The block is in its attached state without a refetch — the certificate
-    // exists only once written, and the form has to reflect that immediately.
+    // Attached state without a refetch.
     expect(form.findAll('button').map((b) => b.text())).toContain('Download');
   });
 
-  // We hand out a .pem from the Download button, and every guide to CertFP —
-  // weechat's and irssi's included — hands the user one file. Picking it is the
-  // whole import: no textareas, no second click.
+  // One .pem holding both halves is what the Download button and the weechat
+  // and irssi CertFP guides produce.
   it('imports a picked .pem in one step', async () => {
     const store = useNetworksStore();
     const attach = vi.spyOn(store, 'attachCertificate').mockResolvedValue(DIGEST);
@@ -277,7 +252,6 @@ describe('NetworkForm — client certificate', () => {
     await pickFiles(form, [`${KEY_PEM}\n${CERT_PEM}\n`]);
 
     expect(attach).toHaveBeenCalledWith(7, { mode: 'import', cert: CERT_PEM, key: KEY_PEM });
-    // Straight to the attached state — no Attach button to hunt for.
     expect(form.findAll('button').map((b) => b.text())).toContain('Download');
   });
 
@@ -316,8 +290,7 @@ describe('NetworkForm — client certificate', () => {
     expect(form.text()).toContain("doesn't match");
   });
 
-  // A certificate is presented during a TLS handshake, and the server refuses
-  // to attach one to a plaintext network — so don't offer the button.
+  // The server refuses to attach a certificate to a plaintext network.
   it('does not offer to generate one on a plaintext network', async () => {
     const form = await openWithAdvanced({ tls: false, port: 6667 });
     const generate = form.findAll('button').find((b) => b.text() === 'Generate')!;

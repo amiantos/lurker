@@ -7,15 +7,10 @@ import os from 'os';
 import path from 'path';
 import Database from 'better-sqlite3';
 
-// The schemaVersion-29 cutover: Admin → Networks lost its "Offered" checkbox, so
-// a network an admin had un-offered would sit in the table with no way to bring
-// it back or to see it. Those rows are deleted (not re-offered: that would put
-// back what the admin took away, and under the lockdown would let users connect
-// to it again).
-//
-// The table's shape does not change, so the fixture is the real schema with rows
-// seeded and schema_version wound back to 28; re-importing with a reset module
-// registry runs the migration against them.
+// Un-offered networks are deleted, not re-offered: re-offering would let users
+// connect to a network the admin took away. The table's shape is unchanged, so
+// the fixture is the real schema with schema_version wound back to 28;
+// re-importing with a reset module registry runs the migration.
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lurker-test-offered-'));
 const dbPath = path.join(tmpDir, 'test.db');

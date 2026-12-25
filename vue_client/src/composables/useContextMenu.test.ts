@@ -6,11 +6,9 @@ import { markRaw } from 'vue';
 import { SquareCheckIcon, SquareIcon } from '@lucide/vue';
 import { checkboxItem, useContextMenu, type ContextMenuItem } from './useContextMenu.js';
 
-// The store is a module-level singleton, so reset between cases. open() compares
-// triggerEl by reference (the DOM `contains` check lives in the component). Real
-// triggers are DOM elements, which Vue's reactive() leaves un-proxied — so the
-// `===` in open() sees the raw node. A plain object WOULD get proxied here and
-// break that identity, so the stand-ins are markRaw'd to mirror a DOM element.
+// open() compares triggerEl by reference. Vue's reactive() leaves DOM elements
+// un-proxied but would proxy a plain object and break that identity, hence
+// markRaw.
 const items: ContextMenuItem[] = [{ label: 'A', onClick: () => {} }];
 const triggerA = markRaw({}) as unknown as Element;
 const triggerB = markRaw({}) as unknown as Element;

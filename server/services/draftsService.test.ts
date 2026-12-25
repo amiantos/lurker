@@ -1,10 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Last write wins by when the text was TYPED. A device that was offline
-// delivers its draft late: it must not go over one written elsewhere since, or
-// bring back a draft that was cleared (sent) from another device. A write made
-// against the current revision always stands, whatever the clocks say.
+// Last write wins by when the text was typed, not when it arrived: an offline
+// device delivers its draft late.
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { setupTestDb } from '../test-utils/testApp.js';
@@ -27,7 +25,7 @@ beforeAll(async () => {
 });
 afterAll(() => testDb.cleanup());
 
-// A fresh buffer per test, with a draft another device just wrote.
+// A fresh buffer holding a draft another device just wrote.
 async function buffer(): Promise<{ target: string; rev: number }> {
   const target = `#chan${++n}`;
   (await import('../db/buffers.js')).ensureOpen(userId, networkId, target);

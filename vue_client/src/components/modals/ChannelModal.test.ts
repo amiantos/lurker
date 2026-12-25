@@ -3,16 +3,10 @@
 
 // @vitest-environment happy-dom
 
-// The channel modal (#727), mounted against real stores with the socket mocked:
-// what it draws from the network's modeSpec, who may edit, what Save sends,
-// and how a list tab loads and then keeps itself current.
-
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { setActivePinia, createPinia } from 'pinia';
 
-// The modal's live-event listener (onIrcEvent), so a test can deliver a frame
-// the way the socket would.
 const ircListeners = new Set<(event: Record<string, unknown>) => void>();
 const emitIrc = (event: Record<string, unknown>) => {
   for (const listener of ircListeners) listener(event);
@@ -36,8 +30,7 @@ vi.mock('../../composables/useSocket.js', () => ({
   },
 }));
 
-// GET /api/networks, which a keyed channel's modal refetches on open: the key
-// the server holds now, not the one the page loaded with.
+// GET /api/networks, which a keyed channel's modal refetches on open.
 const apiKey = { value: 'hunter2' };
 vi.mock('../../api.js', () => ({
   api: vi.fn<(url: string) => Promise<unknown>>(() =>
@@ -65,8 +58,6 @@ import ChannelModal from './ChannelModal.vue';
 
 function seed({ myModes = ['o'], modes = 'ntl' } = {}) {
   const networks = useNetworksStore();
-  // The network config, as GET /api/networks left it: where the key we joined
-  // with comes from.
   networks.networks = [
     {
       id: 1,
@@ -82,7 +73,7 @@ function seed({ myModes = ['o'], modes = 'ntl' } = {}) {
     networkId: 1,
     channels: [],
     nick: 'me',
-    // solanum: q is a quiet list, MODES=4, TOPICLEN=390.
+    // solanum: q is a quiet list.
     modeSpec: parseModeSpec({
       CHANMODES: ['eIbq', 'k', 'flj', 'CFLMPQRSTcgimnprstuz'],
       PREFIX: [
@@ -253,7 +244,6 @@ describe('ChannelModal', () => {
     expect((key.element as HTMLInputElement).value).toBe('hunter2');
     await w.find('button[aria-label="Show key"]').trigger('click');
     expect(key.attributes('type')).toBe('text');
-    // Nothing touched, nothing to save.
     expect(w.find('button[type="submit"]').attributes('disabled')).toBeDefined();
   });
 
@@ -345,16 +335,16 @@ describe('ChannelModal', () => {
     await checkbox(w, 'm')!.setValue(true);
     await w.find('form.modal-form').trigger('submit');
     await flushPromises();
-    // Sent, but no echo yet (or a 482): the edit is still there.
+    // No echo yet (or a 482).
     expect((checkbox(w, 'm')!.element as HTMLInputElement).checked).toBe(true);
     expect(w.find('button[type="submit"]').attributes('disabled')).toBeUndefined();
-    // The server's echo lands: nothing left to save.
+    // The server's echo.
     buffers.setChannelModes(1, '#chan', 'ntlm', { modeParams: { l: '50' }, createdAt: null });
     await flushPromises();
     expect((checkbox(w, 'm')!.element as HTMLInputElement).checked).toBe(true);
     expect(w.find('button[type="submit"]').attributes('disabled')).toBeDefined();
-    // And it's gone, not lingering: when another op takes -m off later, the box
-    // follows, rather than an old edit claiming +m and a Save putting it back.
+    // Another op takes -m off later: the box follows, rather than a stale edit
+    // claiming +m and a Save putting it back.
     buffers.setChannelModes(1, '#chan', 'ntl', { modeParams: { l: '50' }, createdAt: null });
     await flushPromises();
     expect((checkbox(w, 'm')!.element as HTMLInputElement).checked).toBe(false);
@@ -362,8 +352,7 @@ describe('ChannelModal', () => {
   });
 
   it("doesn't let an echo clear a newer edit made while the save was out", async () => {
-    // Save +m, then untick it again before the echo: the echo answers the +m,
-    // and the user's newer "off" is theirs to keep.
+    // Save +m, then untick it before the echo: the echo answers only the +m.
     const { buffers } = seed();
     const w = open();
     await checkbox(w, 'm')!.setValue(true);
@@ -377,8 +366,7 @@ describe('ChannelModal', () => {
   });
 
   it('shows the topic the store holds while the buffer is detached', async () => {
-    // useSocket keeps a detached buffer's topic current (takeLive); the modal
-    // must read it rather than anything that stops at the slice.
+    // useSocket keeps a detached buffer's topic current (takeLive).
     const { buffers } = seed();
     buffers.buffers['1::#chan'].detached = true;
     const w = open();
@@ -400,19 +388,16 @@ describe('ChannelModal', () => {
     const w = open();
     await w.find('textarea').setValue('new topic');
     await w.find('form.modal-form').trigger('submit');
-    // The user keeps editing while the ACK is out.
     await checkbox(w, 'm')!.setValue(true);
     finishTopic({ ok: true });
     await flushPromises();
-    // No set-channel-modes: +m wasn't part of that Save…
+    // +m wasn't part of that Save.
     expect(vi.mocked(socketSendWithAck).mock.calls.map(([p]) => p.type)).toEqual(['set-topic']);
-    // …and it's still there to save next.
     expect((checkbox(w, 'm')!.element as HTMLInputElement).checked).toBe(true);
   });
 
   it("says what it doesn't know for a channel we're not in", () => {
-    // Parted — or gone from the server entirely: all we have is what we last
-    // saw, so no mode rows and no claims about ops or "no modes set".
+    // Parted, or gone from the server: only the last-seen state is known.
     const { buffers } = seed();
     buffers.setJoined(1, '#chan', false);
     buffers.setTopic(1, '#chan', null);
@@ -465,11 +450,10 @@ describe('ChannelModal', () => {
   it('lets go of a saved edit when the server echoes it normalized', async () => {
     const { buffers } = seed();
     const w = open();
-    // From 50 to 060…
     await w.find('input[aria-label="+l value"]').setValue('060');
     await w.find('form.modal-form').trigger('submit');
     await flushPromises();
-    // …which the ircd echoes as +l 60.
+    // The ircd echoes 060 as +l 60.
     buffers.setChannelModes(1, '#chan', 'ntl', { modeParams: { l: '60' }, createdAt: null });
     await flushPromises();
     const limit = w.find('input[aria-label="+l value"]');

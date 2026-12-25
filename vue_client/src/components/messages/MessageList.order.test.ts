@@ -4,8 +4,7 @@
 
 // A gap filled from the network's history (#1283) is stored after the rejoin
 // it precedes: the JOIN row lands at the join, the page's lines seconds later
-// with fresh ids. Shown by id they sat under the join; shown by time they sit
-// where they were said, with the unread divider above the first of them.
+// with higher ids. The list shows them by time.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
@@ -55,10 +54,9 @@ function enter() {
   networks.networks = [{ id: 1, name: 'testnet' }] as never;
   networks.states = { 1: { nick: 'me', state: 'connected', peerPresence: {} } } as never;
   const b = buffers.ensure(1, '#chan', 9);
-  // Read through the line before the drop; the rejoin's own JOIN is past
-  // the boundary, so the divider is on screen when the page lands (a line
-  // landing with no boundary shown moves the boundary to the tail instead:
-  // the reader is looking, so it is read, replayed or not).
+  // Read through the line before the drop, with the rejoin's JOIN past the
+  // boundary, so the divider is on screen when the page lands. A line landing
+  // with no boundary shown moves the boundary to the tail instead.
   b.messages = [line(10, 18, 'before'), join(20, 22)] as never;
   b.joined = true;
   b.hasMoreOlder = false;
@@ -86,7 +84,6 @@ describe('MessageList — a filled gap is shown where it was said', () => {
     const { buffers, w } = enter();
     await w.vm.$nextTick();
     expect(shownIds(w)).toEqual([10, 20]);
-    // The page arrives: two lines from the gap, then a live one.
     buffers.pushMessage(line(21, 19, 'gap one', true) as never);
     buffers.pushMessage(line(22, 20, 'gap two', true) as never);
     buffers.pushMessage(line(23, 23, 'after') as never);
@@ -94,8 +91,8 @@ describe('MessageList — a filled gap is shown where it was said', () => {
     expect(shownIds(w)).toEqual([10, 21, 22, 20, 23]);
     // The store keeps the order it was stored in: that is what pages.
     expect(buffers.byKey('1::#chan')!.messages.map((m) => m.id)).toEqual([10, 20, 21, 22, 23]);
-    // The unread divider sits above the first unread row on screen, the
-    // gap's first line, and the read join shows under it.
+    // The divider sits above the first unread row on screen, the gap's first
+    // line; the read join shows under it.
     const html = w.html();
     const divider = html.indexOf('unread-divider');
     expect(divider).toBeGreaterThan(html.indexOf('data-msg-id="10"'));

@@ -1,11 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// irssi parity fixtures. irssi ships NO tests for its ignore system, so this is
-// authored from its ground truth: the matching rules in src/core/ignore.c and
-// every worked example in docs/help/in/ignore.in. Each example is parsed with
-// our shared parser and evaluated with our matcher; deliberate divergences
-// (-replies, NO_ACT, HIDDEN — not ported) are asserted, not silently dropped.
+// irssi ships no tests for its ignore system; these fixtures come from
+// src/core/ignore.c and the examples in docs/help/in/ignore.in.
 
 import { describe, it, expect } from 'vitest';
 import type { IgnoreRuleRow } from '../db/ignoredMasks.js';
@@ -41,7 +38,6 @@ function ev(o: Partial<IgnoreInput>): IgnoreInput {
   };
 }
 
-// Parse `/ignore <args>` and evaluate one event end-to-end.
 function run(args: string, event: Partial<IgnoreInput>) {
   const parsed = parseIgnoreArgs(args, NOW);
   return { parsed, verdict: evaluateIgnores(compileIgnoreRules([rule(parsed)]), ev(event), NOW) };
@@ -66,18 +62,17 @@ describe('irssi examples that map cleanly', () => {
   it('/IGNORE #irssi ALL -PUBLIC -ACTIONS — subtractive levels, channel-scoped', () => {
     expect(run('#irssi ALL -PUBLIC -ACTIONS', { type: 'message', text: 'hi' }).verdict.hide).toBe(
       false,
-    ); // PUBLIC removed
-    expect(run('#irssi ALL -PUBLIC -ACTIONS', { type: 'join' }).verdict.hide).toBe(true); // JOINS kept
+    );
+    expect(run('#irssi ALL -PUBLIC -ACTIONS', { type: 'join' }).verdict.hide).toBe(true);
     expect(
       run('#irssi ALL -PUBLIC -ACTIONS', { type: 'join', target: '#other' }).verdict.hide,
-    ).toBe(false); // other channel
+    ).toBe(false);
   });
 
   it('/IGNORE -regexp -pattern (away|gone|back|playing|returned) * ACTIONS', () => {
     const args = '-regexp -pattern (away|gone|back|playing|returned) * ACTIONS';
     expect(run(args, { type: 'action', text: 'is away now' }).verdict.hide).toBe(true);
     expect(run(args, { type: 'action', text: 'waves hello' }).verdict.hide).toBe(false);
-    // ACTIONS only — a plain message containing the word is untouched.
     expect(run(args, { type: 'message', text: 'away' }).verdict.hide).toBe(false);
   });
 
@@ -120,8 +115,7 @@ describe('deliberate divergences (asserted, not silently dropped)', () => {
   });
 
   it('NO_ACT is now supported as NOUNREAD (issue #359 — parity, no longer a divergence)', () => {
-    // irssi's NO_ACT ("don't trigger channel activity") maps to Lurker's
-    // NOUNREAD mute modifier; it used to error as an unknown token.
+    // irssi's NO_ACT means "don't trigger channel activity".
     const parsed = parseIgnoreArgs('mike NO_ACT', NOW);
     expect(parsed.error).toBeUndefined();
     expect(parsed).toMatchObject({ mask: 'mike', levels: ['NOUNREAD'] });

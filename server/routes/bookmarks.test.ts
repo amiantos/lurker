@@ -112,13 +112,11 @@ describe('GET /api/bookmarks', () => {
 
     const page3 = await agent.get(`/api/bookmarks?limit=2&before=${page2.body.nextBefore}`);
     expect(page3.body.items.map((r: { id: number }) => r.id)).toEqual([ids[0]]);
-    // Page didn't fill — no more pages.
     expect(page3.body.nextBefore).toBeNull();
   });
 
   it('clamps limit to MAX_LIMIT and falls back to default for garbage values', async () => {
-    // Just spot-check that bad limit values don't crash; precise clamp is
-    // exercised by the DB layer's own tests.
+    // Only checks that bad limits do not crash; the DB layer's tests cover the clamp.
     const r1 = await aliceAgent.get('/api/bookmarks?limit=99999');
     expect(r1.status).toBe(200);
     const r2 = await aliceAgent.get('/api/bookmarks?limit=NaN');

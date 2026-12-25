@@ -3,10 +3,8 @@
 
 // @vitest-environment happy-dom
 
-// What re-renders when one buffer changes (#1619). A row is a component so
-// that a line arriving, or a change of buffer, re-renders the rows it
-// concerns and not the list: the list's render cost grows with its length,
-// and was paid for every message.
+// #1619: a row is a component so that a line arriving, or a change of buffer,
+// re-renders its rows and not the list, whose render cost grows with length.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { nextTick } from 'vue';
@@ -26,8 +24,7 @@ import { usePinsStore } from '../../stores/pins.js';
 import BufferList from './BufferList.vue';
 
 let wrapper: VueWrapper | null = null;
-// Each component that re-rendered since the last reset: the list by name, a
-// row by its buffer.
+// Components re-rendered since the last reset: the list by name, a row by its buffer.
 let updated: string[] = [];
 
 const TARGETS = ['#a1', '#a2', '#a3', '#a4', '#a5', 'friend'];
@@ -144,7 +141,6 @@ describe('BufferList: what a change re-renders', () => {
     expect(wrapper!.find('.channels li.active .label').text()).toBe('#a2');
   });
 
-  // The other side: a change to what the list holds is the list's to draw.
   it('re-renders the list when a buffer is added', async () => {
     useBuffersStore().buffers['1::#a0'] = {
       id: 9,

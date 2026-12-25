@@ -1,9 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// A connection's user frames (#1084): a DCC transfer row, already shaped as its
-// `dcc-transfer` frame, goes to every one of that user's sockets as it is.
-// It used to ride the IRC event bus as a synthetic event wsHub special-cased.
+// A connection's user frames (#1084).
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import http from 'http';
@@ -45,8 +43,7 @@ afterAll(() => {
 
 type Frame = Record<string, unknown>;
 
-// Connect as `userId` and resolve once the opening burst is through, with the
-// socket and every frame it hears after that.
+// `heard` holds only the frames after the opening burst.
 async function attach(userId: number): Promise<{ ws: WebSocket; heard: Frame[] }> {
   const { token } = createSession(userId);
   const ws = new WebSocket(url, { headers: { Authorization: `Bearer ${token}` } });

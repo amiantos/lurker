@@ -7,12 +7,9 @@ import os from 'os';
 import path from 'path';
 import Database from 'better-sqlite3';
 
-// Integration test for the schemaVersion-31 block: RPE2E was removed in 2.9.0
-// and its seven keyring tables are dropped. What it decrypted stays: those are
-// ordinary message rows, flagged `e2e` in their `extra`.
-//
-// The fixture is the real schema with schema_version wound back to 30 and the
-// tables put back as an upgrading instance has them, one with a row in it.
+// Fixture: the real schema wound back to schema_version 30, with the e2e tables
+// recreated and holding rows. Their column shapes are stand-ins: a DROP does
+// not read them.
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lurker-test-rpe2e-removal-'));
 const dbPath = path.join(tmpDir, 'test.db');
@@ -61,7 +58,6 @@ beforeAll(async () => {
        VALUES (?, 1, '#room', '2026-12-01T00:00:00.000Z', 'message', 'bob', 'it was secret', ?)`,
     )
     .run(buffer, JSON.stringify({ e2e: true }));
-  // The shapes don't matter to a DROP; that the tables hold data does.
   raw
     .prepare(
       `INSERT INTO buffers (user_id, network_id, target, target_folded, kind) VALUES (1, 1, '#plain', '#plain', 'channel')`,
@@ -85,7 +81,7 @@ beforeAll(async () => {
       )
       .run();
   }
-  // On for #room (spelled as it was typed), off for #plain.
+  // On for #room (stored as typed, not as the buffer spells it), off for #plain.
   raw.exec(
     `CREATE TABLE e2e_channel_config (user_id INTEGER NOT NULL, network_id INTEGER NOT NULL,
        channel TEXT NOT NULL COLLATE NOCASE, enabled INTEGER NOT NULL DEFAULT 0, mode TEXT NOT NULL DEFAULT 'normal')`,

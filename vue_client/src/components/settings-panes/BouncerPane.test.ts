@@ -3,9 +3,7 @@
 
 // @vitest-environment happy-dom
 
-// Settings → Bouncer: where to connect, and the two sign-in forms. What it
-// shows comes from GET /api/bouncer, except the hostname when the operator
-// pinned none — then it's the host this page is on, because the bouncer answers
+// With no pinned host the pane shows the page's hostname: the bouncer answers
 // on its own port beside the web app.
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
@@ -21,8 +19,7 @@ import BouncerPane from './BouncerPane.vue';
 import { useAuthStore } from '../../stores/auth.js';
 import { useNetworksStore } from '../../stores/networks.js';
 
-// Renders its slot and its target, unlike the default stub: what a link SAYS
-// and where it GOES are both the point.
+// Unlike the default stub, renders its slot and its target.
 const LINK_STUB = {
   props: ['to'],
   template: '<a class="rl" :data-to="JSON.stringify(to)"><slot /></a>',
@@ -40,7 +37,7 @@ async function mountWith(info: Info | Error, networks: string[] = ['libera']) {
   useAuthStore().user = { id: 1, username: 'brad', role: 'user' } as never;
   const store = useNetworksStore();
   store.networks = networks.map((name, i) => ({ id: i + 1, name })) as never;
-  // Seeded, so the pane doesn't go and fetch them (its own test below covers that).
+  // Seeded so the pane does not fetch them.
   store.loaded = true;
   h.api.mockImplementation(async () => {
     if (info instanceof Error) throw info;
@@ -51,8 +48,7 @@ async function mountWith(info: Info | Error, networks: string[] = ['libera']) {
   return wrapper;
 }
 
-// The connection table as { label: value }. Each label is its row's header, so
-// a screen reader reads "Server: irc.example.com" and not two loose cells.
+// Each label is its row's header, so a screen reader reads "Server: irc.example.com".
 function table(w: Awaited<ReturnType<typeof mountWith>>): Record<string, string> {
   const rows: Record<string, string> = {};
   for (const tr of w.findAll('.connect tr')) {
@@ -83,8 +79,6 @@ describe('BouncerPane', () => {
     expect(table(w).TLS).toBe('No');
   });
 
-  // A port and a "use TLS" that were guessed are a sign-in that doesn't work,
-  // which is worse than saying the address couldn't be read.
   it('says the address is unknown rather than inventing one, and still explains signing in', async () => {
     const w = await mountWith(new Error('nope'));
     expect(w.find('.connect').exists()).toBe(false);
@@ -110,8 +104,7 @@ describe('BouncerPane', () => {
 
   it('names the token scope the bouncer accepts, in the link and in its target', async () => {
     const w = await mountWith({ host: 'irc.example.com', port: 6697, tls: true });
-    // The link goes to a pane that defaults to read-only, and the bouncer
-    // refuses that token — so the scope belongs in the link, not only beside it.
+    // The target pane defaults to read-only, a token the bouncer refuses.
     const token = w.findAll('a.rl').find((a) => a.text().includes('API token'))!;
     expect(token.text()).toBe('read-write API token');
     expect(JSON.parse(token.attributes('data-to')!)).toEqual({
@@ -120,8 +113,7 @@ describe('BouncerPane', () => {
     });
   });
 
-  // The default install serves a certificate it made itself, which a client
-  // refuses until the member accepts it.
+  // A client refuses the default install's self-made certificate until the member accepts it.
   it('shows a self-signed fingerprint, and nothing when the certificate is not ours', async () => {
     const own = await mountWith({
       host: null,

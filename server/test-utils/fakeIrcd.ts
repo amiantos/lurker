@@ -1,21 +1,11 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// A small IRC server for tests that need a real socket on the far side —
-// enough of the protocol for a client to register, join, talk, and be watched.
-// Exists because the engine holds a TCP socket and nothing in-process can stand
-// in for that, and CI has no ircd. Deliberately not a faithful ircd: every reply
-// is the simplest form a real server sends, and anything unimplemented answers
-// 421 so a test that wanders off the map fails loudly.
-//
-// The things it gets deliberately right, because tests lean on them:
-//   - `registrations` records every completed registration, so a test can
-//     assert the server saw exactly one across an app restart.
-//   - server-time: when a client asks for it, every relayed line carries a
-//     leading `@time=` tag — the ergo behaviour that broke an early probe.
-//   - 317 (signon time) is reported only to the user asking about themself,
-//     as ergo does.
-//   - PING from the server is a method call, so tests decide when it happens.
+// A small IRC server for tests: the engine holds a TCP socket and CI has no
+// ircd. Not a faithful one: replies take the simplest form a real server sends,
+// and anything unimplemented answers 421 so a stray test fails loudly.
+// A WHOIS reports 317 (signon time) only to the user asking about themself, as
+// ergo does.
 
 import net from 'node:net';
 import { REDACTION_CAP } from '../../shared/redaction.js';
@@ -28,78 +18,64 @@ import { stripFormatting } from '../../shared/textMatch.js';
 
 export interface FakeIrcdOptions {
   tls?: boolean;
-  // Strip mIRC formatting codes from every PRIVMSG/NOTICE relayed, whoever sent
-  // it — a client's own, and a peer's through say() — the way a channel in
-  // UnrealIRCd's +S or InspIRCd's stripcolor does. The sender's own echo comes
-  // back stripped too, which is what breaks a byte-exact echo match (#612).
+  // Strips mIRC formatting from every relayed PRIVMSG/NOTICE, the sender's own
+  // echo included, as UnrealIRCd's +S or InspIRCd's stripcolor does. A stripped
+  // echo breaks a byte-exact echo match (#612).
   stripFormatting?: boolean;
-  // Advertise these in CAP LS (and ACK them when requested).
+  // Advertised in CAP LS, in place of DEFAULT_CAPS.
   caps?: string[];
-  // Message redaction (#1013): let a client delete ANY line, as a channel op
-  // may on ergo. Without it a client may delete only its own.
+  // Lets a client REDACT any line, as a channel op may on ergo; otherwise only
+  // its own (#1013).
   redactAny?: boolean;
   // false → 422 instead of a MOTD.
   motd?: boolean;
-  // Pad the MOTD with this many extra numbered 372 lines. Their lengths vary
-  // (every tenth is short), so a consumer that caps the MOTD by testing each
-  // line against its remaining headroom keeps the short ones after skipping a
-  // long one — which is how a truncated-with-holes bug shows itself.
+  // Extra numbered 372 lines. Every tenth is short, so a consumer that caps the
+  // MOTD by testing each line against its remaining headroom skips a long line
+  // and keeps a later short one: truncation with holes.
   motdPadLines?: number;
-  // Rename every client to this DURING registration (between 005 and the MOTD),
-  // the way nick enforcement or a SANICK would.
+  // Renames every client during registration (between 005 and the MOTD), as
+  // nick enforcement or a SANICK would.
   burstNickTo?: string;
-  // Raw lines injected in the same place, for the rest of what a server or a
-  // service can do to a client mid-registration (an auto-join, a rename of the
-  // channel it just put you in). Called per client so a line can carry the
-  // client's own hostmask. Deliberately raw: they go straight out and touch
-  // none of the fake's own bookkeeping, so an injected JOIN does NOT make the
-  // client a member — a later PART of it answers 442, and NAMES answers empty.
-  // Inject the replies you want too, or join for real.
+  // Raw lines injected in the same place, per client so a line can carry its
+  // hostmask. They bypass the fake's bookkeeping: an injected JOIN does not make
+  // the client a member (a PART answers 442, NAMES answers empty).
   burstLines?: (c: FakeClient) => string[];
   serverName?: string;
-  // The host in every client's hostmask (default `fake.host`) — a long one for
-  // the line-budget tests (#1043).
+  // Default `fake.host`; a long one for the line-budget tests (#1043).
   clientHost?: string;
   network?: string;
-  // Ask every TLS client for a certificate and record what it presents, the way
-  // an ircd doing CertFP does — it hashes what you show it rather than
-  // verifying a chain, so anything is accepted. Meaningless without `tls`.
+  // Requests a certificate from every TLS client and records its hash without
+  // verifying a chain, as an ircd doing CertFP does. Needs `tls`.
   requestClientCert?: boolean;
-  // Offer SASL: advertises `sasl=<mechanisms>` in CAP LS and answers
-  // AUTHENTICATE. Defaults to PLAIN + EXTERNAL when passed `true`.
+  // Advertises `sasl=<mechanisms>` and answers AUTHENTICATE. `true` means
+  // PLAIN + EXTERNAL.
   sasl?: boolean | { mechanisms: string[] };
-  // Caps that are advertised but NAKed when requested — a cap behind a
-  // privilege, or one the server lists and then declines. A REQ is
-  // all-or-nothing, so a batch containing one of these is NAKed whole.
+  // Caps advertised but NAKed when requested. A REQ is all-or-nothing, so a
+  // batch containing one is NAKed whole.
   refuse?: string[];
-  // Answer WHO for real: advertise WHOX, and send a 352 for each member of the
-  // channel (or a 354, for `WHO <mask> %<fields>[,<token>]`) before the 315.
+  // Advertises WHOX and answers WHO with a 352 per channel member (a 354 for
+  // `WHO <mask> %<fields>[,<token>]`) before the 315.
   whox?: boolean;
   // Follow a channel's 324 with its 329 (RPL_CREATIONTIME), as most ircds do.
   creationTime?: boolean;
   // Extra ISUPPORT tokens for the 005 (e.g. `CLIENTTAGDENY=*`).
   isupport?: string[];
-  // Speak draft/metadata-2 the way ergo does: live changes as 761/766 to
-  // subscribed clients sharing a channel, a SUB answered with a 770 and a
-  // `774 * *ALL` asking for a SYNC, lists and syncs as `metadata` batches.
+  // draft/metadata-2 as ergo speaks it: live changes as 761/766 to subscribed
+  // clients sharing a channel, a SUB answered with a 770 and a `774 * *ALL`
+  // asking for a SYNC, lists and syncs as `metadata` batches.
   metadata?: boolean;
-  // The metadata cap's value, in place of the default limits: soju's
-  // `before-connect,max-keys=0,max-value-bytes=1`, say.
+  // The metadata cap's value, in place of the default limits (soju sends
+  // `before-connect,max-keys=0,max-value-bytes=1`).
   metadataCapValue?: string;
-  // Keep history and serve `draft/chathistory` (#1283): BETWEEN, AFTER, LATEST
-  // and TARGETS over every PRIVMSG, NOTICE and TAGMSG relayed, bounds
-  // exclusive as on every real server, the `CHATHISTORY=<limit>` ISUPPORT
-  // token (over-limit requests refused, as soju does). `end` puts
-  // `draft/chathistory-end` on a last page, as ergo does and soju doesn't;
-  // `fail` answers every request with that FAIL code; `autoreplay` pushes a
-  // channel's last N lines at JOIN unasked, to a client that did not take
-  // the cap, as ergo does; `advertise: false` keeps the cap out of CAP LS, so
-  // a client that would take it is left with the unasked replay instead;
-  // `events` keeps joins, parts, quits, nick changes, kicks and topics in a
-  // channel's history too, as ergo does. `draft/event-playback` is offered
-  // whenever history is kept: a page's events (and its TAGMSGs) go to a
-  // client with it as the lines they were, and to one without as ergo
-  // renders them, a PRIVMSG from HistServ ("x joined the channel").
+  // Keeps history and serves `draft/chathistory` (#1283): BETWEEN, AFTER, LATEST
+  // and TARGETS, bounds exclusive, over-limit requests refused as soju does.
+  // `end`: `draft/chathistory-end` on a last page (ergo sends it, soju doesn't).
+  // `fail`: every request answers that FAIL code. `autoreplay`: a channel's last
+  // N lines pushed at JOIN to a client without the cap, as ergo does.
+  // `advertise: false`: the cap stays out of CAP LS. `events`: joins, parts,
+  // quits, nick changes, kicks and topics are kept too, as ergo does.
+  // `draft/event-playback` is offered whenever history is kept: a client without
+  // it gets events and TAGMSGs as a PRIVMSG from HistServ, as ergo renders them.
   chathistory?:
     | boolean
     | {
@@ -112,7 +88,6 @@ export interface FakeIrcdOptions {
       };
 }
 
-// A relayed line as history keeps it: the bare line, its tags apart.
 export interface HistoryLine {
   time: string;
   msgid: string;
@@ -120,8 +95,8 @@ export interface HistoryLine {
   clientTags: string[];
   // A DM's two parties, so a TARGETS names the other one.
   peers?: [string, string];
-  // An event (a JOIN, PART, QUIT, NICK, KICK or TOPIC): the sentence ergo's
-  // HistServ renders it as for a client without draft/event-playback.
+  // For an event: the sentence ergo's HistServ renders for a client without
+  // draft/event-playback.
   histserv?: string;
 }
 
@@ -136,20 +111,17 @@ export interface FakeClient {
   caps: Set<string>;
   capNegotiating: boolean;
   channels: Set<string>;
-  // The SHA-256 of the certificate this client presented, bare lowercase hex —
-  // the form services want it registered in. null when it presented none (or
-  // the listener isn't asking).
+  // SHA-256 of the presented certificate, bare lowercase hex, the form services
+  // register. Null when none was presented.
   certfp: string | null;
-  // The SASL mechanism in flight, between AUTHENTICATE <mech> and the outcome.
+  // Set between AUTHENTICATE <mech> and the outcome.
   saslMech: string | null;
-  // The account this client authenticated as, once SASL has succeeded.
   account: string | null;
-  // Metadata keys this client subscribed to (METADATA * SUB).
   metadataSubs: Set<string>;
   // Every line this client sent, in order.
   sent: string[];
-  // Set by silence(): the server says nothing more to this client, a link
-  // that died without a FIN. Its lines are still recorded in `sent`.
+  // Set by silence(): the server says nothing more to this client, as on a link
+  // that died without a FIN. `sent` still records its lines.
   silenced?: boolean;
 }
 
@@ -169,12 +141,10 @@ export const DEFAULT_CAPS = [
   'echo-message',
 ];
 
-// The end of each list-mode query the fake answers, by mode letter. Its lists
-// are always empty.
+// The end-of-list numeric per list mode letter. The lists are always empty.
 const LIST_ENDS: Record<string, string | undefined> = { b: '368', e: '349', I: '347' };
 
-// A CHATHISTORY bound: `*` (null, LATEST only), `timestamp=<iso>` (the
-// time), anything else undefined.
+// `*` → null (LATEST only), `timestamp=<iso>` → the time, anything else undefined.
 function chathistoryBound(s: string | undefined): string | null | undefined {
   if (s === '*') return null;
   if (!s || !s.startsWith('timestamp=')) return undefined;
@@ -186,8 +156,6 @@ function capName(cap: string): string {
   return cap.split('=')[0];
 }
 
-// The SHA-256 of a peer's certificate as services want it registered: bare
-// lowercase hex. Null for a plain socket, or a TLS one that presented nothing.
 function peerCertFingerprint(socket: net.Socket): string | null {
   if (!(socket instanceof tls.TLSSocket)) return null;
   const peer = socket.getPeerCertificate();
@@ -199,12 +167,10 @@ export class FakeIrcd extends EventEmitter {
   readonly clients: FakeClient[] = [];
   readonly registrations: Array<{ nick: string; at: number }> = [];
   readonly topics = new Map<string, string>();
-  // What CHATHISTORY serves (opts.chathistory): a channel's lines under its
-  // lowercase name, a DM's under the folded pair (dmKey), oldest first.
+  // A channel's lines under its lowercase name, a DM's under dmKey, oldest first.
   readonly history = new Map<string, HistoryLine[]>();
-  // Fingerprint → account, i.e. what `/msg NickServ CERT ADD` leaves behind.
-  // SASL EXTERNAL succeeds for a client whose presented certfp is in here and
-  // fails for one whose isn't, which is the whole of CertFP as a client sees it.
+  // Fingerprint → account. SASL EXTERNAL succeeds only for a client whose
+  // certfp is in here.
   readonly certfpAccounts = new Map<string, string>();
   // account → password, for SASL PLAIN.
   readonly saslAccounts = new Map<string, string>();
@@ -214,13 +180,11 @@ export class FakeIrcd extends EventEmitter {
   // refused `FAIL METADATA RATE_LIMITED <target> <key> <retry-after>`.
   metadataSetsToThrottle = 0;
   metadataRetryAfter = '1';
-  // Test hook: return true to swallow a client command — no reply of any kind —
-  // for a test of what the client does when a reply never comes.
+  // Return true to swallow a client command with no reply of any kind.
   hold: ((cmd: string, params: string[], c: FakeClient) => boolean) | null = null;
   private msgidCounter = 0;
-  // Who sent each line the fake minted a msgid for, by msgid — what a REDACT
-  // is judged against (#1013). A deleted line's entry goes, so a second REDACT
-  // for it answers UNKNOWN_MSGID as ergo does once its history row is gone.
+  // Sender per minted msgid, what a REDACT is judged against (#1013). A deleted
+  // line's entry goes, so a second REDACT answers UNKNOWN_MSGID as ergo does.
   private readonly msgidOwner = new Map<string, string>();
   private server!: net.Server;
   port = 0;
@@ -234,8 +198,8 @@ export class FakeIrcd extends EventEmitter {
     if (opts.sasl) {
       const mechanisms =
         typeof opts.sasl === 'object' ? opts.sasl.mechanisms : ['PLAIN', 'EXTERNAL'];
-      // Advertised with its value, as SASL 3.2 does: irc-framework reads the
-      // mechanism list off the cap and refuses to try one that isn't there.
+      // irc-framework reads the mechanism list off the cap's value and refuses
+      // a mechanism that isn't there.
       this.caps.push(`sasl=${mechanisms.join(',')}`);
     }
     if (opts.metadata)
@@ -292,8 +256,7 @@ export class FakeIrcd extends EventEmitter {
           key: pems.private,
           cert: pems.cert,
           requestCert: !!opts.requestClientCert,
-          // A CertFP client cert is self-signed by definition; verifying it
-          // would reject every one of them.
+          // A CertFP client cert is self-signed; verifying it would reject it.
           rejectUnauthorized: false,
         },
         (s) => ircd.accept(s),
@@ -316,7 +279,6 @@ export class FakeIrcd extends EventEmitter {
     return this.clients.find((c) => c.nick?.toLowerCase() === lower && !c.socket.destroyed);
   }
 
-  // Wait until a client with this nick has registered.
   async waitForRegistration(nick: string, timeoutMs = 5000): Promise<FakeClient> {
     const existing = this.client(nick);
     if (existing?.registered) return existing;
@@ -326,7 +288,6 @@ export class FakeIrcd extends EventEmitter {
     }, timeoutMs);
   }
 
-  // Wait until some client has sent a line matching `pred`.
   async waitForLine(
     pred: (line: string, client: FakeClient) => boolean,
     timeoutMs = 5000,
@@ -353,15 +314,13 @@ export class FakeIrcd extends EventEmitter {
     });
   }
 
-  // --- server-initiated traffic -------------------------------------------
-
   ping(nick: string, token = 'fake'): void {
     const c = this.client(nick);
     if (c) this.raw(c, `PING :${token}`);
   }
 
-  // A TAGMSG from a synthetic peer, carrying `clientTags` as written (already
-  // escaped, `+`-prefixed), to every message-tags client on the target.
+  // From a synthetic peer, to every message-tags client on the target.
+  // `clientTags` are already escaped and `+`-prefixed.
   tagmsg(from: string, target: string, clientTags: string[]): string {
     const msgid = `m${++this.msgidCounter}`;
     this.msgidOwner.set(msgid, from);
@@ -377,8 +336,7 @@ export class FakeIrcd extends EventEmitter {
     return msgid;
   }
 
-  // Deliver a line from a synthetic peer to a nick or a channel. `clientTags`
-  // (escaped, `+`-prefixed) ride along to message-tags clients, as on TAGMSG.
+  // A PRIVMSG from a synthetic peer. `clientTags` as on tagmsg().
   say(from: string, target: string, text: string, clientTags: string[] = []): string {
     const msgid = `m${++this.msgidCounter}`;
     this.msgidOwner.set(msgid, from);
@@ -395,14 +353,12 @@ export class FakeIrcd extends EventEmitter {
     return msgid;
   }
 
-  // --- history (opts.chathistory) --------------------------------------------
-
   private static dmKey(a: string, b: string): string {
     return 'dm:' + [a.toLowerCase(), b.toLowerCase()].toSorted().join('|');
   }
 
-  // Keep a relayed line, whether or not anyone was there to receive it: a
-  // peer talking in a channel the client has dropped out of is the gap.
+  // Kept whether or not anyone received it: a peer talking in a channel the
+  // client has dropped out of is the gap.
   private record(target: string, from: string, entry: HistoryLine): void {
     if (!this.chathistoryOpts()) return;
     const key = isChannelTarget(target) ? target.toLowerCase() : FakeIrcd.dmKey(from, target);
@@ -412,9 +368,8 @@ export class FakeIrcd extends EventEmitter {
     this.history.set(key, lines);
   }
 
-  // ZNC core's playback at attach (Chan.cpp): the buffer inside a
-  // `znc.in/playback` batch, each line with its original `@time` and, as on
-  // ZNC, no msgid. `lines` are history entries, or bare lines stamped now.
+  // ZNC's playback at attach (Chan.cpp): a `znc.in/playback` batch, each line
+  // with its original `@time` and no msgid. A bare string is stamped now.
   zncPlayback(
     nick: string,
     target: string,
@@ -431,12 +386,9 @@ export class FakeIrcd extends EventEmitter {
     this.raw(c, `:znc.in BATCH -${ref}`);
   }
 
-  // A `chathistory` batch of `lines` for `target`, written to `c` whether it
-  // asked or not (ergo's autoreplay at JOIN is the unasked form). An event,
-  // and a TAGMSG, is the line it was to a client with draft/event-playback;
-  // to one without, ergo answers a CHATHISTORY with a PRIVMSG from HistServ
-  // under a munged msgid, and leaves both out of its replay at JOIN
-  // (channel.go, replayHistoryItems).
+  // Written whether `c` asked or not (ergo's autoreplay at JOIN is unasked).
+  // Without draft/event-playback, ergo answers events and TAGMSGs as a HistServ
+  // PRIVMSG under a munged msgid, and leaves them out of its replay at JOIN.
   private historyBatch(
     c: FakeClient,
     target: string,
@@ -466,9 +418,8 @@ export class FakeIrcd extends EventEmitter {
     this.raw(c, `:${this.serverName} BATCH -${ref}`);
   }
 
-  // What ergo keeps in a channel's history besides its lines (under
-  // opts.chathistory.events): the event's line, and the sentence HistServ
-  // renders it as. The live line carries the same msgid and time.
+  // Under opts.chathistory.events, keeps the event's line and its HistServ
+  // sentence. The live line carries the same msgid and time.
   private event(
     channel: string,
     actor: string,
@@ -490,8 +441,8 @@ export class FakeIrcd extends EventEmitter {
     );
   }
 
-  // CHATHISTORY <sub> …, the subset the spec's reconnect recipe needs. Bounds
-  // are `timestamp=<iso>` and exclusive; a batch is always oldest-first.
+  // The subset the spec's reconnect recipe needs. Bounds are exclusive; a batch
+  // is always oldest-first.
   private onChathistory(c: FakeClient, p: string[]): void {
     const opts = this.chathistoryOpts();
     if (!opts) return this.num(c, '421', 'CHATHISTORY', 'Unknown command');
@@ -552,8 +503,8 @@ export class FakeIrcd extends EventEmitter {
       if (!a || !b || !limit) return this.chathistoryFail(c, 'INVALID_PARAMS', sub, [target]);
       const [lo, hi] = a < b ? [a, b] : [b, a];
       const within = all.filter((l) => l.time > lo && l.time < hi);
-      // Forward from the first bound, or backward from it: the page is the
-      // first N or the last N, oldest-first either way (as Lurker serves it).
+      // Forward from the first bound or backward from it: the first N or the
+      // last N, oldest-first either way.
       page = a < b ? within.slice(0, limit) : within.slice(-limit);
       last = within.length <= limit;
     } else if (sub === 'AFTER') {
@@ -577,9 +528,8 @@ export class FakeIrcd extends EventEmitter {
     this.historyBatch(c, target, page, last);
   }
 
-  // A REDACT from a synthetic peer (#1013): `from` deleted the line `msgid` in
-  // `target` — its own, or as an op. Delivered to every cap client there; a
-  // DM REDACT reaches the client named as its target.
+  // A REDACT from a synthetic peer (#1013), to every client with the cap on the
+  // target.
   redact(from: string, target: string, msgid: string, reason?: string): void {
     this.msgidOwner.delete(msgid);
     for (const lines of this.history.values()) {
@@ -615,7 +565,6 @@ export class FakeIrcd extends EventEmitter {
     for (const c of this.members(channel)) this.tagged(c, line, stamp.msgid, [], stamp.time);
   }
 
-  // Force-change a client's nick from the server side (a SANICK).
   forceNick(nick: string, newNick: string): void {
     const c = this.client(nick);
     if (c) this.changeNick(c, newNick);
@@ -630,28 +579,23 @@ export class FakeIrcd extends EventEmitter {
     victim.channels.delete(channel.toLowerCase());
   }
 
-  // Inject an arbitrary server-side line to a client (CHGHOST, numerics, …).
   sendRaw(nick: string, line: string): void {
     const c = this.client(nick);
     if (c) this.raw(c, line);
   }
 
-  // Stop saying anything to a client, PONGs included, and leave the socket
-  // open: what a dead route looks like from the client's end.
+  // Nothing more is sent, PONGs included, and the socket stays open: a dead route.
   silence(nick: string): void {
     const c = this.client(nick);
     if (c) c.silenced = true;
   }
 
-  // Close a client's socket from the server side, optionally after ERROR.
   drop(nick: string, withError = true): void {
     const c = this.client(nick);
     if (!c) return;
     if (withError) this.raw(c, 'ERROR :Closing Link: dropped by test');
     c.socket.end();
   }
-
-  // --- internals -----------------------------------------------------------
 
   private accept(socket: net.Socket): void {
     const client: FakeClient = {
@@ -698,10 +642,8 @@ export class FakeIrcd extends EventEmitter {
     return this.clients.filter((c) => c.channels.has(lower) && !c.socket.destroyed);
   }
 
-  // Every line this server actually writes is also emitted as 'sent' (line,
-  // client), so a test can log both directions of a conversation in causal
-  // order. Only on a real write — a line dropped to a destroyed socket never
-  // went on the wire and must not show up in a wire log.
+  // 'sent' fires only on a real write, so a wire log never shows a line dropped
+  // to a destroyed socket.
   private raw(c: FakeClient, line: string): void {
     if (c.socket.destroyed || c.silenced) return;
     c.socket.write(line + '\r\n');
@@ -718,9 +660,8 @@ export class FakeIrcd extends EventEmitter {
     );
   }
 
-  // Prefix a relayed line with tags the client negotiated. `clientTags` are the
-  // sender's `+`-prefixed tags, exactly as it wrote them (escaping included),
-  // relayed only to a client that negotiated message-tags — as a real server does.
+  // `clientTags` are the sender's `+` tags, still escaped, relayed only to a
+  // client that negotiated message-tags, as a real server does.
   private tagged(
     c: FakeClient,
     line: string,
@@ -735,7 +676,6 @@ export class FakeIrcd extends EventEmitter {
     this.raw(c, tags.length ? `@${tags.join(';')} ${line}` : line);
   }
 
-  // The client-only (`+`) tags on a line as sent, still escaped.
   private static clientTagsOf(line: string): string[] {
     if (!line.startsWith('@')) return [];
     const end = line.indexOf(' ');
@@ -836,9 +776,8 @@ export class FakeIrcd extends EventEmitter {
         const msgid = `m${++this.msgidCounter}`;
         this.msgidOwner.set(msgid, c.nick ?? '');
         const out = `:${this.hostmask(c)} ${cmd} ${target} :${text}`;
-        // Client-only tags (a reply's +reply) are relayed as a real ircd does:
-        // only a message-tags sender's, and tagged() only hands them on to
-        // message-tags recipients.
+        // As a real ircd does, client-only tags are taken only from a
+        // message-tags sender.
         const clientTags = c.caps.has('message-tags') ? FakeIrcd.clientTagsOf(line) : [];
         const time = new Date().toISOString();
         this.record(target, c.nick ?? '', { time, msgid, line: out, clientTags });
@@ -855,8 +794,7 @@ export class FakeIrcd extends EventEmitter {
         }
         return;
       }
-      // Client-tag-only messages (+typing, +draft/react, …). Only a client that
-      // negotiated message-tags may send one, and only such clients receive it.
+      // Only a client that negotiated message-tags may send or receive a TAGMSG.
       case 'TAGMSG': {
         if (!c.caps.has('message-tags')) return this.num(c, '421', 'TAGMSG', 'Unknown command');
         const target = p[0] ?? '';
@@ -956,12 +894,9 @@ export class FakeIrcd extends EventEmitter {
       }
       case 'MOTD':
         return this.sendMotd(c);
-      // Message redaction (draft/message-redaction, #1013), with ergo's rules:
-      // a client may delete its own lines, someone else's only as an op
-      // (`redactAny`), and a msgid the fake never minted — or already deleted —
-      // doesn't exist. The REDACT goes to every member (both DM parties) that
-      // negotiated the cap, the sender included: ergo sends it back to the
-      // deleting session, and that echo is what a client acts on.
+      // draft/message-redaction with ergo's rules (#1013): own lines only unless
+      // `redactAny`, and an unminted or already deleted msgid does not exist.
+      // The REDACT also goes back to the sender: that echo is what a client acts on.
       case 'REDACT': {
         if (!c.caps.has(REDACTION_CAP)) return this.num(c, '421', 'REDACT', 'Unknown command');
         const target = p[0] ?? '';
@@ -983,8 +918,7 @@ export class FakeIrcd extends EventEmitter {
         this.relayRedact(this.hostmask(c), target, msgid, p[2], c);
         return;
       }
-      // A client's draft/multiline batch (`BATCH +ref draft/multiline <target>`
-      // … `BATCH -ref`): taken, nothing sent for it. The tagged PRIVMSGs inside
+      // A draft/multiline batch is accepted and not relayed as one: its PRIVMSGs
       // relay one by one above, as a member without the cap would see them.
       case 'BATCH':
         if (!c.caps.has('draft/multiline')) return this.num(c, '421', cmd, 'Unknown command');
@@ -1010,8 +944,7 @@ export class FakeIrcd extends EventEmitter {
       }
     } else if (sub === 'REQ') {
       const wanted = (p[1] ?? '').split(' ').filter(Boolean);
-      // Match on the cap NAME: an advertised cap may carry a value (`sasl=PLAIN`),
-      // and a client REQs the bare name.
+      // An advertised cap may carry a value (`sasl=PLAIN`); a client REQs the bare name.
       const offered = new Set(this.caps.map(capName));
       const refused = new Set(this.opts.refuse ?? []);
       const ok = wanted.every((w) => {
@@ -1033,10 +966,8 @@ export class FakeIrcd extends EventEmitter {
     }
   }
 
-  // SASL, as much of it as a client can tell apart: the mechanism is offered or
-  // it isn't, the credential is right or it isn't. EXTERNAL is the one that
-  // matters here — it carries no credential at all, so the answer turns entirely
-  // on the certificate presented back at the handshake.
+  // EXTERNAL carries no credential: the answer turns on the certificate
+  // presented at the TLS handshake.
   private onAuthenticate(c: FakeClient, arg: string): void {
     const mechanisms = this.saslMechanisms();
     if (!mechanisms.length) return this.num(c, '904', 'SASL authentication failed');
@@ -1046,8 +977,7 @@ export class FakeIrcd extends EventEmitter {
         return this.num(c, '904', 'SASL authentication failed');
       }
       c.saslMech = mech;
-      // '+' means "go ahead": the client answers with its payload, or with a
-      // bare '+' for EXTERNAL, which has none.
+      // The client answers '+' with its payload, or a bare '+' for EXTERNAL, which has none.
       return this.raw(c, 'AUTHENTICATE +');
     }
     const mech = c.saslMech;
@@ -1055,8 +985,7 @@ export class FakeIrcd extends EventEmitter {
     if (mech === 'EXTERNAL') {
       const account = c.certfp ? this.certfpAccounts.get(c.certfp) : undefined;
       if (!account) {
-        // What an ircd says to a certificate nobody registered — and, just as
-        // importantly, to a client that presented none at all.
+        // Covers an unregistered certificate and a client that presented none.
         return this.num(c, '904', 'SASL authentication failed');
       }
       return this.saslSucceeded(c, account);
@@ -1126,7 +1055,6 @@ export class FakeIrcd extends EventEmitter {
     this.emit('registered', c);
   }
 
-  // The MOTD (or its absence), at registration and for a MOTD command.
   private sendMotd(c: FakeClient): void {
     if (this.opts.motd === false) {
       this.num(c, '422', 'MOTD File is missing');
@@ -1144,9 +1072,8 @@ export class FakeIrcd extends EventEmitter {
     this.num(c, '376', 'End of /MOTD command.');
   }
 
-  // WHO for a channel's members, or for one nick. A `%<fields>[,<token>]` second
-  // argument asks for WHOX: a 354 with the fields in the spec's fixed order.
-  // Without the `whox` option, just the 315.
+  // A `%<fields>[,<token>]` second argument asks for WHOX: a 354 with the
+  // fields in the spec's fixed order. Without the `whox` option, just the 315.
   private who(c: FakeClient, mask: string, options: string | undefined): void {
     if (this.opts.whox) {
       const onChannel = isChannelTarget(mask);
@@ -1193,7 +1120,6 @@ export class FakeIrcd extends EventEmitter {
     this.num(c, '315', mask, 'End of WHO list');
   }
 
-  // Every channel someone is in, folded.
   private channelNames(): string[] {
     const names = new Set<string>();
     for (const c of this.clients) {
@@ -1227,11 +1153,7 @@ export class FakeIrcd extends EventEmitter {
     c.nick = newNick;
   }
 
-  // --- draft/metadata-2 ----------------------------------------------------
-
-  // Set (or, with null, unset) a key on a nick or channel from the server
-  // side — what another client's SET or services would do — and tell every
-  // subscribed client in the audience.
+  // A server-side set (null unsets), as from another client's SET or services.
   setMetadata(target: string, key: string, value: string | null): void {
     const store = this.metadata.get(target.toLowerCase()) ?? new Map<string, string>();
     if (value === null) store.delete(key);
@@ -1240,22 +1162,18 @@ export class FakeIrcd extends EventEmitter {
     for (const m of this.metadataAudience(target)) this.notifyMetadata(m, target, key, value);
   }
 
-  // A raw server line to one client, for the mid-session lines a test wants
-  // to see handled (a CAP NEW, a FAIL).
+  // A raw server line to one client (a CAP NEW, a FAIL).
   inject(nick: string, line: string): void {
     const c = this.client(nick);
     if (c) this.raw(c, line);
   }
 
-  // A line as if the client had sent it: the one a `hold` swallowed, once the
-  // test is ready for the server to act on it.
+  // A line as if the client had sent it, such as one a `hold` swallowed.
   feed(nick: string, line: string): void {
     const c = this.client(nick);
     if (c) this.onLine(c, line);
   }
 
-  // Who hears a change on `target`: a channel's members, or every client that
-  // shares a channel with the nick (and the nick itself).
   private metadataAudience(target: string): FakeClient[] {
     if (isChannelTarget(target)) return this.members(target);
     const subject = this.client(target);
@@ -1271,8 +1189,6 @@ export class FakeIrcd extends EventEmitter {
     else this.raw(c, `:${this.serverName} 761 * ${target} ${key} * :${value}`);
   }
 
-  // A `metadata` batch of 761s for `targets` (channel + members for a channel,
-  // one nick, or everything the client can see for `*ALL`).
   private metadataBatch(c: FakeClient, label: string, targets: string[]): void {
     const ref = `mb${++this.msgidCounter}`;
     this.raw(c, `:${this.serverName} BATCH +${ref} metadata ${label}`);
@@ -1294,8 +1210,8 @@ export class FakeIrcd extends EventEmitter {
     const target = rawTarget === '*' ? c.nick! : rawTarget;
     const fail = (code: string, ...rest: string[]) =>
       this.raw(c, `:${this.serverName} FAIL METADATA ${code} ${rest.join(' ')}`);
-    // ergo: a nick nobody holds is no target (handlers.go metadataHandler),
-    // so a SYNC on a peer who signed off fails rather than answering empty.
+    // ergo: a nick nobody holds is no target, so a SYNC on a signed-off peer
+    // fails rather than answering empty.
     if (
       rawTarget !== '*ALL' &&
       !isChannelTarget(target) &&
@@ -1316,8 +1232,8 @@ export class FakeIrcd extends EventEmitter {
           c.metadataSubs.add(key);
         }
         if (keys.length) this.num(c, '770', ...keys);
-        // ergo: the current values come by a SYNC the client asks for — and
-        // only when the SUB added a key. A repeated SUB draws nothing more.
+        // ergo: values come by a SYNC the client asks for, and only when the
+        // SUB added a key.
         if (added > 0) this.raw(c, `:${this.serverName} 774 * *ALL 0 :Try again later`);
         return;
       }
@@ -1347,7 +1263,6 @@ export class FakeIrcd extends EventEmitter {
           return fail('RATE_LIMITED', rawTarget, key, this.metadataRetryAfter, ':Please wait');
         }
         const value = p.length >= 4 ? (p[3] ?? '') : null;
-        // The setter's own reply, then the audience (which excludes the setter).
         if (value === null)
           this.raw(c, `:${this.serverName} 766 ${c.nick} ${target} ${key} :Key deleted`);
         else this.raw(c, `:${this.serverName} 761 ${c.nick} ${target} ${key} * :${value}`);
@@ -1419,8 +1334,6 @@ export class FakeIrcd extends EventEmitter {
     this.quitFrom(c, 'Connection closed', [lower]);
   }
 
-  // `c` has gone: its QUIT to everyone sharing a channel with it, once, and
-  // into each of those channels' history.
   private quitFrom(c: FakeClient, reason: string, channels = [...c.channels]): void {
     const line = `:${this.hostmask(c)} QUIT :${reason}`;
     const stamp = { msgid: `m${++this.msgidCounter}`, time: new Date().toISOString() };
@@ -1436,8 +1349,7 @@ export class FakeIrcd extends EventEmitter {
   }
 }
 
-// Convenience for tests: a raw client socket that speaks enough IRC to register
-// and observe, without irc-framework in the loop.
+// A raw client socket that registers and observes, without irc-framework.
 export async function rawClient(
   port: number,
   nick: string,

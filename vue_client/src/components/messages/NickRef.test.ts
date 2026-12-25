@@ -3,9 +3,8 @@
 
 // @vitest-environment happy-dom
 
-// Whether a nick shows in the user's own colour: guessed from the open
-// buffer's network nick, unless the caller knows (#998 — a reply's quote in a
-// search hit can come from another network).
+// The caller can override the own-nick guess: a reply's quote in a search hit
+// can come from another network (#998).
 
 import { describe, it, expect, beforeEach } from 'vitest';
 import { mount } from '@vue/test-utils';
@@ -34,14 +33,13 @@ describe('NickRef — your own nick', () => {
     openBufferAs('me');
   });
 
-  // Without the prop the guess still runs — an absent Boolean prop must not
-  // read as "not you".
+  // An absent Boolean prop must not read as "not you".
   it('guesses from the open buffer’s nick when not told', () => {
     expect(colour({ nick: 'me' })).toBe(SELF);
     expect(colour({ nick: 'alice' })).not.toBe(SELF);
   });
 
-  // The guess folds as the network does: under rfc1459 `me[x]` is `ME{X}`.
+  // Under rfc1459 `me[x]` and `ME{X}` are the same nick.
   it('knows your nick in another spelling of the network’s casemapping', () => {
     const networks = useNetworksStore();
     networks.states = { 1: { nick: 'me[x]', state: 'connected', casemapping: 'rfc1459' } } as never;
@@ -93,9 +91,7 @@ describe('NickRef — mode glyph', () => {
   });
 });
 
-// IRCv3 display names (#607): printed in place of the nick, formatting drawn,
-// the nick kept in the title; off with the setting, and never for a nick
-// without one.
+// IRCv3 display names (#607).
 describe('NickRef — display names', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
@@ -131,8 +127,8 @@ describe('NickRef — display names', () => {
   });
 });
 
-// A relay bot's envelope names someone on another network; a local nick it
-// happens to spell must not lend them its display name (#607).
+// A relay bot's envelope names someone on another network; a local nick
+// spelled the same must not lend them its display name (#607).
 describe('NickRef — plain', () => {
   beforeEach(() => {
     setActivePinia(createPinia());

@@ -2,8 +2,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// A right-click in the message list (#1710): our menu over a line or a nick,
-// the browser's over selected text, links, media, and on touch.
+// Right-click in the message list (#1710).
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
@@ -63,8 +62,8 @@ function select(el: Element): void {
 let selectionBox = new DOMRect(0, 0, 0, 0);
 const selected = () => !window.getSelection()!.isCollapsed;
 
-// The press, what the browser does between the two, and the menu event. True
-// when the browser's own menu would show.
+// `between` is what the browser does between the press and the menu event.
+// Returns true when the browser's own menu would show.
 async function rightClick(
   el: Element,
   { x = 50, y = 60, pointerType = 'mouse', between = () => {} } = {},
@@ -258,7 +257,6 @@ describe('MessageList: right-click', () => {
     expect(left()).toBe('10px');
     await rightClick(nick, { x: 90 });
     expect(left()).toBe('90px');
-    // The left click still toggles.
     menu.close();
     for (const open of [true, false]) {
       nick.dispatchEvent(new MouseEvent('click', { bubbles: true }));

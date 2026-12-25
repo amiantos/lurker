@@ -1,9 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// A network's sidebar view state (#1432, #1034): folded, and whether its
-// muted channels are hidden. Set from a click, echoed by the server, and
-// carried on the snapshot.
+// A network's sidebar view state (#1432, #1034).
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
@@ -43,8 +41,7 @@ describe('network view state', () => {
     expect([net().collapsed, net().hide_muted]).toEqual([false, undefined]);
   });
 
-  // The fold is still shown: a folded network's quiet channels are reached
-  // no other way from the list.
+  // The fold shows even offline: a folded network's quiet channels are reached no other way.
   it('holds a fold made with the socket down, and sends it on the next snapshot', () => {
     h.socketSend.mockReturnValue(false);
     const networks = useNetworksStore();

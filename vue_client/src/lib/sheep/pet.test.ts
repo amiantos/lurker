@@ -35,9 +35,6 @@ const move = (x: string, y: string, interval = '100') => ({
   opacity: 1,
 });
 
-// A tiny pet: walks left along the floor, turns at the screen edge, idles on
-// the taskbar, falls under gravity, lands on the floor or a surface, spawns a
-// child from one animation, and has the usual specials.
 const WALK = 1;
 const IDLE = 2;
 const SPAWNER = 3;
@@ -60,8 +57,7 @@ function tinyGraph(): PetGraph {
       start: move('-2', '0'),
       end: move('-2', '0'),
       sequence: { repeat: '3', repeatFrom: 0, frames: [0, 1], action: '' },
-      // Idle on the taskbar or a surface; with nothing eligible elsewhere a
-      // finished walk respawns, like the original.
+      // With no eligible next elsewhere, a finished walk respawns.
       next: [
         { id: IDLE, probability: 100, only: 'taskbar' },
         { id: IDLE, probability: 100, only: 'window' },
@@ -176,7 +172,6 @@ class TestHost implements PetHost {
   now(): number {
     return this.clock;
   }
-  /** Run the queued animation frames once, at `now`. */
   runFrames(now: number): void {
     const list = this.frames;
     this.frames = [];
@@ -248,7 +243,6 @@ describe('Pet', () => {
     expect(visited).toContain(TURN);
     expect(minX).toBeGreaterThanOrEqual(0);
     expect(maxX).toBeLessThanOrEqual(160);
-    // The turn flipped the sprite: we have walked both ways.
     expect(visited.indexOf(TURN)).toBeGreaterThan(0);
     expect(pet.view.flipped).toBe(!pet.movingLeft);
   });
@@ -275,7 +269,6 @@ describe('Pet', () => {
     vi.advanceTimersByTime(1500);
     expect(visited.slice(0, 3)).toEqual([WALK, FALL, LAND_WINDOW]);
     expect(pet.view.y).toBe(150 - 40);
-    // Keep walking left: off the surface's edge the pet falls to the floor.
     vi.advanceTimersByTime(8000);
     expect(visited).toContain(LAND);
     expect(pet.view.y).toBe(260);
@@ -301,7 +294,7 @@ describe('Pet', () => {
   it('kill fades the pet out over the kill animation and then closes it', () => {
     const { pet, host } = setup();
     pet.play();
-    vi.advanceTimersByTime(100); // visible now (a spawn starts hidden)
+    vi.advanceTimersByTime(100); // a spawn starts hidden
     expect(pet.view.opacity).toBe(1);
     pet.kill();
     expect(pet.currentAnimation.id).toBe(KILL);
@@ -340,7 +333,6 @@ describe('Pet', () => {
     pet.kill();
     expect(pet.isClosed).toBe(true);
     expect(host.closed).toEqual([pet]);
-    // A closed pet never ticks again.
     const renders = host.renders;
     vi.advanceTimersByTime(1000);
     expect(host.renders).toBe(renders);
@@ -429,7 +421,7 @@ describe('Pet', () => {
     pet.play();
     pet.setScale(2);
     expect(pet.petWidth).toBe(80);
-    // The bigger pet is pulled inside the right edge first (200 - 80), then walks 2×2.
+    // The bigger pet is first pulled inside the right edge (200 - 80), then walks 2×2.
     pet.jumpTo(WALK);
     vi.advanceTimersByTime(100);
     expect(pet.view.x).toBe(120 - 4);
@@ -466,7 +458,6 @@ describe('Pet', () => {
 });
 
 describe('DragVelocity', () => {
-  // The upstream MotionTests.cs drag checks.
   it('release speed is independent of the event cadence', () => {
     for (const cadence of [8, 20, 40]) {
       const v = new DragVelocity();
@@ -635,8 +626,6 @@ describe('Pet (seams between surfaces)', () => {
       { id: 'messages', rect: { x: 100, y: 150, w: 100, h: 100 } },
       { id: 'members', rect: { x: 0, y: 150, w: 100, h: 100 } },
     ]);
-    // Follow it across: it reaches the far surface still standing on the line,
-    // without another fall in between.
     const landed = visited.length;
     let reached = false;
     for (let i = 0; i < 80 && !reached; i++) {
@@ -649,8 +638,7 @@ describe('Pet (seams between surfaces)', () => {
   });
 
   it('a neighbour on the same line does not count as covering the edge', () => {
-    // The neighbour is stacked above (later) and one pixel of the pet already
-    // overlaps it on landing: no fall.
+    // The neighbour is stacked above (later) and one pixel of the pet overlaps it on landing.
     const { pet, visited } = dropOnto(
       [
         { id: 'messages', rect: { x: 100, y: 150, w: 100, h: 100 } },
@@ -666,7 +654,6 @@ describe('Pet (seams between surfaces)', () => {
   it('a tall surface opening under the pet covers its edge and drops it', () => {
     const surfaces: StageWindow[] = [{ id: 'messages', rect: { x: 0, y: 150, w: 200, h: 100 } }];
     const { pet, visited } = dropOnto(surfaces);
-    // A dialog opens under the sheep, reaching well above the ledge.
     surfaces.push({ id: 'dialog', rect: { x: 100, y: 60, w: 100, h: 190 } });
     vi.advanceTimersByTime(3000);
     expect(visited.filter((id) => id === FALL).length).toBeGreaterThan(1);
@@ -692,7 +679,6 @@ describe('Pet (edge overhang)', () => {
     pet.play();
     vi.advanceTimersByTime(1500);
     expect(visited).toContain(LAND_WINDOW);
-    // Standing on the card: keep walking left and note where it leaves the line.
     let lastOnLine = pet.view.x;
     for (let i = 0; i < 60 && pet.view.y === 110; i++) {
       lastOnLine = pet.view.x;
@@ -733,7 +719,6 @@ describe('Pet (randS and falling clear)', () => {
     pet.play();
     vi.advanceTimersByTime(1500);
     expect(visited).toContain(LAND_WINDOW);
-    // Walk off the left edge: the moment it is below the card's top it is beside the card.
     for (let i = 0; i < 80 && pet.view.y <= 110; i++) vi.advanceTimersByTime(100);
     expect(pet.view.y).toBeGreaterThan(110);
     expect(pet.view.x + 40).toBeLessThanOrEqual(100);
@@ -767,7 +752,7 @@ describe('Pet (surfaces flush with the screen edge)', () => {
     }
     expect(minX).toBe(0);
     expect(visited).toContain(TURN);
-    // It turns at the wall; the only fall is off the far end of the surface.
+    // The only fall is off the far end of the surface.
     expect(fellAtTheWall).toBe(false);
   });
 });
@@ -809,7 +794,6 @@ describe('Pet (boxes beside each other)', () => {
     vi.advanceTimersByTime(6000);
     const firstFall = visited.indexOf(FALL, landed);
     expect(firstFall).toBeGreaterThan(0);
-    // No turning at the box: the first thing after the walk is the drop.
     expect(visited.slice(landed, firstFall)).not.toContain(TURN);
     expect(visited.slice(landed)).toContain(LAND);
     expect(pet.view.y).toBe(260);
@@ -872,7 +856,7 @@ describe('Pet (audit against the C# original)', () => {
       maxY = Math.max(maxY, pet.view.y);
     }
     expect(maxY).toBeGreaterThan(300);
-    // ...and the top-level pet respawns rather than closing.
+    // The top-level pet respawns rather than closing.
     vi.advanceTimersByTime(3000);
     expect(pet.isClosed).toBe(false);
     expect(pet.view.y).toBeLessThanOrEqual(260);
@@ -1016,9 +1000,9 @@ describe('Pet (review round two)', () => {
     pet.kill();
     expect(pet.isDying).toBe(true);
     const { x, y } = pet.view;
-    pet.dragMove(10, 10); // the gesture is still going; the pet no longer follows it
+    pet.dragMove(10, 10); // the gesture is still going
     expect(pet.view).toMatchObject({ x, y });
-    pet.dragStart(10, 10); // nor can it be picked up again
+    pet.dragStart(10, 10);
     expect(pet.currentAnimation.id).toBe(KILL);
     vi.advanceTimersByTime(1000);
     expect(pet.isClosed).toBe(true);
@@ -1058,7 +1042,7 @@ describe('Pet (landing on the floor after a surface)', () => {
     const { pet, host } = landOnSurface();
     expect(host.traces.at(-1)).toContain('on surface composer');
     host.traces.length = 0;
-    // Drop straight off the surface (the way a jump that misses would).
+    // Drops straight off the surface, as a jump that misses would.
     pet.jumpTo(FALL);
     vi.advanceTimersByTime(3000);
     expect(pet.view.y).toBe(260);
@@ -1109,7 +1093,6 @@ describe('Pet (a dive and its bathtub)', () => {
     expect(pet.movingLeft).toBe(true);
     expect(pet.view.x).toBe(140);
     expect(host.pets[0].view.x).toBe(140);
-    // Facing right, the spawn point is mirrored — and so is the tub.
     pet.jumpTo(TURN);
     vi.advanceTimersByTime(300);
     expect(pet.movingLeft).toBe(false);
@@ -1207,7 +1190,6 @@ describe('Pet (standing means feet on the edge)', () => {
     pet.jumpTo(HOP);
     vi.advanceTimersByTime(250);
     expect(pet.view.y).toBeLessThan(110);
-    // The walk notices it is standing on nothing and drops; it lands on the surface again.
     vi.advanceTimersByTime(2000);
     expect(visited).toContain(FALL);
     expect(visited).toContain(LAND_WINDOW);

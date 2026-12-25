@@ -3,19 +3,16 @@
 
 // @vitest-environment happy-dom
 
-// The one editor for a restriction set, shared by the Users and Invites panes.
-// The trap it exists to avoid: an empty host box read as "any network", which
-// would widen an account whose list is deliberately empty on an unrelated
-// save. Mount it and drive the controls.
+// An empty host box must not read as "any network": that would widen an
+// account whose list is deliberately empty on an unrelated save.
 
 import { describe, it, expect } from 'vitest';
 import { mount } from '@vue/test-utils';
 import RestrictionsFields from './RestrictionsFields.vue';
 import type { AccountRestrictions } from '../../../shared/accountRestrictions.js';
 
-// Mounted the way a parent uses it, as a v-model: each emission becomes the
-// next prop, so a control that depends on the model (the host box under "any
-// network") sees the change the way it would in the pane.
+// Mounted as a v-model: each emission becomes the next prop, so the host box
+// follows "any network" as it does in the pane.
 function mountWith(modelValue: AccountRestrictions) {
   const wrapper = mount(RestrictionsFields, {
     props: {

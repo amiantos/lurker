@@ -4,8 +4,7 @@
 // @vitest-environment happy-dom
 
 // An unknown command's stored 421 raises a toast. When the server said it in
-// the buffer the command was typed in instead (#816), that line lands in its
-// buffer and raises none. Driven through the socket's message listener.
+// the buffer the command was typed in instead (#816), it raises none.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { defineComponent, nextTick } from 'vue';

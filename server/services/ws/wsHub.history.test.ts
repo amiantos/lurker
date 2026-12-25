@@ -1,18 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// `countBy:'renderable'` end to end, over a real socket (WS_PROTOCOL_FIXES #10).
-//
-// messages.test.ts proves the paging primitive. It cannot prove the thing that
-// actually broke for the user, which is the WIRING: each `history` mode reaches
-// the primitive by a different route — `latest` and `after` call it directly,
-// `before` goes through the `recent_messages` verb, whose input schema is
-// `additionalProperties:false` and would reject an undeclared field. A
-// function-level test passes with any one of those three wired up wrong.
-//
-// So: a real client, a real socket, one request per mode, against a channel
-// shaped like the one that motivated the feature — twenty messages buried under
-// a netsplit's worth of joins.
+// `countBy:'renderable'` over a real socket (WS_PROTOCOL_FIXES #10), one request per `history` mode:
+// `latest` and `after` call the paging primitive directly, `before` goes through the
+// `recent_messages` verb, whose input schema rejects an undeclared field.
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import http from 'http';
@@ -22,8 +13,7 @@ import { setupTestDb } from '../../test-utils/testApp.js';
 const testDb = setupTestDb('wshub-history');
 
 const CHANNEL = '#noisy';
-// Per real message. Comfortably more than any `limit` used below, so an
-// event-counted page of that limit can only ever hold ONE message.
+// Per real message. Exceeds every `limit` below, so an event-counted page holds one message.
 const NOISE_PER_MESSAGE = 30;
 const MESSAGE_COUNT = 20;
 
@@ -42,9 +32,8 @@ beforeAll(async () => {
   const buffers = await import('../../db/buffers.js');
   ({ createSession } = await import('../../db/sessions.js'));
   const { attachWsHub } = await import('./wsHub.js');
-  // `history` mode 'before' delegates to the `recent_messages` verb, and the
-  // registry is populated by import side effect (server.ts does this at boot).
-  // Without it that one mode answers `error: history fetch failed`.
+  // Populates the verb registry by import side effect. Without it mode 'before',
+  // which delegates to `recent_messages`, answers `error: history fetch failed`.
   await import('../verbs/index.js');
 
   userId = createUser('historyuser').id;
@@ -99,11 +88,7 @@ interface HistoryReply extends Frame {
   hasMoreNewer?: boolean;
 }
 
-/**
- * Connect, let the burst drain, send one `history` request and hand back its
- * reply. Waiting for `backlog-complete` first is what keeps the connect frames
- * from being mistaken for the answer.
- */
+/** Waits for `backlog-complete` before sending, so connect frames are not mistaken for the reply. */
 function requestHistory(request: Frame): Promise<HistoryReply> {
   return new Promise((resolve, reject) => {
     const { token } = createSession(userId);
@@ -122,9 +107,6 @@ function requestHistory(request: Frame): Promise<HistoryReply> {
         ws.send(JSON.stringify(request));
         return;
       }
-      // Surface a refused request as itself rather than as a timeout — the
-      // reason is in the frame, and waiting three seconds to say "no reply"
-      // throws it away.
       if (frame.kind === 'error' && sent) {
         clearTimeout(timer);
         ws.close();
@@ -150,17 +132,14 @@ describe("history countBy:'renderable' (#10)", () => {
   it('fills a `latest` page with messages instead of presence churn', async () => {
     const base = { type: 'history', mode: 'latest', networkId, target: CHANNEL, limit: 5 };
 
-    // Today's behavior, unchanged: five rows, four of them noise.
     const eventCounted = await requestHistory(base);
     expect(eventCounted.events).toHaveLength(5);
     expect(realMessages(eventCounted)).toEqual(['m20']);
 
-    // The hydrate a client actually wants: five real messages, with their runs
-    // along for the ride so consolidation can still summarize them.
+    // The joins between the messages come along, so consolidation can still summarize them.
     const renderable = await requestHistory({ ...base, countBy: 'renderable' });
     expect(realMessages(renderable)).toEqual(['m16', 'm17', 'm18', 'm19', 'm20']);
     expect(renderable.events.length).toBeGreaterThan(5);
-    // More history behind it, so the upward pager stays armed.
     expect(renderable.hasMoreOlder).toBe(true);
   });
 
@@ -194,10 +173,6 @@ describe("history countBy:'renderable' (#10)", () => {
   });
 
   it('ships a contiguous id range, so paging can never open a hole', async () => {
-    // The property the whole design rests on: a renderable-counted page is the
-    // same shape as an event-counted one — a gapless run — so `before: <oldest
-    // returned id>` keeps working and a client that prepends-and-dedupes ends up
-    // with an unbroken buffer.
     const page1 = await requestHistory({
       type: 'history',
       mode: 'latest',
@@ -216,16 +191,13 @@ describe("history countBy:'renderable' (#10)", () => {
     });
     const ids = [...page2.events, ...page1.events].map((e) => e.id);
     expect(ids).toEqual([...ids].toSorted((a, b) => a - b));
-    expect(new Set(ids).size).toBe(ids.length); // no overlap between the pages
-    // Gapless: the two pages joined cover every id in their span. Message ids
-    // are a global sequence, but this buffer's rows were seeded contiguously.
+    expect(new Set(ids).size).toBe(ids.length);
+    // Gapless. Message ids are a global sequence, but this buffer's rows were seeded contiguously.
     expect(ids.at(-1)! - ids[0] + 1).toBe(ids.length);
     expect(realMessages(page2)).toEqual(['m15', 'm16', 'm17']);
   });
 
   it('ignores an unknown countBy rather than erroring', async () => {
-    // Additive field, forward-compatible in both directions: a value this server
-    // doesn't know degrades to today's page instead of failing the request.
     const reply = await requestHistory({
       type: 'history',
       mode: 'latest',

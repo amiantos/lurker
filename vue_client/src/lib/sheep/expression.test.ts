@@ -24,7 +24,7 @@ describe('sheep expression evaluator', () => {
   });
 
   it('keeps Int32 semantics: integer division truncates', () => {
-    // random/5+10 is how gSheep picks a whole number of walk repeats.
+    // random/5+10 is how gSheep picks a walk repeat count.
     expect(evaluate('random/5+10', ctx())).toBe(17);
     expect(evaluate('7/2', ctx())).toBe(3);
     expect(evaluate('-7/2', ctx())).toBe(-3);

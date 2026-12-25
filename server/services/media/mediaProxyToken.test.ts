@@ -53,12 +53,9 @@ describe('proxy tokens', () => {
   });
 
   it('rejects a signature that is the right LENGTH but the wrong number of bytes', () => {
-    // ⚠⚠ Regression guard. The length guard used `String.length` (UTF-16 code units) while
-    // `timingSafeEqual` compares BYTE lengths, so a 43-character signature carrying one
-    // multibyte character sailed past the guard and threw `RangeError: Input buffers must have
-    // the same byte length` — out of a function whose whole contract is returning null. Express
-    // percent-decodes the path parameter, so `%C3%A9` in a URL is enough to reach it: a 500 and
-    // a stack trace where a 403 belongs, repeatable at the throttle's full rate.
+    // `timingSafeEqual` throws RangeError on unequal byte lengths, so a guard on
+    // `String.length` lets a multibyte signature through. Express percent-decodes the
+    // path parameter, so `%C3%A9` in a URL reaches it.
     const token = mintProxyToken('https://example.com/ok.png');
     const payload = token.slice(0, token.lastIndexOf('.'));
     const realSig = token.slice(token.lastIndexOf('.') + 1);
@@ -71,8 +68,6 @@ describe('proxy tokens', () => {
   });
 
   it('cannot be verified under a different secret', () => {
-    // Rotating the session secret invalidates outstanding tokens, which is the
-    // intended coupling — a stale token is a re-resolve, not a hole.
     const token = mintProxyToken('https://example.com/a.png');
     process.env.SESSION_SECRET = 'a-completely-different-secret';
     resetProxyKeyCache();

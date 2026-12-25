@@ -3,8 +3,7 @@
 
 // @vitest-environment happy-dom
 
-// Someone our caller ID (+g) turned away surfaces as a toast whose Accept
-// sends ACCEPT for them (#206). Driven through the socket's message listener.
+// A sender turned away by caller ID (+g) surfaces as a toast (#206).
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { defineComponent, nextTick } from 'vue';

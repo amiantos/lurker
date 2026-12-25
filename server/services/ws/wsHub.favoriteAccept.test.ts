@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Adding a friend lets them through caller ID straight away (#1181), through
-// a real socket's `favorite-buffer`. Whether they're online, and whether the
-// network has caller ID, is the connection's call (callerId.test.ts).
+// Adding a friend lets them through caller ID straight away (#1181). Whether
+// they're online, and whether the network has caller ID, is the connection's
+// call (callerId.test.ts).
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import http from 'http';
@@ -54,8 +54,6 @@ afterAll(() => {
   testDb.cleanup();
 });
 
-// Send `frame` once the snapshot is in, with getConnection answering `conn`,
-// and wait for the favorites-changed it causes.
 async function sendAndWait(frame: Record<string, unknown>, conn: Record<string, unknown>) {
   const { token } = createSession(userId);
   const ws = new WebSocket(url, { headers: { Authorization: `Bearer ${token}` } });
@@ -67,7 +65,7 @@ async function sendAndWait(frame: Record<string, unknown>, conn: Record<string, 
         const f = JSON.parse(raw.toString()) as Record<string, unknown>;
         if (f.kind === 'backlog-complete' && !sent) {
           sent = true;
-          // After the snapshot, which reads more of the connection than this.
+          // Mocked after the snapshot, which reads more of the connection than `conn` has.
           vi.spyOn(ircManager, 'getConnection').mockReturnValue(
             conn as unknown as ReturnType<typeof ircManager.getConnection>,
           );

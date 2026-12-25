@@ -53,8 +53,7 @@ describe('themeColorError', () => {
       'red /* x',
       'env(safe-area-inset-top)',
       'var(--bg, url(https://example.com/x))',
-      // Not a theme colour's property: --mono is built from the font family,
-      // which is free text, so this would paint whatever that says.
+      // --mono is built from the font family, which is free text.
       'var(--mono)',
       // Custom property names are case-sensitive: this is not --bg.
       'var(--BG)',
@@ -177,7 +176,7 @@ describe('parseThemeFile', () => {
         values: {
           'look.color.bg': '#101010',
           'look.color.not_yet': '#ffffff',
-          // A real setting, but not part of a theme: a file must not reach it.
+          // A real setting, but not a themed one.
           'notifications.sound.enabled': true,
         },
       }),
@@ -254,8 +253,7 @@ describe('parseThemeFile', () => {
     ]) {
       expect([bad, font(bad).ok]).toEqual([bad, false]);
     }
-    // The pair the first of those was half of: a background that points at the
-    // font variable, and a font that is not one.
+    // A background pointing at the font variable, with a font that is not one.
     const pair = parseThemeFile(
       JSON.stringify({
         name: 'x',
@@ -271,23 +269,19 @@ describe('parseThemeFile', () => {
   it('refuses a theme whose colors point at each other, defaults included', () => {
     const file = (values: Record<string, unknown>) =>
       parseThemeFile(JSON.stringify({ name: 'x', values }));
-    // Itself.
     expect(file({ 'look.color.bg': 'var(--bg)' })).toEqual({
       ok: false,
       error: 'look.color.bg points at a color that points back at it',
     });
-    // Each other.
     expect(file({ 'look.color.fg': 'var(--accent)', 'look.color.accent': 'var(--fg)' }).ok).toBe(
       false,
     );
-    // Through a default the file never mentions: the top bar's background is
-    // var(--bg) unless a theme says otherwise.
+    // The top bar's background defaults to var(--bg).
     expect(file({ 'look.color.bg': 'var(--header-bg)' }).ok).toBe(false);
     // Through a mix.
     expect(
       file({ 'look.color.bg_soft': 'color-mix(in srgb, var(--embed-bg) 50%, #000000)' }).ok,
     ).toBe(false);
-    // A chain that ends is fine, and so are the defaults as they stand.
     expect(file({ 'look.color.link': 'var(--accent)', 'look.color.accent': '#ff00ff' }).ok).toBe(
       true,
     );

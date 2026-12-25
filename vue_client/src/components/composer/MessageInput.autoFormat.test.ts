@@ -3,9 +3,8 @@
 
 // @vitest-environment happy-dom
 
-// Typed formatting on its way out of the composer (#1610): what
-// input.auto_format, /format and /plain put on the wire. The parser has its own
-// tests (shared/formatMarkup.test.ts); these are about which sends read it.
+// Typed formatting leaving the composer (#1610). The parser is tested in
+// shared/formatMarkup.test.ts; these cover which sends read it.
 
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
@@ -48,7 +47,6 @@ function seed() {
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
-// Type `line` and press Enter; what went out for the server to send.
 async function send(line: string): Promise<Record<string, unknown> | undefined> {
   const wrapper = mount(MessageInput, { attachTo: document.body });
   mounted.push(wrapper);
@@ -81,8 +79,6 @@ describe('typed formatting in the composer', () => {
     mounted = [];
   });
 
-  // The text always goes as typed. What changes is what the server is asked
-  // to read in it.
   it('asks for spoilers alone by default', async () => {
     expect(await send('*a* `b` $bc ||d||')).toMatchObject({
       text: '*a* `b` $bc ||d||',
@@ -127,9 +123,8 @@ describe('typed formatting in the composer', () => {
     expect(frame).not.toHaveProperty('markup');
   });
 
-  // The split gate measures what the server will send, not what was typed:
-  // sixty `**a**` are 359 bytes typed, over one line's 350, and 239 once the
-  // asterisks are codes.
+  // The split gate measures what the server will send: sixty `**a**` are 359
+  // bytes typed, over one line's 350, and 239 once the asterisks are codes.
   it('measures a line as it will go out', async () => {
     autoFormat('markdown');
     const line = Array.from({ length: 60 }, () => '**a**').join(' ');

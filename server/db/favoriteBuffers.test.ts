@@ -45,9 +45,8 @@ beforeAll(async () => {
   user = createUser('fav-alice');
   net = mkNet(user.id, 'libera');
   net2 = mkNet(user.id, 'oftc');
-  // Favorites are keyed by buffer_id: a favorite only exists for a buffer the
-  // registry knows, so the fixtures mint every target used. Mixed kinds on
-  // purpose — the one global list holds channels and DMs together.
+  // A favorite needs an existing buffer row (keyed by buffer_id). Kinds are
+  // mixed: the one global list holds channels and DMs together.
   for (const t of ['#a', '#b', 'bob', 'amy']) ensureBuffer(user.id, net!.id, t);
   ensureBuffer(user.id, net2!.id, '#meta');
 });
@@ -77,9 +76,8 @@ describe('favoriteBuffer / listFavoritesForUser', () => {
   });
 
   it('refuses a CLOSED buffer (stale-tab favorite after a close elsewhere)', async () => {
-    // close-buffer enforces close⇒unfavorite; a favorite racing in from a tab
-    // that hasn't seen the close must not mint an invisible orphan that
-    // resurrects on reopen.
+    // A favorite racing in from a tab that has not seen the close must not
+    // mint an invisible orphan that resurrects on reopen.
     const buffers = await import('./buffers.js');
     ensureBuffer(user.id, net!.id, 'ghost');
     buffers.close(user.id, net!.id, 'ghost');
@@ -111,7 +109,7 @@ describe('unfavoriteBuffer', () => {
 });
 
 describe('reorderFavorites', () => {
-  // State entering this block: ['#a', '#meta', 'amy'] (net, net2, net).
+  // Entering state: ['#a', '#meta', 'amy'] (net, net2, net).
   it('rewrites the global order from a full id list', () => {
     const next = favorites.reorderFavorites(user.id, [
       idFor(net!.id, 'amy'),
@@ -143,7 +141,6 @@ describe('reorderFavorites', () => {
 
 describe('renumberFavorites', () => {
   it('re-densifies after rows vanish mid-sequence (the network-delete cascade)', () => {
-    // Simulate the cascade: delete the middle row directly.
     db.prepare(`DELETE FROM favorite_buffers WHERE user_id = ? AND buffer_id = ?`).run(
       user.id,
       idFor(net!.id, 'amy'),
@@ -178,7 +175,7 @@ describe('isFavoriteDmPeer', () => {
     expect(favorites.isFavoriteDmPeer(hana.id, netH!.id, 'pal')).toBe(true);
     // Fold-aware: the server relays its own casing on presence events.
     expect(favorites.isFavoriteDmPeer(hana.id, netH!.id, 'PAL')).toBe(true);
-    // A favorited CHANNEL is never a person, and a non-favorite DM never gates in.
+    // A favorited channel is not a person; a non-favorite DM does not gate in.
     expect(favorites.isFavoriteDmPeer(hana.id, netH!.id, '#chan')).toBe(false);
     expect(favorites.isFavoriteDmPeer(hana.id, netH!.id, 'stranger')).toBe(false);
     expect(favorites.isFavoriteDmPeer(hana.id, netH!.id, 'never-seen')).toBe(false);

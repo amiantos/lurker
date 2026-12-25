@@ -1,10 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The push relay opt-in (lurker-dev/RELAY_PLAN.md §5a), end to end: the admin
-// switch, what /api/push/config tells the apps, and the registration route
-// enforcing it. One suite because the promise spans all three — while the relay
-// is off, nothing on this server points at it.
+// One suite: the relay opt-in promise (RELAY_PLAN.md §5a) spans the admin
+// switch, /api/push/config and the registration route.
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import type { Express } from 'express';
@@ -14,8 +12,8 @@ import type { User } from '../db/users.js';
 
 const ctx = setupTestDb('routes-admin-push');
 
-// pushService resolves the VAPID subject from the environment at import; pin it
-// so a developer's exported .env can't change what these tests see.
+// pushService resolves the VAPID subject from the environment at import; a
+// developer's exported .env must not change it.
 delete process.env.VAPID_SUBJECT;
 delete process.env.WEBAUTHN_ORIGIN;
 
@@ -29,9 +27,8 @@ let plainUser: User;
 let db: typeof import('../db/index.js').default;
 let resetRelayStatusCache: () => void;
 
-// push.lurker.chat's /status answer (§6.5). fetch is stubbed for every test:
-// nothing here may reach the real relay. Turning the relay on asks it, so the
-// default is a comped key; the gating tests below change it.
+// The relay's /status answer (§6.5). fetch is stubbed so nothing reaches the
+// real relay; turning the relay on asks it, so the default is a comped key.
 type Answer = { status: number; body: unknown } | 'network-error';
 const COMPED: Answer = {
   status: 200,
@@ -95,7 +92,7 @@ describe('GET /api/admin/push', () => {
     expect(typeof res.body.publicKey).toBe('string');
     expect(res.body.publicKey.length).toBeGreaterThan(20);
     expect(res.body.relay).toEqual({ url: RELAY, enabled: false, devices: 0, status: null });
-    // Neither VAPID_SUBJECT nor a public origin (unset above).
+    // Neither VAPID_SUBJECT nor a public origin is set.
     expect(res.body.vapidSubject).toEqual({
       subject: 'mailto:lurker@localhost',
       appleAccepts: false,
@@ -228,8 +225,8 @@ describe('the same phone under another account', () => {
       db
         .prepare('SELECT user_id, oauth_token_id FROM push_subscriptions WHERE endpoint = ?')
         .get(endpoint) as { user_id: number; oauth_token_id: number | null } | undefined;
-    // The new registrant's link (a session here), so revoking the old account's
-    // app can't cascade-delete the new account's phone.
+    // The link follows the new registrant (a session, so null): revoking the
+    // old account's app must not cascade-delete the new account's phone.
     expect(row()).toEqual({ user_id: plainUser.id, oauth_token_id: null });
     // The old account's sign-out, replayed once it's back online.
     const del = await adminAgent.delete('/api/push/subscriptions').send({ endpoint });
@@ -409,8 +406,7 @@ describe('the relay status check (RELAY_PLAN.md §6.5)', () => {
   });
 });
 
-// The push log, admin side (#1272): every user's rows with the username on
-// each, or one user's; never a plain user's to read.
+// #1272
 describe('GET /api/admin/push/log', () => {
   let pushLog: typeof import('../db/pushLog.js');
   beforeAll(async () => {

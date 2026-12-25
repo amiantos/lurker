@@ -1,13 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The XDCC queue (#1085) on IrcConnection: one queue per bot, one request out
-// per bot at a time, every bot's at once; a bot answering holds the
-// auto-accept; silence fails the request; a failure is retried once at the
-// back; a disconnect puts what was out back at the front; cancelling tells
-// the bot. The DB half is pinned in dccTransfers.test.ts.
-
-// MUST be first — redirect DATABASE_PATH before the static imports below open
+// Must be first: redirects DATABASE_PATH before the static imports below open
 // the real data/lurker.db.
 import '../test-utils/isolateDb.js';
 import fs from 'fs';
@@ -108,7 +102,6 @@ function harness() {
   conn.onUserFrame = (frame) => {
     frames.push(frame as Record<string, unknown>);
   };
-  // PRIVMSG lines written to the wire, as "target :text".
   const privmsgs = () =>
     raw.mock.calls
       .map(([line]) => /^PRIVMSG (\S+) :(.*)$/.exec(line))
@@ -154,8 +147,7 @@ function startSender(payload: Buffer): Promise<{ port: number }> {
   });
 }
 
-// A sender that sends the first `sent` bytes and then holds the connection,
-// so a download can be caught mid-way.
+// Never ends the socket, so a download can be caught mid-way.
 function startStallingSender(sent: Buffer): Promise<{ port: number }> {
   return new Promise((resolve) => {
     const socks: net.Socket[] = [];
@@ -199,7 +191,6 @@ describe('queueing packs', () => {
       [31, 'queued'],
     ]);
     expect(h.dccLines()).toContain('XDCC: queued #29–#31 from Bot');
-    // The request is the user's own line in the bot's DM.
     expect(h.events).toContainEqual(
       expect.objectContaining({
         type: 'message',
@@ -248,7 +239,6 @@ describe('the bot answering, or not', () => {
       ['queued', 2],
     ]);
     expect(first[0].error).toBe('no response from Bot');
-    // #30 is out now; the retry of #29 waits behind it.
     expect(byPack('Bot', 30)[0].state).toBe('requested');
     expect(h.privmsgs().at(-1)).toBe('Bot :XDCC SEND #30');
     expect(h.dccLines().some((l) => l.startsWith('XDCC: #29 failed (no response from Bot)'))).toBe(
@@ -265,7 +255,7 @@ describe('the bot answering, or not', () => {
     expect(row.bot_acked_at).not.toBeNull();
     vi.advanceTimersByTime(10 * 60_000);
     expect(getDccTransfer(1, row.id)?.state).toBe('requested');
-    // Hours later, past the arm's window for an unanswered request.
+    // Past the arm's window for an unanswered request.
     db.prepare(`UPDATE dcc_transfers SET requested_at = ?, created_at = ? WHERE id = ?`).run(
       '2020-01-01T00:00:00.000Z',
       '2020-01-01T00:00:00.000Z',
@@ -386,7 +376,6 @@ describe('typed requests', () => {
     const h = harness();
     h.conn.say('Bot', 'xdcc send #12');
     expect(rows().map((r) => [r.pack, r.state])).toEqual([[12, 'requested']]);
-    // The queue waits for it before asking for anything else.
     h.conn.queueXdcc('Bot', [13]);
     expect(h.privmsgs()).toEqual(['Bot :xdcc send #12']);
     expect(byPack('Bot', 13)[0].state).toBe('queued');
@@ -445,7 +434,7 @@ describe('disconnects and cancels', () => {
     h.conn.cancelDcc(byPack('Bot', 29)[0].id);
     await tick();
     expect(h.privmsgs()).toEqual(['Bot :XDCC SEND #29', 'Bot :XDCC REMOVE', 'Bot :XDCC SEND #30']);
-    // A cancel is the user's: no retry.
+    // A cancel is not retried.
     expect(byPack('Bot', 29).map((r) => r.state)).toEqual(['cancelled']);
   });
 
@@ -572,7 +561,7 @@ describe('mid-download', () => {
     expect(h.privmsgs()).toContain('Bot :XDCC CANCEL');
     await waitFor(() => byPack('Bot', 29)[0]?.state === 'cancelled');
     await waitFor(() => byPack('Bot', 30)[0]?.state === 'requested');
-    // A cancel was the user's own word: no second try.
+    // A cancel is not retried.
     expect(byPack('Bot', 29)).toHaveLength(1);
   });
 

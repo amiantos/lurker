@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The gap-fill walk on its own (#1283): what it asks for, how it pages, when it
-// stops. The host is scripted; the wire is ircChathistory.test.ts.
+// The gap-fill walk against a scripted host (#1283).
 
 import { describe, it, expect } from 'vitest';
 import { ChathistoryBackfill, BOUND_FUZZ_MS } from './chathistoryBackfill.js';
@@ -38,8 +37,7 @@ const T0 = Date.parse('2026-11-06T10:00:00.000Z');
 const at = (ms: number) => new Date(ms).toISOString();
 const anchors = (entries: Record<string, string>) => new Map(Object.entries(entries));
 
-// What the server says back for the request on the wire: a batch of `lines`
-// lines, the newest at `newest`.
+// The server's answer to `s`: a batch of `lines` lines, the newest at `newest`.
 function reply(
   b: ChathistoryBackfill,
   s: Sent,
@@ -118,11 +116,9 @@ describe('ChathistoryBackfill', () => {
     const b = new ChathistoryBackfill(h.host);
     b.channelJoined('#c', T0 + 60_000, at(T0));
     const tie = at(T0 + 5000);
-    // A full page whose newest is `tie`: the cursor goes a millisecond under.
     reply(b, h.sent[0], 'r1', 2, tie);
     expect(h.sent[1].line).toContain(`timestamp=${at(T0 + 5000 - 1)} timestamp=`);
-    // The same again: a millisecond under is where this page started, so the
-    // cursor goes to `tie` itself, and the next page is past it.
+    // A millisecond under is where this page started, so the cursor goes to `tie` itself.
     reply(b, h.sent[1], 'r2', 2, tie);
     expect(h.sent[2].line).toContain(`timestamp=${tie} timestamp=`);
     reply(b, h.sent[2], 'r3', 0, tie);
@@ -133,7 +129,7 @@ describe('ChathistoryBackfill', () => {
     const h = host({ limit: () => 2 });
     const b = new ChathistoryBackfill(h.host);
     b.channelJoined('#c', T0 + 60_000, at(T0));
-    // Two lines at the lower bound itself: nothing newer than where we started.
+    // Two lines at the lower bound itself: nothing newer than the start.
     b.onBatchStart('r1', 'chathistory', '#c', false);
     b.onBatchLine('r1', at(T0 - BOUND_FUZZ_MS), true);
     b.onBatchLine('r1', at(T0 - BOUND_FUZZ_MS), true);
@@ -210,9 +206,8 @@ describe('ChathistoryBackfill', () => {
     expect(h.sent[1].line).toBe(
       `CHATHISTORY TARGETS timestamp=${at(T0 + 20_000 - 1)} timestamp=${at(T0 + 60_000 + BOUND_FUZZ_MS)} 2`,
     );
-    // The next page names carol again (the cursor sits under her time) and
-    // dave, new in the gap and found late: his window still starts at the
-    // walk's origin, not at the page's cursor.
+    // carol is named again (the cursor sits under her time). dave, found late,
+    // still gets a window from the walk's origin, not the page's cursor.
     b.onBatchStart('t2', 'draft/chathistory-targets', undefined, false);
     b.onTargetsLine('t2', 'carol', at(T0 + 20_000));
     b.onBatchLine('t2', undefined, false);
@@ -247,12 +242,11 @@ describe('ChathistoryBackfill', () => {
     b.channelJoined('#a', T0, at(T0));
     b.channelJoined('#b', T0, at(T0));
     b.channelJoined('#c', T0, at(T0));
-    // One unanswered request is a lagging server: that walk is lost, the
-    // next goes.
+    // One timeout reads as a lagging server: that walk is lost, the next goes.
     h.sent[0].end('timeout');
     expect(h.sent).toHaveLength(2);
     expect(h.logged).toEqual([]);
-    // Two running: the cap is not honoured. The rest of the queue goes too.
+    // Two running: the rest of the queue is dropped too.
     h.sent[1].end('timeout');
     expect(h.sent).toHaveLength(2);
     b.channelJoined('#a', T0, at(T0));
@@ -286,7 +280,6 @@ describe('ChathistoryBackfill', () => {
     b.onBatchLine('r1', at(T0 + 1000), true);
     b.onBatchLine('r1', at(T0 + 2000), true);
     h.sent[0].end('timeout');
-    // No second page for #c; #d goes.
     expect(h.sent).toHaveLength(2);
     expect(h.sent[1].line).toContain(' #d ');
     expect(h.logged).toEqual(['History backfill: #c: the page never closed; giving up']);

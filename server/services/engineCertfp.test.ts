@@ -1,17 +1,10 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// CertFP through the engine (#459). The certificate is configured in the app's
-// database and presented by a different process entirely, so the only assertion
-// worth making is the one the ircd makes: the fingerprint on the handshake is
-// the one the app was told to register.
-//
-// Also pinned here, because both are silent when wrong: an engine that predates
-// the field must not be dialed through with a certificate attached, and changing
-// the certificate must force a fresh dial rather than re-attaching to a socket
-// still presenting the old one.
+// CertFP through the engine (#459): the app holds the certificate, the engine
+// process presents it, so the fingerprint is asserted as the ircd sees it.
 
-// MUST be first: redirects DATABASE_PATH before anything opens the db.
+// First import: redirects DATABASE_PATH before anything opens the db.
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createUser } from '../db/users.js';
@@ -51,8 +44,7 @@ function makeNetwork(nick: string): Network {
     host: '127.0.0.1',
     port: ircd.port,
     tls: true,
-    // The ircd's own certificate is self-signed; that's the server side of TLS
-    // and unrelated to the client certificate under test.
+    // The fake ircd's server certificate is self-signed.
     trusted_certificates: false,
     nick,
     autoconnect: false,
@@ -76,18 +68,15 @@ describe('CertFP through the engine', () => {
       await until(() => conn.state === 'connected', 5000, 'connected');
       const client = ircd.client('engineuser')!;
       expect(client.certfp).toBe(describeClientCert(pair.cert).sha256);
-      // And it is good for more than the handshake: SASL EXTERNAL is spoken by
-      // the app, over a socket the engine opened.
+      // SASL EXTERNAL is spoken by the app over the socket the engine opened.
       await until(() => client.account === 'engineaccount', 5000, 'logged in');
     } finally {
       conn.dispose();
     }
   });
 
-  // The engine holds sockets across app restarts, and a CONNECT for an id it
-  // already holds is normally an attach. A changed certificate is a changed
-  // identity, though: the held socket is still presenting the old one, and
-  // services still know the user by the old fingerprint.
+  // A CONNECT for an id the engine already holds is normally an attach, but the
+  // held socket still presents the old certificate.
   it('re-dials rather than re-attaching when the certificate changes', async () => {
     const first = await generateClientCert('rotator');
     const network = setNetworkClientCert(makeNetwork('rotator').id, userId, first)!;
@@ -95,8 +84,7 @@ describe('CertFP through the engine', () => {
     const before = connect(network);
     await until(() => before.state === 'connected', 5000, 'first connect');
     expect(ircd.client('rotator')!.certfp).toBe(describeClientCert(first.cert).sha256);
-    // Detach without ending the socket — what a redeploy looks like to the
-    // engine, and the state in which an attach would be offered.
+    // Detach without ending the socket, as a redeploy does, so an attach is on offer.
     before.detach();
     await until(() => before.state === 'disconnected', 5000, 'detached');
 
@@ -117,10 +105,8 @@ describe('CertFP through the engine', () => {
     }
   });
 
-  // An engine below minor 2 has no field to carry the key in and would ignore
-  // it silently — leaving the app asking for SASL EXTERNAL over a socket that
-  // presented nothing, and the user re-registering a fingerprint that was never
-  // sent.
+  // An engine below minor 2 ignores the key silently: the app would ask for
+  // SASL EXTERNAL over a socket that presented no certificate.
   it('refuses to dial through an engine that predates the field', async () => {
     const pair = await generateClientCert('skewed');
     const network = setNetworkClientCert(makeNetwork('skewed').id, userId, pair)!;

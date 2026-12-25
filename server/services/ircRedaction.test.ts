@@ -1,13 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// IRCv3 message redaction (draft/message-redaction, #1013) end to end: a real
-// IrcConnection over a real socket to the fake ircd, as ircReactions.test.ts
-// does. What's asserted is what the user would see — the line read back as a
-// placeholder, its quote in a reply, its reactions gone, the live frame, search
-// — plus what went out on the wire.
+// IRCv3 draft/message-redaction (#1013), a real IrcConnection against the fake ircd.
 
-// MUST be first: redirects DATABASE_PATH before anything opens the db.
+// Must be first: redirects DATABASE_PATH before anything opens the db.
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createUser } from '../db/users.js';
@@ -37,9 +33,8 @@ let seq = 0;
 
 beforeAll(async () => {
   ircd = await FakeIrcd.start({ caps: [...DEFAULT_CAPS, REDACTION_CAP] });
-  // Where the user may delete anyone's line, as a channel op may on ergo.
+  // The user may delete anyone's line, as a channel op may on ergo.
   opIrcd = await FakeIrcd.start({ caps: [...DEFAULT_CAPS, REDACTION_CAP], redactAny: true });
-  // A network without the cap.
   plainIrcd = await FakeIrcd.start();
   userId = createUser('redaction-int').id;
 });
@@ -110,7 +105,6 @@ async function peerSays(rig: Rig, from: string, target: string, text: string): P
   return msgid;
 }
 
-// Our own line, stored by its echo — returns its msgid.
 async function iSay(rig: Rig, target: string, text: string): Promise<string> {
   rig.conn.client.say(target, text);
   await until(
@@ -210,8 +204,8 @@ describe('a REDACT from the network', () => {
       expect(stored()).toBe(true);
       ircd.redact('bob', '#d7', msgid);
       await until(() => redactedFrames(rig).length === 1, 5000, 'frame');
-      // A bouncer upstream's playback after a drop carries the words again; the
-      // deleted row is the same line, not a new one beside its placeholder.
+      // A bouncer upstream's playback after a drop carries the words again; it
+      // must match the deleted row, not store a new one beside the placeholder.
       expect(stored()).toBe(true);
       ircd.say('bob', '#d7', 'replayed later');
       await peerSays(rig, 'bob', '#d7', 'barrier');
@@ -265,12 +259,12 @@ describe('a REDACT from the network', () => {
         msgid: 'sent-9',
         ...rig.conn.ownNoticeElsewhere('bob', 'secret')!,
       });
-      // Ours to delete: the REDACT goes to who it was sent.
+      // The row is in the server buffer; the REDACT goes to the notice's recipient.
       const sent = rowByMsgid(rig, server, 'sent-9');
       expect(redactSendTarget(userId, sent.id)).toMatchObject({ target: 'bob', msgid: 'sent-9' });
       ircd.sendRaw(rig.nick, `@msgid=kept-2 :carol!c@fake.host NOTICE ${rig.nick} :hers`);
       await until(() => rows(rig, server).some((m) => m.msgid === 'kept-2'), 5000, 'stored');
-      // Another nick's REDACT reaches neither: not the notice to bob, not carol's.
+      // The first two have the wrong target and the wrong sender, and reach neither notice.
       ircd.sendRaw(rig.nick, `:${rig.nick}!u@fake.host REDACT dave sent-9`);
       ircd.sendRaw(rig.nick, `:bob!b@fake.host REDACT ${rig.nick} kept-2`);
       ircd.sendRaw(rig.nick, `:${rig.nick}!u@fake.host REDACT BOB sent-9`);
@@ -327,7 +321,6 @@ describe('deleting a line of ours', () => {
         redaction: { by: rig.nick, reason: 'meant the other channel' },
       });
       expect(redactedFrames(rig)[0]).toMatchObject({ self: true, by: rig.nick });
-      // Deleted once: nothing left to send for.
       expect(redactSendTarget(userId, row.id)).toBeNull();
       expect(ircManager.redact(userId, row.id)).toBe(false);
     } finally {

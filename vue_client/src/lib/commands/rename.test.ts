@@ -5,7 +5,6 @@ import { describe, expect, it } from 'vitest';
 import { parseRename, RENAME_USAGE } from './rename.js';
 
 const words = (s: string) => s.split(' ').filter(Boolean);
-// The channels the user has buffers for.
 const held = new Set(['#old', '&local', '!old']);
 const parse = (line: string, target: string) =>
   parseRename(words(line), target, (name) => held.has(name.toLowerCase()));
@@ -26,12 +25,10 @@ describe('parseRename', () => {
     expect(parse('#old #new typo fix', ':server:1')).toEqual({
       line: 'RENAME #old #new :typo fix',
     });
-    // Named explicitly, the buffer it was typed in does not matter.
     expect(parse('#old #new', '#elsewhere')).toEqual({ line: 'RENAME #old #new' });
   });
 
-  // The second word is where a reason starts too, and plenty of reasons start
-  // with a channel sigil. Read as a name, these would rename #new to `+1`.
+  // A reason can open with a channel sigil; read as a name, these would rename #new to `+1`.
   it('reads a second word as the reason unless the first is a channel the user holds', () => {
     expect(parse('#new +1 clearer name', '#old')).toEqual({
       line: 'RENAME #old #new :+1 clearer name',

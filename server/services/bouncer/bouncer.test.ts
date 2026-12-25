@@ -4,8 +4,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { setupTestDb } from '../../test-utils/testApp.js';
 
-// bouncer.js transitively imports ircManager → db/index.js, so the test DB
-// path must be pinned before the dynamic import below touches it.
+// bouncer.js transitively imports db/index.js: pin the test DB path before importing it.
 const ctx = setupTestDb('services-bouncer');
 
 let parseClientLine: typeof import('./bouncer.js').parseClientLine;
@@ -93,7 +92,6 @@ describe('parseClientLine', () => {
       params: ['#c'],
       clientTags: '+typing=active',
     });
-    // Mixed: drop the server tags (msgid/time), keep the `+`-prefixed ones.
     expect(parseClientLine('@time=y;+typing=paused;msgid=z TAGMSG #c')).toEqual({
       command: 'TAGMSG',
       params: ['#c'],
@@ -104,13 +102,12 @@ describe('parseClientLine', () => {
   });
 
   it('drops the whole tag set when it exceeds the client-tag byte cap', () => {
-    // A client could otherwise pad the tag section up to the input-buffer limit
-    // and have the bouncer relay an oversized line that drops the shared socket.
+    // Relaying an oversized tag section would drop the shared upstream socket.
     const huge = Array.from({ length: 1200 }, (_, i) => `+t${i}=x`).join(';');
     const parsed = parseClientLine(`@${huge} TAGMSG #c`)!;
-    expect(parsed.command).toBe('TAGMSG'); // command still parses
+    expect(parsed.command).toBe('TAGMSG');
     expect(parsed.params).toEqual(['#c']);
-    expect(parsed.clientTags).toBeUndefined(); // tags dropped, not truncated
+    expect(parsed.clientTags).toBeUndefined();
   });
 
   it('strips CR/LF/NUL and rejects empty lines', () => {
@@ -147,7 +144,6 @@ describe('rebuildLine', () => {
   });
 
   it('re-attaches preserved client-only tags for upstream relay', () => {
-    // Round-trips typing so halloy → bouncer → network keeps its payload.
     const parsed = parseClientLine('@+typing=active TAGMSG #chan')!;
     expect(rebuildLine(parsed)).toBe('@+typing=active TAGMSG #chan');
     expect(rebuildLine({ command: 'TAGMSG', params: ['#c'], clientTags: '+draft/react=👍' })).toBe(
@@ -157,9 +153,8 @@ describe('rebuildLine', () => {
 });
 
 describe('unmarshalLogin (soju unmarshalUsername parity)', () => {
-  // Cases mirror soju's downstream_test.go / unmarshalUsername semantics: `/`
-  // selects the network, `@` a per-device client id, and the FIRST separator
-  // bounds the username — `/` and `@` may appear in either order.
+  // soju's unmarshalUsername: `/` selects the network, `@` a per-device client
+  // id, in either order; the first separator bounds the username.
   const cases: Array<
     [string, { username: string; network: string | null; client: string | null }]
   > = [
@@ -168,7 +163,6 @@ describe('unmarshalLogin (soju unmarshalUsername parity)', () => {
     ['user@client', { username: 'user', network: null, client: 'client' }],
     ['user/network@client', { username: 'user', network: 'network', client: 'client' }],
     ['user@client/network', { username: 'user', network: 'network', client: 'client' }],
-    // Only the first separator bounds the username; trailing empties collapse.
     ['user/', { username: 'user', network: null, client: null }],
     ['user@', { username: 'user', network: null, client: null }],
     ['', { username: '', network: null, client: null }],
@@ -222,8 +216,7 @@ describe('parseBouncerCredentials', () => {
   });
 
   it('extracts the network when @clientid comes AFTER /network (soju order)', () => {
-    // The pre-Phase-2 parser split on `/` first and leaked `@phone` into the
-    // network; unmarshalLogin honors soju's first-separator rule instead.
+    // Splitting on `/` first would leak `@phone` into the network.
     expect(parseBouncerCredentials('alice/libera@phone:hunter2', null)).toEqual({
       username: 'alice',
       secret: 'hunter2',
@@ -305,7 +298,6 @@ describe('filterRelayLine', () => {
   });
 
   it("leaves tags and cap-gated commands to each client's filter", () => {
-    // What one client may receive is bouncerClientFilter.ts's call, per client.
     const line = '@time=2026-01-01T00:00:00.000Z :n!u@h AWAY :gone';
     expect(filterRelayLine(line)).toBe(line);
   });
@@ -378,7 +370,7 @@ describe('isValidServerTime', () => {
     expect(isValidServerTime('2023-05-23 06:00:00.000Z')).toBe(false); // space
     expect(isValidServerTime('2023-05-23T06:00:00.000+00:00')).toBe(false); // offset
     expect(isValidServerTime('not-a-time')).toBe(false);
-    expect(isValidServerTime('2023-13-45T99:99:99.000Z')).toBe(false); // impossible
+    expect(isValidServerTime('2023-13-45T99:99:99.000Z')).toBe(false);
     // Date.parse reads these as March 2 and the next midnight.
     expect(isValidServerTime('2023-02-30T06:00:00.000Z')).toBe(false);
     expect(isValidServerTime('2023-05-23T24:00:00.000Z')).toBe(false);
@@ -434,7 +426,6 @@ describe('buildNamesLines', () => {
       expect(line.length).toBeLessThanOrEqual(510);
       expect(line).toContain('353');
     }
-    // Every member appears exactly once across the chunks.
     const all = lines
       .slice(0, -1)
       .map((l) => l.split(' :')[1])
@@ -462,7 +453,6 @@ describe('withNetworkList', () => {
     expect(Buffer.byteLength(out)).toBeLessThanOrEqual(200);
     expect(out).toContain('network-number-0');
     expect(out).toMatch(/\+\d+ more$/);
-    // The count must name every network actually dropped, not a rounded guess.
     const hidden = Number(out.match(/\+(\d+) more$/)![1]);
     const shown = out.slice(head.length).split(', ').length - 1;
     expect(shown + hidden).toBe(names.length);

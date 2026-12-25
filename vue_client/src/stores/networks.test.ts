@@ -6,28 +6,19 @@ import { createPinia, setActivePinia } from 'pinia';
 
 import { canDisconnect, useNetworksStore } from './networks.js';
 
-// The predicate behind every "Disconnect ⟷ Reconnect" control (the network context
-// menu and both chat views' server-buffer headers). It is one function precisely so
-// those three can't drift back apart.
 describe('canDisconnect — which action a network state needs', () => {
   it('offers Disconnect while a network is on the wire', () => {
     expect(canDisconnect('connected')).toBe(true);
   });
 
-  // ⚠⚠ The whole of #785. The retry ladder is unbounded, and it keeps its
-  // IrcConnection for the entire outage — so a network pinned against a dead server
-  // sits in 'reconnecting' indefinitely. Testing for 'connected' left Reconnect as
-  // the only offered action, and Reconnect routes through restartNetwork: it tears
-  // the connection down and starts a FRESH loop. There was no reachable stop.
+  // #785: the retry ladder is unbounded and Reconnect starts a fresh one, so
+  // Disconnect is the only way to stop it.
   it('offers Disconnect during a reconnect backoff, which is what stops the loop', () => {
     expect(canDisconnect('reconnecting')).toBe(true);
   });
 
-  // ⚠⚠ Not 'connecting', though it is equally "Lurker is working on it". setState('connecting')
-  // fires the moment the socket opens — tens of milliseconds after the POST, well inside a
-  // double-click — so a user who clicks Reconnect and impatiently clicks again would hit a
-  // button that had already relabelled itself Disconnect and tear down the connection they just
-  // asked for. Offering Reconnect there re-fires restartNetwork, which is harmless.
+  // 'connecting' is set when the socket opens, inside a double-click of Reconnect:
+  // a Disconnect there would tear down the connection just requested.
   it('offers Reconnect during a connect, so an impatient double-click is idempotent', () => {
     expect(canDisconnect('connecting')).toBe(false);
   });
@@ -36,7 +27,6 @@ describe('canDisconnect — which action a network state needs', () => {
     expect(canDisconnect('disconnected')).toBe(false);
   });
 
-  // A network we have never heard a state for reads as "connect it", not "stop it".
   it('offers Reconnect for an unknown state', () => {
     expect(canDisconnect(undefined)).toBe(false);
     expect(canDisconnect(null)).toBe(false);
@@ -44,12 +34,8 @@ describe('canDisconnect — which action a network state needs', () => {
   });
 });
 
-// ⚠⚠ QA: disconnecting the network rendered "=ami|shellter is offline" in a DCC
-// chat the user could still type into. A down network's cached presence rows are
-// stale, so peerFor synthesizes 'offline' for any nick — correct for a real DM
-// peer, exactly backwards for a DCC chat, whose socket is peer-to-peer and keeps
-// working while IRC is down. Fixed in the getter rather than in each of the
-// sidebar, status bar and profile, because this is where all three agree.
+// peerFor synthesizes 'offline' for any nick on a down network, but a DCC chat
+// socket is peer-to-peer and keeps working while IRC is down.
 describe('peerFor — a DCC chat target has no presence', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
@@ -69,15 +55,12 @@ describe('peerFor — a DCC chat target has no presence', () => {
     expect(store('connected').peerFor(1, '=bob')).toBeNull();
   });
 
-  // The synthetic offline is still right for a real DM peer — that is the whole
-  // point of the getter, and this is what keeps the fix honest.
   it('still reports a real DM peer offline while the network is down', () => {
     expect(store('disconnected').peerFor(1, 'bob')).toMatchObject({ state: 'offline' });
   });
 });
 
-// A chat over TLS (#1157) is marked as such for as long as it is live, from
-// the snapshot's `dccSecureChats` or the `dcc-chat-state` event's `secure`.
+// DCC chat over TLS (#1157).
 describe('DCC chat state — secure sessions', () => {
   beforeEach(() => setActivePinia(createPinia()));
 
@@ -91,8 +74,8 @@ describe('DCC chat state — secure sessions', () => {
     expect(s.isDccChatSecure(1, '=alice')).toBe(false);
   });
 
-  // The lock is for a live session; the memory of its kind outlives it, so
-  // the "not connected" line can suggest the same kind again.
+  // The memory of a session's kind outlives it, so the "not connected" line can
+  // suggest the same kind again.
   it('remembers an ended session was secure, until a plain one replaces it', () => {
     const s = useNetworksStore();
     s.applyDccChatState(1, 'bob', true, true);
@@ -104,8 +87,8 @@ describe('DCC chat state — secure sessions', () => {
     expect(s.wasDccChatSecure(1, '=bob')).toBe(false);
   });
 
-  // The snapshot lists only LIVE secure sessions, and replaces the state: the
-  // memory of an ended one has to be carried over by hand.
+  // A snapshot lists only live secure sessions and replaces the state, so the
+  // memory of an ended one has to be carried over.
   it('keeps the memory across a snapshot, unless it shows a plain session now', () => {
     const s = useNetworksStore();
     s.applyDccChatState(1, 'bob', true, true);
@@ -114,14 +97,14 @@ describe('DCC chat state — secure sessions', () => {
     expect(s.wasDccChatSecure(1, '=bob')).toBe(true);
     s.applySnapshot([{ networkId: 1, channels: [], dccChats: ['bob'], dccSecureChats: [] }]);
     expect(s.wasDccChatSecure(1, '=bob')).toBe(false);
-    // And a live secure one in the snapshot is not listed twice.
+    // A live secure one in the snapshot is not listed twice.
     s.applyDccChatState(1, 'bob', false, true);
     s.applySnapshot([{ networkId: 1, channels: [], dccChats: ['bob'], dccSecureChats: ['bob'] }]);
     expect(s.states[1]!.dccSecureChats).toEqual(['bob']);
   });
 });
 
-// IRCv3 metadata (#607): a nick's record, whole, keyed like peerPresence.
+// IRCv3 metadata (#607).
 describe('user metadata', () => {
   beforeEach(() => {
     setActivePinia(createPinia());

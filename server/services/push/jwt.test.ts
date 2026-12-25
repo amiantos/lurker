@@ -1,11 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// No real Apple/Google credentials are needed to prove this: a .p8 is just an EC
-// P-256 private key and a service-account key is just an RSA one, so the tests
-// generate their own and VERIFY the signature rather than asserting on shape.
-// That's the difference between "we emitted three dot-separated base64 blobs" and
-// "a provider would accept this".
+// A .p8 is an EC P-256 private key and a service-account key is an RSA one, so
+// the tests generate their own and verify the signature, not the token's shape.
 
 import { describe, it, expect, vi } from 'vitest';
 import crypto from 'crypto';
@@ -35,7 +32,7 @@ describe('signJwt', () => {
     expect(decodeSegment(h)).toEqual({ alg: 'ES256', typ: 'JWT', kid: 'KEY123' });
     expect(decodeSegment(c)).toEqual({ iss: 'TEAM456', iat: 1 });
 
-    // The actual check: verify with the public half, in the encoding APNs uses.
+    // ieee-p1363 is the encoding APNs uses.
     const ok = crypto
       .createVerify('SHA256')
       .update(`${h}.${c}`)
@@ -44,14 +41,13 @@ describe('signJwt', () => {
   });
 
   it('emits the raw 64-byte r||s signature, not DER', () => {
-    // The detail that usually forces a JWT dependency. Node defaults to DER for
-    // EC keys, which is ~70 bytes, variable-length, and rejected by APNs as a
-    // malformed token — a failure that only shows up against the real service.
+    // Node defaults to DER for EC keys (~70 bytes, variable length), which APNs
+    // rejects as a malformed token.
     const token = signJwt('ES256', { kid: 'k' }, { iss: 't', iat: 1 }, pem(ec.privateKey));
     const sig = Buffer.from(token.split('.')[2], 'base64url');
     expect(sig.length).toBe(64);
-    // DER signatures start with the SEQUENCE tag 0x30. A raw one starting with
-    // 0x30 by chance is possible, so this is a hint, not the assertion above.
+    // A raw signature can start with DER's 0x30 SEQUENCE tag by chance, so the
+    // tag is not asserted.
     expect(sig.length).not.toBe(70);
   });
 
@@ -72,8 +68,7 @@ describe('signJwt', () => {
   });
 
   it('base64url-encodes, so a token is URL/header safe', () => {
-    // A '+' or '/' in a header value is a wire-level bug that only bites on the
-    // fraction of tokens whose bytes happen to produce one.
+    // Only some tokens' bytes would produce a '+' or '/', hence 20 samples.
     for (let i = 0; i < 20; i++) {
       const token = signJwt('ES256', { kid: `k${i}` }, { iss: 't', iat: i }, pem(ec.privateKey));
       expect(token).not.toMatch(/[+/=]/);
@@ -102,9 +97,8 @@ describe('TokenCache', () => {
   });
 
   it('collapses concurrent mints into one', async () => {
-    // A push fans out to every device at once, so the first push after expiry
-    // would otherwise mint one token per device — which is exactly what APNs
-    // punishes with TooManyProviderTokenUpdates.
+    // A push fans out to every device at once. APNs answers a mint per device
+    // with TooManyProviderTokenUpdates.
     let resolve!: (v: { token: string; lifetimeSeconds: number }) => void;
     const mint = vi.fn<MintFn>(
       () => new Promise<{ token: string; lifetimeSeconds: number }>((r) => (resolve = r)),
@@ -124,9 +118,8 @@ describe('TokenCache', () => {
     });
     const cache = new TokenCache(mint);
     await expect(cache.get(0)).rejects.toThrow('network down');
-    // The in-flight promise must be cleared on rejection too, or every later
-    // call would await a promise that already rejected and push would be dead
-    // until restart.
+    // Catches an in-flight promise left uncleared on rejection, which every
+    // later call would await.
     expect(await cache.get(0)).toBe('tok-ok');
   });
 

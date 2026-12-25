@@ -3,8 +3,7 @@
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 
-// Edition + node secret are read at request time; set them before importing the
-// router. vitest runs each test file in its own process, so this is scoped here.
+// Set before the router is imported.
 process.env.LURKER_EDITION = 'node';
 process.env.LURKER_NODE_SECRET = 'test-node-secret';
 
@@ -76,8 +75,8 @@ describe('node control API — activity', () => {
     const seen = createUser('tenant-seen');
     const paused = createUser('tenant-paused');
     const legacy = createUser('tenant-legacy');
-    // What the store writes (datetime('now'), no zone marker), aged so the test
-    // can tell the wire value came from the row and not from the clock.
+    // The store's format (datetime('now'), no zone marker), aged so the wire
+    // value provably comes from the row and not from the clock.
     db.prepare("UPDATE users SET last_seen_at = '2026-01-02 03:04:05' WHERE id = ?").run(seen.id);
     db.prepare('UPDATE users SET last_seen_at = NULL WHERE id = ?').run(legacy.id);
     const corrupt = createUser('tenant-corrupt');
@@ -102,10 +101,8 @@ describe('node control API — activity', () => {
     });
     expect(byId.get(paused.id)?.is_paused).toBe(true);
     expect(byId.get(legacy.id)?.last_seen_at).toBeNull();
-    // A row holding something that is not a time is reported as never seen,
-    // not as a time the reader would then act on.
+    // A value that is not a time reads as never seen.
     expect(byId.get(corrupt.id)?.last_seen_at).toBeNull();
-    // What a touch writes today comes back as ISO.
     expect(byId.get(paused.id)?.last_seen_at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
   });
 
@@ -124,8 +121,7 @@ describe('node control API — provision', () => {
     expect(res.status).toBe(201);
     expect(res.body.username).toBe('tenant-alice');
     expect(typeof res.body.id).toBe('number');
-    // Echoes the (unrestricted) set so the orchestrator can tell this cell
-    // honors restrictions at all.
+    // The echoed set tells the orchestrator this cell honors restrictions.
     expect(res.body.restrictions).toStrictEqual({ networks: null, uploads: true });
     expect(findUserById(res.body.id)?.role).toBe('user');
   });
@@ -179,23 +175,18 @@ describe('node control API — provision', () => {
       .post('/api/node/users')
       .set('Authorization', AUTH)
       .send({ username: 'ACCT-4242' });
-    // 409 WITH the existing id is what the control plane recovers from
-    // (cellClient.provisionUserOnCell treats it as success) — an id-less 409
-    // would surface as provision_failed for what is really the same tenant.
+    // The control plane treats a 409 carrying the existing id as success
+    // (cellClient.provisionUserOnCell); without the id it reports provision_failed.
     expect(retry.status).toBe(409);
     expect(retry.body.id).toBe(first.body.id);
   });
 
   it('refuses WITHOUT an id when the name folds to two grandfathered rows', async () => {
-    // Only reachable on a cell carrying case-twins, which hosted provisioning
-    // never creates. The cell can't say which account is meant, and guessing
-    // would bind a customer to the wrong row — so `id` is omitted, which the
-    // control plane treats as a failure needing a human rather than recovering.
+    // Only reachable on a cell carrying case-twins. Guessing a row could bind a
+    // customer to the wrong account, so `id` is omitted and the control plane fails instead of recovering.
     const db = (await import('../db/index.js')).default;
-    // The twins can only be inserted with the NOCASE index absent — which is
-    // precisely the state this branch exists for: the index is skipped at boot
-    // exactly when such a pair already exists (db/index.ts). Dropping it here
-    // reproduces that DB rather than a state production could never reach.
+    // Twins insert only without the NOCASE index, which boot skips when such a
+    // pair already exists (db/index.ts).
     db.exec('DROP INDEX IF EXISTS idx_users_username_nocase');
     const insert = db.prepare('INSERT INTO users (username, role) VALUES (?, ?)');
     insert.run('Twinned', 'user');
@@ -208,7 +199,7 @@ describe('node control API — provision', () => {
     expect(res.body.id).toBeUndefined();
     expect(res.body.error).toMatch(/more than one/);
 
-    // Put the schema back so no later test silently runs without the backstop.
+    // Restores the index so later tests keep the backstop.
     db.prepare('DELETE FROM users WHERE username IN (?, ?)').run('Twinned', 'twinned');
     db.exec(
       `CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_nocase
@@ -264,8 +255,6 @@ describe('node control API — mint session', () => {
     expect(typeof res.body.value).toBe('string');
     expect(res.body.value.startsWith('s:')).toBe(true);
 
-    // The signed value must unsign with the cell's secret and resolve to a real
-    // session row owned by this user — i.e. the cell's own auth will accept it.
     const token = unsign(res.body.value.slice(2), TEST_SESSION_SECRET);
     expect(token).not.toBe(false);
     const { findSession } = await import('../db/sessions.js');
@@ -383,7 +372,6 @@ describe('node control API — upload takedown', () => {
 
     const row = listUploads(user.id).find((r) => r.id === uploadId)!;
     expect(row.removed).toBe(1);
-    // Bytes gone: the inline thumbnail BLOB was cleared.
     expect(getThumbnail(user.id, uploadId)?.thumbnail).toBeNull();
   });
 
@@ -422,7 +410,7 @@ describe('node control API — upload takedown', () => {
 
 describe('node control API — OAuth apps', () => {
   const OOB = 'urn:ietf:wg:oauth:2.0:oob';
-  // The orchestrator mints client ids; any base64url string stands in for one here.
+  // Any base64url string stands in for an orchestrator-minted client id.
   const clientId = (label: string) => `client_${label}_0123456789abcdef`;
   const metadata = {
     client_name: '  Fleet App  ',
@@ -488,8 +476,7 @@ describe('node control API — OAuth apps', () => {
     expect(res.status).toBe(200);
     expect(res.body.client_name).toBe('Original');
     expect(oauth.findAppByClientId(id)?.id).toBe(stored.id);
-    // Two hours old, the copy was due for the purge. Arriving again keeps it for
-    // the member now on the approval page.
+    // At two hours old the copy was due for the purge; the PUT restarted its clock.
     oauth.purgeOAuth();
     expect(oauth.findAppByClientId(id)).not.toBeNull();
   });
@@ -601,8 +588,7 @@ describe('node control API — restrictions', () => {
       .send(body as object);
   }
 
-  // On provision, in the same INSERT as the row: a free account never exists
-  // unrestricted, not even until the first heartbeat reassert.
+  // Restrictions go in the same INSERT as the row: a free account never exists unrestricted.
   it('provisions an account born with its restrictions', async () => {
     const held = { networks: ['irc.lurker.chat'], uploads: false };
     const res = await createAnonAgent(app)
@@ -642,7 +628,7 @@ describe('node control API — restrictions', () => {
     spy.mockRestore();
   });
 
-  // The control plane re-asserts what it believes on every heartbeat.
+  // The control plane re-asserts restrictions on every heartbeat.
   it('is a quiet no-op when nothing changes', async () => {
     const id = await provision('restrict-same');
     await put(id, { networks: ['irc.lurker.chat'], uploads: false });
@@ -684,8 +670,7 @@ describe('node control API — restrictions', () => {
     expect(findUserById(admin.id)?.restrictions).toBeNull();
   });
 
-  // A row that failed closed has no other way out in node edition, where the
-  // admin route defers here.
+  // In node edition the admin route defers here, so a row that failed closed has no other way out.
   it('lets the control plane lift a restriction on the admin account', async () => {
     const { setUserRestrictions } = await import('../db/users.js');
     const admin = createUser('restrict-admin-lift', { role: 'admin' });

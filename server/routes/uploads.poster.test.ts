@@ -1,9 +1,6 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Poster thumbnails for video and audio uploads (#778): the decoder's frame,
-// stored in the upload's own thumbnail slot after the upload has answered.
-
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
 import type { LurkerTestAgent } from '../test-utils/testApp.js';
 import type { Express } from 'express';
@@ -50,7 +47,7 @@ vi.mock('../services/ws/wsHub.js', async (importOriginal) => ({
   fanOutToUser: (userId: number, payload: unknown) => fanOutSpy(userId, payload),
 }));
 
-// The decoder, scripted: each call takes the next answer, the last one repeats.
+// Each call takes the next answer; the last one repeats.
 const decoder = vi.hoisted(() => ({
   answers: [] as unknown[],
   calls: [] as Array<{ url: string; wantPoster: boolean }>,
@@ -63,7 +60,6 @@ vi.mock('../services/previews/previewClient.js', () => ({
   },
 }));
 
-// The control plane's reporter: which rows were reported again.
 const reporter = vi.hoisted(() => ({
   rereported: [] as number[],
 }));
@@ -155,8 +151,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  // Each test starts with no rows: a list shows every row the user has, and
-  // shows them to the catch-up queue too.
+  // Rows are cleared because a list hands every one to the catch-up queue.
   const db = (await import('../db/index.js')).default;
   db.prepare('DELETE FROM upload_history').run();
   await settle();
@@ -177,14 +172,13 @@ describe('upload posters (#778)', () => {
   it('gives a video the decoder’s frame as its thumbnail, after the upload answers', async () => {
     const res = await uploadClip();
     expect(res.status).toBe(200);
-    // The answer didn't wait for it.
     expect(res.body.thumbnail_url).toBeUndefined();
 
     await vi.waitFor(() => expect(thumbFrames()).toHaveLength(1));
     expect(decoder.calls).toEqual([{ url: res.body.url, wantPoster: true }]);
     const thumbUrl = `/api/uploads/${res.body.id}/thumb`;
     expect(thumbFrames()[0]).toMatchObject({ id: res.body.id, thumbnail_url: thumbUrl });
-    // ⚠ Never a numeric `id`: fan-out would take it for a message event id and
+    // Never a numeric `id`: fan-out would take it for a message event id and
     // move the socket's resume cursor to it.
     const frame = fanOutSpy.mock.calls
       .map(([, payload]) => payload as Record<string, unknown>)
@@ -384,8 +378,7 @@ describe('posterForUpload', () => {
   });
 });
 
-// Rows from before posters existed, or whose decoder couldn't be asked at the
-// time, are asked about when a list shows them.
+// For rows that predate posters or whose decoder couldn't be asked at the time.
 describe('poster catch-up on list', () => {
   const oldRow = async (
     fields: Partial<{
@@ -419,7 +412,7 @@ describe('poster catch-up on list', () => {
     expect(decoder.calls).toEqual([{ url: 'https://stub.example/old.mp4', wantPoster: true }]);
     expect(thumbFrames()[0]).toMatchObject({ id, thumbnail_url: `/api/uploads/${id}/thumb` });
     expect((await listed(id)).thumbnail_url).toBe(`/api/uploads/${id}/thumb`);
-    // And a row with a thumbnail is never asked about again.
+    // A row with a thumbnail is never asked about again.
     await settle();
     expect(decoder.calls).toHaveLength(1);
   });
@@ -494,7 +487,6 @@ describe('poster catch-up on list', () => {
     await settle();
     expect(decoder.calls).toHaveLength(1);
 
-    // Past it: the decoder may have a frame now.
     age(id, POSTER_RETRY_DAYS + 1);
     decoder.answers = [ok(jpeg)];
     await list();

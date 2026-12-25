@@ -1,13 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Regression from the #490 review: one broken transport must not take down the
-// others.
-//
-// Unlike pushDispatch.test.ts, this does NOT stub the sender registry — the bug
-// lived in the real senders' isConfigured(), so stubbing it away is exactly how
-// the original tests missed it. Only the credentials' env is controlled here;
-// everything from senderFor() down is real.
+// One broken transport must not take down the others (#490). The sender
+// registry is not stubbed: the bug was in the real senders' isConfigured().
 
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
 import fs from 'fs';
@@ -68,11 +63,8 @@ const payload: PushPayload = {
 
 describe('a broken APNs config cannot silence Web Push', () => {
   it('still delivers to the browser when APNs is half-configured', async () => {
-    // The exact operator mistake: LURKER_APNS_KEY and _KEY_ID set, _TEAM_ID and
-    // _BUNDLE_ID forgotten. Previously apnsCredentials() threw, isConfigured()
-    // let it escape, and the throw aborted deliver()'s filter — so this user's
-    // browser silently got nothing, forever, with the only clue a single
-    // "[push] deliver failed" line.
+    // _TEAM_ID and _BUNDLE_ID are missing, so apnsCredentials() throws; a throw
+    // escaping isConfigured() would abort deliver()'s filter for every transport.
     process.env.LURKER_APNS_KEY = '-----BEGIN PRIVATE KEY-----\nnope\n-----END PRIVATE KEY-----';
     process.env.LURKER_APNS_KEY_ID = 'KEYID';
     resetCredentialCache();
@@ -89,8 +81,7 @@ describe('a broken APNs config cannot silence Web Push', () => {
 
     expect(sendNotification).toHaveBeenCalledTimes(1);
     expect(result.sent).toBe(1);
-    // The iOS device is skipped, not deleted and not struck — it starts working
-    // the moment the operator fixes the config, with no re-registration.
+    // Skipped, not deleted or struck: it works once the config is fixed.
     const apns = pushDb.listAllForUser(user.id).find((s) => s.transport === 'apns');
     expect(apns).toMatchObject({ enabled: true, fail_count: 0 });
   });

@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The push log's storage (#1272): what a row keeps, who can list what, the
-// week-long prune, and that a deleted user takes their rows with them.
+// Push log storage (#1272).
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { setupTestDb } from '../test-utils/testApp.js';

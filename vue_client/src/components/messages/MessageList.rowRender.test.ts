@@ -2,10 +2,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// What re-renders when the message list changes (#1639). A row is a
-// component (MessageRow) so that a line arriving draws its own row: the
-// list's render grew with the length of the buffer, and was paid for every
-// line.
+// What re-renders when the message list changes (#1639): a line arriving
+// draws its own MessageRow, not every row of the list.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
@@ -151,7 +149,6 @@ describe('MessageList: what a change re-renders', () => {
     expect(seen).not.toContain(1);
   });
 
-  // The hover bar (#1639): one, on the row in use, where every row had one.
   const bars = () =>
     [...host!.querySelectorAll('.row-actions')].map((bar) =>
       Number((bar.closest('[data-msg-id]') as HTMLElement).dataset.msgId),
@@ -167,7 +164,6 @@ describe('MessageList: what a change re-renders', () => {
     expect(await settle()).toEqual([2]);
     expect(bars()).toEqual([2]);
 
-    // On to another row: those two rows draw, and nothing else does.
     pointAt(4);
     expect((await settle()).toSorted()).toEqual([2, 4]);
     expect(bars()).toEqual([4]);
@@ -186,13 +182,11 @@ describe('MessageList: what a change re-renders', () => {
     await settle();
     expect(bars()).toEqual([6]);
 
-    // Tab: the focus leaves the link for the bar's first button.
     const button = host!.querySelector('[data-msg-id="6"] .row-actions button')!;
     link.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: button }));
     await settle();
     expect(bars()).toEqual([6]);
 
-    // And out of the row altogether.
     button.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
     await settle();
     expect(bars()).toEqual([]);

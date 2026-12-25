@@ -3,8 +3,7 @@
 
 // @vitest-environment happy-dom
 
-// Where the desktop shell carries the connection banner: only while the buffer
-// list is collapsed, since collapsing takes the LURKER row's status light.
+// Collapsing the buffer list hides the LURKER row's status light; the banner stands in for it.
 
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';

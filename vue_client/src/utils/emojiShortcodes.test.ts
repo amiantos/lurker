@@ -31,40 +31,33 @@ describe('findActiveShortcode', () => {
   it('returns null when the caret is not in a shortcode, including a lone `:`', () => {
     expect(findActiveShortcode('hello world', 11)).toBeNull();
     expect(findActiveShortcode('', 0)).toBeNull();
-    // A bare `:` no longer opens anything (issue #402) — the suggester only ever
-    // sees a non-empty body, and the composer further gates it at 2+ chars.
     expect(findActiveShortcode(':', 1)).toBeNull();
     expect(findActiveShortcode('hi :', 4)).toBeNull();
   });
 
   it('reports a single-char body for one-letter emoticons the composer gates out (issue #402)', () => {
-    // `:D` / `:P` capture a length-1 name; MessageInput requires name.length >= 2
-    // before opening the suggester, so these emoticons never trigger it (and Enter
-    // never silently swaps `:D` for an emoji). A 2-letter query is what opens it.
+    // MessageInput opens the suggester only at name.length >= 2, so `:D` / `:P` never trigger it.
     expect(findActiveShortcode(':D', 2)).toEqual({ name: 'd', start: 0, end: 2 });
     expect(findActiveShortcode(':P', 2)?.name.length).toBe(1);
     expect(findActiveShortcode(':bo', 3)?.name.length).toBe(2);
   });
 
   it('does not trigger mid-word or after a digit', () => {
-    // `:` glued to the back of a word/number is not a shortcode start.
     expect(findActiveShortcode('word:bo', 7)).toBeNull();
     expect(findActiveShortcode('12:00', 5)).toBeNull();
     expect(findActiveShortcode('http://x', 8)).toBeNull();
   });
 
   it('returns null for ASCII smileys ending in punctuation', () => {
-    // `)` `(` `/` are not shortcode characters, so the run never reaches the
-    // caret and no token is formed.
+    // `)` `(` `/` are not shortcode characters.
     expect(findActiveShortcode(':-)', 3)).toBeNull();
     expect(findActiveShortcode(':-(', 3)).toBeNull();
     expect(findActiveShortcode(':-/', 3)).toBeNull();
   });
 
   it('parses a letter-only smiley tail as a token, harmlessly', () => {
-    // `:-D` is all shortcode characters, so it does form the token `-d` — but
-    // that is not a real shortcode, so the suggester finds nothing and the
-    // closing-colon auto-convert never sees a match. Inert, not converted.
+    // `:-D` is all shortcode characters, but `-d` names no emoji, so nothing is
+    // suggested or converted.
     expect(findActiveShortcode(':-D', 3)?.name).toBe('-d');
   });
 
@@ -134,8 +127,6 @@ describe('rankShortcodes', () => {
 
 describe('loadEmoji', () => {
   it('lazily loads the emoji module and caches the promise', async () => {
-    // Two calls hand back the same in-flight/settled promise — the table is
-    // fetched once and shared by the suggester and the inline auto-convert.
     const first = loadEmoji();
     expect(loadEmoji()).toBe(first);
     const mod = await first;
@@ -145,7 +136,6 @@ describe('loadEmoji', () => {
 });
 
 describe('shortcodeScanRegex', () => {
-  // Collect every shortcode body the global matcher finds in `text`.
   function scan(text: string): string[] {
     const re = shortcodeScanRegex();
     const out: string[] = [];

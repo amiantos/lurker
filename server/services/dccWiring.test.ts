@@ -1,14 +1,10 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// DCC wiring (#270, phase 0): the glue between an inbound CTCP `DCC SEND` and the
-// download manager on IrcConnection. The wire parse is unit-pinned in
-// dcc.test.ts; these exercise the PLUMBING — does an enabled user get a detected
-// offer recorded as pending_approval with a surfaced status line, does a disabled
-// user fall through to the ordinary unsupported-CTCP path with no row, and are
-// non-SEND subtypes recorded-not.
+// Wiring between an inbound CTCP `DCC SEND` and the download manager on
+// IrcConnection (#270). The wire parse is pinned in dcc.test.ts.
 
-// MUST be first — redirect DATABASE_PATH before the static imports below open
+// Must be first: redirects DATABASE_PATH before the static imports below open
 // the real data/lurker.db.
 import '../test-utils/isolateDb.js';
 import fs from 'fs';
@@ -56,7 +52,7 @@ beforeAll(() => {
 let tmpDir: string | null = null;
 let activeSender: { close: () => void } | null = null;
 afterEach(() => {
-  // Isolate each test: the DB and env persist across a file's tests.
+  // The DB and env persist across a file's tests.
   delete process.env.LURKER_DCC_ENABLED;
   delete process.env.LURKER_DCC_DIR;
   delete process.env.LURKER_DCC_ALLOW_PRIVATE_HOSTS;
@@ -117,8 +113,8 @@ function harness() {
   const publishEphemeral = vi.fn<(event: Record<string, unknown>) => void>();
   conn.client.ctcpResponse = ctcpResponse;
   conn.publishEphemeral = publishEphemeral;
-  // DCC status lines are stored lines in the peer's DM (#1085); the rest of
-  // CTCP stays ephemeral.
+  // DCC status lines are stored in the peer's DM (#1085); other CTCP lines are
+  // ephemeral.
   const publish = vi.spyOn(conn, 'publish');
   const ctcpLines = () =>
     [...publishEphemeral.mock.calls, ...publish.mock.calls]
@@ -130,7 +126,7 @@ function harness() {
   return { conn, ctcpResponse, ctcpLines };
 }
 
-// Both tiers of the gate on: cell-wide master switch + per-user grant.
+// Both tiers of the gate: cell-wide master switch and per-user grant.
 function enableDcc() {
   process.env.LURKER_DCC_ENABLED = '1';
   setUserCapability(1, CAPABILITY_DCC_RECEIVE, true);
@@ -140,7 +136,6 @@ function makePayload(n: number): Buffer {
   return Buffer.from(Array.from({ length: n }, (_, i) => i % 256));
 }
 
-// A fake DCC sender: writes the payload then half-closes.
 function startSender(toSend: Buffer): Promise<{ port: number; close: () => void }> {
   return new Promise((resolve) => {
     const server = net.createServer((sock) => {
@@ -208,8 +203,7 @@ describe('inbound DCC SEND — enabled', () => {
     expect(row.state).toBe('pending_approval');
   });
 
-  // CHAT used to land here too; it has its own handler now (dccChatWiring.test.ts).
-  // RESUME is the remaining subtype we recognise but never receive.
+  // A RESUME matching no file offered from here is recognised but not acted on.
   it('records nothing for a non-SEND subtype but still surfaces it', () => {
     enableDcc();
     const { conn, ctcpLines } = harness();
@@ -226,7 +220,7 @@ describe('inbound DCC SEND — enabled', () => {
     enableDcc();
     const { conn } = harness();
     conn.client.emit('ctcp request', {
-      nick: 'alice', // our own nick
+      nick: 'alice', // the connection's own nick
       type: 'DCC',
       message: 'DCC SEND x 16843009 1 1',
     });
@@ -236,7 +230,6 @@ describe('inbound DCC SEND — enabled', () => {
 
 describe('inbound DCC SEND — disabled (gate closed)', () => {
   it('falls through to the ordinary unsupported-CTCP path with no row', () => {
-    // master switch + capability both off (default)
     const { conn, ctcpLines } = harness();
     conn.client.emit('ctcp request', {
       nick: 'bot',
@@ -258,8 +251,8 @@ describe('inbound DCC SEND — disabled (gate closed)', () => {
     expect(listDccTransfers(1)).toHaveLength(0);
   });
 
-  // Chat without files (#1080): a file offer to a chat-only account reads as
-  // it would to an account without DCC at all, and arms nothing.
+  // Chat without files (#1080): a chat-only account reads a file offer as an
+  // account without DCC would.
   it('stays closed to file offers and XDCC triggers for a chat-only account', () => {
     process.env.LURKER_DCC_ENABLED = '1';
     setUserCapability(1, CAPABILITY_DCC_CHAT, true);
@@ -280,11 +273,8 @@ describe('inbound DCC SEND — disabled (gate closed)', () => {
   });
 });
 
-// Someone whose DMs the user hides can't offer them anything (irssi drops DCC
-// requests from an ignored nick): no row, no status line, and so no DM opened
-// by it. The request is judged as the DM it would have been, so a rule scoped
-// to a channel never covers it, and an answer to something we started — or a
-// bot's SEND for a pack the user asked for — still goes through.
+// irssi drops DCC requests from an ignored nick. The request is judged as the
+// DM it would have been, so a channel-scoped rule never covers it.
 describe('inbound DCC from an ignored nick', () => {
   function ignore(mask: string, levels: string[], channels: string[] | null = null): void {
     const added = ignoreRulesService.add(1, 1, {
@@ -351,8 +341,6 @@ describe('inbound DCC from an ignored nick', () => {
     ).toEqual(['eomer', 'grima']);
   });
 
-  // Ignored with a pack still in its queue: the SEND answers the request the
-  // user armed, so the download goes ahead.
   it("still takes a bot's SEND for a pack the user asked for", async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lurker-dcc-ignore-xdcc-'));
     process.env.LURKER_DCC_DIR = tmpDir;
@@ -378,8 +366,7 @@ describe('inbound DCC from an ignored nick', () => {
     );
   });
 
-  // Ignored mid-transfer: the ACCEPT answers the RESUME we sent, so it isn't an
-  // offer, and the transfer the user started finishes.
+  // The ACCEPT answers the RESUME sent earlier, so it is not an offer.
   it('still takes the answer to a resume we asked for', async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lurker-dcc-ignore-resume-'));
     process.env.LURKER_DCC_DIR = tmpDir;
@@ -452,17 +439,14 @@ describe('arm-on-trigger + auto-accept', () => {
   it('does not arm a channel-targeted trigger or when DCC is disabled', () => {
     const { conn } = harness();
     conn.client.say = vi.fn<(target: string, text: string) => void>();
-    // disabled
     conn.say('bot', 'xdcc send #1');
     expect(listDccTransfers(1)).toHaveLength(0);
-    // enabled but sent to a channel → not armed
     enableDcc();
     conn.say('#chan', 'xdcc send #1');
     expect(listDccTransfers(1)).toHaveLength(0);
   });
 
-  // Secure DCC (#1157): an SSEND from a KVIrc with no certificate, so the
-  // dial has to manage anonymous DH; the row remembers it was secure.
+  // Secure DCC (#1157): a KVIrc without a certificate needs anonymous DH.
   it('takes an SSEND over TLS from a cert-less KVIrc', async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lurker-dcc-tls-'));
     process.env.LURKER_DCC_DIR = tmpDir;
@@ -501,23 +485,21 @@ describe('arm-on-trigger + auto-accept', () => {
     const { conn } = harness();
     conn.client.say = vi.fn<(target: string, text: string) => void>();
 
-    // 1. user fires the trigger → arms a requested row
     conn.say('[EWG]MArchive', 'xdcc send #1');
-    // 2. bot answers with a DCC SEND offer (127.0.0.1 = 2130706433)
+    // 2130706433 = 127.0.0.1
     conn.client.emit('ctcp request', {
       nick: '[EWG]MArchive',
       type: 'DCC',
       message: `DCC SEND payload.bin 2130706433 ${sender.port} ${payload.length}`,
     });
 
-    // 3. the download runs to completion on its own socket
     await waitFor(() => listDccTransfers(1)[0]?.state === 'completed', 5000);
 
     const row = listDccTransfers(1)[0];
     expect(row.received_bytes).toBe(payload.length);
     expect(row.destination_path).toBe(path.join(tmpDir, 'dcc-wire-alice', 'payload.bin'));
     expect(fs.readFileSync(row.destination_path as string).equals(payload)).toBe(true);
-    expect(row.crc_status).toBe('absent'); // filename carried no CRC → size is the integrity signal
+    expect(row.crc_status).toBe('absent'); // the filename carries no CRC
     // A progress checkpoint goes out as the row its write returned (#1084).
     expect(
       frames().some(
@@ -529,7 +511,7 @@ describe('arm-on-trigger + auto-accept', () => {
       id: row.id,
       state: 'completed',
     });
-    // And the file it produced is the account's now (#1133).
+    // The produced file belongs to the account (#1133).
     expect(sent.at(-1)).toMatchObject({
       kind: 'dcc-file',
       file: { name: 'payload.bin', size: payload.length, origin: 'received', transfer_id: row.id },
@@ -552,7 +534,7 @@ describe('arm-on-trigger + auto-accept', () => {
   });
 
   it('refuses an armed offer pointing at a private/loopback address (SSRF guard)', () => {
-    enableDcc(); // note: LURKER_DCC_ALLOW_PRIVATE_HOSTS is NOT set
+    enableDcc(); // LURKER_DCC_ALLOW_PRIVATE_HOSTS is unset
     const { conn } = harness();
     conn.client.say = vi.fn<(target: string, text: string) => void>();
     conn.say('bot', 'xdcc send #3');
@@ -581,9 +563,8 @@ describe('arm-on-trigger + auto-accept', () => {
     expect(row.error).toMatch(/no advertised/i);
   });
 
-  // An XDCC request armed before the receive grant was revoked is something
-  // the user already started (#1080): the bot's SEND still lands on the armed
-  // row instead of reading as an unsolicited CTCP and stranding it.
+  // #1080: the SEND lands on the armed row instead of reading as an unsolicited
+  // CTCP and stranding it.
   it('still matches an armed request whose receive grant was revoked meanwhile', () => {
     enableDcc();
     const { conn, ctcpLines } = harness();
@@ -595,7 +576,7 @@ describe('arm-on-trigger + auto-accept', () => {
       type: 'DCC',
       message: 'DCC SEND f.bin 16843009 8080 0', // 1.1.1.1 (public), size 0
     });
-    // Reached the armed path: refused there for its size, not left 'requested'.
+    // Refused for its size on the armed path, not left 'requested'.
     const row = listDccTransfers(1)[0];
     expect(row.state).toBe('failed');
     expect(row.error).toMatch(/no advertised/i);
@@ -624,7 +605,6 @@ describe('arm-on-trigger + auto-accept', () => {
       return conn;
     };
 
-    // A finished file the user still has counts what it received.
     const received = (name: string, bytes: number) => {
       const id = insertDccTransfer(1, {
         network_id: 1,
@@ -670,7 +650,6 @@ describe('arm-on-trigger + auto-accept', () => {
       expect(listDccTransfers(1)[0].error ?? '').not.toMatch(/storage limit/);
     });
 
-    // A transfer in flight will still add its remaining bytes.
     it('counts what transfers in flight will still add', () => {
       const conn = setup();
       setDccStorageLimit(1, 6000);
@@ -747,8 +726,7 @@ describe('arm-on-trigger + auto-accept', () => {
 
     const full = makePayload(30_000);
     const have = 10_000;
-    // Pre-seed a 10k partial AND a tracked prior transfer for it (resume is gated
-    // on our own incomplete row, not a stray same-named file).
+    // Resume is gated on a tracked incomplete row, not a stray same-named file.
     const userDir = path.join(tmpDir, 'dcc-wire-alice');
     fs.mkdirSync(userDir, { recursive: true });
     const partialPath = path.join(userDir, 'show.mkv');
@@ -777,20 +755,17 @@ describe('arm-on-trigger + auto-accept', () => {
     stubCtcpRequest(conn, resumeReq);
 
     conn.say('bot', 'xdcc send #1');
-    // Bot offers the full file; Lurker sees the partial and asks to resume.
     conn.client.emit('ctcp request', {
       nick: 'bot',
       type: 'DCC',
       message: `DCC SEND show.mkv 2130706433 ${sender.port} ${full.length}`,
     });
     expect(resumeReq).toHaveBeenCalledWith('bot', 'DCC', `RESUME show.mkv ${sender.port} ${have}`);
-    // The resume took over the earlier row's file (#1125): that row let go of
-    // it, and every open view hears so.
+    // The resume takes over the earlier row's file (#1125): that row lets go of it.
     expect(
       frames().some((f) => f.transfer.id === priorId && f.transfer.destination_path === null),
     ).toBe(true);
 
-    // Bot accepts the resume → Lurker connects and appends.
     conn.client.emit('ctcp request', {
       nick: 'bot',
       type: 'DCC',
@@ -856,7 +831,6 @@ describe('arm-on-trigger + auto-accept', () => {
       const row = await resume(full.subarray(0, 10_000), full);
       expect(row.crc_status).toBe('ok');
       expect(row.crc_actual).toBe(row.crc_expected);
-      // It went through 'verifying' while it was read back.
       expect(frames().some((f) => f.transfer.state === 'verifying')).toBe(true);
     });
 
@@ -889,17 +863,14 @@ describe('arm-on-trigger + auto-accept', () => {
           type: 'DCC',
           message: `DCC SEND show.mkv 2130706433 ${port} ${size}`,
         });
-        // With #1 already out, the second offer waits for the user: Accept it,
-        // as the DCC window would.
+        // With #1 already out, the second offer waits for approval.
         const pending = listDccTransfers(1).find((t) => t.state === 'pending_approval');
         if (pending) conn.acceptPendingDcc(pending);
       };
       return { resumeReq, offer, userDir: path.join(tmpDir, 'dcc-wire-alice'), conn };
     }
 
-    // #1149: the RESUME waits its turn in the outbound queue, so the bot's
-    // 15 s to answer it run from when it went out, and a resume cancelled
-    // while it waited sends nothing.
+    // #1149: the RESUME waits its turn in the outbound queue.
     it('gives the bot its 15 s from when the RESUME went out, and none for a cancelled one', () => {
       const { resumeReq, offer, userDir, conn } = setup();
       process.env.LURKER_SEND_PACING = '1';
@@ -947,12 +918,10 @@ describe('arm-on-trigger + auto-accept', () => {
         offer(50_001, 30_000); // the `xdcc send`, then the RESUME
         const waiting = listDccTransfers(1).find((t) => t.state === 'receiving')!;
         expect(resumeReq).not.toHaveBeenCalled();
-        // 15 s on with the RESUME still waiting: the sender's clock has not
-        // started.
+        // The RESUME is still queued, so the sender's clock has not started.
         vi.advanceTimersByTime(15_000);
         expect(resumeReq).not.toHaveBeenCalled();
         expect(listDccTransfers(1).find((t) => t.id === waiting.id)?.state).toBe('receiving');
-        // Then its turn comes, and the 15 s run from there.
         for (let i = 0; i < 200 && resumeReq.mock.calls.length === 0; i++) {
           vi.advanceTimersByTime(100);
         }
@@ -1052,8 +1021,7 @@ describe('arm-on-trigger + auto-accept', () => {
 
     const full = makePayload(30_000);
     const have = 10_000;
-    // Pre-seed a 10k partial AND a tracked prior transfer for it (resume is gated
-    // on our own incomplete row, not a stray same-named file).
+    // Resume is gated on a tracked incomplete row, not a stray same-named file.
     const userDir = path.join(tmpDir, 'dcc-wire-alice');
     fs.mkdirSync(userDir, { recursive: true });
     const partialPath = path.join(userDir, 'show.mkv');
@@ -1082,7 +1050,6 @@ describe('arm-on-trigger + auto-accept', () => {
     stubCtcpRequest(conn, resumeReq);
 
     conn.say('bot', 'xdcc send #1');
-    // Bot offers the full file; Lurker sees the partial and asks to resume.
     conn.client.emit('ctcp request', {
       nick: 'bot',
       type: 'DCC',
@@ -1141,7 +1108,6 @@ describe('pending-offer actions (phase 2)', () => {
     activeSender = sender;
 
     const { conn } = harness();
-    // Unsolicited (no arming) → recorded as pending_approval with its host/port.
     conn.client.emit('ctcp request', {
       nick: 'bot',
       type: 'DCC',
@@ -1152,7 +1118,6 @@ describe('pending-offer actions (phase 2)', () => {
     expect(pending.peer_host).toBe('127.0.0.1');
     expect(pending.peer_port).toBe(sender.port);
 
-    // Accept it later → starts the download from the stored offer.
     conn.acceptPendingDcc(pending);
     await waitFor(() => listDccTransfers(1)[0]?.state === 'completed', 5000);
     const row = listDccTransfers(1)[0];
@@ -1208,8 +1173,7 @@ describe('pending-offer actions (phase 2)', () => {
   it('accepting a pending offer with no stored address fails it visibly', () => {
     enableDcc();
     const { conn } = harness();
-    // A pending row whose peer_host/peer_port were never decoded (e.g. predates
-    // the columns) — can't be dialed, so Accept must fail it, not silently no-op.
+    // A row whose peer_host/peer_port were never decoded cannot be dialed.
     insertDccTransfer(1, {
       network_id: 1,
       peer_nick: 'bot',
@@ -1235,9 +1199,8 @@ describe('pending-offer actions (phase 2)', () => {
 
       const full = makePayload(30_000);
       const have = 10_000;
-      // Pre-seed a partial + a tracked prior incomplete row so the offer takes the
-      // RESUME branch (which arms a 15s timer and waits for the bot's DCC ACCEPT,
-      // starting NO receiver yet).
+      // A partial plus a tracked incomplete row send the offer down the RESUME
+      // branch, which arms a 15 s timer and starts no receiver until DCC ACCEPT.
       const userDir = path.join(tmpDir, 'dcc-wire-alice');
       fs.mkdirSync(userDir, { recursive: true });
       const partialPath = path.join(userDir, 'show.mkv');
@@ -1261,7 +1224,7 @@ describe('pending-offer actions (phase 2)', () => {
       conn.client.say = vi.fn<(target: string, text: string) => void>();
       stubCtcpRequest(conn, vi.fn<(target: string, type: string, ...p: string[]) => void>());
 
-      conn.say('bot', 'xdcc send #1'); // arm a fresh requested row
+      conn.say('bot', 'xdcc send #1');
       conn.client.emit('ctcp request', {
         nick: 'bot',
         type: 'DCC',
@@ -1273,8 +1236,6 @@ describe('pending-offer actions (phase 2)', () => {
       conn.cancelDcc(armed.id);
       expect(listDccTransfers(1).find((r) => r.id === armed.id)!.state).toBe('cancelled');
 
-      // The 15s resume timeout must have been cleared by the cancel — advancing
-      // past it must NOT overwrite 'cancelled' with 'failed'.
       vi.advanceTimersByTime(20_000);
       expect(listDccTransfers(1).find((r) => r.id === armed.id)!.state).toBe('cancelled');
     } finally {
@@ -1282,12 +1243,9 @@ describe('pending-offer actions (phase 2)', () => {
     }
   });
 
-  // ⚠⚠ Proxied networks (#303). DCC leaves the tunnel in both directions — a
-  // receive is a bare net.connect and an offer advertises a reachable address —
-  // so it is refused. Gated at BOTH ends on purpose: the offer gate stops new
-  // ones, and the accept gate stops the backlog, because a row recorded while
-  // the network was direct is still sitting in the Transfers view after the
-  // user configures a proxy and reconnects.
+  // #303: DCC leaves the proxy tunnel both ways (a receive is a bare net.connect,
+  // an offer advertises a reachable address), so it is refused. The accept gate
+  // covers rows recorded while the network was direct.
   describe('refused on a proxied network', () => {
     const PROXIED = {
       proxy_enabled: 1,
@@ -1313,8 +1271,7 @@ describe('pending-offer actions (phase 2)', () => {
     });
 
     it('fails an already-pending offer rather than dialling out', () => {
-      // The row is recorded on a DIRECT connection, then the user proxies the
-      // network. Accepting must not reach for the peer.
+      // The row is recorded on a direct connection, then the network is proxied.
       enableDcc();
       const direct = makeConn();
       direct.client.emit('ctcp request', {

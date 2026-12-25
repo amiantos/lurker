@@ -1,16 +1,10 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// CertFP end to end (#459): a real IrcConnection, over real TLS, against an ircd
-// that asks for a client certificate and only recognises fingerprints somebody
-// registered — which is the whole of CertFP as a client experiences it.
-//
-// Asserting on the connect() option dict would prove nothing here. The claim the
-// feature makes is that the network sees the fingerprint the UI told the user to
-// paste into NickServ, and the only thing that can confirm that is a server
-// looking at the certificate it was handed.
+// CertFP end to end (#459) over real TLS: only a server reading the certificate
+// it was handed can confirm the fingerprint; the connect() options cannot.
 
-// MUST be first: redirects DATABASE_PATH before anything opens the db.
+// Must be first: redirects DATABASE_PATH before anything opens the db.
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createUser } from '../db/users.js';
@@ -34,9 +28,8 @@ afterAll(async () => {
   await ircd.close();
 });
 
-// A network pointed at the fake ircd. trusted_certificates is 0 because the
-// ircd's own cert is self-signed — that's the SERVER side of TLS and has
-// nothing to do with the client certificate under test.
+// trusted_certificates is off because the ircd's own cert is self-signed;
+// unrelated to the client certificate under test.
 function makeNetwork(nick: string, fields: Record<string, unknown> = {}): Network {
   return createNetwork(userId, {
     name: `certfp-${seq++}`,
@@ -69,7 +62,6 @@ describe('CertFP over a real TLS socket', () => {
     try {
       await until(() => conn.state === 'connected', 5000, 'connected');
       const client = ircd.client('certuser')!;
-      // The fingerprint the UI tells the user to paste is the one on the wire.
       expect(client.certfp).toBe(describeClientCert(pair.cert).sha256);
     } finally {
       conn.dispose();
@@ -88,7 +80,7 @@ describe('CertFP over a real TLS socket', () => {
       const client = ircd.client('extuser')!;
       await until(() => client.account === 'extaccount', 5000, 'logged in');
       expect(client.sent).toContain('AUTHENTICATE EXTERNAL');
-      // EXTERNAL carries no credential — the certificate already made the claim.
+      // EXTERNAL carries no credential.
       expect(client.sent.some((l) => l.startsWith('AUTHENTICATE PLAIN'))).toBe(false);
       expect(client.sent).toContain('AUTHENTICATE +');
     } finally {
@@ -99,18 +91,16 @@ describe('CertFP over a real TLS socket', () => {
   it('is refused by a network that has never seen the fingerprint', async () => {
     const pair = await generateClientCert('strangeruser');
     const network = setNetworkClientCert(makeNetwork('strangeruser').id, userId, pair)!;
-    // Deliberately NOT registered at the fake NickServ.
 
     const { conn } = connect(network);
     try {
       await until(() => conn.state === 'connected', 5000, 'connected');
       const client = ircd.client('strangeruser')!;
       expect(client.sent).toContain('AUTHENTICATE EXTERNAL');
-      // SASL is optional here, so the server keeps us — unauthenticated. That
-      // is the shape #617 is about, and it's why the advice this failure
-      // carries is asserted where the user actually reads it (the give-up
-      // message in ircConnection.test.ts) rather than here: registering clears
-      // the pending classification on the way past.
+      // SASL is optional here, so the server keeps the connection,
+      // unauthenticated (#617). The failure's advice is asserted in
+      // ircConnection.test.ts, not here: registering clears the pending
+      // classification.
       expect(client.account).toBe(null);
     } finally {
       conn.dispose();
@@ -133,18 +123,16 @@ describe('CertFP over a real TLS socket', () => {
       await until(() => client.account === 'plainaccount', 5000, 'logged in');
       expect(client.sent).toContain('AUTHENTICATE PLAIN');
       expect(client.sent).not.toContain('AUTHENTICATE EXTERNAL');
-      // Passive CertFP works alongside a password, so the certificate goes on
-      // the wire either way — the password only decides the MECHANISM.
+      // Passive CertFP works alongside a password; the password only decides
+      // the mechanism.
       expect(client.certfp).toBe(describeClientCert(pair.cert).sha256);
     } finally {
       conn.dispose();
     }
   });
 
-  // Not every network offers EXTERNAL. irc-framework refuses to try a mechanism
-  // the server didn't advertise, so this costs one 904 and nothing else — the
-  // connection registers, and the certificate is still on the handshake for a
-  // NickServ that recognises it passively.
+  // irc-framework refuses to try a mechanism the server didn't advertise: one
+  // 904, and the connection still registers with the certificate on the handshake.
   it('survives a network whose SASL list has no EXTERNAL in it', async () => {
     const plainOnly = await FakeIrcd.start({
       tls: true,

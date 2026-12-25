@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The relay status check (lurker-dev/RELAY_PLAN.md §6.5). fetch is stubbed:
-// nothing here may reach the real push.lurker.chat.
+// fetch is stubbed: nothing here may reach the real push.lurker.chat.
 
 import { describe, it, expect, beforeAll, afterAll, afterEach, beforeEach, vi } from 'vitest';
 import crypto from 'node:crypto';
@@ -176,11 +175,11 @@ describe('relayStatus', () => {
 describe('a plain read while a check is in flight', () => {
   it('joins the check rather than answering from the older cache', async () => {
     stubRelay(() => json(200, { registered: true, active: true, comped: true, paidThrough: null }));
-    await mod.relayStatus({ fresh: true }); // cached: comped
+    await mod.relayStatus({ fresh: true });
     let answer!: (r: Response) => void;
     stubRelay(() => new Promise<Response>((resolve) => (answer = resolve)));
     const check = mod.relayStatus({ fresh: true });
-    const plain = mod.relayStatus(); // the cache is fresh, but a newer answer is coming
+    const plain = mod.relayStatus();
     answer(
       new Response(
         JSON.stringify({
@@ -204,9 +203,9 @@ describe('peekRelayStatus', () => {
   it('never waits on the relay, and the next peek shows what it found', async () => {
     let answer!: (r: Response) => void;
     const fetch = stubRelay(() => new Promise<Response>((resolve) => (answer = resolve)));
-    expect(mod.peekRelayStatus()).toBeNull(); // a hung relay: returns at once
+    expect(mod.peekRelayStatus()).toBeNull();
     expect(fetch).toHaveBeenCalledTimes(1);
-    expect(mod.peekRelayStatus()).toBeNull(); // still waiting: no second request
+    expect(mod.peekRelayStatus()).toBeNull();
     expect(fetch).toHaveBeenCalledTimes(1);
     answer(
       new Response(

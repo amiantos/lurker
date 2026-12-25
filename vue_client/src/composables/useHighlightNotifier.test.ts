@@ -1,30 +1,17 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Cover for notifyForEvent's gate on the server `notify` flag (#359 follow-up).
-//
-// The client no longer re-derives the ignore verdict — it trusts the server's
-// `notify` (the content-signal union with hide + NONOTIFY already folded in). A
-// muted buffer arrives as notify:false and must not toast; a de-highlighted DM
-// arrives as notify:true and still toasts (NOHIGHLIGHT is display-only). These
-// lock that in so a future edit can't silently re-introduce a client-side veto
-// or invert the gate.
+// The client trusts the server's `notify` flag (hide + NONOTIFY already folded
+// in) and never re-derives the ignore verdict (#359).
 
 import { describe, it, expect, beforeEach, afterEach, vi, type Mock } from 'vitest';
 
 let push: Mock<(t: unknown) => void>;
 let effective: Mock<(key: string) => unknown>;
 
-// Load a fresh notifyForEvent with the stores it reads mocked. `viewed` is the
-// buffer key currently on screen (default '' so the event's buffer is never the
-// viewed one); `hidden` models a background tab, `pushHere` whether a push
-// reaches this browser (default yes; null is not known yet) and `claim` whether
-// this tab is the one of its siblings that may sound; `enabled` toggles the
-// per-kind master switch. Sound is off unless `sound` asks for it, so no Audio is
-// constructed; `viewedSound` is the setting that lets it play for the buffer
-// on screen (#1411), and `backgroundSound` the one that lets it play in a
-// background tab (on here unless a case turns it off; off in the product).
-// `played` counts the sounds.
+// load() opts: `viewed` defaults to '' so the event's buffer is never the
+// viewed one; `pushHere: null` is not known yet. `backgroundSound` defaults on
+// here, off in the product.
 let played: Mock<() => void>;
 let claimed: Mock<(key: string) => Promise<boolean>>;
 // A hidden tab decides after asking the browser and its sibling tabs.
@@ -79,8 +66,6 @@ async function load(
 
 afterEach(() => vi.unstubAllGlobals());
 
-// A DM from bob that the server flagged notify-worthy. Callers override `notify`
-// (and other signals) per case.
 function dm(overrides: Record<string, unknown> = {}) {
   return {
     networkId: 1,
@@ -121,9 +106,6 @@ describe('notifyForEvent notify gate', () => {
   });
 
   it('still toasts a de-highlighted DM (NOHIGHLIGHT is display-only, so notify stays true)', async () => {
-    // The server sends matched:false (decideStamp nulled it) but notify:true —
-    // the client must NOT suppress it the way the old client-side NOHIGHLIGHT
-    // check did. Kind falls through to dm.
     const { notifyForEvent } = await load();
     notifyForEvent(dm({ matched: false, notify: true }));
     expect(push).toHaveBeenCalledTimes(1);
@@ -148,8 +130,7 @@ describe('notifyForEvent notify gate', () => {
   });
 
   it('strips mIRC formatting codes from the toast body (#606)', async () => {
-    // The toast renders body as plain text, so \x03 colors / \x02 bold would
-    // otherwise surface as literal control chars.
+    // The toast renders body as plain text.
     const { notifyForEvent } = await load();
     notifyForEvent(dm({ text: '\x0304red\x03 and \x02bold\x02 text' }));
     expect(push).toHaveBeenCalledTimes(1);
@@ -344,9 +325,8 @@ describe('notifyForEvent sound', () => {
   });
 });
 
-// #968. The toast side of the kick signal. A kick is the room telling you you're
-// out of it, so it can't wear the "<nick> in <where>" title every other alert
-// here uses — that would read as something bob said in the channel.
+// A kick cannot use the "<nick> in <where>" title of the other alerts: it would
+// read as something the kicker said in the channel (#968).
 describe('notifyForEvent kick-of-us', () => {
   beforeEach(() => vi.resetModules());
 
@@ -365,8 +345,7 @@ describe('notifyForEvent kick-of-us', () => {
 
   it('leads with the outcome and moves the kicker into the body', async () => {
     // The title is nowrap + ellipsis in a 360px stack, so a sentence opening
-    // with the kicker's nick would clip the channel — the one fact the toast
-    // exists to deliver. The push title has no such cap and keeps the sentence.
+    // with the kicker's nick would clip the channel.
     const { notifyForEvent } = await load();
     notifyForEvent(kick());
     expect(push).toHaveBeenCalledTimes(1);
@@ -379,13 +358,12 @@ describe('notifyForEvent kick-of-us', () => {
 
   it('drops whichever half of the body is missing', async () => {
     const { notifyForEvent } = await load();
-    // A server kick has no nick...
+    // A server kick has no nick.
     notifyForEvent(kick({ nick: null }));
     expect(push.mock.calls[0][0]).toMatchObject({
       title: 'Kicked from libera | #lurker',
       body: 'read the topic',
     });
-    // ...and a kick with no reason is ordinary.
     notifyForEvent(kick({ text: '' }));
     expect((push.mock.calls[1][0] as { body: string }).body).toBe('op');
   });
@@ -403,8 +381,7 @@ describe('notifyForEvent kick-of-us', () => {
   });
 
   it('still defers to the server verdict', async () => {
-    // A NONOTIFY-muted channel arrives as notify:false and stays silent, same
-    // as every other signal — the client never re-derives the veto.
+    // A NONOTIFY-muted channel arrives as notify:false.
     const { notifyForEvent } = await load();
     notifyForEvent(kick({ notify: false }));
     expect(push).not.toHaveBeenCalled();

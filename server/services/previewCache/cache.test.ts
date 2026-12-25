@@ -1,21 +1,16 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The cache as the route uses it: store, then look up, and everything that can
-// go wrong in between. Against a real database and a real directory — the index
-// and the bytes living in two places IS the design, so a suite that mocked
-// either half would be testing neither.
+// Real database and real directory: the index and the bytes live in two places,
+// so mocking either half tests neither.
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import fs from 'fs';
 import path from 'path';
 import { setupTestDb } from '../../test-utils/testApp.js';
 
-// ⚠ Delegates to the real module until `dbThrows` is set, so every other test in
-// this file runs against a real database and only the fail-soft case sees a
-// failure. Patching `db.prepare` used to do this job and stopped working the day
-// the statements were hoisted to module scope — which is exactly right for the
-// hot path, and left the test asserting nothing.
+// Delegates to the real module until `dbThrows` is set. Patching `db.prepare`
+// does nothing: the statements are prepared at module scope.
 let dbThrows = false;
 vi.mock('../../db/previewCache.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../db/previewCache.js')>();
@@ -62,15 +57,8 @@ beforeEach(async () => {
 });
 
 /**
- * `n` bytes that are actually shaped like an image.
- *
- * ⚠ The filler used to be the whole buffer, and every test here passed with bodies
- * that were just repeated 'a'. The store path now asks what the bytes ARE — a
- * Content-Type is the origin's claim, and an origin someone else controls will
- * answer `image/png` for an HTML document — so a fixture that is not an image is
- * correctly refused. Real signature, exact length, filler behind it: the tests
- * below care about SIZES (ceilings, eviction, truncation), and this keeps those
- * arithmetic while making the fixture honest about what it always stood for.
+ * `n` bytes behind a real PNG signature: the store path sniffs the content and
+ * refuses a non-image whatever the Content-Type says.
  */
 const bytes = (n: number, fill = 0x61) => {
   const buf = Buffer.alloc(n, fill);
@@ -87,17 +75,12 @@ describe('preview byte cache — local', () => {
     const hit = await mod.lookup('a'.repeat(64));
     expect(hit?.kind).toBe('buffer');
     if (hit?.kind !== 'buffer') throw new Error('unreachable');
-    // ⚠ Byte equality, not length. A cache that returns the right NUMBER of wrong
-    // bytes is worse than one that misses, and it would render as a broken image
-    // that the browser then holds for a day.
+    // Byte equality, not length: the right number of wrong bytes must fail.
     expect(hit.body.equals(body)).toBe(true);
     expect(hit.contentType).toBe('image/png');
   });
 
   it('shards the directory instead of piling everything in one', async () => {
-    // A million files in one directory is a directory a filesystem walks badly and
-    // an operator cannot list. Two hex characters cost nothing from a key that is
-    // already a digest.
     const { objectPath } = await import('./local.js');
     const cfg = mod.cacheConfig();
     if (cfg.mode !== 'local') throw new Error('unreachable');
@@ -106,11 +89,8 @@ describe('preview byte cache — local', () => {
   });
 
   it('MISSES when the index says yes but the bytes are gone, and repairs itself', async () => {
-    // ⚠⚠ The state this design has to survive: the row and the file live in
-    // different places, so a wiped volume, a restored backup or a manual `rm`
-    // leaves rows that claim a hit. Without the repair, every one of them costs a
-    // failed read before the origin fetch that was going to happen anyway — forever,
-    // because nothing else ever revisits the row.
+    // Row and file live in different places: a wiped volume, a restored backup or
+    // a manual `rm` leaves rows that claim a hit, and nothing else revisits them.
     const key = 'd'.repeat(64);
     await mod.store(key, bytes(512), 'image/gif');
     expect(dbmod.countCached()).toBe(1);
@@ -122,37 +102,28 @@ describe('preview byte cache — local', () => {
   });
 
   it('evicts the coldest entry once the ceiling is passed', async () => {
-    // Ceiling is 2048; three 1 KB objects cannot all fit.
     await mod.store('1'.repeat(64), bytes(1024), 'image/png');
     await mod.store('2'.repeat(64), bytes(1024), 'image/png');
     expect(dbmod.cachedBytes('local')).toBe(2048);
 
     await mod.store('3'.repeat(64), bytes(1024), 'image/png');
 
-    // ⚠⚠ EXACTLY two, not "fewer than three". `toBeLessThan(3)` could not tell
-    // "evicted the one it had to" from "evicted two" — changing the loop's `<=` to
-    // `<` over-evicts by one and left the suite green, which is a cache throwing
-    // away a live entry on every store once it is near its ceiling.
+    // Exactly two: catches the eviction loop's `<=` becoming `<`, which
+    // over-evicts by one.
     expect(dbmod.countCached()).toBe(2);
     expect(dbmod.cachedBytes('local')).toBe(2048);
-    // ⚠ The budget, not a named victim: `last_access` has one-second resolution and
-    // these are written in the same tick, so which of the first two is coldest is
-    // genuinely a tie — demanding a specific key would assert SQLite's tie-break.
-    // The newest surviving is the only ordering guarantee that matters.
+    // No named victim: `last_access` has one-second resolution, so which of the
+    // first two is coldest is a tie decided by SQLite.
     expect(await mod.lookup('3'.repeat(64))).not.toBeNull();
   });
 
   it('refuses an object bigger than the whole ceiling, without wiping the cache', async () => {
-    // ⚠⚠ `evictLocal` loops toward a total it can never reach when the incoming
-    // object alone exceeds the ceiling — so it throws away up to a full batch of
-    // LIVE entries and then stores the oversized object anyway. A small ceiling with
-    // large images therefore means every single store wipes the cache and the hit
-    // rate collapses to nothing, each miss paying a full eviction pass on the shared
-    // connection for the privilege.
+    // Eviction can never reach the ceiling for such an object, so without the
+    // refusal it discards up to a full batch of live entries and stores the
+    // object anyway.
     await mod.store('1'.repeat(64), bytes(1024), 'image/png');
     expect(dbmod.countCached()).toBe(1);
 
-    // The ceiling here is 2048; this is bigger than all of it.
     expect(await mod.store('9'.repeat(64), bytes(4096), 'image/png')).toBe(false);
 
     expect(dbmod.countCached()).toBe(1);
@@ -160,17 +131,9 @@ describe('preview byte cache — local', () => {
   });
 
   it('settles rather than hanging when the write stream errors', async () => {
-    // A write stream that fails at open (ENOTDIR here — the shard directory is
-    // replaced by a FILE, which fails the same way for everyone on every platform)
-    // must settle and store nothing, rather than leaving the caller waiting.
-    //
-    // ⚠ HONEST SCOPE: this does NOT distinguish `handle.end(cb)` from waiting on
-    // `close`, which is what the implementation was changed to. Node's docs say
-    // end's callback "may or may not" be called when a stream errors, and `close`
-    // is the event that always fires — but on this runtime the callback did fire
-    // for every errno reachable from here, so the mutation stays green. The change
-    // is defensive against documented uncertainty, not against a reproduced hang,
-    // and saying so is better than a test comment implying otherwise.
+    // ENOTDIR at open: the shard directory is replaced by a file, which fails the
+    // same way on every platform. Does not distinguish `handle.end(cb)` from
+    // waiting on `close`: the callback fires for every errno reachable here.
     const key = 'c'.repeat(64);
     const cfg = mod.cacheConfig();
     if (cfg.mode !== 'local') throw new Error('unreachable');
@@ -179,9 +142,7 @@ describe('preview byte cache — local', () => {
     fs.writeFileSync(shard, 'not a directory');
 
     try {
-      // ⚠ The timeout is the assertion. Before the fix this never resolved at all,
-      // and a hanging promise reads as a passing test right up until the suite
-      // times out with no useful message.
+      // The timeout is the assertion: a store that never settles yields 'HUNG'.
       const settled = await Promise.race([
         mod.store(key, bytes(64), 'image/png'),
         new Promise<'HUNG'>((r) => setTimeout(() => r('HUNG'), 3000)),
@@ -194,16 +155,9 @@ describe('preview byte cache — local', () => {
   });
 
   it('stores timestamps as ISO-8601 with Z, which is what Date.parse needs', async () => {
-    // ⚠⚠ MEASURED, not stylistic. `datetime('now')` yields "YYYY-MM-DD HH:MM:SS",
-    // which is not ISO — so V8 parses it as LOCAL time. Verified on this machine:
-    // SQLite stored 08:01:12 (UTC) and `Date.parse` read it back as 15:01:12Z, a
-    // seven-hour skew straight into the age bound below. It is also the format
-    // `link_previews` already uses (NOW_ISO), because ISO-with-Z is
-    // lexicographically ordered and so compares correctly as TEXT in SQL.
-    //
-    // ⚠ The age test below CANNOT see this: it backdates by eight days against a
-    // seven-day TTL, and no timezone offset is large enough to flip that. The format
-    // is the thing to assert.
+    // `datetime('now')` yields "YYYY-MM-DD HH:MM:SS", which V8 parses as local
+    // time. The age test below cannot catch that: it backdates further than any
+    // timezone offset.
     const key = '5'.repeat(64);
     await mod.store(key, bytes(32), 'image/png');
     const { default: db } = await import('../../db/index.js');
@@ -213,25 +167,15 @@ describe('preview byte cache — local', () => {
       )
       .get(key);
     const ISO_Z = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
-    // ⚠ The raw value, not a labelled one — a prefix defeats the `^` anchor and the
-    // pattern then matches anything ending in a timestamp. (It did, briefly.)
     expect(row?.created_at).toMatch(ISO_Z);
     expect(row?.last_access).toMatch(ISO_Z);
-    // ...and it round-trips to the instant it actually was, within a minute.
     expect(Math.abs(Date.now() - Date.parse(row!.created_at))).toBeLessThan(60_000);
   });
 
   it('stops serving an entry once it is past the age bound', async () => {
-    // ⚠ Eviction is by PRESSURE, so without an age bound an image at a stable
-    // address that changed underneath us — an avatar, a `latest.png` — is served
-    // from disk indefinitely under `max-age=86400, immutable`. Before this cache
-    // existed the staleness window was a day; unbounded is a regression, not a
-    // feature.
-    //
-    // ⚠ The bound is no longer the METADATA TTL, and the decoupling is the point: a
-    // page's title changes, and image bytes at the content-addressed URLs most
-    // og:images use do not. It is set against the bucket lifecycle rule instead —
-    // see MAX_AGE_MS.
+    // Eviction is by pressure, so without an age bound a changed image at a stable
+    // address (an avatar, a `latest.png`) is served indefinitely. The bound is
+    // MAX_AGE_MS, not the metadata TTL.
     const key = '7'.repeat(64);
     await mod.store(key, bytes(64), 'image/png');
     expect(await mod.lookup(key)).not.toBeNull();
@@ -240,7 +184,6 @@ describe('preview byte cache — local', () => {
     db.prepare(`UPDATE preview_cache SET created_at = datetime('now', '-30 days')`).run();
 
     expect(await mod.lookup(key)).toBeNull();
-    // ...and it is cleared out rather than re-checked on every future request.
     expect(dbmod.countCached()).toBe(0);
     const cfg = mod.cacheConfig();
     if (cfg.mode !== 'local') throw new Error('unreachable');
@@ -248,17 +191,9 @@ describe('preview byte cache — local', () => {
   });
 
   it('keeps the index row when a read fails for a reason other than ENOENT', async () => {
-    // ⚠⚠ GONE and BROKEN are different. Both are a miss to the caller, so an earlier
-    // version collapsed every errno to null and the caller forgot the row for all of
-    // them — a transient EMFILE (24 concurrent reads is within this pool's own
-    // budget) or an EACCES after a permissions change would delete the index row
-    // while the object stayed on disk. That is an orphan eviction can never count
-    // and lookup can never find, in a module whose whole premise is that the index
-    // is how we know what exists.
-    //
-    // ⚠ EISDIR rather than chmod: a permissions test passes vacuously when the suite
-    // runs as root, which it does in plenty of containers. A directory where a file
-    // belongs fails the same way for everyone.
+    // A transient EMFILE or an EACCES must not drop the row: the object is still on
+    // disk and would be orphaned. EISDIR rather than chmod: a permissions test
+    // passes vacuously when the suite runs as root.
     const key = '8'.repeat(64);
     await mod.store(key, bytes(128), 'image/png');
     const cfg = mod.cacheConfig();
@@ -268,7 +203,6 @@ describe('preview byte cache — local', () => {
     fs.mkdirSync(at);
 
     expect(await mod.lookup(key)).toBeNull();
-    // The row SURVIVES: we could not read it, which is not the same as it being gone.
     expect(dbmod.countCached()).toBe(1);
 
     fs.rmdirSync(at);
@@ -280,19 +214,14 @@ describe('preview byte cache — local', () => {
     for (const shard of fs.readdirSync(CACHE_DIR)) {
       for (const f of fs.readdirSync(path.join(CACHE_DIR, shard))) onDisk.push(f);
     }
-    // ⚠ Files and rows must agree. Unlinking after forgetting the row would leak a
-    // file nothing remembers, and nothing could ever find it again — the index IS
-    // how we know what exists.
+    // Unlinking after forgetting the row would leak a file nothing can find.
     expect(onDisk.length).toBe(dbmod.countCached());
-    // ...and no temp files survived either.
     expect(onDisk.some((f) => f.endsWith('.tmp'))).toBe(false);
   });
 
   it('forgets, not just skips, a row left by another backend', async () => {
-    // ⚠ A row whose backend no longer matches is unreachable AND uncounted if it is
-    // merely skipped — its bytes sit on the volume forever with nothing able to name
-    // them, because the index is how we know what exists. Dropping the row is what
-    // lets a later store reclaim the space.
+    // A row merely skipped stays unreachable and uncounted, so its bytes are never
+    // reclaimed.
     const key = 'e'.repeat(64);
     await mod.store(key, bytes(64), 'image/png');
     dbmod.recordCached({ key, backend: 'somewhere-else', contentType: 'image/png', size: 64 });
@@ -301,11 +230,9 @@ describe('preview byte cache — local', () => {
   });
 
   it('MISSES a file that is present but the wrong size, and clears it out', async () => {
-    // ⚠⚠ The writer does not fsync before renaming, so a power loss or a killed
-    // container can leave a short file under a row that claims the full length.
-    // `readFile` succeeds, nothing throws, and the stump would be served with
-    // `max-age=86400, immutable` — a permanently broken image every viewer holds for
-    // a day. A zero-length Buffer is truthy, so a presence test misses it too.
+    // The writer does not fsync before renaming, so a crash can leave a short file
+    // under a row claiming the full length. `readFile` succeeds, and a zero-length
+    // Buffer is truthy, so a presence check misses it.
     const key = 'f'.repeat(64);
     await mod.store(key, bytes(1024), 'image/png');
     const cfg = mod.cacheConfig();
@@ -318,13 +245,8 @@ describe('preview byte cache — local', () => {
   });
 
   it('never throws out of lookup or store, whatever the database does', async () => {
-    // ⚠⚠ The module's headline promise, and it was a CLAIM before it was true.
-    // `lookupCached` takes a WAL write lock for its `last_access` touch — proven to
-    // block even when it matches zero rows — and a SQLITE_BUSY thrown from there
-    // escaped into the route, past a `try` that did not open for another seventy
-    // lines, and 500'd an image request that would have succeeded with caching
-    // switched off. A cache that can break the thing it accelerates is worse than
-    // no cache; the guard belongs in this module, where the promise is made.
+    // `lookupCached` takes a WAL write lock for its `last_access` touch, even when
+    // it matches zero rows, so SQLITE_BUSY can be thrown from a plain lookup.
     dbThrows = true;
     try {
       await expect(mod.lookup('a'.repeat(64))).resolves.toBeNull();
@@ -339,16 +261,13 @@ describe('preview byte cache — what is worth caching', () => {
   it('takes whole images and refuses everything else', () => {
     expect(mod.cacheable('image/png', false)).toBe(true);
     expect(mod.cacheable('image/webp', false)).toBe(true);
-    // ⚠ Video and audio are excluded on purpose: 64 MB against images' 8 MB, and
-    // they are read by RANGE, so one seek is many requests for one object and a
-    // cached copy would have to answer partial reads. Buffering those per miss
-    // trades bandwidth for unbounded memory.
+    // Video and audio are read by range, so a cached copy would have to answer
+    // partial reads.
     expect(mod.cacheable('video/mp4', false)).toBe(false);
     expect(mod.cacheable('audio/mpeg', false)).toBe(false);
     expect(mod.cacheable('text/html', false)).toBe(false);
     expect(mod.cacheable(undefined, false)).toBe(false);
-    // ⚠ A range request is passed straight through. Serving a whole object to a
-    // request that asked for bytes 100-200 is a correctness bug, not a slow path.
+    // A range request must not get the whole object.
     expect(mod.cacheable('image/png', true)).toBe(false);
   });
 

@@ -6,8 +6,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
-// Throwaway DB before importing the layer (db/index.js reads DATABASE_PATH at
-// module-load time). Mirrors drafts.test.ts.
+// db/index.js reads DATABASE_PATH at module load.
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lurker-test-'));
 process.env.DATABASE_PATH = path.join(tmpDir, 'test.db');
 
@@ -54,9 +53,7 @@ describe('systemMessages', () => {
     const texts = rows.map((r) => r.text);
     expect(texts).toContain('global');
     expect(texts).toContain('mine');
-    // Another user's per-user line must not leak.
     expect(texts).not.toContain('theirs');
-    // Ascending id ordering.
     const ids = rows.map((r) => r.id);
     expect(ids).toEqual(ids.toSorted((a, b) => a - b));
     expect(rows.find((r) => r.text === 'global')!.id).toBe(g.id);
@@ -74,7 +71,6 @@ describe('systemMessages', () => {
     const u = createUser('sys-floody');
     for (let i = 0; i < 520; i++) line({ userId: u.id, text: `m${i}` });
     const mine = systemMessages.recent(u.id).filter((r) => r.userId === u.id);
-    // Capped at 500; the newest survive, the oldest are pruned.
     expect(mine.length).toBe(500);
     expect(mine.some((r) => r.text === 'm519')).toBe(true);
     expect(mine.some((r) => r.text === 'm0')).toBe(false);
@@ -88,7 +84,6 @@ describe('systemMessages', () => {
     systemMessages.dropUser(u.id);
     const after = systemMessages.recent(u.id);
     expect(after.some((r) => r.text === 'dropme')).toBe(false);
-    // Global lines are untouched.
     expect(after.some((r) => r.text === 'keepme-global')).toBe(true);
   });
 
@@ -103,16 +98,15 @@ describe('systemMessages', () => {
 describe('countNotableNewer (unread classification, #355)', () => {
   it('counts admin/control-plane + error, not routine info/warn, newer than the pointer', () => {
     const u = createUser('sys-unread');
-    const base = line({ userId: u.id, text: 'baseline' }).id; // pointer starts here
-    line({ userId: u.id, text: 'routine join', level: 'info', source: 'server' }); // not notable
-    // 'warn' is NOT notable: a routine, auto-reconnecting disconnect logs at
-    // 'warn', and counting it would light the badge on every connectivity blip.
-    line({ userId: u.id, text: 'a warning', level: 'warn', source: 'server' }); // not notable
-    line({ text: 'admin notice', level: 'info', source: 'admin' }); // notable, global
-    line({ userId: u.id, text: 'an error', level: 'error', source: 'server' }); // notable
+    const base = line({ userId: u.id, text: 'baseline' }).id;
+    line({ userId: u.id, text: 'routine join', level: 'info', source: 'server' });
+    // A routine, auto-reconnecting disconnect logs at 'warn'; counting it would
+    // light the badge on every connectivity blip.
+    line({ userId: u.id, text: 'a warning', level: 'warn', source: 'server' });
+    line({ text: 'admin notice', level: 'info', source: 'admin' });
+    line({ userId: u.id, text: 'an error', level: 'error', source: 'server' });
 
     expect(systemMessages.countNotableNewer(u.id, base)).toBe(2);
-    // After reading everything, zero.
     const top = systemMessages.recent(u.id).at(-1)!.id;
     expect(systemMessages.countNotableNewer(u.id, top)).toBe(0);
   });
@@ -121,9 +115,9 @@ describe('countNotableNewer (unread classification, #355)', () => {
     const u = createUser('sys-unread-a');
     const other = createUser('sys-unread-b');
     const before = systemMessages.countNotableNewer(u.id, 0);
-    line({ userId: other.id, text: 'their error', level: 'error' }); // per-user to `other`
-    expect(systemMessages.countNotableNewer(u.id, 0)).toBe(before); // doesn't leak
-    line({ text: 'global error', level: 'error' }); // global (userId null)
+    line({ userId: other.id, text: 'their error', level: 'error' });
+    expect(systemMessages.countNotableNewer(u.id, 0)).toBe(before);
+    line({ text: 'global error', level: 'error' });
     expect(systemMessages.countNotableNewer(u.id, 0)).toBe(before + 1);
   });
 });
@@ -133,17 +127,14 @@ describe('keyset access (unified buffer delivery, #355)', () => {
     const u = createUser('sys-keyset');
     const ids = Array.from({ length: 5 }, (_, i) => line({ userId: u.id, text: `k${i}` }).id);
 
-    // latest (no cursor): oldest-first within the limit window.
     const latest3 = systemMessages.listSystemMessages(u.id, { limit: 3 });
-    expect(latest3.map((r) => r.id)).toEqual(ids.slice(2)); // the 3 newest, ascending
+    expect(latest3.map((r) => r.id)).toEqual(ids.slice(2));
 
-    // before: older page, oldest-first. The shared DB has older global lines
-    // too (visible to every user), so assert the tail — our two own rows just
-    // below the cursor — rather than the whole page.
+    // The shared DB holds older global lines visible to every user, so only the
+    // tail of the page is asserted.
     const older = systemMessages.listSystemMessages(u.id, { before: ids[2], limit: 10 });
     expect(older.map((r) => r.id).slice(-2)).toEqual(ids.slice(0, 2));
 
-    // afterId: newer page, ascending.
     const newer = systemMessages.listSystemMessages(u.id, { afterId: ids[2], limit: 10 });
     expect(newer.map((r) => r.id)).toEqual(ids.slice(3));
   });
@@ -152,7 +143,7 @@ describe('keyset access (unified buffer delivery, #355)', () => {
     const u = createUser('sys-keyset-vis');
     const other = createUser('sys-keyset-other');
     const mine = line({ userId: u.id, text: 'mine' }).id;
-    const glob = line({ text: 'global' }).id; // userId null
+    const glob = line({ text: 'global' }).id;
     const theirs = line({ userId: other.id, text: 'theirs' }).id;
 
     const visible = systemMessages.listSystemMessages(u.id, { limit: 100 }).map((r) => r.id);
@@ -164,11 +155,10 @@ describe('keyset access (unified buffer delivery, #355)', () => {
   it('hasOlderSystem / hasNewerSystem probe the visible edges', () => {
     const u = createUser('sys-edges');
     const a = line({ userId: u.id }).id;
-    const b = line({ userId: u.id }).id; // b newer than a
-    // Relative edges hold regardless of other rows already in the shared DB.
-    expect(systemMessages.hasNewerSystem(u.id, a)).toBe(true); // b is newer than a
-    expect(systemMessages.hasOlderSystem(u.id, b)).toBe(true); // a is older than b
-    // Nothing is newer than the current newest visible line.
+    const b = line({ userId: u.id }).id;
+    // Only relative edges: the shared DB holds other rows.
+    expect(systemMessages.hasNewerSystem(u.id, a)).toBe(true);
+    expect(systemMessages.hasOlderSystem(u.id, b)).toBe(true);
     const newest = systemMessages.listSystemMessages(u.id, { limit: 1 }).at(-1)!.id;
     expect(systemMessages.hasNewerSystem(u.id, newest)).toBe(false);
   });
@@ -182,7 +172,6 @@ describe('keyset access (unified buffer delivery, #355)', () => {
     expect(slice.hasMoreOlder).toBe(true);
     expect(slice.hasMoreNewer).toBe(true);
 
-    // A missing/foreign anchor reports anchorMissing rather than leaking rows.
     const other = createUser('sys-around-other');
     const theirs = line({ userId: other.id }).id;
     const miss = systemMessages.listSystemMessagesAround(u.id, theirs, 1);
@@ -192,16 +181,14 @@ describe('keyset access (unified buffer delivery, #355)', () => {
   it('afterId 0 pages from the start (ascending), not latest', () => {
     const u = createUser('sys-after0');
     const older = line({ userId: u.id }).id;
-    const newer = line({ userId: u.id }).id; // newer > older
-    // latest page = the newest row.
+    const newer = line({ userId: u.id }).id;
     expect(systemMessages.listSystemMessages(u.id, { limit: 1 }).at(-1)!.id).toBe(newer);
-    // afterId:0 = everything after the start, ascending → the OLDEST visible row,
-    // never the newest. (A truthy `if (afterId)` would drop 0 to the latest path.)
+    // A truthy `if (afterId)` would send 0 down the latest-page path.
     expect(systemMessages.listSystemMessages(u.id, { afterId: 0, limit: 1 })[0].id).not.toBe(newer);
     const fromStart = systemMessages
       .listSystemMessages(u.id, { afterId: 0, limit: 100 })
       .map((r) => r.id);
     expect(fromStart).toContain(older);
-    expect(fromStart.indexOf(older)).toBeLessThan(fromStart.indexOf(newer)); // ascending
+    expect(fromStart.indexOf(older)).toBeLessThan(fromStart.indexOf(newer));
   });
 });

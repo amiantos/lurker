@@ -1,10 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// A message keeps the network's msgid everywhere an attached client sees it:
-// live, as the echo of a message the user sent, and from CHATHISTORY. Against a
-// real IrcConnection on the fake ircd, with the real bouncer in front of it. See
-// bouncerHarness.ts.
+// Runs a real IrcConnection on the fake ircd with the real bouncer in front.
 
 import { describe, it, expect, beforeAll, afterAll, afterEach, beforeEach } from 'vitest';
 import { setupTestDb } from '../../test-utils/testApp.js';
@@ -69,7 +66,6 @@ afterEach(() => {
 
 let seq = 0;
 
-// A user whose network is a real IrcConnection, registered on the fake ircd.
 async function seedLive(): Promise<Live> {
   seq += 1;
   const password = 'hunter2hunter2';
@@ -108,7 +104,6 @@ async function seedLive(): Promise<Live> {
 const NUL = String.fromCharCode(0);
 const CAPS = 'sasl batch server-time message-tags echo-message draft/chathistory';
 
-// Attach, then join `channel` from the client.
 async function attachIn(live: Live, channel: string): Promise<Client> {
   const c = await harness.connect();
   cleanups.push(() => c.close());
@@ -139,7 +134,6 @@ function msgidOf(line: string): string | undefined {
   return tag?.slice('msgid='.length);
 }
 
-// The stored copy of a message, once the connection has published it.
 async function stored(live: Live, text: string): Promise<Event> {
   await until(
     () => live.events.some((e) => e.text === text && e.id != null),
@@ -149,7 +143,6 @@ async function stored(live: Live, text: string): Promise<Event> {
   return live.events.find((e) => e.text === text && e.id != null)!;
 }
 
-// The line CHATHISTORY returns for `text`.
 async function fromHistory(c: Client, channel: string, text: string): Promise<string> {
   c.send(`CHATHISTORY LATEST ${channel} * 50`);
   return c.waitFor((l) => l.includes('batch=') && l.includes(`PRIVMSG ${channel} :${text}`));
@@ -188,9 +181,7 @@ describe('network msgids', () => {
     expect(msgidOf(echo)).toBe(row.msgid);
   });
 
-  // Tags kept with the user's own line (chat.message_tags: ones the network
-  // put on its echo) are on the copy the bouncer writes, as they are on the
-  // line history gives back.
+  // chat.message_tags keeps the tags the network put on the user's echo.
   it("the user's own line keeps its tags live and from history", async () => {
     const live = await seedLive();
     const c = await attachIn(live, '#room');
@@ -209,9 +200,8 @@ describe('network msgids', () => {
     expect(await fromHistory(c, '#room', 'tagged words')).toContain('bridge.example/host=a\\sb');
   });
 
-  // The network's echo carries the tags, but the bouncer drops it for the copy it
-  // writes itself — which has to say it's a reply too, or the client shows it
-  // threaded only once it reads the line back from CHATHISTORY.
+  // The bouncer drops the network's echo for the copy it writes itself; without
+  // the reply tags on that copy the client threads the line only from CHATHISTORY.
   it('a reply sent from the web app reaches the client as a reply', async () => {
     const live = await seedLive();
     const c = await attachIn(live, '#room');
@@ -231,16 +221,15 @@ describe('network msgids', () => {
     const action = await c.waitFor((l) => l.includes('PRIVMSG #room :\u0001ACTION shrugs'));
     expect(action).toContain(`+reply=${parentMsgid}`);
 
-    // A plain line stays plain.
     ircManager.send(live.userId, live.networkId, '#room', 'unrelated');
     const plain = await c.waitFor((l) => l.includes('PRIVMSG #room :unrelated'));
     expect(plain).not.toContain('reply=');
   });
 });
 
-// A client's reaction takes the web app's road (ircManager.react), so it meets
-// the same rules: the line must be one we hold, and neither it nor its channel
-// end-to-end encrypted — a reaction is a cleartext tag naming the line.
+// A client's reaction goes through ircManager.react: the line must be stored and
+// neither it nor its channel end-to-end encrypted, since a reaction is a
+// cleartext tag naming the line.
 describe('reactions from an attached client', () => {
   const reactionSent = (l: string) => l.includes('TAGMSG') && l.includes('+draft/react=');
 
@@ -249,8 +238,8 @@ describe('reactions from an attached client', () => {
     const c = await attachIn(live, '#room');
     const msgid = ircd.say('bob', '#room', 'ship it?');
     await stored(live, 'ship it?');
-    // Only the draft reply name, a value with an escaped space, the channel in
-    // another case: what goes out is the web app's line all the same.
+    // Only the draft reply name, an escaped space in the value, the channel in
+    // another case.
     c.send(`@+draft/reply=${msgid};+draft/react=lol\\sok TAGMSG #ROOM`);
     const sent = await ircd.waitForLine((l, from) => from.nick === live.nick && reactionSent(l));
     expect(sent).toContain(' TAGMSG #room');
@@ -269,8 +258,8 @@ describe('reactions from an attached client', () => {
     const c = await attachIn(live, '#room');
     const msgid = ircd.say('bob', '#room', 'ship it?');
     await stored(live, 'ship it?');
-    // ⚠ waitFor matches lines already received: count the notices instead, so
-    // each refusal has to earn its own.
+    // waitFor matches lines already received, so count the notices: each
+    // refusal needs its own.
     const notices = () => c.lines.filter((l) => l.includes('Reaction not sent to')).length;
     const refused = async (line: string, target: string) => {
       const before = notices();
@@ -282,13 +271,13 @@ describe('reactions from an attached client', () => {
     };
 
     await refused('@+draft/reply=nope;+draft/react=👍 TAGMSG #room', '#room');
-    // "MUST NOT both be attached": no telling which was meant.
+    // The spec: react and unreact "MUST NOT both be attached".
     await refused(`@+draft/reply=${msgid};+draft/react=👍;+draft/unreact=👍 TAGMSG #room`, '#room');
-    // A target list names no buffer, so no line either.
+    // A target list names no buffer.
     await refused(`@+draft/reply=${msgid};+draft/react=👍 TAGMSG #room,#other`, '#room,#other');
 
-    // A line RPE2E decrypted, from before it was removed (2.9.0): the msgid is
-    // its ciphertext's, which nobody else can match a reaction to.
+    // A line RPE2E decrypted (removed in 2.9.0) has its ciphertext's msgid,
+    // which nobody else can match a reaction to.
     messages.insertMessage({
       networkId: live.networkId,
       target: 'bob',
@@ -301,7 +290,7 @@ describe('reactions from an attached client', () => {
     });
     await refused('@+draft/reply=e2e-line;+draft/react=👍 TAGMSG bob', 'bob');
 
-    // Nothing reached the network: a line sent after them has, and they haven't.
+    // A line sent after the refusals reached the network; the reactions did not.
     c.send('PRIVMSG #room :barrier line');
     await ircd.waitForLine((l) => l.includes('PRIVMSG #room :barrier line'));
     await expect(
@@ -310,9 +299,7 @@ describe('reactions from an attached client', () => {
   });
 });
 
-// #483: a client's reply goes the web app's way (ircManager.send's replyTo), so
-// the network gets the tags it allows, the account stores a reply, and every
-// client — the web app and the other attached ones — sees one.
+// A client's reply goes through ircManager.send's replyTo (#483).
 describe('replies from an attached client', () => {
   const tagsOf = (line: string) => (line.startsWith('@') ? line.slice(1, line.indexOf(' ')) : '');
 
@@ -323,7 +310,7 @@ describe('replies from an attached client', () => {
     const parentMsgid = ircd.say('bob', '#room', 'who broke the build?');
     await stored(live, 'who broke the build?');
 
-    // Only the draft name, as HexDroid sends it: both go out all the same.
+    // HexDroid sends only the draft name.
     c.send(`@+draft/reply=${parentMsgid} PRIVMSG #room :bob: not me`);
     const sent = await ircd.waitForLine(
       (l, from) => from.nick === live.nick && l.includes('PRIVMSG #room :bob: not me'),
@@ -335,7 +322,7 @@ describe('replies from an attached client', () => {
     expect(row.replyTo).toMatchObject({ msgid: parentMsgid, parent: { nick: 'bob' } });
     const echoed = await other.waitFor((l) => l.includes('PRIVMSG #room :bob: not me'));
     expect(tagsOf(echoed)).toContain(`+reply=${parentMsgid}`);
-    // The sender asked for echo-message: its own copy says so too.
+    // The sender has echo-message, so its own copy is tagged too.
     const own = await c.waitFor((l) => l.includes('PRIVMSG #room :bob: not me'));
     expect(tagsOf(own)).toContain(`+reply=${parentMsgid}`);
 
@@ -360,9 +347,9 @@ describe('replies from an attached client', () => {
     const ignored = ircd.say('mallory', '#room', 'spam');
     await stored(live, 'spam');
 
-    // Nothing by that msgid, one from another buffer, a line from someone
-    // ignored (its quote would read "unavailable"), and a NOTICE (the web app
-    // has no notice reply): all plain.
+    // An unknown msgid, one from another buffer, a line from someone ignored
+    // (its quote would read "unavailable"), and a NOTICE (the web app has no
+    // notice reply).
     c.send('@+reply=nope PRIVMSG #room :unknown: hello');
     c.send(`@+reply=${elsewhere} PRIVMSG #room :bob: wrong room`);
     c.send(`@+reply=${ignored} PRIVMSG #room :mallory: no`);

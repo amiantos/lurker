@@ -1,13 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// User modes across reconnects (#1181). A user mode lasts as long as the
-// socket, so someone who set +g lost it on the next reconnect without being
-// told. Lurker remembers what the user asked for with `MODE <own nick> …`, the
-// way irssi keeps its wanted_usermode, and asks again after every registration.
-
-// MUST be first: points DATABASE_PATH at a throwaway file before the imports
-// below open the database.
+// Must be first: sets DATABASE_PATH before the imports below open the database.
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, vi, beforeAll } from 'vitest';
 import { IrcConnection } from './irc/ircConnection.js';
@@ -56,13 +50,12 @@ function makeConn(opts: Parameters<typeof makeNetwork>[0] = {}) {
   const lines = () => vi.mocked(conn.client.raw).mock.calls.map(([line]) => String(line));
   const stored = () => getNetwork(network.id, userId)!.user_modes;
   const read = (line: string) => conn.client.connection.addReadBuffer(line);
-  // The server's answer to a user-mode change it made.
   const confirm = (modes: string) => read(`:nick!n@example.test MODE nick :${modes}`);
   return { conn, network, lines, stored, read, confirm };
 }
 
-// connect() is never called, so the library's own 'registered' listener has
-// no connection options; harmless ping settings keep it from reading null.
+// connect() is never called, so the library's 'registered' listener has no
+// options; the ping settings keep it from reading null.
 function emitRegistered(conn: IrcConnection, nick = 'nick'): void {
   (conn.client as unknown as { options: unknown }).options = { ping_interval: 0, ping_timeout: 0 };
   conn.client.emit('registered', { nick });
@@ -154,8 +147,8 @@ describe('user modes across reconnects (#1181)', () => {
     }
   });
 
-  // #1518: state, as the snapshot carries it. Stored, it was a textless row
-  // that drew as a blank line in the server buffer.
+  // A stored usermode event is a textless row that draws as a blank line in
+  // the server buffer (#1518).
   it('does not keep its own modes as a row of history', () => {
     const { conn } = makeConn();
     const published = (type: string) =>
@@ -172,7 +165,7 @@ describe('user modes across reconnects (#1181)', () => {
     const { conn, stored, read } = makeConn({ userModes: '+gR' });
     conn.raw('MODE nick -g');
     expect(stored()).toBe('+R');
-    // A network that no longer has the letter refuses the undo; it's gone anyway.
+    // A network without the letter refuses the undo.
     read(':irc.example.test 501 nick :Unknown MODE flag');
     expect(stored()).toBe('+R');
   });

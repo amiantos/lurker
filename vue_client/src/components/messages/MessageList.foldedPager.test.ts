@@ -2,9 +2,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Scrolling down a detached slice where joins and parts fold: 500 rows can draw
-// five lines, so what goes and what is asked for follows what is drawn. As in
-// MessageList.detachedPager.test.ts, the layout is stubbed.
+// Joins and parts fold, so 500 rows can draw five lines: what is trimmed and
+// what is asked for follows what is drawn.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
@@ -113,8 +112,8 @@ describe('MessageList — scrolling down through folded joins', () => {
 
   it('does not follow the foot of the list down when a preview lands after a page', async () => {
     const { w, el } = await atFoot(1, 0);
-    // At the foot of the rows held, which is where the page is asked for.
     await w.find('.message-list').trigger('scroll'); // takes in the new height
+    // At the foot of the rows held, where the page is asked for.
     await w.find('.message-list').trigger('scroll');
     expect(useScrollState().stuckToBottom.value).toBe(true);
     useBuffersStore().appendHistory(1, '#chan', lines(701, 1300) as never, true, undefined);

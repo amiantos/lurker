@@ -3,9 +3,6 @@
 
 // @vitest-environment happy-dom
 
-// The composer's own ways into an upload (paste, drop) for an account held
-// from uploading: each opens the limits modal instead of swallowing the file.
-
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';

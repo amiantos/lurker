@@ -21,10 +21,8 @@ function write(name: string, bytes: Buffer): string {
 }
 
 /**
- * Ogg's checksum, one bit at a time. Deliberately NOT the scrubber's table-driven
- * one: a shared implementation would agree with itself however wrong it was, and a
- * wrong checksum is the one way this scrubber can silently break a file — a decoder
- * drops the page.
+ * Bitwise on purpose: sharing the scrubber's table-driven CRC would agree with
+ * itself however wrong it was. A decoder drops a page with a bad checksum.
  */
 function crc(bytes: Buffer): number {
   let r = 0;
@@ -38,7 +36,6 @@ function crc(bytes: Buffer): number {
 const BOS = 0x02;
 const CONTINUED = 0x01;
 
-/** One page from a lacing table and its body. */
 function page(serial: number, sequence: number, flags: number, lacing: number[], body: Buffer) {
   const header = Buffer.alloc(27 + lacing.length);
   header.write('OggS', 0, 'latin1');
@@ -53,9 +50,8 @@ function page(serial: number, sequence: number, flags: number, lacing: number[],
 }
 
 /**
- * Lay packets out in pages the way a muxer does: a packet is cut into 255-byte
- * segments, and a page takes at most `perPage` of them, so a long packet runs on
- * into pages flagged as continuations.
+ * Paginates as a muxer does: 255-byte segments, at most `perPage` per page, a
+ * long packet running on into continuation pages.
  */
 function paginate(serial: number, packets: Buffer[], firstSequence: number, perPage = 255) {
   const segments: { bytes: Buffer; startsPacket: boolean }[] = [];
@@ -88,8 +84,7 @@ function paginate(serial: number, packets: Buffer[], firstSequence: number, perP
   return pages;
 }
 
-/** Read a file back as pages, checking every checksum, and reassemble each
- *  stream's packets. The test's own reader — nothing here is the scrubber's. */
+/** Checks every page checksum. Shares no code with the scrubber. */
 function readStreams(buf: Buffer): Map<number, Buffer[]> {
   const streams = new Map<number, Buffer[]>();
   const partial = new Map<number, Buffer[]>();
@@ -132,8 +127,8 @@ const le = (n: number) => {
 const VENDOR = 'Lavf60.16.100 on alexs-laptop';
 const TAGS = ['ARTIST=Someone Identifiable', 'LOCATION=+37.7749-122.4194/'];
 
-/** vendor, count, comments — the structure all four codecs share. `extra` pads it
- *  out the way an embedded cover image does. */
+/** The structure all four codecs share. `extra` pads it as an embedded cover
+ *  image does. */
 function commentBody(extra = 0): Buffer {
   const tags = extra ? [...TAGS, `METADATA_BLOCK_PICTURE=${'A'.repeat(extra)}`] : TAGS;
   return Buffer.concat([
@@ -178,12 +173,10 @@ describe('scrubMediaFile — Ogg', () => {
     expectClean(after);
     expect(after.length).toBe(original.length);
 
-    // readStreams verifies every page checksum on the way through.
     const [before] = [...readStreams(original).values()];
     const [packets] = [...readStreams(after).values()];
     expect(packets.length).toBe(before.length);
-    // Still a comment header a decoder accepts: its magic, an empty vendor, no
-    // comments, and the framing bit Vorbis requires right after them.
+    // Magic, empty vendor, no comments, then the framing bit Vorbis requires.
     expect(packets[1].length).toBe(before[1].length);
     expect(
       packets[1]
@@ -191,13 +184,11 @@ describe('scrubMediaFile — Ogg', () => {
         .equals(Buffer.concat([latin('\x03vorbis'), Buffer.alloc(8), Buffer.from([1])])),
     ).toBe(true);
     expect(packets[1].subarray(16).every((b) => b === 0)).toBe(true);
-    // Identification, setup and audio are byte-identical.
     for (const i of [0, 2, 3, 4, 5]) expect(packets[i].equals(before[i])).toBe(true);
   });
 
-  // An embedded cover image makes the comment packet megabytes long. Here it only
-  // has to be longer than one page can hold (255 segments) to prove the packet is
-  // reassembled across pages and every one of them is re-checksummed.
+  // Stands in for an embedded cover image: longer than one page holds (255
+  // segments), so the packet spans pages and each one is re-checksummed.
   it('handles a comment header that spans many pages', async () => {
     const original = vorbisFile(0x1234, 90_000);
     const p = write('cover.ogg', original);
@@ -211,7 +202,7 @@ describe('scrubMediaFile — Ogg', () => {
     const [before] = [...readStreams(original).values()];
     const [packets] = [...readStreams(after).values()];
     expect(packets[1].length).toBeGreaterThan(90_000);
-    expect(packets[2].equals(before[2])).toBe(true); // the setup header after it
+    expect(packets[2].equals(before[2])).toBe(true);
   });
 
   it('empties OpusTags', async () => {
@@ -274,11 +265,10 @@ describe('scrubMediaFile — Ogg', () => {
     await scrubMediaFile(p, 'audio/ogg');
     const after = fs.readFileSync(p);
     expectClean(after);
-    expect(readStreams(after).size).toBe(1); // and every checksum on the way
+    expect(readStreams(after).size).toBe(1); // readStreams checks every checksum
   });
 
-  // One recording appended to another — what capturing an internet radio stream
-  // produces. The second link has comments of its own, far from the top of the file.
+  // One recording appended to another, as a captured radio stream is.
   it('cleans the second link of a chained file', async () => {
     const original = Buffer.concat([vorbisFile(0x1111), vorbisFile(0x2222)]);
     const p = write('chained.ogg', original);
@@ -290,9 +280,8 @@ describe('scrubMediaFile — Ogg', () => {
     expect(readStreams(after).size).toBe(2);
   });
 
-  // file-type calls FLAC-in-Ogg `audio/ogg`, same as Vorbis, so the classifier lets
-  // it this far. Its metadata is spread over several packets this walker does not
-  // read, so the answer has to be no — not "the second packet looked fine".
+  // file-type reports FLAC-in-Ogg as audio/ogg, so it reaches the scrubber. Its
+  // metadata spans packets the walker does not read.
   it('refuses a codec it has no rule for', async () => {
     const flacId = Buffer.concat([latin('\x7fFLAC'), Buffer.alloc(46, 1)]);
     const original = Buffer.concat([

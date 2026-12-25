@@ -1,15 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The read/write seam: `{type:'history', mode:'latest'}` vs `open-buffer`
-// (WS_PROTOCOL_FIXES #1).
-//
-// Every claim here is about a SIDE EFFECT — whether a persisted flag moved, and
-// what the user's OTHER devices were told — which is exactly what a
-// function-level test can't see. `handleOpenBuffer` can be called directly with a
-// mock socket (wsHub.test.ts does), but a mock socket has no siblings, so the
-// fan-out is invisible to it. So: two real sockets for one user, and assertions
-// on what each of them received.
+// The read/write seam: `{type:'history', mode:'latest'}` vs `open-buffer`. Two real
+// sockets for one user, because a mock socket has no siblings and cannot show the fan-out.
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import http from 'http';
@@ -76,12 +69,10 @@ function seed(target: string, text: string): void {
   });
 }
 
-/** One connected client, recording every frame it receives after the burst. */
 interface Client {
   ws: WebSocket;
   frames: Frame[];
   send(frame: Frame): void;
-  /** Resolve once a frame matching `pred` arrives, or reject on timeout. */
   waitFor(pred: (f: Frame) => boolean, what: string): Promise<Frame>;
   close(): void;
 }
@@ -98,8 +89,7 @@ async function connect(): Promise<Client> {
       if (waiters[i].pred(frame)) waiters.splice(i, 1)[0].resolve(frame);
     }
   });
-  // The burst has to drain before anything below, or its frames get mistaken
-  // for answers.
+  // The connect burst drains first, or its frames get mistaken for answers.
   await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('no backlog-complete')), 3000);
     waiters.push({
@@ -150,10 +140,7 @@ const isHistoryFor = (target: string) => (f: Frame) =>
 
 describe('hydration is a pure read', () => {
   it('serves a CLOSED buffer’s history and leaves it closed', async () => {
-    // The bug the split exists for. Hydrating through `open-buffer` reopened the
-    // row, so merely opening a screen on a stale row resurrected the buffer on
-    // every one of the user's devices — and now that an open is announced, it
-    // would do so loudly.
+    // Hydrating through `open-buffer` would reopen the row on every one of the user's devices.
     seed('#closedbuf', 'still here');
     buffers.close(userId, networkId, '#closedbuf');
     expect(buffers.isClosed(userId, networkId, '#closedbuf')).toBe(true);
@@ -163,31 +150,25 @@ describe('hydration is a pure read', () => {
     const reply = await client.waitFor(isHistoryFor('#closedbuf'), 'history');
 
     expect((reply.events as Frame[]).map((e) => e.text)).toEqual(['still here']);
-    // The whole point: reading it changed nothing.
     expect(buffers.isClosed(userId, networkId, '#closedbuf')).toBe(true);
     client.close();
   });
 
   it('answers for a target with no row and no history, rather than staying silent', async () => {
-    // A client that spends one request per buffer can't tell "no reply yet" from
-    // "never coming", so a silent branch is a permanent loading spinner (#635).
+    // A silent branch leaves a one-request-per-buffer client on a permanent spinner (#635).
     const client = await connect();
     client.send({ type: 'history', mode: 'latest', networkId, target: '#never-existed' });
     const reply = await client.waitFor(isHistoryFor('#never-existed'), 'history');
 
     expect(reply.events).toEqual([]);
-    // ...and answering didn't mint anything.
     expect(buffers.getBuffer(userId, networkId, '#never-existed')).toBeUndefined();
     client.close();
   });
 
   it('resolves a divergently-cased target to the stored row', async () => {
-    // `messages.target` is BINARY-collated TEXT and rows keep the network's casing, so an
-    // exact match against the caller's casing finds NOTHING — which surfaces as a hydrated,
-    // permanently blank buffer rather than an error. Newly load-bearing because hydration
-    // moved onto this verb: a client can hold a key it built before the row existed (iOS
-    // synthesizes one from the typed name when joining) and its own store folds case, so the
-    // mismatch is invisible to it.
+    // `messages.target` is BINARY-collated and rows keep the network's casing, so an exact
+    // match on the caller's casing finds nothing and the buffer hydrates blank. A client can
+    // hold a key built before the row existed (iOS synthesizes one from the typed name).
     seed('#CasedBuf', 'canonical row');
     const client = await connect();
     client.send({ type: 'history', mode: 'latest', networkId, target: '#casedbuf' });
@@ -208,18 +189,14 @@ describe('hydration is a pure read', () => {
     await reader.waitFor(isHistoryFor('#quiet'), 'history');
     await settle();
 
-    // A read is nobody else's business. `open-buffer` announces; this must not.
     expect(other.frames).toEqual([]);
     reader.close();
     other.close();
   });
 
   it('works for a paused account, unlike the write verb', async () => {
-    // The paused gate already encodes this seam: it blocks `open-buffer` and not
-    // `history`. So a client that hydrated through the write verb couldn't show a
-    // paused user anything at all — `account paused`, then a loading spinner
-    // forever. This pins both halves, since it's the pairing that makes the
-    // split load-bearing rather than tidy.
+    // The paused gate blocks `open-buffer` and not `history`; a client hydrating through
+    // the write verb could show a paused user nothing.
     seed('#paused', 'readable while paused');
     setUserPaused(userId, true);
     try {
@@ -247,8 +224,8 @@ describe('open-buffer — the announced write', () => {
     const other = await connect();
     opener.send({ type: 'open-buffer', networkId, target: '#shared' });
 
-    // The requester gets the content it asked for, plus the reply that resolves
-    // canonical casing and tells it to focus.
+    // The requester gets the content, plus `buffer-opened`, which resolves canonical casing
+    // and tells it to focus.
     const mine = await opener.waitFor(isBacklogFor('#shared'), 'backlog');
     expect((mine.events as Frame[]).length).toBe(1);
     await opener.waitFor(
@@ -257,10 +234,8 @@ describe('open-buffer — the announced write', () => {
     );
     expect(buffers.isClosed(userId, networkId, '#shared')).toBe(false);
 
-    // The other device learns the buffer exists — as a SHELL. That's what keeps
-    // `buffer-opened` from reading as "focus this" over there: the row is
-    // already present when it lands, so the frame is a state signal, and the
-    // device fetches the contents only if the user actually goes there.
+    // The other device gets a shell first, so the row exists when `buffer-opened` lands
+    // and the frame reads as a state signal, not "focus this".
     const theirs = await other.waitFor(isBacklogFor('#shared'), 'shell backlog');
     expect(theirs.mode).toBe('shell');
     expect(theirs.events).toEqual([]);
@@ -282,8 +257,7 @@ describe('open-buffer — the announced write', () => {
     await opener.waitFor((f) => f.kind === 'buffer-opened', 'buffer-opened');
     await settle();
 
-    // Exactly one of each: the real backlog and one buffer-opened. A shell
-    // arriving here would un-hydrate the buffer the requester just received.
+    // A shell arriving here would un-hydrate the buffer the requester just received.
     expect(opener.frames.filter((f) => f.kind === 'backlog')).toHaveLength(1);
     expect(opener.frames.filter((f) => f.kind === 'buffer-opened')).toHaveLength(1);
     expect(opener.frames.find((f) => f.kind === 'backlog')!.mode).not.toBe('shell');

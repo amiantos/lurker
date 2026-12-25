@@ -1,11 +1,6 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// GET /api/search — the REST face of the search_messages verb (#676). These
-// pin the route's own contract (params in, {items, nextBefore} out, error
-// mapping); the search behavior itself is covered by searchMessages' and the
-// verb's tests.
-
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import type { LurkerTestAgent } from '../test-utils/testApp.js';
 import type { Express } from 'express';
@@ -77,7 +72,6 @@ describe('GET /api/search', () => {
     const ids = res.body.items.map((r: { id: number }) => r.id);
     expect(ids).toEqual([hit2, hit1]);
     expect(ids).not.toContain(miss);
-    // Decorated event shape, `networkName` included.
     expect(res.body.items[0].networkName).toBe('libera');
     expect(res.body.items[0].text).toBe('quokka spotted again');
     expect(res.body.nextBefore).toBeNull();

@@ -3,8 +3,7 @@
 
 // @vitest-environment happy-dom
 
-// Command aliases (#276) through the real composer: what a typed alias puts on
-// the wire, and that /alias and /unalias reach the store.
+// Command aliases (#276) through the real composer.
 
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
@@ -54,7 +53,6 @@ function seed(aliases: Alias[]) {
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
-/** A stand-in for /api/aliases holding `held`: writes change it, a read returns it. */
 function serve(held: Alias[]) {
   let list = held;
   vi.mocked(api).mockImplementation(async (path, opts) => {
@@ -85,7 +83,6 @@ async function run(command: string) {
   return el;
 }
 
-/** The raw lines sent, in order. `/quote X` is the plainest command to watch. */
 const raws = () =>
   vi
     .mocked(socketSend)
@@ -93,7 +90,6 @@ const raws = () =>
     .filter((p) => p.type === 'raw')
     .map((p) => p.line);
 
-/** What the commands printed into the buffer. */
 const printed = () => useBuffersStore().buffers['7::#chan'].messages.map((m) => m.text);
 
 describe('running an alias', () => {
@@ -322,8 +318,8 @@ describe('/alias and /unalias', () => {
   });
 
   it('cannot be replaced by an alias that got in some other way', async () => {
-    // The server refuses these names. A list that held one anyway (an import)
-    // must not take the two commands that could remove it.
+    // The server refuses these names. An imported list holding one must not
+    // take the two commands that could remove it.
     seed([{ name: 'alias', body: '/quote HIJACKED' }]);
     serve([{ name: 'alias', body: '/quote HIJACKED' }]);
     await run('/alias');

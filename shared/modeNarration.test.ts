@@ -5,7 +5,6 @@ import { describe, it, expect } from 'vitest';
 import { describeMode, type ModeSegment } from './modeNarration.js';
 import type { ModeChange } from './modes.js';
 
-/** The narration as a plain string, for readable assertions. */
 function say(modes: ModeChange[] | null | undefined, rawText?: string | null): string {
   return describeMode(modes, rawText)
     .map((s: ModeSegment) => (s.t === 'nick' ? s.nick : s.text))
@@ -38,8 +37,7 @@ describe('describeMode — member status', () => {
   });
 
   it('falls back to the token for a prefix letter it has no name for', () => {
-    // The letter set here is only phrasing — whether it IS a prefix mode was
-    // settled server-side by ISUPPORT, so an exotic network still narrates.
+    // The letter set is only phrasing; ISUPPORT decides server-side what is a prefix mode.
     expect(say([prefix('+y', 'gwen')])).toBe(' gave +y to gwen');
     expect(say([prefix('-y', 'gwen')])).toBe(' took +y from gwen');
   });
@@ -60,8 +58,8 @@ describe('describeMode — list modes', () => {
   });
 
   it('never emits a mask as a nick segment', () => {
-    // `+b alice` is a mask that happens to look like a nick. Rendering it as a
-    // nick would give it a colour, a nick menu, and a whois — for a ban.
+    // `+b alice` is a mask that looks like a nick; a nick segment would give a
+    // ban a colour, a nick menu and a whois.
     expect(describeMode([list('+b', 'alice')]).some((s) => s.t === 'nick')).toBe(false);
   });
 });
@@ -78,8 +76,7 @@ describe('describeMode — channel modes', () => {
   });
 
   it('gets +n the right way round', () => {
-    // +n BLOCKS messages from outside the channel. gamja narrates `+n` as
-    // "allowed external messages", which is inverted; this pins ours.
+    // +n blocks messages from outside the channel; gamja narrates it inverted.
     expect(say([chan('+n')])).toBe(' blocked outside messages (+n)');
     expect(say([chan('-n')])).toBe(' allowed outside messages (-n)');
   });
@@ -112,7 +109,7 @@ describe('describeMode — the fallbacks', () => {
     expect(say([prefix('+o', 'alice'), prefix('-v', 'bob'), prefix('-h', 'bob'), chan('+m')])).toBe(
       ' set +o-vh+m alice bob bob',
     );
-    // A parameterless mode among them takes no slot in the parameter list.
+    // A parameterless mode takes no slot in the parameter list.
     expect(say([chan('+m'), chan('+l', '50'), prefix('+v', 'carol')])).toBe(' set +mlv 50 carol');
   });
 
@@ -134,8 +131,8 @@ describe('describeMode — the fallbacks', () => {
   });
 
   it('withholds the key in the multi-change form too', () => {
-    // The row's raw `text` is the wire form and carries the key, which is why
-    // this rebuilds from the parsed list instead of reusing it.
+    // The row's raw `text` is the wire form and carries the key, so the string
+    // is rebuilt from the parsed list.
     const said = say([chan('+k', 'hunter2'), chan('+m')]);
     expect(said).toBe(' set +km');
     expect(said).not.toContain('hunter2');
@@ -150,8 +147,7 @@ describe('describeMode — the fallbacks', () => {
   });
 
   it('does not narrate an unstamped change, because it cannot know what it is', () => {
-    // Without `kind`, `+q alice` might grant ownership or quiet a mask. Guessing
-    // is the bug the stamp exists to prevent, so this shows the mode string.
+    // Without `kind`, `+q alice` might grant ownership or quiet a mask.
     expect(say([{ mode: '+q', param: 'alice' }])).toBe(' set +q alice');
     expect(say([{ mode: '+o', param: 'alice' }])).toBe(' set +o alice');
   });
@@ -162,10 +158,8 @@ describe('describeMode — the fallbacks', () => {
   });
 
   it('withholds the key from the raw-text path too, by dropping every param', () => {
-    // Reachable, not theoretical: rows written before `modes` was persisted take
-    // this path, and their `text` is the wire form. Which param is the key can't
-    // be worked out without CHANMODES — and a row with no parsed list has no
-    // classification either — so the letters stay and the params go.
+    // Rows stored without `modes` take this path, and their `text` is the wire
+    // form. Which param is the key cannot be told without CHANMODES.
     expect(say([], '+k hunter2')).toBe(' set +k');
     expect(say([], '+ok alice hunter2')).toBe(' set +ok');
     expect(say([], '-k hunter2')).toBe(' set -k');

@@ -22,7 +22,6 @@ import {
   pingReplyLatencyMs,
 } from './ctcp.js';
 
-// Representative ${...} values, as ircConnection.ctcpTemplateVars would supply.
 const VARS: Record<string, string> = {
   name: 'Lurker',
   version: '1.2.3',
@@ -101,8 +100,7 @@ describe('buildCtcpReply', () => {
   });
 
   it('strips CR/LF/NUL and the 0x01 CTCP frame byte so a template cannot inject', () => {
-    // CR/LF would split the IRC line; \x01 would split the reply into extra CTCP
-    // segments for the peer.
+    // CR/LF splits the IRC line; \x01 splits the reply into extra CTCP segments.
     expect(buildCtcpReply('VERSION', '', cfg({ version: 'a\r\nQUIT b' }), VARS)).toBe('aQUIT b');
     const dirty = `a${String.fromCharCode(1)}b${String.fromCharCode(0)}c`;
     expect(buildCtcpReply('VERSION', '', cfg({ version: dirty }), VARS)).toBe('abc');
@@ -157,7 +155,6 @@ describe('pingReplyLatencyMs', () => {
   });
 
   it('uses only the first token (sec/usec style degrades to raw)', () => {
-    // "1 0" → first token 1, now 1234 → 1233ms, still within plausible window
     expect(pingReplyLatencyMs('1000 500', 1500)).toBe(500);
   });
 
@@ -167,8 +164,8 @@ describe('pingReplyLatencyMs', () => {
   });
 
   it('rejects an implausible delta (future / >1h)', () => {
-    expect(pingReplyLatencyMs('2000', 1000)).toBeNull(); // negative
-    expect(pingReplyLatencyMs('0', 3_600_001)).toBeNull(); // > 1h
+    expect(pingReplyLatencyMs('2000', 1000)).toBeNull();
+    expect(pingReplyLatencyMs('0', 3_600_001)).toBeNull();
   });
 });
 

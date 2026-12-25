@@ -39,7 +39,7 @@ describe('useNotifyLadder channel rungs', () => {
     const set = vi.spyOn(notify, 'setNotifyAlways');
     notify.applyChange(1, '#chan', { notifyAlways: true });
     const items = useNotifyLadder().channelItems(1, '#chan');
-    // Turned off elsewhere; Highlights only now has nothing to change there.
+    // Turned off elsewhere while the menu was open: nothing to change.
     notify.applyChange(1, '#chan', { notifyAlways: false });
     items.find((i) => i.label === 'Highlights only')?.onClick?.();
     expect(set).not.toHaveBeenCalled();

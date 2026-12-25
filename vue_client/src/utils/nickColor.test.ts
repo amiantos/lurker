@@ -12,34 +12,20 @@ import {
 } from './nickColor.js';
 import { getOption } from '../../../shared/settingsRegistry.js';
 
-// IRC formatting control bytes used to build test fixtures.
 const C = '\x03'; // colour
 const HEX = '\x04'; // truecolour
-const REV = '\x16'; // reverse
-const MONO = '\x11'; // monospace
-const RESET = '\x0f'; // reset all
+const REV = '\x16';
+const MONO = '\x11';
+const RESET = '\x0f';
 const BOLD = '\x02';
 
-// Run the formatting-only path (no nick set / colouring).
 function parse(text: string) {
   return splitTextByTokens(text, null, null, null);
 }
 
 describe('MIRC_PALETTE_FALLBACK', () => {
-  // Every slot is a literal, and this is the test that keeps it that way.
-  //
-  // It has been narrowed once already, to "no var(--bg)", on the theory that
-  // theme references were right for the mono-ish slots and only the background
-  // could ever match its own surface. That theory is wrong, and this is the
-  // second time round: a run carries its OWN background, so var(--fg) collides
-  // just as thoroughly the moment a sender writes `\x0300,01`. Worse, slot 0
-  // can BE the background (`\x0301,00`), and then a foreground reference paints
-  // the box.
-  //
-  // So: no var(), no color-mix(), nothing that has to be resolved against a
-  // surface to know what it is. A colour code names a colour. If the named
-  // colour is invisible on the reader's canvas, that is the sender's doing and
-  // it is allowed to look that way.
+  // No var() or color-mix() in any slot: a run carries its own background, so
+  // a theme reference can collide with it (`\x0300,01`, `\x0301,00`).
   it('is entirely literal colours', () => {
     for (const [i, entry] of MIRC_PALETTE_FALLBACK.entries()) {
       expect(entry, `slot ${i}`).toMatch(/^#[0-9a-f]{6}$/);
@@ -50,10 +36,8 @@ describe('MIRC_PALETTE_FALLBACK', () => {
     expect(MIRC_PALETTE_FALLBACK).toHaveLength(16);
   });
 
-  // Two copies exist: this one (the render-time fallback) and the registry
-  // default the user's customisable palette starts from. They are the same
-  // palette, and a drift between them means chat renders one way until the user
-  // opens Settings and a different way afterwards.
+  // A drift between the render-time fallback and the registry default changes
+  // how chat renders once the user opens Settings.
   it('matches the look.color.mirc_colors registry default exactly', () => {
     const opt = getOption('look.color.mirc_colors');
     expect(opt?.default).toEqual([...MIRC_PALETTE_FALLBACK]);
@@ -67,7 +51,6 @@ describe('splitTextByTokens — background colour', () => {
   });
 
   it('leaves the background unchanged when a later code sets only a foreground', () => {
-    // \x0308,02 sets fg+bg; \x0304 then recolours the text but keeps bg=2.
     const segs = parse(`${C}08,02a${C}04b`);
     expect(segs).toEqual([
       { text: 'a', fg: 8, bg: 2 },
@@ -115,8 +98,7 @@ describe('splitTextByTokens — spoiler detection', () => {
   });
 });
 
-// \x04RRGGBB[,RRGGBB] names its colour outright, and is kept like a \x03 slot
-// (#558): the same rules for a bare code and a foreground alone.
+// \x04RRGGBB[,RRGGBB] follows the \x03 rules (#558).
 describe('splitTextByTokens — truecolour', () => {
   it('keeps both foreground and background, as lowercase #rrggbb', () => {
     expect(parse(`${HEX}FF0000,00ff00hi${HEX}`)).toEqual([
@@ -149,7 +131,6 @@ describe('splitTextByTokens — truecolour', () => {
   });
 });
 
-// \x11 used to be swallowed, from when the UI could only be monospace (#1609).
 describe('splitTextByTokens — monospace', () => {
   it('toggles on and off', () => {
     expect(parse(`a${MONO}b${MONO}c`)).toEqual([
@@ -245,7 +226,7 @@ describe('splitTextByTokens — channel detection', () => {
   });
 
   it('ignores a token that trims down to just the bare prefix', () => {
-    // "#." matches the regex but trims to "#" — not enough to be a channel.
+    // "#." matches the regex but trims to "#".
     expect(parse('look at #. ok')).toEqual([{ text: 'look at #. ok' }]);
   });
 
@@ -285,8 +266,7 @@ describe('splitTextByTokens — channel detection', () => {
 
 describe('segmentInlineStyle / segmentHasStyle — background colour', () => {
   it('maps fg and bg codes to CSS colours via the fallback palette', () => {
-    // No palette argument → fall back to MIRC_PALETTE_FALLBACK. Slot 4 is
-    // red, slot 8 is yellow.
+    // Fallback slot 4 is red, slot 8 is yellow.
     expect(segmentInlineStyle({ text: 'x', fg: 4, bg: 8 }, null)).toEqual({
       color: '#ff6188',
       backgroundColor: '#ffd866',
@@ -294,14 +274,8 @@ describe('segmentInlineStyle / segmentHasStyle — background colour', () => {
     });
   });
 
-  // The bleed rides with the background and nothing else. Stacked coloured rows
-  // need it to form a solid field rather than a striped one; a run with only a
-  // foreground has no fill to extend, and padding there would widen the hit
-  // area for no paint.
-  //
-  // ⚠ The vertical-only shorthand is the whole trick. A horizontal value would
-  // push the run past its own characters and shear ASCII art off the monospace
-  // grid — the exact bug removed from the spoiler box.
+  // The bleed makes stacked coloured rows a solid field. A horizontal value
+  // would shear ASCII art off the monospace grid.
   it('bleeds the background vertically, and only when there is one', () => {
     expect(segmentInlineStyle({ text: 'x', fg: 4, bg: 8 }, null).padding).toBe(
       'var(--mirc-bg-bleed) 0',
@@ -311,9 +285,7 @@ describe('segmentInlineStyle / segmentHasStyle — background colour', () => {
   });
 
   it('renders a background even when the foreground is the default (99)', () => {
-    // \x0399,01 — default text on the "black" slot. Black is a literal colour,
-    // not var(--bg): a slot that resolved to the surface it's painted on would
-    // render as no box at all.
+    // \x0399,01: black is a literal, since var(--bg) would paint no visible box.
     const style = segmentInlineStyle({ text: 'x', fg: 99, bg: 1 }, null);
     expect(style.color).toBeUndefined();
     expect(style.backgroundColor).toBe('#000000');
@@ -342,7 +314,6 @@ describe('segmentInlineStyle — truecolour and reverse', () => {
   });
 
   it('swaps a full pair', () => {
-    // Slot 4 is red, slot 8 is yellow.
     expect(segmentInlineStyle({ text: 'x', fg: 4, bg: 8, reverse: true }, null)).toEqual({
       color: '#ffd866',
       backgroundColor: '#ff6188',
@@ -350,8 +321,7 @@ describe('segmentInlineStyle — truecolour and reverse', () => {
     });
   });
 
-  // Reverse on plain text is the theme inverted, not nothing: what ASCII art
-  // uses \x16 for when it draws blocks in the reader's own colours.
+  // ASCII art uses \x16 on plain text to draw blocks in the theme's colours.
   it("swaps an unset side with the theme's own colour", () => {
     expect(segmentInlineStyle({ text: 'x', reverse: true }, null)).toEqual({
       color: 'var(--bg)',
@@ -361,7 +331,7 @@ describe('segmentInlineStyle — truecolour and reverse', () => {
     const fgOnly = segmentInlineStyle({ text: 'x', fg: 4, reverse: true }, null);
     expect(fgOnly.color).toBe('var(--bg)');
     expect(fgOnly.backgroundColor).toBe('#ff6188');
-    // An unpaintable slot is as good as unset.
+    // Slot 99 is unpaintable, so it counts as unset.
     const defaultFg = segmentInlineStyle({ text: 'x', fg: 99, bg: 8, reverse: true }, null);
     expect(defaultFg.color).toBe('#ffd866');
     expect(defaultFg.backgroundColor).toBe('var(--fg)');
@@ -379,9 +349,7 @@ describe('segmentInlineStyle — truecolour and reverse', () => {
 });
 
 describe('splitTextByTokens — emoji shortcodes', () => {
-  // A stand-in for the emoji table so the render-time pass is deterministic
-  // without loading the real ~1,900-entry chunk. The real resolver (emojiGlyph)
-  // is exercised in emojiShortcodes.test.ts.
+  // Stand-in for the ~1,900-entry emoji chunk.
   const FAKE: Record<string, string> = {
     smile: '😄',
     tada: '🎉',
@@ -425,7 +393,6 @@ describe('splitTextByTokens — emoji shortcodes', () => {
   });
 
   it('does not convert when the opening colon hugs a preceding word char', () => {
-    // The composer's boundary rule: "word:smile:" is not a shortcode start.
     expect(parseEmoji('word:smile:')).toEqual([{ text: 'word:smile:' }]);
   });
 
@@ -434,7 +401,6 @@ describe('splitTextByTokens — emoji shortcodes', () => {
   });
 
   it('passes text through unchanged when no emojiFn is supplied', () => {
-    // The 4-arg form (LinkedText pre-load, composer-less callers) never converts.
     expect(splitTextByTokens(':smile:', null, null, null)).toEqual([{ text: ':smile:' }]);
   });
 
@@ -464,9 +430,7 @@ describe('splitTextByTokens — emoji shortcodes', () => {
 });
 
 describe('splitTextByTokens — <angle-bracketed> URLs', () => {
-  // RFC 3986 Appendix C's delimiter convention. Discord reads it as "link, but no unfurl", and
-  // Lurker does the same — `previewableUrls` refuses to resolve what the brackets wrap. Here the
-  // job is the other half: the brackets are plumbing, so they are not rendered.
+  // RFC 3986 Appendix C delimiters, read as "link, but no unfurl" as on Discord.
 
   it('renders the link without its brackets', () => {
     expect(parse('<https://example.com>')).toEqual([
@@ -483,8 +447,7 @@ describe('splitTextByTokens — <angle-bracketed> URLs', () => {
   });
 
   it('does NOT trim trailing punctuation inside brackets', () => {
-    // ⚠⚠ The whole point of the convention: the author has said where the address ends, so it is
-    // not guessed at. Unbracketed, that period is sentence punctuation and comes off.
+    // The brackets say where the address ends. Unbracketed, the period is sentence punctuation.
     expect(parse('<https://example.com/a.>')).toEqual([
       { text: 'https://example.com/a.', url: 'https://example.com/a.' },
     ]);
@@ -506,9 +469,7 @@ describe('splitTextByTokens — <angle-bracketed> URLs', () => {
   });
 
   it('emits no empty segment where the opening bracket was', () => {
-    // Dropping the `<` can leave nothing between the previous token and the link — a message that
-    // IS a bracketed link starts its URL at index 1 — and an empty text segment is one more node
-    // for the renderer to walk on every row.
+    // A message that is only a bracketed link starts its URL at index 1, with nothing before it.
     expect(parse('<https://example.com>').every((s) => s.text !== '')).toBe(true);
   });
 
@@ -518,8 +479,7 @@ describe('splitTextByTokens — <angle-bracketed> URLs', () => {
     ]);
   });
   it('keeps the brackets around a bare email address, which are prose', () => {
-    // `<a@b.com>` is the mail-address convention, not the URL one: the brackets are part of what
-    // was written, as in a git trailer.
+    // `<a@b.com>` is the mail-address convention, as in a git trailer.
     expect(parse('mail me at <foo@bar.com> ok')).toEqual([
       { text: 'mail me at <' },
       { text: 'foo@bar.com', url: 'mailto:foo@bar.com' },
@@ -547,7 +507,7 @@ describe('splitTextByTokens — <angle-bracketed> URLs', () => {
 
 describe('splitTextByTokens — a trailing ellipsis', () => {
   it('is sentence punctuation, not part of the URL', () => {
-    // macOS substitutes `…` for `...` as you type, so this is how a trailing-off sentence arrives.
+    // macOS substitutes `…` for `...` while typing.
     expect(parse('see https://example.com/a…')).toEqual([
       { text: 'see ' },
       { text: 'https://example.com/a', url: 'https://example.com/a' },
@@ -563,14 +523,12 @@ describe('splitTextByTokens — a trailing ellipsis', () => {
 });
 
 describe('nickColor — hash', () => {
-  // Named after The Lounge's classes, so a result reads as the class a nick
-  // gets there: `.user.color-N` is palette slot N - 1.
+  // Named after The Lounge's classes: `.user.color-N` is palette slot N - 1.
   const lounge = Array.from({ length: 32 }, (_, i) => `color-${i + 1}`);
   const asLounge = (nick: string, stopChars = '') =>
     nickColor(nick, { palette: lounge, stopChars, hash: 'sum' });
 
-  // Expected values are The Lounge's own arithmetic, worked by hand from
-  // colorClass.ts: 1 + (sum of charCodeAt) % 32.
+  // The Lounge's colorClass.ts arithmetic: 1 + (sum of charCodeAt) % 32.
   it('sum gives a nick its class from The Lounge', () => {
     expect(asLounge('alice')).toBe('color-31'); // 510 % 32 = 30
     expect(asLounge('bob')).toBe('color-20'); // 307 % 32 = 19
@@ -584,9 +542,9 @@ describe('nickColor — hash', () => {
     expect(asLounge('\u00ff')).toBe('color-32');
   });
 
-  // A mention is colored as typed, so `alice: hi` has to land where Alice's
-  // own lines do. At 32 colors that falls out of the arithmetic; at any other
-  // length it needs the ASCII fold. Unfolded, Alice is 478 % 19 = 3.
+  // A mention is colored as typed, so `alice: hi` must match Alice's own lines.
+  // At 32 colors the arithmetic gives that; other lengths need the ASCII fold.
+  // Unfolded, Alice is 478 % 19 = 3.
   it('sum is ASCII case-insensitive at any palette length', () => {
     const nineteen = Array.from({ length: 19 }, (_, i) => `slot-${i}`);
     const at19 = (nick: string) =>
@@ -605,9 +563,8 @@ describe('nickColor — hash', () => {
     expect(asLounge('bob_', '_|')).toBe('color-20');
   });
 
-  // Slots worked outside this codebase from weechat's djb2_32 over the
-  // trimmed, lowercased nick, modulo 19. A change to the hash or to the
-  // trim/lowercase order moves these.
+  // Slots from weechat's djb2_32 over the trimmed, lowercased nick, modulo 19.
+  // A change to the hash or to the trim/lowercase order moves these.
   it('djb2-32 is the default and its slots are pinned', () => {
     const nineteen = Array.from({ length: 19 }, (_, i) => `slot-${i}`);
     const at = (nick: string, hash?: 'djb2-32') =>

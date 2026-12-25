@@ -26,7 +26,7 @@ function setHidden(value: boolean) {
   document.dispatchEvent(new Event('visibilitychange'));
 }
 
-// A pointer that really moved: each call lands somewhere new on the screen.
+// Each default call lands somewhere new, so it counts as a real move.
 let pointerX = 0;
 function movePointer(to = (pointerX += 5)) {
   window.dispatchEvent(new MouseEvent('pointermove', { screenX: to, screenY: 100 }));
@@ -48,7 +48,7 @@ describe('useAttention', () => {
     resetAttentionForTests();
     changes = [];
     startAttention();
-    // The pointer is somewhere already, so the next move has a "before".
+    // Seeds a position: the first pointermove ever seen does not count.
     movePointer(0);
     pointerX = 0;
     onAttentionChange((a) => changes.push(a));
@@ -92,8 +92,8 @@ describe('useAttention', () => {
     },
   );
 
-  // A new line scrolls the list to the tail and slides rows under a parked
-  // pointer. The browser reports both; neither is anyone being here.
+  // A new line scrolls the list and slides rows under a parked pointer; the
+  // browser reports both.
   it('stays unattended through a scroll and a pointermove that went nowhere', () => {
     vi.advanceTimersByTime(10 * MIN);
     const el = document.createElement('div');
@@ -127,7 +127,7 @@ describe('useAttention', () => {
   it('is unattended at once when the page is hidden, and back when it shows', () => {
     setHidden(true);
     expect(isAttended()).toBe(false);
-    // Hidden for longer than the limit: coming back is itself the input.
+    // Hidden past the limit: coming back is itself the input.
     vi.advanceTimersByTime(30 * MIN);
     setHidden(false);
     expect(isAttended()).toBe(true);

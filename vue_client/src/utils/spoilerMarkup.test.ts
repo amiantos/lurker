@@ -5,13 +5,8 @@ import { describe, it, expect } from 'vitest';
 import { applySpoilerMarkup } from '../../../shared/spoilerMarkup.js';
 import { splitTextByTokens } from './nickColor.js';
 
-// The bytes applySpoilerMarkup emits are pinned beside it, in
-// shared/spoilerMarkup.test.ts.
-// That pins the bytes we emit. This pins the thing that actually
-// matters: that our own renderer reads them back as a spoiler. The two halves
-// live in different files and were free to drift — a pair the parser didn't
-// recognise would ship as visible plaintext, which for a spoiler is the whole
-// failure.
+// shared/spoilerMarkup.test.ts pins the emitted bytes; this pins that the
+// renderer reads them back as a spoiler.
 describe('applySpoilerMarkup → splitTextByTokens round trip', () => {
   const parse = (text: string) => splitTextByTokens(text, null, null, null);
 
@@ -21,9 +16,8 @@ describe('applySpoilerMarkup → splitTextByTokens round trip', () => {
     ]);
   });
 
-  // The delimiter is two digits and so is the colour code, so a spoiler opening
-  // on a digit is where a greedy parse would go wrong: `\x0314,14` + `42` must
-  // read as grey-on-grey plus the text "42", not as colour 14,1442.
+  // The colour code is two digits: `\x0314,14` + `42` must read as grey-on-grey
+  // plus the text "42", not as colour 14,1442.
   it('does not swallow leading digits of the hidden text', () => {
     expect(parse(applySpoilerMarkup('the answer is ||42||'))).toEqual([
       { text: 'the answer is ' },
@@ -35,13 +29,8 @@ describe('applySpoilerMarkup → splitTextByTokens round trip', () => {
     expect(parse('\x0301,01secret\x03')).toEqual([{ text: 'secret', spoiler: true, fg: 1 }]);
   });
 
-  // ⚠⚠ The close is the dangerous end, and it ate typed text. A bare \x03 followed by a digit is
-  // a colour CODE, so the digit went with it: `||spoiler||5 stars` reached the channel as
-  // " stars" in colour 5 with the "5" deleted, and `the code is ||1234||5678` lost "56" and
-  // rendered the rest in colour 56.
-  //
-  // Asserted as a round trip rather than on the bytes: what matters is that every character
-  // typed after the spoiler survives, and that the spoiler's background doesn't bleed onto it.
+  // A bare \x03 followed by a digit is a colour code, so a one-byte close turns
+  // `||spoiler||5 stars` into " stars" in colour 5.
   it.each([
     ['||spoiler||5 stars', 'spoiler', '5 stars'],
     ['the code is ||1234||5678', '1234', '5678'],
@@ -53,7 +42,6 @@ describe('applySpoilerMarkup → splitTextByTokens round trip', () => {
 
     const tail = segs.slice(index + 1);
     expect(tail.map((s) => s.text).join('')).toBe(after);
-    // …and it must not still be sitting on the spoiler's box, nor be a spoiler itself.
     for (const seg of tail) {
       expect(seg.bg).not.toBe(14);
       expect(seg.spoiler).toBeFalsy();
@@ -67,10 +55,8 @@ describe('applySpoilerMarkup → splitTextByTokens round trip', () => {
     expect(applySpoilerMarkup('||a||,b').endsWith('\x03,b')).toBe(true);
   });
 
-  // The half that makes the close above safe. 99 is mIRC's "default" and paints nothing, so a
-  // 99,99 run is not hidden text — treating it as a spoiler turned readable text into a grey box
-  // nobody could usefully reveal, and would turn the tail of every digit-followed spoiler into
-  // one.
+  // 99 is mIRC's "default" and paints nothing, so a 99,99 run is not hidden text.
+  // As a spoiler it would also hide the tail of every digit-followed spoiler.
   it('does not treat an unrenderable matched pair as a spoiler', () => {
     expect(parse('\x0399,99tail text')).toEqual([{ text: 'tail text', fg: 99, bg: 99 }]);
   });

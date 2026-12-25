@@ -21,11 +21,8 @@ describe('previewableEventTexts — only what can render', () => {
   });
 
   it('drops every event type that has no attachment renderer', () => {
-    // ⚠ These all carry a `text`, which is exactly why mapping over it was wrong: part and quit
-    // publish their REASON there, and topic publishes the topic. Joining a channel whose topic
-    // is a URL, or scrolling past `Quit: HexChat https://hexchat.github.io`, made the server
-    // perform a real outbound fetch for a row that can never show an attachment — burning the
-    // per-account resolve budget and the client's cache ceiling on unrenderable content.
+    // These all carry a `text` (part and quit their reason, topic the topic), so a URL there
+    // would cost a server fetch for a row that cannot show an attachment.
     const noise = ['quit', 'part', 'join', 'topic', 'notice', 'motd', 'nick', 'kick'].map((type) =>
       event({ type }),
     );
@@ -50,7 +47,7 @@ describe('previewableEventTexts — ignoring is a veto on the FETCH', () => {
         channels: null,
         pattern: null,
         patternKind: 'substr',
-        // `levels: []` compiles to a rule that hides nothing — a bare `/ignore mask` carries ALL.
+        // `levels: []` compiles to a rule that hides nothing; a bare `/ignore mask` carries `ALL`.
         levels: ['ALL'],
         isExcept: false,
         expiresAt: null,
@@ -59,10 +56,7 @@ describe('previewableEventTexts — ignoring is a veto on the FETCH', () => {
   }
 
   it('does not ask about a link from an ignored sender', () => {
-    // ⚠⚠ Ignores are client-side and render-time — the server ships the event intact and
-    // MessageList drops it while building rows. Priming runs BEFORE all of that, so a user who
-    // has `/ignore spammer` was still causing their own server to fetch every link that spammer
-    // posted, for rows they had explicitly chosen never to see.
+    // Ignores apply client-side at render time, after priming, so priming has to check them itself.
     ignore('spammer!*@*');
     const events = [event({ nick: 'spammer', userhost: 'spammer@bad.host' }), event({})];
     expect(previewableEventTexts(events, 1, '#chan')).toEqual([`see ${LINK}`]);
@@ -74,8 +68,7 @@ describe('previewableEventTexts — ignoring is a veto on the FETCH', () => {
   });
 
   it('uses the FRAME network and target when the event carries none', () => {
-    // A backlog frame names its network and target once, at the top; only live events repeat
-    // them. Without the fallback the ignore check was skipped for every history page.
+    // A backlog frame names its network and target once, at the top; only live events repeat them.
     ignore('spammer!*@*');
     const fromBacklog = {
       type: 'message',
@@ -84,7 +77,7 @@ describe('previewableEventTexts — ignoring is a veto on the FETCH', () => {
       text: 'x',
     };
     expect(previewableEventTexts([fromBacklog], 1, '#chan')).toEqual([]);
-    // ...and with no network to evaluate against, it can only let it through.
+    // With no network to evaluate the ignore against, the event passes.
     expect(previewableEventTexts([fromBacklog], null, null)).toEqual(['x']);
   });
 });

@@ -2,8 +2,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// A message of ours the network's send queue is holding (#1326) shows as our
-// own row at the foot of its buffer, dimmed, until the server has it.
+// A message held in the network's send queue shows as a pending row (#1326).
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
@@ -88,7 +87,7 @@ describe('MessageList — a held message of ours', () => {
     const { networks, w } = enter();
     await w.vm.$nextTick();
     expect(w.findAll('.line.pending')).toHaveLength(0);
-    // Whatever case the target was typed in; one for another buffer is not here.
+    // The target matches case-insensitively.
     networks.applySendPending(held('a', '#CHAN', 'held one'));
     networks.applySendPending(held('b', '#other', 'elsewhere'));
     await w.vm.$nextTick();

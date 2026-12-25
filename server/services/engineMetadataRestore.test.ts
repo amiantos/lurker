@@ -3,10 +3,9 @@
 
 // Metadata after an engine re-attach (#607). The held socket kept its
 // subscriptions, so the SUB the replayed 001 draws adds nothing and ergo
-// answers it with no 774 — the new process would hold nothing until someone
-// changed something. The restore asks for everything outright.
+// answers it with no 774. The restore asks for everything with SYNC.
 
-// MUST be first: redirects DATABASE_PATH before anything opens the db.
+// Must be first: redirects DATABASE_PATH before anything opens the db.
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createUser } from '../db/users.js';
@@ -65,8 +64,7 @@ describe('engine re-attach', () => {
         'first session holds it',
       );
       // A saved profile (#1189) the server lacks: a fresh registration would
-      // set it, a re-attach must not — the socket kept what it was told. It
-      // LISTs, to know what the socket holds.
+      // SET it, a re-attach only LISTs to learn what the socket holds.
       saveNetworkMetadata(userId, network.id, 'display-name', 'Not Re-sent');
       conn.detach();
       await until(() => conn.state === 'disconnected', 5000, 'detached');
@@ -83,8 +81,6 @@ describe('engine re-attach', () => {
           'the restore asked for the channel',
         );
         expect(since()).toContain('METADATA * SYNC');
-        // And the new process holds what the first one did — though the
-        // socket's SUB drew no 774 this time.
         await until(
           () => conn2.userMetadataRecord('keptpeer')?.['display-name'] === 'Kept Peer',
           5000,
@@ -94,7 +90,7 @@ describe('engine re-attach', () => {
         await until(() => since().includes('METADATA * LIST'), 5000, 'listed');
         await new Promise((r) => setTimeout(r, 200));
         expect(since().filter((l) => / SET\b/.test(l))).toEqual([]);
-        // A profile save after it (the editor's PUT) sets what differs.
+        // A profile save after the re-attach sets what differs.
         saveNetworkMetadata(userId, network.id, 'pronouns', 'they/them');
         conn2.reconcileOwnMetadata();
         await until(() => since().some((l) => l.includes('SET pronouns')), 5000, 'saved later');

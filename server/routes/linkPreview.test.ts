@@ -30,17 +30,13 @@ let createUser: typeof import('../db/users.js').createUser;
 const SAVED_SECRET = process.env.SESSION_SECRET;
 
 beforeAll(async () => {
-  // The decoder stub answers `refused` unless a test says otherwise — the shape the old
-  // in-cell SSRF guard produced, and a verdict the cell caches as `unavailable`. The guard
-  // itself is pinned in the lurker-previews repo now; what these tests hold onto is the
-  // cell's half: nothing in THIS process ever dials an origin, and a refusal is a cached
-  // answer rather than a per-scroll refetch.
+  // The stub refuses every URL; the SSRF guard itself is tested in lurker-previews. These
+  // tests cover the cell's half: this process never dials an origin, and a refusal is
+  // cached as `unavailable`.
   stub = await startStubDecoder();
   stub.onResolve = () => ({ status: 'refused', reason: 'refused by test stub' });
   process.env.SESSION_SECRET = 'link-preview-route-test-secret';
-  // Previews are ON here because startStubDecoder set LURKER_PREVIEWS_URL — which IS the
-  // feature gate now. Every test is about behaviour WHEN enabled; the one 'off' test below
-  // clears that URL.
+  // startStubDecoder set LURKER_PREVIEWS_URL, which is the feature gate.
   ({ createUser } = await import('../db/users.js'));
   ({ putPreview, OK_TTL_MS, urlHash } = await import('../db/linkPreviews.js'));
   db = (await import('../db/index.js')).default;
@@ -59,7 +55,6 @@ afterAll(async () => {
   ctx.cleanup();
 });
 
-/** Seed the cache so a test can exercise the happy path without any network. */
 function seed(url: string, over: Partial<Parameters<typeof putPreview>[0]> = {}) {
   putPreview({
     url,
@@ -80,7 +75,6 @@ function seed(url: string, over: Partial<Parameters<typeof putPreview>[0]> = {})
   });
 }
 
-/** When the cached row for `url` was fetched, or null if there isn't one. */
 function firstFetchedAt(url: string): string | null {
   const row = db
     .prepare('SELECT fetched_at FROM link_previews WHERE url_hash = ?')
@@ -108,12 +102,8 @@ describe('POST /api/link-preview/resolve', () => {
   });
 
   it('rejects a body that is not JSON at all, without a 500', async () => {
-    // ⚠⚠ Regression guard, and one no `.send({...})` test can reach — supertest always sets a
-    // JSON content type. Express 5's body-parser leaves `req.body` UNDEFINED for anything else
-    // (it returns early rather than substituting `{}`), so dereferencing it threw a TypeError
-    // into the error middleware: a 500 for exactly the malformed requests the next line's 400
-    // was written to answer, which made that branch dead code. Every other route in this repo
-    // guards it — `req.body || {}` or `(req.body as X | undefined)?.field`.
+    // supertest sets a JSON content type on `.send({...})`. Express 5 leaves `req.body`
+    // undefined for any other type, and dereferencing it answered 500.
     for (const [type, payload] of [
       ['text/plain', 'hello'],
       ['application/x-www-form-urlencoded', 'urls=x'],
@@ -124,7 +114,6 @@ describe('POST /api/link-preview/resolve', () => {
         .send(payload);
       expect(`${type} → ${res.status}`).toBe(`${type} → 400`);
     }
-    // ...and with no Content-Type at all.
     const bare = await agent.post('/api/link-preview/resolve');
     expect(bare.status).toBe(400);
   });
@@ -145,8 +134,7 @@ describe('POST /api/link-preview/resolve', () => {
     expect(preview.siteName).toBe('Example');
     expect(preview.thumbWidth).toBe(1200);
 
-    // The client is handed OUR url, never the origin's — that's the whole
-    // privacy property, so assert it rather than trusting it.
+    // The client gets the proxy URL, never the origin's.
     expect(preview.thumb).toMatch(/^\/api\/link-preview\/media\//);
     expect(JSON.stringify(preview)).not.toContain('cdn.example.com');
   });
@@ -206,11 +194,8 @@ describe('POST /api/link-preview/resolve', () => {
   });
 
   it('refuses an internal address that is genuinely reachable, without dialling it', async () => {
-    // A test that only asserts "unavailable" would pass for the wrong reason —
-    // an unreachable URL is also unavailable. So stand up a real server on
-    // loopback, PROVE it answers, then prove Lurker refuses to touch it. The
-    // request counter is the actual assertion: not "the fetch failed" but "no
-    // fetch happened".
+    // An unreachable URL is also `unavailable`, so the origin is real and probed first.
+    // The hit counter shows no fetch happened, not that one failed.
     let hits = 0;
     const origin = http.createServer((_req, res) => {
       hits++;
@@ -222,8 +207,6 @@ describe('POST /api/link-preview/resolve', () => {
     const target = `http://127.0.0.1:${port}/admin`;
 
     try {
-      // Validate the probe: the origin really is serving the thing we're about
-      // to prove we can't reach.
       const probe = await new Promise<string>((resolve, reject) => {
         http
           .get(target, (r) => {
@@ -253,7 +236,7 @@ describe('POST /api/link-preview/resolve', () => {
         expect(`${preview.url} → ${preview.status}`).toBe(`${preview.url} → unavailable`);
         expect(JSON.stringify(preview)).not.toContain('INTERNAL SECRET');
       }
-      // Still 1 — the probe's own request, and nothing from Lurker.
+      // The probe's own request only.
       expect(hits).toBe(1);
     } finally {
       await new Promise<void>((resolve) => origin.close(() => resolve()));
@@ -261,10 +244,8 @@ describe('POST /api/link-preview/resolve', () => {
   });
 
   it('refuses a HOSTNAME that resolves internally', async () => {
-    // Distinct code path from the test above. `127.0.0.1` is caught by the URL
-    // parse because it's literally an address; `localhost` parses fine and is
-    // only caught when the pinned lookup sees what it resolves to. That's the
-    // path DNS rebinding would attack, so it needs its own proof.
+    // `localhost` parses as a hostname and is only caught at lookup, the path DNS
+    // rebinding attacks.
     let hits = 0;
     const origin = http.createServer((_req, res) => {
       hits++;
@@ -300,15 +281,9 @@ describe('POST /api/link-preview/resolve', () => {
   });
 
   it('resolves a FULL batch rather than starving it', async () => {
-    // ⚠⚠ Regression guard. The concurrency pool was 6 while a request may carry 20, and
-    // `resolvePreview` runs synchronously up to its first await — so `Promise.all` over a batch
-    // started all 20 before any finished, and calls 7-20 were refused a slot and answered
-    // `unavailable` without ever dialling. On a link-heavy history page that meant 6 previews
-    // rendered and 14 links stayed bare for the whole session.
-    //
-    // Blocked addresses make this offline and deterministic: each resolves to `unavailable`
-    // either way, so what's actually asserted is that all 20 got a real ANSWER — i.e. a cache
-    // row was written for each, which the starvation path never did.
+    // A request may carry 20 URLs. When the concurrency pool was 6, the overflow was refused
+    // a slot and answered `unavailable` without writing a cache row. Blocked addresses keep
+    // this offline and answer `unavailable` either way, so the per-URL row is the assertion.
     const urls = Array.from({ length: 20 }, (_, i) => `http://10.20.30.${i + 1}/x`);
     const res = await agent.post('/api/link-preview/resolve').send({ urls }).expect(200);
     expect(res.body.previews.length).toBe(20);
@@ -334,13 +309,8 @@ describe('POST /api/link-preview/resolve', () => {
 
 describe('one resolve serves every user on the cell', () => {
   it('does not refetch for a second user', async () => {
-    // The guarantee: ten people in a channel scrolling past one link is ONE outbound
-    // fetch, not ten. The cache is keyed by URL with no user_id anywhere in it, so this
-    // holds across accounts by construction — but it's the kind of property that breaks
-    // quietly, so it gets a test.
-    //
-    // A blocked address makes "fetching" deterministic and offline: it resolves to
-    // `unavailable`, which is cached exactly like a success.
+    // The cache is keyed by URL with no user_id. A blocked address resolves offline to
+    // `unavailable`, which is cached like a success.
     const url = 'http://10.1.2.3/shared-link';
     const bob = createUser('bob-cache');
     const bobAgent = await createAuthedAgent(app, bob.id);
@@ -356,7 +326,6 @@ describe('one resolve serves every user on the cell', () => {
       .post('/api/link-preview/resolve')
       .send({ urls: [url] })
       .expect(200);
-    // Same row, untouched — the second user read the first user's answer.
     expect(firstFetchedAt(url)).toBe(first);
     expect(rowCount(url)).toBe(1);
   });
@@ -375,11 +344,8 @@ describe('one resolve serves every user on the cell', () => {
 
 describe('the URL a descriptor is keyed by', () => {
   it('echoes the URL as asked, so a client lookup matches', async () => {
-    // ⚠ Regression guard for a two-headed bug. Descriptors used to echo the URL the fetch
-    // ENDED at, so for anything that redirects (http→https, www canonicalisation, a
-    // renamed article) the client's lookup by the string it sent missed and the preview
-    // never rendered — while the cache row, written under that same unreachable key, was
-    // never read either, so every resolve went back out to the origin.
+    // Echoing the URL the fetch ended at made the client lookup miss on any redirect,
+    // and wrote the cache row under a key that was never read.
     const asked = 'http://10.4.4.4/redirects-somewhere';
     const res = await agent
       .post('/api/link-preview/resolve')
@@ -409,11 +375,8 @@ describe('GET /api/link-preview/media/:token', () => {
   });
 
   it('folds the decoder’s re-vet refusal into the 404 an <img> can hold', async () => {
-    // Belt and braces still exists — a token WE signed gets re-vetted, because the DNS
-    // answer may have moved since it was minted — but the re-vet lives in the DECODER now
-    // (its /fetch runs the pinned lookup from scratch; pinned in lurker-previews' own
-    // tests). What this end owes the client is the translation: the decoder's 403 is a
-    // permanent fact about the URL, and 404 is how an <img> is told one.
+    // The decoder re-vets a signed token, since DNS may have moved since minting. Its 403
+    // is permanent, and 404 is how an <img> is told so.
     stub.onFetch = (_url, res) => {
       res.writeHead(403, { 'content-type': 'text/plain' }).end('refused');
     };
@@ -431,15 +394,13 @@ describe('GET /api/link-preview/media/:token', () => {
   });
 
   it('goes dark entirely when no decoder is configured', async () => {
-    // Off IS "no LURKER_PREVIEWS_URL" now — the presence of a decoder is the whole gate.
     const saved = process.env.LURKER_PREVIEWS_URL;
     delete process.env.LURKER_PREVIEWS_URL;
     try {
       const token = mintProxyToken('https://cdn.example.com/a.png');
       expect((await agent.get(`/api/link-preview/media/${token}`)).status).toBe(404);
-      // Both endpoints, not just the interesting one. In a running server neither is mounted
-      // when the flag is off; asserting the inner gate on both is what keeps them from
-      // drifting apart if the mounting ever moves.
+      // A running server mounts neither route when off; the inner gate is asserted on both
+      // so they cannot drift apart.
       expect(
         (await agent.post('/api/link-preview/resolve').send({ urls: ['https://e.test/a'] })).status,
       ).toBe(404);

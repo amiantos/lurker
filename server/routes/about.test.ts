@@ -1,9 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// GET /api/about — what Settings → About says about the IRC engine. Everything
-// but "there is none" is read off the live link, so these run against a real
-// engine on an ephemeral port rather than a stubbed link.
+// Everything but "no engine" is read off the live link, so these run against a
+// real engine on an ephemeral port, not a stubbed link.
 
 import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
 import type { Express } from 'express';
@@ -26,8 +25,8 @@ let agent: LurkerTestAgent;
 let EngineLink: typeof import('../services/engineLink.js').EngineLink;
 let EngineServer: typeof import('../engine/server.js').EngineServer;
 
-// Undone after each test, last first: the link stops before the env it read is
-// put back, and before the engine it was talking to goes away.
+// Undone last first: the link stops before its env is restored and before its
+// engine shuts down.
 const undo: Array<() => unknown> = [];
 
 beforeAll(async () => {
@@ -58,8 +57,6 @@ async function startEngine(version: string) {
   return { engine, port };
 }
 
-// Switch this process into engine mode against `port` and start the link, as
-// server.ts does at boot.
 async function linkTo(port: number, secret = SECRET) {
   undo.push(
     setEnvAll({
@@ -99,8 +96,8 @@ describe('GET /api/about', () => {
     expect(await about()).toEqual({ engine: { connected: true, version: '1.2.3' } });
   });
 
-  // The version outlives the link — it is what the last hello said — so
-  // `connected` has to come from the link's state, not from having a version.
+  // The version outlives the link, so `connected` must come from the link's
+  // state, not from having a version.
   it('reports the engine not connected once the link drops', async () => {
     const { engine, port } = await startEngine('1.2.3');
     const link = await linkTo(port);
@@ -110,8 +107,7 @@ describe('GET /api/about', () => {
     expect(await about()).toEqual({ engine: { connected: false, version: '1.2.3' } });
   });
 
-  // A refusal turns engine mode off for the run and the app dials IRC itself,
-  // so no engine is in use, whatever LURKER_ENGINE_URL says.
+  // A refusal turns engine mode off for the run, whatever LURKER_ENGINE_URL says.
   it('reports no engine when the engine refused this app', async () => {
     const { port } = await startEngine('1.2.3');
     const link = await linkTo(port, 'the-wrong-secret');

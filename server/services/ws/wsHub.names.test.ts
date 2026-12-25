@@ -1,10 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The connect snapshot carries no channel's member list; the list arrives as a
-// `names` frame the first time a socket hydrates the buffer (lurker#1292, from
-// lurker-ios#257). A live connection against the fake ircd, a real WS hub, and
-// real sockets — the memo is per socket, so two of them are the test.
+// The connect snapshot carries no member list; it arrives as a `names` frame
+// the first time a socket hydrates the buffer (lurker#1292). The memo is per
+// socket, hence real sockets, two of them.
 import '../../test-utils/isolateDb.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import http from 'http';
@@ -48,8 +47,7 @@ beforeAll(async () => {
     nick: 'namesuser',
     autoconnect: false,
   })!.id;
-  // The hub first, as in the process: its listeners mint the buffer rows the
-  // joins below produce, and a `before` page reads through the registry.
+  // The hub attaches before the joins: its listeners mint the joins' buffer rows.
   server = http.createServer();
   attachWsHub(server, 'names-test-secret');
   server.listen(0);
@@ -67,7 +65,6 @@ beforeAll(async () => {
     5000,
     'names heard',
   );
-  // Company, so the list is more than ourselves.
   ircd.sendRaw('namesuser', ':alice!~a@peer.fake JOIN #Big');
   ircd.sendRaw('namesuser', ':bob!~b@peer.fake JOIN #Big');
   await until(() => conn.channelState('#Big')?.members.size === 3, 5000, 'alice and bob in');
@@ -137,7 +134,6 @@ async function connect(since?: number): Promise<Client> {
   return client;
 }
 
-/** Everything after the connect burst: frames the socket asked for. */
 function afterBurst(client: Client): Frame[] {
   const end = client.frames.findIndex((f) => f.kind === 'backlog-complete');
   return client.frames.slice(end + 1);
@@ -155,7 +151,6 @@ describe('the connect snapshot has no member lists', () => {
       for (const ch of channels) {
         expect(ch.members).toEqual([]);
         expect(ch.membersPending).toBe(true);
-        // The rest of the channel's state still rides the snapshot.
         expect(ch).toHaveProperty('topic');
         expect(ch).toHaveProperty('modes');
       }
@@ -184,11 +179,10 @@ describe('the list arrives with the first hydration', () => {
       expect(typeof names.time).toBe('string');
       const nicks = (names.members as Array<{ nick: string }>).map((m) => m.nick).sort();
       expect(nicks).toEqual(['alice', 'bob', 'namesuser']);
-      // Casing is the server's, like every other frame about this channel.
+      // Casing is the server's.
       expect(names.target).toBe('#Big');
       expect(client.frames.indexOf(names)).toBeLessThan(client.frames.indexOf(reply));
 
-      // The next page — any mode — sends no second list.
       const before = afterBurst(client).filter(isNames('#big')).length;
       // A `before` page always names its anchor, as both clients send it.
       const oldest = (reply.events as Array<{ id: number }>)[0]?.id ?? 1;
@@ -245,8 +239,8 @@ describe('the list arrives with the first hydration', () => {
     const client = await connect();
     try {
       client.send({ type: 'open-buffer', networkId, target: '#small' });
-      // The burst shipped #small as a shell `backlog` already; the reply is the
-      // `buffer-opened` ack, and the backlog right before it.
+      // The burst already shipped #small as a shell `backlog`; the reply is a
+      // second backlog, then the `buffer-opened` ack.
       const opened = await client.waitFor(
         (f) => f.kind === 'buffer-opened' && String(f.target).toLowerCase() === '#small',
         'buffer-opened',
@@ -260,7 +254,7 @@ describe('the list arrives with the first hydration', () => {
       expect(names).toBeDefined();
       expect(after.indexOf(names)).toBeLessThan(after.indexOf(backlog));
       expect(after.indexOf(backlog)).toBeLessThan(after.indexOf(opened));
-      // And the memo covers both doors: a history page after the open sends none.
+      // The memo is shared by open-buffer and history.
       client.send({ type: 'history', mode: 'latest', networkId, target: '#small', limit: 50 });
       await client.waitFor(
         (f) => f.kind === 'history' && String(f.target).toLowerCase() === '#small',
@@ -300,8 +294,8 @@ describe('the list arrives with the first hydration', () => {
   });
 
   it("a resume connect sends the list ahead of each live channel's gap frame", async () => {
-    // A cursor from before any row: the gap is the whole buffer, so each live
-    // channel gets a real slice, not a shell. The client holding these buffers
+    // A cursor before any row makes the gap the whole buffer, so each live
+    // channel gets a real slice, not a shell. A client holding these buffers
     // never asks for history, so the list has to ride the slice.
     const client = await connect(1);
     try {
@@ -319,7 +313,7 @@ describe('the list arrives with the first hydration', () => {
         expect(names).toBeLessThan(backlog);
       }
       expect(burst.filter((f) => f.kind === 'irc' && f.type === 'names').length).toBe(2);
-      // And the memo counts it: opening the buffer now sends no second list.
+      // The resume list counts toward the memo.
       client.send({ type: 'history', mode: 'latest', networkId, target: '#big', limit: 50 });
       await client.waitFor(
         (f) => f.kind === 'history' && String(f.target).toLowerCase() === '#big',
@@ -338,7 +332,6 @@ describe('the list arrives with the first hydration', () => {
       const first = await client.waitFor(isNames('#big'), 'names on request');
       expect((first.members as unknown[]).length).toBe(3);
       expect(first.target).toBe('#Big');
-      // Asked outright, it is answered again — the verb is not the memo.
       client.send({ type: 'names', networkId, target: '#big' });
       await until(
         () => afterBurst(client).filter(isNames('#big')).length === 2,
@@ -347,8 +340,6 @@ describe('the list arrives with the first hydration', () => {
       );
       // A malformed ask is refused, not dropped: a client that memoizes its ask
       // must learn it went nowhere.
-      // (A foreign or malformed networkId is refused at the hub's boundary, as
-      // every verb's is: `unknown network`.)
       client.send({ type: 'names', networkId: 'three', target: '#big' });
       await client.waitFor((f) => f.kind === 'error' && f.text === 'unknown network', 'bad id');
       client.send({ type: 'names', networkId, target: 7 });
@@ -356,7 +347,7 @@ describe('the list arrives with the first hydration', () => {
         (f) => f.kind === 'error' && String(f.text).includes('target'),
         'bad target',
       );
-      // Nothing for a channel we are not in, or a DM; the socket stays quiet.
+      // An unjoined channel and a DM get no answer; the history reply bounds the wait.
       client.send({ type: 'names', networkId, target: '#elsewhere' });
       client.send({ type: 'names', networkId, target: 'alice' });
       client.send({ type: 'history', mode: 'latest', networkId, target: 'alice', limit: 1 });

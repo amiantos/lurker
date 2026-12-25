@@ -7,13 +7,9 @@ import os from 'os';
 import path from 'path';
 import Database from 'better-sqlite3';
 
-// Integration test for the schemaVersion-22 split (#1080): the one 'dcc' grant
-// became 'dcc.chat' and 'dcc.receive'. An account granted DCC before the split
-// could do both, so it keeps both; a revoked one keeps neither.
-//
 // The fixture is the real schema with old rows put back and schema_version
-// wound back to 21 (see inviteRevivalMigration.test.ts for why a hand-written
-// old DB doesn't work).
+// wound back to 21; a hand-written old DB does not work (see
+// inviteRevivalMigration.test.ts).
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lurker-test-dccsplit-'));
 const dbPath = path.join(tmpDir, 'test.db');
@@ -22,11 +18,9 @@ process.env.DATABASE_PATH = dbPath;
 let db: typeof import('./index.js').default;
 
 beforeAll(async () => {
-  // Phase 1 — real, fully-migrated schema.
   const fresh = (await import('./index.js')).default;
   fresh.close();
 
-  // Phase 2 — an account granted DCC, one granted then revoked, one never.
   const raw = new Database(dbPath);
   raw.exec(`
     INSERT INTO users (id, username) VALUES (1, 'granted'), (2, 'revoked'), (3, 'never');
@@ -37,7 +31,6 @@ beforeAll(async () => {
   `);
   raw.close();
 
-  // Phase 3 — boot again; this is the run under test.
   vi.resetModules();
   ({ default: db } = await import('./index.js'));
 });

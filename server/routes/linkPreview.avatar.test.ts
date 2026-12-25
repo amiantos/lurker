@@ -1,10 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Metadata avatars through the decoder (lurker#1190): the cell asks for the image resized,
-// keeps it in the byte cache under its own key, and serves it with the media headers. A
-// decoder too old to have /avatar answers 404, and the cell relays the origin's bytes as it
-// did before, so updating the cell first breaks nothing.
+// Metadata avatars through the decoder (lurker#1190). A decoder too old to have /avatar
+// answers 404, and the cell relays the origin's bytes instead.
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import http from 'node:http';
@@ -63,7 +61,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  // A relay's store from the test before still settling would land in this one's count.
+  // A store still settling from the previous test would land in this one's count.
   await whenStoresSettle();
   stub.avatarAsks.length = 0;
   stub.fetchAsks.length = 0;
@@ -159,7 +157,7 @@ describe('GET /api/link-preview/avatar/:token', () => {
     const huge = Buffer.concat([webp.subarray(0, 16), Buffer.alloc(1024 * 1024)]);
     stub.onAvatar = answer(200, huge, { 'content-type': 'image/webp' });
     expect((await agent.get(avatarClientUrl(`${base}/huge.png`)!)).status).toBe(404);
-    // Small, but a full-size canvas: what a skewed or compromised decoder could send.
+    // Small in bytes but a full-size canvas, as a skewed or compromised decoder could send.
     const wide = await sharp({
       create: { width: 2048, height: 2048, channels: 3, background: '#000' },
     })

@@ -20,7 +20,7 @@ describe('parseFishCommand', () => {
     });
     expect(parseFishCommand('setkey', '', '#here').ok).toBe(false);
     expect(parseFishCommand('setkey', 'a b c', '#here').ok).toBe(false);
-    // In the server buffer there is no "this buffer" to key.
+    // The server buffer has no "this buffer" to key.
     expect(parseFishCommand('setkey', 'secret', null).ok).toBe(false);
     expect(parseFishCommand('setkey', '#chan secret', null)).toMatchObject({ target: '#chan' });
   });
@@ -40,7 +40,7 @@ describe('withoutFishKey', () => {
     expect(withoutFishKey('/setkey secret')).toBe('/setkey ');
     expect(withoutFishKey('/SETKEY #chan cbc:secret ')).toBe('/SETKEY #chan ');
     expect(withoutFishKey('/setkey')).toBe('/setkey');
-    // A key with spaces is refused, and still was typed: none of it is kept.
+    // A key with spaces is refused, but it was still typed: none of it is kept.
     expect(withoutFishKey('/setkey #chan my secret key')).toBe('/setkey ');
     // Half typed, as a draft is.
     expect(withoutFishKey('/setkey #chan hunt')).toBe('/setkey #chan ');

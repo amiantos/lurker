@@ -30,8 +30,6 @@ describe('chunkCountForSay', () => {
   });
 
   it('returns 2 for input one byte over the limit (word-greedy)', () => {
-    // 350 'a's plus a space and a single character at the end forces a
-    // second chunk via the word boundary.
     const text = `${'a'.repeat(MESSAGE_MAX_BYTES - 5)} extra`;
     expect(chunkCountForSay(text)).toBe(2);
   });
@@ -52,30 +50,25 @@ describe('chunkCountForSay', () => {
   });
 
   it('respects byte length for multi-byte UTF-8', () => {
-    // 100 fire emojis = 400 bytes > 350, must split.
+    // 100 emoji are 400 bytes.
     expect(chunkCountForSay('🔥'.repeat(100))).toBeGreaterThanOrEqual(2);
   });
 
   it('handles a single oversize word by slicing it', () => {
-    // 1000 chars with no whitespace — single token wider than budget.
     const count = chunkCountForSay('a'.repeat(1000));
-    // 1000 / 350 = 2.86, so at least 3 chunks.
     expect(count).toBeGreaterThanOrEqual(3);
   });
 });
 
 describe('chunkCountForAction', () => {
   it('uses the tighter ACTION budget', () => {
-    // A line that fits in PRIVMSG (350) but not in ACTION (341) → 1 chunk
-    // for say, 2 for action.
+    // Fits PRIVMSG (350) but not ACTION (341).
     const text = 'a'.repeat(345);
     expect(chunkCountForSay(text)).toBe(1);
     expect(chunkCountForAction(text)).toBe(2);
   });
 
   it('does not split on newlines (matches irc-framework)', () => {
-    // irc-framework's client.action doesn't pre-split on newlines, so
-    // neither do we.
     expect(chunkCountForAction('one\ntwo')).toBe(1);
   });
 
@@ -106,8 +99,8 @@ describe('splitGateFor', () => {
     expect(gate(50, false)).toBe('upload');
   });
 
-  // The #578 regression: `flood || !allowSplit` short-circuited, so the modal
-  // opened at 3+ no matter what the user had set.
+  // #578: `flood || !allowSplit` short-circuited, so the modal opened at 3+
+  // whatever the setting.
   it('sends at every size when splitting is allowed', () => {
     expect(gate(2, true)).toBe('send');
     expect(gate(3, true)).toBe('send');
@@ -119,9 +112,8 @@ describe('splitGateFor', () => {
     expect(gate(50, false, true)).toBe('send');
   });
 
-  // #1119: two lines the user typed (a Quote above a reply) are two messages on
-  // purpose. The toast is for a split they can't see — a wrap tear, or a third
-  // line, which is a flood either way.
+  // #1119: two typed lines (a Quote above a reply) are two messages on purpose.
+  // The confirm is for a split the user cannot see.
   it('sends two typed lines without confirming, and nothing else', () => {
     const typed = (count: number, typedLines: number) =>
       splitGateFor({ count, allowSplit: false, confirmed: false, typedLines });
@@ -164,16 +156,13 @@ describe('multilineMessageCount', () => {
   });
 
   it('counts the batches when the body exceeds the line budget', () => {
-    // 25 single-line entries, max-lines 24 → 2 batches (24 + 1).
     const lines = Array.from({ length: 25 }, (_, i) => `l${i}`).join('\n');
     expect(multilineMessageCount(lines, { maxBytes: 4096, maxLines: 24 })).toBe(2);
-    // 49 entries → 3 batches.
     const more = Array.from({ length: 49 }, (_, i) => `l${i}`).join('\n');
     expect(multilineMessageCount(more, { maxBytes: 4096, maxLines: 24 })).toBe(3);
   });
 
   it('counts the batches when the body exceeds the byte budget', () => {
-    // Two 300-byte lines, max-bytes 400 → 2 batches (600 > 400, one line each).
     expect(
       multilineMessageCount(`${'a'.repeat(300)}\n${'b'.repeat(300)}`, {
         maxBytes: 400,
@@ -183,11 +172,10 @@ describe('multilineMessageCount', () => {
   });
 
   it('counts utf-8 bytes, not characters, for the byte budget', () => {
-    // 100 × 4-byte emoji per line = 400 bytes each, 800 total. If it counted
-    // characters (200) it would never split — bytes are what bind.
+    // 800 bytes, 200 characters: counting characters would never split.
     const body = `${'🔥'.repeat(100)}\n${'🔥'.repeat(100)}`;
-    expect(multilineMessageCount(body, { maxBytes: 500, maxLines: 24 })).toBe(2); // 800 > 500
-    expect(multilineMessageCount(body, { maxBytes: 900, maxLines: 24 })).toBe(1); // 800 ≤ 900
+    expect(multilineMessageCount(body, { maxBytes: 500, maxLines: 24 })).toBe(2);
+    expect(multilineMessageCount(body, { maxBytes: 900, maxLines: 24 })).toBe(1);
   });
 
   it('is 0 when max-bytes is below one wire line (matches the server gate)', () => {
@@ -196,27 +184,23 @@ describe('multilineMessageCount', () => {
   });
 
   it('ignores a trailing newline (matches splitMultiline edge-trim)', () => {
-    // 'hello\n' trims to one line → not a multiline send.
     expect(multilineMessageCount('hello\n', limits)).toBe(0);
-    expect(multilineMessageCount('\na\nb\n', limits)).toBe(1); // edges trimmed, a/b survive
+    expect(multilineMessageCount('\na\nb\n', limits)).toBe(1);
   });
 
   it('counts an oversized single line as the batches it spans', () => {
-    // 'a'*900 is a single word → word-greedy gives 3 wire lines (350+350+200);
-    // with max-lines 2 it can't fit one batch, so it spans 2. The leading short
-    // line opens a batch first → 3 total.
+    // The 900-byte word is 3 wire lines, so 2 batches at max-lines 2; the short
+    // line before it opens a batch of its own.
     const body = `x\n${'a'.repeat(900)}`;
     expect(multilineMessageCount(body, { maxBytes: 4096, maxLines: 2 })).toBe(3);
   });
 });
 
-// The server splits by the network's real line budget (#1043) and tells us the
-// bytes of our user@host; the estimate measures by the same formula.
+// The estimate uses the server's formula for the network's real line budget (#1043).
 describe('multilineMessageCount for one long line', () => {
   const limits = { maxBytes: 4096, maxLines: 24 };
-  // The line as someone types it, no newline — the server sends it as one batch
-  // of concat continuations, so the chip says MULTILINE and the split gate
-  // (count > 1) stays quiet.
+  // No newline: the server sends it as one batch of concat continuations, so the
+  // split gate (count > 1) stays quiet.
   const LOREM =
     'Lorem ipsum dolor sit amet consectetur adipiscing elit. Quisque faucibus ex sapien vitae pellentesque sem placerat. In id cursus mi pretium tellus duis convallis. Tempus leo eu aenean sed diam urna tempor. Pulvinar vivamus fringilla lacus nec metus bibendum egestas. Iaculis massa nisl malesuada lacinia integer nunc posuere. Ut hendrerit semper vel class aptent taciti sociosqu. Ad litora torquent per conubia nostra inceptos himenaeos. Lorem ipsum dolor sit amet consectetur adipiscing elit. Quisque faucibus ex sapien vitae pellentesque sem placerat. In id cursus mi pretium tellus duis convallis. Tempus leo eu aenean sed diam urna tempor. Pulvinar vivamus fringilla lacus nec metus bibendum egestas. Iaculis massa nisl malesuada lacinia integer nunc posuere. Ut hendrerit semper vel class aptent taciti sociosqu. Ad litora torquent per conubia nostra inceptos himenaeos.';
 
@@ -231,7 +215,7 @@ describe('multilineMessageCount for one long line', () => {
   });
 
   it('spans batches when the one line outgrows a whole batch', () => {
-    // 1000 bytes of words → 3 wire lines; max-lines 2 → 2 batches.
+    // 1000 bytes of words are 3 wire lines.
     expect(multilineMessageCount('word '.repeat(200), { maxBytes: 4096, maxLines: 2 })).toBe(2);
   });
 });

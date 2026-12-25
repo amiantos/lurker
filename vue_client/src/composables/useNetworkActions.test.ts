@@ -3,8 +3,7 @@
 
 // @vitest-environment happy-dom
 
-// The Disconnect/Reconnect item the network menu and the mobile server kebab
-// share (#1136): it acts on the state it was labelled from.
+// The Disconnect/Reconnect item is shared by the network menu and the mobile server kebab (#1136).
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { setActivePinia, createPinia } from 'pinia';
@@ -101,8 +100,7 @@ describe('useNetworkActions refused toggle', () => {
   });
 });
 
-// The phone's server kebab (#1528) is the network menu less its channel
-// actions, which that layout has as buttons.
+// The phone's server kebab (#1528): the network menu less its channel actions.
 describe('useNetworkActions serverBufferItems', () => {
   beforeEach(() => setActivePinia(createPinia()));
 
@@ -133,7 +131,7 @@ describe('useNetworkActions serverBufferItems', () => {
       useNetworkActions()
         .serverBufferItems(1)
         .find((i) => i.label === 'Edit Network')!;
-    // Before the networks have loaded the menu still opens; this row waits.
+    // The menu can open before the networks have loaded; this row waits.
     expect(edit().disabled).toBe(true);
 
     networks.networks = [{ id: 1, name: 'libera' }] as never;

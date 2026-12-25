@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The pending-reply segment (#993): what the next line sent will answer.
+// The pending-reply segment (#993).
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
@@ -49,7 +49,7 @@ describe('StatusBar — pending reply', () => {
     expect(w.find('.seg.reply').text()).toContain('alice');
   });
 
-  // #997: a reply to your own line names nobody.
+  // #997
   it('says “yourself” for a reply to your own line', () => {
     useRepliesStore().start(KEY, {
       messageId: 7,

@@ -4,8 +4,7 @@
 // @vitest-environment happy-dom
 
 // The relay checkbox flips itself before the change is confirmed or saved, and
-// Vue can't put it back because the bound value never moved. A cancelled or
-// failed change must leave it showing the truth.
+// Vue can't put it back because the bound value never moved.
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
@@ -47,8 +46,7 @@ async function mountPane(initial: AdminPushConfig): Promise<VueWrapper> {
   store.refreshRelayStatus = refreshStatus as unknown as typeof store.refreshRelayStatus;
   setRelay = vi.fn<(enabled: boolean) => Promise<number>>().mockResolvedValue(0);
   store.setPushRelayEnabled = setRelay as unknown as typeof store.setPushRelayEnabled;
-  // The pane also loads the push log and the connected clients (#1272); neither
-  // is this file's subject, and neither may reach for a server.
+  // The pane also loads the push log and the connected clients (#1272); stubbed so neither reaches a server.
   store.fetchPushLog = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
   store.fetchPresence = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
   const wrapper = mount(NotificationsPane);
@@ -133,7 +131,7 @@ describe('NotificationsPane', () => {
   it.each([
     [{ state: 'active', comped: true, paidThrough: null }, 'Comped'],
     [
-      // The plan's example: the UTC calendar date, whatever the browser's zone.
+      // The UTC calendar date, whatever the browser's zone.
       { state: 'active', comped: false, paidThrough: '2027-10-06T00:00:00Z' },
       'Active — paid through 2027-10-06',
     ],
@@ -168,7 +166,7 @@ describe('NotificationsPane', () => {
     stubConfirm(true);
     const w = await mountPane(config());
     const store = useAdminStore();
-    // The store keeps the refusal's answer (see admin.test.ts) and rethrows the 409.
+    // The store keeps the refusal's answer and rethrows the 409.
     setRelay.mockImplementationOnce(async () => {
       store.relayStatus = { state: 'inactive', registered: false };
       throw Object.assign(new Error('Conflict'), { status: 409 });

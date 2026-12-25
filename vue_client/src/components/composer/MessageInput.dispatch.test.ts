@@ -3,9 +3,7 @@
 
 // @vitest-environment happy-dom
 
-// The dispatcher's edges, through the real composer (#533): it reads its verbs
-// from the command table now, so a word the table doesn't know still has to go
-// to the server as typed, and a known one in any case still has to run.
+// Dispatcher edges through the real composer (#533): verbs come from the command table.
 
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';

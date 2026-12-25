@@ -1,12 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The release version lives in two hand-edited manifests: the server's
-// APP_VERSION (User-Agent, CTCP VERSION, the engine log) comes from the root
-// package.json, the client's build stamp (Settings → About) from
-// vue_client/package.json via vite.config.ts. Nothing else keeps them equal,
-// so a half-done bump — one file edited, the other forgotten — passed CI.
-// This is the one line that doesn't.
+// Nothing else keeps the root and vue_client package.json versions equal; a
+// half-done bump would otherwise pass CI.
 
 import { describe, it, expect } from 'vitest';
 import fs from 'fs';

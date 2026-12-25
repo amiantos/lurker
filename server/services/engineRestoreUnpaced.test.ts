@@ -1,13 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The re-attach's channel walk is paced by the server's replies alone. Charging
-// its NAMES/TOPIC/MODE to the connection's flood clock as well (#1149) made each
-// step wait 6 s on top of the reply it was already waiting for, while holding
-// its turn at the process-wide cap (#842): a 42-connection cell took 221 s to
-// see its topics and member lists again after a restart. So this file runs with
-// flood pacing ON, which the suite otherwise turns off, and asks the whole walk
-// to be done in the time one paced step would take.
+// The re-attach's channel walk is paced by the server's replies alone, not the
+// flood clock (#1149, #842). Runs with flood pacing on, which the suite
+// otherwise turns off.
 
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -31,9 +27,8 @@ let wire: WireLine[];
 beforeAll(async () => {
   harness = await startEngineHarness({
     secret: SECRET,
-    // Paced like production (the suite default is 0 = free). The away-sync
-    // WHO stays on, as in production: it sits in the same lane ahead of the
-    // next channel's step, so a charged one would hold the walk too.
+    // The away-sync WHO stays on: it sits in the same lane ahead of the next
+    // channel's step, so a charged one would hold the walk too.
     env: { LURKER_SEND_PACING: '1' },
   });
   wire = harness.wire;
@@ -68,12 +63,10 @@ describe('the re-attach walk against the flood clock', () => {
     harness.tap(conn2, 'unpaced');
     await harness.until(() => conn2.state === 'connected', 5000, 'reattached');
     const steps = () => wire.filter((w) => w.dir === '>' && STEP_LINE.test(w.line));
-    // Eighteen lines plus six WHOs. Waiting on the clock, the nineteen past
-    // the five-line burst budget would need 38 s, and the six WHOs alone 12 s;
-    // paced by the replies alone they take a few round trips. The bounds are
-    // loose for a loaded suite and still well under either charged figure.
-    // The last channel's WHO is drawn by its 366, which lands after its MODE
-    // went: wait for the WHOs too, not only the walk's own lines.
+    // Charged to the flood clock, the lines past the five-line burst would
+    // need 38 s and the six WHOs alone 12 s; the 8 s bounds sit under both.
+    // The last channel's WHO is drawn by its 366, which lands after its MODE,
+    // so the wait covers the WHOs too.
     const whos = () => wire.filter((w) => w.dir === '>' && /^WHO #u\d\b/.test(w.line));
     await harness.until(
       () => steps().length === CHANNELS.length * 3 && whos().length === CHANNELS.length,

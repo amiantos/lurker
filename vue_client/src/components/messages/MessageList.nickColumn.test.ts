@@ -2,10 +2,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The traditional layout's nick column (#1405): as wide as the widest nick
-// drawn, and grow-only while a buffer is open. happy-dom lays nothing out, so
-// the widths of a row's time and nick cells are stubbed; what is under test
-// is what the list does with them.
+// The traditional layout's nick column (#1405). happy-dom lays nothing out, so
+// the widths of a row's time and nick cells are stubbed.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
@@ -24,8 +22,8 @@ vi.mock('../../composables/useSocket.js', () => ({
 
 let wrapper: VueWrapper | null = null;
 let nextId = 1;
-// What the stubbed layout reports. (The list is a multi-root component, so
-// its scroller is found by class, not taken as the wrapper's element.)
+// What the stubbed layout reports. The list is multi-root, so its scroller is
+// found by class, not taken as the wrapper's element.
 let tracks = '';
 let fontSize = '14px';
 
@@ -59,9 +57,8 @@ const timeFloor = (w: VueWrapper) =>
 const floor = (w: VueWrapper) =>
   (w.find('.message-list').element as HTMLElement).style.getPropertyValue('--nick-col-floor');
 
-// The other half of the floor: the list's grid has to read the property the
-// script writes, and nothing else may hold the column open. No layout here to
-// measure it with, so the stylesheet's own words.
+// happy-dom has no layout, so the stylesheet text is asserted: the grid must
+// read the property the script writes, and nothing else may hold the column open.
 describe('MessageList — the nick column in the stylesheet', () => {
   const css = messageListSource.split('<style scoped>')[1].replace(/\s+/g, ' ');
 
@@ -83,7 +80,6 @@ describe('MessageList — the nick column in the stylesheet', () => {
     expect(css).toContain(
       '.message-list.nick-max:not(.compact) .line > .prefix[data-clipped] > .prefix-text { max-width: calc(var(--nick-col-max) - 1ch); }',
     );
-    // The mark is a character of the line, hidden until a cell is cut.
     expect(css).toContain('.prefix-more { display: none; }');
     expect(css).toMatch(
       /\.message-list\.nick-max:not\(\.compact\) \.line > \.prefix\[data-clipped\] > \.prefix-more \{ display: block; width: 1ch;/,
@@ -105,8 +101,7 @@ describe('MessageList — the nick column', () => {
         get: (target, prop) => (prop === 'fontSize' ? fontSize : Reflect.get(target, prop)),
       });
     });
-    // A row's cells as the stubbed layout draws them: `tracks` is the time
-    // cell's width, then the nick cell's.
+    // `tracks` is the time cell's width, then the nick cell's.
     vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
       this: Element,
     ) {
@@ -139,7 +134,7 @@ describe('MessageList — the nick column', () => {
     await w.vm.$nextTick();
     expect(floor(w)).toBe('140px');
 
-    // The wide nick's row is gone; the column stays.
+    // The wide nick's row is dropped.
     tracks = '60px 80px 400px';
     b.messages = [...b.messages.slice(0, 1), line('carol')] as never;
     await w.vm.$nextTick();
@@ -164,8 +159,8 @@ describe('MessageList — the nick column', () => {
     await w.vm.$nextTick();
     expect(floor(w)).toBe('80px');
 
-    // Text zoom, a late font: the rows are wider and nothing said so. The
-    // next look, whatever it is for, finds them.
+    // Text zoom or a late font: rows widen with no event. The next measure,
+    // whatever triggers it, finds them.
     tracks = '60px 95px';
     b.messages = [...b.messages] as never;
     await w.vm.$nextTick();
@@ -180,7 +175,6 @@ describe('MessageList — the nick column', () => {
     const el = w.find('.message-list').element as HTMLElement;
     Object.defineProperty(el, 'scrollHeight', { get: () => 900, configurable: true });
 
-    // A display name lands: the cell's text changes, and the lines rewrap.
     tracks = '60px 140px';
     (w.find('.prefix-text').element as HTMLElement).textContent = 'Robert the Long';
     await vi.waitFor(() => expect(floor(w)).toBe('140px'));
@@ -188,7 +182,6 @@ describe('MessageList — the nick column', () => {
   });
 
   it('raises nothing while the list has no widths', async () => {
-    // A list that is not laid out has no widths.
     tracks = '0px 0px';
     const b = open('#chan', 9, [line('bob')]);
     const w = (wrapper = mount(MessageList, { attachTo: document.body }));
@@ -215,8 +208,8 @@ describe('MessageList — the nick column', () => {
     expect(floor(w)).toBe('50px');
   });
 
-  // A reader scrolled up: the row at the top of their view is `anchor`, and
-  // `top` is where the stubbed layout says it sits, asked at each read.
+  // A scrolled-up reader: `anchor` is the row at the top of the view, and `top`
+  // is its stubbed offset, asked at each read.
   async function scrolledUpAt(w: VueWrapper, anchorId: number, top: () => number) {
     const scroller = w.find('.message-list');
     const el = scroller.element as HTMLElement;
@@ -267,9 +260,9 @@ describe('MessageList — the nick column', () => {
   });
 
   describe('with a maximum set', () => {
-    // The stubbed layout, 10px a character and a maximum of 6: a nick's box
-    // is as wide as the nick up to the maximum, and one character less once
-    // it is cut, the `+` beside it taking that character.
+    // Stubbed at 10px a character with a maximum of 6: a nick's box is as wide
+    // as the nick up to the maximum, and one character less once cut, the `+`
+    // taking that character.
     function stubWidths(w: VueWrapper) {
       for (const text of w.findAll('.line > .prefix > .prefix-text')) {
         const el = text.element as HTMLElement;
@@ -303,8 +296,7 @@ describe('MessageList — the nick column', () => {
       await w.vm.$nextTick();
       expect(marked(w, 1)).toBe(false);
       expect(marked(w, 2)).toBe(true);
-      // Every cell carries the mark's character; the stylesheet shows it on
-      // the cut ones.
+      // Every cell carries the `+`; the stylesheet shows it on the cut ones.
       expect(w.find('[data-msg-id="2"] > .prefix > .prefix-more').text()).toBe('+');
     });
 
@@ -319,7 +311,6 @@ describe('MessageList — the nick column', () => {
       await w.vm.$nextTick();
       expect(marked(w, long.id)).toBe(true);
 
-      // Six characters now: exactly the maximum, so nothing is cut.
       (w.find(`[data-msg-id="${long.id}"] .prefix-text`).element as HTMLElement).textContent =
         'sixchr';
       b.messages = [...b.messages, line('carol')] as never;

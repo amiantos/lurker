@@ -2,11 +2,10 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // A quit the user asked for, through the engine (#1510): the lines are
-// Lurker's own, written before the QUIT goes, so they are there whatever the
-// engine relays of the network's goodbye. (ownQuit.test.ts covers a direct
-// socket.)
+// Lurker's own, written before the QUIT goes, whatever the engine relays of
+// the network's goodbye.
 
-// MUST be first: redirects DATABASE_PATH before anything opens the db.
+// Must be first: redirects DATABASE_PATH before anything opens the db.
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import db from '../db/index.js';

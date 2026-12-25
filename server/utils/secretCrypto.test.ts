@@ -3,8 +3,7 @@
 
 import { describe, it, expect } from 'vitest';
 
-// A deterministic 32-byte key (base64). The registry is built lazily on first
-// use, so setting this before any test runs is enough.
+// The key registry is built lazily on first use, so setting the key before any test runs is enough.
 const GOOD_KEY = Buffer.alloc(32, 7).toString('base64');
 process.env.LURKER_SECRET_KEY = GOOD_KEY;
 
@@ -46,14 +45,12 @@ describe('secretCrypto (key configured)', () => {
   });
 
   it('does not misclassify plaintext that merely starts with "lk1."', () => {
-    // Only the full lk1.<8-hex-keyid>.<base64url> shape counts as ciphertext; a
-    // plaintext secret that just starts with "lk1." is left alone — otherwise
-    // encryptSecret would skip wrapping it and decryptSecret would throw on read.
-    expect(isEncrypted('lk1.connect to nickserv')).toBe(false); // space → wrong shape
+    // Only the full lk1.<8-hex-keyid>.<base64url> shape counts as ciphertext.
+    // Otherwise encryptSecret would skip wrapping such plaintext and decryptSecret would throw on it.
+    expect(isEncrypted('lk1.connect to nickserv')).toBe(false); // space
     expect(isEncrypted('lk1.zzzzzzzz.payload')).toBe(false); // keyid not hex
     expect(isEncrypted('lk1.deadbeef')).toBe(false); // no payload segment
-    expect(decryptSecret('lk1.not-an-envelope')).toBe('lk1.not-an-envelope'); // passthrough, no throw
-    // Such a value still gets wrapped on encrypt (round-trips), not skipped.
+    expect(decryptSecret('lk1.not-an-envelope')).toBe('lk1.not-an-envelope');
     const plain = 'lk1.my actual password';
     const wrapped = encryptSecret(plain)!;
     expect(isEncrypted(wrapped)).toBe(true);
@@ -72,7 +69,7 @@ describe('secretCrypto (key configured)', () => {
   it('throws when the ciphertext has been tampered with', () => {
     const [prefix, keyid, payloadB64] = encryptSecret('tamper-me')!.split('.');
     const bytes = Buffer.from(payloadB64, 'base64url');
-    bytes[bytes.length - 1] ^= 0xff; // flip the last ciphertext byte
+    bytes[bytes.length - 1] ^= 0xff;
     const tampered = `${prefix}.${keyid}.${bytes.toString('base64url')}`;
     expect(() => decryptSecret(tampered)).toThrow(/failed to decrypt/);
   });

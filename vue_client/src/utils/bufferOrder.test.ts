@@ -12,7 +12,6 @@ import {
   categoryIdOfGroup,
 } from './bufferOrder.js';
 
-// Lightweight duck-typed fakes matching the store interfaces bufferOrder reads.
 function makeBuffers(byNetwork: Record<string, string[]>, unread: Record<string, number> = {}) {
   return {
     forNetwork: (id: string | number) =>
@@ -24,8 +23,7 @@ function makePins(byNetwork: Record<string, string[]>) {
   return { forNetwork: (id: string | number) => byNetwork[String(id)] ?? null };
 }
 
-// The activeKey of a network's server pseudo-buffer: `${id}::` + `:server:${id}`,
-// i.e. a triple colon (network id, `::` separator, `:server:<id>` target).
+// Triple colon: the `::` separator, then the `:server:<id>` target.
 const srvKey = (id: number) => `${id}:::server:${id}`;
 
 describe('flattenBufferOrder', () => {
@@ -49,7 +47,6 @@ describe('flattenBufferOrder', () => {
       srvKey(2),
       '2::#chan2',
     ]);
-    // Every real entry nav-groups by its own network id.
     expect(order.every((e) => e.groupId === e.networkId)).toBe(true);
   });
 
@@ -57,7 +54,7 @@ describe('flattenBufferOrder', () => {
     const order = flattenBufferOrder({
       networks: [{ id: 1 }],
       buffers: makeBuffers({ '1': ['#real'] }),
-      pins: makePins({ '1': ['#ghost', '#real'] }), // #ghost has no buffer
+      pins: makePins({ '1': ['#ghost', '#real'] }),
     });
     expect(order.map((e) => e.target)).toEqual([':server:1', '#real']);
   });
@@ -77,8 +74,7 @@ describe('flattenBufferOrder', () => {
       { networkId: 1, target: 'bob', key: '1::bob', groupId: FRIENDS_GROUP_ID },
       { networkId: 1, target: '#fav', key: '1::#fav', groupId: FAVORITES_GROUP_ID },
     ]);
-    // Favorited buffers are excluded from their real network so they aren't
-    // walked twice.
+    // Favorited buffers leave their real network, so they aren't walked twice.
     expect(order.filter((e) => e.groupId === 1).map((e) => e.target)).toEqual([
       ':server:1',
       '#chan',
@@ -88,7 +84,7 @@ describe('flattenBufferOrder', () => {
   it("excludeKeys are buffer keys, in the buffer's own spelling", () => {
     const order = flattenBufferOrder({
       networks: [{ id: 1 }],
-      buffers: makeBuffers({ '1': ['Bob'] }), // server-cased nick
+      buffers: makeBuffers({ '1': ['Bob'] }),
       pins: makePins({}),
       favorites: {
         friends: [{ networkId: 1, target: 'Bob' }],
@@ -96,7 +92,6 @@ describe('flattenBufferOrder', () => {
         excludeKeys: new Set(['1::Bob']),
       },
     });
-    // Only the friends-section Bob remains; the real-network one is excluded.
     expect(order.filter((e) => e.groupId === 1).map((e) => e.target)).toEqual([':server:1']);
   });
 
@@ -156,9 +151,7 @@ describe('flattenBufferOrder', () => {
   });
 });
 
-// #724: the sidebar sorted channels before DMs using a bare `#` test, so an `&`/`+`/`!` channel
-// filed among the DMs — and its sort key kept the sigil, so it sorted under punctuation instead
-// of by name.
+// #724: a bare `#` test files an `&`/`+`/`!` channel among the DMs and sorts it on its sigil.
 describe('non-# channels sort as channels', () => {
   it('puts &, + and ! channels in the channel block, before DMs', () => {
     const order = flattenBufferOrder({
@@ -168,13 +161,11 @@ describe('non-# channels sort as channels', () => {
     });
     expect(order.map((e) => e.key)).toEqual([
       srvKey(1),
-      // Channels, alphabetical by name with the sigil stripped:
-      // ABCDEsafe, local, nomodes, zeta
+      // By name with the sigil stripped: ABCDEsafe, local, nomodes, zeta.
       '1::!ABCDEsafe',
       '1::&local',
       '1::+nomodes',
       '1::#zeta',
-      // …then the DMs.
       '1::amy',
       '1::bob',
     ]);
@@ -186,8 +177,7 @@ describe('non-# channels sort as channels', () => {
       buffers: makeBuffers({ '1': ['#apple', '&banana', '#cherry'] }),
       pins: makePins({}),
     });
-    // Sigil-blind alphabetical: apple, banana, cherry. With the old `/^#+/` strip, `&banana`
-    // sorted on the literal `&` and led the list.
+    // A `#`-only strip sorts `&banana` on the literal `&`, ahead of `#apple`.
     expect(order.map((e) => e.key)).toEqual([srvKey(1), '1::#apple', '1::&banana', '1::#cherry']);
   });
 });
@@ -207,8 +197,6 @@ describe('flattenUnreadOrder', () => {
 });
 
 describe('bufferSortKey — DCC chats', () => {
-  // A `=nick` chat belongs beside a DM with the same person, not piled at the
-  // top of the DM block under '='.
   it('sorts a DCC chat under its peer nick', () => {
     expect(bufferSortKey('=Bob')).toBe('bob');
     expect(bufferSortKey('=alice')).toBe(bufferSortKey('alice'));

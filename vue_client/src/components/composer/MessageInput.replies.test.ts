@@ -3,10 +3,7 @@
 
 // @vitest-environment happy-dom
 
-// The composer's side of IRCv3 replies (#993), through the real component: a
-// pending reply rides the next chat line out as `replyTo` and is used up by it,
-// a /me can be the reply, a send that never left gives it back, and Escape
-// drops it along with the `nick: ` its Reply put in the draft.
+// The composer's side of IRCv3 replies (#993), through the real component.
 
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
@@ -78,11 +75,10 @@ const sent = () =>
   vi
     .mocked(socketSendWithAck)
     .mock.calls.map((c) => c[0] as Record<string, unknown>)
-    // A draft's saves ride the same path; these are the lines sent.
+    // Draft saves go out through socketSendWithAck too.
     .filter((f) => !String(f.type).startsWith('draft-'));
 
-// What a line's Reply action does (MessageList's onReply): start the pending
-// reply, then have the composer address them.
+// What a line's Reply action does (MessageList's onReply).
 async function reply(el: HTMLTextAreaElement) {
   useRepliesStore().start(KEY, REPLY);
   addressNick(REPLY.nick);
@@ -111,7 +107,6 @@ describe('composing a reply', () => {
     ]);
     expect(useRepliesStore().forKey(KEY)).toBeNull();
 
-    // The line after it is an ordinary line.
     await type(el, 'and another thing');
     await press(el, 'Enter');
     expect(sent()[1]).not.toHaveProperty('replyTo');
@@ -192,8 +187,7 @@ describe('composing a reply', () => {
     expect(el.value).toBe('it is noon');
   });
 
-  // An address the user typed is theirs: the Reply found it there and added
-  // nothing, so cancelling has nothing to take back.
+  // Reply added no address, so Escape has none to take back.
   it('leaves an address the user typed themselves', async () => {
     seed();
     const el = await composer();
@@ -224,8 +218,7 @@ describe('composing a reply', () => {
     expect(el.value).toBe('alicia should know');
   });
 
-  // #997: a reply to your own line puts nobody's nick in the draft, so
-  // cancelling it has nothing to take back either.
+  // A reply to your own line adds no nick to the draft, so Escape takes none back (#997).
   it('replies to your own line with the draft as it was', async () => {
     seed();
     const el = await composer();
@@ -266,10 +259,6 @@ describe('composing a reply', () => {
   });
 });
 
-// An up-arrow history entry keeps the reply it was sent as: recalled, it's a
-// reply again — fixing a typo in one and resending it still answers the line.
-// A plain line recalled over a pending reply is a plain line; walking back down
-// to the draft gives the draft its own reply back.
 describe('recalling a reply from history', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
@@ -281,8 +270,7 @@ describe('recalling a reply from history', () => {
     mounted = [];
   });
 
-  // History walks on the frame after the key, once the browser's own caret move
-  // has had its turn (MessageInput's arrow handling).
+  // History walks on the frame after the key, once the browser's caret move has had its turn.
   async function arrow(el: HTMLTextAreaElement, key: 'ArrowUp' | 'ArrowDown') {
     el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
     await new Promise((r) => setTimeout(r, 40));
@@ -312,12 +300,11 @@ describe('recalling a reply from history', () => {
     expect([el.value, pending()]).toEqual(['plain', null]);
     await arrow(el, 'ArrowUp');
     expect([el.value, pending()]).toEqual(['alice: noon', 42]);
-    // Recalled with its address flag: Escape takes back the `alice: ` again.
+    // With the flag, Escape takes back the `alice: ` again.
     expect(useRepliesStore().forKey(KEY)?.addressed).toBe(true);
     await arrow(el, 'ArrowDown');
     expect([el.value, pending()]).toEqual(['plain', null]);
 
-    // Sent from a recall, it's the reply again.
     await arrow(el, 'ArrowUp');
     await press(el, 'Enter');
     expect(sent().at(-1)).toMatchObject({ text: 'alice: noon', replyTo: 42 });

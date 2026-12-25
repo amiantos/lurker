@@ -3,8 +3,7 @@
 
 // @vitest-environment happy-dom
 
-// /away and /back through the real composer (#994): they name the network
-// they're typed on, and carry -all/-one as `all` for the server to scope.
+// /away and /back through the real composer (#994).
 
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';

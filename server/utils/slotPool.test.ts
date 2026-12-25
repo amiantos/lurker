@@ -29,16 +29,14 @@ describe('SlotPool', () => {
     pool.release();
     await waiting;
     expect(got).toBe(true);
-    // Still one slot out — it moved from the releaser to the waiter, it wasn't returned.
+    // The slot moved from the releaser to the waiter without being returned.
     expect(pool.inFlight).toBe(1);
     expect(pool.queued).toBe(0);
   });
 
   it('hands a freed slot to the WAITER, not to whoever asks next', async () => {
-    // ⚠⚠ Regression guard. A released slot used to go back into the pool for anyone to grab,
-    // with the woken waiter re-checking the count on a later turn of the loop — so a fresh
-    // arrival could take it synchronously and the waiter would spin until its deadline, having
-    // already cleared it. Under a steady arrival rate that waiter starves indefinitely.
+    // If a released slot returns to the pool and the woken waiter re-checks on a later turn,
+    // a fresh arrival takes it synchronously and the waiter starves under steady arrivals.
     const pool = new SlotPool({ size: 1, maxQueued: 10, waitMs: 1000 });
     await pool.acquire();
 
@@ -47,7 +45,7 @@ describe('SlotPool', () => {
     await tick();
 
     pool.release();
-    // A latecomer asking in the very same tick as the release must NOT get in first.
+    // Asks in the same tick as the release.
     const latecomer = pool.acquire().then((ok) => order.push(`latecomer:${ok}`));
 
     await waiter;
@@ -65,7 +63,6 @@ describe('SlotPool', () => {
     await tick();
     expect(pool.queued).toBe(2);
 
-    // The third would-be waiter is turned away rather than growing the queue.
     expect(await pool.acquire()).toBe(false);
 
     pool.release();
@@ -80,8 +77,7 @@ describe('SlotPool', () => {
 
     expect(await pool.acquire()).toBe(false);
     expect(pool.queued).toBe(0);
-    // The one real holder still holds exactly one slot: giving up must not have counted as
-    // taking one, or the pool would shrink by a slot for every timeout it ever serves.
+    // Giving up must not count as taking a slot, or every timeout shrinks the pool by one.
     expect(pool.inFlight).toBe(1);
 
     pool.release();
@@ -94,8 +90,7 @@ describe('SlotPool', () => {
     await pool.acquire();
     expect(await pool.acquire()).toBe(false);
 
-    // The release finds no live waiter, so the slot goes back to the pool rather than being
-    // handed to a promise nobody is awaiting any more.
+    // No live waiter, so the slot returns to the pool.
     pool.release();
     expect(pool.inFlight).toBe(0);
   });

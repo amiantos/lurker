@@ -1,15 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// A DM peer's services account (#646): the connection tells clients which
-// account each tracked peer is logged in to, from every source that says —
-// extended-join, account-notify, a WHOX reply, the account tag on their own
-// line, a WHOIS — as `peerAccounts` in the snapshot and a `peer-account` frame
-// on a change. The client's member lists can't answer this: they load per
-// channel, on demand (#1292), and a peer we share no channel with is in none.
-
-// MUST be first — redirect DATABASE_PATH before the static imports below open
-// the real data/lurker.db.
+// Must be first: redirects DATABASE_PATH before the imports below open the real database.
 import '../test-utils/isolateDb.js';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { IrcConnection } from './irc/ircConnection.js';
@@ -40,7 +32,6 @@ function harness() {
   conn.publishEphemeral = ephemeral as unknown as IrcConnection['publishEphemeral'];
   conn.client.user.nick = 'alice';
   conn.state = 'connected';
-  /** Every `peer-account` frame so far, as [nick, account]. */
   const told = () =>
     ephemeral.mock.calls
       .map((c) => c[0])
@@ -117,7 +108,7 @@ describe('a DM peer’s account (#646)', () => {
     conn.trackDmPeer('bob');
     conn.client.emit('whois', { nick: 'bob', account: 'bobacct' });
     expect(told()).toEqual([['bob', 'bobacct']]);
-    // Many networks answer no WHOIS with a 330: its absence is not a logout.
+    // Many networks never send a 330 in a WHOIS reply: its absence is not a logout.
     conn.client.emit('whois', { nick: 'bob' });
     conn.client.emit('whois', { nick: 'stranger', account: 'x' });
     expect(told()).toEqual([['bob', 'bobacct']]);
@@ -244,7 +235,7 @@ describe('a DM peer’s account (#646)', () => {
   });
 
   it('follows account-notify for a peer we share no channel with', () => {
-    // extended-monitor sends ACCOUNT for a MONITORed nick in no channel of ours.
+    // extended-monitor sends ACCOUNT for a MONITORed nick that shares no channel.
     const { conn, told } = harness();
     conn.trackDmPeer('bob');
     conn.client.emit('account', { nick: 'bob', account: 'bobacct' });
@@ -282,7 +273,7 @@ describe('a DM peer’s account (#646)', () => {
   });
 
   it('is forgotten when the engine dials a new socket, and told afresh after', () => {
-    // The socket died while our link to the engine was down: no 'socket close'.
+    // The socket died while the engine link was down: no 'socket close'.
     const { conn, told, join } = harness();
     conn.trackDmPeer('bob');
     conn.client.emit('whois', { nick: 'bob', account: 'bobacct' });
