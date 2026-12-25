@@ -116,8 +116,6 @@ import { useAuthStore } from '../../stores/auth.js';
 import { useConfigStore } from '../../stores/config.js';
 import { formatRelative } from '../../utils/timestamp.js';
 
-// The auth store's Passkey interface covers the core fields; the server also
-// returns `backedUp` and `lastUsedAt` which the template displays.
 interface PasskeyRow {
   id: string;
   label: string | null;
@@ -130,10 +128,8 @@ const auth = useAuthStore();
 const config = useConfigStore();
 const router = useRouter();
 
-// In node mode the cell only knows a synthetic `acct-N` username; the real
-// account email lives on the control plane, so we fetch it (see the config
-// watcher below) and prefer it. `identityReady` holds the line until we know
-// what to show, so `acct-N` never flashes before the email resolves.
+// A hosted cell only knows a synthetic `acct-N` username; the real email lives
+// on the control plane. `identityReady` keeps `acct-N` from flashing first.
 const accountEmail = ref<string | null>(null);
 const identityReady = ref(false);
 const identity = computed(() => accountEmail.value || auth.user?.username || '');
@@ -149,8 +145,7 @@ const currentPasswordInput = ref('');
 const newPasswordInput = ref('');
 
 const canRemovePasskey = computed(() => {
-  // Server blocks removing the last sign-in method. So removing a passkey is
-  // safe when there's another passkey, OR when a password exists.
+  // The server blocks removing the last sign-in method.
   if (passkeys.value.length > 1) return true;
   return hasPassword.value;
 });
@@ -159,11 +154,8 @@ const removePasskeyTitle = computed(() => {
   return 'set a password first — this is your only sign-in method';
 });
 
-// config.edition is fetched asynchronously and defaults to standalone, so the
-// edition can still be unknown when this pane mounts. Defer setup until config
-// resolves (config.checked), then branch once: a hosted (node) cell pulls the
-// real account email from the control plane (the cell only knows the synthetic
-// acct-N username), while standalone loads its passkey/password management.
+// config.edition loads asynchronously and defaults to standalone, so branching
+// before config.checked would treat a hosted cell as standalone.
 let initialized = false;
 watch(
   () => config.checked,
@@ -279,13 +271,9 @@ async function onRemovePassword() {
 async function signOut() {
   await auth.logout();
   if (config.isNode) {
-    // On a hosted cell, sign-in lives at the control plane, not in this SPA.
-    // The in-memory router can't reach it — only a full-page navigation re-hits
-    // the reverse proxy, which now sees no cp_session and serves the hosted
-    // sign-in page. A router.replace would just swap SPA views while leaving the
-    // already-loaded app on screen, so the user never appears to sign out.
-    // Use replace(), not assign(): sign-out should leave no history entry that
-    // Back/bfcache could use to flash the signed-in app back onto the screen.
+    // Hosted sign-in lives at the control plane; only a full-page navigation
+    // re-hits the reverse proxy, which serves it once cp_session is gone.
+    // replace() leaves no history entry for Back/bfcache to restore the app.
     window.location.replace('/');
   } else {
     router.replace('/login');

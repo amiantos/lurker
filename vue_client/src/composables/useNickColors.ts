@@ -28,25 +28,17 @@ export interface NickColorsAPI {
   slotNearest(hex: string | null | undefined): number;
 }
 
-// Provides reactive helpers that read coloring options from the settings store.
-//   const nicks = useNickColors();
-//   nicks.color(nick, networkId)             -> color string or null
-//   nicks.splitText(text, nickSet, selfLower, networkId) -> segments
-//   nicks.selfColor.value                     -> the theme's color for own nick
-//   nicks.selfColorOn(networkId)              -> own nick's color on a network
-//
 // A nick's colour, first that applies (#1449, #1452):
 //   1. the palette slot the user picked for that nick;
-//   2. the `color` the nick published, adapted to the palette (never as sent):
-//      its hue, at a lightness and chroma the palette already uses;
+//   2. the `color` the nick published, adapted to the palette: its hue, at a
+//      lightness and chroma the palette already uses;
 //   3. the palette entry the nick hashes to.
 // 1 and 2 need the network: a caller without one gets the hash.
 export function useNickColors(): NickColorsAPI {
   const settings = useSettingsStore();
   const networks = useNetworksStore();
-  // Made here, not on the first lookup: a store created inside a computed
-  // registers its state while that computed is tracking, and the computed
-  // then counts itself stale and runs a second time.
+  // Created here: a store first created inside a computed registers its state
+  // while that computed is tracking, which makes the computed run twice.
   useNickMetadataStore();
 
   const palette = computed(() => settings.effective('look.nick.colors') as string[]);
@@ -54,8 +46,7 @@ export function useNickColors(): NickColorsAPI {
   const hash = computed(() => settings.effective('look.nick.color_hash') as NickColorHash);
   const selfColor = computed(() => settings.effective('look.nick.self_color') as string);
 
-  // The palette as sRGB, and what each published hex came out as under it.
-  // Both start over when the palette or the theme behind a `var()` entry changes.
+  // The adaptation cache resets when the palette, or the theme behind a `var()` entry, changes.
   const paletteRgb = computed(() => palette.value.map((entry) => themeColor(entry)));
   const adaptedByHex = computed(() => {
     void paletteRgb.value;
@@ -94,8 +85,8 @@ export function useNickColors(): NickColorsAPI {
     );
   }
 
-  // Our own nick is the theme's `self_color`, unless we published a colour on
-  // this network: then we see ourselves as everyone on this theme does.
+  // The theme's `self_color`, unless a colour is published on this network:
+  // then the own nick shows as it does to everyone else on this theme.
   function selfColorOn(networkId: NetworkId): string {
     const own = networkId != null ? networks.states[networkId]?.nick : null;
     const mine = own ? networks.wireMetadataFor(networkId, own)?.color : null;
@@ -108,18 +99,14 @@ export function useNickColors(): NickColorsAPI {
     selfLower: string | null,
     networkId?: NetworkId,
   ): unknown[] {
-    // emojiFn() reads the reactive emoji-ready signal, so message rows re-run
-    // this split (showing glyphs) once the emoji table finishes loading.
+    // emojiFn() reads the reactive emoji-ready signal, so rows re-split once the emoji table loads.
     return splitTextByTokens(text, nickSet, selfLower, (n) => color(n, networkId), emojiFn());
   }
 
   return { color, splitText, selfColor, selfColorOn, adapted, slotNearest };
 }
 
-// Reactive accessor for the user-overridable mIRC palette (look.color.mirc_colors).
-// Returned as a ComputedRef<string[]> — 16 entries, one per mIRC colour code 0..15.
-// Callers hand this to segmentInlineStyle() / mircColor() so rendered colours
-// update live when the user edits the palette in Settings.
+// 16 entries, one per mIRC colour code 0..15.
 export function useMircPalette(): ComputedRef<string[]> {
   const settings = useSettingsStore();
   return computed(() => settings.effective('look.color.mirc_colors') as string[]);

@@ -8,9 +8,8 @@ type SWMessageListener = (data: unknown) => void;
 let registrationPromise: Promise<ServiceWorkerRegistration | null> | null = null;
 const messageListeners = new Set<SWMessageListener>();
 
-// The server's last word on one subscription: whether it delivers to that
-// endpoint for this account. Kept with the endpoint it was about, because the
-// subscription belongs to the browser and another tab can replace or drop it.
+// The server's last answer on whether it delivers to this endpoint. Kept with
+// the endpoint because another tab can replace or drop the subscription.
 let serverAnswer: { endpoint: string; delivers: boolean } | null = null;
 // Bumped by everything that outdates a request in flight, so a slow answer
 // can't overwrite a newer one.
@@ -18,12 +17,8 @@ let answerGen = 0;
 let hideWired = false;
 
 /**
- * Does a push from this server reach this browser? null when that can't be
- * told right now. The notifier asks before staying silent in a hidden tab: a
- * browser with no push has nothing else to make the sound.
- *
- * The browser is asked each time, so push turned on or off in another tab
- * counts at once. The server's half is the last heartbeat's.
+ * Whether a push from this server reaches this browser; null when unknown.
+ * The browser is asked each time; the server's half is the last heartbeat's.
  */
 export async function pushReachesThisBrowser(): Promise<boolean | null> {
   // Without the permission the browser shows nothing, subscription or not.
@@ -37,15 +32,13 @@ export async function pushReachesThisBrowser(): Promise<boolean | null> {
   return null;
 }
 
-/** A new session: the next account's subscription is its own question. */
 export function resetPushState(): void {
   answerGen++;
   serverAnswer = null;
 }
 
-// The server can drop or disable a subscription at any time, and a failed
-// request leaves no answer. Ask again each time the tab is hidden, which is
-// when the answer starts to matter.
+// The server can drop or disable a subscription at any time. Ask again each
+// time the tab is hidden, which is when the answer starts to matter.
 function wireHiddenRecheck(): void {
   if (hideWired || typeof document === 'undefined') return;
   hideWired = true;
@@ -85,9 +78,8 @@ export async function registerSW(): Promise<ServiceWorkerRegistration | null> {
     .then(async () => {
       const reg = await navigator.serviceWorker.ready;
       navigator.serviceWorker.addEventListener('message', onSWMessage);
-      // Tell the server we're alive so last_seen_at reflects actual
-      // activity rather than the moment of last push delivery (which
-      // only fires when no client is visible — the opposite of "active").
+      // Keeps last_seen_at tracking activity: push delivery only fires when no
+      // client is visible.
       heartbeat().catch(() => {
         /* ignore */
       });
@@ -139,12 +131,9 @@ export async function ensurePermission(): Promise<string> {
   return Notification.requestPermission();
 }
 
-// What to show when pushManager.subscribe() rejects. An AbortError is the
-// browser failing to register with its own push service (Google's for Chrome,
-// Mozilla's for Firefox), which happens before this server is involved, so the
-// browser's text ("Registration failed - push service error") sends people to
-// their server config when the cause is on their machine or network. Brave
-// ships with Google's push service turned off, so it gets its own hint.
+// An AbortError is the browser failing to reach its own push service, before
+// this server is involved; the browser's own text points people at their server
+// config. Brave ships with Google's push service turned off.
 export function subscribeErrorMessage(err: unknown, isBrave = false): string {
   const detail = err instanceof Error ? err.message : '';
   if (!(err instanceof Error) || err.name !== 'AbortError') return detail || 'failed to enable';
@@ -203,9 +192,6 @@ export async function disable(): Promise<void> {
   serverAnswer = null;
 }
 
-// Returns this client's current push endpoint, or null if not subscribed.
-// Used by the Settings UI to identify which row in the subscriptions list
-// represents "this device" vs other registered devices.
 export async function getCurrentEndpoint(): Promise<string | null> {
   return (await lookupEndpoint()) ?? null;
 }

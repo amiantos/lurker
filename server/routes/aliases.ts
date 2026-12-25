@@ -6,9 +6,6 @@ import type { Request, Response } from 'express';
 import { requireAuth } from '../middleware/auth.js';
 import aliasesService from '../services/aliasesService.js';
 
-// Command aliases (#276). Keyed by name: a name is one URL-safe word once
-// normalized, and it is what the `/alias` command has in hand.
-
 const router = Router();
 router.use(requireAuth);
 
@@ -18,7 +15,6 @@ router.get('/', (req: Request, res: Response) => {
   res.json({ aliases: aliasesService.list(req.user!.id) });
 });
 
-// Define, or replace the one of that name.
 router.put('/:name', (req: Request, res: Response) => {
   const result = aliasesService.set(req.user!.id, nameOf(req), req.body?.body);
   if (!result.ok) {
@@ -28,7 +24,6 @@ router.put('/:name', (req: Request, res: Response) => {
   res.status(result.created ? 201 : 200).json({ alias: result.alias, created: !!result.created });
 });
 
-// Edit in place: `name` renames, `body` rewrites.
 router.patch('/:name', (req: Request, res: Response) => {
   const result = aliasesService.update(req.user!.id, nameOf(req), req.body || {});
   if (!result.ok) {

@@ -1,23 +1,12 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The schema v30 migration: font size (desktop and mobile), weight and macOS
-// smoothing stopped being part of a theme. They are about the reader's eyes
-// and screen, not about a look, and as themed keys they were reset by every
-// theme switch and would have been set by anyone's imported theme (#1507).
+// Schema v30 migration: font size, weight and macOS smoothing leave themes
+// (#1507). A saved theme could be the only place a user's value lived, so the
+// active theme's values are copied to the user's settings before the keys are
+// stripped from every saved theme.
 //
-// A themed key resolves override → active theme → registry default, so a
-// saved theme could be the ONLY place a user's font size lived. Dropping the
-// `themed` flag alone would snap those users back to the default. So each
-// user's active theme hands its values for these keys to the user's own
-// settings first, and then the keys leave every saved theme: a client that
-// reads a theme's values whole must not find a size in one.
-//
-// "Follow system" has two active themes and one of them has to win: the dark
-// one (Brad, 2026-11-30).
-//
-// Passed `db` rather than importing it, to avoid an import cycle with
-// db/index.ts, as foldMutedIntoIgnoreRules and seedUploaderConfig are.
+// Takes `db` as an argument to avoid an import cycle with db/index.ts.
 
 import type Database from 'better-sqlite3';
 import { getOption } from '../../shared/settingsRegistry.js';
@@ -48,13 +37,9 @@ function usable(key: string, value: unknown): boolean {
 }
 
 /**
- * Give a user the font size, weight and smoothing in `active` (the values of
- * the theme that was supplying them) as settings of their own. Returns how
- * many were written.
- *
- * A setting the user already has wins, as it did over the theme. A row that
- * cannot be READ is not one of those: getUserSettings skips it, so until now
- * the theme was what supplied the value, and the row is replaced with it.
+ * Copies the font keys in `active` to the user's settings; returns how many
+ * were written. An existing setting wins, unless its row is unparseable:
+ * getUserSettings skips such a row, so the theme was supplying the value.
  */
 export function liftFontValues(
   db: Database.Database,
@@ -73,7 +58,6 @@ export function liftFontValues(
     if (value === undefined) continue;
     const row = setting.get(userId, key) as { value: string } | undefined;
     if (row && parse(row.value) !== undefined) continue;
-    // Equal to the default, the theme was saying nothing the default will not.
     if (!usable(key, value) || value === getOption(key)?.default) continue;
     lifted += write.run(userId, key, JSON.stringify(value)).changes;
   }
@@ -81,9 +65,8 @@ export function liftFontValues(
 }
 
 /**
- * The saved theme a user's settings make active, as its row id, or null for a
- * built-in or nothing readable. `read` gives a setting's parsed value. "Follow
- * system" has two active themes and one has to win: the dark one.
+ * Row id of the user's active saved theme, or null for a built-in or nothing
+ * readable. "Follow system" has two active themes; the dark one wins.
  */
 export function activeSavedThemeId(read: (key: string) => unknown): number | null {
   const pointerKey = read('look.theme.mode') === 'system' ? 'look.theme.dark' : 'look.theme.active';
@@ -93,11 +76,7 @@ export function activeSavedThemeId(read: (key: string) => unknown): number | nul
   return Number(pointer);
 }
 
-/**
- * liftFontValues for the theme the user's stored settings point at. `themes`
- * is that user's saved themes by row id, with the values they held before the
- * keys were taken out.
- */
+/** `themes` is the user's saved themes by row id, with the font keys still in. */
 export function liftFontRendering(
   db: Database.Database,
   userId: number,
@@ -132,7 +111,7 @@ export function unthemeFontRendering(db: Database.Database): { lifted: number; t
       let stripped = 0;
       const rewrite = db.prepare(`UPDATE user_themes SET values_json = ? WHERE id = ?`);
       for (const [userId, themes] of byUser) {
-        // A user's pointer only ever resolves among that user's own themes.
+        // A pointer resolves only among the user's own themes.
         lifted += liftFontRendering(db, userId, themes);
         for (const [id, values] of themes) {
           if (!FORMERLY_THEMED_KEYS.some((key) => key in values)) continue;

@@ -5,29 +5,24 @@ import { defineStore } from 'pinia';
 import { api } from '../api.js';
 import type { Alias } from '../../../shared/aliases.js';
 
-// Command aliases (#276). The server keeps the list; the composer expands them
-// (MessageInput's handleCommand), and both `/alias` and the Settings pane edit
-// it through here. CRUD is REST; the server fans `aliases-changed` so other
-// sessions re-fetch.
+// Command aliases (#276). The server keeps the list and fans `aliases-changed`
+// so other sessions re-fetch; the composer expands them.
 
 const path = (name: string): string => `/api/aliases/${encodeURIComponent(name)}`;
 const byName = (a: Alias, b: Alias): number => a.name.localeCompare(b.name);
 
-// The fetch in flight, and whether the list moved again while it was out. A
-// change that lands mid-fetch must not be dropped: the answer on its way may
-// predate it, and would put a removed alias back.
+// A change that lands mid-fetch sets `stale` to force a re-read: the answer in
+// flight may predate it and would put a removed alias back.
 let inflight: Promise<void> | null = null;
 let stale = false;
-// Bumped on sign-out: an answer to a request the last account made is not this
-// account's list.
+// Bumped on sign-out, so the last account's in-flight answer is discarded.
 let session = 0;
 
-// The first load is retried, because nothing else would: until it succeeds the
-// composer has no aliases, and `/wii bob` goes to the server as `wii bob`.
+// Until the first load succeeds the composer has no aliases, and nothing else
+// retries it.
 const RETRY_AFTER_MS = [2_000, 10_000, 30_000];
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
-/** Empty the store for a new session, and disown whatever is still in flight. */
 export function resetAliases(): void {
   session += 1;
   inflight = null;
@@ -45,7 +40,6 @@ export const useAliasesStore = defineStore('aliases', {
     error: '',
   }),
   getters: {
-    /** The alias a typed verb names, slash or not, any case. */
     find:
       (state) =>
       (verb: string): Alias | undefined => {
@@ -84,11 +78,10 @@ export const useAliasesStore = defineStore('aliases', {
       inflight = run;
       return run;
     },
-    /** The first load, if it is still out: what a command typed this early waits for. */
+    /** Resolves once the first load is no longer in flight; never rejects. */
     settled(): Promise<void> {
       return this.loaded || !inflight ? Promise.resolve() : inflight.catch(() => {});
     },
-    /** Load on (re)connect, trying again a few times if the first load fails. */
     load(attempt = 0) {
       if (retryTimer) clearTimeout(retryTimer);
       retryTimer = null;
@@ -98,14 +91,12 @@ export const useAliasesStore = defineStore('aliases', {
         retryTimer = setTimeout(() => this.load(attempt + 1), wait);
       });
     },
-    /** Define an alias, or replace the one of that name. */
     async set(name: string, body: string): Promise<{ alias: Alias; created: boolean }> {
       const { alias, created } = await api(path(name), { method: 'PUT', body: { body } });
       this.aliases = [...this.aliases.filter((a) => a.name !== alias.name), alias].sort(byName);
       this.reconcile();
       return { alias, created };
     },
-    /** Edit one in place: a new name, a new body, or both. */
     async update(name: string, fields: { name?: string; body?: string }): Promise<Alias> {
       const { alias } = await api(path(name), { method: 'PATCH', body: fields });
       this.aliases = [
@@ -120,9 +111,8 @@ export const useAliasesStore = defineStore('aliases', {
       this.aliases = this.aliases.filter((a) => a.name !== name);
       this.reconcile();
     },
-    // A write's answer is applied at once, then the list is read back: another
-    // device's later write may have been fetched while this answer was on its
-    // way, and applying it last would undo that.
+    // Read the list back after applying a write's answer: a fetch that already
+    // held another device's later write would otherwise be undone by it.
     reconcile() {
       this.fetchAll().catch(() => {});
     },

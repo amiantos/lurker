@@ -1,20 +1,13 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Parser for the /highlight command line (issue #349), modeled on irssi's
-// /hilight but trimmed to the flags we support:
+// Parser for the /highlight command line (#349), modeled on irssi's /hilight:
 //
 //   /highlight [-mask] [-full | -regexp] [-matchcase] [-network | -global]
 //              [-channels <#a,#b>] <text|mask>
 //
-// irssi's -nick/-word/-line (which control *what* to colorize) are omitted — we
-// always tint the whole line + sidebar dot. Lives in shared/ so the client
-// command handler and parity tests use one implementation. Pure: no DOM/clock.
-//
-// The positional is the keyword by default, or a nick!user@host sender mask when
-// -mask is given. Unlike /ignore, a leading '#' on a positional is NOT treated
-// as a channel (a keyword may legitimately be "#release"); channel scope is only
-// via -channels.
+// Unlike /ignore, a leading '#' on a positional is not a channel (a keyword may
+// be "#release"); channel scope is only via -channels.
 
 import { tokenize } from './parseIgnore.js';
 import { parseChannelList } from './channels.js';
@@ -27,7 +20,6 @@ export interface ParsedHighlight {
   channels: string[] | null;
   kind: HighlightKind;
   caseSensitive: boolean;
-  // true = scope to the current network (-network); false (default) = global.
   scopeNetwork: boolean;
   error?: string;
 }
@@ -49,8 +41,7 @@ export function parseHighlightArgs(argLine: string): ParsedHighlight {
   let isMask = false;
   let sawRegexp = false;
   let sawFull = false;
-  // After a bare `--`, every remaining token is positional — lets a keyword that
-  // begins with `-` (e.g. `/highlight -- -Werror`) through the flag parser.
+  // After a bare `--` every token is positional, so a keyword can begin with `-`.
   let endOfFlags = false;
 
   for (let i = 0; i < tokens.length; i++) {
@@ -92,8 +83,7 @@ export function parseHighlightArgs(argLine: string): ParsedHighlight {
     }
     if (lower === '-channels' || lower === '-channel') {
       const val = tokens[++i];
-      // A value that's missing or itself a flag (channels never start with '-')
-      // means the user forgot the argument — don't silently swallow the next flag.
+      // Channels never start with '-', so a flag here means the value is missing.
       if (val === undefined || val.startsWith('-')) return fail('-channels needs a value');
       for (const c of parseChannelList(val)) channels.push(c);
       continue;

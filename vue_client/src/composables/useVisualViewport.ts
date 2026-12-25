@@ -3,35 +3,13 @@
 
 import { ref, type Ref } from 'vue';
 
-// Soft-keyboard detector. Exposes a reactive `keyboardOpen` ref and
-// mirrors it to a `data-keyboard-open="true"` attribute on <html>.
-// Consumer: MobileChat's .composer-host binds `.keyboard-open` from the
-// ref so the safe-area inset padding collapses when the keyboard is up
-// (the keyboard already covers the home-indicator zone, so leaving the
-// inset in place would push the input bar partway behind the keyboard).
-//
-// We deliberately don't use this to drive positioning math (e.g. a JS
-// --kb-bottom variable bound to `bottom: ...`): production chat apps
-// have converged on plain `100dvh` shells, since `100dvh` already tracks
-// the keyboard in current Safari and a JS-driven `bottom` value gets
-// bitten by a known iOS 26 visualViewport regression that returns
-// phantom offsets after keyboard dismiss.
-//
-// Three signals feed `open`; ANY of them sets it true:
-//   - visualViewport.height delta > threshold (Android, current iOS Safari)
-//   - visualViewport.offsetTop > 50 (iOS Safari edge case where iOS
-//     auto-scrolls the visible viewport rather than shrinking its height)
-//   - a text-like input has focus (the reliable fallback for iOS PWA,
-//     where visualViewport.resize doesn't fire when the keyboard opens)
-// :focus-visible alone would partially work but Chrome Android can
-// retain it after keyboard dismiss in focus-shuffle scenarios; combining
-// it with the viewport signals avoids that false positive.
+// Soft-keyboard detector: a `keyboardOpen` ref, mirrored to
+// `data-keyboard-open` on <html>. Not for positioning math: the shell is
+// 100dvh, and iOS 26 visualViewport reports phantom offsets after dismiss.
 
 const keyboardOpen = ref(false);
 
-// Threshold for "keyboard is up." Smaller height deltas are attributed to
-// URL-bar collapse, browser zoom, or sub-pixel rounding. 150px clears every
-// soft keyboard we've measured while ignoring the ~80px Android URL bar.
+// Above the ~80px Android URL bar, below every soft keyboard measured.
 const KEYBOARD_HEIGHT_THRESHOLD_PX = 150;
 
 let initialized = false;
@@ -66,12 +44,9 @@ export function installVisualViewport(): void {
     return false;
   };
 
-  // The layout viewport's height as last seen with the keyboard down, at this
-  // width: what it measures against to tell that the keyboard has shrunk it.
-  // Not the tallest ever seen, or a window made shorter for any other reason
-  // (split screen, Stage Manager) would read as shrunk from then on. A
-  // rotation changes the width and starts over; until the keyboard has been
-  // down once at the new width there is nothing to measure against.
+  // Layout viewport height as last seen with the keyboard down at this width;
+  // 0 until then. Not the tallest ever seen, or a window shortened by split
+  // screen or Stage Manager would read as shrunk from then on.
   let fullWidth = 0;
   let fullHeight = 0;
 
@@ -79,13 +54,9 @@ export function installVisualViewport(): void {
     const vv = window.visualViewport;
     const height = vv ? vv.height : window.innerHeight;
     const offsetTop = vv ? vv.offsetTop : 0;
-    // Three signals; ANY of them sets open=true. iOS PWA doesn't always
-    // fire a meaningful visualViewport.resize when the keyboard opens
-    // (the height delta can stay near zero), so we also accept:
-    //   - vv.offsetTop > 50 (iOS auto-scrolled the visible viewport)
-    //   - a text-like input has focus (mobile keyboard MUST be up)
-    // Desktop with a focused input is a false positive, but .composer-host
-    // is mobile-only so there's no visible side effect.
+    // iOS can scroll the visual viewport instead of shrinking it (offsetTop),
+    // and an iOS PWA may not resize it at all, hence the focus signal. Focus
+    // is a false positive on desktop, with no visible effect there.
     const heightOpen = window.innerHeight - height > KEYBOARD_HEIGHT_THRESHOLD_PX;
     const offsetOpen = offsetTop > 50;
     const focusOpen = isTextInputFocused();
@@ -93,26 +64,11 @@ export function installVisualViewport(): void {
     keyboardOpen.value = open;
     if (open) root.setAttribute('data-keyboard-open', 'true');
     else root.removeAttribute('data-keyboard-open');
-    // Document-scroll watchdog (#581). The shell never scrolls the document
-    // (html/body are overflow:hidden), but a browser's keyboard-reveal logic
-    // can scroll it anyway — Chrome Android under resizes-visual scrolled the
-    // layout viewport to expose the focused composer and sometimes never
-    // scrolled back after dismiss, leaving the input bar off-screen until a
-    // full refresh (touch-action:none + user-scalable=no block manual
-    // recovery). The resizes-content viewport meta removes the cause; this
-    // heals any residue: with the keyboard down, a scrolled document is
-    // always a bug state, so snap it home. Runs on every update() — vv
-    // resize/scroll, focusout, orientationchange — so a stuck offset
-    // self-corrects on the next signal.
-    //
-    // With the keyboard up it is a bug state too, once the layout viewport
-    // has itself shrunk for the keyboard (#1592): the shell (100dvh) already
-    // ends at the keyboard, so there is nothing left for a scroll to reveal.
-    // iOS Safari in a tab scrolls anyway, because it reports a visual
-    // viewport shorter than the layout one by the height of its own floating
-    // bars, and the shell slides up leaving that much dead space under the
-    // input bar. Where the layout viewport does NOT shrink, the scroll is
-    // what brings the input bar above the keyboard, and stays.
+    // A browser's keyboard-reveal can scroll the document despite
+    // overflow:hidden and leave it scrolled after dismiss (#581), so it snaps
+    // home. Keyboard up, only once the layout viewport has shrunk: iOS Safari
+    // in a tab scrolls by the height of its floating bars (#1592). Unshrunk,
+    // the scroll is what lifts the input bar above the keyboard.
     if (root.clientWidth !== fullWidth) {
       fullWidth = root.clientWidth;
       fullHeight = 0;
@@ -132,18 +88,13 @@ export function installVisualViewport(): void {
     vv.addEventListener('resize', update);
     vv.addEventListener('scroll', update);
   }
-  // Covers desktop browsers and the handful of mobile UAs that don't fire
-  // visualViewport events reliably; harmless double-fire elsewhere.
+  // Some mobile browsers do not fire visualViewport events reliably.
   window.addEventListener('resize', update);
-  // The guard's own trigger: a document scroll need not move the visual
-  // viewport, so nothing above is sure to fire for it.
+  // A document scroll need not move the visual viewport.
   window.addEventListener('scroll', update, { passive: true });
   window.addEventListener('orientationchange', update);
-  // Focus changes drive the iOS-PWA fallback signal — without these, the
-  // focus-based detection would only update on visualViewport events,
-  // which iOS PWA may not fire when the keyboard opens. The setTimeout
-  // on blur gives focus a chance to move to another input first (so
-  // tabbing between fields doesn't briefly flicker keyboardOpen to false).
+  // The focusout delay lets focus land on another input first, so moving
+  // between fields does not flicker keyboardOpen.
   document.addEventListener('focusin', update, true);
   document.addEventListener(
     'focusout',
@@ -155,9 +106,6 @@ export function installVisualViewport(): void {
 }
 
 export function useVisualViewport(): VisualViewportState {
-  // Self-init so callers don't have to remember to bootstrap separately —
-  // the `initialized` guard inside makes this idempotent with the explicit
-  // call in main.ts. Matches the pattern in useViewport.
   installVisualViewport();
   return { keyboardOpen };
 }

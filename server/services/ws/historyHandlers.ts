@@ -51,9 +51,7 @@ export function onInputHistoryAdd(ws: LurkerWebSocket, user: User, msg: WsPayloa
     text,
     parseDraftReplyRef(msg.reply) ?? null,
   );
-  // Other tabs/devices need this for cross-client up-arrow consistency.
-  // The originating socket already added it optimistically, so skip it
-  // to avoid a duplicate append.
+  // The originating socket already added it optimistically.
   fanOut(
     userId,
     {
@@ -128,60 +126,30 @@ export function onHistory(ws: LurkerWebSocket, user: User, msg: WsPayload): void
   const histNetworkId = histAddr ? (histAddr.networkId as number) : (msg.networkId as number);
   let histTarget = histAddr ? histAddr.target : (msg.target as string);
 
-  // System buffer: app-scoped, no IRC connection — dispatch to the
-  // system_messages keyset access. Reply shapes match the network path
-  // below exactly, so the client's history handlers are identical (#355).
+  // The system buffer is app-scoped with no network. Reply shapes match the
+  // network path (#355).
   if ((histAddr ? histAddr.networkId : msg.networkId) == null && histTarget === SYSTEM_TARGET) {
     send(ws, buildSystemHistoryReply(userId, msg));
     return;
   }
 
-  // History is DB-backed and connection-independent (every mode below reads
-  // by (networkId, target) only). Ownership was already enforced at the
-  // handleClientMessage boundary, so we no longer require a LIVE connection
-  // here — a disconnected/offline network can still serve its history. This
-  // is what lets offline buffers ship as shells and hydrate on open
-  // (reattachToLive), and it fixes offline scroll-back, which previously
-  // errored "network not connected".
+  // History reads the DB only, so an offline network still serves it.
   if (!ownsNetwork(userId, histNetworkId)) {
     send(ws, { kind: 'error', text: 'unknown network' });
     return;
   }
-  // Resolve the caller's casing to the row's, the way `open-buffer` always
-  // has. IRC target names are case-insensitive, but `messages.target` is
-  // BINARY-collated TEXT and rows keep whatever casing the network handed
-  // us (`#idleRPG` stays `#idleRPG` — foldBufferCase.ts:26), so an exact
-  // match against a divergently-cased request finds NOTHING. That reads as
-  // an empty buffer with `hasMoreOlder:false`: hydrated, permanently blank,
-  // and unpageable.
-  //
-  // Newly load-bearing because hydration moved onto this verb: a client can
-  // legitimately hold a key it built before the row existed (iOS synthesizes
-  // one from the typed name when joining, and the row arrives later with the
-  // server's casing), and its store folds case so the two never look
-  // different to it. The registry lookup folds; no row (a `:server:`
-  // pseudo-buffer, or a target with history but no row) falls through to
-  // what was asked. See feedback_irc_target_case_insensitive.
+  // messages.target is BINARY-collated and keeps the network's casing, so fold
+  // the caller's casing to the row's. A client can hold a key built before the
+  // row existed. No row (a :server: pseudo-buffer, or a target with history but
+  // no row) falls through to what was asked.
   const histRow = getBuffer(userId, histNetworkId, histTarget);
   histTarget = histRow?.target ?? histTarget;
-  // The channel's members, once per socket, ahead of whichever page this
-  // is (lurker#1292).
+  // Channel members go once per socket, ahead of the page (#1292).
   sendNames(ws, userId, histNetworkId, histTarget);
   const limit = Math.min(Math.max(Number(msg.limit) || 100, 1), 500);
   const mode = typeof msg.mode === 'string' ? msg.mode : 'before';
-  // What `limit` counts (#10). 'renderable' sizes the page in the unit the
-  // reader perceives — consolidatable presence churn rides along for free
-  // instead of eating the budget — so one fetch fills a screen even on a
-  // channel that just came back from a netsplit. Default is today's
-  // behavior; an unknown value degrades to it rather than erroring, since
-  // this is an additive field an older client simply never sends.
-  //
-  // Only the CLIENT knows whether it actually folds those runs (web gates
-  // on chat.consolidate_joins), which is why this is a request field and
-  // not a server-side default: for a client rendering every event as its
-  // own line, 'event' is already the right unit. 'chat' is the same
-  // argument one rung further for a client on the `none` event tier (#666),
-  // which draws no event rows at all.
+  // What `limit` counts (#10, #666). A request field because only the client
+  // knows whether it folds presence runs; an unknown value falls back to the default.
   const countBy = asPageUnit(msg.countBy);
   const token = msg.token ?? null;
   const speakers = listSpeakers(histNetworkId, histTarget);
@@ -194,14 +162,10 @@ export function onHistory(ws: LurkerWebSocket, user: User, msg: WsPayload): void
     token,
     speakers,
   };
-  // Every mode below pages ONE buffer, so the notify-always answer is
-  // constant across whichever slice we ship (#679).
   const histNotifyAlways = bufferNotifyAlways(userId, histNetworkId, histTarget);
 
   if (mode === 'around') {
-    // Detached jump path. The DB lookup enforces (networkId, target);
-    // we reject :server: pseudo-buffers up front since they don't carry
-    // jumpable per-message anchors.
+    // :server: pseudo-buffers carry no jumpable per-message anchors.
     if (histTarget.startsWith(':server:')) {
       send(ws, { kind: 'error', text: 'cannot jump in server buffer' });
       return;
@@ -211,8 +175,7 @@ export function onHistory(ws: LurkerWebSocket, user: User, msg: WsPayload): void
       send(ws, { kind: 'error', text: 'invalid anchorId' });
       return;
     }
-    // halfLimit caps each side at the request's limit (default 100,
-    // clamped 1..500). Total slice length tops out at 2*limit + 1.
+    // `limit` caps each side, so the slice tops out at 2*limit + 1.
     const halfLimit = limit;
     const slice = listMessagesAround(
       histNetworkId,
@@ -251,7 +214,7 @@ export function onHistory(ws: LurkerWebSocket, user: User, msg: WsPayload): void
       afterId,
       events,
       hasMoreNewer: hasNewerRow(histNetworkId, histTarget, newestId),
-      hasMoreOlder: true, // caller already had older context; unchanged.
+      hasMoreOlder: true, // the caller already holds older context
       hasMore: true,
       before: null,
     });
@@ -259,12 +222,8 @@ export function onHistory(ws: LurkerWebSocket, user: User, msg: WsPayload): void
   }
 
   if (mode === 'latest') {
-    // Return-to-present reattach — also the path that HYDRATES a shell on
-    // first open. Equivalent to the implicit initial backlog (`limit` rows,
-    // newest, no `before`); ships hasMoreOlder so the client can resume
-    // upward paging cleanly, plus inputHistory so up-arrow recall is
-    // restored for a shell (fresh-connect shells omit it, so this is the
-    // only place a reloaded client gets its per-buffer recall back).
+    // Also hydrates a shell on first open. Fresh-connect shells omit inputHistory,
+    // so this is the only place a reloaded client gets its recall back.
     const rows = listMessagesCounted(histNetworkId, histTarget, countBy, { limit });
     const events = rows.map((e) => decorateMessage(userId, e, histNotifyAlways));
     const oldestId = events.length ? events[0].id : 0;
@@ -280,9 +239,7 @@ export function onHistory(ws: LurkerWebSocket, user: User, msg: WsPayload): void
     return;
   }
 
-  // 'before' (default, legacy). Delegates to the recent_messages verb —
-  // shared with MCP — and wraps the value in the WS history reply shape
-  // (mode/token/speakers + historical hasMore alias).
+  // The recent_messages verb is shared with MCP.
   const before = msg.before ? Number(msg.before) : undefined;
   let result: { messages: WsPayload[]; hasOlder: boolean };
   try {
@@ -298,7 +255,6 @@ export function onHistory(ws: LurkerWebSocket, user: User, msg: WsPayload): void
       },
     ) as { messages: WsPayload[]; hasOlder: boolean };
   } catch (err) {
-    // Named in the log: the client gets a generic refusal and cannot say why.
     console.warn(`[wsHub] history fetch failed for ${histNetworkId}/${histTarget}:`, err);
     send(ws, { kind: 'error', text: 'history fetch failed' });
     return;

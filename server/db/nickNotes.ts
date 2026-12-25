@@ -3,12 +3,9 @@
 
 import db from './index.js';
 
-// Per-(user, network, nick) free-form notes. Operator-visible memory aid —
-// "lives in Berlin", "spouse: Pat", that kind of thing. nick collates NOCASE
-// so case-flips don't fragment, and same nick on different networks gets its
-// own row because they may not be the same person.
+// Free-form notes per (user, network, nick): the same nick on two networks may
+// be two people.
 
-/** A row from the `user_nick_notes` table. */
 export interface UserNickNote {
   user_id: number;
   network_id: number;
@@ -17,7 +14,6 @@ export interface UserNickNote {
   updated_at: string;
 }
 
-/** Projected note shape returned to callers (camelCase aliases). */
 export interface NoteResult {
   note: string;
   updatedAt: string;
@@ -79,7 +75,6 @@ export function getNote({
   return (getStmt.get(userId, networkId, nick) as NoteResult | undefined) ?? null;
 }
 
-// Map<networkId, [{ nick, note, updatedAt }, ...]> for snapshot seeding.
 export function listForUserGrouped(
   userId: number,
 ): Map<number, Array<{ nick: string; note: string; updatedAt: string }>> {

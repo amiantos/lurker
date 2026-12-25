@@ -1,11 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Shared formatting for a highlight rule's human summary, used by both the
-// /highlight command listing (MessageInput) and the settings pane rows, so the
-// two presentations can't drift. Each caller adds its own subject/scope framing
-// (the command shows them inline; the pane shows the subject separately and
-// groups by scope); this owns the kind label and the secondary descriptors.
+// A highlight rule's summary parts, shared by the /highlight listing and the
+// settings pane.
 
 export interface HighlightSummaryRule {
   pattern: string | null;
@@ -18,7 +15,7 @@ export interface HighlightSummaryRule {
 }
 
 export function highlightKindLabel(kind: string): string {
-  // 'plain' is the retired alias for whole-word, still accepted server-side.
+  // 'plain' is a retired alias for whole-word that the server still accepts.
   return kind === 'full' || kind === 'plain'
     ? 'whole word'
     : kind === 'glob'
@@ -28,10 +25,8 @@ export function highlightKindLabel(kind: string): string {
         : 'contains';
 }
 
-// Secondary descriptors common to both surfaces: how a keyword matches, case
-// sensitivity, channel scope, and the auto/disabled flags. For a mask rule the
-// keyword (if any) is surfaced here since the mask is the subject; for a keyword
-// rule the match kind is shown.
+// A mask rule lists its keyword here, since the mask is the subject; a keyword
+// rule lists its match kind.
 export function highlightRuleDetailParts(rule: HighlightSummaryRule): string[] {
   const parts: string[] = [];
   if (rule.mask) {

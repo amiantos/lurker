@@ -1,10 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The two per-message stamps decided at insert time, factored out of
-// ircConnection so they can be unit-tested without standing up a live IRC
-// connection: the highlight match (matched_rule_id) and the ignore verdict
-// (from_ignored, plus NOHIGHLIGHT's suppression of the highlight).
+// The per-message stamps decided at insert time: the highlight match and the
+// ignore verdict.
 
 import { matchEvent, type CompiledRule } from './rules/highlightEngine.js';
 import { evaluateIgnores, type CompiledIgnoreRule } from './rules/ignoreMatch.js';
@@ -19,16 +17,12 @@ export interface StampEvent {
   target: string;
   text?: string | null;
   self?: boolean;
-  // IRCv3 reply (#993): the line answers one of the owner's own — a highlight
-  // with no rule behind it.
+  // IRCv3 reply to one of the owner's own lines: a highlight with no rule (#993).
   replyToSelf?: boolean;
 }
 
-// Returns the matched_rule_id (null when no highlight, or when a NOHIGHLIGHT rule
-// suppresses it), reply_to_self (the event's own flag, under the same NOHIGHLIGHT
-// suppression) and from_ignored (true when a hide rule matches). A NOHIGHLIGHT
-// rule deliberately leaves from_ignored false — the message stays visible and
-// counted, it just never highlights.
+// A NOHIGHLIGHT rule clears the highlight and reply_to_self but leaves
+// from_ignored false: the message stays visible and counted.
 export function decideStamp(
   event: StampEvent,
   highlightCompiled: CompiledRule[],
@@ -42,11 +36,8 @@ export function decideStamp(
   if (matched) matchedRuleId = ruleId;
 
   let fromIgnored = false;
-  // from_ignored only feeds the countable-type queries (unread/highlight counts,
-  // search) — and hiding of joins/parts/etc. is done client-side via the live
-  // evaluate(), not from this stamp. So only evaluate ignores for the chat types
-  // that actually read the column; this keeps high-churn JOIN/PART/QUIT/NICK off
-  // the per-event ignore path entirely. Self/nick-less rows have no sender.
+  // Only the countable-type queries read from_ignored; the client hides an ignored
+  // sender's other types itself, so high-churn JOIN/PART/QUIT/NICK skip evaluation.
   if (ignoreCompiled.length && event.nick && !event.self && COUNTABLE_TYPES.has(event.type)) {
     const verdict = evaluateIgnores(
       ignoreCompiled,

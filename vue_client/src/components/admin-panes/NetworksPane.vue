@@ -3,11 +3,7 @@
   SPDX-License-Identifier: MPL-2.0
 -->
 
-<!--
-  Admin: the networks this instance recommends, plus the lockdown (#298).
-  Modelled on UploadersPane — two independent knobs: a list of presets, and a
-  checkbox deciding whether users may go anywhere else.
--->
+<!-- Admin: the networks this instance recommends, plus the lockdown (#298). -->
 
 <template>
   <section class="settings-pane">
@@ -134,12 +130,11 @@ const draft = reactive({
   saslLikelyRequired: false,
   channels: '',
   tags: '',
-  // '' is "not given"; a number input's v-model hands back a number otherwise.
+  // '' means not given; a number input's v-model yields a number otherwise.
   users: '' as number | '',
   channelCount: '' as number | '',
 });
 
-// The picker-card details a preset was given, on one line. Empty when none.
 function details(preset: AdminNetworkPreset): string {
   const parts: string[] = [];
   if (preset.tags.length) parts.push(preset.tags.join(', '));
@@ -154,9 +149,8 @@ onMounted(() => {
   if (!store.networksLoaded) store.fetchNetworkPresets().catch(() => {});
 });
 
-// The server owns every rule here (can't lock down with no presets, can't delete
-// the last one while locked down), so a rejected write must not leave the UI
-// showing the attempt. Every action refetches, and errors land in store.error.
+// The server owns the rules, so a rejected write must not stay on screen:
+// every action refetches, and errors land in store.error.
 async function run(fn: () => Promise<void>): Promise<void> {
   busy.value = true;
   try {
@@ -168,7 +162,7 @@ async function run(fn: () => Promise<void>): Promise<void> {
   }
 }
 
-// The preset the form is editing, or null when it is adding one.
+// null when the form is adding a preset.
 const editing = ref<AdminNetworkPreset | null>(null);
 const formEl = ref<HTMLFormElement | null>(null);
 

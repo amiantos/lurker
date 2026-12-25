@@ -4,11 +4,8 @@
 -->
 
 <!--
-  `@`-mention completion menu. Thin wrapper over VerticalPopover (issue #212):
-  it owns only the nick candidate list + row look; the shared popover owns
-  positioning, dismissal, the iOS focus contract, and keyboard nav. `:ignore`
-  is the anchor so a tap on the input bar (where the user is typing) keeps the
-  menu open. `reverse` puts the best match at the bottom, nearest the input.
+  `@`-mention completion menu. `:ignore` is the anchor so a tap on the input
+  bar keeps the menu open; `reverse` puts the best match nearest the input.
 -->
 
 <template>
@@ -88,18 +85,14 @@ const nickColors = useNickColors();
 const displayNames = useDisplayNames();
 
 const rows = computed<NickRow[]>(() => {
-  // Bail before touching buffer/query/ignores while closed: a computed only
-  // tracks the deps it reads, so this early return keeps the candidate list
-  // from rebuilding (and re-coloring every nick) on each speakers/members
-  // update behind a closed picker. The popover hides when closed anyway, so
-  // returning [] here is behavior-neutral.
+  // Returning before reading any other dep keeps the list from rebuilding on
+  // every speakers/members update while closed.
   if (!props.open) return [];
   const networkId = props.buffer?.networkId;
   const isIgnored = networkId
     ? (nick: string, userhost: string | null) => ignores.isIgnored(networkId, nick, userhost ?? '')
     : null;
-  // Display names match too (#607): `@bra` finds the user shown as "Brad
-  // Root"; the nick is what gets inserted.
+  // Display names match too; the nick is what gets inserted (#607).
   const nameOf = (nick: string) => displayNames.plainDisplayNameFor(networkId, nick);
   return buildNickCandidates(
     props.buffer,
@@ -126,8 +119,7 @@ function onSelect(row: NickRow): void {
   emit('select', row.nick);
 }
 
-// Forward keyboard nav to the popover so MessageInput's textarea keydown
-// handler can drive it (the textarea keeps focus while the menu is open).
+// The textarea keeps focus while the menu is open, so MessageInput drives nav.
 const popover = ref<PopoverNav | null>(null);
 defineExpose({
   moveActive: (delta: number) => popover.value?.moveActive(delta),

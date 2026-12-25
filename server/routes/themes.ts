@@ -1,10 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// REST surface for saved theme presets. Thin like routes/bookmarks.ts — all
-// validation and fan-out live in services/themesService.ts. Built-in themes
-// (Dark/Light) are shared code, so they never appear here; the list is only
-// the user's saved themes.
+// Saved theme presets. Built-in themes (Dark/Light) are shared code and never
+// appear here.
 
 import { Router } from 'express';
 import type { Request, Response } from 'express';

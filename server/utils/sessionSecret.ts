@@ -1,14 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Resolves the session-signing secret in this priority order:
-//   1. SESSION_SECRET environment variable (operator-supplied).
-//   2. A `session-secret.key` file alongside the SQLite DB.
-//   3. Auto-generated 64-byte random secret, written to (2) for future boots.
-//
-// (3) is the Postalgic-style zero-config path: an operator who just does
-// `docker compose up -d` ends up with a secret that survives container
-// rebuilds because it lives in the mounted data volume.
+// SESSION_SECRET, else `session-secret.key` in the data dir, generated there on
+// first boot so it survives container rebuilds.
 
 import crypto from 'crypto';
 import fs from 'fs';

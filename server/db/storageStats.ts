@@ -1,17 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Storage attribution for the admin Storage pane
-// (lurker-dev/RETENTION_PLAN.md §3.4). Lives in db/ — this is the one place
-// that walks the messages→networks→users ownership chain for accounting, and
-// a schema migration grepping server/db must find it.
-//
-// The message counts are CHUNKED: keyset pages over idx_messages_net
-// (index-only) with a setImmediate yield between pages, because the total is
-// O(every stored row) and one synchronous statement over a large instance
-// would stall the shared connection for seconds — the snapshot-starvation
-// class this codebase has an incident scar from. Each synchronous slice is
-// bounded by PAGE_ROWS regardless of instance size.
+// Storage attribution for the admin Storage pane. Message counts are keyset
+// pages over idx_messages_net with an event-loop yield between pages: one
+// synchronous count over every stored row would stall the shared connection.
 
 import db from './index.js';
 
@@ -88,8 +80,8 @@ export async function collectStorageAttribution(): Promise<StorageAttribution> {
   };
 }
 
-/** page_size × freelist_count — freed pages new writes reuse before the file
- *  grows (retention's deletes land here; no VACUUM runs online, by design). */
+/** Freelist bytes: freed pages (retention's deletes land here) that new writes
+ *  reuse before the file grows. No VACUUM runs online. */
 export function reclaimableBytes(): number {
   const pageSize = db.pragma('page_size', { simple: true }) as number;
   const freelist = db.pragma('freelist_count', { simple: true }) as number;

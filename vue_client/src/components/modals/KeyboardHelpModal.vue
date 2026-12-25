@@ -66,8 +66,7 @@ const shortcuts = computed<ShortcutRow[]>(() => [
 
 <style scoped>
 .body {
-  /* Break out of card padding so the scrollbar sits against the card
-     border; padding keeps row content visually aligned with the rest. */
+  /* The negative margin puts the scrollbar against the card border. */
   margin: 0 calc(-1 * var(--card-pad-x));
   padding: 0 var(--card-pad-x);
   overflow-y: auto;

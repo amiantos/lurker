@@ -1,9 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Chunked upload sessions (#650). The row is what the file is for and where
-// the session stands; the bytes so far live in the session's file, whose size
-// is the offset.
+// Chunked upload sessions (#650). The bytes so far live in the session's file,
+// whose size is the offset.
 
 import db from './index.js';
 
@@ -66,12 +65,10 @@ export function insertUploadSession(
   insertStmt.run(s.id, userId, s.purpose, s.size, s.filename, s.mime, s.uploaderId);
 }
 
-/** The caller's own session, or undefined. */
 export function getUploadSession(userId: number, id: string): UploadSessionRow | undefined {
   return getStmt.get(userId, id) as UploadSessionRow | undefined;
 }
 
-/** A chunk landed: the session is not idle. */
 export function touchUploadSession(id: string): void {
   touchStmt.run(id);
 }
@@ -88,7 +85,6 @@ export function deleteUploadSession(id: string): void {
   deleteStmt.run(id);
 }
 
-/** Sessions with no activity since `beforeIso`. */
 export function idleUploadSessionIds(beforeIso: string): string[] {
   return (idleStmt.all(beforeIso) as { id: string }[]).map((r) => r.id);
 }
@@ -98,7 +94,7 @@ export function allUploadSessionIds(): Set<string> {
   return new Set((allIdsStmt.all() as { id: string }[]).map((r) => r.id));
 }
 
-/** Sessions still taking chunks, every account's: what they will yet write. */
+/** Open sessions across all accounts, for the bytes they have yet to write. */
 export function openUploadSessions(): { id: string; size: number }[] {
   return openStmt.all() as { id: string; size: number }[];
 }

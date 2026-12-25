@@ -1,28 +1,18 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Argument parsing, coercion, and display for the /set and /get commands (#357)
-// — a single pair that operates over the whole settings registry, so the GUI
-// panes and the commands are two front-ends over one source (per #353). As
-// settings are added to the registry the commands cover them automatically.
-//
-// Pure (no store, no Vue): operates on a SettingOption handed in by the caller,
-// so it unit-tests in isolation. The SFC's runSet/runGet resolve the key against
-// the registry (respecting edition visibility) and apply via the settings store.
+// Argument parsing, coercion and display for /set and /get (#357).
 
 import type { SettingOption, SettingValue } from '../../../../shared/settingsRegistry.js';
 
 const BOOL_TRUE = new Set(['true', 'on', 'yes', '1']);
 const BOOL_FALSE = new Set(['false', 'off', 'no', '0']);
 
-/** The shape of a /set invocation, before the key is resolved against the registry. */
 export type SetArgs =
   | { kind: 'list' }
   | { kind: 'pair'; key: string; rawValue: string }
   | { kind: 'keyonly'; key: string };
 
-// Strip one layer of matching surrounding quotes, so `/set k "a b"` stores `a b`
-// rather than the quotes. A value that's only quoted on one side is left as-is.
 function stripQuotes(s: string): string {
   if (s.length >= 2) {
     const a = s[0];
@@ -33,13 +23,8 @@ function stripQuotes(s: string): string {
 }
 
 /**
- * Parse the /set argument string into a shape. The value is "the rest of the
- * line" after the key (irssi's /set convention), so spaces and commas need no
- * quoting; an outer pair of quotes is stripped for the spaces-with-trim case.
- *
- * - empty or `?` → list all keys
- * - `<key>` alone → keyonly (the caller reports usage / suggests /get)
- * - `<key> <value…>` → pair
+ * The value is the rest of the line after the key (irssi's /set convention),
+ * so spaces and commas need no quoting.
  */
 export function splitSetArgs(argLine: string): SetArgs {
   const trimmed = argLine.trim();
@@ -51,7 +36,6 @@ export function splitSetArgs(argLine: string): SetArgs {
   return { kind: 'pair', key, rawValue };
 }
 
-/** Coerce a raw string into the typed value a setting expects, per its type. */
 export function coerceSettingValue(
   opt: SettingOption,
   raw: string,
@@ -66,8 +50,7 @@ export function coerceSettingValue(
     case 'int': {
       const n = Number(raw.trim());
       if (!Number.isInteger(n)) return { ok: false, error: `${opt.key} expects an integer` };
-      // No `max` means the server decides the bound at runtime (the upload cap's
-      // instance ceiling, #1131) and clamps; only the floor is checked here.
+      // No `max`: the server sets the bound at runtime and clamps (#1131).
       if (n < opt.min || (opt.max != null && n > opt.max)) {
         const range = opt.max != null ? `between ${opt.min} and ${opt.max}` : `at least ${opt.min}`;
         return { ok: false, error: `${opt.key} must be ${range}` };
@@ -92,19 +75,14 @@ export function coerceSettingValue(
     case 'secret':
       return { ok: true, value: raw };
     default: {
-      // Compile-time exhaustiveness: add a SettingType without a case above and
-      // `opt` is no longer `never`, so this assignment fails to build.
+      // Fails to build when a SettingType has no case above.
       const unhandled: never = opt;
       return { ok: false, error: `${String(unhandled)}: unsupported setting type` };
     }
   }
 }
 
-/**
- * Render a setting's value for display in /get and the /set listing. Secrets are
- * masked to `(set)`/`(unset)` so they never land in a buffer or input history;
- * lists join with commas; empty strings/lists read as `(empty)`.
- */
+/** Secrets are masked so they never land in a buffer or input history. */
 export function formatSettingValue(opt: SettingOption, value: SettingValue | undefined): string {
   if (opt.type === 'secret') {
     return typeof value === 'string' && value.length > 0 ? '(set)' : '(unset)';
@@ -114,10 +92,8 @@ export function formatSettingValue(opt: SettingOption, value: SettingValue | und
   if (value === undefined) return '(unset)';
   const s = String(value);
   if (s === '') return '(empty)';
-  // An enum with prose labels reads as its id here, with the label in parens —
-  // the reverse of the Settings pane, and deliberately. The id is what you have
-  // to TYPE back to `/set`, so it stays the value; the label is only there so
-  // someone who saw "Hide all" in the GUI can tell it is this same setting.
+  // The id leads because it is what `/set` takes; the label is the Settings
+  // pane's name for it.
   if (opt.type === 'enum') {
     const label = opt.choiceLabels?.[s];
     if (label && label !== s) return `${s} (${label})`;

@@ -82,14 +82,10 @@ const emit = defineEmits<{ close: [] }>();
 const ignores = useIgnoresStore();
 const inputEl = ref<HTMLInputElement | null>(null);
 
-// Scope: global (default, #350) hides the mask on every network; 'network'
-// scopes it to the buffer it was opened from. Only offered when we know the
-// network — otherwise it's always global.
 const scope = ref<'global' | 'network'>('global');
 
-// Default to a hostmask that hides the nick segment — IRCCloud convention.
-// If we don't have an observed user@host yet (member entered before WHO
-// completed and we never saw a join), fall back to nick!*@*.
+// *!user@host by default (IRCCloud convention); nick!*@* when no user@host
+// has been observed yet.
 const mask = ref(props.user && props.host ? `*!${props.user}@${props.host}` : `${props.nick}!*@*`);
 const onMaskInput = useImeSafeInput(mask);
 
@@ -102,7 +98,6 @@ function confirm() {
 }
 
 onMounted(() => {
-  // Focus the input next tick so Tab/Enter behave naturally on open.
   setTimeout(() => inputEl.value?.focus(), 0);
 });
 </script>
@@ -115,8 +110,6 @@ onMounted(() => {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  /* Breathing room so the last content doesn't butt against the footer divider
-     when scrolled to the bottom. */
   padding-bottom: var(--space-7);
 }
 .field {

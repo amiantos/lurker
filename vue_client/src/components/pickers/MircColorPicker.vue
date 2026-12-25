@@ -5,18 +5,11 @@
 
 <template>
   <div v-if="open" class="mirc-picker" @pointerdown.stop @mousedown.prevent.stop>
-    <!-- iOS keyboard preservation: same trick as SuggestionStrip — div
-         role=button + @mousedown.prevent keeps focus on the textarea so the
-         soft keyboard stays up while the user picks a colour. Action fires on
-         `click` (end of touch), not pointerdown, so closing the popover
-         mid-touch can't redirect the second event to whatever's underneath. -->
-    <!-- The picker stages a foreground and a background and stays open while
-         it does, so both can be set before "apply" inserts one combined
-         \x03fg,bg code. Picking a swatch fills whichever slot is selected. -->
-    <!-- The six toggle styles. Each inserts its code at once (around the
-         selection, or at the caret) and leaves the picker open, so styles and
-         a colour can be stacked. The only route to them on a phone, where the
-         shortcuts don't exist. -->
+    <!-- role=button + @mousedown.prevent keeps focus on the textarea so the
+         iOS keyboard stays up. Actions fire on click, not pointerdown, so
+         closing mid-touch can't redirect the second event to what's underneath. -->
+    <!-- The picker stays open so fg and bg can both be staged before "apply"
+         inserts one combined \x03fg,bg code. -->
     <div class="row styles">
       <div
         v-for="s in STYLES"
@@ -133,7 +126,6 @@ import { mircColor } from '../../utils/nickColor.js';
 import { useMircPalette } from '../../composables/useNickColors.js';
 import type { FormatStyle } from '../../composables/useComposerOverlay.js';
 
-// The style row, each letter drawn in its own style (see the .style rules).
 const STYLES: readonly { style: FormatStyle; letter: string; title: string }[] = [
   { style: 'bold', letter: 'B', title: 'Bold' },
   { style: 'italic', letter: 'I', title: 'Italic' },
@@ -143,19 +135,14 @@ const STYLES: readonly { style: FormatStyle; letter: string; title: string }[] =
   { style: 'reverse', letter: 'R', title: 'Reverse (swap text and background colors)' },
 ];
 
-// 'fg' is the text colour slot, 'bg' the background colour slot.
 type ColorTarget = 'fg' | 'bg';
 
-// Swatches reflect the user-overridable mIRC palette so what they pick here
-// matches what the renderer will draw. The wire format is still the standard
-// mIRC code ("00".."15") — only the local preview colour changes.
+// Swatch colours follow the user's palette; the wire format stays the
+// standard mIRC code ("00".."15").
 const mircPalette = useMircPalette();
 const swatches = computed(() =>
   Array.from({ length: 16 }, (_, i) => ({
     code: i.toString().padStart(2, '0'),
-    // Any CSS colour value the user's palette resolves to — hex, rgb(),
-    // var(--name), color-mix(...). Falls back to white only if the lookup
-    // returns null, which shouldn't happen for indices 0-15.
     color: mircColor(i, mircPalette.value) ?? '#ffffff',
   })),
 );
@@ -168,10 +155,8 @@ const props = withDefaults(
 );
 
 const emit = defineEmits<{
-  // The staged foreground / background codes ("00".."15"), either of which
-  // may be null when that slot was left untouched.
+  // null for a slot that was left untouched.
   apply: [fg: string | null, bg: string | null];
-  // A style from the row; inserted at once, the picker stays open.
   style: [style: FormatStyle];
   reset: [];
   close: [];
@@ -181,8 +166,6 @@ const slot = ref<ColorTarget>('fg');
 const staged = reactive<{ fg: string | null; bg: string | null }>({ fg: null, bg: null });
 const hasPick = computed(() => !!staged.fg || !!staged.bg);
 
-// A fresh open starts with nothing staged — last session's picks shouldn't
-// silently ride along into the next message.
 watch(
   () => props.open,
   (isOpen) => {
@@ -193,8 +176,6 @@ watch(
   },
 );
 
-// A filled chip when the slot holds a colour, a hollow one (border only) when
-// it doesn't — so the slot buttons double as a preview of the staged colour.
 function chipStyle(code: string | null): Record<string, string> {
   if (!code) return {};
   const c = swatches.value.find((p) => p.code === code)?.color;
@@ -203,9 +184,6 @@ function chipStyle(code: string | null): Record<string, string> {
 
 function pick(code: string): void {
   staged[slot.value] = code;
-  // After choosing a text colour, advance to the background slot so the
-  // common "pick both" flow is just click-click-apply. A background pick
-  // stays put — there's nowhere left to advance to.
   if (slot.value === 'fg') slot.value = 'bg';
 }
 
@@ -216,10 +194,6 @@ function apply(): void {
 </script>
 
 <style scoped>
-/* Anchored to StatusBar's bottom-right, so the picker pops up out of the
-   bar toward the message list (extending upward, since the bar's content
-   area is short). The 6px bottom offset gives a small gap between the
-   picker and the composer underneath. */
 .mirc-picker {
   position: absolute;
   right: var(--space-6);
@@ -298,9 +272,8 @@ function apply(): void {
   user-select: none;
   touch-action: manipulation;
 }
-/* Hover only where there is a pointer to hover with: a touch browser keeps
-   :hover on the last button tapped, and in a row that stays open that reads
-   as "this style is on". */
+/* A touch browser keeps :hover on the last button tapped, which reads as
+   "this style is on" in a row that stays open. */
 @media (hover: hover) and (pointer: fine) {
   .style:hover {
     color: var(--accent);

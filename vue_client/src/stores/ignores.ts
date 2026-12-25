@@ -14,25 +14,18 @@ import {
 } from '../utils/ignoreMatch.js';
 import { isChannelTarget } from '../../../shared/channels.js';
 
-// The two "mute" modifier levels (issue #359). A per-buffer or per-network mute
-// rung is a canonical rule carrying only these (no hide levels, no mask/pattern/
-// except), so the notification menus can find, read, and toggle it.
+// A mute rule carries only these levels (#359).
 const MUTE_LEVELS = new Set(['NOUNREAD', 'NONOTIFY']);
 function isMuteOnlyLevels(levels: string[]): boolean {
   return levels.length > 0 && levels.every((l) => MUTE_LEVELS.has(l));
 }
-// "Suppress Highlights" (#1414) is a canonical rule of its own beside the mute
-// rule: the same shape, carrying NOHIGHLIGHT and nothing else. Kept apart so
-// ticking the box never rewrites a mute rule (its levels, its expiry), and so
-// a client that knows only the mute rule still reads the level correctly.
+// Suppress Highlights (#1414) is its own NOHIGHLIGHT-only rule, so ticking the
+// box never rewrites a mute rule's levels or expiry.
 function isSuppressOnlyLevels(levels: string[]): boolean {
   return levels.length === 1 && levels[0] === 'NOHIGHLIGHT';
 }
 
-// Find the canonical mute rule (unmasked, unpatterned, non-except, mute-only
-// levels) matching a scope predicate, searching the network bucket then globals.
-// Returns it annotated with its scope (networkId null = global) so the caller
-// removes it from the right bucket. Shared by bufferMuteRule/networkMuteRule.
+// Network bucket first, then globals. networkId null on the result = global.
 function findMuteRule(
   netList: IgnoreEntry[],
   globalList: IgnoreEntry[],
@@ -40,9 +33,8 @@ function findMuteRule(
   scopeMatches: (e: IgnoreEntry) => boolean,
   levelsMatch: (levels: string[]) => boolean = isMuteOnlyLevels,
 ): IgnoreEntryWithNetwork | null {
-  // A lapsed timed rule is gone as far as the menus show (silencingAt), so it
-  // is not one to reconcile against either: the server sweeps it within a
-  // minute, and until then a tap would find it and do nothing.
+  // A lapsed timed rule is skipped: the menus no longer show it, and until the
+  // server sweeps it (within a minute) a tap would find it and do nothing.
   const now = Date.now();
   const ok = (e: IgnoreEntry) =>
     !e.mask &&
@@ -57,21 +49,9 @@ function findMuteRule(
   return g ? { ...g, networkId: null } : null;
 }
 
-// What the notification menus show for a scope, read from EVERY silencing rule
-// there, not only the ones the menus write. A rule counts when it has no mask,
-// pattern or exception, hides nothing, and has not lapsed: those are the rules
-// that silence the whole channel, DM or network.
-//
-// `levels` is all of theirs together. The two `custom` flags say which part of
-// the menu must not edit, because the rules behind it are not exactly the
-// shapes the menu writes and a change from the menu would rewrite or strand
-// something the user typed:
-//   muteCustom      the level rows. The menu writes one untimed rule, NONOTIFY
-//                   or NOUNREAD+NONOTIFY.
-//   suppressCustom  the Suppress Highlights box. The menu writes one untimed
-//                   rule, NOHIGHLIGHT alone.
-// A rule mixing the two (`NOUNREAD NONOTIFY NOHIGHLIGHT`) sets both; a timed
-// rule, a second rule of a kind, or a NOUNREAD with no NONOTIFY sets its own.
+// Read from every whole-scope silencing rule, not only the ones the menus write.
+// A custom flag marks a part of the menu that must not edit: the rules behind
+// it are not the one untimed rule the menu writes, and an edit would strand them.
 export interface ScopeSilencing {
   levels: string[];
   muteCustom: boolean;
@@ -114,17 +94,9 @@ function silencingAt(
   return { levels: [...levels], muteCustom, suppressCustom };
 }
 
-// Ignore rules (issue #301; global-vs-network scoping #350). Server is the
-// source of truth — adds/removes ship over WS and the server fans an
-// `ignore-list-updated` event to every session (cross-device sync). Filtering
-// happens client-side in MessageList's renderRows computed, so /unignore reveals
-// previously-hidden rows without a backlog reload. Each entry is a full
-// irssi-style rule (mask / channels / pattern / levels / except / expiry).
-//
-// Two buckets: `global` rules apply on every network (the default), `byNetwork`
-// rules are scoped to one. The effective set for a network is global ∪ that
-// network's rules — every matcher getter unions them, and the merge is compiled
-// once and cached so the render hot path stays cheap.
+// Ignore rules (#301, #350). The server is the source of truth; filtering is
+// client-side, so /unignore reveals hidden rows without a backlog reload.
+// The effective set for a network is global ∪ that network's rules.
 
 export interface IgnoreEntry extends IgnoreRule {
   id: number;
@@ -132,15 +104,13 @@ export interface IgnoreEntry extends IgnoreRule {
 }
 
 export interface IgnoreEntryWithNetwork extends IgnoreEntry {
-  // null = a global rule (applies on every network); a number scopes it to one.
+  // null = a global rule.
   networkId: number | null;
 }
 
 type Compiled = ReturnType<typeof compileIgnoreRules>;
 
-// Compile lazily, keyed by the entry-array identity. applySnapshot/applyUpdate
-// assign fresh arrays, so a replaced list misses the cache and recompiles; old
-// arrays are GC'd.
+// Keyed by array identity: applySnapshot/applyUpdate assign fresh arrays.
 const compiledCache = new WeakMap<object, Compiled>();
 function compiledFor(list: IgnoreEntry[]): Compiled {
   let c = compiledCache.get(list);
@@ -151,13 +121,9 @@ function compiledFor(list: IgnoreEntry[]): Compiled {
   return c;
 }
 
-// Stable empty array so a network with no own rules keeps a constant identity
-// (otherwise the merge cache below would miss on every call).
+// Stable identity, so mergedCache hits for a network with no rules of its own.
 const EMPTY: IgnoreEntry[] = [];
 
-// The merged (global ∪ network) compiled set, memoized per network. Invalidates
-// only when either source array's identity changes — which is exactly when the
-// server pushes a new list — so steady-state reads are a Map lookup + two ===.
 const mergedCache = new Map<number, { g: IgnoreEntry[]; n: IgnoreEntry[]; c: Compiled }>();
 function mergedCompiled(globalList: IgnoreEntry[], netList: IgnoreEntry[], key: number): Compiled {
   const hit = mergedCache.get(key);
@@ -176,14 +142,11 @@ export const useIgnoresStore = defineStore('ignores', {
     global: [] as IgnoreEntry[],
   }),
   getters: {
-    // A network's own (network-scoped) rules, excluding globals — used by the
-    // settings pane's per-network grouping and the /ignore command listing.
+    // A network's own rules, excluding globals.
     masksFor: (state) => (networkId: number | string) =>
       state.byNetwork[networkId] || state.byNetwork[Number(networkId)] || EMPTY,
 
-    // The hot path called from MessageList. networkId may be a number or string
-    // depending on call site (Vue templates often stringify keys). Unions the
-    // global rules with this network's.
+    // networkId may arrive as a string: Vue templates often stringify keys.
     evaluate:
       (state) =>
       (networkId: number | string, ctx: IgnoreInput): IgnoreVerdict => {
@@ -195,10 +158,8 @@ export const useIgnoresStore = defineStore('ignores', {
         return evaluateIgnores(mergedCompiled(g, net, nid), ctx);
       },
 
-    // Buffer-list mute check (issue #359): does a whole-buffer NOUNREAD rule
-    // cover this target? Includes network-wide rules (channels null) and globals,
-    // so muting a network downgrades every child buffer's unread here. Serves
-    // channels (#chan) and DMs (peer nick) alike.
+    // Whether a whole-buffer NOUNREAD rule covers this channel or DM, network-wide
+    // and global rules included (#359).
     bufferMutesUnread:
       (state) =>
       (networkId: number | string, target: string): boolean => {
@@ -209,13 +170,7 @@ export const useIgnoresStore = defineStore('ignores', {
         return channelMutesUnread(mergedCompiled(g, net, nid), target);
       },
 
-    // The canonical per-buffer notification rule for the given target — an
-    // unmasked, unpatterned, non-except rule carrying only mute levels, whose
-    // channel scope is exactly [target]. Searches the network bucket then globals
-    // (so a hand-typed global `/ignore #chan NOUNREAD NONOTIFY` — global is the
-    // default scope — is still recognized, matching bufferMutesUnread). The
-    // returned `networkId` (null = global) tells the menu which bucket to remove
-    // from. Serves channels (#chan) and DMs (peer nick) alike.
+    // Globals count too: global is the default scope of a typed /ignore.
     bufferMuteRule:
       (state) =>
       (networkId: number | string, target: string): IgnoreEntryWithNetwork | null => {
@@ -229,11 +184,8 @@ export const useIgnoresStore = defineStore('ignores', {
         );
       },
 
-    // The canonical network-wide notification rule — like bufferMuteRule but
-    // scoped to the whole network (no channel scope). Used by the network menu.
-    // A global no-channel mute rule is "mute everything, every network"; toggling
-    // it from a single network's menu removes it globally, which is the honest
-    // consequence of having created a global rule.
+    // A global no-channel mute rule covers every network; toggling it from one
+    // network's menu removes it globally.
     networkMuteRule:
       (state) =>
       (networkId: number | string): IgnoreEntryWithNetwork | null => {
@@ -246,8 +198,6 @@ export const useIgnoresStore = defineStore('ignores', {
         );
       },
 
-    // The Suppress Highlights rule for a channel, and for a whole network:
-    // found like the mute rules above, global bucket included.
     bufferSuppressRule:
       (state) =>
       (networkId: number | string, target: string): IgnoreEntryWithNetwork | null => {
@@ -274,8 +224,6 @@ export const useIgnoresStore = defineStore('ignores', {
         );
       },
 
-    // What is in force for a channel or DM, and for a whole network, and
-    // whether the menus may edit it. See silencingAt.
     bufferSilencing:
       (state) =>
       (networkId: number | string, target: string): ScopeSilencing => {
@@ -305,12 +253,8 @@ export const useIgnoresStore = defineStore('ignores', {
         return evaluateIgnores(mergedCompiled(g, net, nid), ctx).hide;
       },
 
-    // Full-context "is this message hidden?" for surfaces that hold the message
-    // object (search/highlights/bookmarks results). Unlike isIgnored it honors
-    // level/channel/pattern rules, so a /ignore x PUBLIC or -pattern rule keeps
-    // those messages out of search. Result rows carry the body as `body` and
-    // omit `type` (they're always chat), so default type to 'message' — which
-    // still resolves PUBLIC/MSGS/channel/pattern correctly.
+    // Honors level, channel and pattern rules, unlike isIgnored. Search result
+    // rows carry the text as `body` and omit `type`: they are always chat.
     isMessageHidden:
       (state) =>
       (
@@ -339,12 +283,8 @@ export const useIgnoresStore = defineStore('ignores', {
         }).hide;
       },
 
-    // "Is this sender broadly ignored?" — a non-except, no-pattern, ALL-level
-    // rule that hides them regardless of content (no channel scope, so applies
-    // everywhere). For nick-only callers that have no message context
-    // (autocomplete, the typing indicator). A NOHIGHLIGHT, content-pattern,
-    // single-level, or channel-scoped rule deliberately does NOT count here —
-    // those need full event context (use isMessageHidden / isHidden).
+    // For callers with no message context (autocomplete, typing indicator): only
+    // a non-except ALL-level rule with no pattern or channel scope counts.
     isIgnored:
       (state) =>
       (networkId: number | string, nick: string, userhost: string): boolean => {
@@ -355,8 +295,7 @@ export const useIgnoresStore = defineStore('ignores', {
         return isMemberHidden(mergedCompiled(g, net, nid), nick, userhost || null, '');
       },
 
-    // Nicklist filter — only whole-identity ALL rules remove a member (see
-    // isMemberHidden). channel is the open buffer's target.
+    // Only whole-identity ALL rules remove a member from the nicklist.
     isMemberHidden:
       (state) =>
       (
@@ -372,8 +311,6 @@ export const useIgnoresStore = defineStore('ignores', {
         return isMemberHidden(mergedCompiled(g, net, nid), nick, userhost, channel);
       },
 
-    // Every rule for the settings pane. Globals come first with networkId null
-    // (the pane renders them under a "Global" group); per-network rules follow.
     allEntries: (state): IgnoreEntryWithNetwork[] => {
       const out: IgnoreEntryWithNetwork[] = [];
       for (const entry of state.global) out.push({ ...entry, networkId: null });
@@ -392,7 +329,6 @@ export const useIgnoresStore = defineStore('ignores', {
       this.byNetwork = next;
       this.global = [...(globalIgnores || [])];
     },
-    // networkId null targets the global bucket; a number targets that network.
     applyUpdate(networkId: number | string | null, masks: IgnoreEntry[]) {
       if (networkId == null) {
         this.global = [...(masks || [])];
@@ -400,26 +336,21 @@ export const useIgnoresStore = defineStore('ignores', {
         this.byNetwork[networkId] = [...(masks || [])];
       }
     },
-    // Add a full rule (from the /ignore parser). networkId null = global (the
-    // default); a number scopes it to that network. The server re-validates.
     addRule(networkId: number | null, rule: IgnoreRule) {
       socketSend({ type: 'add-ignore', networkId, rule });
     },
-    // Remove by id (from the listed index) or by mask string. networkId is the
-    // scope for by-mask removal (server clears globals + that network); for
-    // by-id it just routes the fanned-out list back to the right bucket.
+    // By mask, the server clears globals and that network. By id, networkId only
+    // routes the updated list back to its bucket.
     removeRule(networkId: number | null, by: { id?: number; mask?: string }) {
       if (by.id == null && !by.mask) return;
       socketSend({ type: 'remove-ignore', networkId, id: by.id, mask: by.mask });
     },
-    // Shim for the quick-ignore modal, which only knows a mask: an ALL-level
-    // rule. The server expands a bare `mask` the same way. Defaults to global.
+    // The server expands a bare mask to an ALL-level rule.
     addMask(networkId: number | null, mask: string) {
       const trimmed = (mask || '').trim();
       if (!trimmed) return;
       socketSend({ type: 'add-ignore', networkId, mask: trimmed });
     },
-    // Remove every rule matching a bare mask string (server deletes by mask).
     removeMask(networkId: number | null, mask: string) {
       const trimmed = (mask || '').trim();
       if (!trimmed) return;

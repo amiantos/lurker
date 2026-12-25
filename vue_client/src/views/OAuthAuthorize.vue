@@ -4,17 +4,13 @@
 -->
 
 <!--
-  Approval page for a third-party app's OAuth sign-in (#891). The app sends the
-  member here with its authorize request in the query string; the server checks
-  the request and says who is asking and where an approval goes.
+  Approval page for a third-party app's OAuth sign-in (#891).
 
-  Only the member's own Approve or Deny click navigates anywhere. A bad request is
-  shown here and never bounced back: registration is open, so the redirect on a
-  rejected request could belong to anyone.
+  A bad request is shown here and never redirected: registration is open, so the
+  redirect URI on a rejected request could belong to anyone.
 
-  Inside a frame it renders nothing and calls nothing. The server's
-  frame-ancestors header is the real defence; this covers a browser that ignores
-  it, so a hostile page can't overlay the Approve button.
+  Renders nothing and calls nothing inside a frame, for a browser that ignores
+  the server's frame-ancestors header (clickjacking the Approve button).
 -->
 
 <template>
@@ -35,12 +31,11 @@
       <template v-else-if="state === 'approve' && info">
         <p class="subtitle">Authorize this app?</p>
         <p class="app-name">{{ info.app.name }}</p>
-        <!-- The app sets its website when it registers and nothing checks it, so
-             it's shown as the app's claim rather than as who made it. -->
+        <!-- The website is self-declared at registration and unverified. -->
         <p v-if="info.app.website" class="hint">Says it's from {{ info.app.website }}</p>
         <p class="warning">It will have full access to your account.</p>
-        <!-- The page approves for whoever this browser is signed in as, which a
-             shared phone or a second account can make someone else (#1054). -->
+        <!-- The browser's session may belong to a different account than the
+             member expects (#1054). -->
         <p class="hint">
           Signed in as <strong class="account">{{ account }}</strong> ·
           <button class="link" :disabled="working" @click="switchAccount">Not you?</button>
@@ -105,9 +100,8 @@ type Destination =
 interface AuthorizeInfo {
   app: { name: string; website: string | null };
   destination: Destination;
-  // The authorize request exactly as the server read and checked it.
+  // The authorize request as the server parsed it.
   request: Record<string, string>;
-  // The account this browser's session would approve for.
   account: { id: number; username: string };
 }
 
@@ -119,8 +113,8 @@ interface DecisionResult {
 
 const GENERIC_ERROR = 'Something went wrong. Start again from the app.';
 
-// Any frame counts, same-origin included. Comparing a cross-origin `top` is
-// allowed; the catch is for a browser that throws on it anyway.
+// Same-origin frames count too. The catch covers a browser that throws on
+// reading a cross-origin `top`.
 function isFramed(): boolean {
   try {
     return window.top !== window.self;
@@ -143,10 +137,9 @@ const switchError = ref('');
 const auth = useAuthStore();
 const config = useConfigStore();
 
-// A hosted cell only knows a synthetic acct-N username, N being the control
-// plane's account id; the email the member signs in with lives on the control
-// plane. The email is shown only for the account the cell named, since the two
-// come from different cookies.
+// A hosted cell knows only a synthetic acct-N username (N = control plane
+// account id); the email lives on the control plane. The two come from different
+// cookies, so the email is shown only when the ids match.
 async function hostedAccount(): Promise<{ id: number; email: string } | null> {
   return (await config.fetch()) === 'node' ? auth.fetchHostedAccount() : null;
 }
@@ -170,9 +163,7 @@ function showError(e: unknown) {
 onMounted(async () => {
   if (framed) return;
   try {
-    // The query string goes to the server untouched, exactly as the app sent it.
-    // The account name is ready before the buttons are, so they never show
-    // without it.
+    // Awaited together so the buttons never show without the account name.
     const [details, hosted] = await Promise.all([
       api<AuthorizeInfo>(`/api/oauth/authorize${window.location.search}`),
       hostedAccount(),
@@ -191,12 +182,10 @@ async function decide(decision: 'approve' | 'deny') {
   working.value = true;
   let result: DecisionResult | null;
   try {
-    // Post back the request the server described, never a fresh reading of this
-    // page's URL. A second parser can read a crafted query string differently
-    // (Express stops at 1000 keys, URLSearchParams doesn't), which would show one
-    // app and approve another.
-    // The account lets the server refuse an approval for anyone but the one
-    // named on the page.
+    // Post back the server's parsed request, never this page's URL: a second
+    // parser can read a crafted query string differently (Express stops at 1000
+    // keys, URLSearchParams doesn't) and approve a different app than the one shown.
+    // The account lets the server refuse an approval for any other account.
     const account = info.value?.account;
     result = await api<DecisionResult | null>('/api/oauth/authorize', {
       method: 'POST',
@@ -209,11 +198,10 @@ async function decide(decision: 'approve' | 'deny') {
   }
   if (typeof result?.redirect === 'string') {
     window.location.assign(result.redirect);
-    // A custom-scheme redirect hands off to another app and leaves this tab where
-    // it is, so say it's done. Web and loopback redirects navigate this tab away
-    // themselves; until they do, the buttons stay disabled rather than inviting a
-    // close that would cancel the redirect, or a second click that mints a second
-    // code.
+    // A custom-scheme redirect leaves this tab in place. Web and loopback
+    // redirects navigate it away; until then the buttons stay disabled, since
+    // closing the tab would cancel the redirect and a second click would mint a
+    // second code.
     if (info.value?.destination.kind === 'app') {
       state.value = decision === 'approve' ? 'approved' : 'denied';
     }
@@ -227,16 +215,14 @@ async function decide(decision: 'approve' | 'deny') {
   }
 }
 
-// Sign this browser out (both cookies on hosted, or the proxy signs it straight
-// back in), then load this same request again: signed out, it asks for a sign-in
-// and comes back here. Reloading leaves the app's query string as it was.
+// Signs out and reloads: the signed-out reload asks for a sign-in and returns
+// here with the app's query string intact.
 async function switchAccount() {
   if (working.value) return;
   working.value = true;
   switchError.value = '';
-  // auth.logout() ends the control plane's session only on a hosted cell, so the
-  // edition has to be known; a failed page-load fetch is tried again here. A
-  // cookie left behind would sign the reload straight back in as this account.
+  // auth.logout() ends the control plane's session only when the edition is
+  // known to be hosted; a leftover cookie would sign the reload back in.
   await config.fetch();
   if (!config.checked || !(await auth.logout())) {
     switchError.value = "Couldn't sign out. Try again.";
@@ -252,8 +238,7 @@ async function onCopy() {
     await navigator.clipboard.writeText(code.value);
     copied.value = true;
   } catch (_) {
-    // Clipboard permission denied (rare; mostly insecure-context). The code
-    // stays selectable in the rendered <code>.
+    // Clipboard permission denied, or navigator.clipboard missing in an insecure context.
     copyError.value = 'Clipboard unavailable — select and copy the code manually.';
   }
 }
@@ -294,7 +279,7 @@ h1 {
   margin: 0;
   color: var(--fg-muted);
 }
-/* The app picks its own name, so it can be long and unbroken. */
+/* App-supplied, so it can be long and unbroken. */
 .app-name {
   margin: 0;
   color: var(--fg);

@@ -1,25 +1,15 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The IRC formatting state machine: a line's text as runs, each with the
-// formatting in effect. Here, and not with the renderer, because the server
-// reads it too: a text log writes a spoiler back as it was typed (logLine).
+// A line's text as runs, each with the formatting in effect. Shared because
+// the server's text log reads it too (logLine).
 
-// A colour a formatting code named: a mIRC slot from \x03, or a '#rrggbb' from
-// \x04 truecolour (#558). A truecolour value is literal, like every slot.
+// A mIRC slot from \x03, or a '#rrggbb' from \x04 truecolour (#558).
 export type IrcColor = number | string;
 
-// Whether a run's text is invisible: foreground and background the same
-// colour, which is the IRC spoiler convention (and how ASCII art fills a
-// block). The renderer draws it as a click-to-reveal box, and link previews
-// skip its URLs, so both ask here.
-// ⚠ The colour has to be one we can paint. The palette has sixteen slots, so
-// anything above resolves to null (see mircColor) and paints no box —
-// `\x0399,99text\x03` satisfied fg === bg while drawing nothing, so text
-// rendered in the clear became a neutral grey spoiler nobody could usefully
-// reveal. 99 is mIRC's "default", a common way to write a run, and it is also
-// what applySpoilerMarkup emits to close a spoiler before a digit: without this
-// check that close would turn the whole rest of the line into a spoiler box.
+// Foreground equal to background is the IRC spoiler convention. Slots above 15
+// paint nothing, so they hide nothing: 99,99 is mIRC's "default", and what
+// applySpoilerMarkup emits to close a spoiler before a digit.
 export function hidesText(fg: IrcColor | null, bg: IrcColor | null): boolean {
   if (fg == null || fg !== bg) return false;
   return typeof fg === 'string' || fg <= 15;
@@ -31,24 +21,15 @@ export interface IrcRun {
   italic: boolean;
   underline: boolean;
   strike: boolean;
-  // \x11: a run in a monospace font. It only shows where the UI font is not
-  // one already (look.font.base).
   monospace: boolean;
-  // \x16: the renderer swaps fg and bg (#558). Kept as a flag rather than
-  // applied here, because an unset side swaps with the theme's own colour,
-  // which only the renderer knows.
+  // \x16 (#558). Not applied here: an unset side swaps with the theme's own
+  // colour, which only the renderer knows.
   reverse: boolean;
   fg: IrcColor | null;
   bg: IrcColor | null;
 }
 
-// Walk the IRC formatting state machine and emit runs of text, each tagged
-// with the formatting attrs in effect when that text was emitted. Codes:
-//   \x02 bold, \x1D italic, \x1F underline, \x1E strike  — toggles
-//   \x11 monospace, \x16 reverse                         — toggles
-//   \x0F                                                 — reset all
-//   \x03[FG[,BG]] mIRC colour                            — FG and BG kept
-//   \x04[hex6[,hex6]] truecolour                         — FG and BG kept
+// \x03[FG[,BG]] is mIRC colour, \x04[hex6[,hex6]] truecolour.
 export function parseIrcFormatting(text: string): IrcRun[] {
   const runs: IrcRun[] = [];
   let bold = false,
@@ -120,7 +101,6 @@ export function parseIrcFormatting(text: string): IrcRun[] {
         digits += text[i++];
       }
       if (digits === '') {
-        // A bare \x03 closes the colour run — resets both fg and bg.
         fg = null;
         bg = null;
       } else {
@@ -133,9 +113,8 @@ export function parseIrcFormatting(text: string): IrcRun[] {
           }
           bg = parseInt(bgDigits, 10);
         }
-        // A foreground with no trailing background leaves bg as-is, per the
-        // modern IRC formatting spec — \x0304 recolours text but keeps
-        // whatever background was already in effect.
+        // A foreground alone keeps the background in effect, per the modern
+        // IRC formatting spec.
       }
       continue;
     }
@@ -151,9 +130,7 @@ export function parseIrcFormatting(text: string): IrcRun[] {
           bg = `#${bgHex[0].toLowerCase()}`;
           i += 7;
         }
-        // As with \x03, a foreground alone keeps the background in effect.
       } else {
-        // A bare \x04 closes the colour run, like a bare \x03.
         fg = null;
         bg = null;
       }

@@ -6,7 +6,6 @@ import { listMessagesCounted, hasOlderRow } from '../../db/messages.js';
 import { asPageUnit } from '../../../shared/eventFilter.js';
 import { decorateMessage, bufferNotifyAlways } from '../ws/wsHub.js';
 
-/** Authenticated caller context passed to every verb handler. */
 interface VerbContext {
   userId: number;
   scope: string;
@@ -62,14 +61,11 @@ registerVerb({
     }
     const limit = Math.min(Math.max(Number(input.limit) || 100, 1), 500);
     const before = input.before ? Number(input.before) : undefined;
-    // Unrecognized values fall back to today's behavior rather than erroring —
-    // the field is additive and an old caller never sends it at all.
     const rows = listMessagesCounted(networkId, target, asPageUnit(input.countBy), {
       before,
       limit,
     });
-    // One buffer per call, so the notify-always answer is constant across the
-    // page — hoist it out of the map (#679).
+    // One buffer per call, so notify-always is constant across the page (#679).
     const notifyAlways = bufferNotifyAlways(ctx.userId, networkId, target);
     const events = rows.map((e) => decorateMessage(ctx.userId, e, notifyAlways));
     const oldestId = events.length ? events[0].id : 0;

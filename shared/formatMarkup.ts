@@ -1,45 +1,17 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Formatting typed as text → IRC formatting codes, applied to outgoing chat
-// text (#1610). Two syntaxes, after Halloy's (halloy.chat/guides/text-formatting):
-//
+// Typed formatting → IRC formatting codes for outgoing chat text (#1610),
+// after Halloy's two syntaxes (halloy.chat/guides/text-formatting):
 //   markdown   *italic*  _italic_  **bold**  __underline__  ~~strike~~  `mono`
 //   tokens     $b $i $u $s $m  toggles   $r  reset   $c4  $c4,9  $cred  $c  colour
-//
-// The server runs this (services/outgoingMarkup.ts), on a send that asks for
-// it. The web client imports it only to measure what a line will come to.
-//
-// ⚠ The markdown is Discord's dialect, not Halloy's (Brad, 2026-12-07): `__x__`
-// underlines here and is bold there. `||spoiler||` already follows Discord, and
-// it gives markdown an underline.
-//
-// The rules that keep ordinary text ordinary:
-//   - A delimiter has to hug its text and cannot sit inside a word, so
-//     `my_var_name`, `5*3 = 15` and `2 * 3 * 4` are left alone. `_` is held
-//     tighter still: joined to a word by punctuation (`__init__.py`) or with
-//     punctuation on both sides (`^_^`), it is text.
-//   - A delimiter with no partner on the same line is text.
-//   - A URL is never read, nor a run in angle brackets (`<nick_>`), and
-//     neither is anything in `literals` (the nicks in
-//     the channel) or a nick addressed at the start of the line: `_bob_: hi`
-//     must not italicise bob.
-//   - A quoted line (`> …`) is never read: those are someone else's words.
-//   - Inside `code` nothing is read.
-//   - `\` in front of a markup character makes it text. A backslash anywhere
-//     else is itself text, so a nick like `\o/` needs no care.
-//
-// A spoiler is a colour on the wire, so a `$c` colour ends where a spoiler
-// does (`$c4 red ||x|| not red`), and inside one `$c` is dropped and `$r` ends
-// the styles only: either would otherwise show the rest of the secret.
-//
-// ⚠ `||spoiler||` is not read here. applySpoilerMarkup owns it and runs AFTER
-// this pass (see outgoingMarkup); a `||` inside `code` is handed to it escaped.
+// The markdown is Discord's dialect, not Halloy's: `__x__` underlines.
+// `||spoiler||` is not read here: applySpoilerMarkup runs after this pass.
 
 import { createUrlRegex } from './urlPattern.js';
 import { applySpoilerMarkup } from './spoilerMarkup.js';
 
-/** What a message is read for: markdown alone, or markdown and `$` tokens. */
+/** `all` adds the `$` tokens. */
 export type FormatMode = 'markdown' | 'all';
 
 type Style = 'bold' | 'italic' | 'underline' | 'strike' | 'monospace';
@@ -54,7 +26,6 @@ const CODE: Record<Style, string> = {
 const COLOR = '\x03';
 const RESET = '\x0F';
 
-// What a delimiter means, by character and by how many of it a pair uses.
 const DELIMITED: Record<string, Record<number, Style>> = {
   '*': { 1: 'italic', 2: 'bold' },
   _: { 1: 'italic', 2: 'underline' },
@@ -69,8 +40,8 @@ const TOGGLE_TOKENS: Record<string, Style> = {
   m: 'monospace',
 };
 
-// Halloy's colour names, which are mIRC's sixteen. Longest first, so no name
-// is taken for the front of a longer one.
+// mIRC's sixteen, under Halloy's names. Longest first, so no name is taken
+// for the front of a longer one.
 const COLOR_NAMES: readonly (readonly [string, number])[] = (
   [
     ['white', 0],
@@ -92,14 +63,13 @@ const COLOR_NAMES: readonly (readonly [string, number])[] = (
   ] as const
 ).toSorted((a, b) => b[0].length - a[0].length);
 
-// Guarded in every message: its `\_` would be read as an escape and lose the
-// backslash, the way it famously does elsewhere.
+// Its `\_` would otherwise be read as an escape and lose the backslash.
 const ALWAYS_LITERAL: readonly string[] = ['¯\\_(ツ)_/¯'];
 
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 const PUNCTUATION = /[\p{P}\p{S}]/u;
 const MARKUP_CHAR = /[*_~`$\\]/;
-// A word of nick characters only, then `:` or `,`. `*sigh*, fine` is not one:
+// A word of nick characters, then `:` or `,`. `*sigh*, fine` is not one:
 // `*` cannot be in a nick.
 const ADDRESS = /^([A-Za-z0-9[\]\\`_^{|}-]+)[:,](?=\s|$)/;
 
@@ -111,8 +81,7 @@ function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-// One use of a delimiter pair: the style it asks for, and (once rendered) the
-// style it actually switched on.
+// `wrote`: whether rendering actually switched the style on.
 interface Pair {
   style: Style;
   wrote: boolean;
@@ -139,27 +108,23 @@ type Item =
   | { kind: 'color'; fg: string | null; bg: string | null }
   | Delim;
 
-// The items of one line, left to right. Nothing is paired yet: a delimiter run
-// is recorded with whether it could open or close.
 function tokenize(s: string, tokens: boolean, literals: readonly string[]): Item[] {
-  // Where each guarded run (a URL, a literal) starts, and where it ends.
+  // Start → end of each guarded run.
   const guarded = new Map<number, number>();
   const guard = (start: number, end: number): void => {
     if (end > (guarded.get(start) ?? 0)) guarded.set(start, end);
   };
   for (const m of s.matchAll(createUrlRegex())) {
-    // The URL pattern runs to the next space, so it takes a closing delimiter
-    // with it, and the full stop after that (`*see https://x.org*.`). Those
-    // stay outside.
+    // The URL pattern runs to the next space: a closing delimiter and the
+    // punctuation after it stay outside (`*see https://x.org*.`).
     guard(m.index, m.index + m[0].replace(/[*_~]+[.,;:!?)\]]*$/, '').length);
   }
-  // IRC writes a speaker as `<nick>`, and a pasted log line is full of them.
-  // Halloy leaves anything in angle brackets alone; so does this, for a run
-  // with no space in it.
+  // `<nick>` in a pasted log line. Like Halloy, a run in angle brackets with
+  // no space in it is left alone.
   for (const m of s.matchAll(/<[^\s<>]+>/g)) guard(m.index, m.index + m[0].length);
-  // ⚠ Where the line's spoilers are, as applySpoilerMarkup will pair them
-  // afterwards. A spoiler is a colour, so a reset or a colour written inside
-  // one would end it and show the rest of the secret to the whole channel.
+  // The spoilers, as applySpoilerMarkup will pair them afterwards. A spoiler is
+  // a colour on the wire: a reset or a colour inside one would end it and show
+  // the rest.
   const hidden: [number, number][] = [];
   let spoilerOpen = -1;
   for (let k = 0; k < s.length - 1; k++) {
@@ -175,19 +140,17 @@ function tokenize(s: string, tokens: boolean, literals: readonly string[]): Item
     }
   }
   const inSpoiler = (at: number): boolean => hidden.some(([from, to]) => at >= from && at < to);
-  // An address at the start of the line (`_bob_: hi`) is a nick whoever it is:
-  // the member list does not hold someone who just left, and a reply puts
-  // their nick there without being asked.
+  // An address at the start of the line (`_bob_: hi`) is a nick even when the
+  // member list does not hold it (someone who just left).
   const address = ADDRESS.exec(s);
-  // …unless it is a whole code span (`` `master`: broken again ``).
+  // Unless it is a whole code span (`` `master`: broken again ``).
   if (address && !/^`.*`$/.test(address[1])) guard(0, address[1].length);
   for (const literal of [...ALWAYS_LITERAL, ...literals]) {
     if (!literal) continue;
-    // ⚠ Matched in `s` itself, case-insensitively. Searching a lowercased copy
-    // misplaces every guard after a letter whose lowercase is longer (`İ`).
+    // Matched in `s` itself: a lowercased copy misplaces every guard after a
+    // letter whose lowercase is longer (`İ`).
     for (const m of s.matchAll(new RegExp(escapeRegExp(literal), 'giu'))) {
       const end = m.index + m[0].length;
-      // The whole word, not the middle of one.
       if (isWordChar(s[m.index - 1]) || isWordChar(s[end])) continue;
       guard(m.index, end);
     }
@@ -212,8 +175,7 @@ function tokenize(s: string, tokens: boolean, literals: readonly string[]): Item
     else items.push({ kind: 'text', s: t });
   };
 
-  // A colour at `i`: a name, or one or two digits. ⚠ Always written as two
-  // digits: `$cred5 apples` as \x0345 would be colour 45 and no "5".
+  // Always written as two digits: `$cred5 apples` as \x0345 would be colour 45.
   const color = (i: number): { digits: string; end: number } | null => {
     for (const [name, slot] of COLOR_NAMES) {
       if (s.startsWith(name, i)) {
@@ -224,8 +186,8 @@ function tokenize(s: string, tokens: boolean, literals: readonly string[]): Item
     return m ? { digits: m[0].padStart(2, '0'), end: i + m[0].length } : null;
   };
 
-  // Where the last `$` token ended. Its letter is not text: a delimiter right
-  // after it (`$b*x*`) is at the start of a word, not inside one.
+  // End of the last `$` token. A delimiter right after it (`$b*x*`) is at the
+  // start of a word, not inside one.
   let tokenEnd = -1;
   let i = 0;
   while (i < s.length) {
@@ -250,14 +212,13 @@ function tokenize(s: string, tokens: boolean, literals: readonly string[]): Item
         items.push({ kind: 'toggle', style: TOGGLE_TOKENS[t] });
         i += 2;
       } else if (t === 'r') {
-        // Inside a spoiler it ends the styles and leaves the colour be.
         items.push({ kind: 'reset', stylesOnly: inSpoiler(i) });
         i += 2;
       } else if (t === 'c') {
         // `$c` alone ends the colour.
         const fg = color(i + 2);
         const bg = fg && s[fg.end] === ',' ? color(fg.end + 1) : null;
-        // Inside a spoiler a colour is read and dropped: it cannot be both.
+        // Inside a spoiler a colour is read and dropped.
         if (!inSpoiler(i)) {
           items.push({ kind: 'color', fg: fg?.digits ?? null, bg: bg?.digits ?? null });
         }
@@ -271,9 +232,8 @@ function tokenize(s: string, tokens: boolean, literals: readonly string[]): Item
       continue;
     }
     if (c === '`') {
-      // `code`, closed by a run of as many backticks as opened it, so a span
-      // can hold a shorter run. Nothing inside is read. One space of padding
-      // on both sides is dropped, which is how a span starts or ends with a
+      // Closed by a run of as many backticks as opened it. One space of
+      // padding on both sides is dropped, so a span can start or end with a
       // backtick.
       const len = runLength(i);
       let j = i + len;
@@ -295,8 +255,8 @@ function tokenize(s: string, tokens: boolean, literals: readonly string[]): Item
       if (body.length > 2 && body.startsWith(' ') && body.endsWith(' ') && body.trim()) {
         body = body.slice(1, -1);
       }
-      // ⚠ The spoiler pass runs after this one and knows nothing of code
-      // spans: hand it every `||` escaped, so `a || b || c` in code stays code.
+      // The spoiler pass runs afterwards and knows nothing of code spans:
+      // escape every `||`.
       items.push({ kind: 'code', s: body.replaceAll('||', '\\||') });
       i = j + len;
       continue;
@@ -314,7 +274,7 @@ function tokenize(s: string, tokens: boolean, literals: readonly string[]): Item
       const right = !isSpace(prev) && (!isPunct(prev) || isSpace(next) || isPunct(next));
       let canOpen = left;
       let canClose = right;
-      // ⚠ Stricter than CommonMark from here on, which would send `5*3 = 15
+      // Stricter than CommonMark from here on, which would send `5*3 = 15
       // and 2*2` as "53 = 15 and 22" and `__init__.py` as a bold "init".
       if (isWordChar(prev) && isWordChar(next)) {
         canOpen = canClose = false;
@@ -322,10 +282,9 @@ function tokenize(s: string, tokens: boolean, literals: readonly string[]): Item
         canOpen = left && (!right || isPunct(prev)) && !(isPunct(prev) && isWordChar(beforePrev));
         canClose =
           right && (!left || isPunct(next)) && !(isPunct(next) && isWordChar(s[i + len + 1]));
-        // `^_^`, `>_<`: an emoticon, not a delimiter.
+        // `^_^`, `>_<`: an emoticon.
         if (isPunct(prev) && isPunct(next)) canOpen = canClose = false;
       }
-      // A lone `~` is never a delimiter.
       if (c === '~' && len < 2) canOpen = canClose = false;
       if (canOpen || canClose) {
         items.push({
@@ -344,7 +303,6 @@ function tokenize(s: string, tokens: boolean, literals: readonly string[]): Item
       i += len;
       continue;
     }
-    // Plain text, up to the next character that could be something.
     let j = i + 1;
     while (j < s.length && !special(j)) j++;
     text(s.slice(i, j));
@@ -353,15 +311,11 @@ function tokenize(s: string, tokens: boolean, literals: readonly string[]): Item
   return items;
 }
 
-// Pair the delimiter runs: CommonMark's "process emphasis". Each closer takes
-// the nearest opener of its character still waiting, and everything waiting
-// between them is text. Two of a run make the strong style when both sides
-// have two to give, one makes the light one, and a run can serve several pairs
-// (`**bold *both***`).
-//
-// ⚠ Not recursive, and linear: a line of thousands of unclosed delimiters is
-// something people paste (a JSON dump, a log). `floor` remembers, per kind of
-// closer, how much of the waiting list has already been found useless to it.
+// CommonMark's "process emphasis": each closer takes the nearest waiting
+// opener of its character, and a run can serve several pairs (`**bold *both***`).
+// Linear, not recursive: a pasted line can hold thousands of unclosed
+// delimiters. `floor` is, per kind of closer, how much of the waiting list is
+// already ruled out for it.
 function pair(items: readonly Item[]): void {
   const waiting: Delim[] = [];
   const floor = new Map<string, number>();
@@ -400,20 +354,19 @@ function pair(items: readonly Item[]): void {
       d.closes.push(made);
       o.count -= use;
       d.count -= use;
-      // Everything that was waiting inside the pair is text now.
+      // Everything waiting inside the pair is text now.
       waiting.length = o.count > 0 ? at + 1 : at;
-      // ⚠ A floor is an index into `waiting`: once the list is cut below it,
-      // what grows back above the cut is new and has not been ruled out.
+      // A floor indexes `waiting`: what grows back above a cut has not been
+      // ruled out.
       for (const [k, f] of floor) if (f > waiting.length) floor.set(k, waiting.length);
     }
     if (d.canOpen && d.count > 0) waiting.push(d);
   }
 }
 
-// Every style is a toggle on the wire. `on` is what is switched on at this
-// point of the line, so a style opened inside itself (`*a _b_ c*`) writes
-// nothing, and a pair whose style a `$b` or `$r` already switched off does not
-// switch it back on by "closing" it.
+// Every style is a toggle on the wire. A style opened inside itself
+// (`*a _b_ c*`) writes nothing, and a pair whose style a `$b` or `$r` already
+// switched off does not switch it back on by closing.
 function render(items: readonly Item[]): string {
   const on = new Set<Style>();
   let out = '';
@@ -428,12 +381,9 @@ function render(items: readonly Item[]): string {
     on.delete(p.style);
     out += CODE[p.style];
   };
-  // ⚠ A colour code reads on into what follows it: a bare \x03 takes a digit
-  // for its colour, and \x0304 takes `,5` for a background. `$c` can't be
-  // typed in front of either (they would have been its own arguments), but the
-  // next thing WRITTEN can still start that way: `$m$c`5` items`, where the
-  // code span adds no \x11 of its own. `colour` is the code `out` ends with;
-  // the text after it finishes the code off when it has to.
+  // A colour code reads on into what follows: a bare \x03 takes a digit for its
+  // colour, and \x0304 takes `,5` for a background (`$m$c`5` items`). `colour`
+  // is the code `out` ends with; text that starts that way pads it out first.
   let colour: 'bare' | 'fg' | null = null;
   const write = (t: string): void => {
     if (!t) return;
@@ -476,7 +426,7 @@ function render(items: readonly Item[]): string {
         for (const p of item.opens) open(p);
         break;
     }
-    // Anything else that wrote something ended the colour code for it.
+    // Anything else that wrote something ended the colour code.
     if (item.kind !== 'text' && item.kind !== 'code' && item.kind !== 'color') {
       if (out.length !== before) colour = null;
     }
@@ -485,11 +435,9 @@ function render(items: readonly Item[]): string {
 }
 
 /**
- * `text` with its typed formatting turned into IRC formatting codes.
- *
- * Read a line at a time: a line of the draft is a message of its own on the
- * wire, where no style carries over. `literals` are words to leave exactly as
- * typed wherever they stand alone, on top of URLs.
+ * Read a line at a time: each line is its own message on the wire, where no
+ * style carries over. `literals` are words left as typed wherever they stand
+ * alone.
  */
 export function applyFormatMarkup(
   text: string,
@@ -500,8 +448,8 @@ export function applyFormatMarkup(
   return text
     .split('\n')
     .map((line) => {
-      // A quoted line is someone else's words (the composer's Quote writes
-      // `> <nick> text`), and theirs were not markup.
+      // A quoted line (the composer's Quote writes `> <nick> text`) is someone
+      // else's words.
       if (line.startsWith('> ') || !MARKUP_CHAR.test(line)) return line;
       const items = tokenize(line, mode === 'all', literals);
       pair(items);
@@ -511,9 +459,8 @@ export function applyFormatMarkup(
 }
 
 /**
- * What a client asks the server to read in the text it sends, each level
- * including the one before: `||spoiler||`, then markdown, then `$` tokens. A
- * send that asks for none goes out exactly as it came.
+ * What a send asks the server to read, each level including the one before.
+ * A send that asks for none goes out exactly as it came.
  */
 export const MARKUP_LEVELS = ['spoiler', 'markdown', 'all'] as const;
 export type MarkupLevel = (typeof MARKUP_LEVELS)[number];
@@ -522,15 +469,12 @@ export function markupLevelOf(value: unknown): MarkupLevel | null {
   return (MARKUP_LEVELS as readonly unknown[]).includes(value) ? (value as MarkupLevel) : null;
 }
 
-/** The level an ordinary message asks for, from input.auto_format as stored. */
+/** `autoFormat` is input.auto_format as stored. */
 export function autoMarkupLevel(autoFormat: unknown): MarkupLevel {
   return autoFormat === 'markdown' || autoFormat === 'all' ? autoFormat : 'spoiler';
 }
 
-/**
- * The nicks worth guarding in a message: the ones holding a character the
- * formatting pass reads. `_bob_: hi` is addressed to bob, not italic.
- */
+/** Only the nicks holding a character the formatting pass reads. */
 export function markupLiterals(nicks: Iterable<string | undefined>): string[] {
   const out: string[] = [];
   for (const nick of nicks) {
@@ -539,7 +483,6 @@ export function markupLiterals(nicks: Iterable<string | undefined>): string[] {
   return out;
 }
 
-/** Chat text as it goes on the wire, read as `level` says. */
 export function outgoingMarkup(
   text: string,
   level: MarkupLevel | null,

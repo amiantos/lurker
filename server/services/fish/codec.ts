@@ -1,25 +1,16 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// FiSH's message format (#1607): `+OK <ciphertext>`, as mIRC's FiSH, HexChat's
-// fishlim, ZNC's crypt module, KVIrc and Quassel write it. Pure functions; the
-// keys and what is keyed live in manager.ts.
-//
-// Two modes share the prefix:
-//   ECB  `+OK <fish-base64>`   the original. Each 8-byte block is 12
-//        characters of a base64 that is FiSH's own.
-//   CBC  `+OK *<base64>`       Mircryption's. Standard base64 of an 8-byte IV
-//        and the ciphertext.
-// Neither authenticates anything: a wrong key decrypts to noise, not to an
-// error, and a line can be replayed or cut. That is the scheme, and what its
-// users already have.
+// FiSH's message format (#1607), as mIRC's FiSH, fishlim and ZNC's crypt write it:
+//   ECB  `+OK <fish-base64>`  each 8-byte block is 12 characters of FiSH's own base64
+//   CBC  `+OK *<base64>`      standard base64 of an 8-byte IV and the ciphertext
+// Neither mode authenticates: a wrong key decrypts to noise, not to an error.
 
 import { randomBytes } from 'crypto';
 import { Blowfish, BLOCK_BYTES, MAX_KEY_BYTES } from './blowfish.js';
 
 export type FishMode = 'cbc' | 'ecb';
 
-/** What a new key uses unless it says otherwise (`ecb:`). */
 export const DEFAULT_MODE: FishMode = 'cbc';
 
 const PREFIXES = ['+OK ', 'mcps '] as const;
@@ -32,9 +23,8 @@ for (let i = 0; i < FISH_B64.length; i++) FISH_UNB64[FISH_B64.charCodeAt(i)] = i
 export type ParsedKey = { ok: true; key: string; mode: FishMode } | { ok: false; reason: string };
 
 /**
- * A key as the user types it: `secret`, `cbc:secret` or `ecb:secret` (the
- * prefix every FiSH client takes, in any case). 1 to 56 bytes of UTF-8: longer
- * is more than Blowfish defines, and clients disagree on what to do with it.
+ * `secret`, `cbc:secret` or `ecb:secret`, the prefix in any case. Keys over
+ * 56 bytes are refused: clients disagree on what to do with them.
  */
 export function parseFishKey(input: string): ParsedKey {
   let mode = DEFAULT_MODE;
@@ -53,8 +43,7 @@ export function parseFishKey(input: string): ParsedKey {
   return { ok: true, key, mode };
 }
 
-/** The ciphertext of a line that is FiSH's (`+OK …`, or the older `mcps …`),
- *  else null. */
+/** The ciphertext of a FiSH line (`+OK …`, or the older `mcps …`), else null. */
 export function fishBody(text: string): string | null {
   for (const p of PREFIXES) {
     if (text.startsWith(p) && text.length > p.length) return text.slice(p.length);
@@ -79,7 +68,7 @@ function fishBase64(data: Uint8Array): string {
     let left = ((data[o]! << 24) | (data[o + 1]! << 16) | (data[o + 2]! << 8) | data[o + 3]!) >>> 0;
     let right =
       ((data[o + 4]! << 24) | (data[o + 5]! << 16) | (data[o + 6]! << 8) | data[o + 7]!) >>> 0;
-    // The right word first, six bits at a time from the low end.
+    // Right word first, six bits at a time from the low end.
     for (let i = 0; i < 6; i++) {
       out += FISH_B64[right & 0x3f];
       right >>>= 6;
@@ -103,8 +92,8 @@ function fishUnbase64(text: string): Uint8Array | null {
         const code = text.charCodeAt(b * 12 + w * 6 + i);
         const v = code < 128 ? FISH_UNB64[code]! : -1;
         if (v < 0) return null;
-        // The sixth character holds only two bits of the word; the rest of it
-        // falls off the top, as it does in every other implementation.
+        // The sixth character holds only two bits of the word; the rest
+        // overflows and is dropped, as in every other implementation.
         word = (word | (v << (i * 6))) >>> 0;
       }
       words[w] = word;
@@ -123,7 +112,7 @@ function fishUnbase64(text: string): Uint8Array | null {
   return out;
 }
 
-/** `text` as one FiSH line under `key`. `iv` is for tests. */
+/** `iv` is for tests. */
 export function encryptFish(key: string, mode: FishMode, text: string, iv?: Uint8Array): string {
   const bf = cipherFor(key);
   const plain = zeroPadded(text);
@@ -135,10 +124,9 @@ export function encryptFish(key: string, mode: FishMode, text: string, iv?: Uint
 
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 
-// Zero padding is cut at the first NUL, as every client does. What is left is
-// the sender's bytes: UTF-8 from anything current, and read as Latin-1 when it
-// is not, which is what an old client that never left its code page sent. A
-// line break can't be part of a message and would be one once stored.
+// Zero padding is cut at the first NUL, as every client does. Bytes that are
+// not UTF-8 are read as Latin-1, for old clients. Line breaks are replaced so a
+// decrypted line cannot become two.
 function plainText(data: Uint8Array): string {
   const nul = data.indexOf(0);
   const bytes = nul < 0 ? data : data.subarray(0, nul);
@@ -152,12 +140,9 @@ function plainText(data: Uint8Array): string {
 }
 
 /**
- * The plaintext of a FiSH ciphertext (what follows the prefix), and the mode
- * it was sent in, read from the line itself: a `*` is CBC whatever the key was
- * set to, which is what lets two people who typed the same key into clients
- * with different defaults read each other. Null when it is not well-formed
- * (cut short by the network, or not FiSH at all). A wrong key is not an
- * error: nothing in the format can tell, and it comes back as noise.
+ * The mode is read from the line (`*` is CBC), not from the key's setting, so
+ * clients with different defaults interoperate. Null when malformed; a wrong
+ * key returns noise.
  */
 export function decryptFish(key: string, body: string): { text: string; mode: FishMode } | null {
   const bf = cipherFor(key);
@@ -175,16 +160,15 @@ export function decryptFish(key: string, body: string): { text: string; mode: Fi
   return { text: plainText(bf.ecb(data, true)), mode: 'ecb' };
 }
 
-/** The length, in characters (all ASCII), of the FiSH line for `plainBytes`
- *  bytes of text. */
+/** Characters (all ASCII) in the FiSH line for `plainBytes` bytes of text. */
 export function fishLineLength(mode: FishMode, plainBytes: number): number {
   const blocks = Math.ceil(Math.max(plainBytes, 1) / BLOCK_BYTES);
   if (mode === 'ecb') return SEND_PREFIX.length + blocks * 12;
   return SEND_PREFIX.length + 1 + Math.ceil(((blocks + 1) * BLOCK_BYTES) / 3) * 4;
 }
 
-/** The most text, in bytes, whose FiSH line is at most `budget` characters. 0
- *  when not even one block fits. */
+/** Bytes of text that fit a FiSH line of `budget` characters; 0 when not even
+ *  one block fits. */
 export function maxFishPlainBytes(mode: FishMode, budget: number): number {
   let blocks = 0;
   while (fishLineLength(mode, (blocks + 1) * BLOCK_BYTES) <= budget) blocks++;

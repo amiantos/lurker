@@ -2,13 +2,8 @@
   Copyright (c) 2026 Brad Root
   SPDX-License-Identifier: MPL-2.0
 
-  Appearance: bespoke for the leading sections (Message layout, Themes,
-  Avatars) — every other appearance option below them is still ordinary
-  registry rows, rendered by the embedded RegistryPane (the UploadsPane
-  pattern). The embedded pane keeps emitting the [data-setting-group] headings
-  Settings.vue's scroll-spy and subsection sidebar depend on; each bespoke
-  section contributes its own heading, mirrored by an extra subsection entry
-  in Settings.vue.
+  Settings.vue's scroll-spy and sidebar read [data-setting-group] headings: RegistryPane
+  emits its own, and each bespoke section needs one plus a subsection entry in Settings.vue.
 -->
 
 <template>

@@ -1,41 +1,35 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// A file sent in chunks through an upload session (#650): one request per
-// chunk, so no proxy's body limit caps the file, and a dropped request costs
-// that chunk rather than the whole file. After a failure the server says where
-// it got to (its offset) and sending carries on from there.
-//
-// Finishing can take longer than a proxy waits (a 500 MB import runs for
-// minutes; Cloudflare gives up at 100 s), so a complete whose answer is lost
-// isn't a failure: the session keeps the answer, and this asks for it.
+// A file sent in chunks through an upload session (#650), resuming from the
+// server's offset after a failure. Complete can outlast a proxy's timeout
+// (Cloudflare: 100 s), so a lost answer is read back from the session.
 
 import { api, apiSend, type ApiError } from '../api.js';
 
 export interface ChunkedUploadOptions {
   purpose: 'upload' | 'avatar' | 'import' | 'dcc-send';
   filename: string;
-  /** Rides to complete, for the server's processing progress frames. */
+  /** Sent with complete, for the server's processing progress frames. */
   progressToken?: string;
   /** Bytes the server holds, plus the chunk in flight, as 0–100. */
   onProgress?: (percent: number) => void;
-  /** Every byte is on the server; what's left is its processing. */
+  /** Every byte is on the server; processing remains. */
   onSent?: () => void;
-  /** How long to wait before retry `n` (1-based). Tests make it 0. */
+  /** `n` is 1-based. */
   retryDelayMs?: (n: number) => number;
-  /** Between looks at a session the server is still processing. */
+  /** Poll interval while the server is processing. */
   pollMs?: number;
 }
 
-/** Failures in a row before giving up: with the default delays, about a
- *  minute for a phone to find its network again. */
+/** Consecutive failures; about a minute with the default delays. */
 const MAX_RETRIES = 6;
 const defaultDelay = (n: number) => Math.min(30_000, 1000 * 2 ** (n - 1));
 /** A chunk with no bytes moving and no answer for this long is dead. */
 const CHUNK_STALL_MS = 60_000;
-/** Creating a session or asking after one is quick; past this, it's lost. */
+/** Timeout for creating a session or reading its status. */
 const ASK_MS = 30_000;
-/** How long to wait on complete itself before asking the session instead. */
+/** Wait on complete before asking the session instead. */
 const COMPLETE_MS = 120_000;
 
 interface SessionStatus {
@@ -47,10 +41,8 @@ interface SessionStatus {
   result?: { status: number; body: any };
 }
 
-// Worth trying again: no answer at all (a network error, a stall, a timeout),
-// a 409 (the server telling us its offset, or that it is still busy), a 408 or
-// 429, or a 5xx. Anything else is a refusal no retry changes: the session is
-// gone (404), the chunk or file is too large (413), the file is wrong.
+// Retryable: no status at all (network error, stall, timeout), 408, 429, 5xx,
+// and 409 (the server reporting its offset, or still busy).
 function isFinal(err: unknown): boolean {
   const status = (err as ApiError).status;
   if (typeof status !== 'number') return false;
@@ -69,8 +61,7 @@ function fromResult<T>(result: { status: number; body: any }): T {
   throw err;
 }
 
-/** Send `file` through a session and finish it; resolves with what the
- *  equivalent single request would have. */
+/** Resolves with what the equivalent single request would have. */
 export async function uploadInChunks<T = any>(file: Blob, opts: ChunkedUploadOptions): Promise<T> {
   const delay = opts.retryDelayMs ?? defaultDelay;
   const session = await api<SessionStatus>('/api/upload-sessions', {
@@ -87,13 +78,12 @@ export async function uploadInChunks<T = any>(file: Blob, opts: ChunkedUploadOpt
   try {
     await sendChunks(file, url, session, opts, delay);
   } catch (err) {
-    // Done with it. (The server sweeps what is left after a day anyway.)
     void api(url, { method: 'DELETE' }).catch(() => {});
     throw err;
   }
   opts.onSent?.();
-  // Never dropped from here on: a complete whose answer we never heard may
-  // have done its work, and the session is where that answer is kept.
+  // The session is not deleted from here on: a complete whose answer was lost
+  // may have done its work, and the session holds that answer.
   return finish<T>(url, opts, delay);
 }
 
@@ -128,8 +118,7 @@ async function sendChunks(
         offset = (await ask(url)).offset;
       } catch (lookup) {
         if (isFinal(lookup)) throw lookup;
-        // Still unreachable: the next chunk tries the offset we had, and a
-        // 409 corrects it once the server answers.
+        // Still unreachable: retry at the known offset; a 409 corrects it.
       }
     }
     report(offset);
@@ -155,8 +144,7 @@ async function finish<T>(
         });
       } catch (err) {
         if (isFinal(err)) throw err;
-        // Lost, timed out, or the server still busy. Whether it did the work
-        // is the session's to say, even on the last try.
+        // The session says whether the work was done, even on the last try.
         lastError = err;
         failures++;
       }
@@ -172,13 +160,13 @@ async function finish<T>(
     }
     if (s.state === 'done' && s.result) return fromResult<T>(s.result);
     if (s.state === 'processing') {
-      // The server is working on it, however long that takes.
+      // Processing has no time limit.
       failures = 0;
       sendComplete = false;
       continue;
     }
     if (s.offset < s.size) throw new Error('the server lost part of the file');
-    // Open and whole: complete never arrived. Ask again, within the budget.
+    // Open and whole: complete never arrived.
     if (failures > MAX_RETRIES) throw lastError;
     sendComplete = true;
   }

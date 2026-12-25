@@ -59,30 +59,20 @@ import { deleteAccount } from '../services/auth/deleteAccount.js';
 const router = Router();
 router.use(requireAuth, requireAdmin);
 
-// Instance uploaders + upload policy (#514). Its own module — it inherits the
-// requireAuth + requireAdmin above.
 router.use('/uploaders', adminUploadersRouter);
 
-// Instance network presets + the network lockdown (#298). Same deal.
 router.use('/networks', adminNetworksRouter);
 
-// Storage stats + retention ceilings (lurker-dev/RETENTION_PLAN.md §3.4).
 router.use('/storage', adminStorageRouter);
-// Who gets which part of DCC, and the instance's DCC settings (#1080).
 router.use('/dcc', adminDccRouter);
 
-// The push relay opt-in (lurker-dev/RELAY_PLAN.md §5a).
 router.use('/push', adminPushRouter);
 
-// Instance-wide settings with no pane of their own (#527).
 router.use('/general', adminGeneralRouter);
 
-// Does anything answer ident lookups for this instance's connections, and
-// which process would? Whoever holds the sockets: this one, or the engine in
-// engine mode. The engine says in its hello (#1139). 'unknown' is the link
-// being down, or an engine too old to say, and the pane must not read it as
-// off (#1138). An older engine gets one guess: a setting this process can see
-// is probably the engine's too, since a shared .env feeds both.
+// Which process answers ident lookups: whoever holds the sockets, so the engine
+// in engine mode (#1139). 'unknown' is the link down or an engine too old to
+// say, and is not "off" (#1138). An older engine gets a guess from the shared .env.
 type IdentReport = { status: IdentStatus | 'unknown'; host: 'server' | 'engine' };
 
 function identReport(): IdentReport {
@@ -94,7 +84,6 @@ function identReport(): IdentReport {
   return { status: guess ? 'on' : 'unknown', host: 'engine' };
 }
 
-// invites.ts is still untyped — row shape inferred as any from the JS module
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function deriveInviteStatus(row: any): string {
   if (isInviteSpent(row)) return 'consumed';
@@ -111,20 +100,14 @@ function publicInvite(row: any, { origin }: { origin: string }): Record<string, 
     expiresAt: row.expiresAt,
     usedAt: row.usedAt,
     usedByUsername: row.usedByUsername || null,
-    // What the redeeming account is born with; the unrestricted norm for most.
     restrictions: restrictionsFromStored(row.restrictions),
     createdByUsername: row.createdByUsername || null,
     status: deriveInviteStatus(row),
   };
 }
 
-// Prefer the browser-supplied Origin header so the link reflects the URL the
-// admin is actually using — through Vite's dev proxy that's
-// https://irc.local.bradroot.me:5173, and in prod it's whatever the public
-// origin is, regardless of how the reverse proxy forwards to Express.
-// req.protocol/req.get('host') would otherwise leak the upstream Express
-// scheme + host (http://localhost:8010). Falls back to scheme://host for the
-// rare request without an Origin header.
+// Behind a reverse proxy or the Vite dev proxy, req.protocol and the Host header
+// describe the upstream Express address, not the URL the admin is using.
 function originFromRequest(req: Request): string {
   const origin = req.get('origin');
   if (origin) return origin;
@@ -141,22 +124,13 @@ function effectiveIdent(u: User): string {
 
 router.get('/users', (_req: Request, res: Response) => {
   const all = listUsers();
-  // Accounts are only unique as USERNAMES, which are still looser than idents
-  // (64 chars vs 16, and leading punctuation is legal in one but not the other),
-  // so two of them can legitimately derive one ident — see shared/ident.ts for
-  // the full list, which is longer on an instance with grandfathered names. No
-  // signup path consults idents. The PUT below refuses to CREATE a collision,
-  // but it can't prevent one arriving with a new account, and a silent duplicate
-  // is precisely the ambiguity this feature exists to remove. Count them here so
-  // the panel can show the operator which rows to settle with an override.
+  // Distinct usernames can derive one ident (shared/ident.ts) and signup does not
+  // check, so count them for the panel to flag.
   const identCounts = new Map<string, number>();
   for (const u of all) {
     const key = effectiveIdent(u).toLowerCase();
     identCounts.set(key, (identCounts.get(key) ?? 0) + 1);
   }
-  // One query for the whole roster rather than one per row — same shape as the
-  // ident tally above. Per-user lookups here meant an instance with 200 accounts
-  // prepared and ran 200 statements on every load of this screen.
   const recoveryExpiries = listRecoveryExpiries();
   const ident = identReport();
   res.json({
@@ -167,45 +141,27 @@ router.get('/users', (_req: Request, res: Response) => {
       createdAt: u.created_at,
       lastSeenAt: u.last_seen_at,
       isPaused: !!u.is_paused,
-      // The stored override (null = derived from the username) alongside what
-      // the identd would actually answer, so the admin can see both without
-      // re-deriving the rule in the client.
+      // null = derived from the username.
       ident: u.ident,
       effectiveIdent: effectiveIdent(u),
-      // What this account may connect to and whether it may upload
-      // (shared/accountRestrictions.ts); the unrestricted norm for most rows.
       restrictions: restrictionsOf(u),
-      // Another account answers this same ident — neither is attributable until
-      // the operator assigns one of them something else.
       identConflict: (identCounts.get(effectiveIdent(u).toLowerCase()) ?? 0) > 1,
-      // Whether an unredeemed recovery link is outstanding for this account
-      // (#855). The token itself is never returned — only its hash is stored,
-      // so re-showing a link is impossible by construction; an admin who lost
-      // the URL issues a new one, which invalidates the old.
+      // Only the token's hash is stored, so the link itself cannot be returned (#855).
       recoveryExpiresAt: recoveryExpiries.get(u.id) ?? null,
     })),
-    // Whether ident is answered, and by which process. When it is not, the
-    // idents above are inert, and the UI says so and where to turn it on. (The
-    // other half, "may these be edited at all", is node edition, which the
-    // client already knows from /api/config.)
     ident,
-    // Deprecated: what `ident` replaced. A client loaded before the upgrade
-    // still reads it, and takes a missing field as off, hiding the editor from
-    // an operator whose ident works. null there is "can't tell", which keeps
-    // the editor, so a failure reads as that.
+    // Deprecated in favour of `ident`. An older client reads a missing field as off
+    // and hides the editor; null is "unknown" and keeps it.
     identdEnabled: ident.status === 'on' ? true : ident.status === 'off' ? false : null,
   });
 });
 
-// Assign (or clear, with null/'') an account's ident — the name a network sees
-// in nick!ident@host for that member (#643). Admin-only on purpose: on a
-// multi-user instance the ident is what lets an operator ban or blame ONE
-// member of a shared IP, so a member who could pick their own could wear a
-// neighbour's identity or churn away from a ban.
+// Admin-only (#643): the ident lets a network operator ban one member of a
+// shared IP, so a member must not be able to pick their own.
 router.put('/users/:id/ident', (req: Request, res: Response) => {
   if (isNodeMode()) {
-    // Hosted idents are `lu<controlPlaneAccountId>` — fleet-unique and stable
-    // across cell moves. A cell-local override would break both.
+    // Hosted idents are `lu<controlPlaneAccountId>`, fleet-unique and stable
+    // across cell moves; a cell-local override would break both.
     res.status(409).json({ error: 'the ident is managed by the control plane in node edition' });
     return;
   }
@@ -232,17 +188,9 @@ router.put('/users/:id/ident', (req: Request, res: Response) => {
     return;
   }
   const next = value || null;
-  // Two members answering the same ident is the exact ambiguity the identd
-  // exists to remove, so refuse to CREATE one. Compared case-insensitively (an
-  // operator reading a ban list won't distinguish Bob from bob) and against
-  // every other account's EFFECTIVE ident, not just the stored overrides —
-  // most accounts derive theirs from the username.
-  //
-  // Clearing is exempt. The cleared value is the account's own default, which
-  // the admin never chose and can't edit, so refusing it would trap the
-  // override permanently — there'd be no way back to the default once some
-  // other account's ident happened to match it. A duplicate that arises this
-  // way is reported by identConflict above rather than made unfixable here.
+  // Compared case-insensitively against every other account's effective ident.
+  // Clearing is exempt: refusing the account's own default would make the
+  // override permanent.
   if (next) {
     const candidate = deriveIdent({
       nodeMode: false,
@@ -259,9 +207,8 @@ router.put('/users/:id/ident', (req: Request, res: Response) => {
   }
   setUserIdent(id, next);
   const updated = findUserById(id)!;
-  // Deliberately no reconnect: the ircd asks for the ident once, during
-  // registration, so live connections keep the one they registered with until
-  // they next connect. Saying so beats silently doing nothing.
+  // No reconnect: the ircd asks for the ident only at registration, so live
+  // connections keep theirs until they next connect.
   res.json({
     ok: true,
     ident: updated.ident,
@@ -270,14 +217,11 @@ router.put('/users/:id/ident', (req: Request, res: Response) => {
   });
 });
 
-// Replace an account's restrictions (shared/accountRestrictions.ts). Whole set,
-// not a patch, same contract as the node route the control plane uses. Live
-// connections the new host list no longer allows are dropped at once; nothing
-// is deleted, and lifting the restriction brings every network back as it was.
+// Replaces the whole set, not a patch. Live connections the new host list
+// disallows are dropped at once.
 router.put('/users/:id/restrictions', (req: Request, res: Response) => {
   if (isNodeMode()) {
-    // Hosted restrictions are the control plane's verdict (a plan, a trial);
-    // a cell-local edit would be overwritten on its next heartbeat.
+    // The control plane would overwrite a cell-local edit on its next heartbeat.
     res
       .status(409)
       .json({ error: 'restrictions are managed by the control plane in node edition' });
@@ -294,7 +238,6 @@ router.put('/users/:id/restrictions', (req: Request, res: Response) => {
     return;
   }
   const next = read.restrictions;
-  // A list the instance lockdown would refuse is a dead end, not a limit.
   const off = hostOffInstanceList(next.networks);
   if (off) {
     res.status(400).json({ error: `${off} is not allowed by this server` });
@@ -305,11 +248,9 @@ router.put('/users/:id/restrictions', (req: Request, res: Response) => {
     res.status(404).json({ error: 'not found' });
     return;
   }
-  // No admin account is restricted (the node route says the same): an admin
-  // can undo it from this screen, so it would only be theatre, and on your
-  // own row it would close the one account that can undo it. LIFTING is the
-  // harmless direction, and for the last admin standing it is the only way
-  // out of a restriction a row that failed closed left behind.
+  // Restricting an admin is refused: on the admin's own row it would lock the one
+  // account that can undo it. Lifting stays allowed: for the last admin it is the
+  // only way out of a restriction left by a row that failed closed.
   if (target.role === 'admin' && !isUnrestricted(next)) {
     res.status(409).json({
       error:
@@ -344,8 +285,6 @@ router.delete('/users/:id', (req: Request, res: Response) => {
     res.status(409).json({ error: 'cannot delete yourself' });
     return;
   }
-  // Last-admin guard. Refusing to delete the only admin mirrors the
-  // last-passkey behaviour — irreversible loss of control.
   if (target.role === 'admin' && countAdmins() <= 1) {
     res.status(409).json({ error: 'cannot delete the only admin' });
     return;
@@ -354,11 +293,8 @@ router.delete('/users/:id', (req: Request, res: Response) => {
   res.json({ ok: true });
 });
 
-// Pause/resume another account (self-hosted moderation): drop their live IRC and
-// make them read-only, keeping all data — the same mechanism the control plane
-// drives in node edition. Gated to standalone: in node edition the CP is the
-// source of truth, and a cell-side pause would desync it (CP reconciliation
-// re-asserts pauses but never resumes), so we refuse and let the CP own it.
+// Standalone only: in node edition the control plane owns pauses, and its
+// reconciliation re-asserts them but never resumes.
 router.post('/users/:id/pause', (req: Request, res: Response) => {
   if (isNodeMode()) {
     res
@@ -376,8 +312,6 @@ router.post('/users/:id/pause', (req: Request, res: Response) => {
     res.status(404).json({ error: 'not found' });
     return;
   }
-  // Pausing yourself would lock you read-only with no obvious way back; the UI
-  // disables it too, but guard the route as the source of truth.
   if (target.id === req.user!.id) {
     res.status(409).json({ error: 'cannot pause yourself' });
     return;
@@ -386,8 +320,8 @@ router.post('/users/:id/pause', (req: Request, res: Response) => {
     res.json({ ok: true, alreadyPaused: true });
     return;
   }
-  // Flag first so the startNetwork gate is closed before suspendUser drops the
-  // connections (no window for an in-flight reconnect to slip back in).
+  // Flag first, so the startNetwork gate is closed before suspendUser drops the
+  // connections and an in-flight reconnect cannot slip back in.
   setUserPaused(id, true);
   ircManager.suspendUser(id);
   res.json({ ok: true });
@@ -419,19 +353,9 @@ router.post('/users/:id/resume', (req: Request, res: Response) => {
   res.json({ ok: true });
 });
 
-// Issue a single-use recovery link for an account (#855). Accounts carry no
-// email address, so this is the whole password-reset story: the admin hands the
-// URL to the member over a channel they already trust, and redeeming it sets a
-// password or enrolls a passkey.
-//
-// The response is the ONLY time this URL exists anywhere — only its hash is
-// stored — so an admin who loses it issues a new one, which invalidates the old.
-//
-// Standalone only, like pause/resume. On a hosted cell the control plane owns
-// sign-in (it holds cp_session and injects lurker_session) and has its own
-// email-based reset, so a cell-local password set here is not what hosted login
-// consults — and redeeming would drop CP-injected session rows the control
-// plane still believes are live.
+// Single-use recovery link (#855). Only its hash is stored, so this response is
+// the only place the URL exists. Standalone only: on a hosted cell the control
+// plane owns sign-in, and redeeming would drop session rows it believes are live.
 router.post('/users/:id/recovery', (req: Request, res: Response) => {
   if (isNodeMode()) {
     res.status(409).json({ error: 'sign-in is managed by the control plane in node edition' });
@@ -457,8 +381,6 @@ router.post('/users/:id/recovery', (req: Request, res: Response) => {
   });
 });
 
-// Revoke an outstanding link — the admin's undo for one sent to the wrong
-// person, or one no longer needed.
 router.delete('/users/:id/recovery', (req: Request, res: Response) => {
   if (isNodeMode()) {
     res.status(409).json({ error: 'sign-in is managed by the control plane in node edition' });
@@ -476,13 +398,10 @@ router.delete('/users/:id/recovery', (req: Request, res: Response) => {
   res.json({ ok: true });
 });
 
-// Addresses currently refused for too many failed logins, web and bouncer
-// (#1039). Lockouts expire on their own; clearing lifts them all now, for the
-// member who fat-fingered a client setup and would otherwise wait it out.
+// Addresses locked out for failed logins, web and bouncer (#1039).
 router.get('/login-lockouts', (_req: Request, res: Response) => {
   res.json({
     lockouts: listLoginLockouts(),
-    // The tuning, so the pane describes the real policy rather than a copy of it.
     policy: {
       maxFailures: LOGIN_FAILURE_MAX,
       windowMinutes: LOGIN_FAILURE_WINDOW_MS / 60_000,
@@ -496,12 +415,8 @@ router.delete('/login-lockouts', (_req: Request, res: Response) => {
   res.json({ ok: true });
 });
 
-// Read-only presence diagnostic. Surfaces, per connected user, how many WS
-// sockets are open vs. how many the server believes are visible — the value
-// auto-away keys on — plus the persisted away row. An open socket count that
-// stays above visible/away counts, or a visible socket for a user who's
-// plainly gone, is the zombie-socket signature the heartbeat reaps. Safe in
-// both editions: it mutates nothing (unlike pause/resume, which are node-gated).
+// Open sockets versus the visible count auto-away keys on. Open staying above
+// visible is the zombie-socket signature the heartbeat reaps.
 router.get('/presence', (_req: Request, res: Response) => {
   const presence = presenceDiagnostics().map((row) => {
     const u = findUserById(row.userId);
@@ -515,11 +430,8 @@ router.get('/invites', (req: Request, res: Response) => {
   res.json({ invites: listInvites().map((r) => publicInvite(r, { origin })) });
 });
 
-// `restrictions` (shared/accountRestrictions.ts), optional: what the account
-// this invite creates is born with. Omitted means none; present, it is the
-// whole set or a 400, as on the per-user route. An EMPTY host list is refused
-// here even though the per-user route allows it: a new account with nowhere
-// to connect is a link to a dead end, not a plan.
+// An empty host list is refused here, though the per-user route allows it: the
+// new account could connect nowhere.
 router.post('/invites', (req: Request, res: Response) => {
   const requested = Number(req.body?.expiresInDays);
   const expiresInDays = Number.isFinite(requested) && requested > 0 ? requested : 7;
@@ -554,13 +466,8 @@ router.delete('/invites/:token', (req: Request<{ token: string }>, res: Response
     res.status(400).json({ error: 'missing token' });
     return;
   }
-  // Any invite can be removed, consumed ones included (#590). The 409 that used
-  // to guard consumed rows called them audit history, but the list is a
-  // management view, not an audit log — and it cannot be one either way, since
-  // an invite now CASCADEs with the member it let in. Refusing the delete only
-  // left admins with a roster of spent links they had no way to clear. Removing
-  // a consumed row cannot revive anything: the row IS the invite, so deleting it
-  // makes the token unknown rather than pending.
+  // Consumed invites can be removed too (#590). The row is the invite, so
+  // deleting it makes the token unknown, not pending.
   const existing = getInvite(token);
   if (!existing) {
     res.status(404).json({ error: 'not found' });

@@ -2,16 +2,9 @@
   Copyright (c) 2026 Brad Root
   SPDX-License-Identifier: MPL-2.0
 
-  Admin panel → DCC (#1080, #1125). The instance's DCC settings, and per user:
-  which parts of DCC they may use (chat, receiving files and sending them
-  (#1086), granted separately so an admin can allow direct chats without letting
-  files land on the box), a storage limit, and what their files take now. Every part also needs
-  LURKER_DCC_ENABLED. With it off the grants still list, so an admin can clear
-  them before turning DCC back on.
-
-  The table is read-only. "edit" opens one user's grants and limit in a modal,
-  with one save for all of them. (It used to turn the row's own cells into
-  controls, with every column sized to hold both its text and its control.)
+  Chat, receive and send are granted separately, so an admin can allow direct
+  chats without files landing on the box (#1086). With LURKER_DCC_ENABLED off
+  the grants still list, so they can be cleared.
 -->
 
 <template>
@@ -103,8 +96,7 @@
       @close="cancelEdit"
     >
       <div class="grant-form">
-        <!-- With DCC off for the instance, a part can be taken away but not
-             given. -->
+        <!-- With DCC off for the instance, a part can be taken away but not given. -->
         <label class="ck">
           <input
             v-model="editing.chat"
@@ -179,8 +171,7 @@ const GB = 1024 * 1024 * 1024;
 const info = ref<DccInfo | null>(null);
 const loadError = ref('');
 const busy = ref(false);
-// The one user being edited, and what the modal holds. `limit` is in GB, ''
-// for none.
+// `limit` is in GB, '' for none.
 const editing = ref<{
   id: number;
   chat: boolean;
@@ -255,7 +246,6 @@ async function save(u: DccUser) {
     u.limitBytes = next.limitBytes;
     editing.value = null;
   } catch (e: any) {
-    // The modal stays open with what was typed: nothing changed.
     editError.value = e?.message || 'failed to save';
   } finally {
     busy.value = false;
@@ -290,8 +280,6 @@ code {
 .users thead th {
   color: var(--fg-muted);
 }
-/* Rows separated like the Users list (panes.css .device): a line between
-   entries, the same padding, the same hover. */
 .users {
   width: 100%;
 }

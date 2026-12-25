@@ -4,13 +4,9 @@
 -->
 
 <!--
-  A channel's topic, modes and lists (#727). Everything is drawn from the
-  network's modeSpec, so a network's own modes all show up, named where the
-  letter means the same thing everywhere and as `+X` where it doesn't.
-
-  Everyone can open it and read it. Editing modes and lists takes op or
-  higher, the topic halfop or higher under +t (anyone without it), ranked by
-  the network's own PREFIX. The server has the last word: a refusal shows here.
+  A channel's topic, modes and lists (#727), drawn from the network's modeSpec.
+  Anyone can read it. Editing modes and lists takes op by PREFIX rank; the topic
+  takes halfop only under +t. A server refusal shows here.
 -->
 
 <template>
@@ -30,8 +26,7 @@
             @input="onTopicInput"
           ></textarea>
           <p v-else-if="topic" class="topic-text"><LinkedText :text="topic" /></p>
-          <!-- Out of the channel we don't know it has no topic — or that it
-               exists at all; only what we last saw. -->
+          <!-- Parted: only the last-seen state is known, not that the topic is empty. -->
           <p v-else-if="!joined" class="muted">Join the channel to see its topic.</p>
           <p v-else class="muted">No topic set.</p>
           <p v-if="topicMeta || topicCounter" class="meta">
@@ -53,9 +48,7 @@
                 <ChannelModeRow v-bind="rowBinding(row)" />
               </li>
             </ul>
-            <!-- Letters with no name we can vouch for, folded away so twenty of
-                 them don't bury the ones that mean something. The summary says
-                 which are set, so folding hides nothing. -->
+            <!-- Unnamed letters are folded; the summary shows which are set. -->
             <details v-if="otherRows.length" class="other" :open="!canEditModes">
               <summary>
                 Other modes
@@ -192,20 +185,17 @@ defineEmits<{ close: [] }>();
 const buffers = useBuffersStore();
 const networks = useNetworksStore();
 
-// The server's reply timeout is 30 s; the ACK has to outlast it or a slow list
-// reads as a timeout while the server is still waiting.
+// Must outlast the server's 30 s reply timeout.
 const LIST_ACK_TIMEOUT_MS = 35_000;
 
 const buffer = computed(() => buffers.findByTarget(props.networkId, props.target));
-// Opened from the sidebar on a channel never activated, the buffer may not hold
-// its list yet (lurker#1292) — and an empty one would read as "not an op".
+// A channel never activated may not hold its member list yet (#1292); an empty
+// one would read as "not an op".
 onMounted(() => buffers.ensureMembers(props.networkId, props.target));
 const spec = computed(() => networks.states[props.networkId]?.modeSpec ?? null);
 
-// This channel's live `mode` and `error` rows since the modal opened. Taken
-// straight off the socket rather than from buffer.messages: a detached buffer
-// (the user jumped back in history) drops live rows, and the modal still needs
-// them — to patch an open list and to show what a Save was refused with.
+// Live `mode` and `error` rows off the socket, not buffer.messages: a detached
+// buffer drops live rows.
 const modeRowsSeen = ref<ModeRowLike[]>([]);
 const errorsSeen = ref<{ text: string; at: number }[]>([]);
 const stopListening = onIrcEvent((event) => {
@@ -218,8 +208,6 @@ const stopListening = onIrcEvent((event) => {
 });
 onBeforeUnmount(stopListening);
 
-// ─── Who may do what ────────────────────────────────────────────────────────
-
 const selfModes = computed<string[]>(() => {
   const nick = networks.states[props.networkId]?.nick;
   const me = nick
@@ -228,9 +216,8 @@ const selfModes = computed<string[]>(() => {
   return me?.modes ?? [];
 });
 const prefix = computed(() => networks.prefixFor(props.networkId));
-// Editing needs us in the channel: a parted one's modes are last-known, and a
-// TOPIC or MODE from outside it only draws a 442.
-// No buffer at all (closed from another device) is out of the channel too.
+// A parted channel's modes are last-known, and a TOPIC or MODE from outside
+// draws a 442. No buffer (closed from another device) counts as parted.
 const joined = computed(() => !!buffer.value && buffer.value.joined !== false);
 const canEditModes = computed(
   () => joined.value && hasRankAtLeast(selfModes.value, prefix.value, 'o'),
@@ -242,8 +229,6 @@ const canSetTopic = computed(
       hasRankAtLeast(selfModes.value, prefix.value, 'h')),
 );
 
-// ─── Tabs ───────────────────────────────────────────────────────────────────
-
 const tabs = computed(() => [
   { id: 'settings', label: 'Settings' },
   ...Object.keys(LIST_NAMES)
@@ -253,17 +238,14 @@ const tabs = computed(() => [
 const activeTab = ref('settings');
 const activeList = computed(() => tabs.value.find((t) => t.id === activeTab.value));
 
-// ─── Topic ──────────────────────────────────────────────────────────────────
-
 const topic = computed(() => buffer.value?.topic ?? '');
-// Null until the user types: the field shows the live topic until then.
+// Null until the user types.
 const topicDraft = ref<string | null>(null);
 const topicShown = computed(() => topicDraft.value ?? topic.value);
 function onTopicInput(event: Event) {
   topicDraft.value = (event.target as HTMLTextAreaElement).value;
 }
-// A topic is one line on the wire; a pasted newline becomes a space. The byte
-// count is of what goes out.
+// A topic is one line on the wire; a pasted newline becomes a space.
 const topicToSend = computed(() => topicShown.value.replace(/[\r\n]+/g, ' '));
 const topicChanged = computed(() => topicDraft.value !== null && topicToSend.value !== topic.value);
 const topicLen = computed(() => spec.value?.topicLen ?? null);
@@ -282,10 +264,7 @@ const createdLabel = computed(() =>
   buffer.value?.createdAt ? `Created ${userDate(buffer.value.createdAt)}` : '',
 );
 
-// ─── Modes ──────────────────────────────────────────────────────────────────
-
 const rows = computed(() => (spec.value ? modeRows(spec.value) : []));
-// Someone who can't change modes sees only the ones that are set.
 const visibleRows = computed(() =>
   canEditModes.value ? rows.value : rows.value.filter((r) => shown(r.letter).on),
 );
@@ -293,17 +272,14 @@ const namedRows = computed(() => visibleRows.value.filter((r) => r.name));
 const otherRows = computed(() => visibleRows.value.filter((r) => !r.name));
 const otherParams = computed(() => otherRows.value.filter((r) => r.kind !== 'flag'));
 const otherFlags = computed(() => otherRows.value.filter((r) => r.kind === 'flag'));
-// Shown on the folded summary, so a set mode is never out of sight.
 const otherSetLetters = computed(() =>
   otherRows.value
     .filter((r) => shown(r.letter).on)
     .map((r) => r.letter)
     .join(''),
 );
-// The channel's key, which the server never puts in channel state: the newest
-// ±k we've seen — a `+k <key>` names it, a `-k` means there's none (so a key the
-// config still remembers doesn't come back) — else the one we joined with from
-// the network config. `*` is a mask, not a key. Undefined: no ±k seen.
+// The server never puts the key in channel state. null: a -k was seen, so the
+// config's key must not come back. undefined: no ±k seen. `*` is a mask, not a key.
 function lastKeyChange(seenRows: readonly ModeRowLike[]): string | null | undefined {
   for (let i = seenRows.length - 1; i >= 0; i--) {
     const changes = seenRows[i].modes ?? [];
@@ -315,9 +291,8 @@ function lastKeyChange(seenRows: readonly ModeRowLike[]): string | null | undefi
   }
   return undefined;
 }
-// The config copy is the key the server holds (buffers.key, kept current by
-// every live ±k) — as of when it was fetched. Fetched afresh on open for a keyed
-// channel, since the page's copy dates from load; live rows cover the rest.
+// buffers.key tracks every live ±k, but the page's copy dates from load, so a
+// keyed channel refetches on open.
 const configKey = computed(() => {
   const network = networks.networks.find((n) => n.id === props.networkId);
   const channels = (network?.channels ?? []) as { name: string; key?: string | null }[];
@@ -335,13 +310,13 @@ const live = computed<LiveModes>(() => {
     modes,
     params: {
       ...buffer.value?.modeParams,
-      // Only while the channel has a key: ticking +k back on must start empty,
-      // not quietly re-send an old one.
+      // Only while the channel has a key: re-ticking +k must start empty, not
+      // re-send an old one.
       ...(storedKey.value && modes.includes('k') ? { k: storedKey.value } : {}),
     },
   };
 });
-// Only the rows the user touched; everything else reads live (channelModeForm.ts).
+// Only the rows the user touched; the rest read live.
 const draft = reactive<Record<string, DraftRow>>({});
 function shown(letter: string): DraftRow {
   return draft[letter] ?? liveRow(live.value, letter);
@@ -353,7 +328,6 @@ function setValue(letter: string, value: string) {
   draft[letter] = { on: shown(letter).on, value };
 }
 
-// Props and handlers for a ChannelModeRow, the same wherever the row is drawn.
 function rowBinding(row: ModeRow) {
   return {
     row,
@@ -371,15 +345,9 @@ const pending = computed(() =>
   spec.value ? modeChanges(spec.value, live.value, draft) : { changes: [] },
 );
 
-// An edit stays until the channel answers it. Never cleared on Save: the ACK
-// only means the line went out. It goes when the live state matches it, or —
-// for a row that was saved — when that row's live state moves at all, since a
-// server may echo a value normalized (`+l 050` comes back as 50). A refusal
-// (482 …) moves nothing, so the edit stands beside the error.
-//
-// A save remembers both the live state it saw and the edit it sent. Only that
-// edit is the echo's to clear: the fields stay live while the ACK is out, and a
-// newer edit — untick +m again before +m comes back — is the user's to keep.
+// An edit is not cleared on Save: the ACK only means the line went out. It clears
+// when live state matches it, or when a saved row's live state moves at all (a
+// server may normalize: `+l 050` echoes as 50). A newer edit than the one sent stays.
 const savedFrom = new Map<string, { live: string; sent: string }>();
 const rowKey = (row: DraftRow) => `${row.on}:${row.value}`;
 watch(live, (now) => {
@@ -405,15 +373,10 @@ const dirty = computed(
   () => topicChanged.value || 'error' in pending.value || pending.value.changes.length > 0,
 );
 
-// ─── Save ───────────────────────────────────────────────────────────────────
-
 const saving = ref(false);
 const saveError = ref('');
-// The channel's error rows (#434: 482, 467, 478 …) that arrive after a change
-// goes out are its answer — MODE changes aren't correlated server-side (see
-// modeList.ts). Armed by a Save and by a list add/remove alike.
-// Only the rows that come soon after, on the tab that acted: a server answers a
-// MODE in moments, and a 404 or a /kick's 441 minutes later is not this Save's.
+// MODE changes aren't correlated server-side, so the channel's error rows (#434:
+// 482, 467, 478) arriving soon after a change, on the tab that sent it, are its answer.
 const ERROR_WINDOW_MS = 10_000;
 const armed = ref<{ from: number; at: number; tab: string } | null>(null);
 const serverErrors = computed(() => {
@@ -439,8 +402,7 @@ async function save() {
     saveError.value = `The topic is over the network's ${topicLen.value}-byte limit.`;
     return;
   }
-  // Both decided now, before any await: the fields stay editable while an ACK
-  // is out, and what goes out is what the user saved.
+  // Decided before any await: the fields stay editable while an ACK is out.
   const topicToSave = topicChanged.value ? topicToSend.value : null;
   const changes = pending.value.changes;
   if (topicToSave !== null) topicSaved = { live: topic.value, sent: topicToSave };
@@ -454,8 +416,7 @@ async function save() {
   saving.value = true;
   try {
     if (topicToSave !== null) {
-      // Through the set_topic verb, not a raw line: a raw TOPIC to a network
-      // that's down is dropped without a word.
+      // A raw TOPIC to a disconnected network is dropped silently; set-topic reports it.
       const result = await ack({
         type: 'set-topic',
         networkId: props.networkId,
@@ -476,7 +437,7 @@ async function save() {
   }
 }
 
-// Send one acked message; resolves to an error message, or '' when it went out.
+// Resolves to an error message, or '' when it went out.
 async function ack(payload: Record<string, unknown>): Promise<string> {
   const pendingAck = socketSendWithAck(payload);
   if (!pendingAck) return 'Not connected.';
@@ -494,13 +455,11 @@ function sendChanges(changes: OutgoingModeChange[]): Promise<string> {
   });
 }
 
-// ─── Lists ──────────────────────────────────────────────────────────────────
-
 interface ListState {
   status: 'idle' | 'loading' | 'ready' | 'error';
   entries: ListEntry[];
   error: string;
-  // Mode rows seen from here on patch the fetched list (modeListPatch.ts).
+  // Index into modeRowsSeen; later rows patch the fetched list.
   fromRow: number;
 }
 const lists = reactive<Record<string, ListState>>({});
@@ -522,9 +481,8 @@ function listError(data: { error?: string; numeric?: string; text?: string } | u
   return "The server didn't answer.";
 }
 
-// The latest load per letter. A plain counter, not the state object: `lists`
-// is reactive, so what reads back out of it is a proxy, never === the object
-// that went in.
+// A counter, not the state object: `lists` is reactive, so what reads back is a
+// proxy, never === the object that went in.
 const listLoads: Record<string, number> = {};
 async function loadList(letter: string) {
   if (!LIST_NAMES[letter]) return;
@@ -542,7 +500,7 @@ async function loadList(letter: string) {
     { timeoutMs: LIST_ACK_TIMEOUT_MS },
   );
   const result = pendingAck ? await pendingAck : { ok: false, error: 'not-connected' };
-  // A Refresh while this was out started a newer load; that one owns the tab.
+  // A newer load owns the tab.
   if (listLoads[letter] !== load) return;
   const data = (
     result as { data?: { entries?: ListEntry[]; error?: string; numeric?: string; text?: string } }
@@ -554,9 +512,8 @@ async function loadList(letter: string) {
   }
 }
 
-// A reconnect's gap arrives as backlog, not as live rows, so a list fetched
-// before the drop can't be patched up to date: fetch the open one again, and
-// let the others reload when their tab next opens.
+// A reconnect's gap arrives as backlog, not live rows, so a list fetched before
+// the drop can't be patched: refetch the open one, drop the rest.
 const stopReopen = onSocketOpen(() => {
   for (const letter of Object.keys(lists)) {
     if (letter === activeTab.value) void loadList(letter);
@@ -573,10 +530,9 @@ const newMask = ref('');
 function onMaskInput(event: Event) {
   newMask.value = (event.target as HTMLInputElement).value;
 }
-// Per list, so an error lands on the tab whose action it answers.
 const listActionErrors = reactive<Record<string, string>>({});
 const listActionError = computed(() => listActionErrors[activeTab.value] ?? '');
-// One change at a time: a double click must not send the ban twice.
+// A double click must not send the ban twice.
 const listBusy = ref(false);
 // No refetch after a change: the MODE echo patches the list (modeListPatch.ts).
 async function listChange(sign: '+' | '-', mask: string): Promise<boolean> {

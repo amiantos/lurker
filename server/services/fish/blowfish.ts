@@ -1,18 +1,15 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Blowfish, for FiSH (#1607). Written out because Node's OpenSSL no longer has
-// it: the `bf-*` ciphers live in the legacy provider, which is not loaded (and
-// not built at all in some distributions). Used for nothing else: Blowfish's
-// 64-bit block is a weakness FiSH's users have accepted, not one to spread.
-//
+// Blowfish, for FiSH only (#1607). Node's OpenSSL keeps the `bf-*` ciphers in
+// the legacy provider, which is not loaded.
 // Blocks are big-endian, as in the reference implementation and OpenSSL.
 
 import { PI_WORDS } from './blowfishTables.js';
 
 const ROUNDS = 16;
 export const BLOCK_BYTES = 8;
-/** The longest key the algorithm defines (448 bits). */
+/** 448 bits, the longest key Blowfish defines. */
 export const MAX_KEY_BYTES = 56;
 
 export class Blowfish {
@@ -25,7 +22,6 @@ export class Blowfish {
     }
     for (let i = 0; i < this.p.length; i++) this.p[i] = PI_WORDS[i]!;
     for (let i = 0; i < this.s.length; i++) this.s[i] = PI_WORDS[this.p.length + i]!;
-    // The key, cycled, XORed over the P-array.
     let k = 0;
     for (let i = 0; i < this.p.length; i++) {
       let word = 0;
@@ -35,7 +31,6 @@ export class Blowfish {
       }
       this.p[i] = (this.p[i]! ^ word) >>> 0;
     }
-    // Then every subkey replaced by the cipher's own output, in order.
     const block: [number, number] = [0, 0];
     for (let i = 0; i < this.p.length; i += 2) {
       this.encipher(block);
@@ -82,7 +77,6 @@ export class Blowfish {
     block[1] = (r ^ this.p[1]!) >>> 0;
   }
 
-  /** ECB over whole blocks. `data.length` must be a multiple of 8. */
   ecb(data: Uint8Array, decrypt: boolean): Uint8Array {
     const out = new Uint8Array(wholeBlocks(data));
     const block: [number, number] = [0, 0];
@@ -97,7 +91,6 @@ export class Blowfish {
     return out;
   }
 
-  /** CBC encryption of whole blocks under `iv` (8 bytes). */
   cbcEncrypt(data: Uint8Array, iv: Uint8Array): Uint8Array {
     const out = new Uint8Array(wholeBlocks(data));
     const block: [number, number] = [0, 0];
@@ -114,7 +107,6 @@ export class Blowfish {
     return out;
   }
 
-  /** CBC decryption of whole blocks under `iv` (8 bytes). */
   cbcDecrypt(data: Uint8Array, iv: Uint8Array): Uint8Array {
     const out = new Uint8Array(wholeBlocks(data));
     const block: [number, number] = [0, 0];

@@ -4,20 +4,9 @@
 -->
 
 <!--
-  An IRCv3 reply's quote (#993): the line it answers, as the first line of the
-  reply's own body — the counterpart of ReactionRow under the text. Part of the
-  message, so a reply doesn't break its author's run of lines.
-
-  Written the way IRC writes the line — `<alice> text`, `* bob waves`,
-  `-ChanServ- text` — after a box-drawing arm (the list's other markers are
-  plain text, and the square corner matches the buffer list's lines), so it
-  reads as what was said, not as a sentence starting with a name. One clipped
-  line, italic, faded with opacity so the quoted nick keeps its own colour.
-  Clicking (or Enter/Space) jumps to the line; with no parent to show it says
-  so and does nothing. A deleted parent (#1013) says so too, and still jumps:
-  the line is there, as a placeholder. Out of the buffer (search, activity, bookmarks — #998)
-  it's `static`: part of the row, whose click jumps to the reply, where this
-  quote is live again.
+  An IRCv3 reply's quote (#993): the answered line, as the first line of the
+  reply's body. A deleted parent (#1013) still jumps: its placeholder is there.
+  Outside the buffer (#998) it is `static` and the row's click jumps to the reply.
 -->
 
 <template>
@@ -58,15 +47,12 @@ import { replyExcerpt } from '../../utils/replyText.js';
 import { quoteMarks, type QuotedLine, type ReplyParent } from '../../../../shared/replies.js';
 
 const props = defineProps<{
-  // The answered line as it should show — null for "unavailable" (gone, never
-  // held, or from someone ignored; useReplyQuote decides).
-  // A relayed line comes unwrapped (QuotedLine), `self` then saying whether
-  // the person in it is you (useReplyQuote).
+  // Null: unavailable (gone, never held, or from someone ignored).
   parent: QuotedLine | null;
-  // The network the quoted line is on, for its author's display name (#607);
-  // a search or history result can come from a network other than the open one.
+  // For the author's display name (#607); a search result can come from a
+  // network other than the open one.
   networkId?: number | null;
-  // Not a control of its own: clicks fall through to what it sits in.
+  // Clicks fall through to the enclosing row.
   static?: boolean;
 }>();
 
@@ -74,12 +60,9 @@ const emit = defineEmits<{ jump: [parent: ReplyParent] }>();
 
 const live = computed(() => !!props.parent && !props.static);
 
-// What goes either side of the nick, by the quoted line's type — the rule the
-// Quote action's plain-text line shares.
 const marks = computed(() => quoteMarks(props.parent?.type));
 
-// In the timeline the quote keeps its clicks, even with nothing to jump to;
-// static, they're the row's.
+// Non-static, the quote swallows clicks even with nothing to jump to.
 function onClick(e: MouseEvent): void {
   if (props.static) return;
   e.stopPropagation();
@@ -111,7 +94,6 @@ function onKey(e: KeyboardEvent): void {
 .reply-quote.missing {
   cursor: default;
 }
-/* Part of the row it sits in: the row's cursor, and no hover of its own. */
 .reply-quote.static {
   cursor: inherit;
 }
@@ -119,8 +101,7 @@ function onKey(e: KeyboardEvent): void {
   margin-right: 1ch;
   /* Upright in the italic line: a slanted corner stops lining up. */
   font-style: normal;
-  /* Nudged up off the baseline, so the arm sits level with the text's middle.
-     Relative, so the line's height doesn't change. */
+  /* Relative, so the nudge doesn't change the line's height. */
   position: relative;
   top: -3px;
 }

@@ -1,26 +1,19 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// What the media scrubbers share: the error they refuse with, and a file handle
-// wrapped for the access pattern every one of them has — thousands of tiny header
-// reads walking forward through a file, and a few small writes.
-//
-// See services/media/mediaScrub.ts for what a scrubber is and is not.
+// What the media scrubbers share: the error they refuse with, and a windowed file handle.
 
 import type fs from 'node:fs';
 
-/** A container we could not make sense of. The route turns this into a 415.
- *  Deliberately NOT a passthrough fallback (which is what the image scrubbers do):
- *  there is no sharp re-encode behind us to catch what we miss, and the failure mode
- *  is someone's home address in a public channel. Refusing the upload is the
- *  conservative answer. */
+/** An unparseable container; the route answers 415. No passthrough fallback: no
+ *  re-encode follows to catch a miss, and a miss can leak a location. */
 export class MediaScrubError extends Error {
   code = 'MEDIA_SCRUB_FAILED';
 }
 
 const ZERO_CHUNK = Buffer.alloc(64 * 1024);
 
-/** Overwrite a byte range with zeros, chunked so a huge box can't blow up memory. */
+/** Chunked, so a huge range is never held in memory. */
 export async function zeroRange(
   fh: fs.promises.FileHandle,
   start: number,
@@ -34,17 +27,13 @@ export async function zeroRange(
   }
 }
 
-// A WebM straight out of a browser recorder has a cluster of unknown size, so the
-// only way to its end is to step over every block in it; an Ogg file is nothing but
-// pages. Either is a header read every few kilobytes for the length of the file, and
-// one syscall per header is seconds on a large upload. One window per 64 KiB is not.
+// Ogg and unknown-size WebM clusters need a header read every few kilobytes; one
+// syscall per header takes seconds on a large upload.
 const WINDOW_BYTES = 64 * 1024;
 
 /**
- * An open upload, for a scrubber that walks it.
- *
- * `peek` serves reads from a sliding window. Every write goes through here too, so
- * the window can never hand back bytes a scrub has since replaced.
+ * `peek` reads through a sliding window. Writes go through here too, so the window
+ * never serves bytes a scrub has replaced.
  */
 export class ScrubFile {
   readonly size: number;
@@ -59,10 +48,8 @@ export class ScrubFile {
   }
 
   /**
-   * Up to `length` bytes at `pos` — fewer only where the file ends first.
-   *
-   * ⚠ The result is a view into the window and is overwritten by the next `peek`.
-   * Read what you need out of it before awaiting anything else on this file.
+   * Up to `length` bytes at `pos`, fewer only at end of file. The result is a view
+   * into the window, overwritten by the next `peek`.
    */
   async peek(pos: number, length: number): Promise<Buffer> {
     if (length > WINDOW_BYTES) throw new MediaScrubError('header too large');
@@ -77,8 +64,7 @@ export class ScrubFile {
     return this.window.subarray(from, Math.min(from + (end - pos), this.windowLength));
   }
 
-  /** Exactly `length` bytes at `pos`, as a buffer the caller owns. For the few
-   *  things a scrubber has to hold whole: a comment header, a codec's private data. */
+  /** Exactly `length` bytes at `pos`, in a buffer the caller owns. */
   async read(pos: number, length: number): Promise<Buffer> {
     const out = Buffer.alloc(length);
     const { bytesRead } = await this.fh.read(out, 0, length, pos);
@@ -98,17 +84,10 @@ export class ScrubFile {
 }
 
 /**
- * Empty a Vorbis-style comment header in place: no vendor string, no comments.
- *
- * Ogg Vorbis, Opus, Theora and Speex all carry their tags in the same structure
- * (vendor length, vendor, count, comments) behind a different magic, and so does a
- * Vorbis or Theora track's codec data in Matroska. It is where the artist and title
- * live, and also a base64 cover image, which can hold EXIF of its own.
- *
- * The packet keeps its length — the two zeroed length fields declare an empty
- * header and the rest becomes padding, which every decoder steps over (and which
- * RFC 7845 §5.2 spells out for Opus). `framing` is the Vorbis framing bit, the one
- * byte that must follow the comments there.
+ * Empties a Vorbis-style comment header (shared by Vorbis, Opus, Theora and Speex)
+ * in place. The packet keeps its length: zeroed vendor and count lengths declare an
+ * empty header and the rest is padding (RFC 7845 §5.2). `framing` sets the Vorbis
+ * framing bit after the comments.
  */
 export function blankCommentHeader(packet: Buffer, magic: Buffer, framing: boolean): void {
   const lengths = 8; // vendor_length + user_comment_list_length

@@ -4,11 +4,10 @@
 import db from './index.js';
 import { METADATA_SUB_KEYS } from '../../shared/metadataKeys.js';
 
-// Our own IRCv3 metadata on each network (#1189): what we last set, kept
-// because most servers forget it at disconnect. A null value is a saved
-// unset — the key is cleared on the server at the next connect too.
+// The user's own IRCv3 metadata per network (#1189), kept because most servers
+// forget it at disconnect. A null value is a saved unset, cleared on the
+// server at the next connect.
 
-/** A row from the `network_metadata` table. */
 export interface NetworkMetadataRow {
   network_id: number;
   user_id: number;
@@ -34,13 +33,11 @@ const clearStmt = db.prepare(`
   WHERE network_id = ? AND value IS NOT NULL
 `);
 
-/** Every saved key on a network, unsets included (value null). */
 export function listNetworkMetadata(networkId: number): Map<string, string | null> {
   const rows = listStmt.all(networkId) as Array<{ key: string; value: string | null }>;
   return new Map(rows.map((row) => [row.key, row.value]));
 }
 
-/** The saved keys that have a value, for showing, and the saved unsets. */
 export function networkMetadataValues(networkId: number): {
   values: Record<string, string>;
   unset: string[];
@@ -53,7 +50,6 @@ export function networkMetadataValues(networkId: number): {
   };
 }
 
-/** Save one key: a value, or null to keep it unset. */
 export function saveNetworkMetadata(
   userId: number,
   networkId: number,
@@ -63,7 +59,6 @@ export function saveNetworkMetadata(
   upsertStmt.run({ networkId, userId, key, value });
 }
 
-/** Several keys at once, as one write. */
 export const saveNetworkMetadataMany = db.transaction(
   (userId: number, networkId: number, values: Map<string, string | null>): void => {
     for (const [key, value] of values) upsertStmt.run({ networkId, userId, key, value });
@@ -71,15 +66,10 @@ export const saveNetworkMetadataMany = db.transaction(
 );
 
 /**
- * `METADATA * CLEAR`: every saved key becomes a saved unset, and so does every
- * key Lurker shows — a server that kept one Lurker never saved (set from
- * another client) has it cleared at the next connect too.
- *
- * `asOf` is the saved rows as they were when the CLEAR was TYPED, for a save
- * that happens when the line goes (#1259): a key saved since — the profile
- * editor, while the CLEAR waited its turn behind a backlog — is newer than the
- * CLEAR and keeps its value, as it does on the server, where the re-set that
- * save queued follows the CLEAR out. Without it, every key goes.
+ * `METADATA * CLEAR`: every saved key and every key Lurker shows becomes a
+ * saved unset, so one set from another client is cleared at the next connect.
+ * `asOf` is the saved rows when the CLEAR was typed (#1259): a key saved while
+ * it waited in the send queue is newer and keeps its value.
  */
 export const clearNetworkMetadata = db.transaction(
   (userId: number, networkId: number, asOf?: Map<string, string | null>): void => {

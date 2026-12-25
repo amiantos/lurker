@@ -176,17 +176,14 @@ export interface DccHost {
 export class DccController {
   constructor(private readonly conn: DccHost) {}
 
-  // Active DCC downloads (#270), keyed by dcc_transfers.id, so their sockets
-  // aren't GC'd mid-transfer and can be cancelled on dispose.
+  // Active downloads (#270), keyed by dcc_transfers.id.
   private readonly dccReceivers = new Map<number, DccReceiver>();
 
-  // Sends in flight (#1086), and the offers nobody has connected for yet, both
-  // keyed by dcc_transfers.id.
+  // Sends in flight and unanswered offers (#1086), keyed by dcc_transfers.id.
   private readonly dccSenders = new Map<number, DccSender>();
 
-  // Passive offers we're answering (#1145), from binding a port until the
-  // sender connects, keyed by dcc_transfers.id. `handle` is null while the
-  // port binds.
+  // Passive offers being answered (#1145), keyed by dcc_transfers.id. `handle`
+  // is null while the port binds.
   private readonly dccPassiveListens = new Map<
     number,
     { handle: DccListenHandle | null; startOffset: number }
@@ -194,103 +191,71 @@ export class DccController {
 
   private readonly dccSendOffers = new Map<number, DccSendOffer>();
 
-  // XDCC requests out to a bot that hasn't answered yet (#1085), by transfer
-  // id: the bot's nick and the timer that calls it no response. The bot saying
-  // anything at all to us ends the wait (noteXdccBotSpoke).
+  // XDCC requests out to a bot, awaiting its answer or then its offer (#1085),
+  // by transfer id.
   private readonly xdccWaiting = new Map<
     number,
     { bot: string; timer: ReturnType<typeof setTimeout>; acked: boolean }
   >();
 
-  // Set while we end the queue's connection ourselves (interruptXdcc).
+  // Set while interruptXdcc ends the queue's connection.
   private xdccInterrupted = false;
 
-  // Queue rows already settled (retried, or let go), so a terminal row
-  // published twice can't queue its retry twice.
+  // Queue rows already settled, so a terminal row published twice cannot queue
+  // its retry twice.
   private readonly xdccSettled = new Set<number>();
 
   // Queue rows refused for a reason a retry would meet again.
   private readonly xdccNoRetry = new Set<number>();
 
-  // Passive offers that ended unanswered (expired, withdrawn, declined, torn
-  // down), for a while after, by folded peer and token: WeeChat, HexChat, KVIrc,
-  // HexDroid and halloy never expire an offer they were sent, so the peer can
-  // still answer one. Its reply would otherwise read as the peer offering us
-  // our own file.
+  // Passive offers that ended unanswered, by folded peer and token. WeeChat,
+  // HexChat, KVIrc, HexDroid and halloy never expire a received offer, so a late
+  // reply would otherwise read as the peer offering the same file.
   private readonly endedPassiveSends = new Map<string, { name: string; at: number }>();
 
-  // Live DCC CHAT sessions, keyed by the peer's lowercased nick. Each is a
-  // direct TCP line-chat surfaced as a `=nick` buffer. Process-bound: the socket
-  // is independent of the IRC connection (so it survives a reconnect, exactly as
-  // irssi's does) but cannot outlive the process, while the buffer and its
-  // history persist — hence the once-per-peer notice in dccChatSend when a line
-  // is typed into a chat this process no longer holds.
+  // Live DCC CHAT sessions, keyed by the peer's lowercased nick. The socket
+  // survives an IRC reconnect (as irssi's does) but not the process.
   private readonly dccChats = new Map<string, { nick: string; chat: DccChat; secure: boolean }>();
 
-  // Peers we've already told "that chat is gone" since their last live session,
-  // so typing repeatedly into a dead `=nick` buffer doesn't repeat the notice.
+  // Peers already told their chat is gone since their last live session.
   private readonly dccChatDeadWarned = new Set<string>();
 
-  // Peer key -> when we last said "too many DCC requests", so the warning about
-  // a flood can't itself become one.
   private readonly dccFloodWarnedAt = new Map<string, number>();
 
-  // Listeners for offers we've made that nobody has answered yet; closed on
-  // dispose so their bound ports are released rather than leaked.
-  // handle -> the peer it was opened for, so /dcc close can cancel it.
+  // Unanswered chat-offer listeners -> the peer each was opened for.
   private readonly dccChatListeners = new Map<DccListenHandle, string>();
 
   // Listener requests still binding a port, keyed by lowercased peer. The value
-  // is a per-request token, so a request that was cancelled and then re-made
-  // before the first bind returned can't be mistaken for the new one.
+  // is a per-request token, so a cancelled request cannot be mistaken for its
+  // replacement.
   private readonly dccListenerRequests = new Map<string, object>();
 
-  // Inbound chat offers awaiting the user's acceptance, keyed by lowercased
-  // nick. ⚠ An offer is NOT auto-accepted: dialling would have this server open
-  // a TCP connection to an address a stranger chose, and hand them its IP, on
-  // nothing but a PRIVMSG. Both mature references refuse by default too —
-  // WeeChat's xfer.file.auto_accept_chats is "off" ("use carefully!",
-  // xfer-config.c:333-338) and irssi's dcc_autochat_masks is empty
-  // (dcc-chat.c:835) — and Lurker's own file path already requires approval.
+  // Inbound chat offers awaiting acceptance, keyed by lowercased nick. Never
+  // auto-accepted: dialling would connect to an address a stranger chose and
+  // reveal the server's IP. WeeChat and irssi refuse by default too.
   private readonly pendingInboundChats = new Map<
     string,
     { nick: string; offer: DccChatOffer; timer: ReturnType<typeof setTimeout> }
   >();
 
-  // Passive chat offers awaiting the peer's reverse reply, keyed by our token.
+  // Passive chat offers awaiting the peer's reverse reply, keyed by token.
   private readonly pendingPassiveChats = new Map<
     number,
     { nick: string; secure: boolean; timer: ReturnType<typeof setTimeout> | null }
   >();
 
-  // Resumes awaiting the sender's DCC ACCEPT, keyed by nick|filename. Each holds
-  // a timeout so a bot that never accepts fails the transfer cleanly.
+  // Resumes awaiting the sender's DCC ACCEPT, keyed by nick|filename.
   private readonly dccPendingResume = new Map<string, PendingResume>();
 
-  /** DCC cannot be used on a proxied network (#303).
-   *
-   *  ⚠⚠ DCC bypasses the tunnel completely and in both directions: a receive
-   *  dials the peer straight out (`dccReceiver.ts` is a bare `net.connect`),
-   *  and an offer advertises an address the peer must be able to reach. So on a
-   *  proxied network the first file transfer is the user's real address, out,
-   *  with no warning — while every IRC line they send is still going through
-   *  the proxy.
-   *
-   *  Refusing is the honest v1. Routing DCC properly needs passive DCC and
-   *  belongs to the DCC milestone, not here. Cheap today: DCC is off by default
-   *  and needs both a cell-wide switch and a per-user capability, so the
-   *  intersection is small — which is exactly why to close it before someone
-   *  ships an fserve on top of it. */
+  /** DCC is refused on a proxied network (#303): a receive dials the peer
+   *  directly and an offer advertises a reachable address, so either would
+   *  expose the user's real address past the proxy. */
   dccBlockedByProxy(): boolean {
     return !!this.conn.proxyConfig();
   }
 
-  // A stable per-peer key for rate limiting inbound CTCP: the sender's
-  // ident@host when known, else the nick (lowercased), so a nick-churning
-  // flooder still maps to bounded state.
-  // One line per backoff window per peer. The limiter's backoff is five minutes,
-  // so re-warning on every dropped offer would just move the flood into the
-  // user's buffer.
+  // One warning per backoff window per peer, so the warning cannot itself flood
+  // the buffer.
   warnDccFlood(nick: string, event: Record<string, unknown>): void {
     const key = this.conn.ctcpPeerKey(event);
     const now = Date.now();
@@ -303,23 +268,17 @@ export class DccController {
     );
   }
 
-  // Arm-on-trigger (#270): when the user sends an `XDCC SEND #n` to a bot (a DM
-  // target), record a `requested` row so the bot's eventual DCC SEND offer is
-  // matched + auto-accepted (findArmedRequest). The row survives a slow bot queue
-  // — it just waits. A trigger typed in a channel doesn't arm (you message the
-  // bot directly). Gated like every DCC entry point.
-  //
-  // The row joins that bot's XDCC queue (#1085) as the request that is out, so
-  // the queue waits for it before asking for its next pack. A pack already
-  // waiting in the queue is that row, sent early, rather than a second one.
+  // An `XDCC SEND #n` sent to a bot in a DM records a `requested` row, so the
+  // bot's later DCC SEND offer is matched and auto-accepted (#270). The row joins
+  // that bot's queue (#1085) as the request out; a pack already queued is that row.
   maybeArmDcc(target: string, text: string): void {
     if (this.conn.disposed || !isDmTargetName(target)) return;
-    // Anchored at the start (after optional whitespace) so an `xdcc send #n`
-    // mentioned mid-sentence in ordinary conversation doesn't arm an auto-accept.
+    // Anchored at the start so an `xdcc send #n` mid-sentence does not arm an
+    // auto-accept.
     const m = /^\s*xdcc\s+(?:send|get)\s+#?(\d+)/i.exec(text);
     if (!m) return;
     if (!dccReceiveEnabledForUser(this.conn.network.user_id) || this.dccBlockedByProxy()) return;
-    // ⚠ NOT a channel test (#724): `#` here is the XDCC PACK-NUMBER sigil.
+    // `#` is the XDCC pack-number sigil, not a channel test (#724).
     const pack = Number(m[1]);
     if (!Number.isSafeInteger(pack)) return;
     const queued = removeXdccPacks(this.conn.network.user_id, this.conn.network.id, target, [pack]);
@@ -339,19 +298,11 @@ export class DccController {
     this.publishDcc(id);
   }
 
-  // --- The XDCC queue (#1085) ------------------------------------------------
-  //
-  // One queue per bot on this network, every bot's at once. The pump asks a bot
-  // for its next pack only once nothing of that bot's is out, so a bot holding
-  // you in its own queue is never asked for more. A request the bot never
-  // answers is a failure after XDCC_NO_REPLY_MS; a refusal is one at once; any
-  // other answer holds the auto-accept for as long as the bot takes, up to
-  // XDCC_ACKED_TTL_MS. A pack that fails is retried once, at the back of the
-  // queue; the retry resumes its partial. A pack interrupted by us (a
-  // Reconnect, a Disconnect) goes back to the front instead, its try unspent.
+  // XDCC queue (#1085): one per bot. A bot is asked for its next pack only once
+  // nothing of its is out. A failed pack is retried once, at the back; one
+  // interrupted locally returns to the front, its try unspent.
 
-  /** Queue packs from `bot`, then ask for whatever can go now. Returns the
-   *  rows queued (none when every pack was already waiting or out). */
+  /** Returns the ids queued; none when every pack was already waiting or out. */
   queueXdcc(bot: string, packs: readonly number[]): number[] {
     const ids = enqueueXdccPacks(this.conn.network.user_id, this.conn.network.id, bot, packs);
     const queued: number[] = [];
@@ -365,8 +316,8 @@ export class DccController {
     return ids;
   }
 
-  /** Take packs out of `bot`'s queue, or the whole queue. A pack already out
-   *  is cancelled, which tells the bot. Returns how many went. */
+  /** `packs` null empties the queue. A pack already out is cancelled, which
+   *  tells the bot. Returns how many went. */
   unqueueXdcc(bot: string, packs: readonly number[] | null): number {
     const { deleted, out } = removeXdccPacks(
       this.conn.network.user_id,
@@ -388,8 +339,8 @@ export class DccController {
     return n;
   }
 
-  /** Queue a pack that ended without its file again, at the front, for its
-   *  own try (Retry). A stalled one (interrupted mid-resume) ends first. */
+  /** Requeues at the front with its own try. A stalled row (interrupted
+   *  mid-resume) is failed first. */
   retryXdcc(row: DccTransferRow): number | null {
     if (row.state === 'stalled') {
       this.xdccSettled.add(row.id);
@@ -404,10 +355,8 @@ export class DccController {
     return id;
   }
 
-  // For each bot with nothing out, send its next queued pack, and keep a clock
-  // on every request out (one may predate this connection object: a restart
-  // under the engine keeps the IRC socket, and the bot, mid-request). Only
-  // while connected: what is queued waits for the connection.
+  // Also clocks every request out: one may predate this connection object, as
+  // a restart under the engine keeps the IRC socket, and the bot, mid-request.
   pumpXdccQueue(): void {
     if (this.conn.disposed || this.conn.state !== 'connected') return;
     if (!dccReceiveEnabledForUser(this.conn.network.user_id) || this.dccBlockedByProxy()) return;
@@ -422,25 +371,19 @@ export class DccController {
     }
   }
 
-  // A clock on every request out that has none (one can predate this
-  // connection object).
   armXdccTimers(): void {
     for (const row of listXdccQueue(this.conn.network.user_id, this.conn.network.id)) {
       if (row.state === 'requested' && !this.xdccWaiting.has(row.id)) this.armXdccTimer(row);
     }
   }
 
-  // The request goes out as the user's own line in the bot's DM, as if typed:
-  // the same write, and the same local copy unless echo-message brings the
-  // network's. Not through say(), which would arm it a second time.
-  // `onSent` starts the request's clock (#1149): behind a backlog the bot has
-  // not been asked yet.
+  // Not through say(), which would arm the request a second time. `onSent`
+  // starts the request's clock (#1149): behind a backlog the bot has not been
+  // asked yet.
   private sendXdccRequest(bot: string, text: string, onSent?: () => void): void {
     this.conn.trackDmPeer(bot);
-    // No `target`: a request taken back would leave its transfer marked
-    // requested with no clock running (the clock starts at onSent), and hold
-    // the bot's queue. /flushq leaves these.
-    // Its row as any message's: the echo's, or ours once the request has gone.
+    // No `target`, so /flushq leaves these: a request taken back would leave its
+    // transfer marked requested with no clock running, holding the bot's queue.
     const held = this.conn.holdSend(
       bot,
       'privmsg',
@@ -474,9 +417,8 @@ export class DccController {
     held.wrote();
   }
 
-  // The clock on a request out: XDCC_NO_REPLY_MS for the bot to answer at all,
-  // then, once it has, XDCC_ACKED_TTL_MS from its answer for its offer. Either
-  // running out fails the request, which frees the queue and ends the arm.
+  // XDCC_NO_REPLY_MS for the bot to answer at all, then XDCC_ACKED_TTL_MS from
+  // its answer for the offer. Either expiring fails the request.
   private armXdccTimer(row: Pick<DccTransferRow, 'id' | 'peer_nick' | 'bot_acked_at'>): void {
     this.stopWaitingForXdccBot(row.id);
     const acked = !!row.bot_acked_at;
@@ -488,9 +430,8 @@ export class DccController {
       this.xdccWaiting.delete(row.id);
       const now = getDccTransfer(this.conn.network.user_id, row.id);
       if (!now || now.state !== 'requested' || !!now.bot_acked_at !== acked) return;
-      // Not connected (our link to the engine is down, while the IRC socket
-      // and whatever the bot said wait there): that isn't the bot's silence.
-      // Start the clock again.
+      // The engine link is down while the IRC socket lives: not the bot's
+      // silence, so the clock restarts.
       if (this.conn.state !== 'connected' && !this.conn.disposed) {
         this.armXdccTimer({ ...now, bot_acked_at: null });
         return;
@@ -515,9 +456,9 @@ export class DccController {
     this.xdccWaiting.delete(transferId);
   }
 
-  // Someone messaged us in private. If it is a bot whose answer we're waiting
-  // for, this is it: a refusal fails the request now; anything else means the
-  // bot has it, which holds the auto-accept while its own queue takes.
+  // A private message from a bot with a request out is its answer: a refusal
+  // fails the request; anything else holds the auto-accept while the bot's own
+  // queue runs.
   noteXdccBotSpoke(nick: string, text: string): void {
     const waiting: number[] = [];
     const answered: number[] = [];
@@ -527,20 +468,17 @@ export class DccController {
     }
     if (waiting.length + answered.length === 0) return;
     if (isXdccRefusal(text)) {
-      // A refusal can come after the bot took the request (its queue let it
-      // go, or it is leaving), so answered requests count here too; the oldest
-      // sent goes, whatever order the clocks were set in.
+      // A refusal can follow an acknowledgement, so answered requests count too.
       waiting.push(...answered);
       const sentAt = (id: number) => {
         const r = getDccTransfer(this.conn.network.user_id, id);
         return `${r?.requested_at ?? r?.created_at ?? ''}|${String(id).padStart(12, '0')}`;
       };
       waiting.sort((x, y) => sentAt(x).localeCompare(sentAt(y)));
-      // A bot answers in the order it was asked, so it is the oldest request
-      // still waiting that it refused (a typed one can be out beside the
-      // queue's). The bot said no: no automatic retry; Retry is the user's.
+      // A bot answers in the order asked, so the oldest waiting request is the
+      // one refused. A refusal gets no automatic retry.
       waiting.splice(1);
-      // Matching control characters is the point: a bot's colours and bolds.
+      // Strips the bot's colour and bold control characters.
       const reason = text
         // eslint-disable-next-line no-control-regex
         .replace(/[\u0000-\u001f]/g, '')
@@ -555,7 +493,7 @@ export class DccController {
       return;
     }
     if (waiting.length === 0) return;
-    // By the rows waiting, which sameDccPeer matched under the network's
+    // By the waiting rows, which sameDccPeer matched under the network's
     // casemapping: `{bot}` answering a request to `[Bot]` is the same bot.
     for (const id of ackXdccRequests(this.conn.network.user_id, waiting)) {
       const row = getDccTransfer(this.conn.network.user_id, id);
@@ -564,8 +502,8 @@ export class DccController {
     }
   }
 
-  // The IRC socket closed. A request still out goes back to the queue, at the
-  // front, for the reconnect: the bot dropped it when we left.
+  // The bot dropped the request when the IRC socket closed, so it returns to
+  // the front of the queue for the reconnect.
   requeueXdccOnDisconnect(): void {
     for (const id of this.xdccWaiting.keys()) this.stopWaitingForXdccBot(id);
     for (const id of requeueXdccRequests(this.conn.network.user_id, this.conn.network.id)) {
@@ -573,16 +511,13 @@ export class DccController {
     }
   }
 
-  // We're ending the queue's connection ourselves (a dispose, which Reconnect
-  // runs through, or a Disconnect): everything of the queue's that ends from
-  // here on goes back to the front with its try unspent (settleXdcc). A
-  // request out goes back now; a pack waiting on the bot's resume ACCEPT is
-  // ended here rather than left stalled.
+  // The connection is being ended locally (dispose, Reconnect, Disconnect):
+  // whatever of the queue ends from here on returns to the front with its try
+  // unspent (settleXdcc).
   interruptXdcc(): void {
-    // Our clocks stop either way: this connection is going.
     for (const id of this.xdccWaiting.keys()) this.stopWaitingForXdccBot(id);
     // A detach or takeover: the engine kept the IRC socket for another process,
-    // which owns these rows now. Leave them be.
+    // which owns these rows.
     if (this.conn.engineSocketAlive) return;
     this.xdccInterrupted = true;
     for (const id of requeueXdccRequests(this.conn.network.user_id, this.conn.network.id)) {
@@ -598,17 +533,13 @@ export class DccController {
     }
   }
 
-  // A queued pack's row reached an end. A failure is retried once, at the
-  // back of its bot's queue; an interruption of ours goes back to the front.
-  // Then the next pack can go.
   private settleXdcc(row: DccTransferRow): void {
     if (DCC_ACTIVE_STATES.has(row.state) || row.state === 'pending_approval') return;
     const retryable = !this.xdccNoRetry.delete(row.id);
     if (row.pack == null || row.direction !== 'recv' || row.network_id == null) return;
     if (this.xdccSettled.has(row.id)) return;
     this.xdccSettled.add(row.id);
-    // Only a burst of publishes of one row needs remembering; keep the last
-    // few hundred.
+    // Only a burst of publishes of one row needs remembering.
     if (this.xdccSettled.size > 500) {
       this.xdccSettled.delete(this.xdccSettled.values().next().value!);
     }
@@ -634,14 +565,9 @@ export class DccController {
     setImmediate(() => this.conn.pumpXdcc());
   }
 
-  // A stored DCC status line in the peer's DM (#1085): what happened to a
-  // transfer, kept with the conversation it belongs to. A line for a stranger
-  // opens a DM with them, the way their PM would.
-  //
-  // ⚠ Never throws. It runs from socket and file callbacks, and a receive can
-  // outlive its network (a Disconnect unmaps the connection, then the network
-  // is deleted): the write then has no network to land in, and a throw there
-  // would take the process down.
+  // A stored DCC status line in the peer's DM (#1085). Never throws: it runs
+  // from socket and file callbacks, and a receive can outlive its network; a
+  // throw there would take the process down.
   private dccLine(nick: string, text: string): void {
     try {
       this.conn.publish({ type: 'dcc', target: nick, nick, text });
@@ -655,12 +581,7 @@ export class DccController {
     this.conn.onUserFrame({ kind: 'dcc-transfers-cleared', ids });
   }
 
-  // Route an inbound DCC SEND offer (#270): if it matches a request the user
-  // armed, auto-accept and start the download; otherwise record it as
-  // `pending_approval` for the (phase 2) Accept/Reject UI. Non-SEND subtypes
-  // (CHAT/ACCEPT/RESUME) and malformed bodies surface the generic probe line so
-  // the user still sees something arrived. Rate-limited upstream by the shared
-  // CTCP per-peer limiter.
+  // Rate-limited upstream by the shared CTCP per-peer limiter.
   handleInboundDccRequest(nick: string, parsed: DccParse, event: Record<string, unknown>): void {
     if (parsed.kind === 'accept') {
       this.handleDccAccept(nick, parsed);
@@ -682,22 +603,16 @@ export class DccController {
     }
     const offer = parsed;
     if (offer.token !== null) {
-      // ⚠⚠ Our own passive offer echoed back by echo-message: port 0, a token
-      // we minted, and addressed to the peer we offered it to rather than to
-      // us. Without this it would be recorded as an offer from ourselves. The
-      // target, not the token alone: a token is 6 bits, so another peer's own
-      // passive offer can carry one of ours.
+      // Our own passive offer echoed back by echo-message. Matched on the
+      // target too: a token is 6 bits, so another peer's passive offer can
+      // carry one of ours.
       if (offer.passive && this.isOurPassiveDccSendEcho(offer.token, String(event.target ?? ''))) {
         return;
       }
-      // The receiver answering our passive offer with where to connect.
       const ours = offer.passive ? undefined : this.passiveDccSendFor(nick, offer.token);
       if (ours) {
-        // ⚠ The answer must be the same kind of DCC as the offer (#1157). A
-        // plain SEND back to an SSEND means the peer's client doesn't do TLS
-        // (or something between rewrote the offer), and a file the user asked
-        // to send securely is not sent in the clear; the reverse would be a
-        // listener expecting a handshake our sender never starts.
+        // A plain SEND answering an SSEND would send the file in the clear;
+        // the reverse expects a TLS handshake the sender never starts (#1157).
         if (offer.secure !== ours.secure) {
           const theirs = offer.secure ? 'a secure DCC SSEND' : 'a plain DCC SEND';
           const reason = `${nick} answered ${ours.secure ? 'the secure offer' : 'the offer'} with ${theirs}`;
@@ -722,8 +637,6 @@ export class DccController {
       this.acceptDccOffer(armed.id, nick, offer);
       return;
     }
-    // Unsolicited: nothing auto-lands. Record for the Accept/Reject UI, keeping
-    // the offer's host/port so the user can accept (dial it) later.
     const id = insertDccTransfer(this.conn.network.user_id, {
       network_id: this.conn.network.id,
       peer_nick: nick,
@@ -737,8 +650,6 @@ export class DccController {
       peer_port: offer.port,
     });
     const unanswerable = offer.passive && !dccActiveListenAvailable();
-    // In the sender's DM, kept (#1085): an offer from a stranger opens a DM with
-    // them, as their PM would, and the line is still there when you come back.
     this.dccLine(
       nick,
       `DCC: ${formatDccOfferLine(nick, offer)}` +
@@ -747,13 +658,10 @@ export class DccController {
     this.publishDcc(id);
   }
 
-  // Accept an armed offer and stream it to disk via the receive engine. Active:
-  // we dial the sender. Passive (#1145): the sender can't listen, so we do, and
-  // answer with where to connect (listenForPassiveDcc).
-  // DB progress writes + status lines are throttled so neither the single SQLite
-  // connection nor the buffer gets hammered on a fast/large transfer.
+  // Active: dial the sender. Passive (#1145): the sender can't listen, so
+  // listen here and answer with where to connect.
   private acceptDccOffer(transferId: number, nick: string, offer: DccSend): void {
-    // The parser refuses these now; a row recorded before it did can remain.
+    // The parser refuses these, but an older stored row can still carry one.
     if (offer.passive && offer.token === null) {
       this.refuseDccOffer(transferId, 'passive offer carries no token');
       this.publishDcc(transferId);
@@ -774,10 +682,8 @@ export class DccController {
       );
       return;
     }
-    // SSRF guard: the host is attacker-controlled and the cell dials it directly,
-    // so refuse loopback/link-local/private/reserved addresses (a self-hoster can
-    // opt back in for a LAN bot via LURKER_DCC_ALLOW_PRIVATE_HOSTS). A passive
-    // offer's address is a placeholder nobody dials.
+    // SSRF guard: the host is attacker-controlled and dialed directly. A
+    // passive offer's address is a placeholder nobody dials.
     if (!offer.passive && !dccAllowPrivateHosts() && isBlockedDccHost(offer.host)) {
       this.refuseDccOffer(transferId, `blocked address ${offer.host}`);
       this.publishDcc(transferId);
@@ -787,8 +693,7 @@ export class DccController {
       );
       return;
     }
-    // Require a real advertised size (so the receiver can bound the write) and
-    // honor an operator per-file cap.
+    // The receiver bounds the write by the advertised size.
     if (offer.size <= 0) {
       this.refuseDccOffer(transferId, 'offer has no advertised size');
       this.publishDcc(transferId);
@@ -805,13 +710,10 @@ export class DccController {
       );
       return;
     }
-    // Resume only continues OUR OWN tracked incomplete transfer of this file (a
-    // prior failed/stalled/receiving row whose partial is still on disk and
-    // shorter than the offer) — never an arbitrary same-named leftover, which
-    // could otherwise get this bot's bytes appended onto an unrelated prefix.
-    // A 'receiving' row nothing holds is a resume still waiting on the bot's
-    // ACCEPT, which a new offer takes over; one a receiver or a passive listen
-    // holds is being written right now, and is left alone (#1127).
+    // Resume only a tracked incomplete transfer of this file, never a
+    // same-named leftover, whose bytes would become an unrelated prefix. A
+    // row a receiver or passive listen holds is being written and is left
+    // alone (#1127).
     let destPath: string;
     let startOffset = 0;
     const username = findUserById(this.conn.network.user_id)?.username || 'user';
@@ -844,8 +746,6 @@ export class DccController {
         return;
       }
     }
-    // Disk check is on the REMAINING bytes (a resume only fetches size - partial);
-    // the receiver also caps writes at the advertised size, so it's the ceiling.
     if (!hasFreeSpaceFor(path.dirname(destPath), offer.size - startOffset)) {
       this.refuseDccOffer(transferId, 'insufficient disk space');
       this.publishDcc(transferId);
@@ -855,9 +755,8 @@ export class DccController {
       );
       return;
     }
-    // The admin's per-user limit (#1125): what the user's other transfers have
-    // on disk or will still write, plus this whole file. A resume's earlier row
-    // is left out, because its partial is part of this file.
+    // Per-user limit (#1125). A resume's earlier row is excluded: its partial
+    // is part of this file.
     const limit = getDccStorageLimit(this.conn.network.user_id);
     if (limit !== null) {
       const exclude = startOffset > 0 && prior ? [transferId, prior.id] : [transferId];
@@ -885,12 +784,10 @@ export class DccController {
       received_bytes: startOffset,
     });
     this.publishDcc(transferId);
-    // A resume took over the earlier row's file: that row loses Download and
-    // Delete in every open view, not just after a reload.
+    // Rows whose file a resume took over.
     for (const id of released) this.publishDcc(id);
     if (startOffset > 0) {
-      // A partial exists — ask the bot to resume from there and wait for its
-      // DCC ACCEPT before connecting (handleDccAccept starts the receiver).
+      // The receiver starts on the sender's DCC ACCEPT (handleDccAccept).
       this.dccLine(
         nick,
         `DCC: resuming "${offer.filename}" from ${formatBytes(startOffset)} / ${formatBytes(offer.size)}…`,
@@ -907,8 +804,7 @@ export class DccController {
     }
   }
 
-  // An offer we won't take, for a reason that would hold for the same offer
-  // again (too big, over the limit, a blocked address): a queued pack that
+  // The reason would hold for the same offer again, so a queued pack that
   // ends this way isn't retried (#1085).
   private refuseDccOffer(transferId: number, error: string): void {
     this.xdccNoRetry.add(transferId);
@@ -916,13 +812,10 @@ export class DccController {
   }
 
   private dccResumeKey(nick: string, filename: string): string {
-    // Fold case on both halves: a bot may echo the filename in different case in
-    // its DCC ACCEPT than the SEND offer used, and the ACCEPT lookup must match.
+    // A bot may echo the filename in different case in its DCC ACCEPT.
     return `${nick.toLowerCase()}|${filename.toLowerCase()}`;
   }
 
-  // Send DCC RESUME for a partial and arm a timeout; the receiver isn't started
-  // until the sender's DCC ACCEPT arrives (handleDccAccept).
   private requestDccResume(
     transferId: number,
     nick: string,
@@ -933,8 +826,7 @@ export class DccController {
     const key = this.dccResumeKey(nick, offer.filename);
     const prior = this.dccPendingResume.get(key);
     if (prior) {
-      // A newer resume for the same file supersedes the prior one — leave its row
-      // resumable (stalled) rather than orphaning it forever in 'receiving'.
+      // Left stalled so the superseded row stays resumable.
       if (prior.timer) clearTimeout(prior.timer);
       updateDccTransferState(prior.transferId, 'stalled', 'superseded by a newer resume');
     }
@@ -944,19 +836,18 @@ export class DccController {
       this.dccLine(nick, `DCC: "${offer.filename}" — sender did not accept resume`);
       this.publishDcc(transferId);
     };
-    // No clock until the RESUME has gone (#1149): a wait behind a backlog is
-    // not the sender's.
+    // The timeout starts when the RESUME is sent, not while it waits in the
+    // send queue (#1149).
     const pending: PendingResume = { transferId, nick, offer, destPath, startOffset, timer: null };
     this.dccPendingResume.set(key, pending);
-    // For a passive offer, before we answer it: HexDroid waits only 100 ms
-    // after our answer for a resume (IrcViewModel.kt:10704).
+    // Sent before answering a passive offer: HexDroid waits only 100 ms
+    // after the answer for a resume.
     this.conn.writeCtcp(
       nick,
       'DCC',
       buildDccResume(offer.filename, offer.port, startOffset, offer.passive ? offer.token : null),
       {
         live: () => this.dccPendingResume.get(key) === pending,
-        // The sender's 15 s run from when the RESUME has gone (#1149).
         onSent: () => {
           if (this.dccPendingResume.get(key) !== pending) return;
           pending.timer = setTimeout(notAccepted, 15_000);
@@ -975,17 +866,16 @@ export class DccController {
     );
   }
 
-  // The resume of ours an ACCEPT answers. For a passive offer, by its token
-  // whatever the name, which is what HexChat and KVIrc go by too; otherwise by
-  // nick and name.
+  // A passive offer's resume is matched by token whatever the name, as in
+  // HexChat and KVIrc; otherwise by nick and name.
   private pendingResumeFor(nick: string, accept: DccAccept) {
     if (accept.token !== null) {
       const byToken = [...this.dccPendingResume].filter(
         ([, p]) =>
           p.offer.passive && p.offer.token === accept.token && this.sameDccPeer(p.nick, nick),
       );
-      // Two of one peer's offers can share a token (irssi's are 6 bits), and
-      // then the name decides.
+      // Two of one peer's offers can share a token (irssi's are 6 bits); the
+      // name then decides.
       const hit =
         byToken.length === 1
           ? byToken[0]
@@ -994,18 +884,13 @@ export class DccController {
     }
     const key = this.dccResumeKey(nick, accept.filename);
     const pending = this.dccPendingResume.get(key);
-    // A passive one only by its token.
+    // A passive resume matches only by token.
     return pending && !pending.offer.passive ? { key, pending } : undefined;
   }
 
-  // Whether an inbound DCC request reaches the DCC handlers, by the grant for
-  // what it is (#1080): a chat offer needs the chat grant, a file offer the
-  // receive grant. Refused, it falls through to the generic "requested CTCP
-  // DCC" line, as it did before the account had DCC at all. A reply to
-  // something we started gets past a grant revoked since — the bot's SEND for
-  // an XDCC request we armed, its ACCEPT for a resume we asked for, a peer's
-  // answer to our passive chat offer — because revoking stops what starts
-  // next, and what we already started finishes.
+  // Gates an inbound DCC request on the grant for its kind (#1080). A reply to
+  // something this side started passes a grant revoked since: revoking stops
+  // what starts next, not what is in flight.
   dccRequestAllowed(nick: string, parsed: DccParse): boolean {
     const userId = this.conn.network.user_id;
     switch (parsed.kind) {
@@ -1020,8 +905,8 @@ export class DccController {
               this.lateDccSendReply(nick, parsed.token) !== undefined))
         );
       case 'resume':
-        // A reply to an offer we made gets past a revoked grant; anything else
-        // is shown as the generic line, as for the default below.
+        // One answering no offer of ours shows the generic line, as for the
+        // default below, so any grant passes it.
         return (
           this.dccSendOfferForResume(nick, parsed) !== undefined ||
           dccChatEnabledForUser(userId) ||
@@ -1033,8 +918,8 @@ export class DccController {
           dccReceiveEnabledForUser(userId) || this.pendingResumeFor(nick, parsed) !== undefined
         );
       default:
-        // Malformed or a subtype we never act on: shown as the generic line
-        // either way, through the DCC path when the account has any part of it.
+        // Malformed or an unhandled subtype shows the generic line either way;
+        // any grant routes it through the DCC path.
         return (
           dccChatEnabledForUser(userId) ||
           dccReceiveEnabledForUser(userId) ||
@@ -1043,10 +928,8 @@ export class DccController {
     }
   }
 
-  // Whether an ignore hides this sender's DCC request. Judged as the DM it
-  // would have been (the request's own text, in their DM), the way a reaction
-  // or a caller-ID knock is: a rule that hides their DMs covers it, and one
-  // scoped to a channel never does.
+  // Judged as a DM from the sender: a rule that hides their DMs covers it,
+  // and one scoped to a channel never does.
   dccSenderIgnored(nick: string, event: Record<string, unknown>): boolean {
     try {
       return evaluateIgnores(
@@ -1066,9 +949,6 @@ export class DccController {
     }
   }
 
-  // Whether a DCC request answers one we made: a RESUME of our offer, the
-  // receiver's reply to our passive offer (or a late one to an ended offer),
-  // the sender's ACCEPT of our RESUME, a peer's reply to our passive chat.
   answersOurDcc(nick: string, parsed: DccParse): boolean {
     switch (parsed.kind) {
       case 'resume':
@@ -1088,21 +968,17 @@ export class DccController {
     }
   }
 
-  // The sender accepted our resume: start receiving (appending) from our partial.
   private handleDccAccept(nick: string, accept: DccAccept): void {
     const found = this.pendingResumeFor(nick, accept);
-    if (!found) return; // unsolicited / stale ACCEPT
+    if (!found) return;
     const { key, pending } = found;
-    // Confirm the ACCEPT is for our pending offer (the port it echoes must match)
-    // BEFORE consuming the pending entry — a stray/mismatched ACCEPT must not clear
-    // the timer or fail a still-valid pending resume.
+    // Checked before consuming the entry: a mismatched ACCEPT must not clear
+    // the timer of a still-valid pending resume.
     if (accept.port !== pending.offer.port) return;
     if (pending.timer) clearTimeout(pending.timer);
     this.dccPendingResume.delete(key);
-    // We asked to resume from exactly our partial's size; the sender must echo it.
-    // Any other position (a buggy or malicious ACCEPT) would mean appending at the
-    // wrong offset — and the position is attacker-controlled — so refuse it rather
-    // than truncate/extend the file to match.
+    // The position is attacker-controlled; anything but the partial's size
+    // would append at the wrong offset.
     if (accept.position !== pending.startOffset) {
       markDccFailed(
         pending.transferId,
@@ -1133,10 +1009,9 @@ export class DccController {
     );
   }
 
-  // Answer a passive offer (#1145): listen, tell the sender where, and take the
-  // file over the connection they make. One connection, from wherever: the
+  // Answers a passive offer (#1145). The connecting peer is not checked: the
   // offer's address is a placeholder (irssi's 1.1.1.1, HexChat's 199) or the
-  // sender's LAN address, so there is nothing to check the peer against.
+  // sender's LAN address.
   private listenForPassiveDcc(
     transferId: number,
     nick: string,
@@ -1144,8 +1019,8 @@ export class DccController {
     destPath: string,
     startOffset: number,
   ): void {
-    // Held from before the port binds, so a cancel or teardown meanwhile finds
-    // it (endPassiveDccListen); whatever ended it removed it.
+    // Registered before the port binds so a cancel or teardown meanwhile
+    // finds it; whatever ends it removes it.
     const entry: { handle: DccListenHandle | null; startOffset: number } = {
       handle: null,
       startOffset,
@@ -1158,16 +1033,15 @@ export class DccController {
       this.publishDcc(transferId);
       this.dccLine(nick, line);
     };
-    // The wait for the sender starts when our answer has gone (#1149). An SSEND
-    // is taken over TLS, with us as its server (#1157).
+    // The wait for the sender starts when the answer is sent (#1149). An
+    // SSEND is taken over TLS, with this side as server (#1157).
     openDccListener({ timeoutMs: null, secure: offer.secure }).then(
       (handle) => {
         if (!ours()) {
           handle.close();
           return;
         }
-        // The answer rides the IRC link, which drops a write silently during
-        // a reconnect (see dccCanSendOffer).
+        // The IRC link drops a write silently during a reconnect.
         if (this.conn.state !== 'connected') {
           handle.close();
           fail(
@@ -1232,7 +1106,7 @@ export class DccController {
             );
           },
           (err: unknown) => {
-            // Gone already means it was closed on purpose (a cancel, teardown).
+            // No longer registered: closed by a cancel or teardown.
             if (!ours() || err instanceof DccListenerClosedError) return;
             if (err instanceof DccListenerTimeoutError) {
               fail(
@@ -1241,8 +1115,7 @@ export class DccController {
               );
               return;
             }
-            // The sender connected and the TLS handshake failed (#1157): the
-            // one thing worth telling, since "never connected" is the opposite.
+            // The sender connected and the TLS handshake failed (#1157).
             const why = err instanceof Error ? err.message : String(err);
             fail(
               `${nick} connected, but ${why}`,
@@ -1259,9 +1132,6 @@ export class DccController {
     );
   }
 
-  // Build + start the receive engine for a transfer (fresh: startOffset 0;
-  // resume: startOffset > 0, appending). Wires throttled progress, completion
-  // (with CRC verdict), and failure back to the row + status buffer.
   private startDccReceiver(
     transferId: number,
     nick: string,
@@ -1285,9 +1155,7 @@ export class DccController {
         const now = Date.now();
         if (now - lastDbAt >= 3000) {
           lastDbAt = now;
-          // Live progress to every open view, from the row the write returns.
-          // Progress is not a line in the log (#1085): the status bar and
-          // Files show it.
+          // Progress goes to open views, not the log (#1085).
           const row = updateDccReceivedBytes(this.conn.network.user_id, transferId, received);
           if (row) this.publishDccRow(row);
         }
@@ -1299,9 +1167,8 @@ export class DccController {
           this.finishDccReceive(transferId, nick, offer, received, expectedCrc, actual);
           return;
         }
-        // A resume only hashed what it appended. The whole file is on disk now,
-        // so read it back and check it against the name's CRC32 (#1082); the
-        // bot's queue waits on 'verifying' as on any pack still out.
+        // A resume only hashed what it appended, so read the whole file back for
+        // the CRC32 (#1082). The bot's queue waits on 'verifying'.
         updateDccTransferState(transferId, 'verifying');
         this.publishDcc(transferId);
         crc32OfFile(destPath)
@@ -1310,7 +1177,7 @@ export class DccController {
             () => null,
           )
           .then((actual) => {
-            // Cancelled meanwhile, or the row cleared: leave it be.
+            // Cancelled meanwhile, or the row cleared.
             if (getDccTransfer(this.conn.network.user_id, transferId)?.state !== 'verifying')
               return;
             this.finishDccReceive(transferId, nick, offer, received, expectedCrc, actual);
@@ -1318,8 +1185,8 @@ export class DccController {
       },
       onError: (err, received) => {
         this.dccReceivers.delete(transferId);
-        // We ended the connection under a queued pack (#1085): it is an
-        // interruption, which puts it back in its queue, not the user's cancel.
+        // The connection was ended from this side under a queued pack (#1085):
+        // an interruption, which requeues it, not the user's cancel.
         if (
           this.xdccInterrupted &&
           getDccTransfer(this.conn.network.user_id, transferId)?.pack != null
@@ -1328,8 +1195,7 @@ export class DccController {
           this.publishDcc(transferId);
           return;
         }
-        // A user-initiated cancel surfaces as a distinct 'cancelled' state, not a
-        // failure (cancel() settles with this exact message).
+        // cancel() settles with this exact message.
         if (err.message === 'cancelled') {
           // The receiver's own count, not the last checkpoint (#1125).
           markDccCancelled(transferId, received);
@@ -1345,9 +1211,8 @@ export class DccController {
     receiver.start();
   }
 
-  // A receive's end: how its bytes checked out against the filename CRC32, the
-  // row and the kept file, and the line in the DM. `actual` is the whole file's
-  // CRC32, or null when a resumed file couldn't be read back.
+  // `actual` is the whole file's CRC32, or null when a resumed file couldn't
+  // be read back.
   private finishDccReceive(
     transferId: number,
     nick: string,
@@ -1381,38 +1246,30 @@ export class DccController {
     if (kept) this.publishDccFile(kept);
   }
 
-  // Push a transfer row to ALL the user's clients (user-scoped, not buffer-scoped)
-  // so the DCC window updates live, as a { kind: 'dcc-transfer' } frame.
   private publishDcc(transferId: number): void {
     const transfer = getDccTransfer(this.conn.network.user_id, transferId);
     if (transfer) this.publishDccRow(transfer);
   }
 
   private publishDccRow(transfer: DccTransferRow): void {
-    // Every end of a transfer passes through here, which makes it the one
-    // place a queued pack's end moves its bot's queue on (#1085).
+    // Every end of a transfer passes through here, so a queued pack's end
+    // advances its bot's queue here (#1085).
     this.settleXdcc(transfer);
     if (this.conn.disposed) return;
     this.conn.onUserFrame({ kind: 'dcc-transfer', transfer });
   }
 
-  // A file the account now keeps (#1133), for the Files view.
   private publishDccFile(file: DccFile): void {
     if (this.conn.disposed) return;
     this.conn.onUserFrame({ kind: 'dcc-file', file });
   }
 
-  // Accept a previously-recorded unsolicited offer (pending_approval): rebuild the
-  // offer from the stored row and run the normal accept path. The offer may be
-  // stale (the bot stopped listening) — that surfaces as a connect failure.
+  // A stale offer (the bot stopped listening) surfaces as a connect failure.
   acceptPendingDcc(row: DccTransferRow): void {
     if (this.conn.disposed) return;
-    // ⚠⚠ Gated HERE as well as at the offer, because a pending row outlives the
-    // setting that let it in: an offer recorded while the network was direct is
-    // still sitting in the DCC window after the user configures a proxy and
-    // reconnects, and accepting it dials the peer with a bare net.connect —
-    // leaking exactly the address the proxy exists to hide. The offer-side gate
-    // stops new ones; this stops the backlog.
+    // Gated here as well as at the offer: a pending row outlives the setting
+    // that let it in, and accepting one after a proxy is configured would dial
+    // the peer directly and leak the server's address.
     if (this.dccBlockedByProxy()) {
       updateDccTransferState(
         row.id,
@@ -1422,13 +1279,9 @@ export class DccController {
       this.publishDcc(row.id);
       return;
     }
-    // Only an unsolicited offer still awaiting a decision can be accepted; a row
-    // that already moved on (receiving/terminal) is a no-op.
     if (row.state !== 'pending_approval') return;
-    // A pending row recorded before the peer_host/peer_port columns existed (or
-    // whose address didn't decode) can't be dialed. Fail it VISIBLY rather than
-    // silently no-op — otherwise the API returns 200 and the UI shows the Accept
-    // doing nothing, with the row stuck pending forever.
+    // Without an address the row can't be dialed; fail it so it doesn't stay
+    // pending.
     if (row.peer_host == null || row.peer_port == null) {
       updateDccTransferState(row.id, 'failed', 'offer is missing its address — cannot reconnect');
       this.publishDcc(row.id);
@@ -1454,8 +1307,8 @@ export class DccController {
     });
   }
 
-  // Reject a pending offer (no download). Guarded to the offer states so a late
-  // /dcc reject can't clobber a row that already completed/failed/cancelled.
+  // Only the offer states, so a late reject can't overwrite a row that already
+  // completed, failed or was cancelled.
   rejectDcc(transferId: number): void {
     const row = getDccTransfer(this.conn.network.user_id, transferId);
     if (!row || (row.state !== 'pending_approval' && row.state !== 'requested')) return;
@@ -1463,14 +1316,9 @@ export class DccController {
     this.publishDcc(transferId);
   }
 
-  // Cancel a transfer: abort the live receiver if one is running (its onError
-  // marks 'cancelled'), otherwise flip a still-active row to 'cancelled'.
   cancelDcc(transferId: number): void {
-    // A queued pack (#1085): one still waiting just leaves the queue; one out
-    // or downloading also tells its bot, so the bot's slot goes to someone
-    // else. XDCC REMOVE takes back a request (iroffer drops everything of
-    // ours it queued, and only one is ever out); XDCC CANCEL ends a send
-    // (xdccJS, xget).
+    // A queued pack (#1085). XDCC REMOVE takes back a request (iroffer drops
+    // every request it queued for the nick); XDCC CANCEL ends a send (xdccJS, xget).
     const xdcc = getDccTransfer(this.conn.network.user_id, transferId);
     if (xdcc?.pack != null && xdcc.direction === 'recv') {
       if (xdcc.state === 'queued') {
@@ -1482,8 +1330,8 @@ export class DccController {
       if (this.conn.state === 'connected') {
         if (xdcc.state === 'requested') {
           this.conn.writeLine('PRIVMSG', xdcc.peer_nick, 'XDCC REMOVE', null);
-          // The bot drops every request of ours it holds, not just this one:
-          // any other out to it (a typed one beside the queue's) ends too.
+          // REMOVE drops every request of ours the bot holds, so any other out
+          // to it ends too.
           for (const other of listXdccQueue(this.conn.network.user_id, this.conn.network.id)) {
             if (
               other.id === transferId ||
@@ -1523,22 +1371,17 @@ export class DccController {
       this.dccLine(offer.nick, `DCC: withdrew the offer of "${offer.name}" to ${offer.nick}`);
       return;
     }
-    // No live receiver yet — but the transfer may be in the RESUME wait window
-    // (requestDccResume armed a timer and a pending entry, with the receiver only
-    // starting on the bot's DCC ACCEPT). Tear that down, or the timer would fire
-    // markDccFailed over our 'cancelled', or a late ACCEPT would start the
-    // download after the user cancelled it.
+    // A resume wait may be armed (timer set, receiver starting on DCC ACCEPT).
+    // Clear it, or the timer fails the row or a late ACCEPT starts the download.
     this.clearPendingResume(transferId);
     const row = getDccTransfer(this.conn.network.user_id, transferId);
     if (!row || !DCC_ACTIVE_STATES.has(row.state)) return; // don't clobber a terminal row
-    // No receiver (a resume still waiting, or a row a restart left behind): the
-    // file on disk is the truth, not the last checkpoint (#1125).
+    // No receiver: the file on disk is the truth, not the last checkpoint (#1125).
     markDccCancelled(transferId, dccFileBytes(row.destination_path));
     this.publishDcc(transferId);
   }
 
-  // Drop any armed DCC RESUME wait for this transfer (clear its timeout + pending
-  // entry). The map is keyed by nick|filename, so find the entry by transferId.
+  // The map is keyed by nick|filename, so find the entry by transferId.
   private clearPendingResume(transferId: number): void {
     for (const [key, pending] of this.dccPendingResume) {
       if (pending.transferId !== transferId) continue;
@@ -1548,28 +1391,16 @@ export class DccController {
     }
   }
 
-  // --- DCC SEND (#1086) ------------------------------------------------------
-  //
-  // Offering one of the account's DCC files (#1133) to a peer. Active by
-  // default: we listen on a port from the configured range and offer
-  // `DCC SEND <file> <addr> <port> <size>`. Passive (port 0 and a token; the
-  // receiver listens and replies with where to connect) is `-passive`, or what
-  // an offer falls back to when this server can't listen (#1154). A peer's RESUME is answered with ACCEPT,
-  // and the send starts from there. An offer nobody takes expires after five
-  // minutes, which ends the offer, not the file.
-
   /**
-   * Offer `file` to `nick`. Returns the new transfer's id, or why it can't be
-   * offered at all. What happens after (the peer connecting, declining, the
-   * offer expiring) lands on the transfer row and as status lines.
+   * Returns the new transfer's id, or why it can't be offered. Later outcomes
+   * land on the transfer row and as status lines.
    */
   offerDccSend(
     file: { id: number; path: string; name: string; size: number },
     nick: string,
     opts: { passive?: boolean; secure?: boolean } = {},
   ): { transferId: number } | { status: number; error: string } {
-    // The offer rides the IRC link, which drops a write silently during a
-    // reconnect (see dccCanSendOffer).
+    // The IRC link drops a write silently during a reconnect (see dccCanSendOffer).
     if (this.conn.disposed || this.conn.state !== 'connected') {
       return { status: 409, error: 'network not connected' };
     }
@@ -1579,14 +1410,10 @@ export class DccController {
     if (this.dccBlockedByProxy()) {
       return { status: 409, error: "DCC does not go through this network's proxy" };
     }
-    // Active whenever this server can listen, as every client takes that; when
-    // it can't, passive is the one offer that can work, so it's made without
-    // asking (#1154). The line in the DM says "(passive)". Chat stays opt-in:
-    // far fewer clients answer a passive chat offer.
+    // Passive without asking when the server can't listen (#1154).
     const passive = opts.passive === true || !dccActiveListenAvailable();
-    // Over TLS when asked (#1157): KVIrc's SSEND, which only KVIrc takes today.
+    // KVIrc's SSEND (#1157); only KVIrc takes it.
     const secure = opts.secure === true;
-    // As the download route judges it: a file removed or replaced by hand.
     // HexChat refuses an offer of size 0 (dcc.c:2649), and Quassel fails on one.
     if (file.size === 0) return { status: 400, error: 'an empty file cannot be sent over DCC' };
     const stat = fs.statSync(file.path, { throwIfNoEntry: false });
@@ -1608,7 +1435,7 @@ export class DccController {
       token,
       secure,
     });
-    // The offer's five minutes start when it has gone out (armDccSendExpiry).
+    // The expiry starts once the offer has gone out (armDccSendExpiry).
     const offer: DccSendOffer = {
       transferId,
       nick,
@@ -1644,18 +1471,16 @@ export class DccController {
     return { transferId };
   }
 
-  // Bind a port for an active offer, then send it.
   private listenForDccSend(offer: DccSendOffer): void {
-    // The listener outlasts the offer a little, so the offer's own timer is
-    // what expires it and says so. An SSEND's port is a TLS server (#1157).
+    // The listener's timeout is armed on send and outlasts the offer's, so the
+    // offer's own timer expires it. An SSEND's port is a TLS server (#1157).
     openDccListener({ timeoutMs: null, secure: offer.secure }).then(
       (handle) => {
         if (this.dccSendOffers.get(offer.transferId) !== offer) {
           handle.close(); // withdrawn while the port was binding
           return;
         }
-        // The link can drop while the port binds, and a CTCP written then is
-        // silently lost (see dccCanSendOffer).
+        // The link can drop while the port binds (see dccCanSendOffer).
         if (this.conn.state !== 'connected') {
           handle.close();
           this.endDccSendOffer(offer, 'failed', 'the network disconnected');
@@ -1677,8 +1502,7 @@ export class DccController {
         offer.port = handle.port;
         this.conn.writeCtcp(offer.nick, 'DCC', body, {
           live: () => this.dccSendOffers.get(offer.transferId) === offer,
-          // The offer's five minutes, and the listener's, run from when the
-          // offer has gone (#1149).
+          // Both timers run from when the offer has gone out (#1149).
           onSent: () => {
             if (this.dccSendOffers.get(offer.transferId) !== offer) return;
             this.armDccSendExpiry(offer);
@@ -1698,11 +1522,9 @@ export class DccController {
             else socket.destroy();
           },
           (err: unknown) => {
-            // Closed by whatever ended the offer, which said so. Anything else
-            // while the offer is still live is the peer's: it connected and
-            // failed the TLS handshake (#1157), and the one-shot port is gone,
-            // so the offer ends now rather than sitting `offered` until its
-            // five minutes run out with no reason given.
+            // DccListenerClosedError: whatever ended the offer closed it. Anything
+            // else is the peer failing the TLS handshake (#1157); the one-shot
+            // port is gone, so the offer ends.
             if (this.dccSendOffers.get(offer.transferId) !== offer) return;
             if (err instanceof DccListenerClosedError) return;
             const why = err instanceof Error ? err.message : String(err);
@@ -1725,12 +1547,10 @@ export class DccController {
     );
   }
 
-  // The offer of ours this RESUME is about. irssi matches by port, not name
-  // (dcc-resume.c:103), and so do we; a passive offer by its token, whatever
-  // the port: irssi, HexChat and KVIrc send 0 there, WeeChat the port it is
-  // listening on (irc-server.c:6364-6378). Names are no use: KVIrc escapes a
-  // space, WeeChat converts it. Not once the peer is connecting, when there is
-  // nothing left to resume.
+  // Matched by port, as irssi does (dcc-resume.c:103); a passive offer by
+  // token, since irssi, HexChat and KVIrc send port 0 and WeeChat its own
+  // (irc-server.c:6364-6378). Never by name: clients escape or convert spaces.
+  // Not once the peer is connecting, when there is nothing left to resume.
   private dccSendOfferForResume(nick: string, r: DccResume): DccSendOffer | undefined {
     for (const o of this.dccSendOffers.values()) {
       if (!this.sameDccPeer(o.nick, nick) || o.dial) continue;
@@ -1739,10 +1559,8 @@ export class DccController {
     return undefined;
   }
 
-  // A receiver asked to resume from `position`. Anything inside the file is
-  // answered with ACCEPT, and the send starts there once it connects. At or
-  // past the end it already has everything, or is confused: irssi rejects
-  // that and ends the offer (dcc-resume.c:115-118), and so do we.
+  // A position at or past the end is rejected and ends the offer, as irssi
+  // does (dcc-resume.c:115-118).
   private handleDccResume(offer: DccSendOffer, r: DccResume): void {
     if (r.position >= offer.size) {
       this.conn.client.ctcpResponse(offer.nick, 'DCC', `REJECT SEND ${offer.wireName}`);
@@ -1754,8 +1572,7 @@ export class DccController {
       return;
     }
     offer.resumeAt = r.position;
-    // Withdrawn or expired before its turn: the receiver is not told to resume
-    // what no longer exists (#1149).
+    // Not sent if the offer was withdrawn or expired meanwhile (#1149).
     this.conn.writeCtcp(
       offer.nick,
       'DCC',
@@ -1764,7 +1581,6 @@ export class DccController {
     );
   }
 
-  // A passive offer of ours to `nick` carrying `token`, still waiting.
   private passiveDccSendFor(nick: string, token: number | null): DccSendOffer | undefined {
     if (token === null) return undefined;
     for (const o of this.dccSendOffers.values()) {
@@ -1773,7 +1589,6 @@ export class DccController {
     return undefined;
   }
 
-  // A passive offer of ours to `nick` with `token` that ended a while ago.
   private lateDccSendReply(nick: string, token: number | null): { name: string } | undefined {
     if (token === null) return undefined;
     const e = this.endedPassiveSends.get(this.passiveSendKey(nick, token));
@@ -1784,9 +1599,8 @@ export class DccController {
     return `${foldTargetFor(this.conn.network.id, nick)} ${token}`;
   }
 
-  // Whether a token is held by an ended offer still remembered: a new offer
-  // with it would take a late answer to the old one as its own, and send the
-  // wrong file.
+  // A new offer reusing a remembered token would take a late answer to the
+  // old one as its own, and send the wrong file.
   private endedPassiveSendHolds(token: number): boolean {
     const now = Date.now();
     for (const [key, e] of this.endedPassiveSends) {
@@ -1801,8 +1615,7 @@ export class DccController {
     return false;
   }
 
-  // Our own passive offer, as echo-message hands it back: our token, sent to
-  // the peer we offered it to.
+  // echo-message hands a passive offer back to its sender.
   private isOurPassiveDccSendEcho(token: number, target: string): boolean {
     for (const o of this.dccSendOffers.values()) {
       if (o.token === token && this.sameDccPeer(o.nick, target)) return true;
@@ -1810,13 +1623,11 @@ export class DccController {
     return false;
   }
 
-  // One nick, as this network folds case: on rfc1459 `Bob[m]` answers as
-  // `bob{m}`.
+  // Folded by the network's casemapping: on rfc1459 `Bob[m]` answers as `bob{m}`.
   private sameDccPeer(a: string, b: string): boolean {
     return foldTargetFor(this.conn.network.id, a) === foldTargetFor(this.conn.network.id, b);
   }
 
-  // The receiver answered our passive offer: connect to where it listens.
   private dialDccSend(offer: DccSendOffer, host: string, port: number): void {
     if (!dccAllowPrivateHosts() && isBlockedDccHost(host)) {
       this.endDccSendOffer(offer, 'failed', `blocked address ${host}`);
@@ -1826,13 +1637,12 @@ export class DccController {
       );
       return;
     }
-    // Over TLS for an SSEND (#1157), ready only once the handshake is done;
-    // the connect timeout covers the handshake too.
+    // For an SSEND (#1157), `ready` fires after the TLS handshake; the connect
+    // timeout covers it too.
     const { socket: sock, ready } = dialDccPeer(host, port, offer.secure);
     offer.dial = sock;
     sock.setTimeout(DCC_CHAT_CONNECT_TIMEOUT_MS);
-    // 'connect' is the TCP leg; a failure past it is the TLS handshake's, and
-    // "couldn't connect" would be the opposite of what happened.
+    // 'connect' is the TCP leg; a failure past it is the TLS handshake's.
     let connected = false;
     sock.once('connect', () => {
       connected = true;
@@ -1861,9 +1671,8 @@ export class DccController {
     });
   }
 
-  // A receiver declined a file we offered: irssi's `DCC REJECT SEND <file>`, a
-  // CTCP reply. Matched by peer and name, as irssi finds it (dcc.c:413). True
-  // when it was about an offer of ours.
+  // irssi's `DCC REJECT SEND <file>` CTCP reply, matched by peer and name as
+  // irssi does (dcc.c:413). True when it was about an offer of ours.
   handleDccRejectSend(event: Record<string, unknown>): boolean {
     const nick = event.nick as string | undefined;
     if (!nick) return false;
@@ -1885,22 +1694,20 @@ export class DccController {
     this.dccLine(offer.nick, `DCC: ${offer.nick} didn't accept "${offer.name}" within 5 minutes`);
   }
 
-  // The offer's five minutes, from when it actually went out (#1149).
+  // The TTL runs from when the offer went out (#1149).
   private armDccSendExpiry(offer: DccSendOffer): void {
     if (offer.timer) clearTimeout(offer.timer);
     offer.timer = setTimeout(() => this.expireDccSend(offer.transferId), DCC_SEND_OFFER_TTL_MS);
     offer.timer.unref?.();
   }
 
-  // The offer went with its socket before it was sent (#1149).
   private dropDccSendOffer(offer: DccSendOffer): void {
     if (!this.endDccSendOffer(offer, 'failed', 'connection dropped before the offer was sent'))
       return;
     this.dccLine(offer.nick, `DCC: couldn't offer "${offer.name}" — the connection dropped first`);
   }
 
-  // The peer connected: the offer is over and the send begins. False when the
-  // offer already ended (withdrawn, expired, declined).
+  // The peer connected. False when the offer already ended.
   private takeDccSendOffer(offer: DccSendOffer): boolean {
     if (this.dccSendOffers.get(offer.transferId) !== offer) return false;
     this.dccSendOffers.delete(offer.transferId);
@@ -1909,7 +1716,6 @@ export class DccController {
     return true;
   }
 
-  // End an offer nobody took, and record how. False when it had ended already.
   private endDccSendOffer(
     offer: DccSendOffer,
     state: 'failed' | 'cancelled' | 'rejected',
@@ -1933,11 +1739,8 @@ export class DccController {
     return true;
   }
 
-  // A deliberate disconnect or teardown ends sends and the offers nobody took:
-  // their RESUME and cancel ride this connection, which stopNetwork drops from
-  // the map, so nothing could reach them after.
-  // Stop answering a passive offer, cancelled, while its port binds or once
-  // it listens. False when there was none.
+  // Stops answering a peer's passive offer, as cancelled, while its port binds
+  // or once it listens. False when there was none.
   private endPassiveDccListen(transferId: number): boolean {
     const listen = this.dccPassiveListens.get(transferId);
     if (!listen) return false;
@@ -1948,8 +1751,8 @@ export class DccController {
     return true;
   }
 
-  // On a deliberate disconnect as well as a dispose, because a stopped
-  // network is unmapped: a cancel after it never reaches this connection.
+  // Also on a deliberate disconnect: a stopped network is unmapped, so a
+  // later cancel never reaches this connection.
   endPassiveDccListens(): void {
     // Deleting the entry being visited is safe in a Map's iteration.
     for (const transferId of this.dccPassiveListens.keys()) this.endPassiveDccListen(transferId);
@@ -2008,31 +1811,16 @@ export class DccController {
     sender.start();
   }
 
-  // --- DCC CHAT (#270) -------------------------------------------------------
-  //
-  // A DCC chat is a direct TCP conversation with one peer, surfaced as a `=nick`
-  // buffer. Nothing about it touches the IRC connection except the CTCP offer
-  // that sets it up, so a live chat survives a reconnect the way irssi's does —
-  // but it cannot outlive the process, while the buffer and its history do.
-  //
-  // ⚠⚠ `=nick` is a buffer name, never an IRC target. ircManager's send paths are
-  // the guard that keeps it off the wire; see the note there.
+  // A DCC chat (#270) is a direct TCP conversation surfaced as a `=nick` buffer.
+  // It survives an IRC reconnect, as irssi's does, but not the process.
+  // `=nick` is a buffer name, never an IRC target; ircManager's send paths keep
+  // it off the wire.
 
-  // Bind a listening port for a chat with `nick`, handing it back only if the
-  // chat is still wanted once the port is bound — else null, port released.
+  // openDccChatListener registers its request before binding, so a cancel or
+  // teardown during the bind is seen; the resolution re-checks it and the link.
   //
-  // ⚠⚠ The gap between "may we offer?" and the port actually being bound is
-  // real, and everything that ends an offer used to miss it: the listener only
-  // joins dccChatListeners once bound, so a `/dcc close chat` landing in the gap
-  // found nothing ("no live DCC chat") while the offer went out anyway, and a
-  // dispose() there sent the offer on a connection being torn down and leaked
-  // the port for its full timeout. So the request is registered BEFORE binding,
-  // cancel and teardown remove it, and the resolution re-checks it — along with
-  // the link, which a CTCP offer or reverse reply needs and which can drop in
-  // the gap too.
-  // What a chat offer's line does when it goes: start the listener's wait for
-  // the peer (#1149). Dropped with its socket, the listener closes, quietly:
-  // the map entry goes first, so the close reads as a cancel.
+  // Arms the listener's wait for the peer once the offer line is sent (#1149).
+  // On a dropped socket the map entry goes first, so the close reads as a cancel.
   private dccChatOfferHooks(
     handle: DccListenHandle,
     nick: string,
@@ -2059,15 +1847,15 @@ export class DccController {
       if (current) this.dccListenerRequests.delete(key);
       return current;
     };
-    // The wait for the peer starts when the offer has gone (dccChatOfferHooks).
+    // No timeout here: the wait starts once the offer is sent (dccChatOfferHooks).
     // An SCHAT's port is a TLS server (#1157).
     return openDccListener({ timeoutMs: null, secure }).then(
       (handle) => {
         const current = settle();
         if (current && !this.conn.disposed && this.conn.state === 'connected') return handle;
         handle.close();
-        // Cancelled or torn down: nothing to say — the canceller said it. A
-        // link that dropped by itself mid-bind would otherwise vanish silently.
+        // A canceller already reported; only a link that dropped mid-bind
+        // needs a notice.
         if (current && !this.conn.disposed) {
           this.dccChatNotice(
             nick,
@@ -2083,16 +1871,13 @@ export class DccController {
     );
   }
 
-  // A token correlating a passive offer with its reverse reply. irssi and
-  // repartee both mint `rand() % 64` (dcc-chat.c:527, handlers_dcc.rs:204), and
-  // staying in that range keeps us inside what every implementation round-trips.
-  // ⚠ Never 0: HexChat and ZoiteChat drop an offer with token 0 as malformed,
-  // without a word (dcc.c:2534 for CHAT, 2648-2650 for SEND).
+  // Correlates a passive offer with its reverse reply. irssi and repartee mint
+  // `rand() % 64` (dcc-chat.c:527, handlers_dcc.rs:204); staying in that range
+  // keeps to what every implementation round-trips.
+  // Never 0: HexChat and ZoiteChat silently drop token 0 (dcc.c:2534, 2648-2650).
   private mintDccToken(): number {
-    // ⚠ Only 6 bits, so two outstanding passive offers collide about 1 time in
-    // 64. Skip a token already in flight: reusing one would have the displaced
-    // offer's timer fire against the NEW entry (timing out the wrong chat, and
-    // naming the wrong peer), and the real reply arrive with nothing to match.
+    // Skip a token in flight: reuse would fire the displaced offer's timer
+    // against the new entry and leave the real reply unmatched.
     for (let i = 0; i < 64; i++) {
       const token = 1 + Math.floor(Math.random() * 63);
       if (
@@ -2103,23 +1888,19 @@ export class DccController {
         return token;
       }
     }
-    return -1; // every token in flight — caller reports it
+    return -1; // every token in flight
   }
 
   private dccChatTarget(nick: string): string {
     return `${DCC_CHAT_PREFIX}${nick}`;
   }
 
-  // Chat lifecycle status (offered / connected / closed / failed). PERSISTED via
-  // publish rather than surfaceCtcp's ephemeral path, and deliberately: the
-  // `=nick` buffer only exists because something was written to it, so an
-  // ephemeral line would leave a failed or still-pending chat with no buffer at
-  // all and the user with no idea what happened.
+  // Persisted, not ephemeral: the `=nick` buffer exists only once something is
+  // written to it, so an ephemeral line could leave a failed chat with no buffer.
   private dccChatNotice(nick: string, text: string): void {
     this.conn.publish({ type: 'notice', target: this.dccChatTarget(nick), nick: 'DCC', text });
   }
 
-  // A chat line, persisted + fanned out so the buffer has real history like a DM.
   // `kind: 'dcc-chat'` marks the row's transport; the column is free-form.
   private publishDccChatLine(nick: string, text: string, self: boolean, action = false): void {
     this.conn.publish({
@@ -2132,27 +1913,23 @@ export class DccController {
     });
   }
 
-  /** Whether a live DCC chat with `nick` exists. */
   hasDccChat(nick: string): boolean {
     return this.dccChats.has(nick.toLowerCase());
   }
 
-  /** Display nicks of every peer with a live session right now. */
   liveDccChatPeers(): string[] {
     return Array.from(this.dccChats.values(), (e) => e.nick);
   }
 
-  /** Of those, the ones over TLS (an SCHAT, #1157). */
+  /** Live peers over TLS (SCHAT, #1157). */
   liveSecureDccChatPeers(): string[] {
     return Array.from(this.dccChats.values())
       .filter((e) => e.secure)
       .map((e) => e.nick);
   }
 
-  // Tell the client whether the `=nick` buffer has a live session behind it, so
-  // it can say so the way a DM says its peer is offline. Ephemeral: the current
-  // state also rides every snapshot (ircManager.snapshotForUser), which is what
-  // a reloaded tab reads — a live event alone would leave it guessing.
+  // Ephemeral: the state also rides every snapshot (ircManager.snapshotForUser),
+  // which is what a reloaded tab reads.
   private publishDccChatState(nick: string, live: boolean, secure = false): void {
     this.conn.publishEphemeral({
       type: 'dcc-chat-state',
@@ -2163,16 +1940,11 @@ export class DccController {
     });
   }
 
-  // Both tiers of the DCC gate plus the proxy rule, checked at every chat entry
-  // point. The gate is per-entry-point by doctrine (routes/dcc.ts), and the proxy
-  // rule matters because DCC bypasses the tunnel in BOTH directions — a chat dial
-  // or listen leaks the real address exactly as a file transfer would.
-  // Sending a DCC offer or reverse reply rides the IRC link. During reconnect
-  // backoff irc-framework silently DROPS the write, so without this the user
-  // was told "offered … waiting for them to connect", a listening port from the
-  // configured range was held for the full 120s, and the eventual timeout
-  // blamed the peer. Accepting an ACTIVE offer needs no link — it only dials —
-  // so this guards the sends alone.
+  // dccChatAllowed runs at every chat entry point: DCC bypasses the proxy in
+  // both directions, so a dial or a listen leaks the real address.
+  //
+  // An offer or reverse reply rides the IRC link, and irc-framework silently
+  // drops writes during reconnect backoff. Accepting an active offer only dials.
   private dccCanSendOffer(nick: string): boolean {
     if (this.conn.state === 'connected') return true;
     this.dccChatNotice(
@@ -2182,8 +1954,8 @@ export class DccController {
     return false;
   }
 
-  // `started`: the peer is answering an offer we made, which a grant revoked
-  // since doesn't stop (see dccRequestAllowed).
+  // `started`: the peer is answering an offer made from here, which a grant
+  // revoked since does not stop (see dccRequestAllowed).
   private dccChatAllowed(nick: string, verb: string, started = false): boolean {
     if (this.conn.disposed) return false;
     if (!started && !dccChatEnabledForUser(this.conn.network.user_id)) return false;
@@ -2195,28 +1967,18 @@ export class DccController {
   }
 
   /**
-   * Offer a DCC chat to `nick`.
-   *
-   * Active by default: we listen and advertise a port. Passive (we ask the peer
-   * to listen) is opt-in via `/dcc chat -passive`, NOT an automatic fallback —
-   * WeeChat leaves the untokenized tail in its port field, so it reads our
-   * passive offer's port as 0 and quietly dials nowhere (irc-ctcp.c:1332-1345,
-   * :1381), and HexDroid does the same. Silently degrading into that is worse
-   * than refusing, so an unconfigured server says so instead.
+   * Active by default. Passive is opt-in via `/dcc chat -passive`, never a
+   * fallback: WeeChat (irc-ctcp.c:1332-1345, :1381) and HexDroid read a passive
+   * offer's port as 0 and dial nowhere.
    */
   offerDccChat(nick: string, opts: { passive?: boolean; secure?: boolean } = {}): void {
-    // ⚠⚠ A peer, never a channel. The offer goes out as a CTCP to `nick`, so a
-    // channel name here broadcasts it to everyone in the channel — and an
-    // active offer also opens a listening port any of them can race for. All
-    // four sigils, via isChannelTarget: a `#`-only test is this codebase's most
-    // repeated bug. Guarded here rather than at the route alone because this is
-    // where every caller converges.
+    // A peer, never a channel: the CTCP would reach the whole channel, and an
+    // active offer opens a port any member can race for.
     if (isChannelTarget(nick)) return;
     if (!this.dccChatAllowed(nick, 'offer a DCC chat')) return;
     const key = nick.toLowerCase();
-    // ⚠ Across every owner, not just this connection: after a Disconnect and
-    // reconnect the live chat belongs to the OLD connection, and checking only
-    // our own map would open a second socket to the same peer.
+    // Across every owner: after a disconnect and reconnect the live chat
+    // belongs to the old connection.
     if (
       this.dccChats.has(key) ||
       dccChatHostFor(dccChatKey(this.conn.network.user_id, this.conn.network.id), nick)
@@ -2224,13 +1986,9 @@ export class DccController {
       this.dccChatNotice(nick, `Already in a DCC chat with ${nick}.`);
       return;
     }
-    // `/dcc chat <nick>` doubles as "accept the offer they already made", which
-    // is how irssi spells it too — making a fresh offer at someone who is
-    // already waiting for us would just deadlock the two halves. Their offer
-    // is taken as they made it — except that `-secure` against a PLAIN offer
-    // is refused (#1157): the user asked for TLS by name, and quietly opening
-    // the chat in the clear is the one thing that must not happen. The offer
-    // stays pending for a plain `/dcc chat <nick>` or a `/dcc close chat`.
+    // `/dcc chat <nick>` also accepts their pending offer, as in irssi. `-secure`
+    // against a plain offer is refused and the offer stays pending (#1157): a
+    // chat asked for over TLS never opens in the clear.
     const pending = this.pendingInboundChats.get(key);
     if (pending && opts.secure === true && !pending.offer.secure) {
       this.dccChatNotice(
@@ -2246,8 +2004,7 @@ export class DccController {
       return;
     }
     if (!this.dccCanSendOffer(nick)) return;
-    // Over TLS when asked (#1157): KVIrc's SCHAT, which KVIrc and ZNC's schat
-    // module take.
+    // SCHAT, as KVIrc and ZNC's schat module take it (#1157).
     const secure = opts.secure === true;
     if (opts.passive) {
       this.offerPassiveDccChat(nick, secure);
@@ -2293,10 +2050,7 @@ export class DccController {
             this.startDccChat(nick, socket, secure);
           })
           .catch((err) => {
-            // ⚠ Gone already means someone removed it on purpose — /dcc close chat
-            // cancelling the offer, or teardown. Reporting that as "failed: DCC
-            // listener closed" right after "Cancelled the pending DCC chat offer"
-            // told the user their own cancel had broken something.
+            // Already gone: a cancel or teardown removed it and reported that.
             if (!this.dccChatListeners.delete(handle)) return;
             this.dccChatNotice(
               nick,
@@ -2312,21 +2066,17 @@ export class DccController {
       });
   }
 
-  // Passive/reverse offer: port 0 + a token, and the peer listens. The address we
-  // advertise is a placeholder the peer is meant to ignore — irssi and repartee
-  // both send 1.1.1.1 (16843009) here, so we match rather than HexChat's `199`,
-  // which some receivers reject as unroutable.
+  // Port 0 plus a token; the peer listens. The advertised address is a
+  // placeholder the peer ignores: irssi and repartee send 1.1.1.1 (16843009).
+  // Some receivers reject HexChat's `199` as unroutable.
   private offerPassiveDccChat(nick: string, secure: boolean): void {
     const token = this.mintDccToken();
     if (token < 0) {
       this.dccChatNotice(nick, 'Too many passive DCC chat offers are already pending.');
       return;
     }
-    // Always the placeholder. The peer replies with the address to dial and
-    // ignores this one — irssi hardcodes 16843009 here — so advertising the
-    // real host only added a way to fail: a hostname in LURKER_DCC_EXTERNAL_HOST
-    // can't be encoded, and made `-passive`, the mode meant for servers WITHOUT
-    // a usable external address, refuse with "misconfigured".
+    // Never the real host: a hostname in LURKER_DCC_EXTERNAL_HOST cannot be
+    // encoded, and passive is the mode for servers without a usable address.
     const body = buildDccChatPassive(PASSIVE_DCC_FAKE_HOST, token, secure);
     if (body === null) {
       this.dccChatNotice(nick, 'DCC chat: external host is misconfigured.');
@@ -2337,13 +2087,12 @@ export class DccController {
         this.dccChatNotice(nick, `Passive DCC chat offer to ${nick} timed out.`);
       }
     };
-    // No clock until the offer has gone (#1149).
+    // The timer starts once the offer is sent (#1149).
     const pending: { nick: string; secure: boolean; timer: ReturnType<typeof setTimeout> | null } =
       { nick, secure, timer: null };
     this.pendingPassiveChats.set(token, pending);
     this.conn.writeCtcp(nick, 'DCC', body, {
       live: () => this.pendingPassiveChats.get(token) === pending,
-      // The peer's two minutes run from when the offer has gone.
       onSent: () => {
         if (this.pendingPassiveChats.get(token) !== pending) return;
         pending.timer = setTimeout(expire, PASSIVE_DCC_TIMEOUT_MS);
@@ -2364,16 +2113,12 @@ export class DccController {
   }
 
   /**
-   * An inbound `DCC CHAT` offer. Three shapes reach here:
-   *   - a reply to OUR passive offer (real port carrying a token we minted) → dial;
-   *   - a peer's own passive offer (port 0 + their token) → we listen and reply;
-   *   - a plain active offer (real port) → dial.
-   *
-   * Port 0 with no token never reaches this method: parseDcc refuses it, because
-   * it is the one shape that turns into a dial to port 0.
+   * handleInboundDccChat dials a reply to a passive offer made here (real port,
+   * minted token). A peer's own offer, active (real port) or passive (port 0,
+   * their token), is held until the user accepts it. parseDcc refuses port 0
+   * with no token, the one shape that would become a dial to port 0.
    */
-  /** Whether `offer` is `nick` answering a passive chat offer we sent: an
-   *  active reply carrying a token we minted for that same peer. */
+  /** An active reply carrying a token minted for that same peer. */
   private answersOurPassiveChat(nick: string, offer: DccChatOffer): boolean {
     if (offer.passive || offer.token === null) return false;
     const pending = this.pendingPassiveChats.get(offer.token);
@@ -2387,18 +2132,14 @@ export class DccController {
   ): void {
     const ours = this.answersOurPassiveChat(nick, offer);
     if (!this.dccChatAllowed(nick, 'accept a DCC chat', ours)) return;
-    // Our own passive offer being answered? That we DO proceed with — we
-    // initiated it, and the token proves this is the reply to ours.
     if (ours && offer.token !== null) {
       const pending = this.pendingPassiveChats.get(offer.token);
       if (pending) {
         if (pending.timer) clearTimeout(pending.timer);
         this.pendingPassiveChats.delete(offer.token);
-        // ⚠ The answer must be the kind of chat we offered (#1157): KVIrc
-        // answers an SCHAT with SCHAT (DccChatWindow.cpp:229). A plain CHAT back
-        // means their client doesn't do TLS, and a chat the user asked for
-        // securely is not opened in the clear; the reverse would be a TLS
-        // handshake against a listener that never starts one.
+        // The answer must match the kind offered (#1157): KVIrc answers SCHAT
+        // with SCHAT (DccChatWindow.cpp:229). A plain reply is not opened in the
+        // clear; a TLS reply would handshake against a plain listener.
         if (offer.secure !== pending.secure) {
           this.dccChatNotice(
             nick,
@@ -2411,39 +2152,20 @@ export class DccController {
         return;
       }
     }
-    // ⚠⚠ Our OWN offer echoed back to us, which a network with echo-message will
-    // do. A token we minted can only appear in a line we sent, so a PASSIVE
-    // offer carrying one is ours — note the asymmetry with the branch above,
-    // which matches a non-passive REPLY to our offer. Without this the echo
-    // fell through as "unsolicited" and prompted the user to accept a chat
-    // with themselves, which is how it turned up in QA.
-    //
-    // Checked on the token rather than the sender because it holds regardless
-    // of nick tracking. In the QA case that found this, the generic self-echo
-    // guard in handleInboundCtcpRequest missed because currentNick had been
-    // lost in a netsplit collision — that root cause is fixed (#972), but the
-    // token is proof of authorship that no nick bookkeeping can get wrong, so
-    // it stays the decisive check for our own passive offer.
+    // The passive offer echoed back under echo-message. Matched on the token,
+    // not the sender: a minted token only appears in a line sent from here,
+    // whatever nick tracking says (#972).
     if (offer.passive && offer.token !== null && this.pendingPassiveChats.has(offer.token)) {
       return;
     }
-    // Belt and braces for the active shape, which carries no token of ours.
-    //
-    // ⚠⚠ isSelfNick — currentNick ONLY, never the configured nick as well.
-    // currentNick follows the server, including through a netsplit collision
-    // that SAVEs us to our UID (#972), so it names who we are right now. The
-    // configured nick names who we ASKED to be, and when that was taken and we
-    // registered as `alice_`, the configured `alice` belongs to someone else —
-    // treating it as us would silently drop that person's genuine chat offer
-    // as if it were our own echo. The token check above covers our own passive
-    // offer however we are named.
+    // The active shape carries no token. currentNick only: a configured nick that
+    // was taken at registration belongs to someone else.
     if (this.conn.isSelfNick(nick)) return;
     if (this.dccChats.has(nick.toLowerCase())) {
       this.dccChatNotice(nick, `${nick} offered a DCC chat, but one is already open.`);
       return;
     }
-    // Anything else is an unsolicited offer: record it and ask. `/dcc chat
-    // <nick>` accepts, exactly as it does in irssi.
+    // Unsolicited: `/dcc chat <nick>` accepts, as in irssi.
     const key = nick.toLowerCase();
     const prior = this.pendingInboundChats.get(key);
     if (prior?.timer) clearTimeout(prior.timer);
@@ -2456,21 +2178,16 @@ export class DccController {
     }, INBOUND_DCC_CHAT_OFFER_TTL_MS);
     timer.unref?.();
     this.pendingInboundChats.set(key, { nick, offer, timer });
-    // ⚠ routeCtcpStatus, NOT dccChatNotice: the prompt is a CTCP surface like
-    // any other, so it honours ctcp.msgbuffer — and, more to the point, a
-    // persisted notice would MINT a `=stranger` buffer into the sidebar on
-    // nothing but an unsolicited PRIVMSG. The `=nick` buffer appears when the
-    // user accepts, which is also when irssi opens its window.
+    // routeCtcpStatus, not dccChatNotice: a persisted notice would create a
+    // `=nick` buffer from an unsolicited PRIVMSG. It appears on accept, as
+    // irssi's window does.
     this.conn.routeCtcpStatus(
       event,
       `${nick} wants to start a ${offer.secure ? 'secure ' : ''}DCC chat — /dcc chat ${nick} to accept` +
         (offer.passive ? ' (they are firewalled, so this server would listen)' : ''),
     );
-    // …and an actionable toast, the same shape a channel invite uses: ephemeral,
-    // routed through the server pseudo-buffer, read by the client from `from`
-    // rather than `target`. An offer is a decision someone has to make, so the
-    // client makes this one sticky — which is only safe because the offer's own
-    // lifecycle is broadcast too (see clearPendingInboundChat).
+    // The client reads the peer from `from`, not `target`. Its toast is sticky,
+    // which is safe because the offer's end is broadcast (clearPendingInboundChat).
     this.conn.publishEphemeral({
       type: 'dcc-chat-offer',
       target: this.conn.serverTarget(),
@@ -2480,10 +2197,8 @@ export class DccController {
     });
   }
 
-  // Drop a pending inbound offer and tell the client, whatever the reason —
-  // accepted, declined, expired or torn down. ⚠ Without this the sticky toast
-  // outlives the offer, and its Accept button silently stops meaning "accept"
-  // and starts meaning "make a fresh offer at them", which is a different act.
+  // Clearing is what retires the client's offer toast; a stale toast's Accept
+  // would send the peer a fresh offer instead.
   private clearPendingInboundChat(key: string): { nick: string; offer: DccChatOffer } | null {
     const pending = this.pendingInboundChats.get(key);
     if (!pending) return null;
@@ -2497,13 +2212,11 @@ export class DccController {
     return { nick: pending.nick, offer: pending.offer };
   }
 
-  // Accept an offer already recorded by handleInboundDccChat. Active: dial them.
-  // Passive: they are firewalled, so we listen and reverse-reply with our port
-  // and their token.
+  // Active: dial them. Passive: they are firewalled, so listen and reverse-reply
+  // with the port and their token.
   private acceptInboundDccChat(nick: string, offer: DccChatOffer): void {
     if (offer.passive) {
       if (!this.dccCanSendOffer(nick)) return;
-      // The peer is firewalled and wants US to listen.
       if (!dccActiveListenAvailable() || offer.token === null) {
         this.dccChatNotice(
           nick,
@@ -2515,18 +2228,15 @@ export class DccController {
       const externalHost = dccExternalHost();
       if (!externalHost) return;
       const token = offer.token;
-      // ⚠ No expectPeerHost pin: a passive offer's advertised address is a
-      // placeholder (1.1.1.1 / 0.0.0.199) and the peer dials from its real,
-      // often NAT'd, source — pinning would reject exactly the peers this path
-      // exists for. This is JawshTheDark's fix from #528 (73c76fc4).
+      // No expectPeerHost pin: a passive offer advertises a placeholder address
+      // (1.1.1.1 / 0.0.0.199) and the peer dials from its real, often NAT'd,
+      // source (#528).
       this.openDccChatListener(nick, offer.secure)
         .then((handle) => {
           if (!handle) return;
           const body = buildDccChatReverse(externalHost, handle.port, token, offer.secure);
           if (body === null) {
             handle.close();
-            // The active path reports this same condition; staying silent here
-            // meant a port was bound, released, and nothing was ever said.
             this.dccChatNotice(nick, 'DCC chat: external host is misconfigured.');
             return;
           }
@@ -2539,10 +2249,7 @@ export class DccController {
               this.startDccChat(nick, socket, offer.secure);
             })
             .catch((err) => {
-              // ⚠ Gone already means someone removed it on purpose — /dcc close chat
-              // cancelling the offer, or teardown. Reporting that as "failed: DCC
-              // listener closed" right after "Cancelled the pending DCC chat offer"
-              // told the user their own cancel had broken something.
+              // Already removed means a deliberate cancel or teardown, not a failure.
               if (!this.dccChatListeners.delete(handle)) return;
               this.dccChatNotice(
                 nick,
@@ -2564,7 +2271,7 @@ export class DccController {
   }
 
   private dialDccChat(nick: string, host: string, port: number, secure: boolean): void {
-    if (port === 0) return; // parseDcc refuses this; belt and braces
+    if (port === 0) return; // parseDcc already refuses port 0
     if (!dccAllowPrivateHosts() && isBlockedDccHost(host)) {
       this.dccChatNotice(
         nick,
@@ -2576,15 +2283,12 @@ export class DccController {
       nick,
       `Connecting to ${nick} at ${host}:${port} for ${secure ? 'secure ' : ''}DCC chat…`,
     );
-    // Over TLS for an SCHAT (#1157), ready only once the handshake is done.
+    // TLS for an SCHAT (#1157); `ready` fires once the handshake is done.
     const { socket: sock, ready } = dialDccPeer(host, port, secure);
-    // Bound the connect so an unreachable peer fails promptly and legibly
-    // instead of hanging until the OS SYN timeout (~1–2 minutes). It covers the
-    // TLS handshake too.
+    // Bounds the connect and the TLS handshake; the OS SYN timeout is 1–2 minutes.
     sock.setTimeout(DCC_CHAT_CONNECT_TIMEOUT_MS);
-    // A TLSSocket emits 'connect' when the TCP leg is up, before the handshake.
-    // Past it, a failure is the handshake's, and the reachability advice below
-    // would send the user chasing a port-forwarding problem they don't have.
+    // A TLSSocket emits 'connect' when TCP is up, before the handshake; a failure
+    // after it is the handshake's.
     let connected = false;
     sock.once('connect', () => {
       connected = true;
@@ -2595,10 +2299,8 @@ export class DccController {
     sock.once('timeout', onDialTimeout);
     sock.once(ready, () => {
       sock.setTimeout(0);
-      // ⚠ These belong to the DIAL. Past connect the socket is DccChat's and it
-      // does its own error handling, so leaving ours attached means a peer
-      // dropping mid-session prints the real error AND a "couldn't connect,
-      // check your port forwarding" paragraph that is nonsense by then.
+      // Dial-only handlers: from here the socket is DccChat's, which handles its
+      // own errors.
       sock.off('timeout', onDialTimeout);
       sock.off('error', onDialError);
       this.startDccChat(nick, sock, secure);
@@ -2611,10 +2313,6 @@ export class DccController {
         );
         return;
       }
-      // DCC is peer-to-peer and Lurker runs on the SERVER, so the peer's
-      // advertised address:port has to be reachable FROM the server. A refusal
-      // here is usually a topology problem, not a Lurker one — say so, because
-      // the alternative is a user retrying forever.
       this.dccChatNotice(
         nick,
         `Couldn't connect to ${nick} at ${host}:${port} — ${err.message}. ` +
@@ -2628,12 +2326,9 @@ export class DccController {
 
   private startDccChat(nick: string, socket: net.Socket, secure: boolean): void {
     const key = nick.toLowerCase();
-    // ⚠ Glare: we can offer a chat AND accept theirs, so both halves complete
-    // and a second socket arrives for a peer we're already chatting with. Keep
-    // the established session and drop the newcomer — overwriting the map would
-    // orphan the live socket (still publishing into the buffer, never closed)
-    // and its eventual onClose would then delete the REPLACEMENT's entry,
-    // leaving a live chat that every send reports as dead.
+    // Glare: both sides offered and both halves completed. Keep the established
+    // session; overwriting would orphan the live socket, never closed and still
+    // publishing into the buffer.
     if (this.dccChats.has(key)) {
       socket.destroy();
       return;
@@ -2657,13 +2352,11 @@ export class DccController {
     });
     this.dccChats.set(key, { nick, chat, secure });
     this.dccChatDeadWarned.delete(key);
-    // Reachable even after ircManager drops this connection from its map on a
-    // user-initiated disconnect — the socket outlives the IRC link, as irssi's
-    // does (dcc.c:300-312).
+    // The socket outlives the IRC link, as irssi's does (dcc.c:300-312); the
+    // registry keeps it reachable after ircManager drops this connection.
     registerDccChatHost(dccChatKey(this.conn.network.user_id, this.conn.network.id), this);
     chat.start();
-    // Name the suite for a secure chat, as KVIrc does: the one line that says
-    // what the TLS actually is, since nothing verified the other side.
+    // Names the TLS suite, as KVIrc does; the peer is unverified.
     this.dccChatNotice(
       nick,
       secure
@@ -2673,9 +2366,8 @@ export class DccController {
     this.publishDccChatState(nick, true, secure);
   }
 
-  // Drop `key` only if it still maps to `chat` — an identity check, not a bare
-  // delete, so a late callback from a superseded session can't evict the live
-  // one (see the glare note in startDccChat).
+  // Identity check, so a late callback from a superseded session cannot evict
+  // the live one.
   private forgetDccChat(key: string, chat: DccChat): boolean {
     const entry = this.dccChats.get(key);
     if (entry?.chat !== chat) return false;
@@ -2685,33 +2377,24 @@ export class DccController {
     return true;
   }
 
-  // Stop holding this connection open for DCC once its last chat is gone.
   private releaseDccChatHost(): void {
     if (this.dccChats.size > 0) return;
     unregisterDccChatHost(dccChatKey(this.conn.network.user_id, this.conn.network.id), this);
   }
 
   /**
-   * Send a line in a live DCC chat and echo it into the `=nick` buffer. Returns
-   * false when there is no session, which is how the caller distinguishes "typed
-   * into a dead chat" from a successful send.
-   *
-   * An action goes out as bare `\x01ACTION text\x01` — the only form WeeChat,
-   * HexChat, HexDroid and repartee parse. irssi's own default is to prefix
-   * `CTCP_MESSAGE `, which nothing else understands, but it switches to this
-   * form the moment it sees a bare \x01 from us (dcc-chat.c:685-687).
+   * Returns false when there is no session. An action goes out as bare
+   * `\x01ACTION text\x01`, the only form WeeChat, HexChat, HexDroid and repartee
+   * parse; irssi switches to it on seeing a bare \x01 (dcc-chat.c:685-687).
    */
   dccChatSend(nick: string, text: string, opts: { action?: boolean } = {}): boolean {
-    // A bare `=` target yields no peer. It must still be refused — it's a
-    // pseudo-target, never a wire target — just not announced as a dead chat.
+    // A bare `=` target yields no peer: refused, but not announced as a dead chat.
     if (!nick) return false;
     const key = nick.toLowerCase();
     const entry = this.dccChats.get(key);
     if (!entry) {
-      // ⚠ A chat dies with the process but its buffer and history persist, so
-      // this is the ordinary state of every `=nick` buffer after a restart.
-      // Saying nothing leaves the user typing into a buffer that silently eats
-      // their lines; the composer's own not-sent toast doesn't explain why.
+      // A chat dies with the process but its buffer persists, so this is the
+      // ordinary state of a `=nick` buffer after a restart.
       if (!this.dccChatDeadWarned.has(key)) {
         this.dccChatDeadWarned.add(key);
         this.dccChatNotice(
@@ -2722,15 +2405,9 @@ export class DccController {
       }
       return false;
     }
-    // A multi-line draft — a Quote above its answer (#1119), a paste — is that
-    // many chat lines, as it is on IRC: DCC CHAT is line-based, and send()
-    // would otherwise fold the answer into the quote. A /me stays one line;
-    // actions never split anywhere. Echo what the peer got, not what was
-    // typed: send() strips any line break left and caps an over-long line
-    // (#1051).
-    // A line that didn't go — the chat closed under us — fails the send, as a
-    // single line's always has: the composer keeps the draft and says so. What
-    // did go is already echoed, so the user can see where it stopped.
+    // DCC CHAT is line-based: a multi-line draft goes as that many lines (#1119);
+    // an action stays one. Echo what send() returns: it strips line breaks and
+    // caps long lines (#1051). A line that fails fails the send.
     const lines = opts.action ? [text] : text.split(/\r\n|\n|\r/).filter(Boolean);
     if (!lines.length) lines.push(text);
     for (const line of lines) {
@@ -2741,12 +2418,10 @@ export class DccController {
     return true;
   }
 
-  /** Close a live DCC chat (`/dcc close chat <nick>`, irssi's syntax). */
+  /** `/dcc close chat <nick>`, irssi's syntax. */
   closeDccChat(nick: string): boolean {
     const key = nick.toLowerCase();
     const entry = this.dccChats.get(key);
-    // Also cancels a still-unaccepted inbound offer, which is the other thing
-    // "close this chat" can reasonably mean.
     const pending = this.clearPendingInboundChat(key);
     if (pending) {
       this.conn.surfaceCtcp(
@@ -2755,11 +2430,8 @@ export class DccController {
       );
       if (!entry) return true;
     }
-    // An offer WE made is cancellable too. Without this a mistyped
-    // `/dcc chat bbo` holds one of the configured listening ports for the whole
-    // 120s timeout, and the range IS the documented concurrency cap.
-    // A bind still in flight counts: without this, cancelling in that window
-    // answered "no live DCC chat" and the offer went out anyway.
+    // An outgoing offer holds a configured listening port until its 120s
+    // timeout, and the range is the concurrency cap. A bind in flight counts.
     let cancelledOutgoing = this.dccListenerRequests.delete(key);
     for (const [token, pending] of this.pendingPassiveChats) {
       if (pending.nick.toLowerCase() !== key) continue;
@@ -2786,21 +2458,10 @@ export class DccController {
     return true;
   }
 
-  // A deliberate disconnect (stopNetwork, account suspend, shutdown — never the
-  // auto-reconnect ladder, which reuses this object and keeps its place in the
-  // map) ends the HANDSHAKES in flight on this connection, but not established
-  // chats.
-  //
-  // ⚠⚠ Why the line falls there. An established chat is a socket that needs no
-  // IRC, so it survives, as irssi's does. A pending offer is different: it is
-  // only reachable through this connection, and stopNetwork is about to drop
-  // it from the map, so after the user reconnects the NEW connection knows
-  // nothing about it. Left alone, the offer toast stayed up and its Accept went
-  // to the new connection, which found no offer and sent the peer a FRESH one
-  // — a different act than the button names. Our own passive offers go too:
-  // their reply can only arrive over IRC, and it would land on the new
-  // connection, which never minted the token. Ending them here retires the
-  // toast immediately and says why; the peer can offer again.
+  // For a deliberate disconnect, not the auto-reconnect ladder. Established
+  // chats need no IRC and survive, as irssi's do. Pending inbound offers and
+  // outgoing passive offers are reachable only through this connection, so
+  // they end here.
   endDccChatHandshakes(): void {
     const dropped = this.pendingDccChatOffers();
     for (const key of this.pendingInboundChats.keys()) this.clearPendingInboundChat(key);
@@ -2817,23 +2478,20 @@ export class DccController {
     }
   }
 
-  /** End every session this connection owns. ircManager's dispose paths call
-   *  this through the session registry, because after a user Disconnect the
-   *  connection holding a chat is no longer in the map they walk. */
+  /** ircManager's dispose paths call this through the session registry: after a
+   *  user disconnect this connection is no longer in the map they walk. */
   closeAllDccChats(reason: string): void {
     this.teardownDccChats(reason);
   }
 
-  /** Peers with an offer to us still awaiting an answer. Rides the snapshot so
-   *  a client can retire an offer toast whose offer has gone. */
+  /** Peers with an unanswered offer. Rides the snapshot so a client can retire
+   *  a stale offer toast. */
   pendingDccChatOffers(): string[] {
     return Array.from(this.pendingInboundChats.values(), (p) => p.nick);
   }
 
-  // Tear down every chat session, listener and pending passive offer. Called
-  // from dispose() — and ⚠ called BEFORE `disposed` is set, because publish()
-  // and publishEphemeral() both return silently once it is, which would swallow
-  // the very notice that tells the user their chats went away.
+  // Must run before `disposed` is set: publish() and publishEphemeral() return
+  // silently after it.
   teardownDccChats(reason: string): void {
     for (const [key, entry] of this.dccChats) {
       this.dccChats.delete(key);
@@ -2841,9 +2499,7 @@ export class DccController {
       this.dccChatNotice(entry.nick, `DCC chat ended — ${reason}.`);
       this.publishDccChatState(entry.nick, false, entry.secure);
     }
-    // Deleting the current key mid-iteration is well-defined for a Map, and
-    // clearPendingInboundChat is what tells the client to retire its toast —
-    // so this must go through it rather than a bare clear().
+    // Not a bare clear(): clearPendingInboundChat retires the client's toast.
     for (const key of this.pendingInboundChats.keys()) this.clearPendingInboundChat(key);
     unregisterDccChatHost(dccChatKey(this.conn.network.user_id, this.conn.network.id), this);
     this.dccListenerRequests.clear(); // binds in flight resolve, see this, and release
@@ -2855,13 +2511,12 @@ export class DccController {
     this.pendingPassiveChats.clear();
   }
 
-  // Whether any pack we asked a bot for has yet to be offered.
   awaitsXdcc(): boolean {
     return this.xdccWaiting.size > 0;
   }
 
-  // Ends the passive listens as an interruption: a queued pack among them
-  // goes back to the front of its queue (#1085).
+  // A queued pack among the interrupted listens goes back to the front of its
+  // queue (#1085).
   interruptPassiveDccListens(): void {
     this.xdccInterrupted = true;
     this.endPassiveDccListens();
@@ -2876,8 +2531,8 @@ export class DccController {
   stallPendingDccResumes(): void {
     for (const pending of this.dccPendingResume.values()) {
       if (pending.timer) clearTimeout(pending.timer);
-      // The row is mid-resume ('receiving') with no receiver to fail it — mark it
-      // stalled so it isn't orphaned and can be resumed on reconnect.
+      // The row is 'receiving' with no receiver to fail it; a stalled row can be
+      // resumed on reconnect.
       updateDccTransferState(pending.transferId, 'stalled', 'interrupted while awaiting resume');
     }
     this.dccPendingResume.clear();

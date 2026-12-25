@@ -1,13 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Parser for the /theme command — the slash-command surface over theme presets
-// (slash-command-first: the Themes section in Settings is a view over the same
-// store). Pure and dependency-free like the other command parsers; the SFC's
-// runTheme resolves names against the themes store and applies via REST.
-//
-// Theme names may contain spaces, so every name argument is "the rest of the
-// line" (like /set values), with one layer of surrounding quotes stripped.
+// Parser for /theme. Theme names may contain spaces, so every name argument is
+// the rest of the line, with one layer of surrounding quotes stripped.
 
 export type ThemeCommand =
   | { kind: 'list' }
@@ -16,7 +11,7 @@ export type ThemeCommand =
   | { kind: 'delete'; name: string }
   | { kind: 'mode'; mode: 'single' | 'system' | null }
   | { kind: 'use'; slot: 'light' | 'dark'; name: string }
-  /** No name: the look on screen now, edits included. */
+  /** A null name is the look on screen, unsaved edits included. */
   | { kind: 'export'; name: string | null }
   | { kind: 'import' }
   | { kind: 'error'; message: string };
@@ -40,7 +35,6 @@ function stripQuotes(s: string): string {
   return s;
 }
 
-/** The rest of the line after the first `count` whitespace-delimited tokens. */
 function restAfter(trimmed: string, count: number): string {
   let rest = trimmed;
   for (let i = 0; i < count; i++) {

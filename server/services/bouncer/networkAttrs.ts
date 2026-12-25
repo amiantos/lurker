@@ -5,20 +5,16 @@
 
 import { escapeTagValue } from './lineTags.js';
 
-// Map an IrcConnection state to a bouncer-networks `state` attribute value.
-// soju itself only ever emits connected/disconnected, but the spec defines
-// `connecting` and requires clients to accept it, so we surface the extra
-// fidelity of the connecting/reconnecting phase (a deliberate divergence — a
-// mid-connect network must not be advertised as `disconnected`).
+// soju only emits connected/disconnected, but the spec defines `connecting`
+// and requires clients to accept it.
 export function bouncerNetworkState(connState: string | undefined): string {
   if (connState === 'connected') return 'connected';
   if (connState === 'connecting' || connState === 'reconnecting') return 'connecting';
   return 'disconnected';
 }
 
-// One network's BOUNCER NETWORK attributes, in wire order. `error` is there only
-// while the network has one: why its last connection attempt failed.
-// (soju's `username` and `realname` aren't attributes here.)
+// In wire order. `error` is present only while the last connection attempt
+// failed. soju's `username` and `realname` are not sent.
 export function networkAttrs(
   network: { name: string; host: string; port: number; tls: number | boolean; nick: string },
   opts: { state: string; nickname?: string; error?: string | null },
@@ -35,7 +31,6 @@ export function networkAttrs(
   return attrs;
 }
 
-// Build the tag-encoded attribute list for one network's BOUNCER NETWORK line.
 export function buildNetworkAttrs(
   network: { name: string; host: string; port: number; tls: number | boolean; nick: string },
   opts: { state: string; nickname?: string; error?: string | null },
@@ -47,10 +42,9 @@ export function formatNetworkAttrs(attrs: Iterable<[string, string]>): string {
   return Array.from(attrs, ([k, v]) => `${k}=${escapeTagValue(v)}`).join(';');
 }
 
-// The attributes to notify a client of, given what it was last sent: all of
-// them for a network it hasn't been told about, otherwise only those that
-// changed, which is what the spec asks. A removed attribute goes out as `key=`:
-// HexDroid reads that as a clear and skips a bare `key`. Null if nothing changed.
+// Everything for a network the client hasn't been told about, otherwise only
+// what changed; null if nothing did. A removed attribute goes out as `key=`:
+// HexDroid reads that as a clear and skips a bare `key`.
 export function networkAttrsUpdate(
   sent: Map<string, string> | undefined,
   now: Map<string, string>,

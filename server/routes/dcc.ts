@@ -1,13 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// DCC API (#270). Four surfaces: the download manager (list the user's
-// transfers, act on them — accept a pending offer, reject it, cancel an
-// in-flight one — and fetch a completed file over HTTP), the files the account
-// keeps (#1133: list, download, delete), sending one of them to a peer (#1086),
-// and DCC CHAT (open or close a direct chat with a peer). The transfer list is the DCC window's initial load; live updates arrive over the WS as
-// `dcc-transfer` frames, and a chat's own output arrives as ordinary messages in
-// its `=nick` buffer. All routes are user-scoped via requireAuth.
+// DCC API (#270): transfers, kept files, sends and DCC CHAT. Live updates
+// arrive over the WS as `dcc-transfer` frames.
 
 import fs from 'fs';
 import path from 'path';
@@ -65,10 +60,8 @@ const router = Router();
 router.use(requireAuth);
 
 /**
- * GET /api/dcc/config — which parts of DCC this account has (#1080), and the
- * limits on receiving when it may. Mounted ahead of the gate below on purpose:
- * Settings asks this to say "not turned on for your account" instead of
- * reading a 403.
+ * Mounted ahead of the gate below so Settings can say "not turned on for your
+ * account" instead of reading a 403 (#1080).
  */
 router.get('/config', (req: Request, res: Response) => {
   const chat = dccChatEnabledForUser(req.user!.id);
@@ -82,26 +75,20 @@ router.get('/config', (req: Request, res: Response) => {
     chat,
     receive,
     send,
-    // 0 means no cap. A file uploaded to send has it too (#1086).
+    // 0 means no cap. Applies to a file uploaded to send too (#1086).
     maxFileBytes: dccMaxFileBytes(),
     allowPrivateHosts: dccAllowPrivateHosts(),
-    // Whether an offer can be active (#1086). Without a public address and a
-    // port range, a file send goes passive (#1154).
+    // Without a public address and a port range, a file send goes passive (#1154).
     canListen: dccActiveListenAvailable(),
-    // What this account's files take on disk, and its limit (null for none)
-    // (#1125).
+    // limitBytes is null for no limit (#1125).
     usedBytes: dccUsageBytes(req.user!.id).stored,
     limitBytes: getDccStorageLimit(req.user!.id),
   });
 });
 
-// The DCC gate is two-tier (#1080). The instance switch (LURKER_DCC_ENABLED)
-// guards everything here: with it off the whole surface is dark. The per-user
-// grants guard only what STARTS something — accepting a file needs the receive
-// grant, offering a chat the chat grant (needs() on those routes) — because
-// revoking a grant stops what starts next. Reading your transfers, downloading
-// what you received, and stopping things (reject, cancel, closing a chat) stay
-// open to the account whatever its grants.
+// Two-tier gate (#1080): the instance switch guards everything here; per-user
+// grants guard only the routes that start something (needs()). Reading,
+// downloading and stopping stay open whatever the grants.
 router.use((_req: Request, res: Response, next) => {
   if (!dccMasterEnabled()) {
     res.status(403).json({ error: 'DCC is not enabled on this server' });
@@ -123,15 +110,12 @@ const needsReceive = needs(dccReceiveEnabledForUser, 'receiving');
 const needsChat = needs(dccChatEnabledForUser, 'chat');
 const needsSend = needs(dccSendEnabledForUser, 'sending');
 
-// A transfer or file id is a positive integer row id; reject anything else up
-// front so a non-numeric :id can't reach better-sqlite3 as NaN (which throws →
-// 500).
+// A non-numeric :id would reach better-sqlite3 as NaN, which throws.
 function rowId(req: Request): number | null {
   const id = Number(req.params.id);
   return Number.isInteger(id) && id > 0 ? id : null;
 }
 
-/** GET /api/dcc — the user's transfers, newest first. */
 router.get('/', (req: Request, res: Response) => {
   const limit = req.query.limit ? Number(req.query.limit) : 100;
   res.json({ transfers: listDccTransfers(req.user!.id, { limit }) });
@@ -142,10 +126,8 @@ function gone(res: Response): void {
 }
 
 /**
- * Send a file the account keeps, as an attachment named `name`. `size` is what
- * the file should be: a file removed on the box by hand, or a path some newer
- * file took since, is answered 410 rather than served. HTTP Range (via
- * res.download → sendFile) lets a multi-GB file resume instead of restarting.
+ * `size` is the expected size: a file removed by hand, or a path a newer file
+ * took since, is answered 410.
  */
 function sendDccFile(
   res: Response,
@@ -159,13 +141,11 @@ function sendDccFile(
     gone(res);
     return;
   }
-  // The peer chose the filename and so its extension. Attachment plus
-  // octet-stream means nothing it names (.html, .svg) renders on our origin;
-  // nosniff and the sandbox hold that if the attachment is ever lost (the same
-  // pair localUploads sets on untrusted bytes).
+  // The peer chose the filename and its extension. Attachment plus octet-stream
+  // keeps it from rendering on this origin; nosniff and the sandbox back that up.
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
-  // dotfiles 'allow': with no root, send checks EVERY path component, so a
+  // dotfiles 'allow': with no root, send checks every path component, so a
   // LURKER_DCC_DIR under a dot-directory (~/.lurker/dcc) would 404 every file.
   res.download(
     filePath,
@@ -176,18 +156,14 @@ function sendDccFile(
     },
     (err) => {
       if (!err) return;
-      // After the headers there is no status left to send. A client abort has
-      // already closed the socket; a read that failed partway (a disk or NAS
-      // error) has not, and send leaves the response open, so the browser would
-      // wait forever for the rest of the advertised length. End it.
+      // A read that failed partway leaves the response open, and the browser would
+      // wait forever for the rest of the advertised length.
       if (res.headersSent) {
         res.destroy();
         return;
       }
-      // send's own refusals are the client's: an unsatisfiable Range (resuming a
-      // file it already has whole) is a 416, Content-Range already set; a stale
-      // If-Match is a 412. Its 404 is the file going between the stat and the
-      // open.
+      // send's 4xx are the client's: 416 for an unsatisfiable Range, 412 for a stale
+      // If-Match. Its 404 is the file going between the stat and the open.
       const status = (err as { status?: number }).status;
       if (status === 404) gone(res);
       else if (status !== undefined && status >= 400 && status < 500) res.status(status).end();
@@ -200,10 +176,7 @@ function sending(res: Response): void {
   res.status(409).json({ error: 'the file is being sent; cancel its sends first' });
 }
 
-/**
- * Remove a kept file from disk and forget it (#1133). The transfers that
- * pointed at it stay as history, marked deleted; every tab hears about both.
- */
+/** The transfers that pointed at the file stay as history, marked deleted (#1133). */
 function deleteDccFile(userId: number, file: DccFileRow): void {
   fs.rmSync(file.path, { force: true });
   const touched = forgetDccFile(userId, file.id);
@@ -213,11 +186,6 @@ function deleteDccFile(userId: number, file: DccFileRow): void {
   fanOutToUser(userId, { kind: 'dcc-file-deleted', id: file.id });
 }
 
-/**
- * GET /api/dcc/:id/file — the bytes of a completed transfer (#1079), so a
- * received file can leave the box without shell access. Ownership-checked by
- * the user-scoped lookup. Served from the file the transfer produced (#1133).
- */
 router.get('/:id/file', (req: Request, res: Response, next: NextFunction) => {
   const id = rowId(req);
   const t = id == null ? undefined : getDccTransfer(req.user!.id, id);
@@ -225,7 +193,6 @@ router.get('/:id/file', (req: Request, res: Response, next: NextFunction) => {
     res.status(404).json({ error: 'transfer not found' });
     return;
   }
-  // Anything short of completed is a partial, or not a file at all yet.
   if (t.state !== 'completed') {
     res.status(409).json({ error: 'transfer is not complete', state: t.state });
     return;
@@ -239,12 +206,8 @@ router.get('/:id/file', (req: Request, res: Response, next: NextFunction) => {
 });
 
 /**
- * DELETE /api/dcc/:id/file — remove a transfer's file from the server (#1125),
- * so a user with a storage limit can make room. Needs no grant, like anything
- * else about what an account already received. A completed transfer's file is
- * a kept file (#1133), deleted as one; an unfinished transfer's partial goes
- * with it. The row stays as history, marked deleted. A transfer still in
- * flight is refused (409): cancel it first.
+ * Needs no grant (#1125). A completed transfer's file is deleted as a kept
+ * file (#1133); an unfinished transfer's partial goes with it.
  */
 router.delete('/:id/file', (req: Request, res: Response) => {
   const id = rowId(req);
@@ -257,8 +220,7 @@ router.delete('/:id/file', (req: Request, res: Response) => {
     res.status(409).json({ error: 'cancel the transfer before deleting its file' });
     return;
   }
-  // A send's file is one of the account's files, which may have gone to others
-  // too; it is deleted under Files, not through one transfer that sent it.
+  // A send's file may have gone to others too; it is deleted under Files.
   if (t.direction === 'send') {
     res.status(409).json({ error: 'a sent file is deleted from your files' });
     return;
@@ -278,19 +240,18 @@ router.delete('/:id/file', (req: Request, res: Response) => {
     res.status(404).json({ error: 'no file to delete' });
     return;
   }
-  // A partial: only one row owns a path (markDccReceiving releases it from the
-  // rest), so this file is this row's.
+  // Only one row owns a path (markDccReceiving releases it from the rest), so
+  // this partial is this row's.
   fs.rmSync(t.destination_path, { force: true });
   markDccFileDeleted(t.id);
   const transfer = getDccTransfer(req.user!.id, t.id);
-  // The user's other tabs and devices drop Download and Delete too.
   fanOutToUser(req.user!.id, { kind: 'dcc-transfer', transfer });
   res.json({ transfer });
 });
 
-/** After transfers left the list: remove what they held on disk that was
- *  theirs rather than a kept file, tell every tab, and redraw the files they
- *  received, which no longer name a transfer. */
+/** Removes what the cleared transfers held on disk that was not a kept file.
+ *  The files they received are fanned out again because they no longer name a
+ *  transfer. */
 function afterCleared(userId: number, cleared: ClearedDccTransfer[]): void {
   for (const t of cleared) {
     if (t.destination_path && t.file_id == null) fs.rmSync(t.destination_path, { force: true });
@@ -303,12 +264,9 @@ function afterCleared(userId: number, cleared: ClearedDccTransfer[]): void {
 }
 
 /**
- * DELETE /api/dcc/:id — clear a finished transfer from the list (#1133). The
- * file it received stays in Files. A partial it still holds goes with it,
- * since nothing else would ever reach those bytes, but only with
- * `?partial=delete`, which a client sends once the user has said so; without
- * it, 409 with `partial: true`. A transfer still in flight is refused (409):
- * cancel it first.
+ * The received file stays in Files (#1133). A partial is deleted with the row,
+ * since nothing else would reach those bytes, but only with `?partial=delete`;
+ * without it, 409 with `partial: true`.
  */
 router.delete('/:id', (req: Request, res: Response) => {
   const id = rowId(req);
@@ -330,22 +288,17 @@ router.delete('/:id', (req: Request, res: Response) => {
   res.json({ ids: [t.id] });
 });
 
-/**
- * POST /api/dcc/clear — clear every finished transfer from the list (#1133).
- * Files stay, and so does a transfer still holding a partial download.
- */
+/** Files stay, and so does a transfer still holding a partial download (#1133). */
 router.post('/clear', (req: Request, res: Response) => {
   const cleared = clearFinishedDccTransfers(req.user!.id);
   if (cleared.length) afterCleared(req.user!.id, cleared);
   res.json({ ids: cleared.map((t) => t.id) });
 });
 
-/** GET /api/dcc/files — the files the account keeps (#1133), newest first. */
 router.get('/files', (req: Request, res: Response) => {
   res.json({ files: listDccFiles(req.user!.id) });
 });
 
-/** GET /api/dcc/files/:id/file — a kept file's bytes, as GET /:id/file. */
 router.get('/files/:id/file', (req: Request, res: Response, next: NextFunction) => {
   const id = rowId(req);
   const file = id == null ? undefined : getDccFileRow(req.user!.id, id);
@@ -356,8 +309,6 @@ router.get('/files/:id/file', (req: Request, res: Response, next: NextFunction) 
   sendDccFile(res, next, file.path, file.size, file.name);
 });
 
-/** DELETE /api/dcc/files/:id — remove a kept file from the server. Refused
- *  (409) while it is offered to someone or being sent (#1086). */
 router.delete('/files/:id', (req: Request, res: Response) => {
   const id = rowId(req);
   const file = id == null ? undefined : getDccFileRow(req.user!.id, id);
@@ -373,10 +324,8 @@ router.delete('/files/:id', (req: Request, res: Response) => {
   res.json({ ok: true });
 });
 
-// Acting on a transfer is a write — blocked for paused accounts (the list isn't)
-// by the central requireAuth gate (#573); the GET list above stays available.
+// Writes are blocked for paused accounts by the central requireAuth gate (#573).
 
-/** POST /api/dcc/:id/accept — accept a pending offer and start the download. */
 router.post('/:id/accept', needsReceive, (req: Request, res: Response) => {
   const id = rowId(req);
   if (id == null) {
@@ -399,7 +348,6 @@ router.post('/:id/accept', needsReceive, (req: Request, res: Response) => {
   res.json({ transfer: getDccTransfer(req.user!.id, id) });
 });
 
-/** POST /api/dcc/:id/reject — reject a pending offer (no download). */
 router.post('/:id/reject', (req: Request, res: Response) => {
   const id = rowId(req);
   if (id == null || !ircManager.rejectDccTransfer(req.user!.id, id)) {
@@ -409,7 +357,6 @@ router.post('/:id/reject', (req: Request, res: Response) => {
   res.json({ transfer: getDccTransfer(req.user!.id, id) });
 });
 
-/** POST /api/dcc/:id/cancel — cancel an in-flight or still-pending transfer. */
 router.post('/:id/cancel', (req: Request, res: Response) => {
   const id = rowId(req);
   if (id == null || !ircManager.cancelDccTransfer(req.user!.id, id)) {
@@ -419,8 +366,8 @@ router.post('/:id/cancel', (req: Request, res: Response) => {
   res.json({ transfer: getDccTransfer(req.user!.id, id) });
 });
 
-/** POST /api/dcc/:id/retry — ask again for a queued pack that failed (#1085):
- *  a new row at the FRONT of its bot's queue, which resumes the partial. */
+/** A retry is a new row at the front of its bot's queue, which resumes the
+ *  partial (#1085). */
 router.post('/:id/retry', needsReceive, (req: Request, res: Response) => {
   const id = rowId(req);
   const row = id == null ? undefined : getDccTransfer(req.user!.id, id);
@@ -428,9 +375,7 @@ router.post('/:id/retry', needsReceive, (req: Request, res: Response) => {
     res.status(404).json({ error: 'transfer not found' });
     return;
   }
-  // A stalled pack (interrupted mid-resume, no receiver left) can be asked for
-  // again too.
-  // A failed one; a cancel or reject was the user's own word.
+  // Only failed or stalled: a cancel or reject was the user's own choice.
   if (row.pack == null || (row.state !== 'failed' && row.state !== 'stalled')) {
     res
       .status(409)
@@ -449,7 +394,7 @@ router.post('/:id/retry', needsReceive, (req: Request, res: Response) => {
   res.json({ transfer: getDccTransfer(req.user!.id, result) });
 });
 
-// The pack numbers in a body, or why not.
+// null empties the queue; undefined means a 400 was sent.
 function packsFrom(req: Request, res: Response, allowNull: boolean): number[] | null | undefined {
   const raw = req.body?.packs;
   if (raw === null && allowNull) return null;
@@ -471,10 +416,8 @@ function packsFrom(req: Request, res: Response, allowNull: boolean): number[] | 
 }
 
 /**
- * POST /api/dcc/xdcc — queue XDCC packs from a bot (#1085). Body: {networkId,
- * nick, packs: number[]}. One queue per bot on a network; the next pack is
- * asked for once nothing of that bot's is out. A pack already waiting or out
- * is skipped. Answers with the rows queued.
+ * One queue per bot on a network (#1085); the next pack is asked for once
+ * nothing of that bot's is out. A pack already waiting or out is skipped.
  */
 router.post('/xdcc', needsReceive, (req: Request, res: Response) => {
   const t = peerTarget(req, res, 'an XDCC bot is a nick, not a channel');
@@ -490,10 +433,8 @@ router.post('/xdcc', needsReceive, (req: Request, res: Response) => {
 });
 
 /**
- * POST /api/dcc/xdcc/remove — take packs out of a bot's queue (#1085). Body:
- * {networkId, nick, packs: number[] | null}; null empties the bot's queue. A
- * pack already asked for is cancelled, which tells the bot. Needs no grant:
- * stopping is always allowed.
+ * `packs: null` empties the bot's queue (#1085). A pack already asked for is
+ * cancelled, which tells the bot. Needs no grant.
  */
 router.post('/xdcc/remove', (req: Request, res: Response) => {
   const t = peerTarget(req, res, 'an XDCC bot is a nick, not a channel');
@@ -503,8 +444,8 @@ router.post('/xdcc/remove', (req: Request, res: Response) => {
   res.json({ removed: ircManager.unqueueXdcc(req.user!.id, t.networkId, t.nick, packs) });
 });
 
-// {networkId, nick}, ownership-checked. Shared by the chat routes and send so
-// none can act on a network the caller doesn't own.
+// Ownership-checked, so no route using it can act on a network the caller
+// does not own.
 function peerTarget(
   req: Request,
   res: Response,
@@ -516,19 +457,14 @@ function peerTarget(
     res.status(400).json({ error: 'networkId and nick are required' });
     return null;
   }
-  // ⚠ A nick with whitespace would become extra CTCP parameters on the wire;
-  // a `=`-prefixed one would name a buffer rather than a peer. Neither is a
-  // real nick, so refuse rather than normalise.
-  // Matching the control chars is the whole point here — same rule the DCC
-  // filename quoter states.
+  // Whitespace in a nick would become extra CTCP parameters on the wire; a
+  // `=`-prefixed one would name a buffer rather than a peer.
   // eslint-disable-next-line no-control-regex
   if (/[\s\u0000-\u001f]/.test(nick) || nick.startsWith('=')) {
     res.status(400).json({ error: 'not a valid nick' });
     return null;
   }
-  // A DCC chat is with a peer. A channel name would broadcast the offer to the
-  // whole channel (ircConnection.offerDccChat refuses it too — this is the
-  // early, explained refusal).
+  // A channel name would broadcast the offer to the whole channel.
   if (isChannelTarget(nick)) {
     res.status(400).json({ error: channelRefusal });
     return null;
@@ -546,12 +482,7 @@ function peerTarget(
   return { networkId, nick };
 }
 
-/**
- * POST /api/dcc/chat — offer a DCC chat to a peer. Body: {networkId, nick,
- * passive?, secure?}. Returns as soon as the offer is sent; the outcome (connected,
- * refused, timed out) lands in the `=nick` buffer, because a DCC handshake can
- * take as long as the peer takes to answer.
- */
+/** Returns as soon as the offer is sent; the outcome lands in the `=nick` buffer. */
 router.post('/chat', needsChat, (req: Request, res: Response) => {
   const t = peerTarget(req, res);
   if (!t) return;
@@ -565,12 +496,7 @@ router.post('/chat', needsChat, (req: Request, res: Response) => {
   res.json({ ok: true, target: `=${t.nick}` });
 });
 
-/**
- * POST /api/dcc/send — offer one of the account's files to a peer (#1086).
- * Body: {networkId, nick, fileId, passive?, secure?}. Answers with the transfer as soon
- * as the offer is out; it moves through offered → sending → completed (or ends
- * failed, rejected, cancelled) over the WS like any other.
- */
+/** Answers as soon as the offer is out (#1086); progress arrives over the WS. */
 router.post('/send', needsSend, (req: Request, res: Response) => {
   const t = peerTarget(req, res, 'a DCC file goes to a person, not a channel');
   if (!t) return;
@@ -592,7 +518,6 @@ router.post('/send', needsSend, (req: Request, res: Response) => {
   res.json({ transfer: getDccTransfer(req.user!.id, result.transferId) });
 });
 
-/** POST /api/dcc/chat/close — close a live DCC chat. Body: {networkId, nick}. */
 router.post('/chat/close', (req: Request, res: Response) => {
   const t = peerTarget(req, res);
   if (!t) return;
@@ -606,10 +531,8 @@ router.post('/chat/close', (req: Request, res: Response) => {
 export default router;
 
 /**
- * Complete an upload session for purpose 'dcc-send' (#1086): the uploaded file
- * becomes one of the account's DCC files, kept under its DCC folder like a
- * received one and counted against its storage limit. The session's checks
- * (grant, size cap, limit, free disk) ran before the first byte.
+ * Completes an upload session for purpose 'dcc-send' (#1086). The session's
+ * checks (grant, size cap, limit, free disk) ran before the first byte.
  */
 export async function answerDccUpload(
   userId: number,
@@ -617,8 +540,8 @@ export async function answerDccUpload(
   sessionPath: string,
 ): Promise<UploadSessionResult> {
   const username = findUserById(userId)?.username || 'user';
-  // ⚠ Sync, from resolving the name to the rename that takes it, so no other
-  // write can take the name in between.
+  // Sync from resolving the name to the rename, so no other write can take the
+  // name in between.
   const place = (from: string): string => {
     const dest = resolveDccDestination(username, row.filename, (p) => dccPathClaimed(userId, p));
     fs.renameSync(from, dest);
@@ -631,9 +554,9 @@ export async function answerDccUpload(
     if ((err as NodeJS.ErrnoException).code !== 'EXDEV') {
       return { status: 503, body: { error: (err as Error).message } };
     }
-    // The DCC folder is another disk than the data dir. Copy beside where it
-    // goes, under a name no file has, then take a name for it: the copy is
-    // slow, and a name chosen before it could be taken meanwhile.
+    // EXDEV: the DCC folder is on another disk. Copy into it under a temporary
+    // name, then pick the final one: the copy is slow, and a name chosen before it
+    // could be taken meanwhile.
     const dir = path.dirname(resolveDccDestination(username, row.filename));
     if (!hasFreeSpaceFor(dir, row.size)) {
       return {

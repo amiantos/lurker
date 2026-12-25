@@ -1,25 +1,21 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The FiSH commands (#1607) as the server runs them: /setkey, /delkey,
-// /showkey, /keyx. One place for the three ways one arrives: the `fish` WS
-// verb, a raw line from a client that has not learned the verb, and an IRC
-// client attached to the bouncer. Keys are the server's to hold, so all but
-// the exchange work with the network down.
+// The FiSH commands (#1607), shared by the `fish` WS verb, raw lines from
+// clients without the verb and IRC clients attached to the bouncer.
 
 import { isChannelTarget } from '../../../shared/channels.js';
 import ircManager from '../irc/ircManager.js';
 import fishManager from './manager.js';
 
-/** Says how it went: to every screen, or (`onlyAsker`) to the one that asked. */
+/** `onlyAsker` sends to the session that asked instead of every session. */
 export type FishStatus = (text: string, level: 'info' | 'warn', onlyAsker: boolean) => void;
 
 export const FISH_COMMANDS = ['SETKEY', 'DELKEY', 'SHOWKEY', 'KEYX'] as const;
 
 /**
- * The words after one of the commands, as a name and (for setkey) a key.
- * `here` is the buffer it was typed in, the name when none is given; empty
- * where there is no such thing (an IRC client's line).
+ * `here` is the buffer the command was typed in, used when no name is given;
+ * empty for an IRC client's line.
  */
 export function fishCommandArgs(
   command: string,
@@ -69,7 +65,7 @@ export function fishCommand(
       );
       break;
     case 'showkey': {
-      // To the asker alone: a key is not for every open screen.
+      // To the asker alone: a key is not shown on every open session.
       const key = fishManager.getKey(userId, networkId, name);
       status(
         key ? `FiSH key for ${name}: ${key.mode}:${key.key}` : `${name} has no FiSH key.`,

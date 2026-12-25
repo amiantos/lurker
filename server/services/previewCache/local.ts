@@ -1,10 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The filesystem backend. Bytes land under the data directory, beside the SQLite
-// file and the local uploads that are already there, so a self-hoster who is
-// backing up their volume is already backing this up — and losing it costs a
-// re-fetch, not data.
+// The filesystem backend. Bytes live under the data directory; losing them costs a re-fetch.
 
 import fs from 'fs/promises';
 import path from 'path';
@@ -12,26 +9,14 @@ import { cachedBytes, coldestCached, forget } from '../../db/previewCache.js';
 import { openTempFile } from './tempFile.js';
 import type { LocalCacheConfig } from './config.js';
 
-/**
- * ⚠ Sharded by the first two characters of the key. One flat directory of a
- * million files is a directory a filesystem walks badly and an operator cannot
- * `ls`; two hex characters give 256 buckets for free, from a key that is already
- * a hex digest.
- */
+/** Sharded by the key's first two hex characters: 256 directories instead of one flat one. */
 export function objectPath(cfg: LocalCacheConfig, key: string): string {
   return path.join(cfg.dir, key.slice(0, 2), key);
 }
 
 /**
- * ⚠⚠ Distinguishes GONE from BROKEN, and the distinction is load-bearing.
- *
- * Both are a miss to the caller, so an earlier version collapsed every errno to
- * null — and the caller then forgot the index row for all of them. A transient
- * EMFILE (24 concurrent reads is within this pool's own budget) or an EACCES after
- * a permissions change therefore deleted the row while the object stayed on disk:
- * an orphan eviction can never count and lookup can never find, in a module whose
- * whole premise is that the index is how we know what exists. Only ENOENT means
- * the file is really gone.
+ * `missing` is ENOENT only. The caller forgets the index row on `missing`, so a
+ * transient EMFILE or EACCES reported that way would orphan the file on disk.
  */
 export type LocalRead = { kind: 'ok'; body: Buffer } | { kind: 'missing' } | { kind: 'error' };
 
@@ -46,21 +31,14 @@ export async function readLocal(cfg: LocalCacheConfig, key: string): Promise<Loc
 }
 
 /**
- * A write in progress: bytes go to a temp file and are published, or thrown away.
- *
- * ⚠⚠ STREAMED, never buffered. Collecting the object in memory first cost a full
- * copy in `chunks` plus a second at `Buffer.concat`, and the per-request 8 MB
- * ceiling multiplied by `mediaPool`'s 24 slots — ~192 MB steady state and ~384 MB
- * transient, memory the uncached path never allocated at all, reachable by anyone
- * authenticated opening 24 concurrent large images. The destination is a file
- * either way, so there was never a reason for the bytes to sit in RSS on the way
- * there.
+ * Streamed to a temp file, not buffered: up to 8 MB per image, copied again at
+ * concat, across `mediaPool`'s 24 slots would be ~384 MB of heap at peak.
  */
 export interface LocalWriter {
   write(chunk: Buffer): void;
-  /** Publish under the real key. Atomic — a reader sees all of it or none. */
+  /** Atomic: a reader sees the whole object or none of it. */
   commit(): Promise<boolean>;
-  /** Throw the partial file away. Safe to call twice. */
+  /** Idempotent. */
   abort(): Promise<void>;
 }
 
@@ -79,9 +57,8 @@ export async function openLocalWrite(
     async commit(): Promise<boolean> {
       if (!(await staged.close())) return false;
       try {
-        // `rename` within a directory is atomic, so a concurrent read sees either
-        // nothing (a miss, which re-fetches) or the whole object — never a prefix,
-        // which would be served as a truncated image and held for a day.
+        // `rename` within a directory is atomic, so a concurrent read never sees a
+        // prefix, which would be served as a truncated image.
         await fs.rename(staged.path, target);
         return true;
       } catch {
@@ -96,17 +73,8 @@ export async function openLocalWrite(
 }
 
 /**
- * Remove one object. Reports whether it is actually GONE.
- *
- * ⚠⚠ The boolean is load-bearing, and its absence was a defect. `previewCache.ts`
- * promises a row is forgotten "only for what it actually removed", because the
- * index is the only record of what exists — but a `void` return swallowing every
- * errno made EACCES, EROFS and EBUSY indistinguishable from ENOENT. A volume
- * remounted read-only — which is what a full disk does, i.e. exactly when eviction
- * matters — would have eviction drop rows for files it had not freed, decrement
- * the accounting anyway, and orphan the directory beyond reclaim.
- *
- * ENOENT counts as success: the object is not there, which is what was asked for.
+ * True when the object is gone, ENOENT included. False for EACCES, EROFS or
+ * EBUSY, so eviction does not forget rows for files it did not free.
  */
 export async function removeLocal(cfg: LocalCacheConfig, key: string): Promise<boolean> {
   try {
@@ -118,24 +86,10 @@ export async function removeLocal(cfg: LocalCacheConfig, key: string): Promise<b
 }
 
 /**
- * Evict coldest-first until the directory is back under its ceiling.
- *
- * ⚠⚠ Called BEFORE the write it makes room for, never after. Gating eviction on a
- * SUCCESSFUL store made it unreachable exactly when it was needed: once the volume
- * fills, every `writeLocal` fails, so the pass that would free space never runs
- * again and the cache stays pinned at full until a human intervenes. Lowering
- * `maxBytes` and restarting had the same wedge — nothing shrinks until the next
- * successful store, which on a full disk never comes. `incoming` is what we are
- * about to add, so the ceiling accounts for it rather than being crossed first.
- *
- * ⚠ Unlinks first, forgets ONLY what it removed, and subtracts from the total only
- * then. The other order leaves a file nothing remembers, which no later pass can
- * find because the index is how we know what exists.
- *
- * ⚠ Bounded per call rather than looping to completion. This runs on the byte
- * path, where a person is waiting for a picture; a cache suddenly far over its
- * ceiling should drain over several requests instead of making one pay for all of
- * it.
+ * Evicts coldest-first. Runs before the write it makes room for (`incoming` is
+ * that write's size): after a successful store it would never run on a full disk.
+ * Unlinks before forgetting, so no file is left that the index does not know.
+ * Bounded per call because it runs on the byte path, where a reader is waiting.
  */
 const EVICT_BATCH = 64;
 
@@ -145,8 +99,7 @@ export async function evictLocal(cfg: LocalCacheConfig, incoming = 0): Promise<n
 
   let freed = 0;
   for (const entry of coldestCached('local', EVICT_BATCH)) {
-    // ⚠ `continue`, not `break`: one unremovable file (a permissions oddity on a
-    // single shard) must not stop the pass from reclaiming everything else.
+    // One unremovable file must not stop the pass.
     if (!(await removeLocal(cfg, entry.key))) continue;
     forget(entry.key);
     total -= entry.size;

@@ -69,20 +69,15 @@ const listEl = ref<HTMLElement | null>(null);
 
 const buffer = computed(() => (networks.activeKey ? buffers.byKey(networks.activeKey) : null));
 const members = computed((): BufferMember[] => buffer.value?.members || []);
-// "Loading members…" only while there is a list to wait for (lurker#1292): the
-// buffer knows nothing yet, we are in the channel, and its network is up. A
-// parted channel, a channel on a down network, or a provisional list shows
-// what it has — the list, or nothing — as before.
+// Only while a list is on its way: joined, network up, nothing known yet (#1292).
 const loading = computed(() => {
   const b = buffer.value;
   if (!b || b.networkId == null || b.membersKnown !== 'none' || !b.joined) return false;
   return networks.states[b.networkId]?.state === 'connected';
 });
-// The list normally rides the buffer's hydration. A buffer that is hydrated,
-// idle, and still not knowing its list is some path that did not — ask
-// outright (once per socket). Idle matters: `bufferNeedsHydration` is false
-// while a fetch is in flight too, and asking then would hand the socket the
-// list twice, once here and once with the reply (~300 KB each on a big room).
+// The list normally arrives with hydration; ask only for a hydrated, idle
+// buffer that still lacks it. `bufferNeedsHydration` is also false mid-fetch,
+// and asking then would deliver the list twice.
 watch(
   () => [
     buffer.value?.networkId,
@@ -106,8 +101,6 @@ const selfNick = computed(() => {
   return networks.states[b.networkId]?.nick || null;
 });
 const memberPrefix = computed(() => networks.prefixFor(buffer.value?.networkId));
-// The current user's own modes in this channel, used to gate the operator
-// actions in the member context menu.
 const selfModes = computed<string[]>(() => {
   const sn = selfNick.value;
   if (!sn) return [];
@@ -127,15 +120,11 @@ function isSelf(m: BufferMember): boolean {
   return sameName(buffer.value?.networkId, nickOf(m), selfNick.value);
 }
 function nickStyle(m: BufferMember): { color: string } | null {
-  // Away members render in a flat muted color — the .away CSS rule wins
-  // regardless of inline style, but skipping the inline color keeps the DOM
-  // honest.
   if (isAway(m)) return null;
   if (isSelf(m)) return { color: nicks.selfColorOn(buffer.value?.networkId) };
   const c = nicks.color(nickOf(m), buffer.value?.networkId);
   return c ? { color: c } : null;
 }
-// The prefix in the nick's colour, over its rank colour (#1403).
 function prefixStyle(m: BufferMember): { color: string } | null {
   return settings.effective('look.nick.mode_prefix_nick_color') ? nickStyle(m) : null;
 }
@@ -143,8 +132,7 @@ function prefixStyle(m: BufferMember): { color: string } | null {
 function nickOf(m: BufferMember): string {
   return m.nick;
 }
-// What the row prints (#607): the display name, plain, else the nick. The
-// row's key, sort, colour and title all stay on the nick.
+// Display name, else the nick (#607). Key, sort, colour and title stay on the nick.
 function labelOf(m: BufferMember): string {
   return displayNames.labelFor(buffer.value?.networkId, nickOf(m));
 }
@@ -158,11 +146,6 @@ function modesOf(m: BufferMember): string[] {
   return Array.isArray(m?.modes) ? m.modes : [];
 }
 
-// Click handlers funnel through one builder so right-click, row-click
-// (mobile tap, desktop click — member rows have no other action), and the
-// hover three-dots all open the same menu. Anchor by event coords for the
-// row paths and by button rect for the three-dots so the popup drops out
-// from the affordance the user actually pointed at.
 function menuContext() {
   return {
     networkId: buffer.value?.networkId ?? 0,
@@ -176,12 +159,12 @@ function menuContext() {
 }
 function onRowClick(e: MouseEvent, m: BufferMember): void {
   if (!buffer.value) return;
-  // Left-click: pass the row as the trigger so re-clicking it toggles closed.
+  // The row is the trigger, so a second click toggles the menu closed.
   memberActions.openMenuFor(m, menuContext(), e.clientX, e.clientY, e.currentTarget as Element);
 }
 function onRowContextMenu(e: MouseEvent, m: BufferMember): void {
   if (!buffer.value) return;
-  // Right-click: no trigger — a second right-click repositions, as is conventional.
+  // No trigger: a second right-click repositions the menu.
   memberActions.openMenuFor(m, menuContext(), e.clientX, e.clientY);
 }
 function onActionsClick(e: MouseEvent, m: BufferMember): void {
@@ -209,11 +192,8 @@ const sorted = computed(() => {
   const networkId = buffer.value?.networkId;
   const channel = buffer.value?.target ?? '';
   const list = members.value;
-  // Self is always visible — guards against the corner case of a mask
-  // matching the user's own nick (or a hostmask the server-side nick
-  // happens to fall into) which would otherwise vanish them from their
-  // own nicklist. Only whole-identity ALL rules drop a member here — a
-  // content/level/NOHIGHLIGHT rule leaves them in the nicklist (#301).
+  // Self always shows, even when an ignore mask matches it. Only
+  // whole-identity ALL rules hide a member (#301).
   const filtered = networkId
     ? list.filter((m) => {
         if (isSelf(m)) return true;
@@ -222,7 +202,6 @@ const sorted = computed(() => {
         return !ignores.isMemberHidden(networkId, nick, userhost, channel);
       })
     : list;
-  // Rank each member once, not once per comparison.
   const prefix = memberPrefix.value;
   return filtered
     .map((m) => ({ m, rank: prefixRank(modesOf(m), prefix) }))
@@ -270,12 +249,8 @@ li:hover {
   background: var(--bg-soft);
 }
 
-/* Hover affordance — floats over the right edge of the row instead of taking
-   a flex slot, so long nicks aren't pushed into a narrower column when the
-   button is hidden. A short gradient fade behind the icon (matched to the
-   row's hover background) keeps the glyph readable on top of any nick that
-   gets truncated under it. Hidden entirely on touch breakpoints; mobile uses
-   tap-anywhere-on-row to open the same menu. */
+/* Overlays the row's right edge instead of taking a flex slot, so it never
+   narrows the nick column. */
 .row-actions {
   position: absolute;
   right: 0;
@@ -291,8 +266,8 @@ li:hover {
   font: inherit;
   line-height: 1;
   opacity: 0;
-  /* No fade: starting one costs Safari a pass over the whole list, on every
-     row the pointer crosses (#1619, measured in the buffer list). */
+  /* No transition: starting one costs Safari a pass over the whole list on
+     every row the pointer crosses (#1619). */
 }
 li:hover .row-actions,
 .row-actions:focus-visible {
@@ -335,9 +310,6 @@ li.mode-voice .prefix {
   white-space: nowrap;
   color: var(--accent);
 }
-/* Away nicks lose all per-user color and render in a flat muted gray. The
-   rule overrides the inline nickStyle (which is suppressed for away anyway)
-   and the prefix mode colors so the whole row reads as inert. */
 li.away .nick,
 li.away .prefix {
   color: var(--member-away) !important;

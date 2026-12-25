@@ -1,12 +1,6 @@
 <!--
   Copyright (c) 2026 Brad Root
   SPDX-License-Identifier: MPL-2.0
-
-  One line of the push log (#1272), as Settings → Notifications shows a member
-  their own and Admin → Notifications shows everyone's. Three lines, stacked:
-  when, what it was about, and what became of it. The date used to share a line
-  with the rest in a column sized per row, so "1:12 PM" and "12:59 PM" started
-  the text at different places all the way down the list.
 -->
 
 <template>

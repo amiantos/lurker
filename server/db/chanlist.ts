@@ -3,7 +3,6 @@
 
 import db from './index.js';
 
-/** A row from `chanlist_channels`. */
 export interface ChanlistChannel {
   network_id: number;
   name: string;
@@ -11,7 +10,6 @@ export interface ChanlistChannel {
   num_users: number;
 }
 
-/** A row from `chanlist_meta`. */
 export interface ChanlistMeta {
   network_id: number;
   fetched_at: string | null;
@@ -19,21 +17,18 @@ export interface ChanlistMeta {
   total_count: number;
 }
 
-/** The JSON-serialisable channel object returned to callers. */
 export interface ChannelJson {
   channel: string;
   topic: string;
   num_users: number;
 }
 
-/** The shaped meta object returned to callers. */
 export interface MetaShape {
   fetchedAt: string | null;
   inProgress: boolean;
   totalCount: number;
 }
 
-/** Input row shape accepted by upsertChannels. */
 export interface ChannelInput {
   channel?: string;
   topic?: string | null;
@@ -54,10 +49,7 @@ export function clearChannels(networkId: number): void {
   clearStmt.run(networkId);
 }
 
-// Bulk upsert is wrapped in a transaction so a 6k-row batch (worst case the
-// IRC server hands us everything in one numerics burst) is one fsync, not
-// thousands. Channel name is the conflict key — re-running /LIST over an
-// existing cache updates topic/user counts in place.
+// One transaction so a whole LIST burst (thousands of rows) is a single fsync.
 export const upsertChannels = db.transaction((networkId: number, rows: ChannelInput[]) => {
   for (const r of rows) {
     if (!r || !r.channel) continue;
@@ -74,9 +66,7 @@ export function countChannels(networkId: number): number {
   return (countStmt.get(networkId) as { n: number }).n;
 }
 
-// Sort whitelist — channel name and user count are the meaningful options.
-// Falling back to num_users DESC matches what IRC clients usually default to
-// (the popular channels first).
+// Whitelist: the column name is interpolated into the ORDER BY.
 const SORT_COLUMNS: Record<string, string> = { name: 'name', users: 'num_users' };
 
 export function searchChannels(
@@ -101,9 +91,7 @@ export function searchChannels(
   const off = Math.max(Number(offset) || 0, 0);
   const q = String(query || '').trim();
 
-  // Tiebreaker on name keeps pagination stable when many rows share the same
-  // user count (especially zeroes). Without it the same row could appear on
-  // page 1 and page 2 across requests.
+  // The name tiebreaker keeps pagination stable across rows with equal user counts.
   const orderBy = `${col} ${dir}, name ASC`;
 
   if (!q) {
@@ -172,8 +160,7 @@ export function getMeta(networkId: number): MetaShape {
   };
 }
 
-// Partial patch — anything not provided is preserved from the existing row.
-// Lets callers express "just bump total_count" without re-stating fetched_at.
+// Fields absent from the patch keep their stored value.
 export function setMeta(networkId: number, patch: Partial<MetaShape>): MetaShape {
   const current = getMeta(networkId);
   const next = { ...current, ...patch };

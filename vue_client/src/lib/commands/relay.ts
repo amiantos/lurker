@@ -1,19 +1,10 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Parser for the /relay command (#277) — mark, unmark, and list relay/bridge
-// bots on the active network. A marked bot's messages get re-attributed to the
-// speaker embedded in their envelope (`[Discord] <alice> hi` → alice).
-//
-// Pure and dependency-free so it unit-tests outside the Vue SFC, like the other
-// command parsers. The custom-pattern argument is the *raw remainder* of the
-// line — a template such as `<{nick}> {message}` whose spaces are significant —
-// so we peel tokens by hand instead of tokenizeArgs, which would split and
-// de-quote it.
-//
-// `-source <label>` (#1620) gives a bot a fixed source label, for an envelope
-// that names no platform. It's read ahead of the nick or straight after it,
-// never from inside the pattern, which stays literal.
+// Parser for /relay (#277). The pattern is the raw remainder of the line with
+// significant spaces, so tokens are peeled by hand instead of tokenizeArgs.
+// `-source <label>` (#1620) is read before the nick or straight after it,
+// never from inside the pattern.
 
 import { RELAY_SOURCE_MAX, compileRelayTemplate } from '../../../../shared/parseRelay.js';
 
@@ -29,16 +20,12 @@ const REMOVE = new Set(['remove', 'rm', 'del', 'delete', 'unmark']);
 const ADD_USAGE = 'usage: /relay add [-source <label>] <nick> [pattern]';
 const USAGE = `usage: /relay [list] · ${ADD_USAGE.slice(7)} · /relay remove <nick>`;
 
-// Split off the first whitespace-delimited token, returning [token, remainder].
-// The remainder keeps its internal spacing (only the gap after the token is
-// consumed) so a custom template survives intact.
+// The remainder keeps its internal spacing.
 function peel(s: string): [string, string] {
   const m = /^(\S+)\s*([\s\S]*)$/.exec(s.trimStart());
   return m ? [m[1], m[2]] : ['', ''];
 }
 
-// Drop one matching pair of surrounding quotes, if present — a convenience so
-// `/relay add bot "[{s}] <{n}> {m}"` works even though quoting isn't required.
 function unquote(s: string): string {
   if (
     s.length >= 2 &&
@@ -49,9 +36,8 @@ function unquote(s: string): string {
   return s;
 }
 
-// A leading `-source <label>` (or `--source`), the label one word or a quoted
-// run. Returns null when `s` doesn't open with the option, and an `error` when
-// the option is there without a label it can use.
+// null when `s` does not open with `-source` or `--source`; `error` when its
+// label is missing or unusable.
 type SourceOpt = { source: string; rest: string } | { error: string };
 
 function peelSource(s: string): SourceOpt | null {
@@ -59,12 +45,11 @@ function peelSource(s: string): SourceOpt | null {
   if (!/^--?source$/i.test(flag)) return null;
   const quoted = /^(["'])(.*?)\1\s*([\s\S]*)$/.exec(after);
   const [value, rest] = quoted ? [quoted[2].trim(), quoted[3]] : peel(after);
-  // Nothing after it, a quote that never closes, or the pattern's first word
-  // where a forgotten label should be.
+  // Empty, an unclosed quote, or the pattern's first word in place of a label.
   if (!value || /^["']/.test(value) || /\{(source|nick|message)\}/.test(value)) {
     return { error: `-source needs a label. ${ADD_USAGE}` };
   }
-  // Counted as the server's cap cuts it, in UTF-16 units.
+  // UTF-16 units, as the server's cap counts.
   if (value.length > RELAY_SOURCE_MAX) {
     return { error: `a -source label is ${RELAY_SOURCE_MAX} characters at most.` };
   }
@@ -84,8 +69,7 @@ export function parseRelayCommand(argLine: string): RelayCommand {
     const lead = peelSource(rest);
     if (lead && 'error' in lead) return { kind: 'error', message: lead.error };
     const [nick, afterNick] = peel(lead ? lead.rest : rest);
-    // A piece of the pattern where the nick was forgotten, or `--source=WEB`:
-    // neither is a bot to mark.
+    // A piece of the pattern in place of the nick, or `--source=WEB`.
     if (!nick || /\{(source|nick|message)\}/.test(nick) || /^--?source/i.test(nick)) {
       return { kind: 'error', message: ADD_USAGE };
     }
@@ -94,7 +78,7 @@ export function parseRelayCommand(argLine: string): RelayCommand {
     const pattern = tail ? tail.rest : afterNick;
     const source = (lead ?? tail)?.source ?? '';
     const template = unquote(pattern.trim());
-    // Say so now: a template the matcher refuses would save and never match.
+    // A template the matcher refuses would save and never match.
     if (template.trim() && !compileRelayTemplate(template.trim())) {
       return { kind: 'error', message: 'a pattern needs {nick} and {message}, each used once.' };
     }

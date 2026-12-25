@@ -1,13 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Zipline driver — self-hosted ShareX-style file host
-// (https://github.com/diced/zipline). Authenticates with the user's Zipline
-// token sent RAW in the `authorization` header (no "Bearer" prefix — Zipline's
-// userMiddleware passes the header value straight to its token decryptor).
-// The v4 upload route responds `{ files: [{ id, name, type, url, … }] }`;
-// v3 instances respond `{ files: ["https://…"] }` — both shapes are accepted
-// since the difference is one line and v3 servers are still common.
+// Zipline (https://github.com/diced/zipline), a self-hosted file host. The
+// token goes raw in the `authorization` header, with no "Bearer" prefix.
 
 import { USER_AGENT } from '../../utils/userAgent.js';
 import { postMultipart, isOk, jsonBody } from './multipart.js';
@@ -45,19 +40,9 @@ export const configSchema: ConfigField[] = [
   },
 ];
 
-/** Rewrite Zipline's `/u/<name>` view URL to the `/raw/<name>` byte URL (#589).
- *
- *  `/u/` serves an HTML viewer page wrapping the file, which is wrong wherever
- *  the link is treated as the file itself: Lurker's media viewer classifies by
- *  extension, so a `/u/notes.txt` link opens the text pane and renders Zipline's
- *  HTML at the reader. `/raw/` serves the bytes for every content type, so the
- *  rewrite is unconditional rather than text-only — images and video resolve
- *  identically either way.
- *
- *  Anchored to the first path segment: a blind replace would mangle a Zipline
- *  hosted under a `/u/` subdirectory, or any hostname containing `/u/`. A URL
- *  that doesn't have the expected shape (custom route, unparseable) is returned
- *  untouched — a working view link beats a broken raw one. */
+/** `/u/<name>` serves an HTML viewer page; `/raw/<name>` serves the bytes (#589).
+ *  Only a first path segment of `u` is rewritten; a `/u/` deeper in the path
+ *  is left alone, and any other URL is returned untouched. */
 export function toRawUrl(url: string): string {
   let parsed: URL;
   try {
@@ -66,7 +51,6 @@ export function toRawUrl(url: string): string {
     return url;
   }
   const segments = parsed.pathname.split('/');
-  // ['', 'u', 'name'] — leading empty from the root slash.
   if (segments[1] !== 'u') return url;
   segments[1] = 'raw';
   parsed.pathname = segments.join('/');
@@ -103,20 +87,17 @@ export async function upload(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const body = jsonBody(resp) as any;
   const first = body?.files?.[0];
-  // v4: files is an array of objects with `url`; v3: an array of URL strings.
+  // v4 returns `files` as objects with `url`, v3 as bare URL strings.
   const url = typeof first === 'string' ? first : first?.url;
   if (typeof url !== 'string' || !url) {
     throw Object.assign(new Error('zipline returned no url'), { code: 'PROVIDER_ERROR' });
   }
-  // v4 responses carry the file id — the delete handle. v3 responses are bare
-  // URL strings with no id, so a v3 upload is simply not deletable (no ref).
+  // v3 returns no file id, so a v3 upload cannot be deleted.
   const ref = typeof first === 'object' && typeof first?.id === 'string' ? first.id : undefined;
   return { url: toRawUrl(url), ...(ref ? { ref } : {}) };
 }
 
-/** Delete a file by the id upload() captured. Zipline v4's delete route accepts
- *  the file id (or name) in the path; a 404 means it's already gone, which is
- *  the outcome the caller wanted. */
+/** A 404 means the file is already gone and counts as success. */
 async function deleteFile(
   ref: string,
   config: { url?: string; token?: string } = {},

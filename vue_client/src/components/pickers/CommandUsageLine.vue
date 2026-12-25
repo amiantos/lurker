@@ -4,11 +4,7 @@
 -->
 
 <!--
-  The usage of the slash command being typed, with the argument under the caret
-  picked out (#1369). It sits in the footer of whichever composer popover is
-  up, so it stays in view from the first argument to the last, with or without
-  suggestions above it. What it says comes from usageHint in
-  lib/commands/completion.ts.
+  Usage of the slash command being typed, with the argument under the caret picked out (#1369).
 -->
 
 <template>
@@ -30,8 +26,7 @@ defineProps<{ hint: UsageHint }>();
 </script>
 
 <style scoped>
-/* Wraps rather than clips: on a phone the usage and the summary rarely share a
-   line, and both are worth reading. */
+/* Wraps rather than clips: on a phone the usage and the summary rarely share a line. */
 .usage-line {
   display: flex;
   flex-wrap: wrap;

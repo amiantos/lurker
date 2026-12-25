@@ -5,14 +5,8 @@ import { defineStore } from 'pinia';
 import { socketSend } from '../composables/useSocket.js';
 import { idFor } from './buffers.js';
 
-// Per-channel override. One flag is tracked here:
-//   notifyAlways — every message in the channel is a notification trigger for
-//                  push/toast (without lighting the channel up as a highlight).
-// The old display-only `muted` flag was folded into the ignore engine as a
-// NOUNREAD/NONOTIFY rule (issue #359) — see the ignores store's bufferMuteRule/
-// networkMuteRule and the notification-menu ladders. The server is the source of
-// truth: toggles send a WS message and the `channel-notify-changed` echo updates
-// state on all the user's tabs.
+// notifyAlways: every message in the channel triggers push/toast without marking it a highlight.
+// The server is the source of truth: a toggle changes state only on its `channel-notify-changed` echo.
 
 export interface ChannelNotifyFlags {
   notifyAlways: boolean;
@@ -25,16 +19,12 @@ export interface ChannelNotifyEntry {
 
 export const useChannelNotifyStore = defineStore('channelNotify', {
   state: () => ({
-    // { [networkId]: { [target]: { notifyAlways } } } — only channels with the
-    // flag set live here; absent entries default to off.
+    // Only channels with the flag set have an entry.
     byNetwork: {} as Record<number | string, Record<string, ChannelNotifyFlags>>,
   }),
   getters: {
     notifyAlways: (state) => (networkId: number | string, target: string) =>
       !!state.byNetwork[networkId]?.[target]?.notifyAlways,
-    // List of { networkId, target } for all channels that currently have
-    // always-notify enabled — used by the Settings panel's "always-notify
-    // channels" audit list.
     alwaysNotifyChannels: (state): ChannelNotifyEntry[] => {
       const out: ChannelNotifyEntry[] = [];
       for (const [networkId, byTarget] of Object.entries(state.byNetwork)) {
@@ -58,7 +48,6 @@ export const useChannelNotifyStore = defineStore('channelNotify', {
       if (flags.notifyAlways) {
         this.byNetwork[networkId][target] = { notifyAlways: true };
       } else {
-        // Flag off — drop the entry so it mirrors the server's row delete.
         delete this.byNetwork[networkId][target];
       }
     },
@@ -71,9 +60,8 @@ export const useChannelNotifyStore = defineStore('channelNotify', {
         bufferId: idFor(networkId, target),
       });
     },
-    // Lifecycle hooks (lib/bufferLifecycle.ts). A buffer the reader closes
-    // keeps its flag, as the server does (#1421), so dropBuffer is only for a
-    // buffer that is gone for good: one a merge absorbed.
+    // A closed buffer keeps its flag, as on the server (#1421); only a buffer
+    // absorbed by a merge is dropped.
     dropBuffer(networkId: number | string | null, target: string) {
       if (networkId == null) return;
       const map = this.byNetwork[networkId];

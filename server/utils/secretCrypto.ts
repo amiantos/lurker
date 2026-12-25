@@ -1,30 +1,12 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// At-rest encryption for the handful of IRC network secrets a cell stores
-// (server password, SASL account/password, connect-time commands). The hosted
-// service continuously replicates each cell's SQLite to R2 via Litestream, so a
-// leaked/misconfigured backup would otherwise expose every customer's network
-// passwords in cleartext. We wrap those columns with AES-256-GCM under a key
-// held in the cell's environment (LURKER_SECRET_KEY), NOT in the DB — so the
-// replicated SQLite file holds only ciphertext.
+// At-rest AES-256-GCM for stored IRC network secrets, keyed by LURKER_SECRET_KEY. Hosted
+// cells replicate their SQLite to R2, so the file must hold them only as ciphertext. With no key
+// (self-host) values stay plaintext. This protects backups and dumps, not a live cell.
 //
-//   key present  → encrypt on write, decrypt on read (hosted cells).
-//   key absent   → plaintext, exactly as before (every self-host install).
-//
-// Honest scope: this defends backups / disk snapshots / DB dumps. It does NOT
-// defend a live RCE on the running cell — the app must decrypt to use a secret.
-// Never claim "we can't read it"; only account passwords are one-way (scrypt).
-//
-// Stored form is a self-describing envelope string, so no schema column or
-// migration is needed and key rotation stays additive:
-//
-//   lk1.<keyid>.<base64url(iv | tag | ciphertext)>
-//
-// where keyid = the first 8 hex of sha256(key), iv = 12 random bytes, and tag =
-// the 16-byte GCM auth tag. A value that doesn't start with `lk1.` is treated as
-// legacy plaintext and returned unchanged on read (lazy migration; the boot-time
-// backfill in db/networks.ts wraps such rows once a key is configured).
+// Stored form: lk1.<keyid>.<base64url(iv | tag | ciphertext)>, keyid = first 8 hex of
+// sha256(key). Any other value is legacy plaintext and is returned unchanged on read.
 
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'crypto';
 
@@ -33,13 +15,11 @@ const ALGORITHM = 'aes-256-gcm';
 const KEY_BYTES = 32;
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
-const KEYID_HEX_LEN = 8; // length of the keyid (sha256(key) prefix) in the envelope
+const KEYID_HEX_LEN = 8;
 const PRIMARY_KEY_ENV = 'LURKER_SECRET_KEY';
 
-// The full envelope shape: lk1.<8-hex-keyid>.<base64url>. Matching the whole
-// shape — not just the `lk1.` prefix — means a legitimate plaintext secret that
-// merely starts with "lk1." isn't misclassified as ciphertext (which would make
-// encryptSecret skip wrapping it and decryptSecret throw on read).
+// Matches the whole envelope, so a plaintext secret that starts with "lk1." is not taken
+// for ciphertext.
 const ENVELOPE_RE = new RegExp(
   `^${ENVELOPE_PREFIX}\\.[0-9a-f]{${KEYID_HEX_LEN}}\\.[A-Za-z0-9_-]+$`,
 );
@@ -54,10 +34,8 @@ interface Registry {
   byId: Map<string, KeyEntry>;
 }
 
-// Decode an operator-supplied key string into exactly 32 bytes. Accepts base64
-// / base64url (the usual `openssl rand -base64 32` output) or a 64-char hex
-// string. Throws on anything that isn't 32 bytes so a misconfigured key fails
-// loud at boot rather than silently downgrading a hosted cell to plaintext.
+// Accepts base64, base64url or 64-char hex. Throws unless it is 32 bytes, so a bad key
+// fails at boot instead of downgrading a hosted cell to plaintext.
 function decodeKey(raw: string): Buffer {
   const trimmed = raw.trim();
   const buf = /^[0-9a-fA-F]{64}$/.test(trimmed)
@@ -76,12 +54,8 @@ function fingerprint(key: Buffer): string {
   return createHash('sha256').update(key).digest('hex').slice(0, KEYID_HEX_LEN);
 }
 
-// Built once, lazily, from the environment. `primary` is the key new writes are
-// encrypted under, and `byId` indexes keys by keyid for decryption. Today only
-// the single LURKER_SECRET_KEY is loaded, so changing it makes existing
-// ciphertext undecryptable; the envelope carries a keyid purely so multi-key
-// rotation (load retired keys into byId here, re-wrap on next write) can be ADDED
-// later without a format change. null when no key is configured.
+// null when no key is configured. Only LURKER_SECRET_KEY is loaded, so changing it makes
+// existing ciphertext undecryptable; the keyid leaves room for multi-key rotation.
 let registry: Registry | null = null;
 let registryBuilt = false;
 
@@ -101,26 +75,21 @@ function getRegistry(): Registry | null {
   return registry;
 }
 
-/** Reset the cached key registry. Test-only: lets a suite flip LURKER_SECRET_KEY. */
+/** Test-only: lets a suite change LURKER_SECRET_KEY. */
 export function resetKeyRegistryForTests(): void {
   registry = null;
   registryBuilt = false;
 }
 
-/** True when a network-secret encryption key is configured (hosted cells). */
 export function hasSecretKey(): boolean {
   return getRegistry() !== null;
 }
 
-/** True if `value` is one of our encrypted envelopes (vs legacy plaintext). */
 export function isEncrypted(value: string | null | undefined): boolean {
   return typeof value === 'string' && ENVELOPE_RE.test(value);
 }
 
-// Encrypt a single secret for storage. null / empty-string pass through
-// untouched (an empty value is "no secret", nothing to wrap). With no key
-// configured the value is returned as-is, so self-host stays plaintext. An
-// already-encrypted value is returned unchanged (never double-wrap).
+// null, empty and already-encrypted values pass through, as does everything when no key is set.
 export function encryptSecret(plain: string | null): string | null {
   if (plain == null || plain === '') return plain;
   if (isEncrypted(plain)) return plain;
@@ -134,11 +103,8 @@ export function encryptSecret(plain: string | null): string | null {
   return `${ENVELOPE_PREFIX}.${reg.primary.keyid}.${payload}`;
 }
 
-// Decrypt a stored secret back to plaintext. null and legacy plaintext (no
-// envelope prefix) pass through unchanged. Throws on a malformed envelope, an
-// unknown key id, or a failed auth tag (tampering / wrong key): a hosted cell
-// that can't decrypt its own secrets is misconfigured and must fail loud rather
-// than hand ciphertext to an IRC server or render it in the UI.
+// null and legacy plaintext pass through. Throws on a malformed envelope, unknown keyid or
+// failed auth tag, so ciphertext never reaches an IRC server or the UI.
 export function decryptSecret(stored: string | null): string | null {
   if (stored == null || !isEncrypted(stored)) return stored;
   const parts = stored.split('.');

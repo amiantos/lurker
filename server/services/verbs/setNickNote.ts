@@ -6,7 +6,6 @@ import ircManager from '../irc/ircManager.js';
 import { fanOutToUser } from '../ws/wsHub.js';
 import { capText } from '../../utils/capText.js';
 
-/** Authenticated caller context passed to every verb handler. */
 interface VerbContext {
   userId: number;
   scope: string;
@@ -46,9 +45,6 @@ registerVerb({
       note: saved ? saved.note : '',
       updatedAt: saved ? saved.updatedAt : null,
     };
-    // Fan out to every open WS tab of this user — both transports converge on
-    // the same `nick-note-updated` event so the UI reacts identically whether
-    // the change came from the browser or an agent.
     fanOutToUser(ctx.userId, { kind: 'nick-note-updated', ...result });
     return result;
   },

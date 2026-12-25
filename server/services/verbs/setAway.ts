@@ -36,9 +36,7 @@ registerVerb({
   handler(ctx: VerbContext, input: Record<string, unknown>) {
     // callVerb has already refused a networkId the user doesn't own.
     const scope = input.networkId == null ? 'all' : Number(input.networkId);
-    // A multi-line message is refused rather than flattened: the AWAY it becomes
-    // goes to the network with any newline sent as a space
-    // (IrcConnection.sendAwayState), which isn't what was asked.
+    // Refused rather than flattened: sendAwayState would send newlines as spaces.
     const parsed = singleLine(input.message, { malformed: 'message-must-be-single-line' });
     if ('error' in parsed) return { ok: false, error: parsed.error };
     const message = parsed.value ?? '';

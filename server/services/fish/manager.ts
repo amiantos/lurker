@@ -2,12 +2,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // FiSH (#1607): which names have a key, and what that does to a line going
-// out or coming in. The format is codec.ts, the exchange dh1080.ts, the rows
-// db/fishKeys.ts; ircManager and ircConnection call in here and nothing here
-// touches a socket.
-//
-// A key is for a NAME on a network: a channel, or a nick. A DM's key is its
-// peer's nick, whichever of the two is speaking.
+// out or coming in. A key belongs to a name on a network: a channel, or a
+// DM peer's nick.
 
 import {
   deleteFishKey,
@@ -30,43 +26,38 @@ import {
 import { isEncrypted } from '../../utils/secretCrypto.js';
 import { dh1080Secret, formatDh1080, generateDh1080, parseDh1080 } from './dh1080.js';
 
-/** Typed ahead of a line to send it in the clear in a keyed buffer (Quassel's
+/** Prefix that sends a line in the clear in a keyed buffer (Quassel's
  *  convention). The prefix itself is not sent. */
 export const PLAIN_PREFIX = '+p ';
 
-// A line worth parsing in relayLine: almost none is.
+// Cheap pre-filter for relayLine.
 const RELAY_HINT = /(?:\+OK |mcps |DH1080_)/;
 // [@tags ][:nick!user@host ]COMMAND params :trailing
 const RELAY_LINE =
   /^((?:@\S+ )?(?::([^\s!@]+)\S* )?)(PRIVMSG|NOTICE|TOPIC|332) (\S+(?: [^\s:]\S*)*) :?([\s\S]*)$/;
 
-/** How long our half of an exchange waits for theirs. */
 const KEYX_WAIT_MS = 5 * 60_000;
 
 export type FishIncoming =
-  // Not FiSH's, or FiSH's with no key to read it by: stored as it came.
-  // `keyed`: there is a key for this name, so a line in the clear is notable.
+  // Not FiSH, or FiSH with no key to read it. `keyed`: the name has a key,
+  // so a line in the clear is notable.
   | { kind: 'plain'; keyed: boolean }
   | { kind: 'decrypted'; text: string }
-  // A key, and a line that is FiSH's but not well-formed (cut by the network).
+  // A key, and a FiSH line that does not decrypt (cut by the network).
   | { kind: 'failed' };
 
 export type FishKeyxOutcome =
-  // Nothing of ours to do with it (not a DH1080 line).
+  // Not a DH1080 line.
   | { kind: 'none' }
-  // Theirs was no good; nothing stored.
   | { kind: 'refused'; reason: string }
-  // A key now stands. `reply`: the FINISH to send back, when theirs was an INIT.
+  // `reply`: the FINISH to send back, when theirs was an INIT.
   | { kind: 'keyed'; mode: FishMode; modeOpen: boolean; reply?: string; replaced?: boolean };
 
 class FishManager {
-  // The names with a key, folded, per `${userId}:${networkId}`: the question
-  // asked of every incoming line.
-  // Stamped with the casemapping the folds were made under: it can change
-  // under a live connection (a 005), and the rows are filed again when it
-  // does (db/refoldBuffers).
+  // Folded names with a key, per `${userId}:${networkId}`. Stamped with the
+  // casemapping they were folded under, which a 005 can change mid-connection.
   private keyed = new Map<string, { mapping: string | null; names: Set<string> }>();
-  // Our half of an exchange we began, per `${userId}:${networkId}:${nick}`.
+  // Exchanges begun here, per `${userId}:${networkId}:${nick}`.
   private pending = new Map<string, { secret: bigint; at: number }>();
 
   private names(userId: number, networkId: number): Set<string> {
@@ -83,14 +74,12 @@ class FishManager {
     return entry.names;
   }
 
-  // The set of names with a key changed on this network.
   private forget(userId: number, networkId: number): void {
     this.keyed.delete(`${userId}:${networkId}`);
     for (const fn of this.listeners) fn(userId, networkId);
   }
 
   private listeners: Array<(userId: number, networkId: number) => void> = [];
-  /** Called when a network's keyed names may have changed. */
   onTargetsChanged(fn: (userId: number, networkId: number) => void): void {
     this.listeners.push(fn);
   }
@@ -101,9 +90,8 @@ class FishManager {
 
   getKey(userId: number, networkId: number, target: string): FishKey | null {
     if (!this.hasKey(userId, networkId, target)) return null;
-    // A row that can't be unsealed (the instance's secret key was changed) is
-    // no key. This is asked inside irc-framework's listeners, where a throw
-    // ends the process.
+    // A row that can't be unsealed (the instance's secret key changed) is no
+    // key. Called inside irc-framework's listeners, where a throw ends the process.
     try {
       return getFishKey(userId, networkId, target);
     } catch (err) {
@@ -112,7 +100,7 @@ class FishManager {
     }
   }
 
-  /** The names with a key on this network, as given. */
+  /** Unfolded, as the user gave them. */
   targets(userId: number, networkId: number): string[] {
     return listFishTargets(userId, networkId);
   }
@@ -127,7 +115,7 @@ class FishManager {
     const parsed = parseFishKey(input);
     if (!parsed.ok) return parsed;
     // The at-rest wrapper passes through anything that already looks sealed,
-    // and would then fail to unseal it on every read.
+    // then fails to unseal it on every read.
     if (isEncrypted(parsed.key)) return { ok: false, reason: 'that key can’t be stored' };
     setFishKey(userId, networkId, target, parsed.key, parsed.mode);
     this.forget(userId, networkId);
@@ -140,8 +128,8 @@ class FishManager {
     return had;
   }
 
-  /** The conversation `from` is `to` now (a DM's peer changed nick, a channel
-   *  was renamed, two buffers were merged). True when a key moved. */
+  /** For a peer nick change, channel rename or buffer merge. True when a key
+   *  moved. */
   rename(userId: number, networkId: number, from: string, to: string): boolean {
     if (!this.hasKey(userId, networkId, from)) return false;
     const moved = moveFishKey(userId, networkId, from, to);
@@ -150,10 +138,9 @@ class FishManager {
   }
 
   /**
-   * A line the user is sending to `target`. `key`: what to send `text` under,
-   * or null when it goes as it is: no key for the name, the `+p ` escape
-   * (taken off `text` here, and only where there is a key to escape), or a
-   * line that is FiSH's already, as from a bouncer client doing its own.
+   * `key` is null when `text` goes as it is: no key for the name, the `+p `
+   * escape (stripped here, only where there is a key), or a line already
+   * FiSH-encrypted by a bouncer client.
    */
   outgoing(
     userId: number,
@@ -162,14 +149,14 @@ class FishManager {
     text: string,
   ): { key: FishKey | null; text: string; unreadable?: true } {
     const key = this.getKey(userId, networkId, target);
-    // A key that is there and can't be unsealed: the caller sends nothing,
-    // rather than in the clear to a name the user set a key for.
+    // A key that can't be unsealed: the caller sends nothing rather than in
+    // the clear to a name the user set a key for.
     if (!key)
       return this.hasKey(userId, networkId, target)
         ? { key, text, unreadable: true }
         : { key, text };
-    // FiSH's already, if it reads as FiSH under this key. The prefix alone
-    // says nothing: `+OK here it is` is someone's sentence, and is encrypted.
+    // Already FiSH only if it decrypts under this key: `+OK here it is` can
+    // be plain text, and is encrypted.
     const body = fishBody(text);
     if (body !== null && decryptFish(key.key, body) !== null) return { key: null, text };
     if (text.startsWith(PLAIN_PREFIX)) return { key: null, text: text.slice(PLAIN_PREFIX.length) };
@@ -177,11 +164,9 @@ class FishManager {
   }
 
   /**
-   * An upstream line as an attached IRC client is to see it (the bouncer
-   * relays the network's own lines, not our rows): a PRIVMSG, /me, NOTICE,
-   * TOPIC or 332 that reads under the name's key, with its text in place of
-   * the ciphertext. Null for a private DH1080 NOTICE, which is ours to answer
-   * and no client's to see. Anything else comes back as it was.
+   * An upstream line as an attached bouncer client should see it: decrypted
+   * when it reads under the name's key, otherwise unchanged. Null for a
+   * private DH1080 NOTICE, which is answered here and not relayed.
    */
   relayLine(
     userId: number,
@@ -209,17 +194,15 @@ class FishManager {
     return encryptFish(key.key, key.mode, text);
   }
 
-  /** The most text, in bytes, that fits a FiSH line of `budget` characters
-   *  under this key. */
+  /** Plaintext bytes that fit a FiSH line of `budget` characters. */
   maxPlainBytes(key: FishKey, budget: number): number {
     return maxFishPlainBytes(key.mode, budget);
   }
 
   /**
-   * A line that arrived under the name `keyTarget` (the channel, or a DM's
-   * peer). A key made by an exchange that named no mode takes the mode of the
-   * first line of THEIRS read with it (`fromPeer`: live, and not our own
-   * echo): ZNC and KVIrc say nothing and then speak CBC.
+   * A key from an exchange that named no mode takes the mode of the peer's
+   * first line (`fromPeer`: live, and not an echo of ours): ZNC and KVIrc
+   * name nothing and then speak CBC.
    */
   incoming(
     userId: number,
@@ -238,7 +221,7 @@ class FishManager {
     return { kind: 'decrypted', text: plain.text };
   }
 
-  /** `/keyx`: the NOTICE that begins an exchange with `nick`. */
+  /** `/keyx`: returns the NOTICE to send to `nick`. */
   beginKeyx(userId: number, networkId: number, nick: string, now = Date.now()): string {
     const pair = generateDh1080();
     this.sweep(now);
@@ -247,9 +230,9 @@ class FishManager {
   }
 
   /**
-   * A NOTICE from `nick` to us. An INIT is answered and the key stored, as
-   * every FiSH client does unasked; a FINISH completes an exchange we began
-   * (one we did not begin is not ours to accept: anyone could send it).
+   * An INIT is answered and its key stored unasked, as every FiSH client
+   * does. A FINISH is accepted only for an exchange begun here: anyone could
+   * send one.
    */
   handleKeyx(
     userId: number,
@@ -262,15 +245,15 @@ class FishManager {
     if (!msg) return { kind: 'none' };
     const pk = this.pendingKey(userId, networkId, nick);
     if (msg.kind === 'init') {
-      // Answered whether or not the nick has a key, as every FiSH client
-      // does: a peer that exchanges anew each session expects it. `replaced`
-      // is for the status line, the one sign that a key was swapped.
+      // Answered even when the nick has a key: a peer that exchanges anew
+      // each session expects it. `replaced` feeds the status line, the only
+      // sign a key was swapped.
       const replaced = this.hasKey(userId, networkId, nick);
       const pair = generateDh1080();
       const key = dh1080Secret(pair.secret, msg.publicKey);
       if (!key) return { kind: 'refused', reason: 'their key was not valid' };
-      // They named CBC or they named nothing. Nothing is ECB by the letter,
-      // and CBC in two clients that never say: left open for their first line.
+      // No mode named is ECB by the spec, but ZNC and KVIrc then speak CBC:
+      // left open for their first line.
       const mode: FishMode = msg.cbc ? 'cbc' : 'ecb';
       this.store(userId, networkId, nick, key, mode, !msg.cbc);
       this.pending.delete(pk);

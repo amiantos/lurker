@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // The admin-defined networks this instance recommends, plus whether users may
-// connect to anything else (#298). Fetched once per session; the picker merges
-// these with the bundled builtins.
+// connect to anything else (#298).
 
 import { defineStore } from 'pinia';
 import { api } from '../api.js';
@@ -16,9 +15,8 @@ function count(v: unknown): number | null {
 export const useNetworkPresetsStore = defineStore('networkPresets', {
   state: () => ({
     presets: [] as NetworkPreset[],
-    // Permissive until we hear otherwise, matching how UploadsPane treats
-    // allowUserDefined: an un-fetched or older server must not accidentally
-    // present itself as a locked-down instance and hide the whole picker.
+    // Permissive until fetched: an older server must not look locked down and
+    // hide the picker.
     allowUserDefined: true,
     loaded: false,
     loading: null as Promise<void> | null,
@@ -36,9 +34,7 @@ export const useNetworkPresetsStore = defineStore('networkPresets', {
           tls: !!p.tls,
           saslLikelyRequired: !!p.saslLikelyRequired,
           recommendedChannels: Array.isArray(p.channels) ? (p.channels as string[]) : [],
-          // Tags and counts are the admin's to give, and a card shows only
-          // what it was given. An older server sends none. Neither moves the
-          // row: instance presets stay pinned, in the admin's order.
+          // An older server sends no tags or counts.
           website: '',
           users: count(p.users),
           channels: count(p.channelCount),

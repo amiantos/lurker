@@ -2,19 +2,10 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // An irc-framework transport backed by the engine (server/engine.ts) instead of
-// a socket of its own. Same contract as irc-framework's src/transports/net.js
-// — `connect / writeLine / close / disposeSocket / setEncoding / isConnected`,
-// events `open / line / close / debug / extra` — so ircConnection.ts keeps a
-// real, live Client and none of its handlers know the socket is elsewhere.
-//
-// The one thing this does that a socket never would is RESTORE. When the engine
-// answers CONNECT with `attached`, the socket is already registered and this
-// Client is brand new, so the transport feeds it the engine's replay (the
-// recorded registration burst, our NICK, one JOIN per channel) and swallows the
-// registration commands the Client sends in response. The end-of-restore marker
-// is a PING the transport makes up: when the Client's PONG for it comes back
-// through writeLine(), everything before it has been processed. irc-framework's
-// read path is synchronous today; the marker means nothing here depends on that.
+// a socket. On `attached` it feeds the new Client the engine's replay and
+// swallows the registration commands sent back, up to a made-up PING marker.
+// The Client's PONG for the marker ends the restore, so nothing here depends on
+// irc-framework's read path being synchronous.
 
 import { EventEmitter } from 'node:events';
 import type { ConnectOptions } from 'irc-framework';
@@ -24,15 +15,14 @@ import type { FrameHandler } from './engineLink.js';
 import type { EngineToApp, Gap, SeqRange } from '../engine/protocol.js';
 
 export const ENGINE_CLOSE = {
-  // The app↔engine link dropped; the IRC socket is (probably) still held.
+  // The IRC socket is probably still held.
   LINK_LOST: 'ENGINE_LINK_LOST',
-  // The engine never became reachable (or never answered) within the window.
   UNREACHABLE: 'ENGINE_UNREACHABLE',
   // A newer app process claimed this connection.
   TAKEN_OVER: 'ENGINE_TAKEN_OVER',
-  // The engine refused this app outright (secret / protocol major).
+  // Bad secret or protocol major.
   REFUSED: 'ENGINE_REFUSED',
-  // This process let go on purpose (shutdown); the socket stays in the engine.
+  // Shutdown; the socket stays in the engine.
   DETACHED: 'ENGINE_DETACHED',
 } as const;
 
@@ -64,8 +54,8 @@ export interface EnginePhaseInfo {
   gap?: Gap;
   // On `live`: the backlog lines delivered since `attached` (#1069).
   backlog?: number;
-  // On `attached`: the engine's id for the IRC socket (protocol minor 6).
-  // Absent from an older engine.
+  // On `attached`: the engine's id for the IRC socket. Absent from an engine
+  // below protocol minor 6.
   socket?: string;
 }
 
@@ -75,8 +65,7 @@ export interface EngineHooks {
 }
 
 const RESTORE_MARK = '__lurker_restore__';
-// Outbound lines that belong to registration. While restoring they are answered
-// by the replay, never by the network.
+// Registration lines. While restoring, the replay answers them, not the network.
 const SWALLOW = /^(CAP|NICK|USER|PASS|AUTHENTICATE)(\s|$)/;
 
 /** Whether `line`, written during a restore, would be swallowed rather than
@@ -85,33 +74,26 @@ export function swallowedWhileRestoring(line: string): boolean {
   return SWALLOW.test(line);
 }
 const DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
-// After CONNECT goes out on a ready link, how long the engine has to say
-// dialing / attached / closed / error before the attempt is called off.
+// How long the engine has to answer a CONNECT sent on a ready link.
 const CONNECT_REPLY_TIMEOUT_MS = Number(process.env.LURKER_ENGINE_REPLY_TIMEOUT_MS) || 30_000;
 
-// Whether a line can have anything to do with a batch: the BATCH command or
-// a `batch` tag. Cheap, and wrong only towards yes; irc-framework's parser,
-// the one its Client reads the line with, says what the line is.
+// Cheap pre-filter, wrong only towards yes; ircLineParser decides.
 const BATCH_HINT = /batch/i;
-// The open batches an ack names lines for, and the ranges it names. Past
-// either the oldest batch is let go of — most likely one the server never
-// ended, as with the per-batch maps in ircConnection.ts — so a server cannot
-// grow an ack past the frame limit (protocol.ts MAX_FRAME_BYTES).
+// Caps on open batches and ack ranges, so a server cannot grow an ack past
+// MAX_FRAME_BYTES (protocol.ts). Past either, the oldest batch is dropped.
 const MAX_OPEN_BATCHES = 100;
 const MAX_KEEP_RANGES = 1024;
 
-// Add a seq to ranges built in delivery order.
+// Expects seqs in delivery order.
 function addSeq(ranges: SeqRange[], seq: number): void {
   const last = ranges.at(-1);
   if (last && last[1] === seq - 1) last[1] = seq;
   else ranges.push([seq, seq]);
 }
 
-// The replay is the OLD registration, verbatim — including its SASL exchange.
-// The fresh Client would answer a replayed `AUTHENTICATE +` from the network
-// row as it is NOW (and irc-framework dereferences a missing account without
-// checking), so the exchange is taken out: SASL already happened on this
-// socket, and nothing in the replay needs it to happen again.
+// The replay includes the old SASL exchange. A fresh Client would answer a
+// replayed `AUTHENTICATE +` from the current network row, and irc-framework
+// dereferences a missing account unchecked, so the exchange is removed.
 const SASL_NUMERICS = new Set(['900', '901', '902', '903', '904', '905', '906', '907', '908']);
 export function sanitizeReplay(lines: string[]): string[] {
   const out: string[] = [];
@@ -152,42 +134,33 @@ export class EngineTransport extends EventEmitter implements FrameHandler {
   private connected = false;
   private ended = false;
   private detachedByApp = false;
-  // A newer process owns the socket now; nothing we send may touch it.
+  // A newer process owns the socket; nothing sent from here may touch it.
   private lostToPeer = false;
   private closeSent = false;
   private readonly link: EngineLink;
   private readonly hooks: EngineHooks | undefined;
   private pending: EngineToApp[] = [];
   private swallowed: string[] = [];
-  // Lines delivered since `attached`, until `live` reports them. Null outside
-  // a catch-up.
+  // Lines delivered since `attached`; null outside a catch-up.
   private backlog: number | null = null;
   private replyTimer: ReturnType<typeof setTimeout> | null = null;
-  // Acks are coalesced per synchronous batch (one microtask), so a chunk of a
-  // hundred lines is one frame, not a hundred.
+  // Acks are coalesced per microtask: one frame per chunk of lines.
   private ackSeq = 0;
   private ackQueued = false;
-  // The batches the server has started and not ended, by reference: the seqs
-  // of each one's lines so far, its `BATCH +` first. irc-framework keeps a
-  // batch's lines to itself until the batch ends, so none of them is stored
-  // when its delivery returns; each ack names them as lines the engine is to
-  // keep, and a process that attaches before the batch ends is given it from
-  // the start (#1286). Rebuilt from those same lines on that attach.
+  // Open batches by reference: the seqs of each one's lines, `BATCH +` first.
+  // irc-framework holds a batch's lines until it ends, so none is stored yet;
+  // each ack names them for the engine to keep and redeliver on attach (#1286).
   private openBatches = new Map<string, SeqRange[]>();
   private batchesLetGo = false;
   private readonly keepLimits: { batches: number; ranges: number };
-  // The engine's id for the IRC socket, from `open` or `attached`; null from
-  // an engine that predates it (protocol minor 6). With deliveringSeq, what
-  // the catch-up mark (db/engineMarks.ts) is keyed by.
+  // The engine's id for the IRC socket; null from an engine below protocol
+  // minor 6. With deliveringSeq, the key of the catch-up mark (db/engineMarks.ts).
   socket: string | null = null;
-  // The seq of the line being delivered, for the handlers running inside that
-  // delivery (IrcConnection.publish reads it); null between lines, so
-  // anything that runs later — a timer, a deferred publish — sees no seq
-  // rather than the last one's.
+  // The seq of the line being delivered. Null between lines, so deferred work
+  // sees no seq rather than a stale one.
   deliveringSeq: number | null = null;
-  // Whether that line is one the engine kept and is delivering again (#1286):
-  // a line of a batch that was open when the last attach ended. Its raw
-  // listeners ran then; its handlers did not.
+  // The line is a kept one delivered again (#1286): its raw listeners ran on
+  // the last attach, its handlers did not.
   deliveringKept = false;
 
   constructor(readonly options: EngineConnectOptions) {
@@ -217,16 +190,9 @@ export class EngineTransport extends EventEmitter implements FrameHandler {
     this.link.register(this.id, this);
     const go = () => {
       const o = this.options;
-      // The authoritative skew check, made where the link is known to be ready
-      // and its protocol minor is therefore known. ircConnection refuses
-      // earlier and more quietly when it can, but on a cold start the first
-      // dial can outrun the engine's hello — and an engine that predates
-      // minor 2 would simply ignore the field, leaving the app to authenticate
-      // with a certificate that was never presented.
-      // ⚠ The authoritative proxy check, for the same reason as the certificate
-      // one below: on a cold start the first dial can outrun the engine's
-      // hello, and an engine below minor 5 ignores the field and dials direct.
-      // Refusing late is still refusing; connecting is not recoverable.
+      // Checked here, where the link is ready and its protocol minor known: on a
+      // cold start the first dial can outrun the engine's hello. An engine below
+      // minor 5 ignores the proxy and dials direct; below minor 2, the certificate.
       if (o.proxy && !this.link.supportsProxy()) {
         this.end(
           new Error(
@@ -270,8 +236,7 @@ export class EngineTransport extends EventEmitter implements FrameHandler {
       .then((r) => {
         if (this.ended) return;
         if (r === 'ready') {
-          // The link may have come and gone in between; register again so a
-          // restart of the link didn't drop us.
+          // The link may have restarted in between and dropped the registration.
           this.link.register(this.id, this);
           return go();
         }
@@ -313,9 +278,8 @@ export class EngineTransport extends EventEmitter implements FrameHandler {
     this.end(new EngineCloseError(code, message));
   }
 
-  // This transport is finished: no more frames in either direction, and
-  // irc-framework hears a close so it tears the Client's timers down. A fresh
-  // connect() builds a fresh transport.
+  // No more frames in either direction. The close makes irc-framework tear the
+  // Client's timers down.
   private end(err: Error | false): void {
     this.clearReplyTimer();
     this.ended = true;
@@ -325,8 +289,6 @@ export class EngineTransport extends EventEmitter implements FrameHandler {
     this.pending = [];
     this.emit('close', err);
   }
-
-  // --- FrameHandler ---------------------------------------------------------
 
   onLost(): void {
     if (this.ended || this.detachedByApp) return;
@@ -395,10 +357,9 @@ export class EngineTransport extends EventEmitter implements FrameHandler {
         this.end(frame.error ? new Error(frame.error) : false);
         return;
       case 'error':
-        // Before the socket is up, an error naming our id is the engine's
-        // answer to the CONNECT (a bad port, a non-IP bind address): the dial
-        // failed. irc-framework has no connect timeout of its own, so this is
-        // where the Client learns it. After that it is informational.
+        // Before the socket is up, an error is the engine's answer to the CONNECT:
+        // the dial failed. irc-framework has no connect timeout of its own.
+        // Afterwards it is informational.
         if (!this.connected) this.end(new Error(frame.message));
         else this.debugOut(`engine error: ${frame.message}`);
         return;
@@ -428,14 +389,13 @@ export class EngineTransport extends EventEmitter implements FrameHandler {
       remotePort: frame.remote.port,
     });
     try {
-      // irc-framework answers 'open' by sending CAP LS / NICK / USER — swallowed.
+      // irc-framework answers 'open' with CAP LS / NICK / USER, which are swallowed.
       this.emit('open');
       for (const line of sanitizeReplay(frame.replay)) this.emit('line', line);
       this.emit('line', `PING :${RESTORE_MARK}`);
     } catch (err) {
-      // A handler threw mid-replay. The Client is in no state to continue on
-      // this socket, and attaching again would throw again: end the socket so
-      // the next attempt is a fresh dial, and report why.
+      // A handler threw mid-replay and attaching again would throw again: end the
+      // socket so the next attempt is a fresh dial.
       this.link.requestClose(this.id);
       this.closeSent = true;
       this.end(new Error(`restore failed: ${(err as Error).message}`));
@@ -462,10 +422,9 @@ export class EngineTransport extends EventEmitter implements FrameHandler {
     }
     // The end of a batch ran the lines it held.
     if (ended !== null) this.openBatches.delete(ended);
-    // By the time emit() returns, irc-framework and every ircConnection handler
-    // have run — persistence included, better-sqlite3 being synchronous — so
-    // the ack can never get ahead of the row. The exception is a line of an
-    // open batch, which the ack names as kept. Coalesced: one frame per chunk.
+    // emit() runs every handler synchronously, persistence included, so the ack
+    // never gets ahead of the row. Lines of an open batch are the exception; the
+    // ack names them as kept.
     this.ackSeq = frame.seq;
     if (!this.ackQueued) {
       this.ackQueued = true;
@@ -483,14 +442,10 @@ export class EngineTransport extends EventEmitter implements FrameHandler {
     }
   }
 
-  // Follow the batches as irc-framework's dispatch does (commands/handler.js),
-  // which is what decides the lines it holds: a line tagged with an open
-  // batch is held under it, whatever the line is — the start or end of a
-  // batch inside it included, so a nested batch never opens. An untagged
-  // `BATCH +ref` opens one and an untagged `BATCH -ref` ends it; the reference
-  // it ends is returned, to be forgotten once the line has run.
+  // Mirrors irc-framework's dispatch (commands/handler.js): a line tagged with
+  // an open batch is held under it, nested BATCH lines included, so a nested
+  // batch never opens. Returns the reference an untagged `BATCH -ref` ends.
   private trackBatch(seq: number, line: string): string | null {
-    // Nothing to keep on an engine that keeps nothing.
     if (!BATCH_HINT.test(line) || !this.link.supportsAckKeep()) return null;
     let msg;
     try {
@@ -522,7 +477,6 @@ export class EngineTransport extends EventEmitter implements FrameHandler {
     const oldest = this.openBatches.keys().next().value;
     if (oldest === undefined) return;
     this.openBatches.delete(oldest);
-    // Once per attach: a server that does this does it all day.
     if (this.batchesLetGo) return;
     this.batchesLetGo = true;
     console.warn(
@@ -532,7 +486,6 @@ export class EngineTransport extends EventEmitter implements FrameHandler {
 
   // Every open batch's lines as ascending ranges, for the ack.
   private keptSeqs(): SeqRange[] {
-    // Nothing for an engine that keeps nothing (trackBatch follows none).
     if (!this.link.supportsAckKeep()) this.openBatches.clear();
     for (;;) {
       if (this.openBatches.size === 0) return [];
@@ -548,13 +501,9 @@ export class EngineTransport extends EventEmitter implements FrameHandler {
     }
   }
 
-  // --- irc-framework transport contract ---------------------------------------
-
-  // irc-framework passes a callback only from Connection.end(), to close the
-  // socket once the last line (a QUIT) is out. It is called SYNCHRONOUSLY here
-  // so the `close` frame follows the QUIT on the link immediately — ahead of
-  // anything the app does next, such as restartNetwork's fresh CONNECT for the
-  // same id, which must find the old socket closing rather than attach to it.
+  // irc-framework passes a callback only from Connection.end(), after the QUIT.
+  // It is called synchronously so the `close` frame follows the QUIT on the link,
+  // ahead of a fresh CONNECT for the same id, which must not attach to the old socket.
   writeLine(line: string, cb?: () => void): void {
     if (this.restoring) {
       if (line === `PONG ${RESTORE_MARK}` || line === `PONG :${RESTORE_MARK}`) {
@@ -573,26 +522,23 @@ export class EngineTransport extends EventEmitter implements FrameHandler {
     cb?.();
   }
 
-  // End the IRC socket. This is what QUIT ends in. A no-op after detach() (the
-  // socket is meant to outlive us) and after a takeover (it is someone else's).
-  // Otherwise the close is delivered now, or the moment the link is back — a
-  // Disconnect during an outage is still a Disconnect.
+  // A no-op after detach() (the socket outlives this process) and after a
+  // takeover (it is someone else's). During a link outage the close is sent
+  // when the link is back.
   close(): void {
     this.requested_disconnect = true;
     if (this.detachedByApp || this.lostToPeer || this.closeSent) return;
     this.closeSent = true;
     this.link.requestClose(this.id);
-    // End our side NOW rather than on the engine's `closed`: irc-framework must
-    // tear this Client's timers down before a successor claims the same id, or
-    // a zombie PING (or ping-timeout QUIT) from the old Client would land on the
-    // successor's socket. The engine's later `closed` for the old socket goes
-    // unrouted, by design.
+    // Ended here rather than on the engine's `closed`: the Client's timers must be
+    // torn down before a successor claims the same id, or a stale PING or
+    // ping-timeout QUIT lands on the successor's socket.
     if (!this.ended) this.end(false);
   }
 
-  // Leave the IRC socket alive in the engine for the next app process, and end
-  // only our side. Tagged, so ircConnection knows nothing about the network
-  // changed — no presence sweep, no "Disconnected" row.
+  // Leaves the IRC socket alive in the engine for the next app process. The
+  // DETACHED code tells ircConnection the network did not change: no presence
+  // sweep, no "Disconnected" row.
   detach(): void {
     if (this.detachedByApp || this.ended) return;
     this.detachedByApp = true;

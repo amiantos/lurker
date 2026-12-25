@@ -1,17 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// "Copy, and flash a tick for a moment so the user knows it worked."
-//
-// Scoped deliberately narrowly. The app copies to the clipboard in several places and
-// they are NOT all this: the invite link and the copy-message action are
-// fire-and-forget, and the API-token pane holds a persistent "copied" state and raises
-// a visible error when the clipboard is unavailable (it has to — that token is shown
-// exactly once). This is only the transient-confirmation shape: the uploads browser's
-// per-tile copy button, and the image viewer's.
-//
-// `key` exists so a LIST can share one instance: pass the row's id and only that row's
-// button ticks. Callers with a single button pass nothing and read `copied`.
+// Copy, then show a transient confirmation. `key` lets a list share one
+// instance: only the row whose key was copied shows it.
 
 import { getCurrentInstance, onBeforeUnmount, ref, computed } from 'vue';
 
@@ -28,10 +19,8 @@ export function useCopyFeedback(resetMs = RESET_MS) {
     try {
       await navigator.clipboard.writeText(text);
     } catch (_) {
-      // The Clipboard API can reject without a user-gesture context, and is absent
-      // outside secure contexts entirely (Lurker's LAN dev mode serves plain HTTP).
-      // Nothing to report: the user can still open the file and copy the address, and
-      // a failed convenience is not an error worth a banner.
+      // The Clipboard API can reject without a user gesture and is absent outside
+      // secure contexts (LAN dev mode serves plain HTTP).
       return false;
     }
     copiedKey.value = key;
@@ -43,20 +32,17 @@ export function useCopyFeedback(resetMs = RESET_MS) {
     return true;
   }
 
-  /** True iff THIS key is the one that was just copied. */
   function isCopied(key: CopyKey = 'default'): boolean {
     return copiedKey.value === key;
   }
 
-  /** Drop the confirmation early — for when the thing it referred to is gone. */
   function reset(): void {
     if (timer) clearTimeout(timer);
     timer = null;
     copiedKey.value = null;
   }
 
-  // Guarded: Vue warns when a lifecycle hook is registered with no active component
-  // instance, which is exactly the case in a unit test calling the composable directly.
+  // Vue warns on a lifecycle hook with no component instance (unit tests).
   if (getCurrentInstance()) {
     onBeforeUnmount(() => {
       if (timer) clearTimeout(timer);

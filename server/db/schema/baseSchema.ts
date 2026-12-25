@@ -1162,5 +1162,3 @@ export function migrate() {
     ) WITHOUT ROWID;
   `);
 }
-
-/** A row from `PRAGMA table_info(<table>)`. */

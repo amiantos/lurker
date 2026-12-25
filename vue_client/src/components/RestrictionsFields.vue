@@ -2,17 +2,9 @@
   Copyright (c) 2026 Brad Root
   SPDX-License-Identifier: MPL-2.0
 
-  The three controls that edit an account restriction set
-  (shared/accountRestrictions.ts), as a v-model. Used by the Users pane to edit
-  a member's limits and by the Invites pane to set what an invite's account is
-  born with, so the two never drift.
-
-  "Any network" is its own switch rather than an empty host box: an empty list
-  is a real value (no networks at all), and saving a set that has one must not
-  quietly turn it into "any". The host box appears only once that switch is
-  off. The server folds and de-duplicates the hosts, so the admin can type
-  freely. Renders as `display: contents`, so the labels flow
-  in whatever row the parent lays out.
+  v-model editor for an account restriction set, shared by the Users and
+  Invites panes. "Any network" is its own switch because an empty host list is
+  a real value (no networks at all), distinct from null (any).
 -->
 
 <template>
@@ -21,8 +13,6 @@
       <input :checked="any" type="checkbox" :disabled="disabled" @change="onAny" />
       <span>any network</span>
     </label>
-    <!-- Only once "any" is off: under it the box has nothing to say, and the
-         placeholder is the whole tip. -->
     <label v-if="!any">
       <span>networks</span>
       <input
@@ -43,8 +33,7 @@
       />
       <span>may upload</span>
     </label>
-    <!-- The server's own check, run as they type, so a port or a URL is
-         named before the save answers 400 with the same words. -->
+    <!-- The server's own check, so the message matches the save's 400. -->
     <p v-if="problem" class="warn">{{ problem }}</p>
   </div>
 </template>
@@ -61,9 +50,8 @@ const problem = computed(() =>
   props.modelValue.networks === null ? null : hostListProblem(props.modelValue.networks),
 );
 
-// The host box is text while it is being typed; the model holds the parsed
-// list. Re-seeded when the parent swaps the set (a different row opened), not
-// on every keystroke, or the caret would jump as the text was normalized.
+// The host text is re-seeded only when the parent swaps the set, not on each
+// keystroke, or the caret would jump as the text was normalized.
 const hosts = ref(props.modelValue.networks?.join(', ') ?? '');
 watch(
   () => props.modelValue.networks,

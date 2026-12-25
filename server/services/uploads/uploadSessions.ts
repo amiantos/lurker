@@ -1,28 +1,10 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Chunked, resumable uploads (#650). A single-request upload can never be
-// larger than the smallest request-body limit on the path (Cloudflare's 100 MB,
-// an nginx client_max_body_size), and one that drops at 90% starts again. A
-// session takes the file a chunk per request instead, each well under any
-// proxy's limit, and appends it to a file on disk:
-//
-//   create   declares the size, checked against the purpose's cap before a
-//            byte is sent
-//   chunk    appends bytes at an offset, which must be exactly where the file
-//            ends now; anything else is answered with the real offset
-//   status   tells a client that lost track where to carry on, or, once the
-//            session is done, what complete answered
-//   complete hands the assembled file to what a single request would have
-//            (the upload pipeline, the importer), or keeps it as a DCC file to
-//            send (#1086), and keeps the answer
-//
-// The file's size IS the offset, so a chunk cut off halfway leaves a prefix
-// of what was sent, and the client carries on from there. Complete can outlast
-// a proxy's patience (a 500 MB import takes minutes, Cloudflare waits 100 s),
-// so the session keeps its answer and a client that lost the response reads it
-// from status; asking complete again replays it. A session survives a restart;
-// one idle for a day is swept.
+// Chunked, resumable uploads (#650): the file arrives a chunk per request, each
+// under any proxy's body limit. The file's size is the offset, so a chunk cut off
+// halfway leaves a prefix and the client carries on from there. Complete can
+// outlast a proxy's timeout, so the session keeps its answer for status to read.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -69,30 +51,27 @@ import { formatBytes } from '../dcc/dcc.js';
 import { findUserById, restrictionsOf } from '../../db/users.js';
 import { UPLOADS_RESTRICTED } from '../../../shared/accountRestrictions.js';
 
-/** Where sessions keep their bytes. Owner-only, files 0600: an import is an
- *  archive with the source account's network passwords in it. */
+/** Owner-only, files 0600: an import archive holds the source account's
+ *  network passwords. */
 export const UPLOAD_SESSION_DIR = path.join(resolveDataDir(), 'tmp', 'upload-sessions');
 fs.mkdirSync(UPLOAD_SESSION_DIR, { recursive: true, mode: 0o700 });
 try {
   // mkdir leaves an existing directory's mode alone.
   fs.chmodSync(UPLOAD_SESSION_DIR, 0o700);
 } catch {
-  // A filesystem without POSIX modes; nothing to tighten.
+  // A filesystem without POSIX modes.
 }
 
-/** A session with no activity for this long is abandoned. */
 export const UPLOAD_SESSION_IDLE_MS = 24 * 60 * 60 * 1000;
 
-// Sessions with a request working on their file: a chunk being written, or the
-// file being handed on. A second request for one of them is refused, because
-// two writers appending at once would interleave their bytes.
+// Sessions with a request writing or handing on their file. Two writers
+// appending at once would interleave their bytes.
 const busy = new Set<string>();
 
 export function uploadSessionPath(id: string): string {
   return path.join(UPLOAD_SESSION_DIR, id);
 }
 
-/** Bytes the session holds so far: its file's size. */
 export function uploadSessionOffset(id: string): number {
   try {
     return fs.statSync(uploadSessionPath(id)).size;
@@ -112,15 +91,13 @@ export interface UploadSessionStatus {
   result?: UploadSessionResult;
 }
 
-/** What a session left processing with nothing working on it answers: the
- *  process that was (stopped, or couldn't record its answer) is gone. */
+/** The answer for a session left 'processing' with no request working on it. */
 const STRANDED: UploadSessionResult = {
   status: 500,
   body: { error: 'the server stopped while handling this file; send it again' },
 };
 
-/** Where a session stands. 'processing' only while a request here is working
- *  on it; otherwise it is over, and STRANDED is its answer. */
+/** 'processing' holds only while a request here is working on the session. */
 function standing(row: UploadSessionRow): {
   state: UploadSessionState;
   result?: UploadSessionResult;
@@ -146,7 +123,6 @@ function statusOf(row: UploadSessionRow): UploadSessionStatus {
   };
 }
 
-/** The caller's session, or a 404. */
 export function requireUploadSession(userId: number, id: string): UploadSessionRow {
   const row = getUploadSession(userId, id);
   if (!row) throw new UploadRequestError(404, 'no such upload session');
@@ -157,7 +133,6 @@ export function uploadSessionStatus(userId: number, id: string): UploadSessionSt
   return statusOf(requireUploadSession(userId, id));
 }
 
-/** Refuse a request for a session another request is working on. */
 function assertIdle(id: string): void {
   if (busy.has(id)) {
     throw new UploadRequestError(409, 'this upload session is busy with another request', {
@@ -167,16 +142,15 @@ function assertIdle(id: string): void {
   }
 }
 
-/** The largest file `purpose` takes for this user. An upload's cap is its
- *  uploader's (the override if one is named), without any proxy ceiling. */
+/** An upload's cap is its uploader's (the override if one is named), without
+ *  any proxy ceiling. */
 function capFor(
   purpose: UploadPurpose,
   user: { id: number; isAdmin: boolean },
   uploaderId: number | null,
 ): number {
   if (purpose === 'import') return MAX_IMPORT_BYTES;
-  // A file to send over DCC isn't an upload: no uploader, and not the upload
-  // cap. It is a DCC file, under DCC's own cap (0 is none).
+  // DCC's own cap applies, not the upload cap; 0 is none.
   if (purpose === 'dcc-send') return dccMaxFileBytes() || Number.MAX_SAFE_INTEGER;
   try {
     const { policy } = resolveUploader({
@@ -186,16 +160,14 @@ function capFor(
     });
     return chunkedCapBytesFor(policy, effectiveSettings(user.id));
   } catch (err) {
-    // As processUpload answers them, so a session fails the way a single
-    // request would, only before the bytes rather than after.
+    // The statuses processUpload answers with.
     if (err instanceof UploaderNotConfiguredError) throw new UploadRequestError(503, err.message);
     if (err instanceof UploaderUnavailableError) throw new UploadRequestError(400, err.message);
     throw err;
   }
 }
 
-/** Refuse a DCC file that would take the account past its limit (#1125):
- *  what it keeps or will still write, uploads under way included, plus this. */
+/** The per-user DCC storage limit (#1125). Uploads under way count as used. */
 function assertDccFits(userId: number, size: number): void {
   const limit = getDccStorageLimit(userId);
   if (limit === null) return;
@@ -209,7 +181,7 @@ function assertDccFits(userId: number, size: number): void {
   }
 }
 
-/** Whether two paths are on one filesystem. Unknown counts as not. */
+/** Unknown counts as a different disk. */
 function sameDisk(a: string, b: string): boolean {
   try {
     return fs.statSync(a).dev === fs.statSync(b).dev;
@@ -218,19 +190,16 @@ function sameDisk(a: string, b: string): boolean {
   }
 }
 
-/** Bytes the open sessions will still write, every account's. Free disk is
- *  checked against these too, or ten sessions that each fit alone would
- *  together fill it. */
+/** Counts every account's sessions. Free disk is checked against these too, or
+ *  sessions that each fit alone could together fill it. */
 function bytesStillToCome(): number {
   let total = 0;
   for (const s of openUploadSessions()) total += Math.max(0, s.size - uploadSessionOffset(s.id));
   return total;
 }
 
-// The purposes that put a file on the instance's uploaders, which is what an
-// account restriction withholds. An import stays on this disk and a DCC send
-// goes peer-to-peer, so neither is the CDN and neither is gated here. An early
-// refusal, so no chunk is accepted for a file processUpload would then refuse.
+// Restrictions withhold only the instance's uploaders: an import stays on this
+// disk and a DCC send goes peer-to-peer.
 function refuseIfUploadsRestricted(userId: number, purpose: unknown): void {
   if (purpose !== 'upload' && purpose !== 'avatar') return;
   if (!restrictionsOf(findUserById(userId)).uploads) {
@@ -270,8 +239,7 @@ export function createUploadSession(
   if (typeof body.filename !== 'string') {
     throw new UploadRequestError(400, 'filename must be a string');
   }
-  // No control characters: the name goes into a provider's multipart header
-  // and the uploads list (processUpload strips them too).
+  // The name goes into a provider's multipart header and the uploads list.
   const filename = body.filename.replace(/\p{Cc}/gu, '').slice(0, 255) || 'upload';
   const mime =
     typeof body.mime === 'string' && body.mime && body.mime.length <= 255 ? body.mime : null;
@@ -293,22 +261,17 @@ export function createUploadSession(
       purpose === 'import' ? { code: 'archive_too_large' } : {},
     );
   }
-  // The admin's per-user DCC limit (#1125), as accepting a received file
-  // checks it: what the account keeps or will still write, sessions like this
-  // one included, plus this file.
   if (purpose === 'dcc-send') {
     assertDccFits(user.id, size);
-    // It moves from the session dir to the DCC folder. On another disk, that
-    // one needs room for it and for the other uploads on their way there; on
-    // the same disk, the session-dir check below already holds the bytes.
+    // The file moves to the DCC folder. On another disk that one needs room
+    // too; on the same disk the session-dir check below covers it.
     if (!sameDisk(dccRoot()!, UPLOAD_SESSION_DIR)) {
       if (!hasFreeSpaceFor(dccRoot()!, size + pendingDccUploadBytes())) {
         throw new UploadRequestError(507, 'not enough free disk space on the server for this file');
       }
     }
   }
-  // The importer refuses an account with data in it. Said now, not after the
-  // archive has crossed the network.
+  // The importer refuses an account with data; refused before the archive is sent.
   if (purpose === 'import' && !accountIsEmpty(user.id)) {
     throw new UploadRequestError(
       409,
@@ -333,11 +296,8 @@ export function createUploadSession(
   };
 }
 
-/**
- * Append one chunk, read from `body`, at `offsetHeader`. Answers the offset
- * after it. A chunk cut off partway keeps what arrived, which is a prefix of
- * what was sent; the client asks for the offset and carries on.
- */
+/** Answers the offset after the chunk. A chunk cut off partway keeps the prefix
+ *  that arrived. */
 export async function appendUploadChunk(
   userId: number,
   id: string,
@@ -353,8 +313,7 @@ export async function appendUploadChunk(
       offset: row.size,
     });
   }
-  // An upload to send that went idle stopped holding its space (#1086); to
-  // carry on, it must fit again.
+  // An idle DCC upload stops holding its space (#1086), so it must fit again.
   if (row.purpose === 'dcc-send' && dccUploadIsStale(row.updated_at)) {
     assertDccFits(userId, row.size);
   }
@@ -373,8 +332,7 @@ export async function appendUploadChunk(
       offset,
     });
   }
-  // The space was there when the session opened; other writers may have taken
-  // it since.
+  // Other writers may have taken the space since the session opened.
   if (!hasFreeSpaceFor(UPLOAD_SESSION_DIR, allowed)) {
     throw new UploadRequestError(507, 'not enough free disk space on the server for this file', {
       offset,
@@ -389,8 +347,8 @@ export async function appendUploadChunk(
     const out = fs.createWriteStream(uploadSessionPath(id), { flags: 'a', mode: 0o600 });
     const closed = new Promise<void>((resolve) => out.once('close', () => resolve()));
     out.on('error', (err: NodeJS.ErrnoException) => {
-      // The pipeline hands the client's own failure (a reset, a hang-up) on
-      // to the file too; only the file's syscalls failing are ours.
+      // The pipeline passes a client failure on to the file stream too; only
+      // the file's own syscalls count as write errors.
       if (err.syscall === 'open' || err.syscall === 'write' || err.syscall === 'close') {
         writeError = err;
       }
@@ -410,12 +368,12 @@ export async function appendUploadChunk(
     try {
       await pipeline(body, limit, out);
     } catch {
-      // Over the limit (a body without a Content-Length is the only way past
-      // the check above), our own disk failing, or the client going away.
+      // Over the limit (only possible without a Content-Length), a disk failure,
+      // or the client going away.
       cutOff = !over;
     }
-    // ⚠ Not free until the file is closed: a write still in flight would land
-    // after the next chunk read the offset, and splice into it.
+    // Busy until the file is closed: a write still in flight would land after
+    // the next chunk read the offset.
     await closed;
     if (over) fs.truncateSync(uploadSessionPath(id), offset);
   } finally {
@@ -449,13 +407,8 @@ export async function appendUploadChunk(
   return { offset: now };
 }
 
-/**
- * Hand a whole session's file to `use` and keep what it answers, which is
- * also this call's answer. A session already done answers the same again, so
- * a client that lost the response can ask twice. The file is removed once
- * used; the row stays, done, until the sweep. A session short of its size is
- * refused with the offset, and stays open.
- */
+/** Hands the file to `use` and keeps its answer; a done session answers the
+ *  same again. The file is removed once used; the row stays until the sweep. */
 export async function finishUploadSession(
   userId: number,
   id: string,
@@ -477,8 +430,7 @@ export async function finishUploadSession(
       offset,
     });
   }
-  // A restriction that landed while the chunks were in flight is caught by
-  // processUpload when `use` hands it the assembled file; nothing to redo here.
+  // A restriction that landed mid-upload is caught by processUpload inside `use`.
   busy.add(id);
   let result: UploadSessionResult = {
     status: 500,
@@ -490,8 +442,7 @@ export async function finishUploadSession(
     return result;
   } finally {
     try {
-      // A throw from `use` keeps the 500 above, so a client asking later
-      // hears the same as the one whose request failed.
+      // A throw from `use` records the 500 above.
       markUploadSessionDone(id, result);
     } catch (err) {
       // Left 'processing' with nothing working on it, it reads as STRANDED.
@@ -504,16 +455,13 @@ export async function finishUploadSession(
   }
 }
 
-/** Remove the session and its file. */
 function endSession(id: string): void {
   deleteUploadSession(id);
   fs.promises.unlink(uploadSessionPath(id)).catch(() => {});
 }
 
-/** The caller gives up on a session. Not while a request is working on it:
- *  a complete whose answer never reached the client may still be handing the
- *  file on, and a chunk in flight ends with its connection anyway. The sweep
- *  takes what is left. */
+/** Refused while a request is working on the session: a complete may still be
+ *  handing the file on. The sweep takes what is left. */
 export function abortUploadSession(userId: number, id: string): void {
   const row = requireUploadSession(userId, id);
   if (standing(row).state === 'processing') {
@@ -526,12 +474,8 @@ export function abortUploadSession(userId: number, id: string): void {
   endSession(id);
 }
 
-/**
- * Remove sessions idle for a day (a done one counts from when it finished),
- * and files under the session dir that no session owns (a session whose
- * account was deleted, a crash between writing the file and the row) once
- * they are as old. Skips a session a request is working on.
- */
+/** A done session's idle time counts from when it finished. Also removes files
+ *  no session owns (a deleted account, a crash between file and row) once as old. */
 export async function sweepUploadSessions(now = Date.now()): Promise<number> {
   const cutoff = now - UPLOAD_SESSION_IDLE_MS;
   let removed = 0;
@@ -565,7 +509,6 @@ export async function sweepUploadSessions(now = Date.now()): Promise<number> {
 
 let sweepTimer: ReturnType<typeof setInterval> | null = null;
 
-/** Sweep now and every hour after. */
 export function startUploadSessionSweeper(): void {
   if (sweepTimer) return;
   const run = () =>

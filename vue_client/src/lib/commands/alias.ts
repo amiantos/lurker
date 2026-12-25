@@ -1,9 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The `/alias` command line (#276), irssi's grammar: bare lists, a name alone
-// lists the aliases that start with it, `-name` removes, a name and a body
-// defines or replaces. What an alias expands to is shared/aliases.ts.
+// `/alias` (#276), irssi's grammar: bare lists, a name alone lists by prefix,
+// `-name` removes, a name and a body defines or replaces.
 
 import { aliasKey, normalizeAliasName, type Alias } from '../../../../shared/aliases.js';
 import { formatColumns } from './output.js';
@@ -22,7 +21,7 @@ export function parseAliasArgs(argLine: string): AliasCommand {
   const body = space === -1 ? '' : line.slice(space).trim();
   if (first.startsWith('-')) {
     if (body) return { kind: 'error', error: 'removing an alias takes its name and nothing else' };
-    // By its key, not by the naming rules: a name that breaks one must still go.
+    // aliasKey, not normalizeAliasName: a name that breaks the rules must still be removable.
     const name = aliasKey(first.slice(1));
     return name ? { kind: 'remove', name } : { kind: 'error', error: 'an alias needs a name' };
   }
@@ -31,7 +30,6 @@ export function parseAliasArgs(argLine: string): AliasCommand {
   return name.ok ? { kind: 'set', name: name.name, body } : { kind: 'error', error: name.error };
 }
 
-/** The `/alias` listing: one aligned line per alias, under a count. */
 export function aliasListLines(aliases: readonly Alias[], prefix: string): string[] {
   const shown = aliases.filter((a) => a.name.startsWith(prefix));
   if (!shown.length) {

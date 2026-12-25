@@ -1,14 +1,6 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Web Push over the seam (#490 phase 3).
-//
-// This is the pre-existing behavior moved, not rewritten — the classify() rules
-// below are the exact status checks deliver() used to make inline, and their
-// reasoning is preserved with them. It's also the transport the other two are
-// measured against: it went first through the seam precisely to check the seam
-// could hold something real.
-
 import * as webpush from 'web-push';
 import type { PushSubscription } from '../../db/pushSubscriptions.js';
 import {
@@ -25,14 +17,9 @@ interface WebPushErrorish {
   body?: string;
 }
 
-// The body is identical for every one of a user's browsers, but send() is called
-// once per subscription — so serializing inside it would rebuild the same string
-// per device, where the pre-seam code hoisted one `const json` above the fan-out.
-//
-// deliver() composes `content` exactly once per push and hands that same object
-// to every subscription, so keying on its identity collapses the work back to
-// one serialization. A WeakMap because the entry should die with the push, not
-// accumulate one string per notification ever sent.
+// deliver() hands one `content` object to every subscription of a push, so
+// keying on its identity serializes the body once per push, not once per device.
+// A WeakMap, so the entry dies with the push.
 const bodyCache = new WeakMap<NotificationContent, string>();
 
 export function webpushBody(payload: PushPayload, content: NotificationContent): string {
@@ -44,16 +31,13 @@ export function webpushBody(payload: PushPayload, content: NotificationContent):
 }
 
 /**
- * The delivery policy every Web Push goes out with: a 48-hour lifetime, and `high`
- * urgency for a message, which is wanted now — at `normal` a push service may hold
- * it for a sleeping phone (Android's Doze, on FCM's Web Push endpoint), and a relay
- * reads urgency as APNs/FCM priority (#1045). A came-online can wait, and
- * shouldn't wake a dozing phone every time a favorite's connection flaps.
+ * `high` urgency for a message: at `normal` a push service may hold it for a
+ * dozing phone (Android's Doze, on FCM's Web Push endpoint), and a relay reads
+ * urgency as APNs/FCM priority (#1045). A came-online stays `normal`, so a
+ * flapping favorite does not wake a dozing phone.
  *
- * No `Topic`, though it would collapse a buffer's undelivered pushes into its
- * latest: Chrome's Web Push runs on FCM, which takes the topic as a collapse key
- * and keeps at most four per offline device, dropping the rest with no rule for
- * which — the reason fcmSender sends no collapse key either.
+ * No `Topic`: Chrome's Web Push runs on FCM, which takes the topic as a collapse
+ * key and keeps at most four per offline device, dropping the rest arbitrarily.
  */
 function webpushOptions(payload: PushPayload): webpush.RequestOptions {
   return { TTL: PUSH_TTL_SECONDS, urgency: payload.kind === 'friend_online' ? 'normal' : 'high' };
@@ -62,9 +46,7 @@ function webpushOptions(payload: PushPayload): webpush.RequestOptions {
 export const webpushSender: PushSender = {
   transport: 'webpush',
 
-  // VAPID keys are generated on demand and stored in app_meta, so Web Push is
-  // always configured — unlike the native transports, it needs nothing from the
-  // operator.
+  // VAPID keys are generated on demand, so Web Push is always configured.
   isConfigured: () => true,
   configHint: () => '',
 
@@ -74,8 +56,7 @@ export const webpushSender: PushSender = {
     content: NotificationContent,
   ): Promise<number> {
     if (sub.transport !== 'webpush') {
-      // Unreachable: pushService dispatches by sub.transport. Narrows the union
-      // so p256dh/auth are known present, and states the invariant out loud.
+      // Unreachable: pushService dispatches by sub.transport. Narrows the union.
       throw new Error(`webpushSender received a ${sub.transport} subscription`);
     }
     const res = await webpush.sendNotification(
@@ -88,14 +69,9 @@ export const webpushSender: PushSender = {
 
   classify(err: unknown): FailureClass {
     const status = (err as WebPushErrorish)?.statusCode;
-    // The push service says this endpoint is gone for good.
     if (status === 404 || status === 410) return 'permanent';
-    // Rate limits (429), server errors (5xx), and transport-level errors with no
-    // statusCode (DNS/connect blips, timeouts) are the network or the service
-    // having a bad moment — not a dead subscription. Otherwise a short outage
-    // during a burst of notifications could disable a healthy endpoint.
+    // No statusCode is a transport-level error (DNS, connect, timeout).
     if (status == null || status === 429 || status >= 500) return 'transient';
-    // A concrete 4xx (auth rejects, malformed requests, gone-but-not-404/410).
     return 'strike';
   },
 

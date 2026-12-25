@@ -45,7 +45,7 @@ registerVerb({
     const limit = Math.min(Math.max(Number(input.limit) || DEFAULT_LIMIT, 1), MAX_LIMIT);
     const conn = ircManager.getConnection(ctx.userId, networkId);
     if (!conn) return { ok: false, error: 'not-connected' };
-    // Fold-aware (#707): see get_topic.
+    // Case-folded lookup (#707).
     const ch = conn.channelState(channel.value);
     if (!ch) return { ok: false, error: 'not-in-channel' };
     const members = [...ch.members.values()].map((m) => ({
@@ -54,10 +54,7 @@ registerVerb({
       away: m.away,
     }));
     members.sort((a, b) => a.nick.localeCompare(b.nick));
-    // A 5k-nick channel is a real thing and this answer goes straight into a
-    // model's context, so the page is capped the way recent_messages caps its
-    // window. `count` stays the true total — truncating it too would make the
-    // cap invisible, which is the one thing a caller must be able to see.
+    // `count` stays the true total so the cap is visible to the caller.
     const page = members.slice(0, limit);
     return {
       ok: true,

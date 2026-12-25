@@ -1,21 +1,12 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The slash-command table (#533): what every command is called, where it files,
-// what it does, and the grammar of its arguments. One source for the completion
-// popover, the chip strip and the `/commands` cheatsheet.
-//
-// It describes commands; it does not run them. `handleCommand` in
-// MessageInput.vue is still the dispatcher, and is typed against `CommandVerb`
-// so a verb can't be in one and missing from the other. The same split the
-// mobile apps keep between `CommandRegistry` and `CommandParser`, and the
-// grammar here is theirs, widened: flags are a set rather than a position, and
-// a slot can name a fixed list or a live one (setting keys, theme names).
+// The slash-command table (#533), read by the completion popover, the chip strip
+// and `/commands`. `handleCommand` in MessageInput.vue runs them.
 
 import { CANONICAL_ORDER } from '../../../../shared/ignoreLevels.js';
 import { SHEEP_COLORS } from '../sheep/colors.js';
 
-/** How a command groups in `/commands` and under a bare `/`. */
 export const COMMAND_CATEGORIES = [
   'Messaging',
   'Channels',
@@ -27,16 +18,8 @@ export const COMMAND_CATEGORIES = [
 export type CommandCategory = (typeof COMMAND_CATEGORIES)[number];
 
 /**
- * What an argument slot expects, which is what completion reads.
- *
- * - `channel` `nick`: completed from the buffers and the member list.
- * - `keyword`: a literal word that picks one of a command's forms (`chat` in
- *   `/dcc chat <nick>`). Completed from the forms themselves.
- * - `choice`: one of a fixed list carried on the slot (`values`).
- * - `setting` `settingValue` `theme` `network` `avatarSet` `alias`: live lists
- *   the composer supplies.
- * - `text` `word` `newNick`: nothing to suggest. Free text to the end of the
- *   line, one opaque token, and a value only you can supply.
+ * `keyword` is a literal word that picks one of a command's forms, `choice` one
+ * of the slot's `values`. `text`, `word` and `newNick` complete nothing.
  */
 export type ArgKind =
   | 'channel'
@@ -59,7 +42,7 @@ export interface ArgSpec {
   readonly label: string;
   readonly kind: ArgKind;
   readonly optional?: boolean;
-  /** Swallows the rest of the line: a message body, a reason, a run of nicks. */
+  /** Swallows the rest of the line. */
   readonly rest?: boolean;
   /**
    * `choice`: the values offered. `keyword`: other spellings the parser takes
@@ -68,30 +51,26 @@ export interface ArgSpec {
   readonly values?: readonly string[];
 }
 
-/** An option that may appear anywhere after the verb: `-passive`, `-time <dur>`. */
 export interface FlagSpec {
   readonly name: string;
-  /** The label of the value it takes, when it takes one: `dur` in `-time <dur>`. */
+  /** The label of its value: `dur` in `-time <dur>`. */
   readonly takes?: string;
   readonly summary?: string;
   /** Other spellings the handler reads. Stepped over, never offered. */
   readonly also?: readonly string[];
 }
 
-/** One shape a command's arguments can take. Most commands have exactly one. */
 export interface FormSpec {
   readonly args: readonly ArgSpec[];
   readonly flags?: readonly FlagSpec[];
   /**
-   * Where the handler reads the options, when not anywhere: `lead` is ahead of
-   * the arguments (`/dcc send -secure bob`), `first` is one option, first
-   * (`/away -all brb`).
+   * Unset, options go anywhere. `lead` is ahead of the arguments
+   * (`/dcc send -secure bob`), `first` is one option, first (`/away -all brb`).
    */
   readonly flagsAt?: 'lead' | 'first';
   /**
-   * A form with a summary is a thing of its own: its own row when its keyword
-   * is completed, its own line in `/commands`. A form without one only teaches
-   * the grammar a second word order (`/invite #chan nick`).
+   * With one, the form gets its own completion row and `/commands` line.
+   * Without, it is only a second word order (`/invite #chan nick`).
    */
   readonly summary?: string;
   /** Extra `/commands` lines under this form: options, examples. */
@@ -106,7 +85,6 @@ export interface CommandSpec {
   readonly forms: readonly FormSpec[];
   /** Runs without a network, so the system buffer can issue it. */
   readonly networkAgnostic?: boolean;
-  /** Extra `/commands` lines under the command: options, examples. */
   readonly notes?: readonly string[];
   /** Overrides the computed usage line, for a family too wide to print. */
   readonly usage?: string;
@@ -116,8 +94,6 @@ export interface CommandSpec {
   readonly quoted?: boolean;
 }
 
-// ── Builders ────────────────────────────────────────────────────────────────
-
 type ArgOpts = Pick<ArgSpec, 'optional' | 'rest' | 'values'>;
 
 function arg(label: string, kind: ArgKind, opts: ArgOpts = {}): ArgSpec {
@@ -125,10 +101,8 @@ function arg(label: string, kind: ArgKind, opts: ArgOpts = {}): ArgSpec {
 }
 const opt = (label: string, kind: ArgKind, opts: ArgOpts = {}): ArgSpec =>
   arg(label, kind, { ...opts, optional: true });
-/** A literal word; `aliases` are spellings the parser also takes. */
 const kw = (label: string, ...aliases: string[]): ArgSpec =>
   arg(label, 'keyword', aliases.length ? { values: aliases } : {});
-/** One of a fixed list. The label is the list itself unless one is given. */
 const choice = (values: readonly string[], opts: ArgOpts & { label?: string } = {}): ArgSpec => {
   const { label, ...rest } = opts;
   return arg(label ?? values.join('|'), 'choice', { ...rest, values });
@@ -185,8 +159,6 @@ function cmd<const N extends readonly string[]>(
   };
 }
 
-// ── Shared pieces ───────────────────────────────────────────────────────────
-
 const text = (label: string): ArgSpec => arg(label, 'text', { rest: true });
 const optText = (label: string): ArgSpec => opt(label, 'text', { rest: true });
 const NICK = arg('nick', 'nick');
@@ -225,17 +197,14 @@ const NETWORK_FLAGS = [
   flag('-flood'),
   flag('-noflood'),
 ];
-// What only a new network takes: its first channel, and a client certificate.
 const NETWORK_ADD_FLAGS = [...NETWORK_FLAGS, flag('-channel', '#chan'), flag('-cert')];
 const NET = arg('name', 'network');
 const BOT = arg('bot', 'nick');
 const ID = arg('id', 'word');
 
-// ── The table ───────────────────────────────────────────────────────────────
 // Order within a category is the order `/commands` prints.
 
 export const COMMANDS = [
-  // Messaging
   cmd(['me'], 'Messaging', 'emote in the current buffer', { args: [text('text')] }),
   cmd(['say'], 'Messaging', 'say your text in the current buffer', { args: [text('text')] }),
   cmd(['format', 'f'], 'Messaging', 'say your text, with *markdown* and $b tokens formatted', {
@@ -326,7 +295,6 @@ export const COMMANDS = [
     networkAgnostic: true,
   }),
 
-  // Channels
   cmd(['join', 'j'], 'Channels', 'join a channel', { args: [CHAN, opt('key', 'word')] }),
   cmd(['part', 'leave', 'p'], 'Channels', 'leave channel (keeps buffer)', {
     args: [opt('#chan', 'channel'), REASON],
@@ -360,7 +328,6 @@ export const COMMANDS = [
     forms: [form([NICK, opt('#chan', 'channel')]), form([CHAN, NICK])],
   }),
 
-  // Moderation
   cmd(['kick'], 'Moderation', 'kick from current channel', { forms: inChannel(NICK, REASON) }),
   cmd(['kickban'], 'Moderation', 'kick and ban in one step', { forms: inChannel(NICK, REASON) }),
   cmd(['rename'], 'Moderation', 'rename the channel (where the network supports it)', {
@@ -437,7 +404,6 @@ export const COMMANDS = [
     { args: [arg('index|text', 'word')], networkAgnostic: true },
   ),
 
-  // Server
   cmd(['raw', 'quote'], 'Server', 'send a raw IRC line', { args: [text('line')] }),
   cmd(['ns'], 'Server', 'message NickServ (e.g. identify <pass>)', { args: [text('text')] }),
   cmd(['cs'], 'Server', 'message ChanServ', { args: [text('text')] }),
@@ -465,7 +431,6 @@ export const COMMANDS = [
     args: [optText('topic')],
   }),
 
-  // Status
   cmd(['away'], 'Status', 'set away (no msg clears)', {
     args: [optText('msg')],
     flags: AWAY_FLAGS,
@@ -516,7 +481,6 @@ export const COMMANDS = [
     ],
   }),
 
-  // App
   cmd(['relay'], 'App', 'list, mark, or unmark relay/bridge bots on this network', {
     usage: '/relay [list]',
     forms: [
@@ -684,43 +648,33 @@ export const COMMANDS = [
   cmd(['commands'], 'App', 'this list', { networkAgnostic: true }),
 ];
 
-/** Every word the dispatcher answers to: each command's name and its aliases. */
 export type CommandVerb = (typeof COMMANDS)[number]['names'][number];
 
 const BY_NAME: ReadonlyMap<string, CommandSpec> = new Map(
   COMMANDS.flatMap((spec) => spec.names.map((name) => [name, spec] as const)),
 );
 
-/** The spec a typed word names, by name or alias; undefined for an unknown verb. */
 export function specFor(verb: string): CommandSpec | undefined {
   return BY_NAME.get(verb.toLowerCase());
 }
 
-/** A typed word as a `CommandVerb`, or null when the table doesn't know it. */
 export function resolveVerb(word: string): CommandVerb | null {
   const lower = word.toLowerCase();
   return BY_NAME.has(lower) ? (lower as CommandVerb) : null;
 }
 
-/**
- * What a bare `/` leads with: a starter set across categories, since nothing
- * typed means nothing to rank by. The mobile apps' six.
- */
+/** What a bare `/` leads with. The mobile apps' six. */
 export const FEATURED: readonly string[] = ['join', 'msg', 'me', 'nick', 'topic', 'away'];
 
 export interface CommandMatch {
   readonly spec: CommandSpec;
-  /** The name that matched: the canonical one, or the alias that was typed toward. */
+  /** The canonical name, or the alias that matched. */
   readonly name: string;
 }
 
 /**
- * The commands a typed prefix could become, best first. A command appears once:
- * under its own name when that matches, otherwise under the alias that does
- * (`/ho` is `/hop`). Canonical matches lead, the featured ones among them first,
- * then table order. An empty
- * query is everything, the featured set first.
- *
+ * Best first. A command appears once: under its own name when that matches,
+ * otherwise under the alias that does (`/ho` is `/hop`).
  * `agnosticOnly` is the system buffer, where nothing else can run.
  */
 export function matchingCommands(
@@ -759,8 +713,6 @@ export function matchingCommands(
   return [...(exact ? [exact] : []), ...canonical.toSorted(featuredFirst), ...aliased];
 }
 
-// ── Usage and the cheatsheet ────────────────────────────────────────────────
-
 const REPEATING: ReadonlySet<ArgKind> = new Set<ArgKind>(['nick', 'channel', 'word', 'choice']);
 
 function argUsage(a: ArgSpec): string {
@@ -778,7 +730,6 @@ function flagUsage(f: FlagSpec): string {
 // Past this many, the options print as `[opts]` and are spelled out in a note.
 const INLINE_FLAGS = 2;
 
-/** One word of a usage line, and the slot or option it prints. */
 export interface UsagePart {
   readonly text: string;
   readonly arg?: ArgSpec;
@@ -814,7 +765,6 @@ export function formUsage(name: string, f: FormSpec): string {
     .join(' ');
 }
 
-/** The one-line usage a command is listed under, by the name given or its own. */
 export function commandUsage(spec: CommandSpec, name: string = spec.names[0]): string {
   if (spec.usage) return spec.usage.replace(`/${spec.names[0]}`, `/${name}`);
   const plain = spec.forms.filter((f) => !f.summary);
@@ -838,7 +788,6 @@ function flagNote(flags: readonly FlagSpec[]): string[] {
   return flags.length > INLINE_FLAGS ? [`opts: ${flags.map(flagUsage).join(' ')}`] : [];
 }
 
-/** The `/commands` cheatsheet, generated: grouped by category, one line per line. */
 export function helpLines(): string[] {
   const lines = ['commands:'];
   for (const category of COMMAND_CATEGORIES) {

@@ -13,13 +13,8 @@ import { splitTextByTokens } from '../../utils/nickColor.js';
 import { emojiFn } from '../../composables/useEmoji.js';
 import RenderSegments from './RenderSegments.vue';
 
-// Renders a plain-text string with URLs auto-linked and IRC formatting
-// (bold/italic/underline/strike + mIRC fg/bg colours + spoilers) applied.
-// Used by every line type in MessageList that doesn't go through nick
-// coloring (motd, errors, part reasons, etc.) and by the topic bar. Lines
-// that DO get nick coloring (message/notice/action) build their segments
-// with a real nickSet and hand them straight to RenderSegments — the actual
-// segment rendering is shared, only the splitting differs.
+// Plain text with URLs linked and IRC formatting applied, for lines without
+// nick coloring (motd, errors, part reasons, the topic bar).
 const props = withDefaults(
   defineProps<{
     text?: string;
@@ -27,7 +22,6 @@ const props = withDefaults(
   { text: '' },
 );
 
-// emojiFn() makes this reactive to the emoji table loading, so a topic/motd
-// containing a `:shortcode:` repaints with the glyph once it's ready.
+// emojiFn() makes this recompute once the emoji table loads.
 const segments = computed(() => splitTextByTokens(props.text, null, null, null, emojiFn()));
 </script>

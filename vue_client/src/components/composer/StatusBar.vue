@@ -15,13 +15,8 @@
           ><span v-else class="name">{{ networkLabel }}</span
           ><span v-if="modeSuffix && !compact" class="modes">{{ modeSuffix }}</span></span
         >
-        <!-- Jump-to-unread. Scrolls (usually up) to the pinned unread divider
-           when it's off-screen and the user hasn't scrolled it into view yet
-           this visit. Renders in both modes — catching up matters as much on
-           mobile. -->
-        <!-- Label bound via v-text (not inline text) so the formatter can't put
-             content on its own indented line, whose newline would render as a
-             stray leading space after the `|` separator pseudo-element. -->
+        <!-- v-text, not inline text: a formatter newline would render as a stray
+             space after the `|` separator. -->
         <button
           v-if="unreadAnchor"
           class="seg jump-unread"
@@ -29,12 +24,6 @@
           v-text="jumpUnreadLabel"
           @click="onJumpToUnread"
         ></button>
-        <!-- Return-to-present: the single downward affordance. Shows whenever the
-           buffer is detached (viewing a historical slice) OR the user has
-           scrolled up off the live tail; the count badge reflects whichever
-           applies. Detached → reattach to live; scrolled-up → snap down. Renders
-           in both modes — merging the former desktop-only [N new ↓] button in
-           means mobile finally gets a way back to the present too. -->
         <button
           v-if="showPresent"
           class="seg return-present"
@@ -45,8 +34,8 @@
         <span v-if="peerStatusLabel" class="seg peer-status" :class="peerStatusClass">{{
           peerStatusLabel
         }}</span>
-        <!-- A DCC chat over TLS (#1157) says so for as long as it is up, since
-             the connected line that named the cipher scrolls away. -->
+        <!-- Stays up for the whole TLS session (#1157): the connected line that
+             named the cipher scrolls away. -->
         <span
           v-if="dccChatSecure"
           class="seg secure"
@@ -59,9 +48,7 @@
         <span v-if="uploadLabel" class="seg upload" :class="{ failed: uploads.failedAt }">{{
           uploadLabel
         }}</span>
-        <!-- What's in flight with this DM's nick over DCC (#1085): the pack or
-             file moving, or the XDCC queue waiting. One line that truncates,
-             never grows; a tap opens the DCC window. Offers are toasts, not this. -->
+        <!-- In-flight DCC with this DM's nick (#1085). Offers are toasts, not this. -->
         <button
           v-if="dccSegment"
           class="seg dcc"
@@ -85,10 +72,8 @@
             ><span :style="seg.color ? { color: seg.color } : null">{{ seg.text }}</span></template
           ></span
         >
-        <!-- The reply being composed here (#993): the next line sent answers this
-             one. × (or Escape in the composer) drops it. @mousedown.prevent keeps
-             the composer focused, as the tool buttons do. Last, because it takes
-             whatever width the bar has left. -->
+        <!-- @mousedown.prevent keeps the composer focused. Last, because it takes
+             whatever width the bar has left (#993). -->
         <span
           v-if="pendingReply"
           class="seg reply"
@@ -113,17 +98,8 @@
         ></span>
       </div>
       <div class="bar-tools">
-        <!-- One control for every way a file gets into a message. It used to open
-             the OS file dialog straight away, with starred uploads on a second
-             button beside it — two controls for one intent. It opens the attach
-             menu now, and the menu carries both.
-
-             @mousedown.prevent, which the direct-to-dialog version deliberately did
-             NOT have: this is an in-app panel, so the composer should keep focus and
-             the soft keyboard should stay up. The old reasoning (a native sheet
-             dismisses the keyboard regardless, so preventing the blur only delays
-             it into jank) still holds — it has moved onto the menu's own upload
-             buttons, which are what actually opens that sheet. -->
+        <!-- @mousedown.prevent: the menu is an in-app panel, so the composer keeps
+             focus and the soft keyboard stays up. -->
         <button
           ref="uploadMenuBtnEl"
           type="button"
@@ -138,9 +114,8 @@
         >
           <PaperclipIcon />
         </button>
-        <!-- @mousedown.prevent keeps the composer focused (and the iOS keyboard
-             up): this opens the in-app colour picker overlay, not a native
-             sheet, so the keyboard should stay — same affordance as send. -->
+        <!-- @mousedown.prevent keeps the composer focused and the iOS keyboard up:
+             the picker is an in-app overlay, not a native sheet. -->
         <button
           v-if="showFormatButton"
           type="button"
@@ -155,12 +130,6 @@
         </button>
       </div>
     </div>
-    <!-- Composer overlays — the nick/emoji suggestion strips replace the bar's
-         content while active (same chrome, swapped contents); the mIRC colour
-         picker pops up from the bar's bottom edge. State and the "where the
-         pick gets applied" logic live in useComposerOverlay so MessageInput
-         (which owns the textarea) and StatusBar (which renders the popover)
-         stay decoupled. -->
     <SuggestionStrip
       v-show="overlay.nickOpen"
       :items="overlay.nickItems"
@@ -194,9 +163,7 @@
       @reset="resetColor"
       @close="closeColorPicker"
     />
-    <!-- v-if, not v-show: the menu refetches favourites on mount, so the DOM
-         lifecycle IS the "load on open" trigger. It also has to be handed its own
-         toggle button to exclude from outside-tap dismissal. -->
+    <!-- v-if, not v-show: the menu refetches favourites on mount. -->
     <UploadMenu
       v-if="overlay.uploadMenuOpen"
       :ignore="[uploadMenuBtnEl]"
@@ -263,13 +230,7 @@ import type { LucideIcon } from '@lucide/vue';
 
 const props = withDefaults(
   defineProps<{
-    // Mobile/petite mode: drops the clock segment (not worth the row at phone
-    // widths) and hides lag so the typing/split/upload signals stay legible.
-    // The buffer name (network/channel + modes) renders in both modes; the
-    // self identity (nick + channel-prefix + user modes + away) moves to the
-    // input placeholder on mobile, freeing the input row to be just `>`,
-    // textarea, and send. (The scroll affordances — jump-to-unread
-    // and return-to-present — render in both modes.)
+    // Mobile mode: drops the clock and lag segments.
     compact?: boolean;
   }>(),
   { compact: false },
@@ -285,12 +246,8 @@ const limits = useAccountLimits();
 const nickColors = useNickColors();
 const composing = useComposing();
 
-// SPLIT at 2 chunks, FLOOD (n) at 3+. Lives just before the typing indicator so
-// heavy composers can see it without taking their eyes off the input. Empty /
-// single-chunk drafts render nothing. On a multiline network `composing.chunks`
-// is the batch (message) count: 1 → MULTILINE (lands as one logical message),
-// 2+ → MULTILINE ×N. (#381) The label always states what will happen; see
-// splitClass below for when that's coloured as a warning.
+// SPLIT at 2 chunks, FLOOD (n) at 3+. On a multiline network `composing.chunks`
+// is the batch (message) count (#381).
 const splitLabel = computed(() => {
   if (composing.multiline) {
     return composing.chunks <= 1 ? 'MULTILINE' : `MULTILINE ×${composing.chunks}`;
@@ -299,12 +256,9 @@ const splitLabel = computed(() => {
   if (composing.isAction) return 'ACTION TOO LONG';
   return composing.chunks >= 3 ? `FLOOD (${composing.chunks})` : 'SPLIT';
 });
-// Severity is about whether the send will be INTERRUPTED, not about length. With
-// chat.allow_split_messages on, a split just goes out — so the chip stays as a
-// neutral count rather than crying wolf in warn/bad on every long message
-// (#578). An overlong /me is still bad: actions never split, they're refused.
-// Otherwise it's the composer's own gate (splitGateFor) that says whether a
-// Send will stop and ask, so the chip and the toast can't disagree.
+// Severity is whether the send will be interrupted, not length (#578). Actions
+// never split; they are refused. splitGateFor is the composer's own gate, so the
+// chip and the toast cannot disagree.
 const splitClass = computed(() => {
   if (composing.chunks <= 1) return '';
   if (composing.isAction) return 'bad';
@@ -318,10 +272,8 @@ const splitClass = computed(() => {
   return gate === 'upload' ? 'bad' : 'warn';
 });
 
-// Narrate the leg the upload is ACTUALLY on (#545). A percentage appears only where
-// one is real — the browser leg, and the provider send when the driver can count
-// bytes. Everywhere else the label is indeterminate on purpose: "Processing…" tells
-// the truth about an unmeasurable phase, where "100%" told a comfortable lie.
+// A percentage appears only where one is measurable: the browser leg, and the
+// provider send when the driver can count bytes (#545).
 const uploadLabel = computed(() => {
   const cur = uploads.current;
   if (cur) {
@@ -342,10 +294,8 @@ const { newBelow, stuckToBottom, unreadAnchor } = useScrollState();
 const active = computed(() => networks.activeBuffer);
 const dcc = useDccStore();
 
-// The DCC segment (#1085), for a DM: the transfer moving with that nick, or
-// the one asked for, or how many packs wait in the queue. On a phone it
-// drops the name and keeps the numbers. The name is muted and truncates; the
-// arrow and the status carry the tone, so the percentage is what stands out.
+// For a DM: the transfer moving with that nick, or the one asked for, or how
+// many packs wait in the queue (#1085).
 interface DccSegment {
   name: string;
   status: string;
@@ -359,8 +309,7 @@ const dccSegment = computed((): DccSegment | null => {
   if (!a || isChannelTarget(a.target) || isDccChatTarget(a.target) || a.target.startsWith(':')) {
     return null;
   }
-  // The DM a nick's transfers belong to is the one findDm resolves for it,
-  // the house rule for matching a nick to its buffer.
+  // findDm is the rule for matching a nick to its buffer.
   const mine = dcc.transfers.filter(
     (t) =>
       t.network_id === a.networkId &&
@@ -387,7 +336,7 @@ const dccSegment = computed((): DccSegment | null => {
   const seg = { more, title: name, tone: '', icon };
   if (out.state === 'requested') {
     const what = out.bot_acked_at ? "in the bot's queue" : 'asked';
-    // The pack number is the subject here, so it stays on a phone.
+    // The pack number is the subject here, so compact keeps it.
     return { ...seg, name, status: what, tone: out.bot_acked_at ? 'warn' : '' };
   }
   if (out.state === 'offered') return { ...seg, name: lead, status: 'offered' };
@@ -407,9 +356,6 @@ const showFormatButton = computed(() => settings.effective('input.show_format_bu
 const overlay = useComposerOverlay();
 const emojiKeyFor = (m: EmojiMatch): string => m.name;
 const nickKeyFor = (item: NickStripItem): string => item.nick.toLowerCase();
-// Route the chip click through selectNick (which fires the host's registered
-// onNickSelect). hover events are wired straight to setNickActive on the
-// template — same shape as the emoji strip.
 const onNickStripSelect = (item: NickStripItem): void => selectNick(item.nick);
 
 const isChannel = computed(() => isChannelTarget(active.value?.target));
@@ -419,8 +365,6 @@ const networkLabel = computed(() => {
   return a?.network?.name || '';
 });
 
-// For server pseudo-buffers we drop the redundant trailing `:server:<id>` and
-// just show the network name (no `/`). Channels/DMs show the raw target.
 const targetLabel = computed(() => {
   const a = active.value;
   if (!a) return '';
@@ -434,10 +378,6 @@ const modeSuffix = computed(() => {
   return m ? `(+${m})` : '';
 });
 
-// DM-only persistent peer state. Surfaces "<nick> is offline" when the server
-// has flipped them offline (their reply won't be seen live), and an
-// "<nick> is away" sub-state when they're flagged AFK but still reachable.
-// Server pseudo-buffers and channels skip this entirely.
 const isDmBuffer = computed(
   () =>
     !!active.value?.target &&
@@ -450,20 +390,15 @@ const peerForActive = computed(() => {
   if (!a) return null;
   return networks.peerFor(a.networkId, a.target);
 });
-// A `=nick` DCC chat has no IRC presence (peerFor deliberately answers null
-// for it), but it has the thing presence is really standing in for: whether
-// anything you type will arrive. When no session is live, say so in the same
-// slot and style a DM uses for an offline peer — otherwise the buffer looks
-// exactly as usable as a connected one, and the first sign is a line that
-// doesn't send. The session is independent of the IRC link, so this reads the
-// DCC state, never the network's.
+// A `=nick` DCC chat has no IRC presence (peerFor returns null for it); what
+// matters is whether a session is live. The session is independent of the IRC
+// link, so this reads the DCC state, never the network's.
 const dccChatDown = computed(() => {
   const a = active.value;
   if (!a || !isDccChatTarget(a.target)) return false;
   return !networks.isDccChatLive(a.networkId, a.target);
 });
-// The lock for a live chat over TLS. Live only: a dead secure chat is just a
-// dead chat, and the "not connected" line above already covers it.
+// Live only: a dead secure chat is covered by the "not connected" line.
 const dccChatSecure = computed(() => {
   const a = active.value;
   if (!a || !isDccChatTarget(a.target)) return false;
@@ -473,8 +408,8 @@ const peerStatusLabel = computed(() => {
   if (dccChatDown.value) {
     const a = active.value!;
     const peer = dccChatPeer(a.target);
-    // A secure chat suggests a secure re-offer (#1157): `/dcc chat` alone
-    // would start the next one in the clear.
+    // Suggest a secure re-offer (#1157): `/dcc chat` alone would start the next
+    // one in the clear.
     return networks.wasDccChatSecure(a.networkId, a.target)
       ? `Secure DCC chat with ${peer} is not connected — /dcc chat -secure ${peer} to start a new one`
       : `DCC chat with ${peer} is not connected — /dcc chat ${peer} to start a new one`;
@@ -529,10 +464,7 @@ const lagMs = computed(() => {
   return typeof v === 'number' ? v : null;
 });
 
-// Weechat-style visibility: hide entirely when lag is below the show threshold,
-// unless the user has opted into always-show. Above the threshold we render the
-// raw value (no "lag: " prefix), warn-colored normally and bad-colored once the
-// alarm threshold is crossed so a real spike is impossible to miss.
+// Weechat-style: hidden below the show threshold unless always-show is on.
 const lagMinShowMs = computed(() => settings.effective('look.bar.lag_min_show_ms') as number);
 const lagAlarmMs = computed(() => settings.effective('look.bar.lag_alarm_ms') as number);
 const lagAlwaysShow = computed(() => settings.effective('look.bar.lag_always_show'));
@@ -553,16 +485,12 @@ const lagClass = computed(() => {
   return '';
 });
 
-// Clock lives in the status bar now. Same 1s tick + same format setting as
-// the input bar used to have, so existing look.bar.time_format keeps working.
 const tsFormat = computed(() => settings.effective('look.bar.time_format') as string);
 const now = ref(new Date());
 let clockTimer: ReturnType<typeof setInterval> | null = null;
 let clockAlignTimeout: ReturnType<typeof setTimeout> | null = null;
-// Align the first tick to the next wall-clock second boundary before
-// kicking off the 1s interval. Without this, the displayed second can be
-// up to ~999ms behind any NTP-synced clock — we tick from whatever
-// sub-second offset mount happened at, and HH:mm:ss formatting floors.
+// Align the first tick to the wall-clock second; otherwise the displayed second
+// can be up to ~999ms behind.
 onMounted(() => {
   const delay = 1000 - (Date.now() % 1000);
   clockAlignTimeout = setTimeout(() => {
@@ -581,18 +509,10 @@ const clock = computed(() => formatTimestamp(now.value.toISOString(), tsFormat.v
 const detached = computed(() => !!buffer.value?.detached);
 const liveDuringDetach = computed(() => buffer.value?.liveDuringDetach || 0);
 
-// One downward affordance covering both "scrolled up on the live tail" and
-// "viewing a detached historical slice". Detached forces stickToBottom false
-// when the slice lands, but the user can scroll to the bottom OF THE SLICE
-// (stuck=true) while still off the live tail — so detached must be its own
-// arm of the condition, not folded into !stuckToBottom.
+// Detached is its own arm: the user can be stuck to the bottom of the slice
+// while still off the live tail.
 const showPresent = computed(() => detached.value || !stuckToBottom.value);
-// Count badge: messages that arrived while detached, else the live unread-
-// below count tracked by the scroll state.
 const presentCount = computed(() => (detached.value ? liveDuringDetach.value : newBelow.value));
-// Built as a single string (and bound with v-text in the template) rather than
-// inline template text so no formatter-injected indentation whitespace can
-// leak into the rendered label — see the button markup for why that matters.
 const returnPresentLabel = computed(() => {
   const count = presentCount.value > 0 ? ` (${presentCount.value} new)` : '';
   return `Return${count} ↓`;
@@ -601,11 +521,8 @@ const returnPresentLabel = computed(() => {
 function onReturnToPresent() {
   const buf = buffer.value;
   if (!buf) return;
-  // Only a detached buffer needs to re-fetch the live tail; a plain scrolled-
-  // up live buffer just snaps down. The reattach response replaces messages
-  // and trips the wholesale-replace branch in MessageList's watcher (which
-  // snaps to bottom and resets stickToBottom); the token is belt-and-
-  // suspenders for a slow response.
+  // Only a detached buffer re-fetches the live tail. The scroll request covers a
+  // slow reattach response.
   if (buf.detached && buf.networkId != null) buffers.returnToPresent(buf.networkId, buf.target);
   requestScrollToBottom();
 }
@@ -617,10 +534,8 @@ function onJumpToUnread() {
   requestScrollToUnread();
 }
 
-// ⚠ The bar's two popovers are anchored to the SAME corner with the same z-index,
-// so opening one must close the other or they render stacked on top of each other.
-// The colour picker has no outside-tap dismissal of its own (only its own `close`
-// action), so nothing else would ever take it down.
+// Both popovers anchor to the same corner at the same z-index, so opening one
+// closes the other. The colour picker has no outside-tap dismissal of its own.
 function onToggleColorPicker() {
   if (!sendable.value) return;
   const open = !overlay.colorPickerOpen;
@@ -628,13 +543,12 @@ function onToggleColorPicker() {
   setColorPickerOpen(open);
 }
 
-// Passed to the menu as its `ignore` element: a tap on the toggle must not also
-// count as an outside-tap dismissal, or the two cancel out and it never closes.
+// The menu's `ignore` element: a tap on the toggle must not also count as an
+// outside-tap dismissal, or the two cancel out and it never closes.
 const uploadMenuBtnEl = ref<HTMLButtonElement | null>(null);
 
 function onToggleUploadMenu() {
-  // Held from uploading: the button stays live and says why (and, hosted,
-  // the way out) rather than sitting dead in the bar. Needs no buffer, so it
+  // Uploads held: the button stays live and says why. Needs no buffer, so it
   // answers ahead of the sendable gate.
   if (!auth.canUpload) {
     limits.open();
@@ -648,12 +562,9 @@ function onToggleUploadMenu() {
 </script>
 
 <style scoped>
-/* The component root carries no chrome of its own — it's a positioning
-   context so the strips can pin to the inner bar via `position: absolute;
-   inset: 0;` and the colour picker can anchor to the bottom-right without
-   the inner row's `overflow: hidden` clipping it. Keeping the `.status-bar`
-   class on the root preserves the contract with consumers' scoped-CSS
-   selectors (DesktopChat's grid placement, MobileChat's flex sizing). */
+/* A positioning context: the strips pin to the inner bar, and the colour picker
+   anchors bottom-right outside the inner row's `overflow: hidden`. DesktopChat
+   and MobileChat select `.status-bar` on the root. */
 .status-bar {
   background: var(--composer-bg);
   position: relative;
@@ -666,12 +577,7 @@ function onToggleUploadMenu() {
   border-top: 1px solid var(--border);
   color: var(--fg-muted);
   gap: 1ch;
-  /* Match the input bar's line-height (1.4 — tighter than the body default
-     of 1.55 used for message text). Status + input are sibling rows of
-     bottom chrome and need to share a content height; without this they
-     drift apart and the sidebar-foot (also overridden to 1.4 below) and
-     the input bar end up at different heights even with identical box
-     padding. */
+  /* Matches the input bar's line-height so the two rows share a content height. */
   line-height: 1.4;
 }
 .bar-main {
@@ -681,11 +587,8 @@ function onToggleUploadMenu() {
   flex: 1 1 auto;
   white-space: nowrap;
   overflow: hidden;
-  /* Segments live here now (the send-button PR moved them out of `.bar`).
-     The `|` separators get their right-side space from the `::before`
-     margin, but rely on this gap for the matching left-side space — without
-     it the pipe sits flush against the previous segment and floats off the
-     next one. Mirrors the `gap` `.bar` carries between main + tools. */
+  /* The `|` separators get their right-side space from the `::before` margin and
+     their left-side space from this gap. */
   gap: 1ch;
 }
 .bar-tools {
@@ -696,8 +599,7 @@ function onToggleUploadMenu() {
 .seg {
   flex: 0 0 auto;
 }
-/* Pipe separator between consecutive visible segments. v-if removes hidden
-   segments from the DOM, so adjacent-sibling matching naturally skips them. */
+/* v-if removes hidden segments from the DOM, so the sibling selector skips them. */
 .seg + .seg::before {
   content: '|';
   color: var(--border);
@@ -706,9 +608,7 @@ function onToggleUploadMenu() {
 .seg.clock {
   color: var(--fg-muted);
 }
-/* Shrinks before anything else on the row, the filename going first. */
-/* The arrow and the status take the tone; the name and the queue count stay
-   muted, and only the name gives way, so the percentage never truncates. */
+/* Only the name gives way, so the percentage never truncates. */
 .seg.dcc {
   flex: 0 1 auto;
   min-width: 0;
@@ -749,10 +649,8 @@ function onToggleUploadMenu() {
 .seg.dcc .dcc-more {
   color: var(--fg-muted);
 }
-/* Shrink-only (grow: 0): the buffer name takes its natural width and lets the
-   segments after it (peer-status/lag/upload/split/typing) pack immediately to
-   its right — left-aligned — instead of being shoved against the tool buttons.
-   It still shrinks + ellipsis-truncates when the row is too tight to fit. */
+/* Shrink-only: the segments after it pack to its right instead of against the
+   tool buttons. */
 .seg.buffer {
   flex: 0 1 auto;
   color: var(--fg-muted);
@@ -769,13 +667,10 @@ function onToggleUploadMenu() {
 .seg.buffer .modes {
   color: var(--fg-muted);
 }
-/* Takes the width the other segments leave (a zero basis, growing), so it never
-   makes them shrink — and its floor is icon + label + nick + ×, so only the
-   excerpt ever gives way. The body is a grid for that floor: the excerpt's
-   `minmax(0, max-content)` track counts as 0 toward its min-content, where in
-   flex a nowrap excerpt's min-content is its whole text. The body is a child
-   rather than the segment itself so the `|` separator (the segment's ::before)
-   stays out of the grid's columns. */
+/* Zero basis, growing: takes leftover width without shrinking the others. The
+   body is a grid so the excerpt's `minmax(0, max-content)` track counts as 0
+   toward min-content (in flex a nowrap excerpt's min-content is its whole text),
+   and a child so the segment's `|` ::before stays out of it. */
 .seg.reply {
   flex: 1 1 0;
   display: flex;
@@ -787,14 +682,11 @@ function onToggleUploadMenu() {
   grid-template-columns: auto auto auto minmax(0, max-content) auto;
   align-items: baseline;
 }
-/* An svg has no text baseline, so baseline alignment would sit the icon's bottom
-   edge on the text's baseline, riding high; centre it on the row instead. */
+/* An svg has no text baseline, so baseline alignment would ride it high. */
 .seg.reply .reply-body > .lucide {
   align-self: center;
 }
-/* Gaps as margins, not spaces: a space at the edge of a grid item is dropped.
-   The one after the icon lives on the label. The compact bar drops the words and
-   keeps the gap. */
+/* Gaps as margins, not spaces: a space at the edge of a grid item is dropped. */
 .seg.reply .reply-label {
   margin-left: 1ch;
 }
@@ -849,8 +741,6 @@ function onToggleUploadMenu() {
 .seg.split.bad {
   color: var(--bad);
 }
-/* Keyboard glyph standing in for the old "Typing:" label, with a 1ch gap before
-   the first nick to match the bar's gap/pipe spacing. */
 .seg.typing > span:first-of-type {
   margin-left: 1ch;
 }
@@ -879,8 +769,6 @@ function onToggleUploadMenu() {
 .tool-btn:hover:not(:disabled) {
   color: var(--fg);
 }
-/* An open popover's toggle stays lit, so the star doesn't read as a stray
-   permanently-highlighted control while its panel is up. */
 .tool-btn.on:not(:disabled) {
   color: var(--fg);
 }
@@ -889,9 +777,8 @@ function onToggleUploadMenu() {
   color: var(--fg-muted);
   cursor: default;
 }
-/* Emoji suggester chip body — the glyph leads, the `:shortcode:` trails
-   muted so two near-identical emoji stay distinguishable. Styled here (not
-   in SuggestionStrip) because slot content carries this component's scope. */
+/* Styled here, not in SuggestionStrip: slot content carries this component's
+   scope. */
 .emoji-name {
   opacity: 0.6;
 }

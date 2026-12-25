@@ -4,14 +4,11 @@
 import type { Ref } from 'vue';
 import { ref } from 'vue';
 
-// Direction from the viewport to the pinned unread divider when it's off
-// screen and not yet seen this visit: 'up' = above the viewport, 'down' =
-// below it. null means there's nothing to jump to — no divider, it's on
-// screen, or the user already scrolled it into view this visit.
+// Direction to the unread divider while it is off screen and unseen this
+// visit; null when there is nothing to jump to.
 export type UnreadAnchor = 'up' | 'down' | null;
 
-// Bridges MessageList's scroll position into the StatusBar without a prop drill.
-// MessageList writes via the setters; StatusBar reads the refs.
+// Shares MessageList's scroll position with the StatusBar.
 const stuckToBottom = ref(true);
 const newBelow = ref(0);
 const scrollToBottomToken = ref(0);

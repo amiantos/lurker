@@ -1,15 +1,12 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Metadata a user sets on somebody else, for their own eyes (#1449). On a
-// network with IRCv3 metadata it stands in front of what that person set; on
-// one without, it is all there is. Kept per user + network + nick, like a nick
-// note, and synced the same way: the server stores it, each client lays it
-// over the wire record in its one metadata lookup (`effectiveMetadata`).
+// Metadata a user sets on somebody else, for their own eyes (#1449). Stored per
+// user + network + nick; clients lay it over the wire record (`effectiveMetadata`).
 
 import { METADATA_COLOR_KEY, METADATA_TZ_KEY } from './metadataKeys.js';
 
-// The keys that can be set on someone, in the order a picker offers them.
+// In the order a picker offers them.
 export const NICK_METADATA_KEYS = [
   'display-name',
   'avatar',
@@ -18,14 +15,12 @@ export const NICK_METADATA_KEYS = [
 ] as const;
 export type NickMetadataKey = (typeof NICK_METADATA_KEYS)[number];
 
-// The keys where "hidden" is a value: theirs is not shown and nothing stands
-// in for it. An avatar can only be hidden.
+// Keys where "hidden" is a value. An avatar can only be hidden.
 export const NICK_METADATA_HIDEABLE: ReadonlySet<string> = new Set(['display-name', 'avatar']);
 
 /**
- * What one user has set on one nick: a key with a string is their value, a key
- * with null hides the other person's, and a key not there leaves it alone.
- * A colour's value is a slot of the nick palette (`"3"`), never a hex: it
+ * A string is the user's value, null hides the other person's, an absent key
+ * leaves it alone. A colour is a nick-palette slot (`"3"`), never a hex, so it
  * stays on-theme through a theme change.
  */
 export type NickMetadataValues = Record<string, string | null>;
@@ -34,13 +29,12 @@ export function isNickMetadataKey(key: unknown): key is NickMetadataKey {
   return typeof key === 'string' && (NICK_METADATA_KEYS as readonly string[]).includes(key);
 }
 
-/** A palette slot as stored, or null when the text isn't one. */
+/** Null when the text isn't a palette slot. */
 export function parseColorSlot(value: string | null | undefined): number | null {
   if (typeof value !== 'string' || !/^\d{1,4}$/.test(value)) return null;
   return Number(value);
 }
 
-// The fields of a metadata view the overlay can change.
 interface OverlaidFields {
   displayName?: string;
   avatarUrl?: string | null;
@@ -49,9 +43,8 @@ interface OverlaidFields {
 }
 
 /**
- * A nick's metadata as this user sees it: the wire record with their own
- * values laid over it. `colorSlot` is set only by them; a client paints it
- * ahead of the wire `color`. Null when nothing is left to show.
+ * The wire record with the user's own values laid over it. A client paints
+ * `colorSlot` ahead of the wire `color`. Null when nothing is left to show.
  */
 export function effectiveMetadata<T extends OverlaidFields>(
   wire: T | null | undefined,

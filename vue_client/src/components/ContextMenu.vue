@@ -18,8 +18,6 @@
         <div v-if="item.divider" class="divider" role="separator"></div>
         <div v-else-if="item.heading" class="heading" role="presentation">{{ item.heading }}</div>
         <div v-else-if="item.note" class="note" role="note">{{ item.note }}</div>
-        <!-- A row that opens a submenu: by hover where there is one, by click
-             or tap anywhere. -->
         <button
           v-else-if="item.submenu"
           type="button"
@@ -89,9 +87,7 @@ import { overlayOpened } from '../lib/overlayHistory.js';
 const menu = useContextMenu();
 const { state } = menu;
 const menuEl = ref<HTMLElement | null>(null);
-// Position the panel from the raw cursor coords first; once mounted, measure
-// actual size and clamp/flip so it stays in the viewport. Without the clamp,
-// a right-click near the right/bottom edges would push the menu off-screen.
+// Starts at the raw cursor coords, then clamped into the viewport once measured.
 const clamped = ref({ x: 0, y: 0 });
 
 // Back closes the menu before whatever it was opened over (#870).
@@ -109,7 +105,7 @@ const positionStyle = computed(() => ({
   top: `${clamped.value.y}px`,
 }));
 
-// The coords too: a right-click on the line whose menu is already up moves it.
+// Watches the coords too: a right-click while the menu is up moves it.
 watch(
   () => [state.open, state.x, state.y] as const,
   async ([isOpen]) => {
@@ -130,9 +126,6 @@ watch(
   },
 );
 
-// The open submenu: which row opened it, and where it sits. It opens beside
-// its row, on the side with room, and is clamped into the window like the
-// menu itself; on a narrow screen that lays it over the menu.
 const subEl = ref<HTMLElement | null>(null);
 const sub = ref<{ index: number; items: ContextMenuItem[]; x: number; y: number } | null>(null);
 let subCloseTimer: ReturnType<typeof setTimeout> | null = null;
@@ -157,7 +150,7 @@ async function openSub(index: number, rowEl: HTMLElement): Promise<void> {
   if (!el || sub.value?.index !== index) return;
   const rect = el.getBoundingClientRect();
   const pad = 4;
-  // Its first row level with the row that opened it.
+  // Aligns its first row with the row that opened it.
   const inset = el.firstElementChild
     ? el.firstElementChild.getBoundingClientRect().top - rect.top
     : 0;
@@ -174,14 +167,13 @@ function toggleSub(index: number, e: MouseEvent): void {
   if (sub.value?.index === index) closeSub();
   else void openSub(index, e.currentTarget as HTMLElement);
 }
-// Hover opens it, for a mouse only: a touch's pointerenter is its tap, and the
-// click that follows would shut what this opened.
+// Mouse only: a touch's pointerenter is its tap, and the click that follows
+// would toggle the submenu shut again.
 function onParentEnter(index: number, e: PointerEvent): void {
   if (e.pointerType !== 'mouse') return;
   void openSub(index, e.currentTarget as HTMLElement);
 }
-// The pointer on another row puts the submenu away, after a moment: on its
-// way to the submenu it crosses the rows between.
+// Delayed: the pointer crosses other rows on its way to the submenu.
 function onPlainEnter(e: PointerEvent): void {
   if (e.pointerType !== 'mouse' || !sub.value || subCloseTimer) return;
   subCloseTimer = setTimeout(closeSub, 250);
@@ -189,7 +181,6 @@ function onPlainEnter(e: PointerEvent): void {
 function inMenu(node: EventTarget | null): boolean {
   return node instanceof Node && (!!menuEl.value?.contains(node) || !!subEl.value?.contains(node));
 }
-// A menu closed, or opened afresh over the last, starts with no submenu.
 watch([() => state.open, () => state.items], closeSub);
 
 function activate(item: ContextMenuItem): void {
@@ -201,34 +192,27 @@ function activate(item: ContextMenuItem): void {
   }
 }
 
-// On touch, the tap that dismisses the menu does nothing else (#1492): without
-// this the same tap's click reaches whatever is under the finger, so tapping a
-// second message closed one menu and opened the next, and there was no way to
-// just get rid of it. Cancelling the touchend is what stops the browser from
-// synthesizing the mousedown/click (and the focus that rides on them); a click
-// listener would be too late for the focus. A drag ends in a touchend that
-// can't be cancelled and has no click behind it, so scrolling is unaffected.
-// Mouse and pen never arm this: a click outside acts as it always has.
+// On touch, the tap that dismisses the menu does nothing else (#1492).
+// Cancelling the touchend stops the synthesized mousedown/click and focus; a
+// click listener would be too late for the focus. Mouse and pen never arm it.
+// A drag's touchend is not cancellable, so scrolling is unaffected.
 let swallowTap = false;
 
 function onWindowPointerDown(e: PointerEvent): void {
-  // A new gesture: whatever the last one armed is stale. Its touchend can go
-  // missing (the touched node left the DOM mid-press, so the event never
-  // reached window), and the swallow must not wait for some later tap.
+  // The last gesture's touchend can go missing (touched node left the DOM
+  // mid-press), so disarm on every new gesture.
   swallowTap = false;
   if (!state.open) return;
   if (inMenu(e.target)) return;
   if (e.pointerType === 'touch') {
-    // The opening trigger is not spared: a message's trigger is its whole row,
-    // and the nicks, links and chips inside it act on their own click.
+    // The trigger is not spared: a message's trigger is its whole row, and the
+    // nicks, links and chips inside it act on their own click.
     menu.close();
     swallowTap = true;
     return;
   }
-  // Leave a pointerdown on the opening trigger alone: its own click handler
-  // fires next and re-calls open() with the same triggerEl, which toggles the
-  // menu closed (see useContextMenu). Closing here would race that click and
-  // reopen the menu — a mouse pointerdown can't cancel the click that follows.
+  // The trigger's own click follows and toggles the menu closed via open();
+  // closing here first would make that click reopen it.
   if (state.triggerEl && state.triggerEl.contains(e.target as Node)) return;
   menu.close();
 }
@@ -239,22 +223,13 @@ function onWindowTouchEnd(e: TouchEvent): void {
 }
 function onWindowKey(e: KeyboardEvent): void {
   if (!state.open || e.key !== 'Escape') return;
-  // Escape backs out one level.
   if (sub.value) closeSub();
   else menu.close();
 }
-// Close on a user-driven scroll gesture (wheel / touch drag) — the menu is
-// pinned to fixed cursor/anchor coords, so once the user scrolls the content
-// underneath it, it would float detached. We deliberately listen for the
-// *gesture* (wheel/touchmove), NOT the 'scroll' event: a busy channel's
-// auto-scroll on each new message fires 'scroll' programmatically and would
-// otherwise slam the menu shut mid-interaction. A gesture that starts inside the
-// menu itself (e.g. scrolling a long menu) is ignored.
+// Listens for the gesture (wheel/touchmove), not 'scroll': a busy channel's
+// auto-scroll fires 'scroll' on every new message and would close the menu.
 function onWindowUserScroll(e: Event): void {
   if (!state.open) return;
-  // e.target on a captured wheel/touchmove is normally the element under the
-  // pointer, but guard the non-Node case (window/document) so contains() can't
-  // throw. A non-Node target is never inside the menu, so fall through to close.
   if (inMenu(e.target)) return;
   menu.close();
 }
@@ -262,18 +237,12 @@ function onWindowResize(): void {
   if (state.open) menu.close();
 }
 
-// The scroll, key and resize listeners attach only while open, which avoids
-// paying for them on every scroll during typical app use. The pointerdown and
-// touch-end ones stay for the component's life: the swallow outlives the menu
-// it closed, and WebKit settles whether a touchend can be cancelled when the
-// touch starts, so a listener added mid-gesture may come too late.
-// Capture-phase pointerdown — not mousedown — so the
-// "tap a different message row" case still closes the menu on iOS: in the
-// sticky-:hover mode that powers the row → dots → menu UX, a tap on a new
-// row often doesn't synthesize a mousedown at the document level (iOS
-// consumes that first tap to transfer the hover state), but a pointerdown
-// always fires. Mouse and stylus paths land here too — pointerdown precedes
-// mousedown for them with the same target and contains-checks behavior.
+// The scroll, key and resize listeners attach only while open. The pointerdown
+// and touchend ones stay for the component's life: the swallow outlives the
+// menu, and WebKit decides whether a touchend is cancellable at touchstart, so
+// one added mid-gesture may come too late.
+// pointerdown, not mousedown: iOS can spend a tap on a new row transferring
+// hover without synthesizing a mousedown.
 watch(
   () => state.open,
   (isOpen) => {
@@ -314,23 +283,12 @@ onBeforeUnmount(() => {
   position: fixed;
   z-index: var(--z-menu);
   min-width: 160px;
-  /* `width: auto` on a position:fixed element near the right edge gets
-     shrink-wrapped to the available viewport space, which wraps long labels
-     before the clamp watcher gets a chance to shift the menu left. `max-content`
-     ignores the viewport constraint and sizes to the widest unwrapped item, so
-     the clamp logic then sees the real width and repositions correctly. */
+  /* `auto` on a fixed element near the right edge shrink-wraps to the space
+     left and wraps labels before the clamp can measure the real width. */
   width: max-content;
-  /* A menu taller than the window scrolls: the clamp can move it up, not
-     shorten it, and the rows past the bottom edge were out of reach (the
-     phone's server kebab in landscape, #1528). 8px is the clamp's pad twice. */
+  /* A menu taller than the window scrolls (#1528). 8px is the clamp's pad twice. */
   max-height: calc(100dvh - 8px);
   overflow-y: auto;
-  /* Same floating-card chrome as the per-message action bar (.row-actions in
-     MessageList.vue): a --bg surface with a real 1px border, rounded corners,
-     and the lighter drop shadow — so both popups read as the same family of
-     floating surface. The vertical padding gives the list breathing room above
-     the first row and below the last; the small horizontal padding insets the
-     rounded item-hover chips from the card edge (Slack-style roomy menu). */
   background: var(--popup-bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -344,13 +302,9 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: var(--space-5);
   width: 100%;
-  /* Roomy padding (Slack-style), kept asymmetric — more on the right so the
-     label has trailing breathing room from the menu edge. */
   padding: var(--space-4) var(--space-10) var(--space-4) var(--space-7);
   background: none;
   border: none;
-  /* Round the hover/focus fill into a chip inset within the padded card,
-     matching the action bar's rounded row buttons. */
   border-radius: var(--radius-sm);
   color: inherit;
   font: inherit;
@@ -359,22 +313,15 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 .item:hover:not(:disabled) {
-  /* Neutral --bg-soft fill on hover, matching the action bar's row buttons:
-     the row quiets to a soft background and the icon (below) pops to accent,
-     rather than washing the whole row in accent. */
   background: var(--bg-soft);
 }
 .item:hover:not(:disabled) .icon {
-  /* Brighten the muted icon to --fg on hover, matching the action bar's row
-     buttons — accent is reserved for active/on states, not plain hover. */
   color: var(--fg);
 }
 .item:disabled {
   color: var(--fg-muted);
   cursor: default;
 }
-/* A row with a submenu: its chevron sits at the far edge, and the row stays
-   lit while its submenu is open. */
 .item.parent .chevron {
   margin-inline-start: auto;
   margin-inline-end: calc(-1 * var(--space-6));
@@ -394,9 +341,6 @@ onBeforeUnmount(() => {
   color: var(--fg-muted);
 }
 .heading {
-  /* A muted group label above a radio group (e.g. "Notifications"). Uppercased
-     with letter-spacing so it reads as a header without changing font-size (the
-     app keeps a single type size — hierarchy comes from color/weight/spacing). */
   padding: var(--space-3) var(--space-7) var(--space-2);
   color: var(--fg-muted);
   font-weight: 600;
@@ -412,10 +356,6 @@ onBeforeUnmount(() => {
 }
 .divider {
   height: 1px;
-  /* --border cuts a clean line through the --bg card surface (the old --bg
-     divider would now vanish into the matching background). The vertical margin
-     sets the rule apart from the rows above and below it (e.g. between Mute
-     Channel and Close Channel) rather than letting them sit flush against it. */
   background: var(--border);
   margin: var(--space-2) 0;
 }

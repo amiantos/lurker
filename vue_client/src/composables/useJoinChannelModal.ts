@@ -3,10 +3,7 @@
 
 import { ref } from 'vue';
 
-// Shared open-state for the "Join Channel" modal (#411). Mirrors
-// useChannelListModal: a singleton network-scoped toggle so any surface (a
-// network header's + button, the server-buffer topic bar, the mobile kebab)
-// opens the same modal instance.
+// Singleton, so every surface opens the same modal instance (#411).
 const isOpen = ref(false);
 const networkId = ref<number | null>(null);
 

@@ -1,12 +1,6 @@
 <!--
   Copyright (c) 2026 Brad Root
   SPDX-License-Identifier: MPL-2.0
-
-  Master list for the admin panel shell — a vertical list of admin tabs (Users,
-  Invites, …). The active one is highlighted; clicking navigates to
-  /admin/:tab. A compact <select> replaces the list on mobile. Simpler than
-  SettingsSidebar (no search, no subsections) since admin tabs are a short,
-  fixed set of bespoke panes.
 -->
 
 <template>
@@ -78,8 +72,6 @@ function onPick(tabId: string) {
   border-left-color: var(--accent);
 }
 
-/* The compact picker is mobile-only — the full vertical list gives a better
-   at-a-glance overview when there's horizontal room. */
 .mobile-picker {
   display: none;
 }

@@ -50,27 +50,16 @@ import { singleLine } from '../services/verbs/args.js';
 
 const router = Router();
 router.use(requireAuth);
-// Paused accounts are read-only (every connect/reconnect/join/part and all
-// network-config mutation here is blocked while GET listing still renders the
-// sidebar). The write block lives centrally in requireAuth — see #573.
+// requireAuth blocks every write here for paused accounts (#573).
 
-// `default_channel` is a channel list, matching IRC's own JOIN syntax ("JOIN #a,#b") —
-// the onboarding flow and `/network add -channel` both send several at once.
-// `parseChannelNames` has the rules: commas or whitespace, case-insensitive repeats,
-// and a # for bare names (sweep L17).
-
-// A stored certificate that won't parse is NOT the same as no certificate: the
-// dial path refuses to connect while one is attached, so rendering it as null
-// would leave the user looking at a network that says it has no certificate and
-// refuses to connect because of one. Say it is unusable instead, and let the UI
-// offer the one thing that helps — removing it.
+// An unparseable stored certificate is not "no certificate": the dial refuses
+// while one is attached, so the UI has to be able to offer removing it.
 function describeStoredPair(
   certPem: string | null,
   keyPem: string | null,
 ): ReturnType<typeof describeClientCert> | { unusable: true } | null {
   if (!certPem && !keyPem) return null;
-  // Half a pair can't complete a handshake, so the dial refuses on it just as
-  // it does on one that won't parse. Same answer here, for the same reason.
+  // Half a pair makes the dial refuse too.
   if (!certPem || !keyPem) return { unusable: true };
   try {
     return describeClientCert(certPem);
@@ -79,15 +68,8 @@ function describeStoredPair(
   }
 }
 
-// `isAllowed` is injectable so a caller mapping over several networks can resolve
-// the (instance-global) policy once instead of re-reading it per row.
-/** Check a proxy arriving in a create or update body, and answer with the HTTP
- *  status the route should send. `null` means nothing is wrong.
- *
- *  Shared by POST and PATCH because they must refuse identically: a rule
- *  enforced on one and not the other is a rule you can edit your way around,
- *  which is how the host lockdown was nearly bypassed before its PATCH arm was
- *  added. */
+/** Checks a proxy in a create or update body; `null` means nothing is wrong.
+ *  Shared by POST and PATCH so both refuse identically. */
 function proxyBodyProblem(
   body: Record<string, unknown>,
   existing: Record<string, unknown> | undefined,
@@ -102,33 +84,16 @@ function proxyBodyProblem(
     'proxy_password',
   ];
   if (!KEYS.some((k) => k in body)) return null;
-  // ⚠ Validate the row as it WILL BE, not the body as it arrived. A PATCH is
-  // partial: `{proxy_enabled: true}` on a network whose host and type are
-  // already stored is the ordinary way to switch a configured proxy back on,
-  // and validating the body alone would refuse it for having no type.
+  // Validates the row as it will be: a PATCH is partial, and `{proxy_enabled: true}`
+  // alone switches a stored proxy back on.
   const merged = (key: string): unknown => (key in body ? body[key] : existing?.[key]);
 
-  // ⚠⚠ The lockdown refuses a proxy being SET, not a body that merely mentions
-  // one. The network form sends all six columns on every save — it has to, since
-  // that is the only way it can send `proxy_enabled: false` — so gating on key
-  // presence made every save on a locked-down instance 403: renaming a network,
-  // changing a nick, creating one from an admin preset. Worse, it trapped a user
-  // whose stored proxy the connect path now refuses, because turning it off is
-  // itself a body that mentions a proxy. Two consequences fall out:
-  //
-  //   - a request that leaves the network UNPROXIED is always allowed. Turning
-  //     one off must never be the thing you are not permitted to do.
-  //   - a request that changes nothing about the proxy is allowed even when the
-  //     network is proxied, so an unrelated edit still saves. The dial is
-  //     refused separately (ircConnection.proxyBlockedReason), which is where
-  //     that policy belongs.
+  // The lockdown refuses a proxy being set, not a body that mentions one: the form
+  // sends all six columns on every save. Turning a proxy off, or changing nothing
+  // about it, is always allowed; ircConnection.proxyBlockedReason refuses the dial.
   const enabling = !!merged('proxy_enabled');
-  // ⚠ Compared by MEANING, not by JS identity. A client may legitimately send
-  // the port as a string (validateProxy accepts one) and the type in any case
-  // (it lowercases), so a raw `!==` reads `'9050'` vs stored `9050` — or
-  // `'SOCKS5'` vs `'socks5'` — as a change, and under lockdown that 403s a save
-  // that altered nothing. `''` and null are likewise the same "not set" to the
-  // columns, so a form sending empty strings over nulls is not a change either.
+  // Compared by meaning: the port may arrive as a string, the type in any case,
+  // and '' is the same "not set" as null.
   const norm = (key: string, v: unknown): string => {
     if (v === null || v === undefined) return '';
     if (key === 'proxy_enabled') return v ? '1' : '';
@@ -144,10 +109,7 @@ function proxyBodyProblem(
     };
   }
 
-  // Only validate what will actually be dialled through. Clearing the fields,
-  // or filling them in while leaving the network direct, is not an error — the
-  // form saves a half-finished proxy the same way it saves a half-finished
-  // anything, and `proxy_enabled` is what decides.
+  // Only an enabled proxy is validated; a half-filled one saves while disabled.
   if (!enabling) return null;
   const checked = validateProxy({
     type: merged('proxy_type') as string | null,
@@ -165,29 +127,24 @@ function networkPayload(
   proxyOk?: boolean,
 ): Record<string, unknown> | null {
   if (!network) return null;
-  // Judged for the row's OWNER: the instance lockdown and their own account
-  // restrictions both decide whether this row can connect, and so does a
-  // proxy of their own on an account held to a host list.
+  // Judged for the row's owner: the instance lockdown and their account
+  // restrictions both apply.
   isAllowed ??= (host: string) => isNetworkHostAllowed(host, network.user_id);
   proxyOk ??= mayUseProxy(network.user_id);
-  // client_key is destructured to keep it OUT of `safe` — the private key leaves
-  // the server through exactly one route, and never in a listing — and because
-  // whether it is THERE decides what the payload says about the pair.
+  // client_key stays out of `safe`: the private key leaves the server only
+  // through the export route.
   const {
     server_password,
     sasl_password,
     client_cert,
     client_key,
-    // Destructured OUT of `safe` so the raw columns can never ride along: the
-    // password is a secret, and the rest is re-shaped below into one `proxy`
-    // object the client reads instead of six loose fields.
+    // The raw proxy columns stay out of `safe`: the password is a secret.
     proxy_type,
     proxy_host,
     proxy_port,
     proxy_username,
     proxy_password,
-    // Server bookkeeping (#1588): what the bulk connect paths skip. Clients read
-    // whether a network is connected from its state, not from this.
+    // Server bookkeeping (#1588), not for clients.
     user_disconnected: _userDisconnected,
     ...safe
   } = network;
@@ -201,16 +158,11 @@ function networkPayload(
     hide_muted: !!network.hide_muted,
     has_password: !!server_password,
     has_sasl_password: !!sasl_password,
-    // CertFP (#459). Neither PEM is in the payload: the key is a secret, and the
-    // certificate on its own is of no use to the UI, which needs the digests to
-    // paste at NickServ. `null` means no certificate; `{unusable: true}` means
-    // there is one and it doesn't parse (archive import writes these columns
-    // verbatim, so that is reachable without anyone pasting anything).
+    // CertFP (#459): digests only, neither PEM. `null` means no certificate;
+    // `{unusable: true}` means one that does not parse (archive import writes
+    // the columns verbatim).
     client_cert: describeStoredPair(client_cert, client_key),
-    // The proxy set (#303), with the password reduced to a boolean — the same
-    // contract server_password and sasl_password have. This is what makes the
-    // stored shape parts rather than a URL: with parts the form can offer
-    // "leave blank to keep", which a redacted URL cannot.
+    // Proxy (#303), with the password reduced to a boolean.
     proxy:
       proxy_host || proxy_type
         ? {
@@ -222,8 +174,7 @@ function networkPayload(
             has_password: !!proxy_password,
           }
         : null,
-    // Channel rows in the retired channels-table wire shape (`joined` is the
-    // autojoin flag), sourced from the buffers registry.
+    // `joined` is the autojoin flag.
     channels: listChannelsForNetwork(network.id).map((b) => ({
       id: b.id,
       network_id: network.id,
@@ -232,10 +183,8 @@ function networkPayload(
       created_at: b.createdAt,
       key: b.key,
     })),
-    // True when the admin has locked the instance down and this network's host
-    // isn't on the list (#298). The row survives untouched — it just can't
-    // connect — so the client needs this to say why, rather than leaving the user
-    // to click Connect and watch nothing happen.
+    // The row cannot connect under the host lockdown (#298) or the proxy rule;
+    // the client uses this to say why.
     blocked: !isAllowed(network.host) || (!!network.proxy_enabled && !proxyOk),
   };
 }
@@ -249,8 +198,8 @@ router.get('/', (req: Request, res: Response) => {
   res.json({ networks });
 });
 
-// Not an async handler, for the reason attachCertificate documents: the async
-// body answers its own failures so the promise handed back never rejects.
+// Not an async handler: Express 5 turns a rejection out of one into an
+// unhandled rejection, so the async body answers its own failures.
 router.post('/', (req: Request, res: Response) => {
   void createAndConnect(req, res);
 });
@@ -280,13 +229,8 @@ async function createAndConnectInner(req: Request, res: Response): Promise<void>
     sasl_password,
     default_channel,
     connect_commands,
-    // CertFP at creation (#459). Every network's instructions are the same
-    // shape — connect with the certificate, then register it from that
-    // connection — so a certificate attached after the fact means the first
-    // connect is the one connect that can't do the registering. Both ways of
-    // getting one are offered here for that reason, not just minting: someone
-    // arriving from another client has a pair already, and making them create
-    // the network first would waste the same connect.
+    // CertFP at creation (#459): registering a certificate takes a connection
+    // that presented it, so it has to be there for the first connect.
     generate_client_cert,
     client_cert,
     client_key,
@@ -312,8 +256,7 @@ async function createAndConnectInner(req: Request, res: Response): Promise<void>
     res.status(proxyProblem.status).json({ error: proxyProblem.error });
     return;
   }
-  // Checked before anything is written: a network that exists but couldn't be
-  // given the certificate that was asked for is a worse answer than no network.
+  // Checked before anything is written, so a refused certificate leaves no network.
   const importing = !!(client_cert || client_key);
   if (generate_client_cert && importing) {
     res
@@ -363,9 +306,7 @@ async function createAndConnectInner(req: Request, res: Response): Promise<void>
     res.status(500).json({ error: 'failed to create network' });
     return;
   }
-  // BEFORE startNetwork, deliberately: the certificate is presented during the
-  // TLS handshake, so one attached after the dial would miss the very connect
-  // the user needs it on.
+  // Before startNetwork: the certificate is presented during the TLS handshake.
   const pair =
     imported ??
     (generate_client_cert ? await generateClientCert(network.nick || network.name) : null);
@@ -375,20 +316,16 @@ async function createAndConnectInner(req: Request, res: Response): Promise<void>
   for (const channel of parseChannelNames(default_channel)) {
     seedAutojoinChannel(req.user!.id, network.id, channel);
   }
-  // Creating a network is an explicit "Save & connect" action, so connect now
-  // regardless of `autoconnect`. The `autoconnect` flag governs only whether a
-  // network is connected automatically at cold-start (connectScheduler /
-  // ircManager.initAll) and on un-pause resume — not whether this initial,
-  // user-initiated setup connects.
-  // Announced first, so a bouncer client hears of the network before its state.
+  // Connects regardless of `autoconnect`, which governs only cold start and
+  // un-pause. Announced first, so a bouncer client hears of the network before
+  // its state.
   ircManager.networkChanged(req.user!.id, network.id);
   ircManager.startNetwork(req.user!.id, network.id);
   res.status(201).json({ network: networkPayload(withCert) });
 }
 
-// Rewrite sidebar order for the caller. Body: { ids: [n1, n2, ...] } in the
-// new order. Must match the user's current set exactly — partial reorders
-// rejected with 409 so the caller refetches and tries again.
+// Body: { ids } in the new order. A set that is not exactly the user's
+// networks gets 409 with the current list.
 router.post('/reorder', (req: Request, res: Response) => {
   const ids = Array.isArray(req.body?.ids) ? req.body.ids : null;
   if (!ids) {
@@ -414,11 +351,8 @@ router.patch('/:id', (req: Request, res: Response) => {
     res.status(404).json({ error: 'network not found' });
     return;
   }
-  // Editing the host has to clear the same bar as creating one, or the lockdown
-  // is a formality: create an approved network, then point it anywhere. Only a
-  // *changed* host is checked — an existing off-list network stays editable
-  // (rename it, fix its nick) even while it's blocked from connecting, since the
-  // policy blocks connections, not custody of the row.
+  // A changed host clears the same bar as creating one, or an approved network
+  // could be repointed anywhere. An unchanged off-list host stays editable.
   const nextHost = (req.body || {}).host;
   if (typeof nextHost === 'string' && nextHost.toLowerCase() !== existing.host.toLowerCase()) {
     const refusal = networkRefusal(nextHost, req.user!.id);
@@ -427,11 +361,8 @@ router.patch('/:id', (req: Request, res: Response) => {
       return;
     }
   }
-  // Turning TLS off on a network that carries a client certificate would leave
-  // it permanently unconnectable — there is no handshake to present the
-  // certificate in, so every dial is refused — and the certificate cannot be
-  // cleared through this route (it isn't on the allowlist). Refuse the edit and
-  // name the order to do it in.
+  // Turning TLS off under a certificate would leave the network unconnectable:
+  // the dial refuses, and this route cannot clear the certificate.
   const body = req.body || {};
   if ('tls' in body && !body.tls && existing.client_cert) {
     res.status(400).json({
@@ -462,19 +393,17 @@ router.delete('/:id', (req: Request, res: Response) => {
     return;
   }
   ircManager.disposeNetwork(req.user!.id, id, 'network removed');
-  // Before the row goes: a chat that outlived a Disconnect is owned by a
-  // connection disposeNetwork can no longer see (see ircManager.endDccChats).
+  // Before the row goes: a DCC chat that outlived a Disconnect belongs to a
+  // connection disposeNetwork cannot see.
   ircManager.endDccChats(req.user!.id, id, 'network removed');
-  // Its XDCC queue too (#1085): a queued pack can't be asked for on a network
-  // that's gone. Received files and partials stay, as they always have.
+  // A queued XDCC pack cannot be requested on a deleted network (#1085).
+  // Received files and partials stay.
   const unqueued = dropXdccQueue(req.user!.id, id);
   if (unqueued.length) fanOutToUser(req.user!.id, { kind: 'dcc-transfers-cleared', ids: unqueued });
   deleteNetwork(id, req.user!.id);
   ircManager.networkChanged(req.user!.id, id);
-  // The network's buffers cascaded away and took their favorite rows with
-  // them, leaving holes mid-sequence in the user's global favorites order.
-  // Re-densify and re-publish so open tabs drop the dead entries instead of
-  // keeping them until the next reconnect re-seeds.
+  // The buffers' favorite rows cascaded away, leaving holes in the user's
+  // global favorites order.
   renumberFavorites(req.user!.id);
   fanOutToUser(req.user!.id, favoritesChangedFrame(req.user!.id));
   // Category rows went the same way (#1531); they need no renumber.
@@ -482,20 +411,10 @@ router.delete('/:id', (req: Request, res: Response) => {
   res.json({ ok: true });
 });
 
-// CertFP (#459). The cert is a validated PEM pair, so it moves through these
-// dedicated routes rather than the PATCH allowlist — nothing that hasn't been
-// parsed and pair-checked can reach tls.connect, where a malformed key throws
-// synchronously. The routes are not the only writer, though (archive import
-// inserts the columns verbatim), so the dial path re-validates before it
-// presents anything.
-//
-// A change takes effect on the next connect: the certificate is presented during
-// the TLS handshake, so there is nothing to renegotiate on a live socket. The
-// client says so; reconnecting is the user's call, the same as for every other
-// network edit.
-// Not an async handler: Express 5 turns a rejection out of one into an
-// unhandled rejection rather than a response, so the async body answers its own
-// failures and the promise handed back here never rejects.
+// CertFP (#459). Dedicated routes, so only a parsed, pair-checked PEM reaches
+// tls.connect, where a malformed key throws synchronously. Archive import
+// writes the columns verbatim, so the dial path re-validates.
+// Not an async handler, for the same reason as POST /.
 router.post('/:id/certificate', (req: Request, res: Response) => {
   void attachCertificate(req, res);
 });
@@ -516,9 +435,6 @@ async function attachCertificateInner(req: Request, res: Response): Promise<void
     res.status(404).json({ error: 'network not found' });
     return;
   }
-  // A certificate is presented during a TLS handshake. On a plaintext network
-  // there is no handshake to present it in, so attaching one would hand the
-  // user a fingerprint to register that the network is never shown.
   if (!network.tls) {
     res.status(400).json({
       error: 'a client certificate can only be used on a TLS network — enable TLS first',
@@ -540,10 +456,7 @@ async function attachCertificateInner(req: Request, res: Response): Promise<void
     res.status(400).json({ error: "mode must be 'generate' or 'import'" });
     return;
   }
-  // The write can land on nothing: the network is looked up, then written, and
-  // another tab can delete it in between. Answering 200 with a certificate for
-  // a network that no longer exists is worse than the 404 the caller would have
-  // got a moment earlier.
+  // Another tab can delete the network between the lookup and the write.
   const updated = setNetworkClientCert(id, req.user!.id, pair);
   if (!updated) {
     res.status(404).json({ error: 'network not found' });
@@ -568,10 +481,9 @@ router.delete('/:id/certificate', (req: Request, res: Response) => {
   res.json({ network: networkPayload(updated) });
 });
 
-// The pair in the single-file form other clients keep on disk (HexChat's
-// client.pem, WeeChat's ssl.crt). Its own route, never part of a listing: a
-// certificate you can't take with you is lock-in, but a private key must be
-// asked for explicitly rather than shipped with every sidebar refresh.
+// The pair as the single file other clients keep on disk (HexChat's
+// client.pem, WeeChat's ssl.crt). Its own route, so the private key is sent
+// only when asked for.
 router.get('/:id/certificate/export', (req: Request, res: Response) => {
   const id = Number(req.params.id);
   const network = getNetwork(id, req.user!.id);
@@ -584,8 +496,7 @@ router.get('/:id/certificate/export', (req: Request, res: Response) => {
     return;
   }
   res.type('application/x-pem-file');
-  // A 200 carrying an unencrypted private key must not sit in a disk cache (or
-  // in any intermediary in front of a cell that terminates TLS upstream).
+  // An unencrypted private key must not sit in a disk cache or an intermediary.
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('Content-Disposition', `attachment; filename="lurker-${id}-client.pem"`);
   res.send(clientCertBundle({ cert: network.client_cert, key: network.client_key }));
@@ -599,9 +510,8 @@ router.post('/:id/connect', (req: Request, res: Response) => {
     return;
   }
   ircManager.connectAsked(req.user!.id, id);
-  // startNetwork enforces the lockdown itself (that's the real gate — it also
-  // covers boot autoconnect), but it enforces it by returning null. Say so out
-  // loud here, or the user clicks Connect and watches nothing whatsoever happen.
+  // startNetwork enforces the lockdown by returning null; the refusal is
+  // reported here.
   const refusal = networkRowRefusal(network, req.user!.id);
   if (refusal) {
     res.status(403).json({ error: refusal });
@@ -637,8 +547,7 @@ router.post('/:id/reconnect', (req: Request, res: Response) => {
     return;
   }
   ircManager.connectAsked(req.user!.id, id);
-  // Same as /connect: restartNetwork routes through startNetwork, which refuses
-  // silently. Report it instead of a no-op "ok".
+  // restartNetwork goes through startNetwork, which refuses silently.
   const refusal = networkRowRefusal(network, req.user!.id);
   if (refusal) {
     res.status(403).json({ error: refusal });
@@ -648,11 +557,9 @@ router.post('/:id/reconnect', (req: Request, res: Response) => {
   res.json({ ok: true });
 });
 
-// Our own IRCv3 metadata on the network (#1189): what Lurker saved and re-sets
-// after each connect, and the saved unsets. `live` is what the server has now,
-// as far as Lurker would save it (null when the network isn't connected or
-// can't carry it), so a form filled from it saves; `avatarPreview` is the
-// saved avatar as other people's clients fetch it, through the media proxy.
+// Own IRCv3 metadata on the network (#1189). `live` is what the server has
+// now, as far as Lurker would save it; null when not connected or the network
+// cannot carry it. `avatarPreview` is the saved avatar through the media proxy.
 function metadataPayload(userId: number, networkId: number) {
   const { values, unset } = networkMetadataValues(networkId);
   const server = ircManager.getConnection(userId, networkId)?.ownMetadataOnServer() ?? null;
@@ -672,8 +579,7 @@ function metadataPayload(userId: number, networkId: number) {
   };
 }
 
-// A profile is edited only where it can go now: connected, to a network that
-// carries metadata. `409` with the reason otherwise.
+// 409 with the reason unless connected to a network that carries metadata.
 function ownMetadataRefused(userId: number, networkId: number, res: Response): boolean {
   const conn = ircManager.getConnection(userId, networkId);
   const refusal = conn ? conn.ownMetadataRefusal() : 'not connected';
@@ -691,9 +597,8 @@ router.get('/:id/metadata', (req: Request, res: Response) => {
   res.json(metadataPayload(req.user!.id, id));
 });
 
-// `{ values: { key: value | null } }`: the keys named are saved (null or ''
-// unsets one), the rest left as they are, and what the server lacks is set
-// now. The same rules as /metadata set.
+// `{ values: { key: value | null } }`: null or '' unsets a key, and keys not
+// named are left as they are.
 router.put('/:id/metadata', (req: Request, res: Response) => {
   const id = Number(req.params.id);
   if (!getNetwork(id, req.user!.id)) {
@@ -720,12 +625,11 @@ router.put('/:id/metadata', (req: Request, res: Response) => {
     values.set(key, saved);
   }
   saveNetworkMetadataMany(req.user!.id, id, values);
-  // The user's own act: a FAIL is told, as for /metadata set.
+  // A user-initiated reconcile reports a FAIL.
   ircManager.getConnection(req.user!.id, id)?.reconcileOwnMetadata('user');
   res.json(metadataPayload(req.user!.id, id));
 });
 
-// Every saved key unset, here and on the server.
 router.delete('/:id/metadata', (req: Request, res: Response) => {
   const id = Number(req.params.id);
   if (!getNetwork(id, req.user!.id)) {

@@ -1,25 +1,18 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// What the event loop was doing when it stalled.
-//
-// The stall monitor (eventLoopMonitor.ts) can say how long the loop was
-// blocked, never by what: the block is synchronous, so nothing can look while
-// it lasts. But whatever blocked it was some handler that then returned, and a
-// handler can time itself. The two front doors do — every WebSocket frame and
-// every HTTP request — and the longest one that just ended is named on the
-// stall line. A label is the frame type or the route pattern, never a value
-// from the request: this goes to the console of a hosted cell.
+// Names the longest WebSocket or HTTP handler that ended just before an event
+// loop stall (eventLoopMonitor.ts). A label is the frame type or route pattern,
+// never a request value: it goes to the console of a hosted cell.
 
-/** Shorter than this is not worth remembering: the monitor warns at 500 ms. */
+/** Shorter work is not remembered: the monitor warns at 500 ms. */
 const NOTABLE_MS = 100;
-/** A stall line is written within a poll (1 s) of the stall's end; work that
- *  ended longer ago than this belongs to no stall being reported now. */
+/** A stall line is written within a poll (1 s) of the stall's end. */
 const RECENT_MS = 3000;
 
 let longest: { label: string; ms: number; endedAt: number } | null = null;
 
-/** Record that `label` held the event loop for `ms`, ending now. */
+/** `label` held the event loop for `ms`, ending now. */
 export function noteSyncWork(label: string, ms: number): void {
   if (ms < NOTABLE_MS) return;
   const now = performance.now();
@@ -27,8 +20,7 @@ export function noteSyncWork(label: string, ms: number): void {
   longest = { label, ms, endedAt: now };
 }
 
-/** Run `fn` and record how long it held the loop: its synchronous part only,
- *  which is the part that blocks. */
+/** Times only the synchronous part of `fn`. */
 export function timeSyncWork<T>(label: string | (() => string), fn: () => T): T {
   const start = performance.now();
   try {
@@ -39,8 +31,7 @@ export function timeSyncWork<T>(label: string | (() => string), fn: () => T): T 
   }
 }
 
-/** The longest handler that just ended, for a stall line; null if none did.
- *  Read once: the next stall is another's. */
+/** Null if no notable handler ended recently. Reading clears it. */
 export function describeRecentSyncWork(): string | null {
   const work = longest;
   longest = null;

@@ -7,7 +7,6 @@ import { fanOutToUser } from '../ws/wsHub.js';
 import { capText } from '../../utils/capText.js';
 import { RELAY_SOURCE_MAX } from '../../../shared/parseRelay.js';
 
-/** Authenticated caller context passed to every verb handler. */
 interface VerbContext {
   userId: number;
   scope: string;
@@ -47,26 +46,20 @@ registerVerb({
       throw Object.assign(new Error('nick is empty or whitespace'), { code: 'invalid_input' });
     }
     const marked = input.marked === true;
-    // Absent is not empty, for either: setting a source need not resend the
-    // template, and a client that predates `source` re-marks without it.
+    // Absent (undefined) keeps the stored value; an empty string clears it.
     const pattern = typeof input.pattern === 'string' ? capText(input.pattern, 512) : undefined;
     const source =
       typeof input.source === 'string' ? capText(input.source, RELAY_SOURCE_MAX) : undefined;
     const saved = ircManager.setRelayBot(ctx.userId, networkId, nick, marked, pattern, source);
     const result = {
       networkId,
-      // Echo the canonical stored casing when marked: the row may predate this
-      // call under a different case (the NOCASE primary key keeps the
-      // first-inserted casing), so this keeps the WS echo and /relay list in
-      // agreement with snapshot seeding. Falls back to the input nick when
-      // clearing — there's no row to read, and casing is moot once removed.
+      // The NOCASE primary key keeps the first-inserted casing, so echo the
+      // stored nick; clearing leaves no row to read.
       nick: saved ? saved.nick : nick,
       marked: !!saved,
       pattern: saved ? saved.pattern : '',
       source: saved ? saved.source : '',
     };
-    // Fan out to every open WS tab of this user so the mark stays in sync across
-    // devices, mirroring nick-note / contact updates.
     fanOutToUser(ctx.userId, { kind: 'relay-bot-updated', ...result });
     return result;
   },

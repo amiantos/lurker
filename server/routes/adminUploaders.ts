@@ -1,26 +1,11 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The admin half of uploader management (#514, absorbing #299): instance-scoped
-// uploaders — the ones the operator stands up for everybody — plus the two policy
-// levers that decide what users get.
+// Instance-scoped uploaders and their policy (#514, #299). Mounted under the
+// admin router, which supplies requireAuth + requireAdmin.
 //
-//   • is_default        the uploader a new account silently inherits (#299's whole
-//                       point: uploads work from first use, no onboarding step).
-//   • offered_to_users  whether an instance uploader shows up in a user's picker
-//                       at all, or is admin-only.
-//   • allow_user_defined  the lockdown switch: may users stand up their OWN
-//                       uploaders? Flipping it off blocks NEW personal uploaders
-//                       and hides the add button; it deliberately does NOT disable
-//                       the ones people already have (§10 open decision, resolved
-//                       here as "don't strand a self-hoster who flips the switch").
-//
-// Mounted under the admin router, so requireAuth + requireAdmin already apply.
-//
-// Node edition refuses the lot: a hosted cell's uploader is the locked row that
-// reconcileHostedUploaderFromEnv re-derives from the operator env on every boot,
-// so anything written here would be silently reverted on the next deploy. Same
-// reasoning (and same 409) as the pause routes in admin.ts.
+// Turning allow_user_defined off blocks new personal uploaders; existing ones
+// keep working.
 
 import { Router } from 'express';
 import type { Request, Response } from 'express';
@@ -50,18 +35,16 @@ const router = Router();
 const MAX_LABEL_LEN = 64;
 const MAX_VALUE_LEN = 2048;
 
-/** Every instance uploader route is refused on a hosted cell — see header. */
+/** A hosted cell's uploader is re-derived from the operator env on every boot,
+ *  so a write here would be reverted on the next deploy. */
 function refuseOnNode(res: Response): boolean {
   if (!isNodeMode()) return false;
   res.status(409).json({ error: 'the uploader is managed by the control plane in node edition' });
   return true;
 }
 
-/** Every driver, with `creatable` saying which may be stood up as a NEW uploader.
- *  Same reasoning as routes/uploaders.ts#visibleDrivers: describing a row you
- *  already have and adding a new one are different questions, and an instance row
- *  can exist for a non-creatable driver (the seeded x0/local, or a locked hosted
- *  dropper). A schema is field metadata, never a value. */
+/** Non-creatable drivers are listed too: an instance row can exist for one
+ *  (the seeded x0/local, a locked hosted dropper) and needs its schema. */
 function visibleDrivers() {
   return driverIds
     .map((id) => getDriver(id)!)
@@ -113,11 +96,9 @@ function bool(body: unknown, key: string): boolean | undefined {
   return typeof v === 'boolean' ? v : undefined;
 }
 
-/** Built-ins are re-created by reconcileBuiltInUploaders on the next boot anyway,
- *  so deleting one is theatre — and deleting `local` would strand the bytes
- *  already on disk with nothing left that knows how to reap them. Disable-only.
- *  Deliberately NOT keyed off the driver's `creatable` capability: catbox is both
- *  a seeded built-in and a driver users may instantiate with their own userhash. */
+/** Built-ins are disable-only: reconcileBuiltInUploaders re-creates them on
+ *  boot, and deleting `local` would orphan the files already on disk.
+ *  Not keyed off `creatable`: catbox is both a built-in and creatable. */
 function isBuiltIn(driverId: string): boolean {
   return BUILT_IN_INSTANCE_DRIVERS.includes(driverId);
 }
@@ -126,19 +107,14 @@ router.get('/', (_req: Request, res: Response) => {
   res.json({
     uploaders: listInstanceUploaders().map((row) => {
       const detail = { ...toDetail(row), builtIn: isBuiltIn(row.driver) };
-      // A LOCKED row is the hosted operator's, configured from their environment
-      // and re-derived on every boot. Its endpoint isn't a cell tenant's business
-      // even when that tenant happens to hold the admin role on their cell — and
-      // nothing can edit it anyway (PATCH 409s). Name and flags only.
+      // A locked row is the hosted operator's; its config is withheld even
+      // from a cell tenant who holds the admin role.
       if (row.locked === 1) return { ...detail, config: {}, secretsSet: {} };
       return detail;
     }),
     allowUserDefined: allowUserDefinedUploaders(),
-    // #1131: read-only on a hosted cell (the operator's env), editable elsewhere.
     maxUploadMb: uploadCeilingMb(),
     drivers: visibleDrivers(),
-    // The client hides the whole management surface on a hosted cell rather than
-    // offering buttons that will 409.
     managed: isNodeMode(),
   });
 });
@@ -203,10 +179,7 @@ router.patch('/:id', (req: Request, res: Response) => {
     res.status(400).json({ error: invalid });
     return;
   }
-  // Disabling the default would leave every account that hasn't picked an
-  // uploader with nothing to resolve to — uploads would start failing across the
-  // instance. Same reasoning (and same 409) as refusing to delete it: reassign the
-  // default first.
+  // Accounts that have not picked an uploader resolve to the default.
   if (row.is_default === 1 && bool(req.body, 'enabled') === false) {
     res.status(409).json({ error: 'choose another default before disabling this uploader' });
     return;
@@ -220,8 +193,6 @@ router.patch('/:id', (req: Request, res: Response) => {
   res.json(toDetail(getUploaderConfig(id)!));
 });
 
-/** Make this the instance default — what a brand-new account uploads through
- *  without ever visiting settings (#299). */
 router.put('/:id/default', (req: Request, res: Response) => {
   if (refuseOnNode(res)) return;
   const id = Number(req.params.id);
@@ -234,9 +205,6 @@ router.put('/:id/default', (req: Request, res: Response) => {
     res.status(404).json({ error: 'not found' });
     return;
   }
-  // A disabled default resolves to nothing, which would break uploads for every
-  // account that hasn't picked an uploader — the exact silent breakage this
-  // whole milestone exists to remove.
   if (row.enabled !== 1) {
     res.status(409).json({ error: 'enable this uploader before making it the default' });
     return;
@@ -270,11 +238,9 @@ router.delete('/:id', (req: Request, res: Response) => {
 });
 
 /**
- * The instance upload ceiling (#1131): the most any account may be allowed,
- * and the bound on everyone's own cap. A positive whole number of MiB with no
- * upper bound in code — the disk is the bound, and an upload session refuses
- * what would breach the free-disk floor. Hosted cells take it from the
- * operator's environment, so the write 409s there like every other edit.
+ * The instance upload ceiling in MiB (#1131), which bounds every account's own
+ * cap. No upper bound: an upload session refuses what would breach the
+ * free-disk floor.
  */
 router.put('/ceiling', (req: Request, res: Response) => {
   if (refuseOnNode(res)) return;
@@ -288,7 +254,6 @@ router.put('/ceiling', (req: Request, res: Response) => {
   res.json({ ok: true, maxUploadMb: uploadCeilingMb() });
 });
 
-/** The lockdown switch (design decision 2). */
 router.put('/policy', (req: Request, res: Response) => {
   if (refuseOnNode(res)) return;
   const allow = bool(req.body, 'allowUserDefined');

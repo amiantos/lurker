@@ -4,9 +4,8 @@
 -->
 
 <!--
-  A live readout of the idle tracker (useAttention), for QA. Off unless
-  localStorage 'lurker.debug.attention' is '1' (see App.vue). It takes no
-  pointer events, so it can't count as input itself.
+  QA readout of the idle tracker (useAttention), shown when localStorage
+  'lurker.debug.attention' is '1'. Takes no pointer events, so it cannot count as input.
 -->
 <template>
   <div class="attention-debug" aria-hidden="true">

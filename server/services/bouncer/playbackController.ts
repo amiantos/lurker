@@ -43,9 +43,7 @@ function playbackLimit(): number {
   return Math.min(1000, Math.floor(n));
 }
 
-// Ceiling on the TOTAL lines replayed across all buffers on a single attach, so
-// a user in many buffers can't stall the shared event loop. Generous — only
-// pathological cases hit it.
+// Caps the total lines replayed on one attach, so a user in many buffers cannot stall the event loop.
 export function maxTotalPlaybackLines(): number {
   const n = Number(process.env.LURKER_BOUNCER_MAX_PLAYBACK_TOTAL);
   if (!Number.isFinite(n) || n <= 0) return 10000;
@@ -78,8 +76,6 @@ export interface PlaybackHost {
  *  gets on attach, and its CHATHISTORY requests. */
 export class PlaybackController {
   constructor(private readonly session: PlaybackHost) {}
-
-  // --- CHATHISTORY (draft/chathistory) ---------------------------------------
 
   handleChatHistory(msg: ParsedClientLine): void {
     const sub = (msg.params[0] || '').toUpperCase();
@@ -126,20 +122,16 @@ export class PlaybackController {
   }
 
   private handleChatHistoryTargets(msg: ParsedClientLine): void {
-    // TARGETS has no <target>; two timestamp bounds + limit (timestamp-only).
     const isoA = this.parseTimestampBound(msg.params[1] || '', 'first');
     if (isoA === null) return;
     const isoB = this.parseTimestampBound(msg.params[2] || '', 'second');
     if (isoB === null) return;
     const limit = this.parseChatHistoryLimit('TARGETS', msg.params[3] ?? '');
     if (limit === null) return;
-    // Closed buffers are excluded, matching the playback burst — before the
-    // buffers registry this path enumerated straight from messages and offered
-    // conversations the user had closed everywhere else.
+    // Closed buffers are excluded, matching the playback burst.
     const closed = closedFoldedSetForNetwork(this.session.networkId);
-    // The set holds target_folded values — per-network folds since #707, so
-    // the probe must fold the same way or a closed 'foo[m]' (stored 'foo{m}'
-    // on an rfc1459 network) slips past and gets re-offered.
+    // The set holds per-network target_folded values (#707), so the probe must fold the same way,
+    // or a closed buffer whose fold differs from its lowercase form is offered again.
     const targets = listActiveTargetsInWindow(this.session.networkId, isoA, isoB, limit, {
       events: this.historyEvents(),
       reactions: this.replaysReactions(),
@@ -155,9 +147,7 @@ export class PlaybackController {
     });
   }
 
-  // Map a subcommand + timestamp bound(s) + limit onto a message-store window
-  // fetch (exclusive time bounds), mirroring soju's LoadBeforeTime/LoadAfterTime.
-  // Results are always chronological, oldest-first.
+  // Time bounds are exclusive, mirroring soju's LoadBeforeTime/LoadAfterTime. Results are oldest-first.
   private loadChatHistory(
     sub: string,
     target: string,
@@ -168,10 +158,8 @@ export class PlaybackController {
     const nid = this.session.networkId;
     const events = this.historyEvents();
     const reactions = this.replaysReactions();
-    // Our own lines this client won't be sent stay out of the window itself.
     const withoutSelf = !this.replaysSelfLine(isChannelName(target), target);
-    // Only LATEST's bound can be `*` (unbounded); every other bound is a
-    // timestamp by the time we get here (the parser rejects `*` elsewhere).
+    // Only LATEST's bound can be `*`, which reads as null (unbounded).
     const iso = (b: ChatBound): string | null => ('iso' in b ? b.iso : null);
     switch (sub) {
       case 'BEFORE':
@@ -195,7 +183,6 @@ export class PlaybackController {
           withoutSelf,
         });
       case 'AROUND': {
-        // Split the limit around the point: newest half before, earliest after.
         const afterLimit = Math.floor(limit / 2);
         const older = loadHistoryWindow(nid, target, null, iso(bound0), limit - afterLimit, {
           newestFirst: true,
@@ -211,8 +198,7 @@ export class PlaybackController {
         return [...older, ...newer];
       }
       case 'BETWEEN': {
-        // Order the two time bounds; ascending → earliest `limit` in the window,
-        // descending → most recent (soju semantics); always emit oldest-first.
+        // Ascending bounds give the earliest `limit` rows, descending the most recent (soju semantics).
         const a = iso(bound0);
         const b = iso(bound1!);
         const ascending = (a ?? '') <= (b ?? '');
@@ -236,43 +222,22 @@ export class PlaybackController {
     });
   }
 
-  // For a draft/event-playback client, the event rows its history windows also
-  // hold (see historyFilter): everything but those naming our current nick.
+  // The event rows a draft/event-playback client's history windows also hold: all but a JOIN,
+  // PART, QUIT or NICK from the current nick, or a KICK of it.
   private historyEvents(): HistoryEvents | null {
     if (!this.session.caps.has(CAP_EVENT_PLAYBACK)) return null;
     return { me: this.session.currentNick() || this.session.network?.nick || null };
   }
 
-  // Whether this client's history windows hold the reactions made in them, as
-  // TAGMSGs (#991). soju's rule: its store keeps a reaction TAGMSG with no text,
-  // and a window without draft/event-playback takes only rows with text
-  // (database/sqlite.go `m.text IS NOT NULL`), so only an event-playback client
-  // gets them — goguma and halloy ask for it. And a TAGMSG never goes to a client
-  // without message-tags (downstream.go SendMessage). Attach playback never
-  // replays them, as soju's backlog doesn't (it loads without Events).
+  // Reactions replay as TAGMSGs (#991) only to a client with draft/event-playback and
+  // message-tags, as in soju. Attach playback never replays them.
   private replaysReactions(): boolean {
     return this.session.caps.has(CAP_EVENT_PLAYBACK) && this.session.caps.has('message-tags');
   }
 
-  // Parse a CHATHISTORY selector — `*` (LATEST only) or `timestamp=<iso>`. msgid
-  // selectors are deliberately rejected (see the ChatBound type). Writes a FAIL
-  // and returns null on error.
-  //
-  // The spec separates two failure modes and we honor the distinction, because a
-  // client probing for msgid support reads the code to decide what to do next:
-  //   INVALID_MSGREFTYPE — a well-formed `<reftype>=<value>` we don't implement.
-  //     Retrying with different syntax will never help; use timestamp instead.
-  //   INVALID_PARAMS — the selector is malformed (unparseable timestamp value, or
-  //     not a `key=value` selector at all). A syntax error the client can fix.
-  // Reporting the first as the second is a lie that hides the real reason, and
-  // it's the kind of thing a conformance-minded onlooker checks.
-  //
-  // The two codes also take DIFFERENT parameter layouts, which is easy to get
-  // wrong: INVALID_MSGREFTYPE is `<command> <target> [context]` while
-  // INVALID_PARAMS is `<command> [timestamp]` with NO target. So `target` is
-  // only ever emitted on the msgreftype path. TARGETS has no target argument at
-  // all and passes '*', keeping the parameter count stable so a client reading
-  // positionally can't mistake the bound for a buffer name.
+  // Parses `*` (LATEST only) or `timestamp=<iso>`. Writes a FAIL and returns null on error.
+  // INVALID_MSGREFTYPE is a well-formed but unsupported reftype (msgid) and takes
+  // `<command> <target> [context]`; INVALID_PARAMS is a malformed selector and takes no target.
   private parseChatHistoryBound(
     sub: string,
     target: string,
@@ -284,8 +249,6 @@ export class PlaybackController {
     const eq = boundStr.indexOf('=');
     const reftype = eq === -1 ? '' : boundStr.slice(0, eq);
     if (reftype && reftype !== 'timestamp') {
-      // Known-shaped selector, unsupported type — `msgid=` today. We advertise
-      // MSGREFTYPES=timestamp; see the ChatBound notes for why msgid isn't there.
       this.session.write(
         `:${SERVER_NAME} FAIL CHATHISTORY INVALID_MSGREFTYPE ${sub} ${target || '*'} ${boundStr} :Unsupported message reference type`,
       );
@@ -301,14 +264,13 @@ export class PlaybackController {
   }
 
   private parseTimestampBound(boundStr: string, which: 'first' | 'second'): string | null {
-    // TARGETS takes no target argument — '*' holds the slot (see parseChatHistoryBound).
+    // TARGETS has no target argument; '*' holds the slot.
     const bound = this.parseChatHistoryBound('TARGETS', '*', boundStr, false, which);
     return bound && 'iso' in bound ? bound.iso : null;
   }
 
   private parseChatHistoryLimit(sub: string, limitStr: string): number | null {
-    // A missing/empty limit is a param error (Number('') === 0 would otherwise
-    // silently become an empty-batch request); an explicit 0 is valid.
+    // Number('') is 0, so an empty limit is rejected explicitly. An explicit 0 is valid.
     const n = Number(limitStr);
     if (limitStr.trim() === '' || !Number.isInteger(n) || n < 0 || n > MAX_CHATHISTORY) {
       this.session.write(
@@ -320,8 +282,8 @@ export class PlaybackController {
   }
 
   sendPlayback(): void {
-    // A draft/chathistory client fetches its own history, so replaying it here
-    // shows every line twice. soju skips it the same way (downstream.go:1841).
+    // A draft/chathistory client fetches its own history, so replaying it here would show
+    // every line twice. soju skips it the same way.
     if (this.session.caps.has(CAP_CHATHISTORY)) return;
     const limit = playbackLimit();
     if (limit <= 0) return;
@@ -329,23 +291,17 @@ export class PlaybackController {
     const targets: Array<{ target: string; isChannel: boolean }> = [];
     for (const ch of conn.channels.values()) targets.push({ target: ch.name, isChannel: true });
     const joined = new Set(Array.from(conn.channels.keys()));
-    // One registry query for the whole closed set instead of one per candidate
-    // buffer; listBuffersForNetwork (messages-derived) is already ORDER BY
-    // lastMessageAt DESC, so it stays the recency source — the registry decides
-    // closed-ness.
+    // listBuffersForNetwork orders by lastMessageAt DESC, so it is the recency source; the
+    // registry decides closed-ness.
     const closed = closedFoldedSetForNetwork(this.session.networkId);
     const dms = listBuffersForNetwork(this.session.networkId)
       .filter((b) => !isChannelName(b.target) && !b.target.startsWith(':server:'))
       .filter((b) => !joined.has(b.target.toLowerCase()))
-      // Fold like the set was built (per-network target_folded, #707) — the
-      // legacy lowercase probe replays closed DMs on every attach once the
-      // folds diverge, the exact pre-registry regression this filter stops.
+      // Fold as the set was built (per-network target_folded, #707).
       .filter((b) => !closed.has(foldTargetFor(this.session.networkId, b.target)))
       .slice(0, PLAYBACK_MAX_DM_BUFFERS);
     for (const b of dms) targets.push({ target: b.target, isChannel: false });
 
-    // Bound the total burst: a user in very many buffers (or a high per-buffer
-    // limit) could otherwise stall the shared event loop on attach.
     let budget = maxTotalPlaybackLines();
     for (const { target, isChannel } of targets) {
       if (budget <= 0) break;
@@ -357,10 +313,9 @@ export class PlaybackController {
     }
   }
 
-  // A stored event as the line the network sent it as, which is what soju
-  // replays. The JOIN is the plain form: an extended JOIN's realname isn't
-  // stored, and goguma would take an empty one as the user's. A row missing
-  // what its line needs gives none.
+  // A stored event as the line the network sent, which is what soju replays. JOIN is the
+  // plain form: an extended JOIN's realname is not stored, and goguma would take an empty
+  // one as the user's. Null for a row missing what its line needs.
   private eventLine(
     row: MessageEvent,
     bufferTarget: string,
@@ -368,16 +323,13 @@ export class PlaybackController {
   ): string | null {
     const nick = row.nick || '';
     if (!nick) return null;
-    // Without a stored mask (mode and topic rows keep none), the bare name: a
-    // valid source for a user or a server alike, which is how a server sends
-    // its own MODE. Guessing a server from a dot fails for one named `localhost`
-    // (Copilot, #943).
+    // Mode and topic rows keep no mask; the bare name is a valid source for a user or a
+    // server. Guessing a server from a dot fails for one named `localhost` (#943).
     const source = row.userhost?.includes('!') ? row.userhost : nick;
     const head = `${this.session.formatTags(tags)}:${source}`;
     const text = row.text ?? '';
-    // A reason is optional on PART, QUIT and KICK, so an empty one is left off
-    // rather than sent as an empty trailing parameter. TOPIC keeps its: an empty
-    // topic is a cleared one.
+    // An empty reason is left off PART, QUIT and KICK. TOPIC keeps its trailing parameter:
+    // an empty topic is a cleared one.
     const reason = text ? ` :${text}` : '';
     switch (row.type) {
       case 'join':
@@ -402,20 +354,9 @@ export class PlaybackController {
     return null;
   }
 
-  // Whether a stored line from us in a DM may be replayed to this client, and
-  // how any replayed line is addressed. Shared by messages and reactions: a
-  // reaction is a line from its sender to the buffer, like a message.
-  //
-  // A self-message in a DM is `:you PRIVMSG peer` — a shape only clients
-  // that negotiated znc.in/self-message (or echo-message) can attribute
-  // correctly. Anything else (e.g. mIRC) misreads it as an INCOMING PM
-  // "from you", which confuses query windows and trips auto-responders.
-  // ZNC gates on the same caps. Channel self-lines are safe for everyone.
-  //
-  // Never replay your OWN lines to services (NickServ/ChanServ/…) even to
-  // capable clients: that's where credentials live (IDENTIFY from a
-  // client's perform), and each reconnect would replay them into that
-  // client's logs. The services' replies still play back normally.
+  // Whether a stored self line may be replayed. In a DM it is `:you PRIVMSG peer`, which a
+  // client without znc.in/self-message or echo-message reads as an incoming PM; ZNC gates
+  // the same way. Self lines to services are never replayed: they can hold credentials.
   private replaysSelfLine(isChannel: boolean, bufferTarget: string): boolean {
     if (isChannel) return true;
     return this.session.wantsSelfMessages() && !isServicesNick(bufferTarget);
@@ -425,8 +366,7 @@ export class PlaybackController {
     return userhost && userhost.includes('!') ? userhost : `${nick}!${nick}@${SERVER_NAME}`;
   }
 
-  // Channel rows keep the channel as the target; DM rows address inbound
-  // lines to us and outbound (self) lines to the peer, ZNC-style.
+  // DM rows address inbound lines to the user and self lines to the peer, ZNC-style.
   private replayedTarget(
     self: boolean,
     isChannel: boolean,
@@ -436,11 +376,8 @@ export class PlaybackController {
     return isChannel || self ? bufferTarget : selfNick;
   }
 
-  // A stored reaction as the TAGMSG that made it (#991): its value, and the
-  // reply tags naming the line it's on — or, for a tombstone's event, the
-  // TAGMSG that took it back (#1009). No msgid — a reaction's own isn't kept.
-  // Only ever here for a message-tags client (replaysReactions decides), the
-  // only kind a TAGMSG can reach.
+  // A stored reaction as its TAGMSG (#991), or for a tombstone the TAGMSG that took it
+  // back (#1009). No msgid: a reaction's own is not kept.
   private reactionLine(
     r: HistoryReaction,
     bufferTarget: string,
@@ -469,37 +406,30 @@ export class PlaybackController {
     const out: string[] = [];
     const selfNick = this.session.currentNick() || this.session.clientNick || '*';
     for (const row of rows) {
-      // Reaction rows are here only for a client that takes them: the query
-      // decides (replaysReactions).
+      // The query returns reaction rows only for a client that takes them (replaysReactions).
       if (isHistoryReaction(row)) {
         out.push(this.reactionLine(row, bufferTarget, isChannel, selfNick, opts.batchRef));
         continue;
       }
-      // Event rows are here only for a draft/event-playback client: the query
-      // decides (historyFilter).
+      // The query returns event rows only for a draft/event-playback client.
       if (HISTORY_EVENT_TYPES.includes(row.type)) {
         const line = this.eventLine(row, bufferTarget, { time: row.time, batchRef: opts.batchRef });
         if (line) out.push(line);
         continue;
       }
       if (row.type !== 'message' && row.type !== 'action' && row.type !== 'notice') continue;
-      // Note: `fromIgnored` is deliberately NOT filtered here — the live relay
-      // passes ignored senders through (ignore is a client-side Lurker feature,
-      // not the bouncer's job), so playback stays consistent with it rather
-      // than hiding in history what the client will then see live.
+      // `fromIgnored` is not filtered: the live relay passes ignored senders through, and
+      // playback matches it.
       if (row.mirrored || !row.text) continue;
       if (row.self && !this.replaysSelfLine(isChannel, bufferTarget)) continue;
       const prefix = this.replayedSource(row.nick || 'unknown', row.userhost);
-      // A line sent to the user alone and filed in this channel
-      // (+channel-context, #1614) is replayed as it came: to their nick,
-      // naming the channel. As a channel line it would read as said in public.
+      // A line sent to the user alone and filed in this channel (+channel-context, #1614)
+      // replays to their nick, naming the channel. As a channel line it would read as public.
       const aside = !!row.private && isChannel && !row.self;
       const target = aside
         ? selfNick
         : this.replayedTarget(row.self, isChannel, bufferTarget, selfNick);
       const cmd = row.type === 'notice' ? 'NOTICE' : 'PRIVMSG';
-      // Persisted multiline bodies (IRCv3 draft/multiline) become one playback
-      // line per row line; ACTION collapses to a single line.
       const bodies =
         row.type === 'action'
           ? [`\u0001ACTION ${row.text.replace(/\n/g, ' ')}\u0001`]
@@ -512,9 +442,8 @@ export class PlaybackController {
             time: row.time,
             msgid: networkMsgid(row),
             batchRef: opts.batchRef,
-            // A reply names the line it answers, as its sender tagged it (#991) —
-            // not on an E2E line, whose parent history replays without a msgid.
-            // Then the tags kept with the line, which a live one came with.
+            // A reply names its parent (#991), except on an E2E line, whose parent replays
+            // without a msgid.
             clientTags: [
               ...(row.replyMsgid && !row.e2e ? replyTags(row.replyMsgid) : []),
               ...storedTags(row.tags),

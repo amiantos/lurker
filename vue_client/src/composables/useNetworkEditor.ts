@@ -10,10 +10,8 @@ const editingNetwork = ref<Network | null>(null);
 
 export function useNetworkEditor() {
   const limits = useAccountLimits();
-  // Pass null (or omit) to open in add-new-network mode. Decided here rather
-  // than at each + so no caller can forget it: a held account that already
-  // reaches every host it may use gets the limits modal, not a picker that
-  // could only add a second connection to one of them. Editing is untouched.
+  // null opens in add-network mode, where a held account that already reaches
+  // every host it may use gets the limits modal instead. Editing is unaffected.
   function open(net: Network | null = null): void {
     if (net === null && limits.addNetworkHeld.value) {
       limits.open();

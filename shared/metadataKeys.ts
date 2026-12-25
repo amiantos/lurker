@@ -1,21 +1,19 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// IRCv3 metadata keys (#607, #1189): what a key may be named and how long a
-// value Lurker keeps may be. The server's vetting (ircMetadata.ts) and the
-// profile editor read the same numbers.
+// IRCv3 metadata key names and value limits (#607, #1189), shared by the
+// server's vetting (ircMetadata.ts) and the profile editor.
 
 export const METADATA_KEY_RE = /^[a-z0-9_./-]+$/;
 
-// A user's colour (#1452) and time zone (#1450). The zone's key is the one
-// proposed for the IRCv3 registry (ircv3/ircv3.github.io#659).
+// The time zone key is the one proposed for the IRCv3 registry
+// (ircv3/ircv3.github.io#659).
 export const METADATA_COLOR_KEY = 'color';
 export const METADATA_TZ_KEY = 'timezone';
 
-// The keys Lurker shows, in order of preference: a server with a small
-// `max-subs` grants the first. A `color` is never painted as sent (#607: hex
-// values fight every theme); a client adapts it to its theme's nick palette
-// (#1452). The profile editor's fields too (#1189).
+// In order of preference: a server with a small `max-subs` grants the first.
+// A `color` is adapted to the theme's nick palette, never painted as sent
+// (#607, #1452).
 export const METADATA_SUB_KEYS = [
   'display-name',
   'avatar',
@@ -34,16 +32,15 @@ export const METADATA_VALUE_MAX_CHARS: Readonly<Record<string, number>> = {
   status: 200,
   homepage: 2048,
   avatar: 2048,
-  // Kept as sent, like every key: clients are handed them normalised
-  // (userMetadataView), a bouncer client the network's own spelling.
+  // Colour and zone are stored as sent; userMetadataView normalises them for
+  // clients, and a bouncer client gets the network's spelling.
   [METADATA_COLOR_KEY]: 64,
   [METADATA_TZ_KEY]: 64,
 };
 
 /**
- * A metadata colour as `#rrggbb`, lower case, or null when it isn't one. Only
- * the hex forms are read (`#rgb`, `#rrggbb`): a CSS name or `rgb()` some
- * clients write would need a CSS parser on every platform to mean the same.
+ * Lower-case `#rrggbb`, or null. Only `#rgb` and `#rrggbb` are read: a CSS
+ * name or `rgb()` would need a CSS parser on every platform.
  */
 export function normalizeMetadataColor(value: string | null | undefined): string | null {
   const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec((value ?? '').trim());
@@ -52,12 +49,11 @@ export function normalizeMetadataColor(value: string | null | undefined): string
   return `#${hex.length === 3 ? [...hex].map((c) => c + c).join('') : hex}`;
 }
 
-// An IANA zone name's alphabet. Checked before Intl sees the value: Intl also
-// takes a bare offset (`+01:00`), which is not a zone and has no DST.
+// Checked before Intl sees the value: Intl also takes a bare offset
+// (`+01:00`), which is not a zone and has no DST.
 const TIME_ZONE_RE = /^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+)*$/;
 
-// The zones this runtime lists, by lower-cased name, to give a zone typed in
-// the wrong case its usual spelling. Built on first use.
+// Lower-cased zone name to the runtime's spelling.
 let zonesByLower: Map<string, string> | null = null;
 function listedZone(lower: string): string | undefined {
   if (!zonesByLower) {
@@ -66,19 +62,17 @@ function listedZone(lower: string): string | undefined {
       for (const zone of Intl.supportedValuesOf('timeZone'))
         zonesByLower.set(zone.toLowerCase(), zone);
     } catch {
-      // A runtime too old to list them: zones keep the spelling they came in.
+      // Runtime too old to list zones: they keep the spelling given.
     }
   }
   return zonesByLower.get(lower);
 }
 
 /**
- * An IANA time zone this runtime knows, or null. The name is the one given:
- * only its case is put right (`europe/berlin` reads as `Europe/Berlin`).
- * ⚠ Not `resolvedOptions().timeZone`: that answers with the runtime's
- * canonical zone, which for a renamed one is the OLD name (`Europe/Kyiv`
- * comes back `Europe/Kiev`, `Asia/Kolkata` as `Asia/Calcutta`) and for an
- * alias a different place altogether (`EST` as `America/Panama`).
+ * An IANA zone this runtime knows, with only its case corrected, or null.
+ * `resolvedOptions().timeZone` is returned only when it differs in case alone:
+ * it gives a renamed zone's old name (`Europe/Kyiv` as `Europe/Kiev`) and an
+ * alias another place entirely.
  */
 export function normalizeTimeZone(value: string | null | undefined): string | null {
   const zone = (value ?? '').trim();
@@ -93,16 +87,15 @@ export function normalizeTimeZone(value: string | null | undefined): string | nu
   return listedZone(lower) ?? (canonical.toLowerCase() === lower ? canonical : zone);
 }
 
-// A key Lurker doesn't show, bounded like a status.
+// The limit for a key Lurker doesn't show.
 export const METADATA_EXTRA_VALUE_MAX_CHARS = 512;
 
-// A change to our own metadata: one key (null unsets it), or all of them.
+// A null value unsets the key.
 export type OwnMetadataWrite = { key: string; value: string | null } | 'clear';
 
 /**
- * Why our own metadata can't be set on a network now, or null when it can:
- * connected, with the cap and room for a key (soju offers the cap with
- * max-keys=0 and refuses a SET on `*`). The server and the client say the same.
+ * Null when own metadata can be set. soju offers the cap with max-keys=0 and
+ * refuses a SET on `*`.
  */
 export function ownMetadataRefusal(
   connected: boolean,

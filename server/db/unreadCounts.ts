@@ -1,27 +1,20 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The stored unread count (#1436). The triggers in db/index.ts keep each
-// buffer's count through every insert, delete and move; this module is the
-// rest: reading it, moving it when the read pointer advances, and building it
-// for a buffer that has none.
+// The stored unread count (#1436). The triggers in db/index.ts keep it through
+// inserts, deletes and moves; this module reads it, advances it and builds it.
 //
-// Every statement here walks a bounded number of rows (UNREAD_WALK_ROWS). A
-// buffer whose unread range is longer than that is counted across ticks by the
-// fill (services/unreadFiller.ts), which keeps its place in the row itself
-// (`unread_fill_id`) so a restart resumes it and the triggers stay exact
-// behind it: a row at or below the fill's place is counted and kept by the
-// triggers, one above it is still to be walked.
+// Every statement walks at most UNREAD_WALK_ROWS rows. A longer range is counted
+// across ticks by services/unreadFiller.ts, whose place is `unread_fill_id`:
+// rows at or below it are kept by the triggers, rows above are still to be walked.
 
 import db from './index.js';
 import { countableSql, serverBufferSql } from './unreadRule.js';
 
-/** Rows one statement may walk: the size of one fill chunk, and how far a read
- *  or a mark-read looks before leaving the buffer to the fill. */
+/** Rows one statement may walk before leaving the buffer to the fill. */
 export const UNREAD_WALK_ROWS = 2000;
 
 export interface UnreadCount {
-  /** Countable rows past the read pointer. */
   count: number;
 }
 
@@ -40,16 +33,13 @@ const rowStmt = db.prepare(`
     FROM buffers WHERE id = ?
 `);
 
-// The pointer as buffer_reads holds it. A fill counts from here, not from
-// whatever a reader asked about: a reader can hold a pointer a tick old.
+// A fill counts from the stored pointer: a reader's can be a tick old.
 const pointerStmt = db.prepare(`
   SELECT last_read_message_id AS id FROM buffer_reads WHERE user_id = ? AND buffer_id = ?
 `);
 
-// One window of a buffer in id order: how many rows it walked, how many of
-// them count, and where it stopped. The LIMIT is on rows WALKED (membership
-// noise included), so a statement's cost is fixed however little of a buffer
-// counts. Rides idx_messages_buf_unread.
+// The LIMIT is on rows walked, not rows counted, so the cost is fixed however
+// little of a buffer counts. Uses idx_messages_buf_unread.
 const walkSql = (server: boolean) => {
   const countable = countableSql('', server ? '1' : '0');
   return `
@@ -73,7 +63,6 @@ interface Walk {
 
 let walkRows = UNREAD_WALK_ROWS;
 
-/** Tests only: a walk size small enough that a few rows are a deep buffer. */
 export function setUnreadWalkRowsForTests(rows: number | null): void {
   walkRows = rows ?? UNREAD_WALK_ROWS;
 }
@@ -83,7 +72,7 @@ function walk(row: CounterRow, bufferId: number, after: number, upTo: number): W
   return stmt.get({ bufferId, after, upTo, limit: walkRows }) as Walk;
 }
 
-/** Whether a walk reached the end of its range (and so counted all of it). */
+/** Whether a walk reached the end of its range. */
 const complete = (w: Walk) => w.walked < walkRows;
 
 const storeStmt = db.prepare(`
@@ -99,16 +88,12 @@ function store(bufferId: number, afterId: number, count: number): UnreadCount {
 
 const known = (row: CounterRow) => row.count !== null && row.fillId === null;
 
-// ─── The fill queue ────────────────────────────────────────────────────────
-//
-// Buffers whose count is being built. In memory, like retention's dirty set:
-// the row's `unread_fill_id` is the durable half, and listFillingBuffers
-// re-seeds this at boot.
-
+// In memory only: `unread_fill_id` is the durable half, and
+// queueInterruptedFills re-seeds this at boot.
 const fillQueue = new Set<number>();
 let wakeFiller: () => void = () => {};
 
-/** The filler's hook: called when a buffer joins an empty queue. */
+/** Called when a buffer joins an empty queue. */
 export function setUnreadFillWaker(fn: () => void): void {
   wakeFiller = fn;
 }
@@ -119,13 +104,11 @@ function queueFill(bufferId: number): void {
   if (wasEmpty) wakeFiller();
 }
 
-/** The next buffer to fill, or undefined when there is none. */
 export function nextFillBuffer(): number | undefined {
   for (const id of fillQueue) return id;
   return undefined;
 }
 
-/** Every buffer a fill was under way on — boot seeding. */
 export function queueInterruptedFills(): number {
   const rows = db.prepare(`SELECT id FROM buffers WHERE unread_fill_id IS NOT NULL`).all() as {
     id: number;
@@ -134,28 +117,25 @@ export function queueInterruptedFills(): number {
   return rows.length;
 }
 
-/** Give up on a buffer's fill for now; the next read of it queues it again. */
+/** Gives up on the fill for now; the next read of the buffer queues it again. */
 export function dropUnreadFill(bufferId: number): void {
   fillQueue.delete(bufferId);
 }
 
-/** Tests only. */
 export function resetUnreadFillQueueForTests(): void {
   fillQueue.clear();
 }
 
-// Start counting a buffer from `afterId` in chunks: an empty count whose place
-// is the pointer itself, so the triggers apply nothing until the walk has
-// passed a row.
+// The fill's place starts at the pointer itself, so the triggers apply nothing
+// until the walk has passed a row.
 function beginFill(bufferId: number, afterId: number): void {
   storeStmt.run({ bufferId, afterId, count: 0, fillId: afterId });
   queueFill(bufferId);
 }
 
 /**
- * One chunk of a buffer's fill. Returns 'more' while there is range left,
- * 'done' when the count just became whole, and 'idle' when there was nothing
- * to do (the buffer is gone, or a mark-read counted it in the meantime).
+ * One chunk of a buffer's fill. 'idle' means there was nothing to do: the
+ * buffer is gone, or a mark-read counted it in the meantime.
  */
 export function fillUnreadStep(bufferId: number): 'more' | 'done' | 'idle' {
   const row = rowStmt.get(bufferId) as CounterRow | undefined;
@@ -175,15 +155,10 @@ export function fillUnreadStep(bufferId: number): 'more' | 'done' | 'idle' {
   return done ? 'done' : 'more';
 }
 
-// ─── Reading ───────────────────────────────────────────────────────────────
-
 /**
- * The buffer's unread count past `afterId`, or null when it isn't known yet.
- *
- * Known means a stored count for this same pointer, or a range short enough to
- * count here and now (and that is then stored). On null the buffer is left
- * with the fill, which counts from the stored pointer; the caller shows the
- * capped walk until `onFilled` says the count is whole.
+ * The buffer's unread count past `afterId`, or null when it is not known yet.
+ * On null the buffer is left with the fill, which counts from the stored
+ * pointer.
  */
 export function readUnreadCount(bufferId: number, afterId: number): UnreadCount | null {
   const row = rowStmt.get(bufferId) as CounterRow | undefined;
@@ -197,26 +172,18 @@ export function readUnreadCount(bufferId: number, afterId: number): UnreadCount 
   }
   const w = walk(row, bufferId, afterId, Number.MAX_SAFE_INTEGER);
   if (complete(w)) return store(bufferId, afterId, w.n);
-  // Too long to count here. Whether there is anything to build depends on the
-  // real pointer: a caller a tick behind it must not throw away a count that
-  // is right.
+  // A caller a tick behind the stored pointer must not discard a count that
+  // is right for that pointer.
   const pointer = (pointerStmt.get(row.userId, bufferId) as { id: number } | undefined)?.id ?? 0;
   if (!(known(row) && row.afterId === pointer)) beginFill(bufferId, pointer);
   return null;
 }
 
-// ─── The pointer moved ─────────────────────────────────────────────────────
-
 /**
- * Carry the count to a read pointer that just advanced to `afterId`. Called by
- * setReadState, the one writer of the pointer that knows about the count.
+ * Carry the count to a read pointer that just advanced to `afterId`.
  *
- * Three bounded tries, cheapest for the common case first: what is left past
- * the new pointer (nothing, when the buffer was read to its end), then what
- * the pointer moved over (little, when a deep buffer is read a screen at a
- * time). A deep buffer takes the second first. Neither fitting, the fill
- * counts it — carrying on from where it is, when one is already under way and
- * the pointer is still behind it.
+ * Bounded tries: what is left past the new pointer, then what the pointer
+ * moved over; a deep buffer tries those in the other order. Otherwise the fill.
  */
 export function advanceUnreadCount(bufferId: number, afterId: number): void {
   const row = rowStmt.get(bufferId) as CounterRow | undefined;
@@ -227,14 +194,13 @@ export function advanceUnreadCount(bufferId: number, afterId: number): void {
     if (!known(row) || row.afterId >= afterId) return false;
     const w = walk(row, bufferId, row.afterId, afterId);
     if (!complete(w)) return false;
-    // Never below zero: a count that drifted is corrected, not carried negative.
+    // A count that drifted is clamped at zero, not carried negative.
     store(bufferId, afterId, Math.max(0, (row.count as number) - w.n));
     return true;
   };
 
-  // A fill is under way and the pointer moved inside the part it has walked:
-  // take what it moved over off the part-built count and let the fill carry
-  // on, rather than start a long walk again for every screen read meanwhile.
+  // The pointer moved inside the part a running fill has walked: subtract what
+  // it moved over and let the fill carry on, rather than restart the walk.
   const movedOverMidFill = (): boolean => {
     if (row.count === null || row.fillId === null) return false;
     if (row.afterId >= afterId || afterId > row.fillId) return false;

@@ -1,9 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Buffer operations that answer the one who asked. Most of what a client does
-// to a buffer is a WS verb with no reply (close, pin, mark read); a merge can
-// be refused for reasons the user has to be told, so it is a request.
+// Buffer operations that need a reply. Most are WS verbs with none; a merge
+// can be refused, so it is a request.
 
 import { Router } from 'express';
 import type { Request, Response, NextFunction } from 'express';
@@ -22,12 +21,8 @@ const STATUS: Record<string, number> = {
   joined: 409,
 };
 
-// POST /api/buffers/merge { intoBufferId, fromBufferId | from } — merge one
-// buffer into another, for good (#1007). `from` is a name on the destination's
-// network, for `/merge <nick>`: it finds a closed buffer too, which a client
-// holds no id for. `200 {networkId, bufferId, from, to}`; otherwise a `code`:
-// `not_found` (404), `joined` (409: part the channel first), `same_buffer`,
-// `different_network`, `kind` (400).
+// `from` is a name on the destination's network, for `/merge <nick>`: it finds
+// a closed buffer too, which a client holds no id for (#1007).
 router.post('/merge', (req: Request, res: Response, next: NextFunction) => {
   try {
     const body = (req.body ?? {}) as Record<string, unknown>;

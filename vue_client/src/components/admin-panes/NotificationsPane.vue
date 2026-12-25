@@ -2,9 +2,8 @@
   Copyright (c) 2026 Brad Root
   SPDX-License-Identifier: MPL-2.0
 
-  Admin panel → Notifications: the opt-in to push.lurker.chat for the official
-  iOS and Android apps (lurker-dev/RELAY_PLAN.md §5a). Until it's on, the server
-  doesn't mention the relay to the apps, so they never contact it.
+  Opt-in to push.lurker.chat for the official iOS and Android apps. Until it is
+  on, the server does not advertise the relay, so the apps never contact it.
 -->
 
 <template>
@@ -48,8 +47,8 @@
         </p>
       </template>
 
-      <!-- Still shown on a native server while the relay is on: otherwise an
-           admin who added APNs/FCM keys later would have no way to turn it off. -->
+      <!-- Shown on a native server while the relay is on, so an admin who added
+           APNs/FCM keys later can still turn it off. -->
       <template v-if="!native || push.relay.enabled">
         <label class="check">
           <input
@@ -127,7 +126,6 @@ import PushLogRow from '../PushLogRow.vue';
 
 const store = useAdminStore();
 const { copied, copy } = useCopyFeedback();
-// The log's copy button ticks on its own, not with the key's.
 const { copied: logCopied, copy: copyText } = useCopyFeedback();
 
 function copyLog() {
@@ -159,8 +157,7 @@ const error = ref('');
 const busy = ref(false);
 
 const push = computed(() => store.push);
-// Both apps already get native push (the hosted service), so the relay has
-// nothing to do here.
+// Both apps already get native push, so the relay has nothing to do.
 const native = computed(
   () => !!push.value?.transports.includes('apns') && push.value.transports.includes('fcm'),
 );
@@ -172,14 +169,11 @@ const deviceCount = computed(() => {
 
 const checking = ref(false);
 
-// What push.lurker.chat says about this server's key, in a line — the one place
-// these words live (a refused turn-on shows this, not a second message). The
-// switch is exhaustive: a state added to RelayStatus fails typecheck here.
 function describe(s: RelayStatus, host: string): { text: string; ok: boolean } {
   switch (s.state) {
     case 'active':
       if (s.comped) return { text: 'Comped', ok: true };
-      // The UTC calendar date, as the relay's own page shows it.
+      // UTC calendar date, as the relay's own page shows it.
       if (s.paidThrough)
         return { text: `Active — paid through ${s.paidThrough.slice(0, 10)}`, ok: true };
       return { text: 'Active', ok: true };
@@ -225,18 +219,15 @@ async function load() {
     error.value = e.message || 'failed to load notification settings';
     return;
   }
-  // The load never waits on the relay, so its status may be missing or a minute
-  // old; ask for it now. Only while opted in — otherwise nothing contacts the
-  // relay until the admin presses "check".
+  // fetchPush does not wait on the relay, so its status may be missing or stale.
+  // Only while opted in: otherwise nothing contacts the relay until "check".
   if (store.push?.relay.enabled) store.refreshRelayStatus().catch(() => {});
-  // The log and the client list stand on their own: a failed load of either
-  // leaves its section empty, not the pane.
+  // A failed log or client-list load leaves its section empty, not the pane.
   reloadLog();
 }
 
-// The checkbox flips itself before we know whether the change will stick, and
-// Vue won't put it back: the bound value never changed. So a cancelled or
-// failed change resets the input by hand.
+// The checkbox flips before the change is known to stick, and Vue does not put
+// it back because the bound value never changed, so the input is reset by hand.
 async function toggle(e: Event) {
   const input = e.target as HTMLInputElement;
   const enabled = input.checked;
@@ -253,10 +244,8 @@ async function toggle(e: Event) {
   try {
     await store.setPushRelayEnabled(enabled);
   } catch (e: any) {
-    // The store refetched (or kept the refusal's answer); show what the server holds.
     input.checked = store.push?.relay.enabled ?? !enabled;
-    // A refused turn-on (409) is explained by the status line; saying it twice
-    // would be noise.
+    // A refused turn-on (409) is already explained by the status line.
     if (e?.status !== 409) error.value = e.message || 'failed to change the relay setting';
   } finally {
     busy.value = false;
@@ -284,7 +273,6 @@ onMounted(load);
   margin: 0;
   padding: 0;
 }
-/* The key and its copy button are one control: same height, a small gap. */
 .key-row {
   display: flex;
   align-items: stretch;
@@ -301,9 +289,7 @@ onMounted(load);
   border: 1px solid var(--border);
   min-width: 0;
 }
-/* The button, then what it found. Not .muted: in a pane that class is a padded,
-   italic empty-state line, which indented the status and stretched the button
-   beside it. */
+/* Not .muted: in a pane that class is a padded, italic empty-state line. */
 .relay-status {
   display: flex;
   align-items: center;

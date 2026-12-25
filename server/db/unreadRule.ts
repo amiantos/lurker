@@ -1,40 +1,32 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// What counts as unread, written once. The stored per-buffer counter
-// (db/unreadCounts.ts), the triggers that keep it (db/index.ts) and the capped
-// walk it replaces (db/messages.ts) all build their SQL from here, so the three
-// can't disagree about a row. No db import: index.ts reads this while it is
-// still building the schema.
+// What counts as unread. The counter (db/unreadCounts.ts), its triggers
+// (db/index.ts) and the capped walk (db/messages.ts) all build their SQL here.
+// No db import: index.ts reads this while it is still building the schema.
 
-// Types that count as "real content" for the unread badge in a channel or DM.
-// Membership churn (join/part/quit/kick/nick/mode/topic), MOTD, and away markers
-// are persisted for the buffer log but don't bump the badge. `error` is excluded
-// HERE but the `:server:` buffer does count it (SERVER_COUNTABLE_TYPES) — a
-// killed/banned/disconnect line should badge the server tab.
+// Types that bump the unread badge in a channel or DM. Membership churn, MOTD
+// and away markers are stored but do not.
 export const COUNTABLE_TYPES = new Set(['message', 'action', 'notice']);
 
-// The server pseudo-buffer also counts `error` lines (killed/banned/connection
-// failures, and the closing ERROR of a disconnect nobody asked for — all SHOULD
-// badge it). Derived from COUNTABLE_TYPES so the two can't drift.
+// The `:server:` buffer also counts `error`: a kill, ban or unrequested
+// disconnect should badge the server tab.
 export const SERVER_COUNTABLE_TYPES = new Set([...COUNTABLE_TYPES, 'error']);
 
 const sqlList = (types: Set<string>) => `('${[...types].join("','")}')`;
 export const COUNTABLE_TYPES_SQL = sqlList(COUNTABLE_TYPES);
 export const SERVER_COUNTABLE_TYPES_SQL = sqlList(SERVER_COUNTABLE_TYPES);
 
-/** Whether a buffer is a `:server:` pseudo-buffer, by its target. */
 export const SERVER_TARGET_PREFIX = ':server:';
 export function isServerTarget(target: string): boolean {
   return target.startsWith(SERVER_TARGET_PREFIX);
 }
 
 /**
- * Whether a message row counts toward its buffer's unread, as SQL.
  * `row` is how the statement names the message (`new`, `old`, an alias, or ''
- * for bare columns); `serverBuffer` is an SQL expression that is true for a
- * `:server:` buffer. The server buffer adds `error` and the notability filter
- * (#470: Lurker's own connection-status notices are notable = 0).
+ * for bare columns); `serverBuffer` is an SQL expression true for a `:server:`
+ * buffer, which also requires notable = 1: Lurker's own connection-status
+ * notices are notable = 0 (#470).
  */
 export function countableSql(row: string, serverBuffer: string): string {
   const c = row ? `${row}.` : '';
@@ -43,9 +35,8 @@ export function countableSql(row: string, serverBuffer: string): string {
       ELSE ${c}type IN ${COUNTABLE_TYPES_SQL} END)`;
 }
 
-/** `buffers` columns → whether that row is a `:server:` buffer, as SQL. */
 export const serverBufferSql = (alias: string) =>
   `(substr(${alias ? `${alias}.` : ''}target, 1, ${SERVER_TARGET_PREFIX.length}) = '${SERVER_TARGET_PREFIX}')`;
 
-/** The message columns the rule reads: a change to any of them can move a count. */
+/** A change to any column the rule reads can move a count. */
 export const UNREAD_RULE_COLUMNS = ['buffer_id', 'type', 'from_ignored', 'notable'] as const;

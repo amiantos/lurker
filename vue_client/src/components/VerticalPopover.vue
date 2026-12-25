@@ -4,34 +4,16 @@
 -->
 
 <!--
-  The shared composer popover behind NickPicker (`@`), ChannelPicker (`#`) and
-  HistoryPicker (`>`). It owns every mechanic those three used to reimplement
-  (issue #212):
+  The composer popover behind NickPicker (`@`), ChannelPicker (`#`) and
+  HistoryPicker (`>`) (#212).
 
-    - a position:fixed panel anchored just above the input bar, riding above the
-      iOS soft keyboard via visualViewport (resize/scroll re-anchoring)
-    - outside-tap dismissal (a document pointerdown, excluding the panel and any
-      `ignore` elements — an anchor or a toggle button) plus Escape-to-close
-    - the iOS focus-preservation contract: `@mousedown.prevent` on the panel and
-      every row so focus never leaves the textarea, acting on `click` (end of
-      touch) with a plain <div role=button> rather than a focusable <button>.
-      Emitting on pointerdown would close the panel (v-if) mid-touch and send the
-      synthesized mousedown to whatever lands underneath — what stole iOS focus
-      before.
-    - keyboard navigation (activeIndex + moveActive/confirmActive, exposed so
-      MessageInput's textarea keydown handler can drive it while the textarea
-      keeps focus), the active row kept scrolled into view, and one .active
-      highlight shared by mouse hover and the keyboard.
+  iOS focus: `@mousedown.prevent` on the panel and every row keeps focus in the
+  textarea, and rows are a plain <div role=button>, not a focusable <button>,
+  acting on `click`. Emitting on pointerdown would close the panel mid-touch
+  and send the synthesized mousedown to whatever is underneath.
 
-  Callers supply only their data: the `rows` array, a `#row` template for a
-  row's contents, and a `select` handler. `reverse` opens the list bottom-up so
-  the primary candidate (best match / newest line) sits at the bottom nearest
-  the input; the active row defaults there too.
-
-  `pinned` adds a `#footer` under the rows that stays put while they scroll,
-  and keeps the panel up with no rows at all (the usage line of a slash
-  command, #1369). It takes no part in keyboard nav: hasCandidates() is still
-  about rows, so with only the footer showing every key is the composer's.
+  `pinned` keeps the panel up with no rows (#1369) and takes no part in
+  keyboard nav.
 -->
 
 <template>
@@ -71,21 +53,14 @@ const props = withDefaults(
   defineProps<{
     open?: boolean;
     rows?: readonly Row[];
-    // Element to anchor the panel above (the input form). Positioning only —
-    // not auto-excluded from dismissal; pass it in `ignore` if a tap on it
-    // should keep the panel open.
+    // Positioning only; a tap on it dismisses unless it is also in `ignore`.
     anchor?: HTMLElement | null;
-    // Elements whose taps must NOT dismiss the panel, besides the panel itself:
-    // the anchor (nick/channel keep open while typing) or the toggle button
-    // (history — its own click handler owns open/close).
+    // Elements whose taps do not dismiss the panel.
     ignore?: readonly (HTMLElement | null)[];
-    // Render bottom-up so the primary candidate sits at the bottom, nearest the
-    // input bar and under the user's eye.
+    // Bottom-up, so the primary candidate sits nearest the input.
     reverse?: boolean;
-    // Stable :key for a row; defaults to its display position.
     rowKey?: (row: Row, index: number) => string | number;
-    // Render the `#footer` slot, and stay visible on it alone. A prop and not
-    // a look at the slot: a computed never notices a slot coming or going.
+    // A prop, not a slot check: a computed never notices a slot coming or going.
     pinned?: boolean;
   }>(),
   {
@@ -110,16 +85,13 @@ const panelBottom = ref(8);
 const displayRows = computed<readonly Row[]>(() =>
   props.reverse ? props.rows.toReversed() : props.rows,
 );
-// Hidden when closed or empty, so a no-match token never shows an empty box.
 const visible = computed(() => props.open && (displayRows.value.length > 0 || props.pinned));
 
 function keyFor(row: Row, index: number): string | number {
   return props.rowKey ? props.rowKey(row, index) : index;
 }
 
-// Index into displayRows (0 = top) of the highlighted row. Defaults to the
-// bottom row — the primary candidate, nearest the input — and clamps rather
-// than wraps.
+// Index into displayRows, 0 = top.
 const activeIndex = ref(0);
 function defaultActive(): number {
   return Math.max(displayRows.value.length - 1, 0);
@@ -130,17 +102,13 @@ function pick(index: number): void {
   if (row !== undefined) emit('select', row);
 }
 
-// Driven from MessageInput's textarea keydown handler — the textarea keeps
-// focus while the panel is open, so the panel never receives keys itself.
-// `delta` is in visual rows: -1 moves up, +1 down. Clamps at both ends.
+// Called from MessageInput's keydown handler: the textarea keeps focus, so the
+// panel never receives keys.
 function moveActive(delta: number): void {
   const n = displayRows.value.length;
   if (n === 0) return;
   activeIndex.value = Math.min(Math.max(activeIndex.value + delta, 0), n - 1);
-  // A keyboard move can land on a row scrolled out of the panel — pull it back
-  // in. Hover also sets activeIndex (see @mouseenter) but a hovered row is
-  // necessarily already visible, so the scroll lives here, not in a blanket
-  // watch(activeIndex) that would also fire as a no-op on every cursor move.
+  // Not a watch(activeIndex): hover sets it too, and a hovered row is already visible.
   nextTick(scrollActiveIntoView);
 }
 
@@ -160,9 +128,7 @@ function scrollActiveIntoView(): void {
 }
 
 function recomputePosition(): void {
-  // Anchor just above the input bar, riding above the iOS soft keyboard via
-  // visualViewport.height — without this the panel is occluded as the keyboard
-  // slides up.
+  // visualViewport.height keeps the panel above the iOS soft keyboard.
   const anchor = props.anchor;
   if (!anchor) {
     panelBottom.value = 8;
@@ -171,13 +137,12 @@ function recomputePosition(): void {
   const rect = anchor.getBoundingClientRect();
   const vv = window.visualViewport;
   const viewportHeight = vv ? vv.height : window.innerHeight;
-  // Distance from the bottom of the viewport to the top of the anchor.
   const distance = viewportHeight - rect.top;
   panelBottom.value = Math.max(distance + 4, 8);
 }
 
-// The anchor grows as a draft wraps, and a pinned panel is up for the whole of
-// it (#1369), so its top has to be followed, not read once on open.
+// The anchor grows as a draft wraps while a pinned panel is up (#1369), so
+// its top is followed, not read once on open.
 let anchorSize: ResizeObserver | null = null;
 watch(
   () => (visible.value ? props.anchor : null),
@@ -225,8 +190,6 @@ onBeforeUnmount(() => {
   document.removeEventListener('keydown', onKey);
 });
 
-// A new candidate set (the query changed, or rows were re-filtered) re-anchors
-// the highlight on the primary (bottom) row and pulls it into view.
 watch(displayRows, () => {
   activeIndex.value = defaultActive();
   nextTick(scrollActiveIntoView);
@@ -260,7 +223,6 @@ watch(
   box-shadow: var(--shadow-popover-up);
   z-index: var(--z-popover);
 }
-/* The rows scroll; the footer under them does not. */
 .rows {
   min-height: 0;
   overflow-y: auto;
@@ -281,10 +243,7 @@ watch(
   cursor: pointer;
   user-select: none;
 }
-/* Single highlight shared by mouse and keyboard: hovering a row sets activeIndex
-   (see @mouseenter), so .active alone covers both — no separate :hover rule that
-   could double-highlight during keyboard nav. Soft neutral fill matches the
-   context menu / Cmd-K list. */
+/* No :hover rule: hover sets activeIndex, so .active covers mouse and keyboard. */
 .row.active {
   background: var(--bg-soft);
 }

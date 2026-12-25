@@ -8,7 +8,6 @@ import { vetNickMetadata } from '../irc/ircMetadata.js';
 import { NICK_METADATA_KEYS, isNickMetadataKey } from '../../../shared/nickMetadata.js';
 import { isChannelTarget } from '../../../shared/channels.js';
 
-/** Authenticated caller context passed to every verb handler. */
 interface VerbContext {
   userId: number;
   scope: string;
@@ -67,8 +66,6 @@ registerVerb({
       values = ircManager.setNickMetadata(ctx.userId, networkId, nick, key, vetted.value);
     }
     const result = { networkId, nick, values };
-    // Every open session of this user, as for a nick note: the change shows
-    // the same whether it came from this tab, another device or an agent.
     fanOutToUser(ctx.userId, { kind: 'nick-metadata-updated', ...result });
     return result;
   },

@@ -13,7 +13,6 @@
         <p class="subtitle">Checking setup…</p>
       </template>
 
-      <!-- First-run bootstrap: empty DB, ask for admin username -->
       <template v-else-if="setup?.needsSetup">
         <p class="subtitle">First run — pick a username and password.</p>
         <p class="warning">Only use a Lurker instance belonging to yourself or a close friend!</p>
@@ -53,7 +52,6 @@
         </form>
       </template>
 
-      <!-- Normal login -->
       <template v-else>
         <p class="subtitle">Sign in to your IRC client.</p>
         <button v-if="authMethods.passkey" class="btn-primary" :disabled="working" @click="onLogin">
@@ -74,15 +72,8 @@
           </button>
         </form>
 
-        <!-- There is no self-service reset to link to: accounts here carry no
-             email address, so nothing could verify the request. Recovery runs
-             through the admin (#855).
-             Shown by DEFAULT and hidden once /api/config resolves as node, not
-             the other way round: `edition` defaults to 'standalone', so a cell
-             flashes this line for the length of that fetch. Deliberate — gating
-             on config.checked would instead hide it on every standalone login,
-             which is the common case and the one that needs it. A hosted cell
-             signs in through the control plane anyway. -->
+        <!-- Shown until /api/config resolves as node: gating on config.checked
+             would hide it during the fetch on every standalone login (#855). -->
         <p v-if="!config.isNode" class="hint">
           Locked out? Accounts here have no email address — ask your instance admin for a recovery
           link.
@@ -112,8 +103,6 @@ const password = ref('');
 const working = ref(false);
 const loadingStatus = ref(true);
 const auth = useAuthStore();
-// Defaults to standalone, so a config fetch that hasn't landed shows the line —
-// the right default, since standalone is the only edition that self-hosts.
 const config = useConfigStore();
 const router = useRouter();
 const route = useRoute();
@@ -123,8 +112,6 @@ const loginMode = ref<'passkey' | 'password' | null>(null);
 
 const submitLabel = computed(() => (working.value ? 'Creating account…' : 'Create account'));
 
-// Swap the wallpaper word so the first-run sign-up screen feels distinct
-// from the regular login.
 const backdropWord = computed(() => (setup.value?.needsSetup ? 'welcome' : 'lurker'));
 
 onMounted(async () => {
@@ -204,9 +191,6 @@ async function onCreateUser() {
   z-index: var(--z-base);
   width: min(380px, 92vw);
   background: var(--bg);
-  /* Floating-surface chrome shared with the modals (AppModal .card): a subtle
-     --border (not the old loud accent frame), a hair of radius, and the shared
-     drop shadow — the card floats on the WordBackdrop. */
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   box-shadow: var(--shadow-popover);

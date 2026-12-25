@@ -1,16 +1,14 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// IRCv3 metadata (draft/metadata-2): the pure parts. What the cap advertises,
-// which keys Lurker subscribes to, how a server's metadata lines parse, and how
-// a value is vetted before it reaches state. ircConnection.ts owns the state and
-// the wire; nothing here touches either.
+// IRCv3 metadata (draft/metadata-2): parsing and vetting. ircConnection.ts owns
+// the state and the wire.
 //
-// ⚠ The spec's server message is `METADATA <target> <key> <vis> <value>`, but
-// ergo (draft/metadata-3 behaviour behind the -2 name) sends live updates as
-// `761 RPL_KEYVALUE * <target> <key> * <value>` and deletes as `766
-// RPL_KEYNOTSET * <target> <key>`. Lists and syncs come as a `metadata` batch of
-// 761s. All three shapes reduce to one change here.
+// The spec's server message is `METADATA <target> <key> <vis> <value>`, but ergo
+// (draft/metadata-3 behaviour under the -2 name) sends live updates as
+// `761 RPL_KEYVALUE * <target> <key> * <value>` and deletes as
+// `766 RPL_KEYNOTSET * <target> <key>`. Lists and syncs are a `metadata` batch
+// of 761s.
 
 import { isChannelTarget } from '../../../shared/channels.js';
 import {
@@ -36,18 +34,15 @@ export const METADATA_CAP = 'draft/metadata-2';
 
 export { METADATA_SUB_KEYS };
 
-// The avatar key may carry a `{size}` placeholder (IRCv3 registry); this is the
-// pixel size Lurker asks for: what the previews decoder resizes an avatar to
-// (lurker#1190), so an origin that honours it is never enlarged.
+// Pixels filled into the avatar key's `{size}` placeholder (IRCv3 registry):
+// the size the previews decoder resizes to (lurker#1190).
 export const AVATAR_SIZE = 256;
 
-// Days a departed nick's record still rides the snapshot (#1246): on disk it
-// stays as long as they have a line to dress; on the wire, this long.
+// Days a departed nick's record stays in the snapshot (#1246). On disk it
+// stays while they have a line to dress.
 export const METADATA_ABSENT_SNAPSHOT_DAYS = 30;
 
-// A key Lurker doesn't show but a bouncer client asked for is kept so a SUB
-// can be answered from state, bounded by METADATA_EXTRA_VALUE_MAX_CHARS.
-// Zero-width and joiner characters: a name made only of these is no name.
+// Zero-width and joiner characters.
 const INVISIBLE_RE = /[\u200b-\u200d\u2060\ufeff]/g;
 
 export interface MetadataLimits {
@@ -57,7 +52,6 @@ export interface MetadataLimits {
   beforeConnect: boolean;
 }
 
-/** The `k=v,…` value of the cap, as CAP LS advertises it. */
 export function parseMetadataLimits(advertised: string | undefined | null): MetadataLimits {
   const out: MetadataLimits = {
     maxSubs: null,
@@ -98,9 +92,8 @@ export interface MetadataChange {
 }
 
 /**
- * One metadata line from the server as a change, or null for a line that
- * isn't one. Handles the draft-2 `METADATA` message, 761 (set, or a list
- * entry), 766 (unset) and 760 (a WHOIS line, which is current too).
+ * Null for a line that isn't metadata. Handles `METADATA`, 761 (set or list
+ * entry), 766 (unset) and 760 (WHOIS line).
  */
 export function parseMetadataLine(command: string, params: string[]): MetadataChange | null {
   const cmd = command.toUpperCase();
@@ -125,7 +118,6 @@ export function parseMetadataLine(command: string, params: string[]): MetadataCh
   return null;
 }
 
-// What a user record holds, keyed by the metadata key.
 export type MetadataRecord = Record<string, string>;
 
 function isHttpUrl(value: string): boolean {
@@ -138,10 +130,9 @@ function isHttpUrl(value: string): boolean {
 }
 
 /**
- * A value fit to keep, or null when the key is better treated as unset: too
- * long, control characters, or a URL key whose value isn't an http(s) URL.
- * Only the keys Lurker subscribes to are kept — plus any `extra` keys a
- * bouncer client asked for — so a server can't grow the record without bound.
+ * Null means treat the key as unset. Only subscribed keys, plus `extra` keys a
+ * bouncer client asked for, are kept, so a server can't grow the record
+ * without bound.
  */
 export function vetMetadataValue(
   key: string,
@@ -153,12 +144,11 @@ export function vetMetadataValue(
     (Object.hasOwn(METADATA_VALUE_MAX_CHARS, key) ? METADATA_VALUE_MAX_CHARS[key] : undefined) ??
     (extra?.has(key) ? METADATA_EXTRA_VALUE_MAX_CHARS : undefined);
   if (max === undefined) return null;
-  // Line breaks and NUL can't legally be here; other controls (mIRC formatting)
-  // are the display layer's to render or strip.
+  // Controls other than line breaks and NUL (mIRC formatting) are left for the
+  // display layer.
   const value = raw.replace(/[\r\n\0]/g, '').trim();
   if (!value || value.length > max) return null;
-  // A name that is only formatting codes or invisible characters would print
-  // nothing in place of the nick.
+  // A name of only formatting codes or invisible characters would print nothing.
   if (key === 'display-name' && !stripFormatting(value).replace(INVISIBLE_RE, '').trim()) {
     return null;
   }
@@ -171,10 +161,9 @@ export function vetMetadataValue(
 }
 
 /**
- * A value a user sets on somebody else (#1449), as it is stored: `{ value }`
- * with a string, or with null for "hide theirs", or null when it is refused.
- * Vetted like the same key off the wire, with two differences: a colour is a
- * slot of the nick palette, and an avatar can only be hidden.
+ * A value a user sets on another nick (#1449). `{ value: null }` hides theirs;
+ * a null return is a refusal. A colour is a nick-palette slot, and an avatar
+ * can only be hidden.
  */
 export function vetNickMetadata(key: unknown, raw: string | null): { value: string | null } | null {
   if (!isNickMetadataKey(key)) return null;
@@ -192,7 +181,6 @@ export function vetNickMetadata(key: unknown, raw: string | null): { value: stri
   return value === null ? null : { value };
 }
 
-/** The registry's `{size}` placeholder, filled in. */
 export function sizedAvatarUrl(url: string, size = AVATAR_SIZE): string {
   return url.replace(/\{size\}/g, String(size));
 }
@@ -200,9 +188,9 @@ export function sizedAvatarUrl(url: string, size = AVATAR_SIZE): string {
 const ANY_KEY = { has: () => true };
 
 /**
- * What to save for one of our own keys (#1189): the value as typed (an avatar
- * keeps its `{size}`), null for an unset, or undefined for a value Lurker
- * wouldn't show — that one isn't saved, so it isn't re-set on every connect.
+ * What to save for an own key (#1189): the value as typed (an avatar keeps its
+ * `{size}`), null for an unset, undefined for a value Lurker wouldn't show,
+ * which isn't saved so it isn't re-set on every connect.
  */
 export function ownMetadataToSave(key: string, raw: string | null): string | null | undefined {
   if (!METADATA_KEY_RE.test(key)) return undefined;
@@ -212,9 +200,9 @@ export function ownMetadataToSave(key: string, raw: string | null): string | nul
 }
 
 /**
- * A `METADATA <target> SET <key> [<value>]` or `METADATA <target> CLEAR` line
- * on its way out, when the target is us: `*`, or our nick (halloy's form). A
- * SET with no value, or an empty one, is an unset, as ergo reads it.
+ * An outgoing `METADATA <target> SET <key> [<value>]` or `METADATA <target>
+ * CLEAR` aimed at self: `*`, or the own nick (halloy's form). A SET with no
+ * value or an empty one is an unset, as ergo reads it.
  */
 export function parseOwnMetadataWrite(
   line: string,
@@ -237,20 +225,17 @@ export function parseOwnMetadataWrite(
   }
 }
 
-// What a client is sent for a user. `avatarUrl` is minted by `mint`
-// (avatarProxy.ts) and opaque to every client: the byte-cache CDN URL when the
-// image is cached, else the authenticated proxy, else null when previews are
-// off (then the client shows its generated tile). Clients never see the origin
-// URL — an avatar set by another user is an involuntary fetch, the same rule
-// as a preview thumbnail.
+// `avatarUrl` is minted (avatarProxy.ts): a CDN or proxy URL, or null when
+// previews are off. Clients never see the origin URL: an avatar set by another
+// user is an involuntary fetch, like a preview thumbnail.
 export interface UserMetadataView {
   displayName?: string;
   avatarUrl?: string | null;
   pronouns?: string;
   homepage?: string;
   status?: string;
-  // The user's colour as lower-case `#rrggbb` (#1452). Never painted as is: a
-  // client adapts it to its theme's nick palette (shared/colorAdapt.ts).
+  // Lower-case `#rrggbb` (#1452). A client adapts it to its theme's nick
+  // palette (shared/colorAdapt.ts) before painting.
   color?: string;
   // An IANA zone (#1450).
   tz?: string;
@@ -270,10 +255,8 @@ export function userMetadataView(record: MetadataRecord, mint: AvatarMint): User
   if (record.pronouns) view.pronouns = record.pronouns;
   if (record.homepage) view.homepage = record.homepage;
   if (record.status) view.status = record.status;
-  // The record keeps both as the network sent them, which is what a bouncer
-  // client is replayed. A client of ours gets the one spelling it can read
-  // without a parser of its own, or nothing: a colour that isn't hex, a zone
-  // that isn't one.
+  // The record keeps both as the network sent them, for replay to bouncer
+  // clients; the view carries the normalized form or nothing.
   const color = normalizeMetadataColor(record[METADATA_COLOR_KEY]);
   if (color) view.color = color;
   const tz = normalizeTimeZone(record[METADATA_TZ_KEY]);
@@ -288,13 +271,12 @@ export function channelMetadataView(record: MetadataRecord, mint: AvatarMint): C
   return view;
 }
 
-/** Whether a metadata target is a channel (else a nick, or `*` for ourselves). */
+/** Whether a metadata target is a channel (else a nick, or `*` for self). */
 export function isChannelMetadataTarget(target: string): boolean {
   return isChannelTarget(target);
 }
 
-// Numerics 760–775 are reserved for metadata. None belongs in the server
-// buffer: the ones Lurker reads land in state, the rest are acknowledgements.
+// 760–775 are reserved for metadata; none belongs in the server buffer.
 export const METADATA_NUMERICS = new Set([
   '760',
   '761',

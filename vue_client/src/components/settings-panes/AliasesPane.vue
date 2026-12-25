@@ -2,8 +2,7 @@
   Copyright (c) 2026 Brad Root
   SPDX-License-Identifier: MPL-2.0
 
-  Command aliases (#276): the list `/alias` prints, editable. A view over the
-  same store the command writes through.
+  Command aliases (#276): an editable view over the store `/alias` writes through.
 -->
 
 <template>
@@ -120,10 +119,9 @@ onMounted(() => {
   }
 });
 
-/** An alias of this name runs in place of a command Lurker has. */
 const replaces = (aliasName: string): boolean => resolveVerb(aliasName) !== null;
 
-// The name of the alias being edited, as it is stored; null while adding.
+// Stored name of the alias being edited; null while adding.
 const editing = ref<string | null>(null);
 const name = ref('');
 const body = ref('');
@@ -134,7 +132,6 @@ const busy = ref(false);
 
 const canSubmit = computed(() => !!name.value.trim() && !!body.value.trim());
 
-/** The add/edit modal is open. */
 const formOpen = ref(false);
 
 function startAdd() {
@@ -160,7 +157,6 @@ function closeForm() {
 
 async function submit() {
   if (!canSubmit.value || busy.value) return;
-  // Checked here with the server's own rules, so the message is immediate.
   const checkedName = normalizeAliasName(name.value);
   if (!checkedName.ok) {
     formError.value = checkedName.error;

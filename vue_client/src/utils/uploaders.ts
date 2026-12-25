@@ -11,15 +11,9 @@ import {
 import type { LucideIcon } from '@lucide/vue';
 import { hasTextDialectExtension } from '../../../shared/textDialects.js';
 
-// Shared shapes for the uploader-management UI (#514). The server projects these
-// from each driver's own `configSchema`, so the client renders a form for a
-// driver it has never heard of — adding a driver is a server-only change.
-//
-// The one invariant worth restating here, because it shapes every component that
-// touches these types: A SECRET VALUE NEVER TRAVELS TO THE CLIENT. A secret field
-// is described by the schema and reported as set-or-not via `secretsSet`; its
-// value is only ever write-only. Anything that renders a `secret` field must
-// therefore treat "empty" as "leave what's stored alone", not "clear it".
+// Shapes for the uploader-management UI (#514), projected by the server from each
+// driver's `configSchema`. A secret's value never reaches the client: `secretsSet`
+// reports set-or-not.
 
 export interface UploaderConfigField {
   key: string;
@@ -34,22 +28,16 @@ export interface UploaderDriver {
   driver: string;
   label: string;
   configSchema: UploaderConfigField[];
-  // May a NEW uploader of this driver be stood up? The server sends every driver
-  // (you need a schema to render an edit form for a row you already own — e.g. a
-  // `hoarder` row migrated off the legacy settings, which is editable but not
-  // creatable), so the "add an uploader" menu filters on this rather than on
-  // whatever happens to be in the list.
+  // False for a driver whose rows can be edited but not created (e.g. `hoarder`).
   creatable: boolean;
 }
 
-/** What the uploader modal hands back on save. */
 export interface UploaderDraft {
   driver: string;
   label: string;
   values: Record<string, string>;
 }
 
-/** One configured uploader, as the user-facing API projects it. */
 export interface Uploader {
   id: number;
   driver: string;
@@ -57,37 +45,28 @@ export interface Uploader {
   scope: 'user' | 'instance';
   enabled: boolean;
   editable: boolean;
-  // Present only on rows the caller may edit (their own).
+  // Present only on rows the caller may edit.
   config?: Record<string, string>;
   secretsSet?: Record<string, boolean>;
 }
 
-/** An instance uploader as the ADMIN API projects it (adds the policy flags). */
 export interface AdminUploader extends Omit<Uploader, 'editable'> {
   config: Record<string, string>;
   secretsSet: Record<string, boolean>;
   offeredToUsers: boolean;
   locked: boolean;
   isDefault: boolean;
-  // Seeded by the boot reconcile (x0 / catbox / local disk): can be disabled, but
-  // not deleted — it would just come back. The server refuses either way; this is
-  // so the UI doesn't offer a button that 409s.
+  // Seeded at boot (x0 / catbox / local disk): can be disabled, not deleted.
   builtIn: boolean;
 }
 
-/** Blank form values for a driver, honoring each field's declared default. */
 export function emptyValues(driver: UploaderDriver): Record<string, string> {
   const out: Record<string, string> = {};
   for (const f of driver.configSchema) out[f.key] = f.default ?? '';
   return out;
 }
 
-/**
- * Form values seeded from an existing uploader. Secrets come back EMPTY on
- * purpose — the server never sent us the value, and an empty secret on submit
- * means "keep the stored one" (see updateUploaderConfig). So an edit that doesn't
- * touch the secret field round-trips it untouched.
- */
+/** Secrets seed empty: an empty secret on submit keeps the stored one. */
 export function valuesFrom(
   driver: UploaderDriver,
   config: Record<string, string> = {},
@@ -99,8 +78,6 @@ export function valuesFrom(
   return out;
 }
 
-/** Required fields still blank — used to disable the submit button. `existing`
- *  relaxes the check for secrets that are already stored. */
 export function missingRequired(
   driver: UploaderDriver,
   values: Record<string, string>,
@@ -108,32 +85,15 @@ export function missingRequired(
 ): boolean {
   return driver.configSchema.some((f) => {
     if (!f.required) return false;
-    if (f.type === 'secret' && secretsSet[f.key]) return false; // already stored
+    if (f.type === 'secret' && secretsSet[f.key]) return false;
     return !String(values[f.key] ?? '').trim();
   });
 }
 
-// What the upload route accepts: images, text, and the media we can strip metadata
-// from (mp4/mov/m4v/m4a/m4b/3gp/3g2/mp3/webm/mkv/ogg/opus/flac/wav — see
-// server/services/media/contentClass.ts).
-//
-// This is the file PICKER's `accept` attribute, and nothing else. The drop and paste
-// gates deliberately do not share it — they go through the looser isUploadableType()
-// below, whose job is to ignore things that obviously aren't uploads rather than to
-// enforce policy. (An earlier version of this comment claimed the two shared "ONE
-// definition"; they never did, and reading it that way would make the looser gate
-// look like a bug to be fixed.)
-//
-// Extensions are listed alongside the MIME types because browsers disagree about
-// what they call an .m4a (audio/x-m4a vs audio/mp4) and macOS greys out anything
-// the attribute doesn't match, with no "All Files" escape.
-//
-// So every accepted MIME needs its extensions listed too, or the dialog greys out a
-// file the server would have taken. `.3gp`/`.3g2` are for a file HONESTLY named — the
-// Samsung voice memo that motivated 3GPP support is a 3GPP container the recorder
-// calls `.m4a`, so it already got through on the `.m4a` entry. `.m4b`/`.f4a`/`.f4b`
-// are the three brands `audio/mp4` was added for, and have no other entry covering
-// them at all.
+// The file picker's `accept` attribute only; drop and paste use the looser
+// isUploadableType(). Every accepted MIME needs its extensions listed too: browsers
+// disagree on an .m4a's type (audio/x-m4a vs audio/mp4) and macOS greys out
+// whatever the attribute does not match, with no "All Files" escape.
 export const ACCEPTED_FILE_TYPES = [
   'image/*',
   'text/plain',
@@ -183,15 +143,9 @@ export const ACCEPTED_FILE_TYPES = [
   '.wav',
 ].join(',');
 
-// What a phone camera can hand back, narrowed to what the server takes. Paired
-// with `capture` on its own hidden <input>, which is what makes a mobile browser
-// open the camera directly instead of the file browser (desktop browsers ignore
-// `capture` entirely, which is why the button offering it is touch-only).
-//
-// It has to be a SUBSET of ACCEPTED_FILE_TYPES or the recorder hands back
-// something the upload route then rejects: iOS records video as QuickTime `.mov`,
-// Android as `.mp4`, and both need their extension listed for the same
-// grey-out reason as above.
+// For the `capture` input that opens a phone's camera (desktop browsers ignore
+// `capture`). Must stay a subset of ACCEPTED_FILE_TYPES or the upload route
+// rejects the recording: iOS records QuickTime `.mov`, Android `.mp4`.
 export const CAMERA_CAPTURE_TYPES = [
   'image/*',
   'video/mp4',
@@ -200,51 +154,31 @@ export const CAMERA_CAPTURE_TYPES = [
   '.mov',
 ].join(',');
 
-// Deliberately LOOSER than the accepted set: the drop/paste gates exist to ignore
-// things that obviously aren't uploads, not to enforce policy. The server is the
-// gate, and its 415 names the problem ("avi files are not accepted — Lurker takes
-// …"), which is far more useful than a drop that silently does nothing — the bug
-// this replaces.
+// Looser than ACCEPTED_FILE_TYPES: the drop/paste gate only ignores what is plainly
+// not an upload. The server enforces the type, and its 415 names the problem.
 export function isUploadableType(mime: string, filename = ''): boolean {
   if (
     mime.startsWith('image/') ||
     mime.startsWith('audio/') ||
     mime.startsWith('video/') ||
-    // Any text/* dialect, not just text/plain: the server takes signature-less UTF-8
-    // whatever the browser called it, and this gate's job is only to ignore things
-    // that obviously aren't uploads. `application/json` needs naming because IANA
-    // files JSON outside `text/` (#788).
+    // Any text/* dialect; JSON is named because IANA files it outside `text/` (#788).
     mime.startsWith('text/') ||
     mime === 'application/json'
   ) {
     return true;
   }
 
-  // ⚠ The filename is the ONLY signal left when the platform has no mime for the
-  // extension. Windows registers none for `.md`, so a dragged README arrives as `''`
-  // or `application/octet-stream` — and without this the file is silently ignored
-  // right here, one layer ABOVE the server's filename fallback, which never gets to
-  // see it. The picker path doesn't share this gate, so the bug looked like "drag and
-  // drop is broken on Windows only" while picking the same file worked.
-  //
-  // Bounded to the dialect extensions rather than "let every unknown type through":
-  // a stray `.dmg` drag should still do nothing, not start an upload that 415s. Same
-  // shared table the server labels from, so the two can't drift.
+  // Windows registers no mime for `.md`, so a dragged README arrives as `''` or
+  // `application/octet-stream` and the filename is the only signal. Limited to the
+  // text dialect extensions so a stray `.dmg` still does nothing.
   if (!mime || mime === 'application/octet-stream') return hasTextDialectExtension(filename);
   return false;
 }
 
 /**
- * The first file a paste carries that we'd upload, or null. The same gate as a
- * drop, from the same definition: pasting a video file from Finder used to
- * silently do nothing. `kind === 'file'` keeps pasted rich text from being
- * hijacked into an upload; the server has the final say on the type. Both
- * composers paste through it.
- *
- * ⚠ The file is taken BEFORE the type gate, because the gate needs its name: a
- * platform with no registered mime for `.md` reports an empty type, and the
- * extension is then the only thing distinguishing a README from a stray binary
- * (#788). `kind` is still checked first, so rich text never reaches getAsFile().
+ * The first uploadable file in a paste, or null. The `kind` check keeps pasted
+ * rich text from becoming an upload. The file is read before the type gate
+ * because the gate needs its name (#788).
  */
 export function pastedUploadFile(e: ClipboardEvent): File | null {
   for (const item of e.clipboardData?.items ?? []) {
@@ -255,33 +189,18 @@ export function pastedUploadFile(e: ClipboardEvent): File | null {
   return null;
 }
 
-/** A Lucide icon for an upload with no thumbnail, from its MIME. The recent-
- *  uploads browser used one generic page glyph for everything, so a PDF, a song and
- *  a video were indistinguishable. */
 export function iconForMime(mime: string | null | undefined): LucideIcon {
   const m = mime || '';
   if (m.startsWith('video/')) return FileVideoCameraIcon;
   if (m.startsWith('audio/')) return FileMusicIcon;
   if (m.startsWith('image/')) return FileImageIcon;
-  // JSON is a text file IANA files under `application/` (#788) — without this it
-  // falls to the generic page glyph the rest of this function exists to avoid.
   if (m.startsWith('text/') || m === 'application/json') return FileTextIcon;
   return FileIcon;
 }
 
 /**
- * Is there an actual choice of upload destination to make?
- *
- * A picker with one option isn't a picker. On the hosted service there is exactly
- * one uploader (the locked dropper) and personal ones are disabled, so the settings
- * pane offered the SAME destination twice — once by name, and once as the "Server
- * default" pseudo-row that resolves to it — and asked the user to choose between
- * them.
- *
- * ⚠ `allowUserDefined` counts even when there's only one uploader: you can add a
- * second, so the picker has a job to do. And a locked-down self-host that offers
- * several instance uploaders also has one. The ONLY case with no choice is "a single
- * destination that you cannot add to" — which is exactly the hosted cell.
+ * False only for a single destination that cannot be added to (the hosted cell),
+ * where a picker would offer the same uploader twice.
  */
 export function hasUploaderChoice(uploaderCount: number, allowUserDefined: boolean): boolean {
   return allowUserDefined || uploaderCount > 1;

@@ -2,21 +2,8 @@
   Copyright (c) 2026 Brad Root
   SPDX-License-Identifier: MPL-2.0
 
-  Admin → Uploaders (#514, absorbing #299). The instance's own upload
-  destinations, plus the two levers that decide what users get:
-
-    • which uploader is the DEFAULT — what a brand-new account uploads through
-      without ever opening settings, and what anyone who hasn't chosen falls back
-      to. This is #299's whole point: uploads work from first use.
-    • whether an uploader is OFFERED to users at all, or admin-only.
-    • the lockdown switch: may users define their own uploaders?
-    • the upload ceiling (#1131): the most any account may be allowed, and the
-      bound on everyone's own cap. 200 MB until raised; no upper bound here,
-      the disk is the bound.
-
-  Built-ins (x0, catbox, local disk) can be disabled but not deleted — they're
-  re-created on the next boot regardless, and deleting the local-disk one would
-  strand the files already on disk.
+  Instance upload destinations, the default uploader, which are offered to
+  users, and the upload ceiling (#514, #299, #1131).
 -->
 
 <template>
@@ -87,8 +74,6 @@
           <span v-else-if="!u.offeredToUsers" class="badge off">admin only</span>
           <span v-if="u.locked" class="badge off">managed</span>
         </span>
-        <!-- Five actions is more than the default .device grid holds — hence the
-             `stacked` row, with the button bar underneath. -->
         <span v-if="!store.uploadersManaged && !u.locked" class="btn-bar">
           <button
             v-if="!u.isDefault"
@@ -161,9 +146,7 @@ function driverFor(id: string): UploaderDriver | undefined {
   return store.uploaderDrivers.find((d) => d.driver === id);
 }
 
-// `uploaderDrivers` carries EVERY driver (a schema is needed to describe rows
-// that already exist, not just ones you may add); the add menu is the creatable
-// subset.
+// uploaderDrivers holds every driver, since existing rows need their schema.
 const addableDrivers = computed(() => store.uploaderDrivers.filter((d) => d.creatable));
 const editingDriver = computed(() => (editing.value ? driverFor(editing.value.driver) : undefined));
 
@@ -172,9 +155,8 @@ function hasFields(u: AdminUploader): boolean {
   return (driverFor(u.driver)?.configSchema.length ?? 0) > 0;
 }
 
-/** Only uploaders an admin actually created can be deleted: the built-ins come
- *  back on the next boot regardless, and the default has to be reassigned first.
- *  The server enforces both — this just keeps the button from appearing. */
+/** Built-ins are re-created on boot, and the default must be reassigned first.
+ *  The server enforces both. */
 function isDeletable(u: AdminUploader): boolean {
   return !u.builtIn && !u.isDefault;
 }
@@ -225,10 +207,7 @@ const onTogglePolicy = (e: Event) =>
     'failed to update the policy',
   );
 
-// Committed on change like the switch above: one number, no form. A bad value
-// is caught here so nothing round-trips just to be rejected; the server checks
-// the same thing. Either way a refusal snaps the field back to what the server
-// holds, so the box never shows a number that didn't take.
+// A refused value snaps the field back to what the server holds.
 const ceilingError = ref('');
 async function onCeilingChange(e: Event) {
   const input = e.target as HTMLInputElement;

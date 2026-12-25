@@ -1,13 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Self-signed TLS certificate for the built-in IRC bouncer. When an operator
-// hasn't supplied their own cert (LURKER_BOUNCER_TLS_CERT/KEY), the bouncer
-// still speaks TLS by default using a self-signed cert generated on first boot
-// and persisted alongside the SQLite DB — the same zero-config, survives-a-
-// rebuild pattern as resolveSessionSecret. This is the ZNC convention: the wire
-// is encrypted out of the box; for MITM protection the user pins the cert's
-// fingerprint (printed at startup) in their IRC client.
+// Self-signed TLS certificate for the built-in IRC bouncer, generated on first
+// boot when no LURKER_BOUNCER_TLS_CERT/KEY is set. ZNC convention: clients pin
+// the fingerprint printed at startup.
 
 import crypto from 'crypto';
 import fs from 'fs';
@@ -24,20 +20,16 @@ export interface BouncerCertFiles {
   created: boolean;
 }
 
-// Load the persisted self-signed bouncer cert, generating + persisting one on
-// first use. 10-year validity: self-signed certs aren't renewed — clients pin
-// the fingerprint rather than trust a chain, so a long life avoids a surprise
-// expiry. Returns the file paths (the caller reads + watches them, sharing the
-// hot-reload path with operator-supplied certs).
+// 10-year validity: clients pin the fingerprint, and a self-signed cert is
+// never renewed.
 export async function loadOrCreateSelfSignedCert({
   dataDir = resolveDataDir(),
 }: { dataDir?: string } = {}): Promise<BouncerCertFiles> {
   fs.mkdirSync(dataDir, { recursive: true });
   const certPath = path.join(dataDir, CERT_FILE);
   const keyPath = path.join(dataDir, KEY_FILE);
-  // Reuse an existing pair only if it's internally consistent — a hand-edited
-  // file or an interleaved concurrent first-boot could leave a cert that doesn't
-  // match the key, which would fail every handshake; regenerate a fresh pair.
+  // A hand-edited file or concurrent first boots can leave a cert that doesn't
+  // match the key; regenerate.
   if (
     fs.existsSync(certPath) &&
     fs.existsSync(keyPath) &&
@@ -66,22 +58,19 @@ export async function loadOrCreateSelfSignedCert({
       },
     ],
   });
-  // Key first (0600) and cert (0644) — never leave a half-written pair readable.
+  // Key first, so a half-written pair is never readable.
   fs.writeFileSync(keyPath, pems.private, { mode: 0o600 });
   fs.writeFileSync(certPath, pems.cert, { mode: 0o644 });
   return { certPath, keyPath, created: true };
 }
 
-// SHA-256 fingerprint of a PEM cert as uppercase colon-hex ("AB:CD:…") — the
-// exact form IRC clients show for pinning/verification.
+// Uppercase colon-hex ("AB:CD:…"), the form IRC clients show for pinning.
 export function certFingerprint(certPem: string | Buffer): string {
   return new crypto.X509Certificate(certPem).fingerprint256;
 }
 
-// Does this private key correspond to this certificate? Node's setSecureContext
-// does NOT check, so a mismatched {cert, key} (e.g. a renewal that wrote the
-// cert file a moment before the key) would install silently and break every
-// handshake — callers verify with this before installing.
+// Node's setSecureContext does not check that the key matches the cert; a
+// mismatched pair installs silently and breaks every handshake.
 export function keyMatchesCert(certPem: string | Buffer, keyPem: string | Buffer): boolean {
   try {
     return new crypto.X509Certificate(certPem).checkPrivateKey(crypto.createPrivateKey(keyPem));

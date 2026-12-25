@@ -4,16 +4,7 @@
 -->
 
 <!--
-  Desktop `:shortcode:` emoji completion menu (issue #348) — the vertical
-  counterpart to the mobile suggestion strip, giving `:` the same panel UX as
-  `@` (NickPicker) and `#` (ChannelPicker). Thin wrapper over VerticalPopover:
-  it owns only the candidate list + row look; the shared popover owns
-  positioning, dismissal, the iOS focus contract, and keyboard nav.
-
-  Opens once a 2+ character `:shortcode` query is typed (issue #402) and
-  filters as the user types — a lone `:` or a one-char emoticon like `:D`
-  never pops it. `reverse` puts the best match at the bottom, nearest the
-  input, matching the other pickers.
+  Desktop `:shortcode:` emoji completion menu (#348). Opens at a 2+ character query (#402).
 -->
 
 <template>
@@ -54,10 +45,9 @@ import type { EmojiMatch } from '../../utils/emojiData.js';
 const props = withDefaults(
   defineProps<{
     open?: boolean;
-    // The shortcode body under the caret (no colons); 2+ chars (issue #402).
+    // Shortcode body under the caret, without colons.
     query?: string;
     anchor?: HTMLElement | null;
-    // The usage line of the slash command being typed, pinned under the rows (#1369).
     hint?: UsageHint | null;
   }>(),
   {
@@ -74,9 +64,7 @@ const emit = defineEmits<{
 }>();
 
 const rows = computed<EmojiMatch[]>(() => {
-  // emojiFn() reads the reactive emoji-ready signal (and is null until the
-  // lazily-loaded table lands), so rows recompute once it's available. The
-  // table is preloaded at app start, so it's normally ready by the first `:`.
+  // emojiFn() is reactive and null until the lazily loaded table lands.
   if (!props.open || !emojiFn()) return [];
   return searchEmojiSync(props.query.trim(), 30);
 });
@@ -88,8 +76,7 @@ function onSelect(row: EmojiMatch): void {
   emit('select', row);
 }
 
-// Forward keyboard nav to the popover so MessageInput's textarea keydown
-// handler can drive it (the textarea keeps focus while the menu is open).
+// The textarea keeps focus while the menu is open, so MessageInput drives nav through these.
 const popover = ref<PopoverNav | null>(null);
 defineExpose({
   moveActive: (delta: number) => popover.value?.moveActive(delta),
@@ -99,9 +86,7 @@ defineExpose({
 </script>
 
 <style scoped>
-/* Group the glyph + shortcode on the left. VerticalPopover's .row uses
-   justify-content: space-between (for NickPicker's right-aligned badge); a
-   single wrapper child keeps the pair left-aligned without restyling .row. */
+/* VerticalPopover's .row is space-between; a single wrapper keeps the pair left-aligned. */
 .emoji-line {
   display: flex;
   align-items: center;

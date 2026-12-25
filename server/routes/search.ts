@@ -6,24 +6,11 @@ import type { Request, Response } from 'express';
 import { requireAuth } from '../middleware/auth.js';
 import { callVerb } from '../services/verbRegistry.js';
 import { goneSignal, sendFeedError } from './feedParams.js';
-// Registers the verb surface (idempotent — server.ts does the same import).
-// Without it, a test that mounts only this router would find no verbs.
+// Registers the verbs (idempotent); a test mounting only this router needs it.
 import '../services/verbs/index.js';
 
-// GET /api/search — message search as a stateless REST read (#676).
-//
-// This is the same search_messages verb the MCP server calls; the route adds
-// nothing but transport. Search used to be a WS command, welded to the socket
-// hub, with no way to cancel one. A URL is a request that can be abandoned: the
-// statement runs off the event loop, in the search process
-// (services/searchRunner.ts), and a superseded search-as-you-type request is
-// dropped from its queue, or stopped mid-walk, the moment the client aborts it.
-// Result pages also stopped competing with the live IRC event stream for the
-// socket's backpressure budget, and the response contract matches the
-// highlights/bookmarks feeds (`{items, nextBefore}`).
-//
-// The WS `search` command this replaced was removed in protocol version 2
-// (#799) — see docs/MIGRATION_2_7.md.
+// The search_messages verb over REST (#676), so a superseded request can be
+// aborted.
 
 const router = Router();
 router.use(requireAuth);
@@ -32,9 +19,7 @@ function str(v: unknown): string | undefined {
   return typeof v === 'string' && v ? v : undefined;
 }
 
-// `nick` may arrive once (?nick=a) or repeated (?nick=a&nick=b → string[]).
-// Normalized to a list so the feed OR-matches a friend's alts, same as
-// /api/highlights.
+// `nick` may repeat (?nick=a&nick=b); the list OR-matches, as in /api/highlights.
 function strArray(v: unknown): string[] | undefined {
   const arr = Array.isArray(v) ? v : v != null ? [v] : [];
   const out = arr.filter((x): x is string => typeof x === 'string' && !!x);
@@ -42,10 +27,8 @@ function strArray(v: unknown): string[] | undefined {
 }
 
 router.get('/', async (req: Request, res: Response) => {
-  // A search-as-you-type client aborts superseded requests; if this one is
-  // already gone, don't spend the query on it.
+  // A search-as-you-type client aborts superseded requests.
   if (req.destroyed) return;
-  // And if it goes while the search waits or runs, the search stops with it.
   const gone = goneSignal(res);
 
   const rawLimit = Number(req.query.limit);
@@ -63,7 +46,7 @@ router.get('/', async (req: Request, res: Response) => {
         target: str(req.query.target),
         nicks: strArray(req.query.nick),
         before: Number.isFinite(rawBefore) && rawBefore > 0 ? rawBefore : undefined,
-        // The verb clamps to its own 1–100 range; only shield it from NaN.
+        // The verb clamps to 1–100; this only shields it from NaN.
         limit: Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : undefined,
       },
     )) as { messages: Array<{ id: number }>; hasMore: boolean };
@@ -81,8 +64,7 @@ router.get('/', async (req: Request, res: Response) => {
     throw err;
   }
 
-  // Feed cursor contract (matches /api/highlights and /api/bookmarks): the id
-  // of the page's oldest row when more matches exist, else null.
+  // The cursor is the id of the page's oldest row when more matches exist, else null.
   const items = result.messages;
   const nextBefore = result.hasMore && items.length ? items[items.length - 1].id : null;
   res.json({ items, nextBefore });

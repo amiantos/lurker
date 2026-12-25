@@ -1,12 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The document title for a location (#1462). Every buffer has its own URL
-// (#744), so it gets its own title too: the tab strip, the window switcher and
-// the browser's history list then say which conversation an entry is.
-//
-// Framework-free: the caller (usePageTitle) resolves the route's buffer and
-// network and hands them in.
+// The document title for a location (#1462).
 
 export const APP_TITLE = 'Lurker';
 
@@ -17,11 +12,8 @@ export interface TitleBuffer {
 
 const SUFFIX = ` - ${APP_TITLE}`;
 
-/** `#channel / network - Lurker` for a channel or DM, `network - Lurker` for a
- *  network's server buffer, `Settings - Lurker` and `Admin - Lurker` for those
- *  pages, and plain `Lurker` everywhere else — the buffer list, the system
- *  buffer (which is itself labelled "Lurker"), the signed-out pages, and a
- *  buffer route whose buffer the store doesn't hold (yet). */
+/** `buffer` is null off a buffer route, and on one whose buffer the store does
+ *  not hold yet. The system buffer is itself labelled "Lurker". */
 export function pageTitle(
   routeName: unknown,
   buffer: TitleBuffer | null,

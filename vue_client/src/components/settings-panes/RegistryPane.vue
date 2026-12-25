@@ -2,17 +2,8 @@
   Copyright (c) 2026 Brad Root
   SPDX-License-Identifier: MPL-2.0
 
-  Generic registry-driven settings pane. Filters REGISTRY by `categoryId`,
-  groups items by their `group` field, and renders one SettingsRow per item.
-  Used for any category whose `kind: 'registry'` entry in CATEGORIES — i.e.
-  the categories that are just a list of options with no contextual UI.
-
-  It's also embeddable: a BESPOKE pane whose category still has ordinary registry
-  options can render them here rather than hand-rolling SettingsRows. Pass
-  `embedded` (drops the <h2> and the category id, so the host pane keeps a single
-  DOM id) and optionally `only` to restrict it to certain groups. UploadsPane uses
-  both: its destination/uploader UI is table-backed and bespoke, but the image
-  pipeline underneath it is still just registry options.
+  Renders one category's registry options, grouped. Also embeds in a bespoke
+  pane (UploadsPane) for that category's ordinary registry options.
 -->
 
 <template>
@@ -68,9 +59,9 @@ import SettingsRow from '../SettingsRow.vue';
 
 const props = defineProps<{
   categoryId: string;
-  /** Render for embedding in a bespoke pane: no <h2>, no category id. */
+  /** No <h2> and no category id, so the host pane keeps a single DOM id. */
   embedded?: boolean;
-  /** Restrict to these group ids (in this order). Omit for every group. */
+  /** Restrict to these group ids, in this order. */
   only?: string[];
 }>();
 
@@ -106,25 +97,20 @@ const groups = computed(() => {
     title: GROUPS[gid] || gid,
     items: gItems,
   }));
-  // `only` is an explicit ordering, not just a filter.
   if (!props.only) return built;
   const order = props.only;
   return built.toSorted((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
 });
 
-// Empty for a live row; the "needs X" line for one whose dependsOn clauses
-// don't hold. Reads through `settings.effective` so it re-evaluates the moment
-// the setting it hangs off changes — flipping the event tier greys and un-greys
-// its modifiers without a reload.
+// Empty when the option's dependsOn clauses hold. Reads through
+// `settings.effective` so it stays reactive to the setting it depends on.
 function dependencyHintFor(opt: SettingOption): string {
   return dependencyStateFor(opt, (key) => settings.effective(key));
 }
 
-// #1131: the upload cap's bound is the instance ceiling, which the admin sets
-// and the server advertises — the registry entry carries no `max`. A note, not
-// the input's max: a value above the ceiling is accepted and counts as the
-// ceiling, and an input that called it invalid would contradict that. Whole MB,
-// the unit the setting is in; nothing before the snapshot has said.
+// The instance upload ceiling in whole MB; null until the server advertises it.
+// Shown as a note, not the input's max: a value above it is accepted and counts
+// as the ceiling (#1131).
 const ceilingMb = computed(() =>
   uploads.ceilingBytes == null ? null : Math.floor(uploads.ceilingBytes / (1024 * 1024)),
 );

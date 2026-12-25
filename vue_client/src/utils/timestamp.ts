@@ -1,24 +1,15 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Recognized format tokens, longest-first within each prefix so the regex
-// prefers `HH` over `H` and `hh` over `h`:
-//   YYYY  4-digit year        MM  2-digit month     DD  2-digit day
-//   HH    24-hour, padded     H   24-hour           hh  12-hour, padded
-//   h     12-hour             mm  minutes, padded   ss  seconds, padded
-//   a     am/pm               A   AM/PM
-// Non-token characters (":" "-" "/" digits, spaces, brackets) pass through
-// verbatim. There is deliberately no literal-escape syntax: these formats
-// drive time/date-only fields (message timestamps, the status-bar clock), so
-// embedding prose isn't a use case — and note that a literal letter matching
-// a token IS substituted (e.g. "at h:mm" turns the leading "a" into am/pm).
+// Longest-first within each prefix so the regex prefers `HH` over `H`. There is
+// no literal-escape syntax: a letter matching a token is substituted
+// ("at h:mm" turns the "a" into am/pm).
 const TOKEN_RE = /YYYY|MM|DD|HH|H|hh|h|mm|ss|a|A/g;
 
 export function formatTimestamp(iso: string, fmt: string): string {
   if (!iso || !fmt) return '';
   const d = new Date(iso);
   const h24 = d.getHours();
-  // 12-hour clock: 0 and 12 both display as 12, 13–23 wrap to 1–11.
   const h12 = h24 % 12 || 12;
   const tokens: Record<string, string> = {
     YYYY: String(d.getFullYear()),
@@ -36,10 +27,8 @@ export function formatTimestamp(iso: string, fmt: string): string {
   return fmt.replace(TOKEN_RE, (t) => tokens[t]);
 }
 
-// Local-time calendar date as 'YYYY-MM-DD', used for the day-change marker in
-// the message list. Uses the same `new Date(iso)` parsing as formatTimestamp
-// so the marker and the per-row times always agree on which day a message
-// falls in. Returns '' when the timestamp doesn't parse.
+// Local-time 'YYYY-MM-DD' for the day-change marker. Parses like
+// formatTimestamp so the marker and the row times agree on the day.
 export function formatDate(iso: string): string {
   if (!iso) return '';
   const d = new Date(iso);
@@ -51,11 +40,8 @@ export function formatDate(iso: string): string {
   );
 }
 
-// SQLite's `datetime('now')` produces 'YYYY-MM-DD HH:MM:SS' with no timezone
-// marker, so Date.parse() interprets it as local time on most browsers (UTC
-// on a few) — which means for users east of UTC the rendered relative time
-// is wrong, and clamps to "0s ago" once Math.max(0, …) bottoms out. We
-// detect the absence of a TZ designator and explicitly mark these as UTC.
+// SQLite's `datetime('now')` yields 'YYYY-MM-DD HH:MM:SS' with no zone, which
+// Date.parse reads as local time on most browsers; mark it UTC.
 export function parseServerTimestamp(iso: string): number {
   if (!iso) return NaN;
   const hasTz = /[zZ]|[+-]\d{2}:?\d{2}$/.test(iso);
@@ -63,9 +49,7 @@ export function parseServerTimestamp(iso: string): number {
   return Date.parse(normalized);
 }
 
-// Cached Intl formatters. Locale is taken from the runtime default
-// (navigator.language in browsers), which Lurker never changes at runtime —
-// so a single module-level instance is safe.
+// The locale never changes at runtime, so module-level formatters are safe.
 const RTF = new Intl.RelativeTimeFormat(undefined, { numeric: 'always', style: 'narrow' });
 const DTF_DAY = new Intl.DateTimeFormat(undefined, { dateStyle: 'full' });
 // One per clock: the locale's own (undefined), 12-hour (true), 24-hour (false).
@@ -84,9 +68,7 @@ function dateTimeFormatter(hour12: boolean | undefined): Intl.DateTimeFormat {
   return fmt;
 }
 
-// Render a server timestamp as a locale-aware relative phrase (e.g. "5m ago"
-// in en-US, "vor 5 Min." in de). Returns the raw string back if it doesn't
-// parse, so callers can use it as a title/tooltip fallback.
+// Returns the raw string when it doesn't parse, as a tooltip fallback.
 export function formatRelative(iso: string): string {
   if (!iso) return '';
   const t = parseServerTimestamp(iso);
@@ -112,9 +94,7 @@ export function formatRelative(iso: string): string {
   return RTF.format(past ? -value : value, unit);
 }
 
-// Locale-aware long-form day label for the date divider in MessageList,
-// e.g. "Sunday, May 17, 2026" in en-US. The grouping key stays as the ISO
-// YYYY-MM-DD string from formatDate() so grouping math is locale-stable.
+// Display only: the grouping key stays formatDate's locale-stable YYYY-MM-DD.
 export function formatDayLabel(iso: string): string {
   if (!iso) return '';
   const d = new Date(iso);
@@ -122,10 +102,8 @@ export function formatDayLabel(iso: string): string {
   return DTF_DAY.format(d);
 }
 
-// Locale-aware date+time for fixed displays like "Updated …" lines. Accepts
-// both ISO-with-timezone and the SQLite-style "YYYY-MM-DD HH:MM:SS" UTC
-// strings the server emits, via parseServerTimestamp. `hour12` picks the
-// clock (is12Hour of the user's timestamp format); left out, the locale's.
+// Takes ISO with a zone or SQLite's zoneless UTC. `hour12` picks the clock;
+// omitted, the locale's.
 export function formatDateTime(iso: string, hour12?: boolean): string {
   if (!iso) return '';
   const t = parseServerTimestamp(iso);
@@ -133,8 +111,6 @@ export function formatDateTime(iso: string, hour12?: boolean): string {
   return dateTimeFormatter(hour12).format(t);
 }
 
-// The time of day alone, in the locale's shape, on the clock asked for (as
-// formatDateTime's). Takes what parseServerTimestamp does.
 const DTF_TIME = new Map<boolean | undefined, Intl.DateTimeFormat>();
 export function formatTimeOfDay(iso: string, hour12?: boolean): string {
   if (!iso) return '';
@@ -151,7 +127,6 @@ export function formatTimeOfDay(iso: string, hour12?: boolean): string {
   return fmt.format(t);
 }
 
-// The calendar date alone, in the locale's medium form ("Dec 11, 2026").
 const DTF_DATE = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 export function formatLocaleDate(iso: string): string {
   if (!iso) return '';
@@ -160,10 +135,8 @@ export function formatLocaleDate(iso: string): string {
   return DTF_DATE.format(t);
 }
 
-// Format an interval between two ISO timestamps for the back-from-away
-// divider ("back (gone 1h 23m)"). Sub-minute durations round up to "1m"
-// instead of showing "0m" since the divider would otherwise look broken on
-// a fast away/back toggle.
+// Sub-minute intervals round up to "1m": "0m" on the back-from-away divider
+// looks broken.
 export function formatDuration(fromIso: string, toIso: string): string {
   if (!fromIso || !toIso) return '';
   const fromMs = Date.parse(fromIso);

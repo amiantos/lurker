@@ -4,23 +4,16 @@
 import db from './index.js';
 import type { MetadataRecord } from '../services/irc/ircMetadata.js';
 
-// Other nicks' IRCv3 metadata on a network, remembered (#1246, #1269). The
-// connection's `userMetadata` map is the live copy; these rows mirror it so a
-// socket drop, an engine re-attach or a restart doesn't strip every departed
-// peer's lines of their avatar. A record is "absent" once the nick is neither
-// a member of a channel we're in, a watched DM peer, nor ourselves — the
-// server tells us nothing more about them, so it is their last known profile.
-//
-// No row cap: the disk keeps a record as long as the nick has a line to dress.
-// What goes over the wire is bounded instead (IrcConnection.snapshot).
+// Persistent mirror of a connection's `userMetadata` map (other nicks' IRCv3
+// metadata), so departed peers keep their avatars across reconnects and
+// restarts (#1246, #1269). No row cap: IrcConnection.snapshot bounds the wire.
 
-/** A row from the `user_metadata_cache` table, decoded. */
 export interface CachedUserMetadata {
-  /** The nick as last seen (its case), for the probe against messages.nick. */
+  /** Case as last seen. */
   nick: string;
   nickLower: string;
   record: MetadataRecord;
-  /** When the nick stopped being present, or null while it is. */
+  /** Null while the nick is a channel member, a watched DM peer or the user. */
   absentSince: string | null;
 }
 
@@ -36,8 +29,6 @@ const listStmt = db.prepare(`
     FROM user_metadata_cache WHERE network_id = ?
 `);
 
-// The rows a snapshot of a network with no connection shows: present, or
-// absent since `cutoff` at the earliest.
 const listRecentStmt = db.prepare(`
   SELECT nick, nick_lower, record, absent_since
     FROM user_metadata_cache
@@ -59,9 +50,8 @@ const deleteStmt = db.prepare(`
   DELETE FROM user_metadata_cache WHERE network_id = ? AND nick_lower = ?
 `);
 
-// The lines an avatar or display name dresses — the types a client draws a
-// head for. Events (joins, quits, modes) wear neither, and age out on the
-// noise clock anyway. Served by idx_messages_net_nick (network, nick NOCASE).
+// Only the line types a client draws an avatar or display name on. Served by
+// idx_messages_net_nick (network, nick NOCASE).
 const hasLinesStmt = db.prepare(`
   SELECT 1 FROM messages
    WHERE network_id = ? AND nick = ? COLLATE NOCASE
@@ -69,9 +59,7 @@ const hasLinesStmt = db.prepare(`
    LIMIT 1
 `);
 
-// Every row whose nick has no such line left, in one statement — a probe per
-// row inside SQLite, none across the boundary — less the nicks the caller
-// still holds present (a JSON array of lowercase nicks).
+// The second parameter is a JSON array of lowercase nicks to keep.
 const pruneStmt = db.prepare(`
   DELETE FROM user_metadata_cache AS c
    WHERE c.network_id = ?
@@ -105,11 +93,7 @@ function decode(row: Row): CachedUserMetadata | null {
   };
 }
 
-/**
- * Every cached record on a network — or, with `absentSinceAfter`, those
- * present or absent since no earlier than it. A row that won't decode is
- * skipped.
- */
+/** With `absentSinceAfter`, only rows present or absent since then. */
 export function listUserMetadataCache(
   networkId: number,
   opts: { absentSinceAfter?: string } = {},
@@ -126,11 +110,7 @@ export function listUserMetadataCache(
   return out;
 }
 
-/**
- * Drop the rows whose nick has no line left to dress, keeping those in
- * `presentLowers` (held live by a connection, whatever their lines). Returns
- * what went.
- */
+/** Drops rows whose nick has no chat line left, except `presentLowers`. */
 export function pruneUserMetadataCache(
   networkId: number,
   presentLowers: string[],
@@ -142,10 +122,7 @@ export function pruneUserMetadataCache(
   return rows.map((row) => ({ nick: row.nick, nickLower: row.nick_lower }));
 }
 
-/**
- * Mirror a batch of changes as one write: each entry replaces the nick's row
- * (an empty record deletes it).
- */
+/** An entry with an empty record deletes the nick's row. */
 export const writeUserMetadataCache = db.transaction(
   (userId: number, networkId: number, entries: CachedUserMetadata[]): void => {
     for (const entry of entries) {
@@ -165,7 +142,6 @@ export const writeUserMetadataCache = db.transaction(
   },
 );
 
-/** Whether the nick has a line left on the network that a record would dress. */
 export function nickHasChatLines(networkId: number, nick: string): boolean {
   return hasLinesStmt.get(networkId, nick) !== undefined;
 }

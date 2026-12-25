@@ -6,21 +6,11 @@ import { findActiveByHash, hashToken, touchLastUsed } from '../db/apiTokens.js';
 import { findTokenByRaw, touchTokenLastUsed } from '../db/oauth.js';
 import { findUserById, touchUserLastSeen } from '../db/users.js';
 
-// Authentication for the MCP endpoint. Two bearer credentials work here:
-//
-//   - An API token, minted in Settings, carrying its own scope ('read' or
-//     'read-write') in req.apiToken.
-//   - An OAuth access token (#891) for an app the member approved in the
-//     browser. It has the access of a password sign-in, so the MCP server treats
-//     it as read-write. MCP clients find the OAuth server through its discovery
-//     document after this endpoint's 401; refusing the token they come back with
-//     would send them round the approval again and again.
-//
-// `req.user` is populated to the same shape requireAuth sets so handlers can't
-// tell the credential apart; `req.session` is intentionally absent. Like
-// requireAuth, a request that gets through touches `users.last_seen_at`: a
-// member who reaches Lurker only through an MCP client is present all the same,
-// and the hosted control plane judges idleness from that column (routes/node.ts).
+// Auth for the MCP endpoint: an API token (scoped, in req.apiToken) or an OAuth
+// access token (#891), which has session access and so counts as read-write.
+// MCP clients find the OAuth server after this endpoint's 401; refusing the
+// token they return with would loop them through approval.
+// Touches users.last_seen_at: the hosted control plane judges idleness from it.
 export function requireApiAuth(req: Request, res: Response, next: NextFunction): void {
   const header = req.headers.authorization || '';
   const match = /^Bearer\s+(\S+)$/.exec(header);

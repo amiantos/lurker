@@ -4,11 +4,8 @@
 -->
 
 <!--
-  The react picker. Shows what's already on the line and who put it there (the
-  only place a touch screen can see that), a row of quick reactions, and a
-  field for anything else: an emoji, a :shortcode:, or plain text like "lol",
-  which the spec allows and IRC people actually use. Every choice toggles —
-  picking a reaction you already gave takes it back.
+  The only place a touch screen can see who reacted. The field takes an emoji,
+  a :shortcode:, or plain text, which the spec allows.
 -->
 
 <template>
@@ -34,8 +31,8 @@
         </ul>
 
         <template v-if="canReact">
-          <!-- The quick picks, or — once the field has a search — its matches in
-               their place: one row either way, so the modal never resizes. -->
+          <!-- Search matches replace the quick picks in the same row, so the
+               modal never resizes. -->
           <div class="quick">
             <button
               v-for="item in rowItems"
@@ -98,7 +95,6 @@ import { reactionFromInput, searchEmojiSync } from '../../utils/emojiShortcodes.
 import { emojiFn, preloadEmoji } from '../../composables/useEmoji.js';
 import { isValidReactionValue } from '../../../../shared/reactions.js';
 
-// The usual suspects. Anything else is a keystroke away in the field.
 const QUICK = ['👍', '❤️', '😂', '🎉', '😮', '😢', '👀', '🙏'];
 
 const reactions = useReactionsStore();
@@ -115,8 +111,8 @@ const support = computed(() => {
 });
 const canReact = computed(() => support.value.react);
 
-// Choosing a value of ours takes it back, which the network may not allow even
-// where it takes a new one (+draft/unreact denied, #1101): the store decides.
+// Choosing a value the user already gave takes it back, which a network may deny even
+// where it accepts new ones (+draft/unreact, #1101).
 function works(value: string): boolean {
   return reactions.canToggle(picker.value.messageId ?? NaN, value, picker.value.networkId);
 }
@@ -129,27 +125,21 @@ const inputEl = ref<HTMLInputElement | null>(null);
 const typedValue = computed(() => reactionFromInput(typed.value));
 const tooLong = computed(() => !!typedValue.value && !isValidReactionValue(typedValue.value));
 
-// Emoji suggestions for whatever's typed — `skul` finds 💀 as `:skul` does; the
-// colons are optional here, since the field is only ever a reaction. A
-// suggestion is one tap away while Enter still sends the text as typed, so a
-// text reaction like `lol` loses nothing. Two characters before searching, as
-// the composer's picker waits (#402). emojiFn() makes this recompute once the
-// lazily-loaded table lands.
+// Colons are optional: the field is only ever a reaction. Two characters before
+// searching, as in the composer's picker (#402). Reading emojiFn() recomputes
+// this once the lazily-loaded table lands.
 const suggestions = computed(() => {
   if (!emojiFn()) return [];
   const m = typed.value.trim().match(/^:?([\w+-]{2,}):?$/);
   if (!m) return [];
-  // Aliases share a glyph (`:+1:` / `:thumbsup:`): one button per emoji, and
-  // search a little past the cap so dropping them doesn't leave the row short.
+  // Aliases share a glyph (`:+1:` / `:thumbsup:`): dedupe, and search past the
+  // cap so dropping them does not leave the row short.
   const seen = new Set<string>();
   return searchEmojiSync(m[1], QUICK.length * 3)
     .filter((s) => !seen.has(s.emoji) && !!seen.add(s.emoji))
     .slice(0, QUICK.length);
 });
 
-// What the one row shows: matches while there are any, the quick picks
-// otherwise. Capped at QUICK's length so a search never outgrows the row the
-// quick picks already fit on.
 const rowItems = computed(() =>
   suggestions.value.length
     ? suggestions.value.map((s) => ({ value: s.emoji, title: `:${s.name}:` }))
@@ -169,8 +159,7 @@ function submitTyped() {
 
 onMounted(() => {
   preloadEmoji();
-  // Desktop only: a focused field on a phone throws the keyboard over the quick
-  // row, which is what most people came for.
+  // Desktop only: focusing on a phone raises the keyboard over the quick row.
   if (window.matchMedia?.('(hover: hover)').matches) inputEl.value?.focus();
 });
 </script>
@@ -214,8 +203,7 @@ onMounted(() => {
 .standing-row:hover:not(:disabled) {
   border-color: var(--border);
 }
-/* The one place a long text reaction is shown whole (#1014): it wraps, and
-   leaves the names beside it at least half the row. */
+/* The only place a long text reaction is shown whole (#1014). */
 .standing-row .value {
   max-width: 50%;
   overflow-wrap: anywhere;
@@ -233,11 +221,9 @@ onMounted(() => {
 }
 .quick {
   display: flex;
-  /* One line, always: a narrow phone clips the last pick rather than wrapping
-     and resizing the modal under the user's thumb. Clipped sideways ONLY —
-     `overflow: hidden` clips every edge, and with emoji making the buttons a
-     fractional height it shaved off their bottom border. `clip` on one axis,
-     unlike `hidden`, leaves the other visible. */
+  /* A narrow phone clips the last pick rather than wrapping. `clip` on one
+     axis, unlike `hidden`, leaves the other visible: emoji give the buttons a
+     fractional height, and `hidden` cut off their bottom border. */
   flex-wrap: nowrap;
   overflow-x: clip;
   overflow-y: visible;

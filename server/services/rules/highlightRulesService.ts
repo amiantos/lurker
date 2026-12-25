@@ -17,10 +17,8 @@ import { compileRules } from './highlightEngine.js';
 import { normalizeChannelList, parseChannelList } from '../../../shared/channels.js';
 import { ownsNetwork } from '../../db/networks.js';
 
-// Resolve a requested scope networkId: null/absent = global; otherwise it must be
-// a positive integer the user actually owns (else a bad id is a SQLite FK 500 and
-// a foreign id would create a cross-tenant junction row). Returns `false` when the
-// id is present but invalid/unowned.
+// null = global. Returns false for an invalid or unowned id: a bad id is a
+// SQLite FK error and a foreign one would create a cross-tenant row.
 function resolveNetworkId(userId: number, raw: unknown): number | null | false {
   if (raw == null) return null;
   const n = Number(raw);
@@ -28,8 +26,7 @@ function resolveNetworkId(userId: number, raw: unknown): number | null | false {
   return n;
 }
 
-// Unified with ignore's pattern kinds; 'glob' is highlight-only and 'plain' is
-// the retired alias for 'full', both still accepted so old rules keep working.
+// 'plain' is a retired alias for 'full', accepted so old rules keep working.
 const ALLOWED_KINDS = new Set(['substr', 'full', 'glob', 'plain', 'regex']);
 const MAX_PATTERN_LENGTH = 256;
 const MAX_MASK_LENGTH = 256;
@@ -56,9 +53,7 @@ function validateRegex(pattern: string | null): string | null {
 
 function normalizeChannels(raw: unknown): string[] | null {
   if (raw == null) return null;
-  // The pane/command send an array, but a raw REST caller may send a CSV/space
-  // string (the DB column is CSV) — split that with the shared parser rather than
-  // treating the whole string as one channel.
+  // A raw REST caller may send a CSV/space-separated string instead of an array.
   const out =
     typeof raw === 'string'
       ? parseChannelList(raw)
@@ -77,8 +72,7 @@ interface CreateFields {
 }
 
 class HighlightRulesService extends EventEmitter {
-  // Compiled rule sets are scoped per (user, network): a network sees its own
-  // rules plus the user's global rules. Keyed "userId:networkId".
+  // Keyed "userId:networkId": a network's own rules plus the user's global rules.
   private cache = new Map<string, CompiledRule[]>();
 
   private key(userId: number, networkId: number): string {
@@ -94,9 +88,7 @@ class HighlightRulesService extends EventEmitter {
     fields: CreateFields,
   ): { ok: false; error: string } | { ok: true; rule: HighlightRule | null } {
     const pattern = typeof fields.pattern === 'string' ? fields.pattern.trim() : '';
-    // A bare '*' mask means "anyone" — i.e. no sender constraint. On its own it
-    // would compile to a dead rule, so normalize it away and let the
-    // pattern-or-mask check below reject a '*'-only rule.
+    // A bare '*' mask means anyone; dropped so a '*'-only rule is rejected below.
     const rawMask = typeof fields.mask === 'string' ? fields.mask.trim() : '';
     const mask = rawMask === '*' ? '' : rawMask;
     if (!pattern && !mask) return { ok: false, error: 'a pattern or mask is required' };
@@ -135,8 +127,7 @@ class HighlightRulesService extends EventEmitter {
     if (!existing) return { ok: false, error: 'rule not found', status: 404 };
     const isAutoManaged = !!existing.auto_managed;
     const update: RuleFields = {};
-    // Auto-managed rules track the network nick and are fully system-managed —
-    // every field (including enabled) is read-only to the user.
+    // Auto-managed rules track the network nick; every field is read-only to the user.
     const blockAuto = (field: string): { ok: false; error: string; status: number } | null =>
       isAutoManaged
         ? { ok: false, error: `cannot edit ${field} of auto-managed rule`, status: 400 }
@@ -176,15 +167,11 @@ class HighlightRulesService extends EventEmitter {
       update.case_sensitive = !!fields.case_sensitive;
     }
     if ('enabled' in fields) {
-      // Auto-managed nick rules are fully system-managed — no enable/disable
-      // either, so the 🔒 row is entirely read-only.
       const blocked = blockAuto('enabled');
       if (blocked) return blocked;
       update.enabled = !!fields.enabled;
     }
     if ('networkId' in fields) {
-      // Re-scope: makes an edit (incl. global↔network) a single atomic, id-stable
-      // update instead of create-then-delete. null = global.
       const blocked = blockAuto('network scope');
       if (blocked) return blocked;
       const nid = resolveNetworkId(userId, fields.networkId);
@@ -193,9 +180,7 @@ class HighlightRulesService extends EventEmitter {
     }
 
     const finalKind = update.kind || existing.kind;
-    // Use `in` (not ??) so an explicit clear-to-null (PATCH {pattern:''}) is
-    // honored: otherwise the guard reads the stale existing value and a rule with
-    // neither pattern nor mask slips through and compiles to nothing.
+    // `in`, not ??, so an explicit clear to null reaches the guard below.
     const finalPattern = 'pattern' in update ? update.pattern : existing.pattern;
     const finalMask = 'mask' in update ? update.mask : existing.mask;
     if (!finalPattern && !finalMask) return { ok: false, error: 'a pattern or mask is required' };
@@ -225,10 +210,8 @@ class HighlightRulesService extends EventEmitter {
     nick: string | null | undefined,
   ): HighlightRule | null {
     if (!nick) return null;
-    // Only invalidate (→ cross-tab refetch fanout) when the upsert actually
-    // changed something. A reconnect re-attaches an already-attached nick rule
-    // (a no-op), so without this gate every reconnect storms all tabs with
-    // redundant GET /api/highlight-rules for zero change.
+    // Every reconnect re-upserts the same nick; invalidating on a no-op would make
+    // every tab refetch the rules.
     const { rule, changed } = upsertAutoNickRule(userId, networkId, nick);
     if (changed) this.invalidate(userId);
     return rule;
@@ -243,9 +226,8 @@ class HighlightRulesService extends EventEmitter {
     return compiled;
   }
 
-  // A global rule (no network scope) feeds every network's compiled set, so any
-  // change drops all of the user's cached networks. emit('change') drives the
-  // cross-device WS resync.
+  // A global rule feeds every network's compiled set, so any change drops all of
+  // the user's entries. 'change' drives the cross-device WS resync.
   invalidate(userId: number): void {
     const prefix = `${userId}:`;
     for (const key of this.cache.keys()) if (key.startsWith(prefix)) this.cache.delete(key);

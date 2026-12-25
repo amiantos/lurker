@@ -2,16 +2,8 @@
   Copyright (c) 2026 Brad Root
   SPDX-License-Identifier: MPL-2.0
 
-  Themes: the leading section of the Appearance pane. Deliberately minimal
-  foundation UI — list + apply + save + delete + the light/dark mode mapping —
-  over the themes store; the bespoke theme EDITOR (live-preview panel over the
-  chat view) is a separate design effort building on the same store. Everything
-  here is also operable via /theme (slash-command-first).
-
-  Applying a theme points look.theme.* at it and clears the per-setting
-  overrides below (they'd otherwise keep overriding the new theme), so applying
-  while modified asks first. "Save current look" snapshots what's rendered now —
-  active theme plus your edits — into a named theme.
+  The leading section of the Appearance pane. Applying a theme clears the
+  per-setting overrides, which would otherwise keep overriding it.
 -->
 
 <template>
@@ -41,13 +33,10 @@
         </button>
         <template v-else-if="drifted">
           <button v-if="!t.builtin" :disabled="busy" @click="updateActive(t)">Save changes</button>
-          <!-- Re-applying the active theme IS the discard-drift operation; without
-               this, a drifted built-in row would render zero actions and the only
-               ways back would be /theme apply or resetting keys one by one. -->
+          <!-- Re-applying the active theme discards the drift. -->
           <button :disabled="busy" @click="apply(t)">Discard changes</button>
         </template>
-        <!-- A built-in ships with Lurker: nothing to carry anywhere (#1517).
-             The current look on top of one is `/theme export`. -->
+        <!-- A built-in ships with Lurker, so it has no export (#1517). -->
         <button
           v-if="!t.builtin"
           :disabled="busy"
@@ -141,18 +130,14 @@ const settings = useSettingsStore();
 const themes = useThemesStore();
 
 const error = ref('');
-// What the last import did. An import changes nothing on screen, so it says so.
 const notice = ref('');
 const importInputEl = ref<HTMLInputElement | null>(null);
 const busy = ref(false);
 const newName = ref('');
 const onNameInput = useImeSafeInput(newName);
 
-// Enter in this field saves the theme — but the Enter that CONFIRMS a CJK
-// candidate is the IME's, not ours, and the model now holds raw preedit while a
-// composition is live. Without the gate that keypress saves a theme named
-// `nihao` and clears the field the user was still typing into. `.prevent` stays
-// on the binding: the key is the IME's either way.
+// The Enter that confirms an IME candidate must not save: the model holds raw
+// preedit while a composition is live.
 function onNameEnter(e: KeyboardEvent) {
   if (isImeKey(e)) return;
   saveNew();
@@ -168,9 +153,9 @@ function slotValue(key: string): string {
 }
 
 async function run(fn: () => Promise<void>) {
-  // Reentrancy guard: Enter in the save box (and key auto-repeat) bypasses
-  // button :disabled, so without this two create+apply sequences interleave
-  // and the loser paints a spurious "already exists" error over a good save.
+  // Re-entrancy guard: Enter in the save box and key auto-repeat bypass the
+  // buttons' :disabled, and two interleaved create+apply runs would paint a
+  // spurious "already exists" error over a good save.
   if (busy.value) return;
   error.value = '';
   notice.value = '';
@@ -226,7 +211,7 @@ function saveNew() {
   });
 }
 
-// The theme as saved. The current look, edits included, is `/theme export`.
+// Exports the theme as saved; the current look with edits is `/theme export`.
 function exportTheme(t: ThemePreset) {
   error.value = '';
   const { file, problem } = themes.exportTheme(t);
@@ -239,7 +224,7 @@ function onImportFile(e: Event) {
   input.value = '';
   if (!file) return;
   void run(async () => {
-    // Refused by size before it is read: a wrong file must not freeze the tab.
+    // Checked before reading: a huge wrong file would freeze the tab.
     if (file.size > THEME_FILE_MAX_BYTES) throw new Error('that file is too large to be a theme');
     const { theme, dropped } = await themes.importTheme(
       await file.text(),
@@ -253,8 +238,8 @@ function onImportFile(e: Event) {
 
 function remove(t: ThemePreset) {
   const active = t.id === themes.activeThemeId;
-  // The dangling pointer resets to ITS default, which is per-slot: in system
-  // mode on a light-scheme device that's the light built-in, not the dark one.
+  // The dangling pointer resets to its own slot's default: the light slot
+  // falls back to the light built-in.
   const revertsTo = themes.byId(
     themes.activePointerKey === 'look.theme.light' ? 'light' : 'dark',
   )!.name;

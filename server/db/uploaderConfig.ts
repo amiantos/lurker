@@ -1,18 +1,11 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// CRUD for `uploader_config` — the first-class "configured uploader" (issue
-// #510): a named instance of an upload driver with its settings filled in. The
-// secret fields (per the driver's configSchema) are encrypted at rest into
-// `secrets_enc` with the same secretCrypto envelope that protects network creds
-// (plaintext no-op on self-host without LURKER_SECRET_KEY); non-secret fields go
-// in `config_json`. Secrets are decrypted server-side only, at upload time, and
-// never reach a client — the client-safe projection is `{ id, driver, label }`.
-//
-// NOTE: loaded post-boot (by the resolver / route), so importing `db` is safe.
-// The seed migration (db/uploaderConfigSeed.ts) runs *during* db/index.ts
-// evaluation and therefore does NOT use this module — it writes rows via raw SQL
-// against its `db` parameter to avoid the import cycle.
+// Configured uploaders (#510): a named upload driver instance. Secret fields go
+// into `secrets_enc`, encrypted unless self-hosted without LURKER_SECRET_KEY,
+// and never reach a client.
+// db/uploaderConfigSeed.ts runs during db/index.ts evaluation and cannot import
+// this module (import cycle).
 
 import db from './index.js';
 import { encryptSecret, decryptSecret } from '../utils/secretCrypto.js';
@@ -34,7 +27,7 @@ export interface UploaderConfigRow {
   updated_at: string;
 }
 
-/** Client-safe projection — never carries config values or secrets. */
+/** Client-safe: carries no config values or secrets. */
 export interface UploaderConfigSummary {
   id: number;
   driver: string;
@@ -42,15 +35,9 @@ export interface UploaderConfigSummary {
 }
 
 /**
- * The projection for someone entitled to *edit* a row (its owner, or an admin on
- * an instance row). Carries the non-secret config values so a form can be
- * populated, plus `secretsSet` — which secret fields currently hold a value —
- * so the form can render "•••••• (set)" without the value ever leaving the
- * server. `secrets_enc` itself is never projected under any circumstances.
- *
- * A `locked` row (the hosted default) is deliberately still summarizable but not
- * detailable: routes refuse to hand out its config at all, secret or not, since
- * the operator's endpoint is not the tenant's business.
+ * Projection for a row's editor (its owner, or an admin on an instance row).
+ * `secretsSet` says which secret fields hold a value; the values stay on the server.
+ * Routes refuse to detail a `locked` row: the operator's endpoint is not the tenant's business.
  */
 export interface UploaderConfigDetail extends UploaderConfigSummary {
   scope: 'instance' | 'user';
@@ -62,20 +49,15 @@ export interface UploaderConfigDetail extends UploaderConfigSummary {
   isDefault: boolean;
 }
 
-// ─── secret encoding (pure; no db) ────────────────────────────────────────────
-
-/** JSON-encode the secret fields and wrap them in a secretCrypto envelope.
- *  Returns null when there are no secrets (so the column stays NULL). */
+/** Returns null when there are no secrets, so the column stays NULL. */
 export function encodeSecrets(secrets: Record<string, string>): string | null {
   if (!secrets || Object.keys(secrets).length === 0) return null;
   return encryptSecret(JSON.stringify(secrets));
 }
 
-/** Inverse of encodeSecrets: decrypt + parse back to a flat object. A malformed
- *  or undecryptable envelope (e.g. after a LURKER_SECRET_KEY rotation with no
- *  re-wrap) degrades to no-secrets rather than throwing — the caller then gets a
- *  clean "uploader unconfigured" 4xx/503 instead of a 500, and no ciphertext is
- *  handed to a driver. */
+/** An undecryptable envelope (e.g. LURKER_SECRET_KEY rotated without a re-wrap)
+ *  yields no secrets instead of throwing, so the caller reports an unconfigured
+ *  uploader and no ciphertext reaches a driver. */
 export function decodeSecrets(enc: string | null): Record<string, string> {
   if (!enc) return {};
   try {
@@ -96,8 +78,6 @@ function parseConfigJson(configJson: string): Record<string, string> {
     return {};
   }
 }
-
-// ─── reads ────────────────────────────────────────────────────────────────────
 
 export function getUploaderConfig(id: number): UploaderConfigRow | null {
   return (
@@ -120,15 +100,9 @@ export function listUserUploaders(userId: number): UploaderConfigRow[] {
 }
 
 /**
- * The single instance default (unique partial index guarantees at most one).
- *
- * `enabled = 1` is part of the query, not an afterthought: this row is the
- * fallback for every account that hasn't chosen an uploader, and it's reached in
- * resolveUploader WITHOUT going through isAllowed() (it's the default — being
- * offered to you is the whole point). Without this clause, an admin who disables
- * the default keeps every one of those accounts silently uploading through it.
- * Returning null instead surfaces as "no usable uploader" (decision 15), which is
- * the honest answer.
+ * At most one row, by a unique partial index. `enabled = 1` is required here:
+ * resolveUploader reaches the default without isAllowed(), so a disabled default
+ * would otherwise keep serving every account that has not chosen an uploader.
  */
 export function getInstanceDefault(): UploaderConfigRow | null {
   return (
@@ -140,8 +114,7 @@ export function getInstanceDefault(): UploaderConfigRow | null {
   );
 }
 
-/** Merge a row's non-secret config with its decrypted secrets into the flat
- *  object a driver's upload() expects. Server-side only. */
+/** The flat object a driver's upload() expects, secrets included. Server-side only. */
 export function resolvedConfig(row: UploaderConfigRow): Record<string, string> {
   return { ...parseConfigJson(row.config_json), ...decodeSecrets(row.secrets_enc) };
 }
@@ -150,9 +123,7 @@ export function toSummary(row: UploaderConfigRow): UploaderConfigSummary {
   return { id: row.id, driver: row.driver, label: row.label };
 }
 
-/** Editor projection (see UploaderConfigDetail). Unknown driver → config fields
- *  can't be classified, so nothing is projected: an orphaned row is summarizable
- *  but not editable. */
+/** A row whose driver is unknown projects no config fields. */
 export function toDetail(row: UploaderConfigRow): UploaderConfigDetail {
   const drv = getDriver(row.driver);
   const stored = parseConfigJson(row.config_json);
@@ -160,9 +131,8 @@ export function toDetail(row: UploaderConfigRow): UploaderConfigDetail {
   const config: Record<string, string> = {};
   const secretsSet: Record<string, boolean> = {};
   for (const field of drv?.configSchema ?? []) {
-    // The schema is the allowlist in both directions: a `secret` field only ever
-    // yields a boolean, and a stale non-secret key left in config_json by an
-    // older schema is dropped rather than surfaced.
+    // The schema is the allowlist: a secret yields only a boolean, and a stale
+    // key left in config_json is dropped.
     if (field.type === 'secret') secretsSet[field.key] = Boolean(secrets[field.key]);
     else config[field.key] = stored[field.key] ?? '';
   }
@@ -178,14 +148,12 @@ export function toDetail(row: UploaderConfigRow): UploaderConfigDetail {
   };
 }
 
-// ─── writes ─────────────────────────────────────────────────────────────────
-
 export interface CreateUploaderConfigParams {
   scope: 'instance' | 'user';
   ownerUserId?: number | null;
   driver: string;
   label?: string;
-  // Flat config, secrets included — split by the driver's schema before storage.
+  // Flat config, secrets included.
   values?: Record<string, string>;
   enabled?: boolean;
   offeredToUsers?: boolean;
@@ -203,8 +171,7 @@ const insertStmt = db.prepare(`
 export function createUploaderConfig(p: CreateUploaderConfigParams): number {
   const drv = getDriver(p.driver);
   if (!drv) throw new Error(`unknown upload driver: ${p.driver}`);
-  // A user-scoped row without an owner is orphaned — the resolver's allowed-set
-  // can never match it (owner_user_id NULL !== any userId). Fail fast.
+  // The resolver's allowed-set can never match a user-scoped row with no owner.
   if (p.scope === 'user' && p.ownerUserId == null) {
     throw new Error('a user-scoped uploader requires ownerUserId');
   }
@@ -226,25 +193,16 @@ export function createUploaderConfig(p: CreateUploaderConfigParams): number {
 
 export interface UpdateUploaderConfigParams {
   label?: string;
-  // Partial flat config. A key that is absent is left alone (this is a PATCH, not
-  // a PUT) — which is what lets a client edit an S3 bucket name without holding,
-  // or retyping, the secret key.
+  // Partial flat config: an absent key is left alone.
   values?: Record<string, string>;
   enabled?: boolean;
   offeredToUsers?: boolean;
 }
 
 /**
- * Patch a row's label / config / enabled / offered flags. Returns false when the
- * row is gone.
- *
- * SECRET SEMANTICS — the whole reason this isn't a plain UPDATE: the client never
- * receives a secret, so it cannot send one back on an edit. An omitted secret
- * field, or one sent as the empty string, therefore means "keep what's stored",
- * never "clear it". (Clearing a secret means deleting the uploader; every secret
- * in every driver's schema today is `required`, so a cleared one would be a
- * broken row anyway.) Non-secret fields follow ordinary PATCH rules: present →
- * written (empty string clears), absent → untouched.
+ * Returns false when the row is gone. A client never receives a secret, so an
+ * omitted or empty secret field means "keep what is stored", never "clear it".
+ * A non-secret field is written when present (empty string clears).
  */
 export function updateUploaderConfig(id: number, p: UpdateUploaderConfigParams): boolean {
   const row = getUploaderConfig(id);
@@ -276,11 +234,9 @@ export function updateUploaderConfig(id: number, p: UpdateUploaderConfigParams):
 }
 
 /**
- * Make one instance row THE instance default, clearing any incumbent. Done in a
- * transaction because `idx_uploader_config_one_default` is a unique partial index
- * — setting the new flag before clearing the old one would trip it. Returns false
- * if the row is missing or user-scoped (a user's default is their
- * `uploads.uploader_id` setting, not a column).
+ * Clears the incumbent first: `idx_uploader_config_one_default` is a unique
+ * partial index. Returns false if the row is missing or user-scoped (a user's
+ * default is their `uploads.uploader_id` setting).
  */
 export function setInstanceDefault(id: number): boolean {
   const row = getUploaderConfig(id);
@@ -303,10 +259,9 @@ export function deleteUploaderConfig(id: number): boolean {
 }
 
 /**
- * The hosted cell's locked instance uploader (the operator's dropper), or null
- * off a hosted cell. Uploads it produced are the ones the control plane can
- * delete (control-plane #55). Both driver ids, as in the seed: rows from before
- * #537's rename say `hoarder`.
+ * The hosted cell's locked instance uploader, or null off a hosted cell. The
+ * control plane can delete the uploads it produced (control-plane #55). Rows
+ * older than the #537 rename say `hoarder`.
  */
 export function getHostedUploaderId(): number | null {
   const r = db

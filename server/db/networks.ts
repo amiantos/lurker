@@ -8,13 +8,8 @@ import { ENCRYPTED_NETWORK_COLUMNS } from './exportSchema.js';
 import { validateProxy, isProxyProblem } from '../../shared/proxy.js';
 import type { ProxyConfig, ProxyProblem } from '../../shared/proxy.js';
 
-// The list of encrypted network-secret columns lives in db/exportSchema.ts (a
-// db-singleton-free module) so the worker-safe export builder can import it
-// without pulling this module's db connection into a worker. Used below by the
-// read-decrypt and write-encrypt chokepoints.
-
-// Decrypt the secret columns on a freshly-read row, in place. No-op for legacy
-// plaintext and when no key is configured (decryptSecret passes those through).
+// Decrypts the secret columns in place. Legacy plaintext passes through, as
+// does everything when no key is configured.
 function decryptRow<T extends Network | undefined>(row: T): T {
   if (!row) return row;
   const r = row as unknown as Record<string, string | null>;
@@ -22,7 +17,6 @@ function decryptRow<T extends Network | undefined>(row: T): T {
   return row;
 }
 
-/** A row from the `networks` table. */
 export interface Network {
   id: number;
   user_id: number;
@@ -36,32 +30,22 @@ export interface Network {
   realname: string | null;
   server_password: string | null;
   autoconnect: number;
-  /** The user disconnected this network by hand, and has not asked to connect
+  /** The user disconnected this network by hand and has not asked to connect
    *  since (#1588). The bulk connect paths skip it whatever `autoconnect` says.
-   *  Written only by setNetworkUserDisconnected: it records an action, so it is
-   *  not a field a network edit can carry. Optional because only the manager
-   *  reads it, so a hand-built row (the connection tests) need not carry it. */
+   *  Written only by setNetworkUserDisconnected. */
   user_disconnected?: number;
   sasl_account: string | null;
   sasl_password: string | null;
   connect_commands: string | null;
-  /** CertFP (#459): the PEM certificate + private key this network presents on
-   *  the TLS handshake, so services identify the user by its fingerprint. Always
-   *  written as a pair — see setNetworkClientCert, the only writer that
-   *  validates. Deliberately absent from NetworkFields: a cert is a validated
-   *  pair, not a free-text field, so it can't ride a PATCH body onto the
-   *  dialer. Archive import DOES write both columns verbatim (exportSchema
-   *  drives its column list), which is why the dial path re-checks the pair
-   *  before presenting it rather than trusting what is stored. */
+  /** CertFP (#459): the PEM certificate and private key presented on the TLS
+   *  handshake. Not in NetworkFields: a PATCH body cannot set an unvalidated
+   *  pair. Archive import writes both columns verbatim, so the dial path
+   *  re-checks the pair. */
   client_cert: string | null;
   client_key: string | null;
-  /** SOCKS5 / HTTP CONNECT proxy for this network's IRC socket (#303).
-   *
-   *  ⚠ `proxy_enabled` is the only field the dial path asks about. Credentials
-   *  with the flag off means direct, deliberately: it lets someone go direct
-   *  without deleting what they configured, and makes "is this proxied" one
-   *  field rather than something inferred from a non-empty host. Use
-   *  `networkProxy()` rather than reading these six anywhere else. */
+  /** SOCKS5 / HTTP CONNECT proxy for the IRC socket (#303). Details with
+   *  `proxy_enabled` off mean direct, as does the flag on with no type and no
+   *  host. Read these six through `networkProxy()`. */
   proxy_enabled: number;
   proxy_type: string | null;
   proxy_host: string | null;
@@ -70,36 +54,23 @@ export interface Network {
   proxy_password: string | null;
   position: number;
   /** ISUPPORT CASEMAPPING as last declared by the server (#707); null until
-   *  the network first connects to one that declares it. Server-captured
-   *  (stored by db/refoldBuffers inside the refold transaction), deliberately
-   *  not part of NetworkFields — a PATCH body must not be able to plant a
-   *  fold rule the registry wasn't rewritten under.
-   *
-   *  Typed `string | null`, NOT the Casemapping union, on purpose: this
-   *  mirrors the raw column, which archive import writes verbatim — so an
-   *  archive from a newer Lurker could legally hold a value this build
-   *  doesn't know. The union lives at the read boundary
-   *  (buffers.networkCasemapping normalizes, unknown → null = legacy fold)
-   *  and at the sole writer (refoldNetworkBuffers takes Casemapping). */
+   *  one declares it. Not in NetworkFields: a PATCH body must not plant a fold
+   *  rule the registry was not rewritten under. A raw string, not the
+   *  Casemapping union: archive import can store a value this build does not
+   *  know, and buffers.networkCasemapping normalizes it on read. */
   casemapping: string | null;
-  /** The user modes the user asked for with `MODE <own nick> …` (#1181), as
-   *  `+gR-i`, replayed after every registration; null when they never set one.
-   *  Written by setNetworkUserModes only, not part of NetworkFields: it is what
-   *  the user typed at the server, not a form field. */
+  /** User modes the user set with `MODE <own nick> …` (#1181), as `+gR-i`,
+   *  replayed after every registration; null when never set. */
   user_modes: string | null;
-  /** Whether this connection's outbound lines are paced against the server's
-   *  flood clock (#1193); 1 unless the user turned it off for a network whose
-   *  server exempts them. Applies live: the connection reads it per line. */
+  /** Whether outbound lines are paced against the server's flood clock
+   *  (#1193). The connection reads it per line, so a change applies live. */
   flood_protection: number;
-  /** Folded down to its header in the sidebar (#1432). View state only: 1 or 0.
-   *  Optional because nothing on the IRC side reads it, so a hand-built row
-   *  (the connection tests) need not carry it. */
+  /** Folded down to its header in the sidebar (#1432). */
   collapsed?: number;
   hide_muted?: number;
   created_at: string;
 }
 
-/** Fields accepted when creating or updating a network. */
 export interface NetworkFields {
   name?: string;
   host?: string;
@@ -114,12 +85,8 @@ export interface NetworkFields {
   sasl_account?: string | null;
   sasl_password?: string | null;
   connect_commands?: string | null;
-  /** The proxy set (#303). Unlike `client_cert`, these ride the ordinary
-   *  create/PATCH allowlist: they are short strings a user types, not a
-   *  validated key pair. The routes check them with `validateProxy` and the
-   *  dial path checks them again — archive import writes the columns
-   *  verbatim, so a stored value is never trusted on the strength of having
-   *  once passed a route. */
+  /** Proxy fields (#303). The routes check them with `validateProxy` and the
+   *  dial path checks again: archive import writes the columns verbatim. */
   proxy_enabled?: boolean | number | null;
   proxy_type?: string | null;
   proxy_host?: string | null;
@@ -189,26 +156,18 @@ export function createNetwork(userId: number, fields: NetworkFields): Network | 
       name,
       host,
       port ?? 6697,
-      // Default on when absent or null, like trusted_certificates: the column
-      // defaults to 1 and the port to 6697, so an API client that omits `tls`
-      // used to get a plaintext dial on the TLS port, credentials included.
+      // On when absent or null: the port defaults to 6697, and off would dial
+      // the TLS port in plaintext, credentials included.
       tls === undefined || tls === null ? 1 : tls ? 1 : 0,
       trusted_certificates === undefined ? 1 : trusted_certificates ? 1 : 0,
       nick,
       username || null,
       realname || null,
       encryptSecret(server_password || null),
-      // Default on when absent or null; otherwise by truthiness, like
-      // trusted_certificates above — the option admits a number, and `0` must
-      // mean off (it read as on). A null is "unset" on an update too: there it
-      // leaves the column alone (updateNetwork).
       autoconnect === undefined || autoconnect === null ? 1 : autoconnect ? 1 : 0,
       encryptSecret(sasl_account || null),
       encryptSecret(sasl_password || null),
       encryptSecret(connect_commands || null),
-      // Off unless explicitly asked for. A network created with proxy details
-      // but no `proxy_enabled` is configured-but-direct, which is the same
-      // rule the update path and the dial path follow.
       proxy_enabled ? 1 : 0,
       proxy_type || null,
       proxy_host || null,
@@ -216,19 +175,14 @@ export function createNetwork(userId: number, fields: NetworkFields): Network | 
       proxy_username || null,
       encryptSecret(proxy_password || null),
       next,
-      // On when absent or null, like autoconnect: off is something a user
-      // asks for, never what a body that didn't mention it gets.
       flood_protection === undefined || flood_protection === null ? 1 : flood_protection ? 1 : 0,
     );
-  // The network's `:server:` buffer is a real registry row (kind 'server',
-  // schema 17) — minted with the network so its console history and read
-  // pointer have an id from the first event.
+  // Created with the network so console history and the read pointer have a
+  // buffer id from the first event.
   ensureServerBuffer(Number(result.lastInsertRowid));
   return getNetwork(result.lastInsertRowid, userId);
 }
 
-/** Record that the user disconnected a network by hand, or that they asked
- *  to connect it again (#1588). */
 export function setNetworkUserDisconnected(id: number, userId: number, on: boolean): void {
   db.prepare('UPDATE networks SET user_disconnected = ? WHERE id = ? AND user_id = ?').run(
     on ? 1 : 0,
@@ -276,9 +230,8 @@ export function updateNetwork(
         key === 'proxy_enabled' ||
         key === 'flood_protection'
       ) {
-        // A null is "unset", as on create — and on an update, unset means
-        // unchanged. Coercing it would switch the flag OFF, which for `tls` is
-        // a client meaning "leave it" silently dropping the encryption.
+        // Null means unchanged on an update. Coercing it would switch the flag
+        // off, which for `tls` drops the encryption.
         if (value === null || value === undefined) continue;
         value = value ? 1 : 0;
       } else if (ENCRYPTED_NETWORK_COLUMNS.includes(key)) {
@@ -296,10 +249,9 @@ export function updateNetwork(
   return getNetwork(id, userId);
 }
 
-/** Attach a CertFP pair to a network, or clear it (both null). The caller
- *  validates the PEMs first (utils/clientCert.validateClientCertPair) — this is
- *  storage, not a parser. Written together so a cert can never outlive the key
- *  that has to complete its handshake. */
+/** Sets a CertFP pair, or clears it with null. The caller validates the PEMs
+ *  first (utils/clientCert.validateClientCertPair). Both columns are written
+ *  together so a cert never outlives its key. */
 export function setNetworkClientCert(
   id: number,
   userId: number,
@@ -311,7 +263,7 @@ export function setNetworkClientCert(
   return getNetwork(id, userId);
 }
 
-/** Fold or unfold a network in the sidebar (#1432). False when it isn't theirs. */
+/** False when the network is not the user's. */
 export function setNetworkCollapsed(id: number, userId: number, collapsed: boolean): boolean {
   return (
     db
@@ -320,7 +272,7 @@ export function setNetworkCollapsed(id: number, userId: number, collapsed: boole
   );
 }
 
-/** Hide or show a network's muted channels in the sidebar (#1034). False when it isn't theirs. */
+/** Hides muted channels in the sidebar (#1034). False when the network is not the user's. */
 export function setNetworkHideMuted(id: number, userId: number, hideMuted: boolean): boolean {
   return (
     db
@@ -329,7 +281,6 @@ export function setNetworkHideMuted(id: number, userId: number, hideMuted: boole
   );
 }
 
-/** Store the user modes replayed after registration (#1181), or clear them. */
 export function setNetworkUserModes(id: number, userId: number, modes: string | null): void {
   db.prepare('UPDATE networks SET user_modes = ? WHERE id = ? AND user_id = ?').run(
     modes,
@@ -340,21 +291,13 @@ export function setNetworkUserModes(id: number, userId: number, modes: string | 
 
 export function deleteNetwork(id: number, userId: number): void {
   db.prepare('DELETE FROM networks WHERE id = ? AND user_id = ?').run(id, userId);
-  // SQLite may hand a future network this id (rowid reuse); a cached
-  // CASEMAPPING surviving the row would fold the newcomer's targets with the
-  // dead network's rule.
+  // SQLite can reuse this rowid; a cached CASEMAPPING would then fold the new
+  // network's targets with the old rule.
   invalidateCasemappingCache(id);
 }
 
-// The at-rest backfill that wraps any plaintext secret columns once a key is
-// configured (networks, channels, FiSH keys) is now schema-driven and
-// lives in db/secretBackfill.ts (backfillEncryptColumns), replacing the
-// per-table siblings that used to live here.
-
-// Rewrite the sidebar order for one user. The caller must supply exactly the
-// user's current set of network ids (no adds, no drops); the function returns
-// null on mismatch so the caller can echo authoritative state back. On success
-// returns the new ordered id list. Mirrors reorderPins().
+// `ids` must be exactly the user's current network ids. Returns null on a
+// mismatch so the caller can echo the stored order back.
 export function reorderNetworks(userId: number, ids: unknown[]): number[] | null {
   if (!userId || !Array.isArray(ids)) return null;
   const current = (
@@ -380,23 +323,10 @@ export function reorderNetworks(userId: number, ids: unknown[]): number[] | null
   return [...numericIds];
 }
 
-/** This network's proxy, or null when it isn't going through one (#303).
- *
- *  The ONE reader of the six `proxy_*` columns outside storage. Two callers ask
- *  it — the app's dial path and the engine connect-frame builder — and both
- *  must get the same answer, including the same refusal.
- *
- *  Returns:
- *    - `null` when `proxy_enabled` is off, or nothing is configured. Direct.
- *    - a `ProxyConfig` when it is usable.
- *    - a `ProxyProblem` when a proxy IS enabled and cannot be used.
- *
- *  ⚠⚠ The third case must never be treated as the first. A stored proxy that
- *  does not validate is reachable without anyone typing it — archive import
- *  writes these columns verbatim — and dialling direct because the setting is
- *  unusable puts the user's real address on the wire while the UI says
- *  otherwise. That is the failure this whole feature exists to prevent, so the
- *  caller refuses the dial. See PROXY_PLAN.md §2. */
+/** The network's proxy (#303): null when off or not configured (direct), a
+ *  ProxyConfig when usable, a ProxyProblem when enabled but unusable. A caller
+ *  must refuse the dial on a ProxyProblem: falling back to direct would expose
+ *  the user's real address. */
 export function networkProxy(network: {
   proxy_enabled: number;
   proxy_type: string | null;
@@ -406,9 +336,7 @@ export function networkProxy(network: {
   proxy_password: string | null;
 }): ProxyConfig | ProxyProblem | null {
   if (!network.proxy_enabled) return null;
-  // Enabled with nothing filled in is "not configured", not "broken": it is the
-  // state a half-finished form leaves behind, and refusing to connect over it
-  // would be a puzzle rather than a warning.
+  // Enabled with nothing filled in is a half-finished form: direct, not a problem.
   if (!network.proxy_type && !network.proxy_host) return null;
   return validateProxy({
     type: network.proxy_type,
@@ -419,8 +347,7 @@ export function networkProxy(network: {
   });
 }
 
-/** The usable proxy, or null — for callers that have already handled the
- *  refusal case (or have no dial to refuse, like a payload builder). */
+/** For callers that have already handled a ProxyProblem, or have no dial to refuse. */
 export function usableNetworkProxy(
   network: Parameters<typeof networkProxy>[0],
 ): ProxyConfig | null {

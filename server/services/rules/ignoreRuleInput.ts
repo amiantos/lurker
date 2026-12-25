@@ -1,10 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Coerce an untrusted WS `rule` payload (or a bare legacy mask) into an
-// IgnoreRuleInput. Returns null only when the shape is unusable. Field-level
-// validity — regex compiles, levels are known, pattern length — is enforced by
-// ignoreRulesService.add; this layer just normalizes types and trims strings.
+// Coerces an untrusted WS `rule` payload into an IgnoreRuleInput. Field validity
+// (regex, levels, pattern length) is enforced by ignoreRulesService.add.
 
 import type { IgnoreRuleInput, IgnorePatternKind } from '../../db/ignoredMasks.js';
 
@@ -20,8 +18,7 @@ export function parseIgnoreInput(raw: unknown): IgnoreRuleInput | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
 
-  // A bare '*' mask means "anyone" — normalize to null so the matcher has one
-  // representation.
+  // A bare '*' mask means anyone, stored as null.
   let mask = strOrNull(r.mask);
   if (mask === '*') mask = null;
 
@@ -54,8 +51,7 @@ export function parseIgnoreInput(raw: unknown): IgnoreRuleInput | null {
   };
 }
 
-// Build a default ALL-level rule from a bare mask string — the shape the
-// quick-ignore modal (and the legacy add-ignore payload) sends.
+// The quick-ignore modal and the legacy add-ignore payload send a bare mask.
 export function maskToRuleInput(mask: string): IgnoreRuleInput | null {
   const m = strOrNull(mask);
   if (!m) return null;

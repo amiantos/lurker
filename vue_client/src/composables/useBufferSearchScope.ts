@@ -4,11 +4,8 @@
 import { computed, ref } from 'vue';
 import { useActiveBuffer } from './useActiveBuffer.js';
 
-// Shared open-state and per-buffer scoping for the Search & Highlights modals,
-// used by both the desktop and mobile chat shells (#496). Each shell owns one
-// instance (the refs are per-call, not module-level) so the two layouts don't
-// share modal visibility. The filter grammar (`in:<target> on:<network>`) lives
-// here so it can't drift between the shells.
+// Open state and per-buffer scoping for the Search and Highlights modals (#496).
+// Refs are per call, so the desktop and mobile shells do not share visibility.
 export function useBufferSearchScope() {
   const { active, isServerBuffer, isSystemBuffer } = useActiveBuffer();
 
@@ -17,12 +14,9 @@ export function useBufferSearchScope() {
   const searchScope = ref<string | null>(null);
   const highlightScope = ref<string | null>(null);
 
-  // Per-buffer scope for search & highlights: `in:<target> on:<network>`,
-  // mirroring the topic bar's scoped buttons. The `on:` token is dropped when
-  // the network name has whitespace (the filter parser splits tokens on spaces,
-  // so it couldn't round-trip); `in:<target>` alone still scopes by
-  // channel/nick. Null for server/system buffers, which have no per-buffer
-  // scope.
+  // `in:<target> on:<network>`. `on:` is dropped when the network name has
+  // whitespace, since the filter parser splits tokens on spaces. Null for
+  // server and system buffers.
   const bufferScope = computed<string | null>(() => {
     const a = active.value;
     if (!a || isServerBuffer.value || isSystemBuffer.value || !a.target) return null;
@@ -31,10 +25,6 @@ export function useBufferSearchScope() {
     return `in:${a.target}${onTok}`;
   });
 
-  // Topic-bar buttons pass scoped=true so the modal opens pre-filtered to this
-  // buffer; the global entry points (sidebar foot / buffer-list top bar /
-  // keyboard shortcut) pass false. Both share one modal instance — the scope
-  // ref is what differentiates the two entries.
   function openSearch(scoped: boolean): void {
     searchScope.value = scoped ? bufferScope.value : null;
     showSearch.value = true;

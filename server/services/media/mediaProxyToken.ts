@@ -1,26 +1,10 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Signed capabilities for the byte proxy.
-//
-// The proxy endpoint fetches a URL and streams it back, which is a description
-// of an open proxy unless something constrains which URLs it will accept. That
-// something is this: the server mints a token during resolve, after the URL has
-// already passed the SSRF guard, and the proxy will serve nothing else. A client
-// can only ever REPLAY a decision the server already made — it has no way to
-// author one, because it doesn't have the key.
-//
-// This is defence in depth, not the only defence. The proxy is also
-// authenticated, and it re-runs the full guard at connect time, because the DNS
-// answer that was safe at resolve time may not be safe now. The token's job is
-// narrower: it stops the endpoint from being a general-purpose fetcher for
-// anyone who already has a session.
-//
-// The key is DERIVED from the session secret rather than being it. They have
-// different lifetimes and different blast radii — rotating the session secret
-// should invalidate sessions, and it will also invalidate outstanding proxy
-// tokens, but the reverse coupling (a proxy token being usable as session
-// material) must not exist. HKDF with a distinct label is what keeps that true.
+// Signed capabilities for the byte proxy. A token is minted at resolve time, after the URL
+// passed the SSRF guard, so the proxy is not an open fetcher for anyone with a session.
+// The proxy still re-runs the guard at connect time: the DNS answer may have changed since.
+// The key is HKDF-derived from the session secret so a token is never session material.
 
 import crypto from 'node:crypto';
 import { resolveSessionSecret } from '../../utils/sessionSecret.js';
@@ -56,19 +40,10 @@ export function mintProxyToken(url: string): string {
 }
 
 /**
- * Recover the URL from a token, or null if the signature doesn't check out.
+ * Returns the URL, or null if the signature doesn't check out.
  *
- * `timingSafeEqual` throws on a length mismatch, so the lengths are compared
- * first — and a wrong-length signature is rejected without leaking anything,
- * since the length of an HMAC-SHA256 is not a secret.
- *
- * ⚠ Compared as BYTES, not as string length. `String.length` counts UTF-16 code
- * units while `timingSafeEqual` compares byte lengths, so a 43-character
- * signature containing any multibyte character — `é` plus 42 ASCII — passed the
- * guard and then threw `RangeError: Input buffers must have the same byte
- * length` out of a function documented to return null. Express percent-decodes
- * the path parameter, so that is reachable from any authenticated GET: a 500
- * and a logged stack where a 403 belongs.
+ * Lengths are compared as bytes, not string length: `timingSafeEqual` throws on a
+ * byte-length mismatch, and a signature with a multibyte character passes a string check.
  */
 export function verifyProxyToken(token: string): string | null {
   const dot = token.lastIndexOf('.');
@@ -88,15 +63,9 @@ export function verifyProxyToken(token: string): string | null {
 }
 
 /**
- * A poster frame has NO origin URL — its bytes were decoded by this instance and live only in
- * the byte cache under `posterCacheKey`. So a poster capability signs the KEY itself, prefixed
- * so it can never be confused with a URL-bearing media token.
- *
- * ⚠⚠ The signature is the whole security of the poster route. `posterCacheKey` and
- * `byteCacheKey` are UNSALTED sha256 that share one cache index, so without this any
- * authenticated user could compute `byteCacheKey(anyUrl)` and read whatever the instance had
- * proxied — the exact cross-user oracle the media route's HMAC exists to prevent. The poster
- * route must serve nothing whose key we did not sign.
+ * A poster frame has no origin URL, so its token signs the cache key, prefixed apart from a
+ * media token. `posterCacheKey` and `byteCacheKey` are unsalted sha256 in one cache index:
+ * unsigned, any user could compute `byteCacheKey(url)` and read another user's proxied bytes.
  */
 const POSTER_TOKEN_PREFIX = 'poster:';
 
@@ -104,7 +73,7 @@ export function mintPosterToken(key: string): string {
   return mintProxyToken(`${POSTER_TOKEN_PREFIX}${key}`);
 }
 
-/** Recover a poster cache key from a token, or null if unsigned, mis-prefixed, or mis-shaped. */
+/** Null if unsigned, mis-prefixed, or mis-shaped. */
 export function verifyPosterToken(token: string): string | null {
   const payload = verifyProxyToken(token);
   if (payload === null || !payload.startsWith(POSTER_TOKEN_PREFIX)) return null;
@@ -113,10 +82,8 @@ export function verifyPosterToken(token: string): string | null {
 }
 
 /**
- * An avatar capability (lurker#1190) signs `avatar:<origin url>`: the avatar route asks the
- * decoder for that URL resized, and serves nothing it was not minted for. Prefixed so a media
- * token (a bare URL) is refused here, and the media route refuses any payload that isn't an
- * http(s) URL, so this one is refused there.
+ * Signs `avatar:<origin url>` (lurker#1190). The prefix makes the avatar route refuse a media
+ * token; the media route takes only http(s) URLs, so it refuses this one.
  */
 const AVATAR_TOKEN_PREFIX = 'avatar:';
 
@@ -124,7 +91,7 @@ export function mintAvatarToken(url: string): string {
   return mintProxyToken(`${AVATAR_TOKEN_PREFIX}${url}`);
 }
 
-/** Recover an avatar's origin URL from a token, or null if unsigned or mis-prefixed. */
+/** Null if unsigned or mis-prefixed. */
 export function verifyAvatarToken(token: string): string | null {
   const payload = verifyProxyToken(token);
   if (payload === null || !payload.startsWith(AVATAR_TOKEN_PREFIX)) return null;

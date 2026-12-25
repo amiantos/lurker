@@ -5,27 +5,16 @@ import crypto from 'crypto';
 import db from './index.js';
 import { oauthRoutingPrefix } from '../utils/edition.js';
 
-// Storage for the OAuth 2 authorization server (#891). A third-party client
-// registers itself (RFC 7591), the member approves it in the browser, and the
-// client trades the resulting code for an access token that works exactly like
-// a password sign-in.
+// Storage for the OAuth 2 authorization server (#891). Every secret but the
+// client id is 32 random bytes stored only as its SHA-256; unguessable input
+// makes an unsalted hash enough. In node edition a code or token starts with
+// the cell's name (oauthRoutingPrefix), which the hash covers. Codes and tokens
+// are hard-deleted when spent or revoked, so a row that exists is live.
 //
-// Client ids are public. Every other secret here is 32 random bytes stored only
-// as its SHA-256 -- the api_tokens reasoning: unguessable input makes an
-// unsalted hash enough, and reading these tables yields nothing usable. In node
-// edition a code or token also starts with the cell's name (oauthRoutingPrefix);
-// the hash covers the whole string, so looking one up needs nothing extra. Codes
-// and tokens are hard-deleted when spent or revoked, so liveness is simply "the
-// row exists" and no revoked-but-present state can be misread later.
-//
-// Timestamps are ISO-8601 UTC strings compared lexicographically against a
-// caller-supplied `now`, which keeps expiry and purging unit-testable.
+// Timestamps are ISO-8601 UTC strings compared lexicographically.
 
-/** How long an issued authorization code stays redeemable. */
 export const CODE_TTL_MS = 10 * 60 * 1000;
-/** How long a registration nobody has approved survives before the purge. */
 export const PENDING_APP_TTL_MS = 60 * 60 * 1000;
-/** Unapproved registrations allowed at once; registration answers 429 past it. */
 export const MAX_PENDING_APPS = 1000;
 
 export function generateSecret(): string {
@@ -38,7 +27,6 @@ export function hashSecret(raw: string): string {
 
 const iso = (ms: number): string => new Date(ms).toISOString();
 
-/** A registered client. */
 export interface OAuthApp {
   id: number;
   clientId: string;
@@ -117,12 +105,9 @@ export function findAppByClientId(clientId: string): OAuthApp | null {
 }
 
 /**
- * Store an app registered with the orchestrator, for a cell in node edition. A cell
- * takes no registrations there: one is valid on every cell, so the orchestrator
- * keeps them and hands a cell each app a member is about to approve. An app that
- * arrives again keeps the metadata it has. If it's still pending, its clock
- * restarts, so the hourly purge can't delete it while the member is on the
- * approval page.
+ * Node edition: the orchestrator holds registrations and hands a cell each app
+ * a member is about to approve. A pending app's clock restarts on arrival, so
+ * the purge can't delete it while the member is on the approval page.
  */
 export function upsertAppFromFleet(
   clientId: string,
@@ -138,7 +123,6 @@ export function upsertAppFromFleet(
   return findAppByClientId(clientId)!;
 }
 
-/** Registrations nobody has approved yet -- the only ones an anonymous caller can pile up. */
 export function countPendingApps(): number {
   const row = db
     .prepare('SELECT COUNT(*) AS n FROM oauth_apps WHERE first_authorized_at IS NULL')
@@ -147,8 +131,7 @@ export function countPendingApps(): number {
 }
 
 /**
- * Issue an authorization code for an approval, returning the RAW code. Also
- * marks the app as approved at least once, which is what exempts it from the
+ * Returns the raw code. Marks the app approved, which exempts it from the
  * pending-registration purge.
  */
 export function createCode(
@@ -183,14 +166,11 @@ export interface ConsumedCode {
 }
 
 /**
- * Spend a live code, returning what it was bound to if THIS call spent it.
- *
- * One auto-committing statement, like consumeRecoveryToken: two simultaneous
- * exchanges cannot both win, and the caller checks the client, redirect and
- * PKCE verifier only AFTER the code is gone. A code that fails those checks has
- * been seen by someone it wasn't issued to, so burning it is the point. Never
- * wrap this in a transaction that throws on a failed check -- the rollback would
- * hand the code back.
+ * One auto-committing statement, so two simultaneous exchanges cannot both win.
+ * The caller checks client, redirect and PKCE verifier after the code is gone;
+ * a transaction that rolled back on a failed check would hand the code back.
+ * A code that fails those checks was seen by someone it wasn't issued to, so
+ * burning it is intended.
  */
 export function consumeCode(code: string, now = Date.now()): ConsumedCode | null {
   const row = db
@@ -203,7 +183,7 @@ export function consumeCode(code: string, now = Date.now()): ConsumedCode | null
   return row ?? null;
 }
 
-/** Mint an access token, returning the RAW value. It never expires; revoking deletes it. */
+/** Returns the raw token. It never expires; revoking deletes it. */
 export function createToken(appId: number, userId: number, now = Date.now()): string {
   const token = oauthRoutingPrefix() + generateSecret();
   db.prepare(
@@ -225,8 +205,8 @@ export function findTokenByRaw(raw: string): OAuthToken | null {
   return row ?? null;
 }
 
-// Throttled in SQL, like api_tokens: a busy client doesn't rewrite the row on
-// every request. ISO on both sides of the comparison so it orders correctly.
+// Throttled in SQL so a busy client doesn't rewrite the row on every request.
+// ISO on both sides of the comparison so it orders correctly.
 const touchStmt = db.prepare(`
   UPDATE oauth_tokens
      SET last_used_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
@@ -244,7 +224,6 @@ export interface DeletedToken {
   userId: number;
 }
 
-/** Revoke by raw value (sign-out with the token itself). */
 export function deleteTokenByRaw(raw: string): DeletedToken | null {
   const row = db
     .prepare('DELETE FROM oauth_tokens WHERE token_hash = ? RETURNING id, user_id AS userId')
@@ -252,7 +231,7 @@ export function deleteTokenByRaw(raw: string): DeletedToken | null {
   return row ?? null;
 }
 
-/** Revoke by raw value, but only a token issued to `clientId` (RFC 7009). */
+/** Only revokes a token issued to `clientId` (RFC 7009). */
 export function deleteTokenForClient(raw: string, clientId: string): DeletedToken | null {
   const row = db
     .prepare(
@@ -265,9 +244,8 @@ export function deleteTokenForClient(raw: string, clientId: string): DeletedToke
 }
 
 /**
- * Revoke one app for one member: its tokens AND any unexchanged codes, which
- * would otherwise mint a fresh token minutes after the revoke. Returns the
- * deleted token ids so the caller can close the sockets they opened.
+ * Deletes unexchanged codes too, which would otherwise mint a fresh token after
+ * the revoke. Returns the deleted token ids so the caller can close their sockets.
  */
 export function deleteOAuthForApp(userId: number, appId: number): number[] {
   return db.transaction(() => {
@@ -279,7 +257,6 @@ export function deleteOAuthForApp(userId: number, appId: number): number[] {
   })();
 }
 
-/** Revoke every app for a member (account recovery). Codes too, for the same reason. */
 export function deleteOAuthForUser(userId: number): number[] {
   return db.transaction(() => {
     db.prepare('DELETE FROM oauth_codes WHERE user_id = ?').run(userId);
@@ -290,7 +267,6 @@ export function deleteOAuthForUser(userId: number): number[] {
   })();
 }
 
-/** An app the member has approved and still holds a token for. */
 export interface AuthorizedApp {
   id: number;
   name: string;
@@ -313,11 +289,7 @@ export function listAuthorizedApps(userId: number): AuthorizedApp[] {
     .all(userId) as AuthorizedApp[];
 }
 
-/**
- * Drop expired codes and registrations nobody approved in time. Nothing reads a
- * stale code (consumeCode filters on expiry); the app half is what bounds the
- * table against anonymous registration.
- */
+/** The app half bounds the table against anonymous registration. */
 export function purgeOAuth(now = Date.now()): { codes: number; apps: number } {
   const codes = db.prepare('DELETE FROM oauth_codes WHERE expires_at <= ?').run(iso(now)).changes;
   const apps = db

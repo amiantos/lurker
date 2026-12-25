@@ -10,18 +10,16 @@ import {
   type Alias,
 } from '../../shared/aliases.js';
 
-// Command aliases (#276). The server stores and validates them; expanding one
-// is the client's job, where the commands themselves run. emit('change') drives
-// the cross-device `aliases-changed` frame (wsHub).
+// Command aliases (#276). The server stores and validates them; the client
+// expands them. emit('change') drives the `aliases-changed` frame (wsHub).
 
 type Failure = { ok: false; error: string; status: number };
 type Result = { ok: true; alias: Alias } | Failure;
 
 const bad = (error: string, status = 400): Failure => ({ ok: false, error, status });
 
-// The stored row a name in a URL means. By key first, then exactly as given:
-// the naming rules are for new names, and a row that breaks one (an import, a
-// name reserved since) has to stay reachable or it could never be removed.
+// By key first, then exactly as given: a stored row that breaks the naming
+// rules (an import, a name reserved since) has to stay reachable to be removed.
 function stored(userId: number, rawName: string): Alias | null {
   return getAlias(userId, aliasKey(rawName)) ?? getAlias(userId, rawName);
 }
@@ -31,7 +29,6 @@ class AliasesService extends EventEmitter {
     return listAliases(userId);
   }
 
-  /** Define an alias, or replace the one of that name: `/alias name body`. */
   set(userId: number, rawName: unknown, rawBody: unknown): Result & { created?: boolean } {
     const name = normalizeAliasName(typeof rawName === 'string' ? rawName : '');
     if (!name.ok) return bad(name.error);
@@ -43,7 +40,6 @@ class AliasesService extends EventEmitter {
     return { ok: true, alias: { name: name.name, body: body.body }, created };
   }
 
-  /** Edit one in place: a new name, a new body, or both. */
   update(userId: number, rawName: string, fields: { name?: unknown; body?: unknown }): Result {
     const existing = stored(userId, rawName);
     if (!existing) return bad('no such alias', 404);

@@ -1,10 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// This device's OS-level color-scheme preference as a live ref. Module-level
-// singleton (one matchMedia listener for the app), read by the theme resolver
-// when look.theme.mode is 'system'. Defaults to dark where matchMedia is
-// unavailable (jsdom tests) — dark is the product default.
+// The OS color-scheme preference as a live ref. Dark, the product default,
+// where matchMedia is unavailable (jsdom).
 
 import { ref } from 'vue';
 

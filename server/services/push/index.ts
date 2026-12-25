@@ -19,9 +19,8 @@ export function senderFor(transport: PushTransport): PushSender {
   return SENDERS[transport];
 }
 
-// Transports whose credentials are missing are logged once, not once per push:
-// a self-hosted server holds no APNs key and that is normal operation, so the
-// line is a one-time explanation rather than a recurring error.
+// A self-hosted server normally holds no APNs key, so a missing credential is
+// logged once per transport rather than per push.
 const warned = new Set<PushTransport>();
 
 export function warnUnconfiguredOnce(sender: PushSender): void {

@@ -4,14 +4,8 @@
 -->
 
 <!--
-  Your own IRCv3 metadata on one network (#1189): what Lurker saves and sets
-  again after every connect. The slash commands (/displayname, /avatar,
-  /metadata) write the same rows; this is the view of them. Upload sends an
-  image through the user's uploader, cropped square, and fills the avatar
-  field with its link. Save saves what
-  changed, and what's shown from the server but not saved yet, and sets what
-  the server lacks. Clear unsets every saved key. It opens only on a connected
-  network that carries metadata; one that drops while it's open greys it.
+  The user's own IRCv3 metadata on one network (#1189), saved and set again
+  after every connect. /displayname, /avatar and /metadata write the same rows.
 -->
 
 <template>
@@ -131,8 +125,7 @@
                 spellcheck="false"
               />
             </div>
-            <!-- Nobody paints the colour as sent (#1452): each client keeps its
-                 hue and fits the rest to its own theme, this one included. -->
+            <!-- Clients keep the hue and fit the rest to their own theme (#1452). -->
             <small v-if="shownAs">
               Shows as <span class="swatch chip" :style="{ background: shownAs }"></span> in this
               theme.
@@ -161,7 +154,7 @@
                 autocapitalize="off"
                 spellcheck="false"
               />
-              <!-- Asked for, never assumed: a zone says roughly where you are. -->
+              <!-- Never filled in unasked: a zone reveals rough location. -->
               <button
                 type="button"
                 class="btn-secondary"
@@ -252,7 +245,6 @@ import {
 
 const props = defineProps<{ networkId: number }>();
 
-// The keys Lurker shows; the template names each.
 type Field = 'display-name' | 'avatar' | 'pronouns' | 'homepage' | 'status' | 'color' | 'timezone';
 const FIELDS = METADATA_SUB_KEYS as Field[];
 
@@ -262,20 +254,16 @@ const auth = useAuthStore();
 const config = useConfigStore();
 const editor = useProfileEditor();
 
-// Avatars other people set reach this client through the previews decoder
-// (avatarProxy.ts), so without one every avatar here is a generated tile, the
-// user's own included. Said only once /api/config has answered: the flag
-// defaults to off, and a failed fetch isn't the server saying so.
+// Avatars load through the previews decoder. Gated on config.checked: the
+// flag defaults to off, and a failed fetch is not the server saying so.
 const avatarsUnavailable = computed(() => config.checked && !config.linkPreviews);
 
 const form = reactive<Record<Field, string>>(blank());
 const initial = ref<Record<Field, string>>(blank());
 // Keys with a saved row (a value or an unset); the rest show the server's.
 const savedKeys = ref(new Set<string>());
-// The saved avatar, and how other people's clients fetch it (the media proxy).
 const savedAvatar = ref('');
 const avatarPreview = ref<string | null>(null);
-// The last upload: its link, and its thumb, which is of the crop.
 const uploaded = ref<{ url: string; thumb: string } | null>(null);
 const uploading = ref(false);
 const fileInput = ref<HTMLInputElement | null>(null);
@@ -290,8 +278,7 @@ const netState = computed(() => networks.states[props.networkId]);
 const refusal = computed(() => ownMetadataRefusal(netState.value));
 const otherNetworks = computed(() => networks.networks.filter((n) => n.id !== props.networkId));
 const displayNameSegments = computed(() => formattingSegments(form['display-name']));
-// What the field's link shows as, where Lurker knows: an upload's thumb, or
-// the saved avatar. A typed link isn't fetched just to preview it.
+// A typed link is not fetched to preview it.
 const preview = computed(() => {
   const url = form.avatar.trim();
   if (uploaded.value && url === uploaded.value.url) return uploaded.value.thumb;
@@ -299,32 +286,28 @@ const preview = computed(() => {
 });
 const locked = computed(() => !!refusal.value || loading.value);
 
-// The colour (#1452): a free pick, published as #rrggbb. `shownAs` is what
-// this theme makes of it, which is all anyone ever sees of it.
+// Published as #rrggbb (#1452); `shownAs` is the colour fitted to this theme.
 const nicks = useNickColors();
 const settings = useSettingsStore();
 const pickerOpen = ref(false);
 const swatchEl = ref<HTMLElement | null>(null);
 const pickedColor = computed(() => normalizeMetadataColor(form.color));
 const shownAs = computed(() => nicks.adapted(pickedColor.value));
-// The picker can hand back anything CSS takes (a theme reference); the wire takes hex.
+// The picker can return any CSS colour (a theme reference); the wire takes hex.
 function onColorPicked(value: string): void {
   const rgb = resolveCssColor(value, document.body);
   form.color = rgb ? toHex(rgb) : value;
 }
 
-// The time zone (#1450).
 const now = useNow();
 const zonesId = useId();
 const zones = knownTimeZones();
-// Without the zone already in the field: Chrome would keep offering it, alone,
-// under the field it was just picked into.
+// Chrome keeps offering the zone already in the field, so it is left out.
 const zoneOptions = computed(() => zonesBut(zones, form[TZ]));
 const deviceZone = deviceTimeZone();
 const zoneTime = computed(() => timeInTypedZone(now.value, form[TZ], userHour12() ?? null));
-// A value the server would drop is not sent: Save waits for a real one. Only
-// a field that was touched counts: a colour saved by an older version as any
-// text (`/metadata set color red`) must not hold every other field's Save.
+// Only a touched field counts: a colour saved as free text by an older
+// version (`/metadata set color red`) must not block Save for the others.
 const touched = (f: Field) => form[f].trim() !== initial.value[f];
 const invalid = computed(
   () =>
@@ -350,8 +333,8 @@ function max(field: Field): number {
   return METADATA_VALUE_MAX_CHARS[field] ?? METADATA_EXTRA_VALUE_MAX_CHARS;
 }
 
-// A saved key wins, a saved unset included; one never saved shows what the
-// server has now (set from another client), so saving keeps it.
+// A saved key wins, a saved unset included; one never saved shows the
+// server's live value.
 function shown(data: OwnMetadata): Record<Field, string> {
   const next = blank();
   for (const f of FIELDS) {
@@ -405,14 +388,12 @@ async function onPicked(e: Event): Promise<void> {
 
 async function save(): Promise<void> {
   if (!dirty.value || refusal.value) return;
-  // What changed, and what's shown from the server but not saved yet (kept by
-  // saving). A saved field left alone isn't sent: another client may have
-  // changed it since this opened.
+  // Sends what changed, plus live server values never saved. An untouched
+  // saved field is not sent: another client may have changed it since.
   const values: Record<string, string | null> = {};
   for (const f of FIELDS) {
     const typed = form[f].trim();
-    // A colour that was changed goes out in the one spelling every client
-    // reads. One left alone is compared, and kept, as it was saved.
+    // A changed colour is normalized; an untouched one is kept as saved.
     const value =
       (f === 'color' && typed !== initial.value[f] && normalizeMetadataColor(typed)) || typed;
     if (value !== initial.value[f] || (value && !savedKeys.value.has(f))) values[f] = value || null;
@@ -429,8 +410,7 @@ async function save(): Promise<void> {
   }
 }
 
-// Every saved key unset, here and on the server, the ones this form doesn't
-// show (set by /metadata or a bouncer client) included.
+// Unsets every saved key, including ones this form does not show.
 async function clearAll(): Promise<void> {
   saving.value = true;
   error.value = '';
@@ -492,9 +472,7 @@ label {
   width: 100%;
   box-sizing: border-box;
 }
-/* The time zone field's suggestion list is the browser's own (a datalist),
-   and Chrome draws a drop-down arrow inside the field for it. Typing already
-   opens the list, so the arrow goes. */
+/* Chrome draws a drop-down arrow inside a datalist field. */
 input[list]::-webkit-calendar-picker-indicator {
   display: none !important;
 }
@@ -545,8 +523,6 @@ label small {
 .avatar-row button {
   flex: none;
 }
-/* The field and its button, one height: the button's padding makes it the
-   taller of the two when each keeps its own. */
 .zone-row {
   align-items: stretch;
 }

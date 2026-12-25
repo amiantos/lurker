@@ -4,9 +4,8 @@
 -->
 
 <template>
-  <!-- First run (#300). Mounted above the shell rather than inside either one so
-       the flow survives the Desktop<->Mobile swap, and so it doesn't need
-       duplicating in both. useChatBootstrap decides when it opens. -->
+  <!-- First run (#300). Mounted above the shells so the flow survives the
+       Desktop<->Mobile swap. -->
   <OnboardingFlow v-if="onboarding.isOpen" />
   <MobileChat v-if="isMobile" />
   <DesktopChat v-else />
@@ -22,10 +21,9 @@ import MobileChat from './MobileChat.vue';
 import OnboardingFlow from '../components/OnboardingFlow.vue';
 
 const { isMobile } = useViewport();
-// Bound here, not in either shell: the URL <-> active-buffer binding has to
-// survive the Desktop<->Mobile swap below, exactly like OnboardingFlow above.
+// Bound here so the URL <-> active-buffer binding survives the Desktop<->Mobile
+// swap.
 useBufferRoute();
-// reactive() so the composable's refs unwrap in the template, matching how the
-// shells consume useNetworkEditor.
+// reactive() so the composable's refs unwrap in the template.
 const onboarding = reactive(useOnboarding());
 </script>

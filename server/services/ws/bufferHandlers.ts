@@ -1,8 +1,6 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Client frames that open, close and set the view state of buffers.
-
 import type { User } from '../../db/users.js';
 import { asPageUnit } from '../../../shared/eventFilter.js';
 import { isChannelTarget } from '../../../shared/channels.js';
@@ -37,8 +35,7 @@ import { rejectField } from './replies.js';
 
 export function onJoin(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
   const userId = user.id;
-  // The channel reaches the case-folder and the key reaches encryptSecret;
-  // neither takes a non-string, and this path has no verb to type it.
+  // The channel reaches the case-folder, which takes only a string.
   if (typeof msg.channel !== 'string') {
     rejectField(ws, msg, 'channel');
     return;
@@ -53,12 +50,8 @@ export function onJoin(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
 
 export function onOpenBuffer(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
   const userId = user.id;
-  // A clicked channel name — handleOpenBuffer resolves reopen-vs-join.
-  // A WRITE: it reopens a closed row, mints a DM row, or JOINs, and now
-  // announces that to the user's other devices. Filling in a shell is
-  // `{type:'history', mode:'latest'}`, which reads and changes nothing.
-  // The id form addresses an EXISTING row only — a buffer being minted
-  // has no id yet, so the name form stays the mint/JOIN path.
+  // A write: reopens a closed row, mints a DM row, or JOINs. The id form
+  // addresses an existing row only; the name form is the mint/JOIN path.
   const addr = verbBuffer(userId, msg);
   if (addr === null) return;
   handleOpenBuffer(
@@ -90,7 +83,7 @@ export function onCloseBuffer(ws: LurkerWebSocket, user: User, msg: WsPayload): 
   if (addr === null) return;
   const networkId = addr ? Number(addr.networkId) : Number(msg.networkId);
   const target = addr ? addr.target : typeof msg.target === 'string' ? msg.target : '';
-  // Server pseudo-buffer can't be closed (it's the per-network log).
+  // The server pseudo-buffer is the per-network log and cannot be closed.
   if (!networkId || !target || target.startsWith(':server:')) return;
   closeBuffer(userId, networkId, target, {
     reason: typeof msg.reason === 'string' ? msg.reason : undefined,
@@ -106,8 +99,8 @@ export function onMarkRead(ws: LurkerWebSocket, user: User, msg: WsPayload): voi
   const target = addr ? addr.target : (msg.target as string);
   const requested = Number(msg.messageId);
   if (!target || !Number.isFinite(requested) || requested <= 0) return;
-  // The app-scoped system buffer (#355) has no network — its read pointer
-  // keys on a NULL network_id. Everything else needs a real network id.
+  // The system buffer (#355) has no network; its read pointer keys on a
+  // NULL network_id.
   const networkId = addr ? addr.networkId : target === SYSTEM_TARGET ? null : Number(msg.networkId);
   if (networkId !== null && !networkId) return;
   const lastReadId = ircManager.markRead(userId, networkId, target, requested);
@@ -116,16 +109,14 @@ export function onMarkRead(ws: LurkerWebSocket, user: User, msg: WsPayload): voi
 
 export function onClearBuffer(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
   const userId = user.id;
-  // /clear: anchor the marker at the current tail. Server-computed so
-  // a message persisted between client send and server receive gets
-  // hidden too — the user's intent is "everything visible right now."
+  // The boundary is computed here so a message persisted between client
+  // send and server receive is hidden too.
   const addr = verbBuffer(userId, msg);
   if (addr === null) return;
   const networkId = addr ? Number(addr.networkId) : Number(msg.networkId);
   const target = addr ? addr.target : typeof msg.target === 'string' ? msg.target : '';
   if (!networkId || !target) return;
   const boundary = maxIdForBuffer(networkId, target);
-  // Empty buffer: nothing to clear; don't write a no-op row.
   if (boundary <= 0) return;
   const next = setClearedState(userId, networkId, target, boundary, new Date().toISOString());
   fanOut(userId, {
@@ -140,9 +131,6 @@ export function onClearBuffer(ws: LurkerWebSocket, user: User, msg: WsPayload): 
 
 export function onUnclearBuffer(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
   const userId = user.id;
-  // Drop the clear marker so previously-hidden messages reappear.
-  // Fired by the "Show earlier messages" affordance on the divider
-  // and by `/clear off`.
   const addr = verbBuffer(userId, msg);
   if (addr === null) return;
   const networkId = addr ? Number(addr.networkId) : Number(msg.networkId);
@@ -161,17 +149,9 @@ export function onUnclearBuffer(ws: LurkerWebSocket, user: User, msg: WsPayload)
 
 export function onMarkAllRead(ws: LurkerWebSocket, user: User): void {
   const userId = user.id;
-  // Clamp every buffer's read pointer to its tail across all of this
-  // user's networks. Skip buffers already at-or-past the tail so we
-  // don't broadcast a no-op read-state to every tab.
-  //
-  // maxIdByBuffer returns every target with history, including closed
-  // buffers. "Mark all read" means *all*, so we still clamp the read
-  // pointer for a closed buffer (otherwise reopening it later resurfaces
-  // the stale unread the user just cleared) — but we must NOT broadcast a
-  // read-state for one that's closed-and-not-joined: the client would
-  // re-materialize it and pop it back into the sidebar (#319). So clamp
-  // first, then skip only the broadcast.
+  // A closed buffer's read pointer is still clamped, or reopening it
+  // resurfaces the stale unread. If it is also not joined, its read-state
+  // is not broadcast: the client would re-materialize it in the sidebar (#319).
   const closed = closedBufferKeySet(userId);
   for (const conn of ircManager.listConnections(userId)) {
     const networkId = conn.network.id;
@@ -194,15 +174,13 @@ export function onPinBuffer(ws: LurkerWebSocket, user: User, msg: WsPayload): vo
   if (addr === null) return;
   const networkId = addr ? Number(addr.networkId) : Number(msg.networkId);
   const target = addr ? addr.target : typeof msg.target === 'string' ? msg.target : '';
-  // Server pseudo-buffer is the network header row, not a pinnable item.
+  // The server pseudo-buffer is the network header row, not pinnable.
   if (!networkId || !target || target.startsWith(':server:')) return;
   pinBuffer(userId, networkId, target);
   fanOut(userId, pinsChangedFrame(userId, networkId));
-  // Pin implies unfavorite — the mirror of favorite⇒unpin (one placement
-  // per buffer). Without it, pinning a favorited buffer would recreate
-  // the invisible-pin state the favorite side just closed off.
+  // One placement per buffer: a pin on a favorited buffer would be invisible.
   dropFavorite(userId, networkId, target);
-  // Nor does a pin show in a category: it leaves that too (#1531).
+  // A pin does not show in a category either (#1531).
   dropCategory(userId, networkId, target);
 }
 
@@ -221,10 +199,8 @@ export function onReorderPins(ws: LurkerWebSocket, user: User, msg: WsPayload): 
   const userId = user.id;
   const networkId = Number(msg.networkId);
   if (!networkId || (!Array.isArray(msg.targets) && !Array.isArray(msg.bufferIds))) return;
-  // `bufferIds` is the id-form alternative to `targets`. An id that
-  // doesn't resolve to this user's buffer means the client's set is
-  // stale — same as the name-form mismatch, so fall through to the
-  // authoritative echo rather than dropping silently.
+  // An id that does not resolve to this user's buffer means a stale
+  // client set: fall through to the authoritative echo.
   let targets: string[] | null = null;
   if (Array.isArray(msg.bufferIds)) {
     targets = [];
@@ -241,10 +217,8 @@ export function onReorderPins(ws: LurkerWebSocket, user: User, msg: WsPayload): 
   }
   const next = targets === null ? null : reorderPins(userId, networkId, targets);
   if (next === null) {
-    // Set mismatch (concurrent pin/unpin from another tab landed before
-    // this reorder). Echo the authoritative current order so the
-    // originating client snaps back to truth instead of staying out of
-    // sync.
+    // Set mismatch from a concurrent pin/unpin: echo the current order so
+    // the sender snaps back.
     fanOut(userId, pinsChangedFrame(userId, networkId));
     return;
   }
@@ -257,9 +231,6 @@ export function onSetNicklistCollapsed(ws: LurkerWebSocket, user: User, msg: WsP
   if (addr === null) return;
   const networkId = addr ? Number(addr.networkId) : Number(msg.networkId);
   const target = addr ? addr.target : typeof msg.target === 'string' ? msg.target : '';
-  // Only channels have a nicklist; server/DM buffers are never tracked.
-  // (The guard runs on the RESOLVED target, so the id form is policed
-  // identically to the name form.)
   if (!networkId || !isChannelTarget(target)) return;
   const collapsed = !!msg.collapsed;
   setNicklistCollapsed(userId, networkId, target, collapsed);
@@ -278,9 +249,8 @@ export function onSetChannelNotifyAlways(ws: LurkerWebSocket, user: User, msg: W
   if (addr === null) return;
   const networkId = addr ? Number(addr.networkId) : Number(msg.networkId);
   const target = addr ? addr.target : typeof msg.target === 'string' ? msg.target : '';
-  // Always-notify is a channel-level concept. DMs are blanket-controlled
-  // by notifications.dm.enabled; server pseudo-buffers can't carry it.
-  // kindForTarget, not a '#' probe: '&'/'+'/'!' channels carry it too.
+  // DMs are covered by notifications.dm.enabled. kindForTarget, not a '#'
+  // probe: '&', '+' and '!' channels carry it too.
   if (!networkId || kindForTarget(target) !== 'channel') return;
   setChannelNotifyAlways(userId, networkId, target, !!msg.notifyAlways);
   fanOut(userId, {
@@ -294,11 +264,9 @@ export function onSetChannelNotifyAlways(ws: LurkerWebSocket, user: User, msg: W
 
 export function onSetBufferRetention(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
   const userId = user.id;
-  // Per-buffer override of data.retention.lines: a number sets it
-  // (0 = explicitly unlimited here, still ceiling-clamped at
-  // enforcement), null/absent clears it back to "inherit". Channels
-  // and DMs both hold prunable history; server pseudo-buffers store
-  // their lines elsewhere (system_messages) and can't carry it.
+  // maxLines overrides data.retention.lines: 0 = unlimited (still
+  // ceiling-clamped at enforcement), null/absent = inherit. Server
+  // pseudo-buffers keep their lines in system_messages and cannot carry it.
   const addr = verbBuffer(userId, msg);
   if (addr === null) return;
   const networkId = addr ? Number(addr.networkId) : Number(msg.networkId);
@@ -308,16 +276,14 @@ export function onSetBufferRetention(ws: LurkerWebSocket, user: User, msg: WsPay
   if (!buf || (buf.kind !== 'channel' && buf.kind !== 'dm')) return;
   let maxLines: number | null = null;
   if (msg.maxLines !== null && msg.maxLines !== undefined) {
-    // The registry knob's own validator — min/max/minNonzero in ONE
-    // place, so this verb can never drift from what PATCH /api/settings
-    // accepts. An invalid value is refused silently, like every other
-    // malformed verb.
+    // The registry validator, so this verb accepts exactly what PATCH
+    // /api/settings does.
     const v = validate('data.retention.lines', msg.maxLines);
     if (!v.ok || typeof v.value !== 'number') return;
     maxLines = v.value;
   }
   setBufferRetentionById(userId, buf.id, maxLines);
-  // A lowered cap should act on the next tick, not the next insert.
+  // A lowered cap acts on the next tick, not the next insert.
   markBufferDirty(buf.id);
   fanOut(userId, {
     kind: 'buffer-retention-changed',
@@ -332,8 +298,7 @@ export function onSetBookmark(ws: LurkerWebSocket, user: User, msg: WsPayload): 
   const userId = user.id;
   const messageId = Number(msg.messageId);
   if (!Number.isFinite(messageId) || messageId <= 0) return;
-  // addBookmark enforces ownership at the SQL layer; an attempt to
-  // bookmark a message from someone else's network is a silent no-op.
+  // addBookmark enforces ownership in SQL; a foreign message is a no-op.
   const saved = addBookmark(userId, messageId);
   if (saved) {
     fanOut(userId, { kind: 'bookmark-updated', messageId, saved: true });

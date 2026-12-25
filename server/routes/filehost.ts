@@ -1,26 +1,12 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// soju.im/FILEHOST: where an IRC client attached to the bouncer uploads a file
-// (soju's doc/ext/filehost.md). The bouncer advertises this URL in ISUPPORT; the
-// client POSTs the raw file with the credentials of its IRC connection and puts
-// the URL we answer with into its composer. goguma, gamja and halloy use it.
-//
-// It runs the same pipeline as POST /api/uploads (services/uploads/uploadService.ts):
-// the user's default uploader, the same cap, the same accepted types, images
-// re-encoded and media scrubbed, and a row in the uploads list.
-//
-// What differs is at the edges:
-//   - Auth comes only from the Authorization header, never a cookie: HTTP Basic
-//     with a bouncer login (the password or a read-write API token, or an OAuth
-//     token as the password), or Bearer with an OAuth token.
-//   - The body is the file itself, not multipart, streamed to a temp file.
-//   - Success is 201 with a Location, which goguma and halloy require exactly,
-//     and errors are text/plain, which is what goguma will show.
-//   - CORS is open to any origin: with no cookie accepted, a page can only upload
-//     with credentials it sets itself. gamja needs Location exposed, and sends
-//     credentialed requests, so Allow-Credentials stays. That's why a failed
-//     login never asks a browser for a password (see handleUpload).
+// soju.im/FILEHOST: the upload URL the bouncer advertises in ISUPPORT for
+// attached IRC clients. Runs the same pipeline as POST /api/uploads.
+// Auth is the Authorization header only, never a cookie, so CORS is open to any
+// origin. goguma and halloy require 201 with a Location; gamja needs Location
+// exposed and sends credentialed requests, so Allow-Credentials stays.
+// Errors are text/plain, which is what goguma shows.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -53,17 +39,14 @@ function sendText(res: Response, status: number, text: string): void {
   res.status(status).type('text/plain').send(text);
 }
 
-// How much of a refused body is read and thrown away before the connection is
-// closed anyway.
+// How much of a refused body is drained before the connection is closed.
 const LINGER_BYTES = 4 * 1024 * 1024;
 const LINGER_MS = 10_000;
 
-// An answer sent before the body is read. The connection stays open while the
-// rest arrives and is thrown away, so the client finishes writing and reads the
-// answer: closing at once made its next write fail, and a client that fails to
-// write can report a reset instead of the 413. Node would read an unread body
-// to the end on its own; past LINGER_BYTES or LINGER_MS this closes it, so a
-// file far over the cap isn't taken in full just to say no.
+// Answers before the body is read, then drains it so the client finishes
+// writing and reads the answer: a client whose write fails can report a reset
+// instead of the 413. Node would read an unread body to the end on its own;
+// past LINGER_BYTES or LINGER_MS this closes it instead.
 function refuse(req: Request, res: Response, status: number, text: string): void {
   sendText(res, status, text);
   if (req.complete) return;
@@ -99,10 +82,9 @@ router.options('/', (_req: Request, res: Response) => {
 });
 
 /**
- * The account an Authorization header signs in as, or null. Basic carries a
- * bouncer login: the username may keep the `/network` or `@client` a client
- * typed for IRC, as soju allows. Its password is the account password, a
- * read-write API token, or an OAuth token. Bearer carries an OAuth token.
+ * Basic carries a bouncer login: the username may keep the `/network` or
+ * `@client` suffix, as soju allows, and the password is the account password,
+ * a read-write API token, or an OAuth token. Bearer carries an OAuth token.
  */
 export function filehostUser(authorization: string | undefined): User | null {
   if (!authorization) return null;
@@ -125,10 +107,8 @@ export function filehostUser(authorization: string | undefined): User | null {
 }
 
 /**
- * The filename a Content-Disposition names, parsed leniently: clients get the
- * encoding wrong in ways a strict parser refuses. gamja leaves `'()` unescaped
- * in `filename*`, and goguma encodes spaces there as `+`. `filename*` wins over
- * `filename`, and any directory part is dropped.
+ * Parsed leniently: gamja leaves `'()` unescaped in `filename*`, and goguma
+ * encodes spaces there as `+`.
  */
 export function dispositionFilename(header: string | undefined): string {
   if (!header) return '';
@@ -155,9 +135,8 @@ export function dispositionFilename(header: string | undefined): string {
 class TooLargeError extends Error {}
 class InterruptedError extends Error {}
 
-// Stream the body to `dest`, failing once it passes `capBytes`. Not
-// stream.pipeline: that destroys the request on an error, which closes the
-// connection before the 413 can be read (see refuse).
+// Not stream.pipeline: it destroys the request on an error, closing the
+// connection before the 413 can be read.
 function receiveBody(req: Request, dest: string, capBytes: number): Promise<number> {
   return new Promise((resolve, reject) => {
     const out = fs.createWriteStream(dest, { mode: 0o600 });
@@ -187,8 +166,8 @@ function receiveBody(req: Request, dest: string, capBytes: number): Promise<numb
   });
 }
 
-// Not an async handler: Express 5 turns a rejection out of one into an unhandled
-// rejection rather than a response, so the body answers its own failures.
+// Not an async handler, so a failure is answered here and never reaches
+// Express as a rejection.
 router.post('/', (req: Request, res: Response) => {
   void receiveUpload(req, res);
 });
@@ -203,8 +182,8 @@ async function receiveUpload(req: Request, res: Response): Promise<void> {
 }
 
 async function handleUpload(req: Request, res: Response): Promise<void> {
-  // Failed logins count toward the same per-IP budget as the web sign-in. A
-  // request with no Authorization at all isn't one: it tried no password.
+  // Failed logins share the web sign-in's per-IP budget. A request with no
+  // Authorization is not a failed login.
   const key = clientIp(req);
   const retry = key === null ? null : loginFailureThrottle.retryAfter(key);
   if (retry !== null) {
@@ -216,10 +195,9 @@ async function handleUpload(req: Request, res: Response): Promise<void> {
   const user = filehostUser(req.headers.authorization);
   if (!user) {
     if (key !== null && req.headers.authorization) loginFailureThrottle.recordFailure(key);
-    // A Bearer challenge, though Basic works too: a browser answers a Basic one
-    // with a password prompt and then keeps the password for this origin. With
-    // CORS open to credentialed requests, any page could then upload as that
-    // user. No IRC client reads the challenge.
+    // Bearer challenge, though Basic works too: a browser answers a Basic one by
+    // prompting and keeping the password for this origin, and with credentialed
+    // CORS open any page could then upload as that user. No IRC client reads it.
     res.set('WWW-Authenticate', 'Bearer realm="Lurker"');
     refuse(req, res, 401, 'invalid or missing credentials');
     return;
@@ -237,7 +215,7 @@ async function handleUpload(req: Request, res: Response): Promise<void> {
     refuse(req, res, 413, `file exceeds ${formatCapMb(capBytes)} MB`);
     return;
   }
-  // The free-disk floor an upload session checks (#650); see routes/uploads.ts.
+  // Same free-disk floor as an upload session (#650).
   const expected = Number.isFinite(declared) && declared > 0 ? declared : capBytes;
   if (!hasFreeSpaceFor(UPLOAD_TMP_DIR, expected)) {
     refuse(req, res, 507, 'not enough free disk space on the server for this file');
@@ -254,7 +232,7 @@ async function handleUpload(req: Request, res: Response): Promise<void> {
         refuse(req, res, 413, `file exceeds ${formatCapMb(capBytes)} MB`);
         return;
       }
-      // The client went away mid-upload: there's no one to answer.
+      // The client went away: no one to answer.
       if (err instanceof InterruptedError) return;
       throw err;
     }

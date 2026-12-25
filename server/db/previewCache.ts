@@ -1,25 +1,14 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Bookkeeping for the preview BYTE cache — what is stored, how big it is, and
-// when it was last read. The bytes themselves live on disk or in a bucket; this
-// table holds only the index (see the schema note in db/index.ts for why blobs
-// here would be a mistake on a Litestream-replicated database).
-//
-// ⚠ Existence is answered from HERE, never by asking the backend. The whole
-// point of the cache is to remove a round trip, and a HEAD to S3 on every byte
-// request would just trade an origin fetch for a bucket fetch. The cost of that
-// choice is that the table can disagree with reality — a bucket emptied by a
-// lifecycle rule, a data directory wiped between deploys — so every read path
-// treats "row says yes, backend says no" as an ordinary miss and repairs the
-// row rather than failing the request. See `forget`.
+// Index of the preview byte cache; the bytes live on disk or in a bucket.
+// Existence is answered from this table, never the backend, so a row can outlive
+// its object: readers treat that as a miss and `forget` the row.
 
 import db from './index.js';
 import { NOW_ISO } from './linkPreviews.js';
 
-// ⚠ Hoisted, as every other db/ module does. `db.prepare()` re-parses the SQL on
-// each call, and these run on the byte path — once per cache hit and twice per
-// store. better-sqlite3 caches nothing for us.
+// Hoisted: `db.prepare()` re-parses the SQL on each call, and these run on the byte path.
 const SELECT_ENTRY = db.prepare<[string], Row>(
   `SELECT cache_key, backend, content_type, size, created_at FROM preview_cache WHERE cache_key = ?`,
 );
@@ -59,7 +48,7 @@ export interface CacheEntry {
   backend: string;
   contentType: string;
   size: number;
-  /** When it was stored. Read by the age bound in the cache's `lookup`. */
+  /** Read by the age bound in the cache's `lookup`. */
   createdAt: string;
 }
 
@@ -72,13 +61,8 @@ interface Row {
 }
 
 /**
- * Look an object up, and mark it read.
- *
- * ⚠ `last_access` is only written when it is meaningfully stale. A touch per hit
- * turns a read-only path into a write on the one shared connection, and the
- * eviction order does not care about minutes — it cares about which objects are
- * cold over days. An hour of granularity costs eviction nothing and removes the
- * write from the hot path almost entirely.
+ * Marks the object read, but only when `last_access` is over an hour stale: a
+ * touch per hit would be a write on the shared connection, and eviction ranks over days.
  */
 export function lookupCached(key: string): CacheEntry | null {
   const row = SELECT_ENTRY.get(key);
@@ -96,22 +80,9 @@ export function lookupCached(key: string): CacheEntry | null {
 }
 
 /**
- * Look an object up WITHOUT marking it read.
- *
- * ⚠⚠ A separate function rather than a flag on `lookupCached`, because the two
- * have opposite hot paths and getting it wrong is a write amplification bug. This
- * one is called at DESCRIPTOR-MINT time — once per image per resolve, and once
- * per image per row of a backlog snapshot when Part 2's `previewsForTexts` lands.
- * `lookupCached`'s `last_access` touch is a WAL write on the one shared
- * connection that also serves WebSocket fan-out and IRC sockets; firing it per
- * row of a 500-row resume snapshot is precisely the shape of the event-loop
- * starvation `SNAPSHOT_SLOW_MS` exists to catch.
- *
- * ⚠ Skipping the touch costs nothing in eviction accuracy, because minting is not
- * reading: the browser fetches the object from the CDN and the cell never learns
- * it happened. `last_access` is meaningful for `local`, which serves every byte
- * itself, and is inherently approximate for `s3`, whose retention is a bucket
- * lifecycle rule rather than an LRU.
+ * Lookup without the `last_access` touch, for descriptor minting: that runs per
+ * image per snapshot row, and a WAL write each would starve the shared connection.
+ * Minting is not reading, so eviction order loses nothing.
  */
 export function peekCached(key: string): CacheEntry | null {
   const row = SELECT_ENTRY.get(key);
@@ -125,29 +96,23 @@ export function peekCached(key: string): CacheEntry | null {
   };
 }
 
-/** Record a stored object. Upsert, because two readers can race the same miss. */
+/** Upsert, because two readers can race the same miss. */
 export function recordCached(entry: Omit<CacheEntry, 'createdAt'>): void {
   UPSERT_ENTRY.run(entry.key, entry.backend, entry.contentType, entry.size);
 }
 
-/** Drop the row for an object that is gone, or that we failed to store. */
 export function forget(key: string): void {
   DELETE_ENTRY.run(key);
 }
 
-/** Total bytes attributed to a backend. The number an eviction pass works against. */
 export function cachedBytes(backend: string): number {
   const row = SUM_BYTES.get(backend);
   return row?.total ?? 0;
 }
 
 /**
- * The coldest entries for a backend, oldest first.
- *
- * ⚠ Returns candidates rather than deleting them, because the row and the bytes
- * live in different places and the bytes are the half that can fail. The caller
- * unlinks first and calls `forget` only for what it actually removed — the other
- * order leaves a file nothing remembers, which is a leak no later pass can find.
+ * Least recently read first. Returns candidates instead of deleting: the caller removes the
+ * bytes first and calls `forget` only for what it removed, or a file is orphaned.
  */
 export function coldestCached(backend: string, limit: number): CacheEntry[] {
   return COLDEST.all(backend, limit).map((row) => ({
@@ -160,15 +125,8 @@ export function coldestCached(backend: string, limit: number): CacheEntry[] {
 }
 
 /**
- * Entries stored before `cutoffIso`, oldest first.
- *
- * ⚠ Candidates rather than a DELETE, for the same reason `coldestCached` is: the
- * row and the bytes live in different places and the caller has to remove the
- * bytes first. A blanket `DELETE ... WHERE created_at < ?` would be one statement
- * and would orphan every `local` file it forgot.
- *
- * ⚠ ISO strings compare correctly as TEXT — that is why `created_at` is stored
- * ISO-with-Z rather than SQLite's `datetime('now')`. See the schema note.
+ * Oldest first. Candidates instead of a DELETE, as in `coldestCached`.
+ * `created_at` is ISO-with-Z, which compares correctly as TEXT.
  */
 export function expiredCached(backend: string, cutoffIso: string, limit: number): CacheEntry[] {
   return EXPIRED.all(backend, cutoffIso, limit).map((row) => ({
@@ -180,15 +138,7 @@ export function expiredCached(backend: string, cutoffIso: string, limit: number)
   }));
 }
 
-/**
- * Rows belonging to a backend that is no longer the configured one.
- *
- * ⚠ An operator who switches `local` → `s3` leaves every old row behind, and
- * nothing else revisits them: `lookup` forgets a foreign row only if a request
- * happens to ask for that exact key, which for a mode nobody is using never
- * happens. Left alone the table keeps rows forever for bytes that are unreachable
- * by construction.
- */
+/** Rows left behind by a backend switch; nothing else revisits them. */
 export function foreignCached(backend: string, limit: number): CacheEntry[] {
   return FOREIGN.all(backend, limit).map((row) => ({
     key: row.cache_key,
@@ -199,7 +149,7 @@ export function foreignCached(backend: string, limit: number): CacheEntry[] {
   }));
 }
 
-/** Test seam, and the answer to "did anything actually get stored". */
+/** Test seam. */
 export function countCached(): number {
   const row = COUNT_ALL.get();
   return row?.n ?? 0;

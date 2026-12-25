@@ -44,10 +44,8 @@ export interface MemberContext {
   networkId: number;
   isSelf(member: MemberLike | string): boolean;
   onIgnore(member: MemberLike | string): void;
-  // Channel-operator wiring. When `channel` is a channel target and the
-  // current user holds an op-ish mode in it (`selfModes`), buildItems appends
-  // kick/ban/op/voice actions. Both optional so non-channel callers (or any
-  // future caller that doesn't supply them) simply get the base menu.
+  // With a channel target and a moderating rank in `selfModes`, buildItems
+  // appends the kick/ban/op/voice actions.
   channel?: string | null;
   selfModes?: string[];
 }
@@ -79,16 +77,14 @@ function modesOf(m: MemberLike | string): string[] {
   return typeof m === 'string' || !Array.isArray(m.modes) ? [] : m.modes;
 }
 
-// Host ban by default (*!*@host). Falls back to a nick mask only when the
-// host isn't known yet — channel members normally have it backfilled from the
-// WHO issued on join, the same source the Ignore modal relies on.
+// Host mask (*!*@host), or a nick mask when the host is not known yet. The
+// WHO issued on join normally backfills it.
 function maskFor(member: MemberLike | string): string {
   const host = typeof member === 'string' ? null : member.host;
   return host ? `*!*@${host}` : `${nickOf(member)}!*@*`;
 }
 
-// Optional kick reason. null = the operator cancelled (abort the action);
-// '' = no reason (send a bare KICK).
+// null = cancelled; '' = no reason, a bare KICK.
 function promptKickReason(): string | null {
   const r = window.prompt('Kick reason (optional):', '');
   return r === null ? null : r.trim();
@@ -98,14 +94,8 @@ function kickLine(channel: string, nick: string, reason: string): string {
   return reason ? `KICK ${channel} ${nick} :${reason}` : `KICK ${channel} ${nick}`;
 }
 
-// Shared menu items for a member of a channel. Exposed as a composable so
-// right-click, row-tap (mobile), and the hover three-dots (desktop) all
-// surface the same actions. The caller owns side-effect state that needs
-// component-local UI (like the ignore modal) and passes those callbacks in.
-//
-// `member` is the raw member object (or string) from buffer.members.
-// `context` shape:
-//   { networkId, isSelf(member), onIgnore(member) }
+// One member menu for right-click, row tap and the kebab. The caller owns UI
+// state such as the ignore modal and passes callbacks in the context.
 export function useMemberActions(): MemberActionsAPI {
   const buffers = useBuffersStore();
   const favorites = useFavoritesStore();
@@ -121,13 +111,8 @@ export function useMemberActions(): MemberActionsAPI {
     const nick = nickOf(member);
     const isSelf = ctx.isSelf(member);
     const hasNote = nickNotes.hasNote(ctx.networkId, nick);
-    // Self gets a trimmed menu: you can view your own profile and note yourself,
-    // but Reply, Send DM, Ignore, and the moderation actions are all meaningless
-    // or nonsensical aimed at yourself, so they're left off below.
     const items: ContextMenuItem[] = [];
-    // Reply addresses the speaker in the active composer — the same composer
-    // hand-off as the message action bar's Reply. Not in a DM: the line goes to
-    // them anyway, and the address would only be noise (#1015).
+    // Not in a DM, where the line goes to them anyway (#1015).
     if (!isSelf && !privateTarget(ctx.channel)) {
       items.push({
         label: `Reply to ${nick}`,
@@ -138,8 +123,8 @@ export function useMemberActions(): MemberActionsAPI {
     items.push({
       label: 'Copy Nickname',
       icon: CopyIcon,
-      // Best-effort: writeText rejects without clipboard permission or in an
-      // insecure context, and the API can be absent on older browsers.
+      // writeText rejects without clipboard permission or in an insecure
+      // context, and the API can be absent.
       onClick: () => {
         navigator.clipboard?.writeText(nick).catch(() => {});
       },
@@ -174,15 +159,12 @@ export function useMemberActions(): MemberActionsAPI {
           : {
               label: 'Add to Friends',
               icon: UserPlusIcon,
-              // Favoriting requires an OPEN buffer (a closed one is refused —
-              // the stale-tab orphan guard), and this member may have no DM
-              // yet. open-buffer mints/reopens the row without stealing focus,
-              // and the same socket delivers it before the favorite, so the
-              // favorite always lands. No client-side ordering to get wrong.
+              // The server refuses to favorite a closed buffer, and this
+              // member may have no DM yet. open-buffer goes first on the same
+              // socket and does not steal focus.
               onClick: () => {
-                // countBy matches the store's openBuffer seam — without it
-                // the server sizes the first backlog slice in 'event' units
-                // even for users paging by renderable lines.
+                // Without countBy the server sizes the first backlog slice in
+                // 'event' units even for users paging by renderable lines.
                 socketSend({
                   type: 'open-buffer',
                   networkId: ctx.networkId,
@@ -198,40 +180,31 @@ export function useMemberActions(): MemberActionsAPI {
         icon: BanIcon,
         onClick: () => ctx.onIgnore(member),
       });
-      // Chat and send over DCC start from the person (#1085, #1157): its own
-      // section, as the Notifications ladder is on a buffer.
       items.push(...dccActionItems(ctx.networkId, nick));
     }
 
-    // Channel-operator actions, gated on the current user's own modes in this
-    // channel. Each sends a raw IRC line and lets the server's MODE/KICK echo
-    // update state — the same path the /kick and /mode slash commands use, so
-    // no optimistic mutation here. Never offered against yourself.
-    // ⚠ `typeof` first, not a cast. `isChannelTarget` deliberately returns a plain boolean rather
-    // than a `target is string` predicate (see shared/channels.ts), so it cannot narrow
-    // `string | null | undefined` on its own — and casting to satisfy that would let a non-string
-    // through unchecked. This is the guard the pre-#724 code already had; keep it.
+    // Operator actions send a raw line and let the server's MODE/KICK echo
+    // update state; nothing is mutated optimistically.
+    // `isChannelTarget` returns a plain boolean, not a type predicate, so the
+    // `typeof` check is what narrows. A cast would let a non-string through.
     const channel =
       typeof ctx.channel === 'string' && isChannelTarget(ctx.channel) ? ctx.channel : null;
     const selfModes = Array.isArray(ctx.selfModes) ? ctx.selfModes : [];
-    // Ranked by the network's own PREFIX, so an owner, an admin, or a rank
-    // with a letter we've never heard of all pass on standing, not spelling.
+    // Ranked by the network's own PREFIX, so an unknown rank letter above
+    // halfop still passes.
     const prefix = useNetworksStore().prefixFor(ctx.networkId);
-    // Halfop and up moderate (kick/ban/voice); on a network without halfops
-    // that rounds up to op.
+    // Halfop and up moderate; without halfops that rounds up to op.
     if (!isSelf && channel && hasRankAtLeast(selfModes, prefix, 'h')) {
       const networkId = ctx.networkId;
       const targetModes = modesOf(member);
       const ch = channel;
-      // The menu is opened in the channel it acts on, so a refusal that names
-      // nothing is said there (#816).
+      // issuingTarget routes a refusal that names no channel to this one (#816).
       const send = (l: string) =>
         socketSend({ type: 'raw', networkId, issuingTarget: ch, line: l });
 
       items.push({ divider: true });
 
-      // Plain halfops usually can't op, so op management starts at op — keeps
-      // the action off the menu rather than letting the server bounce it.
+      // Op management starts at op: the server usually bounces a halfop's +o.
       const hasMode = (letter: string) => prefix.some((p) => p.mode === letter);
       if (hasMode('o') && hasRankAtLeast(selfModes, prefix, 'o')) {
         const opped = targetModes.includes('o');
@@ -283,9 +256,8 @@ export function useMemberActions(): MemberActionsAPI {
     return items;
   }
 
-  // Cursor-positioned menu (left-click a name, or right-click). Pass triggerEl
-  // for a left-click so re-clicking the same element toggles the menu closed,
-  // matching the kebab buttons; omit it for right-click, which repositions.
+  // triggerEl makes a second click on the same element toggle the menu
+  // closed. Omit it for right-click, which repositions.
   function openMenuFor(
     member: MemberLike | string | null | undefined,
     ctx: MemberContext | null | undefined,
@@ -298,9 +270,8 @@ export function useMemberActions(): MemberActionsAPI {
     menu.open(items, x, y, triggerEl);
   }
 
-  // Hand buttonEl to useContextMenu so re-clicking the same trigger toggles
-  // the menu closed instead of letting the click-outside listener close and
-  // the trigger's own handler reopen on the same gesture.
+  // Passing buttonEl stops a re-click from closing through the click-outside
+  // listener and reopening from the button's handler in one gesture.
   function openMenuFromButton(
     member: MemberLike | string | null | undefined,
     ctx: MemberContext | null | undefined,

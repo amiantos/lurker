@@ -1,12 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Query layer for avatar_sets + avatar_set_tiles — uploaded avatar tile sets
-// (#607). Validation, zip ingestion and fan-out live in
-// services/avatarSetsService.ts; this file is SQL only, per-user scoped
-// throughout. Tiles are blobs here rather than files on disk because a hosted
-// cell has no app-owned file store that survives, and the export/import path
-// already carries blobs.
+// Uploaded avatar tile sets (#607). Tiles are blobs rather than files on disk
+// because a hosted cell has no app-owned file store that survives.
 
 import type { AvatarSetSummary } from '../../shared/avatarSets.js';
 import db from './index.js';
@@ -60,7 +56,6 @@ export function countAvatarSetsForUser(userId: number): number {
   return row.n;
 }
 
-/** The set row and every tile, in one transaction. `tiles[i]` is tile i. */
 export function createAvatarSet(userId: number, name: string, tiles: Buffer[]): AvatarSetSummary {
   const bytes = tiles.reduce((n, t) => n + t.length, 0);
   const insertSet = db.prepare(
@@ -83,7 +78,7 @@ export function deleteAvatarSet(userId: number, id: number): boolean {
   return info.changes > 0;
 }
 
-/** One tile's bytes, or null when the set isn't the user's or has no such tile. */
+/** Null when the set is not the user's or has no such tile. */
 export function getAvatarTile(userId: number, setId: number, idx: number): Buffer | null {
   const row = db
     .prepare(
@@ -95,7 +90,6 @@ export function getAvatarTile(userId: number, setId: number, idx: number): Buffe
   return row ? row.data : null;
 }
 
-/** Every tile of a set in order (the exporter's walk). */
 export function listAvatarTiles(setId: number): Array<{ idx: number; data: Buffer }> {
   return db
     .prepare('SELECT idx, data FROM avatar_set_tiles WHERE set_id = ? ORDER BY idx')

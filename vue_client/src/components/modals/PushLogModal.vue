@@ -2,17 +2,13 @@
   Copyright (c) 2026 Brad Root
   SPDX-License-Identifier: MPL-2.0
 
-  The push trail (#1272): which of your clients are connected, and what became
-  of every notification this server tried to send you in the last week. It is
-  what you read when a notification did not arrive, so it opens from Settings →
-  Notifications on request rather than sitting in the pane between the device
-  list and the switches, a week of rows deep.
+  The push trail (#1272): connected clients, and the outcome of each
+  notification the server tried to send in the last week.
 -->
 
 <template>
-  <!-- To body, as NewInviteModal does: the settings layout gives a fixed-position
-       card a containing block, so rendered in place it would cover only the
-       pane's column, not the page. -->
+  <!-- The settings layout gives a fixed-position card a containing block, so
+       rendered in place it would cover only the pane's column. -->
   <Teleport to="body">
     <AppModal word="push" title="push log" size="lg" fill-height @close="$emit('close')">
       <div class="push-trail">
@@ -72,12 +68,10 @@ defineEmits<{ close: [] }>();
 const store = usePushSubscriptionsStore();
 const error = ref('');
 const olderBusy = ref(false);
-// The open's own refresh of the first page is out. "show older" waits for it:
-// both go through the store's one sequence counter, so paging in that window
-// would throw away the fresh page and leave the newest pushes out of the log.
+// "show older" waits for the first-page refresh: both share the store's
+// sequence counter, so paging meanwhile would discard the fresh page.
 const refreshing = ref(true);
-// "No client is connected" is a finding, so it is only said once the list has
-// actually arrived. This is the pane where an empty list reads as the answer.
+// An empty list reads as a finding here, so it is shown only once loaded.
 const clientsState = ref<'loading' | 'loaded' | 'failed'>('loading');
 
 function clientMeta(c: { visible: boolean; connectedAt?: string | null }): MetaPart[] {
@@ -87,7 +81,6 @@ function clientMeta(c: { visible: boolean; connectedAt?: string | null }): MetaP
   ];
 }
 
-// Fetched on open, so the trail is as of now and not as of when Settings loaded.
 onMounted(() => {
   store
     .fetchLog()
@@ -116,8 +109,7 @@ async function onOlder() {
 </script>
 
 <style scoped>
-/* The body is what scrolls; it breaks out to the card's edges so the scrollbar
-   sits against the border. */
+/* Breaks out to the card's edges so the scrollbar sits against the border. */
 .push-trail {
   flex: 1;
   min-height: 0;

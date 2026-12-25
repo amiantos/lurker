@@ -16,7 +16,5 @@ app.use(createPinia());
 app.use(router);
 app.mount('#app');
 
-// Fetch the emoji table up front (during the initial connect/buffer-load pause)
-// so render-time `:shortcode:` parsing has it ready. Render falls back to the
-// literal text until it lands, then repaints — see useEmoji.ts.
+// Shortcodes render as literal text until the emoji table lands.
 preloadEmoji();

@@ -15,16 +15,8 @@ export interface SelfLabelState {
   awayLabel: ComputedRef<string>;
 }
 
-// Self-identity label used in the input prompt:
-//   [channel-prefix][nick](userModes)   e.g.  @bradleyroot(i)
-// The nick part (promptLabelNoModes) and the user-mode parens (promptModes) are
-// exposed separately so the prompt can accent-colour the nick while muting the
-// modes — mirroring the status bar, which colours the channel name but not its
-// mode suffix (issue #415). Plus a separate away label like "(brb)" when /away
-// is set.
-//
-// The channel-prefix is the user's own op/voice marker derived from the
-// active channel's member list. For DMs / server buffers it's empty.
+// Input prompt identity: [channel-prefix][nick](userModes), e.g. @bradleyroot(i).
+// Nick and modes are separate so the prompt can mute the modes (#415).
 export function useSelfLabel(): SelfLabelState {
   const networks = useNetworksStore();
   const buffers = useBuffersStore();
@@ -41,9 +33,6 @@ export function useSelfLabel(): SelfLabelState {
     return prefixOf(me?.modes ?? [], networks.prefixFor(buf.networkId));
   });
 
-  // Identity without the trailing user-mode parens. Feeds the mobile input
-  // placeholder, which mirrors the compact status bar's choice to drop modes
-  // on narrow screens; the desktop prompt renders this plus promptModes.
   const promptLabelNoModes = computed(() => {
     const a = active.value;
     if (!a) return '—';
@@ -52,8 +41,6 @@ export function useSelfLabel(): SelfLabelState {
     return `${channelPrefix.value}${nick}`;
   });
 
-  // The trailing user-mode parens, kept apart from the nick so the prompt can
-  // render them in a muted colour (issue #415). Empty when no modes are set.
   const promptModes = computed(() => {
     const a = active.value;
     if (!a || promptLabelNoModes.value === '—') return '';
@@ -63,9 +50,7 @@ export function useSelfLabel(): SelfLabelState {
 
   const awayLabel = computed(() => {
     if (!active.value) return '';
-    // The server keeps `message` populated after /back so the buffer dividers
-    // can render the completed pair — gate on `active` so the label
-    // disappears when the user is no longer away.
+    // `message` stays populated after /back, so gate on `active`.
     const away = networks.states[active.value.networkId]?.away;
     return away?.active && away.message ? `(${away.message})` : '';
   });

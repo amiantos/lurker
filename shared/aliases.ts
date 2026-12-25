@@ -1,47 +1,22 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Command aliases (#276): a name the user gives to one or more commands, with
-// the typed arguments substituted in. `/alias greet /me waves at $1`, then
-// `/greet bob`.
-//
-// Shared so the server validates a definition with the rules the client expands
-// it by, and so there is one description of the grammar for the mobile apps to
-// port. The grammar is irssi's and WeeChat's where the two agree, WeeChat's
-// where they don't:
-//
-//  - `;` separates commands, `\;` is a literal one.
-//  - `$1`..`$9` are the typed words, `$2-` the second to the end, `$2-3` a
-//    span, `$*` everything as typed. A word that wasn't typed is empty. A dash
-//    with a letter or a `$` straight after it is a dash: `$1-bot`, `$1-$2`.
-//  - `$channel` (`$chan`) is the buffer the alias was run in, `$nick` (`$me`)
-//    your nick there, `$network` its network. `$$` is a literal dollar, and any
-//    other `$` is left alone.
-//  - A body that names no typed word gets them all on the end of its last
-//    command, so `/alias j /join` needs nothing more.
-//  - The slash on a command is optional.
+// Command aliases (#276): `/alias greet /me waves at $1`, then `/greet bob`.
+// The grammar is irssi's and WeeChat's where they agree, WeeChat's where they don't.
 
 export const ALIAS_NAME_MAX = 64;
 export const ALIAS_BODY_MAX = 4096;
 
-/**
- * How many aliases deep one typed line may go. An alias never re-enters itself
- * (its own name inside its body is the command it replaced), so this only
- * bounds a long chain of different ones.
- */
+/** Bounds a chain of different aliases; an alias never re-enters itself. */
 export const MAX_ALIAS_DEPTH = 10;
 
 /**
- * How many commands one typed line may come to. Depth alone doesn't bound it:
- * six aliases that each run the next twenty times are 3.2 million commands,
- * built while the line is still being typed. Past this, nothing is run.
+ * Depth alone doesn't bound fan-out: six aliases that each run the next twenty
+ * times are 3.2 million commands. Past this, nothing is run.
  */
 export const MAX_ALIAS_COMMANDS = 500;
 
-/**
- * Names no alias may take: the two commands that manage aliases, so one that
- * replaces a command can always be listed and removed.
- */
+/** Reserved so an alias that replaces a command can always be listed and removed. */
 export const RESERVED_ALIAS_NAMES: readonly string[] = ['alias', 'unalias'];
 
 export interface Alias {
@@ -54,15 +29,13 @@ export type AliasNameResult =
   | { readonly ok: false; readonly error: string };
 
 /**
- * A typed name as a stored one is looked up: no slash, lower case, and none of
- * the rules below. Removing and editing go by this, so a row that breaks a rule
- * (an import, a name reserved since) can still be reached.
+ * Lookup form, without normalizeAliasName's rules, so a stored row that breaks
+ * one (an import, a name reserved since) can still be edited or removed.
  */
 export function aliasKey(raw: string): string {
   return raw.trim().replace(/^\/+/, '').toLowerCase();
 }
 
-/** A typed name as it is stored: no slash, lower case. */
 export function normalizeAliasName(raw: string): AliasNameResult {
   const name = aliasKey(raw);
   if (!name) return { ok: false, error: 'an alias needs a name' };
@@ -84,7 +57,6 @@ export type AliasBodyResult =
   | { readonly ok: true; readonly body: string }
   | { readonly ok: false; readonly error: string };
 
-/** A typed body as it is stored: trimmed, and holding at least one command. */
 export function normalizeAliasBody(raw: string): AliasBodyResult {
   const body = raw.trim();
   if (!splitAliasBody(body).length) return { ok: false, error: 'an alias needs a command to run' };
@@ -94,7 +66,7 @@ export function normalizeAliasBody(raw: string): AliasBodyResult {
   return { ok: true, body };
 }
 
-/** The commands of a body, in order. `\;` is a semicolon that doesn't split. */
+/** `\;` is a literal semicolon. */
 export function splitAliasBody(body: string): string[] {
   const commands: string[] = [];
   let current = '';
@@ -114,18 +86,15 @@ export function splitAliasBody(body: string): string[] {
   return commands.map((c) => c.trim()).filter(Boolean);
 }
 
-/** Where an alias is being run, for the variables that aren't typed words. */
 export interface AliasContext {
-  /** The buffer's target: a channel, or the nick of a DM. Empty in the system buffer. */
+  /** A channel, or the nick of a DM. Empty in the system buffer. */
   readonly channel: string;
-  /** Your nick on that network. */
   readonly nick: string;
-  /** The network's name. */
   readonly network: string;
 }
 
 const NAMED: readonly (readonly [string, keyof AliasContext])[] = [
-  // Longest first, so `$channel` isn't read as `$chan` and three letters.
+  // Longest first, so `$channel` isn't read as `$chan` plus three letters.
   ['channel', 'channel'],
   ['network', 'network'],
   ['chan', 'channel'],
@@ -137,7 +106,6 @@ const isDigit = (ch: string | undefined): ch is string =>
   ch !== undefined && ch >= '1' && ch <= '9';
 const isWordChar = (ch: string | undefined): boolean => ch !== undefined && /[A-Za-z0-9_]/.test(ch);
 
-/** One command with its variables filled in, and whether it named a typed word. */
 function substitute(
   template: string,
   argLine: string,
@@ -192,11 +160,7 @@ function substitute(
   return { text, usedArgs };
 }
 
-/**
- * The command lines an alias becomes for the arguments typed after it, each
- * with its leading slash. Expanded once: a typed word that holds a `$1` or a
- * `;` is text, not more of the alias.
- */
+/** Expanded once: a typed word that holds a `$1` or a `;` stays text. */
 export function expandAlias(body: string, argLine: string, ctx: AliasContext): string[] {
   const args = argLine.trim();
   const words = args ? args.split(/\s+/) : [];
@@ -212,24 +176,18 @@ export function expandAlias(body: string, argLine: string, ctx: AliasContext): s
   return lines.filter(Boolean).map((line) => (line.startsWith('/') ? line : `/${line}`));
 }
 
-/** What a typed line comes to once every alias in it has been expanded. */
 export interface ResolvedAliases {
-  /** The commands to run, in order. None of them is to be expanded again. */
+  /** Fully expanded; not to be expanded again. */
   readonly lines: string[];
   /** The alias that was not expanded because the chain was already too deep. */
   readonly stoppedAt: string | null;
-  /** The line came to more than MAX_ALIAS_COMMANDS commands; `lines` is empty. */
+  /** More than MAX_ALIAS_COMMANDS commands; `lines` is empty. */
   readonly tooMany: boolean;
 }
 
 /**
- * Expand a typed command line all the way down: the alias it names, the aliases
- * that one's commands name, and so on. A line that names no alias comes back as
- * it is.
- *
  * A name already running in the chain is not expanded again, so an alias's own
- * name in its body is the command it replaced (`/alias quit /quit gone
- * fishing`), and no alias can run forever.
+ * name in its body is the command it replaced (`/alias quit /quit gone fishing`).
  */
 export function resolveAliases(
   line: string,
@@ -270,12 +228,7 @@ function collect(
   }
 }
 
-/**
- * The command an alias stands in for when it is a plain rename, for completing
- * its arguments as that command's: the verb, and the words the body already
- * supplies after it. Null for a body with several commands or with variables,
- * where a typed word has no one slot it lands in.
- */
+/** The command a plain-rename alias stands in for, for completing its arguments. */
 export function aliasTarget(body: string): { verb: string; words: string[] } | null {
   const commands = splitAliasBody(body);
   if (commands.length !== 1 || commands[0].includes('$')) return null;

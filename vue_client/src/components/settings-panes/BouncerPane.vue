@@ -2,9 +2,7 @@
   Copyright (c) 2026 Brad Root
   SPDX-License-Identifier: MPL-2.0
 
-  How to attach an IRC client to this instance's bouncer. The category only
-  exists where the instance runs one (features.bouncer), so this pane never has
-  to explain a bouncer nobody has.
+  How to attach an IRC client to this instance's bouncer. Only reachable with features.bouncer.
 -->
 
 <template>
@@ -75,10 +73,8 @@ import { useNetworksStore } from '../../stores/networks.js';
 const auth = useAuthStore();
 const networks = useNetworksStore();
 
-// What the server says to connect to. `host` is null when the operator hasn't
-// pinned an address (LURKER_BOUNCER_PUBLIC_URL): the bouncer can't sit behind
-// the HTTP reverse proxy — it terminates its own TLS — so the web origin isn't
-// reliably its address, and the host this page is on is the better guess.
+// `host` is null when LURKER_BOUNCER_PUBLIC_URL is unset. The bouncer terminates its own
+// TLS, so the web origin is not reliably its address; this page's hostname is the fallback.
 interface BouncerInfo {
   host: string | null;
   port: number;
@@ -87,32 +83,27 @@ interface BouncerInfo {
 }
 const info = ref<BouncerInfo | null>(null);
 onMounted(async () => {
-  // The networks are fetched by the chat socket, which a direct load of
-  // /settings/bouncer — a bookmark, or a reload while setting a client up —
-  // never opens.
+  // The chat socket fetches the networks, and a direct load of this route never opens it.
   if (!networks.loaded) networks.fetchAll().catch(() => {});
   try {
     info.value = await api<BouncerInfo>('/api/bouncer');
   } catch {
-    /* the sign-in forms are the same either way; only the address is unknown */
+    /* the sign-in forms still render; only the address is unknown */
   }
 });
 
-// Only read with `info` set: a guessed port, or a guessed "use TLS", is a
-// sign-in that doesn't work — worse than saying the address couldn't be read.
+// Only read with `info` set: a guessed port or TLS setting is a sign-in that fails.
 const host = computed(() => info.value?.host || window.location.hostname);
 const port = computed(() => info.value?.port);
 const tls = computed(() => info.value?.tls !== false);
 const certificate = computed(() => info.value?.certificate ?? null);
 const username = computed(() => auth.user?.username || 'username');
-// One of the user's own networks, so the form can be copied as it stands.
 const exampleNetwork = computed(() => networks.networks[0]?.name || 'network');
 </script>
 
 <style src="./panes.css"></style>
 <style scoped>
-/* The prose is muted like every other pane; the values a member copies out of
-   it are not, so they stay legible inside it. */
+/* Values a member copies stay legible inside the muted prose. */
 code {
   color: var(--fg);
 }

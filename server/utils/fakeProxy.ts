@@ -1,25 +1,13 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// A scriptable in-process SOCKS5 / HTTP CONNECT proxy for tests, in the shape
-// `fakeIrcd` already established (#303).
-//
-// Its value is NOT that it stands in for a real proxy — `ssh -D` does that
-// better, see PROXY_PLAN.md §13. Its value is that it can misbehave to order,
-// which no real proxy can: dribble a reply one byte per tick, pipeline the
-// ircd's first line into its own CONNECT response, return SOCKS reply code 0x02
-// on demand, accept a connection and then say nothing at all. Those are the
-// bugs this feature actually has, and they are only reachable from here.
-//
-// It also RECORDS what it was asked for, which is how the one rule that matters
-// gets asserted on the wire rather than by convention: the destination must
-// arrive as a NAME, because a name is what lets the proxy resolve it.
+// A scriptable in-process SOCKS5 / HTTP CONNECT proxy for tests (#303). It can
+// misbehave to order and records each request as it arrived on the wire.
 
 import net from 'node:net';
 
-/** What a proxy was asked to connect to, as it arrived on the wire. */
 export interface ProxyRequest {
-  /** 'domain' is the one that proves we did not resolve locally. */
+  /** 'domain' proves the name was not resolved locally. */
   addressType: 'domain' | 'ipv4' | 'ipv6';
   host: string;
   port: number;
@@ -29,30 +17,24 @@ export interface ProxyRequest {
 
 export interface FakeProxyOptions {
   protocol: 'socks5' | 'http';
-  /** Demand username/password. SOCKS5 answers method 0x02; HTTP answers 407
-   *  until a matching Proxy-Authorization arrives. */
+  /** SOCKS5 answers method 0x02; HTTP answers 407 until a matching
+   *  Proxy-Authorization arrives. */
   auth?: { username: string; password: string };
-  /** Refuse the tunnel with this SOCKS5 reply code (0x01–0x08), or this HTTP
-   *  status. The handshake still completes up to that point. */
+  /** A SOCKS5 reply code (0x01–0x08) or an HTTP status to refuse the tunnel with. */
   reject?: number;
-  /** Accept the TCP connection and then never speak — the deadline case. */
+  /** Accept the TCP connection and never speak. */
   tarpit?: boolean;
-  /** Write the success reply one byte at a time, a tick apart. The framing
-   *  test: a length-naive reader passes without this and fails with it. */
+  /** Write the success reply one byte per tick. */
   dribble?: boolean;
-  /** Bytes to append to the SUCCESS reply in the same write — standing in for a
-   *  proxy that delivers the ircd's first line alongside its own response. The
-   *  caller must still receive these. */
+  /** Bytes appended to the success reply in the same write, as when a proxy
+   *  delivers the ircd's first line alongside its own response. */
   pipeline?: string;
-  /** Where to forward a successful tunnel. When absent the proxy is a sink that
-   *  completes the handshake and then echoes nothing, which is all most tests
-   *  need. */
+  /** Absent, the proxy completes the handshake and forwards nothing. */
   forwardTo?: { host: string; port: number };
 }
 
 export class FakeProxy {
   private server: net.Server;
-  /** Every request this proxy received, in order. */
   readonly requests: ProxyRequest[] = [];
   private sockets = new Set<net.Socket>();
 
@@ -72,8 +54,7 @@ export class FakeProxy {
     server.on('connection', (sock) => {
       proxy.sockets.add(sock);
       sock.on('close', () => proxy.sockets.delete(sock));
-      // A test asserting on a failure will destroy its end; that is not an
-      // error worth surfacing from the harness.
+      // A test destroying its end is not an error.
       sock.on('error', () => {});
       if (opts.tarpit) return;
       if (opts.protocol === 'socks5') proxy.handleSocks5(sock);
@@ -82,7 +63,6 @@ export class FakeProxy {
     return proxy;
   }
 
-  /** The last request received, for the common single-dial assertion. */
   get lastRequest(): ProxyRequest | undefined {
     return this.requests[this.requests.length - 1];
   }
@@ -93,8 +73,6 @@ export class FakeProxy {
     await new Promise<void>((resolve) => this.server.close(() => resolve()));
   }
 
-  /** Write `buf`, optionally one byte per tick. The dribble path is the whole
-   *  point of the harness for the HTTP half, so it is shared by both. */
   private write(sock: net.Socket, buf: Buffer): void {
     if (!this.opts.dribble) {
       sock.write(buf);
@@ -110,10 +88,6 @@ export class FakeProxy {
     tick();
   }
 
-  // --- SOCKS5 -------------------------------------------------------------
-  // Deliberately a hand-rolled reader: it must accept whatever `socks` sends,
-  // including a greeting and a request that arrive in one segment.
-
   private handleSocks5(sock: net.Socket): void {
     let buf = Buffer.alloc(0);
     let phase: 'greet' | 'auth' | 'request' | 'done' = 'greet';
@@ -122,9 +96,7 @@ export class FakeProxy {
 
     const onData = (chunk: Buffer): void => {
       buf = Buffer.concat([buf, chunk]);
-      // A loop, not an if: `socks` may pipeline the next step into the same
-      // segment, and a single-step reader would stall waiting for data that
-      // has already arrived.
+      // A loop: `socks` may pipeline the next step into the same segment.
       for (;;) {
         if (phase === 'greet') {
           if (buf.length < 2) return;
@@ -197,11 +169,8 @@ export class FakeProxy {
           buf = buf.subarray(offset + 2);
           this.requests.push({ addressType, host, port, username, password });
           phase = 'done';
-          // ⚠ Detach before bridging. Left attached, this parser keeps
-          // concat-ing every tunnelled byte into `buf` forever, and anything a
-          // client pipelined after the request would sit in `buf` instead of
-          // reaching the tunnel — a test that writes immediately after
-          // connecting would silently lose its first line.
+          // Detach before bridging, or tunnelled bytes pile up in `buf` and
+          // anything pipelined after the request never reaches the tunnel.
           sock.off('data', onData);
           const pipelined = buf;
           buf = Buffer.alloc(0);
@@ -222,11 +191,8 @@ export class FakeProxy {
       );
       return;
     }
-    // ⚠ The bound address is replied as a DOMAIN on purpose, not as the IPv4
-    // every naive implementation assumes. A client that reads a fixed 10 bytes
-    // passes an IPv4-bound reply and desynchronises here — which is the trap
-    // WeeChat switches on and `socks` handles, and the reason this is the
-    // default shape rather than an option.
+    // The bound address is replied as a domain, not IPv4: a client that reads a
+    // fixed 10 bytes desynchronises here.
     const name = Buffer.from(host);
     const reply = Buffer.concat([
       Buffer.from([0x05, 0x00, 0x00, 0x03, name.length]),
@@ -238,23 +204,19 @@ export class FakeProxy {
     this.bridge(sock);
   }
 
-  // --- HTTP CONNECT -------------------------------------------------------
-
   private handleHttp(sock: net.Socket): void {
     let buf = Buffer.alloc(0);
     const onData = (chunk: Buffer): void => {
       buf = Buffer.concat([buf, chunk]);
       const end = buf.indexOf('\r\n\r\n');
       if (end < 0) return;
-      // Same rule as the SOCKS5 half: stop parsing once the request is read, or
-      // tunnelled traffic is re-parsed as a CONNECT on every byte and anything
-      // pipelined after the header never reaches the tunnel.
+      // Detach once the request is read, or tunnelled traffic is re-parsed as a
+      // CONNECT and anything pipelined after the header never reaches the tunnel.
       sock.off('data', onData);
       const pipelined = buf.subarray(end + 4);
       const head = buf.subarray(0, end).toString('latin1');
       const [requestLine, ...headers] = head.split('\r\n');
-      // A bracketed IPv6 literal is the only correct spelling of one in a
-      // CONNECT authority, so accept both shapes and record the address.
+      // An IPv6 literal in a CONNECT authority is bracketed.
       const m = /^CONNECT\s+(\[[^\]]+\]|[^:\s]+):(\d+)\s+HTTP\/\d(?:\.\d)?$/.exec(requestLine);
       if (!m) {
         sock.end('HTTP/1.0 400 Bad Request\r\n\r\n');
@@ -273,8 +235,6 @@ export class FakeProxy {
         password = colon >= 0 ? pair.slice(colon + 1) : undefined;
       }
       this.requests.push({
-        // A CONNECT target is always text; whether it is a name is decided by
-        // what it looks like, which is exactly the assertion a test wants.
         addressType: net.isIPv4(host) ? 'ipv4' : net.isIPv6(host) ? 'ipv6' : 'domain',
         host,
         port,
@@ -292,9 +252,8 @@ export class FakeProxy {
         sock.end(`HTTP/1.0 ${this.opts.reject} Forbidden\r\n\r\n`);
         return;
       }
-      // ⚠ `pipeline` rides in the SAME write as the response, which is what a
-      // real proxy does when the server speaks first. A client that does not
-      // unshift the remainder loses it silently.
+      // `pipeline` rides in the same write as the response, as a real proxy does
+      // when the server speaks first.
       this.write(
         sock,
         Buffer.from(`HTTP/1.0 200 Connection established\r\n\r\n${this.opts.pipeline ?? ''}`),
@@ -305,21 +264,15 @@ export class FakeProxy {
     sock.on('data', onData);
   }
 
-  // --- after the handshake ------------------------------------------------
-
   private bridge(sock: net.Socket): void {
     const to = this.opts.forwardTo;
     if (!to) return;
     const upstream = net.connect(to);
-    // ⚠ Tracked like any other socket. An untracked upstream keeps the
-    // forwarded-to server's `close()` pending forever, which is a hung test
-    // suite rather than a failing one — much harder to read.
+    // An untracked upstream keeps the forwarded-to server's `close()` pending forever.
     this.sockets.add(upstream);
     upstream.on('close', () => this.sockets.delete(upstream));
     upstream.on('error', () => sock.destroy());
     sock.on('error', () => upstream.destroy());
-    // Either end going away takes the pair with it, so nothing is left half
-    // open once a test destroys its socket.
     sock.on('close', () => upstream.destroy());
     upstream.on('end', () => sock.destroy());
     sock.pipe(upstream);

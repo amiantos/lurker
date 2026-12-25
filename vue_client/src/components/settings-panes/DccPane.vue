@@ -2,12 +2,8 @@
   Copyright (c) 2026 Brad Root
   SPDX-License-Identifier: MPL-2.0
 
-  What DCC does for this account (#1080): which parts an admin granted (chat,
-  receiving files, sending them (#1086)), and, for files, the limits the
-  operator set. Where files
-  land on the server is the admin's business (Admin → DCC), not shown here. The
-  category only exists where the instance runs DCC (features.dcc); the grants
-  come from GET /api/dcc/config. Read-only.
+  Read-only view of the DCC grants and file limits for this account (#1080,
+  #1086). The category exists only where the instance runs DCC (features.dcc).
 -->
 
 <template>

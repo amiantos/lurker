@@ -35,17 +35,12 @@ import { sign as signCookie } from 'cookie-signature';
 import { createSession } from '../db/sessions.js';
 import { SESSION_COOKIE, getCookieOptions } from '../middleware/auth.js';
 
-// Orchestrator-driven control surface for a cell. Mounted only in node edition
-// (see server.ts behind isNodeMode()), and every route requires the node secret
-// — a trust channel entirely separate from tenant sessions/api_tokens. A tenant
-// can never reach this.
+// Orchestrator control surface for a cell, mounted only in node edition. Every
+// route requires the node secret, never a tenant session.
 const router = Router();
 router.use(requireNodeAuth);
 
-// Health + capacity. `users.count` is the TOTAL provisioned accounts on this
-// cell (not currently-online users) — that's the figure fill-then-pin placement
-// keys on, since a cell's load is the tenants assigned to it. A4 will push the
-// same shape on a heartbeat.
+// `users.count` is total provisioned accounts, not online users; placement keys on it.
 router.get('/status', (_req: Request, res: Response) => {
   res.json({
     edition: getEdition(),
@@ -54,17 +49,10 @@ router.get('/status', (_req: Request, res: Response) => {
   });
 });
 
-// When each tenant was last seen: `users.last_seen_at`, which every authenticated
-// request (session, API token, or OAuth bearer: middleware/auth.ts, apiAuth.ts),
-// every WebSocket upgrade, and every answered heartbeat on an open socket
-// (wsHub.ts) touches, so a phone that stays signed in for a month counts as
-// present for as long as its socket is up. The control plane
-// reads this to measure idleness where it is measured truthfully, on the cell,
-// and to see an account come back; what it does about either is its business
-// (the cell stays billing-blind). `is_paused` rides along so the control plane
-// can tell a resume that never landed from one that did. Timestamps are ISO
-// 8601 UTC; null for a row no request has touched yet.
-// Mounted before `/users/:id/*`; nothing there answers a GET.
+// `last_seen_at` is touched by every authenticated request, WS upgrade and answered
+// heartbeat. ISO 8601 UTC; null if never seen. `is_paused` lets the control plane
+// tell a resume that never landed. Mounted before `/users/:id/*`; nothing there
+// answers a GET.
 router.get('/users/activity', (_req: Request, res: Response) => {
   const users = listUsers()
     .filter((u) => u.role !== 'admin')
@@ -76,51 +64,34 @@ router.get('/users/activity', (_req: Request, res: Response) => {
   res.json({ users });
 });
 
-// Provision a tenant account. The orchestrator owns identity, so this creates
-// the bare account row only; wiring how a provisioned user gets a session on
-// the cell is the routing/session-ownership work (B3). Role is ALWAYS 'user' —
-// a SaaS tenant must never be admin (the cell's lone admin is the operator), so
-// any role in the body is deliberately ignored.
+// Role is always 'user': a tenant must never be admin, so any role in the body is ignored.
 router.post('/users', (req: Request, res: Response) => {
   const username = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
-  // Same rule as the human signup/auth flows so a node-provisioned account is
-  // valid everywhere (length bounds + charset, no control characters).
   if (!isValidUsername(username)) {
     res.status(400).json({ error: 'invalid username' });
     return;
   }
-  // Case-insensitive: 'acct-5' and 'ACCT-5' are the same tenant, and the
-  // orchestrator retrying with different case must reconcile, not create a
-  // second row.
+  // Case-insensitive: a retry with different case must reconcile, not create a second row.
   const taken = usernameTaken(username);
   const existing = taken ? findUserByUsername(username) : undefined;
   if (existing) {
-    // Surface the existing id so a retried provision can reconcile rather than
-    // guess. Deliberately not an idempotent 200 — a real username clash should
-    // be visible to the orchestrator.
+    // Not an idempotent 200: a real clash should be visible. The id lets a retried
+    // provision reconcile.
     res.status(409).json({ error: 'username already exists', id: existing.id });
     return;
   }
   if (taken) {
-    // Taken, but by MORE THAN ONE row that folds to this name — only possible on
-    // a cell carrying grandfathered case-twins, which hosted provisioning
-    // (`acct-<id>`) never creates. The cell genuinely cannot say which account to
-    // reconcile to, and guessing would bind a paying customer to the wrong row,
-    // so this fails and asks for a human. `id` is OMITTED rather than sent as
-    // null: the control plane recovers a 409 only when an id is present
-    // (cellClient.ts provisionUserOnCell), so this deliberately lands as
-    // provision_failed instead of a silent mis-reconcile.
+    // Several rows fold to this name (grandfathered case-twins). `id` is omitted: the
+    // control plane recovers a 409 only when an id is present, so this lands as
+    // provision_failed instead of reconciling to the wrong row.
     res.status(409).json({
       error:
         'username matches more than one existing account (case-insensitive); resolve on the cell',
     });
     return;
   }
-  // The account's restrictions ride the provision (shared/accountRestrictions.ts)
-  // and land in the same INSERT as the row: a free account must never exist
-  // unrestricted, not even until the next heartbeat. Optional; the PUT below
-  // changes them later. Malformed is a 400 with no row, so the control plane
-  // hears about it rather than provisioning an open account.
+  // Restrictions land in the same INSERT as the row: a free account must never exist
+  // unrestricted, even briefly.
   let restrictions: AccountRestrictions | undefined;
   if (req.body?.restrictions !== undefined) {
     const read = readAccountRestrictions(req.body.restrictions);
@@ -130,17 +101,16 @@ router.post('/users', (req: Request, res: Response) => {
     }
     restrictions = read.restrictions;
   }
-  const user = createUser(username, { restrictions }); // role defaults to 'user'
-  // The set the row was born with rides back so the orchestrator can SEE the
-  // cell honored it (an older cell ignores the field and never echoes one).
+  const user = createUser(username, { restrictions });
+  // Restrictions are echoed so the orchestrator can see the cell honored them; an older
+  // cell ignores the field.
   res
     .status(201)
     .json({ id: user.id, username: user.username, restrictions: restrictionsOf(user) });
 });
 
-// Deprovision a tenant account: tear down live IRC + WS first (mirrors the
-// admin delete path, so an in-flight PRIVMSG can't hit a FK violation on the
-// about-to-vanish rows), then hard-delete — per-user FKs cascade.
+// Live IRC and WS are torn down before the hard delete, so an in-flight PRIVMSG
+// cannot hit an FK violation.
 router.delete('/users/:id', (req: Request, res: Response) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) {
@@ -152,8 +122,7 @@ router.delete('/users/:id', (req: Request, res: Response) => {
     res.status(404).json({ error: 'not found' });
     return;
   }
-  // The orchestrator manages tenants, never the operator — refuse to delete an
-  // admin through the node API.
+  // The orchestrator manages tenants, never the operator.
   if (target.role === 'admin') {
     res.status(409).json({ error: 'refusing to delete an admin account' });
     return;
@@ -162,11 +131,8 @@ router.delete('/users/:id', (req: Request, res: Response) => {
   res.json({ ok: true });
 });
 
-// Mint a real cell session for a provisioned tenant and return the signed
-// `lurker_session` cookie value. The reverse proxy sets this on the customer's
-// browser, so the cell authenticates them through its OWN existing session
-// logic — HTTP (requireAuth) and the WS upgrade alike — with no new trust path.
-// Fleet-authenticated; never reachable by a tenant.
+// Returns the signed `lurker_session` cookie value. The reverse proxy sets it on the
+// browser, so the cell's existing session auth applies to HTTP and the WS upgrade.
 router.post('/users/:id/session', (req: Request, res: Response) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) {
@@ -178,15 +144,11 @@ router.post('/users/:id/session', (req: Request, res: Response) => {
     res.status(404).json({ error: 'not found' });
     return;
   }
-  // The operator's admin account is not a tenant — never mint a session for it
-  // through the node API (D1 × node-mode invariant).
   if (target.role === 'admin') {
     res.status(409).json({ error: 'refusing to mint a session for an admin account' });
     return;
   }
-  // Sign with the exact secret cookie-parser validates with (attached to req by
-  // the cookieParser middleware) — always accepted by the cell's normal auth,
-  // no per-request disk IO, no chance of divergence from the live key.
+  // The secret cookie-parser validates with, attached to req by its middleware.
   const secret = req.secret;
   if (!secret) {
     res.status(500).json({ error: 'session secret unavailable' });
@@ -197,12 +159,7 @@ router.post('/users/:id/session', (req: Request, res: Response) => {
   res.json({ cookieName: SESSION_COOKIE, value, maxAgeMs: getCookieOptions().maxAge });
 });
 
-// Pause a tenant account: flip the read-only flag and tear down live IRC, but
-// keep all data and the session (the opposite of DELETE). The control plane
-// calls this when an account is suspended / past-due / canceled — the cell
-// stays billing-blind and only mirrors this one verdict. Idempotent: re-pausing
-// an already-paused account is a no-op success, which is what the orchestrator's
-// reconciliation sweep relies on.
+// Tears down live IRC but keeps all data and the session, unlike DELETE.
 router.post('/users/:id/pause', (req: Request, res: Response) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) {
@@ -214,29 +171,24 @@ router.post('/users/:id/pause', (req: Request, res: Response) => {
     res.status(404).json({ error: 'not found' });
     return;
   }
-  // The operator's admin account is not a tenant — never let the orchestrator
-  // pause it (mirrors the delete/session guards).
   if (target.role === 'admin') {
     res.status(409).json({ error: 'refusing to pause an admin account' });
     return;
   }
-  // Already paused → quiet no-op. The orchestrator's reconciliation re-pushes
-  // pauses on every cell heartbeat; short-circuiting here keeps that sweep from
-  // re-running suspendUser + re-fanning the read-only event every 30s.
+  // The orchestrator re-pushes pauses on every cell heartbeat; this keeps the sweep
+  // from re-running suspendUser and re-fanning the read-only event.
   if (target.is_paused) {
     res.json({ ok: true, alreadyPaused: true });
     return;
   }
-  // Flag first so the startNetwork gate is already closed before suspendUser
-  // drops the connections — no window for an in-flight reconnect to slip back in.
+  // Flag first, so the startNetwork gate is closed before suspendUser drops the connections.
   setUserPaused(id, true);
   ircManager.suspendUser(id);
   res.json({ ok: true });
 });
 
-// Resume a paused tenant account: clear the flag, then re-establish autoconnect
-// networks. Idempotent. Order matters — setUserPaused(false) must land before
-// resumeUser so the startNetwork gate lets the reconnect through.
+// setUserPaused(false) must land before resumeUser so the startNetwork gate lets
+// the reconnect through.
 router.post('/users/:id/resume', (req: Request, res: Response) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) {
@@ -252,7 +204,6 @@ router.post('/users/:id/resume', (req: Request, res: Response) => {
     res.status(409).json({ error: 'refusing to resume an admin account' });
     return;
   }
-  // Already active → quiet no-op, so a redundant resume doesn't re-init networks.
   if (!target.is_paused) {
     res.json({ ok: true, alreadyActive: true });
     return;
@@ -262,13 +213,9 @@ router.post('/users/:id/resume', (req: Request, res: Response) => {
   res.json({ ok: true });
 });
 
-// Replace a tenant's restrictions (shared/accountRestrictions.ts): the hosts
-// the account may connect to and whether it may upload. Body is the whole set,
-// never a patch, so the control plane's reconciliation can PUT what it believes
-// on every heartbeat — in BOTH directions, since a lift that failed to land is
-// a paying customer locked out, not a safe default. Idempotent: an unchanged
-// set is a quiet no-op, so that sweep neither drops connections nor re-fans the
-// account-state frame. The cell applies the restriction and never learns why.
+// Body is the whole set, never a patch, so reconciliation can PUT it on every
+// heartbeat. An unchanged set is a no-op: no dropped connections, no re-fanned
+// account-state frame.
 router.put('/users/:id/restrictions', (req: Request, res: Response) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) {
@@ -286,10 +233,8 @@ router.put('/users/:id/restrictions', (req: Request, res: Response) => {
     res.status(404).json({ error: 'not found' });
     return;
   }
-  // The operator's admin account is not a tenant (mirrors pause/delete). A
-  // LIFT is allowed, as on the admin route: a row that failed closed would
-  // otherwise have no way out in node edition, where the admin route defers
-  // here.
+  // A lift is allowed on an admin: a row that failed closed would otherwise have no
+  // way out in node edition.
   if (target.role === 'admin' && !isUnrestricted(next)) {
     res.status(409).json({ error: 'refusing to restrict an admin account' });
     return;
@@ -299,18 +244,15 @@ router.put('/users/:id/restrictions', (req: Request, res: Response) => {
     res.json({ ok: true, unchanged: true, restrictions: next });
     return;
   }
-  // Row first, so a reconnect timer firing during the teardown below meets the
-  // closed gate rather than slipping back in (same order as pause).
+  // Row first, so a reconnect timer firing during the teardown meets the closed gate.
   setUserRestrictions(id, next);
   ircManager.restrictUser(id, next, prev);
   res.json({ ok: true, restrictions: next });
 });
 
-// Moderation takedown: the control plane has removed an upload's object from
-// storage and tells the cell to tombstone the owner's history row (flip it to
-// `removed`, drop any inline thumbnail). `:id` is the cell's own upload_history
-// id. Idempotent; a missing row is a 404 the CP treats as success (nothing to
-// tombstone), mirroring the pause/deprovision endpoints.
+// The control plane has already removed the object from storage; this tombstones the
+// history row. `:id` is the cell's upload_history id. A missing row is a 404 the
+// control plane treats as success.
 router.post('/uploads/:id/takedown', (req: Request, res: Response) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) {
@@ -324,11 +266,9 @@ router.post('/uploads/:id/takedown', (req: Request, res: Response) => {
   res.json({ ok: true });
 });
 
-// OAuth (#891). One registration is valid on every cell, so the orchestrator keeps
-// the registry and a cell takes none itself (routes/oauth.ts). The orchestrator
-// checks each registration here, under the rules a self-hosted server applies,
-// before telling the client it registered, and hands a cell each app a member is
-// about to approve. Idempotent: an app a cell already holds keeps its metadata.
+// OAuth (#891): the orchestrator keeps the app registry and validates each
+// registration here, under self-hosted rules. An app a cell already holds keeps
+// its metadata.
 const CLIENT_ID = /^[A-Za-z0-9_-]{1,256}$/;
 
 router.put('/oauth/apps/:clientId', (req: Request, res: Response) => {
@@ -351,10 +291,8 @@ router.put('/oauth/apps/:clientId', (req: Request, res: Response) => {
   });
 });
 
-// Revoke every app a tenant approved: their tokens, any code not yet exchanged,
-// and the sockets those tokens opened. The orchestrator calls this when the
-// member resets their password, as account recovery does on a self-hosted server.
-// Idempotent; an unknown user is a 404 the orchestrator treats as done.
+// Revokes the tenant's tokens, unexchanged codes and the sockets those tokens opened.
+// Called on password reset.
 router.post('/users/:id/oauth/revoke', (req: Request, res: Response) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) {

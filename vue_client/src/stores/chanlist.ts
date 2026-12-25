@@ -3,10 +3,7 @@
 
 import { defineStore } from 'pinia';
 
-// Per-network channel-browser state. The server owns the cache; the store is
-// just a view of the most recent paginated search plus refresh progress.
-// `page.rows` is the current visible slice — concatenated as the user
-// scrolls, replaced on filter/sort changes.
+// View of the server-owned channel list cache: the latest search page plus refresh progress.
 
 export interface ChanlistRow {
   channel: string;
@@ -15,24 +12,18 @@ export interface ChanlistRow {
 }
 
 export interface ChanlistNetworkState {
-  // Meta — copied from the server's chanlist_meta row.
   fetchedAt: string | null;
   inProgress: boolean;
   totalCount: number;
-  // Current query state.
   query: string;
   sortBy: string;
   sortDir: string;
-  // Result page.
   rows: ChanlistRow[];
   total: number;
   offset: number;
-  // Pagination flags.
   loading: boolean;
-  // Used to drop late results that no longer match the active query.
-  // The server doesn't know about request ordering; the client tags
-  // each request with the (query, sortBy, sortDir) snapshot it sent
-  // and discards results whose snapshot has been superseded.
+  // (query, sortBy, sortDir) snapshot of the latest request; a result tagged
+  // otherwise has been superseded and is dropped.
   requestKey: string;
 }
 
@@ -47,24 +38,16 @@ export const useChanlistStore = defineStore('chanlist', {
     ensure(networkId: number | string) {
       if (!this.byNetwork[networkId]) {
         this.byNetwork[networkId] = {
-          // Meta — copied from the server's chanlist_meta row.
           fetchedAt: null,
           inProgress: false,
           totalCount: 0,
-          // Current query state.
           query: '',
           sortBy: 'users',
           sortDir: 'desc',
-          // Result page.
           rows: [],
           total: 0,
           offset: 0,
-          // Pagination flags.
           loading: false,
-          // Used to drop late results that no longer match the active query.
-          // The server doesn't know about request ordering; the client tags
-          // each request with the (query, sortBy, sortDir) snapshot it sent
-          // and discards results whose snapshot has been superseded.
           requestKey: '',
         };
       }
@@ -87,10 +70,8 @@ export const useChanlistStore = defineStore('chanlist', {
     applyResult(payload: any) {
       const s = this.ensure(payload.networkId);
       const k = resultKey(payload);
-      if (k !== s.requestKey) return; // Stale.
-      // offset===0 means a fresh query: replace. Otherwise append (infinite
-      // scroll). Dedupe by name in case batches overlap due to a refresh
-      // arriving mid-pagination.
+      if (k !== s.requestKey) return;
+      // Appended batches can overlap when a refresh arrives mid-pagination.
       if (payload.offset === 0) {
         s.rows = payload.rows;
       } else {
@@ -121,8 +102,7 @@ export const useChanlistStore = defineStore('chanlist', {
       const s = this.ensure(networkId);
       s.inProgress = false;
       if (typeof total === 'number') s.totalCount = total;
-      // fetchedAt is filled in on the next search result (which the modal
-      // kicks off in response to chanlist-end).
+      // fetchedAt arrives with the next search result, which the modal requests on chanlist-end.
     },
     applyStart(networkId: number | string) {
       const s = this.ensure(networkId);
@@ -133,8 +113,7 @@ export const useChanlistStore = defineStore('chanlist', {
   },
 });
 
-// (query, sortBy, sortDir) tuple. Offset is intentionally excluded — pagination
-// continues a request, not invalidates it.
+// Offset is excluded: pagination continues a request.
 export function resultKey({
   query,
   sortBy,

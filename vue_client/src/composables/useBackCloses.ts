@@ -4,11 +4,7 @@
 import { onBeforeUnmount, onMounted } from 'vue';
 import { overlayOpened } from '../lib/overlayHistory.js';
 
-/**
- * While this component is mounted, the back button closes it rather than
- * leaving the page beneath (#870, lib/overlayHistory.ts). `close` is what the
- * component's own close button does.
- */
+/** While mounted, the back button closes this component instead of leaving the page (#870). */
 export function useBackCloses(close: () => void): void {
   let closed: (() => void) | null = null;
   onMounted(() => {

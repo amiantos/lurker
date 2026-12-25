@@ -1,22 +1,10 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The app's one link to the IRC engine (server/engine.ts). Engine mode is
-// switched on by LURKER_ENGINE_URL, the same way LURKER_PREVIEWS_URL switches on
-// the preview decoder: unset, nothing here runs and the app dials IRC itself.
-//
-// One TCP link per process carries every connection's frames, routed by id to
-// the EngineTransport that claimed it. The link reconnects on its own with a
-// short backoff — the engine being briefly unreachable is not the same as the
-// IRC sockets being gone, and the transports get a chance to re-attach. It also
-// heartbeats: a half-open link (a NAT entry expired under an engine on another
-// host) is noticed in seconds, not when the 5-minute IRC ping timeout
-// misreads the silence as an IRC disconnect.
-//
-// Two failures are terminal and turn engine mode OFF for the life of the
-// process: a bad secret and a protocol-major mismatch. Both mean the operator
-// has to change something, and a cell with a misconfigured engine must not sit
-// with no IRC at all — it falls back to dialing directly, loudly.
+// The app's one link to the IRC engine (server/engine.ts), enabled by
+// LURKER_ENGINE_URL. One TCP link per process carries every connection's frames.
+// It heartbeats so a half-open link (an expired NAT entry) is noticed in
+// seconds, before the IRC ping timeout misreads the silence as a disconnect.
 
 import net from 'node:net';
 import { EventEmitter } from 'node:events';
@@ -31,41 +19,26 @@ import { instanceId } from '../db/instanceId.js';
 import type { AppToEngine, EngineToApp, IdentStatus } from '../engine/protocol.js';
 import { APP_VERSION } from '../utils/userAgent.js';
 
-// This process's generation, for the engine's newest-wins rule (protocol.ts):
-// the start time in milliseconds — the unit every app version has sent, so a
-// rollback still orders against what it replaces — with the pid as a
-// sub-millisecond tiebreak in the fraction. The engine reads an EQUAL
-// generation as "another link of the same process" (its predecessor, which it
-// may supersede), so two processes must never share one, and two started in
-// the same millisecond otherwise would. A thousandth is the finest step a
-// double resolves cleanly at this magnitude; what it cannot separate is two
-// processes of ONE database started in the same millisecond with pids equal
-// mod 1000 — two apps on one database is a misconfiguration before it is a
-// collision, and an exact per-pid encoding would need a wider field.
+// Generation for the engine's newest-wins rule: start time in ms (the unit
+// every app version has sent, so a rollback still orders), pid as a fractional
+// tiebreak. The engine reads an equal generation as the same process, so two
+// processes must not share one, as two started in the same millisecond would.
 const PROCESS_GENERATION = Date.now() + (process.pid % 1000) / 1000;
 
-// The id the engine knows a network's socket by. One definition, so the two
-// sides of every comparison agree.
-// `<instance>:<userId>:<networkId>`. The instance prefix is not decoration: the
-// two rowids are unique within ONE Lurker database and collide freely across
-// two, so without it a second Lurker on the same engine mints the same id for a
-// different person's connection. Every caller goes through this function, which
-// is the point — none of them can forget the prefix.
+// `<instance>:<userId>:<networkId>`. Rowids collide across Lurker databases
+// sharing one engine, hence the instance prefix.
 export function engineConnectionId(userId: number, networkId: number): string {
   return `${instanceId()}:${userId}:${networkId}`;
 }
 
-// Does this id belong to us? Used where an id comes back FROM the engine rather
-// than being minted here.
 export function isOurConnectionId(id: string): boolean {
   return id.startsWith(`${instanceId()}:`);
 }
 
 let urlWarned = false;
 
-// `tcp://host:port`, `host:port`, or the same with a scheme/path an operator
-// might habitually add. Garbage is a null (and one warning), never a throw —
-// this is read at module top level in server.ts.
+// Accepts `tcp://host:port` or `host:port`. Returns null instead of throwing:
+// read at module top level in server.ts.
 export function parseEngineUrl(raw: string | undefined): { host: string; port: number } | null {
   const s = (raw || '').trim();
   if (!s) return null;
@@ -88,20 +61,19 @@ export function parseEngineUrl(raw: string | undefined): { host: string; port: n
 
 let disabledReason: string | null = null;
 
-// Protocol minor at which `connect` learned to carry a proxy (#303).
+// Protocol minor at which `connect` carries a proxy (#303).
 const PROXY_MINOR = 5;
-// Protocol minor at which `ack` learned to name lines to keep (#1286).
+// Protocol minor at which `ack` names lines to keep (#1286).
 const ACK_KEEP_MINOR = 7;
 // Protocol minor at which the engine follows every RENAME ergo sends (#858).
 const CHANNEL_RENAME_MINOR = 9;
-// Protocol minor at which `connect` learned to carry a client certificate (#459).
+// Protocol minor at which `connect` carries a client certificate (#459).
 export const CLIENT_CERT_MINOR = 2;
 
 export function engineConfigured(): boolean {
   return disabledReason === null && parseEngineUrl(process.env.LURKER_ENGINE_URL) !== null;
 }
 
-// Fall back to direct dialing for the rest of this process. See the header.
 export function disableEngineMode(reason: string): void {
   disabledReason = reason;
 }
@@ -114,8 +86,8 @@ export type LinkState = 'idle' | 'connecting' | 'ready' | 'down' | 'refused';
 
 export interface FrameHandler {
   onFrame(frame: EngineToApp): void;
-  // The link itself dropped (not the IRC socket). Handlers are unregistered
-  // before this fires; a transport that wants to come back re-registers.
+  // The link dropped, not the IRC socket. Handlers are unregistered before
+  // this fires.
   onLost(): void;
 }
 
@@ -139,33 +111,24 @@ const DEFAULT_HEARTBEAT_MS = 15_000;
 export class EngineLink extends EventEmitter {
   state: LinkState = 'idle';
   engineVersion: string | null = null;
-  // The engine's protocol MINOR, as of its last hello. null until one arrives.
-  // Minors are additive by contract, so this only ever answers "does the engine
-  // already know about X" — never "is it too new".
+  // The engine's protocol minor from its last hello; null until one arrives.
+  // Minors are additive, so only ever compare with >=.
   engineMinor: number | null = null;
-  // What the engine last said of its ident services, in its hello or an
-  // `ident` since (minor 8). null: an engine too old to say.
+  // From the hello or a later `ident` (minor 8); null for an engine too old
+  // to say.
   private engineIdent: IdentStatus | null = null;
   refusedReason: string | null = null;
 
   private socket: net.Socket | null = null;
   private reader = new FrameReader();
   private readonly handlers = new Map<string, FrameHandler>();
-  // What the engine holds for us, kept current: seeded by hello, then
-  // maintained from the frames that change it. The labels ("Attaching…" vs
-  // "Starting connection…") and the re-attach decision both read it.
+  // Ids the engine holds for this app: seeded by hello, updated by frames.
   private readonly heldSet = new Set<string>();
-  // Closes requested while the link was down. A QUIT that never left is not a
-  // reason to keep the session: they are sent the moment the link is back,
-  // before anyone gets to adopt those sockets.
+  // Closes requested while the link was down, sent on reconnect before 'ready'.
   private readonly pendingCloses = new Set<string>();
-  // Ids this link has sent a `close` for. A `held` offer for one of them is
-  // stale by construction — the close is ahead of it on this link, and the
-  // engine reads a link in the order it was written — so it is not one more
-  // held session, whatever the engine believed when it wrote the offer.
-  // Cleared by a `connect` for the id (the app wants a session under it
-  // again) and at the next hello (a new link; its closes are its own, and a
-  // hello's list is read at face value).
+  // Ids this link sent a `close` for; a later `held` offer for one is stale:
+  // the close is ahead of it on the link, which the engine reads in order.
+  // Cleared by a `connect` for the id and at the next hello.
   private readonly closedHere = new Set<string>();
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
@@ -181,7 +144,7 @@ export class EngineLink extends EventEmitter {
   constructor(readonly opts: EngineLinkOptions) {
     super();
     // One waiter per network on whenReady()/awaitSettled(); the default cap
-    // of 10 would warn on the 11th.
+    // is 10.
     this.setMaxListeners(0);
     this.retryBaseMs = opts.retryBaseMs ?? envInt('LURKER_ENGINE_RETRY_BASE_MS', 1000);
     this.retryMaxMs = opts.retryMaxMs ?? 15_000;
@@ -210,9 +173,7 @@ export class EngineLink extends EventEmitter {
     return EngineLink.instance;
   }
 
-  // Tests build engines on ephemeral ports and need a fresh singleton each
-  // time. Resolves once the old link's socket is closed (see stop()), so a
-  // teardown can wait for it rather than leave the handle to finish on its own.
+  // Resolves once the old link's socket is closed.
   static resetForTests(): Promise<void> {
     const stopping = EngineLink.instance?.stop() ?? Promise.resolve();
     EngineLink.instance = null;
@@ -232,43 +193,32 @@ export class EngineLink extends EventEmitter {
     return this.heldSet.has(id);
   }
 
-  /** Can this engine present a TLS client certificate on a connection it dials
-   *  (#459)? False until a hello has been seen: an engine we know nothing about
-   *  is one that cannot be trusted to carry the key, and answering optimistically
-   *  would authenticate the user with a certificate that never went out. */
+  /** False until a hello has been seen: an unknown engine may drop the
+   *  certificate (#459). */
   supportsClientCert(): boolean {
     return this.engineMinor !== null && this.engineMinor >= CLIENT_CERT_MINOR;
   }
 
-  /** Can this engine route a socket through a proxy? (#303)
-   *
-   *  ⚠⚠ An engine below this ignores the field and dials DIRECT, reporting
-   *  success. That is worse than the client-certificate case it mirrors: a
-   *  missing certificate fails visibly (services refuse you, SASL EXTERNAL
-   *  errors), while a missing proxy just works — with the user's real address
-   *  on the wire and the UI saying otherwise. */
+  /** An engine below this minor ignores the proxy field and dials direct,
+   *  reporting success and exposing the user's address (#303). */
   supportsProxy(): boolean {
     return this.engineMinor !== null && this.engineMinor >= PROXY_MINOR;
   }
 
-  // Whether the engine answers ident (#1139). null is "cannot tell": the
-  // engine predates the report, or the link is not up, and what an engine said
-  // before the link dropped does not describe the one that answers next.
+  // null when the engine predates the report or the link is not up (#1139):
+  // a status from before a drop does not describe the engine that answers next.
   identStatus(): IdentStatus | null {
     return this.state === 'ready' ? this.engineIdent : null;
   }
 
-  /** Does this engine follow a channel rename in the set it replays (#858)?
-   *  One below this keeps the old name for a RENAME sent without a reason,
-   *  which is how ergo sends it, and synthesises a JOIN for a channel that no
-   *  longer exists at the next re-attach. False until a hello has been seen. */
+  /** An engine below this minor keeps the old name for a RENAME sent without
+   *  a reason, as ergo sends it (#858). */
   followsChannelRename(): boolean {
     return this.engineMinor !== null && this.engineMinor >= CHANNEL_RENAME_MINOR;
   }
 
-  /** Does this engine keep the lines an ack names (#1286)? One below this
-   *  ignores the field and forgets them, so an open batch is lost to a process
-   *  that attaches before it ends — as it always was there. */
+  /** An engine below this minor ignores the keep field and forgets the lines
+   *  (#1286). */
   supportsAckKeep(): boolean {
     return this.engineMinor !== null && this.engineMinor >= ACK_KEEP_MINOR;
   }
@@ -278,8 +228,8 @@ export class EngineLink extends EventEmitter {
     this.connectOnce();
   }
 
-  // Resolves once the first attempt has an answer (ready / refused / down) or
-  // the timeout passes with it still connecting.
+  // Resolves once the first attempt is ready, refused or down, or the timeout
+  // passes while still connecting.
   awaitSettled(timeoutMs: number): Promise<LinkState> {
     if (this.state !== 'idle' && this.state !== 'connecting') return Promise.resolve(this.state);
     return new Promise((resolve) => {
@@ -297,8 +247,8 @@ export class EngineLink extends EventEmitter {
     });
   }
 
-  // Wait for the link to be usable. 'refused' is terminal; 'timeout' means the
-  // engine stayed unreachable for the whole window.
+  // 'refused' is terminal; 'timeout' means the engine stayed unreachable for
+  // the whole window.
   whenReady(timeoutMs: number): Promise<'ready' | 'refused' | 'timeout'> {
     if (this.state === 'ready') return Promise.resolve('ready');
     if (this.state === 'refused') return Promise.resolve('refused');
@@ -334,9 +284,7 @@ export class EngineLink extends EventEmitter {
     return true;
   }
 
-  // End an engine-held socket. Sent now if the link is up; otherwise remembered
-  // and sent the moment it is — a user's Disconnect (or a settings change that
-  // needs a fresh dial) during an outage must not quietly become "kept".
+  // Sent now if the link is up, otherwise on reconnect.
   requestClose(id: string): void {
     this.heldSet.delete(id);
     if (!this.send({ op: 'close', id })) this.pendingCloses.add(id);
@@ -346,24 +294,13 @@ export class EngineLink extends EventEmitter {
     this.heldSet.delete(id);
   }
 
-  // Test seam: the link dies under a live app.
   simulateLoss(): void {
     this.socket?.destroy();
   }
 
-  // Stop for good. The link is half-closed, not destroyed: what was written
-  // just before this — at shutdown, every connection's `detach`, and any
-  // `close` a user's Disconnect became a moment earlier — must still get
-  // there. A destroy() closes the descriptor with those bytes possibly still
-  // queued (Nagle holds a small write until the previous one is acked, and
-  // that ack can be a delayed one), and when the engine has sent something we
-  // have not read yet the kernel answers the close with a RESET, which throws
-  // the queue away: the engine reads our earlier frames, then a reset, and the
-  // detach is gone — it still had the dead link's claim on the socket when the
-  // next process said hello (#894, Linux). A FIN pushes the queue first; the
-  // engine reads to EOF and ends its side, which closes ours. Resolves once the
-  // socket is closed, so a shutdown can wait for those bytes to leave before
-  // the process exits and the kernel closes the descriptor its own way.
+  // Half-closes instead of destroying: destroy() can discard queued writes
+  // (the last `detach`/`close` frames) with a RST (#894, Linux). Resolves once
+  // the socket is closed.
   stop(): Promise<void> {
     this.stopped = true;
     if (this.retryTimer) {
@@ -373,16 +310,12 @@ export class EngineLink extends EventEmitter {
     this.stopHeartbeat();
     const socket = this.socket;
     this.socket = null;
-    // Nothing routes from here on, and nothing waits on a link that is not
-    // coming back: frames the engine writes before it reads our FIN would
-    // otherwise still reach reconcile in a process that has torn its
-    // connections down.
+    // Frames the engine writes before it reads the FIN must not be routed.
     if (this.state !== 'refused') this.state = 'down';
     if (!socket || socket.destroyed) return Promise.resolve();
     socket.end();
     return new Promise((resolve) => {
-      // A peer that never answers the FIN would keep the handle around — bound
-      // it.
+      // Bounds the wait on a peer that never answers the FIN.
       const timer = setTimeout(() => socket.destroy(), 2000);
       socket.once('close', () => {
         clearTimeout(timer);
@@ -400,10 +333,8 @@ export class EngineLink extends EventEmitter {
       const now = Date.now();
       const overran = now - lastBeat > this.heartbeatMs * 2;
       lastBeat = now;
-      // A beat that fired far later than scheduled means the event loop was
-      // starved, not the link — a stale lastFrameAt would then be OUR fault. Send
-      // a fresh ping and give the peer another interval to answer it, rather than
-      // drop a link that may be perfectly healthy.
+      // A late beat means the event loop was starved, not the link: ping again
+      // instead of dropping.
       if (!overran && now - this.lastFrameAt > this.heartbeatMs * 3) {
         this.log(
           `no answer from ${this.address} for ${now - this.lastFrameAt}ms — dropping the link`,
@@ -432,9 +363,7 @@ export class EngineLink extends EventEmitter {
     let sawHello = false;
     socket.setEncoding('utf8');
     socket.setKeepAlive(true, 10_000);
-    // Every frame is small and every one is a line on its way somewhere; Nagle
-    // would hold each behind the previous one's ack. (Also what made the last
-    // frame before a stop() droppable — see stop().)
+    // Frames are small; Nagle would hold each behind the previous one's ack.
     socket.setNoDelay(true);
     socket.on('connect', () => {
       socket.write(
@@ -448,7 +377,7 @@ export class EngineLink extends EventEmitter {
       );
     });
     socket.on('data', (chunk: string) => {
-      // A stopped link still reads to EOF; what arrives is not for us.
+      // A stopped link still reads to EOF; those frames are dropped.
       if (this.socket !== socket) return;
       this.lastFrameAt = Date.now();
       let frames: EngineToApp[];
@@ -468,7 +397,7 @@ export class EngineLink extends EventEmitter {
             this.closedHere.clear();
             for (const id of frame.held) this.heldSet.add(id);
             this.engineVersion = frame.engine.version;
-            // Older engines predate the field; absent means minor 1.
+            // Engines that predate the field are minor 1.
             this.engineMinor = typeof frame.minor === 'number' ? frame.minor : 1;
             const ident = frame.engine.ident;
             this.engineIdent = isIdentStatus(ident) ? ident : null;
@@ -478,8 +407,8 @@ export class EngineLink extends EventEmitter {
             this.everReady = true;
             this.attempt = 0;
             this.startHeartbeat(socket);
-            // Closes that never left go out before anyone hears 'ready' and
-            // decides those sockets are worth adopting.
+            // Pending closes go out before 'ready', so nobody adopts those
+            // sockets.
             for (const id of this.pendingCloses) {
               this.heldSet.delete(id);
               this.send({ op: 'close', id });
@@ -489,9 +418,8 @@ export class EngineLink extends EventEmitter {
             continue;
           }
           if (frame.op === 'error') {
-            // Nothing a retry can fix. Engine mode is over for this process:
-            // every connection that fails from here dials IRC directly on its
-            // next attempt, instead of collecting a refusal per backoff tick.
+            // Not retryable: engine mode ends for this process and
+            // connections dial IRC directly.
             this.refusedReason = frame.message;
             this.state = 'refused';
             this.stopped = true;
@@ -552,11 +480,8 @@ export class EngineLink extends EventEmitter {
         this.heldSet.delete(frame.id);
         break;
       case 'held':
-        // A session the hello could not list, offered now that it is
-        // unclaimed (protocol.ts). Not a transport's frame: nothing here has
-        // claimed it — that is the point — so it goes to whoever reconciles.
-        // Unless this link already asked for it to be closed: that close is
-        // ahead of the offer on the wire, and the offer is stale.
+        // An unclaimed session the hello could not list; goes to whoever
+        // reconciles. Stale if this link already sent a close for it.
         if (this.closedHere.has(frame.id)) return;
         this.heldSet.add(frame.id);
         this.emit('held', frame.id);
@@ -568,8 +493,8 @@ export class EngineLink extends EventEmitter {
       const h = this.handlers.get(frame.id);
       if (h) h.onFrame(frame);
       else if (frame.op !== 'closed' && frame.op !== 'detached') {
-        // A frame for a connection this process never claimed (or has since
-        // released) — the engine's answer to an orphan close, typically.
+        // A connection this process never claimed or has released,
+        // typically the answer to an orphan close.
         this.emit('unrouted', frame);
       }
       return;
@@ -591,9 +516,7 @@ export class EngineLink extends EventEmitter {
   }
 }
 
-// Boot-time entry point for server.ts: start connecting and log the verdict
-// when it comes. Deliberately not awaited by the caller — a down engine must
-// not hold up the HTTP listener; connections simply wait for the link.
+// Not awaited by server.ts: a down engine must not hold up the HTTP listener.
 export function startEngineLink(timeoutMs = 5000): Promise<LinkState> {
   const link = EngineLink.shared();
   link.start();
@@ -615,7 +538,6 @@ export function startEngineLink(timeoutMs = 5000): Promise<LinkState> {
   });
 }
 
-// Resolves once the link's socket is closed (bounded; see EngineLink.stop).
 export function stopEngineLink(): Promise<void> {
   return EngineLink.shared().stop();
 }

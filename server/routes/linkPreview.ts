@@ -1,23 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Four endpoints, all authenticated:
-//
-//   POST /api/link-preview/resolve        urls[] → descriptors[]
-//   GET  /api/link-preview/media/:token   → image bytes, streamed via the decoder
-//   GET  /api/link-preview/poster/:key    → a stored poster frame, from the byte cache
-//   GET  /api/link-preview/avatar/:token  → a metadata avatar, resized by the decoder
-//
-// REST rather than WebSocket because these are reads, and Lurker's reads are
-// REST. The byte endpoints have to be URLs regardless — that's what an <img src> is.
-//
-// ⚠⚠ Since the lurker-previews split, this process NEVER dials an origin: the
-// media route asks the decoder's /fetch and relays. What stays here is the
-// client-facing half — the token capability, auth, throttles, the byte cache and
-// the security headers a browser sees — and the status translation for <img>
-// consumers: the decoder's precise 502-vs-503 becomes what an <img> can act on
-// (a dead origin's 404 is permanent on purpose; a 503 keeps its Retry-After so
-// the element retries).
+// Authenticated link-preview endpoints: resolve, and the media, poster and avatar byte routes.
+// This process never dials an origin: the media route asks the decoder's /fetch and relays.
 
 import { Router } from 'express';
 import type { Request, Response } from 'express';
@@ -52,92 +37,47 @@ import { SlotPool } from '../utils/slotPool.js';
 const router = Router();
 router.use(requireAuth);
 
-/**
- * Per-account cap on resolutions.
- *
- * Keyed by user rather than by IP, unlike the auth limiters: this route is
- * authenticated, so the account is the accurate identity, and an IP key would
- * lump everyone behind one household NAT together. The ceiling is set for a
- * human scrolling fast through link-heavy scrollback — clients batch and dedupe
- * before asking, so hitting this means something is looping.
- */
+/** Per account, not per IP: an IP key would lump everyone behind one NAT together. */
 const resolveThrottle = new RequestThrottle({
   windowMs: 60_000,
   maxRequests: 120,
 });
 
-/**
- * Per-account cap on BYTE requests (the media route and the poster route share it —
- * they are the same resource class, "images a card renders").
- *
- * ⚠ The byte endpoints need their own. Only `/resolve` was throttled once, so any
- * authenticated session could loop byte GETs for a token it already held. Set well above
- * what a person browsing generates (the browser and iOS URLCache hold these for a day, so
- * a re-scroll costs nothing) and far below what a loop does.
- */
+/** Per-account cap on byte requests, shared by the media, poster and avatar routes. */
 const mediaThrottle = new RequestThrottle({ windowMs: 60_000, maxRequests: 300 });
 
 /**
- * The response headers every byte answer carries, cached or relayed.
- *
- * ⚠⚠ Extracted rather than duplicated, and that is the point. These are the
- * security headers that keep a third party's bytes from being interpreted as
- * anything but the media type we allowlisted, and there are now THREE ways a body
- * leaves this file. Two copies would drift, and the copy that drifts is the
- * one nobody looks at — a cached image served without `nosniff` is the same
- * vulnerability as an uncached one, arrived at by omission.
+ * Every byte response, cached or relayed, carries these: they keep third-party bytes from
+ * being interpreted as anything but the allowlisted media type.
  */
 function applyMediaHeaders(res: Response, contentType: string): void {
   res.setHeader('Content-Type', contentType);
-  // Belt and braces against the response being interpreted as anything other
-  // than the media type we just allowlisted.
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
   // No filename: it would come from a URL someone else controls.
   res.setHeader('Content-Disposition', 'inline');
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
-  // The token is a pure function of the URL, so a given token always denotes
-  // the same bytes — safe to cache hard, and it's what keeps a scroll through
-  // an image-heavy channel from re-proxying on every pass. `private` because
-  // the response travels over an authenticated session.
+  // A token always denotes the same bytes, so cache hard. `private`: the session is
+  // authenticated.
   res.setHeader('Cache-Control', 'private, max-age=86400, immutable');
 }
 
 /**
- * Byte relays in flight across the whole instance.
- *
- * Still needed with the fetches gone to the decoder, because two of the resources it
- * bounds never left: a CACHE HIT reads a whole object into RSS (bypassing the pool for
- * hits let one session at the throttle ceiling park ~300 x 8 MB while the pool sat idle,
- * and it got WORSE the warmer the cache was), and a relay holds a socket pair and a
- * response for the length of a transfer. What moved is only the third resource — origin
- * sockets and their uncancellable DNS lookups, which are the decoder's own pool's problem
- * now, in a process where the worst case is previews getting slower.
+ * Byte relays in flight across the instance. Cache hits take a slot too: a hit reads the
+ * whole object into RSS.
  */
 const mediaPool = new SlotPool({ size: 24, maxQueued: 200, waitMs: 3_000 });
 
-/**
- * Ceiling on one relayed transfer, start to finish.
- *
- * ⚠ The decoder bounds its own origin-side transfer the same way, but this end holds a
- * response and a pool slot for the length of the relay, and a bound that lives only on
- * the far side of a seam is a bound this process merely hopes about.
- */
+/** Ceiling on one relayed transfer: it holds a response and a pool slot throughout. */
 const MAX_TRANSFER_MS = 5 * 60_000;
 
 router.post('/resolve', async (req: Request, res: Response) => {
-  // Same inner gate as the byte routes. The router isn't mounted when the feature is off, so
-  // this is unreachable in a running server — but every endpoint answering the flag the same
-  // way is what keeps that true if the mounting ever moves.
   if (!previewsEnabled()) {
     res.status(404).end();
     return;
   }
 
-  // ⚠ `?? {}`, because Express 5's body-parser leaves `req.body` UNDEFINED rather than empty
-  // for any request that isn't JSON — no Content-Type, `text/plain`, a form post. Reading
-  // through it threw a TypeError into the error middleware, so the 400 two lines down was
-  // dead code for precisely the malformed requests it exists to answer.
+  // Express 5 leaves `req.body` undefined for a non-JSON request.
   const body = (req.body ?? {}) as { urls?: unknown };
   if (!Array.isArray(body.urls)) {
     res.status(400).json({ error: 'urls must be an array' });
@@ -155,9 +95,7 @@ router.post('/resolve', async (req: Request, res: Response) => {
     return;
   }
 
-  // Resolved in parallel, but `resolvePreview` never rejects and coalesces
-  // duplicates internally, so this can't turn into an unbounded fan-out or an
-  // unhandled rejection.
+  // `resolvePreview` never rejects and coalesces duplicates.
   const previews = await Promise.all(urls.map(async (u) => toDescriptor(await resolvePreview(u))));
   res.json({ previews });
 });
@@ -175,14 +113,9 @@ router.get('/media/:token', async (req: Request, res: Response) => {
     return;
   }
 
-  // The token is the capability: the server minted it during resolve, after the
-  // URL had already passed the decoder's guard, so a client can only replay a
-  // decision we made. It cannot author one. (The decoder re-vets from scratch
-  // anyway — the token proves we approved this URL at some point; it says nothing
-  // about where the name points NOW.)
+  // The token is the capability: minted during resolve for a URL the decoder's guard passed.
   const raw = verifyProxyToken(String(req.params.token));
-  // ⚠ A URL, and only a URL. The poster and avatar tokens sign prefixed payloads with the
-  // same key; one replayed here must be refused by the cell, not left to the decoder.
+  // Poster and avatar tokens sign prefixed payloads with the same key; refuse them here.
   if (!raw || !/^https?:\/\//i.test(raw)) {
     res.status(403).end();
     return;
@@ -191,37 +124,23 @@ router.get('/media/:token', async (req: Request, res: Response) => {
 });
 
 /**
- * Relay an image's origin bytes through the decoder, from the byte cache when it's there —
- * the media route's whole body, and the avatar route's fallback to a decoder that predates
- * its endpoint. The caller has throttled and verified the token; this takes a pool slot.
+ * Relays an image through the decoder, or from the byte cache. The caller has throttled and
+ * verified the token.
  */
 async function relayImage(req: Request, res: Response, raw: string): Promise<void> {
-  // ⚠ The cache is consulted before the fetch, but NOT before the pool. An
-  // earlier version returned a hit ahead of `mediaPool.acquire()` on the
-  // reasoning that a hit does no outbound work — true of sockets, and inverted
-  // for memory. A hit reads the whole object into RSS, so bypassing the only
-  // concurrency bound let one session at the throttle ceiling park ~300 x 8 MB
-  // while the pool sat idle. The pool bounds a resource the cache also spends.
   const isRange = typeof req.headers.range === 'string' && req.headers.range !== '';
   const cacheKey = byteCacheKey(raw);
 
   if (!(await mediaPool.acquire())) {
-    // Saturated, not broken. 503 + Retry-After so a media element backs off and retries,
-    // rather than 404, which an <img> treats as a permanent verdict and never re-asks.
+    // 503 so a media element retries; an <img> treats 404 as permanent.
     res.set('Retry-After', '5');
     res.status(503).end();
     return;
   }
 
-  // ⚠ Registered BEFORE the fetch is awaited, and it owns the slot release.
-  //
-  // Attaching this after the await — which can take the decoder's whole headers budget —
-  // meant a client that aborted during the fetch had already fired `close`, so the listener
-  // written to stop us holding the relay open was attached to an event that would never fire
-  // again: connect-then-abort as a cheap amplifier. `close` on a response fires whether it
-  // finished or aborted, which makes it the one place that always runs — so it is also where
-  // the pool slot goes back. Aborting the CONTROLLER covers the window before there is a
-  // stream to destroy.
+  // Registered before the fetch is awaited: a client that aborts during it has already fired
+  // `close`. `close` fires on finish and abort alike, so it owns the slot release; the
+  // controller covers the window before there is a stream to destroy.
   const controller = new AbortController();
   let upstream: Awaited<ReturnType<typeof decoderFetch>> | null = null;
   let released = false;
@@ -233,8 +152,7 @@ async function relayImage(req: Request, res: Response, raw: string): Promise<voi
     upstream?.stream.destroy();
     mediaPool.release();
   };
-  // Bounds slot occupancy even when nothing else will — see MAX_TRANSFER_MS. Tearing the
-  // response down routes through `release` via `close`, so there is still one release path.
+  // Tearing the response down reaches `release` through `close`.
   const transferDeadline = setTimeout(() => {
     upstream?.stream.destroy();
     res.destroy();
@@ -242,17 +160,15 @@ async function relayImage(req: Request, res: Response, raw: string): Promise<voi
   transferDeadline.unref();
 
   res.on('close', release);
-  // A response already gone by the time we got a slot never emits `close` again.
-  // ⚠ The RESPONSE only — an Express request whose body was consumed reads as destroyed
-  // in the ordinary course of things.
+  // A response already gone never emits `close` again. Checked on the response only: a
+  // request whose body was consumed reads as destroyed.
   if (res.destroyed) {
     release();
     return;
   }
 
-  // ⚠ Inside the pool, and after `release` is wired to the response's `close`, so
-  // a hit gives its slot back the same way a relay does. `lookup` never throws —
-  // that is the cache module's headline promise.
+  // Inside the pool: a hit reads the whole object into RSS. After `release` is wired to
+  // `close`: that is how a hit gives its slot back.
   if (cacheEnabled() && !isRange) {
     const hit = await lookup(cacheKey);
     if (hit) {
@@ -264,32 +180,20 @@ async function relayImage(req: Request, res: Response, raw: string): Promise<voi
   try {
     upstream = await decoderFetch(
       raw,
-      // ⚠ Still forwarded. An origin may answer a plain GET with a 206 of its own accord,
-      // and a request that arrives with a Range must be asked about the SAME bytes the
-      // client wants — not silently answered from byte zero. The decoder validates it.
+      // Forwarded so a ranged request gets the bytes it asked for; the decoder validates it.
       typeof req.headers.range === 'string' ? req.headers.range : undefined,
       controller.signal,
     );
-    // The client left, or the stream died, while we were awaiting. Without this the response
-    // never gets its `end()`, so the browser hangs on a half-open response.
+    // The client left, or the stream died, during the await.
     if (released || res.destroyed || upstream.stream.destroyed) {
-      // ⚠ Destroyed HERE, not delegated to `release()` — if the client left during the
-      // fetch, `release()` has already run and latched, and the stream we have only just
-      // been handed would stay open, unread.
+      // `release()` may already have run and latched, so destroy the stream here.
       upstream.stream.destroy();
       release();
       return;
     }
 
-    // The decoder's contract, translated for an <img>:
-    //   200/206  relay (and maybe cache)
-    //   416      the origin's answer to an unsatisfiable range; forward as-is
-    //   413      over the byte cap — a fact about the URL
-    //   503      transient (origin backoff or decoder saturation); Retry-After survives
-    //   403/404/502 and anything else → 404, the permanent verdict a dead origin,
-    //            refused URL or non-image has earned. ⚠⚠ Only 503 may stay transient:
-    //            "not now" and "not ever" being different answers is the whole reason
-    //            the decoder keeps them distinct across the seam.
+    // 416 and 413 pass through; 503 stays transient and keeps Retry-After. Any other status
+    // but 200 or 206 becomes 404, which an <img> treats as permanent.
     if (upstream.status === 416) {
       upstream.stream.destroy();
       if (upstream.headers['content-range']) {
@@ -310,11 +214,9 @@ async function relayImage(req: Request, res: Response, raw: string): Promise<voi
       res.status(413).end();
       return;
     }
-    // ⚠⚠ Parameters stripped and lowercased BEFORE the allowlist. `kindForContentType` refuses
-    // SVG by an exact `=== 'image/svg+xml'` match, so a raw `image/svg+xml; charset=utf-8` from a
-    // non-conformant or compromised decoder would miss it, hit `startsWith('image/')`, and be
-    // relayed inline under our origin. The origin-side fetch normalizes its own copy; this is
-    // the enforcement point on data we treat as untrusted, so it normalizes independently.
+    // Parameters stripped and lowercased before the allowlist: SVG is refused by exact match,
+    // and `image/svg+xml; charset=utf-8` would otherwise pass as `image/`. The decoder is
+    // untrusted.
     const contentType = String(upstream.headers['content-type'] || '')
       .split(';')[0]
       .trim()
@@ -329,17 +231,15 @@ async function relayImage(req: Request, res: Response, raw: string): Promise<voi
     }
 
     applyMediaHeaders(res, contentType);
-    // Range plumbing is the decoder's homework, forwarded: it only claims Accept-Ranges
-    // when the origin demonstrated it (the token-match rule lives there now).
+    // The decoder claims Accept-Ranges only when the origin demonstrated it.
     if (upstream.headers['accept-ranges']) {
       res.setHeader('Accept-Ranges', String(upstream.headers['accept-ranges']));
     }
     if (upstream.headers['content-range']) {
       res.setHeader('Content-Range', String(upstream.headers['content-range']));
     }
-    // ⚠ Content-Length is only forwarded when we KNOW we'll send exactly that many bytes —
-    // echoing it while the body gets cut at the cap below is a length/body mismatch the
-    // client reads as a broken transfer.
+    // Content-Length only when exactly that many bytes will be sent; the cap below may cut
+    // the body.
     const declared = Number(upstream.headers['content-length']);
     const cap = MAX_IMAGE_PROXY_BYTES;
     if (Number.isFinite(declared) && declared <= cap) {
@@ -347,39 +247,25 @@ async function relayImage(req: Request, res: Response, raw: string): Promise<voi
     }
     res.status(upstream.status === 206 ? 206 : 200);
 
-    // ⚠⚠ STREAMED to the cache, never buffered — the destination is a file, so there was
-    // never a reason for the bytes to sit in RSS on the way there. `declared` when the
-    // decoder gave one, the cap when it did not: the writer reserves room before the first
-    // byte, and under-reserving is how the ceiling gets crossed.
-    // ⚠ The origin's own Cache-Control is forwarded across the seam by the decoder and
-    // consulted HERE, at the store decision. See `originPermitsStoring` — GitHub marks its
-    // unrendered-card placeholder `max-age=0`, and we used to keep it for a week.
+    // Streamed to the cache, never buffered. The writer reserves room up front: `declared`
+    // when known, otherwise the cap.
+    // The origin's Cache-Control is consulted for the store (see `originPermitsStoring`).
     const wantCache =
       cacheable(contentType, isRange, upstream.headers['cache-control'] as string | undefined) &&
       upstream.status !== 206;
     const writer = wantCache
       ? await beginStore(cacheKey, Number.isFinite(declared) ? declared : cap)
       : null;
-    // ⚠⚠ `beginStore` is the one await between the released-check above and the stream
-    // handlers below, and it can take real time (a temp-file open on `local`, the opening
-    // POST to `dropper`). A client that aborts DURING it fires `res`'s `close` → `release()`
-    // → `upstream.stream.destroy()`, whose own `close` then fires on a later tick — before the
-    // `stream.on('close')` handler that would abort the writer exists. Without this the writer
-    // is neither aborted nor committed: a leaked fd + orphaned `.tmp` on `local`, a dangling
-    // upload on `dropper`, and `trackPendingStore`'s count never settles. So re-check, and if
-    // we lost the race, undo the store we just opened and settle its decision here.
+    // A client that aborts during `beginStore` destroys the stream before its `close` handler
+    // exists, so the writer would be neither aborted nor committed.
     if (writer && released) {
       void writer.abort();
       return;
     }
-    // Registered only once there is something to decide, and AFTER the race check above so it
-    // is never left dangling. Settled on every exit below. Only a test waits on it — see
-    // `trackPendingStore`.
+    // Registered after the race check so it is never left unsettled. Only a test waits on it.
     const settleDecision = writer ? trackPendingStore() : null;
 
-    // ⚠ The cap enforced on bytes actually seen, EVEN THOUGH the decoder enforces the same
-    // figure origin-side: the decoder is data, not policy, and a skewed or compromised one
-    // must not be able to stream this process an unbounded body.
+    // The cap is enforced here as well as origin-side: the decoder is untrusted.
     let sent = 0;
     const stream = upstream.stream;
     stream.on('data', (chunk: Buffer) => {
@@ -393,27 +279,17 @@ async function relayImage(req: Request, res: Response, raw: string): Promise<voi
     });
     stream.on('error', () => res.destroy());
 
-    // ⚠⚠ `end` is what means "a COMPLETE object", and it is the only thing that may
-    // authorise a store. A body cut short is still a stream of real bytes — cached, it
-    // becomes a permanently broken image served to everyone afterwards and held by their
-    // browsers for a day. `close` fires either way, which is why it cannot be the trigger.
+    // Only `end` means a complete object; a truncated body must never be cached.
     let ended = false;
     stream.on('end', () => {
       ended = true;
     });
 
-    // ⚠ DECIDED on `close`, because that is the one event guaranteed to fire on every path.
+    // Decided on `close`, the one event that fires on every path.
     stream.on('close', () => {
       if (!writer) return;
-      // ⚠⚠ THE BODY MUST BE FRAMED ALL THE WAY BACK TO THE ORIGIN, and this hop's own
-      // framing cannot prove that: the decoder's relay re-frames whatever it got, so an
-      // origin body terminated only by its connection closing — cut or complete, the
-      // protocol cannot tell — arrives here as pristine chunked. The attestation header
-      // is the decoder passing the evidence across the seam (absent = the origin's
-      // framing was unverifiable, so the bytes are uncacheable however clean they look).
-      // Truncation of an attested body still shows mechanically on THIS hop — a cut
-      // chunked stream never emits `end`, a Content-Length mismatch never balances —
-      // which is what `ended` and the declared-length check below hold.
+      // The decoder re-frames whatever it got, so this hop's framing cannot prove the origin's.
+      // The header is the decoder's attestation; absent, the bytes are uncacheable.
       const originFramed = upstream!.headers['x-lurker-origin-framed'] === '1';
       const chunked = String(upstream!.headers['transfer-encoding'] ?? '')
         .toLowerCase()
@@ -423,9 +299,7 @@ async function relayImage(req: Request, res: Response, raw: string): Promise<voi
         void writer.abort().finally(() => settleDecision?.());
         return;
       }
-      // Deliberately not awaited: the reader already has their bytes, and a slow
-      // disk must not hold the response open. Failures are the cache's own problem
-      // — the writer swallows them and simply stays a miss.
+      // Not awaited: a slow disk must not hold the response open. The writer swallows failures.
       void writer
         .commit(contentType)
         .catch(() => {})
@@ -433,10 +307,8 @@ async function relayImage(req: Request, res: Response, raw: string): Promise<voi
     });
     stream.pipe(res);
   } catch {
-    // `decoderFetch` rejects only for the seam itself — no decoder configured, connect
-    // refused, headers that never came, or our own teardown racing it. That is transient
-    // BY DEFINITION (a deploy in progress, a container restarting), and answering 404
-    // would make an <img> hold "missing" for good over a thirty-second deploy window.
+    // `decoderFetch` rejects only for the seam itself (decoder down or restarting) or this
+    // route's own abort. The seam is transient: 503, since an <img> holds a 404 for good.
     release();
     if (!res.headersSent) {
       res.set('Retry-After', '30');
@@ -450,8 +322,6 @@ router.get('/poster/:token', async (req: Request, res: Response) => {
     res.status(404).end();
     return;
   }
-  // Same budget as the media route: a poster is an image a card renders, and a session
-  // replaying byte GETs is the same loop whichever route it loops.
   const verdict = mediaThrottle.allow(String(req.user!.id));
   if (!verdict.ok) {
     res.set('Retry-After', String(verdict.retryAfter));
@@ -459,34 +329,22 @@ router.get('/poster/:token', async (req: Request, res: Response) => {
     return;
   }
 
-  // ⚠⚠ A SIGNED token, verified to a poster key — NOT a raw key. `posterCacheKey` and
-  // `byteCacheKey` are unsalted hashes sharing one cache index, so accepting a bare key here
-  // let any authenticated user read whatever the instance had proxied under `byteCacheKey(url)`
-  // — the cross-user oracle the media route's HMAC prevents. The signature is what proves this
-  // instance minted the key into a descriptor, exactly as `/media` proves it approved a URL.
-  // A bad token is a 403, the same answer `/media` gives a forged one.
+  // A signed token, not a raw key: poster and byte cache keys are unsalted hashes in one
+  // index, so a bare key would let any user read whatever the instance had proxied.
   const key = verifyPosterToken(String(req.params.token));
   if (!key) {
     res.status(403).end();
     return;
   }
 
-  // ⚠⚠ Cache or nothing, BY DESIGN. A poster is the one preview image with no origin URL —
-  // these bytes were decoded by this instance and exist nowhere else — so there is no
-  // proxy-path fallback, and a miss (evicted, cache turned off, a restored backup) is an
-  // honest 404: the card renders without its poster, which is a supported state.
+  // A poster has no origin URL, so there is no proxy fallback: a miss is a 404 and the card
+  // renders without it.
   if (!cacheEnabled()) {
     res.status(404).end();
     return;
   }
 
-  // ⚠⚠ POOLED, and it did not used to be. The reasoning for leaving it out was that a
-  // poster miss is a pure SQLite read — no I/O worth bounding, and the per-user throttle
-  // above caps the rate. That stopped being true when `lookup` gained its cold read: a
-  // miss can now issue an outbound bucket GET, and `mediaThrottle` is PER ACCOUNT, so
-  // nothing bounded these in aggregate. A fleet of clients re-rendering cards on reconnect
-  // — after a sweep has dropped a cell's poster rows, which happens to every row at once —
-  // is precisely the burst that shape produces.
+  // Pooled: a cold `lookup` can issue an outbound bucket GET, and the throttle is per account.
   if (!(await mediaPool.acquire())) {
     res.set('Retry-After', '5');
     res.status(503).end();
@@ -500,38 +358,30 @@ router.get('/poster/:token', async (req: Request, res: Response) => {
     }
     sendCached(res, hit);
   } finally {
-    // ⚠ `finally`, not a `close` listener as the media route uses: this response is
-    // `end()`ed synchronously with a buffer already in hand, so the slot is done with when
-    // the block is. A listener would hold it until the socket drained, for nothing.
+    // The response is ended synchronously from a buffer, so the slot is free here.
     mediaPool.release();
   }
 });
 
-/** An avatar from the decoder is a ≤256 px WebP, tens of KB, an animated one ≤512 KB. A
- *  bigger body is a decoder we shouldn't believe. */
+/** The decoder's avatar is a WebP of at most 512 KB; a bigger body is not to be believed. */
 const MAX_AVATAR_BYTES = 1024 * 1024;
 /** The decoder's square is at most 256 px a side. */
 const MAX_AVATAR_SIDE = 256;
 
 /**
- * Avatar asks of the decoder in flight. Its own pool, not `mediaPool`: an ask holds its slot
- * for the decoder's fetch and decode, up to its 40 s timeout, and a run of slow avatar origins
- * must not leave every /media and /poster on the instance answering 503. Four, against the
- * decoder's two: one cell keeps it busy without much of a queue there.
+ * Separate from `mediaPool`: an ask holds its slot for up to the decoder's 40 s timeout, and
+ * slow avatar origins must not starve /media and /poster. Four against the decoder's two
+ * keeps it busy without much of a queue there.
  */
 const avatarPool = new SlotPool({ size: 4, maxQueued: 200, waitMs: 5_000 });
 
-/** What an avatar ask came to, shared by every viewer who asked meanwhile. */
 type AvatarOutcome =
   | { kind: 'ok'; webp: Buffer }
   | { kind: 'relay' }
   | { kind: 'busy'; retryAfterS: number }
   | { kind: 'none' };
 
-/**
- * One ask per avatar at a time. A user who speaks in a busy channel is seen by every attached
- * client at once, and each would otherwise fetch and decode the same image.
- */
+/** One ask per avatar at a time: every attached client sees a channel's speaker at once. */
 const avatarAsks = new Map<string, Promise<AvatarOutcome>>();
 
 function askAvatar(key: string, raw: string): Promise<AvatarOutcome> {
@@ -549,9 +399,8 @@ async function askDecoderForAvatar(key: string, raw: string): Promise<AvatarOutc
     const got = await decoderAvatar(raw);
     switch (got.status) {
       case 'ok': {
-        // ⚠ The decoder's "WebP" is a claim until its magic bytes say so: it's the box we
-        // expect compromised first. Anything else is no avatar, and the client's tile shows.
-        // Its canvas too, read from the header: a full-size WebP is small when it's plain.
+        // The decoder is untrusted: verify the magic bytes and the canvas size in the header.
+        // The byte cap does not bound the canvas: a plain full-size WebP is small.
         const body = got.webp;
         const canvas = webpCanvasSize(body);
         if (
@@ -563,9 +412,7 @@ async function askDecoderForAvatar(key: string, raw: string): Promise<AvatarOutc
         ) {
           return { kind: 'none' };
         }
-        // Kept when the origin permits it (its Cache-Control, forwarded), as a relay is.
-        // Not awaited: the readers have the bytes either way, and `store` checks them again
-        // and never throws; a failure stays a miss, and the next viewer asks again.
+        // Not awaited: `store` never throws, and a failure stays a miss.
         if (cacheable('image/webp', false, got.cacheControl)) {
           const settle = trackPendingStore();
           void store(key, body, 'image/webp')
@@ -575,12 +422,12 @@ async function askDecoderForAvatar(key: string, raw: string): Promise<AvatarOutc
         return { kind: 'ok', webp: body };
       }
       case 'unsupported':
-        // A decoder older than its /avatar: the origin's bytes, relayed as before lurker#1190.
+        // A decoder older than its /avatar endpoint: relay the origin's bytes (#1190).
         return { kind: 'relay' };
       case 'backoff':
         return { kind: 'busy', retryAfterS: got.retryAfterS };
       case 'down':
-        // The seam itself, transient by definition (a deploy, a restart), as on /media.
+        // The seam itself is transient, as on /media.
         return { kind: 'busy', retryAfterS: 30 };
       case 'none':
         return { kind: 'none' };
@@ -590,7 +437,6 @@ async function askDecoderForAvatar(key: string, raw: string): Promise<AvatarOutc
   }
 }
 
-/** A cached object, answered. Every byte answer from the cache goes out this way. */
 function sendCached(res: Response, hit: { body: Buffer; contentType: string }): void {
   applyMediaHeaders(res, hit.contentType);
   res.setHeader('Content-Length', String(hit.body.length));
@@ -602,14 +448,12 @@ router.get('/avatar/:token', async (req: Request, res: Response) => {
     res.status(404).end();
     return;
   }
-  // The media routes' budget: an avatar is one more image the scroll renders.
   const verdict = mediaThrottle.allow(String(req.user!.id));
   if (!verdict.ok) {
     res.set('Retry-After', String(verdict.retryAfter));
     res.status(429).json({ error: 'too many media requests — slow down' });
     return;
   }
-  // Signed by this instance for this origin URL, as /media's token is (avatarProxy.ts).
   const raw = verifyAvatarToken(String(req.params.token));
   if (!raw) {
     res.status(403).end();
@@ -617,7 +461,7 @@ router.get('/avatar/:token', async (req: Request, res: Response) => {
   }
   const key = avatarCacheKey(raw);
 
-  // A hit reads the whole object into RSS, so it takes a media slot like every other hit.
+  // A hit reads the whole object into RSS, so it takes a media slot.
   if (cacheEnabled()) {
     if (!(await mediaPool.acquire())) {
       res.set('Retry-After', '5');

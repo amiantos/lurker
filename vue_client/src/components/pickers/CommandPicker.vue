@@ -4,15 +4,8 @@
 -->
 
 <!--
-  Slash-command completion menu (#533): commands while the verb is typed, then
-  whatever the command's grammar says the argument under the caret takes — a
-  subcommand, an option, a setting key, a theme. Thin wrapper over
-  VerticalPopover, like NickPicker and ChannelPicker: it owns only how a row
-  looks. The rows themselves come from lib/commands/completion.ts, computed by
-  MessageInput, which also needs them to decide what Enter means.
-
-  Nick and channel arguments don't come here; they open the nick and channel
-  pickers, which already know how to list those.
+  Slash-command completion menu (#533). Rows come from lib/commands/completion.ts via
+  MessageInput; nick and channel arguments open their own pickers instead.
 -->
 
 <template>
@@ -50,7 +43,6 @@ withDefaults(
     open?: boolean;
     rows?: readonly Candidate[];
     anchor?: HTMLElement | null;
-    // The usage line of the slash command being typed, pinned under the rows (#1369).
     hint?: UsageHint | null;
   }>(),
   {
@@ -73,8 +65,7 @@ function onSelect(row: Candidate): void {
   emit('select', row);
 }
 
-// Forward keyboard nav to the popover so MessageInput's textarea keydown
-// handler can drive it (the textarea keeps focus while the menu is open).
+// The textarea keeps focus while the menu is open, so MessageInput drives nav through these.
 const popover = ref<PopoverNav | null>(null);
 defineExpose({
   moveActive: (delta: number) => popover.value?.moveActive(delta),
@@ -88,7 +79,6 @@ defineExpose({
   font-weight: 500;
   white-space: nowrap;
 }
-/* The summary gives way first: the usage is what you came to read. */
 .detail {
   color: var(--fg-muted);
   margin-left: var(--space-6);

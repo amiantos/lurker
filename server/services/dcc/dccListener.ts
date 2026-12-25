@@ -1,18 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// DCC listening-socket allocator (#270 phase 2). Active outgoing DCC — a SEND
-// offer, a CHAT offer, or the reverse leg of a passive receive — needs Lurker to
-// accept ONE inbound TCP connection on a port a peer can reach, then hand the
-// socket off to the sender/chat/receiver engine. This module owns that: it binds
-// a one-shot server on a free port from the operator-configured range
-// (LURKER_DCC_LISTEN_PORT_MIN.._MAX, which must be firewall-open + Docker-
-// published), resolves with the first accepted socket, and auto-closes on a
-// timeout so an unanswered offer can't pin a port open forever.
-//
+// One-shot listener for active outgoing DCC (#270): binds a free port from
+// LURKER_DCC_LISTEN_PORT_MIN.._MAX and resolves with the first accepted socket.
 // The range doubles as the concurrency cap: no free port means no new offer.
-// Deliberately IRC-free and DB-free — the caller advertises the port and owns
-// the transfer/session row; this just produces a socket or a clean failure.
 
 import net from 'net';
 import type tls from 'tls';
@@ -20,25 +11,17 @@ import type tls from 'tls';
 import { dccListenBindHost, dccListenPortRange } from './dccConfig.js';
 import { dccSecureContext, secureAcceptedDccSocket } from './dccTls.js';
 
-// Ports currently bound by a live listener. A port is reserved the instant its
-// server starts listening and released when the listener closes, so two
-// concurrent offers never collide on one port.
+// Reserved when its server starts listening, released when the listener closes.
 const inUse = new Set<number>();
 
-/** Currently-open listener count — exposed for the concurrency guard + tests. */
 export function activeDccListenerCount(): number {
   return inUse.size;
 }
 
-// Every server still bound, so a reset can actually close them.
 const live = new Set<net.Server>();
 
-// Tests reset between cases; production never calls this.
-//
-// ⚠ Closes the servers, not just the bookkeeping. Clearing only `inUse` left a
-// listener that one test leaked still BOUND into the next — so a regression that
-// leaks a port showed up as failures in whichever test ran after it, rather than
-// in the test that exercises the bug.
+// Test-only. Closes the servers too, so a leaked listener fails its own test
+// and not the next one.
 export function resetDccListeners(): void {
   for (const server of live) {
     try {
@@ -51,11 +34,9 @@ export function resetDccListeners(): void {
   inUse.clear();
 }
 
-/** `accepted` rejected because the owner called `close()`: nothing to report,
- *  whoever closed it said why. Every other rejection is the peer's or the
- *  port's — a timeout (DccListenerTimeoutError), a bind failure, or for a
- *  secure listener a handshake the peer failed (#1157) — and the owner has to
- *  say so, because the one-shot listener is gone and the peer can't retry. */
+/** `accepted` rejected because the owner called `close()`: nothing to report.
+ *  Any other rejection is the peer's or the port's, and the owner has to
+ *  report it, because the peer cannot retry a one-shot listener. */
 export class DccListenerClosedError extends Error {
   constructor() {
     super('DCC listener closed');
@@ -63,7 +44,6 @@ export class DccListenerClosedError extends Error {
   }
 }
 
-/** `accepted` rejected because no peer connected within the armed window. */
 export class DccListenerTimeoutError extends Error {
   constructor() {
     super('DCC offer timed out — peer never connected');
@@ -72,55 +52,41 @@ export class DccListenerTimeoutError extends Error {
 }
 
 export interface DccListenHandle {
-  /** The bound port — advertise this to the peer. */
   port: number;
-  /** Resolves with the first inbound socket (server closed to further conns at
-   *  that point). Rejects with DccListenerClosedError on close(), with
-   *  DccListenerTimeoutError when no peer came, or with the bind error. For a
-   *  `secure` listener, the socket is a TLSSocket with its handshake done, and
-   *  a peer whose handshake fails or stalls rejects it with the reason
-   *  (#1157): the peer connected, so that one is worth telling the user. */
+  /** Resolves with the first inbound socket. Rejects with DccListenerClosedError
+   *  on close(), DccListenerTimeoutError when no peer came, or the bind error.
+   *  For a `secure` listener: a TLSSocket with its handshake done, or the
+   *  handshake's failure (#1157). */
   accepted: Promise<net.Socket>;
-  /** Tear down: stop listening, release the port, and reject `accepted` if still
-   *  pending. Idempotent — safe to call after the socket was already handed off. */
+  /** Idempotent. Rejects `accepted` if still pending. */
   close(): void;
-  /** (Re)start the wait for the peer: `ms` from now, it times out. For a
-   *  listener opened with `timeoutMs: null`, called once its advertisement has
-   *  actually gone out (#1149). */
+  /** Restarts the wait for the peer. With `timeoutMs: null`, called once the
+   *  advertisement has gone out (#1149). */
   armTimeout(ms: number): void;
 }
 
 export interface DccListenOptions {
-  /** Auto-close + reject if no peer connects within this window. Null: not
-   *  until `armTimeout` says so. */
+  /** Null: no timeout until `armTimeout`. */
   timeoutMs?: number | null;
-  /** When set, only accept a connection whose remote address matches this host
-   *  (the peer we made the offer to, learned from its ident/host or a passive
-   *  reply). A mismatch is dropped and we keep waiting — hardening against a
-   *  third party racing to grab an advertised port. Null disables the check. */
+  /** Only a connection from this remote address is accepted; any other is
+   *  dropped and the wait goes on, so a third party cannot grab an advertised
+   *  port. Null disables the check. */
   expectPeerHost?: string | null;
-  /** Secure DCC (#1157): the accepted connection is the TLS server side,
-   *  presenting the instance's self-signed certificate; `accepted` resolves
-   *  once the handshake is done. */
+  /** Secure DCC (#1157): the TLS server side, presenting the instance's
+   *  self-signed certificate. */
   secure?: boolean;
 }
 
-// Collapse IPv4-mapped IPv6 (::ffff:1.2.3.4) so a dual-stack listener's reported
-// remote address compares equal to a plain-IPv4 expectation.
+// A dual-stack listener reports IPv4 peers as IPv4-mapped IPv6 (::ffff:1.2.3.4).
 function normalizeAddr(addr: string | undefined): string {
   if (!addr) return '';
   const m = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(addr);
   return m ? m[1] : addr;
 }
 
-/**
- * Bind a one-shot DCC listener on a free port from the configured range.
- * Rejects immediately when no range is configured or every port is in use.
- * The returned handle's `port` is ready to advertise the moment this resolves.
- */
 export function openDccListener(opts: DccListenOptions = {}): Promise<DccListenHandle> {
-  // The certificate is in hand BEFORE the port binds, so the TLS wrap happens
-  // in the accept itself and no byte the peer sends is read in the clear.
+  // The certificate is loaded before the port binds, so the TLS wrap happens in
+  // the accept and no byte from the peer is read in the clear.
   if (opts.secure) return dccSecureContext().then((ctx) => bindDccListener(opts, ctx));
   return bindDccListener(opts, null);
 }
@@ -137,16 +103,13 @@ function bindDccListener(
   const timeoutMs = opts.timeoutMs === undefined ? 120_000 : opts.timeoutMs;
   const expect = opts.expectPeerHost ? normalizeAddr(opts.expectPeerHost) : null;
 
-  // Candidate ports: the whole range minus what's already bound, tried from a
-  // rotating start so concurrent offers don't all probe the same low port first.
   const free: number[] = [];
   for (let p = range.min; p <= range.max; p++) if (!inUse.has(p)) free.push(p);
   if (free.length === 0) {
     return Promise.reject(new Error('no free DCC port (all listeners in use)'));
   }
-  // Rotate over INDICES, not port numbers. Offsetting a port value only works
-  // when the free set is contiguous — with a gap, `indexOf` misses and `slice`
-  // silently collapses the list to its last element.
+  // Rotating start, so concurrent offers don't all probe the same port first.
+  // Rotates over indices: a port-value offset breaks when the free set has a gap.
   const offset = Date.now() % free.length;
   const candidates = free.slice(offset).concat(free.slice(0, offset));
 
@@ -154,7 +117,7 @@ function bindDccListener(
     let idx = 0;
 
     const tryNext = (): void => {
-      // Skip ports another listener grabbed while we were probing.
+      // Another listener may have taken a port during the probing.
       while (idx < candidates.length && inUse.has(candidates[idx])) idx++;
       if (idx >= candidates.length) {
         rejectHandle(new Error('no free DCC port could be bound'));
@@ -171,15 +134,13 @@ function bindDccListener(
         acceptResolve = res;
         acceptReject = rej;
       });
-      // A pending promise with no catcher would log an unhandled rejection if
-      // close() fires before anyone awaits; swallow it — close() is the signal.
+      // close() before anyone awaits would otherwise log an unhandled rejection.
       accepted.catch(() => {});
 
       let timer: ReturnType<typeof setTimeout> | null = null;
-      // ⚠ Only this attempt's own reservation may be released. The port enters
-      // `inUse` in the listen callback, so an EADDRINUSE failure never owns it —
-      // and deleting it there would erase the reservation of the concurrent
-      // caller that just won the race for that same port.
+      // Only this attempt's own reservation may be released: the port enters
+      // `inUse` in the listen callback, so an EADDRINUSE failure never owned it
+      // and deleting it would erase the concurrent winner's reservation.
       let reserved = false;
       const release = (): void => {
         if (reserved) inUse.delete(port);
@@ -206,11 +167,9 @@ function bindDccListener(
         timer.unref?.();
       };
 
-      // The accepted socket while its TLS handshake runs (#1157). ⚠ `settled`
-      // is set at the TCP accept, so without this a close() during the
-      // handshake (a cancel, a teardown) left the handshake running and
-      // `accepted` resolving seconds later for an owner that had let go, which
-      // opened the chat the user had just cancelled.
+      // The accepted socket while its TLS handshake runs (#1157). `settled` is
+      // set at the TCP accept, so a close() during the handshake has to destroy
+      // this, or `accepted` resolves for an owner that has let go.
       let handshaking: net.Socket | null = null;
       let closedByOwner = false;
 
@@ -240,8 +199,8 @@ function bindDccListener(
       };
 
       server.on('error', (err: NodeJS.ErrnoException) => {
-        // EADDRINUSE: the OS holds this port (another process / TIME_WAIT) even
-        // though our set didn't. Try the next candidate rather than failing.
+        // EADDRINUSE: the OS holds the port (another process, TIME_WAIT) though
+        // `inUse` did not.
         release();
         try {
           server.close();
@@ -263,15 +222,11 @@ function bindDccListener(
           return;
         }
         if (expect && normalizeAddr(sock.remoteAddress) !== expect) {
-          // Not the peer we offered to — drop it and keep waiting for the right
-          // one (until the timeout). One-shot semantics still hold: we only
-          // *resolve* once, for a matching peer.
           sock.destroy();
           return;
         }
         settled = true;
         release();
-        // One connection only: stop accepting further dials on this port.
         try {
           server.close();
         } catch {

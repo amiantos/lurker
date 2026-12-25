@@ -4,17 +4,14 @@
 import { defineStore } from 'pinia';
 import { api } from '../api.js';
 
-// Mirror of the user's current/most-recent data-export job. Seeded from
-// GET /api/exports/latest when the data settings pane mounts, kept live by the
-// `export` WebSocket events the server fans out as the background build
-// progresses. One job of each kind per user at a time (the .lurk archive, and
-// chat logs as text, #1335), so a slot per kind is enough.
+// The latest data-export job of each kind (.lurk archive; chat logs as text, #1335).
+// Only one job per kind runs at a time, so a slot per kind is enough.
 export interface ClientExportJob {
   id: number;
   status: 'pending' | 'running' | 'done' | 'error';
   // Absent from a server older than log exports, where every job is the .lurk.
   kind?: 'account' | 'logs';
-  // A logs job: what it covers, and that named for the reader.
+  // Logs jobs only; scopeLabel is the display name.
   scope?: 'buffer' | 'network' | 'all' | null;
   scopeLabel?: string | null;
   includeMessages: boolean;
@@ -31,10 +28,8 @@ export interface ClientExportJob {
 const inFlight = (job: ClientExportJob | null): boolean =>
   job?.status === 'pending' || job?.status === 'running';
 
-// Whether `next` is news about the job in a slot. Not an update for an older
-// job than the one tracked (a late progress frame after a rebuild), and not an
-// older word on the same one: the reply to the request that started a small
-// export can land after the frame that says it is done.
+// False for a frame about an older job, or an older state of the same job: the
+// reply to the request that started a small export can land after its done frame.
 function supersedes(next: ClientExportJob | null, held: ClientExportJob | null): boolean {
   if (!next || !held) return true;
   if (next.id !== held.id) return next.id > held.id;
@@ -45,7 +40,6 @@ function supersedes(next: ClientExportJob | null, held: ClientExportJob | null):
 export const useDataExportStore = defineStore('dataExport', {
   state: () => ({
     job: null as ClientExportJob | null,
-    // The chat-log export, kept by `log-export` frames.
     logJob: null as ClientExportJob | null,
   }),
   actions: {
@@ -55,9 +49,8 @@ export const useDataExportStore = defineStore('dataExport', {
     applyLogs(job: ClientExportJob | null) {
       if (supersedes(job, this.logJob)) this.logJob = job;
     },
-    // Ask again about a job that was building when the socket went away: the
-    // frame that said how it ended (or the restart that ended it) reached
-    // nobody. Called on every snapshot; a request only while one is in flight.
+    // Re-asks about a job held as in flight when the socket dropped: its final
+    // frame, or the restart that ended it, may have been missed.
     async resync() {
       const slots = [
         { held: this.job, url: '/api/exports/latest', apply: this.apply },

@@ -1,22 +1,16 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Plan the JOINs for auto-rejoin on (re)registration. A tight loop of single
-// JOINs trips Libera's per-connection flood limit ("Closing Link: ... (Excess
-// Flood)"), so channels coalesce into comma-separated JOIN lines chunked well
-// under the 512-byte cap. Keyed and keyless channels go in SEPARATE lines:
-// keyed lines carry a positional key list (JOIN #a,#b k_a,k_b), so keeping each
-// keyed line all-keyed means every key lines up 1:1 with its channel — no
-// cross-type alignment to get wrong. Pure + export-only so it's unit-testable
-// without a socket; the caller maps each op to client.join(channels, keys).
+// One JOIN per channel trips Libera's Excess Flood limit, so channels batch
+// into comma-separated JOIN lines well under the 512-byte cap. Keyed and
+// keyless channels go on separate lines so each key aligns 1:1 with its channel.
 export function planChannelRejoins(
   channels: Array<{ name: string; key: string | null }>,
 ): Array<{ channels: string; keys?: string }> {
   const MAX = 400;
   const ops: Array<{ channels: string; keys?: string }> = [];
 
-  // Keyed channels: batch with an aligned key list. Budget both the channel and
-  // key lists plus the single space that joins them on the wire.
+  // A keyed line's budget covers both lists plus the space between them.
   let names: string[] = [];
   let keys: string[] = [];
   let namesLen = 0;
@@ -40,7 +34,6 @@ export function planChannelRejoins(
   }
   flushKeyed();
 
-  // Keyless channels: names only.
   let chunk: string[] = [];
   let len = 0;
   const flush = () => {

@@ -1,41 +1,18 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The registry of buffer-scoped tables, and where each stands in the
-// name→buffer_id normalization (#695).
+// Registry of buffer-scoped tables and where each stands in the name→buffer_id
+// normalization (#695). The companion test checks it against the live schema.
 //
-// Historically a buffer's NAME was its identity: every table below denormalized
-// the target as text with no foreign key, and the cost was a class of "two
-// places storing the name disagree" bugs — a rename or case-fold had to visit
-// every entry here and get each one's collision semantics right (the closed
-// PR #706 measured that cost at ~35 review findings). Normalized, each table
-// references buffers(id), the name lives in exactly one place, and a rename is
-// a single-row UPDATE.
-//
-// `status` records where each table is on that path:
-//   - 'buffer_id'    — normalized: keyed by a buffer_id FK to buffers(id).
-//   - 'pending'      — still name-keyed; scheduled for the satellite rebuild.
-//   - 'glob-list'    — a CSV of channel GLOBS that may span networks. These
-//                      are match patterns, not identities: they cannot
-//                      reference a buffer_id. An entry that IS a buffer's
-//                      name is rewritten when that buffer is renamed or
-//                      merged (#719, ruleScopeRename.ts); a glob is not.
-//   - 'wire-context' — keyed by an IRC-side context string that only
-//                      COINCIDES with a buffer name sometimes. `fish_keys`
-//                      is the case: a key is for a name on the wire, and a
-//                      nick needs no buffer row to have one. (The RPE2E
-//                      tables, removed in 2.9.0, were the first of these.)
-//                      These live on the IRC side of the
-//                      name↔id boundary — like IrcConnection's in-memory maps
-//                      — and must NEVER grow a buffer_id (the drift test
-//                      enforces it). A key follows a rename by the manager's
-//                      own hand (fishManager.rename), not the sweep's.
-//
-// The companion test introspects the live schema in BOTH directions, so this
-// list cannot silently drift from reality (its predecessor did exactly that:
-// a hand-copied list in foldBufferCase stopped being updated around schema 9
-// and by 16 named two dropped tables). The test — not this comment — is what
-// keeps it honest.
+// status:
+//   - 'buffer_id'    — keyed by a buffer_id FK to buffers(id).
+//   - 'pending'      — still name-keyed.
+//   - 'glob-list'    — a CSV of channel globs that may span networks; a pattern
+//                      cannot reference a buffer_id. A literal entry is
+//                      rewritten on rename or merge (#719, ruleScopeRename.ts).
+//   - 'wire-context' — keyed by a name on the wire that needs no buffer row
+//                      (fish_keys). Never grows a buffer_id; follows a rename
+//                      through fishManager.rename.
 
 export type BufferTableStatus = 'buffer_id' | 'pending' | 'glob-list' | 'wire-context';
 
@@ -43,16 +20,13 @@ export interface BufferScopedTable {
   table: string;
   status: BufferTableStatus;
   /**
-   * The target-shaped text column. For 'pending' this is the current key; for
-   * 'glob-list' the pattern column; for 'buffer_id' tables it appears only when
-   * deliberately retained (see `tombstone`).
+   * The target-shaped text column: the key for 'pending', the pattern for
+   * 'glob-list', and on 'buffer_id' tables present only as a `tombstone`.
    */
   targetColumn?: string;
   /**
-   * True when `targetColumn` survives normalization as a write-only log —
-   * "the target as observed at insert time", never a key, never rewritten.
-   * messages.target: dropping it would rewrite a multi-hundred-MB table for a
-   * few bytes a row, and as a non-key it can no longer disagree with anything.
+   * `targetColumn` is a write-only log of the target at insert time, never a
+   * key. messages.target: dropping it would rewrite the whole table.
    */
   tombstone?: boolean;
   /** Values of targetColumn that are sentinels, not buffer names. */
@@ -150,28 +124,14 @@ export const BUFFER_SCOPED_TABLES: readonly BufferScopedTable[] = [
   },
 ];
 
-/** Tables still keyed by name — the satellite-rebuild worklist. */
 export const PENDING_BUFFER_TABLES: readonly BufferScopedTable[] = BUFFER_SCOPED_TABLES.filter(
   (t) => t.status === 'pending',
 );
 
 /**
- * Column names that mean "a buffer target" for drift detection.
- *
- * `channels` is in the list because leaving it out is precisely how
- * `highlight_rules.channels` and `ignored_masks.channels` stayed invisible to
- * an earlier version of this sweep: the singular `channel` matched, the
- * plural matched nothing. `scope` is here because a table hid the same way
- * (the since-removed `e2e_autotrust`): it named a buffer without using any
- * word the list knew about.
- *
- * This is a heuristic and its limits are real: it cannot catch a column that
- * names the concept differently again — `instance_network.channels_json`
- * (admin autojoin config) and `chanlist_channels.name` (ephemeral /LIST cache)
- * are both buffer-name-shaped and both invisible here. Neither is per-user
- * buffer state, so neither belongs in the registry. If you add a buffer-scoped
- * table, key it by `buffer_id`; if it must carry a name, call the column
- * `target` so the sweep sees it.
+ * Column names that mean "a buffer target" for drift detection. A heuristic:
+ * a buffer-scoped table that must carry a name calls the column `target` so
+ * the drift test sees it.
  */
 export const BUFFER_TARGET_COLUMN_NAMES: readonly string[] = [
   'target',
@@ -180,25 +140,19 @@ export const BUFFER_TARGET_COLUMN_NAMES: readonly string[] = [
   'scope',
 ];
 
-/**
- * Tables with a column named like a buffer target that genuinely isn't one.
- * Listed explicitly so the drift test stays a real assertion rather than
- * something that gets loosened the first time it fires.
- */
+/** Tables with a column named like a buffer target that isn't one. */
 export const NON_BUFFER_TARGET_TABLES: readonly string[] = [
   'api_tokens', // scope = permission scope
   'system_messages', // scope = message origin ('lurker')
   'uploader_config', // scope = 'instance' | 'user'
-  'buffers', // target/target_folded ARE the name — the one place it lives
-  'push_log', // a week of diagnostics (#1272): target is what a push was ABOUT, never resolved back
+  'buffers', // target/target_folded are the name itself
+  'push_log', // diagnostics (#1272): target is what a push was about, never resolved back
 ];
 
 /**
- * Nick-keyed per-user state. Not buffer-scoped — these attach to a person, not
- * a buffer — but for a DM the two coincide, so a peer's nick change moves the
- * buffer and leaves these behind under the old nick. Deliberately NOT in the
- * registry: whether a nick note follows its subject through a nick change is a
- * product decision the DM-rename work makes explicitly, not a side effect.
+ * Nick-keyed per-user state. For a DM the nick and the buffer coincide, so a
+ * peer's nick change moves the buffer and leaves these under the old nick.
+ * Not in the registry: whether they follow a nick change is a product decision.
  */
 export const NICK_KEYED_TABLES: readonly string[] = [
   'user_nick_notes',
@@ -206,10 +160,9 @@ export const NICK_KEYED_TABLES: readonly string[] = [
   'user_relay_bots',
   'peer_presence_state',
   'dcc_transfers',
-  'user_metadata_cache', // a rename COPIES the record (#1246): the old nick's lines keep theirs
+  'user_metadata_cache', // a rename copies the record (#1246): the old nick's lines keep theirs
 ];
 
-/** The declared entry for a table, or undefined when it isn't buffer-scoped. */
 export function bufferScopedTable(table: string): BufferScopedTable | undefined {
   return BUFFER_SCOPED_TABLES.find((t) => t.table === table);
 }

@@ -1,22 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Parser for the /xdcc command (#1085) — the XDCC queue, in EasyXdcc's verbs
-// (the HexChat plugin's command set, which the operator picked):
-//
-//   /xdcc add <bot> <pack>                 queue one pack
-//   /xdcc addl <bot> <first> <last>        queue a range
-//   /xdcc addm <bot> <pack> <pack> …       queue several
-//   /xdcc queue [<bot>]                    show the queue
-//   /xdcc rmp | rmpl | rmpm <bot> …        take packs out, same arguments
-//   /xdcc rmbot <bot>                      drop that bot's whole queue
-//
+// Parser for /xdcc (#1085), in EasyXdcc's verbs (the HexChat plugin).
 // EasyXdcc's start/stop/auto/save/load/purge are left out: the queue lives on
-// the server, so it always runs and survives restarts. A pack is a number,
-// with or without its `#` (⚠ the XDCC pack sigil, not a channel). `add` also
-// takes a range, `29-32`, for anyone who doesn't remember addl.
-//
-// Pure and dependency-free so it unit-tests outside the Vue SFC.
+// the server. A pack's `#` is the XDCC pack sigil, not a channel.
 
 import { isSinglePeerTarget } from '../../../../shared/channels.js';
 import { XDCC_MAX_PACKS } from '../../../../shared/xdcc.js';
@@ -44,8 +31,7 @@ function parsePack(raw: string | undefined): number | null {
   return m ? Number(m[1]) : null;
 }
 
-// first..last, either way round, as a list; null past XDCC_MAX_PACKS, which
-// is checked before anything is built (a nine-digit range is a lot of array).
+// null past XDCC_MAX_PACKS, checked before the array is built.
 function range(first: number, last: number): number[] | null {
   const lo = Math.min(first, last);
   const hi = Math.max(first, last);
@@ -55,8 +41,6 @@ function range(first: number, last: number): number[] | null {
 
 const TOO_MANY = `at most ${XDCC_MAX_PACKS} packs at a time`;
 
-// `29`, `#29`, or a range `29-32` / `#29-#32`; 'too many' for a range past
-// the limit.
 function parsePackOrRange(raw: string): number[] | 'too many' | null {
   const m = /^#?(\d{1,9})-#?(\d{1,9})$/.exec(raw.trim());
   if (m) return range(Number(m[1]), Number(m[2])) ?? 'too many';

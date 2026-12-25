@@ -1,44 +1,16 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Native push credentials (#490).
-//
-// These follow the LURKER_SECRET_KEY precedent, not the VAPID one. VAPID's model
-// — auto-generate on first use, store plaintext in app_meta — is wrong here: an
-// APNs .p8 and an FCM service account are issued by Apple and Google, cannot be
-// generated, and are per-APP-BUNDLE rather than per-user. On hosted they're a
-// fleet-wide secret injected by the orchestrator, exactly like LURKER_SECRET_KEY.
-//
-// Unset is NORMAL, not an error: a self-hosted server has no reason to hold the
-// first-party app's signing key, and Web Push still works for it. Set-but-broken
-// IS an error, and the two demands it makes pull in opposite directions:
-//
-//  - Loud. assertPushCredentials() runs at boot (server.ts) and throws, naming
-//    the missing piece. Without it a misconfigured server starts clean and the
-//    error surfaces on the first push, where it is swallowed as a delivery
-//    failure and nobody ever sees it.
-//  - Contained. configuredApns()/configuredFcm() NEVER throw, so one broken
-//    transport can't take down the transports that are fine. deliver() consults
-//    them inside a filter, and a throwing predicate aborts Array.filter outright
-//    — which is how a half-typed APNs config silenced a user's browser too.
-//
-// Why a self-hoster cannot simply supply their own: an APNs key only signs for
-// the bundle ID it was issued to, and an FCM token is scoped to the Firebase
-// project baked into the APK (a mismatch returns MismatchSenderId). So these
-// credentials only ever push to OUR builds. See the #490 discussion.
+// Native push credentials (#490). Unset is normal for a self-hosted server: an
+// APNs key signs only for its bundle id and an FCM token is scoped to the APK's
+// Firebase project, so these push only to the first-party app builds.
 
-/**
- * Accept either base64 or the raw value. Base64 is what an env var can carry
- * without newline mangling (a PEM is multi-line, and `docker run -e` will not
- * preserve it); the raw form is what a human pastes into a compose file with a
- * heredoc. The discriminator is the value's own syntax, so neither is guessed.
- */
+/** Accepts the raw value or its base64; an env var can mangle a multi-line PEM. */
 function decodeMaybeBase64(raw: string, rawPrefix: string, envName: string): string {
   const trimmed = raw.trim();
   if (trimmed.startsWith(rawPrefix)) return trimmed;
-  // No try/catch around this: Buffer.from is LENIENT about base64 and never
-  // throws — it returns garbage bytes for garbage input. So the only usable
-  // check is whether the decoded value looks like what we asked for.
+  // Buffer.from never throws on bad base64; it returns garbage, so the decoded
+  // prefix is the only check.
   const decoded = Buffer.from(trimmed, 'base64').toString('utf8').trim();
   if (!decoded.startsWith(rawPrefix)) {
     throw new Error(
@@ -70,7 +42,7 @@ export interface FcmCredentials {
 let apnsCache: ApnsCredentials | null | undefined;
 let fcmCache: FcmCredentials | null | undefined;
 
-/** Test-only: forget parsed credentials so a test can re-read a changed env. */
+/** Test-only. */
 export function resetCredentialCache(): void {
   apnsCache = undefined;
   fcmCache = undefined;
@@ -88,8 +60,6 @@ export function apnsCredentials(): ApnsCredentials | null {
     apnsCache = null;
     return null;
   }
-  // Partially set is a mistake, not a choice — say which piece is missing rather
-  // than silently disabling push for every iOS device.
   const missing = [
     !key && 'LURKER_APNS_KEY',
     !keyId && 'LURKER_APNS_KEY_ID',
@@ -142,24 +112,15 @@ export function fcmCredentials(): FcmCredentials | null {
   fcmCache = {
     projectId,
     clientEmail,
-    // Google's JSON carries the PEM with literal \n escapes. Anything that has
-    // round-tripped through an env var or a YAML string may too, so unescape
-    // rather than hand crypto a key it will reject as malformed.
+    // Google's JSON carries the PEM with literal \n escapes, which crypto rejects.
     privateKeyPem: privateKey.replace(/\\n/g, '\n'),
   };
   return fcmCache;
 }
 
-// The non-throwing accessors the delivery path uses. A misconfiguration is
-// reported as "not configured" here rather than raised, because by the time a
-// push is being delivered it is far too late to be useful and the throw would
-// take healthy transports down with it. assertPushCredentials() below is what
-// makes sure an operator hears about it, at boot, when they can act on it.
-//
-// The warn-once is a backstop for the case boot validation can't cover (a cell
-// whose env changed under it, or a caller that skipped the boot check): without
-// it, a misconfigured transport would be silently indistinguishable from an
-// unconfigured one.
+// The delivery path's accessors never throw: deliver() calls them inside a
+// filter, where a throw would take healthy transports down. A broken config
+// warns once and reads as unconfigured.
 const warnedBroken = new Set<string>();
 
 function configuredOrNull<T>(name: string, read: () => T | null): T | null {
@@ -184,15 +145,7 @@ export function configuredFcm(): FcmCredentials | null {
   return configuredOrNull('fcm', fcmCredentials);
 }
 
-/**
- * Boot-time validation. Parses every native credential that is set, letting a
- * misconfiguration throw so the server refuses to start with a name for what's
- * wrong — the same bargain LURKER_SECRET_KEY makes in secretCrypto, and for the
- * same reason: a silent downgrade is worse than a failed boot.
- *
- * Unset stays unset: a self-hosted server holding no Apple key is the normal
- * case and must boot cleanly.
- */
+/** Boot-time validation: a set-but-broken credential throws so the server refuses to start. */
 export function assertPushCredentials(): void {
   apnsCredentials();
   fcmCredentials();

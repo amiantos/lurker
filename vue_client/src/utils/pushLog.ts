@@ -1,9 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The push log in words (#1272). The server names a gate; a user reads "a
-// client was visible". Shared by Settings → Notifications (own rows) and
-// Admin → Notifications (everyone's, plus the paste-into-a-bug-report dump).
+// The push log in words (#1272): the server's gate names as reader-facing labels.
 
 import { userDateTime } from './userClock.js';
 
@@ -32,7 +30,7 @@ export interface LiveClient {
   visible: boolean;
 }
 
-/** What held a push, as a reader would say it. The server's names are the keys. */
+/** Keys are the server's gate names. */
 export const SUPPRESSED_REASONS: Record<string, string> = {
   visible_client: 'a client was visible',
   kind_disabled: 'this kind of alert is off',
@@ -56,7 +54,6 @@ export function kindLabel(kind: string): string {
   return KINDS[kind] ?? kind;
 }
 
-/** "bob (Libera)" for a DM, "alice in #lurker (Libera)" for a channel, "test" for a test. */
 export function subjectLabel(row: PushLogRow): string {
   if (row.kind === 'test') return 'test push';
   const net = row.network_name ? ` (${row.network_name})` : '';
@@ -77,7 +74,6 @@ export function deviceLabel(row: PushLogRow): string {
     : `${what} ${row.device || ''}`.trim();
 }
 
-/** The outcome column: "sent to push.lurker.chat (201)", "held: quiet hours", "failed: …". */
 export function outcomeLabel(row: PushLogRow): string {
   if (row.outcome === 'sent') {
     return `sent to ${deviceLabel(row)}${row.status != null ? ` (${row.status})` : ''}`;
@@ -92,10 +88,7 @@ export function outcomeLabel(row: PushLogRow): string {
   return row.device ? `held for ${deviceLabel(row)}: ${why}` : `held: ${why}`;
 }
 
-/**
- * The plain-text dump an admin pastes into a bug report: one line per row,
- * oldest first so it reads as a timeline, every field the server kept.
- */
+/** Plain-text dump for a bug report, oldest first. */
 export function pushLogText(rows: PushLogRow[]): string {
   return [...rows]
     .reverse()
@@ -106,7 +99,6 @@ export function pushLogText(rows: PushLogRow[]): string {
     .join('\n');
 }
 
-/** "Safari on macOS", "Lurker for iOS", or the raw string when nothing matches. */
 export function clientLabel(ua: string | null | undefined): string {
   if (!ua) return 'unknown client';
   if (/^Lurker iOS|Lurker\/.*iOS|CFNetwork/.test(ua)) return 'Lurker for iOS';

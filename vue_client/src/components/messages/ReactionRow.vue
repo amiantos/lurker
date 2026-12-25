@@ -3,17 +3,6 @@
   SPDX-License-Identifier: MPL-2.0
 -->
 
-<!--
-  A line's reactions as a row of chips under its text, one per value with its
-  count. Outlined faintly on the soft background; ours tinted in the
-  accent. Clicking or tapping a chip adds our reaction or takes it back;
-  hovering names who reacted. The trailing
-  add chip (always shown while there are reactions, as Slack does) opens the
-  picker, which is also where a touch screen sees who gave what.
-  Renders nothing when no reactions stand on the line, so an ordinary line
-  keeps its height.
--->
-
 <template>
   <div v-if="groups.length" class="reaction-row">
     <button
@@ -60,9 +49,8 @@ const props = withDefaults(
       nick?: string;
       text?: string;
     };
-    // False on lines we can show reactions on but not send to — a notice
-    // someone else's client reacted to, an encrypted line. The server refuses
-    // both (reactionSendTarget), so the chips must not pretend otherwise.
+    // False where the server refuses a reaction (reactionSendTarget): a notice,
+    // an encrypted line.
     interactive?: boolean;
   }>(),
   { interactive: true },
@@ -75,10 +63,9 @@ const networks = useNetworksStore();
 
 const groups = computed(() => reactions.groupsFor(props.message.id));
 
-// A reaction landing live can add the row, or wrap it onto another line — the
-// line grows under a reader following the live tail. Same contract as
-// MessageBody's `measured`: say so once the DOM has it, and the list re-pins.
-// Only on change; a line that arrives with its reactions is measured with them.
+// A live reaction can add or wrap the row, growing the line under a reader at
+// the tail; `measured` after the DOM update lets the list re-pin. Only on
+// change: a line that arrives with its reactions is measured with them.
 watch(
   () => groups.value.map((g) => `${g.value}:${g.nicks.length}`).join('|'),
   async () => {
@@ -86,17 +73,12 @@ watch(
     emit('measured');
   },
 );
-// A chip of ours takes the reaction back, which the network may not allow even
-// where it takes a new one (+draft/unreact denied, #1101); anyone else's adds
-// ours. The store decides (canToggle).
+// A network can accept +draft/react and still deny +draft/unreact (#1101).
 function chipWorks(g: { value: string }): boolean {
   if (!props.interactive || props.message.id == null) return false;
   return reactions.canToggle(props.message.id, g.value, props.message.networkId);
 }
 
-// The add chip opens the picker to react, so it's off where a new reaction
-// can't go out — a down network, like every other chip, and the message bar's
-// React action, which isn't offered there at all.
 const canAdd = computed(
   () =>
     props.interactive &&
@@ -106,7 +88,7 @@ const canAdd = computed(
 
 function chipTitle(g: { value: string; nicks: string[]; mine: boolean }): string {
   const who = `${g.nicks.join(', ')} reacted ${g.value}`;
-  // Only where the rest of the row still works: a down network greys every chip.
+  // Not on a down network, where every chip is disabled.
   return g.mine && !chipWorks(g) && networks.states[props.message.networkId]?.state === 'connected'
     ? `${who} — this network can't take a reaction back`
     : who;
@@ -123,8 +105,7 @@ function onChipClick(g: { value: string }) {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
-  /* Room below as well as above: a highlighted line's background ends at the
-     line's edge, and chips flush against it looked cut off. */
+  /* Room below too: a highlighted line's background ends at the line's edge. */
   margin: var(--space-2) 0;
   white-space: normal;
 }
@@ -137,18 +118,14 @@ function onChipClick(g: { value: string }) {
   border-radius: var(--radius-reaction);
   color: var(--fg-muted);
   font: inherit;
-  /* Real vertical padding rather than a tall line box: an emoji's glyph sits
-     low in the line, so with none its bottom met the chip's edge while its
-     top floated. One extra pixel below centres it by eye. */
+  /* An emoji's glyph sits low in the line; the extra pixel below centres it. */
   line-height: 1.2;
   padding: var(--space-2) var(--space-4) calc(var(--space-2) + 1px);
   cursor: pointer;
 }
-/* A value can be up to 64 graphemes of text. The chip shows the start of a long
-   one and the tooltip the whole (#1014), as halloy does; the picker shows it
-   all. Cut by the browser, so an emoji or a combining mark is never split.
-   Clipped sideways only, as ReactModal's quick row is: `overflow: hidden` clips
-   every edge, and shaved the bottom off an emoji sitting low in the line. */
+/* A value can be up to 64 graphemes; the tooltip shows the whole (#1014). Cut
+   by the browser, so an emoji or a combining mark is never split. Clipped
+   sideways only: `overflow: hidden` shaves the bottom off a low-sitting emoji. */
 .value {
   max-width: 12ch;
   overflow-x: clip;
@@ -160,14 +137,12 @@ function onChipClick(g: { value: string }) {
   background: color-mix(in srgb, var(--fg) 8%, var(--bg-soft));
   color: var(--fg);
 }
-/* Offline, the reactions still read normally — just not clickable. (The
-   global button:disabled would fade them to half opacity.) */
+/* Overrides the global button:disabled half opacity. */
 .chip:disabled {
   opacity: 1;
   color: var(--fg-muted);
   cursor: default;
 }
-/* Ours: an accent tint and accent text. */
 .chip.mine {
   background: color-mix(in srgb, var(--accent) 15%, transparent);
   border-color: color-mix(in srgb, var(--accent) 30%, transparent);
@@ -176,13 +151,8 @@ function onChipClick(g: { value: string }) {
 .chip.mine:hover:not(:disabled) {
   background: color-mix(in srgb, var(--accent) 25%, transparent);
 }
-/* The add chip is a placeholder, not a reaction, so its icon is faded toward
-   the background — further than main.css's `::placeholder` (55%), which still
-   read as a reaction next to real ones. Mixing toward --bg keeps it dim in both
-   themes. Its outline is a reaction's, so it sits in the row as one of them.
-   It comes up to full strength on hover, except where it's off. The extra pixel
-   below that centres an emoji pushes an icon above centre, so its padding is
-   even. */
+/* Mixed toward --bg to stay dim in both themes. Even padding: the emoji's
+   extra pixel below would push an icon above centre. */
 .chip.add {
   color: color-mix(in srgb, var(--fg-muted) 35%, var(--bg));
   padding-bottom: var(--space-2);

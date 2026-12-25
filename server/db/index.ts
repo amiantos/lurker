@@ -1,9 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The database, opened and brought up to the current schema by importing this
-// file. The work is in schema/, and the numbered steps run in the order they
-// are imported here: each was written to run after the ones before it.
+// Importing this file opens the database and migrates it to the current schema.
+// The numbered schema steps depend on running in this import order.
 import db from './schema/connection.js';
 import './schema/01-columns.js';
 import './schema/02-versions-1-11.js';

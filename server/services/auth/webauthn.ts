@@ -1,12 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// WebAuthn helpers: RP config + a short-lived challenge store.
-//
-// Challenges are kept in-process and keyed by an opaque token returned to the
-// client (and round-tripped via httpOnly signed cookie). They expire after
-// CHALLENGE_TTL_MS so abandoned flows are cleaned up. A server restart clears
-// pending challenges — acceptable for single-user self-hosted use.
+// RP config and an in-process challenge store, keyed by an opaque token the
+// client round-trips in a signed httpOnly cookie. A restart drops pending challenges.
 
 import crypto from 'crypto';
 
@@ -27,8 +23,7 @@ function purge(): void {
 }
 
 export function rpConfig(): { rpID: string; rpName: string; expectedOrigin: string[] } {
-  // RP ID must match the effective domain the browser sees. Defaults work for
-  // the local-dev hostname the user configured in /etc/hosts.
+  // The RP ID must match the effective domain the browser sees.
   const rpID = process.env.WEBAUTHN_RP_ID || 'irc.local.bradroot.me';
   const rpName = process.env.WEBAUTHN_RP_NAME || 'Lurker';
   const rawOrigins = process.env.WEBAUTHN_ORIGIN || 'https://irc.local.bradroot.me:5173';
@@ -46,8 +41,6 @@ export function saveChallenge(payload: Record<string, unknown>): string {
   return token;
 }
 
-/** Whether any unexpired challenge was saved for `purpose` — a ceremony that
- *  may still complete. */
 export function hasLiveChallenge(purpose: string): boolean {
   purge();
   for (const entry of challenges.values()) {
@@ -66,11 +59,9 @@ export function consumeChallenge(token: string | null | undefined): ChallengeEnt
   return entry;
 }
 
-// WebAuthn user handles must be 1-64 bytes of opaque binary. We derive one
-// deterministically from the integer user id so the same user always gets the
-// same handle (required for credential discovery & cross-device sync).
-// The `caint-` prefix is frozen — these bytes live on enrolled authenticators
-// (TouchID/security keys) and cannot be rotated without re-registering passkeys.
+// A WebAuthn user handle is 1-64 opaque bytes and must be stable per user for
+// credential discovery. The `caint-` prefix is frozen: the bytes live on enrolled
+// authenticators, and changing it would orphan every passkey.
 export function userIdToHandle(userId: number): Buffer {
   return Buffer.from(`caint-user-${userId}`, 'utf8');
 }

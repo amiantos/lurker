@@ -4,20 +4,9 @@
 -->
 
 <!--
-  A nick's avatar (#607): a square in the nick's colour with one image of the
-  active tile set over it, or the avatar the user set through IRCv3 metadata
-  (served by the media proxy, never the origin) when there is one. That one
-  is drawn over nothing (#1315): a round or cut-out picture should not sit on
-  a square of the nick's colour. An image that fails to load falls back to
-  the tile, so a dead URL never leaves a blank. Sized by the --avatar-size custom property the surface sets.
-
-  A `mark` tile (#1180) is a placeholder, never a face, an initial or a
-  metadata picture: a notice's is a megaphone over the nick's colour, and the
-  network's own voice (the server buffer's text, system and status lines) is
-  a server over the network's, hashed as the system buffer hashes its name.
-  A notice's "nick" is often not a person
-  (the server's hostname, Lurker's own status lines), and the glyph says what
-  the line is where a face would say who.
+  A tile in the nick's colour (#607), or the IRCv3 metadata avatar, served by
+  the media proxy and never the origin, on no background (#1315).
+  A `mark` (#1180) is a glyph for a line whose nick is often not a person.
 -->
 
 <template>
@@ -64,24 +53,17 @@ import { avatarInk } from '../../../../shared/avatarTiles.js';
 const props = withDefaults(
   defineProps<{
     nick: string;
-    // The network the nick is on, for its metadata avatar and self colour.
     networkId?: number | null;
-    // Pointer affordance; the click handler is the consumer's (attribute fallthrough).
+    // Cursor only; the click handler arrives by attribute fallthrough.
     interactive?: boolean;
-    // Whether this is the user's own line, when the caller knows (the row's
-    // stored flag). Otherwise guessed from the network's current nick — wrong
-    // for a line sent under a nick since changed.
+    // Undefined: guessed from the network's current nick, which is wrong for a
+    // line sent under a nick since changed.
     self?: boolean;
-    // No metadata avatar: the nick is a relay bot's envelope (someone on
-    // another network); the generated tile still shows.
+    // A relay bot's envelope nick, someone on another network: no metadata avatar.
     plain?: boolean;
-    // A placeholder in place of the picture: a notice's megaphone or the
-    // network's server, over the colour `nick` hashes to. No image or
-    // initial, no metadata lookup.
     mark?: 'notice' | 'server' | null;
   }>(),
-  // An explicit undefined: Vue casts an absent Boolean prop to false, which
-  // would read as "not you" and switch the guess off everywhere.
+  // Vue casts an absent Boolean prop to false, which would switch the guess off.
   { networkId: null, interactive: false, self: undefined, plain: false, mark: null },
 );
 
@@ -98,7 +80,6 @@ const meta = computed(() =>
   props.plain || props.mark ? null : networks.metadataFor(props.networkId, props.nick),
 );
 const failed = ref(false);
-// A new URL gets its own chance.
 watch(
   () => meta.value?.avatarUrl,
   () => {
@@ -116,18 +97,14 @@ const color = computed(() => {
   if (isSelf.value) return nicks.selfColorOn(props.networkId);
   return props.nick ? nicks.color(props.nick, props.plain ? null : props.networkId) : null;
 });
-// What reads on that colour, near-white or near-black: the letter's ink, the
-// silhouette's, a placeholder glyph's. The colour is any CSS the user typed,
-// so the engine says what it is. A nick with no colour, or one the engine
-// cannot read, leaves the tile on its own background (.avatar, --bg-soft).
+// The colour is any CSS the user typed, so the browser resolves it. Null or
+// unreadable falls back to the tile's own background, --bg-soft.
 const ink = computed(() => avatarInk(themeColor(color.value) ?? themeColor('var(--bg-soft)')));
 
 const src = computed(() => {
   if (fromMetadata.value) return meta.value!.avatarUrl as string;
   return props.nick ? avatarSets.tileFor(props.nick, ink.value) : null;
 });
-// An Initial set: the first letter of what the head prints — the display
-// name where there is one, else the nick.
 const initial = computed(() => {
   if (avatarSets.activeSet?.kind !== 'initial' || !props.nick) return null;
   const shown = props.plain ? null : displayNames.plainDisplayNameFor(props.networkId, props.nick);
@@ -160,10 +137,8 @@ function onError(): void {
 .nick-avatar.interactive {
   cursor: pointer;
 }
-/* The Initial sets: one letter, centred, faded the way the silhouettes are
-   so the colour shows through. A deliberate exception to the one-font-size
-   rule, with the icon tokens: the letter is a glyph standing in for an
-   image, so it scales with the tile (half its height), not with the text. */
+/* An exception to the one-font-size rule: the letter stands in for an image,
+   so it scales with the tile. */
 .nick-avatar .initial {
   display: flex;
   align-items: center;
@@ -183,10 +158,8 @@ function onError(): void {
 .nick-avatar .mark.dark {
   color: rgba(28, 26, 30, 0.85);
 }
-/* The placeholders: a glyph centred and sized like an initial, half the
-   tile, through the icon token the global .lucide box reads. Classed
-   mark-*, not `notice`: the root of a child component wears its parent's
-   scoped rules too, and MessageList has a `.notice` for its dividers. */
+/* Classed mark-*, not `notice`: a child component's root takes its parent's
+   scoped rules, and MessageList has a `.notice`. */
 .nick-avatar.mark-notice,
 .nick-avatar.mark-server {
   display: inline-flex;

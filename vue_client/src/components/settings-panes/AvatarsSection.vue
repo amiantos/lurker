@@ -2,12 +2,7 @@
   Copyright (c) 2026 Brad Root
   SPDX-License-Identifier: MPL-2.0
 
-  Avatars (#607): a bespoke section of the Appearance pane, after Message
-  layout, which is where avatars are switched on (they are one of its looks).
-  A preview of the active set over the nick palette, the list of sets (the
-  bundled ones plus the user's uploads) with Use/Delete, and an upload box for
-  a zip of square images. Everything here is also operable via /avatars
-  (slash-command-first).
+  A section of the Appearance pane (#607). Everything here is also operable via /avatars.
 -->
 
 <template>
@@ -80,7 +75,6 @@ import {
   avatarSetNameError,
 } from '../../../../shared/avatarSets.js';
 
-// Eight sample nicks: the palette's spread, and the tiles the hash hands them.
 const SAMPLE_NICKS = ['alice', 'bob', 'carol', 'dave', 'erin', 'frank', 'grace', 'heidi'];
 
 const avatarSets = useAvatarSetsStore();

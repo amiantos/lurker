@@ -3,41 +3,14 @@
 
 import type Database from 'better-sqlite3';
 
-// Case-fold repair for forked buffers (#268 channels, #289/#327 generalization).
-//
-// IRC targets are case-insensitive, but some servers relay a different case than
-// the one we joined/opened with (DALnet's registered #Christian vs the
-// #christian we joined; a DM peer presented as `bob` vs the `Bob` we /query'd).
-// Buffers used to key by exact case, so a stray case forked a second,
-// metadata-less buffer with state split across the two casings. The live paths
-// now fold case (canonicalChannelTarget server-side; the buffers store
-// client-side), but already-forked rows linger in the DB across every
-// target-keyed table.
-//
-// This is the one repair routine, shared by:
-//   - the schema-version-9 one-shot migration (server/db/index.ts), scope 'all'
-//     — merges every forked buffer (channels and DMs) when a DB upgrades past
-//     v9; and
-//   - the manual `tools/fold-buffer-case.ts` operator script — a re-runnable
-//     fallback (scope 'all' by default, --channels-only to narrow) for forks
-//     that appear after the migration already ran.
-//
-// Canonical case = the variant carrying the most messages (the buffer you
-// actually used = the case you joined/opened with), ties broken by `target ASC`
-// purely for determinism. A target that never drifted (a single case) maps to
-// itself and is left untouched, so #idleRPG stays #idleRPG. The flat ':'-virtual
-// buffers (`:server:`…) are never folded. Composite-PK tables merge
-// conflict-aware (furthest read pointer + clear marker, joined flag, junk-close
-// dropped). The whole apply runs in one transaction; dryRun computes the same
-// report without mutating.
+// Merges buffers forked by target case (#268, #289, #327): some servers relay a
+// different case than the one joined or opened. Canonical case is the variant
+// with the most messages, ties by target ASC; ':'-virtual buffers never fold.
 
-// The schema version this fold was last audited against. The schema-version-9
-// migration in index.ts calls foldBufferCase mid-upgrade (before the version row
-// is written), so it can't be gated — but the manual operator script refuses to
-// run unless the DB sits exactly here. A future migration that adds or reshapes
-// a buffer-keyed table must re-check TARGET_TABLES (and the channels/buffer_reads
-// merges) below, then deliberately bump this in lockstep with SCHEMA_VERSION in
-// index.ts — so the script can never silently fold an out-of-date table set.
+// Schema version this fold was last audited against; tools/fold-buffer-case.ts
+// refuses any other. The migrations call the fold mid-upgrade, before the
+// version row is written, so the fold itself cannot be gated. A migration that adds or reshapes a buffer-keyed table
+// must re-check TARGET_TABLES and bump this with SCHEMA_VERSION.
 export const FOLD_VALIDATED_SCHEMA_VERSION = 9;
 
 export type FoldScope = 'channels' | 'all';
@@ -49,7 +22,7 @@ export interface FoldVariant {
 
 export interface FoldGroup {
   networkId: number;
-  // Lowercased target the variants share (the SQL `lower()` key).
+  // lower(target), shared by the variants.
   lkey: string;
   canonical: string;
   variants: FoldVariant[];
@@ -58,28 +31,18 @@ export interface FoldGroup {
 export interface FoldReport {
   scope: FoldScope;
   applied: boolean;
-  // Per-table count of rows that were (or, in dryRun, would be) rewritten or
-  // dropped — the authoritative "what changes". Keyed by table name. Empty when
-  // the caller passed report:false (the migration), which skips its computation.
+  // Rows rewritten or dropped (in dryRun, that would be), by table. Empty when
+  // report is false.
   rowsAffected: Record<string, number>;
-  // Human-facing fork summary derived from message counts: each lkey that has
-  // more than one message-cased variant, with the chosen canonical. A fork whose
-  // stray case carries no messages (only e.g. a draft) still gets folded — it
-  // shows in rowsAffected — but won't appear here, since groups are message-based.
+  // Only forks with messages in more than one case; a stray case holding just
+  // a draft is still folded and shows in rowsAffected alone.
   forks: FoldGroup[];
 }
 
-// Tables keyed by a per-buffer `target` column (channels live in `channels.name`,
-// handled separately). Order matters only for readability; each fold is
-// independent.
-//
-// The fold runs against whatever SHAPE the given db actually has: it's called
-// from the schemaVersion<9 and <16 blocks (every table below still name-keyed
-// there), but the v18 rebuild moves the view-state satellites onto buffer_id
-// keys — on a migrated database only `messages.target` (an insert-time log)
-// and any lingering legacy tables remain foldable, and the per-table guards
-// below skip the rest. Case forks in the id-keyed world are two `buffers`
-// rows, which merge via the rename machinery, not this fold.
+// Tables keyed by a `target` column; channels.name is handled separately.
+// After the v18 rebuild the view-state tables key by buffer_id, so on a
+// migrated database only messages.target and any lingering legacy tables are
+// still foldable.
 const TARGET_TABLES = [
   'messages',
   'input_history',
@@ -97,20 +60,13 @@ export function foldBufferCase(
 ): FoldReport {
   const scope: FoldScope = opts.scope ?? 'channels';
   const dryRun = opts.dryRun ?? false;
-  // The migration discards the return, so it opts out (report:false) to skip the
-  // two extra full `messages` scans the report costs — the per-table COUNTs and
-  // the variant GROUP BY. The operator script keeps it (default true); it prints
-  // the report in both dry-run and apply. The apply path needs only _buf_canon.
+  // The report costs two more full scans of messages; the migration skips it.
   const wantReport = opts.report ?? true;
 
-  // Which targets the fold considers. 'channels' restricts to #-prefixed
-  // channels; 'all' covers every real buffer — every channel prefix (#, &, +, !)
-  // and DM nicks — while still excluding the ':'-virtual buffers.
+  // 'all' covers every channel prefix (#, &, +, !) and DM nicks.
   const pred = (col: string) => (scope === 'all' ? `${col} NOT LIKE ':%'` : `${col} LIKE '#%'`);
 
-  // Resolves a row's canonical case from the temp table; matches only off-case
-  // rows that have a canonical to fold into (so single-case targets and virtuals
-  // are skipped). Table names are literals from TARGET_TABLES, never user input.
+  // Table names are literals from TARGET_TABLES, never user input.
   const canonExpr = (t: string) =>
     `(SELECT c.canon FROM _buf_canon c
         WHERE c.network_id = ${t}.network_id AND c.lkey = lower(${t}.target))`;
@@ -119,10 +75,7 @@ export function foldBufferCase(
         WHERE c.network_id = ${t}.network_id AND c.lkey = lower(${t}.target)
           AND c.canon <> ${t}.target)`;
 
-  // A table participates only while it exists AND still carries a `target`
-  // column (a missing table's PRAGMA returns no rows, so both collapse to one
-  // check). See the TARGET_TABLES comment — the v18 rebuild retires the
-  // satellites' name columns.
+  // PRAGMA table_info returns no rows for a missing table.
   const hasTargetColumn = (t: string): boolean =>
     (db.prepare(`PRAGMA table_info(${t})`).all() as Array<{ name: string }>).some(
       (c) => c.name === 'target',
@@ -133,8 +86,7 @@ export function foldBufferCase(
     .get();
 
   const work = (): FoldReport => {
-    // Connection-local temp table; drop defensively in case a prior run in this
-    // same connection left one behind.
+    // A prior run on this connection may have left the temp table behind.
     db.exec(`DROP TABLE IF EXISTS _buf_canon`);
     db.exec(`
       CREATE TEMP TABLE _buf_canon AS
@@ -149,9 +101,7 @@ export function foldBufferCase(
       ) WHERE rn = 1
     `);
 
-    // ---- Report (computed pre-apply so counts reflect what will change).
-    // Skipped entirely when the caller doesn't want it (the migration), since
-    // these queries scan `messages` twice more on top of _buf_canon. ----
+    // Computed before the apply so counts reflect what will change.
     const rowsAffected: Record<string, number> = {};
     let forks: FoldGroup[] = [];
     if (wantReport) {
@@ -211,20 +161,16 @@ export function foldBufferCase(
     }
 
     if (!dryRun) {
-      // id-keyed (target not unique) — straight rewrite. `target` is not an
-      // indexed input of messages_fts, so the guarded AFTER UPDATE trigger
-      // doesn't fire and nothing is reindexed.
+      // target is not an indexed input of messages_fts, so its AFTER UPDATE
+      // trigger does not fire.
       for (const t of ['messages', 'input_history'].filter((t) =>
         foldable.includes(t as (typeof TARGET_TABLES)[number]),
       )) {
         db.exec(`UPDATE ${t} SET target = ${canonExpr(t)} WHERE ${needsFold(t)}`);
       }
 
-      // channels: UNIQUE(network_id, name). Fold to canon (joined if ANY variant
-      // was joined, earliest created_at, and any +k key from either side), then
-      // drop the off-case variant. Carrying `key` here is essential — without it
-      // the merge would strip the channel key off a case-forked keyed channel
-      // and it would fail to auto-rejoin after the next reconnect.
+      // UNIQUE(network_id, name). Without the +k key carried over, a keyed
+      // channel fails to auto-rejoin after the next reconnect.
       if (hasChannelsTable) {
         db.exec(`
         INSERT INTO channels (network_id, name, joined, created_at, key)
@@ -245,8 +191,8 @@ export function foldBufferCase(
       `);
       }
 
-      // buffer_reads: composite PK. Merge keeping the furthest read pointer and any
-      // clear marker, then drop the variant so nothing resurfaces as unread.
+      // Keeps the furthest read pointer and clear marker so nothing resurfaces
+      // as unread.
       if (foldable.includes('buffer_reads')) {
         db.exec(`
         INSERT INTO buffer_reads
@@ -275,14 +221,13 @@ export function foldBufferCase(
         db.exec(`DELETE FROM buffer_reads WHERE ${needsFold('buffer_reads')}`);
       }
 
-      // closed_buffers: a stray-cased row was the junk buffer the user closed; the
-      // canonical buffer's own open/closed state wins, so drop the off-case rows.
+      // An off-case row is the junk buffer the user closed; the canonical
+      // buffer's own state wins.
       if (foldable.includes('closed_buffers')) {
         db.exec(`DELETE FROM closed_buffers WHERE ${needsFold('closed_buffers')}`);
       }
 
-      // Remaining per-(user, network, target) state: move to canon, or drop if a
-      // canon row already exists (its state wins).
+      // An existing canonical row wins; the off-case row is dropped.
       for (const t of [
         'pinned_buffers',
         'nicklist_collapsed',
@@ -293,8 +238,7 @@ export function foldBufferCase(
         db.exec(`DELETE FROM ${t} WHERE ${needsFold(t)}`);
       }
 
-      // Keep pin positions dense per (user, network): a dropped duplicate pin can
-      // leave a gap, and reorderPins assumes 0..n-1 (same fix as schemaVersion 7).
+      // A dropped duplicate pin leaves a gap; reorderPins assumes 0..n-1.
       if (foldable.includes('pinned_buffers')) {
         db.exec(`
         WITH renum AS (
@@ -318,8 +262,8 @@ export function foldBufferCase(
     return { scope, applied: !dryRun, rowsAffected, forks };
   };
 
-  // dryRun only reads (plus a connection-local temp table), so it runs outside a
-  // transaction; apply wraps the whole rewrite in one so a failure can't leave a
-  // half-folded buffer.
+  // Apply runs in one transaction, so a failure cannot leave a half-folded
+  // buffer; dryRun writes only its connection-local temp table and runs
+  // outside one.
   return dryRun ? work() : db.transaction(work)();
 }

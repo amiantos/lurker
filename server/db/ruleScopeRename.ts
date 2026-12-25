@@ -5,27 +5,12 @@ import db from './index.js';
 import { parseChannelList } from '../../shared/channels.js';
 
 // Rule scopes follow a buffer through a rename or a merge (#719).
-//
-// A channel mute is an ignore rule scoped to the channel's name, and a
-// highlight or ignore rule can be scoped to a list of names too
-// (`ignored_masks.channels`, `highlight_rules.channels`). Those lists are
-// patterns, not identities, so they cannot hold a buffer id, and until this
-// they stayed behind when the name moved: an op renaming `#old` to `#new`
-// unmuted it for everyone who had it muted.
-//
-// What moves is an entry that IS the old name: equal to it under the network's
-// fold. A glob that merely matched it (`#old*`) is a statement about names and
-// is left as the user wrote it.
-//
-// A rule that applies to this network alone has the entry REPLACED. A rule
-// that spans others (a global ignore rule; a highlight rule with no network,
-// or several) has the new name ADDED beside the old one, because the same
-// entry also means `#old` everywhere else, and the old name on this network no
-// longer exists for it to match.
-//
+// Only an entry equal to the old name under the network's fold moves; a glob
+// that merely matched it stays. A rule for this network alone has the entry
+// replaced; one spanning other networks gets the new name added beside the
+// old, which still means the old name elsewhere.
 // Every function here runs inside the caller's transaction.
 
-/** Which rule lists changed, for the caller to invalidate and announce. */
 export interface RuleScopeMoves {
   /** Ignore buckets touched: a network id, or null for the global one. */
   ignore: (number | null)[];
@@ -35,12 +20,8 @@ export interface RuleScopeMoves {
 export const NO_RULE_SCOPE_MOVES: RuleScopeMoves = { ignore: [], highlight: false };
 
 /**
- * `list` with the buffer's old name moved to its new one, or null when no
- * entry names the old buffer. The matcher compares case-insensitively
- * (shared/ignoreMatch buildChannelMatcher), so an entry that already reads as
- * the new name under that comparison needs nothing: a rename that only
- * changes case never rewrites, and neither does a merge of two spellings a
- * rule already covers.
+ * Null when no entry names the old buffer. An entry already equal to the new
+ * name case-insensitively is left alone, as the matcher compares that way.
  */
 export function moveScopeEntry(
   list: readonly string[],
@@ -51,8 +32,8 @@ export function moveScopeEntry(
 ): string[] | null {
   const fromFolded = fold(from);
   const toLower = to.toLowerCase();
-  // `*` and `?` make an entry a glob to the matcher even when a channel is
-  // really called that: it may cover other channels too, so it stays.
+  // The matcher treats an entry with `*` or `?` as a glob even when a channel
+  // has that exact name; it may cover other channels, so it stays.
   const names = (entry: string) =>
     !/[*?]/.test(entry) && fold(entry) === fromFolded && entry.toLowerCase() !== toLower;
   if (!list.some(names)) return null;
@@ -95,8 +76,7 @@ const ignoreRowsStmt = db.prepare(`
   WHERE user_id = ? AND (network_id = ? OR network_id IS NULL) AND channels IS NOT NULL
   ORDER BY id ASC
 `);
-// The same identity addRule dedupes on (ignoredMasks findIdenticalStmt): every
-// dimension but the expiry.
+// Same identity as ignoredMasks findIdenticalStmt: everything but the expiry.
 const ignoreTwinStmt = db.prepare(`
   SELECT id, expires_at AS expiresAt FROM ignored_masks
   WHERE user_id = @userId AND network_id IS @networkId AND id != @id
@@ -112,7 +92,7 @@ const ignoreSetChannelsStmt = db.prepare(`UPDATE ignored_masks SET channels = ? 
 const ignoreSetExpiryStmt = db.prepare(`UPDATE ignored_masks SET expires_at = ? WHERE id = ?`);
 const ignoreDeleteStmt = db.prepare(`DELETE FROM ignored_masks WHERE id = ?`);
 
-// The longer-lived of two expiries; null is "never".
+// null is "never".
 function laterExpiry(a: string | null, b: string | null): string | null {
   if (a === null || b === null) return null;
   return Date.parse(a) >= Date.parse(b) ? a : b;
@@ -126,8 +106,7 @@ function moveIgnoreScopes(
   fold: (name: string) => string,
 ): (number | null)[] {
   const touched = new Set<number | null>();
-  // Ignore scopes are stored lowercased (the menu and the parser both write
-  // them that way, and a later toggle dedupes on the exact text).
+  // Ignore scopes are stored lowercased; a later toggle dedupes on exact text.
   const toStored = to.toLowerCase();
   for (const row of ignoreRowsStmt.all(userId, networkId) as IgnoreScopeRow[]) {
     const moved = moveScopeEntry(
@@ -140,10 +119,8 @@ function moveIgnoreScopes(
     if (!moved) continue;
     const channels = moved.join(',');
     touched.add(row.networkId);
-    // The new name may already carry this very rule: both sides of a merge
-    // were muted, or the channel was renamed back to a name muted before.
-    // Two identical rows would show twice in the list and one toggle would
-    // remove only one, so they become one, keeping the longer life.
+    // The new name may already carry this rule (both sides of a merge muted);
+    // fold the two rows into one, keeping the later expiry.
     const twin = ignoreTwinStmt.get({ ...row, userId, channels }) as
       | { id: number; expiresAt: string | null }
       | undefined;
@@ -177,8 +154,7 @@ function moveHighlightScopes(
   fold: (name: string) => string,
 ): boolean {
   let touched = false;
-  // Read back lowercased whatever was typed (parseChannelList), so the new
-  // name is written the way the rest of the list will read.
+  // parseChannelList reads entries back lowercased.
   const toStored = to.toLowerCase();
   const rows = highlightRowsStmt.all({ userId, networkId }) as {
     id: number;
@@ -187,8 +163,7 @@ function moveHighlightScopes(
     here: number;
   }[];
   for (const row of rows) {
-    // No junction row is a rule for every network; otherwise it has to name
-    // this one to have applied to the buffer at all.
+    // No junction rows means the rule applies to every network.
     if (row.networks > 0 && !row.here) continue;
     const moved = moveScopeEntry(
       parseChannelList(row.channels),
@@ -205,9 +180,8 @@ function moveHighlightScopes(
 }
 
 /**
- * Move every rule scope that names the buffer `from` to `to`, for one user on
- * one network. `fold` is the network's case fold, passed in because the
- * casemapping refold runs this under a mapping it has not stored yet.
+ * `fold` is passed in because the casemapping refold runs this under a
+ * mapping it has not stored yet.
  */
 export function moveRuleScopes(
   userId: number,

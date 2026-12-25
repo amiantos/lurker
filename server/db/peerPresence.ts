@@ -3,18 +3,11 @@
 
 import db from './index.js';
 
-// One row per peer per network. `state` is the most recent transition we
-// know about (one of 'online' | 'offline' | 'away' | 'back'); `state_at` is
-// the wall time it happened. `away_message` carries the /away reason and
-// is only meaningful when state='away'. Each row is fully replaced on
-// every transition — there is no per-pair history. Mirrors the "most
-// recent event wins" semantics the client uses to render a singular
-// marker in the DM buffer.
+// One row per peer per network, replaced on every transition; there is no
+// history. `away_message` is only meaningful when state='away'.
 
-/** Valid peer presence states. */
 export type PeerState = 'online' | 'offline' | 'away' | 'back';
 
-/** A row from the `peer_presence_state` table. */
 export interface PeerPresenceRow {
   network_id: number;
   nick: string;
@@ -23,7 +16,6 @@ export interface PeerPresenceRow {
   away_message: string | null;
 }
 
-/** Projected presence shape returned to callers (camelCase aliases). */
 export interface PeerPresence {
   nick: string;
   state: PeerState;
@@ -74,10 +66,8 @@ export function listPeerPresenceForNetwork(networkId: number): Array<PeerPresenc
   return (listForNetworkStmt.all(networkId) as PeerPresenceRow[]).map(rowToState);
 }
 
-// Write a transition. Caller must have already gated for idempotency (same
-// state → skip) and for invariants ('back' only valid when prev was 'away').
-// awayMessage is only meaningful when state='away'; callers pass null for
-// other states so the column reflects the current cycle.
+// The caller gates idempotency (same state skips) and invariants ('back' only
+// after 'away'), and passes a null awayMessage for every state but 'away'.
 export function writePeerState(
   networkId: number,
   nick: string,

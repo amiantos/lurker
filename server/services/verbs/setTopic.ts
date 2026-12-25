@@ -29,12 +29,8 @@ registerVerb({
         description: 'The new topic. An empty string clears the channel topic.',
       },
     },
-    // `topic` is required on purpose. It used to be optional and defaulted to
-    // '', which sent `TOPIC #chan :` — the IRC *clear* — so an agent that
-    // simply forgot the argument silently wiped a channel topic. Requiring it
-    // makes clearing an explicit `topic: ""`. (The web client's /topic resolves
-    // the same ambiguity the other way: no body sends a parameterless `TOPIC
-    // #chan`, which QUERIES. Here that job belongs to get_topic.)
+    // `topic` is required: defaulting it to '' would send `TOPIC #chan :`,
+    // which clears the topic when an agent merely omits the argument.
     required: ['networkId', 'channel', 'topic'],
     additionalProperties: false,
   },

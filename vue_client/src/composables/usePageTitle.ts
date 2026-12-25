@@ -9,31 +9,12 @@ import { useSettingsStore } from '../stores/settings.js';
 import { useViewport } from './useViewport.js';
 import { pageTitle } from '../lib/pageTitle.js';
 
-// Keep document.title naming the location (#1462). Called once from App.vue,
-// which lives as long as the document, so the effect needs no teardown.
-//
-// The title names the buffer ON SCREEN, which is the route's buffer with two
-// exceptions, both places the shells show networks.activeKey instead:
-//
-//  - A DM opened optimistically has no server id, so no URL: useBufferRoute
-//    holds the route on the previous buffer until the id lands, while both
-//    shells show the DM (MobileChat's activeLacksId).
-//  - The desktop shell shows the active buffer at `/` too. It gets there by
-//    Admin's "← back", or by widening a window that sat on the mobile list.
-//
-// Otherwise NOT activeKey: it lingers on the last-opened buffer while the user
-// sits on Settings or the phone's member list (see useViewedBuffer), and a title naming a
-// buffer that isn't on screen would be wrong. The members route
-// carries the same `:id` and so keeps its buffer's title.
-//
-// Reactive on the stores as well as the route, so a cold-start deep link picks
-// its title up when the snapshot lands, and a renamed network or a DM whose
-// peer changed nick retitles in place.
-//
-// Names are opt-in (look.title.buffer_names, off by default since #1515):
-// off, every chat page is plain "Lurker", keeping channel, DM and network
-// names out of the tab strip and the browser's history. Until the settings
-// load effective() answers that default, so a deep link never flashes a name.
+// Keeps document.title naming the buffer on screen (#1462): the route's buffer,
+// or networks.activeKey where the shells show that instead (a DM with no server
+// id yet, and the desktop shell at `/`). Elsewhere activeKey lingers on the
+// last-opened buffer.
+// Names are opt-in (look.title.buffer_names, #1515). effective() answers off
+// until the settings load, so a deep link never flashes a name.
 export function usePageTitle(): void {
   const route = useRoute();
   const buffers = useBuffersStore();

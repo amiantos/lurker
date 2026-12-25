@@ -3,27 +3,18 @@
 
 import { ownsNetwork } from '../db/networks.js';
 
-// Single registry of transport-agnostic verbs the MCP server and (where it
-// makes sense) the WS hub both call into. Each verb declares a name, a
-// human-readable description, a scope ('read' or 'read-write'), a JSON
-// Schema describing its inputs (published verbatim through MCP tools/list),
-// and a handler.
-//
-// Registration happens at module import time inside each verb file under
-// services/verbs/. The aggregator services/verbs/index.js imports all of them
-// so a single side-effecting import wires up the full surface.
+// Transport-agnostic verbs shared by the MCP server and the WS hub. Each file
+// under services/verbs/ registers itself on import.
 
-/** The context object passed to every verb handler. */
 export interface VerbContext {
   userId: number;
   scope: string;
   transport: string;
-  /** Aborted when the caller stopped waiting (an HTTP request that closed). A
-   *  verb whose work can be abandoned stops it; the rest ignore it. */
+  /** Aborted when the caller stopped waiting (an HTTP request that closed). */
   signal?: AbortSignal;
 }
 
-/** JSON Schema fragment used to describe verb inputs. */
+/** JSON Schema, published verbatim through MCP tools/list. */
 export interface VerbInputSchema {
   type: string;
   properties?: Record<string, unknown>;
@@ -72,9 +63,6 @@ export function getVerb(name: string): VerbEntry | null {
   return verbs.get(name) || null;
 }
 
-// Lists verbs the caller can actually invoke. A read-only token sees only
-// read verbs in tools/list — there's no point advertising a tool the agent
-// will be 403'd on.
 export function listVerbs(
   callerScope: string,
 ): Array<{ name: string; description: string; inputSchema: VerbInputSchema }> {
@@ -96,12 +84,8 @@ function codeError(message: string, code: string): CodeError {
   return err;
 }
 
-// Universal boundary: scope check + required-field check + network-ownership
-// check. Verbs trust ctx to carry an authenticated userId and the granted
-// scope. Anything with a numeric networkId in the input gets ownership-checked
-// here rather than at each call site; verbs are still free to do additional
-// structural validation in their handlers (e.g. rejecting empty-after-trim
-// strings that the JSON Schema can't express).
+// The auth boundary for every verb: handlers trust ctx and never re-check
+// scope or ownership of input.networkId.
 export function callVerb(
   name: string,
   ctx: VerbContext,
@@ -114,10 +98,7 @@ export function callVerb(
   if (verb.scope === 'read-write' && ctx.scope !== 'read-write') {
     throw codeError(`scope insufficient: ${name} requires read-write`, 'forbidden');
   }
-  // Required-field check from the verb's declared JSON Schema. Without this
-  // the ownership check below could be bypassed simply by omitting networkId,
-  // and the handler would coerce undefined to NaN and surface a confusing
-  // downstream error instead of a clean invalid_input.
+  // Without this, omitting networkId would skip the ownership check below.
   const required = Array.isArray(verb.input?.required) ? verb.input.required : null;
   if (required) {
     const payload = input || {};
@@ -136,8 +117,6 @@ export function callVerb(
   return verb.handler(ctx, input || {});
 }
 
-// Test-only: wipe the registry between cases. Real code should never call
-// this; the registry is intended to be populated once at process start.
 export function resetForTests(): void {
   verbs.clear();
 }

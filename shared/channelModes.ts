@@ -1,25 +1,17 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// A network's channel-mode vocabulary, parsed ONCE on the server from its
-// ISUPPORT and handed to clients as `modeSpec` (#727). The browser never sees
-// 005 (see shared/modes.ts), so everything a client needs to render a mode
-// control, rank a member, or split a MODE line lives in this one shape.
+// A network's channel-mode vocabulary, parsed on the server from ISUPPORT and
+// sent to clients as `modeSpec` (#727): the browser never sees 005.
 //
-// Parsing follows weechat and irssi, the spec-faithful references:
-//
-//   - CHANMODES=A,B,C,D: A = list modes (a mask on both + and -), B = always a
-//     param, C = a param only when set, D = flags. Absent → the RFC defaults.
-//   - PREFIX=(modes)symbols, highest rank first. A letter that appears in both
-//     PREFIX and CHANMODES is a prefix (weechat irc-mode.c, irssi
-//     irc-servers.c — some ircds list prefix letters in group A).
-//   - MODES = the most PARAMETER-taking changes one MODE line may carry. A bare
-//     `MODES` token means no limit; absent means 3.
-//
-// ⚠ `q` is the classic trap: a quiet LIST mode on solanum (in CHANMODES A, not
-// in PREFIX), an owner PREFIX on InspIRCd/Unreal. Nothing here hardcodes it.
+// Parsing follows weechat and irssi:
+//   - A letter in both PREFIX and CHANMODES is a prefix (some ircds list prefix
+//     letters in group A).
+//   - MODES caps the param-taking changes per MODE line. A bare `MODES` token
+//     means no limit; absent means 3.
+//   - `q` is a quiet list mode on solanum and an owner prefix on InspIRCd and
+//     Unreal, so its meaning is not hardcoded.
 
-/** One membership mode from PREFIX, e.g. `{ mode: 'o', symbol: '@' }`. */
 export interface PrefixMode {
   mode: string;
   symbol: string;
@@ -41,8 +33,8 @@ export interface ModeSpec {
   /** Longest topic the server accepts, in bytes; null = not advertised. */
   topicLen: number | null;
   /**
-   * STATUSMSG: the rank symbols a channel name may be prefixed with to reach that rank and up
-   * (`@#chan`). Empty when the network advertises none.
+   * STATUSMSG: rank symbols that prefix a channel name to reach that rank and
+   * up (`@#chan`). Empty when the network advertises none.
    */
   statusmsg: string;
 }
@@ -57,8 +49,7 @@ export const DEFAULT_PREFIX: readonly PrefixMode[] = [
 ];
 export const DEFAULT_MAX_MODES = 3;
 
-// The conventional ladder, used only to pick a stand-in when a gate names a
-// letter the network doesn't have (see hasRankAtLeast).
+// Used only to pick a stand-in when a gate names a letter the network lacks (hasRankAtLeast).
 const CONVENTIONAL_RANK = ['q', 'a', 'o', 'h', 'v'];
 
 function positiveInt(value: unknown): number | null {
@@ -68,10 +59,9 @@ function positiveInt(value: unknown): number | null {
 }
 
 /**
- * Build a ModeSpec from irc-framework's `network.options`. That object holds
- * CHANMODES already split on commas, PREFIX as `{symbol, mode}` pairs (or the
- * raw string when the token was malformed), and every other token as its raw
- * value — `true` for a token with no `=value`.
+ * `options` is irc-framework's `network.options`: CHANMODES split on commas,
+ * PREFIX as `{symbol, mode}` pairs (the raw string when malformed), and any
+ * other token as its raw value, `true` when it had no `=value`.
  */
 export function parseModeSpec(options: Record<string, unknown> | null | undefined): ModeSpec {
   const opts = options ?? {};
@@ -125,7 +115,6 @@ export function parseModeSpec(options: Record<string, unknown> | null | undefine
   };
 }
 
-/** Whether a change to `letter` carries a param, per the spec's groups. */
 export function modeTakesParam(spec: ModeSpec, letter: string, sign: '+' | '-'): boolean {
   if (spec.prefix.some((p) => p.mode === letter)) return true;
   if (spec.list.includes(letter) || spec.always.includes(letter)) return true;
@@ -134,9 +123,8 @@ export function modeTakesParam(spec: ModeSpec, letter: string, sign: '+' | '-'):
 }
 
 /**
- * Where a member's highest membership mode sits in PREFIX order: 0 for the top
- * rank, -1 when they hold none. Scans by rank, never by array position — the
- * modes array is not guaranteed to be sorted.
+ * Index of a member's highest mode in PREFIX order: 0 for the top rank, -1
+ * for none. `modes` is not guaranteed sorted.
  */
 export function rankIndex(
   modes: readonly string[] | null | undefined,
@@ -146,7 +134,7 @@ export function rankIndex(
   return prefix.findIndex((p) => modes.includes(p.mode));
 }
 
-/** A member's modes in PREFIX rank order; letters PREFIX doesn't know keep their order, last. */
+/** Letters PREFIX doesn't know sort last, keeping their order. */
 export function sortByRank(modes: readonly string[], prefix: readonly PrefixMode[]): string[] {
   const order = new Map(prefix.map((p, i) => [p.mode, i]));
   return modes.toSorted(
@@ -155,12 +143,9 @@ export function sortByRank(modes: readonly string[], prefix: readonly PrefixMode
 }
 
 /**
- * Whether a member ranks at or above `letter` (e.g. `'o'` for "op or higher").
- *
- * When the network has no `letter` in PREFIX, the gate moves UP the
- * conventional ladder to the next letter it does have — a network without
- * halfops asks "op or higher" of a halfop gate. Rounding up is the direction
- * that can't hand out a control the server will refuse.
+ * When PREFIX has no `letter`, the gate rounds up the conventional ladder to
+ * the next letter it does have, so no control is offered that the server
+ * would refuse.
  */
 export function hasRankAtLeast(
   modes: readonly string[] | null | undefined,
@@ -179,7 +164,7 @@ export function hasRankAtLeast(
   return threshold !== -1 && held <= threshold;
 }
 
-/** One change to send; `param` is required exactly when modeTakesParam says so. */
+/** `param` is required exactly when modeTakesParam says so. */
 export interface OutgoingModeChange {
   sign: '+' | '-';
   letter: string;
@@ -187,7 +172,7 @@ export interface OutgoingModeChange {
 }
 
 // RFC 1459's 512 bytes less CRLF, less headroom for the `:nick!user@host `
-// prefix the server adds when it relays our line to the channel.
+// prefix the server adds when it relays the line.
 const MODE_LINE_BUDGET = 400;
 
 const encoder = new TextEncoder();
@@ -197,11 +182,8 @@ function byteLength(s: string): number {
 }
 
 /**
- * Pack mode changes into as few `MODE <target> …` lines as the server allows.
- *
  * Only changes that carry a param count against `maxModes` (irssi's
- * channel_set_mode, modes.c). Params stay in the same order as their letters,
- * and each line restates its sign.
+ * channel_set_mode). Each line restates its sign.
  */
 export function batchModeLines(
   target: string,

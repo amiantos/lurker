@@ -3,7 +3,7 @@
 
 import type { FormatStyle } from '../composables/useComposerOverlay.js';
 
-/** The modifier state and key of a keydown; a KeyboardEvent fits. */
+/** A KeyboardEvent fits. */
 export interface ShortcutKey {
   key: string;
   metaKey: boolean;
@@ -12,10 +12,8 @@ export interface ShortcutKey {
   shiftKey: boolean;
 }
 
-// The style a composer formatting shortcut names: Cmd/Ctrl + B, I, U, E
-// (monospace) and Cmd/Ctrl + Shift + X (strikethrough). Reverse has none; the
-// keys that would suit it reload the page.
-// ⚠ On a Mac only Cmd counts. Ctrl there belongs to the text field: Ctrl+B is
+// Reverse has no shortcut: the keys that would suit it reload the page.
+// On a Mac only Cmd counts. Ctrl belongs to the text field there: Ctrl+B is
 // "back a character", Ctrl+E "end of line".
 export function formatShortcut(e: ShortcutKey, isMac: boolean): FormatStyle | null {
   const mod = isMac ? e.metaKey : e.metaKey || e.ctrlKey;

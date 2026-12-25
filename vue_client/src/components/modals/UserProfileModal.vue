@@ -4,15 +4,8 @@
 -->
 
 <!--
-  Replaces the old /whois motd dump (issue #92). Opens from the slash
-  command, the nicklist menu, the DM context menu, and the DM header.
-  Renders the cached whois entry immediately and silently overwrites it
-  when the new reply arrives; while we have nothing cached the empty
-  state shows a spinner (or "offline" if MONITOR already knows).
-
-  The note and the metadata set on the nick are NickMetadataEditor's, under
-  the details. The note itself is edited in NickNoteModal, so that editor has
-  a single source of truth.
+  Renders the cached whois entry at once and overwrites it when the fresh
+  reply arrives.
 -->
 
 <template>
@@ -31,11 +24,8 @@
     </template>
 
     <div class="body">
-      <!-- Identity + activity merged into one headerless table; the status pills
-           sit under the table (below Channels), then the note section follows. -->
       <section v-if="hasDetails" class="section">
-        <!-- IRCv3 metadata (#607): the avatar the user set, served through the
-             media proxy (never the origin), beside what they said about themselves. -->
+        <!-- Served through the media proxy, never the origin (#607). -->
         <img v-if="meta?.avatarUrl" class="avatar" :src="meta.avatarUrl" alt="" />
         <dl>
           <template v-if="meta?.displayName">
@@ -130,29 +120,20 @@
         </div>
       </section>
 
-      <!-- One status line, chosen in `statusLine` — see the note there for why
-           the miss has to be said out loud rather than left to the header
-           dot (#818). Above the note: it stands where the details would be. -->
       <section v-if="statusLine === 'not-found'" class="section status">
         <p class="muted"><CircleQuestionMarkIcon /> {{ nick }} isn't on this network.</p>
       </section>
       <section v-else-if="statusLine === 'waiting'" class="section status">
         <p class="muted"><LoaderCircleIcon class="icon-spin" /> Waiting for whois reply…</p>
       </section>
-      <!-- What you keep on them: your note, and the metadata you set on them
-           (#1449), one list. A divider sets it off from the details or the status
-           line above (only when there is one to divide from). Your own profile keeps the
-           note alone; Edit Profile is the door to the rest. -->
+      <!-- Your own profile shows the note alone; its metadata goes through Edit Profile (#1189). -->
       <section class="section note-section" :class="{ divided: hasDetails || !!statusLine }">
         <NickMetadataEditor :network-id="networkId" :nick="nick" :metadata="!isSelf" />
       </section>
     </div>
 
     <footer class="modal-footer">
-      <!-- Primary actions only. Send DM is meaningless on yourself and while the
-           peer is offline (a DM would bounce), so it's hidden then. Everything
-           else (Ignore, relay-bot toggle, Copy whois, Refresh) lives in the More menu so the
-           footer never crowds or wraps. -->
+      <!-- A DM to an offline peer would bounce. -->
       <button
         v-if="!isOffline && !isSelf"
         type="button"
@@ -162,7 +143,6 @@
       >
         <MailIcon /> <span class="label">Send DM</span>
       </button>
-      <!-- Yourself: your own metadata on this network (#1189). -->
       <button
         v-if="isSelf"
         type="button"
@@ -249,11 +229,9 @@ const isRelay = computed(() => relayBots.isRelay(props.networkId, props.nick));
 const entry = computed(() => whoisStore.entryFor(props.networkId, props.nick));
 const whois = computed(() => entry.value?.data ?? null);
 
-// IRCv3 metadata (#607), live from the networks store: a WHOIS's 760 lines
-// land there too, so this is current whether or not the reply has come.
+// A WHOIS's 760 lines land in the networks store too (#607).
 const meta = computed(() => networks.metadataFor(props.networkId, props.nick));
 const displayNameSegments = computed(() => formattingSegments(meta.value?.displayName ?? ''));
-// Their clock now (#1450), where a time zone is known: theirs, or one set on them.
 const now = useNow();
 const hour12 = computed(() => userHour12() ?? null);
 const localTime = computed(() => timeInZone(now.value, meta.value?.tz, hour12.value));
@@ -266,20 +244,15 @@ const isSelf = computed(() =>
 
 const peer = computed(() => networks.peerFor(props.networkId, props.nick));
 const awayMessage = computed(() => {
-  // Prefer the live away-notify payload (peer-presence), fall back to the
-  // whois reply's away line — the latter is only populated when whois ran
-  // while the peer was away, so peer-presence is the more current source.
+  // The whois away line is only set if whois ran while the peer was away;
+  // away-notify presence is more current.
   const fromPresence = peer.value?.awayMessage || '';
   if (fromPresence) return fromPresence;
   return (whois.value?.away as string) || '';
 });
 
-// Prefer the WHOIS reply, fall back to what extended-join / account-notify
-// taught the nicklist (#508) — same precedence as awayMessage above, and for
-// the same reason: WHOIS is the richer, freshly-requested source, but it only
-// exists once the round-trip lands. The fallback means the row is populated the
-// instant the modal opens for anyone who joined while we were watching, and
-// account-notify keeps it honest afterwards.
+// Prefers the WHOIS account; without one, falls back to what extended-join /
+// account-notify taught the nicklist (#508).
 const account = computed(() => {
   const fromWhois = (whois.value?.account as string) || '';
   if (fromWhois) return fromWhois;
@@ -290,10 +263,7 @@ const presenceClass = computed(() => {
   if (isPeerOffline(peer.value)) return 'offline';
   if (isPeerAway(peer.value) || awayMessage.value) return 'away';
   if (isPeerOnline(peer.value)) return 'online';
-  // No presence data — the whois reply settles it either way: an identity
-  // means they're online, and a not-found means there's nobody there to be
-  // anything else. Without the second branch a missing nick showed "Unknown",
-  // which is the one thing we do know it isn't (#818).
+  // No presence data: the whois reply settles it (#818).
   if (isNotFound.value) return 'offline';
   if (whois.value) return 'online';
   return 'unknown';
@@ -314,9 +284,6 @@ const presenceLabel = computed(() => {
 const isNotFound = computed(
   () => (whois.value as { error?: string } | null)?.error === 'not_found',
 );
-// "Offline" for footer/empty-state purposes: either MONITOR has confirmed
-// they're not on the network, or WHOIS came back with no-such-nick. Both
-// mean Send DM / Ignore have nothing to bite on.
 const isOffline = computed(() => isPeerOffline(peer.value) || isNotFound.value);
 
 const hostmask = computed(() => {
@@ -347,17 +314,14 @@ const chips = computed<Chip[]>(() => {
     if (w.helpop) out.push({ label: 'Help', tone: 'neutral', icon: InfoIcon });
     if (w.registered_nick) out.push({ label: 'Registered', tone: 'good', icon: BadgeCheckIcon });
   }
-  // Relay-bot mark is local user state, not a whois fact, so it shows even when
-  // no whois reply is in (e.g. opening the profile of an offline bot).
+  // Local user state, not a whois fact: shows without a whois reply.
   if (isRelay.value) out.push({ label: 'Relay bot', tone: 'neutral', icon: SatelliteDishIcon });
   return out;
 });
 
-// What the server says of them that has no row of its own, in its own words:
-// the operator line (the chip says only that they are one), user modes,
-// certificate fingerprints, the "special" lines, country, ASN, and any line an
-// ircd adds that irc-framework has no field for (`other`). The profile's WHOIS
-// is kept out of the server buffer, so this is the only place they show.
+// Whois lines with no row of their own; `other` is any line irc-framework has
+// no field for. The profile's WHOIS is kept out of the server buffer, so they
+// show only here.
 const alsoText = computed(() => {
   const w = whois.value;
   if (!w) return [];
@@ -375,9 +339,6 @@ const alsoText = computed(() => {
 });
 const alsoLines = computed(() => alsoText.value.map((line) => formattingSegments(line)));
 
-// The whois as the network sent it (#1661), to paste elsewhere: the reply's
-// own lines, which the server passes along as `raw`. Empty until a reply with
-// someone in it lands.
 const whoisText = computed(() => {
   const raw = whois.value?.raw;
   if (isNotFound.value || !Array.isArray(raw)) return '';
@@ -400,10 +361,8 @@ const signonLabel = computed(() => {
   return userDateTime(new Date(n * 1000).toISOString());
 });
 
-// irc-framework hands `channels` back as a single string of prefix+name
-// tokens separated by spaces, e.g. "@#foo +#bar #baz". Split on whitespace
-// and peel the network's rank symbols off so the name itself is clean for
-// join/switch (#1032).
+// irc-framework returns `channels` as one space-separated string of
+// prefix+name tokens, e.g. "@#foo +#bar #baz" (#1032).
 const channelsList = computed(() => {
   const raw = (whois.value?.channels as string) || '';
   if (!raw) return [] as { prefix: string; name: string }[];
@@ -416,27 +375,9 @@ const channelsList = computed(() => {
 
 const isLookingUp = computed(() => whoisStore.isRefreshing(props.networkId, props.nick));
 
-// What the body says when it has something to say about the lookup itself.
-//
-// 'not-found' is the fix for #818: a whois that answers "nobody there" used to
-// render a name, a note prompt and nothing else, which is indistinguishable
-// from a profile we simply have no details for. The header dot can't carry it
-// either — with no MONITOR data a not-found nick read as "Unknown", the one
-// status we can rule out.
-//
-// But only once the claim is current. A cached miss goes stale the instant a
-// refresh goes out (they may have connected since), so an in-flight lookup
-// demotes it back to 'waiting' rather than asserting they aren't there.
-//
-// 'waiting' otherwise covers being genuinely in the dark. If MONITOR already
-// knows they're offline the presence dot carries that, so we skip the
-// redundant line and let "Your note" stand on its own.
-//
-// ⚠ That last test reads isPeerOffline, NOT isOffline. isOffline folds a
-// not-found whois in with MONITOR's verdict, which is right for hiding Send DM
-// (a DM bounces either way) and wrong here: it would send a miss we're
-// re-checking down the quiet path and blank the modal — the very bug #818 is
-// about. The two questions only look like one.
+// A cached not-found is stale once a refresh is out, so it shows 'waiting' (#818).
+// A MONITOR-offline peer gets no line: the presence dot says it. That test reads
+// isPeerOffline, not isOffline, which would blank the modal on a not-found mid-refresh.
 const statusLine = computed<'not-found' | 'waiting' | null>(() => {
   if (isNotFound.value && !isLookingUp.value) return 'not-found';
   if (hasDetails.value) return null;
@@ -444,9 +385,6 @@ const statusLine = computed<'not-found' | 'waiting' | null>(() => {
   return isPeerOffline(peer.value) ? null : 'waiting';
 });
 
-// Any detail row present → render the table. Covers every row (identity +
-// activity, including actual host) so the headerless table shows whenever we
-// have anything at all to display.
 const hasDetails = computed(
   () =>
     !!(
@@ -500,26 +438,18 @@ function onIgnore() {
 }
 
 function onSetRelay(mark: boolean) {
-  // Mark/unmark this nick as a relay bot (#277). Marking from here uses the
-  // built-in envelope formats; a custom pattern is a power-user concern handled
-  // by `/relay add <nick> <pattern>`. The store echoes back over WS so the chip
-  // and the re-attributed messages update across every open tab.
+  // Uses the built-in envelope formats; a custom pattern goes through
+  // `/relay add <nick> <pattern>` (#277).
   if (isSelf.value) return;
   relayBots.setRelay(props.networkId, props.nick, mark);
 }
 
-// Secondary/contextual actions collapse into a "More" overflow menu so the
-// footer stays a clean primary-action row no matter how many actions exist.
-// Reuses the shared context-menu primitive (z-menu sits above z-modal, so it
-// floats over the modal correctly). Built fresh on open so toggle labels and
-// presence-gated entries reflect current state.
+// Built on open so toggle labels and presence-gated entries reflect current state.
 function openMoreMenu(e: MouseEvent) {
   const items: ContextMenuItem[] = [];
   if (!isOffline.value && !isSelf.value) {
     items.push({ label: 'Ignore…', icon: BanIcon, onClick: onIgnore });
   }
-  // The DCC section, as on the nick menu (#1085, #1157); the entries after it
-  // are their own group.
   if (!isOffline.value && !isSelf.value) {
     const section = dccActionItems(props.networkId, props.nick, {
       before: () => whoisStore.closeViewer(),
@@ -527,7 +457,7 @@ function openMoreMenu(e: MouseEvent) {
     if (section.length) items.push(...section, { divider: true });
   }
   if (!isSelf.value) {
-    // What it says is what it does, however long the menu stays open (#1136).
+    // Captured so the action matches the label however long the menu stays open (#1136).
     const marked = isRelay.value;
     items.push({
       label: marked ? 'Unmark relay bot' : 'Mark relay bot',
@@ -549,8 +479,7 @@ function openMoreMenu(e: MouseEvent) {
 }
 
 function onChannelClick(channel: string) {
-  // Send a JOIN — if we're already on it the server is a no-op and the
-  // existing buffer activation will surface it.
+  // A JOIN for a channel already joined is a no-op on the server.
   socketSend({ type: 'join', networkId: props.networkId, channel });
   buffers.activate(props.networkId, channel);
   whoisStore.closeViewer();
@@ -568,9 +497,7 @@ function onRefresh() {
 function copyHostmask() {
   const text = hostmask.value;
   if (!text) return;
-  // Best-effort: writeText returns a rejected promise when permissions are
-  // denied (and the clipboard API itself can be missing on older browsers),
-  // so swallow both paths quietly — copy isn't load-bearing.
+  // The clipboard API can be missing, and writeText rejects when permission is denied.
   navigator.clipboard?.writeText(text).catch(() => {});
 }
 
@@ -589,15 +516,11 @@ function copyWhois() {
   overflow-y: auto;
   flex: 1;
   min-height: 0;
-  /* Break out of card padding so the scrollbar sits against the card
-     border; padding keeps section content visually aligned. The bottom padding
-     gives the note area breathing room above the footer divider. */
+  /* Breaks out of the card padding so the scrollbar sits against the card border. */
   margin: 0 calc(-1 * var(--card-pad-x));
   padding: 0 var(--card-pad-x) var(--space-7);
 }
 
-/* Presence dot sits just left of the nick in the title. The class is applied to
-   the dot itself now (no wrapping .presence label), so colour keys off it. */
 .dot {
   display: inline-block;
   width: 8px;
@@ -619,22 +542,17 @@ function copyWhois() {
 .dot.unknown {
   background: var(--fg-muted);
 }
-/* Away message beside the nick, matching the input-bar prompt: warn-coloured and
-   exempt from the title's lowercase transform so the message reads verbatim. */
+/* Exempt from the title's lowercase transform so the message reads verbatim. */
 .away {
   color: var(--warn);
   text-transform: none;
 }
 
-/* Divider above the note section, mirroring the head's rule on the opposite
-   edge. Only applied when there's a details section above it to separate from. */
 .note-section.divided {
   border-top: 1px solid var(--border);
   padding-top: var(--space-7);
 }
 
-/* The metadata avatar (#607): a square at the top right of the details, the
-   rows flowing beside it. Sized in em so it follows the one font size. */
 .avatar {
   float: right;
   width: 4em;

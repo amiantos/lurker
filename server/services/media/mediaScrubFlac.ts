@@ -1,13 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The FLAC part of services/media/mediaScrub.ts (#553).
-//
-// A FLAC stream is the marker `fLaC`, a run of metadata blocks, then audio frames.
-// Each block is a one-byte type (top bit: "this is the last one"), a 24-bit length
-// and a payload. Type 1 is PADDING, which exists so a tagger can grow a tag without
-// rewriting the file — a block is neutralized by retyping it to PADDING and zeroing
-// it. Nothing moves, so the seek table's offsets into the audio stay right.
+// The FLAC part of mediaScrub.ts (#553). A metadata block is neutralized by retyping
+// it to PADDING and zeroing it, so nothing moves and the seek table's offsets hold.
 
 import { MediaScrubError, type ScrubFile } from './mediaScrubIo.js';
 
@@ -15,19 +10,13 @@ const STREAMINFO = 0;
 const PADDING = 1;
 const SEEKTABLE = 3;
 
-// The blocks a decoder needs. Everything else goes: VORBIS_COMMENT (the tags),
-// PICTURE (cover art, which can carry EXIF of its own), CUESHEET (a disc's catalog
-// number and ISRCs), APPLICATION (anything at all), and any type added later.
-// PADDING is not on the list either: it keeps its type and is zeroed like the rest,
-// because nothing makes a tagger that shrank a tag clear what it left behind.
+// An allowlist of what a decoder needs. PADDING is zeroed too: a tagger that shrank
+// a tag can leave the old bytes in it.
 const KEPT = new Set([STREAMINFO, SEEKTABLE]);
 
 /**
- * Neutralize the metadata blocks of the FLAC stream that starts at `start`.
- *
- * Takes a range rather than a file because a FLAC track inside Matroska keeps this
- * same structure as its codec data (see mediaScrubEbml.ts), and it can carry the
- * same tags and the same cover image there.
+ * Takes a range because a FLAC track in Matroska carries the same blocks as its
+ * codec data (mediaScrubEbml.ts).
  */
 export async function scrubFlacBlocks(file: ScrubFile, start: number, end: number): Promise<void> {
   const marker = await file.peek(start, 4);

@@ -21,13 +21,12 @@ import {
 
 const VAPID = resolveVapidSubject();
 
-/** For the admin pane: whether Apple's push service will take our contact. */
+/** For the admin pane: whether Apple's push service accepts the VAPID subject. */
 export function vapidSubjectStatus() {
   return VAPID;
 }
 
-// Called at boot (server.ts, beside assertPushCredentials) rather than at
-// import, so an unattended restart says it but every test file doesn't.
+// Called at boot rather than at import, so test files do not print it.
 export function warnVapidSubject(v: VapidSubject = VAPID): void {
   if (v.ignored !== null) {
     console.warn(
@@ -44,10 +43,8 @@ export function warnVapidSubject(v: VapidSubject = VAPID): void {
   }
 }
 
-// A subscription that draws this many concrete 4xx rejections in a row — i.e.
-// not an outright 404/410 (handled immediately) and not a transient 429/5xx or
-// transport-level error (never counted) — is disabled so it stops erroring on
-// every push (#441). Any success resets the streak.
+// Consecutive 4xx rejections before a subscription is disabled (#441). 404/410 delete at once;
+// 429/5xx and transport errors are not counted; a success resets the streak.
 const MAX_CONSECUTIVE_FAILURES = 5;
 
 let vapidConfigured = false;
@@ -75,24 +72,18 @@ export function getPublicKey(): string | null {
   return publicKey;
 }
 
-/** The server's VAPID identity, for signing a request of our own — the relay's
- *  status check (push/relayStatus.ts). */
+/** The server's VAPID identity, for signing the relay status check (push/relayStatus.ts). */
 export function vapidCredentials(): { subject: string; publicKey: string; privateKey: string } {
   ensureVapid();
   return { subject: VAPID.subject, publicKey: publicKey!, privateKey: privateKey! };
 }
 
-// True if the user has at least one enabled push subscription. Lets callers
-// skip building a push payload (e.g. computing the app-icon badge total) when
-// deliver() would no-op on an empty subscription set anyway.
 export function hasSubscriptions(userId: number): boolean {
   return hasEnabledForUser(userId);
 }
 
-// Identify a subscription in a log line without printing the endpoint whole. For
-// Web Push the host is the useful part — it says WHICH push service is failing.
-// A device token has no structure to extract, and is enough of a credential that
-// a log file is the wrong place for it, so it gets a prefix.
+// Web Push: the host, which names the failing push service. A device token is a credential,
+// so only a prefix is logged.
 function describeSub(sub: PushSubscription): string {
   if (sub.transport === 'webpush') {
     try {
@@ -117,11 +108,8 @@ function logSubject(message: PushPayload): PushLogSubject {
 }
 
 /**
- * A failure diagnostic fit for the log (#1272): the sender's one-liner with the
- * subscription's endpoint or token cut out. A push service's error body can
- * echo the request URL, and for the relay that URL carries the device token —
- * which the admin pane shows and the copy button hands on. The warn lines keep
- * the full text; the table never gets it.
+ * A push service's error body can echo the request URL, which for the relay carries the device
+ * token; it is cut out before the text reaches the push log (#1272).
  */
 function redactedFailure(sub: PushSubscription, verdict: string, described: string): string {
   const short = describeSub(sub);
@@ -132,7 +120,6 @@ function redactedFailure(sub: PushSubscription, verdict: string, described: stri
   return `${verdict}: ${text}`.slice(0, 300);
 }
 
-/** The HTTP status a sender's failure carried, when it carried one. */
 function failureStatus(err: unknown): number | null {
   // web-push says statusCode; the APNs and FCM errors say status.
   const e = err as { statusCode?: unknown; status?: unknown } | null;
@@ -144,14 +131,10 @@ export async function deliver(
   userId: number,
   message: PushPayload,
 ): Promise<{ sent: number; dropped: number }> {
-  // VAPID is Web Push's business, but it's cheap and idempotent, and hoisting it
-  // here keeps the "which transports does this user have?" question out of it.
   ensureVapid();
   const subs = listEnabledForUser(userId);
   if (!subs.length) return { sent: 0, dropped: 0 };
-  // Every exit below writes to the push log (#1272): the suppressed ones by
-  // reason, the attempted ones per device with the service's answer. Logging
-  // must never fail a push, so each write is best-effort.
+  // Logging must never fail a push (#1272).
   const subject = logSubject(message);
   const log = (entry: Parameters<typeof recordPushLog>[1]) => {
     try {
@@ -161,15 +144,9 @@ export async function deliver(
     }
   };
 
-  // Clamped, composed and fitted once, here, so no transport can be handed a
-  // message over its size cap. Composition is transport-neutral and identical
-  // for every device; each sender renders it its own way — JSON for a service
-  // worker, an `aps` dict for APNs, a string data map for FCM.
   const { payload, content, fits } = prepareNotification(message);
   if (!fits) {
-    // Even cut down it's over every transport's 4 KB (see fitPushBody): sending
-    // would only earn a refusal, which counts against the device. One lost
-    // notification beats a disabled phone.
+    // A refused send counts against the device, so an oversize push is dropped.
     console.warn(
       `[push] dropped a ${payload.kind} push for user ${userId}: over 4 KB even with ` +
         'its text cut (an extreme channel or nick name)',
@@ -178,14 +155,9 @@ export async function deliver(
     return { sent: 0, dropped: 0 };
   }
 
-  // Skip transports with no credentials rather than attempting them. A
-  // self-hosted server holds no APNs key and that's normal operation; without
-  // this, every push to a native device would throw and count as a failure,
-  // eventually disabling the device for a reason that isn't the device's fault.
-  //
-  // A relay endpoint while the admin has the relay off is dropped, not sent to.
-  // Registration refuses those and turning the relay off deletes them, but this
-  // is where the opt-in has to hold: nothing reaches the relay without it.
+  // A transport with no credentials is skipped: attempting it would count failures against the
+  // device and disable it. A relay endpoint is dropped while the admin has the relay off; the
+  // opt-in is enforced here.
   const deliverable = subs.filter((sub) => {
     if (sub.transport === 'webpush' && !relayAllows(sub.endpoint)) {
       deleteById(sub.id, sub.user_id);
@@ -246,27 +218,19 @@ export async function deliver(
       device: describeSub(sub),
       status: failureStatus(r.reason),
     });
-    // Anything the failure should CHANGE (invalidate a cached provider token,
-    // drop a poisoned connection) happens here, not inside classify() — which is
-    // a pure verdict and is called for logging as well as for control flow.
+    // Side effects of a failure belong here: classify() is a pure verdict, also called for logging.
     sender.onFailure?.(r.reason, verdict);
     if (verdict === 'permanent') {
-      // The provider says this device is gone for good — drop it.
       deleteById(sub.id, sub.user_id);
       return;
     }
     if (verdict === 'transient') {
-      // The network or the provider is having a bad moment (or, for native, OUR
-      // credentials are broken — which fails identically for every device and so
-      // must never be charged to one). The subscription lives; we simply didn't
-      // deliver this time. Silent by design: a rate limit or a 5xx during a
-      // burst would otherwise write a line per device per push.
+      // Network or provider trouble, or broken server credentials, which fail identically for
+      // every device: not counted against this one. No console line, since a rate limit or 5xx
+      // during a burst would write one per device per push.
       return;
     }
-    // A concrete rejection of THIS subscription. After enough consecutive
-    // strikes, disable it so it stops erroring on every notification; a
-    // re-subscribe re-enables it. Bounds console noise to a handful of lines per
-    // broken endpoint instead of one on every push (#441).
+    // A rejection of this subscription. A re-subscribe re-enables a disabled one (#441).
     const failures = recordFailure(sub.id);
     if (failures >= MAX_CONSECUTIVE_FAILURES) {
       disableSubscription(sub.id);

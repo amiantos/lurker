@@ -1,9 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Step 4: the one-shot changes from schema version 18 on.
-
-// The step before this one, first: this file's statements rely on its having run.
+// Import order: this file's statements rely on step 3 having run.
 import './03-versions-12-17.js';
 import { seedFavoritesFromContacts } from '../contactsToFavoritesSeed.js';
 import {
@@ -29,18 +27,9 @@ import db from './connection.js';
 import { type ForeignKeyListRow, ensureColumn, columnExists, tableExists } from './helpers.js';
 import { schemaVersion } from './02-versions-1-11.js';
 
-// --- v18: satellite tables onto buffer_id (#695) -----------------------------
-//
-// The six per-buffer view-state tables (read pointers, input history, pins,
-// nicklist toggles, notify flags, drafts) rebuild onto (user_id, buffer_id)
-// keys and lose their name columns entirely; see normalizeBuffers.ts for the
-// bodies and the case-twin merge policies.
-//
-// Version + shape gated: the block re-runs harmlessly after a kill between
-// the transaction and the version bump (columnExists turns it into a no-op),
-// and the whole rebuild is ONE immediate transaction — these tables are
-// thousands of rows, so atomic-and-quick, with the write lock taken up front
-// (the Litestream deferred-BEGIN snapshot race, see the v16 block).
+// v18 (#695): the six per-buffer view-state tables rebuild onto (user_id, buffer_id).
+// Shape-gated, so a kill between the rebuild and the version bump re-runs as a no-op. Immediate:
+// Litestream can stale a deferred BEGIN's snapshot (#603).
 if (schemaVersion < 18 && columnExists('buffer_reads', 'target')) {
   mintSentinelBuffers(db);
   mintOrphanBuffersFromSatellites(db, [
@@ -61,71 +50,39 @@ if (schemaVersion < 18 && columnExists('buffer_reads', 'target')) {
   }
 }
 
-// A composer draft's reply, and the one an input-history entry was sent with:
-// the stored line it answers (messages.id) and whether the Reply put `nick: `
-// in the text. After the v18 rebuild above, which recreates both tables. No
-// foreign key: the line is looked up when the row is read
-// (DRAFT_REPLY_PARENT_COL), so retention taking it just drops the reply, with
-// nothing to keep in step and no index the retention delete would have to check.
+// messages.id of the line a draft or history entry replies to. After the v18
+// rebuild, which recreates both tables. No foreign key: the line is looked up
+// on read, so retention taking it just drops the reply.
 ensureColumn('user_drafts', 'reply_message_id', 'INTEGER');
 ensureColumn('user_drafts', 'reply_addressed', 'INTEGER NOT NULL DEFAULT 0');
 ensureColumn('input_history', 'reply_message_id', 'INTEGER');
 ensureColumn('input_history', 'reply_addressed', 'INTEGER NOT NULL DEFAULT 0');
-// #650: upload_sessions shipped to no release without these, but a dev DB
-// that ran the branch before them has the table.
+// A dev DB that ran the #650 branch early has the table without these.
 ensureColumn('upload_sessions', 'state', "TEXT NOT NULL DEFAULT 'open'");
 ensureColumn('upload_sessions', 'result', 'TEXT');
 
-// One placement per buffer: a favorite and a pin are mutually exclusive
-// (favorite⇒unpin and pin⇒unfavorite in the wsHub verbs). Enforce it on every
-// boot for rows that predate the invariant — chiefly v19 migrations that
-// seeded a favorite onto an already-pinned DM before the seed learned to drop
-// the pin. The favorite wins (matching the seed's intent); idempotent, and a
-// no-op once clean. Position holes are harmless (ORDER BY tolerates gaps,
-// pinBuffer appends at MAX+1, the next unpin/reorder re-densifies).
+// A favorite and a pin are mutually exclusive; the favorite wins. Runs every
+// boot for rows that predate the invariant. Position gaps are harmless.
 db.exec(`DELETE FROM pinned_buffers WHERE EXISTS (
   SELECT 1 FROM favorite_buffers f
   WHERE f.user_id = pinned_buffers.user_id AND f.buffer_id = pinned_buffers.buffer_id
 )`);
 
-// v19: buffer favorites replace the Friends/Contacts system. Seed a favorite
-// (an open DM buffer, minted/reopened if need be) from each contact's primary
-// target, then drop the contacts tables. Gated on the tables actually existing:
-// fresh installs never create them (their DDL left with the friends removal),
-// so the gate below is what distinguishes "old DB carrying friends data" from
-// "born after the feature". Runs in one transaction — a failure leaves the
-// contacts tables (and schema_version) untouched for a retry next boot.
+// v19: favorites replace contacts. Gated on the table: fresh installs never
+// create it. One transaction, so a failure leaves contacts and schema_version
+// for a retry next boot.
 if (schemaVersion < 19 && tableExists('contacts')) {
   const seeded = db.transaction(() => seedFavoritesFromContacts(db));
   const count = seeded.immediate();
   if (count > 0) console.log(`[db] migrated ${count} friend(s) into buffer favorites`);
 }
 
-// Issue #590: invite_tokens.used_by_user_id carried ON DELETE SET NULL, so
-// deleting a user RESURRECTED the invite they had redeemed — the id went NULL,
-// inviteStatus() saw no redeemer and reported 'valid', and a one-time link the
-// admin considered spent was live again for whoever still had the URL. Rebuild
-// the table with ON DELETE CASCADE (SQLite cannot alter a foreign key in place)
-// — same swap shape as the #301/#350 migrations above.
-//
-// Then purge the invites this already resurrected. `consumeInvite` writes
-// used_by_user_id and used_at together, so a row with used_at set but no
-// redeemer is not an ambiguous case: it is precisely an invite that WAS spent
-// and whose redeemer has since been deleted. Flipping the constraint only stops
-// the next revival; without this sweep every already-revived link on an
-// instance that has ever deleted a user stays redeemable.
-//
-// Deleting them is what makes history CONSISTENT rather than what makes it
-// lossy: from here on a user deletion takes the invite with it, so these rows
-// are exactly the ones that would already be gone had the constraint been right
-// when their redeemer was removed. The sweep finishes a deletion that was
-// botched. Carrying them forward instead is the asymmetric option — an
-// ownerless consumed row that could only ever exist for deletions predating
-// this upgrade. Only a count is logged, deliberately: an invite token is a
-// credential and does not belong in the log.
-//
-// Gated on the live constraint rather than on schema_version alone: fresh
-// installs get CASCADE from the CREATE TABLE above and must copy nothing.
+// v20 (#590): used_by_user_id was ON DELETE SET NULL, so deleting a user made
+// the invite they redeemed valid again. Rebuild with CASCADE (SQLite cannot
+// alter a foreign key in place) and drop rows with used_at set but no redeemer:
+// spent invites whose redeemer was deleted.
+// Only a count is logged: an invite token is a credential.
+// Gated on the live constraint: fresh installs already have CASCADE.
 if (schemaVersion < 20) {
   const usedByFk = (
     db.prepare(`PRAGMA foreign_key_list(invite_tokens)`).all() as ForeignKeyListRow[]
@@ -153,9 +110,6 @@ if (schemaVersion < 20) {
           FOREIGN KEY (used_by_user_id) REFERENCES users(id) ON DELETE CASCADE
         )
       `);
-      // Copy everything EXCEPT the resurrected rows — they are spent invites
-      // wearing a pending row's shape, and carrying them over would leave the
-      // very links this migration exists to close still usable.
       db.exec(`
         INSERT INTO invite_tokens_new
           (token, created_by, expires_at, used_by_user_id, used_at, created_at)
@@ -173,10 +127,9 @@ if (schemaVersion < 20) {
     db.pragma('foreign_keys = OFF');
     let purged = 0;
     try {
-      // .immediate(), because this transaction opens with a read: on a hosted
-      // cell a deferred BEGIN takes a snapshot that Litestream's once-a-second
-      // sync can stale, and the write upgrade then dies with SQLITE_BUSY_SNAPSHOT,
-      // which busy_timeout does not retry (see lurker#603).
+      // Immediate: Litestream's sync can stale a deferred BEGIN's snapshot, and
+      // the write upgrade then fails with SQLITE_BUSY_SNAPSHOT, which
+      // busy_timeout does not retry (#603).
       purged = rebuild.immediate();
     } finally {
       db.pragma(`foreign_keys = ${prevFk ? 'ON' : 'OFF'}`);
@@ -187,18 +140,12 @@ if (schemaVersion < 20) {
   }
 }
 
-// The restrictions an invite's account is born with (shared/accountRestrictions.ts),
-// copied onto the user row at redemption, so a limited account never exists
-// unrestricted, not even between "accepted" and "the admin got to the Users
-// pane". Added AFTER the v20 rebuild above: that swap recreates the table from
-// its own column list, and a column added before it would not survive on an
-// install coming up from v19.
+// Restrictions the invite's account is born with. After the v20 rebuild, which
+// recreates the table from its own column list.
 ensureColumn('invite_tokens', 'restrictions', 'TEXT');
 
-// #994: away moved from one row per user to one row per network. An account
-// that's away now is away on each of its networks, as it was on the wire, so
-// the row is copied to every network the user has; then the old table goes.
-// Gated on the old table: fresh installs never create it.
+// v21 (#994): away state is per network. The user's row is copied to each of
+// their networks. Gated on the old table: fresh installs never create it.
 if (schemaVersion < 21 && tableExists('user_away_state')) {
   const split = db.transaction(() => {
     const copied = db
@@ -212,15 +159,12 @@ if (schemaVersion < 21 && tableExists('user_away_state')) {
     db.exec(`DROP TABLE user_away_state`);
     return copied;
   });
-  // .immediate(): see the v20 block above (lurker#603).
   const copied = split.immediate();
   if (copied > 0) console.log(`[db] split away state onto ${copied} network(s) (#994)`);
 }
 
-// #1080: the one 'dcc' grant became two, so an admin can allow chats without
-// letting files land on the box. An account granted DCC before the split could
-// do both, so it keeps both. Gated on an old row existing: fresh installs never
-// write one.
+// v22 (#1080): the 'dcc' grant split into dcc.chat and dcc.receive. An existing
+// grant keeps both.
 if (
   schemaVersion < 22 &&
   db.prepare(`SELECT 1 FROM user_capabilities WHERE capability = 'dcc' LIMIT 1`).get()
@@ -234,20 +178,13 @@ if (
     }
     return db.prepare(`DELETE FROM user_capabilities WHERE capability = 'dcc'`).run().changes;
   });
-  // .immediate(): see the v20 block above (lurker#603).
   const split = splitDcc.immediate();
   console.log(`[db] split ${split} DCC grant(s) into chat + receive (#1080)`);
 }
 
-// #1125: received DCC files are counted against a storage limit through the
-// rows that own them, so two things the old schema allowed have to go.
-//   1. Deleting a network cascaded its transfer rows away while the files
-//      stayed on disk: uncounted, and out of the user's reach. The rows now
-//      outlive the network (network_id SET NULL), which takes a table rebuild.
-//   2. A resume continued its earlier row's partial under a new row and both
-//      kept the path, so the file counted twice and deleting the older row
-//      removed the newer row's file. Each path goes to its newest row (the one
-//      that resumed it), as markDccReceiving now keeps it.
+// v23 (#1125): transfer rows outlive their network (SET NULL), so files on disk
+// stay counted against the storage limit. A resumed file's path stays only on
+// its newest row, so it is not counted twice.
 if (schemaVersion < 23) {
   const old = db
     .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'dcc_transfers'`)
@@ -296,7 +233,6 @@ if (schemaVersion < 23) {
     const prevFk = db.pragma('foreign_keys', { simple: true });
     db.pragma('foreign_keys = OFF');
     try {
-      // .immediate(): see the v20 block above (lurker#603).
       rebuild.immediate();
     } finally {
       db.pragma(`foreign_keys = ${prevFk ? 'ON' : 'OFF'}`);
@@ -320,11 +256,9 @@ if (schemaVersion < 23) {
   if (released > 0) console.log(`[db] ${released} older DCC row(s) let go of a resumed file`);
 }
 
-// #1133: a received file becomes something the account keeps, apart from the
-// transfer that received it. Each completed transfer still holding its file
-// gets a dcc_files row and points at it; its destination_path stays as a
-// mirror for clients that read it. After v23, whose rebuild doesn't know the
-// column. A fresh install runs this too, finding nothing to move.
+// v24 (#1133): each completed transfer still holding its file gets a dcc_files
+// row. destination_path stays as a mirror for clients that read it. After v23,
+// whose rebuild does not know the column.
 if (schemaVersion < 24) {
   ensureColumn('dcc_transfers', 'file_id', 'INTEGER REFERENCES dcc_files(id) ON DELETE SET NULL');
   const keep = db.transaction(() => {
@@ -365,16 +299,12 @@ if (schemaVersion < 24) {
     }
     return rows.length;
   });
-  // .immediate(): see the v20 block above (lurker#603).
   const kept = keep.immediate();
   if (kept > 0) console.log(`[db] ${kept} received DCC file(s) are now kept as files (#1133)`);
 }
-// #1085: the XDCC queue. A queued pack is a transfer row in state `queued`
-// that knows its pack number and its place in that bot's queue; `attempt` is
-// 2 on the one automatic retry; `requested_at` is when the request went to the
-// bot and `bot_acked_at` when the bot first answered, which holds the
-// auto-accept for as long as the bot's own queue takes. All nullable or
-// defaulted, so no row needs rewriting.
+// v25 (#1085): the XDCC queue. attempt is 2 on the one automatic retry;
+// requested_at is when the request went to the bot, bot_acked_at when the bot
+// first answered.
 if (schemaVersion < 25) {
   ensureColumn('dcc_transfers', 'pack', 'INTEGER');
   ensureColumn('dcc_transfers', 'queue_seq', 'INTEGER');
@@ -382,9 +312,8 @@ if (schemaVersion < 25) {
   ensureColumn('dcc_transfers', 'requested_at', 'TEXT');
   ensureColumn('dcc_transfers', 'bot_acked_at', 'TEXT');
 }
-// #1082: a kept file says how it checked out (verified, mismatch, no checksum,
-// resumed), so the DCC window can say it even after its transfer is cleared.
-// Filled from the transfer that received it, where that row is still there.
+// v26 (#1082): a kept file carries its checksum result, filled from the transfer
+// that received it.
 if (schemaVersion < 26) {
   ensureColumn('dcc_files', 'crc_status', 'TEXT');
   const filled = db
@@ -398,25 +327,15 @@ if (schemaVersion < 26) {
     .run().changes;
   if (filled > 0) console.log(`[db] ${filled} kept DCC file(s) now say how they verified (#1082)`);
 }
-// #1157: secure DCC. A transfer remembers whether it runs over TLS (an SSEND),
-// so an accept or resume after a restart wraps its socket the way the offer
-// asked. Defaulted, so no row needs rewriting: everything before was plain.
+// v27 (#1157): whether a transfer runs over TLS (SSEND), so an accept or resume
+// after a restart wraps its socket the same way.
 if (schemaVersion < 27) {
   ensureColumn('dcc_transfers', 'secure', 'INTEGER NOT NULL DEFAULT 0');
 }
-// The message layouts were renamed: "standard" is Traditional and "compact"
-// is Modern, and every setting that said so moved with them
-// (shared/settingsRenames.ts).
-//  - The density and timestamp keys are stored under their new names, in
-//    user_settings and inside every saved theme's values.
-//  - look.message.layout holds `modern` where it held `compact`. `auto` and
-//    `standard` rows drop to the default, `traditional`: `standard` forced the
-//    grid onto phones, which no choice does now.
-//  - The Initial and Plain avatar sets each came in two inks and are one set
-//    now that the ink follows the tile's colour: a pointer at an old id moves
-//    to the set it became, or drops where that is the default.
-// user_settings values are JSON, hence the stringify. Immediate: it reads the
-// themes before it writes them.
+// v28: layouts renamed (shared/settingsRenames.ts). Setting keys are re-keyed in
+// user_settings and inside saved themes; `auto` and `standard` layout rows drop
+// to the default; a legacy avatar set id moves to its successor, or drops where
+// that is the default. user_settings values are JSON.
 if (schemaVersion < 28) {
   const moved = db
     .transaction(() => {
@@ -493,32 +412,24 @@ if (schemaVersion < 28) {
   }
 }
 
-// The queue's lookups by bot and pack (a failed pack's later tries, a bot's
-// packs waiting or out). Partial: most rows aren't a queue's. After the block
-// above, as the column is absent on an older install until it runs.
+// Partial: most rows are not queued packs. After the v25 block, which adds the
+// column.
 db.exec(
   `CREATE INDEX IF NOT EXISTS idx_dcc_transfers_pack
      ON dcc_transfers(user_id, network_id, peer_nick, pack) WHERE pack IS NOT NULL`,
 );
-// Every lookup of a file's transfers goes by file_id (the files list's join,
-// deleting a file, the foreign key's own check). Here, not in the base schema:
-// on an older install the column only exists once the block above has run.
+// After the v24 block, which adds the column.
 db.exec('CREATE INDEX IF NOT EXISTS idx_dcc_transfers_file ON dcc_transfers(file_id)');
 
-// v29: an instance network is offered or it is not there. The admin pane had an
-// "Offered" checkbox that kept a network listed but hidden from the picker and,
-// under the lockdown, refused; it is gone, and what it had hidden goes with it
-// (Brad, 2026-11-17: delete, don't re-offer — re-offering would put back what an
-// admin deliberately took away, and under the lockdown would let users connect
-// to it again). The column stays, always 1, so the wire shape does not change.
+// v29: instance networks that were not offered are deleted, not re-offered:
+// that would undo an admin's removal and reopen them under the lockdown. The
+// column stays, always 1, so the wire shape does not change.
 if (schemaVersion < 29) {
   const gone = db.prepare('DELETE FROM instance_network WHERE enabled = 0').run().changes;
   if (gone > 0) console.log(`[db] removed ${gone} instance network(s) that were not offered`);
 }
 
-// v30: font size, weight and smoothing are no longer part of a theme. Each
-// user's active theme hands them to the user's own settings, then they leave
-// every saved theme. See db/unthemeFontRendering.ts.
+// v30: font size, weight and smoothing move from themes to user settings.
 if (schemaVersion < 30) {
   const { lifted, themes } = unthemeFontRendering(db);
   if (lifted > 0 || themes > 0) {
@@ -528,17 +439,13 @@ if (schemaVersion < 30) {
   }
 }
 
-// v31: RPE2E (#382) was removed in 2.9.0, and its keyring goes with it. Seven
-// tables, no longer created above. Messages it decrypted are ordinary rows and
-// stay; only the keys, trust pins and per-channel settings are dropped, and
-// there is no way back to them.
+// v31: RPE2E (#382) removed. Messages it decrypted are ordinary rows and stay;
+// keys, trust pins and per-channel settings are dropped.
 if (schemaVersion < 31) {
-  // One immediate transaction: it reads before it writes at boot, and the
-  // lines and the drops land together, so an upgrade stopped halfway neither
-  // says it twice nor leaves the settings behind unsaid.
+  // One immediate transaction, so the notice lines and the drops land together.
   db.transaction(() => {
-    // A channel that had /e2e on sends in the clear from here. Say so in it,
-    // once, before the settings that knew which channels those were are gone.
+    // A channel that had /e2e on now sends in the clear. The notice is written
+    // before the drops: the config table is what names those channels.
     const hadConfig = db
       .prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'e2e_channel_config'`)
       .get();
@@ -556,8 +463,8 @@ if (schemaVersion < 31) {
         channel: string;
         casemapping: string | null;
       }>;
-      // The config held the name as it was typed; the buffer is found by the
-      // network's own fold (`#room[` is `#room{` under rfc1459).
+      // The config holds the name as typed; the buffer is found by the
+      // network's fold (`#room[` is `#room{` under rfc1459).
       const buffer = db.prepare(
         `SELECT id, target FROM buffers WHERE user_id = ? AND network_id = ? AND target_folded = ?`,
       );
@@ -597,20 +504,12 @@ if (schemaVersion < 31) {
   }).immediate();
 }
 
-// Schema 32: the experimental reply threads (`chat.threads`, #1225)
-// were removed in 2.9.0. The follows were read pointers into a panel that no
-// longer exists, and the setting names nothing. Replies themselves are
-// untouched, their roots included (retention reads those).
-//
-// `buffers.unread_replies`, the tally of replies a channel hid, goes too.
-// SQLite refuses to drop a column a trigger names, so the unread triggers go
-// first; ensureUnreadTriggersCurrent, below, finds them missing, drops every
-// stored count and makes them again without the tally.
-//
-// Gated on what the database holds, not on the version: a 2.8 build run
-// against it after a rollback makes the table and the column again (and can
-// save the setting) without lowering the version, and the next upgrade must
-// take them out again.
+// v32: reply threads (`chat.threads`, #1225) removed, with
+// `buffers.unread_replies`. SQLite refuses to drop a column a trigger names, so
+// the unread triggers go first; ensureUnreadTriggersCurrent recreates them.
+// Gated on what the database holds, not the version: a 2.8 build run after a
+// rollback recreates the table and column, and can save the setting, without
+// lowering the version.
 {
   const staleFollows = tableExists('thread_follows');
   const staleTally = columnExists('buffers', 'unread_replies');

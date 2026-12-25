@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-/** An Error thrown by `api()` / `apiMultipart()` on a non-2xx response. */
+/** Thrown by `api()` / `apiSend()` on a non-2xx response. */
 export interface ApiError extends Error {
   status?: number;
   data?: unknown;
@@ -12,13 +12,9 @@ export interface ApiRequestOptions {
   body?: unknown;
   headers?: Record<string, string>;
   /**
-   * Abort the request.
-   *
-   * ⚠ Without one, a `fetch` here can hang FOREVER — there is no default timeout in any browser
-   * for a socket that stays open, so a dead NAT mapping, a sleeping laptop or a proxy that
-   * accepts and never answers leaves the promise pending for the life of the tab. Racing a timer
-   * against it is not the same thing: the request keeps its socket, still downloads and parses
-   * the body, and resolves into a handler that has already given up.
+   * Browsers have no default fetch timeout, so without a signal a half-open
+   * socket leaves the promise pending for the life of the tab. Racing a timer
+   * instead leaves the request running.
    */
   signal?: AbortSignal;
 }
@@ -26,24 +22,17 @@ export interface ApiRequestOptions {
 // One-shot guard so an unrecoverable 401 can't loop the page reload.
 const AUTH_RECOVERY_FLAG = 'lurker:authRecoveryAttempted';
 
-// Public routes that render without a session (mirror router.ts). A background
-// 401 while sitting on one of these is the expected "not signed in yet" state,
-// NOT a stale session — bouncing would eject an invite/recovery/sign-in visitor
-// to `/login?next=/` before their page can even mount.
+// Routes that render without a session (mirrors router.ts). A 401 here means
+// not signed in yet, not a stale session; bouncing would eject the visitor.
 function isPublicPath(pathname: string): boolean {
   return (
     pathname === '/login' || pathname.startsWith('/invite/') || pathname.startsWith('/recover/')
   );
 }
 
-// Pure decision (exported for tests): a 401 from a normal authed call means the
-// session is dead — on a hosted cell the cell has already cleared the stale
-// lurker_session + cp_session, so we send the user back to `/` to sign in again.
-// Skip the auth / control-plane endpoints (they 401 by design before sign-in),
-// skip 401s on a public page (App.vue fires settings/config fetches on every
-// route, including /invite — those 401 by design when logged out), and only
-// bounce once per tab so a genuinely-unrecoverable 401 falls through to the
-// app's normal logged-out handling instead of reloading forever.
+// A 401 from an authed call means the session is dead. Auth and control-plane
+// endpoints 401 by design before sign-in, as do background fetches on a public
+// page. One bounce per tab, so an unrecoverable 401 cannot reload forever.
 export function shouldBounceToLogin(
   url: string,
   status: number,
@@ -61,27 +50,20 @@ function bounceToLoginOnAuthFailure(url: string, status: number): void {
   try {
     alreadyTried = sessionStorage.getItem(AUTH_RECOVERY_FLAG) === '1';
   } catch {
-    return; // no sessionStorage (private-mode edge) → don't risk a reload loop
+    return; // No sessionStorage: the one-shot guard can't hold, so don't bounce.
   }
   if (!shouldBounceToLogin(url, status, alreadyTried, window.location.pathname)) return;
   try {
     sessionStorage.setItem(AUTH_RECOVERY_FLAG, '1');
   } catch {
-    /* ignore — best effort */
+    /* ignore */
   }
   window.location.assign('/');
 }
 
-// Clear the one-shot marker so a LATER session loss can recover again. The bar
-// is proof that a session exists, and only the auth store can supply it: either
-// `/api/auth/me` came back with a user (fetchMe) or one was just established by
-// a sign-in / setup / invite (adoptSession). Nothing else may call this.
-// Clearing it on any 2xx (which this used to do) silently disarmed the guard and
-// turned the bounce into an infinite full-page reload loop: on a logged-out `/`,
-// App.vue fires /api/config (public, 200 — cleared the flag) alongside
-// /api/settings/bootstrap (requireAuth, 401 — set it and bounced). config's 200
-// almost always won the race, so every reload re-armed the bounce and the tab
-// ping-ponged until the auth rate limiter answered 429.
+// Re-arms the bounce for a later session loss. Only the auth store may call
+// this, on proof that a session exists (fetchMe, adoptSession). Clearing on any
+// 2xx lets a public 200 re-arm it and loops the reload on a logged-out `/`.
 export function clearAuthRecoveryGuard(): void {
   try {
     sessionStorage.removeItem(AUTH_RECOVERY_FLAG);
@@ -90,8 +72,6 @@ export function clearAuthRecoveryGuard(): void {
   }
 }
 
-// The API speaks untyped JSON, so the response type defaults to `any`. Callers
-// that want a checked shape can pass it explicitly: `api<{ user: User }>(url)`.
 export async function api<T = any>(
   url: string,
   { method = 'GET', body, headers, signal }: ApiRequestOptions = {},
@@ -131,9 +111,7 @@ export interface MultipartOptions {
   onProgress?: (percent: number) => void;
 }
 
-// XHR-backed multipart upload so callers get real upload-progress events.
-// fetch() can't expose request-side progress in any browser today, hence the
-// XHR fallback. Returns a Promise that resolves to the parsed JSON body.
+// XHR, not fetch: fetch exposes no upload progress in any browser.
 export function apiMultipart<T = any>(
   url: string,
   formData: FormData,
@@ -150,13 +128,12 @@ export interface SendOptions {
   headers?: Record<string, string>;
   /** Bytes of the body sent so far, of `total`. */
   onProgress?: (loaded: number, total: number) => void;
-  /** Give up when this long passes with no bytes sent and no answer. A
-   *  connection a network change left half-open never errors by itself. */
+  /** Abort after this long with no bytes sent and no answer. A half-open
+   *  connection never errors by itself. */
   stallMs?: number;
 }
 
-// A request whose body is a form or raw bytes, sent with XHR for its upload
-// progress (see apiMultipart). A chunk of a chunked upload goes this way (#650).
+// Each chunk of a chunked upload is sent through this (#650).
 export function apiSend<T = any>(
   method: string,
   url: string,

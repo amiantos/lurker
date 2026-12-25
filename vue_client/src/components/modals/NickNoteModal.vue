@@ -77,9 +77,6 @@ onMounted(() => {
     const el = inputEl.value;
     if (!el) return;
     el.focus();
-    // Drop the caret at the end of any existing text so editing feels like
-    // appending, not replacing — common case for these notes is "add another
-    // detail" rather than rewriting the whole thing.
     const len = el.value.length;
     try {
       el.setSelectionRange(len, len);
@@ -98,8 +95,6 @@ onMounted(() => {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  /* Breathing room so the last content doesn't butt against the footer divider
-     when scrolled to the bottom. */
   padding-bottom: var(--space-7);
 }
 textarea {

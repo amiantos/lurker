@@ -4,12 +4,8 @@
 -->
 
 <!--
-  `#`-channel completion menu. Thin wrapper over VerticalPopover (issue #212):
-  it owns only the channel candidate list (joined channels, no /LIST directory —
-  issue #154); the shared popover owns positioning, dismissal, the iOS focus
-  contract, and keyboard nav. `:ignore` is the anchor so a tap on the input bar
-  keeps the menu open. `reverse` puts the best match at the bottom, nearest the
-  input.
+  Completes from joined channels only, not the /LIST directory (#154).
+  `:ignore` is the anchor so a tap on the input bar keeps the menu open.
 -->
 
 <template>
@@ -47,12 +43,11 @@ import type { UsageHint } from '../../lib/commands/completion.js';
 const props = withDefaults(
   defineProps<{
     open?: boolean;
-    // The raw `#`-prefixed token under the cursor; the leading '#' stays in
-    // both the match filter and the inserted result.
+    // The token under the cursor, including its leading '#'.
     query?: string;
     networkId?: number | null;
     anchor?: HTMLElement | null;
-    // The usage line of the slash command being typed, pinned under the rows (#1369).
+    // Usage line of the slash command being typed (#1369).
     hint?: UsageHint | null;
   }>(),
   {
@@ -73,15 +68,12 @@ const buffers = useBuffersStore();
 const recentBuffers = useRecentBuffersStore();
 
 const rows = computed<string[]>(() => {
-  // Bail before touching the buffers store while closed so the candidate list
-  // doesn't rebuild on every buffer mutation behind a closed picker. The
-  // popover hides when closed anyway, so returning [] here is behavior-neutral.
+  // Return before reading the buffers store while closed, so buffer mutations
+  // don't rebuild the list behind a closed picker.
   const networkId = props.networkId;
   if (!props.open || networkId == null) return [];
-  // Recency ordering (so the channel you're in leads) is read from the store
-  // here rather than passed in as a prop: the picker and MessageInput's
-  // Tab-completion have to agree on the order, and a prop the parent can forget
-  // to bind fails silently as a plausible alphabetical list.
+  // Recency rank comes from the store, not a prop: the order must match
+  // MessageInput's Tab-completion.
   return buildChannelCandidates(buffers.forNetwork(networkId), props.query, (target) =>
     recentBuffers.rank(bufferKey(networkId, target)),
   ).slice(0, 50);
@@ -94,8 +86,7 @@ function onSelect(row: string): void {
   emit('select', row);
 }
 
-// Forward keyboard nav to the popover so MessageInput's textarea keydown
-// handler can drive it (the textarea keeps focus while the menu is open).
+// The textarea keeps focus while the menu is open, so MessageInput drives nav.
 const popover = ref<PopoverNav | null>(null);
 defineExpose({
   moveActive: (delta: number) => popover.value?.moveActive(delta),

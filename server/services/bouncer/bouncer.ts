@@ -1,55 +1,15 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Built-in IRC bouncer (ZNC- and soju-compatible). An opt-in TCP/TLS listener
-// that speaks the IRC *server* protocol, so any ordinary IRC client (WeeChat,
-// irssi, Textual, HexChat, …) can attach to a user's always-on Lurker connection
-// and use it like a ZNC network: shared upstream socket, shared nick, history
-// playback on attach, and everything the client sends flows through the same
-// ircManager paths the web UI uses (so messages persist and fan out to web tabs
-// too). Modern clients also negotiate SASL, soju.im/bouncer-networks (network
-// discovery/BIND), and draft/chathistory (on-demand scrollback).
+// Built-in IRC bouncer (ZNC- and soju-compatible): a TCP/TLS listener speaking
+// the IRC server protocol, so an IRC client can attach to a user's connection.
 //
-// Attach protocol. Two interchangeable credential transports:
-//   1. PASS (ZNC-compatible floor — dumb clients like mIRC):
-//        PASS <username>:<secret>                     single network
-//        PASS <username>/<network>:<secret>           pick a network by name/id
-//        …or put `username/network` in the USER field and only the secret in PASS.
-//   2. SASL PLAIN (IRCv3, `sasl` cap): the authcid carries `username[/network]`
-//        and the password rides the PLAIN response. Advertised as `sasl=PLAIN`
-//        under CAP 302. Reuses the exact same credential backend as PASS.
-// The secret may be the account password or an active read-write API token
-// (Settings → API tokens) — tokens are recommended since client configs store
-// the value in plaintext. A ZNC-style `@clientid` in the login is parsed and
-// (for now) ignored. Multi-upstream `*` is deliberately unsupported (soju
-// removed it too) — attach one network per connection.
-//
-// A login that names no network registers as a *control* connection rather
-// than failing (soju parity — its register() never rejects a missing network
-// name). A bouncer-networks client uses that to enumerate and BIND; a client
-// without the cap gets a NOTICE naming its networks. The exception is the ZNC
-// floor above: no cap, no selector, exactly one network → attach it.
-//
-// Design notes / v1 limitations, all deliberate:
-// - Upstream→client traffic is relayed as the RAW wire lines the network sent
-//   (minus registration/PING plumbing), so semantics stay exact, then trimmed
-//   per client to the caps that client negotiated: the network speaks to Lurker
-//   with Lurker's caps, not the client's (see bouncerClientFilter.ts, which
-//   every line to a client passes through). Raw relay also means Lurker-level
-//   ignore rules do NOT apply to live relay: an ignored sender is still
-//   visible in an attached client. A FiSH line is the exception to "raw": it
-//   is relayed as what it says (fishManager.relayLine, #1607).
-// - A reply to a query (WHO, WHOIS, LIST, NAMES, MODE, …) goes only to whoever
-//   asked: this client, another one, the web app, or Lurker itself. The
-//   network's replies don't say, so each query waits its turn on the connection
-//   (replyRouter.ts, #931).
-// - Detaching (client QUIT / socket drop) never touches the upstream
-//   connection; Lurker stays online exactly like ZNC.
-// - Away is per network (#994), as in ZNC and soju: a client's AWAY sets or
-//   clears it on the network it's attached to, and that network's clients hear
-//   the change as a 305 or 306. A control connection's AWAY covers every
-//   network. `AWAY *` (draft/pre-away) marks a connection that isn't the user,
-//   and any other attached client holds auto-away off (presence.ts).
+// A login naming no network registers as a control connection (soju parity),
+// unless the client lacks bouncer-networks and the account has exactly one
+// network, which is attached (ZNC parity).
+// Upstream lines are relayed raw and trimmed to each client's caps
+// (bouncerClientFilter.ts), so Lurker ignore rules do not apply to live relay.
+// A FiSH line is not raw: it is relayed as what it says (fishManager.relayLine).
 
 import net from 'net';
 import tls from 'tls';
@@ -170,7 +130,6 @@ import {
   networkAttrsUpdate,
 } from './networkAttrs.js';
 
-// Kept importable from here for the files and tests that already do.
 export {
   parseClientLine,
   rebuildLine,
@@ -200,9 +159,7 @@ export {
 } from '../../utils/bouncerConfig.js';
 import { PlaybackController, type PlaybackHost } from './playbackController.js';
 
-// Per-IP failed-auth throttle: after enough failures, further attempts from that
-// address are refused before touching scrypt. A verified login clears the
-// address's count; an admin can lift a lockout early (#1039).
+// Throttled addresses are refused before scrypt runs (#1039).
 function throttledMessage(ip: string): string | null {
   const retryAfter = bouncerAuthThrottle.retryAfter(ip);
   if (retryAfter === null) return null;
@@ -210,16 +167,12 @@ function throttledMessage(ip: string): string | null {
   return `Too many failed logins — try again in ${minutes} minute${minutes === 1 ? '' : 's'}`;
 }
 
-// Tests reset between cases; production never calls this.
+// Test-only.
 export function resetAuthThrottle(): void {
   bouncerAuthThrottle.clear();
 }
 
 export { isServicesNick };
-
-// ---------------------------------------------------------------------------
-// Session registry
-// ---------------------------------------------------------------------------
 
 const sessions = new Set<BouncerSession>();
 const registry = new Map<string, Set<BouncerSession>>();
@@ -256,34 +209,26 @@ export function attachedSessionCount(userId?: number, networkId?: number): numbe
   return registry.get(registryKey(userId, networkId))?.size ?? 0;
 }
 
-// ---------------------------------------------------------------------------
-// Session
-// ---------------------------------------------------------------------------
-
 class BouncerSession implements MonitorHolder, ReplyClient {
   readonly caps = new Set<string>();
-  // This client's MONITOR list: folded nick → the nick as the client sent it.
-  // The network has one list, which merges this with Lurker's nicks and other
-  // clients' lists (monitorList.ts). soju keeps a list per client the same way.
+  // Folded nick → the nick as the client sent it. Merged into the network's one
+  // MONITOR list (monitorList.ts), as in soju.
   private readonly monitored = new Map<string, string>();
-  // Channels whose NAMES the attach burst held back because the connection
-  // hadn't heard them yet, folded. They go out once it has (onNamesHeard).
+  // Folded channels whose NAMES the attach burst held back until the connection
+  // has heard them (onNamesHeard).
   private readonly namesPending = new Set<string>();
-  // Channels this client has been sent a JOIN for, folded: in its join burst, or
-  // relayed. An engine re-attach replays a JOIN for every channel, and only the
-  // ones not in here reach the client.
+  // Folded channels this client was sent a JOIN for. An engine re-attach replays
+  // every JOIN; only those not in here reach the client.
   private readonly joinsSent = new Set<string>();
-  // Whether this client has had a welcome: its attach burst, or any live line
-  // from the network. The rest of an engine re-attach's replay (LUSERS, MOTD)
-  // reaches only a client that hasn't.
+  // Set by the attach burst or any live line. The rest of an engine re-attach's
+  // replay (LUSERS, MOTD) reaches only a client without it.
   private welcomed = false;
-  // What the client may request right now: SUPPORTED_CAPS, plus whichever
-  // pass-through caps apply (see handleCap and updateSupportedCaps).
+  // SUPPORTED_CAPS plus the pass-through caps that apply (updateSupportedCaps).
   private readonly availableCaps = new Set<string>(SUPPORTED_CAPS);
-  // The highest CAP LS version the client sent; 301 until it sends 302.
+  // Highest CAP LS version the client sent.
   private capVersion = 301;
   userId = 0;
-  // The API token this session authenticated with, or null for the password.
+  // null when authenticated by password.
   apiTokenId: number | null = null;
   networkId = 0;
   lastActivityAt = Date.now();
@@ -291,16 +236,12 @@ class BouncerSession implements MonitorHolder, ReplyClient {
   private readonly socket: net.Socket;
   private readonly remoteIp: string;
   private buf = '';
-  // Decode incrementally so a multi-byte UTF-8 character split across two TCP
-  // segments isn't corrupted (chunk.toString() per packet would mangle it).
+  // A multi-byte UTF-8 character can be split across TCP segments.
   private readonly decoder = new StringDecoder('utf8');
-  // Every line written to this client passes through it (see write()).
   private readonly clientFilter: ClientLineFilter;
   private capNegotiating = false;
-  // SASL PLAIN state: the requested mechanism (null until AUTHENTICATE <mech>),
-  // an accumulator for base64 payloads that arrive in 400-byte chunks, and
-  // whether an exchange succeeded, with the network it named (consumed at CAP
-  // END). The account it authenticated is `userId`.
+  // saslBuffer accumulates base64 payloads that arrive in 400-byte chunks.
+  // saslNetwork is consumed at CAP END.
   private saslMechanism: string | null = null;
   private saslBuffer = '';
   private saslAuthenticated = false;
@@ -312,49 +253,40 @@ class BouncerSession implements MonitorHolder, ReplyClient {
   private closed = false;
   private conn: IrcConnection | null = null;
   private network: Network | null = null;
-  // Control (unbound) mode: a `soju.im/bouncer-networks` client that registered
-  // without binding a network (no conn/networkId). It can only enumerate and
-  // manage networks via BOUNCER, never send channel/user traffic.
+  // Registered without binding a network (no conn/networkId): can only
+  // enumerate and manage networks via BOUNCER.
   private isControl = false;
-  // An AWAY sent before registration (draft/pre-away), applied once the account
-  // is known. null for none; '' for a bare AWAY.
+  // AWAY sent before registration (draft/pre-away). null for none, '' for a
+  // bare AWAY.
   private pendingAway: string | null = null;
-  // This client's AWAY before registration was answered then. That 305/306
-  // stands for the account's state too, so the attach burst doesn't repeat it.
+  // A pre-registration AWAY was already answered with 305/306, so the attach
+  // burst doesn't repeat it.
   private awayAnswered = false;
-  // This client said `AWAY *`: it isn't the user, so it doesn't count as the
-  // user being here (presence.ts).
+  // The client said `AWAY *`: it doesn't count as the user being present
+  // (presence.ts).
   private notPresent = false;
-  // The last 305 (false) or 306 (true) this client was sent. A control
-  // connection is away when every network is (allNetworksAway), which a network
-  // added or deleted can change as well as an away, so it's reconciled against
-  // this rather than told about each change.
+  // The last 305 (false) or 306 (true) sent. A control connection is away when
+  // every network is (allNetworksAway), which a network added or deleted can
+  // change as well as an away, so it is reconciled against this.
   private reportedAway = false;
-  // A pre-registration `BOUNCER BIND <id>` selector, consumed at completeAttach
-  // (takes precedence over a username-embedded network name).
+  // Pre-registration `BOUNCER BIND <id>`. Takes precedence over a network name
+  // in the username.
   private boundNetId: number | null = null;
-  // A per-session counter for BATCH reference tags (LISTNETWORKS / initial dump).
   private batchSeq = 0;
-  // The bound network's state this client was last told about in a notice.
+  // The bound network's state last sent to this client in a notice.
   private noticedState: string | null = null;
-  // The reason last said with it, so the same state saying something new is news.
+  // The reason sent with it; a new reason for the same state is sent again.
   private noticedError = '';
-  // The attributes this client was last sent for each network: in the network
-  // list or a notification. A notification is a change to what the client
-  // holds, and clients attach at different times, so this is what each
-  // client's notifications are measured against. The networks are the
-  // account's; this only records what this client has been told.
+  // Attributes last sent to this client per network. Notifications are diffs
+  // against this.
   private networksSent = new Map<number, Map<string, string>>();
-  // Outbound sends awaiting their self-echo event from ircManager, so a
-  // client that didn't negotiate echo-message doesn't get its own message
-  // back (it already rendered it locally). Other attached clients and web
-  // tabs still receive the echo. Keys are per wire chunk, and entries expire
-  // after a short window so an unconsumed key (from the rare chunking-
-  // mismatch cases) can't suppress an identical message sent much later.
+  // Sends awaiting their self-echo, so a client without echo-message doesn't
+  // get its own message back. Keyed per wire chunk; entries expire so a stale
+  // key can't suppress an identical later message.
   private pendingEcho: Array<{ key: string; at: number; since: number }> = [];
   private onRawUpstream: ((event: { from_server: boolean; line: string }) => void) | null = null;
-  // draft/metadata-2 (#607): the keys this client subscribed to. Merged onto
-  // the network's one list through IrcConnection.addMetadataKeys.
+  // draft/metadata-2 keys this client subscribed to (#607), merged into the
+  // network's one list through IrcConnection.addMetadataKeys.
   private readonly metadataSubs = new Set<string>();
   private metadataBatchSeq = 0;
   private onUpstreamCaps: (() => void) | null = null;
@@ -364,9 +296,8 @@ class BouncerSession implements MonitorHolder, ReplyClient {
   private onUpstreamRegistered: (() => void) | null = null;
   private onUpstreamMotd: (() => void) | null = null;
   private burstPending = false;
-  // The nick this client was last told is its own: the attach burst's, then
-  // every self-NICK relayed since. The nick the upstream registers under can
-  // differ from it — a 433 fallback comes with no NICK line.
+  // The nick this client was last told is its own. The upstream's can differ:
+  // a 433 fallback comes with no NICK line.
   private toldNick: string | null = null;
   private regTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -399,17 +330,14 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     return this.isControl;
   }
 
-  // `relayedAt` marks a line the network sent (see ClientLineFilter.apply).
+  // `relayedAt` marks a line the network sent.
   private write(line: string, relayedAt?: Date): void {
     if (this.closed) return;
     try {
-      // No generated line legitimately contains CR/LF/NUL; scrub rather than
-      // let an embedded newline in interpolated text split into a second
-      // injected command. Matching control chars is the point of the regex.
+      // A CR/LF/NUL in interpolated text would inject a second command.
       // eslint-disable-next-line no-control-regex
       const scrubbed = line.replace(/[\r\n\u0000]/g, ' ');
-      // The one exit point: whatever wrote the line, the client gets only what
-      // its caps allow (#926).
+      // Single exit point: the client gets only what its caps allow (#926).
       for (const out of this.clientFilter.apply(scrubbed, relayedAt))
         this.socket.write(out + '\r\n');
     } catch {
@@ -422,10 +350,8 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     this.write(`:${SERVER_NAME} ${code} ${nick} ${params}`);
   }
 
-  // Bytes of message text that still fit on one 512-byte IRC line after this
-  // session's `:<server> <verb> <nick> :` prefix. Measured against the widest
-  // verb these list lines use (NOTICE), so it also covers the shorter 464.
-  // 480 leaves the same headroom for CRLF and prefix drift as buildNamesLines.
+  // Text bytes that fit on one line after `:<server> NOTICE <nick> :`. 480 leaves
+  // headroom for CRLF and prefix drift, as in buildNamesLines.
   private wireTextBudget(): number {
     const nick = this.currentNick() || this.clientNick || '*';
     return Math.max(64, 480 - Buffer.byteLength(`:${SERVER_NAME} NOTICE ${nick} :`));
@@ -433,8 +359,8 @@ class BouncerSession implements MonitorHolder, ReplyClient {
 
   private notice(text: string): void {
     const nick = this.currentNick() || this.clientNick || '*';
-    // A server's own words reach these (a ban reason in a disconnect notice),
-    // and a line past 512 bytes is truncated or dropped by the client.
+    // Server-supplied text (a ban reason) can pass 512 bytes, which a client
+    // truncates or drops.
     this.write(`:${SERVER_NAME} NOTICE ${nick} :${clampToBudget(text, this.wireTextBudget())}`);
   }
 
@@ -454,8 +380,6 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     return `${nick}!${user}@${host}`;
   }
 
-  // True if `line` is an upstream reflection of our own PRIVMSG/NOTICE (prefix
-  // nick matches our current nick) — used to drop duplicate self-echoes.
   private isReflectedSelfLine(line: string): boolean {
     const selfNick = this.currentNick();
     if (!selfNick) return false;
@@ -465,7 +389,7 @@ class BouncerSession implements MonitorHolder, ReplyClient {
       if (sp === -1) return false;
       s = s.slice(sp + 1);
     }
-    if (!s.startsWith(':')) return false; // no prefix → not attributable to us
+    if (!s.startsWith(':')) return false;
     const sp = s.indexOf(' ');
     if (sp === -1) return false;
     const nick = s.slice(1, sp).split('!')[0];
@@ -504,8 +428,6 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     else this.handleCommand(parsed);
   }
 
-  // --- registration ---------------------------------------------------------
-
   private handlePreRegistration(msg: ParsedClientLine): void {
     switch (msg.command) {
       case 'CAP':
@@ -527,13 +449,13 @@ class BouncerSession implements MonitorHolder, ReplyClient {
         this.handleBouncerPreReg(msg);
         break;
       case 'AWAY':
-        // draft/pre-away. Accepted with or without the cap, as soju does
-        // (downstream.go:936): goguma sends it ahead of CAP END.
+        // draft/pre-away, accepted without the cap as soju does: goguma sends
+        // it ahead of CAP END.
         this.handleAway(msg);
         break;
       case 'PING':
-        // Answer keepalive PINGs during CAP/registration so strict clients
-        // don't treat the missing PONG as a ping timeout and drop the attach.
+        // Strict clients treat a missing PONG during registration as a ping
+        // timeout.
         this.write(`:${SERVER_NAME} PONG ${SERVER_NAME} :${msg.params[0] ?? ''}`);
         break;
       case 'QUIT':
@@ -552,15 +474,14 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     switch (sub) {
       case 'LS': {
         if (!this.registered) this.capNegotiating = true;
-        // 302 = versioned LS (advertise cap values); a bare/absent token is 301.
+        // 302 advertises cap values; a bare LS is 301.
         const version = Number(msg.params[1]);
         const capVersion = Number.isFinite(version) && version >= 302 ? 302 : 301;
         this.capVersion = Math.max(this.capVersion, capVersion);
         if (capVersion >= 302) {
-          // Before registration the network isn't known, so a 302 client is
-          // shown the pass-through caps too, and binding takes back the ones
-          // the network lacks with a CAP DEL (soju does the same). 302 also
-          // turns on cap-notify, which is what carries that DEL to the client.
+          // The network isn't known before registration, so a 302 client is
+          // shown the pass-through caps and binding withdraws the missing ones
+          // with CAP DEL (soju parity). 302 implies cap-notify, which carries it.
           if (!this.registered) for (const cap of PASSTHROUGH_CAPS) this.availableCaps.add(cap);
           this.caps.add('cap-notify');
         }
@@ -591,8 +512,8 @@ class BouncerSession implements MonitorHolder, ReplyClient {
           if (cap.startsWith('-')) this.caps.delete(cap.slice(1));
           else this.caps.add(cap);
         }
-        // A client that gives up batch is done with every batch it was sent,
-        // even if it asks for batch again before one ends.
+        // Dropping batch abandons every open batch, even if batch is requested
+        // again before one ends.
         if (requested.includes('-batch')) this.clientFilter.forgetSentBatches();
         this.write(`:${SERVER_NAME} CAP ${nick} ACK :${requested.join(' ')}`);
         break;
@@ -606,9 +527,7 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     }
   }
 
-  // soju's updateSupportedCaps: the pass-through caps follow the bound network.
-  // Runs once registration settles on a network (or on none, for a control
-  // connection) and again whenever that network's caps may have changed. A cap
+  // soju's updateSupportedCaps: pass-through caps follow the bound network. A cap
   // the network lacks leaves both sets, or the client would wait for lines that
   // never come. `nick` is the one the client knows itself by at that moment.
   private updateSupportedCaps(nick: string): void {
@@ -638,9 +557,7 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     if (removed.length > 0) this.write(`:${SERVER_NAME} CAP ${nick} DEL :${removed.join(' ')}`);
   }
 
-  // SASL PLAIN (IRCv3). Reuses the same credential backend as PASS — the only
-  // difference is the transport. A success stashes the resolved user/network on
-  // the session; the attach itself still happens at CAP END via authenticate().
+  // Success stashes the user and network; the attach happens at CAP END.
   private handleSasl(msg: ParsedClientLine): void {
     const nick = this.clientNick || '*';
     const arg = msg.params[0] ?? '';
@@ -648,7 +565,6 @@ class BouncerSession implements MonitorHolder, ReplyClient {
       this.write(`:${SERVER_NAME} 904 ${nick} :You must request the sasl capability first`);
       return;
     }
-    // Step 1: mechanism selection (`AUTHENTICATE PLAIN`).
     if (this.saslMechanism === null) {
       const mech = arg.toUpperCase();
       if (!SASL_MECHANISMS.includes(mech)) {
@@ -663,20 +579,16 @@ class BouncerSession implements MonitorHolder, ReplyClient {
       this.write('AUTHENTICATE +');
       return;
     }
-    // Client aborted the in-progress exchange.
     if (arg === '*') {
       this.saslMechanism = null;
       this.saslBuffer = '';
       this.write(`:${SERVER_NAME} 906 ${nick} :SASL authentication aborted`);
       return;
     }
-    // Step 2: accumulate the base64 response, which the spec splits into 400-
-    // byte chunks (a chunk shorter than 400 — or a bare `+` for empty — ends it).
+    // The base64 response comes in 400-byte chunks; a shorter one, or a bare `+`, ends it.
     if (arg !== '+') {
       this.saslBuffer += arg;
-      // Bound the accumulator: MAX_INPUT_BUFFER only caps a single line, but
-      // saslBuffer spans lines, so an endless stream of 400-char chunks would
-      // otherwise grow the heap without limit. A PLAIN response is tiny.
+      // MAX_INPUT_BUFFER caps one line; saslBuffer spans lines.
       if (this.saslBuffer.length > MAX_SASL_RESPONSE) {
         this.saslBuffer = '';
         this.saslMechanism = null;
@@ -698,14 +610,13 @@ class BouncerSession implements MonitorHolder, ReplyClient {
       this.write(`:${SERVER_NAME} 904 ${nick} :${throttled}`);
       return;
     }
-    // PLAIN response is `authzid \0 authcid \0 passwd`; the login (and optional
-    // /network) rides authcid, falling back to authzid.
+    // `authzid \0 authcid \0 passwd`; the login (and optional /network) rides
+    // authcid, falling back to authzid.
     const parts = Buffer.from(b64, 'base64').toString('utf8').split('\u0000');
     const [authzid, authcid, passwd] = parts.length === 3 ? parts : ['', '', ''];
     const login = unmarshalLogin(authcid || authzid);
     if (parts.length !== 3 || !login.username || !passwd) {
-      // Malformed responses count toward the throttle too, so a client can't
-      // probe unbounded without tripping the per-IP limit.
+      // Malformed responses count toward the per-IP throttle too.
       bouncerAuthThrottle.recordFailure(this.remoteIp);
       return fail();
     }
@@ -716,15 +627,13 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     }
     bouncerAuthThrottle.reset(this.remoteIp);
     const { user } = verified;
-    // Reject a paused account here rather than after signaling 903, so the
-    // client isn't told auth succeeded and then killed at CAP END.
+    // Before 903, so the client isn't told auth succeeded and then killed at CAP END.
     if (user.is_paused) {
       this.write(`:${SERVER_NAME} 904 ${nick} :Account is paused`);
       return;
     }
-    // The session is the account's from here, not from CAP END, which can be a
-    // minute away: a pause, recovery or deletion in between closes it, and so
-    // does revoking the token it used (#914).
+    // The session is the account's from here, not from CAP END: a pause, recovery,
+    // deletion or token revocation in between closes it (#914).
     this.userId = user.id;
     this.apiTokenId = verified.apiTokenId;
     this.saslAuthenticated = true;
@@ -742,19 +651,18 @@ class BouncerSession implements MonitorHolder, ReplyClient {
   }
 
   private failRegistration(text: string): void {
-    // Console too (not just the wire): a misconfigured client often hides the
-    // 464/ERROR lines, so the operator needs a server-side trace of why.
+    // Clients often hide the 464/ERROR lines, so the reason is logged server-side.
     console.warn(`[bouncer] registration failed from ${this.remoteIp}: ${text}`);
     this.write(`:${SERVER_NAME} 464 ${this.clientNick || '*'} :${text}`);
     this.closeWithError(text);
   }
 
-  // Called at CAP END / registration completion. Auth may already be resolved
-  // via SASL (this.saslAuthenticated); otherwise fall back to the ZNC-style PASS floor.
+  // Runs at CAP END or registration completion; without SASL, falls back to
+  // ZNC-style PASS.
   private authenticate(): void {
     if (this.saslAuthenticated) {
-      // SASL PLAIN already authenticated; the network selector rides the SASL
-      // authcid, falling back to the USER field (`USER user/network …`).
+      // The network selector rides the SASL authcid, falling back to the USER
+      // field (`USER user/network …`).
       const networkSel = this.saslNetwork ?? unmarshalLogin(this.clientUser || '').network;
       this.completeAttach(this.userId, networkSel);
       return;
@@ -792,11 +700,9 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     }
   }
 
-  // Called at CAP END / registration completion. Resolves the target network
-  // (BIND id > username selector > capless single-network default), or drops
-  // into control mode for any client that named no network. The account is
-  // read as it is now: a SASL login may be a minute old (soju reads its live
-  // user at attach too).
+  // Network precedence: BIND id > username selector > capless single-network
+  // default; none named means control mode. The account is re-read: a SASL login
+  // may be a minute old (soju reads its live user at attach too).
   private completeAttach(userId: number, networkSel: string | null): void {
     const user = findUserById(userId);
     if (!user) {
@@ -807,16 +713,16 @@ class BouncerSession implements MonitorHolder, ReplyClient {
       this.failRegistration('Account is paused');
       return;
     }
-    // soju's multi-upstream `*` mode was removed upstream; we never supported
-    // it. Reject explicitly (deliberate divergence) rather than "unknown network".
+    // soju removed its multi-upstream `*` mode; rejected explicitly rather than
+    // as an unknown network.
     if (networkSel === '*') {
       this.failRegistration(
         'Multi-upstream (*) attach is not supported — attach one network per connection',
       );
       return;
     }
-    // A valid login can otherwise open unbounded connections; cap how many a
-    // single account may hold at once (bound and control connections both count).
+    // A valid login could otherwise open unbounded connections. Bound and control
+    // connections both count toward the per-account cap.
     if (attachedSessionCount(user.id) >= maxSessionsPerUser()) {
       this.failRegistration(
         `Too many bouncer connections for this account (max ${maxSessionsPerUser()})`,
@@ -824,19 +730,10 @@ class BouncerSession implements MonitorHolder, ReplyClient {
       return;
     }
 
-    // Control (unbound) mode. A bouncer-networks-aware client that named no
-    // network manages its networks via BOUNCER instead of attaching to one —
-    // and soju parity means a client that named no network registers even when
-    // it *can't* do that (soju's register() never fails on a missing network
-    // name), rather than eating a 464 mid-onboarding. Goguma is the case that
-    // forced this: its first-run registration negotiates nothing but sasl and
-    // carries no network selector, so it used to hit the "multiple networks"
-    // 464 below and could never get far enough to discover them.
-    //
-    // The one exception is the documented ZNC floor (`PASS user:secret` with a
-    // single network): a client with no bouncer-networks cap can't do anything
-    // useful in our control mode, which carries no channel traffic, so keep
-    // auto-binding its only network.
+    // Control (unbound) mode. soju parity: a client that named no network still
+    // registers (Goguma's first run negotiates only sasl and names none). Exception:
+    // the ZNC floor (one network, no bouncer-networks cap) auto-binds it, since
+    // control mode carries no channel traffic and is no use to such a client.
     const hasSelector = this.boundNetId !== null || !!networkSel;
     const networks = listNetworksForUser(user.id);
     if (!hasSelector && (this.caps.has(CAP_BOUNCER_NETWORKS) || networks.length !== 1)) {
@@ -850,8 +747,7 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     }
     let network: Network | undefined;
     if (this.boundNetId !== null) {
-      // A `BOUNCER BIND <id>` selector resolves by numeric id and reports
-      // failures with the bouncer-networks FAIL vocabulary, not a 464.
+      // BIND failures use the bouncer-networks FAIL vocabulary, not a 464.
       network = networks.find((n) => n.id === this.boundNetId);
       if (!network) {
         this.write(
@@ -880,25 +776,16 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     this.bindNetwork(user, network);
   }
 
-  // Attach the session to one network's live upstream and replay its welcome
-  // burst. Shared by every bound-registration path.
   private bindNetwork(user: User, network: Network): void {
-    // Attach to the live upstream connection; attaching to a stopped or dead
-    // network (re)connects it, mirroring how ZNC brings a network up when a
-    // client attaches. A conn object stuck in 'disconnected' (e.g. its boot-
-    // time connect was refused and retries ran out) is restarted — safe here
-    // because this session hasn't attached any listeners to it yet.
-    // Which reason the last attempt left before this attach touched anything. A
-    // restart below supersedes it — but a restart that fails on the spot (a
-    // proxy or certificate refusal is synchronous) records a NEW one, which
-    // stands. The recording, not its text: the same host refusing the same
-    // certificate twice says the same words.
+    // Attaching to a stopped or dead network (re)connects it, as ZNC does. The
+    // restart is safe: this session has no listeners on the conn yet.
+    // A restart supersedes the error recorded before it, but one the restart records
+    // synchronously (proxy or certificate refusal) stands. Compared by seq: the text can repeat.
     const errorBefore = ircManager.connectionErrorSeqFor(user.id, network.id);
     let conn = ircManager.getConnection(user.id, network.id);
     let restarted = false;
-    // A client attaching to a network that is down is the user asking for it,
-    // the same as clicking Connect: it ends a disconnect they asked for earlier,
-    // so the next restart brings it back too (#1588).
+    // Attaching to a down network is the user asking to connect: it ends an earlier
+    // requested disconnect, so the next restart brings it back too (#1588).
     if (!conn || conn.state === 'disconnected') ircManager.connectAsked(user.id, network.id);
     if (!conn) {
       conn = ircManager.startNetwork(user.id, network.id);
@@ -937,15 +824,13 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     });
   }
 
-  // True if the client speaks the bouncer-networks extension at all. BIND needs
-  // the base cap, but for *explaining* an unbound connection either cap means
-  // the client can read the BOUNCER NETWORK lines and doesn't need the prose.
+  // BIND needs the base cap, but either cap means the client can read the BOUNCER
+  // NETWORK lines and needs no prose explanation.
   private knowsBouncerNetworks(): boolean {
     return this.caps.has(CAP_BOUNCER_NETWORKS) || this.caps.has(CAP_BOUNCER_NETWORKS_NOTIFY);
   }
 
-  // Register a control (unbound) connection: authenticated, bound to no network.
-  // It lives only in the global `sessions` set (no per-network registry); state
+  // A control connection lives only in the global `sessions` set; state
   // notifications reach it via the user-scoped fan-out in dispatchIrcEvent.
   private registerControl(user: User, networks: Network[]): void {
     this.userId = user.id;
@@ -955,10 +840,7 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     this.updateSupportedCaps(this.clientNick || '*');
     this.applyPendingAway();
     this.sendControlBurst(user, networks);
-    // failRegistration used to console.warn the reason for the commonest
-    // misconfiguration (bare username, several networks). It no longer fails,
-    // so record the reason where an operator debugging "it connects but shows
-    // nothing" will look.
+    // For an operator debugging "it connects but shows nothing".
     const reason =
       networks.length === 0
         ? 'no networks configured'
@@ -972,17 +854,14 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     });
   }
 
-  // --- attach burst ----------------------------------------------------------
-
   private sendAttachBurst(superseded = 0): void {
     const conn = this.conn!;
     const requested = this.clientNick || conn.currentNick || 'user';
     const liveNick = conn.currentNick || requested;
 
-    // ZNC's welcome shape: numerics target the nick the client asked for, then
-    // an explicit NICK line moves it onto the connection's real nick. Replay
-    // the network's own 001–005 when we have them so the client sees the real
-    // ISUPPORT tokens (CHANTYPES/PREFIX/NETWORK drive its parsing).
+    // ZNC's welcome shape: numerics target the nick the client asked for, then a
+    // NICK line moves it onto the real one. The network's own 001–005 are replayed
+    // when available, for the real ISUPPORT tokens (CHANTYPES/PREFIX/NETWORK).
     if (conn.state === 'connected' && conn.registrationLines.length > 0) {
       for (const line of conn.registrationLines) this.replayBurstLine(line, requested);
     } else {
@@ -994,11 +873,8 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     this.write(`:${SERVER_NAME} 422 ${liveNick} :MOTD File is missing`);
 
     if (conn.state !== 'connected') {
-      // Why it's down, for a client that attached after it went: soju sends the
-      // same on attach (user.go:823). `superseded` is the reason this attach's
-      // own restart replaced — saying "not reconnecting automatically" would
-      // contradict the retry under way — while a reason that restart just
-      // recorded is about what's happening now, and is said.
+      // soju also says why on attach (user.go:823). An error this attach's own
+      // restart superseded is skipped: it would contradict the retry under way.
       const current = ircManager.connectionError(this.userId, this.networkId) || '';
       const stale = ircManager.connectionErrorSeqFor(this.userId, this.networkId) === superseded;
       const why = stale ? '' : current;
@@ -1011,67 +887,54 @@ class BouncerSession implements MonitorHolder, ReplyClient {
       this.playback.sendPlayback();
     }
 
-    // A -notify client gets the full network list up-front (soju sends this at
-    // registration completion for bound and control connections alike).
+    // soju sends a -notify client the full list at registration, bound or control.
     if (this.caps.has(CAP_BOUNCER_NETWORKS_NOTIFY)) this.sendNetworkList();
 
-    // A network that's away says so, as ZNC does for a client that attaches
-    // (IRCNetwork.cpp:708), but after the channels: halloy keeps its own away
-    // state on each channel's member list.
+    // An away network says so, as ZNC does on attach (IRCNetwork.cpp:708), but after
+    // the channels: halloy keeps its own away state on each channel's member list.
     if (!this.awayAnswered && isAwayRow(getNetworkAwayState(this.networkId))) {
       this.sendAwayReply(true);
     }
 
-    // Live relay attaches AFTER playback so replayed history and the live
-    // stream don't interleave out of order.
+    // Attached after playback so history and the live stream don't interleave.
     this.onRawUpstream = (event) => {
       if (this.closed || !event?.from_server || typeof event.line !== 'string') return;
-      // A disposed connection (a network edit, a reconnect) acts on nothing its
-      // socket still delivers (#936), so its raw listener doesn't route the
-      // line either: owner and answerer below would read null and let a reply
-      // to Lurker through. This session is dead with it (see liveConn()).
+      // A disposed connection acts on nothing its socket still delivers (#936);
+      // owner and answerer below would read null and let a reply to Lurker through.
       if (conn.disposed) return;
-      // An engine re-attach replays the session into the connection: the
-      // registration burst, LUSERS, MOTD and a JOIN for every channel. What of it
-      // reaches this client is decided below. The backlog after the replay is
-      // what the client missed, and comes through.
+      // An engine re-attach replays the registration burst, LUSERS, MOTD and a
+      // JOIN per channel into the connection; what reaches this client is decided below.
       const replaying = !!conn.restoring;
       if (!replaying) this.welcomed = true;
-      // A line of a batch that was open when the link to the engine dropped
-      // comes again with the backlog (#1286), for irc-framework, which lost
-      // it. This client was sent it the first time.
+      // A line of a batch open when the engine link dropped comes again with the
+      // backlog (#1286); this client already got it.
       if (conn.lineKept) return;
-      // A reply goes only to whoever asked for it: this client, another one,
-      // the user or Lurker (replyRouter.ts). The connection decided in its own
-      // raw listener, which runs before this one.
+      // A reply goes only to whoever asked for it (replyRouter.ts). The
+      // connection's own raw listener runs first and sets the owner.
       const owner = conn.replyOwner;
       if (owner != null && owner !== 'unasked' && owner !== this) return;
-      // One side answers a CTCP request (IrcConnection.ctcpAnswerer, #932). A
-      // request Lurker answers, or nobody does, never reaches a client.
+      // A CTCP request Lurker answers, or nobody does, never reaches a client (#932).
       if (conn.ctcpAnswerer === 'lurker' || conn.ctcpAnswerer === 'nobody') return;
-      // Nor one from a sender the user ignores, whatever its type (#430): a
-      // client would answer the FINGER that Lurker has no reply for.
+      // Nor one from an ignored sender (#430): a client would answer the FINGER
+      // that Lurker has no reply for.
       if (conn.ctcpFromIgnored) return;
-      // Some upstreams (Ergo always-on, a chained bouncer, echo-message relays)
-      // reflect our OWN PRIVMSG/NOTICE back. dispatchIrcEvent already synthesizes
-      // the self-echo, so drop the reflected copy to avoid a duplicate line.
+      // Some upstreams (Ergo always-on, chained bouncers, echo-message relays)
+      // reflect own PRIVMSG/NOTICE back; dispatchIrcEvent already synthesizes the echo.
       if (this.isReflectedSelfLine(event.line)) return;
-      // The time the connection gave this line, so a line without server-time
-      // goes out with the time its stored row has (IrcConnection.lineArrivedAt).
+      // A line without server-time goes out with its stored row's time.
       const relayedAt = conn.lineArrivedAt ?? new Date();
       const monitorReplies = this.monitorRelay(event.line);
       if (monitorReplies) {
         for (const line of monitorReplies) this.write(line, relayedAt);
         return;
       }
-      // A metadata line nobody here asked for goes to the clients that
-      // subscribed to its key and can see its target; a reply to this
-      // client's own query (owner === this) comes through whole.
+      // An unasked metadata line goes only to clients subscribed to its key that
+      // can see its target; a reply to this client's own query comes through whole.
       if (owner !== this && !this.wantsMetadataLine(event.line)) return;
       const filtered = filterRelayLine(event.line);
       if (!filtered) return;
-      // FiSH (#1607): this client is shown what a line says, as every other
-      // screen is, and never the key exchange Lurker answers itself.
+      // FiSH (#1607): clients get the plaintext, never the key exchange Lurker
+      // answers itself.
       const out = fishManager.relayLine(this.userId, this.networkId, filtered, (target, nick) =>
         isChannelTarget(target)
           ? target
@@ -1081,22 +944,15 @@ class BouncerSession implements MonitorHolder, ReplyClient {
       // `out`, not event.line: irc-framework's raw line keeps its CRLF, which
       // would end up on the channel name.
       const joined = selfJoinChannel(out, this.currentNick());
-      // Our own NICK, from the nick this client knows us by (look before
-      // parsing: almost no relayed line is a NICK).
+      // Cheap test before parsing: almost no relayed line is a NICK.
       const renamed = SELF_NICK_HINT.test(out)
         ? selfNickChange(out, this.toldNick, this.networkId)
         : null;
-      // A replayed line reaches this client only if it's news.
-      // - A JOIN: only for a channel the client hasn't been sent a JOIN for.
-      //   irssi rebuilds any channel it gets a second self-JOIN for. A client
-      //   that attached while the link was down, or partway through the replay,
-      //   learns its channels this way.
-      // - A self-NICK off the nick it was told: the replayed 001 carries the
-      //   nick the socket registered with, and the NICK behind it the live one
-      //   (ircConnection 'registered'). A client that attached between the two
-      //   was told the first; one that stayed knows the second already, and
-      //   its prefix doesn't match.
-      // - The rest: only for a client that hasn't had a welcome.
+      // A replayed line is relayed only if it's news: a JOIN for a channel not yet
+      // sent (irssi rebuilds a channel on a second self-JOIN), a self-NICK off the
+      // nick the client was told, or anything else when it hasn't had a welcome.
+      // The replayed 001 carries the nick the socket registered with and the NICK
+      // behind it the live one; a client that attached between the two was told the first.
       if (replaying) {
         const news = joined
           ? !this.joinsSent.has(foldTargetFor(this.networkId, joined))
@@ -1105,8 +961,8 @@ class BouncerSession implements MonitorHolder, ReplyClient {
             : !this.welcomed;
         if (!news) return;
       }
-      // A channel changed its name (#858). The connection's own raw listener
-      // ran first, so the channel is already under the new name there.
+      // Channel rename (#858). The connection's own raw listener ran first, so it
+      // already has the new name.
       const moved = RENAME_HINT.test(` ${out}`) ? channelRename(out) : null;
       if (moved) {
         if (moved !== 'ignored') this.relayChannelRename(moved, out, relayedAt);
@@ -1114,13 +970,11 @@ class BouncerSession implements MonitorHolder, ReplyClient {
       }
       this.write(out, relayedAt);
       if (renamed) this.toldNick = renamed;
-      // Out of a channel: no longer one this client has been told it is in.
       // Left in the set, a later rename onto that name would be taken for a
       // channel the client already has open (relayChannelRename).
       const left = selfLeftChannel(out, this.currentNick());
       if (left) this.joinsSent.delete(foldTargetFor(this.networkId, left));
-      // The network's own NAMES for a channel the burst held back: nothing more
-      // to send for it.
+      // The network's own NAMES for a channel the burst held back.
       if (this.namesPending.size > 0) {
         const names = parseClientLine(out);
         if (names?.command === '366' && names.params[1]) {
@@ -1129,31 +983,26 @@ class BouncerSession implements MonitorHolder, ReplyClient {
       }
       if (joined) {
         this.joinsSent.add(foldTargetFor(this.networkId, joined));
-        // A replayed JOIN brings no NAMES: the restore asks for them itself, and
-        // their replies are Lurker's. They follow once the connection has them.
+        // A replayed JOIN brings no NAMES: the restore's NAMES replies are Lurker's.
+        // They follow once the connection has them.
         if (replaying && conn.membersPending(joined)) {
           this.namesPending.add(foldTargetFor(this.networkId, joined));
         }
-        // The spec wants MARKREAD after our JOIN and before the channel's 366.
-        // The network's NAMES are relayed as they come, so right after the JOIN
-        // is it.
+        // The spec wants MARKREAD after the JOIN and before the channel's 366.
         if (this.caps.has(CAP_READ_MARKER)) this.sendReadMarker(joined);
       }
     };
-    // irc-framework's Client is an eventemitter3, which has no listener-count
-    // cap — several attached clients can listen on one upstream client freely.
+    // eventemitter3 has no listener-count cap.
     conn.client.on('raw', this.onRawUpstream);
-    // The network's caps can change under a live connection: its own CAP
-    // NEW/DEL, or a REQ Lurker sends after registration (#888).
+    // Caps can change on a live connection: CAP NEW/DEL, or a REQ Lurker sends
+    // after registration (#888).
     this.onUpstreamCaps = () => {
       if (!this.closed && !conn.disposed) this.updateSupportedCaps(this.currentNick() || '*');
     };
     conn.client.on('cap ack', this.onUpstreamCaps);
     conn.client.on('cap del', this.onUpstreamCaps);
-    // A new registration burst, for sendRegistrationUpdate. Armed at the 001
-    // and sent at the end of the burst: the connection says 'connected' at the
-    // 001, before any 005 has arrived. A restore replays an old burst into the
-    // connection, not a new registration (bouncer.reattach.test.ts).
+    // Armed at the 001, sent at the end of the burst: 'connected' fires at the
+    // 001, before any 005. A restore replays an old burst, not a new registration.
     this.onUpstreamRegistered = () => {
       if (!this.closed && !conn.disposed && !conn.restoring) this.burstPending = true;
     };
@@ -1164,14 +1013,11 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     };
     conn.client.on('registered', this.onUpstreamRegistered);
     conn.client.on('motd', this.onUpstreamMotd);
-    // Attached between the 001 and the end of its burst: the attach replayed
-    // what of the burst had come, and the 001 that would have armed this is
-    // past. Lurker's boot is this window for a client whose reconnect beats
-    // the network's 005s.
+    // Attached between the 001 and the end of its burst: the 001 that would have
+    // armed this is past.
     this.burstPending = conn.state === 'connected' && !conn.isupportComplete && !conn.restoring;
-    // A metadata change that came as somebody else's reply (#607): the raw
-    // relay gave it to its asker alone, so it's said here to everyone else
-    // who subscribed to the key and can see the target.
+    // A metadata change that came as somebody else's reply (#607) went to its
+    // asker alone; the other subscribers who can see the target get it here.
     this.onUpstreamMetadata = (change) => {
       const { owner } = change;
       const target = String(change.target ?? '');
@@ -1187,9 +1033,7 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     conn.client.on('lurker metadata', this.onUpstreamMetadata);
   }
 
-  // Append our own ISUPPORT for tokens the upstream's 005 can't carry:
-  // BOUNCER_NETID (which network this connection bound) and the chathistory
-  // limits. Bundled into one 005 line, gated on the relevant caps.
+  // Tokens the upstream's 005 can't carry.
   private writeExtraIsupport(nick: string): void {
     const extraIsupport: string[] = [];
     if (this.caps.has(CAP_BOUNCER_NETWORKS)) extraIsupport.push(`BOUNCER_NETID=${this.networkId}`);
@@ -1205,30 +1049,18 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     }
   }
 
-  // Move the client from the nick it knows itself by onto the connection's, as
-  // ZNC does (IRCNetwork.cpp:677): the client's own hostmask, not the network's.
+  // As ZNC does (IRCNetwork.cpp:677): the client's own hostmask, not the network's.
   private writeSelfNick(from: string, to: string): void {
     const user = this.conn?.client.user?.username || 'lurker';
     this.write(`:${from}!${user}@${SERVER_NAME} NICK :${to}`);
   }
 
-  // The upstream registered again under this client (#1202). A client that
-  // bound while the network was down had Lurker's own 001–004 and no 005 at
-  // all; one that bound to a live network has the old socket's. The 001–005
-  // themselves are RELAY_DROP, replayed only at attach, so the new burst's
-  // 005s are sent now — whole, not diffed: a client replaces a token it is
-  // told again, and solanum repeats its own ISUPPORT after every VERSION.
-  // Its 004 goes ahead of them (#1503): it names the server, which was us in
-  // the fallback and can be another server of the network's after a
-  // reconnect. A client that took the name from the 001's prefix keeps the
-  // old one: the 001–003 stay unsaid, since a second welcome is a second
-  // connect to a client that acts on one.
-  // First the registered nick, when the client wasn't told it: a 433 fallback
-  // during registration has no NICK line, unlike a rename after it, which the
-  // relay carried and toldNick followed. soju sends the changed tokens and the
-  // NICK at upstream connect (user.go:702, downstream.go:1365), and its 004
-  // always names soju itself; ZNC forwards the whole burst live, 004 included,
-  // and NICKs each client (IRCSock.cpp:870).
+  // The upstream registered again under this client (#1202). The relay drops
+  // 001–005, so the new 004 and 005s are sent here, whole: a client replaces a
+  // token it is told again. 004 goes first since the server name can differ
+  // (#1503); 001–003 are not resent, as a second welcome reads as a second connect.
+  // A 433 fallback during registration renames without a NICK line, so the
+  // client is sent one first.
   private sendRegistrationUpdate(): void {
     const conn = this.conn!;
     const live = conn.currentNick;
@@ -1237,8 +1069,8 @@ class BouncerSession implements MonitorHolder, ReplyClient {
       this.toldNick = live;
     }
     const nick = this.toldNick || live || this.clientNick || '*';
-    // Two passes: the recorded order is the arrival order, and a line the
-    // network repeats later is recorded again at the end.
+    // Two passes: registrationLines is in arrival order, and a line the network
+    // repeats is recorded again at the end.
     for (const numeric of ['004', '005']) {
       for (const line of conn.registrationLines) {
         if (parseClientLine(line)?.command === numeric) this.replayBurstLine(line, nick);
@@ -1247,22 +1079,14 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     this.writeExtraIsupport(nick);
   }
 
-  // One line of the network's registration burst, to a client. Saved at
-  // registration with the upstream's tags, so any per-delivery tag on it
-  // (msgid, batch) is stale by now. Like ZNC, the replay keeps at most `time`,
-  // and write() drops that too unless the client negotiated server-time (#892).
-  // The network's own FILEHOST never goes out: our clients upload with their
-  // Lurker credentials (filehostToken). The numeric is pointed at `nick`.
+  // The saved tags are stale; like ZNC, the replay keeps at most `time` (#892).
+  // The network's FILEHOST is dropped: clients upload with Lurker credentials.
   private replayBurstLine(line: string, nick: string): void {
     const tagged = restrictTags(line, (key) => key === 'time');
     const out = tagged && withoutUpstreamFilehost(tagged);
     if (out) this.write(rewriteNumericTarget(out, nick));
   }
 
-  // --- control (unbound) connection ------------------------------------------
-
-  // The 001–004 welcome numerics, shared by the control burst and the
-  // no-registrationLines fallback of the bound attach burst.
   private writeWelcomeNumerics(nick: string): void {
     this.write(`:${SERVER_NAME} 001 ${nick} :Welcome to the ${APP_NAME} bouncer, ${nick}`);
     this.write(
@@ -1272,9 +1096,8 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     this.write(`:${SERVER_NAME} 004 ${nick} ${SERVER_NAME} ${APP_NAME}-${APP_VERSION} o o`);
   }
 
-  // Minimal welcome for a control connection: it binds no network, so no
-  // registrationLines / JOIN / playback / relay. The bouncer-scoped ISUPPORT
-  // omits BOUNCER_NETID (its absence is how a client detects control mode).
+  // A control connection binds no network. Omitting BOUNCER_NETID from ISUPPORT
+  // is how a client detects control mode.
   private sendControlBurst(user: User, networks: Network[]): void {
     const nick = this.clientNick || 'user';
     this.writeWelcomeNumerics(nick);
@@ -1282,12 +1105,6 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     this.write(
       `:${SERVER_NAME} 005 ${nick} NETWORK=${APP_NAME} CASEMAPPING=ascii${filehost ? ` ${filehost}` : ''} :are supported by this server`,
     );
-    // Say why nothing is here, ahead of the MOTD-missing line that closes the
-    // burst. A bouncer-networks client with networks to pick from needs no
-    // explanation (it's about to LISTNETWORKS/BIND), but an empty account gives
-    // it an empty list, and a client that knows nothing of the extension has
-    // landed somewhere it can't act on at all — that used to be a 464 carrying
-    // this same advice, so keep the advice now that registration succeeds.
     if (networks.length === 0) {
       this.notice('No IRC networks configured yet — add one in the web UI, then reconnect.');
     } else if (!this.knowsBouncerNetworks()) {
@@ -1300,17 +1117,12 @@ class BouncerSession implements MonitorHolder, ReplyClient {
       );
     }
     this.write(`:${SERVER_NAME} 422 ${nick} :MOTD File is missing`);
-    // A -notify client gets the full network list up-front as a batch.
     if (this.caps.has(CAP_BOUNCER_NETWORKS_NOTIFY)) this.sendNetworkList();
-    // A control connection stands for the whole account: away when every
-    // network is, as its own AWAY sets every network.
     if (!this.awayAnswered && allNetworksAway(this.userId)) this.sendAwayReply(true);
   }
 
-  // --- BOUNCER command -------------------------------------------------------
-
-  // Pre-registration BOUNCER: only BIND is legal here (soju parity). BIND
-  // stashes the netid to resolve at completeAttach; everything else is refused.
+  // Only BIND is legal before registration (soju parity); the netid resolves at
+  // completeAttach.
   private handleBouncerPreReg(msg: ParsedClientLine): void {
     if (!this.caps.has(CAP_BOUNCER_NETWORKS)) {
       this.write(
@@ -1323,8 +1135,7 @@ class BouncerSession implements MonitorHolder, ReplyClient {
       this.write(`:${SERVER_NAME} FAIL BOUNCER UNKNOWN_COMMAND ${sub || '*'} :Unknown subcommand`);
       return;
     }
-    // Binding needs an authenticated account. In our flow that means either SASL
-    // already succeeded or a PASS is present to verify at CAP END.
+    // Authenticated: SASL succeeded, or a PASS waits to be verified at CAP END.
     if (!this.saslAuthenticated && !this.passRaw) {
       this.write(
         `:${SERVER_NAME} FAIL BOUNCER ACCOUNT_REQUIRED BIND :Authentication needed to bind to bouncer network`,
@@ -1340,8 +1151,6 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     this.boundNetId = id;
   }
 
-  // Post-registration BOUNCER: LISTNETWORKS (+ BIND is now too late; CRUD is
-  // deferred to the web UI).
   private handleBouncer(msg: ParsedClientLine): void {
     if (!this.caps.has(CAP_BOUNCER_NETWORKS)) {
       this.write(
@@ -1362,7 +1171,7 @@ class BouncerSession implements MonitorHolder, ReplyClient {
       case 'ADDNETWORK':
       case 'CHANGENETWORK':
       case 'DELNETWORK':
-        // CRUD is managed in the web UI; keep soju's error vocabulary.
+        // Managed in the web UI; the code stays within soju's error vocabulary.
         this.write(
           `:${SERVER_NAME} FAIL BOUNCER UNKNOWN_COMMAND ${sub} :Manage networks in the ${APP_NAME} web UI`,
         );
@@ -1375,9 +1184,8 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     }
   }
 
-  // Run `fn(ref)` wrapped in a BATCH of the given type + params when the client
-  // negotiated the `batch` cap (`ref` is the batch reference, or null unbatched
-  // — IRCv3: no tags to clients that didn't ask). Mirrors soju's SendBatch.
+  // `ref` is null without the `batch` cap: no tags to clients that didn't ask.
+  // Mirrors soju's SendBatch.
   private withBatch(type: string, params: string[], fn: (ref: string | null) => void): void {
     const ref = this.caps.has('batch') ? `lb${++this.batchSeq}` : null;
     if (ref) this.write(`:${SERVER_NAME} BATCH +${ref} ${[type, ...params].join(' ')}`);
@@ -1385,11 +1193,7 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     if (ref) this.write(`:${SERVER_NAME} BATCH -${ref}`);
   }
 
-  // Reply to LISTNETWORKS (and the initial -notify dump) with a BOUNCER NETWORK
-  // line per network. The soju.im/bouncer-networks batch wrapper (and its
-  // `@batch=` message tag) is only used when the client negotiated `batch` —
-  // otherwise we must not emit tags, so send the same lines unwrapped. The list
-  // is everything the client now knows, so later notifications start from it.
+  // Later notifications diff against this list.
   private sendNetworkList(): void {
     this.networksSent.clear();
     this.withBatch('soju.im/bouncer-networks', [], (ref) => {
@@ -1413,11 +1217,9 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     });
   }
 
-  // One of the account's networks was added, edited or deleted, or changed
-  // state (`network` is its row now, undefined once deleted). A client bound to
-  // it takes the new row, so its notices name the network right. A -notify
-  // client hears what changed since it was last told: every attribute of a
-  // network new to it, `*` for one it knew that's gone (soju's deleteNetwork).
+  // `network` is undefined once deleted. A -notify client hears only what
+  // changed since it was last told; `*` for a deleted one it knew (soju's
+  // deleteNetwork).
   onNetworkChanged(networkId: number, network: Network | undefined): void {
     if (this.closed) return;
     if (network && this.networkId === networkId) this.network = network;
@@ -1439,8 +1241,6 @@ class BouncerSession implements MonitorHolder, ReplyClient {
 
   private readonly playback = new PlaybackController(BouncerSession.playbackHost(this));
 
-  // Chat-history playback lives in PlaybackController
-  // (bouncer/playbackController.ts).
   private static playbackHost(session: BouncerSession): PlaybackHost {
     return {
       caps: session.caps,
@@ -1486,9 +1286,8 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     return DEFAULT_PREFIXES;
   }
 
-  // The channels `nick` shares with us, with its modes and account in each, for
-  // the client filter's CHGHOST fallback. Members are keyed by lowercased nick,
-  // the way IrcConnection stores them.
+  // For the client filter's CHGHOST fallback. Members are keyed by lowercased
+  // nick.
   private sharedChannels(
     nick: string,
   ): Array<{ channel: string; modes: string[]; account?: string | null }> {
@@ -1503,29 +1302,25 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     return shared;
   }
 
-  // Each channel's JOIN, topic and NAMES, built in their fullest form: an
-  // extended-join JOIN, every prefix, hostmasks where known. write() trims them
-  // to what the client negotiated, as it trims the network's own lines.
+  // Built in the fullest form (extended-join, every prefix, hostmasks); write()
+  // trims to what the client negotiated.
   private sendJoinBurst(): void {
     const conn = this.conn!;
     this.welcomed = true;
     const nick = this.currentNick() || '*';
     const realname = conn.client.user?.gecos || this.network?.realname || nick;
     for (const ch of conn.channels.values()) this.sendChannelBurst(conn, ch, nick, realname);
-    // The metadata the spec has a server send after a JOIN (#607), for the keys
-    // this client subscribed to before it attached (a re-attach keeps them).
+    // The spec has a server send metadata after a JOIN (#607).
     this.replayMetadata();
   }
 
-  // One channel's JOIN, topic and NAMES: a row of the attach burst, and what
-  // stands in for a RENAME for a client that cannot take one.
+  // Also stands in for a RENAME for a client that cannot take one.
   private sendChannelBurst(
     conn: IrcConnection,
     ch: { name: string; topic: string | null; members: Map<string, { account?: string | null }> },
     nick: string,
     realname: string,
   ): void {
-    // Our own account as this channel knows it, from our extended JOIN or ACCOUNT.
     const account = ch.members.get(nick.toLowerCase())?.account;
     const accountParam = typeof account === 'string' ? account : '*';
     this.write(`:${this.selfPrefix()} JOIN ${ch.name} ${accountParam} :${realname}`);
@@ -1533,10 +1328,8 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     if (ch.topic) this.write(`:${SERVER_NAME} 332 ${nick} ${ch.name} :${ch.topic}`);
     // After the topic and before NAMES, where soju sends it (forwardChannel).
     this.sendReadMarker(ch.name);
-    // A channel whose NAMES the connection hasn't heard yet (a restore asks
-    // for them one channel at a time) gets its 353/366 once it has
-    // (onNamesHeard). An empty list now would stick: irssi takes a channel's
-    // members from the first NAMES only.
+    // NAMES not heard yet: onNamesHeard sends them. An empty list would stick,
+    // since irssi takes a channel's members from the first NAMES only.
     if (conn.membersPending(ch.name)) {
       this.namesPending.add(foldTargetFor(this.networkId, ch.name));
       return;
@@ -1544,11 +1337,9 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     this.sendNames(ch.name);
   }
 
-  // The network renamed a channel (draft/channel-rename, #858). A client that
-  // negotiated the cap gets the line. Any other gets what the spec has a
-  // server send a client without it, in the words ergo uses: a PART of the old
-  // name carrying the reason, then the new channel as if just joined. soju and
-  // ZNC have nothing here to follow; neither asks a network for the cap.
+  // draft/channel-rename (#858). Without the cap, the spec's fallback in ergo's
+  // words: a PART of the old name with the reason, then the new channel as if
+  // just joined.
   private relayChannelRename(
     moved: { from: string; to: string; reason: string },
     line: string,
@@ -1558,14 +1349,11 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     if (!conn) return;
     const fromFolded = foldTargetFor(this.networkId, moved.from);
     const toFolded = foldTargetFor(this.networkId, moved.to);
-    // A channel this client was never told it is in: nothing to rename. It
-    // learns the channel under its new name with the burst that welcomes it.
+    // The client was never told it is in this channel.
     if (!this.joinsSent.delete(fromFolded)) return;
     const why = moved.reason ? `Channel renamed: ${moved.reason}` : 'Channel renamed';
-    // Already told it is in the new one: an engine replay joined it there
-    // before this line came through in the backlog. A RENAME onto a channel
-    // the client has open, or a second JOIN of it, would have it rebuild the
-    // window (irssi does). All that is left to say is that the old one is gone.
+    // An engine replay already joined it to the new name. A RENAME or a second
+    // JOIN there makes irssi rebuild the window, so only the PART is sent.
     if (fromFolded !== toFolded && this.joinsSent.has(toFolded)) {
       this.namesPending.delete(fromFolded);
       this.write(`:${this.selfPrefix()} PART ${moved.from} :${why}`, relayedAt);
@@ -1577,8 +1365,7 @@ class BouncerSession implements MonitorHolder, ReplyClient {
       this.write(line, relayedAt);
       return;
     }
-    // Only a change of case: the spec has no fallback sent for it, since a
-    // client compares names without case and is already in that channel.
+    // Case-only change: the spec sends no fallback.
     if (fromFolded === toFolded) {
       this.joinsSent.add(toFolded);
       return;
@@ -1591,8 +1378,6 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     this.sendChannelBurst(conn, ch, nick, realname);
   }
 
-  // --- draft/metadata-2 (#607) ---------------------------------------------
-
   // The value the network advertised for a pass-through cap, for CAP LS 302.
   private networkCapValue(cap: string): string | undefined {
     if (cap !== METADATA_CAP) return undefined;
@@ -1601,10 +1386,10 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     return value || undefined;
   }
 
-  // soju has no downstream METADATA; this is the MONITOR shape applied to it.
-  // SUB/UNSUB/SUBS answer from this client's own list, with the union of every
-  // client's keys and Lurker's on the network's one subscription; everything
-  // else relays, its reply routed back to this client (replyRouter.ts).
+  // soju has no downstream METADATA; this follows the MONITOR shape. SUB, UNSUB
+  // and SUBS answer from this client's list, and the network's one subscription
+  // is the union of every client's keys and Lurker's. SYNC is answered from
+  // the connection's state; the rest relays.
   private handleMetadata(conn: IrcConnection, msg: ParsedClientLine): void {
     const nick = this.currentNick() || this.clientNick || '*';
     if (!this.caps.has(METADATA_CAP) || !conn.metadataLimits()) {
@@ -1625,10 +1410,8 @@ class BouncerSession implements MonitorHolder, ReplyClient {
             return;
           }
         }
-        // Only what the socket can carry gets a 770; the rest a
-        // TOO_MANY_SUBS, as the spec has it, naming the first key that
-        // didn't fit. The list is processed in order, so the ones before it
-        // stand.
+        // Per spec: a 770 for what fit, TOO_MANY_SUBS naming the first key that
+        // didn't.
         const { accepted, refused } = conn.addMetadataKeys(keys, this);
         const fresh = accepted.filter((key) => !this.metadataSubs.has(key));
         for (const key of accepted) this.metadataSubs.add(key);
@@ -1638,8 +1421,7 @@ class BouncerSession implements MonitorHolder, ReplyClient {
             `:${SERVER_NAME} FAIL METADATA TOO_MANY_SUBS ${refused[0]} :Too many subscriptions`,
           );
         }
-        // The current values for what it just asked for, as the spec has a
-        // server send on a SUB.
+        // The spec has a server send current values on a SUB.
         if (fresh.length > 0) this.replayMetadata(new Set(fresh));
         return;
       }
@@ -1651,9 +1433,8 @@ class BouncerSession implements MonitorHolder, ReplyClient {
         return;
       }
       case 'SYNC': {
-        // Answered from what the connection holds, for this client's keys
-        // only: relaying it would return the socket's whole subscription —
-        // every client's keys — to whoever asked. `*ALL` is ergo's everything.
+        // Answered locally for this client's keys: relaying would return every
+        // client's keys. `*ALL` is ergo's everything.
         const target = msg.params[0] === '*' ? nick : msg.params[0];
         const ref = `lm${++this.metadataBatchSeq}`;
         this.write(`:${SERVER_NAME} BATCH +${ref} metadata ${target}`);
@@ -1690,13 +1471,12 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     }
   }
 
-  // Whether an unasked metadata line is this client's: a key it subscribed to,
-  // on a channel (every client is in all of the connection's channels), on
-  // itself, or on a nick it shares a channel with or watches. Lurker's own
-  // acknowledgements (770–774) are nobody's. Any other line: yes.
+  // An unasked metadata line is wanted for a subscribed key on a channel (every
+  // client is in all of the connection's channels), on self, or on a nick it
+  // shares a channel with or monitors. The 770, 771, 772 and 774 replies
+  // answer Lurker's own commands and are never wanted. Any other line: true.
   private wantsMetadataLine(line: string): boolean {
-    // Nearly every line isn't one; a parse per client per line is the hot
-    // path's to keep, so look before parsing.
+    // Hot path: test before parsing.
     if (!METADATA_LINE_RE.test(line)) return true;
     const msg = parseClientLine(line);
     if (!msg) return true;
@@ -1717,9 +1497,8 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     return this.sharedChannels(target).length > 0;
   }
 
-  // What the connection knows, as 761s, for this client's keys (or `only`
-  // those): every channel's own record, every member's, the nicks it
-  // watches, and ours — or just `targets`, tagged into batch `ref`.
+  // The connection's metadata as 761s for this client's keys (or `only`), for
+  // everything it can see or just `targets`, tagged into batch `ref`.
   private replayMetadata(only?: Set<string>, targets?: string[], ref?: string): void {
     const conn = this.conn;
     if (!conn || !this.caps.has(METADATA_CAP) || this.metadataSubs.size === 0) return;
@@ -1751,8 +1530,6 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     for (const watched of this.monitored.values()) sayTarget(watched);
   }
 
-  // A channel's 353 lines and 366, in their fullest form like the rest of the
-  // burst: every prefix, hostmasks where known.
   private sendNames(channel: string): void {
     // Folded the network's way: a restored channel can come back spelled
     // differently under RFC1459 casemapping.
@@ -1767,17 +1544,14 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     for (const line of buildNamesLines(nick, ch.name, names)) this.write(line);
   }
 
-  // The connection heard a channel's NAMES. If the burst held them back, they go
-  // out now, unless the network's own 353/366 already reached this client.
+  // Sends the NAMES the burst held back, unless the network's own 353/366
+  // already reached this client.
   onNamesHeard(channel: string): void {
     if (this.closed || !this.namesPending.delete(foldTargetFor(this.networkId, channel))) return;
     this.sendNames(channel);
   }
 
-  // Assemble the leading IRCv3 tag block for a replayed line, honoring the
-  // client's negotiated caps. `batch` ties a line to an open BATCH; `time`
-  // needs server-time; `msgid` and client-only tags (`+reply`, `+draft/react`)
-  // need message-tags.
+  // `time` needs server-time; `msgid` and client-only tags need message-tags.
   private formatTags(opts: ReplayTags): string {
     const tags: string[] = [];
     if (opts.batchRef) tags.push(`batch=${opts.batchRef}`);
@@ -1791,14 +1565,9 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     return tags.length > 0 ? `@${tags.join(';')} ` : '';
   }
 
-  // A stored message as client lines, one per body line. As in the live
-  // multiline fallback (bouncerClientFilter.ts), blank lines are skipped and
-  // only the first line carries the msgid: halloy drops a later line that
-  // repeats an id as a duplicate. The reply tag rides with it — the first line
-  // is the message's, as a multiline reply's tag rides its BATCH line.
-  //
-  // `everyLine` tags go on each piece: what says the message was for the user
-  // alone (#1614) is true of all of it.
+  // Blank lines are skipped and only the first line carries the msgid: halloy
+  // drops a later line repeating an id as a duplicate. `everyLine` tags go on
+  // each piece (#1614).
   private messageLines(
     head: string,
     bodies: string[],
@@ -1806,11 +1575,9 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     everyLine?: Array<[string, string]>,
   ): string[] {
     const out: string[] = [];
-    // A body wider than the wire is cut to it, word-greedy as the network cuts
-    // one: a stored line that was one draft/multiline message (a long line that
-    // came in as concat continuations, or went up as one batch) is longer than
-    // a client's 512-byte line, and the bouncer never offers the cap, so the
-    // client takes the pieces as the lines they are. Tags are not in the 512.
+    // A stored draft/multiline message can exceed the 512-byte line and the
+    // bouncer never offers the cap, so it is cut word-greedy. Tags are not in
+    // the 512.
     const budget = Math.max(MIN_TEXT_BUDGET, IRC_LINE_BYTES - Buffer.byteLength(`${head} :`) - 2);
     for (const body of bodies) {
       if (body === '') continue;
@@ -1826,25 +1593,20 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     return out;
   }
 
-  // --- post-registration commands --------------------------------------------
-
   private liveConn(): IrcConnection | null {
     const live = ircManager.getConnection(this.userId, this.networkId);
     if (live && this.conn && live !== this.conn) {
-      // The IrcConnection object was replaced (network edit / explicit
-      // reconnect). Our relay listeners point at the dead client; drop the
-      // session and let the IRC client's auto-reconnect reattach cleanly.
+      // The IrcConnection was replaced (network edit, reconnect), so the relay
+      // listeners point at a dead client. The IRC client's reconnect reattaches.
       this.closeWithError('Upstream connection was reset — reconnect to reattach');
       return null;
     }
     return live;
   }
 
-  // MARKREAD reads or moves the account's read pointer for a buffer, the one the
-  // web and iOS apps share, as soju's handler does (downstream.go:3271). The
-  // pointer is a message id, so a time moves it to the newest message at or
-  // before that time. A time that moves nothing, and a MARKREAD without one, get
-  // the stored marker back.
+  // As soju's handler (downstream.go:3271). The read pointer is a message id, so
+  // a time moves it to the newest message at or before it. A time that moves
+  // nothing, and a MARKREAD without one, get the stored marker back.
   private handleMarkRead(msg: ParsedClientLine): void {
     const target = msg.params[0] ?? '';
     if (!target) {
@@ -1869,8 +1631,8 @@ class BouncerSession implements MonitorHolder, ReplyClient {
       const lastRead =
         id > 0 ? ircManager.markRead(this.userId, this.networkId, target, id) : lastReadId;
       if (lastRead > lastReadId) {
-        // Every client on the network, this one included, has heard the move
-        // through ircManager's 'read-marker' event. The apps hear it as read-state.
+        // IRC clients, this one included, heard the move through ircManager's
+        // 'read-marker' event.
         const buffer = resolveBuffer(this.userId, this.networkId, target);
         if (buffer) {
           broadcastReadState(this.userId, this.networkId, buffer.target, lastRead, buffer.id);
@@ -1883,9 +1645,7 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     );
   }
 
-  // MARKREAD for one buffer, to a client that negotiated read markers. `param` is
-  // `timestamp=…` or `*`, passed in when several clients get the same move;
-  // without it, the account's current marker is looked up.
+  // `param` is `timestamp=…` or `*`; without it the account's marker is looked up.
   sendReadMarker(target: string, param?: string): void {
     if (this.closed || !this.caps.has(CAP_READ_MARKER)) return;
     const marker =
@@ -1902,7 +1662,7 @@ class BouncerSession implements MonitorHolder, ReplyClient {
       case 'PONG':
         return;
       case 'QUIT':
-        // Detach only — the upstream connection stays up. That's the point.
+        // Detach only: the upstream connection stays up.
         this.destroy();
         return;
       case 'CAP':
@@ -1912,25 +1672,19 @@ class BouncerSession implements MonitorHolder, ReplyClient {
         this.numeric('462', ':You may not reregister');
         return;
       case 'AUTHENTICATE':
-        // The bouncer owns the upstream's SASL. A post-registration
-        // AUTHENTICATE from an attached client carries credentials and would
-        // otherwise be relayed to the network (default branch) and drive an
-        // unexpected upstream re-auth — swallow it.
+        // The bouncer owns the upstream's SASL. Relayed, this would send the
+        // client's credentials to the network and drive an upstream re-auth.
         this.write(`:${SERVER_NAME} 904 ${this.currentNick() || '*'} :Already authenticated`);
         return;
       case 'BOUNCER':
-        // Network enumeration/management works from any registered connection,
-        // bound or control (it doesn't touch a specific upstream).
         this.handleBouncer(msg);
         return;
       case 'SETKEY':
       case 'DELKEY':
       case 'SHOWKEY':
       case 'KEYX': {
-        // FiSH (#1607). A client with no FiSH of its own sends `/setkey #chan
-        // key` on as a command it does not know; relayed, that is the key
-        // handed to the network. Lurker holds the keys: run here, answered
-        // to this client. The web app's screens learn of it from the manager.
+        // FiSH (#1607). A client without FiSH sends `/setkey #chan key` on as an
+        // unknown command; relayed, the key would reach the network.
         // Above the liveConn() gate: a key is set with the network down too.
         const parsed = fishCommandArgs(msg.command, msg.params, '');
         if ('usage' in parsed) {
@@ -1943,25 +1697,22 @@ class BouncerSession implements MonitorHolder, ReplyClient {
         return;
       }
       case 'CHATHISTORY':
-        // Answered locally from the message store — placed here so it works even
-        // when the upstream is disconnected (a bouncer's whole point), bypassing
-        // the liveConn() gate below.
+        // Answered from the message store, so above the liveConn() gate: it
+        // works with the upstream disconnected.
         this.playback.handleChatHistory(msg);
         return;
       case 'MARKREAD':
-        // The read pointer is Lurker's own state, so like CHATHISTORY this works
-        // with the network down.
+        // Lurker's own state, so it works with the network down.
         this.handleMarkRead(msg);
         return;
       case 'AWAY':
-        // Away is the account's too, so it works on a control connection and
-        // with the network down.
+        // The account's state, so it works on a control connection and with the
+        // network down.
         this.handleAway(msg);
         return;
     }
 
-    // A control connection has no upstream: it can only speak BOUNCER (handled
-    // above). Anything network-facing is refused, soju-style.
+    // A control connection has no upstream; network commands are refused, as in soju.
     if (this.isControl) {
       this.notice(
         'Cannot interact with channels and users on the bouncer connection — bind a network.',
@@ -1992,8 +1743,6 @@ class BouncerSession implements MonitorHolder, ReplyClient {
         const channels = first.split(',').filter(Boolean);
         const keys = (msg.params[1] || '').split(',');
         channels.forEach((channel, i) => {
-          // joinChannel now carries the optional key: it persists it (encrypted,
-          // for keyed auto-rejoin), reopens the buffer, and JOINs with the key.
           const key = (keys[i] || '').trim();
           ircManager.joinChannel(this.userId, this.networkId, channel, key || undefined);
         });
@@ -2020,21 +1769,15 @@ class BouncerSession implements MonitorHolder, ReplyClient {
         this.handleClientRedact(conn, msg);
         return;
       default:
-        // Everything else (MODE, TOPIC, WHOIS, WHO, NAMES, LIST, KICK, INVITE,
-        // NICK, …) forwards verbatim; replies come back via the raw relay.
         this.relayRaw(conn, msg);
         return;
     }
   }
 
-  // --- AWAY ------------------------------------------------------------------
-
-  // A client's AWAY is /away on its own network (see setAway): `AWAY :<message>`
-  // sets it and a bare `AWAY` clears it. `AWAY *` (draft/pre-away) says this
-  // connection isn't the user, as goguma's background sync says, so it stops
-  // counting for auto-away and the networks are left alone.
-  // The client always gets its 305 or 306, before registration too: irssi takes
-  // its own away state from them alone, and goguma waits for one.
+  // `AWAY *` (draft/pre-away) says this connection isn't the user (goguma's
+  // background sync): it stops counting for auto-away and no network is touched.
+  // The 305 or 306 is always sent, before registration too: irssi takes its away
+  // state from them alone, and goguma waits for one.
   private handleAway(msg: ParsedClientLine): void {
     const message = (msg.params[0] || '').trim();
     if (!this.registered) {
@@ -2048,11 +1791,9 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     this.sendAwayReply(message !== '');
   }
 
-  // What a client's AWAY does: to this client's presence, and to the network
-  // it's attached to (#994), as in ZNC and soju. The away.all_networks setting
-  // doesn't reach here: the IRC client has its own scope (irssi sends its /away
-  // to every network, WeeChat's /away -all too). A control connection is bound
-  // to no network, so its AWAY sets every one.
+  // A client's AWAY sets the network it's attached to (#994), as in ZNC and
+  // soju. away.all_networks doesn't apply: the IRC client has its own scope
+  // (irssi sends /away to every network). A control connection sets every one.
   private setAway(message: string): void {
     this.notPresent = message === '*';
     if (this.notPresent) return;
@@ -2061,23 +1802,20 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     else ircManager.clearAway(this.userId, scope, { origin: this });
   }
 
-  // An AWAY sent before registration, now that the account is known.
   private applyPendingAway(): void {
     const pending = this.pendingAway;
     this.pendingAway = null;
     if (pending !== null) this.setAway(pending);
   }
 
-  // Whether this client counts as the user being here (presence.ts): attached to
-  // a network, and not `AWAY *`. A control connection doesn't count, as in soju;
-  // goguma keeps one open beside its networks.
+  // A control connection doesn't count as presence, as in soju; goguma keeps one
+  // open beside its networks.
   countsAsPresent(): boolean {
     return this.registered && !this.closed && !this.isControl && !this.notPresent;
   }
 
-  // A control connection whose last 305 or 306 no longer says whether every
-  // network is away is told again. `allAway` saves the lookup when the caller
-  // has it.
+  // Re-sends 305/306 to a control connection when "every network is away" has
+  // changed since its last one.
   reconcileControlAway(allAway?: boolean): void {
     if (!this.isControl || !this.registered || this.closed) return;
     const away = allAway ?? allNetworksAway(this.userId);
@@ -2091,21 +1829,16 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     else this.numeric('305', ':You are no longer marked as being away');
   }
 
-  // --- MONITOR ---------------------------------------------------------------
-
   // A client's MONITOR changes its own list, not the network's, which Lurker and
-  // every attached client share. L and S answer from the client's list. This is
-  // soju's downstream MONITOR handler.
+  // every attached client share. Follows soju's downstream MONITOR handler.
   private handleMonitor(conn: IrcConnection, msg: ParsedClientLine): void {
     const sub = (msg.params[0] || '').toUpperCase();
     if (!sub) {
       this.numeric('461', 'MONITOR :Not enough parameters');
       return;
     }
-    // A network without MONITOR has no such command, as in soju. That's only
-    // known once its registration burst is over, since the 005 naming MONITOR
-    // comes after the 001 that marks it connected. Until then the list is kept
-    // for the seed.
+    // 421 on a network without MONITOR, as in soju. That's known only after the
+    // registration burst (005 follows 001); until then the list is kept.
     if (conn.state === 'connected' && conn.isupportComplete && !conn.useMonitor) {
       this.numeric('421', 'MONITOR :Unknown command');
       return;
@@ -2126,7 +1859,7 @@ class BouncerSession implements MonitorHolder, ReplyClient {
         conn.monitor.addHolder(this);
         conn.syncMonitor();
         // The network won't answer for a nick it already watched, so answer
-        // from its last word. One past the limit already got a 734.
+        // from its last known status. One past the limit already got a 734.
         let unanswered = false;
         for (const target of targets) {
           if (!this.monitored.has(target.toLowerCase())) continue;
@@ -2135,9 +1868,8 @@ class BouncerSession implements MonitorHolder, ReplyClient {
           else if (online === false) this.write(`:${SERVER_NAME} 731 ${nick} :${target}`);
           else if (online === null) unanswered = true;
         }
-        // A network needn't answer a MONITOR + for a nick it already lists, such
-        // as one a connect command added. So ask about any nick still without
-        // an answer, as Lurker's own adds do (#302).
+        // A network needn't answer MONITOR + for a nick it already lists, so
+        // ask about any still without an answer (#302).
         if (unanswered) conn.monitor.requestStatus();
         return;
       }
@@ -2174,8 +1906,7 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     return this.monitored.values();
   }
 
-  // Nicks that didn't fit, under the network's limit or maxMonitorPerClient:
-  // the client's MONITOR + failed for them.
+  // Nicks over the network's limit or maxMonitorPerClient.
   onMonitorDropped(nicks: string[], limit: number): void {
     const nick = this.currentNick() || this.clientNick || '*';
     for (const target of nicks) {
@@ -2184,9 +1915,9 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     }
   }
 
-  // The network's MONITOR replies, cut down to this client's nicks, one nick
-  // per line as soju sends them. null for any other line. A 732/733 answers a
-  // MONITOR L that no client sent upstream, so it's dropped.
+  // The network's MONITOR replies cut down to this client's nicks, one per line
+  // as soju sends them; null for any other line. A 732/733 answers a MONITOR L
+  // no client sent upstream, so it's dropped.
   private monitorRelay(line: string): string[] | null {
     if (!/(^| )73[0-4] /.test(line)) return null;
     const msg = parseClientLine(line);
@@ -2215,48 +1946,35 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     return out;
   }
 
-  // Forward a parsed client line to the upstream, re-attaching its client-only
-  // tags only when the network speaks message-tags. On a non-IRCv3 server a
-  // leading `@+tag …` prefix is parsed as the command, mangling the real
-  // command into ERR_UNKNOWNCOMMAND — the same hazard IrcConnection.sendTyping
-  // guards against — so drop the tags and forward the bare command there.
+  // Client-only tags are dropped unless the network has message-tags: a server
+  // without them parses a leading `@+tag …` as the command and answers 421.
   private relayRaw(conn: IrcConnection, msg: ParsedClientLine): void {
     const forward =
       msg.clientTags && !conn.supportsMessageTags() ? { ...msg, clientTags: undefined } : msg;
-    // A query waits its turn on the connection, and its reply comes back to
-    // this client alone (replyRouter.ts).
+    // A query's reply comes back to this client alone (replyRouter.ts).
     conn.raw(rebuildLine(forward), this);
   }
 
-  // A client's TAGMSG on its way to the network. A TAGMSG is nothing but its
-  // client-only tags, so one with none left goes nowhere: a network without
-  // message-tags gets no tags (relayRaw), and a bare TAGMSG is an unknown
-  // command there, its 421 coming back for every keystroke of the client's
-  // typing. ZNC drops it the same way (Client.cpp, HasMessageTagCap).
-  //
-  // Reactions and typing take the web app's road, so they meet its rules
-  // rather than a copy of them: ircManager.react (the line must be one we hold,
-  // never a line the old /e2e decrypted, the network must carry the tags) and
-  // ircManager.typing (a target that refused us, an offline DM peer).
+  // A TAGMSG is dropped on a network without message-tags, as ZNC does
+  // (Client.cpp, HasMessageTagCap): bare, it draws a 421 per typing keystroke.
+  // Reactions and typing go through ircManager.react and ircManager.typing so
+  // the web app's rules apply to them.
   private handleClientTagmsg(conn: IrcConnection, msg: ParsedClientLine): void {
     if (!msg.clientTags) return;
     const target = msg.params[0] || '';
-    // ⚠⚠ `=nick` is a DCC chat, never an IRC target (see handleClientMessage),
-    // not even inside a target list.
+    // `=nick` is a DCC chat, never an IRC target, not even inside a target list.
     if (!target || target.split(',').some(isDccChatTarget)) return;
     const tags = clientTagMap(msg.clientTags);
     const react = tags.get('+draft/react');
     const unreact = tags.get('+draft/unreact');
     const reaction = react !== undefined || unreact !== undefined;
     if (!conn.supportsMessageTags()) {
-      // A reaction says it wasn't sent, as every refusal below does. Typing
-      // stays quiet: it's a nicety, and it would say so on every keystroke.
+      // Typing stays quiet: a notice would fire on every keystroke.
       if (reaction) this.notice(`Reaction not sent to ${target}`);
       return;
     }
     if (reaction) {
-      // The line it names, in the buffer it was sent to (a target list or a
-      // STATUSMSG target names no buffer, so it names no line either).
+      // A target list or a STATUSMSG target names no buffer, so no line either.
       const parentMsgid = tags.get('+reply') || tags.get('+draft/reply');
       const bufferId = resolveBufferIdByNetwork(this.networkId, target);
       const parent =
@@ -2277,14 +1995,10 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     this.relayRaw(conn, msg);
   }
 
-  // A client's REDACT on its way to the network (#1013): `REDACT <target>
-  // <msgid> [:reason]`. The line it names is found in the buffer it was sent
-  // to, then it takes the web app's road (ircManager.redact: a line we hold
-  // with a msgid, a writable connection). The
-  // network's answer comes back through the relay — its REDACT to every client
-  // that negotiated the cap, the web app included, and a FAIL to all of them,
-  // since a REDACT isn't a query the reply router owns. A refusal here, before
-  // anything went out, is said as a notice, as a reaction's is.
+  // `REDACT <target> <msgid> [:reason]` (#1013), sent through ircManager.redact
+  // so the web app's rules apply. The network's REDACT comes back through the
+  // relay to every client with the cap, its FAIL to every client: a REDACT isn't
+  // a query the reply router owns.
   private handleClientRedact(conn: IrcConnection, msg: ParsedClientLine): void {
     const target = msg.params[0] || '';
     const msgid = msg.params[1] || '';
@@ -2302,11 +2016,9 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     }
   }
 
-  // A client's CTCP on its way to the network. Its VERSION reply gets " via
-  // Lurker <version>", as ZNC adds itself (Client.cpp:1378). Not once the user
-  // changed the VERSION reply or turned replies off: the request never reached
-  // the client then (IrcConnection.ctcpAnswererFor), and the suffix would give
-  // away the version they chose not to send.
+  // A client's VERSION reply gets " via Lurker <version>", as ZNC adds itself
+  // (Client.cpp:1378). Not when the user changed the VERSION reply or turned
+  // replies off: the suffix would give away the version they chose not to send.
   private outgoingCtcp(command: string, text: string): string {
     if (command !== 'NOTICE') return text;
     const withVia = ctcpVersionVia(text, `${APP_NAME} ${APP_VERSION}`);
@@ -2315,9 +2027,8 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     return ctcpAnsweredBySettings('VERSION', changed) ? text : withVia;
   }
 
-  // The network's own lines answering this client's query, kept from an earlier
-  // reply: a MODE #chan, answered as soju and ZNC answer it. Their tags were
-  // another delivery's, so none survive.
+  // Answers a query (MODE #chan) from the network's cached reply, as soju and
+  // ZNC do. The cached tags belonged to another delivery, so all are stripped.
   replyFromCache(lines: string[]): void {
     const nick = this.currentNick() || '*';
     for (const line of lines) {
@@ -2326,9 +2037,8 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     }
   }
 
-  // This client's query ended without its reply: the network went away, or
-  // never answered. Its end numeric, so a client waiting on it moves on (irssi's
-  // channel sync, gamja's WHO queue).
+  // The query's end numeric, sent when the network went away or never answered,
+  // so a client waiting on it moves on (irssi's channel sync, gamja's WHO queue).
   replyAborted(numeric: string, params: string[]): void {
     this.numeric(numeric, [...params, ':Command aborted'].join(' '));
   }
@@ -2345,44 +2055,30 @@ class BouncerSession implements MonitorHolder, ReplyClient {
       this.numeric('412', ':No text to send');
       return;
     }
-    // Upstream in reconnect backoff: ircManager refuses the write rather than
-    // persisting a message that never reaches IRC (#809). Say so here, or the
-    // line vanishes with no feedback at all — and skip registerEcho below, whose
-    // keys would otherwise sit in the pending list until they time out.
-    // Asked through ircManager, not by re-testing conn.state here: the whole point
-    // of consolidating the writable test is that a second copy of it can drift
-    // from the one ircManager.send actually applies, and then we either
-    // double-refuse or go back to dropping lines silently. conn.state is read
-    // only to NAME the state in the notice.
+    // ircManager refuses a write during reconnect backoff (#809). Checked before
+    // registerEcho, whose keys would sit pending until they time out. Asked
+    // through ircManager so the test can't drift from the one send applies.
     if (!ircManager.writableConnection(this.userId, this.networkId)) {
       this.notice(`Upstream '${this.network?.name}' is ${conn.state} — message not sent.`);
       return;
     }
-    // The msgid a reply names (#483), parsed once for every target.
     const replyMsgid = msg.clientTags ? clientReplyMsgid(msg.clientTags) : undefined;
     for (const target of targets) {
       const isAction = text.startsWith('\u0001ACTION ') || text.startsWith('\u0001ACTION\u0001');
       if (text.startsWith('\u0001') && !isAction) {
-        // Non-ACTION CTCP (VERSION, PING, replies…): forward on the wire; these
-        // aren't conversation and don't persist. A VERSION reply says Lurker
-        // carried it (outgoingCtcp). Spread msg so any client-only tags ride
-        // along (gated on upstream message-tags).
+        // Non-ACTION CTCP is forwarded and not persisted.
         this.relayRaw(conn, { ...msg, params: [target, this.outgoingCtcp(msg.command, text)] });
         continue;
       }
-      // A reply goes the web app's way too (#483): named by the line it answers,
-      // so ircManager puts on the tags the network allows, stores it as a reply
-      // and echoes it as one to every client. Not a NOTICE: the web app has no
-      // notice reply, so ircManager.notice takes none.
+      // A reply is named by the line it answers (#483), so ircManager tags,
+      // stores and echoes it as one. ircManager.notice takes no reply.
       const replyTo =
         replyMsgid && msg.command === 'PRIVMSG'
           ? this.clientReplyTo(replyMsgid, target)
           : undefined;
-      // Split the way ircManager will, to the network's line budget (#1043):
-      // a line the client already fitted to the wire goes up as it is, the way
-      // soju and ZNC relay one, so its echoes come back on the boundaries it
-      // sent (#1041). Only a line too long for the wire — a client that doesn't
-      // split at all — is cut, rather than truncated by the network.
+      // Split as ircManager will, to the network's line budget (#1043). A line
+      // the client already fitted goes up as it is, as soju and ZNC relay it, so
+      // its echoes come back on the boundaries it sent (#1041).
       const body = isAction
         ? // eslint-disable-next-line no-control-regex
           text.replace(/^\u0001ACTION ?/, '').replace(/\u0001$/, '')
@@ -2390,21 +2086,18 @@ class BouncerSession implements MonitorHolder, ReplyClient {
       const chunks = isAction
         ? conn.actionChunks(target, body)
         : conn.sayChunks(msg.command === 'NOTICE' ? 'NOTICE' : 'PRIVMSG', target, text);
-      // Nothing would reach the wire (an empty /me, or nothing but spaces for
-      // longer than a line): answer as a server would, rather than let the
-      // client's line vanish with no echo and no error.
+      // Nothing would reach the wire (an empty /me, or only spaces).
       if (chunks.length === 0) {
         this.numeric('412', ':No text to send');
         continue;
       }
       const kind = isAction ? 'action' : msg.command === 'PRIVMSG' ? 'message' : 'notice';
-      // Keyed by the self events ircManager will publish: one per wire chunk —
-      // or, for a line too long for the wire on a network with draft/multiline,
-      // one per batch, the reassembled text the room sees. ircManager.send takes
-      // the same gate (conn.outboundBatches), so the keys name what comes back.
-      // To a name with a FiSH key (#1607) what comes back is neither: the
-      // text cut to fit its ciphertext, a `+p ` taken off, or the client's own
-      // `+OK` line read.
+      // Echo keys match the self events ircManager will publish: one per wire
+      // chunk, or for a line too long for the wire on a network with
+      // draft/multiline, one per batch (the reassembled text);
+      // ircManager.send takes the same conn.outboundBatches gate. With a FiSH
+      // key (#1607) it is neither: the text cut to fit its ciphertext, a `+p `
+      // taken off, or the client's own `+OK` line read.
       const fishEchoes = ircManager.fishSelfTexts(
         conn,
         this.userId,
@@ -2417,17 +2110,12 @@ class BouncerSession implements MonitorHolder, ReplyClient {
       const echoes = fishEchoes ?? (batches ? batches.map(reassembleMultiline) : chunks);
       const registered: string[] = [];
       for (const echo of echoes) registered.push(this.registerEcho(kind, target, echo));
-      // Each echo's clock starts when its line has gone, which behind a
-      // backlog is later than now (#1149); a line dropped with its socket has
-      // no echo coming.
-      // One Lurker itself decided not to send (`why`: taken back from the
-      // queue on a kick or a /flushq) is answered as a
-      // server would answer it (#1330): this client's own line, so this
-      // client alone, and once however many wire lines it was cut into.
-      // Before the purge (#1322) a line after a kick drew the server's 404.
-      // To a nick it is a 531 (ERR_CANTSENDTOUSER, as UnrealIRCd and InspIRCd
-      // number it): a 404 names a channel. A line lost with its socket stays
-      // unanswered, as ZNC and soju leave it.
+      // Each echo's clock starts when its line is sent, which behind a backlog
+      // is later than now (#1149).
+      // A line Lurker took back from the queue (`why`: a kick, a /flushq) is
+      // answered once, to this client alone, as a server would (#1330): 404 for
+      // a channel, 531 (ERR_CANTSENDTOUSER in UnrealIRCd and InspIRCd) for a
+      // nick. A line lost with its socket stays unanswered, as in ZNC and soju.
       let refused = false;
       const lineHooks = {
         sent: (line: string) => this.stampEcho(kind, target, line),
@@ -2435,7 +2123,7 @@ class BouncerSession implements MonitorHolder, ReplyClient {
           this.forgetEcho(kind, target, line);
           if (!why || refused) return;
           refused = true;
-          // A middle parameter: a target that could not be one (`:bob`, from
+          // A target that can't be a middle parameter (`:bob`, from
           // `PRIVMSG ,:bob`) would begin the trailing text early.
           const named = /^[^:\s][^\s]*$/.test(target) ? target : '*';
           if (channelReadings(target).length) {
@@ -2464,24 +2152,17 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     }
   }
 
-  // The stored line a client's reply names, in the buffer the message goes to:
-  // what the web app's Reply hands ircManager. Found as a reply's quote is
-  // (findReplyParent: a chat line, not from someone ignored). Anything else — a
-  // line we don't hold (a replay we dropped, one retention took), one from
-  // someone ignored, a msgid from another buffer — sends a plain line, its
-  // `nick: ` still saying who it's for. A bouncer client mirrors the account,
-  // and the account couldn't say what it answers; and #b must not be told
-  // about a line only #a saw.
+  // The stored line a client's reply names, in the buffer the message goes to.
+  // A line not held, from someone ignored, or from another buffer sends a plain
+  // line: #b must not be told about a line only #a saw.
   private clientReplyTo(msgid: string, target: string): number | undefined {
     const bufferId = resolveBufferIdByNetwork(this.networkId, target);
     if (bufferId === undefined) return undefined;
     return findReplyParent(this.networkId, bufferId, msgid)?.id;
   }
 
-  // `at` is 0 until the line has gone (stampEcho): the 30 s window counts
-  // from the wire, and a line still queued is not pruned on it. A line that
-  // never goes and is never dropped either (a path that forgot to say) is
-  // pruned on `since`, generously, so it cannot swallow a later line forever.
+  // `at` is 0 until the line is on the wire (stampEcho); the 30 s window counts
+  // from then. A line neither sent nor dropped is pruned on `since`.
   private registerEcho(type: string, target: string, text: string): string {
     this.prunePendingEcho();
     const key = echoKey(type, target, text);
@@ -2512,12 +2193,9 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     if (this.pendingEcho.some(stale)) this.pendingEcho = this.pendingEcho.filter((e) => !stale(e));
   }
 
-  // Whether this client can render `:you PRIVMSG peer` self-messages in DMs.
   private wantsSelfMessages(): boolean {
     return this.caps.has('znc.in/self-message') || this.caps.has('echo-message');
   }
-
-  // --- events from ircManager -------------------------------------------------
 
   deliverSelfEcho(
     type: string,
@@ -2534,27 +2212,22 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     const idx = this.pendingEcho.findIndex((e) => e.key === key);
     if (idx !== -1) {
       this.pendingEcho.splice(idx, 1);
-      // This session originated the message; only clients that asked for
-      // echo-message want it back.
+      // This session sent it; only echo-message clients want it back.
       if (!this.caps.has('echo-message')) return;
     }
-    // Cross-client DM sync is only intelligible to clients that negotiated
-    // znc.in/self-message / echo-message — anyone else would render it as an
-    // incoming PM from yourself (and auto-responders reply to it). Channel
-    // self-lines render fine everywhere, so they always sync.
+    // Without znc.in/self-message or echo-message a client renders a DM
+    // self-line as an incoming PM from itself. Channel self-lines always sync.
     if (!isChannelName(target) && !this.wantsSelfMessages()) return;
     const cmd = type === 'notice' ? 'NOTICE' : 'PRIVMSG';
-    // Web-composed multiline messages arrive as one event with embedded
-    // newlines; a raw newline inside a wire line would split into a bogus
-    // second command, so emit one client line per body line.
+    // A multiline message arrives as one event; a raw newline would split the
+    // wire line into a bogus second command.
     const bodies =
       type === 'action' ? [`\u0001ACTION ${text.replace(/\n/g, ' ')}\u0001`] : text.split('\n');
     const head = `:${this.selfPrefix()} ${cmd} ${target}`;
     const tags: ReplayTags = {
       time: time ?? undefined,
       msgid,
-      // A reply says so here as it does in CHATHISTORY, or a client shows it
-      // threaded only after a reload. The tags kept with the line, likewise.
+      // As in CHATHISTORY, or a client shows the reply threaded only after a reload.
       clientTags: [...(replyMsgid ? replyTags(replyMsgid) : []), ...kept],
     };
     for (const line of this.messageLines(head, bodies, tags)) {
@@ -2566,15 +2239,12 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     if (this.closed) return;
     // Batches the old upstream connection left open will never close.
     this.clientFilter.resetBatches();
-    // liveConn() closes us if the connection object was swapped out.
+    // liveConn() closes the session if the connection object was swapped out.
     if (!this.liveConn() || this.closed) return;
     // A connect brings the network's caps; a disconnect takes them away.
     this.updateSupportedCaps(this.currentNick() || '*');
-    // A connection says its state again without a change: 'socket close' says
-    // disconnected with the reason and 'close' says it again with none. The
-    // same state with a NEW reason is news, though — a stopped retry re-asserts
-    // 'disconnected' to say why it stopped — so the reason, and only a reason,
-    // re-notices (soju dedupes on the error text alone, user.go:741).
+    // A state repeats without a change ('socket close', then 'close'); only a
+    // new reason re-notices (soju dedupes on the error text alone, user.go:741).
     if (state === this.noticedState && (!error || error === this.noticedError)) return;
     this.noticedState = state;
     this.noticedError = error;
@@ -2582,10 +2252,8 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     if (state === 'connected') this.notice(`Upstream connected to '${name}'.`);
     else if (state === 'reconnecting') this.notice(`Upstream reconnecting to '${name}'.`);
     else if (state === 'disconnected') {
-      // Never a promise to keep retrying: a ban, three failed SASL attempts, a
-      // policy stop and a manual disconnect all end here, and a retry that IS
-      // coming announces itself as 'reconnecting'. soju makes no such promise
-      // either, and says why (user.go:753). The reason is a sentence of its own.
+      // No promise of a retry: a ban, failed SASL, a policy stop and a manual
+      // disconnect all end here, and a coming retry says 'reconnecting'.
       this.notice(
         error
           ? `Upstream disconnected from '${name}': ${error}`
@@ -2604,14 +2272,10 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     }
   }
 
-  // --- teardown ---------------------------------------------------------------
-
   closeWithError(reason: string): void {
     this.write(`ERROR :${reason}`);
-    // Graceful teardown: socket.destroy() would discard the not-yet-flushed
-    // 464/ERROR bytes (especially over TLS), leaving the client a reasonless
-    // "host disconnected". end() flushes and FINs; the timer backstops a peer
-    // that never closes its half.
+    // socket.destroy() would discard the unflushed 464/ERROR bytes (especially
+    // over TLS). end() flushes and FINs; a timer backstops a peer that never closes.
     this.destroy(reason, { graceful: true });
   }
 
@@ -2636,7 +2300,6 @@ class BouncerSession implements MonitorHolder, ReplyClient {
           this.conn.client.off('registered', this.onUpstreamRegistered);
         }
         if (this.onUpstreamMotd) this.conn.client.off('motd', this.onUpstreamMotd);
-        // The keys only this client held go off the socket with it.
         this.conn.releaseMetadataHolder(this);
       } catch {
         /* ignore */
@@ -2646,13 +2309,9 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     this.onUpstreamCaps = null;
     this.onUpstreamRegistered = null;
     this.onUpstreamMotd = null;
-    // Take this client's nicks off the network's list, except ones someone else
-    // still watches.
     if (this.conn?.monitor.removeHolder(this)) this.conn.syncMonitor();
-    // Its queries go too, and replies to one already on the wire go nowhere.
     this.conn?.replies.dropClient(this);
     sessions.delete(this);
-    // It may have been the last thing that counted as the user being here.
     if (this.registered && !this.isControl) evaluatePresence(this.userId);
     if (this.registered && this.isControl) {
       systemLog.log({
@@ -2689,46 +2348,30 @@ class BouncerSession implements MonitorHolder, ReplyClient {
   }
 }
 
-// The text goes in without its formatting codes (#612): a channel in a
-// strip-formatting mode (UnrealIRCd +S, InspIRCd stripcolor) echoes a message
-// back with the codes gone, and a byte-exact key misses — which hands the
-// sender its own line a second time.
-//
-// ⚠ Two texts that differ only in formatting now share a key. For this session's
-// own sends that costs nothing: either echo consumes either entry. What it
-// widens is the existing hazard of a key nothing ever consumes — a send the
-// network refused (+m, a ban) leaves one behind, and the next message with the
-// same words from ANY surface (the web app, iOS, another client) is what
-// consumes it, so this session doesn't see that one. Before, only a byte-exact
-// repeat could do that; now a repeat that differs in formatting can too. The
-// 30s window is the bound on it, which is the reason not to lengthen it.
+// Keyed without formatting codes (#612): a strip-formatting channel mode
+// (UnrealIRCd +S, InspIRCd stripcolor) echoes the text with the codes gone.
+// A key nothing consumes (a refused send) swallows the next same-worded line
+// from any surface; the 30 s window bounds that, so it must not be lengthened.
 function echoKey(type: string, target: string, text: string): string {
   return `${type}\u0000${target.toLowerCase()}\u0000${stripFormatting(text)}`;
 }
 
-// ---------------------------------------------------------------------------
-// ircManager event fan-in
-// ---------------------------------------------------------------------------
-
-// MARKREAD's marker for a read pointer: `timestamp=` and the time of the message
-// it names (or of the one below it, if that row is gone), or `*` for none.
+// `timestamp=` and the time of the message the read pointer names (or of the
+// one below it, if that row is gone), or `*` for none.
 function readMarkerParam(networkId: number, target: string, lastReadId: number): string {
   const time = readMarkerTime(networkId, target, lastReadId);
   return time ? `timestamp=${toIrcTime(time)}` : '*';
 }
 
-// The time in a client's `timestamp=` MARKREAD bound, as Lurker stores times, or
-// null. The fraction is optional: HexDroid formats with Java's Instant.toString(),
-// which drops a `.000`.
+// null when malformed. The fraction is optional: HexDroid formats with Java's
+// Instant.toString(), which drops a `.000`.
 function readMarkerBoundTime(bound: string): string | null {
   const match = /^timestamp=(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)$/.exec(bound);
   const ms = match ? serverTimeMs(match[1]) : NaN;
   return Number.isNaN(ms) ? null : new Date(ms).toISOString();
 }
 
-// The channel a relayed line has `nick` joining, or null for any other line.
-// The channel when `line` takes `nick` out of one: its own PART, or a KICK
-// that names it.
+// The channel `line` takes `nick` out of: its own PART, or a KICK that names it.
 function selfLeftChannel(line: string, nick: string | null): string | null {
   if (!nick || !/^(PART|KICK) /i.test(line.slice(lineHead(line).length))) return null;
   const msg = parseLine(line);
@@ -2746,20 +2389,16 @@ function selfJoinChannel(line: string, nick: string | null): string | null {
   return msg.params[0] || null;
 }
 
-// A read pointer moved, in the apps or over IRC. Every client on that network
-// that negotiated read markers hears it, the one whose MARKREAD moved it included
-// (the spec's reply). The :server: and system buffers aren't IRC targets, and
-// neither is a `=nick` DCC chat — its buffer is deliberately invisible to
-// attached clients (they never see it in playback or CHATHISTORY TARGETS), so
-// a MARKREAD naming one would be the single place a name they can't resolve,
-// and must never PRIVMSG, still reached them.
+// Every client on the network with read markers hears a move, the one whose
+// MARKREAD moved it included (the spec's reply). The :server: and system
+// buffers and `=nick` DCC chats are not IRC targets and are never named to a client.
 function dispatchReadMarker(move: ReadMarkerMove): void {
   const { networkId, target } = move;
   if (networkId == null || target.startsWith(':') || isDccChatTarget(target)) return;
   const set = registry.get(registryKey(move.userId, networkId));
   if (!set) return;
-  // The apps mark read on every line into a focused buffer, so the time is only
-  // looked up once some client here can take it.
+  // The apps mark read on every line into a focused buffer, so the time is
+  // looked up only once a client here can take it.
   let param: string | undefined;
   for (const session of set) {
     if (!session.caps.has(CAP_READ_MARKER)) continue;
@@ -2768,8 +2407,7 @@ function dispatchReadMarker(move: ReadMarkerMove): void {
   }
 }
 
-// Whether every one of the account's networks is away: a control
-// connection's view, since it's bound to none.
+// A control connection's view of away: it is bound to no network.
 function allNetworksAway(userId: number): boolean {
   const away = new Set(
     listNetworkAwayStates(userId)
@@ -2780,11 +2418,9 @@ function allNetworksAway(userId: number): boolean {
   return networks.length > 0 && networks.every((n) => away.has(n.id));
 }
 
-// Away turned on or off on some of the account's networks: in the apps, by
-// auto-away, or from a client. Each client attached to one of those networks
-// hears it as a 305 or 306, so irssi and halloy stay in step. A control
-// connection is reconciled with allNetworksAway instead. A client whose AWAY
-// made the change sends its own.
+// Clients attached to a changed network hear a 305 or 306, so irssi and halloy
+// stay in step; a control connection is reconciled with allNetworksAway. The
+// client whose AWAY made the change sends its own reply.
 function dispatchAway(change: AwayChange): void {
   const networks = new Set(change.networkIds);
   let allAway: boolean | undefined;
@@ -2800,8 +2436,8 @@ function dispatchAway(change: AwayChange): void {
   }
 }
 
-// How many of a user's clients count as the user being here: on any network,
-// for auto-away (presence.ts), or on one, which is then left its CTCP requests
+// Clients that count as the user being here: on any network for auto-away
+// (presence.ts), or on one, which is then left its CTCP requests
 // (attachedIrcClients.ts).
 function presentClientCount(userId: number, networkId?: number): number {
   let n = 0;
@@ -2812,10 +2448,8 @@ function presentClientCount(userId: number, networkId?: number): number {
   return n;
 }
 
-// One of a user's networks was added, edited, deleted or changed state. The
-// clients bound to a deleted network are closed, as soju and ZNC close theirs;
-// every other client of the user hears of the change. Rare enough (a state
-// transition, a settings save) that reading the row and scanning is cheap.
+// Clients bound to a deleted network are closed, as soju and ZNC close theirs;
+// the user's other clients hear of the change.
 function dispatchNetworkChange(userId: number, networkId: number): void {
   let network: Network | undefined;
   let read = false;
@@ -2835,14 +2469,11 @@ function dispatchIrcEvent(event: Record<string, unknown>): void {
   const networkId = Number(event.networkId);
   if (!userId || !networkId) return;
   const type = String(event.type || '');
-  // The app's link to the engine dropped, or came back, while the engine kept
-  // the IRC socket open (IrcConnection's `engineLink`). The network itself never
-  // moved, so no client hears anything: a notice, a CAP DEL/NEW pair and a
-  // BOUNCER NETWORK update would all say something untrue.
+  // The engine link dropped or came back while the IRC socket stayed open
+  // (IrcConnection's `engineLink`): the network never moved, so no client hears it.
   if (type === 'state' && event.engineLink) return;
-  // A -notify client (bound OR control) tracks state for ALL of the user's
-  // networks — including ones no bound session is attached to — so this goes to
-  // every one of the user's sessions, before the per-network early-return below.
+  // A -notify client tracks all of the user's networks, attached or not, so
+  // this precedes the per-network return below.
   if (type === 'state') dispatchNetworkChange(userId, networkId);
   const set = registry.get(registryKey(userId, networkId));
   if (!set || set.size === 0) return;
@@ -2853,50 +2484,42 @@ function dispatchIrcEvent(event: Record<string, unknown>): void {
     for (const session of set) session.onUpstreamState(state, error);
     return;
   }
-  // The connection heard a channel's NAMES: a client whose attach burst held
-  // them back gets them now. A list published while they're still pending
-  // isn't them.
+  // A client whose attach burst held NAMES back gets them now. A list published
+  // while members are still pending is not it.
   if (type === 'names' && !event.membersPending) {
     const target = typeof event.target === 'string' ? event.target : '';
     if (target) for (const session of set) session.onNamesHeard(target);
     return;
   }
-  // Self-originated conversation (sent from the web UI, MCP, or another
-  // attached IRC client) — the upstream never echoes it, so synthesize it.
+  // The upstream never echoes a self-originated line (web UI, MCP, another
+  // attached client), so it is synthesized.
   if (!event.self) return;
-  // Not one of our own lines a history backfill brought back (#1283): the
-  // batch it came in was kept from the clients, and so is this.
+  // A history backfill's batch is kept from the clients, own lines included (#1283).
   if (event.replay) return;
   if (type !== 'message' && type !== 'action' && type !== 'notice') return;
-  // A notice whose row went to the server buffer (chat.notice_buffer, #1174)
-  // names the line as it was sent: that is what the clients are given.
+  // A notice stored in the server buffer (chat.notice_buffer, #1174) carries
+  // the line as sent; clients are given that.
   const sentTo = event.sentTo as { target?: unknown; text?: unknown } | undefined;
   if (typeof sentTo?.target === 'string' && typeof sentTo.text === 'string') {
     event = { ...event, target: sentTo.target, text: sentTo.text };
   }
-  // A line to a rank of the channel alone (#1408): its row is the channel's,
-  // and the clients are given the target it went to (`@#chan`), which is also
-  // what the sending client's echo is keyed by.
+  // A STATUSMSG line (#1408) is stored on the channel; clients are given the
+  // target it went to (`@#chan`), which also keys the sender's echo.
   if (typeof event.statusmsg === 'string' && typeof event.target === 'string') {
     event = { ...event, target: event.statusmsg + event.target };
   }
   const target = typeof event.target === 'string' ? event.target : '';
-  // ⚠⚠ `=nick` is a DCC chat buffer, not an IRC target. Without this, a line the
-  // user types in the web UI is echoed to attached clients as `PRIVMSG =alice`,
-  // they open a query window named `=alice`, and a reply typed there comes back
-  // through handleClientMessage and onto the wire. This is the one remaining
-  // door in the "a `=` target never reaches IRC" invariant — playback,
-  // CHATHISTORY TARGETS and read markers all exclude these buffers already.
+  // `=nick` is a DCC chat buffer, not an IRC target: echoed, a client would open
+  // a query named `=alice` and a reply typed there would go onto the wire.
   if (!target || target.startsWith(':server:') || isDccChatTarget(target)) return;
   const text = typeof event.text === 'string' ? event.text : '';
   if (!text) return;
   const time = typeof event.time === 'string' ? event.time : null;
-  // The msgid the row took from the network's echo (echo-message), so the client
-  // has the id history will give it.
+  // The msgid from the network's echo (echo-message), so the client has the id
+  // history will give it.
   const msgid = networkMsgid(event);
-  // The line it answers (publish() resolved the tag into replyTo). Never on an
-  // E2E line, as history never replays one there (!row.e2e): its reply went out
-  // without tags (ircManager.send publishes it without replyMsgid today).
+  // No reply tag on an E2E line: its reply went out without tags, and history
+  // does not replay one there (!row.e2e).
   const replyTo = event.replyTo as { msgid?: unknown } | undefined;
   const replyMsgid =
     !event.e2e && typeof replyTo?.msgid === 'string' && replyTo.msgid ? replyTo.msgid : undefined;
@@ -2907,32 +2530,20 @@ function dispatchIrcEvent(event: Record<string, unknown>): void {
 }
 
 /**
- * Close every attached bouncer session for a user.
- *
- * Exported for account recovery (#855), which has to reach past the web client:
- * a bouncer session authenticates once at login and then carries its userId in
- * the session object — the same "checked once, never re-checked" shape as a
- * WebSocket. Without this, an attached IRC client keeps receiving playback and
- * sending as the member after the account has been recovered. A no-op when the
- * bouncer isn't running, since `sessions` is then empty.
+ * For account recovery (#855): a session authenticates once at login, so an
+ * attached client would otherwise keep sending as the recovered account.
  */
 export function dropSessionsForUser(userId: number, reason: string): void {
   for (const session of sessions) {
-    // Deliberately NOT gated on isRegistered(). A SASL login sets userId when it
-    // succeeds, but the session isn't registered until CAP END, and it gets a
-    // 60s grace to get there. Skipping those left a hole: authenticate, stall,
-    // wait out the recovery, then finish registering and arrive attached to an
-    // account that was just recovered (#914). The isRegistered() filter belongs
-    // to the count/dispatch callers, not to revocation.
+    // Not gated on isRegistered(): a SASL login sets userId before CAP END, and
+    // a stalled session could finish registering after the recovery (#914).
     if (session.userId === userId) session.closeWithError(reason);
   }
 }
 
 /**
- * Close every bouncer session that authenticated with an API token, registered
- * or not: the api-tokens revoke route calls this, so a revoked token stops
- * working on the connections it already opened (#914). The account's other
- * sessions, on its password or another token, stay up.
+ * Closes the sessions that authenticated with the token, registered or not, so
+ * a revoked token stops working on connections already open (#914).
  */
 export function dropSessionsForApiToken(tokenId: number, reason: string): void {
   for (const session of sessions) {
@@ -2940,15 +2551,10 @@ export function dropSessionsForApiToken(tokenId: number, reason: string): void {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Server lifecycle + env config
-// ---------------------------------------------------------------------------
-
 let server: net.Server | tls.Server | null = null;
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 let certReloadTimer: ReturnType<typeof setInterval> | null = null;
-// Paths + current fingerprint of the live TLS cert, so the reload poll can
-// detect a renewed cert on disk and swap it in without a restart. null =
+// Paths and fingerprint of the live TLS cert, for the reload poll. null =
 // plaintext listener.
 let bouncerTlsState: {
   certPath: string;
@@ -2964,18 +2570,16 @@ let onUserDisposed: ((payload: { userId: number }) => void) | null = null;
 let onUserSuspended: ((payload: { userId: number }) => void) | null = null;
 let onNetworkChanged: ((payload: { userId: number; networkId: number }) => void) | null = null;
 
-// Ceiling on one client's MONITOR list, as soju has. While the network is up
-// its own limit trims the list sooner; this bounds it while the network is down
-// and the list waits for the seed.
+// MONITOR list ceiling, as soju has. The network's own limit trims the list
+// sooner while it is up; this bounds it while the network is down.
 export function maxMonitorPerClient(): number {
   const n = Number(process.env.LURKER_BOUNCER_MAX_MONITOR);
   if (!Number.isFinite(n) || n <= 0) return 1000;
   return Math.floor(n);
 }
 
-// Backstops against unbounded attach connections — a valid login can otherwise
-// open arbitrarily many sessions (fd/memory exhaustion). Generous by default;
-// operators tune via env. Per-user counts a user's sessions across all networks.
+// Backstop against fd/memory exhaustion: a valid login can otherwise open
+// arbitrarily many sessions. Per-user counts across all networks.
 export function maxSessionsPerUser(): number {
   const n = Number(process.env.LURKER_BOUNCER_MAX_SESSIONS_PER_USER);
   if (!Number.isFinite(n) || n <= 0) return 32;
@@ -3002,25 +2606,20 @@ interface ResolvedTls {
   fingerprint: string;
 }
 
-// Resolve the bouncer's TLS material: an operator-supplied cert
-// (LURKER_BOUNCER_TLS_CERT/KEY) if provided, otherwise an auto-generated
-// self-signed cert persisted in the data dir. Returns null only when TLS is
-// explicitly disabled. Async because first-boot self-signed generation is.
+// The operator's cert (LURKER_BOUNCER_TLS_CERT/KEY), else a self-signed one
+// persisted in the data dir. null only when TLS is disabled.
 async function resolveBouncerTls(): Promise<ResolvedTls | null> {
   if (bouncerTlsDisabled()) return null;
   const envCert = (process.env.LURKER_BOUNCER_TLS_CERT || '').trim();
   const envKey = (process.env.LURKER_BOUNCER_TLS_KEY || '').trim();
-  // Half a config (one of the pair set) is almost certainly a typo. Don't
-  // silently self-sign under it — a client that trusted the intended real cert
-  // would then get an unexpected self-signed one. Warn, then fall back.
+  // One of the pair set is likely a typo: warn before falling back to self-signed.
   if (Boolean(envCert) !== Boolean(envKey)) {
     fallbackWarn(
       'LURKER_BOUNCER_TLS_CERT and LURKER_BOUNCER_TLS_KEY must BOTH be set to use your own certificate — only one is set',
     );
   } else if (envCert && envKey) {
-    // Validate the operator's pair up front (as reload does): an unreadable or
-    // mismatched cert/key would otherwise start a TLS listener whose every
-    // handshake fails. Fall back to a working self-signed cert instead.
+    // An unreadable or mismatched pair would start a listener whose every
+    // handshake fails; fall back to self-signed.
     try {
       const cert = fs.readFileSync(envCert);
       const key = fs.readFileSync(envKey);
@@ -3052,19 +2651,14 @@ async function resolveBouncerTls(): Promise<ResolvedTls | null> {
   };
 }
 
-// Warn (console + system buffer) that a configured-cert problem forced the
-// self-signed fallback, so the operator can see why TLS isn't using their cert.
 function fallbackWarn(reason: string): void {
   const msg = `${reason} — falling back to a self-signed certificate.`;
   console.warn(`[bouncer] ${msg}`);
   systemLog.log({ scope: 'bouncer', text: msg });
 }
 
-// Re-read the cert from disk and hot-swap it into the running TLS server if it
-// changed (an operator's LE renewal, or a control-plane wildcard rotation).
-// Called on a poll and exported for tests. No fs.watch — a periodic
-// fingerprint check is robust across certbot's atomic symlink renames, and cert
-// renewal is never time-critical (certs renew well before expiry).
+// Hot-swaps a renewed cert into the running server. Polled rather than
+// fs.watch: a fingerprint check survives certbot's atomic symlink renames.
 export function reloadBouncerTls(): 'reloaded' | 'unchanged' | 'skipped' | 'error' {
   if (!server || !bouncerTlsState || !('setSecureContext' in server)) return 'skipped';
   try {
@@ -3072,10 +2666,9 @@ export function reloadBouncerTls(): 'reloaded' | 'unchanged' | 'skipped' | 'erro
     const fingerprint = certFingerprint(cert);
     if (fingerprint === bouncerTlsState.fingerprint) return 'unchanged';
     const key = fs.readFileSync(bouncerTlsState.keyPath);
-    // Guard the renewal race: a poll can land after the cert file was replaced
-    // but before the key. setSecureContext wouldn't catch the mismatch (it never
-    // validates the pair) — so verify here, and if they don't match yet, keep
-    // the current context and retry next poll (don't advance the fingerprint).
+    // A poll can land after the cert was replaced but before the key, and
+    // setSecureContext does not validate the pair. The fingerprint is left alone
+    // so the next poll retries.
     if (!keyMatchesCert(cert, key)) {
       console.warn(
         '[bouncer] new TLS cert does not match the key on disk yet — keeping current cert',
@@ -3084,8 +2677,8 @@ export function reloadBouncerTls(): 'reloaded' | 'unchanged' | 'skipped' | 'erro
     }
     (server as tls.Server).setSecureContext({ cert, key });
     bouncerTlsState.fingerprint = fingerprint;
-    // Settings → Bouncer shows this for a member to check against, so a renewal
-    // has to move it: a stale one has them pinning a certificate that's gone.
+    // Settings → Bouncer shows the fingerprint for members to pin, so a renewal
+    // has to move it.
     setBouncerTlsState({ selfSigned: bouncerTlsState.source === 'self-signed', fingerprint });
     console.log(`[bouncer] reloaded TLS certificate (SHA-256 ${fingerprint})`);
     systemLog.log({
@@ -3094,7 +2687,7 @@ export function reloadBouncerTls(): 'reloaded' | 'unchanged' | 'skipped' | 'erro
     });
     return 'reloaded';
   } catch (e) {
-    // A partial write mid-renewal, etc. — keep the current context and retry next poll.
+    // A partial write mid-renewal, say; the next poll retries.
     console.warn(
       `[bouncer] TLS cert reload check failed (keeping current): ${(e as Error).message}`,
     );
@@ -3106,16 +2699,13 @@ export async function startBouncer(
   port: number = bouncerPort(),
   host?: string,
 ): Promise<net.Server | tls.Server | null> {
-  // Already running → signal a no-op with null rather than handing back a server
-  // that's already past its 'listening' event (a caller awaiting that event on
-  // the returned handle would otherwise wait forever).
+  // null when already running: a caller awaiting 'listening' on a returned
+  // server would wait forever.
   if (server) return null;
   const tlsInfo = await resolveBouncerTls();
-  // Between the await and here another call could have started the server; if so,
-  // yield to it (drop the cert we just resolved).
+  // Another call may have started the server during the await.
   if (server) return null;
   const onConnection = (socket: net.Socket) => {
-    // Global backstop: refuse new sockets once the process-wide ceiling is hit.
     // An unauthenticated flood is otherwise bounded only by the registration
     // timeout and the OS.
     if (sessions.size >= maxSessionsTotal()) {
@@ -3174,8 +2764,6 @@ export async function startBouncer(
   ircManager.on('read-marker', onReadMarker);
   onAway = (change) => dispatchAway(change);
   ircManager.on('away', onAway);
-  // An attached client counts as the user being here, for auto-away, and is
-  // left the CTCP requests on its network.
   setPresenceSource('irc', presentClientCount);
   setAttachedIrcClientCounter(presentClientCount);
   onUserDisposed = ({ userId }) => dropSessionsForUser(userId, 'Account removed');

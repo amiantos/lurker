@@ -35,29 +35,17 @@ import {
 import type { AuthorizeRequest } from '../services/auth/oauth.js';
 
 // OAuth 2 authorization server for third-party clients (#891), on Mastodon's
-// model: any client registers itself, the member approves it in the browser, and
-// the token the client gets has the same access as a password sign-in.
-//
-// Public clients only. With open registration a client secret proves nothing --
-// anyone can register their own -- so every app authenticates with its client_id
-// alone and PKCE S256 binds each code to whoever started the flow. Tokens never
-// expire and there are no refresh tokens; revoking deletes the token and closes
-// every socket it opened.
-//
-// A cell in node edition runs all of this except registration. One registration
-// is valid on every cell, so the orchestrator in front of them keeps the registry
-// (routes/node.ts), and every code and token a cell mints starts with its name so
-// the orchestrator can route it back (oauthRoutingPrefix in utils/edition.ts).
+// model: open registration, public clients only (client_id + PKCE S256), tokens
+// that never expire. In node edition the orchestrator owns registration.
 
 export const oauthRouter = Router();
 
-// Mastodon's figure for its own open registration endpoint. Behind a reverse
-// proxy without LURKER_TRUST_PROXY every client shares one key, which the docs say.
+// Mastodon's figure. Behind a reverse proxy without LURKER_TRUST_PROXY every
+// client shares one key.
 export const registrationThrottle = new RequestThrottle({ windowMs: 10 * 60_000, maxRequests: 5 });
 
-// RFC 6749 token and revocation requests are form-encoded. Parsed on these two
-// routes only: a global urlencoded parser would let a cross-site form post to
-// every cookie-authenticated route, which JSON-only parsing currently prevents.
+// Per-route only: a global urlencoded parser would let a cross-site form post
+// to every cookie-authenticated route.
 const formBody = express.urlencoded({ extended: false, limit: '16kb' });
 
 function noStore(res: Response): void {
@@ -69,18 +57,14 @@ function oauthError(res: Response, status: number, error: string, description: s
   res.status(status).json({ error, error_description: description });
 }
 
-// A parameter is only ever a single string. Express turns a repeated parameter
-// into an array, and anything that isn't a string reads as absent.
+// Express turns a repeated parameter into an array; that reads as absent.
 function param(body: unknown, key: string): string | undefined {
   if (!body || typeof body !== 'object') return undefined;
   const value = (body as Record<string, unknown>)[key];
   return typeof value === 'string' ? value : undefined;
 }
 
-// ---------- registration (RFC 7591) ----------
-
-// A node's orchestrator takes registrations for the whole fleet (see above), so a
-// cell refuses them before they count against anyone's limit.
+// Runs before the throttle so a refusal does not count against anyone's limit.
 function registrationUnavailableInNodeMode(_req: Request, res: Response, next: NextFunction): void {
   if (!isNodeMode()) {
     next();
@@ -100,10 +84,9 @@ oauthRouter.post(
       oauthError(res, 400, result.error, result.description);
       return;
     }
-    // The throttle bounds one address; this bounds the table, whatever the source.
-    // Approved apps don't count, and unapproved ones are purged after an hour. The
-    // hourly sweep can leave an expired registration in place for up to another
-    // hour, so a full table is swept before anyone is turned away.
+    // The throttle bounds one address; this bounds the table whatever the source.
+    // The hourly sweep can leave expired registrations in place, so a full table
+    // is swept before anyone is turned away.
     if (countPendingApps() >= MAX_PENDING_APPS) purgeOAuth();
     if (countPendingApps() >= MAX_PENDING_APPS) {
       res.set('Retry-After', '3600');
@@ -129,8 +112,6 @@ oauthRouter.post(
   },
 );
 
-// ---------- authorization (the approval page's API) ----------
-
 type ResolvedAuthorize =
   | { ok: true; app: OAuthApp; request: AuthorizeRequest }
   | { ok: false; error: string; description: string };
@@ -150,14 +131,9 @@ function resolveAuthorize(source: Record<string, unknown>): ResolvedAuthorize {
   return { ok: true, app, request: parsed.request };
 }
 
-// Both authorize routes take the browser's session cookie and nothing else. The
-// approval page is the only way a token gets minted, so a client holding a
-// password-login bearer session can't approve an app for itself without it.
-//
-// Neither ever redirects on an error. Registration is open, so an attacker can
-// register any redirect they like; bouncing a signed-in member there from a bad
-// request would make Lurker an open redirector (RFC 9700 §4.11.2). Errors are
-// shown on the page, and only the member's own Approve or Deny click navigates.
+// Cookie session only, so a client holding a bearer session cannot approve an
+// app for itself. Neither route redirects on an error: with open registration
+// that would make Lurker an open redirector (RFC 9700 §4.11.2).
 
 oauthRouter.get('/authorize', requireCookieSession, (req: Request, res: Response) => {
   noStore(res);
@@ -170,13 +146,12 @@ oauthRouter.get('/authorize', requireCookieSession, (req: Request, res: Response
   res.json({
     app: { name: resolved.app.clientName, website: hostOf(resolved.app.clientUri) },
     destination: redirectDestination(redirectUri),
-    // Who would be approving. The page names them, and posts the id back so an
-    // approval can't land on an account the page never showed (#1054).
+    // Posted back on approval so it cannot land on an account the page never
+    // showed (#1054).
     account: { id: req.user!.id, username: req.user!.username },
-    // The request exactly as read and checked here. The page posts these values
-    // back on Approve or Deny instead of re-reading its own URL: a second parser
-    // can read a crafted query string differently (this one stops at 1000 keys,
-    // URLSearchParams doesn't), which would show one app and approve another.
+    // The page posts these back instead of re-reading its URL: a second parser
+    // can read a crafted query differently (this one stops at 1000 keys,
+    // URLSearchParams does not) and approve a different app than the one shown.
     request: {
       client_id: clientId,
       redirect_uri: redirectUri,
@@ -190,8 +165,7 @@ oauthRouter.get('/authorize', requireCookieSession, (req: Request, res: Response
 
 oauthRouter.post('/authorize', requireCookieSession, (req: Request, res: Response) => {
   noStore(res);
-  // JSON only: a cross-site HTML form can't send it, and the cookie is the
-  // credential here.
+  // A cross-site HTML form cannot send JSON, and the cookie is the credential.
   if (!req.is('application/json')) {
     oauthError(res, 415, 'invalid_request', 'send the decision as application/json');
     return;
@@ -216,11 +190,9 @@ oauthRouter.post('/authorize', requireCookieSession, (req: Request, res: Respons
     oauthError(res, 400, 'invalid_request', 'decision must be approve or deny');
     return;
   }
-  // The browser can sign in as someone else between showing the page and the
-  // click, from another tab or by changing hands. The page named one account; a
-  // code for any other would grant access nobody saw. The username is checked
-  // too: ids restart on every server, so on hosted a different member on another
-  // cell can share the id, but not the acct-N username.
+  // The browser can sign in as someone else between page load and click. The
+  // username is checked too: on hosted, members on different cells can share an
+  // id but not a username.
   const body = req.body as Record<string, unknown>;
   if (body.account_id !== req.user!.id || body.account_username !== req.user!.username) {
     oauthError(
@@ -239,8 +211,6 @@ oauthRouter.post('/authorize', requireCookieSession, (req: Request, res: Respons
   });
   res.json(outOfBand ? { code } : { redirect: withQuery(redirectUri, { code, state }) });
 });
-
-// ---------- token + revocation ----------
 
 oauthRouter.post('/token', formBody, (req: Request, res: Response) => {
   noStore(res);
@@ -266,15 +236,15 @@ oauthRouter.post('/token', formBody, (req: Request, res: Response) => {
     );
     return;
   }
-  // Identify the client BEFORE touching the code, so a request that can't even
-  // name a real app can't burn someone else's code.
+  // The client is looked up before the code is consumed, so a request naming no
+  // real app cannot burn someone else's code.
   const app = findAppByClientId(clientId);
   if (!app) {
     oauthError(res, 401, 'invalid_client', 'unknown client_id');
     return;
   }
-  // Spent first, checked second: a code presented with the wrong client,
-  // redirect or verifier has been seen by someone it wasn't issued to.
+  // Consumed before it is checked: a code presented with the wrong client,
+  // redirect or verifier has leaked.
   const grant = consumeCode(code);
   if (
     !grant ||
@@ -315,8 +285,6 @@ oauthRouter.post('/revoke', formBody, (req: Request, res: Response) => {
   res.status(200).json({});
 });
 
-// ---------- the member's authorized apps (Settings) ----------
-
 oauthRouter.get('/apps', requireAuth, (req: Request, res: Response) => {
   res.json({ apps: listAuthorizedApps(req.user!.id) });
 });
@@ -335,8 +303,6 @@ oauthRouter.delete('/apps/:id', requireAuth, (req: Request, res: Response) => {
   closeSocketsForOAuthTokens(req.user!.id, tokenIds, 'app access revoked');
   res.json({ ok: true });
 });
-
-// ---------- discovery (RFC 8414) ----------
 
 export const wellKnownRouter = Router();
 

@@ -1,13 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Framework-free colour math for the colour picker: hex <-> rgb <-> hsv,
-// WCAG contrast, and the harmony swatches. Everything here is sRGB and
-// 8-bit; the picker edits literal colours and anything fancier (var(),
-// color-mix(), oklch()) is resolved to sRGB by the browser before it gets
-// here (see cssColor.ts's resolveCssColor).
+// Colour math for the colour picker. Everything is 8-bit sRGB: var(),
+// color-mix() and oklch() are resolved first by cssColor.ts's resolveCssColor.
 
-// Shared with the avatar tiles, whose ink follows it (shared/avatarTiles.ts).
 import { relativeLuminance } from '../../../shared/avatarTiles.js';
 export { relativeLuminance };
 
@@ -27,11 +23,8 @@ export interface HSV {
 const HEX_RE = /^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 
 /**
- * Parse a CSS hex literal (#rgb, #rgba, #rrggbb, #rrggbbaa). A translucent
- * alpha is dropped: the picker has no alpha channel, so such a value edits as
- * its opaque colour and comes back opaque once the user moves a slider. A ZERO
- * alpha is different — the colour paints nothing, so its RGB is meaningless and
- * the parse fails rather than reporting black.
+ * Alpha is dropped, since the picker has no alpha channel. A zero alpha fails
+ * the parse: the colour paints nothing, so its RGB is meaningless.
  */
 export function parseHex(input: string): RGB | null {
   const m = HEX_RE.exec(input.trim());
@@ -55,7 +48,7 @@ function clamp255(n: number): number {
   return Math.min(255, Math.max(0, Math.round(n)));
 }
 
-/** Lower-case #rrggbb, the one canonical spelling the picker writes. */
+/** Lower-case #rrggbb. */
 export function toHex({ r, g, b }: RGB): string {
   return '#' + [r, g, b].map((c) => clamp255(c).toString(16).padStart(2, '0')).join('');
 }
@@ -110,7 +103,7 @@ export function hsvToRgb({ h, s, v }: HSV): RGB {
   return { r: clamp255(rn * 255), g: clamp255(gn * 255), b: clamp255(bn * 255) };
 }
 
-/** WCAG 2 contrast ratio, always >= 1 (order of the two colours is irrelevant). */
+/** WCAG 2 contrast ratio, always >= 1. */
 export function contrastRatio(a: RGB, b: RGB): number {
   const la = relativeLuminance(a);
   const lb = relativeLuminance(b);
@@ -118,12 +111,11 @@ export function contrastRatio(a: RGB, b: RGB): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-/** "4.5:1" — one decimal, the way contrast is quoted everywhere. */
 export function formatRatio(ratio: number): string {
   return `${ratio.toFixed(1)}:1`;
 }
 
-/** Linear mix of two colours in sRGB; t = 0 gives `a`, t = 1 gives `b`. */
+/** Linear mix in sRGB; t = 0 gives `a`, t = 1 gives `b`. */
 export function mix(a: RGB, b: RGB, t: number): RGB {
   return {
     r: clamp255(a.r + (b.r - a.r) * t),
@@ -133,7 +125,6 @@ export function mix(a: RGB, b: RGB, t: number): RGB {
 }
 
 export interface HarmonySwatch {
-  /** Short label for the title attribute: "complement", "triad", "lighter"… */
   label: string;
   hex: string;
 }
@@ -142,11 +133,8 @@ const WHITE: RGB = { r: 255, g: 255, b: 255 };
 const BLACK: RGB = { r: 0, g: 0, b: 0 };
 
 /**
- * The harmony row: hue rotations of the colour (complement, two triadic, two
- * analogous) followed by two tints toward white and two shades toward black.
- * Rotations keep the colour's own saturation and value, so a muted colour gets
- * muted companions rather than neon ones. A grey has no hue to rotate, so its
- * rotations collapse to itself and are dropped; the tints and shades remain.
+ * Rotations keep the colour's saturation and value. A grey has no hue, so its
+ * rotations collapse to itself and are dropped.
  */
 export function harmonies(base: RGB): HarmonySwatch[] {
   const hsv = rgbToHsv(base);
@@ -165,19 +153,15 @@ export function harmonies(base: RGB): HarmonySwatch[] {
   out.push({ label: 'lighter', hex: toHex(mix(base, WHITE, 0.5)) });
   out.push({ label: 'darker', hex: toHex(mix(base, BLACK, 0.25)) });
   out.push({ label: 'darker', hex: toHex(mix(base, BLACK, 0.5)) });
-  // A tint/shade of an extreme colour can land on the colour itself (white
-  // lighter is white) or on a neighbour; one swatch per distinct colour.
+  // A tint or shade of an extreme colour can land on the colour itself or on a neighbour.
   const seen = new Set<string>([baseHex]);
   return out.filter((s) => (seen.has(s.hex) ? false : (seen.add(s.hex), true)));
 }
 
 /**
- * Parse the computed `color` the browser hands back for a probe element:
- * `rgb(r, g, b)`, `rgba(r, g, b, a)` or the modern `rgb(r g b / a)`. Returns
- * null for anything else (a browser that keeps `oklch(...)` as the computed
- * value, say) so the caller can fall back to a canvas read — and null for a
- * zero alpha, in any of its spellings (`0`, `0.0`, `0%`): browsers serialise
- * `transparent` as `rgba(0, 0, 0, 0)`, whose RGB says nothing about the colour.
+ * Parses a computed `color`: `rgb(r, g, b)`, `rgba(r, g, b, a)` or `rgb(r g b / a)`.
+ * Null for anything else (a browser may keep `oklch(...)`) and for a zero
+ * alpha: browsers serialise `transparent` as `rgba(0, 0, 0, 0)`.
  */
 export function parseComputedRgb(input: string): RGB | null {
   const m = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/i.exec(

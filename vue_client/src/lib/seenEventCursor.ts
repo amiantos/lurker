@@ -1,11 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The highest event id this client has received in any buffer: the WS resume
-// cursor (`?since=N`), which useSocket advances as frames arrive. A module of
-// its own so the buffers store can read it too — a detaching buffer takes it as
-// the floor of what it has already seen (buffers.ts noteLiveTail) — without the
-// store depending on the socket module (and every test that mocks it).
+// The highest event id received in any buffer: the WS resume cursor (`?since=N`).
+// A separate module so the buffers store can read it without importing useSocket.
 
 let cursor = 0;
 

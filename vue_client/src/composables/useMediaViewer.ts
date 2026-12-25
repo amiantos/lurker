@@ -1,17 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The media viewer's model. It is a GALLERY, and a single file is a gallery of one.
-//
-// That framing is the whole design. Clicking a link in a message (RenderSegments) and
-// clicking a tile in the uploads browser (#547) reach the same viewer; the only
-// difference is how many files came along with it. The single-file case therefore needs
-// no special path — `hasPrev`/`hasNext` are simply false and the arrows don't render —
-// which is why `open()` is just `openGallery()` with one item.
-//
-// The model is deliberately blind to what KIND each item is (#563). The viewer derives
-// that from the URL when it renders, so this stays a list of things to look at, and
-// there is no second place that could disagree about what a `.mp4` is.
+// The media viewer's model: a gallery, where a single file is a gallery of one (#547).
 
 import { computed, ref } from 'vue';
 import type { MediaKind } from '../utils/uploadHostMatch.js';
@@ -19,25 +9,14 @@ import type { MediaKind } from '../utils/uploadHostMatch.js';
 export interface GalleryItem {
   url: string;
   /**
-   * The kind the SERVER classified from Content-Type, when the caller knows it.
-   *
-   * ⚠ The viewer otherwise guesses kind from the URL extension, which is wrong for exactly
-   * the media the click-to-play policy now funnels here: a `video/*` URL with no extension
-   * (or `.mkv`/`.ogv` outside the guesser's allowlist) would open as a broken `<img>`. A
-   * caller that has the server's verdict passes it; uploads (which have real extensions) and
-   * plain links leave it null and the guess stands.
+   * The kind the server classified from Content-Type. Null leaves the viewer to guess from
+   * the URL extension, which is wrong for a video URL with no extension.
    */
   kind?: MediaKind | null;
   filename?: string | null;
   /**
-   * The address to hand a human, when it differs from the one we render.
-   *
-   * ⚠ Link previews render through our own media proxy, so `url` is `/api/link-preview/media/…`
-   * — a relative, auth-gated path that resolves to nothing for anyone else, not even another
-   * user on the same instance. Without somewhere to carry the origin, "copy link" on a previewed
-   * image silently produced that path, while the link TEXT two lines above it in the same
-   * message copied the real one. Falls back to `url` for everything else (uploads, plain links),
-   * where the rendered address IS the shareable one.
+   * The address to copy or share, when it differs from `url`. A link preview's `url` is the
+   * auth-gated media proxy path, which resolves for nobody else. Null falls back to `url`.
    */
   shareUrl?: string | null;
 }
@@ -47,27 +26,12 @@ const items = ref<GalleryItem[]>([]);
 const index = ref(0);
 
 /**
- * The viewer's own URL for bytes the message list has already drawn small.
+ * A distinct URL for the viewer, so it gets its own decode. Safari 27 decodes an image over
+ * 5 megapixels subsampled when it is drawn small inline, and a second `<img>` on the same URL
+ * opens at that thumbnail size (#1163, WebKit bug 277495, fancyapps/ui#866).
  *
- * ⚠⚠ Safari 27 opens a large image at the size of its inline thumbnail (lurker#1163): a box
- * matching the inline one pixel for pixel, until some indeterminate number of open/close
- * cycles later it comes up full size. WebKit decodes an image over 5 megapixels SUBSAMPLED
- * when it is drawn far below its size — a 3640x1920 Retina screenshot drawn in the 455x240
- * inline box is decoded at 1/8, which is 455x240 exactly — and a second `<img>` on the same
- * URL shares that one decoded resource. Trunk WebKit reads the natural size from the
- * unsubsampled frame (it regressed once before, WebKit bug 277495); the geometry in the report
- * says the shipping build is handing the lightbox the subsampled frame's size. Fancybox 6 has
- * the same report against Safari 27 (fancyapps/ui#866), and the fix there is the fix here.
- *
- * A distinct URL is a distinct resource with its own decode, which is all the viewer needs.
- * The query is ignored by the media route (Express matches the path; pinned in
- * linkPreview.media.test.ts) and by an S3-style CDN serving the byte cache, and `immutable`
- * keeps the second fetch to one per image per day — paid on every engine, not only the one
- * with the defect, because an image the reader has clicked to see is the cheapest thing this
- * relay ever moves. ⚠ Only for OUR minted `src`, never an origin URL — a stranger's query may
- * be a signature. A minted `src` is a bare path or a bare CDN object URL (`toDescriptor`),
- * never a query or a fragment, so a plain `?` is the whole of it; a `&`/fragment branch here
- * would be guessing at shapes that cannot arrive.
+ * Only for a minted `src`, which never has a query or fragment. An origin URL's query may be
+ * a signature.
  */
 export function ownDecodeUrl(src: string): string {
   return `${src}?view=full`;
@@ -75,7 +39,6 @@ export function ownDecodeUrl(src: string): string {
 
 export function useMediaViewer() {
   const current = computed<GalleryItem | null>(() => items.value[index.value] ?? null);
-  // The many call sites that only ever wanted "the image being viewed" keep working.
   const url = computed<string | null>(() => current.value?.url ?? null);
   const shareUrl = computed<string | null>(
     () => current.value?.shareUrl ?? current.value?.url ?? null,
@@ -84,12 +47,10 @@ export function useMediaViewer() {
   const hasPrev = computed(() => index.value > 0);
   const hasNext = computed(() => index.value < items.value.length - 1);
 
-  /** Open a single file — a gallery of one. */
   function open(nextUrl: string, kind?: MediaKind | null): void {
     openGallery([{ url: nextUrl, kind }], 0);
   }
 
-  /** Open a list of files, starting at `startIndex` (the uploads browser). */
   function openGallery(next: GalleryItem[], startIndex = 0): void {
     if (!next.length) return;
     items.value = next;
@@ -98,14 +59,8 @@ export function useMediaViewer() {
   }
 
   /**
-   * Replace the gallery's contents WITHOUT moving the viewer off the current image.
-   *
-   * The uploads browser pages lazily, so arrowing toward the end of what's loaded has
-   * to be able to extend the list underneath the viewer. The position is preserved by
-   * URL rather than by index on purpose: a page appended at the end wouldn't shift
-   * anything today, but nothing in the type guarantees that's the only way the list
-   * can grow, and silently teleporting the user to a different photo is a much worse
-   * bug than a redundant re-render.
+   * Replaces the list under an open viewer (the uploads browser pages lazily). The position
+   * is kept by URL, not index, so a list that grows anywhere leaves the current image shown.
    */
   function setItems(next: GalleryItem[]): void {
     const viewing = current.value?.url;

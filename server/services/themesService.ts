@@ -1,11 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Saved theme presets (/api/themes). Validates writes against the settings
-// registry (a theme is a snapshot of the `themed` keys, nothing else), enforces
-// the name rules shared with the client, and emits 'change' so wsHub can tell
-// the user's other devices to refresh their theme list — the same
-// refetch-on-any-change contract highlightRulesService uses.
+// Saved theme presets (/api/themes): a theme is a snapshot of the `themed`
+// registry keys. Emits 'change' so wsHub tells the user's devices to refetch.
 
 import { EventEmitter } from 'events';
 import type { SettingValue } from '../../shared/settingsRegistry.js';
@@ -37,20 +34,16 @@ type Result<T = undefined> =
 
 export { THEME_POINTER_KEYS };
 
-// A theme's values must be a non-empty object of themed registry keys with
-// type-valid values. A SUBSET of the themed keys is allowed on purpose: a key
-// added to the registry after a theme was saved simply resolves to its registry
-// default, so old themes survive registry growth without a migration.
+// A subset of the themed keys is valid: a key added to the registry after a
+// theme was saved resolves to its registry default, so no migration is needed.
 function validateValues(
   raw: unknown,
 ): { ok: true; values: Record<string, SettingValue> } | { ok: false; error: string } {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return { ok: false, error: 'values must be an object of { settingKey: value }' };
   }
-  // A client from before a rename (shared/settingsRenames.ts) snapshots its
-  // theme under the old keys; they land under the current ones.
-  // A theme from before font size, weight and smoothing left themes (an old
-  // tab, a file, an account export) still carries them; they are let go.
+  // Older clients, files and exports carry renamed keys, which are mapped
+  // (shared/settingsRenames.ts), and formerly themed ones, which are dropped.
   const entries = Object.entries(withCurrentSettingKeys(raw as Record<string, unknown>)).filter(
     ([key]) => !FORMERLY_THEMED_KEYS.includes(key),
   );
@@ -66,8 +59,7 @@ function validateValues(
   return { ok: true, values };
 }
 
-// '' when the name is usable, else the reason. Layered over the shared rules
-// with the per-user uniqueness check (excluding the theme being renamed).
+// '' when the name is usable, else the reason.
 function nameError(userId: number, raw: string, excludeId?: number): string {
   const shared = themeNameError(raw);
   if (shared) return shared;
@@ -130,14 +122,11 @@ class ThemesService extends EventEmitter {
 
   remove(userId: number, id: number): Result {
     if (!deleteTheme(userId, id)) return { ok: false, error: 'theme not found', status: 404 };
-    // A pointer aimed at the deleted theme would dangle (the client resolver
-    // falls back to Dark, but silently). Reset any such pointer to its default
-    // here, server-authoritatively — one settings update, so every device gets
-    // the same broadcast and re-themes in step with the deletion.
+    // Reset pointers at the deleted theme in one settings update, so every
+    // device re-themes in step with the deletion.
     const stored = getUserSettings(userId);
-    // Exact-string match, matching how the client resolves pointers (byId over
-    // ids minted as String(rowid)). A numeric compare here would call '012' a
-    // pointer at theme 12 — a value no client ever renders as that theme.
+    // String compare, as the client resolves pointers: a numeric one would
+    // treat '012' as theme 12.
     const dangling = THEME_POINTER_KEYS.filter((key) => stored[key] === String(id));
     if (dangling.length) settingsService.update(userId, {}, dangling);
     this.emit('change', { userId });

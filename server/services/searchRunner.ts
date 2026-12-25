@@ -1,40 +1,12 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Search, off the event loop.
+// Runs free-text reads of `messages` in a child process on a read-only
+// connection, one at a time: better-sqlite3 is synchronous and a long search
+// blocks the event loop (#1302).
 //
-// better-sqlite3 is synchronous, and a search can be a long walk: a term in
-// one buffer is found by visiting every message on the instance that holds
-// the term, newest first, until a page of them turns out to be in that buffer.
-// On 2026-11-10 one such search (one word, inside a DM) held a hosted cell's
-// event loop for 106 s: no socket was served, the engine link was lost, and
-// all 42 connections re-attached (#1302). So the statement runs in a child
-// process, on its own read-only connection (WAL readers don't block the
-// server's writes), one at a time, and the server's loop only waits for rows.
-// Every free-text read of `messages` goes this way: search, and the
-// highlights and activity feeds, which take the same text filter.
-//
-// A process, not a worker thread, because a walk must be stoppable: nothing
-// reaches into a running sqlite3_step from JavaScript (better-sqlite3 exposes
-// no interrupt), and worker.terminate() waits for the native call to return —
-// measured: still running 15 s after terminate(), where a SIGKILL ended the
-// child in 2 ms. The child starts in ~60 ms and is started again on the next
-// search; idle for SEARCH_IDLE_EXIT_MS it is let go.
-//
-// When a search is stopped:
-//   - its asker went away (a request the client aborted): dropped if it still
-//     waited, killed if it ran — the old in-process search ran every
-//     superseded request to completion;
-//   - SEARCH_TIME_LIMIT_MS after it was ASKED, waiting included: a read that
-//     long holds back WAL checkpoints for as long as it runs, and nobody
-//     should wait longer than that for a turn either.
-//
-// One slot is shared by everyone on the instance, so turns are fair and the
-// line is bounded: the next search to run is the one whose owner was served
-// longest ago; an owner may have MAX_WAITING_PER_OWNER searches waiting (one
-// more displaces their oldest, which is what a newer search-as-you-type
-// keystroke means anyway); and past MAX_WAITING in all a search is refused
-// (`search_busy`) rather than kept.
+// A process, not a worker thread: better-sqlite3 has no interrupt and
+// worker.terminate() waits for the native call to return; SIGKILL does not.
 
 import { fork, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -47,16 +19,13 @@ import {
 } from '../db/messages.js';
 import { envInt } from '../utils/envInt.js';
 
-/** How long after it is asked a search may still be waiting or running.
- *  `LURKER_SEARCH_TIME_LIMIT_MS`. */
+/** Counted from when the search was asked, waiting included: a long read
+ *  holds back WAL checkpoints. Env: `LURKER_SEARCH_TIME_LIMIT_MS`. */
 export const SEARCH_TIME_LIMIT_MS = 30_000;
-/** The most searches one owner may have waiting; the oldest gives way. */
+/** One more displaces the owner's oldest waiting search. */
 export const MAX_WAITING_PER_OWNER = 4;
-/** The most searches that may wait in all. */
 export const MAX_WAITING = 64;
-/** The search process is let go after this long with nothing to do. */
 const SEARCH_IDLE_EXIT_MS = 5 * 60_000;
-/** A search slower than this is logged, by shape (never its text). */
 const SLOW_SEARCH_LOG_MS = 1000;
 /** setTimeout's ceiling: past it a delay overflows and fires at once. */
 const MAX_TIMER_MS = 2 ** 31 - 1;
@@ -64,11 +33,9 @@ const MAX_TIMER_MS = 2 ** 31 - 1;
 const CHILD_ENTRY = fileURLToPath(new URL('../searchProcess.ts', import.meta.url));
 
 export type SearchErrorCode =
-  /** Past the time limit, waiting included. */
   | 'search_timeout'
   /** Its asker went away, or a newer search of the same owner displaced it. */
   | 'search_aborted'
-  /** Too many searches are waiting already. */
   | 'search_busy'
   /** The statement threw, or the process died. */
   | 'search_failed';
@@ -84,12 +51,11 @@ function searchError(code: SearchErrorCode, message: string): SearchError {
 }
 
 export interface SearchRunOptions {
-  /** Aborted when the asker stopped waiting. */
   signal?: AbortSignal;
-  /** Whose search this is: turns are taken, and the waiting line bounded, per
-   *  owner. A user id; absent, the search is nobody's and shares one turn. */
+  /** A user id; turns and the waiting bound are per owner. Absent, the search
+   *  shares one ownerless turn. */
   owner?: number;
-  /** What kind of search, for the log: which filters, never their values. */
+  /** For the log: which filters, never their values. */
   shape?: string;
 }
 
@@ -104,12 +70,10 @@ interface Job {
   signal?: AbortSignal;
   onAbort?: () => void;
   askedAt: number;
-  /** Fires SEARCH_TIME_LIMIT_MS after the search was asked. */
   deadline: ReturnType<typeof setTimeout>;
   startedAt?: number;
-  /** The process it runs in. */
   proc?: ChildProcess;
-  /** Why the child was killed under this job. */
+  /** Set when the child was killed for this job, so its exit is not read as a crash. */
   stopped?: 'search_timeout' | 'search_aborted';
 }
 
@@ -118,7 +82,7 @@ let running: Job | null = null;
 let idle: ReturnType<typeof setTimeout> | null = null;
 const queue: Job[] = [];
 let nextId = 1;
-/** When each owner's search last started, as a job id: who waits longest. */
+/** Job id of each owner's last started search. */
 const lastServed = new Map<number | null, number>();
 let exitHooked = false;
 
@@ -127,7 +91,6 @@ function timeLimitMs(): number {
   return Math.min(ms, MAX_TIMER_MS);
 }
 
-// The job is over, one way or another: nothing of it is left armed.
 function settle(job: Job): void {
   clearTimeout(job.deadline);
   if (job.onAbort) job.signal?.removeEventListener('abort', job.onAbort);
@@ -146,9 +109,8 @@ function hold(proc: ChildProcess, on: boolean): void {
 }
 
 function start(): ChildProcess {
-  // If this process goes, the child goes with it. 'exit' runs on every exit
-  // this process makes itself (process.exit, a fatal error); for the death it
-  // cannot see (SIGKILL), the child watches for it (searchProcess.ts).
+  // 'exit' covers the exits this process makes itself; the child watches for
+  // the parent's SIGKILL (searchProcess.ts).
   if (!exitHooked) {
     exitHooked = true;
     process.on('exit', () => {
@@ -159,8 +121,7 @@ function start(): ChildProcess {
   const proc = fork(CHILD_ENTRY, [DATABASE_FILE, String(process.pid)], {
     stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
   });
-  // Idle, it is never the reason this process stays up; with a search
-  // running it is, as any pending request would be (pump / finish).
+  // An idle child must not keep this process alive; it is held only while a search runs.
   hold(proc, false);
   proc.on('message', (reply: { id: number; rows?: unknown[]; error?: string }) => {
     const job = running;
@@ -175,7 +136,7 @@ function start(): ChildProcess {
   const gone = (why: string) => {
     if (child === proc) child = null;
     const job = running;
-    // A job of the next process is not this one's to end.
+    // The running job may belong to the next process.
     if (!job || job.proc !== proc) return;
     finish();
     const took = Date.now() - job.startedAt!;
@@ -197,7 +158,6 @@ function start(): ChildProcess {
   return proc;
 }
 
-// The running job is over, one way or another.
 function finish(): void {
   if (running) {
     settle(running);
@@ -206,18 +166,15 @@ function finish(): void {
   running = null;
 }
 
-// End the running job by ending its process.
 function stop(job: Job, why: 'search_timeout' | 'search_aborted'): void {
   if (running !== job || job.stopped) return;
   job.stopped = why;
-  // Let go of at once: nothing more is sent to a process on its way out. The
-  // job stays the running one until that process has exited (or, the kill
-  // having lost a race, answered).
+  // Nothing more is sent to a dying process. The job stays the running one
+  // until the process exits or, the kill having lost a race, answers.
   if (child === job.proc) child = null;
   job.proc?.kill('SIGKILL');
 }
 
-// Take a waiting job out of the line and tell its asker why.
 function dropWaiting(job: Job, code: SearchErrorCode, message: string): boolean {
   const at = queue.indexOf(job);
   if (at === -1) return false;
@@ -227,8 +184,7 @@ function dropWaiting(job: Job, code: SearchErrorCode, message: string): boolean 
   return true;
 }
 
-// The next to run: the waiting job whose owner was served longest ago, and
-// among one owner's the oldest.
+// The waiting job whose owner was served longest ago; among one owner's, the oldest.
 function takeNext(): Job | undefined {
   let pick = -1;
   let pickServed = Infinity;
@@ -246,8 +202,6 @@ function pump(): void {
   if (running) return;
   const job = takeNext();
   if (!job) {
-    // Nothing to do: the process is let go after a while, and the owners'
-    // turns forgotten with nobody left in line.
     lastServed.clear();
     idle ??= setTimeout(() => {
       idle = null;
@@ -277,9 +231,8 @@ function pump(): void {
 }
 
 /**
- * Run one read-only statement in the search process and resolve with its rows.
- * Rejects with a SearchError. `signal` aborted: the search is dropped if it
- * still waits, stopped if it runs.
+ * Rejects with a SearchError. An aborted `signal` drops a waiting search and
+ * kills a running one.
  */
 export function runSearchQuery(
   sql: string,
@@ -294,7 +247,6 @@ export function runSearchQuery(
     }
     const owner = opts.owner ?? null;
     const mine = queue.filter((q) => q.owner === owner);
-    // One more than an owner may have waiting displaces their oldest.
     if (mine.length >= MAX_WAITING_PER_OWNER)
       dropWaiting(mine[0], 'search_aborted', 'search displaced by a newer one');
     if (queue.length >= MAX_WAITING) {
@@ -332,8 +284,7 @@ export function runSearchQuery(
   });
 }
 
-// Which filters a search carries, for the log line. Never what they hold: a
-// hosted cell's log must not collect what its users search for.
+// Filter names only, never their values: a hosted log must not collect what users search for.
 function shapeOf(opts: SearchMessagesOptions): string {
   const parts: string[] = [];
   if (typeof opts.query === 'string' && opts.query.trim()) parts.push('text');
@@ -351,8 +302,7 @@ export async function searchMessagesOffLoop(
   opts: SearchMessagesOptions = {},
   signal?: AbortSignal,
 ): Promise<MessageEventWithNetwork[]> {
-  // Built here: the caller's networks and the in: buffer are a few indexed
-  // lookups, and they are the access boundary, which stays in the server.
+  // Built here: the network and buffer lookups are the access boundary, which stays in the server.
   const built = searchMessagesSql(userId, opts);
   if (!built) return [];
   const rows = await runSearchQuery(built.sql, built.params, {
@@ -363,8 +313,7 @@ export async function searchMessagesOffLoop(
   return searchRowsToEvents(rows);
 }
 
-/** The HTTP answer for a search that did not return rows, or null for an
- *  error that is not the runner's (or that nobody is left to hear). */
+/** Null for an error that is not the runner's, or an abort nobody is left to hear. */
 export function searchErrorResponse(err: unknown): { status: number; error: string } | null {
   switch ((err as { code?: string } | null)?.code) {
     case 'search_timeout':
@@ -376,7 +325,6 @@ export function searchErrorResponse(err: unknown): { status: number; error: stri
   }
 }
 
-/** Shutdown: the process goes, and whoever still waits is told so. */
 export function stopSearchRunner(): void {
   for (const job of queue.splice(0)) {
     settle(job);
@@ -384,7 +332,7 @@ export function stopSearchRunner(): void {
   }
   if (idle) clearTimeout(idle);
   idle = null;
-  // Stopped on purpose: not the crash an unexplained exit is logged as.
+  // Marked aborted so the exit is not logged as a crash.
   if (running) stop(running, 'search_aborted');
   child?.kill('SIGKILL');
   child = null;

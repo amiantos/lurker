@@ -10,37 +10,30 @@ import {
   type AccountRestrictions,
 } from '../../shared/accountRestrictions.js';
 
-/** User account roles. The first registered user is promoted to 'admin'. */
+/** The first registered user is promoted to 'admin'. */
 export type UserRole = 'admin' | 'user';
 
-/** A public row from the `users` table (excludes the password_hash column). */
+/** Excludes password_hash. */
 export interface User {
   id: number;
   username: string;
   role: UserRole;
   created_at: string;
   last_seen_at: string | null;
-  // 0 | 1. Paused accounts are disconnected from IRC and barred from
-  // reconnecting/sending, but retain read-only access to their history.
+  // 0 | 1. A paused account is off IRC but keeps read-only access to history.
   is_paused: number;
-  // Admin-set identd override (#643), NULL for "derive from the username".
-  // Never writable by the account it belongs to — see shared/ident.ts.
+  // Admin-set identd override (#643); NULL derives it from the username.
+  // Never writable by the account itself (shared/ident.ts).
   ident: string | null;
-  // Stored per-account restrictions (shared/accountRestrictions.ts), NULL for
-  // none. Read through restrictionsOf(), never parsed at a call site.
+  // Serialized restrictions, NULL for none. Read through restrictionsOf().
   restrictions: string | null;
 }
 
-// One list, so a column added to `User` can't reach one lookup and miss another.
 const USER_COLUMNS = 'id, username, role, created_at, last_seen_at, is_paused, ident, restrictions';
 
-// Usernames are matched case-insensitively: 'Brad' and 'brad' are one account.
-// Exact match wins first, so a grandfathered case-twin pair (two rows that
-// pre-date the case-insensitive rule) still resolves to whichever one the
-// person actually typed. Only when there is no exact hit do we fold case, and
-// then only if EXACTLY ONE row matches — with an ambiguous legacy pair, folding
-// would otherwise pick an arbitrary row and could authenticate the wrong
-// person. NOCASE is ASCII-only, which is all the username charset allows.
+// Exact match first, so a grandfathered case-twin pair resolves to the name
+// typed. A folded match counts only when unique: guessing between twins could
+// authenticate the wrong person. NOCASE folds ASCII only, as the charset is.
 export function findUserByUsername(username: string): User | undefined {
   const exact = db.prepare(`SELECT ${USER_COLUMNS} FROM users WHERE username = ?`).get(username) as
     | User
@@ -52,10 +45,7 @@ export function findUserByUsername(username: string): User | undefined {
   return folded.length === 1 ? folded[0] : undefined;
 }
 
-// Is this name already claimed, ignoring case? The signup gate — distinct from
-// findUserByUsername because "may I have this name" must answer yes to an
-// ambiguous legacy pair (the name is definitely taken), while "who is this"
-// must refuse to guess between them.
+// Unlike findUserByUsername, true for an ambiguous case-twin pair.
 export function usernameTaken(username: string): boolean {
   return !!db.prepare('SELECT 1 FROM users WHERE username = ? COLLATE NOCASE').get(username);
 }
@@ -68,9 +58,7 @@ export function listUsers(): User[] {
   return db.prepare(`SELECT ${USER_COLUMNS} FROM users ORDER BY id`).all() as User[];
 }
 
-// Throttled to once per minute via the WHERE clause so a busy client (many
-// API calls per second) doesn't write to the row on every request — the row
-// is only written when the existing value is missing or older than 60s.
+// The WHERE clause throttles the write to once a minute per user.
 export function touchUserLastSeen(userId: number): void {
   db.prepare(
     `
@@ -91,9 +79,7 @@ export function countAdmins(): number {
     .n;
 }
 
-// `restrictions`: what the account is born with (an invite's, or the control
-// plane's on provision). In the INSERT itself, so there is no moment, however
-// short, in which the row exists unrestricted.
+// `restrictions` go in the INSERT itself so the row never exists unrestricted.
 export function createUser(
   username: string,
   { role = 'user', restrictions }: { role?: UserRole; restrictions?: AccountRestrictions } = {},
@@ -103,9 +89,8 @@ export function createUser(
     .run(username, role, restrictions ? serializeAccountRestrictions(restrictions) : null);
   const user = findUserById(info.lastInsertRowid);
   if (!user) throw new Error('createUser: row missing immediately after insert');
-  // The app-scoped system buffer is a real registry row (kind 'system',
-  // schema 17) that everything else — read pointers, the connect walk —
-  // resolves by id, so it's minted with the account rather than lazily.
+  // Read pointers and the connect walk resolve the system buffer by id, so it
+  // is created with the account, not lazily.
   ensureSystemBuffer(user.id);
   return user;
 }
@@ -126,10 +111,8 @@ export function setPasswordHash(userId: number, hash: string | null): boolean {
   return info.changes > 0;
 }
 
-// Flip account access state. Returns false only when no row matched (unknown
-// id); an idempotent set to the same value still returns true. The caller owns
-// the side effects of a transition — tearing down / re-establishing IRC — since
-// this only writes the row.
+// Returns false only when no row matched. Only writes the row: the caller
+// tears down or re-establishes IRC.
 export function setUserPaused(userId: number, paused: boolean): boolean {
   const info = db
     .prepare('UPDATE users SET is_paused = ? WHERE id = ?')
@@ -137,17 +120,13 @@ export function setUserPaused(userId: number, paused: boolean): boolean {
   return info.changes > 0;
 }
 
-// The account's restrictions as an object. A missing row (an id nothing
-// matched) reads as unrestricted, which is right for every caller: they have
-// already answered 404 or are about to.
+// A missing row reads as unrestricted; every caller answers 404 for it.
 export function restrictionsOf(user: Pick<User, 'restrictions'> | undefined): AccountRestrictions {
   return restrictionsFromStored(user?.restrictions);
 }
 
-// Replace the account's restrictions. Writes NULL for the unrestricted shape so
-// the column stays empty for the norm. The caller owns the side effects of a
-// transition — dropping connections the new set no longer allows — since this
-// only writes the row. Returns false only when no row matched.
+// Writes NULL for the unrestricted shape. Only writes the row: the caller
+// drops connections the new set no longer allows.
 export function setUserRestrictions(userId: number, restrictions: AccountRestrictions): boolean {
   const info = db
     .prepare('UPDATE users SET restrictions = ? WHERE id = ?')
@@ -155,20 +134,15 @@ export function setUserRestrictions(userId: number, restrictions: AccountRestric
   return info.changes > 0;
 }
 
-// Set (or clear, with null) the admin-assigned identd override. Takes effect on
-// the account's next IRC connect: the ident is answered once, during the ircd's
-// registration handshake, so rewriting the live identd map would change nothing
-// the servers have already recorded. Returns false only when no row matched.
+// Null clears the override. Takes effect on the next IRC connect: the ircd
+// asks for the ident once, during registration.
 export function setUserIdent(userId: number, ident: string | null): boolean {
   const info = db.prepare('UPDATE users SET ident = ? WHERE id = ?').run(ident, userId);
   return info.changes > 0;
 }
 
-// Accounts whose names couldn't be created under today's rules — a space, or a
-// case-twin of another account. They're grandfathered (they keep the name and
-// keep logging in with it), so this exists purely so the operator learns about
-// them from a boot line instead of from a confused user. Returns [] on the
-// overwhelmingly common instance where every name already conforms.
+// Accounts whose names the current rules would reject (a space, or a case-twin
+// of another account). They keep working; this feeds a boot log line.
 export function listGrandfatheredUsernames(): Array<{ id: number; username: string; why: string }> {
   const rows = listUsers();
   const foldedCounts = new Map<string, number>();
@@ -179,8 +153,7 @@ export function listGrandfatheredUsernames(): Array<{ id: number; username: stri
   const out: Array<{ id: number; username: string; why: string }> = [];
   for (const u of rows) {
     const shape = nonConformingReason(u.username);
-    // The case-twin is reported on BOTH rows: neither one is "the wrong one",
-    // and the operator needs to see the pair to decide which to rename.
+    // Both rows of a case-twin pair are reported so the operator sees the pair.
     const twin = (foldedCounts.get(u.username.toLowerCase()) ?? 0) > 1;
     const why = shape ?? (twin ? 'differs from another account only by case' : null);
     if (why) out.push({ id: u.id, username: u.username, why });
@@ -188,8 +161,7 @@ export function listGrandfatheredUsernames(): Array<{ id: number; username: stri
   return out;
 }
 
-// Hard delete. FKs are ON DELETE CASCADE for sessions / networks / messages /
-// settings / etc., so dependent rows vacate on their own.
+// Dependent rows (sessions, networks, messages, settings, etc.) go by ON DELETE CASCADE.
 export function deleteUser(id: number): boolean {
   const info = db.prepare('DELETE FROM users WHERE id = ?').run(id);
   return info.changes > 0;

@@ -1,11 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Keeping an open list tab in the channel modal current (#727). The list is
-// fetched once when the tab opens; after that every `mode` row the channel
-// receives patches it, so another op's ban — or our own — shows up without a
-// refetch. That's also why Save never refetches: a fetch on the wire would take
-// a 482 aimed at the MODE change just sent (see server/services/irc/modeList.ts).
+// Keeps an open list tab in the channel modal current from incoming `mode` rows (#727).
+// Save never refetches: a fetch would take a 482 aimed at the MODE change just sent.
 
 export interface ListEntry {
   mask: string;
@@ -13,14 +10,12 @@ export interface ListEntry {
   setAt: string | null;
 }
 
-/** The part of a stored `mode` row this reads. */
 export interface ModeRowLike {
   nick?: string | null;
   time?: string | null;
   modes?: readonly { mode: string; param?: string | null; kind?: string }[] | null;
 }
 
-/** `entries` with every ±letter change in `rows` applied, in order. */
 export function patchModeList(
   entries: readonly ListEntry[],
   rows: readonly ModeRowLike[],

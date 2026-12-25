@@ -2,8 +2,7 @@
   Copyright (c) 2026 Brad Root
   SPDX-License-Identifier: MPL-2.0
 
-  A row of tabs at the top of a modal: the channel modal's lists, the DCC
-  panel's transfers and files. v-model is the active tab's id.
+  A row of tabs at the top of a modal. v-model is the active tab's id.
 -->
 
 <template>

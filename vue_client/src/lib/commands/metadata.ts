@@ -1,22 +1,10 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// `/metadata`, `/avatar` and `/displayname` (IRCv3 draft/metadata-2, #607):
-// the lines they put on the wire. Pure, like the other command helpers. The
-// server echoes the reply (a 761 per key, or a FAIL) where a /command's reply
-// goes, so nothing here needs an answer.
-//
-//   /metadata set <key> <value>      METADATA * SET <key> :<value>
-//   /metadata del <key>              METADATA * SET <key>        (no value unsets)
-//   /metadata list [nick|#chan]      METADATA <target> LIST
-//   /metadata clear                  METADATA * CLEAR
-//   /avatar <url> | off              the avatar key
-//   /displayname <name> | off        the display-name key
-//   /color <#rrggbb> | off           the color key (#1452)
-//   /tz <zone> | off                 the timezone key (#1450)
-//
-// A change to our own keys says what it writes too (#1189): the server saves
-// it from the answer, and the client refuses it where it can't go.
+// `/metadata`, `/avatar`, `/displayname` (#607), `/color` (#1452) and `/tz`
+// (#1450), over IRCv3 draft/metadata-2: the lines they put on the wire. A SET
+// with no value unsets the key. `write` is what the server saves once the reply
+// arrives (#1189).
 
 import {
   METADATA_COLOR_KEY,
@@ -45,12 +33,11 @@ function setLine(key: string, value: string | null): MetadataCommand {
   };
 }
 
-/** Why our own metadata can't be set on this network now, or null when it can. */
+/** Why own metadata cannot be set on this network, or null when it can. */
 export function ownMetadataRefusal(state: NetworkState | undefined): string | null {
   return refusalFor(state?.state === 'connected', state?.metadataLimits);
 }
 
-/** `/metadata <sub> …` → the wire line, or what to tell the user. */
 export function parseMetadataCommand(argLine: string): MetadataCommand {
   const trimmed = argLine.trim();
   const space = trimmed.search(/\s/);
@@ -79,7 +66,6 @@ export function parseMetadataCommand(argLine: string): MetadataCommand {
   }
 }
 
-/** `/avatar <url>` or `/avatar off`. */
 export function parseAvatarCommand(argLine: string): MetadataCommand {
   const value = argLine.trim();
   if (!value) return { error: 'usage: /avatar <https://…/image.png> · /avatar off' };
@@ -96,7 +82,6 @@ export function parseAvatarCommand(argLine: string): MetadataCommand {
   return setLine('avatar', value);
 }
 
-/** `/displayname <name>` or `/displayname off`. */
 export function parseDisplayNameCommand(argLine: string): MetadataCommand {
   const value = argLine.trim();
   if (!value) return { error: 'usage: /displayname <name> · /displayname off' };
@@ -104,7 +89,7 @@ export function parseDisplayNameCommand(argLine: string): MetadataCommand {
   return setLine('display-name', value);
 }
 
-/** `/color <#rrggbb>` or `/color off`: the colour we ask other clients to show us in. */
+/** The colour other clients are asked to show this user in. */
 export function parseColorCommand(argLine: string): MetadataCommand {
   const value = argLine.trim();
   if (!value) return { error: 'usage: /color <#rrggbb> · /color off' };
@@ -113,7 +98,7 @@ export function parseColorCommand(argLine: string): MetadataCommand {
   return hex ? setLine(METADATA_COLOR_KEY, hex) : { error: 'the color must be a hex: #rrggbb' };
 }
 
-/** `/tz <zone>` or `/tz off`: our time zone, as an IANA name. */
+/** The zone is an IANA name. */
 export function parseTzCommand(argLine: string): MetadataCommand {
   const value = argLine.trim();
   if (!value) return { error: 'usage: /tz <zone, like Europe/Berlin> · /tz off' };

@@ -2,10 +2,8 @@
   Copyright (c) 2026 Brad Root
   SPDX-License-Identifier: MPL-2.0
 
-  Message layout: the third bespoke section of the Appearance pane. One picker
-  over look.message.layout and look.message.avatars (lib/layoutChoice.ts), in
-  place of an enum row and a switch that only did anything in one of the
-  enum's values. Both keys stay reachable with /set (slash-command-first).
+  One picker over look.message.layout and look.message.avatars
+  (lib/layoutChoice.ts). Both keys stay reachable with /set.
 -->
 
 <template>
@@ -57,7 +55,7 @@ async function pick(choice: LayoutChoice) {
 
 <style src="./panes.css"></style>
 <style scoped>
-/* The width of the pane's column of rows. */
+/* Matches the pane's column of rows. */
 .layout-picker {
   max-width: 70ch;
 }

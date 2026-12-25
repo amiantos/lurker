@@ -4,17 +4,10 @@
 import db from './index.js';
 import { foldTargetFor } from './buffers.js';
 
-// Per-(user, network, nick) relay-bot marks (#277). A marked nick is a relay /
-// bridge bot whose messages wrap another person's speech in an envelope like
-// `[Discord] <alice> hi`; the client re-attributes those lines to the embedded
-// speaker. A row's presence IS the mark; `pattern` is an optional custom
-// template (empty = use the built-in default formats) and `source` an optional
-// fixed label for a bot whose envelope names no platform (#1620). The same nick on
-// different networks is its own row because the bots may be unrelated. A nick
-// is matched to its row by the network's casemapping (see storedNick): the
-// column's NOCASE alone misses `bridge{m}` for `Bridge[m]` under rfc1459.
+// Relay-bot marks per (user, network, nick) (#277). A row's presence is the mark; empty
+// `pattern` means the built-in formats, `source` labels a bot whose envelope names no platform (#1620).
+// Nicks match by the network's casemapping: NOCASE alone misses `bridge{m}` for `Bridge[m]` under rfc1459.
 
-/** A row from the `user_relay_bots` table. */
 export interface UserRelayBot {
   user_id: number;
   network_id: number;
@@ -24,7 +17,6 @@ export interface UserRelayBot {
   created_at: string;
 }
 
-/** Projected mark returned to callers. */
 export interface RelayBotResult {
   nick: string;
   pattern: string;
@@ -59,8 +51,8 @@ const nicksStmt = db.prepare(`
   SELECT nick FROM user_relay_bots WHERE user_id = ? AND network_id = ?
 `);
 
-// The spelling this nick's mark is stored under, or the nick as given when it
-// has none: the exact row first, then the one the network folds it onto.
+// The spelling the mark is stored under: the exact row, else the one the network folds the nick onto,
+// else the nick as given.
 function storedNick(userId: number, networkId: number, nick: string): string {
   const rows = nicksStmt.all(userId, networkId) as Array<{ nick: string }>;
   if (rows.some((r) => r.nick === nick)) return nick;
@@ -69,10 +61,8 @@ function storedNick(userId: number, networkId: number, nick: string): string {
 }
 
 /**
- * Mark a nick as a relay bot (upsert), optionally with a custom template and a
- * fixed source. Either left undefined says nothing about it and keeps what is
- * stored: a caller setting one need not resend the other, and a client that
- * predates `source` can't wipe it. `''` resets the template, or clears the source.
+ * An undefined `pattern` or `source` keeps the stored value, so a client that predates `source` cannot
+ * wipe it; `''` resets the template or clears the source.
  */
 export function setRelayBot({
   userId,
@@ -98,7 +88,6 @@ export function setRelayBot({
   return (getStmt.get(userId, networkId, stored) as RelayBotResult | undefined) ?? null;
 }
 
-/** Clear a relay-bot mark. */
 export function removeRelayBot({
   userId,
   networkId,
@@ -124,7 +113,6 @@ export function getRelayBot({
   return (getStmt.get(userId, networkId, stored) as RelayBotResult | undefined) ?? null;
 }
 
-// Map<networkId, [{ nick, pattern, source }, ...]> for snapshot seeding.
 export function listForUserGrouped(userId: number): Map<number, RelayBotResult[]> {
   const out = new Map<number, RelayBotResult[]>();
   for (const row of listForUserStmt.all(userId) as Array<RelayBotResult & { networkId: number }>) {

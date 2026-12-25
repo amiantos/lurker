@@ -54,8 +54,7 @@ const buffers = useBuffersStore();
 function onClick(t: Toast) {
   if (!t.networkId || !t.target) return;
   if (t.messageId != null) {
-    // A specific message → scroll to it via the shared jump pipeline (#444). The
-    // active chat shell subscribes through useChatBootstrap and runs the jump.
+    // The active chat shell runs the jump (#444).
     emitJumpIntent({
       kind: 'jump',
       networkId: t.networkId,
@@ -63,10 +62,8 @@ function onClick(t: Toast) {
       messageId: t.messageId,
     });
   } else if (!buffers.isOpen(t.networkId, t.target)) {
-    // A message-less toast (join failure, unknown command, info) whose buffer has
-    // since closed: activating would recreate an empty shell, so show a notice
-    // instead — the pre-#444 behavior. The jump pipeline's guards don't fit here;
-    // they'd reject a :server: target or recreate a parted channel.
+    // Activating a closed buffer would recreate an empty shell. The jump pipeline
+    // doesn't fit: it rejects a :server: target and recreates a parted channel (#444).
     toasts.push({ kind: 'info', title: 'Buffer is closed', body: '', ttlMs: 4000 });
   } else {
     buffers.activate(t.networkId, t.target);
@@ -102,9 +99,6 @@ function onAction(t: Toast, index: number) {
   color: var(--fg);
   animation: toast-in 160ms ease-out;
 }
-/* Each kind drives a single CSS variable so the left bar and title pick up the
-   same color without duplicating selectors. Defaults to --accent (purple) for
-   any future kind that doesn't get its own rule. */
 .toast.kind-highlight {
   --toast-accent: var(--warn);
 }
@@ -115,8 +109,6 @@ function onAction(t: Toast, index: number) {
 .toast.kind-always_notify {
   --toast-accent: var(--good);
 }
-/* Being removed from a channel is the one alert here that reports something
-   going wrong for you, so it reads in the same color an error does. */
 .toast.kind-kicked {
   --toast-accent: var(--bad);
 }
@@ -197,8 +189,7 @@ function onAction(t: Toast, index: number) {
 .action.bad {
   background: var(--bad);
 }
-/* "Later": puts the question off rather than answering it, so it doesn't
-   compete with the answers. */
+/* "Later" defers the question, so it must not compete with the answers. */
 .action.muted {
   background: none;
   color: var(--fg-muted);

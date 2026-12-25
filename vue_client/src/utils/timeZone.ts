@@ -6,8 +6,7 @@
 
 import { normalizeTimeZone } from '../../../shared/metadataKeys.js';
 
-// A formatter per zone and clock style: building one is the costly part, and a
-// buffer asks for the same few zones on every row.
+// Cached per zone and clock style: building a formatter is costly.
 const formatters = new Map<string, Intl.DateTimeFormat | null>();
 
 // `hour12` null is the locale's own clock: the user's format names no hour.
@@ -33,14 +32,13 @@ function formatterFor(zone: string, hour12: boolean | null): Intl.DateTimeFormat
   return fmt;
 }
 
-/** Whether a timestamp format (utils/timestamp.ts) reads as a 12-hour clock. */
 export function is12Hour(format: string | null | undefined): boolean {
   return /h/.test(format ?? '');
 }
 
 /**
  * The weekday and time of `when` in `zone` ("Thu 18:34"), or null when either
- * is unusable. The weekday is always there: across zones it is often not ours.
+ * is unusable. The weekday is always included: across zones it often differs.
  */
 export function timeInZone(
   when: string | number | Date | null | undefined,
@@ -54,9 +52,8 @@ export function timeInZone(
 }
 
 /**
- * The time in a zone somebody is typing, or null until it is a zone the
- * server will take too. `timeInZone` alone is not the test: Intl also reads a
- * bare offset (`+01:00`), which the server refuses (shared normalizeTimeZone).
+ * Null until `typed` is a zone the server accepts: Intl also reads a bare
+ * offset (`+01:00`), which the server refuses (shared normalizeTimeZone).
  */
 export function timeInTypedZone(
   when: string | number | Date,

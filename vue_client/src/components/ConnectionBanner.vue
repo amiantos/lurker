@@ -4,19 +4,9 @@
 -->
 
 <!--
-  Says, in words, when the link to the lurker service is down: a small box that
-  drops in over the top of the messages. The apps' ConnectionBanner, with their
-  words and their grace (useConnectionBanner decides when), drawn as this
-  client draws its floating boxes.
-
-  It takes no room and no touches: the slot has no height and the messages
-  scroll under the box.
-
-  The box that says the connection can't open at all (#1681) is the app's, not
-  a screen's: App mounts one with `blocked-only`, over every route and modal,
-  since a fresh install meets this state inside the first-run flow and a
-  screen's status light can't say why. That box carries a link, so it takes
-  touches. A screen's own banner leaves that state to it.
+  Zero-height slot: the box floats over the messages and takes no touches.
+  The `blocked` state (#1681) is shown only by the `blocked-only` instance App
+  mounts over every route and modal; its box carries a link, so it takes touches.
 -->
 
 <template>
@@ -49,9 +39,8 @@ const WORDS: Record<ConnectionTrouble, string> = {
   offline: 'No internet connection',
   connecting: 'Connecting…',
   reconnecting: 'Reconnecting…',
-  // The browser hides the handshake's status from the page, so this can't tell
-  // a refused upgrade (the Host check) from one the proxy never forwarded. It
-  // names both.
+  // The browser hides the handshake status, so a refused upgrade (Host check)
+  // and one the proxy never forwarded are indistinguishable: the copy names both.
   blocked:
     "The live connection won't open. Check that your reverse proxy forwards WebSockets and the Host header.",
 };
@@ -72,7 +61,6 @@ const mine = computed(() => shown.value && (trouble.value === 'blocked') === !!p
   z-index: var(--z-raised);
   pointer-events: none;
 }
-/* The app's: over whatever is on screen, the first-run modal included. */
 .connection-banner.app {
   position: fixed;
   top: env(safe-area-inset-top, 0px);
@@ -80,10 +68,8 @@ const mine = computed(() => shown.value && (trouble.value === 'blocked') === !!p
   right: 0;
   z-index: var(--z-toast);
 }
-/* The card the message hover bar and the toasts are: background, border,
-   drop shadow, square corners. A flex item, not absolutely placed, so it can
-   be as wide as the screen less the padding and wrap past that: at a large
-   font size on a narrow phone the longest words don't fit on a line. */
+/* A flex item, not absolutely placed, so it can fill the padded width and
+   wrap: the longest text overflows a narrow phone at a large font size. */
 .box {
   display: flex;
   align-items: center;

@@ -4,10 +4,8 @@
 import db from './index.js';
 import type { NickMetadataValues } from '../../shared/nickMetadata.js';
 
-// Metadata a user set on somebody else (#1449), per (user, network, nick, key).
-// A NULL value is a statement too: "don't show me theirs". Keyed like a nick
-// note and for the same reason: the same nick on two networks may be two
-// people, and nick collates NOCASE so a case flip doesn't split the record.
+// Metadata a user set on somebody else (#1449). A NULL value hides the other
+// person's own value. The same nick on two networks may be two people.
 
 const upsertStmt = db.prepare(`
   INSERT INTO user_nick_metadata (user_id, network_id, nick, key, value, updated_at)
@@ -41,7 +39,6 @@ interface NickKey {
   nick: string;
 }
 
-/** Everything the user set on this nick; empty when nothing. */
 export function getNickMetadata({ userId, networkId, nick }: NickKey): NickMetadataValues {
   const out: NickMetadataValues = {};
   for (const row of listForNickStmt.all(userId, networkId, nick) as Array<{
@@ -53,7 +50,7 @@ export function getNickMetadata({ userId, networkId, nick }: NickKey): NickMetad
   return out;
 }
 
-/** One key: a value, or null to hide the other person's. Answers the nick's whole record. */
+/** A null value hides the other person's. */
 export function setNickMetadata(
   at: NickKey & { key: string; value: string | null },
 ): NickMetadataValues {
@@ -61,18 +58,17 @@ export function setNickMetadata(
   return getNickMetadata(at);
 }
 
-/** One key back to whatever the other person set. Answers the nick's whole record. */
+/** Reverts one key to whatever the other person set. */
 export function resetNickMetadata(at: NickKey & { key: string }): NickMetadataValues {
   deleteStmt.run(at);
   return getNickMetadata(at);
 }
 
-// Map<networkId, [{ nick, values }, ...]> for snapshot seeding.
 export function listNickMetadataGrouped(
   userId: number,
 ): Map<number, Array<{ nick: string; values: NickMetadataValues }>> {
   const out = new Map<number, Array<{ nick: string; values: NickMetadataValues }>>();
-  // Rows of one nick are adjacent; NOCASE on the column makes two spellings one group.
+  // ORDER BY keeps one nick's rows adjacent; the column's NOCASE groups two spellings.
   let last: { networkId: number; lower: string; values: NickMetadataValues } | null = null;
   for (const row of listForUserStmt.all(userId) as Array<{
     networkId: number;

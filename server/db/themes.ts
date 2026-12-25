@@ -1,9 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Query layer for user_themes — saved theme presets (snapshots of the `themed`
-// settings-registry keys). Validation and cross-device fan-out live in
-// services/themesService.ts; this file is SQL only, per-user scoped throughout.
+// user_themes: saved theme presets, snapshots of the `themed` settings-registry
+// keys. SQL only; validation is in services/themesService.ts.
 
 import type { SettingValue } from '../../shared/settingsRegistry.js';
 import db from './index.js';
@@ -29,10 +28,9 @@ function toTheme(row: RawRow): ThemeRow | null {
   try {
     values = JSON.parse(row.values_json);
   } catch {
-    return null; // malformed row — treat as absent, like db/settings.ts does
+    return null; // a malformed row reads as absent
   }
-  // JSON.parse succeeding isn't enough: `null`, an array, or a bare scalar all
-  // parse fine and none is a {key: value} map. Same treatment as unparseable.
+  // null, an array or a scalar parses but is not a {key: value} map.
   if (!values || typeof values !== 'object' || Array.isArray(values)) return null;
   return {
     id: row.id,

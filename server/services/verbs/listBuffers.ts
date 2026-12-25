@@ -6,7 +6,6 @@ import { listNetworksForUser } from '../../db/networks.js';
 import { listBuffersForNetwork } from '../../db/messages.js';
 import { isChannelTarget } from '../../../shared/channels.js';
 
-/** Authenticated caller context passed to every verb handler. */
 interface VerbContext {
   userId: number;
   scope: string;
@@ -34,8 +33,7 @@ registerVerb({
     additionalProperties: false,
   },
   handler(ctx: VerbContext, input: Record<string, unknown>) {
-    // Network ownership for the filtered case is enforced by the registry
-    // boundary; we just walk the caller's networks here.
+    // The registry enforces ownership of a filtered networkId.
     const networks = listNetworksForUser(ctx.userId);
     const filterId = input.networkId != null ? Number(input.networkId) : null;
     const out: Array<{ networkId: number; target: string; kind: string; lastMessageAt: unknown }> =

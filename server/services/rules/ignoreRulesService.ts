@@ -1,10 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Per-(user, network) ignore-rule cache + write path (issue #301). Mirrors
-// highlightRulesService: getCompiled() caches the compiled rule set used on the
-// insert hot path; every mutation invalidates so ircConnection's stamp/highlight
-// decisions never read a stale set.
+// Per-(user, network) compiled ignore-rule cache and write path (#301).
 
 import type { IgnoreRuleRow, IgnoreRuleInput } from '../../db/ignoredMasks.js';
 import {
@@ -24,22 +21,17 @@ const ALLOWED_KINDS = new Set(['substr', 'full', 'regex']);
 const MAX_PATTERN_LENGTH = 512;
 
 class IgnoreRulesService {
-  // Keyed by `${userId}:${networkId}`; getCompiled is only ever called with a
-  // real networkId — a live connection's insert path, or any network with an
-  // unread DM when its counts are served (#1192) — so we never key on a null
-  // network.
   private cache = new Map<string, Compiled>();
 
   private key(userId: number, networkId: number): string {
     return `${userId}:${networkId}`;
   }
 
-  /** A single network's own rules (excludes globals) — for the per-network UI bucket. */
+  /** The network's own rules, excluding globals. */
   list(userId: number, networkId: number): IgnoreRuleRow[] {
     return listRules({ userId, networkId });
   }
 
-  /** The user's global rules — for the global UI bucket. */
   listGlobal(userId: number): IgnoreRuleRow[] {
     return listGlobalRules(userId);
   }
@@ -66,18 +58,15 @@ class IgnoreRulesService {
     if (levels.length === 0) {
       return { ok: false, error: 'at least one valid level is required' };
     }
-    // expiresAt arrives from an untrusted WS payload. Reject anything Date.parse
-    // can't read (a NaN would make the rule never expire and never sweep), and
-    // canonicalize to ISO so the DB stores one consistent format.
+    // Untrusted input: a NaN expiry would never expire and never sweep. Stored as ISO.
     let expiresAt = input.expiresAt;
     if (expiresAt != null) {
       const t = Date.parse(expiresAt);
       if (Number.isNaN(t)) return { ok: false, error: 'invalid expiry timestamp' };
       expiresAt = new Date(t).toISOString();
     }
-    // A rule with no who/where/what AND only ALL would hide the whole network —
-    // allow it (irssi does), but a fully-empty rule (no mask, no channels, no
-    // pattern) with no real effect is still stored; the matcher makes it inert.
+    // A rule with no mask, channels or pattern is allowed, as in irssi: with ALL it
+    // hides the whole network.
     const { id, created } = addRule({ userId, networkId, rule: { ...input, levels, expiresAt } });
     this.invalidate(userId, networkId);
     return { ok: true, id, created };
@@ -91,13 +80,11 @@ class IgnoreRulesService {
 
   removeByMask(userId: number, networkId: number | null, mask: string): number {
     const n = removeRuleByMask({ userId, networkId, mask });
-    // A by-mask delete can touch both globals and the network's own rules, so
-    // drop every cache entry for the user rather than reason about which.
+    // A by-mask delete can touch both globals and the network's own rules.
     if (n) this.invalidate(userId, null);
     return n;
   }
 
-  // The compiled set for one network is globals ∪ that network's rules.
   getCompiled(userId: number, networkId: number): Compiled {
     const k = this.key(userId, networkId);
     const cached = this.cache.get(k);
@@ -107,8 +94,7 @@ class IgnoreRulesService {
     return compiled;
   }
 
-  // A global rule (networkId null) feeds every network's compiled set, so drop
-  // all of the user's entries; a network-scoped change drops only that one.
+  // A global rule (networkId null) feeds every network's compiled set.
   invalidate(userId: number, networkId: number | null): void {
     if (networkId == null) {
       const prefix = `${userId}:`;
@@ -118,8 +104,7 @@ class IgnoreRulesService {
     }
   }
 
-  // Delete every lapsed rule, invalidate the caches it touched, and return the
-  // affected (user, network) pairs so the caller can fan out updated lists.
+  // Returns the affected (user, network) pairs so the caller can fan out updated lists.
   sweepExpired(): { userId: number; networkId: number | null }[] {
     const affected = sweepExpiredRows();
     for (const { userId, networkId } of affected) this.invalidate(userId, networkId);

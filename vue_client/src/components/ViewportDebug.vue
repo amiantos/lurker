@@ -4,10 +4,9 @@
 -->
 
 <!--
-  A live readout of the viewport and the mobile shell's geometry, for QA of
-  soft-keyboard layout bugs. Off unless localStorage 'lurker.debug.viewport'
-  is '1' (see App.vue). It takes no pointer events and follows the visual
-  viewport, so it stays on screen when the browser scrolls the page under it.
+  Viewport and mobile shell geometry readout for soft-keyboard QA.
+  Shown only when localStorage 'lurker.debug.viewport' is '1'.
+  Its top follows the visual viewport, so it stays on screen when the browser scrolls the page under it.
 -->
 <template>
   <div class="viewport-debug" aria-hidden="true" :style="{ top: `${snap.vvTop}px` }">
@@ -56,8 +55,7 @@ function read() {
 }
 
 const snap = ref(read());
-// The furthest the page has been scrolled since load: a scroll that the
-// browser makes and then takes back would otherwise never show.
+// High-water mark: a scroll the browser makes and takes back would not show in a sample.
 const maxScroll = ref(0);
 
 const rows = computed(() => [
@@ -72,8 +70,7 @@ const rows = computed(() => [
   ['mode', snap.value.standalone ? 'standalone' : 'browser'],
 ]);
 
-// Sampled on the scroll itself, not the timer: the scroll guard
-// (useVisualViewport) takes a scroll back within a few milliseconds.
+// Runs on the scroll event: useVisualViewport's guard undoes a scroll within milliseconds.
 function trackScroll() {
   const vv = window.visualViewport;
   maxScroll.value = Math.max(
@@ -92,7 +89,7 @@ function update() {
 let timer: ReturnType<typeof setInterval> | null = null;
 onMounted(() => {
   timer = setInterval(update, 250);
-  // Capture, so this runs ahead of the guard's own listener.
+  // Capture runs this ahead of the guard's listener.
   window.addEventListener('scroll', trackScroll, { capture: true, passive: true });
   window.visualViewport?.addEventListener('scroll', trackScroll);
 });

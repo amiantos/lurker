@@ -1,13 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Parser for /category (#1531): make, rename, delete and order custom
-// categories, and file buffers in them. Pure, like the other command parsers;
-// MessageInput resolves names against the stores.
-//
-// Arguments are quote-aware (tokenizeArgs), so a name with a space is
-// `"Side Projects"`. Where the grammar leaves no doubt, the quotes may be left
-// off: `/category add Side Projects` names one category.
+// Parser for /category (#1531). Arguments are quote-aware; where the grammar
+// is unambiguous the quotes are optional (`/category add Side Projects`).
 
 import { tokenizeArgs } from './tokenize.js';
 
@@ -17,10 +12,8 @@ export type CategoryCommand =
   | { kind: 'rename'; name: string; to: string }
   | { kind: 'remove'; name: string }
   | { kind: 'order'; name: string; position: number }
-  // The words after `move`, unquoted and in order. The last names the
-  // category and an earlier one the buffer, but an unquoted two-word category
-  // looks the same as a buffer and a category, so the caller, which knows the
-  // categories, tells them apart (see splitMoveArgs).
+  // An unquoted two-word category is indistinguishable from a buffer plus a
+  // category, so the caller, which knows the categories, splits (splitMoveArgs).
   | { kind: 'move'; words: string[] }
   | { kind: 'unmove'; buffer: string | null }
   | { kind: 'error'; message: string };
@@ -50,7 +43,6 @@ export function parseCategoryCommand(argLine: string): CategoryCommand {
   }
 
   if (verb === 'rename') {
-    // Two names, so a space in either needs its quotes.
     if (rest.length !== 2 || !rest[0].trim() || !rest[1].trim()) {
       return err('usage: /category rename <name> <new name> (quote a name with spaces)');
     }
@@ -83,12 +75,7 @@ export function parseCategoryCommand(argLine: string): CategoryCommand {
   return err(`unknown subcommand "${sub}". ${USAGE}`);
 }
 
-/**
- * Which of `/category move`'s words name the buffer and which the category.
- * All of them together, when that is a category: the buffer is the one the
- * command was typed in. Otherwise the first is the buffer and the rest the
- * category. `isCategory` answers for a name, without case.
- */
+/** A null buffer means the one the command was typed in. `isCategory` is case-insensitive. */
 export function splitMoveArgs(
   words: readonly string[],
   isCategory: (name: string) => boolean,

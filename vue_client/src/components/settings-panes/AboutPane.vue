@@ -39,11 +39,10 @@
 import { ref, onMounted } from 'vue';
 import { api } from '../../api.js';
 
-// Build-time constant injected by vite.config.js (define).
+// Injected at build time by vite's define.
 const appVersion = APP_VERSION;
 
-// The IRC engine holding this instance's sockets, if it runs one. Its version
-// is the release that last changed the engine, so it can trail appVersion.
+// version is the release that last changed the engine, so it can trail appVersion.
 interface EngineInfo {
   connected: boolean;
   version: string | null;
@@ -53,7 +52,7 @@ onMounted(async () => {
   try {
     engine.value = (await api<{ engine: EngineInfo | null }>('/api/about')).engine;
   } catch {
-    /* no engine line; nothing else in the pane depends on it */
+    /* the engine line is optional */
   }
 });
 </script>

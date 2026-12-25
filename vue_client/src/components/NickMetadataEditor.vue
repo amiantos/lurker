@@ -4,18 +4,8 @@
 -->
 
 <!--
-  What the user keeps on somebody, inside the profile view: their note, and the
-  metadata they set on that person (#1449), as one list. Each row has its Edit;
-  a metadata row has Reset too (Remove, where the other person set nothing).
-  Under the list, an outlined button for each thing still to add: "Add note",
-  and "Add metadata" → a field → that field's own form.
-
-  On a network with IRCv3 metadata a value here stands in front of the other
-  person's; on one without, it is all there is. Nothing changes until the
-  server echoes the save (stores/nickMetadata.ts). The note is edited in
-  NickNoteModal, which also deletes it: a note can be long, so there is no
-  one-click Remove on its row. `metadata` is false on our own profile, which
-  keeps the note and has Edit Profile for the rest.
+  The note and the metadata overrides (#1449) the user keeps on a nick, in the
+  profile view. `metadata` is false on the user's own profile, which keeps only the note.
 -->
 
 <template>
@@ -50,7 +40,6 @@
               <template v-else-if="r.key === TZ">{{ r.value }}</template>
               <span v-else class="muted">Hidden</span>
             </span>
-            <!-- What Reset would bring back, where they set something else. -->
             <span v-if="r.theirName" class="muted theirs">
               Theirs: <RenderSegments :segments="formattingSegments(r.theirName)" />
             </span>
@@ -219,7 +208,7 @@ const noteUpdatedAt = computed(() => noteEntry.value?.updatedAt || '');
 function openNote(): void {
   nickNotes.openEditor(props.networkId, props.nick);
 }
-// What the other person set themselves: "theirs", for Reset and Hide.
+// What the other person set themselves.
 const wire = computed(() => networks.wireMetadataFor(props.networkId, props.nick));
 const palette = computed(() => settings.effective('look.nick.colors') as string[]);
 const hour12 = computed(() => userHour12() ?? null);
@@ -244,7 +233,6 @@ const rows = computed(() =>
     const color =
       key === COLOR && currentSlot.value !== null ? palette.value[currentSlot.value] : null;
     const w = wire.value;
-    // Theirs, shown only where it differs from what stands in front of it.
     const theirColor = key === COLOR ? nicks.adapted(w?.color) : null;
     return {
       key,
@@ -259,8 +247,7 @@ const rows = computed(() =>
   }),
 );
 
-// What "Add metadata" offers: the fields not set yet. An avatar can only be
-// hidden, so it is offered only when there is one to hide.
+// An avatar can only be hidden, so it is offered only when there is one to hide.
 const addable = computed(() =>
   (props.metadata ? NICK_METADATA_KEYS : [])
     .filter((key) => !Object.hasOwn(mine.value, key) && (key !== 'avatar' || theirs('avatar')))
@@ -273,10 +260,9 @@ const draft = ref('');
 const firstInput = ref<HTMLInputElement | null>(null);
 const fieldSelect = ref<HTMLSelectElement | null>(null);
 const zonesId = useId();
-// Read once per open form: a few hundred names.
+// Read only while the time zone form is open: a few hundred names.
 const zones = computed(() => (editing.value === TZ ? knownTimeZones() : []));
-// Without the zone already in the field: Chrome would keep offering it, alone,
-// under the field it was just picked into.
+// Minus the zone already in the field: Chrome would keep offering it, alone, under it.
 const zoneOptions = computed(() => zonesBut(zones.value, draft.value));
 
 const draftZoneTime = computed(() => timeInTypedZone(now.value, draft.value, hour12.value));
@@ -302,7 +288,7 @@ function onPick(e: Event): void {
 
 async function edit(key: NickMetadataKey): Promise<void> {
   editing.value = key;
-  // Start from what is set, else from theirs: editing a name usually means fixing it.
+  // Falls back to theirs: editing a name usually means fixing it.
   if (key === 'display-name') draft.value = mine.value[key] ?? wire.value?.displayName ?? '';
   else if (key === TZ) draft.value = mine.value[key] ?? wire.value?.tz ?? '';
   else draft.value = '';
@@ -351,7 +337,7 @@ function pickColor(slot: number): void {
 .mine dt {
   color: var(--fg-muted);
   font-weight: 400;
-  /* On the first line of a value that wraps (a note), where the bar sits. */
+  /* On the first line of a value that wraps, where the bar sits. */
   align-self: start;
   padding-top: var(--space-2);
 }
@@ -398,9 +384,7 @@ function pickColor(slot: number): void {
   width: 100%;
   box-sizing: border-box;
 }
-/* The time zone field's suggestion list is the browser's own (a datalist),
-   and Chrome draws a drop-down arrow inside the field for it. Typing already
-   opens the list, so the arrow goes. */
+/* Chrome draws a drop-down arrow in a datalist field; typing already opens the list. */
 input[list]::-webkit-calendar-picker-indicator {
   display: none !important;
 }

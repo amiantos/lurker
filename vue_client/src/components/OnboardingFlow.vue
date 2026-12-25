@@ -4,20 +4,8 @@
 -->
 
 <!--
-  First-run flow (#300). First how chat should look (LayoutPicker: the one
-  setting with no default that suits everyone, so a new account is asked), then
-  two steps, not three, to get connected: NetworkPicker (reused verbatim
-  from the add-network flow), then one screen that takes a nick and the channels
-  to land in. Identity and channels share a screen because they share a submit —
-  channels are passed to POST /api/networks as `default_channel`, which the
-  server splits and turns into autojoin rows. One create call, no partial state,
-  and the connect that follows lands the user directly in a populated channel.
-
-  Deliberately NOT reusing NetworkForm: that component is a modal shell in its
-  own right (it can't nest inside this one), and it carries an edit mode, a
-  delete button, a reconnect button and an advanced-options section that have no
-  business in a first run. The reuse that matters happens a layer down — both
-  submit through the same networks.create() action.
+  First-run flow (#300): pick a look, pick a network, then nick and channels in
+  one submit. NetworkForm is not reused: it is its own modal shell and cannot nest.
 -->
 
 <template>
@@ -63,13 +51,10 @@
 
     <form v-else class="modal-form" @submit.prevent="submit">
       <div class="setup">
-        <!-- Not when the picker chose for them: there is no different network. -->
         <button v-if="!solePick" type="button" class="back-link" @click="back">
           ← pick a different network
         </button>
 
-        <!-- Manual entry has no preset behind it, so the connection details the
-             picker would have supplied have to be asked for. -->
         <template v-if="!picked">
           <label>
             <span>Network name</span>
@@ -97,9 +82,6 @@
           <small>This is the name people on IRC will see. You can change it later.</small>
         </label>
 
-        <!-- Same condition (and same warning) as NetworkForm: a hosted cell
-             connects from a datacenter IP, which some networks refuse without
-             SASL. Self-hosted users don't hit this, so they aren't asked. -->
         <template v-if="saslRequired">
           <p v-if="picked?.isInstance" class="sasl-hint">
             <strong>{{ picked.name }}</strong> requires an account, so these are
@@ -127,9 +109,6 @@
           </div>
         </template>
 
-        <!-- One text field, as the add-network form has, filled in with the
-             channels we can vouch for. They were toggle pills above a second
-             field for "any others". -->
         <label>
           <span>Channels to join</span>
           <input
@@ -192,13 +171,11 @@ const onboarding = useOnboarding();
 const settings = useSettingsStore();
 const { isMobile } = useViewport();
 
-// The look is asked once per account: the flow is offered again after an Esc,
-// and to an old account with no networks, and neither is asked twice.
+// The look is asked once per account, though the flow itself can be offered again.
 const lookAnswered = (): boolean =>
   onboarding.lookAnswered.value || settings.effective(LOOK_ANSWERED_SETTING) === true;
 const step = ref<'look' | 'pick' | 'setup'>(lookAnswered() ? 'pick' : 'look');
-// Answered in another tab or on another device while this one still shows the
-// question: move on, and leave that answer as it is.
+// Answered in another tab or on another device: move on and keep that answer.
 watch(
   () => settings.effective(LOOK_ANSWERED_SETTING) === true,
   (answered) => {
@@ -206,17 +183,13 @@ watch(
   },
 );
 
-// An account that has said nothing about its look: neither key is stored. One
-// that has (an account from before this question, with the flow offered to it
-// because it has no networks) starts on what it has, and its avatars stay as
-// they are whatever it picks.
+// True when neither look key is stored. An account that has one starts on its
+// current look and keeps its avatars setting.
 const freshLook = (): boolean =>
   !Object.hasOwn(settings.values, LAYOUT_KEY) && !Object.hasOwn(settings.values, AVATARS_KEY);
 
-// The look step. Nothing is written until Continue: the cards are a choice
-// being made, and Esc out of the flow should leave the account as it was.
-// What the user clicked holds only while this screen still offers it — a
-// phone has no Traditional — and otherwise the screen's own starting look.
+// Nothing is written until Continue, so Esc leaves the account as it was.
+// A click holds only while the viewport still offers it: a phone has no Traditional.
 const clickedLook = ref<LayoutChoice | null>(null);
 const look = computed<LayoutChoice>({
   get: () => {
@@ -249,14 +222,13 @@ async function confirmLook(): Promise<void> {
       [LOOK_ANSWERED_SETTING]: true,
     });
   } catch {
-    // A look that did not save is not a reason to hold up getting connected:
-    // the account keeps the defaults and Settings has the same picker.
+    // A failed save does not block connecting; Settings has the same picker.
   }
   savingLook.value = false;
   onboarding.lookAnswered.value = true;
   step.value = 'pick';
 }
-// The picker picked the one network on offer; nothing to go back to.
+// The picker auto-picked the only network on offer.
 const solePick = ref(false);
 const picked = ref<NetworkPreset | null>(null);
 const loading = ref(false);
@@ -272,18 +244,12 @@ const form = reactive({
   sasl_password: '',
 });
 
-// The field starts with only the channels we can actually vouch for: #lurker
-// where there's an active one, plus the network's own documented channel
-// (#308). We never fill in a guess — a brand-new user has no way to tell a real
-// channel from one we invented, and joining it would silently create an empty
-// room. Where we know nothing, #chat is offered as a placeholder only.
+// Prefilled only with known channels (#308): joining a guessed one would
+// create an empty room. The fallback channel is a placeholder only.
 const channels = ref('');
 
-// The builtin catalogue's saslLikelyRequired flag is specifically about
-// datacenter IPs — some networks refuse unauthenticated connections from one —
-// so for a builtin it only applies on a hosted cell. An admin who ticks the flag
-// on their OWN instance preset is stating a fact about their network, and that
-// holds on every edition.
+// A builtin's saslLikelyRequired is about datacenter IPs, so it applies only
+// on a hosted cell. On an admin's instance preset it applies on every edition.
 const saslRequired = computed(() => {
   const net = picked.value;
   if (!net?.saslLikelyRequired) return false;
@@ -297,10 +263,8 @@ function onPick(net: NetworkPreset, auto = false): void {
   form.host = net.host;
   form.port = net.port;
   form.tls = net.tls;
-  // Everything we can vouch for starts filled in — the point of the flow is that
-  // the happy path is one click. Channel choices are per-network, so the field
-  // resets on a re-pick, hand-typed channels included: a "#vim" meant for Libera
-  // must not follow the user to Rizon and get silently joined there.
+  // Resets on a re-pick, hand-typed channels included: they belong to the
+  // previous network.
   channels.value = suggestedChannels(net).join(', ');
   step.value = 'setup';
 }
@@ -324,9 +288,7 @@ async function submit(): Promise<void> {
   loading.value = true;
   error.value = null;
   try {
-    // The server splits this on commas and whitespace, de-duplicates, and writes
-    // one autojoin row per channel; create() then connects, so the user lands in
-    // these channels rather than an empty server buffer.
+    // The server splits default_channel on commas and whitespace into autojoin rows.
     await networks.create({
       name: form.name,
       host: form.host,
@@ -344,14 +306,9 @@ async function submit(): Promise<void> {
   }
 }
 
-// "Skip setup" is the deliberate, permanent bail-out #300 asks for — it never
-// comes back, on any device. Distinct from the × / Esc, which only close it for
-// this session (see onboarding.dismiss): a power user choosing to hand-configure
-// has made a decision, while someone hitting Esc has not. From here the + button
-// in the sidebar is the ordinary path, and the empty state points at it.
-//
-// Skipped before the look was answered, a new account still gets what the
-// question would have defaulted to that the registry does not: avatars on.
+// Permanent on every device (#300), unlike × / Esc, which close it for this
+// session only. A new account that skips the look question still gets avatars on,
+// which the registry default does not give.
 function skip(): void {
   const also = !lookAnswered() && freshLook() ? skippedLayoutWrites() : {};
   onboarding.lookAnswered.value = true;
@@ -367,7 +324,7 @@ function skip(): void {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  /* Breakout so the scrollbar rides the card border, matching NetworkForm. */
+  /* Breakout so the scrollbar rides the card border. */
   margin: 0 calc(-1 * var(--card-pad-x));
   padding: 0 var(--card-pad-x) var(--space-7);
 }
@@ -412,8 +369,6 @@ label small {
   width: auto;
   transform: scale(1.1);
 }
-/* Sits beside the modal's × in the header actions. Reads as the deliberate
-   "I don't want this" next to the ×'s "not now". */
 .skip {
   color: var(--fg-muted);
   cursor: pointer;

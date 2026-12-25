@@ -3,14 +3,6 @@
   SPDX-License-Identifier: MPL-2.0
 -->
 
-<!--
-  Persistent top-of-app banner shown while the account is paused (read-only).
-  Mounted by App.vue inside the .app-shell wrapper, which reflows the route view
-  beneath it. The copy is mode-aware: a self-hosted (standalone) user is told to
-  contact their admin, while a hosted (node) tenant gets a link to the billing
-  page to reactivate.
--->
-
 <template>
   <div class="paused-banner" role="status">
     <span class="paused-banner__text"><strong>Account paused.</strong> {{ detail }}</span>
@@ -24,10 +16,7 @@ import { useConfigStore } from '../stores/config.js';
 
 const config = useConfigStore();
 
-// Reactivation is a billing action (a paused account is past-due/canceled), so
-// this points at the control-plane billing page. Relative to the current origin
-// — the same host serves the cell and proxies /billing to the control plane —
-// so it's correct for any cell hostname.
+// Relative: the cell's host proxies /billing to the control plane.
 const BILLING_URL = '/billing';
 
 const detail = computed(() =>

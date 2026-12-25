@@ -4,17 +4,9 @@
 -->
 
 <!--
-  The message layout, picked by looking at it: one card per look this screen
-  can draw (lib/layoutChoice.ts), each a few lines of chat laid out that way in
-  the live theme, nick colours and avatar set. Three on a desktop (Traditional,
-  Modern, Modern + avatars), the two modern ones on a phone.
-
-  Controlled: the parent holds the choice and decides what picking writes. The
-  Appearance pane writes on every pick; the first run writes on Continue.
-
-  The cards are drawn here rather than by MessageList: a sample needs none of
-  its machinery (history, scroll, menus), only its shapes, and a preview that
-  pulled in the list would preview the user's current layout three times.
+  One sample card per message layout this screen can draw, in the live theme.
+  The samples are drawn here, not by MessageList, which would render the user's
+  current layout in every card.
 -->
 
 <template>
@@ -88,10 +80,8 @@ function labelFor(choice: LayoutChoice): string {
   return choice === 'modern-avatars' ? 'With avatars' : 'Without avatars';
 }
 
-// The same exchange in each card: two authors, one of them twice in a row,
-// which is where the layouts differ most. Lines long enough to read as chat,
-// short enough to fit a third of the picker beside the avatar gutter. Local
-// times, so the cards read 12:01 wherever the reader is.
+// One author speaks twice in a row, which is where the layouts differ most.
+// Local times, so the cards read 12:01 in every timezone.
 const RUNS = [
   {
     nick: 'amiantos',
@@ -100,13 +90,9 @@ const RUNS = [
   },
   { nick: 'relyimah', at: new Date(2026, 0, 1, 12, 2, 43), texts: ['nice, ship it'] },
 ];
-// A line later in a run was sent a little after the one before: the grid
-// hides a time that repeats the row above's (look.message.collapse_timestamps,
-// on by default), and two rows stamped alike would show a time the list would not.
-//
-// The grid spends one row on a line where a modern run spends a head and a
-// line, so the same exchange is over in three rows. It carries on for two
-// more, enough to show the columns holding from row to row.
+// The grid uses one row per line, so it gets two more runs to fill the card.
+// Lines in a run are stamped 24s apart: the grid hides a time that repeats the
+// row above's (look.message.collapse_timestamps).
 const GRID_RUNS = [
   ...RUNS,
   { nick: 'amiantos', at: new Date(2026, 0, 1, 12, 3, 18), texts: ['tagging it now'] },
@@ -120,24 +106,16 @@ const ROWS = GRID_RUNS.flatMap((run) =>
   })),
 );
 
-// Each layout's own timestamp setting, as MessageList reads them: the grid's
-// (to the second out of the box) and the modern head's (to the minute). An
-// empty format hides the time, here as there.
+// An empty format hides the time.
 function time(at: Date, key: string): string {
   return formatTimestamp(at.toISOString(), String(settings.effective(key) ?? ''));
 }
 </script>
 
 <style scoped>
-/* A desktop's three cards sit side by side in equal columns, their samples
-   drawn as miniatures (below) so the grid's time and nick columns leave room
-   for some text. A phone has the two modern cards, at full size: side by side
-   where two fit, stacked where they do not. The track's floor is just under
-   half the row, so those two always fill the picker's width.
-
-   Three across needs the width for three names: the picker is a container,
-   and narrower than that (a large font in a small window) the three stack,
-   each at full size. */
+/* The track's floor is just under half the row, so a phone's two cards fill
+   the width side by side or stack. Three cards go across only when the
+   container is wide enough for three names. */
 .layout-picker {
   container-type: inline-size;
 }
@@ -188,19 +166,14 @@ function time(at: Date, key: string): string {
   font-weight: 600;
 }
 
-/* The sample: chat, not chrome, so it takes the chat's foreground and never
-   the card's muted or accent text.
-
-   ⚠ Each look below restates MessageList's own rules for it (the paddings,
-   the separator, the indent, the gutter), in the same tokens, so a card reads
-   as the list will. A change to how a layout is drawn there belongs here too. */
+/* Each look below restates MessageList's rules for it in the same tokens; a
+   change to how a layout is drawn there belongs here too. */
 .sample {
   position: relative;
   display: flex;
   flex-direction: column;
   justify-content: center;
-  /* A floor: a loose modern line height makes those two taller, and the
-     shorter sample grows with them so the names stay on one line. */
+  /* The shorter sample grows with the taller ones so the names stay aligned. */
   flex: 1;
   min-height: 9.5em;
   overflow: hidden;
@@ -216,15 +189,9 @@ function time(at: Date, key: string): string {
   text-overflow: ellipsis;
 }
 
-/* Three across, a card is a picture of its layout more than text to read:
-   drawn small, and a line that runs past the card's edge fades out, where an
-   ellipsis on every row of the grid read as broken. Only the sample shrinks;
-   the card's name stays the UI's size. A drawing's scale, as an avatar's
-   size is, and not a second text size for the UI.
-
-   The hairlines are divided by the scale so they stay a pixel, and the grid
-   drops the reader's minimum nick column: a third of the picker has no room
-   to spend on it. */
+/* Three across, the samples are drawn as miniatures and overflowing lines
+   fade out instead of ending in an ellipsis. Hairlines are divided by --mini
+   so they stay a pixel; the minimum nick column is dropped for lack of room. */
 @container (min-width: 60ch) {
   .three .sample {
     --mini: 0.72;
@@ -238,11 +205,8 @@ function time(at: Date, key: string): string {
   }
 }
 
-/* Traditional: time | nick | text. The nick column fits the widest nick, as
-   the list's does, and keeps the reader's minimum for it (--nick-col-min);
-   a maximum is not drawn here, the sample nicks being short. Nicks are set
-   against the column's right edge. The gaps are each cell's padding, with a
-   separator down the text column's left edge, continuous from row to row. */
+/* The gaps are each cell's padding. A separator runs down the text column's
+   left edge, continuous from row to row. */
 .sample.traditional {
   display: grid;
   grid-template-columns: max-content minmax(var(--nick-col-min, 0px), max-content) minmax(0, 1fr);
@@ -274,9 +238,7 @@ function time(at: Date, key: string): string {
   background: var(--border);
 }
 
-/* Modern: a head line (nick, then time) over the text, at the density the
-   user set (#1186): the line height, the gap before each run, and the text's
-   indent under the nick. No separator. */
+/* Modern, at the density the user set (#1186). */
 .sample.modern,
 .sample.modern-avatars {
   line-height: var(--modern-line-height);
@@ -302,10 +264,8 @@ function time(at: Date, key: string): string {
   padding-left: var(--modern-indent);
 }
 
-/* With avatars: a gutter holding the tile on a run's first row, a hairline
-   down its right edge through the gaps between runs, and the text flush
-   beside it. The gutter is the indent, and weight tells the nick from the
-   text. */
+/* With avatars the gutter replaces the indent, and its hairline is drawn on
+   the sample so it runs through the gaps between runs. */
 .sample.modern-avatars {
   --avatar-size: min(2.7em, 2lh);
   --avatar-gutter: calc(var(--avatar-size) + var(--space-4));

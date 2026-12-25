@@ -2,9 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // Blowfish's initial subkeys: the first 1042 32-bit words of the hexadecimal
-// fraction of pi. The first 18 are the P-array, the rest the four S-boxes in
-// order. Generated (Machin's formula over BigInt), not typed; blowfish.test.ts
-// checks the cipher they make against Schneier's published vectors.
+// fraction of pi. The first 18 are the P-array, the rest the four S-boxes.
 
 // prettier-ignore
 export const PI_WORDS: readonly number[] = [

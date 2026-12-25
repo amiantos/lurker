@@ -2,18 +2,7 @@
   Copyright (c) 2026 Brad Root
   SPDX-License-Identifier: MPL-2.0
 
-  Master list for the Settings shell. Two modes:
-
-  - Browse (search empty): vertical list of categories. The active one is
-    highlighted. Clicking navigates to /settings/:category.
-  - Search (search non-empty): flat list of matching settings drawn from the
-    registry, with a category-name breadcrumb. Match is case-insensitive
-    substring on `label` (weight 3), `description` (weight 2), `key` (weight 1).
-    Clicking navigates to the matching category and scrolls the row into view.
-
-  Matching is intentionally simple — no fuzzy, no stemming. Power users typing
-  `smart_filter` still land it via the key field; new users typing "highlight
-  color" find it via the label/description.
+  Lists the settings categories, or the settings matching the search box.
 -->
 
 <template>
@@ -31,7 +20,6 @@
       />
     </div>
 
-    <!-- Browse mode: category list (desktop) or compact picker (mobile). -->
     <template v-if="!searchActive">
       <select
         class="mobile-picker"
@@ -80,7 +68,6 @@
       </template>
     </template>
 
-    <!-- Search mode: flat list of matching settings with breadcrumb. -->
     <template v-else>
       <button
         v-for="r in searchResults"
@@ -130,15 +117,8 @@ const searchEl = ref<HTMLInputElement | null>(null);
 
 const searchActive = computed(() => searchInput.value.trim().length > 0);
 
-// The searchable index: every registry entry, tagged with its resolved category label for
-// breadcrumb display. Bespoke-only state (highlight rule lists, ignore masks, push
-// subscriptions) is intentionally NOT searchable — that's list data, not settings.
-//
-// ⚠ A computed, not a module-scope const, because it has to apply the same `optionVisible`
-// rule the panes and `/set` do — and the feature flags it depends on arrive from /api/config
-// AFTER this module is evaluated. Built once at import time it both ignored the rule and
-// couldn't have honoured it: settings for a feature the instance doesn't have stayed
-// searchable, and picking one navigated to a pane where the row does not exist.
+// A computed, not a module-scope const: `optionVisible` depends on feature flags that
+// arrive from /api/config after this module is evaluated.
 const searchIndex = computed(() =>
   REGISTRY.filter(
     (opt) =>
@@ -188,27 +168,19 @@ interface SearchResult {
 }
 
 function onSelectResult(r: SearchResult) {
-  // Navigate to the result's category and use the URL hash to point at the
-  // specific row. The Settings shell watches the hash and scrolls the matching
-  // [data-setting-key] element into view after the pane mounts.
+  // The Settings shell watches the hash and scrolls the matching [data-setting-key] row into view.
   router.push({
     name: 'settings',
     params: { category: r.categoryId },
     hash: `#${r.key}`,
   });
-  // Clearing the search collapses the sidebar back to browse mode so the user
-  // sees the destination category highlighted; the row scroll happens via the
-  // hash watcher in the parent. Doing this after nextTick avoids a render
-  // hiccup where results disappear before the route commits.
+  // After nextTick, so the results do not disappear before the route commits.
   nextTick(() => {
     searchInput.value = '';
   });
 }
 
-// Mobile/cramped sidebar: surface focus management so the user can clear and
-// retype quickly. Autofocus on desktop only — focusing a search input on
-// mobile pops the soft keyboard and steals layout space the user did not ask
-// for.
+// Desktop only: focusing the input on mobile opens the soft keyboard.
 watch(searchEl, (el) => {
   if (!el) return;
   if (window.matchMedia('(min-width: 720px)').matches) {
@@ -260,15 +232,12 @@ watch(searchEl, (el) => {
   border-left-color: var(--accent);
 }
 
-/* The wrapper is a single-row grid; we animate the row track between 1fr
-   (open) and 0fr (collapsed). A 1fr track resolves to the content's real
-   height at any font size, so there's no fixed ceiling to outgrow — the menu
-   grows to fit and pushes the items below it down instead of clipping. */
+/* Animates the grid row between 0fr and 1fr, which resolves to the content's
+   real height at any font size. */
 .sidebar-subnav-wrap {
   display: grid;
   grid-template-rows: 1fr;
-  /* Don't let the sidebar's column flex squeeze the menu; the sidebar scrolls
-     instead (overflow-y:auto) when there genuinely isn't room. */
+  /* The sidebar scrolls instead of its column flex squeezing the menu. */
   flex: 0 0 auto;
 }
 .sidebar-subnav-enter-active,
@@ -285,11 +254,9 @@ watch(searchEl, (el) => {
 .sidebar-subnav {
   display: flex;
   flex-direction: column;
-  /* Bottom spacing lives inside the clipped box (padding, not margin) so it
-     collapses with the menu and doesn't leak out of the 0fr grid track. */
+  /* Padding, not margin, so the spacing collapses with the 0fr grid track. */
   padding-bottom: var(--space-2);
-  /* min-height:0 lets the grid track shrink below the links' intrinsic size;
-     overflow:hidden clips them cleanly mid-slide. */
+  /* min-height: 0 lets the grid track shrink below the links' intrinsic size. */
   min-height: 0;
   overflow: hidden;
 }
@@ -368,8 +335,6 @@ watch(searchEl, (el) => {
   padding: var(--space-4) var(--space-7);
 }
 
-/* The compact picker is mobile-only — the full vertical list of RouterLinks
-   gives a better at-a-glance overview when there's horizontal room. */
 .mobile-picker {
   display: none;
 }
@@ -386,15 +351,13 @@ watch(searchEl, (el) => {
     width: calc(100% - 24px);
     margin: 0 var(--space-6) var(--space-4);
     font: inherit;
-    /* Strip the native dropdown chrome so the select sizes identically to the
-       search input above (UA select styling otherwise trims its vertical
-       size below an <input>'s, even with the same padding/border). */
+    /* Strips the UA select styling, which otherwise makes it shorter than the
+       search input even with the same padding and border. */
     appearance: none;
     -webkit-appearance: none;
     padding: var(--space-2) var(--space-9) var(--space-2) var(--space-3);
     line-height: 1.4;
-    /* Inline SVG chevron replaces the now-stripped native arrow so the user
-       still has a visual "I can tap this" cue. Color follows --fg-muted. */
+    /* Replaces the native arrow that appearance: none removes. */
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6' fill='none'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%23939293' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
     background-repeat: no-repeat;
     background-position: right 8px center;

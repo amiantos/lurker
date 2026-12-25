@@ -1,30 +1,18 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The WAV part of services/media/mediaScrub.ts (#553).
-//
-// A WAV is a RIFF file: a 12-byte header, then chunks of a four-character id, a
-// 32-bit length and a payload padded to an even length. The format and the samples
-// are two of them; the rest is where a recorder writes about itself — `LIST`/`INFO`
-// (artist, software, creation date), `bext` (a broadcast recorder's originator,
-// date, time and device serial), `iXML` (a field recorder's project and take notes,
-// sometimes a location), `id3 `, and XMP in `_PMX`.
-//
-// `JUNK` is RIFF's padding chunk, so a chunk is neutralized by retyping it to JUNK
-// and zeroing it, which leaves the RIFF length and every other chunk where they
-// were.
+// The WAV part of mediaScrub.ts (#553). A chunk is neutralized by retyping it to
+// JUNK, RIFF's padding chunk, and zeroing it, so no length or offset changes.
 
 import { MediaScrubError, type ScrubFile } from './mediaScrubIo.js';
 
-// ⚠ An allowlist: what a decoder needs, plus padding. A chunk nobody has heard of
-// is more likely to be a recorder's notes than something playback depends on, and
-// the failure modes are not symmetric — blanking a sampler's loop points costs a
-// loop, keeping a chunk we did not recognize can cost someone their address.
+// An allowlist of what a decoder needs: an unknown chunk is more likely a
+// recorder's notes (`bext`, `iXML`, `LIST`) than something playback depends on,
+// and keeping one can leak a location where blanking one costs at most a loop point.
 const KEPT = new Set(['fmt ', 'fact', 'data']);
 
-// Padding keeps its name and loses its contents. A chunk called JUNK promises
-// nothing about what is in it: an editor that shrank a tag in place can leave the
-// old bytes there.
+// Padding is zeroed too: an editor that shrank a tag in place can leave the old
+// bytes in it.
 const PADDING = new Set(['JUNK', 'junk', 'PAD ', 'FLLR']);
 
 const JUNK = Buffer.from('JUNK');
@@ -47,18 +35,14 @@ export async function scrubWav(file: ScrubFile): Promise<void> {
     const end = pos + 8 + length;
 
     if (end > file.size) {
-      // A recorder that could not seek back writes a `data` length of 0xFFFFFFFF
-      // and stops when the audio does; a recording that was cut off looks the
-      // same. Either way the samples run to the end of the file and there is
-      // nothing after them to clean.
+      // A recorder that could not seek back writes a `data` length of 0xFFFFFFFF,
+      // and a truncated recording looks the same: the samples run to end of file.
       if (id === 'data') return;
       throw new MediaScrubError(`malformed chunk "${id}" at offset ${pos}`);
     }
 
-    // ⚠ The other thing such a recorder writes is a length of 0, and that one is
-    // refused. Nothing tells it apart from a `data` chunk that really is empty, and
-    // walking on would read the samples as chunk headers and blank whichever of
-    // them happened to look like one.
+    // A non-seeking recorder may also write a length of 0, indistinguishable from an
+    // empty `data` chunk. Walking on would read samples as chunk headers and blank them.
     if (id === 'data' && length === 0 && end < file.size) {
       throw new MediaScrubError('a WAV whose data chunk does not say how long it is');
     }

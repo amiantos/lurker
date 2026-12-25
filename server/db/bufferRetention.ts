@@ -1,12 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Per-buffer override of data.retention.lines (lurker-dev/RETENTION_PLAN.md).
-// Sparse rows in the channelNotify idiom: absence = inherit the global
-// setting, max_lines 0 = an explicit "unlimited here". The override may sit
-// ABOVE the user's global — that asymmetry is the point ("keep everything in
-// #friends, a day in the firehose") — and both directions clamp to the
-// operator ceiling inside effectiveRetentionLines, never here.
+// Per-buffer override of data.retention.lines. No row = inherit the global
+// setting; max_lines 0 = unlimited. The override may exceed the user's global;
+// the operator ceiling is applied in effectiveRetentionLines, not here.
 
 import db from './index.js';
 import { resolveBuffer } from './bufferResolve.js';
@@ -26,13 +23,12 @@ const deleteStmt = db.prepare(`
   DELETE FROM buffer_retention WHERE user_id = ? AND buffer_id = ?
 `);
 
-/** The stored override for one buffer, or null when the buffer inherits. */
+/** Null when the buffer inherits the global setting. */
 export function getBufferRetentionOverride(userId: number, bufferId: number): number | null {
   const row = getByBufferStmt.get(userId, bufferId) as { maxLines: number } | undefined;
   return row ? row.maxLines : null;
 }
 
-/** Name-addressed read for the WS/REST surface. */
 export function getBufferRetentionByTarget(
   userId: number,
   networkId: number,
@@ -43,7 +39,6 @@ export function getBufferRetentionByTarget(
   return { bufferId: buffer.id, maxLines: getBufferRetentionOverride(userId, buffer.id) };
 }
 
-/** Set (or, with null, clear) the override by buffer id. */
 export function setBufferRetentionById(
   userId: number,
   bufferId: number,
@@ -56,8 +51,7 @@ export function setBufferRetentionById(
   }
 }
 
-/** Name-addressed setter. Returns the buffer id, or null when the target
- *  doesn't resolve to a buffer this user owns. */
+/** Returns the buffer id, or null when the target is not a buffer this user owns. */
 export function setBufferRetention(
   userId: number,
   networkId: number,
@@ -70,10 +64,7 @@ export function setBufferRetention(
   return buffer.id;
 }
 
-// The recent-pace hint for the per-buffer UI: newest stored time vs the time
-// at OFFSET min(count,1000)-1, both read off idx_messages_buf_unread. Answers
-// "≈ how long does a given cap last HERE"; null for a buffer with fewer than
-// two rows (no rate to state).
+// Lines per day over the newest 1000 rows; null with fewer than two rows.
 const newestTimeStmt = db.prepare(`
   SELECT time FROM messages WHERE buffer_id = ? ORDER BY id DESC LIMIT 1
 `);

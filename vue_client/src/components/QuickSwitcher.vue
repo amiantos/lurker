@@ -67,9 +67,6 @@ interface Row {
   label: string;
   unread: number;
   style: { color: string } | null;
-  // Smart-sort inputs (#393): identity/recency key, pin state, and the
-  // alphabetical tie-break key. Carried on the row so the template's :key and
-  // the sort share one source.
   key: string;
   pinned: boolean;
   sortKey: string;
@@ -111,17 +108,15 @@ function dmStyle(networkId: string | number, target: string): { color: string } 
 }
 
 const allRows = computed<Row[]>(() => {
-  // Match the sidebar surface: favorites in their FRIENDS/FAVORITES section
-  // positions, excluded from their real network so nothing is listed twice.
+  // Favorites sit in their sidebar section, not under their network, so
+  // nothing is listed twice.
   const order = flattenBufferOrder({
     networks: networks.networks,
     buffers,
     pins,
     favorites: sidebarSectionOrder(),
   });
-  // Virtual buffers (the system buffer) have no network, so they aren't in the
-  // sidebar order: their rows are built from the registry, named for the app
-  // where a network's name would be. Where they land is the sort's business.
+  // Virtual buffers have no network, so they are not in the sidebar order.
   const virtualRows = Object.values(VIRTUAL_BUFFERS).map((v): Row => ({
     networkId: null,
     target: v.key,
@@ -154,17 +149,9 @@ const allRows = computed<Row[]>(() => {
 
 const rows = computed<Row[]>(() => {
   const q = normalizedQuery.value;
-  // No query: this is the alt-tab view, so drop the buffer you're already in —
-  // switching to where you already are is a no-op, and dropping it puts your
-  // *previous* buffer at row 0 (and pre-selected), making Cmd+K→Enter a clean
-  // back toggle. With a query it's a search: keep everything matchable, since
-  // you may well be looking for the current buffer by name.
-  // A query matches on the channel/DM name or the network name, word by word
-  // (#1465) — see matchSwitcherRows for why name matches lead.
-  // Tiered smart sort applied AFTER filtering (#393), to each group on its own:
-  // recent → pinned → unread → alphabetical, so recency/favourites survive a
-  // search instead of collapsing to plain alphabetical. Reads recent.keys so
-  // this recomputes as the MRU moves.
+  // With no query the active buffer is dropped, so the previous buffer is row 0
+  // and Cmd+K then Enter toggles back. A query keeps it matchable by name.
+  // Each match group is sorted on its own, after filtering (#393, #1465).
   const ranks = recent.keys;
   const sort = (list: Row[]) =>
     smartSortRows(list, {
@@ -175,19 +162,15 @@ const rows = computed<Row[]>(() => {
     });
   if (!q) return sort(allRows.value.filter((r) => r.key !== networks.activeKey));
   const { byName, byNetwork } = matchSwitcherRows(allRows.value, q);
-  // The buffer you're in stays findable by its own name, but a network word
-  // isn't a search for it: as the most recent buffer it would lead the network
-  // group, and typing your current network then Enter would go nowhere.
+  // The active buffer is dropped from network matches: as the most recent it
+  // would lead the group, and the current network then Enter would go nowhere.
   const others = byNetwork.filter((r) => r.key !== networks.activeKey);
   return [...sort(byName), ...sort(others)];
 });
 
-// A new query starts over at the top row. Anything else that rebuilds the list
-// (an unread count moving, a buffer opening or closing) is not the user asking
-// for a different selection: a highlight they moved stays on the row it was on,
-// and one they never touched stays the top row, so Cmd+K→Enter keeps meaning
-// "first result". Compared as the list sees the query, so a trailing space or a
-// change of case is not a new query.
+// Only a new query resets the selection. Any other rebuild of the list keeps a
+// moved highlight on its row and an untouched one on the top row. The query is
+// compared normalized, so a trailing space or a change of case is not a new one.
 const userMoved = ref(false);
 const normalizedQuery = computed(() => query.value.trim().toLowerCase());
 watch([normalizedQuery, rows], ([q, next], [prevQ, prev]) => {
@@ -201,8 +184,8 @@ watch([normalizedQuery, rows], ([q, next], [prevQ, prev]) => {
     selected.value = 0;
     return;
   }
-  // No scroll here: the user may have wheeled away from the highlight to
-  // browse, and a message arriving elsewhere must not yank the list back.
+  // No scroll: the user may have wheeled away from the highlight, and a
+  // message arriving elsewhere must not pull the list back.
   const key = prev[selected.value]?.key;
   const at = key === undefined ? -1 : next.findIndex((r) => r.key === key);
   selected.value = at !== -1 ? at : Math.max(0, Math.min(selected.value, next.length - 1));
@@ -213,34 +196,25 @@ function pick(row: Row) {
   emit('close');
 }
 
-// Hover-to-select, but only on a *real* pointer move. `mouseenter`/hover also
-// fires when the list paints under a stationary cursor (on open) or scrolls
-// under it (arrow-key nav scrollIntoView), which would otherwise clobber the
-// keyboard selection — the classic sticky-hover trap. Gating on an actual
-// change in pointer coordinates ignores both: those synthetic events carry the
-// same clientX/clientY, since the mouse didn't move.
+// Mouse events also fire when the list paints or scrolls under a stationary
+// cursor, which would clobber the keyboard selection. Those carry unchanged
+// clientX/clientY, so only a change in coordinates selects.
 const lastPointer = ref<{ x: number; y: number } | null>(null);
 function onPointerMove(e: MouseEvent, i: number) {
-  // Coordinate gate first (and update lastPointer regardless of the row) so a
-  // later synthetic event at the cursor's true position is still recognised as
-  // "no movement" — even when the pointer just slid within the current row.
+  // lastPointer updates whatever the row, so a later synthetic event at the
+  // cursor's position still reads as no movement.
   const last = lastPointer.value;
   if (last && last.x === e.clientX && last.y === e.clientY) return;
   lastPointer.value = { x: e.clientX, y: e.clientY };
-  // The first event has nothing to compare against, so it can't be told from a
-  // synthetic one under a parked cursor: it only records where the pointer is.
+  // The first event cannot be told from a synthetic one under a parked cursor.
   if (!last) return;
-  // Only a change of hovered row is worth acting on; skip moves within the
-  // already-selected row.
   if (selected.value === i) return;
   selected.value = i;
   userMoved.value = true;
 }
 
 function onKeydown(e: KeyboardEvent) {
-  // While a composition is live every key belongs to the IME: arrows and Enter
-  // drive its candidate window, Escape cancels its preedit. One gate for the
-  // whole handler, as in the composer (MessageInput's onKeydown).
+  // During a composition arrows, Enter and Escape belong to the IME.
   if (isImeKey(e)) return;
   if (e.key === 'ArrowDown') {
     e.preventDefault();
@@ -274,10 +248,6 @@ function scrollSelectedIntoView() {
 }
 
 onMounted(() => {
-  // Row 0 is the right default: the default (no-query) view excludes the active
-  // buffer, so the most-recent remaining entry — your previous buffer — sits at
-  // the top, making Cmd+K→Enter a back toggle. selected starts at 0 and the
-  // query watcher returns it there on each new query; just take focus here.
   setTimeout(() => inputEl.value?.focus(), 0);
 });
 </script>
@@ -294,10 +264,8 @@ onMounted(() => {
   z-index: var(--z-modal);
 }
 .card {
-  /* "A big context menu" — same floating-surface chrome as ContextMenu and the
-     dialog cards (subtle --border, hair of radius, shared shadow), over the
-     --scrim backdrop above (no WordBackdrop: a fast switcher should keep the
-     app visible behind it). */
+  /* Same floating-surface chrome as ContextMenu. No WordBackdrop: the app
+     stays visible behind. */
   background: var(--popup-bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);

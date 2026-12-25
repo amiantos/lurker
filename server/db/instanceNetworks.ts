@@ -1,10 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Admin-defined network presets (#298) — the networks this instance recommends.
-// A preset is a *template*, not a connection: users instantiate one into their
-// own `networks` row. See the instance_network schema comment in db/index.ts for
-// why this isn't a scope column on `networks`.
+// Admin-defined network presets (#298). A preset is a template, not a
+// connection: users instantiate one into their own `networks` row.
 
 import db from './index.js';
 
@@ -25,9 +23,8 @@ export interface InstanceNetworkRow {
   updated_at: string;
 }
 
-// The wire shape. Deliberately camelCase and deliberately close to the client's
-// BuiltinNetwork, so the picker can merge instance presets and bundled builtins
-// into one list without a translation layer on either side.
+// Wire shape. Kept close to the client's BuiltinNetwork so the picker can merge
+// presets and builtins into one list.
 export interface InstanceNetwork {
   id: number;
   name: string;
@@ -36,14 +33,12 @@ export interface InstanceNetwork {
   tls: boolean;
   saslLikelyRequired: boolean;
   channels: string[];
-  /** Browse tags, as a builtin's card shows them. */
   tags: string[];
-  /** How many people are on the network, as the admin gave it. */
+  /** People on the network, as the admin gave it. */
   users: number | null;
-  /** How many channels. `channelCount` because `channels` is the recommended list. */
+  /** Total channels on the network; `channels` is only the recommended list. */
   channelCount: number | null;
-  /** Always true. A network that is listed is offered; the field outlives the
-   *  switch it reported so nothing reading the wire shape has to change. */
+  /** Always true; kept so the wire shape stays stable. */
   enabled: boolean;
   position: number;
 }
@@ -61,9 +56,7 @@ export interface InstanceNetworkInput {
   channelCount?: number | null;
 }
 
-// channels_json and tags_json are written by us and only ever hold a JSON
-// string[], but a hand-edited DB (or a future schema slip) shouldn't crash every
-// request that lists presets — fall back to an empty list instead of throwing.
+// A hand-edited DB must not crash every request that lists presets.
 function parseStrings(json: string): string[] {
   try {
     const parsed = JSON.parse(json);
@@ -90,7 +83,6 @@ export function toInstanceNetwork(row: InstanceNetworkRow): InstanceNetwork {
   };
 }
 
-// Every preset. There is no disabled one: see `enabled` above.
 export function listInstanceNetworks(): InstanceNetwork[] {
   const rows = db
     .prepare('SELECT * FROM instance_network ORDER BY position, id')
@@ -98,11 +90,8 @@ export function listInstanceNetworks(): InstanceNetwork[] {
   return rows.map(toInstanceNetwork);
 }
 
-// User view: what's on offer, which is all of them. Also the set the lockdown
-// allows — see services/networkPolicy.ts, the single predicate both the picker
-// and the connect path consult, so the UI can never offer something the connect
-// would then refuse. Its own name because those callers mean "offered", and the
-// filter guards a row written with enabled = 0 by anything but this module.
+// The set the lockdown allows (services/networkPolicy.ts). The filter guards a
+// row written with enabled = 0 by anything but this module.
 export function listEnabledInstanceNetworks(): InstanceNetwork[] {
   return listInstanceNetworks().filter((n) => n.enabled);
 }
@@ -115,8 +104,6 @@ export function getInstanceNetwork(id: number): InstanceNetwork | null {
 }
 
 export function createInstanceNetwork(input: InstanceNetworkInput): InstanceNetwork {
-  // New presets land at the bottom of the picker rather than silently jumping
-  // the queue ahead of ones the admin already ordered.
   const { next } = db
     .prepare('SELECT COALESCE(MAX(position), -1) + 1 AS next FROM instance_network')
     .get() as { next: number };

@@ -6,10 +6,7 @@
 import type { DraftWrite } from '../draftsService.js';
 import { type LurkerWebSocket, type WsPayload, frameType, send } from './wsHub.js';
 
-// A frame whose field is not the type the handler needs, on a path the verb
-// registry does not type. Answered like every other rejection here — an
-// error frame, and a send-result for a tab waiting on this clientId — so a
-// client bug is visible rather than a silent no-op.
+// For a field of the wrong type on a path the verb registry does not type.
 export function rejectField(ws: LurkerWebSocket, msg: WsPayload, field: string): void {
   send(ws, { kind: 'error', text: `invalid frame: ${frameType(msg)}.${field}` });
   if (msg.clientId) {
@@ -17,12 +14,10 @@ export function rejectField(ws: LurkerWebSocket, msg: WsPayload, field: string):
   }
 }
 
-// A draft write is answered when it carries a clientId, so the client knows
-// the server has it: one sent into a socket that was already dead is never
-// answered, and the client sends it again after it reconnects.
-// A refusal is `unknown-buffer` (it named no buffer of theirs, nothing was
-// stored) or `stale` (the draft here was typed later). A stale writer is
-// then sent the draft that stands, which the fan-out skipped it for.
+// Answered only when the write carries a clientId; one sent into a dead
+// socket is never answered, and the client resends it after it reconnects.
+// A `stale` writer (the stored draft was typed later) is sent the standing
+// draft, which the fan-out skipped it for.
 export function ackDraft(
   ws: LurkerWebSocket,
   msg: WsPayload,

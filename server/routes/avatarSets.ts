@@ -1,14 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// REST surface for uploaded avatar tile sets (#607). Thin like routes/themes.ts:
-// validation, zip ingestion and fan-out live in services/avatarSetsService.ts.
-// The bundled sets are static files under /avatars/<id>, never listed here.
-//
-//   GET    /api/avatar-sets            the user's sets
-//   POST   /api/avatar-sets            multipart: name + zip
-//   DELETE /api/avatar-sets/:id
-//   GET    /api/avatar-sets/:id/<nnn>.webp   one tile
+// Uploaded avatar tile sets (#607). The bundled sets are static files under
+// /avatars/<id>, never listed here.
 
 import { Router } from 'express';
 import type { NextFunction, Request, Response } from 'express';
@@ -27,8 +21,7 @@ function parseId(raw: string): number | null {
   return Number.isInteger(n) && n > 0 ? n : null;
 }
 
-// The zip lands in the upload temp dir under the `up-` prefix the crash-orphan
-// sweep covers (routes/uploads.ts), and is removed when the handler is done.
+// The `up-` prefix puts the zip under the crash-orphan sweep (routes/uploads.ts).
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, UPLOAD_TMP_DIR),
   filename: (_req, _file, cb) =>
@@ -38,8 +31,7 @@ const storage = multer.diskStorage({
 const zipToDisk = (req: Request, res: Response, next: NextFunction): void => {
   const handler = multer({
     storage,
-    // One name and one zip: the text fields multer keeps in memory are bounded
-    // too, not just the file.
+    // Bounds the text fields multer keeps in memory as well as the file.
     limits: { fileSize: AVATAR_SET_ZIP_MAX_BYTES, files: 1, fields: 1, fieldSize: 256, parts: 2 },
     defParamCharset: 'utf8',
   }).single('zip');
@@ -90,7 +82,6 @@ router.delete('/:id', (req: Request<{ id: string }>, res: Response) => {
   res.json({ ok: true });
 });
 
-// One tile, by the name the client builds (shared/avatarTiles.ts tileUrl).
 // Immutable: a set is never edited, only replaced, and its id is never reused.
 router.get('/:id/:file', (req: Request<{ id: string; file: string }>, res: Response) => {
   const id = parseId(req.params.id);
@@ -104,8 +95,7 @@ router.get('/:id/:file', (req: Request<{ id: string; file: string }>, res: Respo
     res.status(404).json({ error: 'not found' });
     return;
   }
-  // The same belt and braces the local-uploads route wears: the type is the
-  // one the normaliser wrote, and nothing here is ever a document.
+  // Same hardening as the local-uploads route: a tile is never a document.
   res.setHeader('Content-Type', 'image/webp');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");

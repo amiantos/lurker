@@ -4,16 +4,8 @@
 import { reactive } from 'vue';
 import { SquareCheckIcon, SquareIcon, type LucideIcon } from '@lucide/vue';
 
-// Single global context menu, controlled imperatively by any consumer.
-// State is module-level so every useContextMenu() caller shares the same
-// instance and there's exactly one popup on screen at a time. Mount one
-// <ContextMenu /> at the app root (App.vue) — it reads from this state.
-//
-// Items shape:
-//   { label, onClick, icon?, disabled?, divider?, submenu? }
-// `icon` is a Lucide icon component (e.g. PinIcon from '@lucide/vue'); the menu
-// renders it in the row's icon slot. A `divider: true` item is rendered as a
-// separator line; other fields ignored.
+// One global context menu. State is module-level so every caller shares it;
+// <ContextMenu /> is mounted once in App.vue.
 
 export interface ContextMenuItem {
   label?: string;
@@ -21,21 +13,16 @@ export interface ContextMenuItem {
   icon?: LucideIcon;
   disabled?: boolean;
   divider?: boolean;
-  // A non-interactive small-caps group label (e.g. "Notifications" above a radio
-  // group). Rendered as a muted heading row; other fields ignored.
+  // Non-interactive group label; other fields ignored.
   heading?: string;
-  // A non-interactive line of plain muted text, e.g. why the rows above are
-  // disabled. Other fields ignored.
+  // Non-interactive line of muted text; other fields ignored.
   note?: string;
-  // A second menu this row opens beside itself, for a list too long to sit
-  // in the menu (a buffer's categories). The row is not an action: `onClick`
-  // is ignored. One level deep; a submenu's own `submenu` is not read.
+  // A second menu opened beside this row; `onClick` is ignored. One level deep.
   submenu?: ContextMenuItem[];
 }
 
-// A checkbox row: an on/off switch that keeps its label and shows its state
-// in the icon slot. `onClick` gets the state to switch to, fixed when the menu
-// was built, so a click does what the box showed (#1136).
+// `onClick` gets the state to switch to, fixed when the menu was built, so a
+// click does what the box showed (#1136).
 export function checkboxItem(
   label: string,
   checked: boolean,
@@ -49,11 +36,8 @@ export interface ContextMenuState {
   x: number;
   y: number;
   items: ContextMenuItem[];
-  // The element that opened the menu, if any. Used by ContextMenu's
-  // click-outside listener to recognize a re-click on the same trigger and
-  // swallow it — without this, the listener closes the menu but the trigger's
-  // own click handler then reopens it on the same gesture, so the menu never
-  // toggles closed.
+  // The element that opened the menu. ContextMenu's click-outside listener
+  // ignores it so a re-click reaches open().
   triggerEl: Element | null;
 }
 
@@ -81,12 +65,9 @@ export function useContextMenu(): ContextMenuAPI {
   return {
     state,
     open(items: ContextMenuItem[], x: number, y: number, triggerEl: Element | null = null): void {
-      // Toggle: re-invoking open() from the same trigger while its menu is up
-      // closes it. The toggle MUST live here, not in the close-on-outside
-      // listener (ContextMenu.vue) — a pointerdown there can't cancel the click
-      // that follows, so closing on the trigger's pointerdown just races the
-      // trigger's own click and reopens the menu on a single gesture. So the
-      // listener ignores the trigger and defers to this reopen path instead.
+      // Re-opening from the same trigger closes the menu. The toggle lives here:
+      // a pointerdown in the click-outside listener can't cancel the click that
+      // follows, which would reopen the menu.
       if (state.open && triggerEl && state.triggerEl === triggerEl) {
         closeMenu();
         return;

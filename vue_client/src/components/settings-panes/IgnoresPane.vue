@@ -37,8 +37,6 @@
       <button class="btn-secondary" @click="startAdd">add ignore</button>
     </p>
 
-    <!-- Every formError comes from buildRule, so the modal is where it shows:
-         under the fields, beside the button that was refused. -->
     <FormModal
       v-if="formOpen"
       word="ignore"
@@ -50,7 +48,6 @@
       @close="closeForm"
     >
       <div class="rule-form">
-        <!-- Scope -->
         <div class="field">
           <span class="field-label">Scope</span>
           <div class="row">
@@ -81,7 +78,6 @@
           </div>
         </div>
 
-        <!-- Who -->
         <label class="field">
           <span class="field-label"
             >Mask <span class="muted small">(who — blank = anyone)</span></span
@@ -96,7 +92,6 @@
           />
         </label>
 
-        <!-- Where -->
         <label class="field">
           <span class="field-label"
             >Channels <span class="muted small">(where — blank = all buffers)</span></span
@@ -111,7 +106,6 @@
           />
         </label>
 
-        <!-- What -->
         <div class="field">
           <span class="field-label"
             >Message text <span class="muted small">(what — blank = any)</span></span
@@ -132,7 +126,6 @@
           </div>
         </div>
 
-        <!-- Which (levels) -->
         <div class="field">
           <span class="field-label">Event types to hide</span>
           <div class="chips">
@@ -160,7 +153,6 @@
           </div>
         </div>
 
-        <!-- Which (modifiers): what a matching line loses while staying visible -->
         <div class="field">
           <span class="field-label">Silencing options</span>
           <div class="chips">
@@ -183,7 +175,6 @@
           </span>
         </div>
 
-        <!-- Options: exception, expiry -->
         <div class="field">
           <span class="field-label">Options</span>
           <label class="ck">
@@ -222,10 +213,8 @@ import { durationToExpiry, type IgnorePatternKind } from '../../../../shared/par
 import { CANONICAL_ORDER } from '../../../../shared/ignoreLevels.js';
 import { PenIcon, TrashIcon } from '@lucide/vue';
 
-// The modifier levels: they hide nothing, they take something away from a
-// line that stays visible. A row of their own, apart from the event types,
-// because they are not event types and ALL must not clear them: `ALL NONOTIFY`
-// is a rule /ignore accepts.
+// Modifiers silence a line that stays visible. ALL does not clear them:
+// `ALL NONOTIFY` is a rule /ignore accepts.
 const MODIFIER_LEVELS = ['NOHIGHLIGHT', 'NOUNREAD', 'NONOTIFY'];
 const MODIFIER_HINTS: Record<string, string> = {
   NOHIGHLIGHT: 'Never a highlight',
@@ -233,8 +222,6 @@ const MODIFIER_HINTS: Record<string, string> = {
   NONOTIFY: 'No notification or sound',
 };
 
-// Granular event types for the chip row: every level except the special ALL
-// and the modifiers.
 const GRANULAR_LEVELS = CANONICAL_ORDER.filter((l) => l !== 'ALL' && !MODIFIER_LEVELS.includes(l));
 // CTCPS hides nothing on screen, so its chip says what it does (#430).
 const LEVEL_HINTS: Record<string, string> = {
@@ -253,7 +240,6 @@ interface IgnoreGroup {
   entries: IgnoreEntryWithNetwork[];
 }
 
-// One-line summary of a rule's non-mask dimensions for the list.
 function describe(entry: IgnoreEntryWithNetwork): string {
   const parts: string[] = [];
   if (entry.levels?.length) parts.push(entry.levels.join(','));
@@ -270,7 +256,6 @@ function formatWhen(iso: string): string {
   return userDateTime(iso) || iso;
 }
 
-// Global group first (networkId null), then per-network groups sorted by name.
 const ignoreGroups = computed<IgnoreGroup[]>(() => {
   const globals: IgnoreEntryWithNetwork[] = [];
   const byNet = new Map<number, IgnoreEntryWithNetwork[]>();
@@ -304,7 +289,6 @@ const networkOptions = computed(() =>
     .toSorted((a, b) => a.name.localeCompare(b.name)),
 );
 
-// ---- form state ----
 const scopeMode = ref<'global' | 'network'>('global');
 const scopeNetworkId = ref<number | null>(null);
 const useAll = ref(true);
@@ -317,7 +301,7 @@ const form = reactive({
   channels: '',
   pattern: '',
   patternKind: 'substr' as IgnorePatternKind,
-  // Hide levels only; the modifiers are kept apart.
+  // Hide levels only.
   levels: [] as string[],
   modifiers: [] as string[],
   isExcept: false,
@@ -326,8 +310,6 @@ const form = reactive({
 
 const canSubmit = computed(() => {
   if (scopeMode.value === 'network' && !scopeNetworkId.value) return false;
-  // A non-except rule needs at least one dimension or a level selection to do
-  // anything; an except rule needs a mask to whitelist someone.
   return true;
 });
 
@@ -337,16 +319,7 @@ function selectNetworkScope() {
   if (!scopeNetworkId.value) scopeNetworkId.value = networkOptions.value[0].id;
 }
 
-// ⚠⚠ A toggle, not a select. ALL used to be switch-on-only, and with the granular
-// chips snapping back to it whenever the last one was cleared, "no hide levels"
-// was a state the GUI could not express at all — which is exactly a NOHIGHLIGHT-only
-// rule, the one that suppresses a nick's highlights without hiding anything. They
-// could be written with `/ignore bob NOHIGHLIGHT` and then not edited here, because
-// opening one re-selected ALL and saving changed what the rule meant (#775).
-//
-// An empty selection is now a legitimate state to be IN. Whether it is a legitimate
-// state to SUBMIT is buildRule's question, and it answers with an error rather than
-// by quietly reinstating ALL.
+// A toggle: no hide levels is a valid state, as in a NOHIGHLIGHT-only rule (#775).
 function toggleAllLevels() {
   useAll.value = !useAll.value;
   if (useAll.value) form.levels = [];
@@ -373,13 +346,9 @@ function parseChannels(s: string): string[] | null {
   return list.length ? list : null;
 }
 
-// ⚠ No `|| ['ALL']` fallback. It was what turned an empty selection back into
-// "hide everything" on the way to the server — silently, and in the one case
-// (NOHIGHLIGHT-only) where empty is what the user meant. buildRule rejects a
-// genuinely empty rule instead, where the user can see it happen.
+// No `|| ['ALL']` fallback: an empty selection plus a modifier is a valid rule (#775).
 function buildLevels(): string[] {
   const out: string[] = useAll.value ? ['ALL'] : [...form.levels];
-  // In canonical order, whatever order they were clicked in.
   return [...out, ...MODIFIER_LEVELS.filter((m) => form.modifiers.includes(m))];
 }
 
@@ -390,9 +359,8 @@ function buildRule(): IgnoreRule | null {
   const channels = parseChannels(form.channels);
   const pattern = form.pattern.trim() || null;
   const patternKind = form.patternKind;
-  // Mirror the server's cap so the add can't be rejected after the edit's remove
-  // has already fired (which would lose the original rule). buildRule runs before
-  // the remove in submit(), so every check here is a safe pre-flight.
+  // Mirrors the server's cap: an add rejected after an edit's remove would lose
+  // the original rule. submit() runs buildRule before that remove.
   if (pattern && pattern.length > MAX_PATTERN_LENGTH) {
     formError.value = `message text is too long (max ${MAX_PATTERN_LENGTH} characters).`;
     return null;
@@ -406,20 +374,11 @@ function buildRule(): IgnoreRule | null {
     }
   }
   const levels = buildLevels();
-  // An empty selection is now reachable (ALL is a toggle), so it has to be
-  // answered here — visibly — instead of buildLevels quietly turning it back into
-  // "hide everything". Pick a silencing option and it IS a valid rule: hide
-  // nothing, and (with NOHIGHLIGHT) suppress this nick's highlights, the rule
-  // #775 was about.
   if (levels.length === 0) {
     formError.value =
       'pick at least one event type to hide, or a silencing option — as written this rule would do nothing.';
     return null;
   }
-  // Guard the footgun rules a GUI shouldn't make easy. A rule with no who/where/
-  // what matches the whole feed: as a hide rule with ALL it hides everything; as
-  // an exception it whitelists everyone, neutralizing real ignores. Broad-but-
-  // targeted rules (all notices, all joins on #chan) stay fine.
   const unscoped = !mask && !channels && !pattern;
   if (unscoped && form.isExcept) {
     formError.value = 'an exception needs a mask, channel, or text pattern to whitelist.';
@@ -429,25 +388,14 @@ function buildRule(): IgnoreRule | null {
     formError.value = 'that would hide everything — add a mask, channel, or text pattern.';
     return null;
   }
-  // ⚠⚠ The same footgun, in the shape this change newly made reachable. A modifier-only rule
-  // with no who/where/what compiles to matchesNick = () => true with hides:false, and
-  // evaluateIgnores' no-applies branch is unbounded for a non-hiding rule — so it silently kills
-  // every highlight on every network, and the list shows it as nothing but `*  NOHIGHLIGHT`.
-  // Two clicks away from the default form, which is exactly why it needs saying out loud.
-  //
-  // Any modifier, not NOHIGHLIGHT alone: with no who/where/what, NONOTIFY ends
-  // every notification and NOUNREAD every unread count. And only for every
-  // network. Scoped to one, it is what that network's menu writes (its level,
-  // and its Suppress Highlights box, #1414), which has to open and save here
-  // like any rule.
+  // Global only: scoped to one network, this is what that network's menu writes (#1414).
   if (unscoped && scopeMode.value === 'global' && !useAll.value && form.levels.length === 0) {
     formError.value =
       'that would silence every network — add a mask, channel, or text pattern, or scope it to one network.';
     return null;
   }
-  // NOUNREAD mutes a whole buffer's count; nothing counts unread per sender or
-  // per phrase (shared/ignoreMatch channelMutesUnread). Saved with one of
-  // these it would sit in the list and do nothing.
+  // NOUNREAD mutes a whole buffer's count; unread is not counted per sender or
+  // phrase (shared/ignoreMatch channelMutesUnread).
   if (form.modifiers.includes('NOUNREAD') && (mask || pattern || form.isExcept)) {
     formError.value =
       'NOUNREAD mutes a whole channel, DM or network — it does nothing with a mask, text pattern or exception.';
@@ -476,15 +424,13 @@ function resetForm() {
   form.isExcept = false;
   form.expiry = '';
   useAll.value = true;
-  // Global is the default scope; an edit of a network's rule must not leave
-  // the next "add ignore" scoped to that network.
+  // An edit of a network's rule must not leave the next add scoped to it.
   scopeMode.value = 'global';
   scopeNetworkId.value = null;
   editing.value = null;
   editingExpiresAt.value = null;
 }
 
-/** The add/edit modal is open. */
 const formOpen = ref(false);
 
 function startAdd() {
@@ -510,15 +456,8 @@ function startEdit(entry: IgnoreEntryWithNetwork) {
   form.isExcept = entry.isExcept;
   form.expiry = '';
   const lv = entry.levels || [];
-  // ⚠⚠ Read the HIDE levels, and only them. The old test also lit ALL when every
-  // level was NOHIGHLIGHT — `[].every()` and `['NOHIGHLIGHT'].every()` are both
-  // true — so opening a NOHIGHLIGHT-only rule showed ALL selected, and saving
-  // wrote back ['ALL','NOHIGHLIGHT']: the edit turned "don't highlight me for bob"
-  // into "hide bob entirely". That is the "they get the ALL option added by
-  // default" half of #775, and it silently rewrote rules people had already made
-  // with /ignore.
-  // The same goes for every modifier: read apart from the hide levels, they
-  // also survive an ALL rule, which used to drop NOUNREAD/NONOTIFY on save.
+  // Modifiers are read apart from the hide levels: a NOHIGHLIGHT-only rule must
+  // not open as ALL (#775), and an ALL rule keeps its modifiers.
   const hideLevels = lv.filter((l) => !MODIFIER_LEVELS.includes(l));
   useAll.value = hideLevels.includes('ALL');
   form.levels = useAll.value ? [] : hideLevels;
@@ -540,7 +479,6 @@ function submit() {
     formError.value = 'choose a network';
     return;
   }
-  // Edit = remove the old rule (in its original scope) then add the new one.
   if (editing.value) ignores.removeRule(editing.value.scope, { id: editing.value.id });
   ignores.addRule(scope, rule);
   closeForm();

@@ -2,11 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // Display names from IRCv3 metadata (#607), behind look.nick.display_names.
-// The nick stays the identity everywhere: colours are keyed on it, the roster
-// sorts on it, mentions match it. This only answers "what do we print for this
-// nick here". Surfaces that render formatted text (the message head) take the
-// raw name and draw its mIRC codes; plain surfaces (the roster, the sidebar)
-// take the stripped one.
+// The nick stays the identity (colours, sorting, mentions); this only picks what is printed.
 
 import { computed } from 'vue';
 import { useNetworksStore } from '../stores/networks.js';
@@ -17,14 +13,12 @@ type Networks = ReturnType<typeof useNetworksStore>;
 type Settings = ReturnType<typeof useSettingsStore>;
 type NetworkId = number | string | null | undefined;
 
-// The rule itself, over the stores, for a caller that can't afford a
-// composable of its own (a sidebar row: there is one per buffer).
+// For a caller that can't afford a composable of its own (one sidebar row per buffer).
 export function displayNamesEnabled(settings: Settings): boolean {
   return settings.effective('look.nick.display_names') !== false;
 }
 
-// The name as set, formatting codes and all, or null when there is none
-// (or the setting is off). Never the nick itself: callers fall back.
+// The name with its formatting codes, or null when unset or the setting is off.
 export function displayNameIn(
   networks: Networks,
   enabled: boolean,
@@ -64,7 +58,6 @@ export function useDisplayNames() {
     return plainDisplayNameIn(networks, enabled.value, networkId, nick);
   }
 
-  // What a plain surface prints: the stripped display name, else the nick.
   function labelFor(networkId: NetworkId, nick: string): string {
     return plainDisplayNameFor(networkId, nick) ?? nick;
   }

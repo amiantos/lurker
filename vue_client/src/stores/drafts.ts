@@ -8,18 +8,13 @@ import type { PendingReply } from './replies.js';
 import type { DraftReply } from '../../../shared/replies.js';
 import { useReplyQuote } from '../composables/useReplyQuote.js';
 
-// Idle-typing debounce before a buffer's draft is flushed to the server.
-// Short enough that a typical pause between sentences is plenty to persist
-// the line; long enough that a rapid burst of keystrokes coalesces into one
-// write. Buffer switch, blur, and submit all force an immediate flush.
 const FLUSH_DEBOUNCE_MS = 500;
 
 function key(networkId: number | string, target: string) {
   return `${networkId}::${target}`;
 }
 
-// A network buffer's key back to its parts. The network id is the part before
-// the first `::` — a channel name may hold `::` itself.
+// Split on the first `::`: a channel name may hold `::` itself.
 function splitKey(k: string): { networkId: number; target: string } | null {
   const at = k.indexOf('::');
   const networkId = Number(k.slice(0, at));
@@ -27,22 +22,16 @@ function splitKey(k: string): { networkId: number; target: string } | null {
   return { networkId, target: k.slice(at + 2) };
 }
 
-// What the server stores of a pending reply: the line, and whether the Reply
-// put the address in the text. The rest (nick, excerpt) it resolves itself.
+// What the server stores of a pending reply; it resolves nick and excerpt itself.
 function replyRef(
   reply: PendingReply | undefined,
 ): { messageId: number; addressed: boolean } | null {
   return reply ? { messageId: reply.messageId, addressed: !!reply.addressed } : null;
 }
 
-// A draft's reply as the server resolved it, as the composer holds one. Null
-// for none, or for a line the server couldn't resolve (gone, not replyable).
-//
-// The server sends the line as stored; the composer names it as the timeline
-// quotes it (useReplyQuote, the one rule): a marked relay bot's line as the
-// person inside it — whom the Reply addressed, and whose `nick: ` a cancel takes
-// back — and a line from someone ignored since without their words. It's still
-// a reply to them; the status bar just doesn't quote them.
+// Null for no reply, or for a line the server couldn't resolve (gone, not replyable).
+// Named as the timeline quotes it (useReplyQuote): a relay bot's line as the
+// person inside it, an ignored nick's line without its text.
 export function pendingReplyFrom(
   reply: DraftReply | null | undefined,
   networkId: number | string,
@@ -65,36 +54,26 @@ export function pendingReplyFrom(
   };
 }
 
-// Debounce timers and the unflushed-pending tracker live module-local: they
-// aren't reactive state, and keeping them out of Pinia means $reset doesn't
-// have to handle non-serializable Map entries. `resetTimers()` clears them
-// in concert with $reset on logout.
+// Module-local rather than Pinia state: not reactive.
 type BufferRef = { networkId: number | string; target: string };
-const flushTimers = new Map<string, ReturnType<typeof setTimeout>>(); // key -> setTimeout id
-// Buffers whose local draft the server has not confirmed it holds. A buffer
-// leaves when the server ACKS the flush that carried its current text, not when
-// the flush is sent: a frame sent into a closed or dead socket goes nowhere,
-// and the snapshot that follows the reconnect would then put the server's
-// older copy over what was typed.
+const flushTimers = new Map<string, ReturnType<typeof setTimeout>>();
+// Buffers whose local draft the server has not confirmed. Cleared on the
+// flush's ACK, not on send: a frame into a dead socket goes nowhere, and the
+// snapshot after the reconnect would overwrite what was typed.
 const pending = new Map<string, BufferRef>();
 // Bumped by every local change, so an ACK can tell whether the text it
-// confirms is still the text in the box.
+// confirms is still current.
 const version = new Map<string, number>();
-// The version a flush still waiting on its ACK carried.
+// The version carried by the flush awaiting its ACK.
 const inFlight = new Map<string, number>();
-// Flushed, and the server never answered (it may be one that doesn't ACK a
-// draft) or said it kept nothing. Not held against another device's update, as
-// `pending` is, but a snapshot still doesn't overwrite it, and it is sent
-// again behind one.
+// Flushed, but never answered or the server kept nothing. Does not hold off
+// another device's update as `pending` does, but a snapshot doesn't overwrite
+// it and it is sent again after one.
 const unconfirmed = new Map<string, BufferRef>();
 
-// The server's revision of each buffer's draft as this client last had it, and
-// when the text here was typed. They ride every flush (`base`, `age`) so the
-// server can tell a draft delivered late from a new one: with `base` current
-// nobody else has written and the flush stands; with it behind, the flush is
-// refused (`stale`) if the server's draft was typed later, and the server's
-// comes back to replace this one. That is what stops a device that was offline
-// from bringing back a draft another device has since changed or sent.
+// The server's revision of each draft as last seen here, and when the local
+// text was typed. Sent with every flush (`base`, `age`): with `base` behind, the
+// server refuses the flush (`stale`) if its own draft was typed later.
 const baseRev = new Map<string, number>();
 const typedAt = new Map<string, number>();
 
@@ -106,29 +85,11 @@ function touch(k: string): void {
 const revOf = (v: unknown): number | undefined =>
   typeof v === 'number' && Number.isFinite(v) ? v : undefined;
 
-// The buffer the composer is actively IME-composing into (compositionstart →
-// compositionend), or null. Dropping v-model gave the composer live text
-// during composition, but also dropped vModelText's beforeUpdate guard that
-// deferred WRITES to a composing textarea — this flag re-establishes that
-// protection at the store, where every dangerous write originates. While set,
-// for that one buffer:
-//   - remote updates and snapshot seeds are DROPPED: the in-flight composition
-//     is by definition newer (last-write-wins), and the next local flush
-//     overwrites the server copy anyway — while a write-through would repaint
-//     the focused textarea under a live preedit and destroy the word;
-//   - the debounce flush is DEFERRED, so a mid-word pause can't ship raw
-//     phonetic preedit as the durable cross-device draft (and `pending` stays
-//     armed for the whole composition instead of disarming at the 500ms mark).
-// The pagehide beacon still ships the store as-is: a killed app keeps its
-// draft, possibly with a trailing preedit — better than losing the line.
+// The buffer being IME-composed into, or null. For that buffer, remote updates
+// and snapshot seeds are dropped (a write would repaint the textarea under a
+// live preedit) and the debounce flush is deferred so raw preedit isn't stored.
 let composingKey: string | null = null;
 
-// Mirrors the server's per-buffer drafts table. Server is the source of truth
-// on snapshot (initial connect, visibility-resync). Local writes go in
-// optimistically and flush on a debounce so the input bar doesn't feel
-// rate-limited; `pending` records which buffers the server hasn't confirmed
-// yet so a snapshot or a remote-update fan-out won't clobber what the user
-// typed.
 // What a flush tells the server about the text it carries (see baseRev).
 function guardFor(k: string): { base?: number; age: number } {
   const base = baseRev.get(k);
@@ -141,13 +102,10 @@ function guardFor(k: string): { base?: number; age: number } {
 
 export const useDraftStore = defineStore('drafts', {
   state: () => ({
-    // `${networkId}::${target}` -> body string. Sparse: an empty/unused
-    // buffer has no entry. Drives `hasDraft` for the pencil indicator.
+    // `${networkId}::${target}` -> body. Sparse: an unused buffer has no entry.
     drafts: {} as Record<string, string>,
-    // The reply the draft is being written as, same keys (the replies store is
-    // its face): part of the draft, so it syncs, flushes and survives a reload
-    // with the text — a draft that came back with its `alice: ` and not its
-    // reply would go out looking like a reply it wasn't.
+    // The pending reply, same keys. Part of the draft: it syncs and flushes
+    // with the text, so a restored `alice: ` keeps its reply.
     replies: {} as Record<string, PendingReply>,
   }),
   getters: {
@@ -165,21 +123,16 @@ export const useDraftStore = defineStore('drafts', {
         (k && state.replies[k]) || null,
   },
   actions: {
-    // Apply a fresh server snapshot. Buffers with an un-flushed local edit
-    // are preserved — last-write-wins should treat the still-pending edit as
-    // newer than whatever the snapshot froze.
+    // Buffers with an unconfirmed local edit keep their local state.
     seed(list: any[]) {
       const next: Record<string, string> = {};
       const nextReplies: Record<string, PendingReply> = {};
-      // Revisions of the drafts taken from this snapshot. A held buffer keeps
-      // the one it had: its text was typed against that, and the server judges
-      // the flush below by it.
+      // A held buffer keeps its revision: its text was typed against that.
       const nextRevs = new Map<string, number>();
       const keepRev = (k: string) => {
         const had = baseRev.get(k);
         if (had !== undefined) nextRevs.set(k, had);
       };
-      // A buffer's local state, kept whole — text and reply are one draft.
       const keep = (k: string) => {
         const existing = this.drafts[k];
         if (typeof existing === 'string' && existing.length > 0) next[k] = existing;
@@ -201,10 +154,8 @@ export const useDraftStore = defineStore('drafts', {
           if (reply) nextReplies[k] = reply;
         }
       }
-      // Bring along pending-only buffers the snapshot didn't include (typed
-      // locally before this client ever flushed, so the server doesn't know
-      // about them yet). The composing buffer rides along too: compositionstart
-      // fires before the first input event, so there's a gap where it isn't
+      // Held buffers the snapshot lacks. The composing buffer too:
+      // compositionstart fires before the first input event, so it may not be
       // pending yet.
       const held = [...pending.keys(), ...unconfirmed.keys()];
       for (const k of composingKey ? [...held, composingKey] : held) {
@@ -216,10 +167,8 @@ export const useDraftStore = defineStore('drafts', {
       this.replies = nextReplies;
       baseRev.clear();
       for (const [k, rev] of nextRevs) baseRev.set(k, rev);
-      // A snapshot is a socket that works. Whatever a flush could not deliver
-      // (sent while disconnected, or never answered) goes now, so the server
-      // has what the box has. A buffer with a debounce running is still being
-      // typed in and goes when that fires.
+      // A snapshot means the socket works: resend whatever was not delivered.
+      // A buffer with a debounce running goes when that fires.
       for (const [k, ref] of unconfirmed) pending.set(k, ref);
       unconfirmed.clear();
       for (const [k, ref] of pending) {
@@ -227,10 +176,8 @@ export const useDraftStore = defineStore('drafts', {
         this.flushBuffer(ref.networkId, ref.target);
       }
     },
-    // Fan-out from another tab/device. Skip if we have a pending local edit —
-    // our debounce will flush momentarily and last-write-wins picks the right
-    // one by updated_at.
-    // `reply` undefined: the frame had none (an older server) — leave ours.
+    // Fan-out from another tab or device.
+    // `reply` undefined: the frame had none (an older server); the local one stays.
     applyRemoteUpdate(
       networkId: number | string,
       target: string,
@@ -239,25 +186,21 @@ export const useDraftStore = defineStore('drafts', {
       rev?: number,
     ) {
       const k = key(networkId, target);
-      // The composing check is load-bearing on its own: `pending` disarms when
-      // the debounced flush fires, which a >500ms mid-word pause used to allow —
-      // leaving a remote update free to repaint the focused, composing textarea
-      // through the :value binding and destroy the in-flight word.
+      // A remote update would repaint the composing textarea and destroy the
+      // in-flight word.
       if (k === composingKey) return;
       const text = typeof body === 'string' ? body : '';
-      // Held off while this buffer has text the server hasn't confirmed, with
-      // one exception: the server's answer to the flush now in flight, which it
-      // sends when it didn't keep the reply (the line is gone). That one has
-      // our own text, so taking it costs nothing typed.
+      // Held off while local text is unconfirmed, except the server's answer to
+      // the flush in flight (sent when it didn't keep the reply): same text.
       if (pending.has(k)) {
         const answersOurs =
           inFlight.get(k) === (version.get(k) ?? 0) && text === (this.drafts[k] || '');
         if (!answersOurs) return;
       }
-      // The server is alive and this is its newer word on the buffer.
+      // The server has answered with a newer draft for this buffer.
       unconfirmed.delete(k);
-      // Only a draft that is taken moves the revision: one held off leaves the
-      // text here to be weighed against it by when each was typed.
+      // Only a taken draft moves the revision; a held-off one is weighed by
+      // typing time.
       const taken = revOf(rev);
       if (taken !== undefined) baseRev.set(k, taken);
       if (text.length > 0) this.drafts[k] = text;
@@ -267,8 +210,8 @@ export const useDraftStore = defineStore('drafts', {
       if (pendingReply) this.replies[k] = pendingReply;
       else delete this.replies[k];
     },
-    // The replies store's writes: the reply is part of the draft, so it flushes
-    // with it (and holds off remote updates until it has, as typing does).
+    // The reply is part of the draft: it flushes with it and holds off remote
+    // updates as typing does.
     setReplyForKey(k: string, reply: PendingReply | null) {
       const parts = splitKey(k);
       if (!parts) return;
@@ -279,8 +222,6 @@ export const useDraftStore = defineStore('drafts', {
       pending.set(k, parts);
       this.scheduleFlush(parts.networkId, parts.target);
     },
-    // Local optimistic write — input bar binds through this. Schedules a
-    // debounced WS push to the server.
     setLocal(networkId: number | string, target: string, body: string) {
       const k = key(networkId, target);
       const text = typeof body === 'string' ? body : '';
@@ -290,15 +231,12 @@ export const useDraftStore = defineStore('drafts', {
       pending.set(k, { networkId, target });
       this.scheduleFlush(networkId, target);
     },
-    // Force-flush a single buffer's pending write to the server immediately.
-    // Called on buffer-switch, input blur, and right before clearing on send.
     flushBuffer(networkId: number | string, target: string) {
       const k = key(networkId, target);
       if (!pending.has(k)) return;
       this.sendForBuffer(networkId, target);
     },
-    // Drop in-memory state for a closed buffer. The server-side row is also
-    // cleared by wsHub's close-buffer handler, so no flush is needed.
+    // The server clears its row on close-buffer, so no flush is needed.
     drop(networkId: number | string, target: string) {
       const k = key(networkId, target);
       delete this.drafts[k];
@@ -313,10 +251,7 @@ export const useDraftStore = defineStore('drafts', {
       typedAt.delete(k);
       if (composingKey === k) composingKey = null;
     },
-    // Lifecycle hooks (lib/bufferLifecycle.ts). rekey moves the body AND the
-    // module-level debounce bookkeeping — a pending flush keyed by the dead
-    // name would otherwise fire a draft-set for a buffer the server just
-    // renamed away.
+    // Lifecycle hooks (lib/bufferLifecycle.ts).
     dropBuffer(networkId: number | string | null, target: string) {
       if (networkId == null) return;
       this.drop(networkId, target);
@@ -325,10 +260,8 @@ export const useDraftStore = defineStore('drafts', {
       if (networkId == null) return;
       const fromKey = key(networkId, from);
       const toKey = key(networkId, to);
-      // Destination wins on a merge collision: if the destination buffer has
-      // ANY local draft state (body, pending flush, armed timer), the
-      // source's is dropped rather than clobbering what the user typed there
-      // — mirroring the server's merge (survivor's non-empty draft wins).
+      // Destination wins on a merge collision: any local draft state there
+      // drops the source's, mirroring the server's merge.
       const destHasState =
         this.drafts[toKey] != null ||
         this.replies[toKey] != null ||
@@ -337,7 +270,7 @@ export const useDraftStore = defineStore('drafts', {
         flushTimers.has(toKey);
       const fromTimer = flushTimers.get(fromKey);
       if (fromTimer) {
-        // Never move the old timeout: its closure captured the OLD name.
+        // The old timeout's closure captured the old name.
         clearTimeout(fromTimer);
         flushTimers.delete(fromKey);
       }
@@ -376,11 +309,9 @@ export const useDraftStore = defineStore('drafts', {
         this.scheduleFlush(networkId, to);
       }
     },
-    // Beacon path used on tab close: ship every un-flushed buffer in one POST
-    // since a WS send may already be in teardown. Returns whether anything
-    // was actually queued — the sendBeacon return is best-effort either way.
-    // Nothing is marked saved here: a beacon isn't answered, and a page that
-    // was only hidden comes back still holding these buffers as its own.
+    // Tab close: one POST for every unflushed buffer, since a WS send may be in
+    // teardown. Nothing is marked saved: a beacon isn't answered, and a page
+    // that was only hidden still holds these buffers.
     flushAllForBeacon() {
       if (!pending.size && !unconfirmed.size) return false;
       const drafts: {
@@ -403,18 +334,15 @@ export const useDraftStore = defineStore('drafts', {
         });
       }
       try {
-        // sendBeacon rejects application/json (CORS preflight is not allowed
-        // on a beacon), so we ship a text/plain Blob carrying the JSON string
-        // and the server JSON.parses it. Same-origin in production, so cookies
-        // ride along normally.
+        // sendBeacon cannot send application/json (no CORS preflight on a
+        // beacon), so the JSON goes as text/plain and the server parses it.
         const blob = new Blob([JSON.stringify({ drafts })], { type: 'text/plain;charset=UTF-8' });
         return navigator.sendBeacon('/api/drafts/flush', blob);
       } catch (_) {
         return false;
       }
     },
-    // Pinia's $reset wipes `drafts`, but the module-level timers/pending Maps
-    // are out of band — useSessionReset calls this so they're cleared too.
+    // $reset does not reach the module-level maps; useSessionReset calls this.
     resetTimers() {
       for (const id of flushTimers.values()) clearTimeout(id);
       flushTimers.clear();
@@ -427,10 +355,9 @@ export const useDraftStore = defineStore('drafts', {
       typedAt.clear();
       composingKey = null;
     },
-    // The composer's composition handlers. beginComposition marks the buffer;
-    // endComposition clears WHICHEVER buffer was marked (buffer-switch and blur
-    // call it too, so a missed compositionend can never suppress remote updates
-    // forever) and arms the flush that scheduleFlush deferred meanwhile.
+    // endComposition clears whichever buffer was marked: buffer switch and blur
+    // call it too, so a missed compositionend cannot suppress remote updates
+    // forever. It also arms the flush deferred meanwhile.
     beginComposition(networkId: number | string, target: string) {
       composingKey = key(networkId, target);
     },
@@ -444,9 +371,8 @@ export const useDraftStore = defineStore('drafts', {
     scheduleFlush(networkId: number | string, target: string) {
       const k = key(networkId, target);
       this.clearTimer(k);
-      // Deferred while this buffer is mid-composition: flushing now would ship
-      // raw preedit as the durable cross-device draft AND disarm `pending`.
-      // endComposition re-arms the flush; `pending` stays set meanwhile.
+      // Deferred mid-composition: raw preedit must not be stored as the draft.
+      // endComposition re-arms it; `pending` stays set meanwhile.
       if (k === composingKey) return;
       const id = setTimeout(() => {
         flushTimers.delete(k);
@@ -464,13 +390,11 @@ export const useDraftStore = defineStore('drafts', {
     sendForBuffer(networkId: number | string, target: string) {
       const k = key(networkId, target);
       this.clearTimer(k);
-      // One at a time per buffer. The next flush has to carry the revision this
-      // one's answer brings, or the server would weigh it against this one's
-      // text by typing time, as if another device had written it. The answer
-      // sends whatever was typed meanwhile.
+      // One flush at a time per buffer: the next must carry the revision this
+      // one's answer brings, or the server would weigh it by typing time as if
+      // another device wrote it. The answer sends what was typed meanwhile.
       if (inFlight.has(k)) return;
-      // What is typed stays here whole; the copy the server stores and hands to
-      // other devices never has a FiSH key in it (#1607).
+      // The copy the server stores never has a FiSH key in it (#1607).
       const body = withoutFishKey(this.drafts[k] || '');
       const reply = replyRef(this.replies[k]);
       const sent = version.get(k) ?? 0;
@@ -483,7 +407,7 @@ export const useDraftStore = defineStore('drafts', {
       if (!ack) return;
       inFlight.set(k, sent);
       void ack.then((result) => {
-        // Not this buffer's flight any more: dropped or renamed away meanwhile.
+        // Dropped or renamed away meanwhile.
         if (inFlight.get(k) !== sent) return;
         inFlight.delete(k);
         const rev = result.ok
@@ -492,9 +416,8 @@ export const useDraftStore = defineStore('drafts', {
         if (rev !== undefined) baseRev.set(k, rev);
         if (!pending.has(k)) return;
         if ((version.get(k) ?? 0) !== sent) {
-          // Changed since: this answer is about older text. The change goes
-          // now, unless its own debounce is still running or the socket is gone
-          // (then behind the next snapshot).
+          // This answer is about older text. The change goes now, unless its
+          // debounce is running or the socket is gone.
           const gone = !result.ok && result.error === 'disconnected';
           if (!gone && !flushTimers.has(k) && k !== composingKey) {
             this.sendForBuffer(networkId, target);
@@ -504,11 +427,9 @@ export const useDraftStore = defineStore('drafts', {
         // The socket closed under it: stays pending, as with no socket.
         if (!result.ok && result.error === 'disconnected') return;
         pending.delete(k);
-        // Stale: the server's draft was typed later and is on its way here to
-        // replace this one. Otherwise no answer, or the server kept nothing:
-        // stop holding off other devices, but the next snapshot won't have
-        // this text either.
-        // An emptied box has nothing to keep.
+        // Stale: the server's later draft is on its way to replace this one.
+        // Otherwise unanswered, or the server kept nothing: stop holding off
+        // other devices, but resend after the next snapshot if text or a reply remains.
         const holds = !!this.drafts[k] || !!this.replies[k];
         if (!result.ok && result.error !== 'stale' && holds) {
           unconfirmed.set(k, { networkId, target });

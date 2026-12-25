@@ -2,11 +2,8 @@
   Copyright (c) 2026 Brad Root
   SPDX-License-Identifier: MPL-2.0
 
-  Storage stats (lurker-dev/RETENTION_PLAN.md §3.4): how much history each
-  account holds, what the database file costs on disk, and which retention
-  ceilings the deployment declares. Visibility only — the plan deliberately
-  ships no per-account quotas, so this pane is how an operator notices
-  buffer-farming before designing any automated defense.
+  Per-account history, database size on disk, and the declared retention
+  ceilings. Visibility only: there are no per-account quotas.
 -->
 
 <template>
@@ -27,9 +24,6 @@
         </li>
       </ul>
 
-      <!-- States, not null-guesses: "unset" and "declared but unparseable"
-           are different operator situations, and this pane is exactly where
-           someone comes to check a ceiling that isn't taking effect. -->
       <p class="muted small">Line ceiling: {{ linesCeilingText }}</p>
       <p class="muted small">Event-noise ceiling: {{ hoursCeilingText }}</p>
       <p class="muted small">Closed-buffer ceiling: {{ daysCeilingText }}</p>

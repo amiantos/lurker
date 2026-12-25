@@ -5,18 +5,8 @@ import db from './index.js';
 import { resolveBuffer } from './bufferResolve.js';
 import { advanceUnreadCount } from './unreadCounts.js';
 
-// buffer_reads is keyed (user_id, buffer_id) since schema 18 — the name lives
-// in `buffers` alone. Exported signatures still take (networkId, target)
-// because that's what callers hold; each entry point resolves the name once
-// through bufferResolve. A resolution miss means "no such buffer": reads
-// return the zero state, writes are a no-op — state for a buffer that doesn't
-// exist is meaningless, and the old path's implicit row-for-any-string was
-// exactly the detached-pointer bug class (#355's ms-blowup incident).
-//
-// The list functions join back through `buffers` so their wire shape —
-// `${networkId}::${target}` map keys — is byte-identical to the name-keyed
-// era (a NULL networkId stringifies to "null", matching the system buffer's
-// old key).
+// A name that resolves to no buffer reads as the zero state and writes as a
+// no-op.
 
 export interface ClearedState {
   clearedBeforeId: number;
@@ -43,7 +33,7 @@ const listForUserStmt = db.prepare(`
   WHERE r.user_id = ?
 `);
 
-// Returns map keyed by `${networkId}::${target}` → lastReadId.
+// Keyed by `${networkId}::${target}`; a NULL networkId stringifies to "null".
 export function listReadStateForUser(userId: number): Record<string, number> {
   const out: Record<string, number> = {};
   for (const row of listForUserStmt.all(userId) as Array<{
@@ -63,9 +53,8 @@ export function getReadState(userId: number, networkId: number | null, target: s
   return row ? row.lastReadId : 0;
 }
 
-// Clamps to MAX(existing, requested) via the ON CONFLICT clause. Returns the
-// resulting lastReadId so the caller can broadcast a value the server agrees
-// with rather than echoing what the client sent.
+// Never moves the pointer backwards. Returns the stored lastReadId, which may
+// differ from the one requested.
 export function setReadState(
   userId: number,
   networkId: number | null,
@@ -79,20 +68,14 @@ export function setReadState(
   upsertStmt.run(userId, buffer.id, id);
   const row = getOneStmt.get(userId, buffer.id) as { lastReadId: number } | undefined;
   const lastReadId = row ? row.lastReadId : 0;
-  // The stored unread count is relative to the pointer, so it moves with it —
-  // here, the pointer's one writer. (A pointer written any other way just
-  // reads as "not counted": see unread_after_id in db/index.ts.)
+  // The stored unread count is relative to the pointer, and this is the
+  // pointer's only writer.
   advanceUnreadCount(buffer.id, lastReadId);
   return lastReadId;
 }
 
-// --- /clear marker state ---------------------------------------------------
-//
-// The clear marker lives on the same buffer_reads row as the read pointer
-// (one row per user/buffer is enough), but it's controlled separately:
-// /clear writes only the cleared_* columns and never touches the read
-// pointer — hiding a message doesn't mark it read.
-
+// /clear writes only the cleared_* columns: hiding a message does not mark
+// it read.
 const upsertClearedStmt = db.prepare(`
   INSERT INTO buffer_reads
     (user_id, buffer_id, last_read_message_id, cleared_before_message_id, cleared_at, updated_at)
@@ -136,10 +119,7 @@ export function getClearedState(
   return { clearedBeforeId: row.clearedBeforeId, clearedAt: row.clearedAt };
 }
 
-// boundaryId === 0 (or null) clears the marker — equivalent to "Show earlier
-// messages" / `/clear off`. Otherwise the boundary id is the largest id the
-// user wants hidden; clearedAt is shown in the divider above the first
-// surviving row.
+// boundaryId is the largest id hidden; 0 or null removes the marker.
 export function setClearedState(
   userId: number,
   networkId: number,
@@ -158,9 +138,8 @@ export function setClearedState(
   return getClearedState(userId, networkId, target);
 }
 
-// Map keyed by `${networkId}::${target}` for buffers with an active clear
-// marker. Sparse — buffers that have never been cleared aren't returned, so
-// callers default to the no-clear state for missing keys.
+// Keyed by `${networkId}::${target}`. Only buffers with an active marker
+// are returned.
 export function listClearedStateForUser(userId: number): Record<string, ClearedState> {
   const out: Record<string, ClearedState> = {};
   for (const row of listClearedStmt.all(userId) as Array<{

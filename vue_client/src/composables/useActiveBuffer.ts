@@ -19,9 +19,7 @@ export interface ActiveBufferState {
   bufferLabel: ComputedRef<string>;
   isSystemBuffer: ComputedRef<boolean>;
   isVirtual: ComputedRef<boolean>;
-  // Registry-driven capabilities so views dispatch off the virtual-buffer
-  // config instead of hard-coding per-key checks. For a real IRC buffer these
-  // default to a normal message buffer with input + nicklist.
+  // True for a real IRC buffer; virtual buffers declare their own.
   hasInput: ComputedRef<boolean>;
   hasNicklist: ComputedRef<boolean>;
 }
@@ -35,17 +33,13 @@ export function useActiveBuffer(): ActiveBufferState {
   const virtualCfg = computed(() => virtualConfig(activeKey.value));
   const isVirtual = computed(() => virtualCfg.value != null);
   const isSystemBuffer = computed(() => activeKey.value === SYSTEM_KEY);
-  // A real IRC buffer renders the message list with input + (for channels) a
-  // nicklist; virtual buffers declare their own capabilities in the registry.
   const hasInput = computed(() => virtualCfg.value?.hasInput ?? true);
   const hasNicklist = computed(() => virtualCfg.value?.hasNicklist ?? true);
   const activeBuf = computed(() => {
     if (!activeKey.value) return null;
     return buffers.byKey(activeKey.value);
   });
-  // Channels show their topic; a DM shows the peer's ident@hostname in the
-  // same slot (irssi-style — it's the identity that survives nick changes,
-  // and the natural companion to DM renames, #695).
+  // A DM shows the peer's ident@hostname in the topic slot, as irssi does (#695).
   const topic = computed(() => {
     const buf = activeBuf.value as {
       topic?: string | null;

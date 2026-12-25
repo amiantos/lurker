@@ -7,14 +7,9 @@ import { idFor, useBuffersStore } from './buffers.js';
 import { isChannelTarget } from '../../../shared/channels.js';
 import { sameName } from '../utils/foldName.js';
 
-// Buffer favorites — the Friends/Contacts replacement. ONE per-user global
-// ordered list spanning networks; the sidebar renders it as two kind-filtered
-// sections ("Friends" = query buffers, "Favorites" = channels). The server is
-// the source of truth: mutations send a WS message and wait for the
-// `favorites-changed` echo (the full ordered list, replace wholesale — the
-// same frame seeds the connect burst). Drag UX still feels instant because
-// vuedraggable updates its own local order during the drag; this store
-// catches up on drop.
+// One per-user ordered list across networks, shown as two sections (Friends =
+// queries, Favorites = channels). Mutations wait for the server's
+// `favorites-changed` echo, which carries the full list.
 
 export interface FavoriteEntry {
   networkId: number;
@@ -31,20 +26,13 @@ export const useFavoritesStore = defineStore('favorites', {
     entries: [] as FavoriteEntry[],
   }),
   getters: {
-    // Names are compared by the network's casemapping, never a bare
-    // lowercase: under rfc1459 `nick[a]` and `nick{a}` are one name.
+    // Compared by the network's casemapping: under rfc1459 `nick[a]` and
+    // `nick{a}` are one name.
     isFavorite: (state) => (networkId: number | string, target: string) =>
       state.entries.some((e) => isEntry(e, networkId, target)),
-    // The two kind-filtered views of the one global list, in global order —
-    // what the sidebar sections render and keyboard nav / the quick switcher
-    // walk. Entries whose buffer hasn't materialized yet are skipped (they
-    // surface once hydration lands), so consumers never see a dead row.
-    // `target` is re-resolved to the LOCAL buffer's casing: the entry carries
-    // the server-canonical spelling, but a client-materialized buffer can hold
-    // a divergent case (first-writer-wins, #327), and downstream consumers do
-    // exact `${networkId}::${target}` key lookups — an entry-cased key would
-    // miss the buffer, dropping it from unread-nav while excludeKeys still
-    // removed it from its network group (unreachable).
+    // Entries with no buffer yet are skipped. `target` takes the local buffer's
+    // casing, which can differ from the server's (#327): consumers look up the
+    // exact `${networkId}::${target}` key.
     sections(state): { friends: FavoriteEntry[]; channels: FavoriteEntry[] } {
       const buffers = useBuffersStore();
       const friends: FavoriteEntry[] = [];
@@ -54,28 +42,20 @@ export const useFavoritesStore = defineStore('favorites', {
         if (!buf) continue;
         if (buf.kind === 'server' || buf.kind === 'system') continue;
         const resolved = buf.target === e.target ? e : { ...e, target: buf.target };
-        // Split by channel PREFIX, not buf.kind: the client's deriveKind only
-        // knows '#', but the server counts '&'/'+'/'!' channels too
-        // (kindForTarget) — a favorited &local must land under FAVORITES with
-        // channel chrome, not under FRIENDS with a bogus presence dot.
+        // Split by prefix, not buf.kind: the client's deriveKind only knows
+        // '#', and '&', '+' and '!' are channels too.
         if (isChannelTarget(buf.target)) channels.push(resolved);
         else friends.push(resolved);
       }
       return { friends, channels };
     },
-    // The buffer key (`${networkId}::${target}`) of every favorite: what the
-    // network groups leave out. From `sections`, so the name is the local
-    // buffer's own, as it is spelled: an entry the server spells another way
-    // under the network's casemapping still matches its buffer, and is not
-    // listed twice. Nothing is folded here, so nothing is folded wrongly.
+    // The keys the network groups leave out. Built from `sections` so each key
+    // has the local buffer's spelling.
     favoriteKeys(): Set<string> {
       const { friends, channels } = this.sections;
       return new Set([...friends, ...channels].map((e) => `${e.networkId}::${e.target}`));
     },
-    // The ready-made bufferOrder injection ({friends, channels, excludeKeys})
-    // for keyboard nav and the quick switcher. One owner: assembling it
-    // field-by-field at each call site around an optional param invites a
-    // caller that forgets it and silently walks a divergent, un-deduped order.
+    // The bufferOrder injection for keyboard nav and the quick switcher.
     orderInjection(): {
       friends: FavoriteEntry[];
       channels: FavoriteEntry[];
@@ -105,27 +85,22 @@ export const useFavoritesStore = defineStore('favorites', {
         bufferId: idFor(networkId, target),
       });
     },
-    // A drag inside one kind-filtered section sends only that section's ids —
-    // the server floats them to the front and keeps unmentioned favorites in
-    // their existing relative order, so the other section is untouched.
+    // A drag sends one section's ids; the server keeps unmentioned favorites
+    // in their relative order.
     reorder(bufferIds: number[]) {
       socketSend({ type: 'reorder-favorites', bufferIds });
     },
-    // Lifecycle hooks (lib/bufferLifecycle.ts). Belt-and-suspenders: the
-    // server's favorites-changed echo is authoritative (close⇒unfavorite,
-    // merges, and hard deletes all republish), but the sweep keeps the local
-    // mirror honest in the gap.
+    // bufferLifecycle hooks: they cover the gap before the server's
+    // favorites-changed echo.
     dropBuffer(networkId: number | string | null, target: string) {
       if (networkId == null) return;
       this.entries = this.entries.filter((e) => !isEntry(e, networkId, target));
     },
     rekeyBuffer(networkId: number | string | null, from: string, to: string) {
       if (networkId == null) return;
-      // Destination wins on a rename/merge collision (matching the buffers
-      // store): if `to` is already a favorite, mapping `from` onto it would
-      // duplicate the entry — drop the source instead. A rename the network
-      // folds to the same name finds no other entry, and is a rekey: the
-      // server sends favorites-changed for a merge, not for that.
+      // If `to` is already a favorite, drop `from` rather than duplicate it.
+      // A rename that folds to the same name is a rekey: the server sends no
+      // favorites-changed for it.
       const toExists = this.entries.some(
         (e) => isEntry(e, networkId, to) && !isEntry(e, networkId, from),
       );
