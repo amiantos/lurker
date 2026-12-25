@@ -11,13 +11,13 @@ import {
   advertisedUploadLimits,
   effectiveUploadCapBytes,
   formatCapMb,
-} from '../services/uploadLimits.js';
-import { thumbnailFormat } from '../services/thumbnailFormat.js';
+} from '../services/uploads/uploadLimits.js';
+import { thumbnailFormat } from '../services/media/thumbnailFormat.js';
 import { driverIds } from '../services/uploadProviders/index.js';
 import { loadDriverForRef, deletableWith } from '../services/uploadProviders/resolve.js';
-import { hostedDeletable, deleteHostedUpload } from '../services/hostedUploadDelete.js';
+import { hostedDeletable, deleteHostedUpload } from '../services/uploads/hostedUploadDelete.js';
 import type { UploadListRow } from '../db/uploadHistory.js';
-import { queuePosterCatchUp } from '../services/uploadPoster.js';
+import { queuePosterCatchUp } from '../services/uploads/uploadPoster.js';
 import {
   listUploads,
   isUploadKind,
@@ -39,7 +39,7 @@ import {
   UploadRequestError,
   UPLOAD_TMP_DIR,
   uploadTempName,
-} from '../services/uploadService.js';
+} from '../services/uploads/uploadService.js';
 
 const router = Router();
 router.use(requireAuth);

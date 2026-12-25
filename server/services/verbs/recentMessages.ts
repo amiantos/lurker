@@ -4,7 +4,7 @@
 import { registerVerb } from '../verbRegistry.js';
 import { listMessagesCounted, hasOlderRow } from '../../db/messages.js';
 import { asPageUnit } from '../../../shared/eventFilter.js';
-import { decorateMessage, bufferNotifyAlways } from '../wsHub.js';
+import { decorateMessage, bufferNotifyAlways } from '../ws/wsHub.js';
 
 /** Authenticated caller context passed to every verb handler. */
 interface VerbContext {

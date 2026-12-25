@@ -134,7 +134,7 @@ describe('login / logout / me', () => {
     // their own instance with no recourse but SQL.
     const db = (await import('../db/index.js')).default;
     const { setPasswordHash, findUserByUsername } = await import('../db/users.js');
-    const { hashPassword } = await import('../services/password.js');
+    const { hashPassword } = await import('../services/auth/password.js');
     db.prepare('INSERT INTO users (username, role) VALUES (?, ?)').run('legacy user', 'user');
     const legacy = findUserByUsername('legacy user')!;
     setPasswordHash(legacy.id, hashPassword('longenoughpw'));
@@ -425,7 +425,7 @@ describe('POST /api/auth/login/token', () => {
 
   beforeAll(async () => {
     const { createUser, setPasswordHash } = await import('../db/users.js');
-    const { hashPassword } = await import('../services/password.js');
+    const { hashPassword } = await import('../services/auth/password.js');
     const user = createUser(USERNAME);
     setPasswordHash(user.id, hashPassword(PASSWORD));
   });

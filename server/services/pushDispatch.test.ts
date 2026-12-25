@@ -14,7 +14,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import type { PushSender } from './push/types.js';
-import type { PushPayload } from './notificationContent.js';
+import type { PushPayload } from './push/notificationContent.js';
 import type { User } from '../db/users.js';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lurker-dispatch-'));
@@ -63,7 +63,7 @@ vi.mock('web-push', () => ({
   sendNotification: async () => {},
 }));
 
-let pushService: typeof import('./pushService.js');
+let pushService: typeof import('./push/pushService.js');
 let pushDb: typeof import('../db/pushSubscriptions.js');
 let createUser: typeof import('../db/users.js').createUser;
 let user: User;
@@ -71,7 +71,7 @@ let user: User;
 beforeAll(async () => {
   ({ createUser } = await import('../db/users.js'));
   pushDb = await import('../db/pushSubscriptions.js');
-  pushService = await import('./pushService.js');
+  pushService = await import('./push/pushService.js');
 });
 
 afterAll(() => fs.rmSync(tmpDir, { recursive: true, force: true }));

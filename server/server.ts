@@ -13,14 +13,14 @@ import 'dotenv/config';
 import http from 'http';
 
 import { buildApp } from './app.js';
-import ircManager from './services/ircManager.js';
+import ircManager from './services/irc/ircManager.js';
 import {
   EngineLink,
   engineConfigured,
   startEngineLink,
   stopEngineLink,
 } from './services/engineLink.js';
-import { attachWsHub } from './services/wsHub.js';
+import { attachWsHub } from './services/ws/wsHub.js';
 import './services/verbs/index.js';
 import { getNodeSecret } from './middleware/nodeAuth.js';
 import { nodeUploadConfigured } from './services/uploadProviders/nodeUpload.js';
@@ -37,7 +37,7 @@ import { kickMergeDrain } from './db/bufferMergeDrain.js';
 import { listGrandfatheredUsernames } from './db/users.js';
 import { backfillEncryptColumns } from './db/secretBackfill.js';
 import { assertPushCredentials } from './services/push/credentials.js';
-import { warnVapidSubject } from './services/pushService.js';
+import { warnVapidSubject } from './services/push/pushService.js';
 import { resolveSessionSecret } from './utils/sessionSecret.js';
 import { getEdition, isNodeMode } from './utils/edition.js';
 import { warnRetiredPreviewEnv } from './utils/previews.js';
@@ -60,15 +60,15 @@ import {
   isBouncerEnabled,
   bouncerPort,
   bouncerBindHost,
-} from './services/bouncer.js';
+} from './services/bouncer/bouncer.js';
 import {
   recoverInterruptedExports,
   startExportSweeper,
   shutdownExportJobs,
-} from './services/exportJobs.js';
-import { startIgnoreSweeper, stopIgnoreSweeper } from './services/ignoreSweeper.js';
+} from './services/exports/exportJobs.js';
+import { startIgnoreSweeper, stopIgnoreSweeper } from './services/rules/ignoreSweeper.js';
 import { sweepTempUploads } from './routes/uploads.js';
-import { startUploadSessionSweeper } from './services/uploadSessions.js';
+import { startUploadSessionSweeper } from './services/uploads/uploadSessions.js';
 import { failInterruptedDccSends, settleInterruptedDccReceives } from './db/dccTransfers.js';
 import { startEventLoopMonitor, stopEventLoopMonitor } from './services/eventLoopMonitor.js';
 import { describeRecentSyncWork } from './services/syncWork.js';

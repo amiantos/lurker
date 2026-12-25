@@ -33,14 +33,18 @@ import {
   store,
   trackPendingStore,
 } from '../services/previewCache/index.js';
-import { resolvePreview, toDescriptor, MAX_URLS_PER_REQUEST } from '../services/linkPreview.js';
-import { proxyableContentType, MAX_IMAGE_PROXY_BYTES } from '../services/previewShared.js';
-import { decoderAvatar, decoderFetch } from '../services/previewClient.js';
+import {
+  resolvePreview,
+  toDescriptor,
+  MAX_URLS_PER_REQUEST,
+} from '../services/previews/linkPreview.js';
+import { proxyableContentType, MAX_IMAGE_PROXY_BYTES } from '../services/previews/previewShared.js';
+import { decoderAvatar, decoderFetch } from '../services/previews/previewClient.js';
 import {
   verifyAvatarToken,
   verifyProxyToken,
   verifyPosterToken,
-} from '../services/mediaProxyToken.js';
+} from '../services/media/mediaProxyToken.js';
 import { imageSignatureOf, SIGNATURE_BYTES, webpCanvasSize } from '../utils/imageSignature.js';
 import { previewsEnabled } from '../utils/previews.js';
 import { SlotPool } from '../utils/slotPool.js';

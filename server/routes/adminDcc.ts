@@ -23,8 +23,12 @@ import {
   userHasCapability,
   userIdsWithCapability,
 } from '../db/userCapabilities.js';
-import { dccAllowPrivateHosts, dccMasterEnabled, dccMaxFileBytes } from '../services/dccConfig.js';
-import { DCC_FREE_DISK_FLOOR_BYTES, dccRoot } from '../services/dccPaths.js';
+import {
+  dccAllowPrivateHosts,
+  dccMasterEnabled,
+  dccMaxFileBytes,
+} from '../services/dcc/dccConfig.js';
+import { DCC_FREE_DISK_FLOOR_BYTES, dccRoot } from '../services/dcc/dccPaths.js';
 import { listDccStoredBytes } from '../db/dccTransfers.js';
 import {
   getDccStorageLimit,

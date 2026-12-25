@@ -6,7 +6,7 @@
 
 import { foldTargetFor } from '../../db/buffers.js';
 import { isChannelTarget } from '../../../shared/channels.js';
-import { parseLine } from '../bouncerClientFilter.js';
+import { parseLine } from './bouncerClientFilter.js';
 import { SERVER_NAME, RELAY_DROP } from './constants.js';
 
 // Rewrite the target-nick param of a server numeric (`[@tags ]:prefix NNN nick …`).

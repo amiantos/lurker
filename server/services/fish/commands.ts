@@ -8,7 +8,7 @@
 // the exchange work with the network down.
 
 import { isChannelTarget } from '../../../shared/channels.js';
-import ircManager from '../ircManager.js';
+import ircManager from '../irc/ircManager.js';
 import fishManager from './manager.js';
 
 /** Says how it went: to every screen, or (`onlyAsker`) to the one that asked. */

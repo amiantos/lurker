@@ -5,11 +5,11 @@ import type { Client as IrcClient } from 'irc-framework';
 import type { Network } from '../../db/networks.js';
 import { isClosed as isBufferClosed } from '../../db/buffers.js';
 import { evaluateIgnores } from '../../../shared/ignoreMatch.js';
-import ignoreRulesService from '../ignoreRulesService.js';
+import ignoreRulesService from '../rules/ignoreRulesService.js';
 import { changedSettings, effectiveSetting, effectiveSettings } from '../settingsService.js';
 import { APP_NAME, APP_VERSION } from '../../utils/userAgent.js';
 import { RateLimiter } from '../rateLimiter.js';
-import { SendPacer, type WriteOptions } from '../sendPacer.js';
+import { SendPacer, type WriteOptions } from './sendPacer.js';
 import {
   buildCtcpReply,
   CTCP_ANSWER_SETTINGS,
@@ -25,9 +25,9 @@ import {
   parseCtcp,
   type CtcpAnswerer,
   type CtcpReplyConfig,
-} from '../ctcp.js';
+} from './ctcp.js';
 import { attachedIrcClients } from '../attachedIrcClients.js';
-import { parseDcc } from '../dcc.js';
+import { parseDcc } from '../dcc/dcc.js';
 import { findArmedRequest } from '../../db/dccTransfers.js';
 import { isChannelTarget, channelReadings } from '../../../shared/channels.js';
 import { type IrcEvent, type EnrichedEvent, isRpe2eCtcp, buildUserhost } from './events.js';

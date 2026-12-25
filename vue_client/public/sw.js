@@ -38,7 +38,7 @@ function syncAppBadge(data) {
 // receiving pushes from a server that already composes, and a server mid-rollback
 // may still send a payload without them, so both directions have to keep working.
 //
-// These functions are a byte-for-byte twin of server/services/notificationContent.ts.
+// These functions are a byte-for-byte twin of server/services/push/notificationContent.ts.
 // They become dead code once every client has cycled onto a worker that reads the
 // server's fields, at which point both these and the semantic fields on the wire
 // can go. The raw `text` already has (#1045 prep), so `data.text` below only

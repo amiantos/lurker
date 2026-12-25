@@ -11,7 +11,7 @@
 import { Router } from 'express';
 import type { Request, Response } from 'express';
 import { instanceJitsiUrl, setInstanceJitsiUrl } from '../db/instanceSettings.js';
-import { fanOutJitsiUrlToAll } from '../services/wsHub.js';
+import { fanOutJitsiUrlToAll } from '../services/ws/wsHub.js';
 import { normalizeJitsiBase } from '../../shared/jitsi.js';
 
 const router = Router();

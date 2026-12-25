@@ -70,7 +70,7 @@ declare module 'irc-framework' {
     };
     /**
      * Proxy this connection's socket through a SOCKS5 / HTTP CONNECT proxy
-     * (#303). Read by services/proxyTransport.ts, which is Lurker's own
+     * (#303). Read by services/irc/proxyTransport.ts, which is Lurker's own
      * subclass of the net transport — NOT by irc-framework, whose built-in
      * `socks` option is deliberately unused (SOCKS5 only, no HTTP CONNECT, and
      * it drops `outgoing_addr` on the proxied branch).
@@ -272,7 +272,7 @@ declare module 'irc-framework/src/linebreak.js' {
 }
 
 // irc-framework's built-in TCP/TLS transport, imported directly so
-// services/proxyTransport.ts can subclass it and override connect() alone —
+// services/irc/proxyTransport.ts can subclass it and override connect() alone —
 // everything else (writeLine, the line framing in onSocketData, disposeSocket,
 // close, setEncoding) is inherited unchanged.
 //

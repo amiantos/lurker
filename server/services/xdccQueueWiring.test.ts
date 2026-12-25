@@ -26,7 +26,7 @@ import {
   listDccTransfers,
   type DccTransferRow,
 } from '../db/dccTransfers.js';
-import { IrcConnection } from './ircConnection.js';
+import { IrcConnection } from './irc/ircConnection.js';
 
 beforeAll(() => {
   createUser('xdcc-alice'); // id 1

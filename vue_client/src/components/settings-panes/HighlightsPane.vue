@@ -181,7 +181,7 @@ import { PenIcon, ToggleLeftIcon, ToggleRightIcon, TrashIcon } from '@lucide/vue
 
 type RuleKind = 'substr' | 'full' | 'glob' | 'regex';
 
-// Mirrors MAX_PATTERN_LENGTH in server/services/highlightRulesService.ts.
+// Mirrors MAX_PATTERN_LENGTH in server/services/rules/highlightRulesService.ts.
 const MAX_PATTERN_LENGTH = 256;
 
 const networksStore = useNetworksStore();

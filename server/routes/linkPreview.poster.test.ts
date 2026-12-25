@@ -114,7 +114,7 @@ describe('a video card with a poster', () => {
   it('404s a VALIDLY SIGNED token whose poster was never stored', async () => {
     // The honest miss: we signed this key (so 403 would be wrong), but nothing is cached
     // under it — evicted, cache cleared, or a token minted for a poster that never landed.
-    const { mintPosterToken } = await import('../services/mediaProxyToken.js');
+    const { mintPosterToken } = await import('../services/media/mediaProxyToken.js');
     const { posterCacheKey } = await import('../services/previewCache/index.js');
     const token = mintPosterToken(posterCacheKey('https://cdn.example.com/never-stored.mp4'));
     const res = await agent.get(`/api/link-preview/poster/${token}`);
@@ -126,7 +126,7 @@ describe('a video card with a poster', () => {
     // it shares the cache index the poster route reads. First prove an image IS cached under
     // that key by proxying it through the (token-gated) media route...
     const url = 'https://cdn.example.com/someone-elses.png';
-    const { mintProxyToken } = await import('../services/mediaProxyToken.js');
+    const { mintProxyToken } = await import('../services/media/mediaProxyToken.js');
     stub.onFetch = (_u, res) => {
       res.writeHead(200, {
         'content-type': 'image/jpeg',

@@ -14,7 +14,7 @@ import { createApp, nextTick } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import { createRouter, createMemoryHistory } from 'vue-router';
 import '../src/assets/main.css';
-import BufferList from '../src/components/BufferList.vue';
+import BufferList from '../src/components/buffers/BufferList.vue';
 import { useNetworksStore } from '../src/stores/networks.js';
 import { useBuffersStore } from '../src/stores/buffers.js';
 import { usePinsStore } from '../src/stores/pins.js';

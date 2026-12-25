@@ -8,13 +8,13 @@
 // MUST be first: see ircConnection.test.ts.
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, vi, beforeAll } from 'vitest';
-import { IrcConnection } from './ircConnection.js';
+import { IrcConnection } from './irc/ircConnection.js';
 import { createUser } from '../db/users.js';
 import { createNetwork } from '../db/networks.js';
 import { getBuffer, ensureOpen, close as closeBuffer } from '../db/buffers.js';
 import { insertMessage, listMessages } from '../db/messages.js';
 import { addRule, listRules } from '../db/ignoredMasks.js';
-import ignoreRulesService from './ignoreRulesService.js';
+import ignoreRulesService from './rules/ignoreRulesService.js';
 import { CHANNEL_RENAME_CAP } from '../../shared/channelRename.js';
 
 let userId: number;

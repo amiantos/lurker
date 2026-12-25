@@ -10,8 +10,8 @@ import { setupTestDb, createTestApp, createAuthedAgent } from '../test-utils/tes
 const ctx = setupTestDb('routes-admin-general');
 
 const fanOutJitsiUrlToAll = vi.fn<() => void>();
-vi.mock('../services/wsHub.js', async (orig) => ({
-  ...(await orig<typeof import('../services/wsHub.js')>()),
+vi.mock('../services/ws/wsHub.js', async (orig) => ({
+  ...(await orig<typeof import('../services/ws/wsHub.js')>()),
   fanOutJitsiUrlToAll: () => fanOutJitsiUrlToAll(),
 }));
 

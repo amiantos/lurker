@@ -15,12 +15,12 @@ import { getPeerPresence } from '../db/peerPresence.js';
 import { FakeIrcd } from '../test-utils/fakeIrcd.js';
 import { until } from '../test-utils/until.js';
 
-let IrcConnection: typeof import('./ircConnection.js').IrcConnection;
+let IrcConnection: typeof import('./irc/ircConnection.js').IrcConnection;
 let ircd: FakeIrcd;
 let userId: number;
 
 beforeAll(async () => {
-  ({ IrcConnection } = await import('./ircConnection.js'));
+  ({ IrcConnection } = await import('./irc/ircConnection.js'));
   ircd = await FakeIrcd.start({});
   userId = createUser('ison-presence').id;
 });

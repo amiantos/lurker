@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The bouncer's own environment, read on demand. Kept out of services/bouncer.ts
+// The bouncer's own environment, read on demand. Kept out of services/bouncer/bouncer.ts
 // so that asking "does this instance run a bouncer?" — which the public
 // /api/config answers on every boot — doesn't drag the bouncer, ircManager and
 // the database in behind it.

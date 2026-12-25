@@ -13,7 +13,7 @@ import { createApp, nextTick } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import { createRouter, createMemoryHistory } from 'vue-router';
 import '../src/assets/main.css';
-import MessageList from '../src/components/MessageList.vue';
+import MessageList from '../src/components/messages/MessageList.vue';
 import { useNetworksStore } from '../src/stores/networks.js';
 import { useBuffersStore } from '../src/stores/buffers.js';
 import { useSettingsStore } from '../src/stores/settings.js';

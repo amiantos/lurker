@@ -5,10 +5,10 @@
 // notes, ignores.
 
 import type { User } from '../../db/users.js';
-import ircManager from '../ircManager.js';
-import { resolveAwayScope } from '../ircManager.js';
-import ignoreRulesService from '../ignoreRulesService.js';
-import { parseIgnoreInput, maskToRuleInput } from '../ignoreRuleInput.js';
+import ircManager from '../irc/ircManager.js';
+import { resolveAwayScope } from '../irc/ircManager.js';
+import ignoreRulesService from '../rules/ignoreRulesService.js';
+import { parseIgnoreInput, maskToRuleInput } from '../rules/ignoreRuleInput.js';
 import { evaluatePresence } from '../presence.js';
 import { ownsNetwork, setNetworkCollapsed, setNetworkHideMuted } from '../../db/networks.js';
 import * as chanlistDb from '../../db/chanlist.js';
@@ -24,7 +24,7 @@ import {
   fanOutIgnoreList,
   isWholeBufferMuteRule,
   refreshDmReadState,
-} from '../wsHub.js';
+} from './wsHub.js';
 import { rejectField } from './replies.js';
 
 export function onPresence(ws: LurkerWebSocket, user: User, msg: WsPayload): void {

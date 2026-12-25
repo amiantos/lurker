@@ -12,8 +12,8 @@ import {
   writePeerState,
   deletePeerPresence,
 } from '../../db/peerPresence.js';
-import { MonitorList, type MonitorHolder, type MonitorSync } from '../monitorList.js';
-import type { SendPriority } from '../sendPacer.js';
+import { MonitorList, type MonitorHolder, type MonitorSync } from './monitorList.js';
+import type { SendPriority } from './sendPacer.js';
 import { type IrcEvent, type EnrichedEvent, isDmTargetName } from './events.js';
 import type { ChannelState } from './channelState.js';
 import type { TrackReason, PeerWatch } from './presence.js';

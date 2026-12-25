@@ -64,7 +64,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import NickAvatar from './NickAvatar.vue';
+import NickAvatar from './messages/NickAvatar.vue';
 import { useNickColors } from '../composables/useNickColors.js';
 import { useSettingsStore } from '../stores/settings.js';
 import { formatTimestamp } from '../utils/timestamp.js';

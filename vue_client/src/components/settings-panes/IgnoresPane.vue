@@ -241,7 +241,7 @@ const LEVEL_HINTS: Record<string, string> = {
   CTCPS: 'No automatic replies to their CTCP requests',
 };
 
-// Mirrors MAX_PATTERN_LENGTH in server/services/ignoreRulesService.ts.
+// Mirrors MAX_PATTERN_LENGTH in server/services/rules/ignoreRulesService.ts.
 const MAX_PATTERN_LENGTH = 512;
 
 const networksStore = useNetworksStore();

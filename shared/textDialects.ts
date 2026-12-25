@@ -11,7 +11,7 @@
  * and a `.json` lost the one thing that told an editor how to read it.
  *
  * ⚠ This is the ONE deliberate relaxation of "the ext is NEVER the client's claim"
- * (services/contentClass.ts). That rule exists so a user's `.html` cannot become the
+ * (services/media/contentClass.ts). That rule exists so a user's `.html` cannot become the
  * served extension, and it is preserved by the SHAPE of this table, not by the source
  * of the answer: the extension can only ever be one of these three values, whatever
  * the caller says. Adding an entry is therefore a real security decision — the type

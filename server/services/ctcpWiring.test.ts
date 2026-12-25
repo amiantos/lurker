@@ -12,7 +12,7 @@
 // the real data/lurker.db.
 import '../test-utils/isolateDb.js';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { IrcConnection } from './ircConnection.js';
+import { IrcConnection } from './irc/ircConnection.js';
 import { stubCtcpRequest } from '../test-utils/ctcpStub.js';
 import { setAttachedIrcClientCounter } from './attachedIrcClients.js';
 import { createUser } from '../db/users.js';
@@ -20,8 +20,8 @@ import { createNetwork } from '../db/networks.js';
 import { APP_NAME, APP_VERSION } from '../utils/userAgent.js';
 import settingsService from './settingsService.js';
 import * as buffers from '../db/buffers.js';
-import ircManager from './ircManager.js';
-import ignoreRulesService from './ignoreRulesService.js';
+import ircManager from './irc/ircManager.js';
+import ignoreRulesService from './rules/ignoreRulesService.js';
 
 // The default ctcp.version template (`${name} ${version}`) expands to this.
 const DEFAULT_VERSION_REPLY = `${APP_NAME} ${APP_VERSION}`;

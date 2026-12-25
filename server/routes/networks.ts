@@ -22,7 +22,7 @@ import {
   clientCertBundle,
 } from '../utils/clientCert.js';
 import { listChannelsForNetwork, seedAutojoinChannel } from '../db/buffers.js';
-import ircManager from '../services/ircManager.js';
+import ircManager from '../services/irc/ircManager.js';
 import {
   isNetworkHostAllowed,
   hostAllowedChecker,
@@ -32,7 +32,11 @@ import {
 } from '../services/networkPolicy.js';
 import { validateProxy, isProxyProblem } from '../../shared/proxy.js';
 import { parseChannelNames } from '../../shared/channels.js';
-import { fanOutToUser, favoritesChangedFrame, categoriesChangedFrame } from '../services/wsHub.js';
+import {
+  fanOutToUser,
+  favoritesChangedFrame,
+  categoriesChangedFrame,
+} from '../services/ws/wsHub.js';
 import { renumberFavorites } from '../db/favoriteBuffers.js';
 import { dropXdccQueue } from '../db/dccTransfers.js';
 import {
@@ -40,8 +44,8 @@ import {
   networkMetadataValues,
   saveNetworkMetadataMany,
 } from '../db/networkMetadata.js';
-import { ownMetadataToSave, sizedAvatarUrl } from '../services/ircMetadata.js';
-import { avatarClientUrl } from '../services/avatarProxy.js';
+import { ownMetadataToSave, sizedAvatarUrl } from '../services/irc/ircMetadata.js';
+import { avatarClientUrl } from '../services/media/avatarProxy.js';
 import { singleLine } from '../services/verbs/args.js';
 
 const router = Router();

@@ -23,8 +23,8 @@ let adminAgent: LurkerTestAgent;
 let createUser: typeof import('../db/users.js').createUser;
 let setPasswordHash: typeof import('../db/users.js').setPasswordHash;
 let getPasswordHash: typeof import('../db/users.js').getPasswordHash;
-let hashPassword: typeof import('../services/password.js').hashPassword;
-let verifyPassword: typeof import('../services/password.js').verifyPassword;
+let hashPassword: typeof import('../services/auth/password.js').hashPassword;
+let verifyPassword: typeof import('../services/auth/password.js').verifyPassword;
 let recovery: typeof import('../db/accountRecovery.js');
 let admin: ReturnType<typeof import('../db/users.js').createUser>;
 
@@ -37,7 +37,7 @@ async function issue(userId: number): Promise<{ token: string; url: string; stat
 
 beforeAll(async () => {
   ({ createUser, setPasswordHash, getPasswordHash } = await import('../db/users.js'));
-  ({ hashPassword, verifyPassword } = await import('../services/password.js'));
+  ({ hashPassword, verifyPassword } = await import('../services/auth/password.js'));
   recovery = await import('../db/accountRecovery.js');
   const authRouter = (await import('./auth.js')).default;
   const adminRouter = (await import('./admin.js')).default;

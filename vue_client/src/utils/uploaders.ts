@@ -115,7 +115,7 @@ export function missingRequired(
 
 // What the upload route accepts: images, text, and the media we can strip metadata
 // from (mp4/mov/m4v/m4a/m4b/3gp/3g2/mp3/webm/mkv/ogg/opus/flac/wav — see
-// server/services/contentClass.ts).
+// server/services/media/contentClass.ts).
 //
 // This is the file PICKER's `accept` attribute, and nothing else. The drop and paste
 // gates deliberately do not share it — they go through the looser isUploadableType()

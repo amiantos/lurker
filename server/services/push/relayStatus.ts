@@ -9,7 +9,7 @@
 // opt-in (§5a) means this server doesn't contact the relay on its own.
 
 import * as webpush from 'web-push';
-import { vapidCredentials } from '../pushService.js';
+import { vapidCredentials } from './pushService.js';
 import { RELAY_ORIGIN } from './relayOrigin.js';
 import type { RelayStatus } from '../../../shared/relayStatus.js';
 

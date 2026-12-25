@@ -14,7 +14,7 @@
 
 import { Router } from 'express';
 import type { Request, Response } from 'express';
-import { getPublicKey, vapidSubjectStatus } from '../services/pushService.js';
+import { getPublicKey, vapidSubjectStatus } from '../services/push/pushService.js';
 import { senderFor } from '../services/push/index.js';
 import { PUSH_TRANSPORTS } from '../db/pushSubscriptions.js';
 import { pushRelayEnabled } from '../db/instanceSettings.js';

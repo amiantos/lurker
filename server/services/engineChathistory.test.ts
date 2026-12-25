@@ -13,7 +13,7 @@ import db from '../db/index.js';
 import { createUser } from '../db/users.js';
 import { createNetwork } from '../db/networks.js';
 import type { Network } from '../db/networks.js';
-import ircManager from './ircManager.js';
+import ircManager from './irc/ircManager.js';
 import { startEngineHarness } from '../test-utils/engineHarness.js';
 import type { EngineHarness } from '../test-utils/engineHarness.js';
 import { until } from '../test-utils/until.js';

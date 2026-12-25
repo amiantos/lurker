@@ -18,9 +18,9 @@ import {
   type MetadataLimits,
   type MetadataRecord,
   METADATA_ABSENT_SNAPSHOT_DAYS,
-} from '../ircMetadata.js';
+} from './ircMetadata.js';
 import { ownMetadataRefusal } from '../../../shared/metadataKeys.js';
-import { avatarClientUrl } from '../avatarProxy.js';
+import { avatarClientUrl } from '../media/avatarProxy.js';
 import {
   clearNetworkMetadata,
   listNetworkMetadata,
@@ -34,8 +34,8 @@ import {
   nickHasChatLines,
   type CachedUserMetadata,
 } from '../../db/userMetadataCache.js';
-import { MonitorList } from '../monitorList.js';
-import { ReplyRouter, type Asker, type QueryEnd, type ReplyOwner } from '../replyRouter.js';
+import { MonitorList } from './monitorList.js';
+import { ReplyRouter, type Asker, type QueryEnd, type ReplyOwner } from './replyRouter.js';
 import type { IrcEvent, EnrichedEvent } from './events.js';
 import type { ChannelState } from './channelState.js';
 import {

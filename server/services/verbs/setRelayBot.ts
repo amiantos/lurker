@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { registerVerb } from '../verbRegistry.js';
-import ircManager from '../ircManager.js';
-import { fanOutToUser } from '../wsHub.js';
+import ircManager from '../irc/ircManager.js';
+import { fanOutToUser } from '../ws/wsHub.js';
 import { capText } from '../../utils/capText.js';
 import { RELAY_SOURCE_MAX } from '../../../shared/parseRelay.js';
 

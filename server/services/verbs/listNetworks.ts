@@ -3,7 +3,7 @@
 
 import { registerVerb } from '../verbRegistry.js';
 import { listNetworksForUser } from '../../db/networks.js';
-import ircManager from '../ircManager.js';
+import ircManager from '../irc/ircManager.js';
 
 /** Authenticated caller context passed to every verb handler. */
 interface VerbContext {

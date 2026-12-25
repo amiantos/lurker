@@ -40,7 +40,7 @@ beforeAll(async () => {
   ({ createUser } = await import('../db/users.js'));
   ({ createSession } = await import('../db/sessions.js'));
   const { buildApp } = await import('../app.js');
-  const wsHub = await import('../services/wsHub.js');
+  const wsHub = await import('../services/ws/wsHub.js');
   app = buildApp(TEST_SESSION_SECRET);
   // HTTP and the hub on one server, so the sockets a revoke has to close are the
   // ones this process opened.

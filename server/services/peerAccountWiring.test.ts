@@ -12,7 +12,7 @@
 // the real data/lurker.db.
 import '../test-utils/isolateDb.js';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { IrcConnection } from './ircConnection.js';
+import { IrcConnection } from './irc/ircConnection.js';
 import { createUser } from '../db/users.js';
 import { createNetwork, getNetwork } from '../db/networks.js';
 

@@ -82,7 +82,7 @@ const fakeManager = {
   partReturn: undefined as boolean | undefined,
 };
 
-vi.mock('../services/ircManager.js', () => ({ default: fakeManager }));
+vi.mock('../services/irc/ircManager.js', () => ({ default: fakeManager }));
 
 // Read straight from the row: the point is what was STORED by the time the dial
 // went out, not what an API response said afterwards.

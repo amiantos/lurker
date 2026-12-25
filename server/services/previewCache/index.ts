@@ -32,7 +32,7 @@ import {
   recordCached,
   forget,
 } from '../../db/previewCache.js';
-import { kindForContentType, MAX_IMAGE_PROXY_BYTES } from '../previewShared.js';
+import { kindForContentType, MAX_IMAGE_PROXY_BYTES } from '../previews/previewShared.js';
 import { imageSignatureOf, SIGNATURE_BYTES } from '../../utils/imageSignature.js';
 import { cacheConfig, cacheEnabled, expired, MAX_AGE_MS } from './config.js';
 import {

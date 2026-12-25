@@ -55,7 +55,7 @@ let upsertDraft: typeof import('../db/drafts.js').upsertDraft;
 let writeAwayMarker: typeof import('../db/networkAwayState.js').writeAwayMarker;
 let addInputHistory: typeof import('../db/inputHistory.js').addEntry;
 let EXPORT_TABLES: typeof import('../db/exportSchema.js').EXPORT_TABLES;
-let buildExportZip: typeof import('./exportService.js').buildExportZip;
+let buildExportZip: typeof import('./exports/exportService.js').buildExportZip;
 let importFromZipBuffer: typeof import('./importService.js').importFromZipBuffer;
 let ImportError: typeof import('./importService.js').ImportError;
 let EXPORT_FORMAT_VERSION: typeof import('../db/exportSchema.js').EXPORT_FORMAT_VERSION;
@@ -84,7 +84,7 @@ beforeAll(async () => {
   ({ writeAwayMarker } = await import('../db/networkAwayState.js'));
   const ih = await import('../db/inputHistory.js');
   addInputHistory = ih.addEntry;
-  ({ buildExportZip } = await import('./exportService.js'));
+  ({ buildExportZip } = await import('./exports/exportService.js'));
   ({ importFromZipBuffer, ImportError } = await import('./importService.js'));
   ({ EXPORT_FORMAT_VERSION, EXPORT_TABLES } = await import('../db/exportSchema.js'));
 });

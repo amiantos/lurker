@@ -4,8 +4,8 @@
 // The caps the bouncer offers its clients, and its limits and timeouts.
 
 import { REDACTION_CAP } from '../../../shared/redaction.js';
-import { EXTENDED_MONITOR_CAPS } from '../bouncerClientFilter.js';
-import { METADATA_CAP } from '../ircMetadata.js';
+import { EXTENDED_MONITOR_CAPS } from './bouncerClientFilter.js';
+import { METADATA_CAP } from '../irc/ircMetadata.js';
 import { CHANNEL_RENAME_CAP } from '../../../shared/channelRename.js';
 
 export const SERVER_NAME = 'lurker.bouncer';

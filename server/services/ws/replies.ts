@@ -4,7 +4,7 @@
 // The answers a refused or acknowledged client frame gets.
 
 import type { DraftWrite } from '../draftsService.js';
-import { type LurkerWebSocket, type WsPayload, frameType, send } from '../wsHub.js';
+import { type LurkerWebSocket, type WsPayload, frameType, send } from './wsHub.js';
 
 // A frame whose field is not the type the handler needs, on a path the verb
 // registry does not type. Answered like every other rejection here — an

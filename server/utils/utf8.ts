@@ -6,7 +6,7 @@
 //   SERVE time (routes/localUploads.ts): a magic-byte sniff came back empty, so
 //     decide whether to serve the bytes as text/plain (inline) or force a
 //     download. It only ever sees the first ~4 KB.
-//   UPLOAD time (services/contentClass.ts): decide whether a file with no binary
+//   UPLOAD time (services/media/contentClass.ts): decide whether a file with no binary
 //     signature is the `text` class. That answer must hold for the WHOLE file, not
 //     a window — otherwise "claim text/plain" is a way to smuggle arbitrary bytes
 //     past the accepted-type policy as a .txt.

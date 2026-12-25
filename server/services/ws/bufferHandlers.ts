@@ -6,7 +6,7 @@
 import type { User } from '../../db/users.js';
 import { asPageUnit } from '../../../shared/eventFilter.js';
 import { isChannelTarget } from '../../../shared/channels.js';
-import ircManager from '../ircManager.js';
+import ircManager from '../irc/ircManager.js';
 import { maxIdByBuffer, maxIdForBuffer } from '../../db/messages.js';
 import { getReadState, setClearedState } from '../../db/bufferReads.js';
 import { kindForTarget } from '../../db/buffers.js';
@@ -32,7 +32,7 @@ import {
   fanOut,
   broadcastReadState,
   closeBuffer,
-} from '../wsHub.js';
+} from './wsHub.js';
 import { rejectField } from './replies.js';
 
 export function onJoin(ws: LurkerWebSocket, user: User, msg: WsPayload): void {

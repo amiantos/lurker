@@ -9,7 +9,7 @@ import type { User } from '../../db/users.js';
 import type { Network } from '../../db/networks.js';
 import type { VerbContext } from '../verbRegistry.js';
 import { parseModeSpec } from '../../../shared/channelModes.js';
-import type { ModeListResult } from '../modeList.js';
+import type { ModeListResult } from '../irc/modeList.js';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lurker-test-verbs-'));
 process.env.DATABASE_PATH = path.join(tmpDir, 'test.db');
@@ -18,7 +18,7 @@ let createUser: typeof import('../../db/users.js').createUser;
 let createNetwork: typeof import('../../db/networks.js').createNetwork;
 let insertMessage: typeof import('../../db/messages.js').insertMessage;
 let callVerb: typeof import('../verbRegistry.js').callVerb;
-let ircManager: typeof import('../ircManager.js').default;
+let ircManager: typeof import('../irc/ircManager.js').default;
 
 let owner: User;
 let intruder: User;
@@ -32,7 +32,7 @@ beforeAll(async () => {
   // Importing the verbs aggregator triggers registration as a side effect.
   await import('./index.js');
   ({ callVerb } = await import('../verbRegistry.js'));
-  ircManager = (await import('../ircManager.js')).default;
+  ircManager = (await import('../irc/ircManager.js')).default;
 
   owner = createUser('verbs-owner');
   intruder = createUser('verbs-intruder');

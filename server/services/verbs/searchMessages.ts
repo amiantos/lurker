@@ -3,7 +3,7 @@
 
 import { registerVerb, type VerbContext } from '../verbRegistry.js';
 import { searchMessagesOffLoop } from '../searchRunner.js';
-import { decorateMessage } from '../wsHub.js';
+import { decorateMessage } from '../ws/wsHub.js';
 
 registerVerb({
   name: 'search_messages',

@@ -194,7 +194,7 @@ describe('favoritesChangedFrame (wsHub)', () => {
     favorites.favoriteBuffer(iris.id, netI!.id, '#chan');
     favorites.favoriteBuffer(iris.id, netI!.id, 'pal');
 
-    const { favoritesChangedFrame } = await import('../services/wsHub.js');
+    const { favoritesChangedFrame } = await import('../services/ws/wsHub.js');
     const frame = favoritesChangedFrame(iris.id);
     expect(frame.kind).toBe('favorites-changed');
     expect(frame.favorites).toEqual(favorites.listFavoritesForUser(iris.id));

@@ -35,7 +35,7 @@ process.env.LURKER_PREVIEW_CACHE_DIR = path.join(ctx.tmpDir, 'preview-cache');
 let stub: StubDecoder;
 let app: Express;
 let agent: LurkerTestAgent;
-let mintProxyToken: typeof import('../services/mediaProxyToken.js').mintProxyToken;
+let mintProxyToken: typeof import('../services/media/mediaProxyToken.js').mintProxyToken;
 let countCached: typeof import('../db/previewCache.js').countCached;
 let whenStoresSettle: typeof import('../services/previewCache/index.js').whenStoresSettle;
 
@@ -53,7 +53,7 @@ const tokenFor = (p: string): string => mintProxyToken(`${base}${p}`);
 beforeAll(async () => {
   stub = await startStubDecoder();
   const { createUser } = await import('../db/users.js');
-  ({ mintProxyToken } = await import('../services/mediaProxyToken.js'));
+  ({ mintProxyToken } = await import('../services/media/mediaProxyToken.js'));
   ({ countCached } = await import('../db/previewCache.js'));
   ({ whenStoresSettle } = await import('../services/previewCache/index.js'));
   const router = (await import('./linkPreview.js')).default;

@@ -21,7 +21,7 @@ let netId: number;
 let otherNetId: number;
 let buffers: typeof import('../db/buffers.js');
 let messages: typeof import('../db/messages.js');
-let ircManager: typeof import('../services/ircManager.js').default;
+let ircManager: typeof import('../services/irc/ircManager.js').default;
 
 // What the hub was handed to announce: the frames themselves are its own
 // handler's (wsHub's `buffer-renamed` branch), which the merge reuses.
@@ -46,7 +46,7 @@ beforeAll(async () => {
   const { createNetwork } = await import('../db/networks.js');
   buffers = await import('../db/buffers.js');
   messages = await import('../db/messages.js');
-  ircManager = (await import('../services/ircManager.js')).default;
+  ircManager = (await import('../services/irc/ircManager.js')).default;
   const { default: buffersRouter } = await import('./buffers.js');
 
   const a = createUser('buffers-alice');

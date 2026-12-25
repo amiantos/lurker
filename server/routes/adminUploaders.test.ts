@@ -329,7 +329,7 @@ describe('PUT /api/admin/uploaders/ceiling', () => {
   });
 
   it('raises it past 200, and every account that never set its own cap follows', async () => {
-    const { effectiveUploadCapBytes } = await import('../services/uploadLimits.js');
+    const { effectiveUploadCapBytes } = await import('../services/uploads/uploadLimits.js');
     const res = await adminAgent.put('/api/admin/uploaders/ceiling').send({ maxUploadMb: 300 });
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ ok: true, maxUploadMb: 300 });

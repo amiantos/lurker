@@ -23,7 +23,7 @@
 
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { USER_AGENT } from '../../utils/userAgent.js';
-import { storedContentType } from '../contentClass.js';
+import { storedContentType } from '../media/contentClass.js';
 import { putSource, isOk } from './multipart.js';
 import { hashOf, type UploadSource } from './source.js';
 import type { ConfigField, DriverCapabilities, UploadMeta, UploadResult } from './types.js';

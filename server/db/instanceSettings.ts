@@ -84,7 +84,7 @@ export const UPLOAD_CEILING_MB_KEY = 'uploads.max_upload_mb';
 /**
  * The admin-set upload ceiling in MiB, or null when the admin never set one
  * (#1131). Self-host only: on a hosted cell the ceiling is the operator's
- * LURKER_NODE_UPLOAD_MAX_MB, read in services/uploadLimits.ts, and a tenant's
+ * LURKER_NODE_UPLOAD_MAX_MB, read in services/uploads/uploadLimits.ts, and a tenant's
  * write here would be ignored. A stored value that won't parse reads as unset.
  */
 export function storedUploadCeilingMb(): number | null {

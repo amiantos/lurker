@@ -38,9 +38,14 @@ disconnected network, a folded one) and runs nothing, for a screenshot.
 the list. Shoot both builds headless and compare the files:
 
 ```sh
-git show <ref>:vue_client/src/components/BufferList.vue > vue_client/src/components/BufferListOld.vue
-(cd vue_client && BENCH_LIST=src/components/BufferListOld.vue npx vite build -c vite.bench.config.ts)
+git show <ref>:vue_client/src/components/buffers/BufferList.vue > vue_client/src/components/buffers/BufferListOld.vue
+(cd vue_client && BENCH_LIST=src/components/buffers/BufferListOld.vue npx vite build -c vite.bench.config.ts)
 ```
+
+The copy sits beside the list so its own imports resolve. A `<ref>` from before
+the components were grouped (2.9.1 and earlier) cannot be built this way: its
+imports point at the old layout. Build the bench page in a checkout of that
+ref and compare the two outputs.
 
 The copy sits beside the list so its imports resolve; git ignores it. Delete
 it after, or lint and the type check read it.
@@ -110,8 +115,8 @@ scrolls it there, `width=<px>` sizes the pane). To compare two builds of the
 list, build the page over the other copy:
 
 ```sh
-git show main:vue_client/src/components/MessageList.vue > vue_client/src/components/MessageListOld.vue
-(cd vue_client && BENCH_MESSAGES=src/components/MessageListOld.vue npx vite build -c vite.bench.config.ts)
+git show main:vue_client/src/components/messages/MessageList.vue > vue_client/src/components/messages/MessageListOld.vue
+(cd vue_client && BENCH_MESSAGES=src/components/messages/MessageListOld.vue npx vite build -c vite.bench.config.ts)
 ```
 
 `hidden: true` in a report means the window left view during the run. Throw

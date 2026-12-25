@@ -18,18 +18,18 @@ import { REDACTION_CAP } from '../../shared/redaction.js';
 import { CHANNEL_RENAME_CAP } from '../../shared/channelRename.js';
 import tls from 'tls';
 import { EventEmitter, once } from 'node:events';
-import ircManager from '../services/ircManager.js';
+import ircManager from '../services/irc/ircManager.js';
 import {
   startBouncer,
   stopBouncer,
   resetAuthThrottle,
   attachedSessionCount,
   parseClientLine,
-} from '../services/bouncer.js';
-import { MonitorList } from '../services/monitorList.js';
-import type { MonitorSync } from '../services/monitorList.js';
+} from '../services/bouncer/bouncer.js';
+import { MonitorList } from '../services/irc/monitorList.js';
+import type { MonitorSync } from '../services/irc/monitorList.js';
 import { createUser, setPasswordHash } from '../db/users.js';
-import { hashPassword } from '../services/password.js';
+import { hashPassword } from '../services/auth/password.js';
 import { createToken } from '../db/apiTokens.js';
 import { createNetwork, deleteNetwork, listNetworksForUser } from '../db/networks.js';
 import type { Network } from '../db/networks.js';
@@ -104,12 +104,12 @@ export class FakeUpstream {
   lineArrivedAt: Date | null = null;
   // IrcConnection.replyOwner: who the line being relayed is for. Null sends it
   // to every client, as a line no query asked for; set it to model a reply.
-  replyOwner: import('../services/replyRouter.js').ReplyOwner | null = null;
+  replyOwner: import('../services/irc/replyRouter.js').ReplyOwner | null = null;
   // IrcConnection.ctcpAnswerer: who answers the CTCP request being relayed. Null
   // relays the line like any other; 'lurker' or 'nobody' keeps it from clients.
-  ctcpAnswerer: import('../services/ctcp.js').CtcpAnswerer | null = null;
+  ctcpAnswerer: import('../services/irc/ctcp.js').CtcpAnswerer | null = null;
   readonly replies = {
-    dropClient: (_client: import('../services/replyRouter.js').ReplyClient): void => {},
+    dropClient: (_client: import('../services/irc/replyRouter.js').ReplyClient): void => {},
   };
   // IrcConnection.membersPending: channels whose NAMES haven't arrived, folded.
   readonly pendingNames = new Set<string>();

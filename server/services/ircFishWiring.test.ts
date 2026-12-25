@@ -9,8 +9,8 @@
 // the real data/lurker.db.
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, vi, beforeAll, afterEach } from 'vitest';
-import { IrcConnection } from './ircConnection.js';
-import ircManager from './ircManager.js';
+import { IrcConnection } from './irc/ircConnection.js';
+import ircManager from './irc/ircManager.js';
 import fishManager from './fish/manager.js';
 import { decryptFish, encryptFish, fishBody } from './fish/codec.js';
 import { getFishKey } from '../db/fishKeys.js';

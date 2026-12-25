@@ -143,7 +143,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import type { SettingOption, SettingValue } from '../../../shared/settingsRegistry.js';
-import ColorPicker from './ColorPicker.vue';
+import ColorPicker from './pickers/ColorPicker.vue';
 
 const props = withDefaults(
   defineProps<{

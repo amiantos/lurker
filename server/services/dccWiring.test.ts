@@ -32,11 +32,11 @@ import {
   markDccReceiving,
   updateDccTransferState,
 } from '../db/dccTransfers.js';
-import { crc32Hex, crc32Update } from './dcc.js';
+import { crc32Hex, crc32Update } from './dcc/dcc.js';
 import { setDccStorageLimit } from '../db/dccStorageLimits.js';
 import { forgetDccFile } from '../db/dccFiles.js';
-import { IrcConnection } from './ircConnection.js';
-import ignoreRulesService from './ignoreRulesService.js';
+import { IrcConnection } from './irc/ircConnection.js';
+import ignoreRulesService from './rules/ignoreRulesService.js';
 import { getState as getBufferState } from '../db/buffers.js';
 import { stubCtcpRequest } from '../test-utils/ctcpStub.js';
 import { startTlsPeer } from '../test-utils/dccTlsPeer.js';

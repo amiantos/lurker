@@ -11,12 +11,12 @@ import { setupTestDb } from '../../test-utils/testApp.js';
 const ctx = setupTestDb('services-push-relay-status');
 
 let mod: typeof import('./relayStatus.js');
-let pushService: typeof import('../pushService.js');
+let pushService: typeof import('./pushService.js');
 let RELAY_ORIGIN: string;
 
 beforeAll(async () => {
   mod = await import('./relayStatus.js');
-  pushService = await import('../pushService.js');
+  pushService = await import('./pushService.js');
   ({ RELAY_ORIGIN } = await import('./relayOrigin.js'));
 });
 

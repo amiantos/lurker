@@ -76,7 +76,7 @@ import { resolveBuffer } from '../db/bufferResolve.js';
 import { listBufferTargets, hasMessageForTarget } from '../db/messages.js';
 import { resolveOrMintForInsert } from '../db/bufferResolve.js';
 import { migrateSmartFilterToEventMode } from '../db/migrateEventMode.js';
-import ignoreRulesService from './ignoreRulesService.js';
+import ignoreRulesService from './rules/ignoreRulesService.js';
 import type { IgnorePatternKind } from '../db/ignoredMasks.js';
 
 // Messages inserted per transaction before yielding to the event loop. Big

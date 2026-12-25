@@ -168,7 +168,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useId } from 'vue';
 import { PlusIcon } from '@lucide/vue';
-import RenderSegments from './RenderSegments.vue';
+import RenderSegments from './messages/RenderSegments.vue';
 import { useNetworksStore } from '../stores/networks.js';
 import { useNickMetadataStore } from '../stores/nickMetadata.js';
 import { useNickNotesStore } from '../stores/nickNotes.js';

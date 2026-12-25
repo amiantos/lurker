@@ -7,7 +7,7 @@ import { getEdition, isNodeMode } from '../utils/edition.js';
 import { isBouncerEnabled } from '../utils/bouncerConfig.js';
 import { PROTOCOL_VERSION, MIN_PROTOCOL_VERSION } from '../protocol.js';
 import { previewsEnabled } from '../utils/previews.js';
-import { dccMasterEnabled } from '../services/dccConfig.js';
+import { dccMasterEnabled } from '../services/dcc/dccConfig.js';
 
 const router = Router();
 

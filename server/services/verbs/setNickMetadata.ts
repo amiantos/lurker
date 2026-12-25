@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { registerVerb } from '../verbRegistry.js';
-import ircManager from '../ircManager.js';
-import { fanOutToUser } from '../wsHub.js';
-import { vetNickMetadata } from '../ircMetadata.js';
+import ircManager from '../irc/ircManager.js';
+import { fanOutToUser } from '../ws/wsHub.js';
+import { vetNickMetadata } from '../irc/ircMetadata.js';
 import { NICK_METADATA_KEYS, isNickMetadataKey } from '../../../shared/nickMetadata.js';
 import { isChannelTarget } from '../../../shared/channels.js';
 

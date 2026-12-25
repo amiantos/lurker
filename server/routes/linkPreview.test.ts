@@ -21,7 +21,7 @@ let app: Express;
 let agent: LurkerTestAgent;
 let alice: User;
 let putPreview: typeof import('../db/linkPreviews.js').putPreview;
-let mintProxyToken: typeof import('../services/mediaProxyToken.js').mintProxyToken;
+let mintProxyToken: typeof import('../services/media/mediaProxyToken.js').mintProxyToken;
 let OK_TTL_MS: number;
 let urlHash: typeof import('../db/linkPreviews.js').urlHash;
 let db: typeof import('../db/index.js').default;
@@ -44,7 +44,7 @@ beforeAll(async () => {
   ({ createUser } = await import('../db/users.js'));
   ({ putPreview, OK_TTL_MS, urlHash } = await import('../db/linkPreviews.js'));
   db = (await import('../db/index.js')).default;
-  ({ mintProxyToken } = await import('../services/mediaProxyToken.js'));
+  ({ mintProxyToken } = await import('../services/media/mediaProxyToken.js'));
   const router = (await import('./linkPreview.js')).default;
 
   alice = createUser('alice');

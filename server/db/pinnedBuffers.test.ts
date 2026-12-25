@@ -225,7 +225,7 @@ describe('pinsChangedFrame (wsHub)', () => {
     pinned.pinBuffer(henry.id, netH!.id, '#a');
     pinned.pinBuffer(henry.id, netH!.id, '#b');
 
-    const { pinsChangedFrame } = await import('../services/wsHub.js');
+    const { pinsChangedFrame } = await import('../services/ws/wsHub.js');
     const buffers = await import('./buffers.js');
     const frame = pinsChangedFrame(henry.id, netH!.id);
     expect(frame.kind).toBe('pins-changed');

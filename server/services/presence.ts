@@ -13,7 +13,7 @@
 // client has no visibility, and one left attached on a desktop would otherwise
 // silence the phone.
 
-import ircManager from './ircManager.js';
+import ircManager from './irc/ircManager.js';
 import { effectiveSetting } from './settingsService.js';
 import { findUserById } from '../db/users.js';
 import { wallClockStamp } from '../utils/timeZone.js';

@@ -21,7 +21,7 @@ export default defineConfig({
       ...(process.env.BENCH_LIST
         ? [
             {
-              find: '../src/components/BufferList.vue',
+              find: '../src/components/buffers/BufferList.vue',
               replacement: resolve(process.env.BENCH_LIST),
             },
           ]
@@ -29,7 +29,7 @@ export default defineConfig({
       ...(process.env.BENCH_MESSAGES
         ? [
             {
-              find: '../src/components/MessageList.vue',
+              find: '../src/components/messages/MessageList.vue',
               replacement: resolve(process.env.BENCH_MESSAGES),
             },
           ]

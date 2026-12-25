@@ -17,7 +17,7 @@ import { until } from '../test-utils/until.js';
 
 type Ev = Record<string, unknown>;
 
-let IrcConnection: typeof import('./ircConnection.js').IrcConnection;
+let IrcConnection: typeof import('./irc/ircConnection.js').IrcConnection;
 let ircd: FakeIrcd;
 // A network that says who is logged in by user mode alone, as DALnet does.
 let plainIrcd: FakeIrcd;
@@ -28,7 +28,7 @@ beforeAll(async () => {
   // Read once at module load: a dropped socket reconnects in tens of ms.
   process.env.LURKER_RECONNECT_BASE_MS = '50';
   process.env.LURKER_RECONNECT_JITTER_MS = '1';
-  ({ IrcConnection } = await import('./ircConnection.js'));
+  ({ IrcConnection } = await import('./irc/ircConnection.js'));
   ircd = await FakeIrcd.start({});
   plainIrcd = await FakeIrcd.start({ caps: DEFAULT_CAPS.filter((c) => c !== 'account-notify') });
   userId = createUser('rejoin-after-login').id;

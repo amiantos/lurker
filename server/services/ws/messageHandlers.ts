@@ -6,7 +6,7 @@
 import type { User } from '../../db/users.js';
 import { type MessageEvent, redactSendTarget, redactionsForMessages } from '../../db/messages.js';
 import { dccChatPeer, isDccChatTarget } from '../../../shared/channels.js';
-import ircManager from '../ircManager.js';
+import ircManager from '../irc/ircManager.js';
 import { MAX_REACTION_SYNC_IDS, reactionsForMessages } from '../../db/reactions.js';
 import { callVerb } from '../verbRegistry.js';
 import {
@@ -19,7 +19,7 @@ import {
   runFishCommand,
   sayE2eRemoved,
   fishCommandFromRaw,
-} from '../wsHub.js';
+} from './wsHub.js';
 import { rejectField } from './replies.js';
 
 export function onSend(ws: LurkerWebSocket, user: User, msg: WsPayload): void {

@@ -38,3 +38,5 @@ docs/.vitepress/cache/
 specs/
 vue_client/src/components/BufferListOld.vue
 vue_client/src/components/MessageListOld.vue
+vue_client/src/components/buffers/BufferListOld.vue
+vue_client/src/components/messages/MessageListOld.vue

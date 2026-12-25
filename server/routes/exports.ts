@@ -4,7 +4,7 @@
 // Per-user data export/import endpoints.
 //
 // Export is asynchronous: POST starts a background build (a worker thread on
-// its own readonly db connection — see services/exportJobs.ts), progress is
+// its own readonly db connection — see services/exports/exportJobs.ts), progress is
 // pushed over the WebSocket, and the finished .lurk artifact is fetched from a
 // separate authenticated, resumable download endpoint. Building the zip inline
 // on the request (and on the shared db connection) is what crashed the process
@@ -22,24 +22,24 @@ import path from 'path';
 import multer from 'multer';
 import { requireAuth } from '../middleware/auth.js';
 import db from '../db/index.js';
-import { computeExportPreview } from '../services/exportService.js';
+import { computeExportPreview } from '../services/exports/exportService.js';
 import {
   startExport,
   startLogExport,
   toClientJob,
   exportArtifactPath,
-} from '../services/exportJobs.js';
-import type { LogScope } from '../services/logExport.js';
+} from '../services/exports/exportJobs.js';
+import type { LogScope } from '../services/exports/logExport.js';
 import { getLatestJobForUser, getExportJobForUser, markDownloaded } from '../db/dataExports.js';
 import { importFromZipFile, ImportError } from '../services/importService.js';
-import ircManager from '../services/ircManager.js';
+import ircManager from '../services/irc/ircManager.js';
 import { listNetworksForUser } from '../db/networks.js';
 import {
   clampToTransport,
   formatCapMb,
   MAX_IMPORT_BYTES,
   uploadChunkBytes,
-} from '../services/uploadLimits.js';
+} from '../services/uploads/uploadLimits.js';
 
 const router = Router();
 router.use(requireAuth);

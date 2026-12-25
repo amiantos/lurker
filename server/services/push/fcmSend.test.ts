@@ -13,7 +13,7 @@ import crypto from 'crypto';
 import { fcmSender } from './fcmSender.js';
 import { resetCredentialCache } from './credentials.js';
 import type { PushSubscription } from '../../db/pushSubscriptions.js';
-import { composeNotification, type PushPayload } from '../notificationContent.js';
+import { composeNotification, type PushPayload } from './notificationContent.js';
 
 const rsa = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
 

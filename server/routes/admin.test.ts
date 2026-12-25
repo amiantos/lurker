@@ -43,7 +43,7 @@ const fakeManager = {
     this.restricted.push([userId, next, prev]);
   },
 };
-vi.mock('../services/ircManager.js', () => ({ default: fakeManager }));
+vi.mock('../services/irc/ircManager.js', () => ({ default: fakeManager }));
 
 // The edition is read once and cached, so a route guarded by isNodeMode() can't
 // be flipped through the env mid-file. Switchable here; standalone by default.

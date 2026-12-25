@@ -6,8 +6,8 @@
 // connection: the highlight match (matched_rule_id) and the ignore verdict
 // (from_ignored, plus NOHIGHLIGHT's suppression of the highlight).
 
-import { matchEvent, type CompiledRule } from './highlightEngine.js';
-import { evaluateIgnores, type CompiledIgnoreRule } from './ignoreMatch.js';
+import { matchEvent, type CompiledRule } from './rules/highlightEngine.js';
+import { evaluateIgnores, type CompiledIgnoreRule } from './rules/ignoreMatch.js';
 import { COUNTABLE_TYPES } from '../db/messages.js';
 
 type CompiledIgnore = CompiledIgnoreRule[];
