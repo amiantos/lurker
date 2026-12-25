@@ -593,7 +593,7 @@ describe('draft/event-playback', () => {
       { type: 'kick', nick: 'op', userhost: 'op!o@h', text: 'out', extra: { kicked: 'EP[11]~' } },
       { type: 'join', nick: 'zed', userhost: 'zed!z@h' },
     ];
-    // rfc1459: [ ] \ ~ are the capitals of { } | ^.
+    // rfc1459: [ ] \ ^ are the capitals of { } | ~.
     expect(await replayed('ep[11]~', 'rfc1459', brackets)).toEqual(['JOIN :zed!z@h']);
     // ascii: they are different characters.
     expect(await replayed('ep[11]^', 'ascii', brackets)).toEqual([
