@@ -43,8 +43,9 @@ git show <ref>:vue_client/src/components/buffers/BufferList.vue > vue_client/src
 ```
 
 The copy sits beside the list so its own imports resolve. A `<ref>` from before
-the components were grouped (2.9.1 and earlier) has the list at
-`src/components/BufferList.vue`, and its copy goes there.
+the components were grouped (2.9.1 and earlier) cannot be built this way: its
+imports point at the old layout. Build the bench page in a checkout of that
+ref and compare the two outputs.
 
 The copy sits beside the list so its imports resolve; git ignores it. Delete
 it after, or lint and the type check read it.
