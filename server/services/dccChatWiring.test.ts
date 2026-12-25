@@ -1,15 +1,10 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// DCC CHAT wiring (#270): the glue between a CTCP `DCC CHAT` offer and a live
-// session on IrcConnection. The wire grammar is unit-pinned in dcc.test.ts and
-// the socket engine in dccChat.test.ts; these exercise the PLUMBING — does an
-// offer become a session, does an offer we can't honour say so, and — the
-// reason this feature needed a branch of its own — does a `=nick` target stay
-// off the IRC wire on every path that could put it there.
+// DCC CHAT wiring (#270): a CTCP `DCC CHAT` offer becoming a session on
+// IrcConnection, and a `=nick` target staying off the IRC wire.
 
-// MUST be first — redirect DATABASE_PATH before the static imports below open
-// the real data/lurker.db.
+// Must be first: redirects DATABASE_PATH before the imports below open the real database.
 import '../test-utils/isolateDb.js';
 import net from 'net';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -37,14 +32,9 @@ beforeAll(() => {
   createNetwork(1, { name: 'n', host: 'h', port: 6697, tls: true, nick: 'alice' }); // network id 1
 });
 
-// ⚠⚠ Below 32768, deliberately. A fixed test port must sit OUTSIDE the OS
-// ephemeral range, which the kernel hands out as the LOCAL port of every
-// outgoing connection — any concurrent test's client socket can land on it,
-// and this listen then fails with EADDRINUSE. Linux's range is 32768-60999
-// and macOS's 49152-65535, so the old 458xx ports were safe on a Mac and
-// collided under CI's parallel suite on Linux (reproduced in Docker, Node 24:
-// EADDRINUSE 127.0.0.1:45822). Keep any replacement below 32768. Distinct from dccListener.test.ts's
-// 24820-24829, since the two files can run in parallel.
+// Below 32768: a port in the OS ephemeral range (Linux 32768-60999, macOS
+// 49152-65535) can be taken by another test's outgoing socket (EADDRINUSE).
+// Distinct from dccListener.test.ts's 24820-24829, which can run in parallel.
 const LISTEN_MIN = 24840;
 const LISTEN_MAX = 24849;
 
@@ -101,13 +91,10 @@ function makeConn(networkFields: Record<string, unknown> = {}): IrcConnection {
   });
 }
 
-// Spies are built fresh per test (never in a hook) so nothing depends on how
-// vitest clears mocks between cases.
+// Spies are built per test, not in a hook, so nothing depends on how vitest clears mocks.
 function harness() {
   const conn = makeConn();
-  // A live IRC link by default: sending a DCC offer or reverse reply rides it,
-  // and a connection in backoff now refuses rather than having irc-framework
-  // silently drop the CTCP. Tests about a down link set this themselves.
+  // A connection that is not connected refuses to send a DCC offer or reverse reply.
   conn.state = 'connected';
   const ctcpRequest = vi.fn<(target: string, type: string, ...p: string[]) => void>();
   const say = vi.fn<(target: string, text: string) => void>();
@@ -124,15 +111,13 @@ function harness() {
   conn.publishEphemeral = (event: Record<string, unknown>) => {
     ephemeral.push(event);
   };
-  // The body of the last outgoing CTCP DCC request: ctcpRequest(target,'DCC',body).
   const lastOffer = (): string | null => {
     const call = ctcpRequest.mock.calls.at(-1);
     return call ? call.slice(2).join(' ') : null;
   };
   const notices = () =>
     published.filter((e) => e.type === 'notice').map((e) => String(e.text ?? ''));
-  // CTCP status lines are ephemeral and are where an unsolicited offer is
-  // surfaced — deliberately not a persisted notice, which would mint a buffer.
+  // An unsolicited offer surfaces as an ephemeral CTCP line; a persisted notice would mint a buffer.
   const ctcpLines = () =>
     ephemeral.filter((e) => e.type === 'ctcp').map((e) => String(e.text ?? ''));
   const stateEvents = () =>
@@ -169,7 +154,7 @@ function enableDcc() {
   setUserCapability(1, CAPABILITY_DCC_CHAT, true);
 }
 
-// Allow the SSRF guard to dial loopback, which every local peer here is.
+// Lets the SSRF guard dial loopback, where every local peer here is.
 function allowLoopback() {
   process.env.LURKER_DCC_ALLOW_PRIVATE_HOSTS = '1';
 }
@@ -181,7 +166,6 @@ function enableListening() {
   process.env.LURKER_DCC_LISTEN_PORT_MAX = String(LISTEN_MAX);
 }
 
-// A peer that accepts one connection and hands back its socket.
 function startPeer(): Promise<{ port: number; socket: Promise<net.Socket> }> {
   return new Promise((resolve) => {
     let onSock!: (s: net.Socket) => void;
@@ -199,8 +183,7 @@ function startPeer(): Promise<{ port: number; socket: Promise<net.Socket> }> {
   });
 }
 
-// Put a connection where ircManager's send paths will find it, without opening
-// a real IRC socket.
+// Puts a connection where ircManager's send paths find it, without a real IRC socket.
 function inject(conn: IrcConnection): void {
   ircManager.byUser.set(1, new Map([[1, conn]]));
 }
@@ -209,8 +192,7 @@ function offerFrom(conn: IrcConnection, nick: string, body: string): void {
   conn.client.emit('ctcp request', { nick, type: 'DCC', message: `DCC ${body}` });
 }
 
-// An inbound offer is never auto-accepted, so the flows below take it and then
-// accept it the way the user would: `/dcc chat <nick>`.
+// An inbound offer is never auto-accepted; `/dcc chat <nick>` accepts it.
 function offerAndAccept(conn: IrcConnection, nick: string, body: string): void {
   offerFrom(conn, nick, body);
   conn.offerDccChat(nick);
@@ -229,8 +211,7 @@ function waitFor(pred: () => boolean, timeoutMs = 3000): Promise<void> {
 }
 
 describe('inbound DCC CHAT offer', () => {
-  // Files without chat (#1080): a chat offer to an account that may only
-  // receive files reads as it would to an account without DCC at all.
+  // #1080: a receive-only account treats a chat offer like an account without DCC.
   it('stays closed to chat offers for a receive-only account', () => {
     process.env.LURKER_DCC_ENABLED = '1';
     setUserCapability(1, CAPABILITY_DCC_RECEIVE, true);
@@ -258,13 +239,12 @@ describe('inbound DCC CHAT offer', () => {
     const sock = await peer.socket;
     await waitFor(() => h.conn.hasDccChat('bob'));
 
-    // Peer → us, split across packets to prove the framing is stream-safe.
+    // Split across packets: the framing must be stream-safe.
     sock.write('hello ');
     sock.write('there\r\n');
     await waitFor(() => h.chatLines().length > 0);
     expect(h.chatLines()[0]).toMatchObject({ text: 'hello there', target: '=bob', self: false });
 
-    // Us → peer, CRLF-framed.
     const got = new Promise<string>((r) => sock.once('data', (d) => r(d.toString())));
     expect(h.conn.dccChatSend('bob', 'hi back')).toBe(true);
     expect(await got).toBe('hi back\r\n');
@@ -288,7 +268,7 @@ describe('inbound DCC CHAT offer', () => {
   });
 
   it('refuses a private address unless the operator opted in', async () => {
-    enableDcc(); // note: no allowLoopback()
+    enableDcc(); // no allowLoopback()
     const h = harness();
     const peer = await startPeer();
     offerAndAccept(h.conn, 'bob', `CHAT chat ${encodeDccAddress('127.0.0.1')} ${peer.port}`);
@@ -296,17 +276,15 @@ describe('inbound DCC CHAT offer', () => {
     expect(h.notices().at(-1)).toMatch(/private or reserved/);
   });
 
-  // ⚠⚠ The shape that turns into a dial to port 0 in WeeChat. Assert
-  // synchronously: a `waitFor` on "no session" would pass before any dial could
-  // have happened and so could never fail.
+  // The shape WeeChat turns into a dial to port 0. Asserted synchronously: a
+  // `waitFor` on "no session" would pass before any dial could happen.
   it('refuses a passive offer carrying no token, and does not dial', () => {
     enableDcc();
     allowLoopback();
     const h = harness();
     offerFrom(h.conn, 'bob', `CHAT chat ${encodeDccAddress('127.0.0.1')} 0`);
     expect(h.conn.hasDccChat('bob')).toBe(false);
-    // parseDcc rejects it outright, so it never reaches the chat handler at all
-    // and no `=bob` buffer is conjured.
+    // parseDcc rejects it, so it never reaches the chat handler and no `=bob` buffer is made.
     expect(h.notices()).toHaveLength(0);
   });
 
@@ -327,7 +305,6 @@ describe('inbound DCC CHAT offer', () => {
     expect(Number(portStr)).toBeLessThanOrEqual(LISTEN_MAX);
     expect(token).toBe('42');
 
-    // The peer dials the advertised port and the session opens.
     const client = net.connect({ host: '127.0.0.1', port: Number(portStr) });
     client.on('error', () => {});
     await waitFor(() => h.conn.hasDccChat('bob'));
@@ -344,7 +321,7 @@ describe('inbound DCC CHAT offer', () => {
   });
 
   it('is inert when DCC is not enabled for the user', () => {
-    const h = harness(); // gate left off
+    const h = harness();
     allowLoopback();
     offerFrom(h.conn, 'bob', 'CHAT chat 16843009 5000');
     expect(h.conn.hasDccChat('bob')).toBe(false);
@@ -352,16 +329,12 @@ describe('inbound DCC CHAT offer', () => {
   });
 });
 
-// ⚠⚠ An unsolicited offer must not make this server dial an address a stranger
-// chose, nor hand them its IP, on nothing but a PRIVMSG. Both mature references
-// agree: WeeChat's xfer.file.auto_accept_chats defaults to "off" ("use
-// carefully!", xfer-config.c:333-338) and irssi's dcc_autochat_masks defaults to
-// empty (dcc-chat.c:835), so neither accepts without the user saying so. Lurker's
-// own file path already requires approval; chat must not be weaker.
+// An unsolicited offer must not make the server dial a stranger's address or
+// reveal its IP. WeeChat (xfer.file.auto_accept_chats off) and irssi
+// (dcc_autochat_masks empty) default the same way.
 describe('an inbound offer is not auto-accepted', () => {
   // `dialDccChat` publishes "Connecting to …" synchronously, before net.connect,
-  // so its ABSENCE is a deterministic assertion that no dial was attempted —
-  // no sleeping on "did a connection show up".
+  // so its absence proves no dial was attempted.
   const dialled = (h: ReturnType<typeof harness>) =>
     h.notices().some((t) => t.startsWith('Connecting to '));
 
@@ -374,8 +347,7 @@ describe('an inbound offer is not auto-accepted', () => {
     expect(dialled(h)).toBe(false);
     expect(h.ctcpLines().at(-1)).toMatch(/wants to start a DCC chat/);
     expect(h.ctcpLines().at(-1)).toContain('/dcc chat bob');
-    // ⚠ And no `=bob` buffer: an unsolicited offer must not put a row in the
-    // sidebar. A persisted notice would have minted one.
+    // No `=bob` buffer: a persisted notice would have minted one.
     expect(h.published).toHaveLength(0);
   });
 
@@ -388,8 +360,7 @@ describe('an inbound offer is not auto-accepted', () => {
     expect(h.ctcpLines().at(-1)).toMatch(/firewalled, so this server would listen/);
   });
 
-  // `/dcc chat <nick>` doubles as accept, as it does in irssi — offering back at
-  // someone already waiting on us would just deadlock the two halves.
+  // `/dcc chat <nick>` doubles as accept, as in irssi: a counter-offer would deadlock the two halves.
   it('accepts via /dcc chat <nick> rather than making a counter-offer', async () => {
     enableDcc();
     allowLoopback();
@@ -401,7 +372,6 @@ describe('an inbound offer is not auto-accepted', () => {
     h.conn.offerDccChat('bob');
     await peer.socket;
     await waitFor(() => h.conn.hasDccChat('bob'));
-    // It dialled them; it did not send an offer of its own.
     expect(h.ctcpRequest).not.toHaveBeenCalled();
     h.conn.closeDccChat('bob');
   });
@@ -413,7 +383,7 @@ describe('an inbound offer is not auto-accepted', () => {
     offerFrom(h.conn, 'bob', 'CHAT chat 16843009 5000');
     expect(h.conn.closeDccChat('bob')).toBe(true);
     expect(h.ctcpLines().at(-1)).toMatch(/Declined the DCC chat offer/);
-    // Declined means gone: a later accept must not resurrect it.
+    // A later accept must not resurrect a declined offer.
     h.conn.offerDccChat('bob');
     expect(dialled(h)).toBe(false);
   });
@@ -461,11 +431,11 @@ describe('outgoing DCC CHAT offer', () => {
     const [, proto, addr] = body.split(' ');
     expect(proto).toBe('chat'); // lowercase: the majority dialect
     expect(addr).toBe('3405803781'); // 203.0.113.5 as a network-order uint32
-    expect(addr).not.toContain('.'); // ⚠ irssi would decode a dotted quad as 0.0.0.192
+    expect(addr).not.toContain('.'); // irssi would decode a dotted quad as 0.0.0.192
   });
 
-  // Rather than silently falling back to a passive offer, which WeeChat and
-  // HexDroid mishandle into a dial to port 0 with nothing shown to the user.
+  // A silent fallback to a passive offer would make WeeChat and HexDroid dial
+  // port 0 with nothing shown to the user.
   it('refuses with an explanation when no listen range is configured', () => {
     enableDcc();
     const h = harness();
@@ -482,7 +452,7 @@ describe('outgoing DCC CHAT offer', () => {
     const [subtype, proto, addr, portStr, token] = body.split(' ');
     expect([subtype, proto]).toEqual(['CHAT', 'chat']);
     expect(addr).toBe('16843009'); // 1.1.1.1, irssi's and repartee's placeholder
-    // ⚠ irssi detects passive with a string compare against "0" — never padded.
+    // irssi detects passive with a string compare against "0", so never padded.
     expect(portStr).toBe('0');
     expect(Number(token)).toBeGreaterThanOrEqual(0);
     expect(Number(token)).toBeLessThan(64);
@@ -498,7 +468,6 @@ describe('outgoing DCC CHAT offer', () => {
     h.conn.offerDccChat('bob', { passive: true });
     const token = h.lastOffer()!.split(' ')[4];
 
-    // The reply echoes our token with a real port.
     offerFrom(h.conn, 'bob', `CHAT chat ${encodeDccAddress('127.0.0.1')} ${peer.port} ${token}`);
     await peer.socket;
     await waitFor(() => h.conn.hasDccChat('bob'));
@@ -507,8 +476,7 @@ describe('outgoing DCC CHAT offer', () => {
     h.conn.closeDccChat('bob');
   });
 
-  // We started it, so a chat grant revoked while the peer was answering
-  // doesn't strand it (#1080).
+  // #1080: a grant revoked while the peer was answering does not strand an offer this side started.
   it('still dials when the peer answers our passive offer after a revoke', async () => {
     enableDcc();
     allowLoopback();
@@ -531,8 +499,6 @@ describe('outgoing DCC CHAT offer', () => {
     h.conn.offerDccChat('bob', { passive: true });
     const minted = Number(h.lastOffer()!.split(' ')[4]);
     const wrong = (minted + 1) % 64;
-    // A stray token must not be treated as our reply. With no live session and
-    // no listener, the only correct outcome is that nothing was dialled.
     offerFrom(h.conn, 'bob', `CHAT chat 16843009 5000 ${wrong}`);
     expect(h.conn.hasDccChat('bob')).toBe(false);
   });
@@ -554,8 +520,8 @@ describe('DCC CHAT actions', () => {
     h.conn.closeDccChat('bob');
   });
 
-  // #1051: the line was capped after framing, so a /me at the cap lost its
-  // closing \x01, and the echo persisted the whole typed text either way.
+  // #1051: capping after framing cut the closing \x01 off a /me at the cap, and
+  // the echo persisted the whole typed text.
   it('caps a long line before framing and echoes what the peer got', async () => {
     enableDcc();
     allowLoopback();
@@ -604,11 +570,9 @@ describe('DCC CHAT actions', () => {
   });
 });
 
-// ⚠⚠ The reason this branch exists. `=bob` is a buffer name, never an IRC
-// target, and three separate surfaces can hand one to ircManager: the composer,
-// the MCP `send_message` verb (which validates only that the target is
-// non-empty) and an attached bouncer client's PRIVMSG. All three converge on
-// these four methods, so this is where the guard has to hold.
+// `=bob` is a buffer name, never an IRC target. The composer, the MCP
+// `send_message` verb and a bouncer client's PRIVMSG all converge on these
+// four methods.
 describe('a = target never reaches the IRC wire', () => {
   it('routes send/action/notice over the DCC socket instead of PRIVMSG', async () => {
     enableDcc();
@@ -634,8 +598,8 @@ describe('a = target never reaches the IRC wire', () => {
     h.conn.closeDccChat('bob');
   });
 
-  // A Quote above its answer (#1119), or a paste: DCC CHAT is line-based, so
-  // each line goes as its own, and is echoed as its own. A /me stays one line.
+  // DCC CHAT is line-based: each line of a quote (#1119) or a paste goes, and is
+  // echoed, as its own. A /me stays one line.
   it('sends a multi-line draft as that many chat lines, each echoed', async () => {
     enableDcc();
     allowLoopback();
@@ -661,8 +625,7 @@ describe('a = target never reaches the IRC wire', () => {
     h.conn.closeDccChat('bob');
   });
 
-  // No valid nick or channel starts with `=`, so a bare `=` is a pseudo-target
-  // too — it used to fall through as a DM and go out as `PRIVMSG =`.
+  // No valid nick or channel starts with `=`, so a bare `=` is a pseudo-target too.
   it('refuses a bare = on every send path, silently', () => {
     enableDcc();
     const h = harness();
@@ -676,8 +639,8 @@ describe('a = target never reaches the IRC wire', () => {
     expect(h.notices()).toEqual([]);
   });
 
-  // A bare `/ping` in `=bob` defaulted to the buffer name on both clients, and a
-  // CTCP request is its own path — none of the guards around it covered this one.
+  // A bare `/ping` in `=bob` once defaulted to the buffer name, and a CTCP
+  // request is its own send path.
   it('refuses a CTCP request rather than emitting PRIVMSG =bob', () => {
     enableDcc();
     const h = harness();
@@ -701,12 +664,9 @@ describe('a = target never reaches the IRC wire', () => {
     expect(sendTyping).not.toHaveBeenCalled();
   });
 
-  // The guard sits ahead of the writable-connection gate on purpose: a DCC chat
-  // is an independent socket and has to keep working while IRC is down.
-  //
-  // ⚠ This one only proves the WRITABLE gate is bypassed — the connection is
-  // still in ircManager's map. The test below covers the case that actually
-  // broke in QA, where it isn't.
+  // The guard sits ahead of the writable-connection gate: a DCC chat is an
+  // independent socket and keeps working while IRC is down. This covers only the
+  // writable gate; the connection is still in ircManager's map.
   it('still delivers while the IRC connection is not writable', async () => {
     enableDcc();
     allowLoopback();
@@ -717,8 +677,7 @@ describe('a = target never reaches the IRC wire', () => {
     const sock = await peer.socket;
     await waitFor(() => h.conn.hasDccChat('bob'));
 
-    // The IRC link drops into reconnect backoff mid-chat. writableConnection()
-    // now rejects it — the DCC socket must not care.
+    // The IRC link drops into reconnect backoff mid-chat.
     h.conn.state = 'reconnecting';
     expect(ircManager.writableConnection(1, 1)).toBeNull();
 
@@ -742,42 +701,38 @@ describe('a = target never reaches the IRC wire', () => {
   });
 });
 
-// Fixes from the pre-PR review. Each of these is a state-machine edge that only
-// shows up when two halves of a handshake race, or when an offer is abandoned.
 describe('chat session lifecycle edges', () => {
-  // Glare: we accept bob's active offer AND bob answers a listener we opened, so
-  // two sockets arrive for one peer. The established session must survive — the
-  // old code overwrote the map, orphaning the live socket, and that orphan's
-  // eventual onClose then deleted the REPLACEMENT's entry.
+  // Glare: bob's active offer is accepted and bob also answers an open listener,
+  // so two sockets arrive for one peer. Overwriting the map would orphan the live
+  // socket, whose onClose would then delete the replacement's entry.
   it('keeps the established session when a second socket arrives for the same peer', async () => {
     enableDcc();
     allowLoopback();
     enableListening();
     const h = harness();
 
-    // A listener of ours, opened by accepting bob's passive offer.
+    // A listener, opened by accepting bob's passive offer.
     offerAndAccept(h.conn, 'bob', 'CHAT chat 16843009 0 42');
     await waitFor(() => h.lastOffer() !== null);
     const ourPort = Number(h.lastOffer()!.split(' ')[3]);
 
-    // Meanwhile bob's active offer gets accepted too, and that one connects.
+    // Bob's active offer is accepted too, and that one connects.
     const peer = await startPeer();
     offerFrom(h.conn, 'bob', `CHAT chat ${encodeDccAddress('127.0.0.1')} ${peer.port}`);
     h.conn.offerDccChat('bob');
     const sockA = await peer.socket;
     await waitFor(() => h.conn.hasDccChat('bob'));
 
-    // Now bob's client also reaches our listener. The newcomer must be dropped.
+    // Bob's client also reaches the listener; the newcomer is dropped.
     const late = net.connect({ host: '127.0.0.1', port: ourPort });
     late.on('error', () => {});
     await waitFor(() => late.destroyed || late.readyState === 'open');
 
-    // Session A is still the live one, and still works.
     const got = new Promise<string>((r) => sockA.once('data', (d) => r(d.toString())));
     expect(h.conn.dccChatSend('bob', 'still session A')).toBe(true);
     expect(await got).toBe('still session A\r\n');
 
-    // And when the dropped socket finally closes, it must not evict session A.
+    // The dropped socket's close must not evict session A.
     late.destroy();
     await new Promise((r) => setTimeout(r, 50));
     expect(h.conn.hasDccChat('bob')).toBe(true);
@@ -785,8 +740,8 @@ describe('chat session lifecycle edges', () => {
   });
 
   // The dial's error handler must not outlive the dial: past connect the socket
-  // belongs to DccChat, so a mid-session reset would otherwise print the real
-  // error AND a "check your port forwarding" paragraph that is nonsense by then.
+  // belongs to DccChat, and a mid-session reset would also print the
+  // connect-failure advice.
   it('reports a mid-session drop once, without the connect-failure advice', async () => {
     enableDcc();
     allowLoopback();
@@ -806,9 +761,8 @@ describe('chat session lifecycle edges', () => {
     expect(after).toHaveLength(1);
   });
 
-  // The token is 6 bits, so collisions are a 1-in-64 event, not a theoretical
-  // one. Reusing a live token would have the displaced offer's timer fire
-  // against the new entry and time out the wrong chat.
+  // The token is 6 bits, so collisions are 1 in 64. Reusing a live token would
+  // let the displaced offer's timer time out the wrong chat.
   it('refuses to mint a passive token that is already in flight', () => {
     enableDcc();
     const h = harness();
@@ -817,7 +771,7 @@ describe('chat session lifecycle edges', () => {
       h.conn.offerDccChat('alice', { passive: true });
       const first = h.lastOffer()!.split(' ')[4];
       h.conn.offerDccChat('bob', { passive: true });
-      // No second offer went out, and the user was told why.
+      // No second offer went out.
       expect(h.lastOffer()!.split(' ')[4]).toBe(first);
       expect(h.notices().at(-1)).toMatch(/Too many passive DCC chat offers/);
     } finally {
@@ -825,8 +779,8 @@ describe('chat session lifecycle edges', () => {
     }
   });
 
-  // A mistyped `/dcc chat bbo` otherwise pins one of the configured ports for
-  // the full 120s timeout — and the range is the documented concurrency cap.
+  // A mistyped `/dcc chat bbo` would otherwise pin a configured port for the
+  // 120s timeout, and the port range is the concurrency cap.
   it('releases the listening port when an unanswered offer is closed', async () => {
     enableDcc();
     enableListening();
@@ -849,10 +803,9 @@ describe('chat session lifecycle edges', () => {
   });
 });
 
-// The shared incoming-CTCP limiter allows 3 per minute per peer and then backs
-// off for five minutes. It exists to stop us ANSWERING a VERSION/PING storm;
-// DCC is never answered, so sharing that budget meant a user's fourth `/dcc
-// chat` in a minute vanished with no trace at either end.
+// The shared incoming-CTCP limiter allows 3 per minute per peer, then backs off
+// for five minutes. It guards replies to a VERSION/PING storm; DCC is never
+// answered, so offers have their own budget.
 describe('a DCC offer does not spend the CTCP reply budget', () => {
   it('still surfaces a fourth offer in a minute', () => {
     enableDcc();
@@ -898,7 +851,7 @@ describe('a DCC offer does not spend the CTCP reply budget', () => {
     offer(); // over the DCC bucket
     const after = h.ctcpLines().slice(before);
     expect(after.join(' ')).toMatch(/Ignoring further DCC requests/);
-    // And the warning itself is rate-limited — it must not become the flood.
+    // The warning itself is rate-limited.
     const mark = h.ctcpLines().length;
     offer();
     offer();
@@ -906,15 +859,9 @@ describe('a DCC offer does not spend the CTCP reply budget', () => {
   });
 });
 
-// ⚠⚠ QA: "I can't send messages via DCC chat when the network is offline."
-// ircManager.stopNetwork — the user pressing Disconnect, /disconnect, the REST
-// endpoint, the disconnect_network verb — calls conn.disconnect() and then
-// DROPS the connection from its map. disconnect() deliberately does no DCC
-// teardown, so the socket stayed up while getConnection returned null: the chat
-// became unsendable, uncloseable and invisible until the process exited.
-//
-// irssi is explicit that this is wrong — on "server disconnected" it sets
-// `dcc->server = NULL` and leaves the session running (dcc.c:300-312).
+// ircManager.stopNetwork calls conn.disconnect() and then drops the connection
+// from its map. disconnect() does no DCC teardown, so the socket stays up while
+// getConnection returns null. irssi keeps the session too (dcc.c:300-312).
 describe('a chat survives the network being stopped', () => {
   it('still sends and can still be closed after the connection leaves the map', async () => {
     enableDcc();
@@ -926,7 +873,7 @@ describe('a chat survives the network being stopped', () => {
     const sock = await peer.socket;
     await waitFor(() => h.conn.hasDccChat('bob'));
 
-    // Exactly what stopNetwork does to the map.
+    // What stopNetwork does to the map.
     ircManager.connectionsForUser(1).delete(1);
     expect(ircManager.getConnection(1, 1)).toBeNull();
 
@@ -934,7 +881,7 @@ describe('a chat survives the network being stopped', () => {
     expect(ircManager.send(1, 1, '=bob', 'network is down, chat is not')).toBe(true);
     expect(await got).toBe('network is down, chat is not\r\n');
 
-    // And it is still closeable — otherwise the socket could never be reclaimed.
+    // Still closeable, or the socket could never be reclaimed.
     expect(ircManager.dccChatClose(1, 1, 'bob')).toBe(true);
     expect(h.conn.hasDccChat('bob')).toBe(false);
   });
@@ -950,15 +897,14 @@ describe('a chat survives the network being stopped', () => {
 
     ircManager.connectionsForUser(1).delete(1);
     h.conn.closeDccChat('bob');
-    // Registry released, so a stale connection isn't kept alive by it.
+    // Registry released, so a stale connection is not kept alive by it.
     expect(ircManager.send(1, 1, '=bob', 'nobody home')).toBe(false);
   });
 });
 
-// The offer toast is sticky, so the client needs to be told when the offer is
-// no longer live. Otherwise its Accept button outlives the offer and quietly
-// stops meaning "accept" — `/dcc chat <nick>` with nothing pending sends the
-// peer a NEW offer, which is a different act than the button names.
+// The offer toast is sticky, so the client is told when the offer ends. With
+// nothing pending, `/dcc chat <nick>` sends a new offer, which a stale Accept
+// button would then do.
 describe('the inbound offer broadcasts its whole lifecycle', () => {
   it('announces an offer, then its acceptance', async () => {
     enableDcc();
@@ -969,7 +915,7 @@ describe('the inbound offer broadcasts its whole lifecycle', () => {
     expect(h.offerEvents()).toHaveLength(1);
     expect(h.offerEvents()[0]).toMatchObject({
       type: 'dcc-chat-offer',
-      from: 'BoB', // display casing preserved, so the toast reads right
+      from: 'BoB', // display casing preserved
       passive: false,
     });
 
@@ -1010,11 +956,9 @@ describe('the inbound offer broadcasts its whole lifecycle', () => {
   });
 });
 
-// ⚠⚠ QA: `/dcc chat -passive ami|shellter` produced a toast in Lurker saying
-// the user's OWN nick wanted to chat. A network with echo-message sends our
-// PRIVMSG back to us, and the passive offer we just sent then looked like an
-// unsolicited inbound one — the token-matching branch only covers a non-passive
-// REPLY to our offer, not the offer itself coming home.
+// With echo-message the server sends the PRIVMSG back, and a sent passive offer
+// then looks like an unsolicited inbound one. The token-matching branch only
+// covers a non-passive reply.
 describe('our own offer echoed back is not an offer', () => {
   it('ignores a passive offer carrying a token we minted', () => {
     enableDcc();
@@ -1024,41 +968,35 @@ describe('our own offer echoed back is not an offer', () => {
     const token = body.split(' ')[4];
     const before = h.offerEvents().length;
 
-    // ⚠ Deliberately NOT our own nick. The sender check would catch that, and
-    // then this test would not be testing the token at all. A server that
-    // renamed us — IRCnet truncates long nicks — echoes our line back under a
-    // name we don't recognise as ourselves, and the minted token is then the
-    // only thing that still identifies the line as ours.
+    // Not the harness's own nick, or the sender check would catch it and leave
+    // the token untested. A server that renames the client (IRCnet truncates long
+    // nicks) echoes the line under an unrecognised name, leaving only the token.
     offerFrom(h.conn, 'someone-we-do-not-know', `CHAT chat 16843009 0 ${token}`);
 
     expect(h.offerEvents().slice(before)).toEqual([]);
     expect(h.ctcpLines().join(' ')).not.toMatch(/wants to start a DCC chat/);
   });
 
-  // The token is the decisive signal, but an ACTIVE offer carries none of ours,
-  // so the sender check still has to hold for that shape.
+  // An active offer carries no minted token, so the sender check has to hold
+  // for that shape.
   it('ignores an active offer that appears to come from ourselves', () => {
     enableDcc();
     allowLoopback();
     const h = harness();
     const before = h.offerEvents().length;
-    // The harness never registers, so `currentNick` is still the configured
-    // nick the constructor seeded it with — which is the name the echo carries
-    // in the ordinary case.
+    // The harness never registers, so `currentNick` is still the configured nick.
     offerFrom(h.conn, 'alice', 'CHAT chat 16843009 5000');
     expect(h.offerEvents().slice(before)).toEqual([]);
   });
 
-  // ⚠⚠ The self check must use currentNick ALONE. Registering under a fallback
-  // (the configured nick was taken) leaves the configured nick in someone
-  // ELSE'S hands; treating it as us silently dropped their genuine offer as if
-  // it were our own echo. A hedge added here back when currentNick could still
-  // drift (#972 has since fixed that) did exactly this.
+  // The self check uses currentNick alone. After registering under a fallback,
+  // the configured nick may belong to someone else, whose genuine offer must not
+  // be dropped as an echo.
   it('hears an offer from whoever holds our configured nick while we use a fallback', () => {
     enableDcc();
     allowLoopback();
     const h = harness(); // configured as 'alice'
-    h.conn.currentNick = 'alice_'; // …but the server registered us as this
+    h.conn.currentNick = 'alice_'; // the nick the server registered
     const before = h.offerEvents().length;
     offerFrom(h.conn, 'alice', 'CHAT chat 16843009 5000'); // the real alice
     expect(h.offerEvents().slice(before)).toMatchObject([
@@ -1066,8 +1004,6 @@ describe('our own offer echoed back is not an offer', () => {
     ]);
   });
 
-  // ...and a real peer answering our passive offer must still get through,
-  // which is what stops the guard from swallowing the flow it sits next to.
   it('still accepts a genuine reply to our passive offer', async () => {
     enableDcc();
     allowLoopback();
@@ -1079,20 +1015,15 @@ describe('our own offer echoed back is not an offer', () => {
     await peer.socket;
     await waitFor(() => h.conn.hasDccChat('bob'));
     expect(h.conn.hasDccChat('bob')).toBe(true);
-    // Dialled, not prompted — the reply is the answer to a chat we started.
+    // Dialled, not prompted: the reply answers a locally started chat.
     expect(h.ctcpLines().join(' ')).not.toMatch(/wants to start a DCC chat/);
     h.conn.closeDccChat('bob');
   });
 });
 
-// QA: "put an affordance in the dcc chat buffer, similar to when a user is
-// offline, if the session is disconnected". The client can't infer liveness —
-// sessions live on the server and survive a page reload — so the server
-// reports it: live events for changes, and the list itself in every snapshot.
 // Secure DCC (#1157): KVIrc's SCHAT, the same chat with the socket in TLS.
-// Whoever listens is the TLS server. The handshake itself is pinned in
-// dccTls.test.ts; these are the plumbing — the verb on the wire, which side
-// wraps, and that a secure offer never ends up in the clear.
+// Whoever listens is the TLS server. The handshake itself is covered in
+// dccTls.test.ts.
 describe('secure DCC chat (SCHAT)', () => {
   const tlsPeers: TlsPeer[] = [];
   afterEach(() => {
@@ -1113,8 +1044,8 @@ describe('secure DCC chat (SCHAT)', () => {
       /^Secure DCC chat with bob connected \(TLSv1\.[23], [A-Z0-9_-]+\)\.$/,
     );
     expect(h.stateEvents().at(-1)).toEqual({ from: 'bob', live: true, secure: true });
-    // A reloaded tab learns the same from the snapshot (#1157): the live list,
-    // and the subset over TLS.
+    // A reloaded tab learns the same from the snapshot: the live list and the
+    // subset over TLS.
     const snap = ircManager.snapshotForUser(1) as Array<{
       networkId: number;
       dccChats: string[];
@@ -1134,14 +1065,13 @@ describe('secure DCC chat (SCHAT)', () => {
     h.conn.closeDccChat('bob');
   });
 
-  // The dial's connect-failure notice tells the user to check their port
-  // forwarding. A peer that accepted the TCP connection and then failed the
-  // handshake is the opposite case, so the notice has to say so instead.
+  // A peer that accepted the TCP connection and then failed the handshake must
+  // not get the connect-failure notice about port forwarding.
   it('tells a failed handshake apart from an unreachable peer when dialling an SCHAT', async () => {
     enableDcc();
     allowLoopback();
     const h = harness();
-    // Accepts, then hangs up before any handshake: a peer that connected.
+    // Accepts, then hangs up before any handshake.
     const server = net.createServer((sock) => sock.destroy());
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
     const port = (server.address() as net.AddressInfo).port;
@@ -1200,9 +1130,6 @@ describe('secure DCC chat (SCHAT)', () => {
     h.conn.closeDccChat('bob');
   });
 
-  // `/dcc chat <nick>` accepts a pending offer as made; `-secure` against a
-  // plain one is the user asking for TLS by name, so it is refused, not
-  // quietly downgraded. The offer stays pending for a plain accept.
   it('refuses to take a plain pending offer as a secure one, and keeps it pending', async () => {
     enableDcc();
     allowLoopback();
@@ -1216,7 +1143,6 @@ describe('secure DCC chat (SCHAT)', () => {
     expect(h.notices().at(-1)).toMatch(/pending offer is a plain DCC chat, not a secure one/);
     expect(h.offerEvents().some((e) => e.type === 'dcc-chat-offer-closed')).toBe(false);
 
-    // Taken as offered, it connects.
     h.conn.offerDccChat('bob');
     await peer.socket;
     await waitFor(() => h.conn.hasDccChat('bob'));
@@ -1240,7 +1166,7 @@ describe('secure DCC chat (SCHAT)', () => {
     expect(h.notices().at(-1)).toMatch(
       /answered the secure DCC chat offer with a plain \(CHAT\) reply — not connecting/,
     );
-    // The token was spent: the same answer again is nobody's.
+    // The refusal spent the token.
     offerFrom(h.conn, 'bob', `SCHAT chat ${encodeDccAddress('127.0.0.1')} ${peer.port} ${m![1]}`);
     await new Promise((r) => setTimeout(r, 50));
     expect(h.conn.hasDccChat('bob')).toBe(false);
@@ -1267,7 +1193,6 @@ describe('secure DCC chat (SCHAT)', () => {
     offerFrom(h.conn, 'bob', `SCHAT chat ${encodeDccAddress('203.0.113.9')} 5000`);
     expect(h.offerEvents()[0]).toMatchObject({ type: 'dcc-chat-offer', from: 'bob', secure: true });
     expect(h.ctcpLines()[0]).toMatch(/^bob wants to start a secure DCC chat/);
-    // A plain one stays plain.
     offerFrom(h.conn, 'carol', `CHAT chat ${encodeDccAddress('203.0.113.9')} 5000`);
     expect(h.offerEvents().at(-1)).toMatchObject({ from: 'carol', secure: false });
   });
@@ -1301,11 +1226,8 @@ describe('the client is told whether a chat is live', () => {
     expect(h.stateEvents().at(-1)).toEqual({ from: 'bob', live: false, secure: false });
   });
 
-  // ⚠⚠ The case a naive version gets wrong. A user-initiated disconnect drops
-  // the connection from ircManager's map, and that network's snapshot blob is
-  // then synthesized from the DB — while the chat socket is still up. Reading
-  // the live list off the connection alone would tell a reloaded tab the chat
-  // was dead.
+  // A user-initiated disconnect drops the connection from ircManager's map, so
+  // the snapshot blob is synthesized from the DB while the chat socket is still up.
   it('reports a live chat in the snapshot even after the network is disconnected', async () => {
     enableDcc();
     allowLoopback();
@@ -1324,9 +1246,9 @@ describe('the client is told whether a chat is live', () => {
       dccSecureChats: string[];
     }>;
     const net = snap.find((n) => n.networkId === 1)!;
-    expect(net.state).toBe('disconnected'); // the synthesized, DB-built blob…
-    expect(net.dccChats).toEqual(['bob']); // …still knows the chat is live
-    expect(net.dccSecureChats).toEqual([]); // a plain one
+    expect(net.state).toBe('disconnected');
+    expect(net.dccChats).toEqual(['bob']);
+    expect(net.dccSecureChats).toEqual([]);
     h.conn.closeDccChat('bob');
   });
 
@@ -1336,7 +1258,6 @@ describe('the client is told whether a chat is live', () => {
   });
 });
 
-// Findings from the pre-PR review of the whole branch.
 describe('review: chats that outlive their connection', () => {
   // A second connection object for the same network, as startNetwork builds on
   // reconnect when a Disconnect has already dropped the first from the map.
@@ -1366,9 +1287,8 @@ describe('review: chats that outlive their connection', () => {
     return sock;
   }
 
-  // ⚠⚠ #1. After Disconnect + reconnect the chat's owner and the mapped
-  // connection are different objects. Asking the mapped one first sent every
-  // line to the new connection, which has no session ("No live DCC chat").
+  // After Disconnect + reconnect the chat's owner and the mapped connection
+  // are different objects; the mapped one has no session.
   it('routes a send to the session owner, not the reconnected connection', async () => {
     enableDcc();
     allowLoopback();
@@ -1376,7 +1296,7 @@ describe('review: chats that outlive their connection', () => {
     inject(h.conn);
     const sock = await liveChatThenDisconnect(h);
     const fresh = reconnectedConn();
-    inject(fresh.conn); // the reconnect
+    inject(fresh.conn);
 
     const got = new Promise<string>((r) => sock.once('data', (d) => r(d.toString())));
     expect(ircManager.send(1, 1, '=bob', 'still reachable')).toBe(true);
@@ -1412,9 +1332,8 @@ describe('review: chats that outlive their connection', () => {
     expect(h.conn.hasDccChat('bob')).toBe(false);
   });
 
-  // ⚠⚠ #2. disposeNetwork only reaches the mapped connection, so a network
-  // deleted after a Disconnect left the owner's socket publishing into a
-  // network that no longer existed.
+  // disposeNetwork only reaches the mapped connection, and after a Disconnect
+  // the owner is out of the map.
   it('ends a chat on network delete even when its owner is out of the map', async () => {
     enableDcc();
     allowLoopback();
@@ -1435,8 +1354,6 @@ describe('review: chats that outlive their connection', () => {
     expect(h.conn.hasDccChat('bob')).toBe(false);
   });
 
-  // …while Reconnect, which runs through disposeNetwork, must NOT end it: the
-  // whole point of surviving a Disconnect is surviving the reconnect after.
   it('keeps the chat across a Reconnect after a Disconnect', async () => {
     enableDcc();
     allowLoopback();
@@ -1450,8 +1367,7 @@ describe('review: chats that outlive their connection', () => {
 });
 
 describe('review: offers on a link that is down', () => {
-  // #3. irc-framework drops a write during reconnect backoff, so an offer
-  // there was announced as sent, held a port for 120s, then blamed the peer.
+  // irc-framework silently drops a write during reconnect backoff.
   it('refuses to send an offer, and holds no port, while the link is down', () => {
     enableDcc();
     enableListening();
@@ -1471,8 +1387,7 @@ describe('review: offers on a link that is down', () => {
     expect(h.ctcpRequest).not.toHaveBeenCalled();
   });
 
-  // Accepting an ACTIVE offer only dials — no CTCP rides the link — so it has
-  // to keep working while IRC is down.
+  // Accepting an active offer only dials; no CTCP rides the link.
   it('still accepts an active offer while the link is down', async () => {
     enableDcc();
     allowLoopback();
@@ -1490,8 +1405,7 @@ describe('review: offers on a link that is down', () => {
 });
 
 describe('review: small ones', () => {
-  // #4. A deliberate cancel rejects the listener's accepted promise, and its
-  // catch used to report "failed: DCC listener closed" on top of "Cancelled".
+  // A deliberate cancel rejects the listener's accepted promise.
   it('cancelling an offer does not also report it as failed', async () => {
     enableDcc();
     enableListening();
@@ -1504,9 +1418,8 @@ describe('review: small ones', () => {
     expect(h.notices().join(' ')).not.toMatch(/failed/);
   });
 
-  // #5. A passive offer's address is a placeholder the peer ignores, so a
-  // hostname in LURKER_DCC_EXTERNAL_HOST — which can't be encoded — must not
-  // stop the mode meant for servers without a usable external address.
+  // A passive offer's address is a placeholder the peer ignores, so a hostname
+  // in LURKER_DCC_EXTERNAL_HOST, which cannot be encoded, must not block it.
   it('sends a passive offer even when the external host is a hostname', () => {
     enableDcc();
     process.env.LURKER_DCC_EXTERNAL_HOST = 'dcc.example.com';
@@ -1517,11 +1430,9 @@ describe('review: small ones', () => {
   });
 });
 
-// Copilot review on #973.
 describe('review #973: a chat is with a person, never a channel', () => {
   // The offer is a CTCP to `nick`, so a channel name broadcasts it to everyone
-  // there — and an active offer opens a port any of them can race for. All
-  // four sigils: a `#`-only test is this codebase's most repeated bug.
+  // there, and an active offer opens a port any of them can race for.
   it.each(['#room', '&local', '+nomodes', '!safe'])('refuses to offer to %s', (target) => {
     enableDcc();
     enableListening();
@@ -1538,9 +1449,8 @@ describe('review #973: a deliberate disconnect ends in-flight handshakes', () =>
     h.conn.client.quit = vi.fn<(msg?: string) => void>();
   }
 
-  // After stopNetwork unmaps this connection, a reconnect builds a new one that
-  // knows nothing of the offer — so its Accept would send the peer a FRESH
-  // offer. Ending it here retires the toast now, and says why.
+  // After stopNetwork unmaps this connection, a reconnect builds one that knows
+  // nothing of the offer, so its Accept would send the peer a fresh offer.
   it('drops a pending inbound offer and tells the client it is closed', () => {
     enableDcc();
     const h = harness();
@@ -1554,8 +1464,8 @@ describe('review #973: a deliberate disconnect ends in-flight handshakes', () =>
     expect(h.ctcpLines().join(' ')).toMatch(/Dropped the DCC chat offer from bob/);
   });
 
-  // Our own passive offer's reply can only arrive over IRC, and it would land
-  // on the new connection, which never minted the token.
+  // A passive offer's reply can only arrive over IRC, and would land on the
+  // new connection, which never minted the token.
   it('forgets our own pending passive offer', () => {
     enableDcc();
     const h = harness();
@@ -1563,14 +1473,14 @@ describe('review #973: a deliberate disconnect ends in-flight handshakes', () =>
     h.conn.offerDccChat('bob', { passive: true });
     const token = h.lastOffer()!.split(' ')[4];
     h.conn.disconnect('user disconnected');
-    // A late "reply" with our old token is no longer treated as one: it's an
-    // unsolicited offer now, and asks rather than dials.
+    // A late reply with the old token is an unsolicited offer: it asks rather
+    // than dials.
     h.conn.state = 'connected';
     offerFrom(h.conn, 'bob', `CHAT chat 16843009 5000 ${token}`);
     expect(h.notices().join(' ')).not.toMatch(/Connecting to bob/);
   });
 
-  // …but an ESTABLISHED chat is a socket that needs no IRC, and survives.
+  // An established chat is a socket that needs no IRC.
   it('leaves an established chat running', async () => {
     enableDcc();
     allowLoopback();
@@ -1590,10 +1500,6 @@ describe('review #973: a deliberate disconnect ends in-flight handshakes', () =>
   });
 });
 
-// Copilot's second pass on #973 named "listener teardown races". The gap is
-// between deciding we may offer and the port actually being bound: the
-// listener only joined dccChatListeners once bound, so anything ending the
-// offer inside that gap found nothing to end.
 describe('review #973: ending an offer while its port is still binding', () => {
   // `offerDccChat` returns before the bind resolves; these act in that gap.
   const settle = () => new Promise((r) => setTimeout(r, 50));
@@ -1603,10 +1509,10 @@ describe('review #973: ending an offer while its port is still binding', () => {
     enableListening();
     const h = harness();
     h.conn.offerDccChat('bob');
-    expect(h.conn.closeDccChat('bob')).toBe(true); // was false: "no live DCC chat"
+    expect(h.conn.closeDccChat('bob')).toBe(true);
     await settle();
-    expect(h.ctcpRequest).not.toHaveBeenCalled(); // was: the offer went out anyway
-    expect(activeDccListenerCount()).toBe(0); // was: held until its timeout
+    expect(h.ctcpRequest).not.toHaveBeenCalled();
+    expect(activeDccListenerCount()).toBe(0);
     expect(h.notices().join(' ')).toMatch(/Cancelled the pending DCC chat offer/);
   });
 
@@ -1622,8 +1528,8 @@ describe('review #973: ending an offer while its port is still binding', () => {
     expect(activeDccListenerCount()).toBe(0);
   });
 
-  // Not a disconnect() — the link dropping on its own, so nothing cancelled the
-  // request. The offer can't go out, and the user shouldn't be left waiting.
+  // The link drops on its own, not through disconnect(), so nothing cancelled
+  // the request.
   it('a link that drops in the gap sends nothing, frees the port, and explains', async () => {
     enableDcc();
     enableListening();
@@ -1636,9 +1542,8 @@ describe('review #973: ending an offer while its port is still binding', () => {
     expect(h.notices().at(-1)).toMatch(/Couldn't send the DCC chat offer/);
   });
 
-  // The per-request token: a cancel then an immediate re-offer must leave the
-  // SECOND one live — a plain per-nick flag would let the first bind, resolving
-  // late, be mistaken for it.
+  // Catches a per-nick flag in place of the per-request token: the first bind,
+  // resolving late, would be mistaken for the second offer's.
   it('a cancel then an immediate re-offer sends exactly the second', async () => {
     enableDcc();
     enableListening();
@@ -1664,9 +1569,8 @@ describe('review #973: ending an offer while its port is still binding', () => {
   });
 });
 
-// irssi ends a DCC chat when its `=nick` window closes (fe-dcc-chat.c:198-210),
-// and so does WeeChat (xfer_chat_buffer_close_cb). Closing the buffer used to
-// only hide it: the chat ran on out of sight and came back when the peer spoke.
+// irssi (fe-dcc-chat.c:198-210) and WeeChat (xfer_chat_buffer_close_cb) end a
+// DCC chat when its `=nick` window closes.
 describe('closing a =nick buffer ends the chat', () => {
   it('ends a live session — after the row closes, so its notice reaches no client', async () => {
     enableDcc();
@@ -1679,14 +1583,12 @@ describe('closing a =nick buffer ends the chat', () => {
     await waitFor(() => h.conn.hasDccChat('bob'));
     ensureOpen(1, 1, '=bob', { kind: 'dcc' });
 
-    // Whether the row was already closed when the chat's closing notice went
-    // out. It must be: the live filter then drops the line, where an open row
-    // let it reach a client that had removed the row on Close, which minted it
-    // again from the line until buffer-closed arrived.
+    // Whether the row was already closed when the closing notice went out. The
+    // live filter then drops the line; from an open row it would reach a client
+    // that had removed the row on Close, which would mint it again.
     let closedAtNotice: boolean | null = null;
-    // Called with the connection as `this`, so the wrapper stays a faithful
-    // stand-in whatever `publish` is underneath — the harness's arrow function
-    // today, the real method (which reads instance state) if that ever changes.
+    // Called with the connection as `this`: the harness `publish` is an arrow
+    // function, but the real method reads instance state.
     const publish = h.conn.publish;
     h.conn.publish = (event: Parameters<typeof publish>[0]) => {
       if (event.type === 'notice' && /closed/.test(String(event.text))) {

@@ -1,20 +1,11 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// chghost (#591) + extended-join/account-notify (#508) wiring: the glue between
-// live IRC traffic and channel-member state on IrcConnection.
-//
-// The regression these pin down is subtle. Requesting the `chghost` cap makes
-// the server STOP sending the fake QUIT/rejoin pair it uses to describe a host
-// change to clients that lack it. Lurker requested the cap but only handled the
-// event for ITSELF, so a third party's host change rendered as nothing at all —
-// strictly less than a client with no IRCv3 support. These tests assert the
-// fan-out (one line per shared channel), the nicklist mutation that goes with
-// it (thelounge prints the line but has no host field, so its nicklist stays
-// stale — the exact complaint in #591), and that ACCOUNT stays silent.
+// With the `chghost` cap the server stops sending the fake QUIT/rejoin pair for
+// a host change, so a third party's CHGHOST has to fan out to every shared
+// channel and update the nicklist (#591).
 
-// MUST be first — redirect DATABASE_PATH before the static imports below open
-// the real data/lurker.db.
+// Must be first: redirects DATABASE_PATH before the imports below open the real database.
 import '../test-utils/isolateDb.js';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { IrcConnection } from './irc/ircConnection.js';
@@ -67,14 +58,12 @@ type Ev = Record<string, unknown>;
 function harness() {
   const conn = makeConn();
   const publish = vi.fn<(event: Ev) => void>();
-  // The real publish persists and fans out; we only care about what it's handed.
   conn.publish = publish as unknown as IrcConnection['publish'];
   conn.client.user.nick = 'alice';
   const of = (type: string) => publish.mock.calls.map((c) => c[0]).filter((e) => e.type === type);
   const memberIn = (channel: string, nick: string) =>
     conn.channels.get(channel.toLowerCase())?.members.get(nick.toLowerCase());
-  // Drive a real JOIN so member state is built the way production builds it.
-  // Someone else's JOIN only reaches us for a channel we are in, so ours goes
+  // Another nick's JOIN only registers for a channel alice is in, so hers goes
   // first (#908).
   const join = (channel: string, nick: string, extra: Ev = {}) => {
     if (nick !== 'alice' && !conn.isChannelJoined(channel)) {
@@ -96,7 +85,7 @@ describe('chghost fan-out (#591)', () => {
     const { conn, of, memberIn, join } = harness();
     join('#one', 'bob');
     join('#two', 'bob');
-    join('#three', 'carol'); // bob absent — must not receive a line
+    join('#three', 'carol'); // bob absent
 
     conn.client.emit('user updated', {
       nick: 'bob',
@@ -112,12 +101,10 @@ describe('chghost fan-out (#591)', () => {
       nick: 'bob',
       newIdent: 'newident',
       newHost: 'user/bob',
-      // The OLD mask — the new one is the body of the line, matching weechat's
-      // "nick (old) has changed host to new" shape.
+      // The old mask; the new one is the body of the line.
       userhost: 'bob!ident@old.host',
     });
 
-    // The nicklist must actually move, not just the rendered line.
     expect(memberIn('#one', 'bob')).toMatchObject({ user: 'newident', host: 'user/bob' });
     expect(memberIn('#two', 'bob')).toMatchObject({ user: 'newident', host: 'user/bob' });
     expect(memberIn('#three', 'carol')).toMatchObject({ host: 'old.host' });
@@ -143,7 +130,6 @@ describe('chghost fan-out (#591)', () => {
   it('carries the unchanged half forward when CHGHOST only moves one', () => {
     const { conn, of, memberIn, join } = harness();
     join('#one', 'bob');
-    // Host-only change: no new_ident on the wire.
     conn.client.emit('user updated', {
       nick: 'bob',
       ident: 'ident',
@@ -164,18 +150,14 @@ describe('chghost fan-out (#591)', () => {
       new_ident: 'newident',
       new_hostname: 'user/alice',
     });
-    // The SASL-cloak confirmation belongs where you'll see it even with no
-    // channels open — but it must not REPLACE the in-channel line.
     expect(of('motd').map((e) => e.text)).toContain('Your hostmask: newident@user/alice');
     expect(of('chghost').map((e) => e.target)).toEqual(['#one']);
   });
 
   it('keeps the old half of the mask rather than publishing an empty one', () => {
     const { conn, of, memberIn, join } = harness();
-    // A member whose ident we never learned (NAMES-derived, no JOIN of theirs
-    // observed), then a host-only CHGHOST. Neither side should end up with a
-    // bare '@host'. Our own JOIN comes first: a NAMES reply only fills a channel
-    // we are in (#908).
+    // bob's ident is unknown (NAMES-derived, no JOIN of his seen). A NAMES reply
+    // only fills a channel alice is in, so her JOIN comes first (#908).
     join('#one', 'alice');
     conn.client.emit('userlist', {
       channel: '#one',
@@ -190,7 +172,6 @@ describe('chghost fan-out (#591)', () => {
       new_hostname: 'user/bob',
     });
     expect(of('chghost')[0]).toMatchObject({ newIdent: '', newHost: 'user/bob' });
-    // The stored mask keeps whatever it had rather than being blanked.
     expect(memberIn('#one', 'bob')?.host).toBe('user/bob');
   });
 
@@ -224,18 +205,17 @@ describe('extended-join / account-notify (#508)', () => {
     const { of, join } = harness();
     join('#one', 'bob', { account: false }); // logged out
     join('#two', 'carol'); // cap not enabled
-    // Renders as nothing either way, so keep it off the persisted `extra` JSON
-    // rather than writing a null onto every join row.
+    // Keeps a null off the persisted `extra` JSON of every join row.
     for (const e of of('join')) expect(e).not.toHaveProperty('account');
   });
 
   it('distinguishes logged-out from never-learned', () => {
     const { memberIn, join } = harness();
-    // irc-framework hands us `false` for the `*` sentinel...
+    // irc-framework gives `false` for the `*` sentinel.
     join('#one', 'bob', { account: false });
     expect(memberIn('#one', 'bob')?.account).toBeNull();
-    // ...and omits the key entirely when the cap isn't enabled. That's the
-    // state a future WHOX backfill is allowed to fill in; `null` is not.
+    // irc-framework omits the key when the cap is off. Only undefined, not
+    // null, may be backfilled.
     join('#one', 'carol');
     expect(memberIn('#one', 'carol')?.account).toBeUndefined();
   });
@@ -248,8 +228,8 @@ describe('extended-join / account-notify (#508)', () => {
 
     expect(memberIn('#one', 'bob')?.account).toBe('bobaccount');
     expect(memberIn('#two', 'bob')?.account).toBe('bobaccount');
-    // Silent by design: on Libera an identify fires ACCOUNT *and* CHGHOST back
-    // to back, so a visible line here would double every identify.
+    // On Libera an identify fires ACCOUNT and CHGHOST back to back, so a line
+    // here would double every identify.
     expect(of('account')).toHaveLength(0);
     expect(of('chghost')).toHaveLength(0);
     expect(
@@ -269,9 +249,8 @@ describe('extended-join / account-notify (#508)', () => {
   it('preserves a known account across a nick change', () => {
     const { conn, memberIn, join } = harness();
     join('#one', 'bob', { account: 'bobaccount' });
-    // A nick change doesn't log you out, and nothing would re-teach us the
-    // account afterwards — account-notify only fires when the account itself
-    // changes, which it hasn't.
+    // account-notify fires only when the account changes, so nothing would
+    // re-teach it after a nick change.
     conn.client.emit('nick', { nick: 'bob', new_nick: 'bob_' });
     expect(memberIn('#one', 'bob_')?.account).toBe('bobaccount');
   });
@@ -279,7 +258,7 @@ describe('extended-join / account-notify (#508)', () => {
   it('preserves a known account across a NAMES rebuild', () => {
     const { conn, memberIn, join } = harness();
     join('#one', 'bob', { account: 'bobaccount' });
-    // NAMES never carries an account, so a rebuild must not wipe what we know.
+    // NAMES never carries an account.
     conn.client.emit('userlist', {
       channel: '#one',
       users: [{ nick: 'bob', modes: [] }],

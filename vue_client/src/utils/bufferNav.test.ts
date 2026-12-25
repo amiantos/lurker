@@ -11,8 +11,7 @@ describe('shouldPushBuffer', () => {
   });
 
   it('stays put when the route already names the buffer', () => {
-    // The loop guard: a route-driven activation produces an outbound target
-    // identical to the route that caused it, and has to stop there.
+    // Loop guard: a route-driven activation targets the route that caused it.
     expect(shouldPushBuffer(7, 7, null)).toBe(false);
   });
 
@@ -21,27 +20,23 @@ describe('shouldPushBuffer', () => {
   });
 
   it('IGNORES the route while a push is in flight', () => {
-    // THE regression. At /buffer/7, activating #b starts a push to /buffer/8
-    // while the route still reads 7. Re-activating #a(7) then looks "already
-    // there" against the stale route — so it skips, /buffer/8 lands, and the
-    // inbound binding drags the user to #b. The in-flight target is the only
-    // honest comparison while one exists.
+    // At /buffer/7, activating #b starts a push to /buffer/8 while the route
+    // still reads 7. Re-activating #a(7) has to push, or /buffer/8 lands and
+    // the inbound binding drags the user to #b.
     expect(shouldPushBuffer(7, 7, 8)).toBe(true);
   });
 });
 
 describe('shouldLeaveMembers', () => {
   it('holds when the activation IS the buffer the members route names', () => {
-    // Cold refresh of /buffer/7/members: the snapshot resolves and
-    // useBufferRoute activates buffer 7 — the route already names it, and
-    // navigating for that bounced the user to the chat screen before the
-    // members screen ever rendered.
+    // Cold refresh of /buffer/7/members: useBufferRoute activates buffer 7, and
+    // navigating for that would bounce the user to the chat screen.
     expect(shouldLeaveMembers(7, '7')).toBe(false);
   });
 
   it('leaves for an activation of a different buffer', () => {
-    // Send DM out of the nick menu: holding would leave the user staring at
-    // the old channel's member list.
+    // Send DM from the nick menu: holding would leave the old channel's member
+    // list on screen.
     expect(shouldLeaveMembers(8, '7')).toBe(true);
   });
 

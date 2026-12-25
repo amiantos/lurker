@@ -1,17 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The connect burst's SHAPE, over a real socket (#635). wsHub.test.ts covers the
-// individual frame builders as functions; none of them can prove the thing that
-// actually matters here — that `backlog-complete` arrives after every buffer
-// frame the burst is going to send. That is an ordering property of the whole
-// synchronous burst, so it needs a real client reading real frames in order: a
-// function-level test would still pass if the terminal frame were sent first,
-// which is precisely the bug it exists to rule out.
-//
-// Its own DB (and its own user) rather than a describe block in
-// wsHub.upgrade.test.ts, because seeding networks and buffers to make the burst
-// interesting would change what those upgrade tests see on connect.
+// Frame ordering of the connect burst over a real socket (#635): a
+// function-level test would still pass if `backlog-complete` were sent first.
+// Own DB and user: seeded buffers would change what wsHub.upgrade.test.ts sees.
 
 import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
 import http from 'http';
@@ -44,9 +36,8 @@ beforeAll(async () => {
   });
   networkId = net!.id;
 
-  // No live IRC connection in tests, so this network takes the offline path —
-  // the same one a paused or disconnected account hits, and the one whose
-  // buffers `snapshot.networks[].channels` reports as empty regardless.
+  // No live IRC connection, so the network takes the offline path, whose
+  // snapshot reports `channels` as empty.
   const seed = (target: string, text: string): void => {
     if (!target.startsWith(':')) buffers.ensureExists(userId, networkId, target);
     insertMessage({
@@ -81,21 +72,16 @@ afterAll(() => {
 
 type Frame = Record<string, unknown>;
 
-// Opens a socket and collects frames until `backlog-complete` arrives, then
-// hands back everything including it. `send` runs once the burst is in, so a
-// caller can drive a second burst (the in-band resync) on the same socket.
+// Collects frames up to and including `backlog-complete`. `send` goes out
+// once the burst is in, to drive a second burst on the same socket.
 function collectBurst(send?: Frame): Promise<Frame[]> {
   return new Promise((resolve, reject) => {
     const { token } = createSession(userId);
     const ws = new WebSocket(url, { headers: { Authorization: `Bearer ${token}` } });
     const frames: Frame[] = [];
     let resent = false;
-    // A missing terminal frame is the failure this suite is about, so time out
-    // rather than hang — and report what DID arrive, since "which frames came
-    // before it gave up" is the whole diagnostic. Deliberately under vitest's
-    // 5000ms default testTimeout (vitest.config.ts sets none): at parity the
-    // two timers race, and vitest winning replaces this frame list with a bare
-    // "Test timed out" exactly when the list is worth having.
+    // Under vitest's 5000ms default testTimeout, so this rejection and its
+    // frame list win over a bare "Test timed out".
     const timer = setTimeout(() => {
       ws.close();
       reject(new Error(`no backlog-complete; got: ${frames.map((f) => f.kind).join(', ')}`));
@@ -105,7 +91,7 @@ function collectBurst(send?: Frame): Promise<Frame[]> {
       frames.push(frame);
       if (frame.kind !== 'backlog-complete') return;
       if (send && !resent) {
-        // Second burst requested: keep collecting, and stop at ITS terminator.
+        // Keep collecting until the second burst's terminator.
         resent = true;
         ws.send(JSON.stringify(send));
         return;
@@ -125,33 +111,23 @@ describe('connect burst terminator (#635)', () => {
   it('ends the burst with backlog-complete, after every buffer frame', async () => {
     const frames = await collectBurst();
 
-    // Terminal means terminal: nothing the burst had to say comes after it.
     expect(frames.at(-1)!.kind).toBe('backlog-complete');
     expect(frames.filter((f) => f.kind === 'backlog-complete')).toHaveLength(1);
     expect(frames[0].kind).toBe('snapshot');
 
-    // Every buffer the user owns landed BEFORE the terminator — which is what
-    // makes absence provable for anything that didn't.
     const targets = frames.filter((f) => f.kind === 'backlog').map((f) => f.target);
     expect(targets).toEqual(expect.arrayContaining(['#lurker', 'bob', `:server:${networkId}`]));
 
-    // The claim a by-key client leans on: a buffer with no frame by the time
-    // the terminator arrives is not open (see the closed-buffer case below for
-    // why that's the honest phrasing). Nothing else in the burst supports it —
-    // note that the snapshot reports this network's channels as empty even
-    // though #lurker is right there in the frames.
+    // A buffer with no frame before the terminator is not open. The snapshot
+    // cannot show that: it reports the channels as empty though #lurker has a frame.
     expect(targets).not.toContain('#never-joined');
     const snapshot = frames[0] as { networks: Array<{ channels: unknown[] }> };
     expect(snapshot.networks[0].channels).toEqual([]);
   });
 
   it('withholds a frame for a CLOSED buffer, whose history the server still holds', async () => {
-    // The sharp edge of "absence is proof": a closed buffer is dropped from the
-    // enumeration, so it looks identical to one that never existed — while its
-    // backlog sits intact server-side, one open-buffer away. A client that
-    // purged local history on a missing frame would be destroying a copy of
-    // something the server never forgot, so the doc says render-absent but
-    // don't destroy, and this pins the behavior that claim rests on.
+    // A closed buffer gets no frame yet keeps its history server-side, so a
+    // client must not purge local history on a missing frame.
     const buffers = await import('../../db/buffers.js');
     const { insertMessage, hasMessageForTarget } = await import('../../db/messages.js');
     buffers.ensureExists(userId, networkId, '#closed');
@@ -171,22 +147,18 @@ describe('connect burst terminator (#635)', () => {
       '#closed',
     );
 
-    // Same instant, same server: the history the burst declined to mention.
     expect(buffers.isClosed(userId, networkId, '#closed')).toBe(true);
     expect(hasMessageForTarget(networkId, '#closed')).toBe(true);
   });
 
   it('terminates an in-band snapshot resync too, not just the connect burst', async () => {
-    // A visibility-return resync ships a fresh burst on a live socket. It has
-    // the same "is this buffer gone?" problem, so it gets the same terminator.
+    // A visibility-return resync sends a fresh burst on the live socket.
     const frames = await collectBurst({ type: 'snapshot' });
     expect(frames.filter((f) => f.kind === 'backlog-complete')).toHaveLength(2);
     expect(frames.at(-1)!.kind).toBe('backlog-complete');
   });
 
-  // #627: the cap has to arrive on the socket every client already opens. A
-  // client that has to make a REST call to learn it will hardcode a guess
-  // instead — which is exactly what lurker-ios did.
+  // #627: the cap rides the socket so a client needs no REST call to learn it.
   it('carries the effective upload cap on the snapshot frame', async () => {
     const { setUserSetting } = await import('../../db/settings.js');
     setUserSetting(userId, 'uploads.image.max_upload_mb', 42);
@@ -203,8 +175,7 @@ describe('connect burst terminator (#635)', () => {
     }
   });
 
-  // #527: the admin's Jitsi server rides the snapshot, which only a signed-in
-  // client gets. Null when none is named, never absent.
+  // #527: null when no Jitsi server is named, never absent.
   it("carries the instance's Jitsi server on the snapshot frame", async () => {
     const { setInstanceJitsiUrl } = await import('../../db/instanceSettings.js');
     try {
@@ -253,7 +224,7 @@ describe('connect burst terminator (#635)', () => {
     }
   });
 
-  // #872: the image dimension rides beside the cap, for the same reason.
+  // #872
   it('carries the effective static-image dimension on the snapshot frame', async () => {
     const { setUserSetting } = await import('../../db/settings.js');
     setUserSetting(userId, 'uploads.image.max_dimension', 1536);
@@ -269,14 +240,9 @@ describe('connect burst terminator (#635)', () => {
   });
 });
 
-// #627: the snapshot's number is only current until the user edits their cap.
-// Their own edit already fans out a `settings` frame, so the recomputed cap rides
-// it rather than leaving them compressing against a stale value until reconnect.
-// #872: the image dimension rides it the same way.
-//
-// Connect, wait out the burst, apply `changes`, and hand back the settings frame
-// they fan out. Changing the setting only once the burst is done means the frame
-// we're waiting for can't be confused with anything in the burst.
+// #627, #872: a user's own edit fans out a `settings` frame carrying the
+// recomputed limits. `changes` apply only after the burst, so the awaited frame
+// cannot be confused with a burst frame.
 async function settingsFrameAfter(
   changes: Record<string, unknown> | (() => void),
 ): Promise<Record<string, unknown>> {
@@ -326,12 +292,12 @@ describe('upload limits on the settings frame (#627, #872)', () => {
   it('re-sends the image dimension when the user changes it', async () => {
     const frame = await settingsFrameAfter({ 'uploads.image.max_dimension': 1024 });
     expect(frame.maxStaticImageDimension).toBe(1024);
-    // Resolved together, so the cap comes along — an absolute value, harmless to re-apply.
+    // Both limits are resolved together, so the cap comes along.
     expect(frame.maxUploadBytes).toEqual(expect.any(Number));
   });
 
-  // #1131: the admin's ceiling change moves EVERY account's cap, so it goes to
-  // every connected user as the same frame — changes empty, limits fresh.
+  // #1131: an admin ceiling change moves every account's cap, so it goes to
+  // every connected user as a `settings` frame with empty `changes`.
   it('re-sends every limit to connected users when the admin moves the ceiling', async () => {
     const { setUploadCeilingMb } = await import('../../db/instanceSettings.js');
     const { fanOutUploadLimitsToAll } = await import('./wsHub.js');
@@ -351,9 +317,7 @@ describe('upload limits on the settings frame (#627, #872)', () => {
     }
   });
 
-  // Absent on the settings frame means "unchanged" — a client patches only what
-  // arrives. Sending them on every unrelated change would be noise, and a client
-  // that treated the frame as authoritative would have nothing to tell them apart.
+  // Absent on the settings frame means unchanged: a client patches only what arrives.
   it('omits both on an unrelated settings change', async () => {
     const frame = await settingsFrameAfter({ 'uploads.image.quality': 70 });
     expect(frame).not.toHaveProperty('maxUploadBytes');

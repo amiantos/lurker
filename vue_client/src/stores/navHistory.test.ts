@@ -4,9 +4,8 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { setActivePinia, createPinia } from 'pinia';
 
-// navHistory dispatches hops through the buffers store. Stub it: byKey reports
-// liveness from a Set, activate echoes its key back through record() the way
-// the real activeKey watcher does (so the re-entrancy guard is exercised).
+// activate echoes its key into record() as the real activeKey watcher does,
+// which exercises the re-entrancy guard.
 const h = vi.hoisted(() => ({
   live: new Set<string>(),
   record: null as null | ((key: string) => void),
@@ -25,8 +24,7 @@ vi.mock('./buffers.js', () => ({
 import { useNavHistoryStore } from './navHistory.js';
 import { SYSTEM_KEY } from '../lib/virtualBuffers.js';
 
-// Create the store and wire the simulated activeKey watcher (activate/open echo
-// back into record), matching how useKeyboardShortcuts hooks it up live.
+// Wires the simulated activeKey watcher the way useKeyboardShortcuts does.
 function mkStore() {
   const nav = useNavHistoryStore();
   h.record = (k) => nav.record(k);
@@ -99,13 +97,13 @@ describe('back / forward dispatch', () => {
 
   it('skips a buffer that was closed since it was visited', () => {
     const nav = mkStore();
-    h.live.add('1::#a').add('1::#c'); // #dead is gone from the store
+    h.live.add('1::#a').add('1::#c'); // #dead is not live
     nav.record('1::#a');
     nav.record('1::#dead');
     nav.record('1::#c');
     h.activate.mockClear();
 
-    nav.back(); // over #dead, onto #a
+    nav.back();
 
     expect(h.activate).toHaveBeenCalledOnce();
     expect(h.activate).toHaveBeenCalledWith(1, '#a');
@@ -131,9 +129,8 @@ describe('re-entrancy guard', () => {
     h.live.add('1::#a').add('1::#b');
     nav.record('1::#a');
     nav.record('1::#b');
-    // Simulate the activeKey watcher echoing a *canonicalized* (differently
-    // cased) key back into record() mid-hop. The dedupe check wouldn't catch a
-    // different string — only the navigating guard keeps the stack intact.
+    // The echoed key is differently cased, so the dedupe check misses it; only
+    // the navigating guard keeps the stack intact.
     h.activate.mockImplementation(() => nav.record('1::#CANON'));
 
     nav.back();

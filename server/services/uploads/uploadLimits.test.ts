@@ -29,7 +29,7 @@ beforeAll(async () => {
 
 afterEach(() => {
   delete process.env.LURKER_MAX_UPLOAD_MB;
-  // Back to "the admin never set one", which is not the same row as "set to 200".
+  // Deleting the row restores "never set", which differs from a stored 200.
   db.prepare('DELETE FROM instance_settings WHERE key = ?').run(
     instanceSettings.UPLOAD_CEILING_MB_KEY,
   );
@@ -41,9 +41,8 @@ describe('transportCapBytes', () => {
     expect(limits.transportCapBytes()).toBe(limits.uploadCeilingBytes());
   });
 
-  // The bug this feature exists to kill: a proxy limit applies to the whole
-  // request body, so advertising it as a FILE size sends the client back with a
-  // body just over the line. The envelope has to come off the top.
+  // A proxy limit applies to the whole request body, so the multipart envelope
+  // comes off the advertised file size.
   it('reserves multipart headroom, so a file at the cap still fits in the body', () => {
     process.env.LURKER_MAX_UPLOAD_MB = '100';
     const cap = limits.transportCapBytes();
@@ -52,7 +51,7 @@ describe('transportCapBytes', () => {
   });
 
   // Cloudflare documents decimal MB; nginx's client_max_body_size 100m is MiB.
-  // Decimal is the smaller reading, so it's the safe one when the proxy is unknown.
+  // Decimal is the smaller, safe reading.
   it('reads the declared MB as decimal, never as the larger MiB', () => {
     process.env.LURKER_MAX_UPLOAD_MB = '100';
     expect(limits.transportCapBytes()).toBeLessThan(100 * MIB);
@@ -63,25 +62,19 @@ describe('transportCapBytes', () => {
     expect(limits.transportCapBytes()).toBe(limits.uploadCeilingBytes());
   });
 
-  // Silently ignoring "100MB" — the natural typo, given the var is named _MB —
-  // leaves the operator staring at a setting that never took while uploads keep
-  // dying at the edge. The fallback is right; the silence isn't.
-  //
-  // FIRST in this describe on purpose: the warning is latched once per process,
-  // so any earlier test that trips an unparseable value consumes it.
+  // The warning latches once per process, so this runs before any other test
+  // that sets an unparseable value.
   it('warns about an unparseable value instead of ignoring it silently', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     process.env.LURKER_MAX_UPLOAD_MB = '100MB';
     expect(limits.transportCapBytes()).toBe(limits.uploadCeilingBytes());
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('LURKER_MAX_UPLOAD_MB'));
-    // Once per process, not once per upload — this runs on every snapshot.
+    // Once per process: this runs on every snapshot.
     limits.transportCapBytes();
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
   it('treats garbage and non-positive values as unset, never as "refuse everything"', () => {
-    // A typo would otherwise take every upload on the instance down, which is a
-    // much worse failure than ignoring the value.
     for (const raw of ['', '  ', 'lots', '0', '-10', 'NaN']) {
       process.env.LURKER_MAX_UPLOAD_MB = raw;
       expect(limits.transportCapBytes()).toBe(limits.uploadCeilingBytes());
@@ -113,16 +106,13 @@ describe('effectiveUploadCapBytes', () => {
   });
 
   it('is the instance ceiling for a user with no settings row at all', () => {
-    // "How big may I upload" must have an answer before the user has touched a
-    // single setting — this is the value a fresh client is told on connect. And
-    // the answer is the ceiling, not a second default (#1131): an account that
-    // never set its own cap follows whatever the admin allows.
+    // An account that never set its own cap follows the admin's ceiling, not a
+    // second default (#1131).
     expect(limits.effectiveUploadCapBytes(fresh.id, true)).toBe(limits.uploadCeilingBytes());
   });
 });
 
-// #1131: the ceiling is the admin's, not a constant. 200 MB until raised, so an
-// install that never touches it sees the old hard cap; no upper bound in code.
+// #1131: the ceiling is an admin setting, not a constant.
 describe('the instance ceiling', () => {
   it('is 200 MiB until the admin sets one', () => {
     expect(limits.uploadCeilingMb()).toBe(200);
@@ -132,7 +122,7 @@ describe('the instance ceiling', () => {
   it('raising it raises every account that never set its own cap, 0 included', () => {
     instanceSettings.setUploadCeilingMb(300);
     expect(limits.effectiveUploadCapBytes(fresh.id, true)).toBe(300 * MIB);
-    // 0 is the registry default — "the ceiling" — not a 0-byte cap.
+    // 0 is the registry default and means "the ceiling", not a 0-byte cap.
     setUserSetting(user.id, 'uploads.image.max_upload_mb', 0);
     expect(limits.effectiveUploadCapBytes(user.id, false)).toBe(300 * MIB);
   });
@@ -141,8 +131,7 @@ describe('the instance ceiling', () => {
     instanceSettings.setUploadCeilingMb(300);
     setUserSetting(user.id, 'uploads.image.max_upload_mb', 25);
     expect(limits.effectiveUploadCapBytes(user.id, false)).toBe(25 * MIB);
-    // The registry has no max any more; a stored 500 is enforced as the ceiling,
-    // the way a retention value above its ceiling is.
+    // The registry has no max, so a value above the ceiling can be stored.
     setUserSetting(user.id, 'uploads.image.max_upload_mb', 500);
     expect(limits.effectiveUploadCapBytes(user.id, false)).toBe(300 * MIB);
   });
@@ -181,8 +170,8 @@ describe('the instance ceiling', () => {
   });
 });
 
-// #872: the longest edge the pipeline keeps, resolved in ONE place so the number a
-// client is told and the maxDim sharp is handed can't disagree.
+// #872: resolved in one place so the dimension a client is told and the maxDim
+// handed to sharp cannot disagree.
 describe('staticImageMaxDimension', () => {
   it("is the user's own setting when the uploader bakes no policy", () => {
     expect(limits.staticImageMaxDimension(null, { 'uploads.image.max_dimension': 1024 })).toBe(
@@ -191,8 +180,8 @@ describe('staticImageMaxDimension', () => {
     expect(limits.staticImageMaxDimension({}, { 'uploads.image.max_dimension': 1024 })).toBe(1024);
   });
 
-  // The hosted trap: on a cell the operator's value wins and the tenant's is
-  // ignored — the tenant's being exactly what a client reading settings would see.
+  // On a hosted cell the operator's value wins over the tenant's, which is the
+  // one a client reading settings would see.
   it("lets an operator-baked policy override the user's setting, in either direction", () => {
     const settings = { 'uploads.image.max_dimension': 8192 };
     expect(limits.staticImageMaxDimension({ maxDim: 512 }, settings)).toBe(512);
@@ -201,8 +190,8 @@ describe('staticImageMaxDimension', () => {
     ).toBe(4096);
   });
 
-  // sharp rejects a resize to 0 or a fraction, and a client told 0 would be asked for
-  // an image with no pixels. The seed clamps, but resolve.ts takes any finite number.
+  // sharp rejects a resize to 0 or a fraction. The seed clamps, but resolve.ts
+  // takes any finite number.
   it('never resolves to a dimension that is not whole positive pixels', () => {
     const settings = { 'uploads.image.max_dimension': 1024 };
     expect(limits.staticImageMaxDimension({ maxDim: 0 }, settings)).toBe(1024);
@@ -265,15 +254,14 @@ describe('chunked uploads', () => {
   });
 });
 
-// #649: a caller with its own, larger limit (imports allow 500 MB) needs the raw
-// declaration. transportCapBytes() reports "unset" as the upload path's instance
-// ceiling, so reusing it would have silently cost imports 300 MB of headroom.
+// #649: imports allow 500 MB and need the raw declaration. transportCapBytes()
+// reports "unset" as the upload ceiling, which would cost imports 300 MB.
 describe('clampToTransport', () => {
   const IMPORT_LIMIT = 500 * 1024 * 1024;
 
   it('leaves a larger own-limit ALONE when no ceiling is declared', () => {
     expect(limits.clampToTransport(IMPORT_LIMIT)).toBe(IMPORT_LIMIT);
-    expect(limits.transportCapBytes()).toBe(limits.uploadCeilingBytes()); // the trap
+    expect(limits.transportCapBytes()).toBe(limits.uploadCeilingBytes());
   });
 
   it('lowers it to the declared ceiling', () => {
@@ -298,10 +286,8 @@ describe('declaredTransportCapBytes', () => {
   });
 
   it('is null for a value that will not parse', () => {
-    // Stub console.warn: this trips the warn-once path, and whether it actually
-    // prints depends on whether an earlier test already latched it. Stubbing
-    // makes the output the same either way, so reordering this file can't start
-    // spraying warnings through an unrelated suite run.
+    // Stubbed because this trips the warn-once path, which prints only when no
+    // earlier test has latched it.
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     process.env.LURKER_MAX_UPLOAD_MB = '100m';
     expect(limits.declaredTransportCapBytes()).toBeNull();
@@ -314,8 +300,7 @@ describe('clampUploadCapBytes', () => {
     expect(limits.clampUploadCapBytes(-5)).toBe(1);
   });
 
-  // multer 2.4 throws on a non-integer fileSize, so a policy maxMb of 0.3 would 500
-  // every upload rather than cap it.
+  // multer 2.4 throws on a non-integer fileSize.
   it('resolves to whole bytes', () => {
     expect(limits.clampUploadCapBytes(0.3 * MIB)).toBe(314572);
   });
@@ -327,9 +312,8 @@ describe('clampUploadCapBytes', () => {
 });
 
 describe('formatCapMb', () => {
-  // A whole number would be a lie once the envelope headroom is subtracted:
-  // "exceeds 5 MB" when the real limit is 4.7 sends the user back with another
-  // file that fails exactly the same way.
+  // Subtracting the envelope leaves a fractional cap; rounding up would
+  // advertise a size that fails.
   it('keeps a decimal when the cap is not a whole MB, and rounds DOWN', () => {
     expect(limits.formatCapMb(5 * 1_000_000 - ENVELOPE)).toBe('4.7');
     expect(limits.formatCapMb(25 * MIB)).toBe('25');

@@ -6,9 +6,8 @@ import sharp from 'sharp';
 import { thumbnail } from './imagePipeline.js';
 import { thumbnailFormat } from './thumbnailFormat.js';
 
-// Fixtures come from thumbnail() rather than hand-rolled headers: the sniff exists
-// to read the bytes the pipeline ACTUALLY writes, so testing it against a
-// hand-made RIFF header would only prove the header matches itself.
+// Fixtures come from thumbnail(): the sniff reads the bytes the pipeline writes,
+// and a hand-made RIFF header would only prove the header matches itself.
 async function square(): Promise<Buffer> {
   return sharp({
     create: { width: 400, height: 200, channels: 3, background: { r: 255, g: 128, b: 64 } },
@@ -25,22 +24,21 @@ describe('thumbnailFormat', () => {
     });
   });
 
-  // The rows that make the sniff necessary: every thumbnail stored before #560 is
-  // a JPEG, and they outlive the setting change.
+  // Thumbnails stored before #560 are JPEG and outlive the setting change.
   it('still reports a legacy JPEG thumbnail as image/jpeg', async () => {
     const legacy = await thumbnail(await square(), { format: 'jpeg' });
     expect(thumbnailFormat(legacy)).toEqual({ mime: 'image/jpeg', ext: 'jpg' });
   });
 
   it("doesn't read past the end of a short or empty buffer", () => {
-    // 'RIFF' alone is a prefix of the WebP magic but not the whole of it — the
-    // length guard is what stops a truncated BLOB from reading as WebP.
+    // 'RIFF' alone is only a prefix of the WebP magic; the length guard stops a
+    // truncated BLOB from reading as WebP.
     expect(thumbnailFormat(Buffer.from('RIFF')).mime).toBe('image/jpeg');
     expect(thumbnailFormat(Buffer.alloc(0)).mime).toBe('image/jpeg');
   });
 
-  // RIFF is a container family, not WebP specifically (a .wav is RIFF too), so the
-  // second half of the magic is load-bearing.
+  // RIFF is a container family (a .wav is RIFF too), so the second half of the
+  // magic has to match.
   it('does not mistake another RIFF container for WebP', () => {
     const wavish = Buffer.concat([
       Buffer.from('RIFF', 'latin1'),

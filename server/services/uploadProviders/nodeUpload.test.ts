@@ -1,9 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The hosted cell's pipeline limits come from the operator's environment. The
-// size cap is the cell's upload CEILING (#1131): unclamped, so the operator can
-// raise hosted uploads past the old 200 MB constant, and never 0.
+// The size cap is the hosted cell's upload ceiling (#1131): unclamped, and never 0.
 
 import { describe, it, expect, afterEach } from 'vitest';
 import { nodeUploadLimits } from './nodeUpload.js';

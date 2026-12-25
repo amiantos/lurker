@@ -1,12 +1,10 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The account's away state across an engine re-attach. Nothing reaches the
-// network while the link to the engine is down, so a change made then goes out
-// when the restore completes. The network's 305/306 answer Lurker, so they write
-// no server-buffer row.
+// The network's 305/306 after a re-attach answer Lurker, not the user, so they
+// write no server-buffer row.
 
-// MUST be first: redirects DATABASE_PATH before anything opens the db.
+// Must be first: redirects DATABASE_PATH before anything opens the db.
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createUser } from '../db/users.js';
@@ -58,8 +56,8 @@ describe('away across an engine re-attach', () => {
       const aways = () => fake().sent.filter((line) => /^AWAY( |$)/.test(line));
       const live = () => conn.state === 'connected' && !conn.restoring && !conn.catchingUp;
       let tokens = 0;
-      // Every line Lurker sent before now has reached the ircd, and every line
-      // the ircd sent back has reached Lurker.
+      // Round-trips a PING and a NOTICE so every line sent so far, in both
+      // directions, has arrived.
       const settle = async () => {
         const token = `settle${++tokens}`;
         conn.client.raw(`PING ${token}`);

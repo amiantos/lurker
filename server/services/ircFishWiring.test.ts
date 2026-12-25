@@ -1,11 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// FiSH (#1607), where it meets live IRC traffic: what goes on the wire for a
-// name with a key, what an incoming `+OK` line is stored as, the key exchange
-// over NOTICE, and topics. The format itself is pinned in services/fish/*.
+// FiSH (#1607) against live IRC traffic.
 
-// MUST be first — redirect DATABASE_PATH before the static imports below open
+// Must be first: redirects DATABASE_PATH before the static imports below open
 // the real data/lurker.db.
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, vi, beforeAll, afterEach } from 'vitest';
@@ -17,9 +15,8 @@ import { getFishKey } from '../db/fishKeys.js';
 import { createUser } from '../db/users.js';
 import { createNetwork } from '../db/networks.js';
 
-// alice is the connection's account (user 1, network 1); bob is a second
-// account (user 2, network 2) whose FishManager state stands in for the
-// client at the other end.
+// alice is the connection's account (user 1, network 1); bob (user 2,
+// network 2) stands in for the client at the other end.
 beforeAll(() => {
   createUser('fish-alice');
   createUser('fish-bob');
@@ -85,7 +82,6 @@ function makeConn(): IrcConnection {
   return conn;
 }
 
-// A connection with its wire and its rows captured, reachable by ircManager.
 function live() {
   const conn = makeConn();
   const wire = captureWire(conn);
@@ -156,7 +152,6 @@ describe('sending to a name with a key', () => {
       return decryptFish('sekrit', fishBody(line.text)!)!.text;
     });
     expect(read.join(' ')).toBe(text);
-    // One row a line, each what that line said.
     expect(rows.map((r) => r.text)).toEqual(read);
   });
 
@@ -185,7 +180,7 @@ describe('sending to a name with a key', () => {
     expect(said(wire[0]!)!.text).toBe('not a secret');
     expect(rows[0]).toMatchObject({ text: 'not a secret', fishPlain: true });
     expect(rows[0]).not.toHaveProperty('fish');
-    // Where there is no key, `+p ` is only how the line began.
+    // #open has no key, so `+p ` is literal text.
     ircManager.send(1, 1, '#open', '+p hello');
     expect(said(wire[1]!)!.text).toBe('+p hello');
     expect(rows[1]).not.toHaveProperty('fishPlain');
@@ -231,7 +226,7 @@ describe('sending to a name with a key', () => {
     const cut = texts('#room', long)!;
     expect(cut.length).toBeGreaterThan(1);
     expect(cut.join(' ')).toBe(long);
-    // What it names is what a send publishes.
+    // A send publishes the same pieces.
     const { rows } = live();
     ircManager.send(1, 1, '#room', long);
     expect(rows.map((r) => r.text)).toEqual(cut);
@@ -321,7 +316,6 @@ describe('a line coming in', () => {
     fishManager.setKey(1, 1, '#room', 'sekrit');
     vi.spyOn(conn, 'echoActive').mockReturnValue(true);
     ircManager.send(1, 1, '#room', 'hello');
-    // Nothing published at send: the echo is the row.
     expect(rows).toEqual([]);
     conn.client.emit('message', {
       nick: 'alice',
@@ -361,7 +355,7 @@ describe('topics', () => {
     expect(rows.at(-1)).toMatchObject({ type: 'error', target: '#room' });
     conn.raw('TOPIC #room :short', 'user');
     expect(wire).toHaveLength(1);
-    // No key, no limit of ours.
+    // #other has no key, so its length is not checked.
     conn.raw(`TOPIC #other :${'x'.repeat(70)}`, 'user');
     expect(wire).toHaveLength(2);
   });
@@ -403,7 +397,6 @@ describe('DH1080 key exchange', () => {
 
   it('answers an INIT, stores the key, and never files the NOTICE as a message', () => {
     const { conn, wire, rows, notes } = live();
-    // bob's client begins.
     const init = fishManager.beginKeyx(2, 2, 'alice');
     conn.client.emit('message', notice(init));
 
@@ -412,7 +405,6 @@ describe('DH1080 key exchange', () => {
     expect(reply.target).toBe('bob');
     expect(reply.text).toMatch(/^DH1080_FINISH \S{181} CBC$/);
     expect(notes[0]).toMatchObject({ type: 'e2e', target: 'bob' });
-    // bob's client finishes: both hold one key, in CBC.
     expect(fishManager.handleKeyx(2, 2, 'alice', reply.text)).toMatchObject({
       kind: 'keyed',
       mode: 'cbc',
@@ -432,7 +424,7 @@ describe('DH1080 key exchange', () => {
     expect(getFishKey(1, 1, 'bob')!.key).toBe(getFishKey(2, 2, 'alice')!.key);
     expect(wire).toEqual([]);
 
-    // The same FINISH again, and one from someone we never asked: no key.
+    // A replayed FINISH, and one from a nick never asked: no key.
     fishManager.delKey(1, 1, 'bob');
     conn.client.emit('message', notice(finish));
     conn.client.emit('message', notice(finish, { nick: 'mallory', ident: 'm' }));
@@ -443,7 +435,7 @@ describe('DH1080 key exchange', () => {
 
   it('a peer that names no mode gets ECB, until its first line says otherwise', () => {
     const { conn, wire, rows } = live();
-    // ZNC and KVIrc: no ` CBC`, and then CBC.
+    // ZNC and KVIrc send no ` CBC` suffix, then speak CBC.
     const init = fishManager.beginKeyx(2, 2, 'alice').replace(/ CBC$/, '');
     conn.client.emit('message', notice(init));
     expect(said(wire[0]!, 'NOTICE')!.text).toMatch(/^DH1080_FINISH \S{181}$/);
@@ -466,7 +458,7 @@ describe('DH1080 key exchange', () => {
     const { conn, wire, rows } = live();
     const init = fishManager.beginKeyx(2, 2, 'alice').replace(/ CBC$/, '');
     conn.client.emit('message', notice(init));
-    // We speak first, in ECB, and the network echoes it.
+    // alice speaks first, in ECB, and the network echoes it.
     vi.spyOn(conn, 'echoActive').mockReturnValue(true);
     ircManager.send(1, 1, 'bob', 'me first');
     conn.client.emit('message', {
@@ -555,7 +547,7 @@ describe('a key that can’t be kept or read', () => {
     });
     expect(rows).toHaveLength(1);
 
-    // And nothing goes out in the clear to a name the user set a key for.
+    // Nothing goes out in the clear to a name the user set a key for.
     const { wire, notes } = live();
     expect(ircManager.send(1, 1, '#room', 'hello')).toBe(false);
     ircManager.action(1, 1, '#room', 'waves');

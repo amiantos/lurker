@@ -3,10 +3,8 @@
 
 // @vitest-environment happy-dom
 
-// A detached buffer (the user is reading a history slice) drops live ROWS — but
-// not the state they carry. pushMessage's `false` used to be read as "a replay"
-// everywhere, so a detached channel's nicklist and topic froze until it
-// reattached. A real replay must still change nothing.
+// A detached buffer (the user is reading a history slice) drops live rows but
+// applies the state they carry (nicklist, topic). A real replay changes nothing.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { defineComponent, nextTick } from 'vue';
@@ -112,7 +110,6 @@ describe('live events on a detached buffer', () => {
     const buf = buffers.buffers['1::#chan'];
     expect(buf.topic).toBe('new topic');
     expect(buf.topicSetBy).toBe('carol');
-    // Still detached: the rows themselves wait for the reattach.
     expect(buf.messages).toEqual([]);
     expect(buf.liveDuringDetach).toBe(4);
   });
@@ -122,8 +119,8 @@ describe('live events on a detached buffer', () => {
     const buffers = channel(true);
     ws.deliver(irc(20, { type: 'part', nick: 'alice' }));
     ws.deliver(irc(21, { type: 'join', nick: 'alice' }));
-    // A resume resends the part (id 20, already seen): alice stays, and the
-    // "Return to present" badge doesn't count it as new activity.
+    // A resume resends the part (id 20, already seen); the "Return to present"
+    // badge doesn't count it.
     ws.deliver(irc(20, { type: 'part', nick: 'alice' }));
     expect(nicks(buffers)).toContain('alice');
     expect(buffers.buffers['1::#chan'].liveDuringDetach).toBe(2);
@@ -156,10 +153,10 @@ describe('live events on a detached buffer', () => {
     const ws = await openSocket();
     const buffers = channel(false);
     buffers.pushMessage({ id: 50, networkId: 1, target: '#chan', type: 'message', nick: 'x' });
-    // Another channel has moved the cursor to 100 …
+    // Another channel moves the cursor to 100.
     ws.deliver({ ...irc(100, { type: 'message', nick: 'z', text: 'hi' }), target: '#other' });
     buffers.detachForJump(1, '#chan');
-    // … and #chan's own 60 arrives after it. Its tail is 50: news.
+    // #chan's own tail is 50, so 60 is news.
     ws.deliver(irc(60, { type: 'join', nick: 'carol' }));
     expect(nicks(buffers)).toContain('carol');
   });
@@ -232,8 +229,8 @@ describe('live events on a detached buffer', () => {
   });
 
   it('shows a topic row fetched after the fact without putting its topic back', async () => {
-    // A history fill's TOPIC rows have new ids, so they are news as rows, and
-    // an older topic than the one we hold (#1270).
+    // A history fill's TOPIC rows have new ids, so they are news as rows, but
+    // carry an older topic than the one held (#1270).
     const ws = await openSocket();
     const buffers = channel(false);
     ws.deliver(irc(30, { type: 'topic', nick: 'carol', text: 'live topic' }));

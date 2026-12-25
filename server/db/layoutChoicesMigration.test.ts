@@ -7,15 +7,9 @@ import os from 'os';
 import path from 'path';
 import Database from 'better-sqlite3';
 
-// Integration test for the schemaVersion-28 block: the message layouts were
-// renamed Traditional and Modern, and every setting key and stored value that
-// said "standard" or "compact" moved with them (shared/settingsRenames.ts), in
-// user_settings and inside saved themes. The Initial and Plain avatar sets
-// became one set each in the same release.
-//
 // The fixture is the real schema with schema_version wound back to 27 and the
-// rows a v27 install could hold (see inviteRevivalMigration.test.ts for why a
-// hand-written old DB doesn't work). No table changes shape here.
+// rows a v27 install could hold; a hand-written old DB does not work (see
+// inviteRevivalMigration.test.ts). No table changes shape in this migration.
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lurker-test-layoutchoices-'));
 const dbPath = path.join(tmpDir, 'test.db');

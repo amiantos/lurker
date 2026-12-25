@@ -61,9 +61,9 @@ describe('fold drift without collision', () => {
     const merges = refoldNetworkBuffers(userId, networkId, 'rfc1459');
     expect(merges).toEqual([]);
 
-    // The mapping stores atomically WITH the refold — a mapping committed
-    // ahead of a failed refold would never be retried (the stored value is
-    // the capture path's only "already done" signal).
+    // The mapping is stored in the refold's transaction: committed ahead of a
+    // failed refold, it would never be retried (the stored value is the capture
+    // path's only "already done" signal).
     expect(
       (
         db.prepare(`SELECT casemapping FROM networks WHERE id = ?`).get(networkId) as {
@@ -71,16 +71,15 @@ describe('fold drift without collision', () => {
         }
       ).casemapping,
     ).toBe('rfc1459');
-    // ascii-family rules leave Ä alone, so the stored fold must now carry it.
+    // ascii-family rules leave Ä alone.
     const folded = (
       db.prepare(`SELECT target_folded FROM buffers WHERE id = ?`).get(id) as {
         target_folded: string;
       }
     ).target_folded;
     expect(folded).toBe('#Ärger');
-    // And resolution agrees with itself: the raw name still resolves…
     expect(resolveBuffer(userId, networkId, '#Ärger')?.id).toBe(id);
-    // …while '#ärger' is now a DIFFERENT name under rfc1459, per the spec.
+    // '#ärger' is a different name under rfc1459.
     expect(resolveBuffer(userId, networkId, '#ärger')).toBeUndefined();
   });
 
@@ -94,7 +93,7 @@ describe('fold drift without collision', () => {
 describe('newly-colliding rows merge (the #foo[bar] ≡ #foo{bar} fix)', () => {
   it('merges bracket-variant channels; the open row survives a closed one', () => {
     const networkId = makeNetwork('collide');
-    // The stale side: closed, but with the NEWER message — open must still win.
+    // The closed side has the newer message; open must still win.
     buffers.ensureOpen(userId, networkId, '#foo[bar]');
     buffers.ensureOpen(userId, networkId, '#foo{bar}');
     const bracketId = buffers.getBuffer(userId, networkId, '#foo[bar]')!.id;
@@ -117,12 +116,10 @@ describe('newly-colliding rows merge (the #foo[bar] ≡ #foo{bar} fix)', () => {
         rulesMoved: { ignore: [], highlight: false },
       },
     ]);
-    // One row remains, open, and BOTH spellings resolve to it now.
     expect(resolveBuffer(userId, networkId, '#foo[bar]')?.id).toBe(braceId);
     expect(resolveBuffer(userId, networkId, '#FOO{BAR}')?.id).toBe(braceId);
     expect(buffers.getBuffer(userId, networkId, '#foo{bar}')?.state).toBe('open');
     expect(db.prepare(`SELECT 1 FROM buffers WHERE id = ?`).get(bracketId)).toBeUndefined();
-    // Histories interleave on the survivor; the furthest read pointer carried.
     expect(listMessages(networkId, '#foo{bar}').map((m) => m.text)).toEqual([
       'old chat',
       'newer chat',
@@ -131,10 +128,9 @@ describe('newly-colliding rows merge (the #foo[bar] ≡ #foo{bar} fix)', () => {
   });
 
   it('a merge unions autojoin and adopts the absorbed +k key', () => {
-    // The absorbed side can be the one carrying the channel's autojoin flag
-    // and key (joined recently, no history yet); deleting the row must not
-    // take them with it — importRow's channel semantics (autojoin = MAX,
-    // key = first non-null) apply to merges too.
+    // The absorbed side can carry the autojoin flag and key (joined recently,
+    // no history yet). importRow's channel semantics apply: autojoin = MAX,
+    // key = first non-null.
     const networkId = makeNetwork('channelprops');
     buffers.ensureOpen(userId, networkId, '#ops{1}');
     seed(networkId, '#ops{1}', 'chatty survivor');
@@ -149,9 +145,8 @@ describe('newly-colliding rows merge (the #foo[bar] ≡ #foo{bar} fix)', () => {
   });
 
   it('two CLOSED twins merge with survivorOpen false — nothing to announce', () => {
-    // Clients hold no state for closed buffers; the caller uses this flag to
-    // suppress the buffer-renamed frame, or clients would materialize a
-    // sidebar row for a conversation closed everywhere.
+    // The caller uses this flag to suppress the buffer-renamed frame, which
+    // would materialize a sidebar row for a conversation closed everywhere.
     const networkId = makeNetwork('closedtwins');
     buffers.ensureOpen(userId, networkId, 'ghost^');
     buffers.ensureOpen(userId, networkId, 'ghost~');
@@ -184,11 +179,11 @@ describe('newly-colliding rows merge (the #foo[bar] ≡ #foo{bar} fix)', () => {
 describe('the live paths fold per-network once a mapping is stored', () => {
   it('ensureOpen cannot fork a bracket variant on an rfc1459 network', () => {
     const networkId = makeNetwork('nofork');
-    // The refold IS the mapping's writer (it stores inside its transaction).
+    // The refold is the mapping's writer.
     refoldNetworkBuffers(userId, networkId, 'rfc1459');
     buffers.ensureOpen(userId, networkId, '#chan[1]');
     const id = buffers.getBuffer(userId, networkId, '#chan[1]')!.id;
-    // Pre-#707 this minted a second row; now it lands on the same one.
+    // #707: this must not mint a second row.
     buffers.ensureOpen(userId, networkId, '#CHAN{1}');
     expect(buffers.getBuffer(userId, networkId, '#CHAN{1}')?.id).toBe(id);
     expect(
@@ -204,8 +199,6 @@ describe('the live paths fold per-network once a mapping is stored', () => {
     const networkId = makeNetwork('legacy');
     buffers.ensureOpen(userId, networkId, '#foo[bar]');
     buffers.ensureOpen(userId, networkId, '#foo{bar}');
-    // No mapping declared: the bracket variants stay distinct, exactly as
-    // they always were.
     expect(buffers.getBuffer(userId, networkId, '#foo[bar]')?.id).not.toBe(
       buffers.getBuffer(userId, networkId, '#foo{bar}')?.id,
     );

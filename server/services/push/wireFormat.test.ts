@@ -1,16 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The APNs/FCM wire formats (#490 phase 3).
-//
-// What this is and isn't: it proves we build the request Apple and Google
-// document. It does NOT prove a phone renders it — there's no signed iOS build
-// yet and Android is paused. That last mile stays open until there's a device to
-// check against, and is called out on #490 rather than papered over.
-//
-// Still worth pinning here, because these dicts are the part with no other
-// feedback loop: a wrong key in `aps` doesn't fail a typecheck, doesn't fail a
-// request, and shows up as a notification that silently renders wrong.
+// APNs/FCM wire formats (#490). A wrong key in `aps` fails no typecheck and no
+// request; it only renders wrong on the device.
 
 import { describe, it, expect } from 'vitest';
 import { buildApnsRequest } from './apnsSender.js';
@@ -77,16 +69,14 @@ describe('buildApnsRequest', () => {
 
   it('asks for immediate delivery of an alert', () => {
     const { headers } = build();
-    // apns-push-type is REQUIRED since iOS 13 — omit it and Apple rejects the
-    // request outright. Priority 5 would let APNs delay for power, which is
-    // wrong for a chat message.
+    // Apple rejects a request without apns-push-type since iOS 13. Priority 5
+    // lets APNs delay delivery to save power.
     expect(headers['apns-push-type']).toBe('alert');
     expect(headers['apns-priority']).toBe('10');
   });
 
   it('expires an undelivered push after 48 hours, as Web Push and FCM do', () => {
-    // Absent, APNs keeps a push for a phone that's off and delivers it whenever
-    // it comes back — a DM two weeks late.
+    // Without an expiration APNs holds the push until the phone comes back.
     const now = Math.floor(Date.now() / 1000);
     const expiration = Number(build().headers['apns-expiration']);
     expect(expiration).toBeGreaterThanOrEqual(now + 48 * 60 * 60);
@@ -104,17 +94,14 @@ describe('buildApnsRequest', () => {
   });
 
   it('carries the routing keys tap-to-open needs, beside aps not inside it', () => {
-    // Apple reserves `aps`; custom keys go at the top level. Nesting them inside
-    // would silently strand tap-to-open with no buffer to jump to.
+    // Apple reserves `aps`; custom keys go at the top level.
     const body = JSON.parse(build().body);
     expect(body).toMatchObject({ networkId: 7, target: 'bob', messageId: 42, kind: 'dm' });
     expect(body.aps.networkId).toBeUndefined();
   });
 
   it('omits the badge rather than sending 0 when there is none', () => {
-    // A badge-less push means "the total can't have changed" (#451). Sending
-    // `badge: 0` would CLEAR the user's app icon instead of leaving it alone —
-    // worse than not sending it.
+    // A badge-less push leaves the app icon alone (#451); `badge: 0` clears it.
     const p = payload({ badge: undefined });
     const body = JSON.parse(build(p).body);
     expect('badge' in body.aps).toBe(false);
@@ -135,15 +122,13 @@ describe('buildApnsRequest', () => {
   });
 
   it('hashes a collapse id that would exceed Apple 64-byte cap', () => {
-    // APNs rejects a longer one with BadCollapseId. Channel names are UTF-8, so
-    // the cap is on BYTES — a name of 40 emoji is under 64 characters and well
-    // over 64 bytes.
+    // APNs rejects a longer one with BadCollapseId. The cap is in bytes: 40
+    // emoji are under 64 characters and over 64 bytes.
     const longTarget = '#' + '🎉'.repeat(40);
     const p = payload({ target: longTarget });
     const id = build(p).headers['apns-collapse-id'];
     expect(Buffer.byteLength(id, 'utf8')).toBeLessThanOrEqual(64);
-    // Hashed, not truncated: two buffers sharing a long prefix must not collide
-    // into one collapse id and replace each other's notifications.
+    // Truncation would collide two buffers sharing a long prefix.
     const other = build(payload({ target: longTarget + 'x' })).headers['apns-collapse-id'];
     expect(id).not.toBe(other);
   });
@@ -162,10 +147,9 @@ describe('buildFcmMessage', () => {
   it('addresses the device with a data-only message', () => {
     const { message } = build();
     expect(message.token).toBe('fcmtoken456');
-    // A `notification` block (top-level or under `android`) makes Android draw
-    // the alert itself while the app is backgrounded, and the app's handler
-    // never runs — no channel per kind, no tag replacement, and no way to
-    // decrypt a relayed push (#1045).
+    // With a `notification` block Android draws the alert itself when the app
+    // is backgrounded and the app's handler never runs, so a relayed push is
+    // never decrypted (#1045).
     expect('notification' in message).toBe(false);
     expect('notification' in message.android).toBe(false);
   });
@@ -173,16 +157,15 @@ describe('buildFcmMessage', () => {
   it('asks for high priority and stays non-collapsible', () => {
     const { message } = build();
     expect(message.android.priority).toBe('HIGH');
-    // The same 48 hours as Web Push, not FCM's four-week default.
+    // FCM's default is four weeks.
     expect(message.android.ttl).toBe('172800s');
-    // FCM keeps only four collapse keys per offline device, dropping the rest at
-    // random — per-buffer keys would lose whole buffers' notifications.
+    // FCM keeps four collapse keys per offline device and drops the rest, so
+    // per-buffer keys would lose whole buffers' notifications.
     expect('collapse_key' in message.android).toBe(false);
   });
 
-  // Every PushPayload field set. Typed Required so a field added to the payload
-  // later must be added here too — and then the reserved-key and scalar checks
-  // below cover it.
+  // Typed Required so a field added to PushPayload must be added here, where
+  // the reserved-key and scalar checks cover it.
   const full: Required<PushPayload> = {
     kind: 'dm',
     networkId: 7,
@@ -198,8 +181,7 @@ describe('buildFcmMessage', () => {
   };
 
   it('carries the Web Push body, key for key', () => {
-    // One renderer on the device reads both, so the data map must be the Web
-    // Push body's keys with their values stringified — no key added, none lost.
+    // One renderer on the device reads both the FCM data map and the Web Push body.
     const { message } = build(full);
     expect(message.data).toEqual({
       kind: 'dm',
@@ -242,11 +224,9 @@ describe('buildFcmMessage', () => {
     }
   });
 
-  // The worst push deliver() can build: every name at its longest (a channel
-  // name is IRC-bounded; 64 is a generous CHANNELLEN), the text at its clamp.
-  // Four-byte characters are the worst case for raw bytes; quotes and control
-  // characters that survive stripping (a CTCP \x01) are the worst case once JSON
-  // escapes them. (Formatting codes don't: stripping takes them out of the body.)
+  // The worst push deliver() can build: names at their longest (64 is a generous
+  // CHANNELLEN), text at its clamp. Four-byte characters are worst for raw bytes;
+  // quotes and control characters that survive stripping (a CTCP \x01) once escaped.
   const worstCases = ['😀'.repeat(4000), '"'.repeat(4000), '\x01'.repeat(4000)].map((raw) =>
     payload({
       kind: 'highlight',
@@ -269,9 +249,9 @@ describe('buildFcmMessage', () => {
     }
   });
 
-  // Names IRC leaves unbounded, at sizes some networks allow (ergo takes UTF-8
-  // nicks and channels): a kick puts the kicker, the channel and the network in
-  // the title, and the channel rides again in `target` and `tag`.
+  // Names IRC leaves unbounded (ergo takes UTF-8 nicks and channels). A kick
+  // puts the kicker, channel and network in the title, and the channel again in
+  // `target` and `tag`.
   const hostile: PushPayload[] = ['😀'.repeat(4000), '"'.repeat(4000)].flatMap((text) =>
     (['kicked', 'highlight', 'dm', 'friend_online'] as const).map((kind) => ({
       kind,
@@ -289,10 +269,9 @@ describe('buildFcmMessage', () => {
   );
 
   it('fits every push inside a relayed APNs payload, cutting text before routing', () => {
-    // A self-hosted server's push reaches the apps through a relay that puts the
-    // encrypted Web Push body, base64url, into a 4 KB APNs payload beside its own
-    // `aps` placeholder (lurker-dev/RELAY_PLAN.md §6.2). Over it, the relay
-    // answers 413 and the server strikes the device.
+    // The relay puts the encrypted Web Push body, base64url, into a 4 KB APNs
+    // payload beside its own `aps` placeholder. Over that it answers 413 and the
+    // server strikes the device.
     for (const raw of [...worstCases, ...hostile]) {
       const { payload: p, content, fits } = prepareNotification(raw);
       expect(fits).toBe(true);
@@ -301,7 +280,7 @@ describe('buildFcmMessage', () => {
       const relayed =
         Buffer.byteLength(RELAY_APNS_WRAPPER) + Math.ceil(((86 + plain + 1 + 16) * 4) / 3);
       expect(relayed).toBeLessThanOrEqual(4096);
-      // Routing survives whatever was cut: a shortened target opens the wrong buffer.
+      // A shortened target would open the wrong buffer.
       expect(p.target).toBe(raw.target);
       expect(p.networkId).toBe(raw.networkId);
       expect(p.bufferId).toBe(raw.bufferId);
@@ -310,8 +289,8 @@ describe('buildFcmMessage', () => {
   });
 
   it("says so when even the cut-down push can't fit", () => {
-    // Control characters JSON-escape to six bytes each, and the channel rides
-    // in `target` and `tag`, which are never cut (Codex review of the relay).
+    // Control characters JSON-escape to six bytes each, and `target` and `tag`
+    // are never cut.
     const { fits } = prepareNotification(
       payload({
         kind: 'kicked',
@@ -326,8 +305,8 @@ describe('buildFcmMessage', () => {
   });
 
   it("empties a field rather than 'shortening' it to a longer ellipsis", () => {
-    // Size the title so the body is over by exactly two bytes: too little room
-    // to keep any of "abc" plus a three-byte ellipsis.
+    // The title is sized to put the body over by two bytes: no room for any of
+    // "abc" plus a three-byte ellipsis.
     const base = payload({
       kind: 'dm',
       networkId: 1,
@@ -365,9 +344,8 @@ describe('buildFcmMessage', () => {
   });
 
   it('stringifies every data value', () => {
-    // FCM rejects a non-string data value outright — and it would arrive as a
-    // 400 INVALID_ARGUMENT, which classify() reads as permanent and DELETES the
-    // device over. A number here costs a real subscription.
+    // FCM answers a non-string data value with 400 INVALID_ARGUMENT, which
+    // classify() reads as permanent and deletes the device over.
     const { message } = build();
     for (const [key, value] of Object.entries(message.data)) {
       expect(typeof value, `data.${key} must be a string`).toBe('string');
@@ -375,8 +353,7 @@ describe('buildFcmMessage', () => {
   });
 
   it('omits optional data keys rather than sending "undefined"', () => {
-    // String(undefined) is the string "undefined" — which FCM would happily
-    // accept and the client would happily parse into nonsense.
+    // String(undefined) is "undefined", which FCM would accept.
     const { message } = build(payload({ messageId: null, badge: undefined, nick: null }));
     expect('messageId' in message.data).toBe(false);
     expect('badge' in message.data).toBe(false);

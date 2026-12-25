@@ -3,10 +3,6 @@
 
 // @vitest-environment happy-dom
 
-// The react picker's free field: emoji suggestions for any word typed, colons
-// optional, shown in the quick row's place (one row, never more than the quick
-// picks), while Enter still sends the text as typed.
-
 import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { nextTick } from 'vue';
@@ -63,10 +59,9 @@ describe('ReactModal', () => {
     expect(row(wrapper)).not.toContain('👍');
     await type(wrapper, ':skul');
     expect(row(wrapper)).toContain('💀');
-    // One character is too little to search on: the quick picks come back.
+    // One character is too little to search on.
     await type(wrapper, 's');
     expect(row(wrapper)).toEqual(QUICK);
-    // Nothing below the field, ever.
     expect(wrapper.find('.suggestions').exists()).toBe(false);
     wrapper.unmount();
   });
@@ -96,8 +91,7 @@ describe('ReactModal', () => {
     wrapper.unmount();
   });
 
-  // #1101: where +draft/unreact is denied, our own value can't be taken back,
-  // but every other pick still reacts.
+  // #1101: where +draft/unreact is denied, every other pick still reacts.
   it('leaves our own value alone where the network denies unreact', async () => {
     useReactionsStore().noteFromEvents(
       [{ id: 10, reactions: [{ nick: 'me', value: '👍', self: true }] }],
@@ -115,7 +109,7 @@ describe('ReactModal', () => {
     expect(wrapper.find('.standing-row').attributes('disabled')).toBeDefined();
     await button('👍').trigger('click');
     expect(socketSend).not.toHaveBeenCalled();
-    // Typing it is the same take-back: the React button is off and says why.
+    // Typing it is the same take-back.
     await type(wrapper, '👍');
     expect(wrapper.find('button[type=submit]').attributes('disabled')).toBeDefined();
     expect(wrapper.text()).toContain("This network can't take a reaction back.");

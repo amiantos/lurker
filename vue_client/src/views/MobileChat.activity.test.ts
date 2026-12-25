@@ -2,9 +2,6 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The Activity bell in the mobile list bar (#1529): on a phone the list is the
-// whole screen, and a highlighted row can be a scroll away.
-
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { ref } from 'vue';
 import { mount, type VueWrapper } from '@vue/test-utils';

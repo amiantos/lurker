@@ -42,22 +42,18 @@ describe('buildObjectKey', () => {
     );
   });
   it('takes the extension from the pipeline output, never the claimed name', () => {
-    // A user's .html basename is preserved but the served extension is the
-    // validated pipeline ext — never becomes .html.
     expect(buildObjectKey({ ext: 'jpg', originalBasename: 'evil.html' })).toMatch(/\/evil\.jpg$/);
   });
   it('a traversal attempt in the name cannot escape the key', () => {
     const k = buildObjectKey({ ext: 'png', originalBasename: '../../etc/passwd' });
     expect(k).not.toContain('..');
-    // Exactly two segments: the locating random id and one decorative name.
     expect(k.split('/')).toHaveLength(2);
   });
   it('randomId is 12 hex chars (48 bits)', () => {
     expect(randomId()).toMatch(/^[0-9a-f]{12}$/);
   });
   it('caps an over-long extension so the key stays servable', () => {
-    // The local serve route's key regex accepts at most 16 ext chars; a key we
-    // mint must never exceed that or the file we wrote becomes un-servable.
+    // The local serve route's key regex accepts at most 16 ext chars.
     expect(buildObjectKey({ ext: 'x'.repeat(40) })).toMatch(/^[0-9a-f]{12}\.x{16}$/);
   });
 });

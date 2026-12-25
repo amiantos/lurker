@@ -5,8 +5,7 @@ import { describe, it, expect } from 'vitest';
 import { splitSetArgs, coerceSettingValue, formatSettingValue } from './settings.js';
 import type { SettingOption } from '../../../../shared/settingsRegistry.js';
 
-// Minimal registry options for each type — keeps the coercion/format tests
-// independent of the real registry's contents.
+// Stand-in options, so the tests do not depend on the real registry's contents.
 const base = { label: 'x', category: 'c', group: 'g', description: 'd' };
 const boolOpt = { ...base, key: 'a.bool', type: 'bool', default: false } satisfies SettingOption;
 const intOpt = {
@@ -55,7 +54,7 @@ describe('splitSetArgs', () => {
   it('strips one layer of surrounding quotes', () => {
     expect(splitSetArgs('k "a b c"')).toEqual({ kind: 'pair', key: 'k', rawValue: 'a b c' });
     expect(splitSetArgs("k 'a b'")).toEqual({ kind: 'pair', key: 'k', rawValue: 'a b' });
-    // one-sided quote left intact
+    // A one-sided quote is left intact.
     expect(splitSetArgs('k "a b')).toEqual({ kind: 'pair', key: 'k', rawValue: '"a b' });
   });
 });
@@ -125,10 +124,7 @@ describe('formatSettingValue', () => {
     expect(formatSettingValue(intOpt, 14)).toBe('14');
   });
 
-  // A labelled enum reads as its id with the label in parens — the REVERSE of the
-  // Settings pane, on purpose. The id is what you type back to `/set`, so it has
-  // to stay the value; the label is only there to connect this line to what the
-  // GUI calls the same setting.
+  // The reverse of the Settings pane: the id is what `/set` takes back, so it stays the value.
   it('shows a labelled enum as id (Label), keeping the id typeable', () => {
     const labelled = {
       ...enumOpt,
@@ -141,8 +137,7 @@ describe('formatSettingValue', () => {
   });
 
   it('leaves an unlabelled enum choice as the bare value', () => {
-    // Both the no-choiceLabels case (every enum before this existed) and a
-    // partial map, which the registry explicitly allows.
+    // Both no choiceLabels at all and a partial map, which the registry allows.
     expect(formatSettingValue(enumOpt, 'left')).toBe('left');
     const partial = {
       ...enumOpt,

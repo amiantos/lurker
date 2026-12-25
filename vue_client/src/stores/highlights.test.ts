@@ -1,10 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// loadInitial's skipIfSameFilter contract: the modal's debounced-typing path
-// passes true so no-op input changes (trailing space, half-typed filter token)
-// don't blank + refetch, while mount-time loads omit it and ALWAYS refetch —
-// highlights are a live feed, the same filter can have new rows.
+// The modal's debounced-typing path passes skipIfSameFilter so a no-op input
+// change doesn't blank and refetch. Mount-time loads omit it: highlights are a
+// live feed, and the same filter can have new rows.
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { setActivePinia, createPinia } from 'pinia';
@@ -30,7 +29,7 @@ describe('loadInitial skipIfSameFilter', () => {
     expect(api).toHaveBeenCalledTimes(1);
     expect(store.items).toEqual([{ id: 1 }]);
 
-    store.setQuery('from:amiantos '); // trailing space — same effective filter
+    store.setQuery('from:amiantos '); // trailing space: same effective filter
     await store.loadInitial(true);
     expect(api).toHaveBeenCalledTimes(1);
     expect(store.items).toEqual([{ id: 1 }]);
@@ -49,7 +48,7 @@ describe('loadInitial skipIfSameFilter', () => {
     const store = useHighlightsStore();
     store.setQuery('from:amiantos');
     await store.loadInitial(true);
-    await store.loadInitial(); // modal reopened — same filter, fresh rows
+    await store.loadInitial();
     expect(api).toHaveBeenCalledTimes(2);
   });
 
@@ -68,8 +67,7 @@ describe('loadInitial skipIfSameFilter', () => {
 });
 
 describe('paging the activity feed', () => {
-  // The server pages two sources at once and hands back a cursor for each; the
-  // store sends both back untouched, and stops when the server says null.
+  // The server pages two sources at once, with a cursor for each.
   it('sends back the cursor pair, and stops at null', async () => {
     const store = useHighlightsStore();
     api.mockResolvedValueOnce({

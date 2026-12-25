@@ -1,9 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The hub's side of message redaction (#1013): the `redact` command's
-// refusals, the `message-redacted` frame a deletion fans out as, and the
-// deletions a `sync-reactions` answer carries.
+// The hub's side of message redaction (#1013).
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import http from 'http';
@@ -71,8 +69,7 @@ afterAll(() => {
 
 type Frame = Record<string, unknown>;
 
-// Connect, collect the burst, then run `act` and resolve with every frame up to
-// the first `until` after it.
+// Runs `act` after the connect burst; resolves with the frames up to the first `until`.
 function session(act: (ws: WebSocket) => void, until: string): Promise<Frame[]> {
   return new Promise((resolve, reject) => {
     const { token } = createSession(userId);

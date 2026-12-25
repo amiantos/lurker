@@ -3,9 +3,8 @@
 
 // @vitest-environment happy-dom
 
-// "Channels to join" on a new network (#1338) sits with the basics, as it
-// does in first-run onboarding, not under Advanced. Editing has no such
-// field: a saved network's channels are its buffers.
+// "Channels to join" on a new network (#1338). Editing has no such field: a
+// saved network's channels are its buffers.
 
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { mount } from '@vue/test-utils';

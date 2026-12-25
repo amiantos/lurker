@@ -1,9 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Relay-bot marks over real sockets: `set-relay-bot` from one session reaches
-// every session of the user, fixed source included (#1620), and the next
-// snapshot carries it.
+// `set-relay-bot` over real sockets; the fixed source reaches every session (#1620).
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import http from 'http';
@@ -55,7 +53,7 @@ afterAll(() => {
   testDb.cleanup();
 });
 
-// A session, open once its snapshot is in. `frames` is everything it was sent.
+// Resolves once the snapshot is in.
 async function session(forUser: number): Promise<{ ws: WebSocket; frames: Frame[] }> {
   const { token } = createSession(forUser);
   const ws = new WebSocket(url, { headers: { Authorization: `Bearer ${token}` } });
@@ -112,7 +110,7 @@ describe('set-relay-bot', () => {
       await until(() => updates(a.frames)[1], 'the re-mark');
       expect(updates(a.frames)[1]).toMatchObject({ pattern: '', source: 'WEB' });
 
-      // An empty one is a statement.
+      // An empty source clears it.
       a.ws.send(mark({ pattern: '', source: '' }));
       await until(() => updates(b.frames)[2], 'the clear');
       expect(updates(b.frames)[2]).toMatchObject({ marked: true, source: '' });

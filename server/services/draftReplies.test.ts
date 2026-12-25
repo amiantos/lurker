@@ -1,12 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// A composer draft carries the reply it's being written as, so it follows the
-// user to another device like the text does, and an up-arrow history entry
-// keeps the reply it was sent with. What's asserted is what a client gets back:
-// the draft and history rows, and the draft-updated change.
-
-// MUST be first: redirects DATABASE_PATH before anything opens the db.
+// Must be first: redirects DATABASE_PATH before anything opens the db.
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, beforeAll, afterEach } from 'vitest';
 import db from '../db/index.js';
@@ -44,7 +39,7 @@ afterEach(() => {
   db.prepare('DELETE FROM user_drafts').run();
 });
 
-// A line someone said, stored with a msgid — what a Reply can name.
+// Stored with a msgid, which a reply needs to name a line.
 function said(
   target: string,
   nick = 'alice',
@@ -89,14 +84,12 @@ describe('a draft’s reply', () => {
     const line = said('#a');
     draftsService.set(userId, networkId, '#a', '', { messageId: line, addressed: false });
     expect(draftIn('#a')).toMatchObject({ body: '', reply: { messageId: line } });
-    // Taken off with the text empty: nothing is left, so no draft.
     draftsService.set(userId, networkId, '#a', '', null);
     expect(draftIn('#a')).toBeUndefined();
     expect(changes.at(-1)).toMatchObject({ body: '', reply: null });
   });
 
-  // A client that knows nothing of replies (luir; iOS until it does) edits the
-  // text without saying anything about the reply: it stays.
+  // A client unaware of replies (luir) writes the text with no reply field.
   it('stays when a write says nothing about it, and goes when one clears it', () => {
     const line = said('#a');
     draftsService.set(userId, networkId, '#a', 'alice: no', { messageId: line, addressed: true });
@@ -104,14 +97,14 @@ describe('a draft’s reply', () => {
     expect(draftIn('#a')?.reply?.messageId).toBe(line);
     draftsService.set(userId, networkId, '#a', 'alice: noon', null);
     expect(draftIn('#a')).toMatchObject({ body: 'alice: noon', reply: null });
-    // Emptying the text from such a client clears the whole draft, as it did.
+    // Emptying the text from such a client clears the whole draft.
     draftsService.set(userId, networkId, '#a', 'x', { messageId: line, addressed: false });
     draftsService.set(userId, networkId, '#a', '', undefined);
     expect(draftIn('#a')).toBeUndefined();
   });
 
-  // The server re-checks at send anyway; a draft never holds a reply it would
-  // refuse there, and never tells another device about a line it can't see.
+  // A draft never holds a reply the send-time check would refuse, nor reveals
+  // a line the user can't see to another device.
   it('is dropped when it names a line a reply here can’t', () => {
     const inB = said('#b');
     const noMsgid = said('#a', 'alice', { msgid: undefined });
@@ -138,13 +131,12 @@ describe('a draft’s reply', () => {
       draftsService.set(userId, networkId, '#a', 'hi', { messageId, addressed: true });
       expect(draftIn('#a')).toMatchObject({ body: 'hi', reply: null });
     }
-    // With no text either, nothing is left.
     draftsService.set(userId, networkId, '#a', '', { messageId: inB, addressed: false });
     expect(draftIn('#a')).toBeUndefined();
   });
 
-  // The sending tab still shows the reply it sent. Kept, it needn't hear back
-  // (it has it); dropped, it must, or it goes on showing one the draft lacks.
+  // The sending tab still shows the reply it sent, so a dropped one is echoed
+  // back to it (originWs null); a kept one is not.
   it('tells the sender too when the reply it sent was dropped', () => {
     const ws = { tab: 'sender' };
     const ignored = said('#a', 'mallory', { fromIgnored: true });
@@ -157,8 +149,7 @@ describe('a draft’s reply', () => {
     expect(changes.at(-1)).toMatchObject({ reply: { messageId: line }, originWs: ws });
   });
 
-  // Retention took the line, or its author is ignored since: the text stays,
-  // the reply reads as gone, as a reply's quote reads unavailable.
+  // The line was deleted by retention, or its author ignored since.
   it('reads as gone once the line is, and the text stays', () => {
     const line = said('#a');
     draftsService.set(userId, networkId, '#a', 'alice: noon', { messageId: line, addressed: true });

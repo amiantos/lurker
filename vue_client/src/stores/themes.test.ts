@@ -19,7 +19,6 @@ vi.mock('../utils/download.js', () => ({
 }));
 vi.stubGlobal('APP_VERSION', '9.9.9');
 
-// A server that keeps what is POSTed, as /api/themes does.
 function fakeServer(saved: SavedTheme[] = []) {
   vi.mocked(api).mockImplementation((path, opts) => {
     if (path === '/api/themes' && opts?.method === 'POST') {
@@ -64,7 +63,7 @@ describe('theme files (#1507)', () => {
       expect(dropped).toEqual([]);
       expect(saved).toHaveLength(1);
       expect(themes.byId('1')?.values).toEqual({ 'look.color.bg': '#2e3440' });
-      // One create, and no settings write: the pointer still says what it said.
+      // No settings write: the active theme pointer is unchanged.
       expect(vi.mocked(api).mock.calls.map(([path]) => path)).toEqual([
         '/api/themes',
         '/api/themes',
@@ -160,7 +159,7 @@ describe('theme files (#1507)', () => {
       expect(themes.exportTheme(themes.byId('5')).problem).toBe('');
       const values = JSON.parse(vi.mocked(downloadTextFile).mock.calls[0][1]).values;
       expect(values['look.color.buffer.unread']).toBe('var(--accent)');
-      // The one that is empty by default stays empty.
+      // Empty by default, so it stays empty.
       expect(values['look.color.message.self_fg']).toBe('');
     });
 

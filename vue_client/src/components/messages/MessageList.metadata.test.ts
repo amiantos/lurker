@@ -2,9 +2,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// What a row shows of its author's metadata beyond the avatar: the time on
-// their clock in the timestamp's tooltip (#1450), their colour fitted to the
-// palette (#1452), and whatever the user set on them over all of it (#1449).
+// Author's clock in the timestamp tooltip (#1450), colour fitted to the palette
+// (#1452), user overrides over both (#1449).
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
@@ -73,7 +72,7 @@ describe('MessageList — author metadata', () => {
     mountChat({ bob: { tz: 'Europe/Berlin' }, me: { tz: 'Asia/Tokyo' } });
     expect(timeTitle(1)).toMatch(/^bob's time: Wed.*14:00 \(Europe\/Berlin\)$/);
     expect(timeTitle(2)).toBeUndefined();
-    // Not on our own lines: we know what time it was.
+    // Own lines get no tooltip, zone known or not.
     expect(timeTitle(3)).toBeUndefined();
   });
 
@@ -95,8 +94,7 @@ describe('MessageList — author metadata', () => {
     expect(nickColour(1)).toBe(PALETTE[2]);
   });
 
-  // A relayed author is someone on another network (#996): nothing of the
-  // local nick that happens to share their name.
+  // A relayed author is someone on another network (#996).
   it("gives a relayed author neither the local nick's zone nor its colour", async () => {
     mountChat({ carol: { tz: 'Asia/Tokyo', color: '#00ff10' } });
     const b = useBuffersStore().byKey('1::#chan')!;

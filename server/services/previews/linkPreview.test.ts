@@ -1,16 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The resolver's cell-side half: identity, caching, TTL policy and descriptor
-// minting, exercised against a contract-faithful decoder stub.
-//
-// The origin-facing behaviour that used to be tested here and in the old
-// origin-test file — the scrape, entity decoding, charsets, dimension
-// measurement, `pageRecord`'s give-up ladder — MOVED to the lurker-previews repo
-// with the code (its resolve.test.ts / resolve.origin.test.ts). What this file
-// pins is everything the move left behind: that a verdict becomes the right
-// record with the right lifetime, that identity is the URL as asked, and that a
-// moment is never cached as a verdict.
+// The resolver's cell-side half, against a decoder stub. Origin-facing behaviour
+// (scrape, charsets, dimensions) is tested in the lurker-previews repo.
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { setupTestDb } from '../../test-utils/testApp.js';
@@ -29,7 +21,7 @@ let FAIL_TTL_MS: number;
 let stub: StubDecoder;
 
 beforeAll(async () => {
-  // startStubDecoder sets LURKER_PREVIEWS_URL, which IS the feature gate — so previews are on.
+  // startStubDecoder sets LURKER_PREVIEWS_URL, which is the feature gate.
   stub = await startStubDecoder();
   ({ getCachedPreview, putPreview, OK_TTL_MS, FAIL_TTL_MS } =
     await import('../../db/linkPreviews.js'));
@@ -46,7 +38,6 @@ beforeEach(() => {
   stub.resolveAsks.length = 0;
 });
 
-/** A complete `ok` record, so a test can vary the one field it cares about. */
 function record(over: Partial<PreviewRecord> = {}): PreviewRecord {
   return {
     url: 'https://example.com/a',
@@ -84,33 +75,25 @@ describe('toDescriptor', () => {
     expect(d.thumb).toBeUndefined();
   });
 
-  // ⚠⚠ The media-policy change, and the reason it is asserted on BOTH fields: an earlier shape
-  // of this could plausibly have demoted video to `thumb` rather than dropping it, which would
-  // have rendered a card with a 44 MB "thumbnail" — the relay this exists to end, wearing a
-  // different field name. Neither slot may carry a byte URL for these kinds.
+  // Both fields: demoting video to `thumb` would still relay the clip.
   it('gives video and audio NO byte url at all, in either slot', () => {
     for (const kind of ['video', 'audio'] as const) {
       const d = toDescriptor(record({ kind, imageUrl: 'https://cdn.example.com/a.mp4' }));
       expect(d.src).toBeUndefined();
       expect(d.thumb).toBeUndefined();
-      // The card still has to be drawable: the origin URL and the measured type survive.
       expect(d.url).toBe('https://example.com/a');
       expect(d.kind).toBe(kind);
     }
   });
 
-  // ⚠ The whole descriptor, not just the two byte fields. `mintProxyToken` is an HMAC of the
-  // URL, so a leak here would be a token that still resolves — and the point of withholding
-  // `src` is that nothing reaches the client that a player could be pointed at.
+  // mintProxyToken is an HMAC of the URL, so a leaked proxy path is a token that still resolves.
   it('leaks no proxy path anywhere in a video descriptor', () => {
     const d = toDescriptor(record({ kind: 'video', imageUrl: 'https://cdn.example.com/a.mp4' }));
     expect(JSON.stringify(d)).not.toContain('/api/link-preview/media/');
   });
 
   it('mints a POSTER thumb for a video that has one stored', () => {
-    // The poster is the media policy's other half: the clip is never relayed, but a first
-    // frame this instance decoded and stored is a card decoration like any page thumb —
-    // served from its own route because it has no origin URL to fall back to.
+    // A stored poster is served from its own route; it has no origin URL to proxy.
     const d = toDescriptor(
       record({
         kind: 'video',
@@ -120,26 +103,21 @@ describe('toDescriptor', () => {
         imageHeight: 360,
       }),
     );
-    // ⚠ A SIGNED token, not the bare key — the whole of the poster route's security, since the
-    // key is an unsalted hash a client can compute. The path carries a token that round-trips
-    // back to exactly this poster key and to no other.
+    // A signed token, not the bare key: the key is an unsalted hash a client can compute.
     expect(d.thumb).toMatch(/^\/api\/link-preview\/poster\/.+\..+$/);
     const token = d.thumb!.slice('/api/link-preview/poster/'.length);
     expect(verifyPosterToken(token)).toBe(A_POSTER_KEY);
-    // ...and the bare key never appears in the descriptor, or the signature bought nothing.
     expect(JSON.stringify(d)).not.toContain(A_POSTER_KEY);
-    // For these rows the stored dimensions describe the POSTER — the box the client reserves.
+    // For these rows the stored dimensions describe the poster.
     expect(d.thumbWidth).toBe(640);
     expect(d.thumbHeight).toBe(360);
-    // Still no src, and still nothing a player could be pointed at.
     expect(d.src).toBeUndefined();
     expect(JSON.stringify(d)).not.toContain('/api/link-preview/media/');
     expect(JSON.stringify(d)).not.toContain('cdn.example.com');
   });
 
   it('refuses to mint a poster path from a key that is not a key', () => {
-    // ⚠ The row is data — it survived a DB round trip and whatever wrote it. Same posture as
-    // embedUrl below: vet on the way OUT, fail closed to a posterless card.
+    // The row is untrusted data: vetted on the way out, failing closed to a posterless card.
     for (const bad of ['../../../etc/passwd', 'C'.repeat(64), 'abc', `${A_POSTER_KEY}x`]) {
       const d = toDescriptor(record({ kind: 'video', posterKey: bad }));
       expect(d.thumb).toBeUndefined();
@@ -147,8 +125,7 @@ describe('toDescriptor', () => {
   });
 
   it('withholds thumb dimensions when there is no thumb to describe', () => {
-    // ⚠ Emitted outside the imageUrl block, these described a picture that was never sent —
-    // so a client reserved a box for nothing, which is the reflow the fields exist to prevent.
+    // Dimensions without a thumb make a client reserve a box for nothing.
     const d = toDescriptor(record({ imageUrl: null, imageWidth: 1200, imageHeight: 630 }));
     expect(d.thumb).toBeUndefined();
     expect(d.thumbWidth).toBeUndefined();
@@ -164,11 +141,8 @@ describe('toDescriptor', () => {
   });
 
   it('ships an embedUrl only for an origin we are willing to frame', () => {
-    // ⚠ Checked on the way OUT, against the shared allowlist rather than a prefix test — this
-    // is the one field a client puts in an <iframe>, and the value arrives from a cache row.
-    // `startsWith` would pass `player.vimeo.com.evil.test`, and there is no CSP in this repo.
-    // It is also the designed failure mode for the cross-repo provider-table duplication:
-    // an embed the decoder builds that this copy doesn't recognise downgrades right here.
+    // Checked against the allowlist, not a prefix: `startsWith` would pass
+    // `player.vimeo.com.evil.test`, and the client puts this field in an <iframe>.
     const ok = toDescriptor(
       record({ kind: 'video-embed', embedUrl: 'https://www.youtube-nocookie.com/embed/abc' }),
     );
@@ -182,8 +156,7 @@ describe('toDescriptor', () => {
     ]) {
       const d = toDescriptor(record({ kind: 'video-embed', embedUrl: bad }));
       expect(d.embedUrl).toBeUndefined();
-      // ...and it stops calling itself a video embed. Withholding the URL while keeping the
-      // kind describes something that can't exist: a play button wired to nothing.
+      // The kind downgrades too: a video embed with no URL is a play button wired to nothing.
       expect(`${bad} → ${d.kind}`).toBe(`${bad} → page`);
     }
   });
@@ -216,11 +189,8 @@ describe('resolvePreview: verdicts become records with lifetimes', () => {
   });
 
   it('gives a contentless embed the FAILURE ttl, not the seven-day one', async () => {
-    // ⚠ Regression guard, relocated from `pageRecord` (which moved to the decoder): a record
-    // whose only substance is an embedUrl exists because the provider call that would have
-    // filled in title and image JUST FAILED. Caching it for seven days banks one rate-limited
-    // minute for a week; `title || imageUrl` is the cell's line between a full card and that
-    // degraded one, computed here because the TTLs live here.
+    // A record with only an embedUrl means the provider call for title and image failed;
+    // the seven-day TTL would bank that failure for a week.
     stub.onResolve = () => ({
       status: 'ok',
       meta: { kind: 'video-embed', embedUrl: 'https://www.youtube-nocookie.com/embed/abc' },
@@ -262,13 +232,12 @@ describe('resolvePreview: verdicts become records with lifetimes', () => {
     expect((await resolvePreview(url)).status).toBe('unavailable');
     const cached = getCachedPreview(url);
     expect(cached?.status).toBe('unavailable');
-    // Echoed as ASKED, which is how the client looks it up.
+    // Echoed as asked, which is how the client looks it up.
     expect(cached?.url).toBe(url);
   });
 
   it('never caches a backoff, and honours the origin’s own Retry-After', async () => {
-    // ⚠⚠ THE transient split, now crossing a process boundary: "not now" cached as "not
-    // ever" is the permanently-blank-preview bug in its newest costume.
+    // A backoff cached as a verdict leaves the preview permanently blank.
     stub.onResolve = () => ({ status: 'backoff', retryAfterS: 120 });
     const url = 'https://busy.example/';
     const rec = await resolvePreview(url);
@@ -304,23 +273,18 @@ describe('resolvePreview: verdicts become records with lifetimes', () => {
   });
 
   it('goes dark with no decoder, including for what it already cached', async () => {
-    // ⚠ The flag is checked BEFORE the cache read, not after. An operator who turns the feature
-    // off has a table full of whatever it resolved while it was on, and "off" has to mean the
-    // instance isn't participating — not that it keeps serving cards from a cache until the
-    // TTL lapses a week later. Turning it off is often the response to a problem.
+    // The flag is checked before the cache read: off means not serving cached cards either.
     const url = 'http://10.5.5.5/while-off';
     putPreview(record({ url, title: 'Cached While Enabled' }));
     expect(getCachedPreview(url)?.title).toBe('Cached While Enabled');
 
-    // Off IS "no decoder URL" now.
     const saved = process.env.LURKER_PREVIEWS_URL;
     delete process.env.LURKER_PREVIEWS_URL;
     try {
       const off = await resolvePreview(url);
       expect(off.status).toBe('unavailable');
       expect(off.title).toBeNull();
-      // ⚠ And a SHORT expiry. Keeping a transient answer out of the server's cache does nothing
-      // if the descriptor tells the client to hold it for an hour.
+      // A short expiry, or the client holds the transient answer.
       const ttl = new Date(off.expiresAt).getTime() - Date.now();
       expect(ttl).toBeLessThan(60_000);
       expect(ttl).toBeGreaterThan(0);
@@ -328,7 +292,7 @@ describe('resolvePreview: verdicts become records with lifetimes', () => {
       if (saved === undefined) delete process.env.LURKER_PREVIEWS_URL;
       else process.env.LURKER_PREVIEWS_URL = saved;
     }
-    // The row is left alone — turning the feature back on doesn't cost a refetch.
+    // The row survives, so turning the feature back on costs no refetch.
     expect(getCachedPreview(url)?.title).toBe('Cached While Enabled');
   });
 
@@ -336,20 +300,14 @@ describe('resolvePreview: verdicts become records with lifetimes', () => {
     const url = `https://long.example/?q=${'a'.repeat(4000)}`;
     expect((await resolvePreview(url)).status).toBe('unavailable');
     expect(getCachedPreview(url)).toBeNull();
-    // ⚠ Before the SEAM too: the decoder re-checks, but a URL this long should cost this
-    // process nothing at all.
     expect(stub.resolveAsks).toEqual([]);
   });
 });
 
 describe('one ask per document', () => {
   it('coalesces concurrent anchors of one page into a single decoder ask', async () => {
-    // ⚠⚠ Regression guard, and the reason the old origin-test file existed. In-flight dedupe
-    // was keyed on the REQUEST STRING while the cache is keyed on the URL with its fragment
-    // stripped — so three anchors of one document, which is exactly how anchors arrive (one
-    // message, one batch), coalesced with nothing and cost three fetches of the same page.
-    // Only a request count at the upstream can see that; every caller gets a correct-looking
-    // record either way.
+    // In-flight dedupe must key on the fragment-stripped URL like the cache, or anchors of
+    // one document cost a fetch each. Only the upstream request count shows it.
     stub.onResolve = () => ({ status: 'ok', meta: { kind: 'page', title: 'Anchored' } });
     const base = 'https://anchored.example/doc';
     const asked = [base, `${base}#a`, `${base}#b`, `${base}#c`];
@@ -357,15 +315,12 @@ describe('one ask per document', () => {
 
     expect(stub.resolveAsks.length).toBe(1);
     for (const r of records) expect(r.title).toBe('Anchored');
-    // ...and each caller is answered with the exact string it sent, because that is what it
-    // looks the preview up by.
+    // Each caller is answered with the exact string it sent; it looks the preview up by that.
     expect(records.map((r) => r.url)).toEqual(asked);
   });
 
   it('treats host case and a default port as the same document', async () => {
-    // ⚠ Regression guard. The key was the raw request string with a regex fragment strip, so
-    // case and default-port variants were four cache entries for one page — and a
-    // one-character cache bypass: vary the case and every ask refetches.
+    // Case and default-port variants keyed separately would be a one-character cache bypass.
     stub.onResolve = () => ({ status: 'ok', meta: { kind: 'page', title: 'Canonical' } });
     await resolvePreview('https://case.example/canon');
     expect(stub.resolveAsks.length).toBe(1);
@@ -373,7 +328,6 @@ describe('one ask per document', () => {
     const variant = await resolvePreview('https://CASE.EXAMPLE/canon');
     expect(variant.title).toBe('Canonical');
     expect(variant.url).toBe('https://CASE.EXAMPLE/canon');
-    // Still one: the case variant read the row the first ask wrote.
     expect(stub.resolveAsks.length).toBe(1);
   });
 
@@ -387,14 +341,12 @@ describe('one ask per document', () => {
     const second = await resolvePreview(`${base}#two`);
     expect(second.title).toBe('Cached');
     expect(second.url).toBe(`${base}#two`);
-    // Still one: the second ask never crossed the seam.
     expect(stub.resolveAsks.length).toBe(1);
   });
 
   it('does not leave a resolved URL pinned in the in-flight map', async () => {
-    // ⚠ Regression guard. The give-up path used to return BEFORE entering the try, so the
-    // `finally` never ran and a resolved promise stayed in the in-flight map for the life of
-    // the process — every later ask replayed it and never consulted the DB cache again.
+    // A give-up path returning outside the try/finally leaves the resolved promise in the
+    // in-flight map, replayed forever without consulting the DB cache.
     stub.onResolve = () => ({ status: 'dead' });
     const url = 'https://twice.example/';
     await resolvePreview(url);

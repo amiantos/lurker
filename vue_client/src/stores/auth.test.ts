@@ -4,9 +4,8 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { setActivePinia, createPinia } from 'pinia';
 
-// The store's half of the login-loop fix: it owns the one and only signal that
-// re-arms api.ts's stale-session bounce — a session that demonstrably exists.
-// Mock the api module so this exercises that decision without a network.
+// The store owns the only signal that re-arms api.ts's stale-session bounce:
+// a session that exists.
 const h = vi.hoisted(() => ({
   api: vi.fn<(url: string, opts?: unknown) => Promise<any>>(),
   clearAuthRecoveryGuard: vi.fn<() => void>(),
@@ -46,8 +45,7 @@ describe('auth store — stale-session guard', () => {
   });
 
   it('leaves the bounce disarmed when the session is dead', async () => {
-    // The loop case: a logged-out load must not re-arm, or the next 401 bounces
-    // again and the tab reloads forever.
+    // A logged-out load that re-armed would bounce on the next 401 and reload forever.
     h.api.mockRejectedValue(Object.assign(new Error('unauthorized'), { status: 401 }));
     const auth = useAuthStore();
     await auth.fetchMe();
@@ -63,8 +61,8 @@ describe('auth store — stale-session guard', () => {
   });
 
   it('coalesces concurrent fetchMe callers into one request', async () => {
-    // The router guard and App.vue's boot both fire on a fresh load; two
-    // /api/auth/me calls double this tab's spend against the auth rate limiter.
+    // The router guard and App.vue's boot both call fetchMe on a fresh load; two
+    // requests would double the tab's spend against the auth rate limiter.
     h.api.mockResolvedValue({ user: USER });
     const auth = useAuthStore();
     const [a, b] = await Promise.all([auth.fetchMe(), auth.fetchMe()]);
@@ -87,9 +85,8 @@ describe('auth store — stale-session guard', () => {
   ])(
     'leaves the session unresolved on %s so a later navigation retries',
     async (_label, status) => {
-      // This page load now gets exactly one /api/auth/me (guard + App.vue are
-      // coalesced), so latching here would strand a signed-in user at
-      // /login?next=/ for the whole document off a single blip.
+      // A page load gets one /api/auth/me, so latching here would strand a signed-in
+      // user at /login for the whole document.
       h.api.mockRejectedValue(Object.assign(new Error('failed'), status ? { status } : {}));
       const auth = useAuthStore();
       await auth.fetchMe();
@@ -121,10 +118,8 @@ describe('auth store — stale-session guard', () => {
   });
 });
 
-// Every path that establishes a session routes through adoptSession(), so each
-// one has to re-arm the bounce. A path that forgot would leave a user who
-// bounced once unable to recover from any LATER session loss in that tab —
-// silent, and invisible until the next stale session.
+// A path that skipped the re-arm would leave a user who bounced once unable to
+// recover from a later session loss in that tab.
 describe('auth store — every session-establishing path re-arms', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
@@ -175,9 +170,7 @@ describe('auth store — every session-establishing path re-arms', () => {
       (a: any) => a.acceptInviteWithPassword({ token: 't', username: 'brad', password: 'pw' }),
     ],
   ])('%s wipes the prior user BEFORE adopting the new session', async (_name, run) => {
-    // Ordering is load-bearing: resetSession() must see a null user so the WS
-    // onclose handler skips its reconnect arm. adoptSession() moved the
-    // assignment, so pin the order down rather than trust the read.
+    // resetSession() must see a null user so the WS onclose handler skips its reconnect.
     const auth = useAuthStore();
     auth.user = { id: 9, username: 'previous', role: 'user' };
     let userAtReset: unknown = 'not called';

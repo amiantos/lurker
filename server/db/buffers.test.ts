@@ -66,11 +66,9 @@ describe('ensureOpen', () => {
     const r1 = buffers.ensureOpen(user.id, net!.id, '#keyed', { autojoin: true, key: 'hunter2' });
     expect(r1.record.autojoin).toBe(true);
     expect(r1.record.key).toBe('hunter2');
-    // Omitting both leaves them untouched…
     const r2 = buffers.ensureOpen(user.id, net!.id, '#keyed');
     expect(r2.record.autojoin).toBe(true);
     expect(r2.record.key).toBe('hunter2');
-    // …and an explicit null clears the key.
     const r3 = buffers.ensureOpen(user.id, net!.id, '#keyed', { key: null });
     expect(r3.record.key).toBeNull();
   });
@@ -92,10 +90,8 @@ describe('ensureExists (the NOTICE path)', () => {
   });
 });
 
-// An ignored sender's first DM line: the insert mints the row closed, so
-// wsHub's closed-row gate drops it instead of the line opening a DM in the
-// sidebar. closed_at is stamped, so closed-buffer GC can age the row out. Only a DM's first line: a channel, a row that
-// already exists and anyone not ignored mint as ever.
+// Minted closed, wsHub's closed-row gate drops the line instead of opening a DM.
+// closed_at is stamped so closed-buffer GC can age the row out.
 describe('resolveOrMintForInsert for an ignored sender', () => {
   let resolveOrMintForInsert: typeof import('./bufferResolve.js').resolveOrMintForInsert;
   beforeAll(async () => {
@@ -197,11 +193,8 @@ describe('list helpers', () => {
 
 describe('importRow closed_at merging', () => {
   it('a tombstone timestamp lands on an already-closed never-surfaced row', () => {
-    // The legacy-conversion order: a channels-seed row imports as closed with
-    // NULL closed_at ("never surfaced"), then a closed_buffers tombstone for
-    // the same target carries the user's real close timestamp. Closed wins and
-    // carries its timestamp — matching the schema-16 migration's unconditional
-    // closed_at overwrite — even though the row was already closed.
+    // Legacy-conversion order: a channels-seed row imports closed with NULL
+    // closed_at, then a closed_buffers tombstone carries the real close time.
     buffers.importRow({
       userId: user.id,
       networkId: net!.id,
@@ -226,9 +219,7 @@ describe('importRow closed_at merging', () => {
 
 describe('app-scoped rows (NULL network_id)', () => {
   it('dedupe via the coalesced unique index', () => {
-    // The `:system:` row is minted with the account (schema 17) — ensureOpen
-    // routes ':'-prefixed targets to the sentinel path, which always resolves
-    // to that one row rather than inserting under the coalesced index.
+    // The `:system:` row is minted with the account, so neither call creates it.
     const a = buffers.ensureOpen(user.id, null, ':system:', { kind: 'system' });
     const b = buffers.ensureOpen(user.id, null, ':system:', { kind: 'system' });
     expect(a.created).toBe(false);

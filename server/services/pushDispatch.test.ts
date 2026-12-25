@@ -1,13 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// deliver()'s orchestration across transports (#490 phase 3).
-//
-// The senders are mocked at the seam on purpose: what's under test is the part
-// that is NOT per-provider — dispatching each subscription to its own transport,
-// skipping transports with no credentials, and turning a FailureClass into the
-// right thing happening to the row. Each provider's own classify() is covered in
-// push/classify.test.ts, and the wire formats in push/wireFormat.test.ts.
+// deliver()'s orchestration across transports (#490), with the senders mocked.
 
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi, type Mock } from 'vitest';
 import fs from 'fs';
@@ -20,8 +14,8 @@ import type { User } from '../db/users.js';
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lurker-dispatch-'));
 process.env.DATABASE_PATH = path.join(tmpDir, 'test.db');
 
-// A controllable stand-in per transport. The factory reads these at call time,
-// so each test can rewire behavior without re-importing.
+// The mock factory reads these at call time, so a test can rewire a stub
+// without re-importing.
 type SendFn = (sub: unknown, payload: unknown, content: unknown) => Promise<void>;
 type ClassifyFn = (err: unknown) => string;
 type OnFailureFn = (err: unknown, verdict: string) => void;
@@ -109,8 +103,7 @@ describe('deliver dispatches by transport', () => {
     expect(stubs.apns.send).toHaveBeenCalledTimes(1);
     expect(stubs.fcm.send).toHaveBeenCalledTimes(1);
     expect(result).toEqual({ sent: 3, dropped: 0 });
-    // The sender receives its OWN subscription — a crossed wire here would hand
-    // an APNs device token to the Web Push sender.
+    // A crossed wire would hand an APNs device token to the Web Push sender.
     expect(stubs.apns.send.mock.calls[0][0]).toMatchObject({ endpoint: `apns-${user.id}` });
   });
 
@@ -136,8 +129,7 @@ describe('deliver dispatches by transport', () => {
   });
 
   it('measures the body after stripping, not the raw text', async () => {
-    // Every word coloured: 10 raw bytes per word of 4, and over 1 KB raw, but the
-    // stripped body is short enough to go whole.
+    // Over 1 KB raw with the colour codes, under it once stripped.
     addNative(user.id, 'fcm', `fcm-${user.id}`);
     const words = Array.from({ length: 150 }, () => '\x0304word\x03').join(' ');
     await pushService.deliver(user.id, { ...payload, text: words });
@@ -173,17 +165,15 @@ describe('deliver dispatches by transport', () => {
 
 describe('deliver skips unconfigured transports', () => {
   it('does not attempt a transport with no credentials', async () => {
-    // The self-hosted case: an iOS device registered, but the server holds no
-    // Apple key. Attempting would throw, count as a failure, and eventually
-    // disable a device for a reason that isn't the device's fault.
+    // Attempting would throw, count as a failure, and eventually disable a
+    // device for a fault that is the server's.
     addNative(user.id, 'apns', `apns-${user.id}`);
     stubs.apns.configured = false;
 
     const result = await pushService.deliver(user.id, payload);
     expect(stubs.apns.send).not.toHaveBeenCalled();
     expect(result).toEqual({ sent: 0, dropped: 0 });
-    // Crucially the subscription SURVIVES — it starts working the moment the
-    // operator configures the key, with no re-registration.
+    // The subscription survives and works once the key is configured.
     expect(pushDb.listEnabledForUser(user.id)).toHaveLength(1);
   });
 
@@ -200,9 +190,6 @@ describe('deliver skips unconfigured transports', () => {
 
 describe('deliver drives the sender failure hook', () => {
   it('calls onFailure once per failed delivery, with the verdict', async () => {
-    // The hook exists because the credential reset used to hide inside
-    // classify() — invisible at the seam, fired per failing device, and gone in
-    // any test that stubbed the sender. Which is to say: exactly here.
     addNative(user.id, 'apns', `apns-${user.id}`);
     const boom = new Error('nope');
     stubs.apns.send = vi.fn<SendFn>(async () => {
@@ -253,9 +240,8 @@ describe('deliver acts on the failure class', () => {
   });
 
   it('transient keeps the subscription and does not strike it', async () => {
-    // A rate limit or an outage during a burst must not march a healthy device
-    // toward disabled — and for native, a credential fault fails identically for
-    // EVERY device, so charging it to one would take the whole fleet down.
+    // A native credential fault fails identically for every device, so striking
+    // on it would disable the whole fleet.
     const result = await failWith('transient');
     expect(result).toEqual({ sent: 0, dropped: 1 });
     const [sub] = pushDb.listAllForUser(user.id);
@@ -276,7 +262,7 @@ describe('deliver acts on the failure class', () => {
     stubs.apns.classify = vi.fn<ClassifyFn>(() => 'strike');
     for (let i = 0; i < 5; i++) await pushService.deliver(user.id, payload);
     expect(pushDb.listAllForUser(user.id)[0]).toMatchObject({ enabled: false, fail_count: 5 });
-    // Disabled means it stops being attempted at all (#441).
+    // A disabled subscription is not attempted (#441).
     stubs.apns.send.mockClear();
     await pushService.deliver(user.id, payload);
     expect(stubs.apns.send).not.toHaveBeenCalled();
@@ -312,8 +298,7 @@ describe('deliver acts on the failure class', () => {
   });
 });
 
-// The push log (#1272): deliver() writes what became of each device, and why a
-// push went nowhere, so a "no notification" report can be read off the server.
+// The push log (#1272).
 describe('deliver writes the push log', () => {
   let pushLog: typeof import('../db/pushLog.js');
   beforeAll(async () => {
@@ -329,12 +314,12 @@ describe('deliver writes the push log', () => {
     const rows = pushLog.listPushLogForUser(user.id, 10);
     expect(rows).toHaveLength(2);
     expect(rows.map((r) => [r.transport, r.device, r.status, r.outcome]).toSorted()).toEqual([
-      // A native token is close to a credential: its first 8 characters and an
-      // ellipsis, the form the warn lines use. A Web Push device is its host.
+      // A native token is logged as its first 8 characters and an ellipsis, a
+      // Web Push device as its host.
       ['fcm', `${`fcm-${user.id}`.slice(0, 8)}…`, 200, 'sent'],
       ['webpush', 'push.test', 201, 'sent'],
     ]);
-    // What it was about rides on every row; the text never does.
+    // A row carries kind, network and target; the message text is never stored.
     expect(rows[0]).toMatchObject({ kind: 'dm', network_name: 'Libera', target: 'bob' });
   });
 
@@ -351,8 +336,8 @@ describe('deliver writes the push log', () => {
   });
 
   it('keeps the endpoint and the device token out of a stored failure', async () => {
-    // A push service's error body can echo the request URL; for the relay that
-    // URL carries the device token, and the admin pane shows the reason.
+    // A push service's error body can echo the request URL, which for the
+    // relay carries the device token; the admin pane shows the reason.
     const token = 'a'.repeat(64);
     const endpoint = `https://push.lurker.chat/relay-to/apns/production/${token}`;
     const settings = await import('../db/instanceSettings.js');
@@ -377,7 +362,7 @@ describe('deliver writes the push log', () => {
   });
 
   it('records a relay device dropped while the relay is off', async () => {
-    // The opt-in holds at the door: this test DB never turned the relay on.
+    // This test DB never turned the relay on.
     addWebpush(user.id, `https://push.lurker.chat/relay-to/apns/${user.id}`);
     await pushService.deliver(user.id, payload);
     expect(stubs.webpush.send).not.toHaveBeenCalled();
@@ -399,8 +384,8 @@ describe('deliver writes the push log', () => {
     addWebpush(user.id, `https://push.test/${user.id}`);
     addNative(user.id, 'apns', `apns-${user.id}`);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    // The target is never cut (a tap has to land in the buffer), so a 240-char
-    // one of control characters is what no amount of trimming can fit.
+    // The target is never cut (a tap has to land in the buffer), so 240
+    // control characters cannot be trimmed to fit.
     await pushService.deliver(user.id, {
       ...payload,
       kind: 'kicked',

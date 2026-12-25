@@ -26,8 +26,7 @@ let aliceNet: Network;
 
 let buildExportZip: typeof import('../services/exports/exportService.js').buildExportZip;
 
-// Build an export buffer to attach to the import tests. A one-shot read on a
-// throwaway connection — no concurrent writers, so a readonly handle is fine.
+// A one-shot read with no concurrent writers, so a readonly handle is enough.
 async function exportToBuffer(userId: number, includeMessages: boolean): Promise<Buffer> {
   const reader = new Database(ctx.dbPath, { readonly: true });
   const sink = new PassThrough();
@@ -111,8 +110,7 @@ describe('GET /api/exports/preview', () => {
     expect(wm).toBeGreaterThanOrEqual(so);
   });
 
-  // #649: the pane needs this to refuse an over-limit archive at file-pick, so
-  // the user isn't told minutes into an upload that could never finish.
+  // The pane reads this to refuse an over-limit archive at file-pick (#649).
   describe('maxImportBytes', () => {
     afterEach(() => {
       delete process.env.LURKER_MAX_UPLOAD_MB;
@@ -123,9 +121,8 @@ describe('GET /api/exports/preview', () => {
       expect(res.body.maxImportBytes).toBe(500 * 1024 * 1024);
     });
 
-    // The regression this split exists to prevent: transportCapBytes() reports an
-    // UNSET ceiling as the upload path's 200 MB hard cap, so clamping to it would
-    // have quietly cut every self-hoster's import limit from 500 MB to 200 MB.
+    // transportCapBytes() reports an unset ceiling as the upload path's 200 MB
+    // hard cap; clamping to it would cut the import limit from 500 MB to 200 MB.
     it('is never lowered to the upload hard cap by an unset ceiling', async () => {
       const res = await aliceAgent.get('/api/exports/preview');
       expect(res.body.maxImportBytes).toBeGreaterThan(200 * 1024 * 1024);
@@ -282,8 +279,8 @@ describe('POST /api/imports', () => {
     expect(res.status).toBe(400);
   });
 
-  // #649: without this the body dies at the proxy with a connection reset the
-  // client can't interpret, because Express never sees the request at all.
+  // Otherwise the body dies at the proxy with a connection reset and Express
+  // never sees the request (#649).
   it('refuses an archive over the declared transport ceiling with a real 413', async () => {
     process.env.LURKER_MAX_UPLOAD_MB = '1';
     try {
@@ -294,7 +291,7 @@ describe('POST /api/imports', () => {
       expect(res.status).toBe(413);
       expect(res.body.code).toBe('archive_too_large');
       // 1 decimal MB minus the multipart envelope = 934,464 bytes = 0.891 MiB,
-      // reported rounded DOWN so the number named is one the user can actually hit.
+      // rounded down so the limit named is one an upload can meet.
       expect(res.body.error).toBe('archive exceeds 0.8 MB');
     } finally {
       delete process.env.LURKER_MAX_UPLOAD_MB;

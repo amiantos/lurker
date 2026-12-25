@@ -2,8 +2,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// `/delete [reason]` (#1013): the most recent line you said here goes up as a
-// `redact`, and every way it can't is said in the buffer.
+// `/delete [reason]` (#1013).
 
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
@@ -118,8 +117,7 @@ describe('/delete', () => {
     expect(sentRedacts()).toEqual([{ type: 'redact', messageId: 1 }]);
   });
 
-  // A line fetched after the fact (#1283) is stored with a newer id than the
-  // lines shown under it; the one to delete is the last one on screen.
+  // A line fetched after the fact (#1283) has a newer id than the lines shown under it.
   it('takes the last line shown, not the newest id', async () => {
     seed([
       line(1, 'me', 'said after the gap', { msgid: 'm1', time: '2026-11-05T00:10:00.000Z' }),
@@ -134,8 +132,7 @@ describe('/delete', () => {
     expect(sentRedacts()).toEqual([{ type: 'redact', messageId: 1 }]);
   });
 
-  // Rows the list hides are in the store all the same; a command typed at the
-  // screen never lands on one.
+  // The store still holds the rows the list hides; /delete skips them.
   it('leaves a line above the /clear marker alone', async () => {
     seed([line(1, 'me', 'before the clear', { msgid: 'm1' }), line(2, 'bob', 'after')]);
     Object.assign(useBuffersStore().buffers[KEY]!, { clearedBeforeId: 1, clearedAt: T });

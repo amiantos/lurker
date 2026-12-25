@@ -6,8 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { computed } from 'vue';
 import { bumpThemeEpoch, mentionsVar, refersToVar, themeColor } from './cssColor.js';
 
-// The engine's answer for a probe, stubbed: what a var() resolves to is the
-// theme's business, and the theme is what changes under the cache here.
+// Stubs what the engine resolves a var() probe to, standing in for the theme.
 function engineSays(color: () => string) {
   return vi
     .spyOn(window, 'getComputedStyle')
@@ -67,7 +66,7 @@ describe('mentionsVar', () => {
     expect(mentionsVar(mix, '--fg')).toBe(true);
     expect(mentionsVar(mix, '--bg-soft')).toBe(true);
     expect(mentionsVar('var( --fg )', '--fg')).toBe(true);
-    // Not a longer name that starts the same, nor a value with no variables.
+    // `--bg` is only a prefix of `--bg-soft`.
     expect(mentionsVar(mix, '--bg')).toBe(false);
     expect(mentionsVar('var(--fg-muted)', '--fg')).toBe(false);
     expect(mentionsVar('#777777', '--fg')).toBe(false);

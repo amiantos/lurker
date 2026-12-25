@@ -3,11 +3,8 @@
 
 // @vitest-environment happy-dom
 
-// #775 lives entirely in the chip handlers and the edit round-trip: which levels
-// a click leaves selected, and what `startEdit` reads back out of a saved rule.
-// None of that is reachable from outside the SFC — the handlers aren't exported —
-// and the bug was precisely that the two disagreed, so a test of either half
-// alone would have gone on passing. Mount it and click.
+// Mounted because the chip handlers and startEdit are not exported, and #775 was
+// the two disagreeing: a test of either half alone would pass.
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
@@ -28,17 +25,14 @@ function chip(wrapper: VueWrapper, label: string) {
   return found;
 }
 
-// The form lives in a modal: its footer button is the form's submit.
 function submit(wrapper: VueWrapper) {
   return wrapper.find('.modal form').trigger('submit');
 }
 
-// The mask field is the first text input in the form.
 function setMask(wrapper: VueWrapper, mask: string) {
   return wrapper.findAll('.rule-form input[type="text"]')[0].setValue(mask);
 }
 
-// What actually went to the server, or null if the submit was refused.
 function sentRule(): Record<string, unknown> | null {
   const call = vi
     .mocked(socketSend)
@@ -70,9 +64,7 @@ describe('IgnoresPane — the ALL chip and the NOHIGHLIGHT-only rule (#775)', ()
   beforeEach(async () => {
     setActivePinia(createPinia());
     vi.mocked(socketSend).mockClear();
-    // The modal teleports to body; stubbed, it renders in place. Opened on
-    // "add", as someone building a rule would; the edit tests open it again
-    // from a row's pen.
+    // The modal teleports to body; stubbed, it renders in place.
     wrapper = mount(IgnoresPane, { global: { stubs: { Teleport: true } } });
     await wrapper.find('.add-row button').trigger('click');
   });
@@ -90,11 +82,8 @@ describe('IgnoresPane — the ALL chip and the NOHIGHLIGHT-only rule (#775)', ()
     expect(sentRule()?.levels).toEqual(['ALL']);
   });
 
-  // ⚠⚠ The heart of it. ALL was switch-on-only, and the granular chips snapped
-  // back to it whenever the last one was cleared — so "no hide levels" was a
-  // state the form could not be in, and a NOHIGHLIGHT-only rule could not be
-  // built. It is the rule that suppresses a nick's highlights without hiding
-  // anything, and /ignore bob NOHIGHLIGHT makes one happily.
+  // A NOHIGHLIGHT-only rule suppresses a nick's highlights without hiding
+  // anything; /ignore bob NOHIGHLIGHT makes one.
   it('builds a NOHIGHLIGHT-only rule when ALL is switched off', async () => {
     await setMask(wrapper, 'bob');
     await chip(wrapper, 'NOHIGHLIGHT').trigger('click');
@@ -104,9 +93,6 @@ describe('IgnoresPane — the ALL chip and the NOHIGHLIGHT-only rule (#775)', ()
   });
 
   it('refuses a rule with nothing selected at all, instead of quietly meaning ALL', async () => {
-    // buildLevels used to fall back to ['ALL'], which turned "hide nothing" into
-    // "hide everything" on the way out — silently, and in the one case where an
-    // empty selection is what the user meant.
     await setMask(wrapper, 'bob');
     await chip(wrapper, 'ALL').trigger('click');
     await submit(wrapper);
@@ -124,10 +110,8 @@ describe('IgnoresPane — the ALL chip and the NOHIGHLIGHT-only rule (#775)', ()
     expect(sentRule()?.levels).toEqual(['JOINS']);
   });
 
-  // ⚠⚠ toggleLevel used to snap back to ALL when the last granular chip was cleared, which is
-  // half of why the empty state was unreachable. The "selectable and clearable" case above never
-  // clears the LAST chip, so it goes on passing with the snap-back re-added — this is the one
-  // that pins its removal.
+  // The case above never clears the last chip, so it passes with a snap-back to ALL;
+  // this one catches it.
   it('does not snap back to ALL when the last granular chip is cleared', async () => {
     await setMask(wrapper, 'bob');
     await chip(wrapper, 'JOINS').trigger('click');
@@ -137,10 +121,8 @@ describe('IgnoresPane — the ALL chip and the NOHIGHLIGHT-only rule (#775)', ()
     expect(sentRule()).toBeNull();
   });
 
-  // ⚠⚠ The footgun this change newly made reachable. A modifier-only rule with no who/where/what
-  // matches everyone and, being non-hiding, is unbounded — it kills every highlight on every
-  // network while the list shows it as nothing but `*  NOHIGHLIGHT`. The pane already refuses
-  // the ALL-shaped version of the same mistake.
+  // A modifier-only rule with no mask, channel or pattern matches everyone on every
+  // network, and the list shows it as only `*  NOHIGHLIGHT`.
   it('refuses an unscoped highlight-suppression rule', async () => {
     await chip(wrapper, 'NOHIGHLIGHT').trigger('click');
     await chip(wrapper, 'ALL').trigger('click');
@@ -157,11 +139,8 @@ describe('IgnoresPane — the ALL chip and the NOHIGHLIGHT-only rule (#775)', ()
     expect(sentRule()?.levels).toEqual(['JOINS', 'NOHIGHLIGHT']);
   });
 
-  // ⚠⚠ The other half, and the destructive one: `lv.every(l => l === 'NOHIGHLIGHT')`
-  // is true for ['NOHIGHLIGHT'], so opening one of these rules lit ALL — and
-  // saving wrote back ['ALL','NOHIGHLIGHT'], turning "don't highlight me for bob"
-  // into "hide bob entirely". Rules made with /ignore were rewritten by the act of
-  // looking at them in the GUI.
+  // Catches startEdit lighting ALL for ['NOHIGHLIGHT']: saving would write
+  // ['ALL','NOHIGHLIGHT'] and turn a highlight suppression into a full ignore.
   it('round-trips a NOHIGHLIGHT-only rule through edit without adding ALL', async () => {
     seedEntry({ levels: ['NOHIGHLIGHT'] });
     await wrapper.vm.$nextTick();
@@ -190,8 +169,6 @@ describe('IgnoresPane — the ALL chip and the NOHIGHLIGHT-only rule (#775)', ()
     expect(sentRule()?.levels).toEqual(['ALL']);
   });
 
-  // The modifiers are chips of their own, apart from the event types: ALL does
-  // not clear them, and they are not cleared by it on the way back in.
   it('keeps a modifier when ALL is switched on after it', async () => {
     await setMask(wrapper, 'bob');
     await chip(wrapper, 'ALL').trigger('click');
@@ -222,9 +199,8 @@ describe('IgnoresPane — the ALL chip and the NOHIGHLIGHT-only rule (#775)', ()
   });
 });
 
-// The rules the notification menus write have no mask, channel-or-network
-// scope, and only silencing options. The editor has to open and save them,
-// and refuse the same shape where it would cover every network.
+// The notification menus write rules with no mask, a channel or network scope,
+// and only silencing options.
 describe('IgnoresPane — silencing-only rules and scope', () => {
   let wrapper: VueWrapper;
 

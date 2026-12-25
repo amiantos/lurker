@@ -13,9 +13,7 @@ import {
   type RenameEntry,
 } from './consolidate.js';
 
-// Ids and timestamps just need to be unique and ascending *within* a test —
-// nothing here asserts on their values. Reset per test so a case's fixtures
-// don't shift when one is added above it.
+// Reset per test so a case's ids do not depend on the cases above it.
 let seq = 0;
 beforeEach(() => {
   seq = 0;
@@ -36,7 +34,6 @@ function isConsolidation(row: unknown): row is ConsolidationRow {
   return !!row && (row as ConsolidationRow).consolidation === true;
 }
 
-/** The single consolidation row a run is expected to collapse to. */
 function onlyRow(messages: ConsolidatableMessage[], maxNames = 5): ConsolidationRow {
   const rows = consolidateMessages(messages, { maxNames });
   expect(rows).toHaveLength(1);
@@ -44,10 +41,7 @@ function onlyRow(messages: ConsolidatableMessage[], maxNames = 5): Consolidation
   return rows[0] as ConsolidationRow;
 }
 
-/**
- * Groups as a plain `kind → nicks` map, for terse assertions. Mode groups key
- * on `kind:letter`, since one run can carry `modeGranted` for both `o` and `v`.
- */
+/** Mode groups key on `kind:letter`: one run can carry `modeGranted` for both `o` and `v`. */
 function summarize(groups: ConsolidationGroup[]): Record<string, string[]> {
   const out: Record<string, string[]> = {};
   for (const g of groups) {
@@ -70,23 +64,16 @@ describe('CONSOLIDATABLE_TYPES', () => {
     ]);
   });
 
-  // Two separate reasons, both still true now that mode rows DO fold:
-  //
-  // The setter-vs-target problem (#593): a mode line's `nick` is whoever SET
-  // the mode, not who it was applied to, so it can't feed the identity map —
-  // which is why modeGroups is a second pass rather than another member here.
-  //
-  // And this set defines the `renderable` page unit (shared/eventFilter.ts).
-  // Moving `mode` in would change what a `countBy:'renderable'` page contains
-  // for every client, shipped iOS builds included. Whether a row FOLDS is
-  // asked by foldsIntoRun instead.
+  // A mode line's `nick` is the setter, not the target, so it cannot feed the
+  // identity map (#593). This set also defines the `renderable` page unit
+  // (shared/eventFilter.ts): adding `mode` would change those pages for every client.
   it('excludes mode', () => {
     expect(CONSOLIDATABLE_TYPES.has('mode')).toBe(false);
   });
 });
 
-// Helpers for mode rows. `nick` on a mode event is the SETTER; the targets ride
-// in `modes`, each stamped with the class the server assigned it.
+// `nick` on a mode event is the setter; the targets ride in `modes`, each
+// stamped with the class the server assigned it.
 function grant(letter: string, ...nicks: string[]) {
   return ev('mode', 'ChanServ', {
     modes: nicks.map((n) => ({ mode: `+${letter}`, param: n, kind: 'prefix' as const })),
@@ -100,8 +87,7 @@ function revoke(letter: string, ...nicks: string[]) {
 
 describe('mode consolidation (#673)', () => {
   it('no longer breaks a run', () => {
-    // The case that motivated this: a netsplit rejoin on an auto-op channel
-    // used to come out as summary, mode, summary, mode, summary.
+    // A netsplit rejoin on an auto-op channel.
     const row = onlyRow([
       ev('join', 'alice'),
       grant('o', 'alice'),
@@ -130,15 +116,13 @@ describe('mode consolidation (#673)', () => {
   });
 
   it('reads a cancelled pair as "briefly", the way joinedAndLeft does', () => {
-    // First change implies the prior state, exactly as in the presence walk: an
-    // opening `+o` means they did not hold it before, so `+o` then `-o` is the
-    // mode-side of joined-and-left rather than a plain deop.
+    // An opening `+o` implies they did not hold it before the run.
     const row = onlyRow([grant('o', 'alice'), revoke('o', 'alice'), ev('join', 'bob')]);
     expect(summarize(row.groups)).toEqual({ joined: ['bob'], 'modeBriefly:o': ['alice'] });
   });
 
   it('reads a regained mode as "again", the way reconnected does', () => {
-    // An opening `-o` means they DID hold it before the run.
+    // An opening `-o` implies they held it before the run.
     const row = onlyRow([revoke('o', 'alice'), grant('o', 'alice'), ev('join', 'bob')]);
     expect(summarize(row.groups)).toEqual({ joined: ['bob'], 'modeRegranted:o': ['alice'] });
   });
@@ -168,7 +152,6 @@ describe('mode consolidation (#673)', () => {
       revoke('o', 'alice'),
       ev('join', 'bob'),
     ]);
-    // Started without it, ended without it, blipped in between.
     expect(summarize(row.groups)).toEqual({ joined: ['bob'], 'modeBriefly:o': ['alice'] });
   });
 
@@ -209,8 +192,6 @@ describe('mode consolidation (#673)', () => {
   });
 
   it('still renders a lone mode row as its own line', () => {
-    // A run of one passes through, so a solitary `+o alice` keeps its narrated
-    // line rather than becoming a one-name summary.
     const rows = consolidateMessages([grant('o', 'alice')]);
     expect(rows).toHaveLength(1);
     expect(isConsolidation(rows[0])).toBe(false);
@@ -310,8 +291,8 @@ describe('mode rows that must NOT fold', () => {
   });
 
   it('a message mixing an op change with a ban breaks the run', () => {
-    // The whole-message gate: one non-prefix change anywhere and the row stands
-    // alone, so a ban can never be folded away behind "alice was opped".
+    // One non-prefix change anywhere and the whole row stands alone, so a ban
+    // is never folded away behind an op change.
     const mixed = ev('mode', 'op', {
       modes: [
         { mode: '+o', param: 'alice', kind: 'prefix' as const },
@@ -323,9 +304,8 @@ describe('mode rows that must NOT fold', () => {
   });
 
   it('an unstamped mode row breaks the run', () => {
-    // Backlog older than the server-side `kind` stamp. Without the class there
-    // is no way to know whether `+q alice` grants ownership or quiets a mask,
-    // so it is shown rather than guessed at.
+    // Backlog older than the server-side `kind` stamp: without the class,
+    // `+q alice` could grant ownership or quiet a mask.
     const unstamped = ev('mode', 'op', { modes: [{ mode: '+o', param: 'alice' }] });
     const rows = consolidateMessages([ev('join', 'alice'), unstamped, ev('join', 'bob')]);
     expect(rows).toHaveLength(3);
@@ -385,7 +365,6 @@ describe('baseline join/part/quit/nick consolidation', () => {
       ev('nick', 'alice_', { newNick: 'alice__' }),
       ev('join', 'bob'),
     ]);
-    // One identity, not three: the joins bucket carries the final display nick.
     expect(summarize(row.groups)).toEqual({ joined: ['alice__', 'bob'] });
   });
 });
@@ -400,9 +379,8 @@ describe('chghost consolidation (#593)', () => {
     expect(rows).toHaveLength(1);
   });
 
-  // The netsplit-recovery case this issue exists for: rejoins interleaved with
-  // the CHGHOST each user emits as they identify. Must read as a plain "N
-  // joined", with no separate host-change category.
+  // Netsplit recovery: rejoins interleaved with the CHGHOST each user emits
+  // as they identify.
   it('is transparent when the identity also joined', () => {
     const row = onlyRow([
       ev('join', 'alice'),
@@ -491,7 +469,6 @@ describe('an opened run (#1430)', () => {
     const rows = consolidateMessages(messages, {
       isExpanded: (r) => r.some((x) => x.key === 5),
     });
-    // First run stays folded; the second is open: summary, then its two rows.
     expect(rows.map((r) => (isConsolidation(r) ? 'cons' : r.key))).toEqual([
       'cons',
       4,

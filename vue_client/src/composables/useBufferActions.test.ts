@@ -20,8 +20,6 @@ import { useNetworksStore } from '../stores/networks.js';
 import { useConfigStore } from '../stores/config.js';
 import { useDccStore } from '../stores/dcc.js';
 
-// Seeded the way production seeds it: the buffer exists, then a channel-joined /
-// channel-parted frame (or the snapshot's live `joined`) sets the flag.
 function channel(target: string, joined: boolean): void {
   const buffers = useBuffersStore();
   buffers.ensure(1, target);
@@ -33,7 +31,7 @@ function networkState(state: string): void {
 }
 
 describe('useBufferActions', () => {
-  // Custom categories (#1531): flat rows, one per category.
+  // Custom categories (#1531).
   describe('Category', () => {
     const block = (target: string) => {
       const items = useBufferActions().buildItems({ networkId: 1, target });
@@ -104,7 +102,7 @@ describe('useBufferActions', () => {
 
   beforeEach(() => {
     setActivePinia(createPinia());
-    // The context menu is a module-level singleton — reset between cases.
+    // The context menu is a module-level singleton.
     useContextMenu().close();
     vi.mocked(socketSend).mockClear();
   });
@@ -141,8 +139,8 @@ describe('useBufferActions', () => {
     });
 
     it('is disabled while the network is not connected', () => {
-      // A dropped network parts every channel, so the rows all carry the item
-      // through a reconnect — there is no socket to send the JOIN on yet.
+      // A dropped network parts every channel, so every row carries the item
+      // through a reconnect, with no socket to send the JOIN on.
       networkState('reconnecting');
       channel('#lurker', false);
       const items = useBufferActions().buildItems({ networkId: 1, target: '#lurker' });
@@ -195,7 +193,6 @@ describe('useBufferActions', () => {
       expect(sendItem('#lurker')).toBeUndefined();
     });
 
-    // The secure entry (#1157) picks the same way, for an SSEND.
     it('has a secure twin that picks a file for an SSEND', () => {
       grant(true);
       useBufferActions()
@@ -205,8 +202,7 @@ describe('useBufferActions', () => {
       expect(useDccStore().pick).toMatchObject({ networkId: 1, nick: 'alice', secure: true });
     });
 
-    // A DM with yourself has nobody to offer to: the server ignores its own
-    // offer and a listener would wait on nobody (Codex, #1157 follow-up).
+    // The server ignores its own offer and a listener would wait on nobody (#1157).
     it('is not offered on a DM with yourself', () => {
       useConfigStore().features.dcc = true;
       useDccStore().account = { chat: true, receive: true, send: true };
@@ -218,7 +214,6 @@ describe('useBufferActions', () => {
       expect(sendItem('alice')).toBeDefined();
     });
 
-    // The chat pair rides the same menu, on the chat grant (#1157).
     it('offers a DCC chat, plain and secure, on the chat grant', () => {
       useConfigStore().features.dcc = true;
       useDccStore().account = { chat: true, receive: true, send: false };

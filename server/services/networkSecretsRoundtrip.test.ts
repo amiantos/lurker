@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Export must carry network secrets as portable PLAINTEXT (so an export is
-// restorable on a self-host without the key), and import onto a keyed cell must
-// re-encrypt them at rest. Exercises both raw-SQL bypass paths end to end.
+// An export carries network secrets as plaintext, so it restores on a self-host
+// without the key; import onto a keyed cell re-encrypts them at rest. Covers
+// both raw-SQL bypass paths.
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'fs';
@@ -87,9 +87,8 @@ describe('network secret export/import round-trip (key configured)', () => {
       nick: 'alice',
       ...SECRETS,
     })!;
-    // The CertFP pair (#459) doesn't travel through createNetwork — it's written
-    // by its own validated path — but it's the same at-rest contract, and the
-    // private key is the one secret here that is a credential all by itself.
+    // The CertFP pair (#459) is written by its own validated path, not
+    // createNetwork, under the same at-rest contract.
     const { generateClientCert } = await import('../utils/clientCert.js');
     const pair = await generateClientCert('alice');
     setNetworkClientCert(net.id, alice.id, pair);
@@ -100,7 +99,6 @@ describe('network secret export/import round-trip (key configured)', () => {
     };
     const expectedCols = Object.keys(expected);
 
-    // Stored encrypted at rest.
     const aliceRaw = db.prepare('SELECT * FROM networks WHERE id = ?').get(net.id) as Record<
       string,
       string | null
@@ -108,7 +106,6 @@ describe('network secret export/import round-trip (key configured)', () => {
     expect(isEncrypted(aliceRaw.server_password)).toBe(true);
     expect(isEncrypted(aliceRaw.client_key)).toBe(true);
 
-    // ---- export carries plaintext ----
     const buf = await exportToBuffer(alice.id);
     const data = JSON.parse(await readZipEntry(buf, 'data.json')) as {
       networks: Record<string, string>[];
@@ -118,7 +115,6 @@ describe('network secret export/import round-trip (key configured)', () => {
       expect(exported[col]).toBe(expected[col]);
     }
 
-    // ---- import re-encrypts on a fresh, keyed account ----
     const bob = createUser('bob');
     await importFromZipBuffer(bob.id, buf);
     const bobNet = db.prepare('SELECT * FROM networks WHERE user_id = ?').get(bob.id) as Record<
@@ -149,21 +145,18 @@ describe('network secret export/import round-trip (key configured)', () => {
       key: 'chankey',
     });
 
-    // Stored encrypted at rest; decrypted on read.
     const raw = db
       .prepare('SELECT key FROM buffers WHERE network_id = ? AND target = ?')
       .get(net.id, '#secret') as { key: string | null };
     expect(isEncrypted(raw.key)).toBe(true);
     expect(buffers.getBuffer(carol.id, net.id, '#secret')!.key).toBe('chankey');
 
-    // Export carries the key as portable plaintext.
     const buf = await exportToBuffer(carol.id);
     const data = JSON.parse(await readZipEntry(buf, 'data.json')) as {
       buffers: Record<string, string>[];
     };
     expect(data.buffers.find((c) => c.target === '#secret')!.key).toBe('chankey');
 
-    // Import onto a fresh keyed account re-encrypts at rest and reads back plain.
     const dave = createUser('dave');
     await importFromZipBuffer(dave.id, buf);
     const daveNet = db.prepare('SELECT id FROM networks WHERE user_id = ?').get(dave.id) as {

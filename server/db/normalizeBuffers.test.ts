@@ -1,16 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Unit tests for the v17 normalization bodies, against a RAW database — the
-// functions take their db handle precisely so the kill/resume behavior can be
-// exercised without booting the whole module. The properties pinned here are
-// the ones the migration's safety argument rests on:
-//
-//   - a mid-run kill loses at most one chunk and the next run RESUMES (the
-//     cursor is committed inside each chunk's transaction),
-//   - resuming never rewrites rows that were already stamped,
-//   - the whole pass is idempotent once the done-flag is set,
-//   - the SQL-side fold is the JS rule (Unicode), not SQLite lower() (ASCII).
+// The v17 normalization bodies, run against a raw database: they take their db
+// handle so kill/resume can be exercised without booting the db module.
 
 import { describe, it, expect, beforeEach, afterEach, afterAll } from 'vitest';
 import fs from 'fs';
@@ -103,8 +95,8 @@ describe('backfillMessagesBufferId — kill and resume', () => {
     expect(Number(cursor.value)).toBe(30);
     expect(messagesBackfillDone(db)).toBe(false);
 
-    // The "next boot": same call, no abort. `updated` counts only rows this
-    // run stamped — a resume that re-wrote the first chunk would report 100.
+    // `updated` counts only rows this run stamped; a resume that rewrote the
+    // first chunk would report 100.
     const second = backfillMessagesBufferId(db, { chunk: 30 });
     expect(second.complete).toBe(true);
     expect(second.updated).toBe(70);
@@ -140,9 +132,8 @@ describe('the fold parity tripwire', () => {
       INSERT INTO messages (network_id, target) VALUES (10, '#ÄRGER');
     `);
     const result = backfillMessagesBufferId(db, {});
-    // SQLite lower('#ÄRGER') = '#ÄRGER' — under that fold this row stays NULL
-    // and complete would be false. The registered JS-parity function is what
-    // makes it resolve.
+    // SQLite lower() is ASCII-only: lower('#ÄRGER') = '#ÄRGER', which would
+    // leave this row NULL and complete false.
     expect(result.complete).toBe(true);
     const row = db
       .prepare(
@@ -177,9 +168,9 @@ describe('mints', () => {
       INSERT INTO messages (network_id, target) VALUES (10, ':server:99');
     `);
     const minted = mintOrphanBuffersFromMessages(db);
-    // '#chan' already had a row; ':server:99' is deliberately skipped — a
-    // minted ':' row would be hidden from the walk and unopenable, so the
-    // backfill coalesces those onto the canonical sentinel instead.
+    // '#chan' already has a row. ':server:99' is skipped: a minted ':' row
+    // would be hidden and unopenable, so the backfill coalesces those onto the
+    // canonical sentinel.
     expect(minted).toBe(1);
     const row = db
       .prepare(`SELECT kind, state FROM buffers WHERE target_folded = 'stray'`)
@@ -204,8 +195,7 @@ describe('mints', () => {
   });
 
   it('normalizeMessagesBufferIds resolves rows minted after a first pass', () => {
-    // The straggler sweep: rows behind the cursor whose buffers row only
-    // exists after a re-mint still get stamped.
+    // 'newcomer' has no buffers row until the mint inside this call.
     db.exec(`INSERT INTO messages (network_id, target) VALUES (10, 'newcomer')`);
     const result = normalizeMessagesBufferIds(db);
     expect(result.complete).toBe(true);

@@ -35,8 +35,7 @@ type Row = { id: number; chat: boolean; receive: boolean };
 const rowFor = async (id: number): Promise<Row> =>
   (await adminAgent.get('/api/admin/dcc')).body.users.find((u: Row) => u.id === id);
 
-// Before #1080 granting DCC took an SQL write, and it was one switch. Now it is
-// two, so an admin can allow chats without letting files land on the box.
+// #1080: chat and receive are separate grants, so chats can be allowed without files landing.
 describe('/api/admin/dcc', () => {
   it('reports the instance settings', async () => {
     process.env.LURKER_DCC_ENABLED = '1';
@@ -81,8 +80,7 @@ describe('/api/admin/dcc', () => {
     expect((await adminAgent.put(url).send({ send: 'yes' })).status).toBe(400);
   });
 
-  // With the instance switch off a grant does nothing, but it still lists, so
-  // an admin can clear it before turning DCC back on.
+  // A grant is inert with the instance switch off, but lists so it can be cleared first.
   it('lists and changes grants while the instance switch is off', async () => {
     const { createUser } = await import('../db/users.js');
     const target = createUser('dcc-while-off');
@@ -93,8 +91,7 @@ describe('/api/admin/dcc', () => {
     expect(list.body.users.find((u: Row) => u.id === target.id).chat).toBe(true);
   });
 
-  // #1125: the admin's per-user space control. A whole number of bytes, or
-  // null for none; the list reports it with what the account uses now.
+  // #1125: the limit is a whole number of bytes, or null for none.
   it('sets and clears a storage limit, and reports usage', async () => {
     const { createUser } = await import('../db/users.js');
     const { createNetwork } = await import('../db/networks.js');

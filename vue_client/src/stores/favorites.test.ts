@@ -3,9 +3,8 @@
 
 // @vitest-environment happy-dom
 
-// Favorites match their buffers by the network's casemapping. The server
-// spells an entry its own way; the local buffer can hold another spelling of
-// the same name, and under rfc1459 that is more than letter case.
+// The server's spelling of a favorite can differ from the local buffer's, and
+// under rfc1459 by more than letter case.
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { setActivePinia, createPinia } from 'pinia';
@@ -60,8 +59,7 @@ describe('favorites store', () => {
     expect([...store.favoriteKeys]).toEqual(['1::#Chan']);
   });
 
-  // The server sends favorites-changed for a merge, not for a rename: the
-  // entry has to follow its buffer here.
+  // The server sends favorites-changed for a merge, not for a rename.
   it('keeps a favorite whose buffer is renamed to another spelling of its name', () => {
     const store = seed('rfc1459');
     store.rekeyBuffer(1, 'nick[a]', 'NICK{a}');

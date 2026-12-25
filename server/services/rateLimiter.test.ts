@@ -15,7 +15,6 @@ describe('RateLimiter', () => {
     expect(rl.allowOutgoing('p')).toBe(false);
     t = 30_000;
     expect(rl.allowOutgoing('p')).toBe(true);
-    // A different peer has its own gap.
     expect(rl.allowOutgoing('q')).toBe(true);
   });
 
@@ -25,11 +24,11 @@ describe('RateLimiter', () => {
     expect(rl.allowIncoming('p')).toBe(true);
     expect(rl.allowIncoming('p')).toBe(true);
     expect(rl.allowIncoming('p')).toBe(true);
-    expect(rl.allowIncoming('p')).toBe(false); // 4th trips the backoff
+    expect(rl.allowIncoming('p')).toBe(false);
     t = 60_000;
     expect(rl.allowIncoming('p')).toBe(false); // still inside the 5-min backoff
     t = 300_001;
-    expect(rl.allowIncoming('p')).toBe(true); // backoff expired, window reset
+    expect(rl.allowIncoming('p')).toBe(true);
   });
 
   it('keeps incoming buckets independent per peer', () => {

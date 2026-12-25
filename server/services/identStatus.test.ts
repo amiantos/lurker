@@ -1,10 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// identStatus says what this process's ident services are doing, from their
-// own state. The environment only says what was asked for: a :113 that would
-// not bind is logged and survived, and the admin pane has to be able to tell
-// that apart from ident working (#1139).
+// A :113 that will not bind is logged and survived, so status comes from the
+// services' own state, not from the environment (#1139).
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -49,7 +47,6 @@ afterEach(() => {
   });
 });
 
-// A port something else already holds, so a bind to it fails.
 async function takenPort(): Promise<{ port: number; free: () => Promise<void> }> {
   const holder = net.createServer();
   await new Promise<void>((r) => holder.listen(0, '127.0.0.1', r));
@@ -116,9 +113,8 @@ describe('identStatus (#1139)', () => {
     expect(identStatus()).toBe('failed');
   });
 
-  // Boot writes the file in place; every write after goes through a sibling
-  // temp file and a rename. Either can work where the other cannot, so the
-  // status follows the last write, in both directions.
+  // Boot writes the file in place; later writes go through a sibling temp file
+  // and a rename. Either can work where the other cannot.
   it('follows the writes after the first', async () => {
     const file = path.join(dir, 'later', 'oidentd.conf');
     process.env.LURKER_OIDENTD_FILE = file;
@@ -145,7 +141,6 @@ describe('identStatus (#1139)', () => {
     expect(fs.readFileSync(file, 'utf8')).not.toContain('later');
   });
 
-  // The file being written says nothing about a :113 that is not answering.
   it('is failed when either of two modes is', async () => {
     const { port, free } = await takenPort();
     try {

@@ -4,8 +4,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { setActivePinia, createPinia } from 'pinia';
 
-// Lets a test drive the real upload() action and watch the store react to the
-// browser-leg progress events the way an XHR would deliver them.
 type MultipartOpts = { onProgress(pct: number): void };
 const apiMultipart =
   vi.fn<(url: string, fd: FormData, opts: MultipartOpts) => Promise<Record<string, unknown>>>();
@@ -37,10 +35,8 @@ beforeEach(() => {
   api.mockResolvedValue({ items: [] });
 });
 
-// TIER 1 — the part that needs no server cooperation, and the reason #545 is a bug
-// rather than a missing feature. xhr.upload only measures browser→server; when it
-// hits 100% the file has merely ARRIVED, and the slow half (pipeline + provider send)
-// hasn't started. The bar used to read "Uploading: 100%" and sit there looking hung.
+// xhr.upload measures only browser→server: at 100% the file has arrived, and the
+// pipeline and provider send have not started (#545).
 describe('uploads.upload — browser-leg progress', () => {
   it('stops claiming to upload the moment the browser leg finishes', async () => {
     const uploads = useUploadsStore();
@@ -61,14 +57,12 @@ describe('uploads.upload — browser-leg progress', () => {
     expect(seen).toEqual([
       { phase: 'uploading', progress: 25 },
       { phase: 'uploading', progress: 75 },
-      // NOT 'uploading' at 100 — that was the lie.
       { phase: 'processing', progress: 100 },
     ]);
   });
 
-  // Correlation for the server's frames rides the multipart body, and it has to be
-  // appended BEFORE the file: multer fills req.body as fields stream past, so a token
-  // sitting behind 200 MB of image would not exist yet when the route reads it.
+  // multer fills req.body as fields stream past, so a token behind the file would
+  // not exist yet when the route reads it.
   it('sends a progress token ahead of the file', async () => {
     const uploads = useUploadsStore();
     apiMultipart.mockResolvedValue({ id: 1, url: 'https://x.test/a.webp' });
@@ -114,8 +108,8 @@ describe('uploads.applyProgress', () => {
     expect(uploads.current!.destination).toBe('Catbox');
   });
 
-  // The frames fan out to EVERY socket the user has open. Two tabs (or a phone and a
-  // laptop) uploading at once would otherwise drive each other's bars.
+  // Frames fan out to every socket the user has open, so two tabs uploading at once
+  // would drive each other's bars.
   it("ignores another upload's frames", () => {
     const uploads = useUploadsStore();
     uploads.current = current({ phase: 'processing' });
@@ -145,8 +139,7 @@ describe('uploads.applyProgress', () => {
     expect(uploads.current).toBeNull();
   });
 
-  // A late 'processing' frame landing after 'sending' has begun would rewind a live
-  // percentage back to an indeterminate label — a visibly jumping bar.
+  // A late 'processing' frame would rewind a live percentage to an indeterminate label.
   it('never rewinds from sending back to processing', () => {
     const uploads = useUploadsStore();
     uploads.current = current({ phase: 'sending', sentPercent: 60, destination: 'Catbox' });
@@ -162,8 +155,7 @@ describe('uploads.applyProgress', () => {
     expect(uploads.current!.sentPercent).toBe(60);
   });
 
-  // `local` renames the temp file — zero copies, so there is no wire to count. The
-  // user still learns which leg they are on; they just get no number.
+  // `local` renames the temp file, so there is no wire to count.
   it('accepts a sending phase with no percentage', () => {
     const uploads = useUploadsStore();
     uploads.current = current({ phase: 'processing' });
@@ -181,10 +173,8 @@ describe('uploads.applyProgress', () => {
   });
 });
 
-// #547. The uploads browser's filters are SERVER-side — unlike almost every other
-// filter in Lurker — because the client only holds the pages it has scrolled through
-// and the whole point is finding one it hasn't. So the store's job is to build the
-// right query and, crucially, to not get confused by its own in-flight requests.
+// The uploads browser filters server-side: the client holds only the pages it has
+// scrolled through (#547).
 describe('uploads — browser filters', () => {
   const row = (id: number, filename: string, mime: string) => ({
     id,
@@ -208,8 +198,7 @@ describe('uploads — browser filters', () => {
     const uploads = useUploadsStore();
     uploads.cursor = 999;
     await uploads.setFilters({ query: 'x' });
-    // The old cursor points into the UNFILTERED sequence; paging with it would walk
-    // the wrong rows and silently skip matches.
+    // The old cursor points into the unfiltered sequence; paging with it would skip matches.
     expect(api.mock.calls.at(-1)![0]).not.toContain('before=');
   });
 
@@ -226,9 +215,8 @@ describe('uploads — browser filters', () => {
     expect(params.get('kind')).toBe('image');
   });
 
-  // The race that makes typed search feel broken: "scree" is sent, then "screenshot",
-  // and the slower FIRST response lands last and overwrites the results of the term
-  // the user actually finished typing.
+  // The slower first response ("scree") lands after the second ("screenshot") and
+  // would overwrite its results.
   it('ignores a response that a newer filter has superseded', async () => {
     const uploads = useUploadsStore();
     let releaseStale: (v: unknown) => void = () => {};
@@ -242,19 +230,16 @@ describe('uploads — browser filters', () => {
     api.mockResolvedValueOnce({ items: [row(2, 'FRESH.png', 'image/webp')] });
     await uploads.setFilters({ query: 'screenshot' });
 
-    // Now let the superseded request finish — after the newer one already landed.
     releaseStale(null);
     await first;
 
     expect(uploads.recent.map((u) => u.filename)).toEqual(['FRESH.png']);
     expect(uploads.query).toBe('screenshot');
-    // The stale request must not leave the spinner running either.
+    // The stale request must not leave the spinner running.
     expect(uploads.loading).toBe(false);
   });
 
-  // `recent` holds the results of a FILTER now, not the whole history. An optimistic
-  // insert that the active filter excludes would sit at the top of the user's search
-  // results and then vanish on the next reload — which reads as a bug.
+  // An insert the active filter excludes would top the results, then vanish on reload.
   it('optimistically inserts a new upload only when it matches the filters', async () => {
     const uploads = useUploadsStore();
     await uploads.setFilters({ query: '', kind: 'image' });
@@ -268,11 +253,9 @@ describe('uploads — browser filters', () => {
     expect(uploads.recent.map((u) => u.filename)).toEqual(['shot.png']);
   });
 
-  // ⚠ The optimistic filter and the server's WHERE clause are now ONE definition
-  // (shared/uploadKinds.ts). They used to be two hand-written copies, and the client's
-  // was a mime PREFIX test — so a `.json`, whose mime IANA files under `application/`,
-  // was excluded here while the server's clause returned it (#788). The row would fail
-  // to appear, then arrive on the next reload, which reads as a bug in the uploader.
+  // The optimistic filter shares the server's kind definition (shared/uploadKinds.ts).
+  // A mime prefix test would exclude a `.json`, which IANA files under `application/`,
+  // while the server's clause returns it (#788).
   it('inserts a .json under the text filter, matching what a refetch would return', async () => {
     const uploads = useUploadsStore();
     await uploads.setFilters({ query: '', kind: 'text' });
@@ -290,7 +273,7 @@ describe('uploads — browser filters', () => {
     expect(uploads.recent.map((u) => u.filename)).toEqual(['README.md', 'data.json']);
   });
 
-  // The shared rule must not have widened `text` into "anything non-media".
+  // Catches `text` widening into "anything non-media".
   it('still excludes a non-text application/ mime from the text filter', async () => {
     const uploads = useUploadsStore();
     await uploads.setFilters({ query: '', kind: 'text' });
@@ -318,9 +301,8 @@ describe('uploads — browser filters', () => {
   });
 });
 
-// Starred uploads. Two surfaces read this state — the browser's starred filter
-// (`recent`) and the composer's attach menu (`menuItems`) — and the store's real
-// job is keeping both true after a star without refetching either.
+// Two surfaces read starred state: the browser's starred filter (`recent`) and the
+// composer's attach menu (`menuItems`). Neither refetches after a star.
 describe('uploads — favourites', () => {
   const row = (id: number, filename: string, favorite = false) => ({
     id,
@@ -345,9 +327,8 @@ describe('uploads — favourites', () => {
     expect(uploads.recent[0].favorite).toBe(false);
   });
 
-  // The picker must not need a refetch to be right, and "most recently starred
-  // first" is the order the server will hand back — so the local insert has to
-  // agree with it or the list reshuffles under the user on the next open.
+  // The server returns most recently starred first; a local insert that disagrees
+  // reshuffles the list on the next open.
   it('puts a freshly starred upload at the front of the picker list', async () => {
     const uploads = useUploadsStore();
     uploads.menuItems = [row(1, 'old-favorite.webp', true)];
@@ -370,9 +351,6 @@ describe('uploads — favourites', () => {
     expect(uploads.menuItems.map((u) => u.id)).toEqual([2]);
   });
 
-  // Unstarring from inside the starred-only view: the row no longer belongs to the
-  // list on screen, so leaving it there would show an unstarred tile in a view that
-  // says it only shows starred ones.
   it('removes the row from a starred-only view when it is unstarred', async () => {
     const uploads = useUploadsStore();
     await uploads.setFilters({ favoritesOnly: true });
@@ -384,8 +362,7 @@ describe('uploads — favourites', () => {
     expect(uploads.recent.map((u) => u.id)).toEqual([2]);
   });
 
-  // Not optimistic on purpose: a star that only ever existed locally is worse than a
-  // beat of latency, because the whole point is that it's there on the next device.
+  // Not optimistic: a star that existed only locally would be missing on the next device.
   it('leaves the row alone when the server refuses', async () => {
     const uploads = useUploadsStore();
     uploads.recent = [row(1, 'a.webp')];
@@ -405,7 +382,7 @@ describe('uploads — favourites', () => {
     api.mockResolvedValueOnce({ ok: true });
     await uploads.remove(1);
 
-    // The bytes are gone; a picker still offering to insert its URL would paste a 404.
+    // A picker still offering the deleted upload would paste a 404.
     expect(uploads.menuItems).toEqual([]);
     expect(uploads.recent).toEqual([]);
   });
@@ -418,8 +395,7 @@ describe('uploads — favourites', () => {
     api.mockResolvedValueOnce({ ok: true });
     await uploads.forget(1);
 
-    // The record route, not the delete: the file stays where it is (#1289). The
-    // picker drops it too — the user asked for it gone, not just hidden here.
+    // The record route, not the delete: the file stays where it is (#1289).
     expect(api).toHaveBeenCalledWith('/api/uploads/1/record', { method: 'DELETE' });
     expect(uploads.recent).toEqual([]);
     expect(uploads.menuItems).toEqual([]);
@@ -429,7 +405,7 @@ describe('uploads — favourites', () => {
     const uploads = useUploadsStore();
     uploads.recent = [row(1, 'a.webp')];
 
-    // Hosted: the row's moderation report hasn't landed and can't be sent now.
+    // Hosted: the row's moderation report has not landed yet.
     api.mockRejectedValueOnce(new Error('this upload is still being recorded — try again shortly'));
     await expect(uploads.forget(1)).rejects.toThrow(/still being recorded/);
 
@@ -443,21 +419,18 @@ describe('uploads — favourites', () => {
 
     const params = new URL(api.mock.calls.at(-1)![0], 'https://x.test').searchParams;
     expect(params.get('favorites')).toBe('1');
-    // The server orders this view by when you starred, which an id cursor cannot
-    // page — so the store must not advertise more to load.
+    // The server orders this view by star time, which an id cursor cannot page.
     expect(uploads.hasMore).toBe(false);
   });
 
-  // loadRecent forces hasMore=false for this view, so paging it should be
-  // unreachable — but if it ever is reached, the page it appends must still be
-  // starred rows. Without the flag the back-fill silently mixes unfiltered history
-  // into a list that says it only shows stars.
+  // loadRecent forces hasMore=false for this view, so paging is normally unreachable.
+  // Without the flag a page would mix unfiltered history into the starred list.
   it('keeps the starred filter if a next page is ever requested', async () => {
     const uploads = useUploadsStore();
     api.mockResolvedValueOnce({ items: [row(7, 'a.webp', true)] });
     await uploads.setFilters({ favoritesOnly: true });
 
-    uploads.hasMore = true; // the invariant this guards against losing
+    uploads.hasMore = true;
     api.mockResolvedValueOnce({ items: [] });
     await uploads.loadMore();
 
@@ -487,13 +460,10 @@ describe('uploads — favourites', () => {
     await uploads.openMenu();
 
     expect(uploads.menuMode).toBe('favorites');
-    expect(api).toHaveBeenCalledTimes(1); // no pointless second request
+    expect(api).toHaveBeenCalledTimes(1);
     expect(uploads.menuItems.map((u) => u.id)).toEqual([1]);
   });
 
-  // Starred-by-default is only useful once you have starred something. Landing a
-  // new user on an empty tab next to two buttons is a worse panel than just showing
-  // them what they have uploaded.
   it('falls back to recent when nothing is starred', async () => {
     const uploads = useUploadsStore();
     api.mockResolvedValueOnce({ items: [] }); // favourites
@@ -507,8 +477,6 @@ describe('uploads — favourites', () => {
     ).toBeNull();
   });
 
-  // The fallback must not latch: star your first upload and the next open should
-  // lead with it again, not stay stuck on recent because it was empty once.
   it('re-evaluates the fallback on every open', async () => {
     const uploads = useUploadsStore();
     api.mockResolvedValueOnce({ items: [] });
@@ -516,16 +484,14 @@ describe('uploads — favourites', () => {
     await uploads.openMenu();
     expect(uploads.menuMode).toBe('recent');
 
-    // Something got starred in the meantime.
     api.mockResolvedValueOnce({ items: [row(6, 'now-starred.webp', true)] });
     await uploads.openMenu();
     expect(uploads.menuMode).toBe('favorites');
     expect(uploads.menuItems.map((u) => u.id)).toEqual([6]);
   });
 
-  // Two clicks leave two requests in flight, and the SLOWER one can land last. The
-  // panel would then show one mode's rows under the other mode's tab. Easy to hit
-  // on a phone: open the menu and immediately tap the other mode.
+  // Two clicks leave two requests in flight and the slower can land last, showing
+  // one mode's rows under the other mode's tab.
   it('ignores a menu page that a newer mode switch has superseded', async () => {
     const uploads = useUploadsStore();
     let releaseStale: (v: unknown) => void = () => {};
@@ -539,19 +505,17 @@ describe('uploads — favourites', () => {
     api.mockResolvedValueOnce({ items: [row(2, 'FRESH-starred.webp', true)] });
     await uploads.selectMenuMode('favorites');
 
-    // Now let the superseded request finish — after the newer one already landed.
     releaseStale(null);
     expect(await first).toBe(false); // it knows it lost
 
     expect(uploads.menuMode).toBe('favorites');
     expect(uploads.menuItems.map((u) => u.filename)).toEqual(['FRESH-starred.webp']);
-    // The stale request must not clear a spinner the live one owns, either.
+    // The stale request must not clear a spinner the live one owns.
     expect(uploads.menuLoading).toBe(false);
   });
 
-  // The same race, but through openMenu: its starred fetch comes back empty AFTER
-  // the user has already switched to recent. Falling back then would fire a load
-  // over a choice they made deliberately.
+  // The same race through openMenu: its starred fetch returns empty after the user
+  // picked a mode, and falling back then would override that choice.
   it('does not let the open-time fallback override a mode the user just picked', async () => {
     const uploads = useUploadsStore();
     let releaseOpen: (v: unknown) => void = () => {};
@@ -573,10 +537,8 @@ describe('uploads — favourites', () => {
     expect(api).toHaveBeenCalledTimes(2); // no third, fallback request
   });
 
-  // menuMode names what menuItems HOLDS. A switch that fails is not a switch — the
-  // tab must not claim 'recent' over the starred thumbnails still on screen, not
-  // least because setFavorite branches on menuMode and would then maintain the
-  // wrong list.
+  // menuMode names what menuItems holds, and setFavorite branches on it: a failed
+  // switch that changed the mode would maintain the wrong list.
   it('leaves the mode alone when the switch fails', async () => {
     const uploads = useUploadsStore();
     api.mockResolvedValueOnce({ items: [row(1, 'starred.webp', true)] });
@@ -590,8 +552,6 @@ describe('uploads — favourites', () => {
     expect(uploads.menuError).toBe('offline');
   });
 
-  // An explicit switch is a choice, not a fallback — it outlives the panel closing,
-  // and the next open must not drag the user back to starred.
   it('keeps an explicitly chosen mode across opens', async () => {
     const uploads = useUploadsStore();
     api.mockResolvedValueOnce({ items: [row(9, 'all-of-them.webp')] });
@@ -602,10 +562,8 @@ describe('uploads — favourites', () => {
     expect(uploads.menuMode).toBe('recent');
   });
 
-  // ⚠ The menu's only action is "insert this". A moderated row's bytes are gone, so
-  // offering it would paste a URL that 404s — unlike the browser, which shows the
-  // tombstone because seeing WHY a file vanished is the point there. The favourites
-  // query excludes them server-side; the unfiltered one does not.
+  // A moderated row's bytes are gone, so inserting it would paste a 404. The favourites
+  // query excludes such rows server-side; the unfiltered one does not.
   it('never offers a moderated upload in recent mode', async () => {
     const uploads = useUploadsStore();
     api.mockResolvedValueOnce({
@@ -616,9 +574,7 @@ describe('uploads — favourites', () => {
     expect(uploads.menuItems.map((u) => u.id)).toEqual([1]);
   });
 
-  // In 'recent' the menu is showing everything, where a star is a property of a row
-  // rather than the reason it is listed — so starring must update the flag without
-  // reordering or removing anything.
+  // In 'recent' a star is a property of a row, not the reason it is listed.
   it('does not reshuffle recent mode when a row is starred', async () => {
     const uploads = useUploadsStore();
     api.mockResolvedValueOnce({ items: [row(1, 'a.webp'), row(2, 'b.webp')] });
@@ -631,8 +587,7 @@ describe('uploads — favourites', () => {
     expect(uploads.menuItems[1].favorite).toBe(true);
   });
 
-  // A fresh upload is never starred, so it must not flash into a starred-only view
-  // and then vanish on the next reload.
+  // A fresh upload is never starred.
   it('keeps a new upload out of a starred-only view', async () => {
     const uploads = useUploadsStore();
     await uploads.setFilters({ favoritesOnly: true });
@@ -643,11 +598,9 @@ describe('uploads — favourites', () => {
     expect(uploads.recent).toEqual([]);
   });
 
-  // Every "put this in my message" affordance hangs off this. An insert with
-  // nobody subscribed is not an error — emitInsert iterates an empty set and
-  // returns — so an ungated button is one that silently does nothing. Which is
-  // exactly what shipped on mobile: the uploads browser opens from the buffer-list
-  // screen, where MessageInput is not mounted.
+  // emitInsert with no subscriber silently does nothing, so insert buttons gate on
+  // canInsert. On mobile the uploads browser opens from the buffer-list screen, where
+  // MessageInput is not mounted.
   it('knows whether a composer is actually listening', () => {
     const uploads = useUploadsStore();
     expect(uploads.canInsert).toBe(false);
@@ -673,8 +626,8 @@ describe('uploads — favourites', () => {
   });
 });
 
-// #778: a video or audio upload's poster is made after the upload answers, and
-// for older rows after a list shows them. It arrives as a frame.
+// A video or audio upload's poster is made after the upload answers, or for older
+// rows after a list shows them, and arrives as a frame (#778).
 describe('uploads.applyThumbnail', () => {
   const row = (id: number) => ({ id, url: `https://x.test/${id}.mp4`, filename: 'a.mp4' });
 

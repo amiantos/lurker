@@ -11,8 +11,7 @@ import {
   type RecentBuffers,
 } from './recentBuffers.js';
 
-// Replay a sequence of visits through recordRecent, the way the activeKey
-// watcher feeds it live (left-to-right = oldest-to-newest).
+// Visits are listed oldest to newest.
 function visiting(...keys: string[]): RecentBuffers {
   const r = createRecentBuffers();
   for (const k of keys) recordRecent(r, k);
@@ -51,8 +50,8 @@ describe('recordRecent', () => {
     const r = createRecentBuffers();
     for (let i = 0; i < MAX_RECENT + 5; i++) recordRecent(r, `1::#c${i}`);
     expect(r.keys.length).toBe(MAX_RECENT);
-    expect(r.keys[0]).toBe(`1::#c${MAX_RECENT + 4}`); // newest at front
-    expect(r.keys.at(-1)).toBe('1::#c5'); // first five fell off the tail
+    expect(r.keys[0]).toBe(`1::#c${MAX_RECENT + 4}`);
+    expect(r.keys.at(-1)).toBe('1::#c5');
   });
 });
 

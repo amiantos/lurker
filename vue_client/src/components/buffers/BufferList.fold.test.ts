@@ -3,9 +3,7 @@
 
 // @vitest-environment happy-dom
 
-// Folding at the mounted sidebar (#1432): a folded network stays folded
-// however you move about, and lists its unread and highlighted rows and the
-// buffer you are in. utils/networkFold.test.ts covers the rule.
+// Folding at the mounted sidebar (#1432).
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { defineComponent, h, nextTick } from 'vue';
@@ -129,7 +127,7 @@ describe('BufferList folding', () => {
     expect(rows()[2]).toBe('beta:');
   });
 
-  // Dragging a network's header reorders the networks (#1629).
+  // #1629
   describe('dragging a header', () => {
     const list = () =>
       wrapper!.findAllComponents({ name: 'draggable' }).find((d) => d.classes('networks'))!;
@@ -171,10 +169,8 @@ describe('BufferList folding', () => {
       listEditMode.value = true;
       await nextTick();
       const grip = wrapper!.find('.net-head .head-grip').element;
-      // A finger drags by the grip, and still not by the header.
       expect(refused(press('touch', grip)).some(Boolean)).toBe(false);
       expect(refused(press('touch', head)).every(Boolean)).toBe(true);
-      // A mouse drags by the header as it did, mode or no mode.
       expect(refused(press('mouse', head)).some(Boolean)).toBe(false);
       expect(list().vm.$attrs.handle).toBe('.net-head');
 
@@ -284,9 +280,8 @@ describe('BufferList folding', () => {
     ]);
   });
 
-  // A line arriving re-renders the list, and that must not rebuild it (#1619):
-  // filtering and sorting every network's rows on each render cost 30ms a
-  // message on a large list.
+  // #1619: sorting every network's rows on each render cost 30ms a message on
+  // a large list.
   it('sorts nothing when a buffer only gains unread lines, or you change buffer', async () => {
     await nextTick();
     const compare = vi.spyOn(String.prototype, 'localeCompare');

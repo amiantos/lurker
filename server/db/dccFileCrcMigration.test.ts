@@ -7,13 +7,9 @@ import os from 'os';
 import path from 'path';
 import Database from 'better-sqlite3';
 
-// Integration test for the schemaVersion-26 block (#1082): a kept file takes
-// how it checked out from the transfer that received it, where that row is
-// still there. An upload, or a file whose transfer was cleared, says nothing.
-//
-// The fixture is the real schema with dcc_files put back in its v25 shape (no
-// crc_status) and schema_version wound back to 25 (see
-// inviteRevivalMigration.test.ts for why a hand-written old DB doesn't work).
+// The fixture is the real schema with dcc_files put back in its v25 shape and
+// schema_version wound back to 25; a hand-written old DB does not work (see
+// inviteRevivalMigration.test.ts).
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lurker-test-dcccrc-'));
 const dbPath = path.join(tmpDir, 'test.db');
@@ -22,11 +18,9 @@ process.env.DATABASE_PATH = dbPath;
 let db: typeof import('./index.js').default;
 
 beforeAll(async () => {
-  // Phase 1 — real, fully-migrated schema.
   const fresh = (await import('./index.js')).default;
   fresh.close();
 
-  // Phase 2 — the v25 shape, with one of each kind of file.
   const raw = new Database(dbPath);
   raw.pragma('foreign_keys = OFF');
   raw.exec(`
@@ -48,7 +42,7 @@ beforeAll(async () => {
   `);
   raw.close();
 
-  // Phase 3 — boot again; this is the run under test.
+  // resetModules makes the second import re-run migrate() on the wound-back DB.
   vi.resetModules();
   ({ default: db } = await import('./index.js'));
 });

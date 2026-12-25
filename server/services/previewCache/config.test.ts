@@ -75,19 +75,14 @@ describe('resolveCacheConfig', () => {
     if (set.mode !== 'local') throw new Error('unreachable');
     expect(set.maxBytes).toBe(1048576);
 
-    // ⚠ `parseInt` would take '2GB' and hand back 2 — a two-byte cache that evicts
-    // everything it stores and reads as "caching is broken". A number past
-    // MAX_SAFE_INTEGER is refused for the mirror-image reason: the eviction
-    // arithmetic stops being exact, and a silently wrong answer about whether we
-    // are over the ceiling is worse than no answer.
+    // `parseInt` would read '2GB' as 2, a two-byte cache that evicts everything.
+    // Past MAX_SAFE_INTEGER the eviction arithmetic stops being exact.
     for (const bad of ['2GB', '-1', '0', 'lots', '1.5', '1e9', '99999999999999999999']) {
       process.env.LURKER_PREVIEW_CACHE_MAX_BYTES = bad;
       const warnings: string[] = [];
       const cfg = resolveCacheConfig((m) => warnings.push(m));
       if (cfg.mode !== 'local') throw new Error('unreachable');
       expect(`${bad} → ${cfg.maxBytes}`).toBe(`${bad} → ${DEFAULT}`);
-      // ...and never silently, or an operator debugs a cache that looks like it is
-      // ignoring the setting they just wrote.
       expect(`${bad}: ${warnings.length > 0 ? 'warned' : 'silent'}`).toBe(`${bad}: warned`);
     }
   });
@@ -109,14 +104,12 @@ describe('resolveCacheConfig', () => {
       expect(cfg.bucket).toBe('previews');
       expect(cfg.prefix).toBe('previews');
       expect(cfg.publicBaseUrl).toBe('https://cdn.example.com');
-      // R2 wants literally "auto"; the uploader defaults the same way.
+      // R2 wants literally "auto".
       expect(cfg.region).toBe('auto');
     });
 
     it('falls back to OFF, loudly, when any required field is missing', () => {
-      // ⚠ A half-configured bucket does not degrade to slow — it degrades to a
-      // descriptor handing out public URLs that 404 for everyone. Every field is
-      // load-bearing, so a missing one has to stop the mode rather than be defaulted.
+      // A half-configured bucket hands out public URLs that 404, so no field is defaulted.
       for (const key of [
         'LURKER_PREVIEW_CACHE_S3_ENDPOINT',
         'LURKER_PREVIEW_CACHE_S3_BUCKET',
@@ -130,17 +123,12 @@ describe('resolveCacheConfig', () => {
         const cfg = resolveCacheConfig((m) => warnings.push(m));
         expect(`${key} → ${cfg.mode}`).toBe(`${key} → off`);
         expect(`${key}: ${warnings.length > 0 ? 'warned' : 'silent'}`).toBe(`${key}: warned`);
-        // The warning has to NAME the field, or an operator with five env vars set
-        // is told only that something is wrong.
         expect(`${key} named: ${warnings.some((w) => w.includes(key))}`).toBe(`${key} named: true`);
       }
     });
 
     it('refuses a public base URL that is not https', () => {
-      // ⚠⚠ These URLs are handed to browsers as image sources on an https page,
-      // where an http image is blocked as mixed content and simply never renders.
-      // Caught at boot, this is one warning; uncaught, it is every cached preview
-      // silently going blank with nothing in any log.
+      // An http image on an https page is blocked as mixed content and never renders.
       for (const bad of ['http://cdn.example.com', 'ftp://cdn.example.com', 'not a url', '//cdn']) {
         setS3Env();
         process.env.LURKER_PREVIEW_CACHE_S3_PUBLIC_BASE_URL = bad;
@@ -152,10 +140,8 @@ describe('resolveCacheConfig', () => {
     });
 
     it('sanitises the key prefix, per segment', () => {
-      // ⚠⚠ The prefix reaches `new URL()` and an S3 key. Left raw, a '#' in it
-      // truncates the signed URL at the fragment — so EVERY object PUTs to the SAME
-      // key and one person's picture serves under another's URL. `sanitizeSegment`
-      // sat unused in the uploader's module while exactly this shipped once.
+      // The prefix reaches `new URL()` and an S3 key. A raw '#' truncates the signed
+      // URL at the fragment, so every object PUTs to the same key.
       const cases: Array<[string, string]> = [
         ['previews', 'previews'],
         ['a/b', 'a/b'],
@@ -213,9 +199,7 @@ describe('resolveCacheConfig', () => {
       }
     });
 
-    // The service URL is dialled over the fleet's private VPC — plain http is the
-    // genuinely provisioned shape — but the PUBLIC base is handed to browsers on an
-    // https page, where an http image is mixed content that never renders.
+    // The service URL is dialled over a private VPC, where plain http is the provisioned shape.
     it('accepts an http service URL but refuses an http public base', () => {
       setDropperEnv();
       const ok = resolveCacheConfig();
@@ -239,10 +223,8 @@ describe('resolveCacheConfig', () => {
       expect(warnings.length).toBeGreaterThan(0);
     });
 
-    // ⚠ The backend appends /api/previews itself, so a pasted full endpoint (a
-    // natural misread of "the dropper URL") would make every store POST to
-    // /api/previews/api/previews — a working-looking mode where every store
-    // fails. Caught at boot instead.
+    // The backend appends /api/previews itself, so a pasted full endpoint would make
+    // every store POST to /api/previews/api/previews.
     it('refuses a service URL carrying a path, query or fragment', () => {
       for (const bad of [
         'http://10.0.0.2:8025/api/previews',
@@ -257,7 +239,7 @@ describe('resolveCacheConfig', () => {
         expect(`${bad} → ${cfg.mode}`).toBe(`${bad} → off`);
         expect(`${bad}: ${warnings.length > 0 ? 'warned' : 'silent'}`).toBe(`${bad}: warned`);
       }
-      // ...but a bare trailing slash is the pathname '/', which is fine.
+      // A bare trailing slash is the pathname '/'.
       setDropperEnv();
       process.env.LURKER_PREVIEW_CACHE_DROPPER_URL = 'http://10.0.0.2:8025/';
       expect(resolveCacheConfig().mode).toBe('dropper');

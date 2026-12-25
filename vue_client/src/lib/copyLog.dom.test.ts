@@ -60,7 +60,7 @@ describe('rowsInSelection', () => {
       range([text(rows[0]!, '.body'), 0], [text(rows[1]!, '.prefix'), 0]),
     );
     expect(picked.indexes).toEqual([0]);
-    // The whole line, taken at once: a line of the log, not a part of a cell.
+    // A whole line counts as a line of the log, not a part of a cell.
     expect(picked.withinCell).toBe(false);
   });
 

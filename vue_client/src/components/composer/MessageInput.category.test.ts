@@ -3,8 +3,7 @@
 
 // @vitest-environment happy-dom
 
-// /category through the real composer (#1531). The parser has its own tests
-// (lib/commands/category.test.ts); this is what the command sends and says.
+// /category through the real composer (#1531).
 
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
@@ -39,13 +38,12 @@ async function run(command: string) {
   return el;
 }
 
-// What went to the server, the input-history frames every line makes aside.
+// Every submitted line also sends an input-history-add frame.
 const sent = () =>
   vi
     .mocked(socketSend)
     .mock.calls.map(([payload]) => payload as Record<string, unknown>)
     .filter((p) => p.type !== 'input-history-add');
-// What the command said, in the buffer it was typed in.
 const said = (key = '7::#chan') =>
   (useBuffersStore().buffers[key]?.messages ?? []).map(
     (m) => (m as unknown as { text: string }).text,
@@ -103,7 +101,7 @@ describe('/category', () => {
     const el = await run('/cat add WORK');
     expect(sent()).toHaveLength(1);
     expect(said().at(-1)).toBe('/category: there is already a category named "Work".');
-    // Said, so the line is done with.
+    // A refusal that was reported clears the line.
     expect(el.value).toBe('');
   });
 

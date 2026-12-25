@@ -29,7 +29,6 @@ describe('parseAccountRestrictions', () => {
     });
   });
 
-  // Whole set or nothing: a body missing a field is never "the rest is allowed".
   it('refuses a body missing either field', () => {
     for (const partial of [{}, { uploads: false }, { networks: [] }, { networks: null }]) {
       expect([partial, parseAccountRestrictions(partial)]).toStrictEqual([partial, null]);
@@ -59,8 +58,7 @@ describe('parseAccountRestrictions', () => {
     }
   });
 
-  // The cell and the control plane are released separately; a field this
-  // version does not know is not a reason to refuse the ones it does.
+  // The cell and the control plane are released separately.
   it('ignores keys it does not know', () => {
     expect(parseAccountRestrictions({ networks: null, uploads: true, dcc: false })).toStrictEqual({
       networks: null,
@@ -95,8 +93,7 @@ describe('stored form', () => {
     expect(restrictionsFromStored(serializeAccountRestrictions(r))).toStrictEqual(r);
   });
 
-  // Only our own validated writes reach the column, so garbage is corruption,
-  // and a restriction that cannot be read must not read as "no restriction".
+  // Only validated writes reach the column, so garbage is corruption.
   it('fails closed on a value it cannot read', () => {
     expect(restrictionsFromStored('{not json')).toStrictEqual({ networks: [], uploads: false });
     expect(restrictionsFromStored('')).toStrictEqual({ networks: [], uploads: false });

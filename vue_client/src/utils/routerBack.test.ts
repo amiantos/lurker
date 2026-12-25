@@ -26,9 +26,8 @@ describe('backOrPush', () => {
   });
 
   it('navigates instead when this is the first entry', () => {
-    // The case these screens only acquired by getting real URLs: opened cold —
-    // refreshed, bookmarked, shared — history.back() would do nothing, or walk
-    // out of Lurker altogether.
+    // Opened cold (refreshed, bookmarked, shared), history.back() would do
+    // nothing or leave Lurker.
     window.history.replaceState({ back: null }, '', '/buffer/7/members');
     const r = router();
 

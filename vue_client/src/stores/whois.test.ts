@@ -4,8 +4,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { setActivePinia, createPinia } from 'pinia';
 
-// openViewer fires the WHOIS itself; nothing here needs a real socket. It
-// defaults to a delivered send — the not-delivered case is its own test.
 vi.mock('../composables/useSocket.js', () => ({
   socketSend: vi.fn<(payload: Record<string, unknown>) => boolean>(),
 }));
@@ -16,11 +14,8 @@ import { useNetworksStore } from './networks.js';
 
 const send = vi.mocked(socketSend);
 
-// refreshingKey is the in-flight marker for the viewer's own lookup. It used to
-// mean "we already asked for this nick at some point in this viewer session",
-// which read the same for a lookup that answered and one that never will — so a
-// nick whose WHOIS came back not-found kept the slot for the rest of the
-// session and could not be retried (#818).
+// refreshingKey marks the viewer's lookup as in flight; any answer, not-found
+// included, has to clear it or the nick cannot be retried (#818).
 describe('whois store — in-flight tracking', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
@@ -38,8 +33,7 @@ describe('whois store — in-flight tracking', () => {
   });
 
   it('lets a reopen retry a lookup that came back not-found', () => {
-    // The bug: a 401 answers the WHOIS with `error: 'not_found'`, which is an
-    // answer — the slot has to free even though there is no identity in it.
+    // A 401 answers the WHOIS with `error: 'not_found'` and no identity.
     const store = useWhoisStore();
     store.openViewer(NET, 'fartboy');
     store.applyResult(NET, { nick: 'fartboy', error: 'not_found' });
@@ -57,8 +51,7 @@ describe('whois store — in-flight tracking', () => {
   });
 
   it("doesn't free the slot for a different nick's reply", () => {
-    // Results arrive for nicks nobody opened a viewer on — the modal isn't the
-    // only thing that can provoke a WHOIS. One must not clear another's marker.
+    // Results also arrive for nicks no viewer was opened on.
     const store = useWhoisStore();
     store.openViewer(NET, 'fartboy');
     store.applyResult(NET, { nick: 'someoneelse', ident: 'u' });
@@ -69,9 +62,8 @@ describe('whois store — in-flight tracking', () => {
   });
 
   it("doesn't claim the slot for a WHOIS that never went out", () => {
-    // socketSend returns false with no live socket. Claiming the slot anyway
-    // wedges it exactly as a never-cleared one did — no reply is coming to
-    // free it — so a reconnected user could never look the nick up again.
+    // socketSend returns false with no live socket; no reply would ever free
+    // a slot claimed then.
     const store = useWhoisStore();
     send.mockReturnValue(false);
     store.openViewer(NET, 'fartboy');
@@ -95,9 +87,7 @@ describe('whois store — in-flight tracking', () => {
   });
 
   it('matches the reply to the request case-insensitively', () => {
-    // IRC nicks are case-insensitive and servers echo whatever case they hold,
-    // so a reply cased differently from the request is the normal path, not an
-    // edge case. key() folds both, and this pins that it stays that way.
+    // Servers echo the nick in the case they hold, not the case requested.
     const store = useWhoisStore();
     store.openViewer(NET, 'FartBoy');
     store.applyResult(NET, { nick: 'fartboy', error: 'not_found' });
@@ -134,11 +124,8 @@ describe('whois store — in-flight tracking', () => {
   });
 });
 
-// ⚠⚠ A `=bob` buffer is a DCC chat with bob, and the lookup goes out as a RAW
-// line — which bypasses every `=` guard in ircManager by design (it is what
-// /quote uses). So the DCC chat header, which passes its buffer target, put
-// `WHOIS =bob` straight on the wire. Normalized in the store so no entry point
-// can reintroduce it.
+// A `=bob` buffer is a DCC chat with bob. The lookup goes out as a raw line,
+// which bypasses every `=` guard in ircManager, so the store has to strip it.
 describe('whois store — DCC chat targets', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
@@ -161,7 +148,7 @@ describe('whois store — DCC chat targets', () => {
   it('shares the cache and in-flight slot with a plain whois of the same peer', () => {
     const store = useWhoisStore();
     store.openViewer(1, '=bob');
-    store.openViewer(1, 'bob'); // same person, same lookup still out
+    store.openViewer(1, 'bob');
     expect(send).toHaveBeenCalledTimes(1);
   });
 

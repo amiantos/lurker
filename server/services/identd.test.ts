@@ -18,15 +18,11 @@ let server: net.Server;
 let port: number;
 
 beforeAll(async () => {
-  // The address-mismatch tests exercise the NO-USER diagnostic path (warn/error)
-  // and the grace path logs a line on every rescue; mute all three so the run
-  // output stays clean.
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   vi.spyOn(console, 'error').mockImplementation(() => {});
   vi.spyOn(console, 'log').mockImplementation(() => {});
-  // A short grace window keeps the legitimate-miss cases (which now route
-  // through the grace path before answering NO-USER) fast; the dedicated
-  // grace-window describe below pins the timing behavior itself.
+  // A miss with no ports match waits out the grace window before NO-USER, so
+  // keep it short.
   server = createIdentdServer({ graceMs: 150, graceStepMs: 30 });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   port = (server.address() as net.AddressInfo).port;
@@ -37,16 +33,14 @@ afterAll(() => {
   vi.restoreAllMocks();
 });
 
-// The query connects from loopback to the loopback listener, so the identd
-// server sees both the local and remote address of the query as 127.0.0.1 —
-// register with those so the 4-tuple matches. (In production the registered
-// remote address is the IRC server, and the query legitimately arrives FROM it.)
+// The query arrives over loopback, so both addresses of a matching 4-tuple are
+// 127.0.0.1.
 const LOOPBACK = '127.0.0.1';
 
 const delay = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-// Send one ident query line to `p` and collect the reply. halfClose mirrors an
-// RFC 1413 querier that shutdown(SHUT_WR)s right after the query (write + FIN).
+// halfClose mirrors an RFC 1413 querier that shutdown(SHUT_WR)s right after the
+// query.
 function queryOn(p: number, line: string, halfClose = false): Promise<string> {
   return new Promise((resolve, reject) => {
     const c = net.connect(p, '127.0.0.1', () => (halfClose ? c.end(line) : c.write(line)));
@@ -95,9 +89,8 @@ describe('built-in identd', () => {
     expect(res).toContain('ERROR : INVALID-PORT');
   });
 
-  // A syntactically-valid but out-of-range port (the regex allows 5 digits)
-  // must fail fast as INVALID-PORT, not fall into the grace window — otherwise a
-  // scanner could pin grace slots with 99999,99999.
+  // 99999 passes the query regex (5 digits). Falling into the grace window
+  // instead would let a scanner pin grace slots.
   it('rejects an out-of-range port as INVALID-PORT', async () => {
     const res = await query('99999, 6667\r\n');
     expect(res).toContain('ERROR : INVALID-PORT');
@@ -115,14 +108,13 @@ describe('built-in identd', () => {
     expect(res).toContain('USERID : UNIX : u1');
   });
 
-  // GHSA-g49q-jw42-6x85: matching ports alone leaks idents to anyone who can
-  // reach :113. A query whose ports match but whose remote address is not the
-  // server the connection goes to must get NO-USER, never the user's ident.
+  // GHSA-g49q-jw42-6x85: matching on ports alone leaks idents to anyone who can
+  // reach :113.
   it('refuses to answer when ports match but the remote address does not (no enumeration)', async () => {
     registerIdent({
       localAddress: LOOPBACK,
       localPort: 40005,
-      remoteAddress: '198.51.100.7', // a different server than the loopback querier
+      remoteAddress: '198.51.100.7',
       remotePort: 6667,
       ident: 'secret',
     });
@@ -139,7 +131,7 @@ describe('built-in identd', () => {
       remotePort: 6697,
       ident: 'u6',
     });
-    const res = await query('40006, 9999\r\n'); // right local port, wrong foreign port
+    const res = await query('40006, 9999\r\n');
     expect(res).toContain('ERROR : NO-USER');
   });
 
@@ -151,42 +143,36 @@ describe('built-in identd', () => {
       remotePort: 6667,
       ident: 'mapped',
     });
-    const res = await query('40007, 6667\r\n'); // querier reports bare 127.0.0.1
+    const res = await query('40007, 6667\r\n');
     expect(res).toContain('USERID : UNIX : mapped');
   });
 
-  // Two simultaneous connections legally sharing a local source port (to
-  // different servers) must each resolve to their own ident, and closing one
-  // must not delete the other — the failure mode of port-only keying.
+  // Two connections to different servers may share a local source port; keying
+  // on the port alone would cross their idents.
   it('keeps colliding local ports distinct and unregisters them independently', async () => {
     const idA = registerIdent({
       localAddress: LOOPBACK,
       localPort: 40008,
       remoteAddress: LOOPBACK,
-      remotePort: 6667, // "server A"
+      remotePort: 6667,
       ident: 'alice',
     });
     registerIdent({
       localAddress: LOOPBACK,
-      localPort: 40008, // same local port…
+      localPort: 40008,
       remoteAddress: LOOPBACK,
-      remotePort: 7000, // …different server B
+      remotePort: 7000,
       ident: 'bob',
     });
 
     expect(await query('40008, 6667\r\n')).toContain('USERID : UNIX : alice');
     expect(await query('40008, 7000\r\n')).toContain('USERID : UNIX : bob');
 
-    // Closing A must leave B answerable.
     unregisterIdent(idA);
     expect(await query('40008, 6667\r\n')).toContain('ERROR : NO-USER');
     expect(await query('40008, 7000\r\n')).toContain('USERID : UNIX : bob');
   });
 
-  // The canonical multi-user case identd exists for: two users on the SAME
-  // network from one cell. The OS forces their local source ports to differ (the
-  // 4-tuple to an identical destination must be unique), so identd tells them
-  // apart by port. No cross-talk.
   it('disambiguates two users on the same network by their distinct local ports', async () => {
     registerIdent({
       localAddress: LOOPBACK,
@@ -199,7 +185,7 @@ describe('built-in identd', () => {
       localAddress: LOOPBACK,
       localPort: 41002,
       remoteAddress: LOOPBACK,
-      remotePort: 6667, // same server as lu1
+      remotePort: 6667,
       ident: 'lu2',
     });
 
@@ -208,18 +194,14 @@ describe('built-in identd', () => {
   });
 });
 
-// The residual ~7% failure after the pre-TLS-registration fix: the IRC server's
-// :113 callback can beat our own registerIdent through a busy event loop, so the
-// query arrives before any matching 4-tuple exists. Answering NO-USER on that
-// first miss is the bug; the grace window holds the socket and re-checks so a
-// registration that lands a few ms late still yields USERID. (issue #374)
+// The IRC server's :113 callback can beat registerIdent through a busy event
+// loop, so the query arrives before its 4-tuple exists (#374).
 describe('identd grace window (registration race)', () => {
   let graceServer: net.Server;
   let gracePort: number;
 
   beforeAll(async () => {
     resetIdentdMetrics();
-    // Short window so the race cases stay fast and deterministic.
     graceServer = createIdentdServer({ graceMs: 600, graceStepMs: 40, graceMaxPending: 4 });
     await new Promise<void>((resolve) => graceServer.listen(0, '127.0.0.1', resolve));
     gracePort = (graceServer.address() as net.AddressInfo).port;
@@ -229,11 +211,9 @@ describe('identd grace window (registration race)', () => {
 
   const graceQuery = (line: string): Promise<string> => queryOn(gracePort, line);
 
-  // The core fix: a query that arrives before the outbound connection registers
-  // its 4-tuple must wait out the window, not get an instant NO-USER.
   it('rescues a query when registration lands during the grace window', async () => {
-    const pending = graceQuery('42100, 6667\r\n'); // nothing registered yet
-    await delay(120); // a few rechecks in, still well inside the 600ms window
+    const pending = graceQuery('42100, 6667\r\n');
+    await delay(120); // a few rechecks in, well inside the 600ms window
     registerIdent({
       localAddress: LOOPBACK,
       localPort: 42100,
@@ -245,13 +225,10 @@ describe('identd grace window (registration race)', () => {
     expect(getIdentdMetrics().rescued).toBeGreaterThanOrEqual(1);
   });
 
-  // A querier that half-closes its write side after the query (shutdown(SHUT_WR))
-  // must STILL receive a grace-rescued USERID. With the server socket's
-  // allowHalfOpen=false (the net default), the peer's FIN auto-ends our writable
-  // side before the delayed reply is written, silently dropping it — which would
-  // defeat the grace window for exactly the race it targets.
+  // With allowHalfOpen=false (the net default) the peer's FIN ends the server's
+  // writable side before the delayed reply is written, silently dropping it.
   it('delivers a grace-rescued USERID even when the querier half-closes after the query', async () => {
-    const pending = queryOn(gracePort, '42103, 6667\r\n', true); // write + FIN
+    const pending = queryOn(gracePort, '42103, 6667\r\n', true);
     await delay(120);
     registerIdent({
       localAddress: LOOPBACK,
@@ -269,19 +246,16 @@ describe('identd grace window (registration race)', () => {
     expect(getIdentdMetrics().silentMiss).toBe(before + 1);
   });
 
-  // A query whose connection is RESET mid-grace (peer crashes / network breaks
-  // before a verdict) must be metered as `abandoned`, not vanish — and not be
-  // mistaken for `noData` (which means no query line was ever sent). NB a
-  // graceful half-close (FIN) is NOT an abandonment: with allowHalfOpen the
-  // server rides out the window and answers (see the half-close test above), so
-  // this forces a true RST via resetAndDestroy.
+  // `noData` means no query line was ever sent. A graceful FIN is not an
+  // abandonment (the server rides out the window and answers), so this forces
+  // an RST.
   it('meters a query whose socket is reset mid-grace as `abandoned`, not noData', async () => {
     const before = getIdentdMetrics();
     const c = net.connect(gracePort, '127.0.0.1', () => c.write('42198, 6667\r\n'));
     c.on('error', () => {});
-    await delay(80); // query parsed, inside the 600ms window, nothing registered
-    c.resetAndDestroy(); // RST, not a graceful FIN
-    // Poll (not a fixed sleep) for the server-side close to be processed.
+    await delay(80); // query parsed, inside the 600ms window
+    c.resetAndDestroy();
+    // Polls rather than sleeps for the server-side close.
     for (let i = 0; i < 50 && getIdentdMetrics().abandoned === before.abandoned; i++) {
       await delay(10);
     }
@@ -290,9 +264,8 @@ describe('identd grace window (registration race)', () => {
     expect(after.noData).toBe(before.noData);
   });
 
-  // A first-lookup hit must answer without entering the grace recheck loop.
-  // Asserted via the metrics (served up, rescued unchanged) rather than a
-  // wall-clock threshold, which flakes on a loaded CI runner.
+  // Asserted via the metrics; a wall-clock threshold flakes on a loaded CI
+  // runner.
   it('answers an exact match on the first lookup (no grace recheck)', async () => {
     registerIdent({
       localAddress: LOOPBACK,
@@ -308,14 +281,12 @@ describe('identd grace window (registration race)', () => {
     expect(after.rescued).toBe(before.rescued);
   });
 
-  // Enumeration protection must not be softened by the grace window: a ports
-  // match with the wrong source address is refused on the first lookup, not held
-  // open. Asserted by addrMiss up + rescued unchanged (never entered the loop).
+  // rescued unchanged shows the mismatch never entered the grace loop.
   it('refuses an address mismatch on the first lookup (no grace for enumeration)', async () => {
     registerIdent({
       localAddress: LOOPBACK,
       localPort: 42102,
-      remoteAddress: '198.51.100.9', // a different server than the loopback querier
+      remoteAddress: '198.51.100.9',
       remotePort: 6667,
       ident: 'secret',
     });
@@ -329,10 +300,8 @@ describe('identd grace window (registration race)', () => {
   });
 });
 
-// Drives the one-time "idents failing wholesale" diagnostic: a callback whose
-// source is a private/gateway address means the container isn't seeing real
-// source IPs. Getting a range boundary wrong here would either miss the Docker
-// case or cry wolf on real public servers, so pin the classification.
+// A :113 callback from a private or gateway address means the container is not
+// seeing real source IPs; this drives that diagnostic.
 describe('isPrivateAddress', () => {
   it('flags loopback, RFC 1918, and link-local IPv4', () => {
     expect(isPrivateAddress('127.0.0.1')).toBe(true);
@@ -345,8 +314,8 @@ describe('isPrivateAddress', () => {
     expect(isPrivateAddress('172.16.0.1')).toBe(true);
     expect(isPrivateAddress('172.17.0.1')).toBe(true); // Docker's default gateway
     expect(isPrivateAddress('172.31.255.255')).toBe(true);
-    expect(isPrivateAddress('172.15.0.1')).toBe(false); // just below /12
-    expect(isPrivateAddress('172.32.0.1')).toBe(false); // just above /12
+    expect(isPrivateAddress('172.15.0.1')).toBe(false);
+    expect(isPrivateAddress('172.32.0.1')).toBe(false);
   });
 
   it('treats real public IPv4 as public', () => {
@@ -391,8 +360,6 @@ describe('identdBindHost', () => {
   });
 });
 
-// The PROXY describe's own listener: the header is opt-in, so the shared server
-// above (flag off) can't take one.
 let proxyServer: net.Server;
 let proxyPort: number;
 
@@ -545,9 +512,8 @@ describe('identd PROXY v1', () => {
     expect(getIdentdMetrics().invalid).toBe(before + 1);
   });
 
-  // The enumeration defense: a listener that was not told to expect the header
-  // must not take one, or any forwarder passing bytes through from loopback
-  // would let a remote scanner state the addresses half of the 4-tuple.
+  // Otherwise any forwarder passing bytes through from loopback would let a
+  // remote scanner state the addresses half of the 4-tuple.
   it('does not take a header when the flag is off', async () => {
     register();
     const before = getIdentdMetrics();
@@ -568,9 +534,8 @@ describe('identd PROXY v1', () => {
         ident: 'direct',
       }),
     );
-    // The same plain query the flag-off listener answers...
+    // The flag-off listener answers the same plain query.
     expect(await exchange([request], port)).toContain('USERID : UNIX : direct');
-    // ...is dropped unanswered here.
     const before = getIdentdMetrics();
     expect(await exchange([request])).toBe('');
     expect(getIdentdMetrics().invalid).toBe(before.invalid + 1);
@@ -598,14 +563,14 @@ describe('identd PROXY v1', () => {
     async (remoteAddress) => {
       register();
       const untrusted = createIdentdServer({ proxyProtocol: true });
-      // Override only the peer address; exercise the real socket parser and cleanup.
+      // Overrides only the peer address, so the real socket parser and cleanup run.
       untrusted.prependListener('connection', (socket) =>
         Object.defineProperty(socket, 'remoteAddress', { value: remoteAddress }),
       );
       await new Promise<void>((resolve) => untrusted.listen(0, LOOPBACK, resolve));
       try {
         const before = getIdentdMetrics().invalid;
-        // Not a proxy, so its header is just a malformed query line.
+        // From an untrusted peer the header is read as a malformed query line.
         const reply = await exchange(
           [header + request],
           (untrusted.address() as net.AddressInfo).port,

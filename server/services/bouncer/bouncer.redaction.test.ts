@@ -1,11 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Message redaction through the bouncer (#1013): the cap is offered while the
-// network has it, a REDACT from the network reaches the clients that asked for
-// it, a client's own REDACT goes up and its echo comes back applied, and a
-// deleted line is left out of playback. A real IrcConnection to the fake ircd,
-// as bouncer.replies.test.ts does, so every line takes the road it would.
+// Message redaction through the bouncer (#1013), over a real IrcConnection to
+// the fake ircd.
 
 import { describe, it, expect, beforeAll, afterAll, afterEach, beforeEach } from 'vitest';
 import { setupTestDb } from '../../test-utils/testApp.js';
@@ -113,7 +110,6 @@ async function seedLive(on: FakeIrcd = ircd): Promise<Live> {
 
 const NUL = String.fromCharCode(0);
 
-// Attach a client, requesting `caps` beside sasl before CAP END.
 async function attach(live: Live, caps: string[] = [], name = 'client'): Promise<Client> {
   const c = await harness.connect();
   cleanups.push(() => c.close());
@@ -194,7 +190,6 @@ describe('a REDACT from the network', () => {
     );
     await sentinel(live, [withCap, plain]);
     expect(plain.lines.some((l) => commandOf(l) === 'REDACT')).toBe(false);
-    // The web app saw it too.
     expect(redactedEvents(live)).toHaveLength(1);
     expect(redactedEvents(live)[0]).toMatchObject({ target: '#rd1', by: 'bob' });
   });
@@ -246,8 +241,8 @@ describe('a client’s REDACT', () => {
 
   it('on a network without the cap is answered with a notice, and nothing goes up', async () => {
     const live = await seedLive(plainIrcd);
-    // The client asks anyway (a 302 client sees the pass-through caps before
-    // binding; the bind takes this one back), and the REDACT itself is refused.
+    // A 302 client sees draft/message-redaction among the pass-through caps before
+    // binding; the bind withdraws it.
     const c = await attach(live, ['message-tags']);
     await joinedChannel(live, c, '#rd6');
     c.send('REDACT #rd6 whatever');

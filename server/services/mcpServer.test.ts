@@ -139,14 +139,12 @@ describe('MCP server', () => {
       'set_topic',
       'whois',
     ]);
-    // Each entry carries an inputSchema usable by an MCP client.
     for (const tool of res.body.result.tools as Array<{ inputSchema: { type: string } }>) {
       expect(tool.inputSchema.type).toBe('object');
     }
   });
 
-  // #891: an MCP client that signed in through OAuth holds an access token with
-  // the access of a password sign-in, which here means the read-write surface.
+  // An OAuth access token carries the access of a password sign-in (#891).
   it('tools/list with an OAuth access token matches a read-write API token', async () => {
     const oauth = await import('../db/oauth.js');
     const oauthApp = oauth.createApp({
@@ -166,10 +164,8 @@ describe('MCP server', () => {
     expect(revoked.status).toBe(401);
   });
 
-  // A paused account can read but not change anything. REST enforces that in
-  // requireAuth; /mcp doesn't go through requireAuth, so the MCP server applies it
-  // to API tokens and OAuth tokens alike. set_nick_note is a database write, so
-  // it would succeed without IRC and shows the gate rather than a dead connection.
+  // /mcp skips requireAuth, so the MCP server applies the pause gate itself.
+  // set_nick_note is a database write: without IRC, only the gate can fail it.
   it('a paused account gets the read surface, whichever credential it uses', async () => {
     const { createUser, setUserPaused } = await import('../db/users.js');
     const { createNetwork } = await import('../db/networks.js');

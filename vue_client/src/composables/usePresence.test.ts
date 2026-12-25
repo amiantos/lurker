@@ -3,8 +3,7 @@
 
 // @vitest-environment happy-dom
 
-// The presence frame follows attention (useAttention), not bare visibility:
-// a visible tab nobody has touched stops claiming to be in front of anyone.
+// The presence frame follows attention (useAttention), not bare visibility.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 

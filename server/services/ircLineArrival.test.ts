@@ -1,13 +1,11 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// A server line without server-time gets one time, taken when it arrived, for
-// everything it produces: the row it stores and the bouncer's copy of the line
-// (IrcConnection.lineArrivedAt). With two clocks a moment apart, a MARKREAD
-// naming the relayed line's time missed the stored row. Against a real
-// IrcConnection and the fake ircd.
+// A line without server-time gets one arrival time for the stored row and the
+// bouncer's relayed copy. With two clocks a moment apart, a MARKREAD naming the
+// relayed line's time misses the stored row.
 
-// MUST be first: redirects DATABASE_PATH before anything opens the db.
+// Must be first: redirects DATABASE_PATH before anything opens the db.
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createUser } from '../db/users.js';
@@ -36,9 +34,8 @@ const UNTIMED = ':bob!~bob@peer.fake PRIVMSG arrival :untimed';
 
 const isUntimedMessage = (e: Ev) => e.type === 'message' && e.text === 'untimed';
 
-// Stands in for the work between a line's raw listeners and its handlers (every
-// attached bouncer client's relay runs there): long enough that a second clock
-// would read a later millisecond.
+// Stands in for the bouncer relays that run between a line's raw listeners and
+// its handlers: long enough that a second clock would read a later millisecond.
 function burn(ms: number): void {
   const end = Date.now() + ms;
   while (Date.now() < end) {

@@ -1,13 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// A client that didn't ask for echo-message must not get its own message back:
-// it drew that line itself when the user pressed enter. The bouncer recognises
-// the echo by what was sent, so a channel that STRIPS FORMATTING (UnrealIRCd
-// +S, InspIRCd stripcolor) used to defeat it — the echo came back without the
-// codes, the match missed, and the client drew the line a second time (#612).
-// Against a real IrcConnection on the fake ircd, with the real bouncer in
-// front. See bouncerHarness.ts.
+// The bouncer recognises a client's echo by what was sent. A channel that
+// strips formatting (UnrealIRCd +S, InspIRCd stripcolor) returns the echo
+// without the codes (#612).
 
 import net from 'node:net';
 import { describe, it, expect, vi, beforeAll, afterAll, afterEach, beforeEach } from 'vitest';
@@ -24,8 +20,6 @@ let users: typeof import('../../db/users.js');
 let networks: typeof import('../../db/networks.js');
 let hashPassword: typeof import('../auth/password.js').hashPassword;
 let harness: import('../../test-utils/bouncerHarness.js').Harness;
-// The network strips formatting from everything it relays, the sender's own
-// echo included.
 let ircd: FakeIrcd;
 
 type Client = Awaited<ReturnType<import('../../test-utils/bouncerHarness.js').Harness['connect']>>;
@@ -100,7 +94,6 @@ async function seedLive(port = ircd.port): Promise<Live> {
 const NUL = String.fromCharCode(0);
 const BASE_CAPS = 'sasl batch server-time message-tags';
 
-// Attach with `caps` and join `channel`.
 async function attachIn(live: Live, channel: string, caps = BASE_CAPS): Promise<Client> {
   const c = await harness.connect();
   cleanups.push(() => c.close());
@@ -124,10 +117,9 @@ async function attachIn(live: Live, channel: string, caps = BASE_CAPS): Promise<
 
 let sentinels = 0;
 
-// Wait until the network's copy of `text` has come back and been published,
-// which is what the bouncer decides to relay or suppress. ⚠ Waiting on a
-// sentinel from elsewhere instead would race: it takes a shorter path than the
-// client's own message, so it can arrive first and the absence proves nothing.
+// Waits for the network's copy of `text` to be published, which is what the
+// bouncer relays or suppresses. A sentinel from elsewhere takes a shorter path
+// and can arrive first, so an absence after it proves nothing.
 async function published(live: Live, text: string): Promise<void> {
   await until(
     () => live.events.some((e) => e.type === 'message' && e.text === text && e.id != null),
@@ -136,8 +128,8 @@ async function published(live: Live, text: string): Promise<void> {
   );
 }
 
-// Everything the client received after `mark`, once a line sent from elsewhere
-// afterwards has arrived too.
+// Everything the client received after `mark`, once a later line from
+// elsewhere has arrived.
 async function linesAfter(c: Client, mark: number, channel: string): Promise<string[]> {
   const sentinel = `sentinel-${++sentinels}`;
   ircd.say('bob', channel, sentinel);
@@ -158,13 +150,12 @@ const BOLD = String.fromCharCode(2);
 const COLOR = String.fromCharCode(3);
 
 describe('a client that did not ask for echo-message', () => {
-  // #1149: the line waits its turn in the outbound queue, so its echo can come
-  // back long after it was relayed. The 30 s the bouncer remembers it for run
-  // from when it went out, or a late echo would read as someone else's.
+  // #1149: a line waits in the outbound queue, so the 30 s the bouncer
+  // remembers it for run from when it went out.
   it('never gets its own message back, however long it waited to go out', async () => {
     const live = await seedLive();
     const c = await attachIn(live, '#room');
-    // Hold the line as a backlog would: the manager's send is captured, not run.
+    // Holds the line as a backlog would: the manager's send is captured, not run.
     const send = vi.spyOn(ircManager, 'send').mockReturnValue(true);
     const mark = c.lines.length;
     c.send('PRIVMSG #room :late words');
@@ -172,7 +163,7 @@ describe('a client that did not ask for echo-message', () => {
     const hooks = send.mock.calls[0][4]?.lineHooks;
     send.mockRestore();
     expect(hooks?.sent).toBeDefined();
-    // 31 s pass with it still waiting; then it goes, and its echo comes back.
+    // 31 s pass while it waits; then it goes, and its echo comes back.
     const realNow = Date.now;
     const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 31_000);
     try {
@@ -195,9 +186,9 @@ describe('a client that did not ask for echo-message', () => {
     }
   });
 
-  // #1330: a line Lurker took back from the queue (a kick, a /flushq) is
-  // answered as the server would have answered it; one that went with its
-  // socket is not, as with ZNC and soju. Only the client that sent it is told.
+  // #1330: a line taken back from the queue (a kick, a /flushq) is answered
+  // as the server would have; one lost with its socket is not, as with ZNC and
+  // soju. Only the sending client is told.
   it('is told when its waiting message is taken back, and not when the socket goes', async () => {
     const live = await seedLive();
     const c = await attachIn(live, '#room');
@@ -251,7 +242,6 @@ describe('a client that did not ask for echo-message', () => {
 
     const mark = c.lines.length;
     c.send(`PRIVMSG #room :${BOLD}bold${BOLD} and ${COLOR}04red${COLOR} words`);
-    // What the network relayed, and what it published: the codes are gone.
     await published(live, 'bold and red words');
     const after = await linesAfter(c, mark, '#room');
     expect(after.filter((l) => l.includes('bold') || l.includes('red'))).toEqual([]);
@@ -274,8 +264,8 @@ describe('a client that did not ask for echo-message', () => {
     expect(after.filter((l) => l.includes('waves') || l.includes('noted'))).toEqual([]);
   });
 
-  // #1408: the row of a line to `@#room` is the channel's, and the clients are
-  // still given, and the sender's echo still known by, the target it went to.
+  // #1408: the row of a line to `@#room` is the channel's; clients get, and
+  // the sender's echo is known by, the target it went to.
   it('never gets its own line to the ops back, and another client gets it as sent', async () => {
     // No echo-message upstream: the row is the one published as the line goes.
     const ranked = await FakeIrcd.start({ isupport: ['STATUSMSG=@+'], caps: [] });
@@ -297,8 +287,6 @@ describe('a client that did not ask for echo-message', () => {
     expect(c.lines.slice(mark).filter((l) => l.includes('ops only'))).toEqual([]);
   });
 
-  // The suppression is for this session's own line, not for the text: someone
-  // else saying the same thing still has to arrive.
   it('still gets a peer saying exactly what it just said', async () => {
     const live = await seedLive();
     const c = await attachIn(live, '#room');
@@ -312,11 +300,9 @@ describe('a client that did not ask for echo-message', () => {
     expect(after.find((l) => l.includes('snap'))).toContain(':bob!');
   });
 
-  // The consequence of a key that goes unconsumed: the next message with the
-  // same words — from anywhere — is what consumes it, and this client doesn't
-  // see that one. With the key byte-exact, the formatted send left its key
-  // behind and the web app's plain copy is what it swallowed, so the client
-  // showed its own line and missed the one it should have had.
+  // An unconsumed key swallows the next message with the same words from
+  // anywhere. A byte-exact key would be left behind by the formatted send and
+  // swallow the web app's plain copy.
   it('still gets the same words from the web app after saying them with formatting', async () => {
     const live = await seedLive();
     const c = await attachIn(live, '#room');
@@ -342,9 +328,8 @@ describe('a client that did not ask for echo-message', () => {
 });
 
 describe('a client that asked for echo-message', () => {
-  // Not a #612 guard — a missed key delivers this client's line too, since it
-  // asked for it. This is the double-delivery guard: the synthesised echo and
-  // the network's reflected copy must not both arrive.
+  // Double-delivery guard: the synthesised echo and the network's reflected
+  // copy must not both arrive.
   it('gets its own formatted message back exactly once', async () => {
     const live = await seedLive();
     const c = await attachIn(live, '#room', `${BASE_CAPS} echo-message`);
@@ -359,12 +344,9 @@ describe('a client that asked for echo-message', () => {
   });
 });
 
-// ⚠⚠ A `=nick` DCC chat buffer is not an IRC target, and the self-echo path was
-// the last door through which one could still reach an attached client. If it
-// does, the client opens a query window literally named `=bob`, and a reply
-// typed there comes back through handleClientMessage and goes on the wire as
-// `PRIVMSG =bob`. Playback, CHATHISTORY TARGETS and read markers already
-// exclude these buffers; this is the same invariant.
+// A `=nick` DCC chat buffer is not an IRC target. Echoed, the client opens a
+// query named `=bob`, and a reply typed there goes on the wire as
+// `PRIVMSG =bob`.
 describe('a DCC chat buffer is never echoed to an attached client', () => {
   it('relays a self-message for a DM but not for a =nick buffer', async () => {
     const live = await seedLive();
@@ -372,9 +354,8 @@ describe('a DCC chat buffer is never echoed to an attached client', () => {
     const conn = ircManager.getConnection(live.userId, live.networkId)!;
 
     const mark = c.lines.length;
-    // The DCC line goes first: if it were relayed at all, it would arrive
-    // before the DM that follows it, so the DM's arrival proves the window was
-    // open rather than merely that we didn't wait long enough.
+    // The DCC line goes first: if relayed it would arrive before the DM, so
+    // the DM's arrival bounds the wait.
     conn.publish({
       type: 'message',
       target: '=bob',
@@ -398,9 +379,9 @@ describe('a DCC chat buffer is never echoed to an attached client', () => {
   });
 });
 
-// chat.notice_buffer (#1174) can keep our own notice to a nick in the server
-// buffer, which is no IRC target. The clients are still given the NOTICE that
-// went, not the row.
+// chat.notice_buffer (#1174) can keep a self notice to a nick in the server
+// buffer, which is no IRC target. Clients still get the NOTICE that went, not
+// the row.
 describe('a notice kept in the server buffer still reaches attached clients', () => {
   it('relays it as the NOTICE that was sent', async () => {
     const settings = (await import('../settingsService.js')).default;

@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// A line sent to a rank of a channel alone (`NOTICE @#chan`, STATUSMSG) is the
-// channel's line, and says which rank it was for (#1408).
+// A line sent to one rank of a channel (`NOTICE @#chan`, STATUSMSG) is the
+// channel's line, marked with the rank (#1408).
 
-// MUST be first: redirects DATABASE_PATH before anything opens the db.
+// Must be first: redirects DATABASE_PATH before anything opens the db.
 import '../../test-utils/isolateDb.js';
 import { describe, it, expect, afterEach } from 'vitest';
 import { createUser } from '../../db/users.js';
@@ -67,12 +67,12 @@ describe('STATUSMSG lines', () => {
       ['message', '#room', '+', 'voiced and up'],
       ['message', '#room', undefined, 'everyone'],
     ]);
-    // And after a reload: the rank is stored with the row.
+    // The rank is stored with the row, so it survives a reload.
     expect(t.stored('#room').map((r) => r.statusmsg)).toEqual(['@', '+', undefined]);
   });
 
   it("files our own line to the ops under the channel, not under '@#room'", async () => {
-    // No echo-message: the row is the one we publish as the line goes.
+    // No echo-message: the row is the one published as the line is sent.
     const t = await connect(['STATUSMSG=@+'], []);
     conn!.publish({ type: 'notice', target: '@#room', nick: t.nick, text: 'psst', self: true });
     expect(t.chat().map((e) => [e.target, e.statusmsg, e.self])).toEqual([['#room', '@', true]]);

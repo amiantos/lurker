@@ -5,7 +5,6 @@ import { describe, it, expect } from 'vitest';
 import type { DisplayRow } from './collapseDisplay.js';
 import { collapseDisplay, headedType } from './collapseDisplay.js';
 
-// Build a chat row with the same shape MessageList's renderRows emits.
 function msg({
   id,
   nick,
@@ -36,8 +35,7 @@ function divider({
   return { divider: kind, key };
 }
 
-// Identity time formatter — turns ISO into the minute portion so we can
-// exercise the "same displayed time" branch deterministically.
+// ISO to HH:MM, so rows within one minute share a displayed time.
 const minuteFormat = (iso: string | undefined): string => (iso ? iso.slice(11, 16) : '');
 
 // The compact layout's run types (#1180): the rule MessageList passes.
@@ -117,8 +115,7 @@ describe('collapseDisplay — author collapsing', () => {
   });
 
   it('does not collapse self vs. non-self messages from the same nick', () => {
-    // Highly unusual — exists for completeness because the visual identity
-    // (self color vs. hashed nick color) differs.
+    // Self color and hashed nick color differ.
     const rows = [
       msg({ id: 1, nick: 'alice', time: '2026-05-16T10:00:00Z', self: false }),
       msg({ id: 2, nick: 'alice', time: '2026-05-16T10:00:10Z', self: true }),
@@ -143,10 +140,7 @@ describe('collapseDisplay — author collapsing', () => {
   });
 
   it('breaks the run when time goes BACKWARD (bouncer replay of an old line)', () => {
-    // Rows carry server-time: a chained-bouncer replay can append a row whose
-    // time is older than the previous row's. A negative delta must not read
-    // as "within the window" and collapse the replayed line under the fresh
-    // message.
+    // Rows carry server-time. A negative delta must not read as within the window.
     const rows = [
       msg({ id: 1, nick: 'alice', time: '2026-05-16T10:00:00Z' }),
       msg({ id: 2, nick: 'alice', time: '2026-05-16T08:00:00Z' }),
@@ -172,8 +166,7 @@ describe('collapseDisplay — author collapsing', () => {
     expect(rows.every((r) => !r.continuationAuthor)).toBe(true);
   });
 
-  // The compact layout (#1180): a bot's run of notices groups under one head,
-  // as its messages would. Actions still name their own actor and stay anchors.
+  // The compact layout (#1180). Actions name their own actor and stay anchors.
   it('collapses consecutive notices from one nick when collapseTypes admits them', () => {
     const rows = [
       msg({ id: 1, nick: 'bot', time: '2026-05-16T10:00:00Z', type: 'notice' }),
@@ -190,8 +183,8 @@ describe('collapseDisplay — author collapsing', () => {
     expect(rows.map((r) => !!r.continuationAuthor)).toEqual([false, true, true, false, false]);
   });
 
-  // The server buffer's own text has no nick: a run of numerics folds under
-  // one head, and `authorOf` tells two networks' system lines apart.
+  // The server buffer's own text has no nick; `authorOf` tells two networks'
+  // system lines apart.
   it('folds nick-less rows by the caption authorOf gives them', () => {
     const rows = [
       msg({ id: 1, nick: '', time: '2026-05-16T10:00:00Z', type: 'motd' }),
@@ -209,9 +202,8 @@ describe('collapseDisplay — author collapsing', () => {
     expect(rows.map((r) => !!r.continuationAuthor)).toEqual([false, true, false, true, false]);
   });
 
-  // NOTICE is the sender saying "this is not a reply to talk back to": one
-  // head over a notice and a message would erase that, so the type is part of
-  // the run's identity (the apps' MessageGrouping rule).
+  // A notice says "not a reply to talk back to", so the type is part of the
+  // run's identity (the apps' MessageGrouping rule).
   it('never joins a notice to a message run, or the reverse', () => {
     const rows = [
       msg({ id: 1, nick: 'bot', time: '2026-05-16T10:00:00Z' }),
@@ -340,9 +332,8 @@ describe('collapseDisplay — timestamp collapsing', () => {
   });
 
   it('does not flag when the format string is empty (time column hidden)', () => {
-    // look.buffer.time_format='' → formatTime returns '', which would otherwise
-    // make every adjacent row "match"; the empty-string guard prevents the
-    // collapse flag from firing in that case.
+    // look.buffer.time_format='' makes formatTime return '', which would
+    // otherwise match every adjacent row.
     const rows = [
       msg({ id: 1, nick: 'alice', time: '2026-05-16T10:00:00Z' }),
       msg({ id: 2, nick: 'bob', time: '2026-05-16T10:00:10Z' }),
@@ -356,10 +347,8 @@ describe('collapseDisplay — timestamp collapsing', () => {
 });
 
 describe('collapseDisplay — continuation rows participate in time chain', () => {
-  // continuationAuthor rows still render their own time span in the template
-  // (compact mode's head omission only hides the nick — the body row keeps a
-  // right-aligned time). So the time chain must track them like any other
-  // visible row, otherwise repeated timestamps fail to collapse.
+  // A continuationAuthor row hides only the nick and still renders its time,
+  // so the time chain must track it.
   it('flags continuationAuthor rows as continuationTime when times match', () => {
     const rows = [
       msg({ id: 1, nick: 'alice', time: '2026-05-16T10:00:00Z' }),

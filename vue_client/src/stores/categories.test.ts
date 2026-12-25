@@ -49,8 +49,7 @@ describe('categories store', () => {
     expect(store.categoryOf('1', 'alice')?.id).toBe(1);
     expect(store.categoryOf(2, '#ops')).toBeUndefined();
     expect(store.categoryOf(null, '#ops')).toBeUndefined();
-    // The keys the network groups leave out are of buffers this client has,
-    // under their own names: none yet.
+    // memberKeys holds only the buffers this client has, under their local spelling.
     expect([...store.memberKeys]).toEqual([]);
     useBuffersStore().ensure(1, '#ops');
     expect([...store.memberKeys]).toEqual(['1::#ops']);
@@ -88,7 +87,6 @@ describe('categories store', () => {
     const store = useCategoriesStore();
     store.apply([], { favorites: { collapsed: true } });
     expect(store.sectionCollapsed).toEqual({ friends: false, favorites: true });
-    // A frame without them says nothing.
     store.apply([]);
     store.apply([], {});
     expect(store.sectionCollapsed.favorites).toBe(true);

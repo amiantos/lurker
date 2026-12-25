@@ -27,25 +27,21 @@ describe('shouldBounceToLogin', () => {
   });
 
   it('does not bounce off a public page — App.vue settings/config fetches 401 by design when logged out', () => {
-    // The invite-link regression: a logged-out visitor on /invite/<token> would
-    // otherwise be ejected to /login?next=/ by the background /api/settings 401.
+    // Regression: the background settings 401 ejected a logged-out /invite/<token> visitor.
     expect(shouldBounceToLogin('/api/settings/bootstrap', 401, false, '/invite/abc123')).toBe(
       false,
     );
     expect(shouldBounceToLogin('/api/settings/bootstrap', 401, false, '/login')).toBe(false);
-    // Same shape for a recovery link (#855): its whole audience is a logged-out
-    // visitor, so an ejection here strands the one person the link exists for.
+    // A recovery link's whole audience is logged out (#855).
     expect(shouldBounceToLogin('/api/settings/bootstrap', 401, false, '/recover/abc123')).toBe(
       false,
     );
   });
 });
 
-// The pure predicate above can't express the bug that actually shipped: the
-// one-shot guard was armed correctly and then silently DISARMED by the next
-// successful response, so `alreadyTried` was false again on every reload and the
-// tab ping-ponged between `/` and `/login?next=/` until the auth rate limiter
-// answered 429. That lifecycle only shows up through `api()` itself.
+// The shipped bug: the next successful response disarmed the one-shot guard, so
+// the tab ping-ponged between `/` and `/login?next=/` until the auth rate limiter
+// answered 429. Only `api()` itself shows that lifecycle, not the pure predicate.
 function respond(status: number) {
   return Promise.resolve({
     ok: status >= 200 && status < 300,
@@ -55,8 +51,8 @@ function respond(status: number) {
   });
 }
 
-// One logged-out page load of `/`, in App.vue's boot order: the public config
-// endpoint answers 200 while the authed settings bootstrap answers 401.
+// A logged-out load of `/` in App.vue's boot order: public config answers 200,
+// authed settings bootstrap answers 401.
 async function bootLoggedOutAtRoot() {
   await api('/api/config').catch(() => {});
   await api('/api/settings/bootstrap').catch(() => {});
@@ -95,8 +91,7 @@ describe('stale-session bounce guard lifecycle', () => {
     await bootLoggedOutAtRoot();
     expect(assigned).toEqual(['/']);
 
-    // The reload that bounce caused. Nothing about being logged out has changed,
-    // so a second bounce here is the loop the user hit.
+    // The reload that bounce caused; a second bounce here is the loop.
     await bootLoggedOutAtRoot();
     expect(assigned).toEqual(['/']);
   });
@@ -114,7 +109,7 @@ describe('stale-session bounce guard lifecycle', () => {
     await bootLoggedOutAtRoot();
     expect(assigned).toEqual(['/']);
 
-    // What the auth store does when /api/auth/me comes back with a user.
+    // The auth store calls this when /api/auth/me returns a user.
     clearAuthRecoveryGuard();
 
     await api('/api/networks').catch(() => {});

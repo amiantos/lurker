@@ -1,19 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Proves the #490 push_subscriptions rebuild upgrades a REAL pre-existing DB
-// without losing anything.
-//
-// Every other test in the suite gets its DB from setupTestDb, which runs the
-// rebuild against a table that was created empty microseconds earlier. That
-// exercises the SQL but proves nothing about the case a deploy actually hits: an
-// installed database with live subscriptions in the old Web-Push-only shape. A
-// rebuild is create-new → copy → DROP the original → rename, so a wrong column
-// list in the copy silently drops user data and every other test stays green.
-//
-// So this seeds a database in the genuine pre-migration shape — the CREATE TABLE
-// as it stood before #490, NOT NULL crypto columns and all — inserts rows, and
-// only then imports db/index.js to run the migration for real.
+// Runs the #490 push_subscriptions rebuild against a database seeded in the
+// pre-migration shape with live rows. setupTestDb only rebuilds an empty table,
+// so a wrong column list in the copy would drop user data unnoticed.
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'fs';
@@ -25,13 +15,11 @@ import type BetterSqlite3 from 'better-sqlite3';
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lurker-pushmig-'));
 const dbPath = path.join(tmpDir, 'test.db');
 
-// Seed BEFORE db/index.js is imported: the migration runs at import time, so the
-// old-shape database has to be on disk first.
+// The migration runs when db/index.js is imported, so the seed must be on disk first.
 {
   const seed = new Database(dbPath);
-  // Verbatim copies of the shapes as they were before #490 — deliberately not
-  // imported from anywhere, because the point is to reproduce the schema a
-  // deployed server is actually sitting on, not whatever the code says today.
+  // Pre-#490 schema copied verbatim, not imported: it must match a deployed
+  // database, not the current code.
   seed.exec(`
     CREATE TABLE users (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -94,8 +82,6 @@ describe('push_subscriptions rebuild (#490)', () => {
       Record<string, unknown>
     >;
     expect(rows).toHaveLength(3);
-    // Ids matter: a re-INSERT that renumbered them would orphan nothing visibly
-    // today but would break any future row this table is joined from.
     expect(rows.map((r) => r.id)).toEqual([10, 11, 12]);
     expect(rows[0]).toMatchObject({
       user_id: 1,
@@ -107,8 +93,7 @@ describe('push_subscriptions rebuild (#490)', () => {
       created_at: '2026-01-01T00:00:00.000Z',
       last_seen_at: '2026-02-02T00:00:00.000Z',
     });
-    // The disabled row stays disabled — a copy that defaulted enabled would
-    // silently resurrect a subscription the user turned off.
+    // Catches a copy that defaults enabled and resurrects a disabled subscription.
     expect(rows[1]).toMatchObject({ id: 11, enabled: 0, user_agent: null });
     expect(rows[2]).toMatchObject({ id: 12, user_id: 2, endpoint: 'https://push.test/bob' });
   });
@@ -121,10 +106,8 @@ describe('push_subscriptions rebuild (#490)', () => {
   });
 
   it('backfills fail_count rather than leaving it null', () => {
-    // fail_count arrived via ensureColumn (#441) and the rebuild copies it, so a
-    // DB that predates BOTH migrations has to come out with a usable 0 — NULL
-    // would make `fail_count + 1` in recordFailure evaluate to NULL forever and
-    // the disable threshold would never trigger.
+    // fail_count comes from ensureColumn (#441). NULL would keep `fail_count + 1`
+    // in recordFailure NULL, so the disable threshold would never trigger.
     const rows = db.prepare(`SELECT fail_count FROM push_subscriptions`).all() as Array<{
       fail_count: number;
     }>;
@@ -135,7 +118,6 @@ describe('push_subscriptions rebuild (#490)', () => {
     const cols = columns();
     expect(cols.find((c) => c.name === 'p256dh')?.notnull).toBe(0);
     expect(cols.find((c) => c.name === 'auth')?.notnull).toBe(0);
-    // ...while the columns that must stay required, stay required.
     expect(cols.find((c) => c.name === 'user_id')?.notnull).toBe(1);
     expect(cols.find((c) => c.name === 'endpoint')?.notnull).toBe(1);
     expect(cols.find((c) => c.name === 'transport')?.notnull).toBe(1);
@@ -157,8 +139,8 @@ describe('push_subscriptions rebuild (#490)', () => {
   });
 
   it('ends with oauth_token_id, so an app’s subscriptions go with its token (#891)', () => {
-    // Added AFTER this rebuild on purpose: added before it, the rebuild's explicit
-    // column list would drop the column on exactly this kind of database.
+    // The column is added after the rebuild: added before it, the rebuild's
+    // explicit column list would drop it.
     expect(columns().some((c) => c.name === 'oauth_token_id')).toBe(true);
     const appId = Number(
       db
@@ -178,7 +160,6 @@ describe('push_subscriptions rebuild (#490)', () => {
     expect(mod.getByEndpoint('https://push.test/bob-app')).not.toBeNull();
     db.prepare(`DELETE FROM oauth_tokens WHERE id = ?`).run(tokenId);
     expect(mod.getByEndpoint('https://push.test/bob-app')).toBeNull();
-    // Bob's own subscription from before the migration is untouched.
     expect(mod.getByEndpoint('https://push.test/bob')).not.toBeNull();
   });
 
@@ -194,7 +175,6 @@ describe('push_subscriptions rebuild (#490)', () => {
   });
 
   it('still refuses to hand a webpush endpoint to another user', () => {
-    // The pre-existing rule, unchanged by the transport work.
     const out = mod.upsertSubscription(2, {
       transport: 'webpush',
       endpoint: 'https://push.test/alice',
@@ -206,14 +186,12 @@ describe('push_subscriptions rebuild (#490)', () => {
   });
 
   it('rebinds a native device token to whoever signed in last', () => {
-    // The deliberate inversion: one app install has one signed-in user, so the
-    // same token under a new user means the phone changed hands. Refusing would
-    // strand the new user with no way to release the token.
+    // One app install has one signed-in user, so the same token under a new user
+    // means the phone changed hands. Refusing would strand the new user.
     mod.upsertSubscription(1, { transport: 'apns', endpoint: 'apns-shared-phone' });
     const out = mod.upsertSubscription(2, { transport: 'apns', endpoint: 'apns-shared-phone' });
     expect(out.ok).toBe(true);
     expect(mod.getByEndpoint('apns-shared-phone')?.user_id).toBe(2);
-    // And alice no longer gets pushes for it.
     expect(mod.listEnabledForUser(1).some((s) => s.endpoint === 'apns-shared-phone')).toBe(false);
     expect(mod.listEnabledForUser(2).some((s) => s.endpoint === 'apns-shared-phone')).toBe(true);
   });

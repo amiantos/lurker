@@ -1,14 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The engine-backed transport under a real irc-framework Client, against a real
-// engine and a real (fake) ircd — no IrcConnection, no database. What this pins
-// is the RESTORE: a brand-new Client attached to a socket some other Client
-// registered comes up on the live nick with the live caps, in the live channels,
-// with the backlog delivered after the replay, and the network sees nothing.
-
-// MUST be first: the engine link reads this instance's id from the database
-// (it namespaces every connection id), so importing it opens one.
+// Must be first: the engine link reads this instance's id from the database,
+// so importing it opens one.
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import IRC from 'irc-framework';
@@ -62,8 +56,8 @@ afterEach(async () => {
 });
 
 function newLink(secret = SECRET, port = enginePort): EngineLink {
-  // Long heartbeat: a full-suite CI run starves the event loop enough that a
-  // 15 s beat could otherwise drop a healthy idle link mid-test.
+  // Long heartbeat: a starved event loop in a full-suite run could drop an idle
+  // link on a 15 s beat.
   const l = new EngineLink({
     host: '127.0.0.1',
     port,
@@ -81,18 +75,16 @@ interface Timeline {
   phases: Array<{ phase: EnginePhase; info: EnginePhaseInfo }>;
   closes: unknown[];
   transport: EngineTransport | null;
-  // Lines from the engine between `restored` and `live`: the backlog `live`
-  // reports a count of.
+  // Server lines between `restored` and `live`: the backlog `live` counts.
   catchUpLines: number;
   // transport.deliveringSeq as each server line's handlers saw it.
   seqs: Array<number | null>;
-  // The server lines delivered as kept (transport.deliveringKept).
+  // Server lines delivered with transport.deliveringKept set.
   kept: string[];
 }
 
 let counter = 0;
 
-// A Client through the engine, with everything it sees written to a timeline.
 function makeClient(
   link: EngineLink,
   id: string,
@@ -154,8 +146,6 @@ function makeClient(
   return { client, t };
 }
 
-// Poll for a condition; on timeout, say which one and show the timeline so a
-// failure reads as "never saw X after [...]" rather than a bare 5000ms.
 const until = (pred: () => boolean, what: string, dump?: () => unknown, ms = 4000) =>
   poll(pred, ms, what, () => `timeline: ${JSON.stringify(dump?.() ?? null)}`);
 
@@ -170,8 +160,7 @@ describe('EngineTransport', () => {
       () => t.events,
     );
     expect(t.phases.map((p) => p.phase)).toEqual(['dialing']);
-    // ISUPPORT (005) lands between 001 and end-of-registration; poll rather than
-    // read synchronously, so a slow run doesn't catch it pre-005.
+    // ISUPPORT (005) lands after 001, so poll for it.
     await until(
       () => client.network.options.NETWORK === 'FakeNet',
       'NETWORK from ISUPPORT',
@@ -212,7 +201,7 @@ describe('EngineTransport', () => {
     expect(capsA.length).toBeGreaterThan(0);
     const sentBefore = ircd.client('moved')!.sent.length;
 
-    // Process A dies: link destroyed, no detach, no QUIT.
+    // Process A dies: no detach, no QUIT.
     linkA.simulateLoss();
     await until(
       () => a.t.events.some((e) => e.startsWith('socket close:')),
@@ -222,11 +211,8 @@ describe('EngineTransport', () => {
     expect(a.t.events.at(-1)).toBe(`socket close:${ENGINE_CLOSE.LINK_LOST}`);
     linkA.stop();
 
-    // What happens while nobody is attached — and it has to have REACHED the
-    // engine before B attaches, or it is live traffic rather than backlog: a
-    // server's socket is free to hold small writes back behind an unacked one
-    // (Nagle), and a link that does not (setNoDelay) attaches well inside
-    // that window on Linux.
+    // The lines must reach the engine before B attaches, or they are live traffic
+    // rather than backlog: Nagle can hold small writes back.
     const buffered = () => engine.info(id)?.bufferedLines ?? 0;
     const bufferedBefore = buffered();
     ircd.say('peer', '#two', 'while away 1');
@@ -239,7 +225,7 @@ describe('EngineTransport', () => {
       () => [`buffered ${buffered()} (was ${bufferedBefore})`],
     );
 
-    // Process B: a fresh Client, configured with the STALE nick.
+    // B is configured with the stale nick.
     const linkB = newLink();
     const b = makeClient(linkB, id, 'orig');
     await until(
@@ -248,7 +234,6 @@ describe('EngineTransport', () => {
       () => b.t.events,
     );
 
-    // Registered from the replay, on the live nick, same caps, same ISUPPORT.
     expect(b.client.user.nick).toBe('moved');
     expect([...b.client.network.cap.enabled].toSorted()).toEqual(capsA);
     expect(b.client.network.options.NETWORK).toBe('FakeNet');
@@ -266,8 +251,6 @@ describe('EngineTransport', () => {
       'CAP',
     ]);
 
-    // Timeline: the replay (registered, nick, join) inside attached..restored;
-    // the backlog after restored, in order; then live.
     const ev = b.t.events;
     const idx = (s: string) => ev.indexOf(s);
     expect(idx('phase:attached')).toBeLessThan(idx('registered:orig'));
@@ -284,22 +267,19 @@ describe('EngineTransport', () => {
     expect(idx('phase:restored')).toBeLessThan(idx(backlog[0]));
     expect(idx(backlog.at(-1)!)).toBeLessThan(idx('phase:live'));
     expect(ev.filter((e) => e === 'phase:dialing')).toHaveLength(0);
-    // `live` says how many lines that was (#1069) — at least the four, and
-    // anything else the engine held, counted the same way.
+    // At least four: the engine may have held other lines too (#1069).
     const live = b.t.phases.find((p) => p.phase === 'live')!;
     expect(live.info.backlog).toBeGreaterThanOrEqual(4);
     expect(live.info.backlog).toBe(b.t.catchUpLines);
 
-    // The network saw one registration and, since the kill, nothing but the
-    // NAMES/MODE the new Client asked for on its synthesised JOIN — no NICK,
-    // no USER, no CAP.
+    // Since the kill the network saw only the NAMES/MODE from the new Client's
+    // synthesised JOIN.
     expect(ircd.registrations.filter((r) => r.nick === 'orig')).toHaveLength(1);
     const since = ircd.client('moved')!.sent.slice(sentBefore);
     expect(since.some((l) => /^(NICK|USER|CAP) /.test(l))).toBe(false);
 
-    // And it still works as a client: outbound goes to the wire.
     b.client.say('#two', 'back');
-    // (irc-framework omits the colon when the text has no spaces.)
+    // irc-framework omits the colon when the text has no spaces.
     await ircd.waitForLine((l) => /^PRIVMSG #two :?back$/.test(l));
   }, 20000);
 
@@ -318,8 +298,6 @@ describe('EngineTransport', () => {
       'a.t.events.includes("privmsg:seqer:one")',
       () => a.t.events,
     );
-    // Every server line ran its handlers under its own seq, in delivery order
-    // — and nothing outside a delivery sees one.
     expect(a.t.seqs.length).toBeGreaterThan(0);
     expect(a.t.seqs.every((s) => typeof s === 'number')).toBe(true);
     expect(a.t.seqs).toEqual([...a.t.seqs].toSorted((x, y) => (x as number) - (y as number)));
@@ -328,8 +306,6 @@ describe('EngineTransport', () => {
     expect(typeof socket).toBe('string');
     expect(socket).not.toBe('');
 
-    // The next process is told the same name at `attached`: what the first
-    // stored under it still counts.
     linkA.simulateLoss();
     await until(
       () => a.t.events.some((e) => e.startsWith('socket close:')),
@@ -360,8 +336,8 @@ describe('EngineTransport', () => {
     const buffered = () => engine.info(id)?.bufferedLines ?? 0;
     const peer = ':peer!~peer@peer.fake';
 
-    // A batch opens, one of its lines arrives, then a line outside it. The
-    // Client runs the plain line now and parks the batched one.
+    // irc-framework runs the plain line at once and parks the batched one until
+    // the batch ends.
     ircd.sendRaw('batcher', ':fake.server BATCH +hold example.org/test');
     ircd.sendRaw('batcher', `@batch=hold ${peer} PRIVMSG batcher :batched 1`);
     ircd.sendRaw('batcher', `${peer} PRIVMSG batcher :plain`);
@@ -371,15 +347,13 @@ describe('EngineTransport', () => {
       () => a.t.events,
     );
     expect(a.t.events).not.toContain('privmsg:batcher:batched 1');
-    // The engine forgot the plain line, and everything else, and kept the
-    // batch's two.
+    // Two: the batch start and its one line.
     await until(
       () => buffered() === 2,
       'only the batch is kept',
       () => [`buffered ${buffered()}`],
     );
 
-    // Process A dies mid-batch; the batch ends with nobody attached.
     linkA.simulateLoss();
     await until(
       () => a.t.events.some((e) => e.startsWith('socket close:')),
@@ -389,15 +363,13 @@ describe('EngineTransport', () => {
     linkA.stop();
     ircd.sendRaw('batcher', `@batch=hold ${peer} PRIVMSG batcher :batched 2`);
     ircd.sendRaw('batcher', ':fake.server BATCH -hold');
-    // (At least: nobody is acking now, and a stray line would sit there too.)
+    // At least 4: nobody is acking, so a stray line would stay buffered too.
     await until(
       () => buffered() >= 4,
       'the engine buffered the rest',
       () => [`buffered ${buffered()}`],
     );
 
-    // Process B is given the batch from its start, so its Client can run it —
-    // and not the plain line, which A was done with.
     const linkB = newLink();
     const b = makeClient(linkB, id, 'batcher');
     await until(
@@ -409,13 +381,12 @@ describe('EngineTransport', () => {
       'privmsg:batcher:batched 1',
       'privmsg:batcher:batched 2',
     ]);
-    // And is told which of those lines were seen before: the two A was given.
+    // Kept lines are the ones A had already been given.
     expect(a.t.kept).toEqual([]);
     expect(b.t.kept).toEqual([
       ':fake.server BATCH +hold example.org/test',
       `@batch=hold ${peer} PRIVMSG batcher :batched 1`,
     ]);
-    // The batch closed: nothing is kept.
     await until(
       () => buffered() === 0,
       'b acked the backlog',
@@ -457,7 +428,6 @@ describe('EngineTransport', () => {
     );
     await die(a);
 
-    // B is given the open batch, more of it arrives live, and B dies too.
     const b = await attach();
     await until(
       () => b.t.events.includes('phase:live'),
@@ -478,7 +448,6 @@ describe('EngineTransport', () => {
     );
     await die(b);
 
-    // C gets all of it, and can finish it.
     const c = await attach();
     await until(
       () => c.t.events.includes('phase:live'),
@@ -515,7 +484,7 @@ describe('EngineTransport', () => {
     const peer = ':peer!~peer@peer.fake';
     let n = 0;
     // A plain line as a barrier: once the Client has run it, everything sent
-    // before it has been delivered, and the count that follows is the keep.
+    // before it was delivered, so the buffered count is the keep.
     const kept = async (count: number, what: string) => {
       const text = `barrier ${++n}`;
       ircd.sendRaw('nester', `${peer} PRIVMSG nester :${text}`);
@@ -538,15 +507,14 @@ describe('EngineTransport', () => {
     ircd.sendRaw('nester', ':fake.server BATCH -one');
     await kept(1, '`one` ended: only the start of `two`');
 
-    // A line that only LOOKS like a batch ending — the words in a message —
-    // ends nothing, and a tag naming no open batch keeps nothing.
+    // Words in a message that look like a batch end end nothing; a tag naming no
+    // open batch keeps nothing.
     ircd.sendRaw('nester', `${peer} PRIVMSG nester :BATCH -two`);
     ircd.sendRaw('nester', `@batch=one ${peer} PRIVMSG nester :late for one`);
     await kept(1, 'still only the start of `two`');
 
-    // A batch inside `two` is, to irc-framework, three lines of `two` — the
-    // start and the end — and one of nothing: it never opens the inner batch,
-    // and drops what is tagged with it.
+    // irc-framework never opens a nested batch: the inner start and end are lines
+    // of `two`, and lines tagged `inner` are dropped.
     ircd.sendRaw('nester', '@batch=two :fake.server BATCH +inner example.org/test');
     ircd.sendRaw('nester', `@batch=inner ${peer} PRIVMSG nester :in inner`);
     await kept(2, 'the start of `two` and the start of `inner`');
@@ -589,7 +557,6 @@ describe('EngineTransport', () => {
         );
       };
 
-      // Three batches open, two allowed: the first is let go of.
       ircd.sendRaw('hoarder', ':fake.server BATCH +b1 example.org/test');
       ircd.sendRaw('hoarder', ':fake.server BATCH +b2 example.org/test');
       await kept(2, 'two open batches');
@@ -599,17 +566,17 @@ describe('EngineTransport', () => {
       expect(warn).toHaveBeenCalledTimes(1);
       expect(String(warn.mock.calls[0][0])).toContain('(b1)');
 
-      // A barrier stands between any two of these lines, so each is a range
-      // of its own: b2's start and b3's are two, a line of b3 makes three.
+      // A barrier separates these lines, so each is its own range: b2's start,
+      // b3's start and a line of b3 make three.
       ircd.sendRaw('hoarder', `@batch=b3 ${peer} PRIVMSG hoarder :b3 one`);
       await kept(3, 'three ranges');
-      // A fourth is one too many, and the older batch goes: b2.
+      // A fourth range is one over the limit, so the older batch (b2) goes.
       ircd.sendRaw('hoarder', `@batch=b3 ${peer} PRIVMSG hoarder :b3 two`);
       await kept(3, 'b2 was let go of: b3 alone, in three ranges');
-      // b3 alone is too broken up now, and it is the oldest there is.
+      // b3 alone now exceeds the range limit, and it is the oldest.
       ircd.sendRaw('hoarder', `@batch=b3 ${peer} PRIVMSG hoarder :b3 three`);
       await kept(0, 'b3 was let go of');
-      // Said once per attach.
+      // The warning fires once per attach.
       expect(warn).toHaveBeenCalledTimes(1);
     } finally {
       warn.mockRestore();
@@ -649,7 +616,7 @@ describe('EngineTransport', () => {
     };
 
     ircd.sendRaw('older', ':fake.server BATCH +b example.org/test');
-    // The positive control: this engine is told what to keep.
+    // Positive control: a current engine is told what to keep.
     expect((await ackAfter('to a current engine')).keep).toEqual([
       [expect.any(Number), expect.any(Number)],
     ]);
@@ -665,9 +632,8 @@ describe('EngineTransport', () => {
       'a registered',
       () => a.t.events,
     );
-    // Wait until the engine actually holds a's session before contesting it, so
-    // b takes it over rather than fresh-dialing a socket a hasn't finished — or,
-    // under load, has momentarily lost.
+    // Wait until the engine holds a's session, so b takes it over rather than
+    // fresh-dialing.
     await until(
       () => engine.held().includes(id),
       'engine holds a',
@@ -699,8 +665,7 @@ describe('EngineTransport', () => {
       () => a.t.events,
     );
     expect(a.t.events.at(-1)).toBe(`socket close:${ENGINE_CLOSE.DETACHED}`);
-    // The engine processes {op:'detach'} async over the link, so poll rather
-    // than read synchronously right after the local close event.
+    // The engine processes the detach asynchronously, so poll.
     await until(
       () => engine.held().includes(id),
       'engine holds after detach',
@@ -711,7 +676,6 @@ describe('EngineTransport', () => {
     a.client.connection.end();
     await new Promise((r) => setTimeout(r, 50));
     expect(engine.held()).toContain(id);
-    // The next process finds it.
     const b = makeClient(newLink(), id, 'leaver');
     await until(
       () => b.t.events.includes('phase:live'),
@@ -744,7 +708,7 @@ describe('EngineTransport', () => {
     expect(ev.indexOf('phase:restored')).toBeLessThan(ev.indexOf('phase:gap'));
     expect(ev.indexOf('phase:gap')).toBeLessThan(ev.findIndex((e) => e.startsWith('privmsg:')));
     expect(ev.filter((e) => e.startsWith('privmsg:')).at(-1)).toMatch(/line 99 /);
-    // The backlog `live` reports is what survived the gap, not the 100 sent.
+    // `live` counts what survived the gap, not the 100 sent.
     const live = b.t.phases.find((p) => p.phase === 'live')!;
     expect(live.info.backlog).toBe(b.t.catchUpLines);
     expect(live.info.backlog).toBeGreaterThan(0);
@@ -801,7 +765,6 @@ describe('engine answers to a bad CONNECT', () => {
     const l = newLink();
     const id = `t:${++counter}`;
     const { t } = makeClient(l, id, 'badport');
-    // Reach in and make the next CONNECT invalid.
     (t.transport as unknown as { options: { port: number } }).options.port = 70000;
     await until(
       () => t.events.some((e) => e.startsWith('socket close:')),
@@ -811,17 +774,15 @@ describe('engine answers to a bad CONNECT', () => {
     expect(String((t.closes[0] as Error)?.message)).toMatch(/invalid port/);
   });
 
-  // CertFP (#459). ircConnection refuses earlier when it can, but on a cold
-  // start the first dial can outrun the engine's hello — and an engine below
-  // minor 2 would ignore the certificate field silently, leaving the app to
-  // authenticate with something it never presented. This is the check that
-  // cannot race: it runs where the link is known to be ready.
+  // CertFP (#459): an engine below minor 2 silently ignores the certificate
+  // field. ircConnection's earlier refusal can lose a cold-start race with the
+  // engine's hello; the transport's check runs once the link is ready.
   it('does not send a certificate to an engine that predates the field', async () => {
     const l = newLink();
     const id = `t:${++counter}`;
     const { t } = makeClient(l, id, 'skewy');
-    // Wait out the hello: it is what sets engineMinor, so pinning the minor
-    // before the link is ready would just be overwritten by the real one.
+    // The hello sets engineMinor, so pinning it before the link is ready would be
+    // overwritten.
     await until(
       () => l.state === 'ready',
       'the link to be ready',
@@ -830,7 +791,6 @@ describe('engine answers to a bad CONNECT', () => {
     const opts = (t.transport as unknown as { options: Record<string, unknown> }).options;
     opts.client_certificate = { certificate: 'cert-pem', private_key: 'key-pem' };
     l.engineMinor = 1;
-    // Re-dial now that the options say a certificate is required.
     (t.transport as unknown as { connect(): void }).connect();
     await until(
       () => t.events.some((e) => e.startsWith('socket close:')),

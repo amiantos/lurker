@@ -1,11 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The history gap-fill on the wire (#1283): a socket drops, people keep
-// talking, the reconnect's JOIN asks the network for what was missed, and the
-// lines land once, at their own times, as what they are. Also what a network
-// pushes unasked (ergo's replay at JOIN, ZNC's playback at attach) now that it
-// is no longer dropped whole.
+// History gap-fill on the wire (#1283), and what a network pushes unasked
+// (ergo's replay at JOIN, ZNC's playback at attach).
 
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
@@ -61,8 +58,8 @@ afterAll(() => {
   delete process.env.LURKER_RECONNECT_JITTER_MS;
 });
 
-// A network on `ircd`, started through the manager (whose rejoin at
-// registration is what brings the JOIN after a reconnect), with its events.
+// Started through the manager: its rejoin at registration sends the JOIN
+// after a reconnect.
 function start(ircd: FakeIrcd, nick: string) {
   const network: Network = createNetwork(userId, {
     name: `hist-${seq++}`,
@@ -88,8 +85,6 @@ function start(ircd: FakeIrcd, nick: string) {
 const chathistoryCommands = (ircd: FakeIrcd, nick: string) =>
   (ircd.client(nick)?.sent ?? []).filter((l) => l.startsWith('CHATHISTORY '));
 
-// Drop the socket and wait for the manager's reconnect to have us back in
-// `channel` on a fresh registration.
 async function dropAndRejoin(
   ircd: FakeIrcd,
   nick: string,
@@ -112,7 +107,7 @@ const ago = (s: number) => new Date(Date.now() - 3_600_000 + s * 1000).toISOStri
 
 describe('a gap filled from the network’s history', () => {
   let ircd: FakeIrcd;
-  // A page of two, so a three-line gap takes two requests.
+  // A page of two, so a three-line gap takes several requests.
   const opts: FakeIrcdOptions = { chathistory: { limit: 2 } };
   beforeAll(async () => {
     ircd = await FakeIrcd.start(opts);
@@ -130,15 +125,13 @@ describe('a gap filled from the network’s history', () => {
       await until(() => conn.isChannelJoined('#gap'), 5000, 'joined #gap');
       ircd.say('peer', '#gap', 'before the drop');
       await until(() => texts(network.id, '#gap').length === 1, 5000, 'the live line stored');
-      // What the requests are sent with: the server's replies pace the walk,
-      // so the flood clock must not (sendPacer, `unpaced`). On the
-      // prototype: the reconnect builds the socket's router anew.
+      // The server's replies pace the walk, so the requests must be `unpaced`.
+      // Spied on the prototype: the reconnect builds a new router.
       const sent = vi.spyOn(ReplyRouter.prototype, 'send');
 
       await tick();
       ircd.drop(nick, false);
       await until(() => !conn.isChannelJoined('#gap'), 5000, 'parted by the drop');
-      // Said while nobody was there to hear it: the gap.
       ircd.say('peer', '#gap', 'gap one');
       await tick();
       ircd.say('peer', '#gap', 'gap two');
@@ -162,7 +155,7 @@ describe('a gap filled from the network’s history', () => {
         'the gap filled',
         () => JSON.stringify(texts(network.id, '#gap')),
       );
-      // A little longer: nothing more arrives, nothing twice.
+      // Time for a late or duplicate line to arrive.
       await new Promise((r) => setTimeout(r, 200));
       const rows = rowsFor(network.id, '#gap');
       expect(rows.map((r) => r.text)).toEqual([
@@ -171,12 +164,11 @@ describe('a gap filled from the network’s history', () => {
         'gap two',
         'gap three',
       ]);
-      // Their own times, not the time they were fetched.
       expect(rows.slice(1).map((r) => r.time)).toEqual(gapTimes);
-      // Pages of two, each starting a millisecond under the newest line of
-      // the last (so a second line in that millisecond is not skipped): the
-      // window holds the anchor line and the three missed, so four pages, the
-      // last short. The overlap is one line a page, and the dedupe ate it.
+      // Each page starts a millisecond under the newest line of the last, so a
+      // second line in that millisecond is not skipped. The window holds the
+      // anchor and the three missed, and each page repeats one line, which the
+      // dedupe drops: four pages of two, the last short.
       const asked = chathistoryCommands(ircd, nick).filter((l) => l.includes(' #gap '));
       expect(asked).toHaveLength(4);
       expect(asked[0]).toMatch(/^CHATHISTORY BETWEEN #gap timestamp=\S+ timestamp=\S+ 2$/);
@@ -191,7 +183,7 @@ describe('a gap filled from the network’s history', () => {
         expect((opts as { unpaced?: boolean } | undefined)?.unpaced).toBe(true);
       }
       sent.mockRestore();
-      // The frames said what they were: replayed, so no toast or push.
+      // Replayed frames raise no toast or push.
       const replayed = events.filter((e) => e.type === 'message' && e.replay === true);
       expect(replayed.map((e) => e.text)).toEqual(['gap one', 'gap two', 'gap three']);
       const live = events.find((e) => e.type === 'message' && e.text === 'before the drop');
@@ -208,7 +200,7 @@ describe('a gap filled from the network’s history', () => {
       await until(() => conn.state === 'connected', 5000, 'connected');
       ircManager.joinChannel(userId, network.id, '#dmgap');
       await until(() => conn.isChannelJoined('#dmgap'), 5000, 'joined');
-      // A DM before the drop, so the conversation has an anchor of its own.
+      // A DM before the drop gives the conversation an anchor.
       ircd.say('friend', nick, 'hello before');
       ircd.say('peer', '#dmgap', 'chat before');
       await until(() => texts(network.id, 'friend').length === 1, 5000, 'the DM stored');
@@ -219,7 +211,7 @@ describe('a gap filled from the network’s history', () => {
       await until(() => !conn.isChannelJoined('#dmgap'), 5000, 'parted by the drop');
       ircd.say('friend', nick, 'missed you');
       await tick();
-      // Someone new writes for the first time while we are away.
+      // A first DM from someone new, during the gap.
       ircd.say('stranger', nick, 'are you there');
       await tick();
       const target = ircd.say('peer', '#dmgap', 'react to this');
@@ -258,14 +250,12 @@ describe('a gap filled from the network’s history', () => {
       expect(
         asked.filter((l) => l.startsWith('CHATHISTORY TARGETS ')).length,
       ).toBeGreaterThanOrEqual(1);
-      // Each conversation got its own window (pages of two, so a window that
-      // holds its anchor line and one missed takes two); the channel was the
-      // JOIN's, not the TARGETS'.
+      // A window of the anchor and one missed line takes two pages of two. The
+      // channel's window comes from the JOIN, not from TARGETS.
       expect(asked.filter((l) => l.includes(' stranger '))).toHaveLength(1);
       expect(asked.filter((l) => l.includes(' friend ')).length).toBeGreaterThanOrEqual(1);
       expect(asked.filter((l) => l.includes(' #dmgap ')).length).toBeGreaterThanOrEqual(1);
-      // TARGETS goes at the MOTD, ahead of the rejoin's JOIN; the DM windows
-      // it names come after it.
+      // TARGETS goes at the MOTD, ahead of the rejoin's JOIN and the DM windows.
       const order = asked.map((l) => (l.split(' ')[1] === 'TARGETS' ? 'TARGETS' : l.split(' ')[2]));
       expect(order[0]).toBe('TARGETS');
       expect(order.indexOf('TARGETS')).toBeLessThan(order.indexOf('friend'));
@@ -297,8 +287,8 @@ describe('a gap filled from the network’s history', () => {
       await until(() => conn.state === 'connected', 5000, 'connected');
       ircManager.joinChannel(userId, network.id, '#znc');
       await until(() => conn.isChannelJoined('#znc'), 5000, 'joined');
-      // An hour ago: ZNC's buffer is the past (a stamp in the future would be
-      // clamped to receive time, MAX_FUTURE_TIME_SKEW_MS).
+      // An hour ago: a future stamp would be clamped to receive time
+      // (MAX_FUTURE_TIME_SKEW_MS).
       const buffer = [
         { time: ago(0), line: ':alice!~a@znc PRIVMSG #znc :first' },
         { time: ago(1), line: ':bob!~b@znc PRIVMSG #znc :second' },
@@ -326,8 +316,8 @@ describe('a gap filled from the network’s history', () => {
 
 describe('the events inside a filled gap', () => {
   let ircd: FakeIrcd;
-  // A network that keeps joins, parts, quits and topics in a channel's
-  // history, as ergo does, and offers draft/event-playback.
+  // Keeps joins, parts, quits and topics in channel history, as ergo does,
+  // and offers draft/event-playback.
   beforeAll(async () => {
     ircd = await FakeIrcd.start({ chathistory: { events: true } });
   });
@@ -366,9 +356,6 @@ describe('the events inside a filled gap', () => {
       const dropAt = new Date().toISOString();
       ircd.drop(nick, false);
       await until(() => !conn.isChannelJoined('#ev'), 5000, 'parted by the drop');
-      // The gap, every step of it in the history: one arrives, steps out and
-      // comes back; one looks in and leaves; one drops and returns; the
-      // topic changes; a line is said.
       const arrive = await peer('arrive');
       arrive.send('JOIN #ev');
       await until(() => inChannel('arrive', '#ev'), 5000, 'arrive in');
@@ -405,8 +392,8 @@ describe('the events inside a filled gap', () => {
         () => JSON.stringify(texts(network.id, '#ev')),
       );
       await new Promise((r) => setTimeout(r, 300));
-      // The conversation, and nothing from HistServ: the page carried the
-      // events as JOIN, PART, QUIT and TOPIC lines, not as chat about them.
+      // The page carried the events as JOIN, PART, QUIT and TOPIC lines, not as
+      // HistServ chat about them.
       expect(ircd.client(nick)?.caps.has('draft/event-playback')).toBe(true);
       expect(texts(network.id, '#ev')).toEqual(['before', 'arrived']);
       expect(rowsFor(network.id, '#ev').some((r) => r.nick === 'HistServ')).toBe(false);
@@ -415,11 +402,10 @@ describe('the events inside a filled gap', () => {
       const members = conn.channelState('#ev')!.members;
       expect([...members.keys()].toSorted()).toEqual(['arrive', 'evone', 'stay']);
       expect(conn.channelState('#ev')!.topic).toBe('set while nobody was home');
-      // And every one of them is a row, at its time, as if we had been there
-      // — all but our own: the rejoin's JOIN is written live, and our QUIT
-      // before it is the outage. (The window opens a second before the last
-      // line held, so stay's first JOIN may be in it too; the gap is what is
-      // asserted.)
+      // The client's own replayed JOIN and QUIT make no rows: the rejoin's JOIN
+      // is written live and the QUIT is the outage. The window opens a second
+      // before the last line held, so stay's first JOIN may be in it: only rows
+      // from the drop on are asserted.
       const eventRows = (
         db
           .prepare(
@@ -447,7 +433,7 @@ describe('the events inside a filled gap', () => {
       ]);
       expect(eventRows.find((r) => r.type === 'part' && r.nick === 'leaver')?.text).toBe('bye');
       expect(eventRows.filter((r) => r.nick === nick).map((r) => r.type)).toEqual(['join']);
-      // Replayed rows, so nothing toasted for them.
+      // Replayed rows raise no toast.
       const replayedEvents = events.filter(
         (e) => e.replay === true && e.type === 'join' && String(e.time) >= dropAt,
       );
@@ -568,8 +554,7 @@ describe('a REDACT inside a history page', () => {
       ircManager.joinChannel(userId, network.id, '#rd');
       await until(() => conn.isChannelJoined('#rd'), 5000, 'joined');
       const t = ago(0);
-      // A page that holds a line and, after it, its deletion: a server that
-      // keeps the deletion in history (soju) serves both.
+      // soju keeps a deletion in history, so a page can hold a line and its REDACT.
       for (const line of [
         `:fake.test BATCH +o chathistory #rd`,
         `@batch=o;time=${t};msgid=rd1 :peer!~p@h PRIVMSG #rd :take this back`,
@@ -609,12 +594,9 @@ describe('a multiline message inside a history page', () => {
     await ircd.close();
   });
 
-  // irc-framework hands a batch's lines to their handlers only when the batch
-  // ends, and drops a line tagged with a batch it has not yet opened
-  // (commands/handler.js, dispatch). A multiline message inside a history
-  // page is a batch nested in a batch: its opening line waits for the page
-  // to end, so its lines are dropped as they arrive. The message is lost —
-  // before this it was lost with the whole page — and the page carries on.
+  // irc-framework dispatches a batch's lines only when the batch ends, and
+  // drops a line tagged with a batch not yet opened (commands/handler.js). A
+  // multiline batch nested in a history page opens too late, so it is dropped.
   it('is lost by irc-framework, and the rest of the page still lands', async () => {
     const nick = 'nested';
     const { network, conn, events, stop } = start(ircd, nick);

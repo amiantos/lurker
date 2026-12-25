@@ -1,10 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// End-to-end cover for OAuth sign-in (#891): a third-party app registers, the
-// member approves it with their browser session, the app exchanges the code, and
-// the token signs in exactly like a password session until it's revoked. The
-// routers are mounted together so the loop runs the way it does in production.
+// OAuth sign-in end to end (#891), with the routers mounted together as in production.
 
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import crypto from 'crypto';
@@ -97,9 +94,6 @@ function authorizeParams(flow: Flow, extra: Record<string, string> = {}): Record
   };
 }
 
-// Approve as `member` the way the page does, posting back the account the GET
-// named, and return the code, from the body for out-of-band or from the redirect
-// otherwise.
 async function approve(member: LurkerTestAgent, flow: Flow): Promise<string> {
   const page = await member.get('/api/oauth/authorize').query(authorizeParams(flow));
   const res = await member.post('/api/oauth/authorize').send({
@@ -127,7 +121,6 @@ function exchange(flow: Flow, code: string, overrides: Record<string, string> = 
     });
 }
 
-// The whole dance for a fresh app: the member approves it and the app gets a token.
 async function tokenFor(userId: number): Promise<{ token: string; flow: Flow }> {
   const member = await createAuthedAgent(app, userId);
   const flow = await startFlow();
@@ -205,7 +198,6 @@ describe('POST /api/oauth/register', () => {
 
   it('sweeps registrations over an hour old before turning anyone away', async () => {
     // The hourly sweep can leave an expired registration for up to another hour.
-    // A full table of them must not keep refusing new apps in the meantime.
     const room = oauthDb.MAX_PENDING_APPS - oauthDb.countPendingApps();
     const stale = new Date(Date.now() - oauthDb.PENDING_APP_TTL_MS - 60_000).toISOString();
     db.prepare(
@@ -254,9 +246,8 @@ describe('GET /api/oauth/authorize', () => {
   });
 
   it('echoes its own reading of a query padded past the parser limit', async () => {
-    // The attack from review: the shown app's parameters first, filler past
-    // Express's 1000-key limit, then a second app's. The page approves whatever
-    // this echoes, so it has to be the app the page showed.
+    // The shown app's parameters, filler past Express's 1000-key parser limit,
+    // then a second app's. The page approves whatever this echoes.
     const shown = await startFlow(APP_REDIRECT);
     const hidden = await startFlow('https://evil.example/cb');
     const filler = Array.from({ length: 1000 }, (_, i) => `f${i}=1`);
@@ -408,9 +399,7 @@ describe('POST /api/oauth/authorize', () => {
     expect(res.status).toBe(415);
   });
 
-  // The page named one account; the browser signed in as another before the click
-  // (another tab, or the phone changed hands). A code now would grant access to an
-  // account nobody saw on the page (#1054).
+  // The browser signed in as another account after the page named one (#1054).
   // On hosted every cell numbers its members from 1, so another cell's member can
   // share the id; the acct-N username tells them apart.
   it.each([
@@ -495,7 +484,7 @@ describe('POST /api/oauth/token', () => {
     const bad = await exchange(flow, code, override());
     expect(bad.status).toBe(400);
     expect(bad.body.error).toBe('invalid_grant');
-    // Someone it wasn't issued to has seen it, so the right request can't use it now.
+    // Someone it wasn't issued to has seen the code.
     expect((await exchange(flow, code)).status).toBe(400);
   });
 
@@ -591,8 +580,7 @@ describe('an OAuth access token', () => {
   });
 
   it('stops working when it signs out alongside a session cookie', async () => {
-    // A client that keeps a cookie jar sends both. The cookie must not shadow the
-    // token: logout ends the session and revokes the token.
+    // A client with a cookie jar sends both. The cookie must not shadow the token.
     const user = createUser('oauth-token-logout-with-cookie');
     const { token } = await tokenFor(user.id);
     const browser = await createAuthedAgent(app, user.id);

@@ -3,9 +3,7 @@
 
 // @vitest-environment happy-dom
 
-// A row's resting states in the mounted sidebar (#1433): muted and not
-// joined each mark the row, for a themed colour of its own, and the
-// stylesheet's order says which wins.
+// A row's resting states in the sidebar (#1433).
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
@@ -92,8 +90,7 @@ describe('BufferList row states', () => {
     expect(classesOf('#plain')).not.toContain('not-joined');
   });
 
-  // A `=nick` DCC chat with no live session reads as offline, like a parted
-  // channel; by the session, not the IRC link.
+  // A `=nick` DCC chat is offline by its session, not the IRC link.
   it('marks a DCC chat with no live session, once the live ones are known', async () => {
     const networks = useNetworksStore();
     const buffers = useBuffersStore();
@@ -108,7 +105,7 @@ describe('BufferList row states', () => {
       } as never;
     }
     await wrapper!.vm.$nextTick();
-    // Not yet said which are live: nothing is marked.
+    // dccChats not yet sent: nothing is marked.
     expect(classesOf('=closed')).not.toContain('dcc-closed');
     networks.states[1] = { ...networks.states[1]!, dccChats: ['Live'] } as never;
     await wrapper!.vm.$nextTick();
@@ -120,8 +117,8 @@ describe('BufferList row states', () => {
     expect(classesOf('#both')).toEqual(expect.arrayContaining(['muted', 'not-joined']));
   });
 
-  // No state rule is more specific than another, so the later one wins.
-  // happy-dom does not cascade, so the order is read.
+  // The state rules share one specificity, so the later one wins.
+  // happy-dom does not cascade, so the source order is read.
   it('ranks the colours: name, muted, away, offline, unread, highlighted', () => {
     const css = bufferListSource.split('<style scoped>')[1];
     const at = (rule: string) => {
@@ -132,23 +129,17 @@ describe('BufferList row states', () => {
     const order = [
       '.channels li :deep(.label) {\n  color: var(--buffer-name);',
       '.channels li.muted :deep(.label) {\n  color: var(--buffer-muted);',
-      // The list's own muted colour, not the chat's: the list can have a
-      // background of its own (look.color.buffer.bg) that --fg-muted was not
-      // chosen for.
+      // Not --fg-muted: the list can have its own background (look.color.buffer.bg).
       '.channels li.peer-away :deep(.label) {\n  color: var(--buffer-muted);',
-      // A not-joined channel, an offline DM peer and a closed DCC chat: one
-      // rule, one colour.
       '.channels li.not-joined :deep(.label),\n.channels li.peer-offline :deep(.label),\n.channels li.dcc-closed :deep(.label) {\n  color: var(--buffer-offline);\n  font-style: italic;',
       '.channels li.unread :deep(.label) {\n  color: var(--buffer-unread);',
       '.channels li.highlighted :deep(.label) {\n  color: var(--buffer-highlight);',
     ].map(at);
     expect(order).toEqual([...order].toSorted((a, b) => a - b));
-    // Nothing after them recolours a DM by its peer: unread shows on a DM as
-    // it does on a channel.
+    // A later peer rule would hide unread on a DM.
     expect(css.slice(order[order.length - 1])).not.toMatch(/peer-(away|offline) (:deep\()?\.label/);
-    // Headers (network names, section headings, LURKER) share one colour.
     expect(css).toMatch(/\.name \{\s*flex: 1;\s*color: var\(--buffer-header\);/);
-    // The row itself is no longer faded: that took the tree guides with it.
+    // Fading the row itself would fade the tree guides.
     expect(css).not.toMatch(/\.channels li\.not-joined \{\s*opacity/);
   });
 });

@@ -18,12 +18,8 @@ describe('previewsEnabled', () => {
   };
 
   it('defaults OFF — an upgrade with no decoder configured dials nothing', () => {
-    // The whole feature is the decoder: no LURKER_PREVIEWS_URL, no previews. An operator who
-    // upgrades and does nothing gets a server that never reaches out. The Lounge ships
-    // `prefetch: false` for the same reason.
     withUrl(undefined, () => expect(previewsEnabled()).toBe(false));
-    // Present-but-empty (or whitespace) is not "configured" — it's the unset state spelled
-    // a different way, which is exactly how a half-written compose file arrives.
+    // A half-written compose file delivers unset as present-but-empty.
     withUrl('', () => expect(previewsEnabled()).toBe(false));
     withUrl('   ', () => expect(previewsEnabled()).toBe(false));
   });
@@ -34,11 +30,8 @@ describe('previewsEnabled', () => {
   });
 });
 
-// ⚠ The reason this exists: `LURKER_LINK_PREVIEWS=on` SHIPPED in 2.1.0 and 2.1.1 (it is in
-// .env.example on both tags), so upgraders have it set and working. After the decoder split
-// nothing reads it — previews just stop, with nothing in the log to explain why, and the fix
-// is not a rename they could guess but a second container. The warning is the only signal
-// that reaches an operator who didn't read the release notes.
+// `LURKER_LINK_PREVIEWS=on` shipped in 2.1.0 and 2.1.1; nothing reads it since the decoder
+// split, so the warning is the only signal an upgrader gets.
 describe('warnRetiredPreviewEnv', () => {
   const withEnv = (env: Record<string, string | undefined>, run: (lines: string[]) => void) => {
     const saved: Record<string, string | undefined> = {};
@@ -70,8 +63,6 @@ describe('warnRetiredPreviewEnv', () => {
     );
   });
 
-  // The case the whole thing is for: they asked for previews, previews are off, and without
-  // this the only symptom is "it stopped working".
   it('names the replacement when the old flag is set and previews are OFF', () => {
     withEnv(
       {
@@ -103,8 +94,6 @@ describe('warnRetiredPreviewEnv', () => {
     );
   });
 
-  // Already migrated but left the old line in their env file. Nothing is broken, so this is a
-  // tidy-up note rather than a per-variable alarm about a feature that is plainly working.
   it('downgrades to one leftover-litter line once previews are ON', () => {
     withEnv(
       {
@@ -121,7 +110,7 @@ describe('warnRetiredPreviewEnv', () => {
     );
   });
 
-  // Present-but-empty is how a compose file spells "unset"; it must not trip an alarm.
+  // A compose file spells unset as present-but-empty.
   it('treats an empty value as unset', () => {
     withEnv(
       {

@@ -21,8 +21,7 @@ beforeAll(async () => {
   bufferReads = await import('./bufferReads.js');
   user = createUser('br-alice');
   net = createNetwork(user.id, { name: 'libera', host: 'h', port: 6697, tls: true, nick: 'a' });
-  // Read state is keyed by buffer_id (schema 18): a target only has state if
-  // the registry knows the buffer, so the fixtures mint every target used.
+  // Read state is keyed by buffer_id, so a write to an unregistered target is a no-op.
   const { ensureExists } = await import('./buffers.js');
   for (const t of [
     '#a',
@@ -78,7 +77,6 @@ describe('system buffer read pointer (null network_id, #355)', () => {
     expect(bufferReads.getReadState(user.id, null, ':system:')).toBe(0);
     expect(bufferReads.setReadState(user.id, null, ':system:', 30)).toBe(30);
     expect(bufferReads.getReadState(user.id, null, ':system:')).toBe(30);
-    // Clamp: an older read can't move the pointer back.
     expect(bufferReads.setReadState(user.id, null, ':system:', 10)).toBe(30);
   });
 
@@ -98,11 +96,6 @@ describe('system buffer read pointer (null network_id, #355)', () => {
   });
 
   it("a network-scoped ':system:' is not a buffer and stores nothing", () => {
-    // The old composite key could hold a per-network row under the ':system:'
-    // NAME — a shape nothing in production writes (wsHub always maps the
-    // system target to a null network). Under buffer_id keying that shape is
-    // unrepresentable: the write is a no-op and the app-scoped pointer is
-    // untouched.
     const u = createUser('br-sys-iso');
     const n = createNetwork(u.id, { name: 'lib', host: 'h', port: 6697, tls: true, nick: 'a' });
     bufferReads.setReadState(u.id, null, ':system:', 100);

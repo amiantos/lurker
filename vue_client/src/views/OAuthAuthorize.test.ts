@@ -3,12 +3,7 @@
 
 // @vitest-environment happy-dom
 
-// The OAuth approval page (#891). What matters here lives in what the page does
-// with a response, which no server test can see: framed, it shows and asks for
-// nothing; a rejected request stays on the page; only a click navigates; and the
-// member is told when the page is done with, but never while a redirect is
-// still leaving it. It also names the account approving, and offers a way to
-// approve as someone else (#1054).
+// The OAuth approval page (#891); naming the account and "Not you?" (#1054).
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils';
@@ -35,10 +30,8 @@ const PARAMS = {
 };
 const QUERY = `?${new URLSearchParams(PARAMS)}`;
 
-// The authorize GET answers with the approval details and the request it checked;
-// its POST answers with `decision`. `edition`, `email` and `cpId` answer the
-// config and control-plane lookups behind the account name; `username` is what
-// the cell knows the account as (acct-<cpId> on hosted).
+// `edition`, `email` and `cpId` answer the config and control-plane lookups;
+// `username` is the cell's name for the account (acct-<cpId> on hosted).
 function serve(
   destination: object,
   decision: object,
@@ -97,7 +90,6 @@ describe('OAuthAuthorize', () => {
 
     const wrapper = mount(OAuthAuthorize);
     await flushPromises();
-    // The query string reaches the server exactly as the app sent it.
     expect(h.api).toHaveBeenCalledWith(`/api/oauth/authorize${QUERY}`);
     expect(wrapper.text()).toContain('Ivory');
     expect(wrapper.text()).toContain("You'll get a code to paste into the app");
@@ -211,10 +203,8 @@ describe('OAuthAuthorize', () => {
       expect(useAuthStore().user).toBeNull();
       expect(reload).toHaveBeenCalledTimes(1);
       expect(window.location.pathname + window.location.search).toBe(`/oauth/authorize${QUERY}`);
-      // Nothing was decided on the signed-out account's behalf.
       expect(h.api).not.toHaveBeenCalledWith('/api/oauth/authorize', expect.anything());
       expect(assign).not.toHaveBeenCalled();
-      // Approve can't be clicked while the sign-out runs.
       expect(button(wrapper, 'Approve').attributes('disabled')).toBeDefined();
     },
   );

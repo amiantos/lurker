@@ -1,11 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// An autojoin refused before services identify us is tried again once they
-// have (#917). On a network without SASL the autojoin and the NickServ
-// IDENTIFY go out in the same tick; a channel that wants a registered nick
-// answers 477 before NickServ has answered at all, and it stayed parted until
-// the next reconnect.
+// Without SASL the autojoin and the NickServ IDENTIFY go out in the same tick,
+// so a channel that wants a registered nick answers 477 before NickServ has
+// answered (#917).
 
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -41,9 +39,8 @@ afterAll(async () => {
   delete process.env.LURKER_RECONNECT_JITTER_MS;
 });
 
-// A connection that identifies by a connect command, with `channels` as rows
-// it is meant to be in. The JOINs it sends are swallowed and recorded: the
-// network's answers are fed by hand.
+// The JOINs it sends are swallowed and recorded: the network's answers are fed
+// by hand.
 async function connect(
   channels: string[],
   connectCommands = 'PRIVMSG NickServ :IDENTIFY hunter2',
@@ -163,9 +160,8 @@ describe('an autojoin refused before the login (#917)', () => {
       await until(() => joins.length === 1, 5000, 'rejoin sent');
       expect(joins).toEqual(['#reg']);
 
-      // +r taken away and given back (a nick change and back). A channel
-      // refused in between is joined on the next +r; one already asked for on
-      // this socket is not asked for again.
+      // +r taken away and given back, as a nick change and back does. #reg was
+      // already asked for on this socket, so only #also is joined.
       plainIrcd.sendRaw(nick, `:${nick}!u@h MODE ${nick} :-r`);
       raw(`477 ${nick} #reg :You need a registered nick to join that channel.`);
       raw(`477 ${nick} #also :You need a registered nick to join that channel.`);

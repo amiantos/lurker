@@ -14,7 +14,6 @@ import type { Network } from '../db/networks.js';
 
 const ctx = setupTestDb('routes-dcc');
 
-// What each delete tells the user's other tabs.
 const fanOut = vi.hoisted(() =>
   vi.fn<(userId: number, payload: Record<string, unknown>) => void>(),
 );
@@ -38,8 +37,6 @@ let markDccCompleted: typeof import('../db/dccTransfers.js').markDccCompleted;
 
 const BYTES = Buffer.from('0123456789abcdef');
 
-// A transfer row for alice, its file written at `dir/name` unless `write` is
-// false. `complete` false leaves it mid-receive.
 function transfer(
   dir: string,
   name: string,
@@ -111,11 +108,9 @@ afterAll(() => {
   ctx.cleanup();
 });
 
-// Settings asks this to say whether DCC is on for the account, so it answers
-// rather than 403ing like the rest of /api/dcc.
+// Settings reads this to learn whether DCC is on, so it never 403s.
 describe('GET /api/dcc/config', () => {
-  // The server's paths are the admin's business (Admin → DCC), never a
-  // member's: nothing in the answer names a directory.
+  // The server's paths are the admin's business, never a member's.
   it('reports the limits, but no path, to an account with DCC', async () => {
     process.env.LURKER_DCC_DIR = path.join(tmpRoot, 'root');
     process.env.LURKER_DCC_MAX_FILE_MB = '100';
@@ -200,11 +195,10 @@ describe('DELETE /api/dcc/:id/file', () => {
   });
 
   // Progress is checkpointed every few seconds, so a cancel with no receiver
-  // to ask (the network offline, or a row a restart left behind) records what
-  // is on disk, or the partial would count for less than it takes.
+  // to ask records what is on disk, or the partial would count for too little.
   it('records the bytes on disk when a transfer is cancelled offline', async () => {
     const dir = path.join(tmpRoot, 'cancel-bytes');
-    const id = transfer(dir, 'half.mkv', { complete: false }); // 16 bytes on disk, row says 0
+    const id = transfer(dir, 'half.mkv', { complete: false });
     expect((await getRow(id)).received_bytes).toBe(0);
     expect((await aliceAgent.post(`/api/dcc/${id}/cancel`)).status).toBe(200);
     const row = await getRow(id);
@@ -219,11 +213,8 @@ describe('DELETE /api/dcc/:id/file', () => {
     expect(fs.existsSync(path.join(dir, 'busy.mkv'))).toBe(true);
   });
 
-  // A path belongs to one row. When a newer transfer takes it (the name came
-  // free after its file was removed by hand, or a resume continued the older
-  // row's partial), the older row lets go: it can't delete the newer file.
-  // A resume continues an earlier transfer's partial under a new row. (A kept
-  // file's path is never taken: a new receive goes elsewhere, #1133.)
+  // A path belongs to one row. A resume continues the older row's partial
+  // under a new row, and the older row lets go of the path.
   it('leaves a file that a newer transfer took over alone', async () => {
     const { updateDccTransferState } = await import('../db/dccTransfers.js');
     const dir = path.join(tmpRoot, 'del-reused');
@@ -251,7 +242,6 @@ describe('DELETE /api/dcc/:id/file', () => {
     expect((await bobAgent.delete(`/api/dcc/${id}/file`)).status).toBe(404);
   });
 
-  // Like reading and downloading, deleting what you received needs no grant.
   it('works after the receive grant is revoked', async () => {
     const { setUserCapability, CAPABILITY_DCC_RECEIVE } = await import('../db/userCapabilities.js');
     const id = transfer(path.join(tmpRoot, 'del-revoked'), 'kept.mkv');
@@ -304,8 +294,7 @@ describe('GET /api/dcc/:id/file', () => {
     expect(res.headers['content-range']).toBe(`bytes */${BYTES.length}`);
   });
 
-  // The peer picks the name, so it picks the extension. Nothing it names may
-  // render on our origin.
+  // The peer picks the name, so nothing it names may render on this origin.
   it('never serves a peer-named type, whatever the extension', async () => {
     const id = transfer(path.join(tmpRoot, 'html'), 'page.html');
     const res = await getBytes(aliceAgent, `/api/dcc/${id}/file`);
@@ -391,8 +380,7 @@ describe('GET /api/dcc/:id/file', () => {
     }
   });
 
-  // A revoked grant stops what starts next; what the account already received
-  // stays its own, and stopping things never needs a grant (#1080).
+  // A revoked grant stops only what starts next (#1080).
   it('after the receive grant is revoked: serves files, refuses accept, allows reject', async () => {
     const { setUserCapability, CAPABILITY_DCC_RECEIVE } = await import('../db/userCapabilities.js');
     const id = transfer(path.join(tmpRoot, 'revoked'), 'kept.mkv');
@@ -417,8 +405,7 @@ describe('GET /api/dcc/:id/file', () => {
     }
   });
 
-  // Chat without files: the chat routes pass the gate (the 400 is the body
-  // check behind it), file actions do not.
+  // The 400 is the body check behind the gate: the chat route passed it.
   it('lets a chat-only account offer chats but not accept files', async () => {
     expect((await daveAgent.post('/api/dcc/chat').send({})).status).toBe(400);
     const accept = await daveAgent.post('/api/dcc/1/accept');
@@ -444,8 +431,7 @@ describe('GET /api/dcc/:id/file', () => {
   });
 });
 
-// #1133: a received file is the account's, apart from the transfer that
-// received it.
+// #1133: a received file is the account's, apart from its transfer.
 describe('/api/dcc/files', () => {
   const fileOf = async (transferId: number) => {
     const res = await aliceAgent.get('/api/dcc/files');
@@ -493,7 +479,6 @@ describe('/api/dcc/files', () => {
     const file = await fileOf(id);
     expect((await aliceAgent.delete(`/api/dcc/files/${file.id}`)).body).toEqual({ ok: true });
     expect(fs.existsSync(path.join(dir, 'del.mkv'))).toBe(false);
-    // Every tab drops the file, and redraws its transfer as deleted.
     expect(fanOut).toHaveBeenCalledWith(alice.id, { kind: 'dcc-file-deleted', id: file.id });
     expect(fanOut).toHaveBeenCalledWith(alice.id, {
       kind: 'dcc-transfer',
@@ -537,8 +522,7 @@ describe('/api/dcc/files', () => {
   });
 });
 
-// A finished transfer is history once its file is kept (#1133): clearing it
-// takes it off the list and leaves the file.
+// #1133: clearing a finished transfer leaves its file.
 describe('clearing transfers', () => {
   const ids = async () =>
     ((await aliceAgent.get('/api/dcc')).body.transfers as { id: number }[]).map((t) => t.id);
@@ -561,7 +545,6 @@ describe('clearing transfers', () => {
     expect(fs.existsSync(path.join(dir, 'keep.mkv'))).toBe(true);
     const file = (await files()).find((f) => f.name === 'keep.mkv')!;
     expect(file).toMatchObject({ transfer_id: null, peer_nick: 'bot', network_id: aliceNet.id });
-    // Every tab redraws the file, which names no transfer now.
     expect(fanOut).toHaveBeenCalledWith(alice.id, { kind: 'dcc-file', file });
     const bytes = await getBytes(aliceAgent, `/api/dcc/files/${file.id}/file`);
     expect(Buffer.compare(bytes.body, BYTES)).toBe(0);
@@ -572,7 +555,6 @@ describe('clearing transfers', () => {
     const dir = path.join(tmpRoot, 'clear-partial');
     const id = transfer(dir, 'half.mkv', { complete: false });
     markDccFailed(id, BYTES.length, 'interrupted');
-    // Only once the user has said so.
     const refused = await aliceAgent.delete(`/api/dcc/${id}`);
     expect(refused.status).toBe(409);
     expect(refused.body.partial).toBe(true);
@@ -619,15 +601,13 @@ describe('clearing transfers', () => {
     expect(fs.existsSync(path.join(dir, 'a.mkv'))).toBe(true);
     expect(fs.existsSync(path.join(dir, 'c.mkv'))).toBe(true);
     expect((await files()).map((f) => f.name)).toContain('a.mkv');
-    // Nothing left to clear: nothing to tell the other tabs.
     fanOut.mockClear();
     expect((await aliceAgent.post('/api/dcc/clear')).body).toEqual({ ids: [] });
     expect(fanOut).not.toHaveBeenCalled();
   });
 });
 
-// #1086: offering one of the account's files to a peer. The connection's side
-// is dccSendWiring.test.ts; here, the route's gates and what it hands on.
+// #1086. The connection's side is in dccSendWiring.test.ts.
 describe('POST /api/dcc/send', () => {
   let keepUploadedDccFile: typeof import('../db/dccFiles.js').keepUploadedDccFile;
   let insertDccSend: typeof import('../db/dccTransfers.js').insertDccSend;
@@ -642,7 +622,7 @@ describe('POST /api/dcc/send', () => {
     ({ setUserCapability, CAPABILITY_DCC_SEND } = await import('../db/userCapabilities.js'));
     ircManager = (await import('../services/irc/ircManager.js')).default;
     setUserCapability(alice.id, CAPABILITY_DCC_SEND, true);
-    // A connection that records the offer as the real one would.
+    // Inserts the transfer row as the real connection would.
     const conn = {
       offerDccSend(
         f: { id: number; name: string; size: number },
@@ -751,7 +731,7 @@ describe('POST /api/dcc/send', () => {
   });
 });
 
-// #1085: the XDCC queue's routes, over a connection that records the calls.
+// #1085
 describe('the XDCC queue routes', () => {
   let ircManager: typeof import('../services/irc/ircManager.js').default;
   let enqueueXdccPacks: typeof import('../db/dccTransfers.js').enqueueXdccPacks;

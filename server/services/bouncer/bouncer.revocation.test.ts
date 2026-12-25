@@ -1,10 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Revoking access reaches a bouncer connection (#914): revoking an API token
-// closes the clients that logged in with it, and a SASL client that hasn't
-// finished registering is covered by a pause, a deletion or a revoke. Through
-// the real api-tokens route. See bouncerHarness.ts.
+// Revoking access reaches a bouncer connection (#914), through the real api-tokens route.
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import type { Express } from 'express';
@@ -54,7 +51,6 @@ function newToken(acct: Account): { id: number; token: string } {
   return { id: created.id, token: created.token };
 }
 
-// Attached to the account's network with PASS and `secret`.
 async function attachWithPass(acct: Account, secret: string): Promise<Client> {
   const c = await harness.connect();
   cleanups.push(() => c.close());
@@ -65,7 +61,7 @@ async function attachWithPass(acct: Account, secret: string): Promise<Client> {
   return c;
 }
 
-// Logged in over SASL with `secret` (903), but not registered: no CAP END yet.
+// Logged in over SASL (903) but not registered: no CAP END yet.
 async function authenticatedOnly(acct: Account, secret: string): Promise<Client> {
   const c = await harness.connect();
   cleanups.push(() => c.close());
@@ -149,7 +145,7 @@ describe('a SASL client that has not registered yet', () => {
     const acct = harnessMod.seedAccount({ networkName: 'alpha' });
     const c = await authenticatedOnly(acct, acct.password);
 
-    // The row alone: registration reads the account as it is now.
+    // Only the row is paused, without suspendUser: registration re-reads the account.
     users.setUserPaused(acct.user.id, true);
     c.send('CAP END');
 

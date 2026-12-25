@@ -3,10 +3,6 @@
 
 // @vitest-environment happy-dom
 
-// An account held to one host, or an instance with one preset and no manual
-// entry, has nothing to choose: the picker picks, and says it did so the parent
-// can hide its way back. A list of one with a choice behind it stays a list.
-
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
@@ -44,11 +40,10 @@ describe('NetworkPicker auto-pick', () => {
   });
 
   it('shows the list when a choice remains', () => {
-    // Unrestricted: the builtins and manual entry are all on offer.
+    // Unrestricted: builtins and manual entry are on offer.
     setUp({ allowUserDefined: true });
     const open = mount(NetworkPicker, { props: { autoPickSole: true } });
     expect(open.emitted('select')).toBeUndefined();
-    // Two allowed hosts: a real list.
     setActivePinia(createPinia());
     setUp({
       allowUserDefined: true,
@@ -68,9 +63,6 @@ describe('NetworkPicker auto-pick', () => {
   });
 });
 
-// The account lockdown's sentence names the way out only where there is one:
-// on a hosted cell paying lifts it, and the control plane's account page is on
-// this origin. A self-hosted instance has no such page, so no link.
 describe('NetworkPicker held account', () => {
   const held = { networks: ['irc.lurker.chat', 'irc.libera.chat'], uploads: false };
   it('links to the account page on a hosted cell', () => {
@@ -90,8 +82,6 @@ describe('NetworkPicker held account', () => {
   });
 });
 
-// What an admin says about a recommended network shows where a builtin's does,
-// and only what was said.
 describe('NetworkPicker recommended network card', () => {
   const preset = (over: Partial<NetworkPreset> = {}): NetworkPreset => ({
     instanceId: 1,

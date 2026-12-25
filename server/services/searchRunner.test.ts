@@ -1,11 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The search process (searchRunner.ts): the same rows as the in-process
-// search, the event loop left free while a statement runs, and a statement
-// stopped when its asker goes or its time is up.
-
-// MUST be first — redirect DATABASE_PATH before the static imports below open
+// Must be first: redirects DATABASE_PATH before the static imports below open
 // the real data/lurker.db.
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
@@ -24,8 +20,7 @@ import {
   type SearchError,
 } from './searchRunner.js';
 
-// A statement that runs until it is stopped (minutes, on any machine), and
-// reads no table: the walk a real search does over a large instance.
+// Runs until it is stopped (minutes, on any machine) and reads no table.
 const ENDLESS = `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 1e12)
                  SELECT count(*) AS n FROM c`;
 
@@ -134,7 +129,6 @@ describe('runSearchQuery', () => {
     const third = runSearchQuery('SELECT 3 AS three', []);
     second.abort();
     expect(await waiting).toBe('search_aborted');
-    // The first is still the one running; the third gets its turn after it.
     first.abort();
     expect(await running).toBe('search_aborted');
     expect(await third).toEqual([{ three: 3 }]);
@@ -160,7 +154,6 @@ describe('runSearchQuery', () => {
 });
 
 describe('sharing the one slot', () => {
-  // Hold the slot with a statement that never ends, and hand back what ends it.
   function holdSlot(owner: number) {
     const asker = new AbortController();
     const held = codeOf(runSearchQuery(ENDLESS, [], { signal: asker.signal, owner }));
@@ -175,11 +168,10 @@ describe('sharing the one slot', () => {
     const order: string[] = [];
     const ask = (owner: number, name: string) =>
       runSearchQuery('SELECT 1', [], { owner }).then(() => order.push(name));
-    // Owner 1 asks three times before owner 2 asks once.
     const asked = [ask(1, 'a1'), ask(1, 'a2'), ask(1, 'a3'), ask(2, 'b1')];
     await release();
     await Promise.all(asked);
-    // Owner 1 was served last (the held search): owner 2 goes first.
+    // Owner 1 was served last (the held search), so owner 2 goes first.
     expect(order).toEqual(['b1', 'a1', 'a2', 'a3']);
   });
 
@@ -189,7 +181,6 @@ describe('sharing the one slot', () => {
       codeOf(runSearchQuery(`SELECT ${i} AS n`, [], { owner: 7 })),
     );
     const newest = runSearchQuery('SELECT 99 AS n', [], { owner: 7 });
-    // The oldest gave way at once; the rest still wait.
     expect(await waiting[0]).toBe('search_aborted');
     await release();
     expect(await Promise.all(waiting.slice(1))).toEqual(waiting.slice(1).map(() => 'resolved'));
@@ -209,8 +200,8 @@ describe('sharing the one slot', () => {
 
   it('counts the wait toward the time limit: nobody waits longer than it for a turn', async () => {
     process.env.LURKER_SEARCH_TIME_LIMIT_MS = '200';
-    // The holder is stopped at its own limit (200 ms). The one waiting behind
-    // it has a shorter one, and is told when that is up, without ever running.
+    // The holder is stopped at its own limit (200 ms); the waiter's shorter
+    // one is up first, without it ever running.
     const holder = codeOf(runSearchQuery(ENDLESS, [], { owner: 1 }));
     process.env.LURKER_SEARCH_TIME_LIMIT_MS = '50';
     const waiter = codeOf(runSearchQuery('SELECT 1', [], { owner: 2 }));
@@ -235,8 +226,7 @@ describe('sharing the one slot', () => {
 
 describe('the search process', () => {
   it('ends itself, mid-statement, when its parent dies without a word', async () => {
-    // A stand-in parent that forks the search process the way the runner
-    // does, starts a statement that never ends, and reports the child's pid.
+    // A stand-in parent forks the search process the way the runner does.
     const entry = fileURLToPath(new URL('../searchProcess.ts', import.meta.url));
     const parent = fork(
       '-e',
@@ -258,7 +248,7 @@ describe('the search process', () => {
         return false;
       }
     };
-    // Let the statement start, then kill the parent the way nothing can catch.
+    // Lets the statement start; SIGKILL gives the parent no chance to tell the child.
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(alive()).toBe(true);
     parent.kill('SIGKILL');
@@ -270,17 +260,16 @@ describe('the search process', () => {
   }, 15_000);
 
   it('goes by the parent it was told of, not the one it finds when it starts', async () => {
-    // A server that died while this process was starting has already been
-    // replaced as its parent by the time it looks, and one read then never
-    // changes (#1474). Started here with a parent that is not ours: the same
-    // thing, from where the process stands.
+    // A server that died while the process was starting is already replaced as
+    // its parent when it looks, and one read then never changes (#1474).
+    // Simulated by naming a parent pid that is not this process.
     const entry = fileURLToPath(new URL('../searchProcess.ts', import.meta.url));
     const child = fork(entry, [DATABASE_FILE, String(process.ppid)], {
       stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
     });
     const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
     child.send({ id: 1, sql: ENDLESS, params: [] });
-    // Ours, if the watchdog's never comes.
+    // Fallback kill; gaveUp tells it apart from the watchdog's SIGKILL.
     let gaveUp = false;
     const timer = setTimeout(() => {
       gaveUp = true;

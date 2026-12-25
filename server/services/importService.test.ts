@@ -29,7 +29,6 @@ let addRule: typeof import('../db/ignoredMasks.js').addRule;
 let addBookmark: typeof import('../db/bookmarks.js').addBookmark;
 let addReaction: typeof import('../db/reactions.js').addReaction;
 let removeReaction: typeof import('../db/reactions.js').removeReaction;
-// Seed an ALL-level ignore the way the pre-#301 addMask helper did.
 function addMask(args: { userId: number; networkId: number; mask: string }) {
   return addRule({
     userId: args.userId,
@@ -101,8 +100,6 @@ async function exportToBuffer(userId: number, opts: { includeMessages: boolean }
   return Buffer.concat(chunks);
 }
 
-// An archive's entries, and an archive built back from them — for a test that
-// edits one file of a real export.
 async function unzipToMap(buf: Buffer): Promise<Map<string, Buffer>> {
   const yauzl = await import('yauzl');
   return new Promise((resolve, reject) => {
@@ -197,12 +194,9 @@ function seedAlice(): { alice: User; net: Network; ruleId: number } {
 
 describe('importFromZipBuffer — roundtrip', () => {
   it('restores an rfc1459 network with per-network folds — no mid-restore fork (#707)', async () => {
-    // The archive carries the network's declared CASEMAPPING, and the buffer
-    // rows must be re-folded under THAT rule on the way in: a legacy
-    // toLowerCase here writes folds the message import's own resolver then
-    // misses, minting a duplicate buffer during the restore — and the healing
-    // refold never runs, because the imported mapping makes the first
-    // reconnect's stored===declared check a no-op.
+    // Buffer rows must be re-folded under the archive's CASEMAPPING on import: the
+    // message import's resolver misses a toLowerCase fold and mints a duplicate
+    // buffer, and the reconnect refold is a no-op since stored === declared.
     const src = createUser(`refold_src_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
     const net = createNetwork(src.id, {
       name: 'rfc1459net',
@@ -236,7 +230,6 @@ describe('importFromZipBuffer — roundtrip', () => {
       .prepare(`SELECT id, casemapping FROM networks WHERE user_id = ?`)
       .get(dst.id) as { id: number; casemapping: string | null };
     expect(dstNet.casemapping).toBe('rfc1459');
-    // ONE channel row, folded under the imported mapping, holding the history.
     const rows = db
       .prepare(
         `SELECT id, target, target_folded FROM buffers WHERE network_id = ? AND kind = 'channel'`,
@@ -259,7 +252,6 @@ describe('importFromZipBuffer — roundtrip', () => {
     const result = await importFromZipBuffer(bob.id, buf);
     expect(result.manifest.export_format_version).toBe(EXPORT_FORMAT_VERSION);
 
-    // Bob now owns mirror copies — new ids, same payloads.
     const bobNets = db.prepare('SELECT * FROM networks WHERE user_id = ?').all(bob.id) as Array<{
       id: number;
       name: string;
@@ -279,14 +271,12 @@ describe('importFromZipBuffer — roundtrip', () => {
       .all(bobNets[0].id) as Array<{ text: string; msgid: string | null }>;
     expect(bobMessages.length).toBe(2);
     expect(bobMessages.map((m) => m.text)).toEqual(['hello', 'hi alice']);
-    // The IRCv3 msgid column (#450) round-trips losslessly.
     expect(bobMessages.map((m) => m.msgid)).toEqual(['seed-msgid-1', null]);
 
     const bobBookmarks = db
       .prepare('SELECT * FROM user_bookmarks WHERE user_id = ?')
       .all(bob.id) as Array<{ message_id: number }>;
     expect(bobBookmarks.length).toBe(1);
-    // Bookmark must point to a real message owned by bob's network.
     const bookmarkedMsg = db
       .prepare('SELECT network_id FROM messages WHERE id = ?')
       .get(bobBookmarks[0].message_id) as { network_id: number };
@@ -308,8 +298,6 @@ describe('importFromZipBuffer — roundtrip', () => {
     expect(bobPins[0].network_id).toBe(bobNets[0].id);
     expect(bobPins[0].target).toBe('#general');
 
-    // Favorites ride the same buffer_id rekey; the imported row points at
-    // bob's minted #general, not alice's id.
     const bobFavorites = db
       .prepare(
         `SELECT b.network_id, b.target FROM favorite_buffers f
@@ -331,7 +319,7 @@ describe('importFromZipBuffer — roundtrip', () => {
     expect(bobNotes[0].nick).toBe('bob');
     expect(bobNotes[0].note).toBe('lives in berlin');
 
-    // What was set on other people (#1449) rides the same rekey, a hidden key included.
+    // Nick metadata (#1449), a hidden key included.
     const bobNickMetadata = db
       .prepare(
         'SELECT network_id, nick, key, value FROM user_nick_metadata WHERE user_id = ? ORDER BY key',
@@ -342,7 +330,7 @@ describe('importFromZipBuffer — roundtrip', () => {
       { network_id: bobNets[0].id, nick: 'bob', key: 'timezone', value: 'Europe/Berlin' },
     ]);
 
-    // Our own metadata (#1189) rides the network rekey, saved unsets and all.
+    // Own metadata (#1189), saved unsets included.
     const bobMetadata = db
       .prepare('SELECT network_id, key, value FROM network_metadata WHERE user_id = ? ORDER BY key')
       .all(bob.id);
@@ -367,21 +355,17 @@ describe('importFromZipBuffer — roundtrip', () => {
     }>;
     expect(bobUploads.length).toBe(1);
     expect(bobUploads[0].url).toBe('https://example.com/foo.jpg');
-    // Thumbnail blob was re-attached from the zip entry.
     expect(bobUploads[0].thumbnail).not.toBeNull();
     expect(Buffer.from(bobUploads[0].thumbnail!).length).toBeGreaterThan(0);
     expect(result.thumbnailsAttached).toBe(1);
-    // synced_to_cp and removed are operational state left out of the portable
-    // contract, so the imported row gets the schema defaults (0) — not a NULL
-    // that would fail the NOT NULL constraint (the old-archive import hazard).
+    // synced_to_cp and removed are not exported; the import takes the schema
+    // defaults, not a NULL that fails the NOT NULL constraint.
     expect(bobUploads[0].synced_to_cp).toBe(0);
     expect(bobUploads[0].removed).toBe(0);
   });
 
-  // The export names thumbnail entries from the blob's magic bytes and the import
-  // matches them by extension — two places that have to agree. Since #560 the
-  // bytes are WebP, so a jpg-only regex on either side silently drops thumbnails
-  // on restore. Round-trip a real WebP thumb to keep them honest.
+  // Export names thumbnail entries from magic bytes and import matches them by
+  // extension; a jpg-only regex on either side drops WebP thumbnails (#560).
   it('round-trips a WebP thumbnail, not just a legacy JPEG one', async () => {
     const { alice } = seedAlice();
     const webpThumb = await sharp({
@@ -406,7 +390,7 @@ describe('importFromZipBuffer — roundtrip', () => {
       await exportToBuffer(alice.id, { includeMessages: false }),
     );
 
-    // Both thumbnails came back: the seeded JPEG and the WebP one.
+    // The seeded JPEG and the WebP one.
     expect(result.thumbnailsAttached).toBe(2);
     const restored = db
       .prepare('SELECT thumbnail FROM upload_history WHERE user_id = ? AND mime = ?')
@@ -431,22 +415,18 @@ describe('importFromZipBuffer — roundtrip', () => {
   });
 
   it('treats an account with only auto-synced user_settings as empty', async () => {
-    // Reproduces the real-world case: client auto-pushes system.timezone on
-    // every bootstrap, so a brand-new account has 1 row in user_settings
-    // before the user does anything. That should not block an import; the
-    // imported settings replace whatever was auto-synced.
+    // The client pushes system.timezone on every bootstrap, so a new account
+    // already has one user_settings row.
     const { alice } = seedAlice();
     const fresh = createUser(`fresh_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
     setUserSetting(fresh.id, 'system.timezone', 'America/Chicago');
     const buf = await exportToBuffer(alice.id, { includeMessages: false });
     const result = await importFromZipBuffer(fresh.id, buf);
     expect(result.counts.networks).toBe(1);
-    // user_settings row from alice's export wins; fresh's auto-synced row gone.
     const tz = db
       .prepare(`SELECT value FROM user_settings WHERE user_id = ? AND key = 'system.timezone'`)
       .get(fresh.id);
-    // alice didn't set timezone, so post-import there should be no row at
-    // that key (the export's user_settings overwrites the table).
+    // alice set no timezone, and the import overwrites user_settings.
     expect(tz).toBeUndefined();
   });
 
@@ -506,9 +486,7 @@ describe('importFromZipBuffer — roundtrip', () => {
   });
 
   it('imports an archive from before a NOT NULL column existed, with the table default', async () => {
-    // Every column added since an archive was written is missing from it;
-    // flood_protection (#1193), position and proxy_enabled are NOT NULL and
-    // take their defaults rather than refusing the row.
+    // flood_protection (#1193), position and proxy_enabled are NOT NULL.
     const { alice } = seedAlice();
     const buf = await exportToBuffer(alice.id, { includeMessages: false });
     const yauzl = await import('yauzl');
@@ -606,21 +584,20 @@ describe('importFromZipBuffer — roundtrip', () => {
       Array<Record<string, unknown>>
     >;
     const valid = data.ignored_masks[0];
-    // A raw INSERT would have stored both of these verbatim. Clone the valid row
-    // (so the user_id/network_id FKs rekey) and corrupt the copies.
+    // Clones of the valid row, so the user_id/network_id FKs rekey.
     data.ignored_masks.push({
       ...valid,
       id: 999999,
       mask: 'eviltimer',
       pattern_kind: 'substr',
-      expires_at: 'whenever', // non-ISO → never lapses, never sweeps
+      expires_at: 'whenever', // non-ISO: never lapses, never sweeps
     });
     data.ignored_masks.push({
       ...valid,
       id: 999998,
       mask: 'brokenregex',
       pattern: '(',
-      pattern_kind: 'regex', // won't compile
+      pattern_kind: 'regex',
       expires_at: null,
     });
     entries.set('data.json', Buffer.from(JSON.stringify(data)));
@@ -640,9 +617,9 @@ describe('importFromZipBuffer — roundtrip', () => {
         mask: string;
       }>
     ).map((r) => r.mask);
-    expect(masks).toContain('spammer!*@*'); // the valid rule imported
-    expect(masks).not.toContain('brokenregex'); // invalid regex rejected
-    expect(masks).not.toContain('eviltimer'); // non-ISO expiry rejected
+    expect(masks).toContain('spammer!*@*');
+    expect(masks).not.toContain('brokenregex');
+    expect(masks).not.toContain('eviltimer');
   });
 
   it('imports successfully without messages section', async () => {
@@ -673,7 +650,6 @@ describe('importFromZipBuffer — roundtrip', () => {
     ).n;
     expect(bookmarks).toBe(0);
 
-    // Networks and other settings still made it.
     const nets = (
       db.prepare('SELECT COUNT(*) AS n FROM networks WHERE user_id = ?').get(dave.id) as {
         n: number;
@@ -681,8 +657,7 @@ describe('importFromZipBuffer — roundtrip', () => {
     ).n;
     expect(nets).toBe(1);
 
-    // buffer_reads FK to messages, so settings-only imports must skip those
-    // rows cleanly instead of failing the import.
+    // buffer_reads has an FK to messages, so a settings-only import skips those rows.
     const reads = (
       db.prepare('SELECT COUNT(*) AS n FROM buffer_reads WHERE user_id = ?').get(dave.id) as {
         n: number;
@@ -691,8 +666,8 @@ describe('importFromZipBuffer — roundtrip', () => {
     expect(reads).toBe(0);
   });
 
-  // #992: a reaction lands on the imported copy of the line it was on — the
-  // equivalence test can't see that, since message_id is rekeyed.
+  // #992: message_id is rekeyed, so the equivalence test cannot see which line a
+  // reaction landed on.
   it('puts each reaction back on its own line', async () => {
     const { alice, net } = seedAlice();
     const [hello, hi] = db
@@ -732,7 +707,6 @@ describe('importFromZipBuffer — roundtrip', () => {
     ]);
   });
 
-  // A reaction whose line isn't in the archive has nothing to stand on.
   it('drops a reaction whose line didn’t make the trip', async () => {
     const { alice, net } = seedAlice();
     const [hello] = db
@@ -748,7 +722,6 @@ describe('importFromZipBuffer — roundtrip', () => {
       time: '2026-05-17T10:05:00Z',
     });
     const buf = await exportToBuffer(alice.id, { includeMessages: true });
-    // The same archive with the line gone from messages.ndjson.
     const entries = await unzipToMap(buf);
     const kept = entries
       .get('messages.ndjson')!
@@ -763,9 +736,8 @@ describe('importFromZipBuffer — roundtrip', () => {
     expect(result.counts.messages).toBe(1);
   });
 
-  // An edited archive: a duplicate is skipped as the live insert skips one,
-  // instead of failing the whole import, and nick_folded is recomputed from
-  // the nick, so Bob's unreact still finds his reaction.
+  // A duplicate is skipped as the live insert skips one, not fatal to the import.
+  // nick_folded is recomputed from the nick, so Bob's unreact still finds his reaction.
   it('skips a duplicate reaction and recomputes nick_folded', async () => {
     const { alice, net } = seedAlice();
     const [hello] = db
@@ -811,7 +783,6 @@ describe('importFromZipBuffer — roundtrip', () => {
       last_read_message_id: number;
     }>;
     expect(reads.length).toBe(1);
-    // last_read_message_id points to a message that exists in this DB.
     const msg = db
       .prepare('SELECT id FROM messages WHERE id = ?')
       .get(reads[0].last_read_message_id);
@@ -820,7 +791,6 @@ describe('importFromZipBuffer — roundtrip', () => {
 
   it('round-trips the /clear marker (cleared_before_message_id, cleared_at) through export+import', async () => {
     const { alice, net } = seedAlice();
-    // Anchor a /clear at the second message in #general (m2 id = m1 + 1).
     const ts = '2026-05-26T12:34:56.000Z';
     const m2Id = (
       db
@@ -833,7 +803,6 @@ describe('importFromZipBuffer — roundtrip', () => {
     const buf = await exportToBuffer(alice.id, { includeMessages: true });
     await importFromZipBuffer(ned.id, buf);
 
-    // Find the rekeyed message that corresponds to the source boundary.
     const importedRead = db.prepare('SELECT * FROM buffer_reads WHERE user_id = ?').get(ned.id) as {
       last_read_message_id: number;
       cleared_before_message_id: number | null;
@@ -841,7 +810,6 @@ describe('importFromZipBuffer — roundtrip', () => {
     };
     expect(importedRead.cleared_at).toBe(ts);
     expect(importedRead.cleared_before_message_id).not.toBeNull();
-    // The boundary points to a real message row in the imported user's space.
     const msg = db
       .prepare('SELECT id FROM messages WHERE id = ?')
       .get(importedRead.cleared_before_message_id);
@@ -849,11 +817,9 @@ describe('importFromZipBuffer — roundtrip', () => {
   });
 
   it('preserves the read pointer when the /clear boundary message is missing from the import', async () => {
-    // Surgically construct a malformed archive: a buffer_reads row whose
-    // cleared_before_message_id references a message id that DOES NOT exist
-    // in messages.ndjson. The naive fkRekey path would drop the entire row
-    // (and lose last_read_message_id along with it); fkRekeyNullable should
-    // keep the row with NULL clear instead.
+    // cleared_before_message_id references a message missing from messages.ndjson.
+    // fkRekey would drop the whole row and its last_read_message_id;
+    // fkRekeyNullable keeps the row with a NULL clear.
     const { alice } = seedAlice();
     const buf = await exportToBuffer(alice.id, { includeMessages: true });
     const yauzl = await import('yauzl');
@@ -886,8 +852,7 @@ describe('importFromZipBuffer — roundtrip', () => {
     });
 
     const data = JSON.parse(entries.get('data.json')!.toString('utf8'));
-    // Inject a clear marker pointing at id 999999 — guaranteed missing from
-    // messages.ndjson (which only carries alice's two seeded messages).
+    // 999999 is missing from messages.ndjson, which holds only the two seeded messages.
     expect(data.buffer_reads.length).toBe(1);
     const originalLastRead = data.buffer_reads[0].last_read_message_id;
     data.buffer_reads[0].cleared_before_message_id = 999999;
@@ -904,7 +869,6 @@ describe('importFromZipBuffer — roundtrip', () => {
     const olive = createUser(`olive_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
     await importFromZipBuffer(olive.id, rebuilt);
 
-    // The row must survive — losing it would also strand a valid read pointer.
     const importedRead = db
       .prepare('SELECT * FROM buffer_reads WHERE user_id = ?')
       .get(olive.id) as
@@ -915,9 +879,7 @@ describe('importFromZipBuffer — roundtrip', () => {
         }
       | undefined;
     expect(importedRead).toBeDefined();
-    // Boundary nulls out (FK target was missing); cleared_at is a stale
-    // scalar but the read path masks it via the boundary check, so callers
-    // see a clean no-clear state.
+    // cleared_at stays as a stale scalar; the read path masks it via the boundary check.
     expect(importedRead!.cleared_before_message_id).toBeNull();
     const importedNetworkId = (
       db.prepare('SELECT id FROM networks WHERE user_id = ?').get(olive.id) as { id: number }
@@ -926,9 +888,7 @@ describe('importFromZipBuffer — roundtrip', () => {
       clearedBeforeId: 0,
       clearedAt: null,
     });
-    // The rekeyed read pointer must land on a real message row in olive's
-    // imported network (not the original alice id; that would be a leaked
-    // foreign id from before rekey).
+    // The original alice id here would be a foreign id leaked from before the rekey.
     expect(importedRead!.last_read_message_id).not.toBe(originalLastRead);
     const msg = db
       .prepare('SELECT id FROM messages WHERE id = ?')
@@ -937,11 +897,9 @@ describe('importFromZipBuffer — roundtrip', () => {
   });
 
   it('imports an older archive whose messages omit late-added NOT NULL columns (mirrored #439, notable #470, reply_to_self #993)', async () => {
-    // A backup taken before messages.mirrored / messages.notable existed has no
-    // such key in messages.ndjson. Both are NOT NULL DEFAULT-ed, but a column
-    // default does NOT apply when the importer binds an explicit NULL for a
-    // missing key — so without the import-side fallback the insert fails with a
-    // NOT NULL constraint and aborts the entire restore.
+    // A column default does not apply when the importer binds an explicit NULL for a
+    // missing key, so without the import-side fallback the insert fails NOT NULL
+    // and aborts the restore.
     const { alice } = seedAlice();
     const buf = await exportToBuffer(alice.id, { includeMessages: true });
     const yauzl = await import('yauzl');
@@ -973,7 +931,6 @@ describe('importFromZipBuffer — roundtrip', () => {
       });
     });
 
-    // Strip `mirrored` and `notable` from every messages row to mimic an older archive.
     const msgsKey = [...entries.keys()].find((k) => k.endsWith('messages.ndjson'));
     expect(msgsKey).toBeDefined();
     const stripped = entries
@@ -1004,8 +961,7 @@ describe('importFromZipBuffer — roundtrip', () => {
     );
     await importFromZipBuffer(olive.id, rebuilt);
 
-    // Restore succeeds and the messages land with mirrored defaulted to 0 and
-    // notable defaulted to 1 (old history predates the notability model → counts).
+    // notable defaults to 1: history older than the notability model counts.
     const rows = db
       .prepare(
         'SELECT m.mirrored, m.notable, m.reply_to_self FROM messages m JOIN networks n ON n.id = m.network_id WHERE n.user_id = ?',
@@ -1018,9 +974,8 @@ describe('importFromZipBuffer — roundtrip', () => {
   });
 
   it('converts a legacy archive (channels + closed_buffers, no buffers table) into registry rows', async () => {
-    // A backup taken before the buffers registry: existence lived in messages,
-    // autojoin/key in `channels`, hide flags in `closed_buffers`. Simulate one
-    // by rewriting a modern export's data.json to the old shape.
+    // Before the buffers registry, existence lived in messages, autojoin/key in
+    // `channels`, hide flags in `closed_buffers`.
     const { alice, net } = seedAlice();
     // A DM with history that the legacy archive marks closed (a tombstone).
     insertMessage({
@@ -1109,23 +1064,21 @@ describe('importFromZipBuffer — roundtrip', () => {
     const dusty = buffers.getBuffer(pat.id, patNet, '#dusty')!;
     expect(dusty.state).toBe('closed');
     expect(dusty.closedAt).toBeNull(); // never surfaced, not user-closed
-    expect(dusty.autojoin).toBe(false); // joined=0 in the archive
+    expect(dusty.autojoin).toBe(false);
 
-    // The closed tombstone wins over the message-derived open row, folded.
+    // The closed tombstone wins over the message-derived open row; the target is folded.
     const mallory = buffers.getBuffer(pat.id, patNet, 'MALLORY')!;
     expect(mallory.state).toBe('closed');
     expect(mallory.closedAt).toBe('2026-05-18T00:00:00Z');
 
-    // A history-less channel absent from the legacy tables gets no row at all
-    // — legacy existence WAS message history.
+    // #dev has no history and is absent from the legacy tables: legacy existence
+    // was message history.
     expect(buffers.getBuffer(pat.id, patNet, '#dev')).toBeUndefined();
   });
 
   it("skips a pre-v19 archive's contacts sections (tables dropped with buffer favorites)", async () => {
-    // Backups taken before schema v19 carry `contacts`/`contact_targets`
-    // sections; the registry no longer declares them, and import iterates the
-    // registry — never the archive's keys — so they must be silently ignored,
-    // not fatal. This pins the property the drop relied on.
+    // Import iterates the registry, never the archive's keys, so pre-v19
+    // `contacts`/`contact_targets` sections are ignored, not fatal.
     const { alice, net } = seedAlice();
     const buf = await exportToBuffer(alice.id, { includeMessages: false });
     const yauzl = await import('yauzl');
@@ -1173,10 +1126,7 @@ describe('importFromZipBuffer — roundtrip', () => {
 
     const quinn = createUser(`quinn_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
     const result = await importFromZipBuffer(quinn.id, rebuilt);
-    // The rest of the archive lands normally — including the real
-    // favorite_buffers section (seedAlice favorites #general) — while the
-    // contacts payload never surfaces: no tables to land in, and no favorite
-    // conjured from Zoe's contact row.
+    // seedAlice favorites #general; no favorite is conjured from Zoe's contact row.
     expect(result.counts.networks).toBeGreaterThan(0);
     const quinnFavorites = db
       .prepare(
@@ -1189,7 +1139,6 @@ describe('importFromZipBuffer — roundtrip', () => {
 
   it('rejects an archive without a manifest', async () => {
     createUser(`eve_${Date.now()}`);
-    // A zip with only an unrelated file.
     const { ZipArchive } = await import('archiver');
     const archive = new ZipArchive();
     const chunks: Buffer[] = [];
@@ -1228,15 +1177,10 @@ describe('importFromZipBuffer — roundtrip', () => {
   });
 });
 
-// Full equivalence: every exported table populated, exported, imported, and
-// then compared row-for-row across the two accounts. Columns that are
-// expected to differ (rekeyed FKs, autoincrement PKs, last_seen_at on users)
-// are projected out so the comparison fails *only* if the payload diverged.
 function uniqueUsername(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
-// Internal helper type to access common properties across all table defs.
 type AnyTableDef = {
   mode: string;
   scope: string;
@@ -1247,28 +1191,15 @@ type AnyTableDef = {
   rowWhere?: string;
 };
 
-// Columns re-derived on the target instance rather than round-tripped verbatim,
-// so they legitimately differ from the source and must be excluded from the
-// payload comparison. `ignored_masks` is the only table re-inserted through a
-// service on import (ignoreRulesService.add, for regex/expiry validation — see
-// importService), and that path lets the DB stamp `created_at` at import time
-// instead of preserving the original. Every other table round-trips created_at
-// via the positional insert, so this exclusion is deliberately table-scoped —
-// widening it would mask a real regression elsewhere. (Comparing created_at
-// here is also what made this test flaky: alice's seed time and bob's import
-// time differ whenever the clock ticks a second mid-run.)
-// `satisfies` keeps the keys checked against the real table registry — a
-// mistyped table name is a compile error rather than a silently-ineffective
-// exclusion (which would let the flake back in) — while the `Record<string, …>`
-// annotation keeps it indexable by the arbitrary `table` string below.
+// Import re-inserts ignored_masks through ignoreRulesService.add, which stamps
+// created_at at import time; comparing it flakes when the clock ticks a second
+// mid-run. Table-scoped: every other table round-trips it.
+// `satisfies` makes a mistyped table name a compile error.
 const VOLATILE_COLUMNS: Record<string, string[]> = {
   ignored_masks: ['created_at'],
 } satisfies Partial<Record<keyof typeof EXPORT_TABLES, string[]>>;
 
-// Columns that legitimately differ between the source and target accounts.
-// Per-table FK-rekey columns are taken from the registry; PKs of
-// autoincrement tables also differ; matched_rule_id can legitimately turn
-// to NULL on import if its rule wasn't carried over (it shouldn't here).
+// PKs and rekeyed FK columns differ between the source and target accounts.
 function projectionFor(table: string, def: AnyTableDef): string[] {
   const skip = new Set<string>(VOLATILE_COLUMNS[table] ?? []);
   if (def.pk) skip.add(def.pk);
@@ -1277,8 +1208,8 @@ function projectionFor(table: string, def: AnyTableDef): string[] {
   return def.columns.filter((c) => !skip.has(c) && !blobColumns.includes(c));
 }
 
-// Sort rows deterministically using their stable (non-rekeyed) columns so
-// the comparison doesn't depend on insertion order or autoincrement ids.
+// Sorts on the stable columns, so the comparison ignores insertion order and
+// autoincrement ids.
 function sortKey(row: Record<string, unknown>, keys: string[]): string {
   return keys
     .map((k) => {
@@ -1290,8 +1221,7 @@ function sortKey(row: Record<string, unknown>, keys: string[]): string {
 }
 
 describe('importFromZipBuffer — end-to-end equivalence', () => {
-  // Seeds every table declared as 'export' or 'partial' so the equivalence
-  // test exercises the full registry, not a subset.
+  // Seeds every table declared 'export' or 'partial'.
   function seedComplete(): User {
     const user = createUser(uniqueUsername('alice'));
     const net1 = createNetwork(user.id, {
@@ -1352,7 +1282,6 @@ describe('importFromZipBuffer — end-to-end equivalence', () => {
     setUserSetting(user.id, 'chat.consolidate.join_part', true);
     const rule = createRule(user.id, { pattern: 'alice', kind: 'plain', case_sensitive: false });
     createRule(user.id, { pattern: 'urgent', kind: 'regex', case_sensitive: true });
-    // highlight_rule_networks via direct insert (no helper exposes it cleanly).
     db.prepare('INSERT INTO highlight_rule_networks (rule_id, network_id) VALUES (?, ?)').run(
       rule!.id,
       net1.id,
@@ -1371,8 +1300,8 @@ describe('importFromZipBuffer — end-to-end equivalence', () => {
     buffers.close(user.id, net1.id, '#oldchan');
     addBookmark(user.id, m1.id as number);
     addBookmark(user.id, m2.id as number);
-    // Reactions (#992): a peer's on our line (to_self, with a userhost), and
-    // ours on theirs.
+    // Reactions (#992): a peer's on the user's line (to_self, with a userhost), and
+    // the user's on theirs.
     addReaction({
       messageId: m1.id as number,
       networkId: net1.id,
@@ -1392,7 +1321,7 @@ describe('importFromZipBuffer — end-to-end equivalence', () => {
       toSelf: false,
       time: '2026-05-17T10:03:00Z',
     });
-    // A tombstone (#1009): taken back, and kept for bouncer history.
+    // A tombstone (#1009): kept for bouncer history, left out of the export.
     addReaction({
       messageId: m1.id as number,
       networkId: net1.id,
@@ -1403,7 +1332,6 @@ describe('importFromZipBuffer — end-to-end equivalence', () => {
       time: '2026-05-17T10:04:00Z',
     });
     removeReaction(m1.id as number, 'carol', '🎉', false, '2026-05-17T10:05:00Z');
-    // (Left behind by the export — see the tombstone test.)
     setReadState(user.id, net1.id, '#general', m2.id as number);
     writeAwayMarker(user.id, net1.id, {
       awayDatetime: '2026-05-17T11:00:00Z',
@@ -1460,8 +1388,7 @@ describe('importFromZipBuffer — end-to-end equivalence', () => {
       default:
         throw new Error(`unknown scope ${def.scope}`);
     }
-    // The rows the exporter selects: a table's rowWhere leaves some behind on
-    // purpose (reaction tombstones, #1009), so they're no part of equivalence.
+    // rowWhere leaves some rows out of the export on purpose (reaction tombstones, #1009).
     if (def.rowWhere) sql += ` AND (${def.rowWhere})`;
     return db.prepare(sql).all(userId) as Record<string, unknown>[];
   }
@@ -1479,8 +1406,7 @@ describe('importFromZipBuffer — end-to-end equivalence', () => {
       .toSorted((a, b) => sortKey(a, projection).localeCompare(sortKey(b, projection)));
   }
 
-  // upload_history thumbnails ship as separate zip entries, but on the
-  // imported side they end up back in the row. Compare BLOBs by content.
+  // Thumbnails ship as separate zip entries and land back in the row on import.
   function blobsFor(userId: number): (string | null)[] {
     const rows = db
       .prepare(`SELECT thumbnail FROM upload_history WHERE user_id = ? ORDER BY id ASC`)
@@ -1499,28 +1425,22 @@ describe('importFromZipBuffer — end-to-end equivalence', () => {
 
     for (const [table, def] of Object.entries(EXPORT_TABLES)) {
       if (def.mode !== 'export' && def.mode !== 'partial') continue;
-      // `users` is identity-only: alice keeps her username on alice's
-      // instance, bob keeps his on bob's. We don't expect equivalence here.
+      // `users` is identity-only: each account keeps its own username.
       if (table === 'users') continue;
 
       const anyDef = def as unknown as AnyTableDef;
       let aliceRows = rowsFor(alice.id, table, anyDef);
       let bobRows = rowsFor(bob.id, table, anyDef);
 
-      // Sentinel buffer rows (:system:, :server:<id>) are install-local
-      // fixtures, excluded from the archive on export and minted by each
-      // install for itself (alice's exist for her networks; bob's imported
-      // networks mint theirs on first use) — so equivalence is over the real
-      // buffers only.
+      // Sentinel buffers (:system:, :server:<id>) are left out of the archive and
+      // minted by each install.
       if (table === 'buffers') {
         const real = (r: Record<string, unknown>) => !String(r.target).startsWith(':');
         aliceRows = aliceRows.filter(real);
         bobRows = bobRows.filter(real);
       }
 
-      // Count parity first — catches missing inserts before we get into
-      // payload comparisons (the payload diff would also catch it, but the
-      // count failure points at the table much more directly).
+      // Count first: a failure here names the table more directly than the payload diff.
       expect(
         bobRows.length,
         `row count mismatch for ${table}: alice=${aliceRows.length}, bob=${bobRows.length}`,
@@ -1534,26 +1454,21 @@ describe('importFromZipBuffer — end-to-end equivalence', () => {
       );
     }
 
-    // BLOBs aren't in the column projection — verify separately.
     expect(blobsFor(bob.id)).toEqual(blobsFor(alice.id));
 
-    // created_at for ignored_masks is excluded from the payload diff above
-    // (VOLATILE_COLUMNS) because import re-stamps it. Assert it's still
-    // populated on the imported side rather than dropped/null.
+    // Import re-stamps ignored_masks.created_at; it must still be populated.
     const bobMaskTimes = db
       .prepare('SELECT created_at FROM ignored_masks WHERE user_id = ?')
       .all(bob.id) as Array<{ created_at: string | null }>;
     expect(bobMaskTimes.length).toBeGreaterThan(0);
     expect(bobMaskTimes.every((r) => !!r.created_at)).toBe(true);
 
-    // Structural FK sanity: every per-network row in bob's tables must
-    // point at one of bob's networks, not alice's.
     const bobNetIds = new Set(
       (
         db.prepare('SELECT id FROM networks WHERE user_id = ?').all(bob.id) as Array<{ id: number }>
       ).map((r) => r.id),
     );
-    void bobNetIds; // used for documentation; sanity check is done via SQL below
+    void bobNetIds; // unused; the check runs in SQL below
     const tablesWithNetworkFk = Object.entries(EXPORT_TABLES)
       .filter(
         ([, d]) =>
@@ -1579,7 +1494,7 @@ describe('importFromZipBuffer — end-to-end equivalence', () => {
       expect(strayForBob, `${t} has bob rows referencing non-bob networks`).toBe(0);
     }
 
-    // Rule-network junction (no user_id column) — verify via_rules scope.
+    // highlight_rule_networks has no user_id column, so it is checked through its rules.
     const junctionStray = (
       db
         .prepare(
@@ -1593,9 +1508,7 @@ describe('importFromZipBuffer — end-to-end equivalence', () => {
   });
 });
 
-// A user's own configured uploaders (#514). They became exportable when the
-// legacy uploads.* settings keys — which used to carry this across an export —
-// were deleted, so without this they'd vanish from a user's data export entirely.
+// A user's own configured uploaders (#514).
 describe('uploader_config — export/import', () => {
   it('carries a personal uploader across, WITHOUT its secret', async () => {
     const alice = createUser(`up_alice_${Date.now()}`);
@@ -1613,9 +1526,8 @@ describe('uploader_config — export/import', () => {
     setUserSetting(alice.id, 'uploads.uploader_id', mine);
 
     const buf = await exportToBuffer(alice.id, { includeMessages: false });
-    // The secret must not be anywhere in the archive: on a keyless self-host the
-    // at-rest envelope is a plaintext passthrough, so a naive export would put the
-    // token in the clear inside a zip the user hands around.
+    // On a keyless self-host the at-rest envelope is a plaintext passthrough, so a
+    // naive export would carry the token in the clear.
     expect(buf.toString('binary')).not.toContain('TOP-SECRET-TOKEN');
 
     await importFromZipBuffer(bob.id, buf);
@@ -1636,16 +1548,14 @@ describe('uploader_config — export/import', () => {
     expect(bobRows[0].driver).toBe('zipline');
     expect(bobRows[0].label).toBe('My Zipline');
     expect(JSON.parse(bobRows[0].config_json).url).toBe('https://zip.example');
-    // Arrives credential-less by design — Bob re-enters the token.
     expect(bobRows[0].secrets_enc).toBeNull();
-    // An imported row can never smuggle itself in as an offered instance default.
+    // An imported row cannot become an offered instance default.
     expect(bobRows[0].is_default).toBe(0);
     expect(bobRows[0].offered_to_users).toBe(0);
     expect(bobRows[0].locked).toBe(0);
 
-    // The selection pointer is an id living inside a user_settings VALUE — the one
-    // id in the archive the column-based rekey machinery can't see. It must be
-    // rewritten to Bob's new row, not left pointing at Alice's.
+    // The selection pointer is an id inside a user_settings value, which the
+    // column-based rekey cannot see.
     expect(getUserSettings(bob.id)['uploads.uploader_id']).toBe(bobRows[0].id);
     expect(getUserSettings(bob.id)['uploads.uploader_id']).not.toBe(mine);
   });
@@ -1662,7 +1572,6 @@ describe('uploader_config — export/import', () => {
     const buf = await exportToBuffer(alice.id, { includeMessages: false });
     await importFromZipBuffer(bob.id, buf);
 
-    // The operator's rows are not Alice's data and must not ride along.
     expect(
       db
         .prepare(
@@ -1670,8 +1579,7 @@ describe('uploader_config — export/import', () => {
         )
         .get(bob.id),
     ).toEqual({ n: 0 });
-    // An instance id means nothing on the target, so the pointer is dropped and
-    // Bob lands on the target's own default rather than a dangling id.
+    // An instance id means nothing on the target.
     expect(getUserSettings(bob.id)['uploads.uploader_id']).toBeUndefined();
   });
 });
@@ -1700,18 +1608,17 @@ describe('user_themes — export/import', () => {
     const imported = themesService.list(bob.id).find((t) => t.name === 'Ocean');
     expect(imported).toBeDefined();
     expect(imported!.values).toEqual({ 'look.color.bg': '#101010', 'look.color.fg': '#f0f0f0' });
-    // The pointer follows the theme's NEW id on the target; built-ins pass through.
     expect(getUserSettings(bob.id)['look.theme.active']).toBe(String(imported!.id));
     expect(getUserSettings(bob.id)['look.theme.light']).toBe('dark');
   });
 
-  // An archive from before schema v30: font size, weight and smoothing lived in
-  // the theme. The import lands as the migration would have left that install.
+  // An archive from before schema v30, when font size, weight and smoothing lived
+  // in the theme. The import lands as the migration would have left that install.
   it('keeps the font size an older archive held only in its active theme', async () => {
     const themesService = (await import('./themesService.js')).default;
     const { getUserSettings } = await import('../db/settings.js');
     const { alice } = seedAlice();
-    // As a 2.8.0 install stored them: the service would drop these keys today.
+    // As a 2.8.0 install stored them: the service drops these keys.
     const big = db
       .prepare(`INSERT INTO user_themes (user_id, name, values_json) VALUES (?, ?, ?)`)
       .run(
@@ -1728,8 +1635,7 @@ describe('user_themes — export/import', () => {
       'Not active',
       JSON.stringify({ 'look.color.bg': '#202020', 'look.font.size': 30 }),
     );
-    // A theme that held nothing but a size: with that gone there is no theme
-    // left to import, and the size must not go with it.
+    // A theme holding only a size: no theme is left to import, but the size must survive.
     const onlySize = db
       .prepare(`INSERT INTO user_themes (user_id, name, values_json) VALUES (?, ?, ?)`)
       .run(alice.id, 'Only a size', JSON.stringify({ 'look.font.size': 22 }));
@@ -1745,7 +1651,7 @@ describe('user_themes — export/import', () => {
     setUserSetting(carol.id, 'look.theme.active', String(carolTheme.id));
     expect(onlySize.changes).toBe(1);
     setUserSetting(alice.id, 'look.theme.active', String(big.lastInsertRowid));
-    // A weight of their own wins over the theme's.
+    // The user's own weight wins over the theme's.
     setUserSetting(alice.id, 'look.font.weight', 300);
 
     const buf = await exportToBuffer(alice.id, { includeMessages: false });
@@ -1767,7 +1673,7 @@ describe('user_themes — export/import', () => {
     await importFromZipBuffer(dave.id, await exportToBuffer(carol.id, { includeMessages: false }));
     expect(getUserSettings(dave.id)['look.font.size']).toBe(22);
     expect(themesService.list(dave.id)).toEqual([]);
-    // The pointer at a theme that is gone is gone too: back to the built-in.
+    // The pointer at the dropped theme is dropped too.
     expect(getUserSettings(dave.id)['look.theme.active']).toBeUndefined();
   });
 
@@ -1781,9 +1687,8 @@ describe('user_themes — export/import', () => {
     if (!created.ok) throw new Error(created.error);
     const buf = await exportToBuffer(alice.id, { includeMessages: false });
 
-    // accountIsEmpty checks networks only, so a fresh account can still hold a
-    // saved theme — with a case-twin name that would abort the whole import on
-    // the NOCASE UNIQUE constraint if the import merged instead of replacing.
+    // accountIsEmpty checks networks only, so a fresh account can hold a saved theme.
+    // A case-twin name would abort a merging import on the NOCASE UNIQUE constraint.
     const bob = createUser(`bob_twin_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
     const twin = themesService.create(bob.id, {
       name: 'ocean',
@@ -1798,7 +1703,7 @@ describe('user_themes — export/import', () => {
   });
 });
 
-// Command aliases (#276) travel in data.json like any per-user table.
+// Command aliases (#276).
 describe('user_aliases — export/import', () => {
   it("round-trips aliases, replacing a zero-network account's own", async () => {
     const aliases = (await import('./aliasesService.js')).default;
@@ -1807,8 +1712,8 @@ describe('user_aliases — export/import', () => {
     aliases.set(alice.id, 'cycle', '/part; /join $channel');
     const buf = await exportToBuffer(alice.id, { includeMessages: false });
 
-    // One with a name the archive also holds, which would fail the primary
-    // key if the import merged, and one it doesn't, which would linger.
+    // One name the archive also holds (a merge would fail the primary key) and one
+    // it does not (a merge would leave it behind).
     const bob = createUser(`bob_alias_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
     aliases.set(bob.id, 'greet', '/me nods');
     aliases.set(bob.id, 'mine', '/quit');
@@ -1821,9 +1726,8 @@ describe('user_aliases — export/import', () => {
   });
 });
 
-// Uploaded avatar sets (#607): the rows travel in data.json, the tiles as
-// avatar_sets/<id>/<nnn>.webp entries, and the look.avatars.set pointer
-// rewrites through the id map like a theme pointer.
+// Uploaded avatar sets (#607): rows travel in data.json, tiles as
+// avatar_sets/<id>/<nnn>.webp entries.
 describe('importFromZipBuffer — avatar sets', () => {
   it('round-trips a set with its tiles and the pointer at it', async () => {
     const { alice } = seedAlice();
@@ -1852,7 +1756,7 @@ describe('importFromZipBuffer — avatar sets', () => {
     expect(bobSets).toHaveLength(1);
     expect(bobSets[0]).toMatchObject({ name: 'Blocks', count: 4 });
     expect(bobSets[0].id).not.toBe(setId);
-    // Same bytes, tile for tile (the normaliser is deterministic on its own output).
+    // The normaliser is deterministic on its own output, so tiles match byte for byte.
     for (let i = 0; i < 4; i++) {
       const a = avatarSets.tile(alice.id, setId, i)!;
       const b = avatarSets.tile(bob.id, bobSets[0].id, i)!;
@@ -1864,9 +1768,7 @@ describe('importFromZipBuffer — avatar sets', () => {
     expect(JSON.parse(pointer.value)).toBe(String(bobSets[0].id));
   });
 
-  // An archive from before schema v28: it names settings and choices by what
-  // they were called then, and lands as the migration would have left the
-  // install it came from.
+  // An archive from before schema v28 holds the old setting names and choices.
   it('moves settings and themes from an older archive to their current names', async () => {
     const themesService = (await import('./themesService.js')).default;
     const { alice } = seedAlice();
@@ -1874,7 +1776,7 @@ describe('importFromZipBuffer — avatar sets', () => {
     setUserSetting(alice.id, 'look.avatars.set', 'plain-dark');
     setUserSetting(alice.id, 'look.message.compact.indent', 3);
     setUserSetting(alice.id, 'look.buffer.time_format_compact', 'HH:mm:ss');
-    // As a v27 install stored it: the service would refuse the old key today.
+    // Raw insert, as a v27 install stored it: the service refuses the old key.
     db.prepare(`INSERT INTO user_themes (user_id, name, values_json) VALUES (?, ?, ?)`).run(
       alice.id,
       'Tight',
@@ -1913,9 +1815,8 @@ describe('importFromZipBuffer — avatar sets', () => {
     expect(read(fromCarol, 'look.avatars.set')).toBe('initial');
   });
 
-  // An older server can hold a setting under both names (a newer archive
-  // imported into it, then an old client's write). The current one wins, and
-  // the restore does not trip on the pair.
+  // An older server can hold both names: a newer archive imported into it,
+  // then an old client's write.
   it('takes the current key where an archive holds a setting under both names', async () => {
     const { alice } = seedAlice();
     setUserSetting(alice.id, 'look.message.compact.indent', 3);
@@ -1928,8 +1829,7 @@ describe('importFromZipBuffer — avatar sets', () => {
     expect(rows).toEqual([{ key: 'look.message.modern.indent', value: '2' }]);
   });
 
-  // "Plain" and "Initial" were free names for an upload until the bundled
-  // sets took them.
+  // "Plain" and "Initial" are reserved for the bundled sets.
   it('brings back an uploaded set whose name a bundled set has since taken', async () => {
     const { alice } = seedAlice();
     const avatarSets = (await import('./avatarSetsService.js')).default;
@@ -1975,9 +1875,7 @@ describe('importFromZipBuffer — avatar sets', () => {
   });
 });
 
-// ---- archive bounds (zip bomb) ----
-// Each limit is injected small so the test archive stays small too; the point
-// is that every whole-entry read, and the one streamed read, has a bound at all.
+// Limits are injected small so the test archives stay small.
 describe('import archive bounds', () => {
   const limits = {
     manifestBytes: 256,

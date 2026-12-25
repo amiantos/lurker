@@ -18,7 +18,6 @@ const cat = (id: string) => CATEGORIES.find((c) => c.id === id)!;
 const opt = (key: string) => REGISTRY.find((o) => o.key === key)!;
 const inPane = (id: string) => REGISTRY.filter((o) => o.category === id);
 
-/** An effective-value reader over an override map, defaulting to the registry. */
 function reader(overrides: Record<string, SettingValue>) {
   return (key: string): SettingValue | undefined =>
     key in overrides ? overrides[key] : REGISTRY.find((o) => o.key === key)?.default;
@@ -28,12 +27,6 @@ describe('categoryVisible', () => {
   const standalone = { isNode: false };
   const node = { isNode: true };
 
-  // Instance administration now lives entirely in the /admin panel, so Settings
-  // holds nothing an admin sees and a regular user doesn't — the whole adminOnly
-  // dimension (and the "users" category that was its only user) is gone.
-  // The Bouncer pane explains how to attach an IRC client to this instance. An
-  // instance that runs no bouncer has nothing to explain, so the category goes
-  // rather than rendering an inert page.
   it('hides a category whose feature the instance does not run', () => {
     expect(categoryVisible(cat('bouncer'), standalone)).toBe(false);
     expect(categoryVisible(cat('bouncer'), { ...standalone, features: { bouncer: false } })).toBe(
@@ -46,8 +39,6 @@ describe('categoryVisible', () => {
     expect(categoryVisible(cat('bouncer'), { ...node, features: { bouncer: true } })).toBe(false);
   });
 
-  // DCC is the same: it says what DCC does for this account, and an instance
-  // without DCC has nothing to say.
   it('shows DCC only where the instance runs it, self-hosted', () => {
     expect(categoryVisible(cat('dcc'), standalone)).toBe(false);
     expect(categoryVisible(cat('dcc'), { ...standalone, features: { dcc: true } })).toBe(true);
@@ -58,10 +49,8 @@ describe('categoryVisible', () => {
     expect(CATEGORIES.some((c) => c.id === 'users')).toBe(false);
   });
 
-  // The behavioural half of the above: role is no longer an input at all, so on a
-  // standalone box every category is visible to everyone. Asserted through the
-  // function (not just the data) so re-introducing a role gate inside
-  // categoryVisible would fail here rather than pass quietly.
+  // Asserted through the function, not the data, so a role gate inside
+  // categoryVisible fails here.
   it('shows every non-node-restricted category regardless of role', () => {
     const hidden = CATEGORIES.filter(
       (c) => !c.selfHostedOnly && !categoryVisible(c, standalone),
@@ -93,12 +82,10 @@ describe('optionVisible', () => {
   });
 
   it('hides the cost/abuse pipeline knobs in node edition (operator-controlled)', () => {
-    // dimension / quality / max size are enforced server-side in node edition
-    // (A8); the tenant must not be able to set them, here or via the API.
+    // Enforced server-side in node edition (A8).
     expect(optionVisible(opt('uploads.image.max_dimension'), { isNode: true })).toBe(false);
     expect(optionVisible(opt('uploads.image.quality'), { isNode: true })).toBe(false);
     expect(optionVisible(opt('uploads.image.max_upload_mb'), { isNode: true })).toBe(false);
-    // ...but they stay visible on a self-hosted box.
     expect(optionVisible(opt('uploads.image.quality'), { isNode: false })).toBe(true);
   });
 
@@ -107,9 +94,8 @@ describe('optionVisible', () => {
   });
 
   it('hides a requiresFeature setting unless the instance advertises the feature', () => {
-    // Unlike selfHostedOnly — a cosmetic gate on a knob that still works — a flagged-off
-    // feature has no routes mounted at all, so the toggle would be inert. Both directions
-    // asserted: an absent flag object must read as off, not as unknown-so-show.
+    // A flagged-off feature has no routes mounted, so the toggle would be inert.
+    // An absent flag object reads as off.
     for (const key of ['chat.inline_media.enabled', 'chat.link_previews.enabled']) {
       expect(optionVisible(opt(key), { isNode: false })).toBe(false);
       expect(optionVisible(opt(key), { isNode: false, features: {} })).toBe(false);
@@ -135,8 +121,7 @@ describe('optionEnabled (#666)', () => {
   });
 
   it('ORs its clauses — one device class still using events keeps modifiers live', () => {
-    // Why the clauses are ORed rather than ANDed: a phone set to `none` must not
-    // grey out the consolidation knobs a desktop is actively using.
+    // A phone set to `none` must not grey out the knobs a desktop is using.
     const phoneOnly = reader({ 'chat.events': 'all', 'chat.events.mobile': 'none' });
     expect(optionEnabled(opt('chat.consolidate_joins'), phoneOnly)).toBe(true);
 
@@ -145,13 +130,11 @@ describe('optionEnabled (#666)', () => {
   });
 
   it('resolves transitively through a chain', () => {
-    // consolidate_max_names names only consolidate_joins; the tier condition has
-    // to arrive through it, or the registry would restate the whole chain on
-    // every leaf.
+    // consolidate_max_names names only consolidate_joins; the tier condition
+    // arrives through it.
     const bothOff = reader({ 'chat.events': 'none', 'chat.events.mobile': 'none' });
     expect(optionEnabled(opt('chat.consolidate_max_names'), bothOff)).toBe(false);
 
-    // Its own direct dependency failing is enough on its own.
     const consolidationOff = reader({ 'chat.consolidate_joins': false });
     expect(optionEnabled(opt('chat.consolidate_max_names'), consolidationOff)).toBe(false);
 
@@ -159,8 +142,7 @@ describe('optionEnabled (#666)', () => {
   });
 
   it('gates the smart-filter tuning on some device being on the smart tier', () => {
-    // Default is `all` on both keys, so the tuning starts inactive — it was
-    // reachable-but-inert before the tier, which is the confusion #666 names.
+    // Both keys default to `all`, so the tuning starts inactive.
     expect(optionEnabled(opt('chat.smart_filter_delay'), reader({}))).toBe(false);
 
     const mobileSmart = reader({ 'chat.events.mobile': 'smart' });
@@ -177,9 +159,8 @@ describe('optionEnabled (#666)', () => {
   });
 
   it('keeps the event-display modifiers tied to the tier, not to consolidation', () => {
-    // show_event_host decorates the INDIVIDUAL lines, which is exactly what
-    // survives when consolidation is off — so turning consolidation off must
-    // not grey it out.
+    // show_event_host decorates the individual lines, which are what remains
+    // with consolidation off.
     const consolidationOff = reader({ 'chat.consolidate_joins': false });
     expect(optionEnabled(opt('chat.show_event_host'), consolidationOff)).toBe(true);
     expect(optionEnabled(opt('chat.show_join_account'), consolidationOff)).toBe(true);
@@ -189,8 +170,7 @@ describe('optionEnabled (#666)', () => {
   });
 
   it('points every dependency clause at a real registry key', () => {
-    // A typo here fails OPEN — the clause can't be resolved further and passes —
-    // so nothing would visibly break, which is exactly why it needs asserting.
+    // A typo fails open: an unresolvable clause passes.
     const keys = new Set(REGISTRY.map((o) => o.key));
     for (const option of REGISTRY) {
       for (const dep of option.dependsOn ?? []) {
@@ -205,9 +185,8 @@ describe('optionEnabled (#666)', () => {
       key: 'x.a',
       dependsOn: [{ key: 'x.a', in: [true] }],
     } as SettingOption;
-    // getOption('x.a') finds nothing (it isn't in the registry), so the clause
-    // resolves on its value check alone — the depth cap is the backstop for a
-    // cycle made of keys that ARE registered.
+    // x.a is not in the registry, so the clause resolves on its value check
+    // alone; the depth cap covers a cycle of registered keys.
     expect(optionEnabled(cyclic, () => true)).toBe(true);
   });
 });
@@ -229,11 +208,8 @@ describe('dependencyHint', () => {
   });
 
   it('walks past a dependency that is itself inactive', () => {
-    // The dead end this exists to prevent: with both tiers on `none`,
-    // consolidate_max_names is greyed out even though chat.consolidate_joins —
-    // the only key its own clause names — reads `on`. Pointing at that row would
-    // send the user somewhere that already looks correct, with its editor
-    // disabled so they can't even try. Name the tier instead.
+    // With both tiers on `none`, chat.consolidate_joins (the only key the clause
+    // names) reads `on` and is itself disabled, so the hint names the tier.
     const bothOff = reader({ 'chat.events': 'none', 'chat.events.mobile': 'none' });
     expect(dependencyHint(opt('chat.consolidate_max_names'), bothOff)).toBe(
       'Inactive — needs chat.events = all or smart, or chat.events.mobile = all or smart.',
@@ -241,8 +217,7 @@ describe('dependencyHint', () => {
   });
 
   it('prefers the clause the user can actually act on', () => {
-    // Consolidation is off AND the tiers are off. The nearer, directly-actionable
-    // clause wins — turning consolidation back on is a step the user can take.
+    // Consolidation and the tiers are both off; the nearer clause wins.
     const both = reader({
       'chat.consolidate_joins': false,
       'chat.events': 'none',
@@ -274,16 +249,9 @@ describe('dependencyStateFor', () => {
   });
 
   it('fails CLOSED when the resolvers give up, rather than rendering a live row', () => {
-    // A registry cycle drives both resolvers into the depth cap, where they bail
-    // DIFFERENTLY: `optionEnabled` returns false, `dependencyHint` returns ''
-    // because there is no clause left to name. The pane greys a row on "hint is
-    // non-empty", so composing the two naively would mark this row inactive and
-    // then draw it fully usable — a control that looks like it works and doesn't.
-    //
-    // The cycle has to be resolvable, or it isn't a cycle: an unregistered key
-    // resolves on its value check alone and passes. Hence the injected lookup —
-    // the real REGISTRY has no cycle, which is exactly why this branch would
-    // otherwise be asserted only in a comment.
+    // At the depth cap `optionEnabled` returns false and `dependencyHint` returns
+    // '', and the pane greys a row on a non-empty hint. The lookup is injected
+    // because an unregistered key passes on its value check and REGISTRY has no cycle.
     const a = {
       ...opt('chat.consolidate_joins'),
       key: 'x.a',
@@ -297,10 +265,8 @@ describe('dependencyStateFor', () => {
     const lookup = (key: string) => ({ 'x.a': a, 'x.b': b })[key];
     const readTrue = () => true;
 
-    // Both halves of the trap, asserted so a change to either shows up here.
     expect(optionEnabled(a, readTrue, 0, lookup)).toBe(false);
     expect(dependencyHint(a, readTrue, lookup)).toBe('');
-    // ...and the composition that has to survive them disagreeing.
     expect(dependencyStateFor(a, readTrue, lookup)).toBe(
       'Inactive — its dependencies could not be resolved.',
     );
@@ -316,8 +282,7 @@ describe('optionEnabled — compact body indent (#1186)', () => {
 });
 
 describe('pane structure', () => {
-  // RegistryPane falls back to the raw group id for a group with no label, so
-  // a regrouped row would head its section with `status-bar`.
+  // RegistryPane falls back to the raw group id for a group with no label.
   it('labels every group a registry pane renders', () => {
     const shown = REGISTRY.filter((o) => CATEGORIES.some((c) => c.id === o.category));
     const unlabelled = [...new Set(shown.map((o) => o.group))].filter((g) => !(g in GROUPS));
@@ -329,7 +294,7 @@ describe('pane structure', () => {
     expect(new Set(inPane('input').map((o) => o.group)).size).toBe(1);
   });
 
-  // Registry order IS render order, so this pins both.
+  // Registry order is render order.
   it('orders the Appearance groups, with no catch-all among them', () => {
     expect([...new Set(inPane('appearance').map((o) => o.group))]).toEqual([
       'fonts',
@@ -348,8 +313,7 @@ describe('pane structure', () => {
     ]);
   });
 
-  // Away and CTCP are each a pane of their own; the quit message sits in Chat,
-  // now that the sidebar does what the Networks pane did (#1629).
+  // There is no Networks pane; the sidebar covers it (#1629).
   it('gives away and CTCP a pane each, and Chat the quit message', () => {
     const paneOf = (re: RegExp) => [
       ...new Set(REGISTRY.filter((o) => re.test(o.key)).map((o) => o.category)),

@@ -21,8 +21,7 @@ let alice: User;
 let bob: User;
 let settingsService: typeof import('../services/settingsService.js').default;
 
-// A minimal valid snapshot — a SUBSET of the themed keys is allowed by design
-// (missing keys resolve to registry defaults on the client).
+// A subset of the themed keys is valid: missing keys resolve to registry defaults on the client.
 const VALUES = { 'look.color.bg': '#101010', 'look.color.fg': '#f0f0f0' };
 
 beforeAll(async () => {
@@ -55,8 +54,7 @@ describe('POST /api/themes', () => {
     expect(res.body.theme.id).toBeGreaterThan(0);
   });
 
-  // A tab from before the density keys were renamed snapshots its theme
-  // under the old ones.
+  // A stale tab snapshots its theme under the pre-rename density keys.
   it('stores a theme sent under a renamed key under the current one', async () => {
     const res = await aliceAgent
       .post('/api/themes')
@@ -142,7 +140,7 @@ describe('theme files (#1507)', () => {
     });
     expect(res.status).toBe(201);
     expect(res.body.theme.values).toEqual({ 'look.color.bg': '#101010' });
-    // Nothing else in it: there is no theme left to save.
+    // With only dropped keys, no theme is left to save.
     const empty = await aliceAgent
       .post('/api/themes')
       .send({ name: 'Only a size', values: { 'look.font.size': 18 } });
@@ -221,13 +219,11 @@ describe('DELETE /api/themes/:id', () => {
     settingsService.update(alice.id, {
       'look.theme.active': String(id),
       'look.theme.dark': String(id),
-      // Non-default so the row persists (the default value would auto-drop);
-      // must SURVIVE the deletion — it doesn't point at the doomed theme.
+      // Non-default so the row persists (a default value is dropped) and is seen to survive.
       'look.theme.light': 'dark',
     });
     await aliceAgent.delete(`/api/themes/${id}`);
     const after = settingsService.update(alice.id, {});
-    // Dangling pointers reset to their defaults; the untouched one survives.
     expect(after.ok && after.values['look.theme.active']).toBeUndefined();
     expect(after.ok && after.values['look.theme.dark']).toBeUndefined();
     expect(after.ok && after.values['look.theme.light']).toBe('dark');

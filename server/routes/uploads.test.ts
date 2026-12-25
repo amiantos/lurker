@@ -21,7 +21,6 @@ import { heicFixture } from '../test-utils/heicFixture.js';
 
 const ctx = setupTestDb('routes-uploads');
 
-// The free-disk floor, switchable per test (same shape as uploadSessions.test.ts).
 const disk = vi.hoisted(() => ({ full: false, asked: [] as number[] }));
 vi.mock('../utils/diskSpace.js', () => ({
   FREE_DISK_FLOOR_BYTES: 1024 ** 3,
@@ -31,11 +30,8 @@ vi.mock('../utils/diskSpace.js', () => ({
   },
 }));
 
-// Stub driver — the route exercises resolve/upload/url plumbing without reaching
-// the real network. Behavior is configurable per-test via state on the
-// module-level `stub`. The seed migration creates a real `x0` instance default in
-// the test DB; the resolver falls back to it, and the mocked getDriver returns
-// this stub for whatever driver id the resolved uploader names.
+// The seed migration creates a real `x0` instance default; the resolver falls back
+// to it, and the mocked getDriver returns this stub for any driver id.
 const stub = {
   driver: 'stub',
   label: 'Stub',
@@ -48,22 +44,17 @@ const stub = {
   configSchema: [],
   shouldThrow: null as Error | null,
   capturedConfig: null as Record<string, string> | null,
-  // When set, upload() returns this instead of the default remote URL — used to
-  // exercise the storesRemotely:false (local-style relative URL) absolutization.
   nextResult: null as { url: string; ref?: string } | null,
   capturedDeleteRef: null as string | null,
-  // What the route handed us. Drivers take an UploadSource now (#543): a
-  // passthrough upload must arrive as a `file` (streamed off multer's temp file,
-  // never in the heap), while an optimized image arrives as a small `buffer`.
+  // A passthrough upload arrives as a `file` (streamed off multer's temp file); an
+  // optimized image arrives as a small `buffer` (#543).
   capturedSource: null as UploadSource | null,
-  // The bytes the driver was actually given — the only place to prove that what
-  // leaves the building is scrubbed, since the temp file is unlinked afterwards.
+  // The temp file is unlinked afterwards, so this is the only record of what the
+  // driver received.
   capturedBytes: null as Buffer | null,
   capturedMeta: null as { filename: string; mime: string } | null,
-  // Set to simulate a driver that streams its body, so the route's progress wiring
-  // (#545) can be driven end to end: the real byte counting lives in multipart.ts and
-  // is tested against a real socket there, but ONLY a driver call proves the route
-  // actually handed its callback down.
+  // Simulates a streaming driver: only a driver call proves the route handed its
+  // progress callback down (#545).
   emitBytes: null as { total: number } | null,
   async upload(
     source: UploadSource,
@@ -89,19 +80,16 @@ const stub = {
   },
 };
 
-// Capture the WS frames the upload route fans out (#545) while leaving the rest of
-// wsHub real — createTestApp wires the actual hub, so replacing the whole module
-// would take attachWsHub with it.
+// Only fanOutToUser is replaced: createTestApp wires the real hub, so mocking the
+// whole module would take attachWsHub with it.
 const fanOutSpy = vi.fn<(userId: number, payload: unknown) => void>();
 vi.mock('../services/ws/wsHub.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../services/ws/wsHub.js')>()),
   fanOutToUser: (userId: number, payload: unknown) => fanOutSpy(userId, payload),
 }));
 
-// Mock the registry so getDriver returns the stub for whatever driver the
-// resolved uploader names. splitConfigBySchema is provided because
-// db/uploaderConfig.ts imports it at load; the resolver reads driver.capabilities
-// + driver.configSchema off the stub.
+// splitConfigBySchema is provided because db/uploaderConfig.ts imports it at load;
+// the resolver reads capabilities and configSchema off the stub.
 vi.mock('../services/uploadProviders/index.js', () => ({
   driverIds: ['x0', 'catbox', 'hoarder'],
   getDriver: () => stub,
@@ -124,8 +112,7 @@ beforeAll(async () => {
   app = createTestApp({ '/api/uploads': router });
   agent = await createAuthedAgent(app, user.id);
 
-  // Real 16x16 image bytes so the sharp pipeline runs end-to-end without
-  // needing a fixture file.
+  // Real image bytes, so the sharp pipeline runs end to end.
   smallPng = await sharp({
     create: { width: 16, height: 16, channels: 3, background: { r: 255, g: 0, b: 0 } },
   })
@@ -141,8 +128,7 @@ describe('POST /api/uploads', () => {
     expect(res.status).toBe(401);
   });
 
-  // #1131: with the ceiling the admin's to raise, one request can be as large as
-  // the disk, so the single-request path checks the floor a session does.
+  // #1131: the single-request path checks the same free-disk floor a session does.
   it('507s before reading a file the disk has no room for', async () => {
     disk.full = true;
     disk.asked.length = 0;
@@ -177,8 +163,7 @@ describe('POST /api/uploads', () => {
     const list = await agent.get('/api/uploads');
     const row = list.body.items.find((r: { id: number }) => r.id === res.body.id);
     expect(row).toBeTruthy();
-    // Whatever the registry default is, the route persists it as the
-    // provider id and our mocked getProvider routed to the stub uploader.
+    // The route persists the resolved uploader's id (the seeded default), not the stub's.
     expect(row.provider).toBe('x0');
     expect(row.thumbnail_url).toBe(`/api/uploads/${res.body.id}/thumb`);
   });
@@ -193,19 +178,16 @@ describe('POST /api/uploads', () => {
 
     const list = await agent.get('/api/uploads');
     const row = list.body.items.find((r: { id: number }) => r.id === res.body.id);
-    // Text uploads have no thumbnail.
     expect(row.thumbnail_url).toBeUndefined();
   });
 
-  // #788, end to end. These bytes always went through — a `.md` is signature-less
-  // UTF-8, exactly what the text branch takes — but came back as `.txt`, and the
-  // recorded mime lost the one thing telling an editor how to read the file.
+  // #788: these uploads came back as `.txt` with the mime lost.
   it('keeps a markdown or JSON upload under its own name and mime', async () => {
     const cases: [string, string, string, string][] = [
       ['README.md', 'text/markdown', 'md', 'text/markdown'],
       ['data.json', 'application/json', 'json', 'application/json'],
-      // The Windows gap: no registered mime for `.md`, so the claim arrives as plain
-      // text and the filename is the only signal left.
+      // Windows registers no mime for `.md`, so the claim arrives as plain text and the
+      // filename is the only signal.
       ['notes.md', 'text/plain', 'md', 'text/markdown'],
     ];
     for (const [filename, contentType, ext, mime] of cases) {
@@ -218,15 +200,15 @@ describe('POST /api/uploads', () => {
       const list = await agent.get('/api/uploads');
       const row = list.body.items.find((r: { id: number }) => r.id === res.body.id);
       expect({ filename, mime: row.mime }).toEqual({ filename, mime });
-      // …and it is findable under the filter it belongs to, which for JSON only works
-      // because the kind clause names the mime explicitly (shared/uploadKinds.ts).
+      // JSON matches kind=text only because the kind clause names its mime explicitly
+      // (shared/uploadKinds.ts).
       const filtered = await agent.get('/api/uploads?kind=text');
       expect(filtered.body.items.map((r: { id: number }) => r.id)).toContain(res.body.id);
     }
   });
 
-  // The relaxation is bounded by the dialect table, not by the caller. An `.html` that
-  // decodes as UTF-8 is still text, and must never name the key we serve.
+  // An `.html` that decodes as UTF-8 is still text; only an extension in the dialect
+  // table may name the served key.
   it('will not let an unlisted extension become the served one', async () => {
     const res = await agent
       .post('/api/uploads')
@@ -240,11 +222,7 @@ describe('POST /api/uploads', () => {
   });
 
   it('preserves an animated GIF (no re-encode)', async () => {
-    // sharp().gif() above produces a single-frame GIF, which the pipeline
-    // re-encodes as JPEG. The 'animated bypass' branch is exercised when
-    // metadata.pages > 1. Since we don't have a real animated buffer
-    // handy, drop a minimal 2-frame GIF created via sharp's joinImages.
-    // (sharp's `animated: true` option requires composing multiple frames.)
+    // The no-re-encode branch is taken when metadata.pages > 1.
     const frame = await sharp({
       create: { width: 8, height: 8, channels: 3, background: { r: 0, g: 0, b: 255 } },
     })
@@ -260,8 +238,8 @@ describe('POST /api/uploads', () => {
   });
 
   it('maps PROVIDER_AUTH into 502 — provider auth is not session auth', async () => {
-    // A 401 here would trip the client's bounce-to-login handler and hard-reload
-    // the app over a bad *provider* credential while the Lurker session is fine.
+    // A 401 would trip the client's bounce-to-login handler over a bad provider
+    // credential.
     const err = Object.assign(new Error('bad creds'), { code: 'PROVIDER_AUTH' });
     stub.shouldThrow = err;
     const res = await agent
@@ -291,8 +269,8 @@ describe('POST /api/uploads', () => {
     stub.shouldThrow = null;
   });
 
-  // Not a 500. The header of this PNG reads, so it gets past the pipeline's first
-  // look and fails where the pixels are decoded.
+  // The PNG header reads, so it passes the pipeline's first look and fails at pixel
+  // decode.
   it('answers a truncated image with 415, not an internal error', async () => {
     const whole = await sharp({
       create: {
@@ -312,11 +290,8 @@ describe('POST /api/uploads', () => {
     expect(res.body.error).toMatch(/unable to read image/);
   });
 
-  // An iPhone photo, straight from the camera roll. This used to be a 500: sharp
-  // read the header, took it for an image, and failed on the first pixel. sharp has
-  // no HEVC decoder and Lurker ships none, so it is still refused — with a status
-  // the client understands and a sentence the user can act on, and without the
-  // upload reaching the driver.
+  // sharp has no HEVC decoder: it reads the HEIC header and fails on the first pixel.
+  // The upload must not reach the driver.
   it('answers a HEIC with a 415 that says what to do instead', async () => {
     stub.shouldThrow = null;
     stub.capturedBytes = null;
@@ -342,7 +317,7 @@ describe('POST /api/uploads', () => {
 
   it('rejects a content class the resolved driver does not accept (415)', async () => {
     const prev = stub.capabilities.acceptsContentClasses;
-    stub.capabilities.acceptsContentClasses = ['image']; // no text
+    stub.capabilities.acceptsContentClasses = ['image'];
     try {
       const res = await agent.post('/api/uploads').attach('image', Buffer.from('hello'), {
         filename: 'note.txt',
@@ -402,7 +377,6 @@ describe('local-style (storesRemotely:false) uploads', () => {
       expect(res.status).toBe(200);
       expect(res.body.url).toBe('https://irc.example.com/uploads/abcdef012345.png');
 
-      // The absolutized URL — not the relative one — is what gets persisted.
       const list = await agent.get('/api/uploads');
       const row = list.body.items.find((r: { id: number }) => r.id === res.body.id);
       expect(row.url).toBe('https://irc.example.com/uploads/abcdef012345.png');
@@ -422,7 +396,6 @@ describe('local-style (storesRemotely:false) uploads', () => {
         .set('X-Forwarded-Host', 'irc.example.com')
         .attach('image', smallPng, { filename: 'x.png', contentType: 'image/png' });
       expect(res.status).toBe(200);
-      // The bogus scheme is dropped; never javascript://.
       expect(res.body.url).toBe('https://irc.example.com/uploads/ccddeeff0011.png');
     } finally {
       stub.capabilities.storesRemotely = true;
@@ -439,7 +412,6 @@ describe('local-style (storesRemotely:false) uploads', () => {
         .set('X-Forwarded-Host', 'evil.example.com/@attacker')
         .attach('image', smallPng, { filename: 'x.png', contentType: 'image/png' });
       expect(res.status).toBe(200);
-      // A host with authority-breaking chars is rejected → no base is prefixed.
       expect(res.body.url).toBe('/uploads/223344556677.png');
     } finally {
       stub.capabilities.storesRemotely = true;
@@ -457,7 +429,7 @@ describe('local-style (storesRemotely:false) uploads', () => {
         .set('X-Forwarded-Host', 'ignored.example.com')
         .attach('image', smallPng, { filename: 'local2.png', contentType: 'image/png' });
       expect(res.status).toBe(200);
-      // Trailing slash on the base is trimmed; the request host is ignored.
+      // The base's trailing slash is trimmed.
       expect(res.body.url).toBe('https://cdn.example.org/uploads/aabbccddeeff.png');
     } finally {
       delete process.env.PUBLIC_BASE_URL;
@@ -480,7 +452,6 @@ describe('local-style (storesRemotely:false) uploads', () => {
 
       const del = await agent.delete(`/api/uploads/${up.body.id}`);
       expect(del.status).toBe(200);
-      // Bytes-first: by the time the response lands, the driver has run.
       expect(stub.capturedDeleteRef).toBe('112233445566.png');
       const list = await agent.get('/api/uploads');
       expect(list.body.items.find((r: { id: number }) => r.id === up.body.id)).toBeFalsy();
@@ -492,8 +463,7 @@ describe('local-style (storesRemotely:false) uploads', () => {
   });
 
   it('refuses to delete when the driver cannot destroy the bytes (no fake delete)', async () => {
-    // A ref is present, but supportsDelete is false → there is no "remove the
-    // record but leave the file up" path; the request is refused and the row stays.
+    // A ref is present, but supportsDelete is false.
     stub.capabilities.storesRemotely = false;
     stub.nextResult = { url: '/uploads/778899aabbcc.png', ref: '778899aabbcc.png' };
     stub.capturedDeleteRef = null;
@@ -514,10 +484,8 @@ describe('local-style (storesRemotely:false) uploads', () => {
   });
 });
 
-// #545. The pieces are unit-tested (multipart.ts counts real socket bytes;
-// uploadProgress.ts throttles), but only the route proves they were wired together:
-// that it announces the phases the browser can't see, and that it actually hands its
-// byte callback DOWN to the driver.
+// #545: only the route proves the progress pieces are wired together and the byte
+// callback reaches the driver.
 describe('POST /api/uploads — progress narration', () => {
   const frames = () =>
     fanOutSpy.mock.calls
@@ -534,19 +502,17 @@ describe('POST /api/uploads — progress narration', () => {
         .attach('image', smallPng, { filename: 'p.png', contentType: 'image/png' });
       expect(res.status).toBe(200);
 
-      // The driver really was given the callback — the wiring this test exists for.
       expect(typeof (stub.capturedMeta as any).onProgress).toBe('function');
 
       const seen = frames();
       expect(seen.every((f) => f.token === 'tok-abc')).toBe(true);
       expect(seen.map((f) => `${f.phase}:${f.percent}`)).toEqual([
         'processing:null',
-        // Indeterminate until a byte is actually counted — a driver that reports none
-        // (local) must not sit at a frozen "0%".
+        // Indeterminate until a byte is counted: a driver that reports none (local) must
+        // not sit at 0%.
         'sending:null',
-        // The 50% frame is swallowed by the throttle (both callbacks land in the same
-        // millisecond here); 100 always survives it, because a bar stranded at 99%
-        // would be the same lie in a new outfit.
+        // The throttle swallows the 50% frame (both callbacks land in the same
+        // millisecond); 100 always survives it.
         'sending:100',
       ]);
     } finally {
@@ -554,8 +520,8 @@ describe('POST /api/uploads — progress narration', () => {
     }
   });
 
-  // The token is echoed in every progress frame, and those go to all the user's
-  // devices as JSON, so its cap must not split an emoji (#1038).
+  // The token is echoed to all the user's devices as JSON, so its cap must not split
+  // an emoji (#1038).
   it('caps a long token without splitting an emoji', async () => {
     fanOutSpy.mockClear();
     stub.emitBytes = { total: 1000 };
@@ -573,8 +539,6 @@ describe('POST /api/uploads — progress narration', () => {
     }
   });
 
-  // Progress is a courtesy, never a precondition. An older client that sends no token
-  // must upload exactly as before — and cost the server nothing.
   it('stays silent when the client sends no token', async () => {
     fanOutSpy.mockClear();
     stub.emitBytes = { total: 1000 };
@@ -590,16 +554,13 @@ describe('POST /api/uploads — progress narration', () => {
     }
   });
 
-  // NOTE: "the thumbnail upload must not drive the bar" is asserted in
-  // uploads.node.test.ts, not here. Standalone keeps the thumb as an inline BLOB, so
-  // the driver is only ever called once and the test would pass without proving
-  // anything. It only bites where hostsThumbnails sends the thumb through the driver
-  // as a second upload.
+  // "The thumbnail upload must not drive the bar" is asserted in uploads.node.test.ts.
+  // Standalone keeps the thumb as an inline BLOB, so the driver is called once and the
+  // test would pass vacuously here.
 });
 
-// #547. The WHERE clauses are exercised in db/uploadHistory.test.ts; this is about the
-// route actually plumbing the query params into them, and refusing to be steered by a
-// kind it doesn't recognize.
+// #547: the WHERE clauses are tested in db/uploadHistory.test.ts; this covers the
+// route passing the query params into them and refusing an unknown kind.
 describe('GET /api/uploads — search params', () => {
   const upload = async (filename: string, contentType: string, body: Buffer) =>
     agent.post('/api/uploads').attach('image', body, { filename, contentType });
@@ -624,8 +585,8 @@ describe('GET /api/uploads — search params', () => {
     expect(res.body.items.map((i: { filename: string }) => i.filename)).toEqual(['needle.txt']);
   });
 
-  // Arbitrary user text arrives here. A term with a URL metacharacter has to survive
-  // the trip, and one with a LIKE metacharacter must not become a wildcard.
+  // A URL metacharacter has to survive the trip, and a LIKE metacharacter must not
+  // become a wildcard.
   it('handles a search term with special characters', async () => {
     await upload('100% & done.png', 'image/png', smallPng);
     const res = await agent.get(`/api/uploads?q=${encodeURIComponent('100% & done')}`);
@@ -634,8 +595,6 @@ describe('GET /api/uploads — search params', () => {
     ]);
   });
 
-  // A kind we never shipped can only come from a hand-typed URL. Showing everything
-  // beats erroring out of a browse.
   it('ignores an unknown kind rather than failing', async () => {
     const res = await agent.get('/api/uploads?kind=malware');
     expect(res.status).toBe(200);
@@ -658,7 +617,6 @@ describe('GET /api/uploads — search params', () => {
   });
 });
 
-// Starred uploads — the user's own quick-access set, backing the composer picker.
 describe('uploads favourites', () => {
   const upload = async (filename: string) => {
     const res = await agent
@@ -673,9 +631,7 @@ describe('uploads favourites', () => {
       favorite: boolean;
     }>;
 
-  // Every test starts from an empty starred set — they share one DB, and a star
-  // left behind by a neighbour would show up as an extra row in someone else's
-  // assertion about the whole list.
+  // The tests share one DB: a star left behind is an extra row in another test's list.
   afterEach(async () => {
     for (const row of await favorites()) await agent.delete(`/api/uploads/${row.id}/favorite`);
   });
@@ -706,9 +662,8 @@ describe('uploads favourites', () => {
     expect(await favorites()).toEqual([]);
   });
 
-  // The route's 404 has to mean "no such upload", not "wasn't starred" — otherwise
-  // a client that unstars a row it already unstarred (a double click, a second tab)
-  // surfaces a phantom error.
+  // 404 means "no such upload", not "wasn't starred": a double click or a second tab
+  // unstars the same row twice.
   it('unstarring an already-unstarred upload succeeds rather than 404ing', async () => {
     const id = await upload('never-starred.png');
     const del = await agent.delete(`/api/uploads/${id}/favorite`);
@@ -720,18 +675,16 @@ describe('uploads favourites', () => {
     expect((await agent.delete('/api/uploads/999999/favorite')).status).toBe(404);
   });
 
-  // ⚠ The whole reason favourites store a timestamp instead of a boolean. Star a
-  // two-year-old upload today and it belongs at the FRONT of your quick-access
-  // list — under `id DESC` it would sink to the bottom, which is exactly the
-  // opposite of what starring it meant.
+  // Favourites store a timestamp rather than a boolean so that a newly starred old
+  // upload sorts first.
   it('orders by when you starred, not by when you uploaded', async () => {
     const older = await upload('older-upload.png');
     const newer = await upload('newer-upload.png');
     expect(newer).toBeGreaterThan(older);
 
     await agent.put(`/api/uploads/${newer}/favorite`);
-    // favorited_at has millisecond resolution and `id DESC` breaks exact ties, so
-    // without a gap here the assertion could pass for the wrong reason.
+    // favorited_at has millisecond resolution and `id DESC` breaks exact ties; the gap
+    // keeps the two stars from tying.
     await new Promise((r) => setTimeout(r, 10));
     await agent.put(`/api/uploads/${older}/favorite`);
 
@@ -759,9 +712,8 @@ describe('uploads favourites', () => {
     expect(unstarred).toBeGreaterThan(0);
   });
 
-  // A moderated takedown destroys the bytes but keeps the row as a tombstone. It
-  // must not sit in a quick-access list offering to insert a URL that now 404s —
-  // but the owner still has to be able to unstar it.
+  // A moderated takedown destroys the bytes but keeps the row as a tombstone, and a
+  // starred tombstone would offer a URL that 404s.
   it('drops a moderated upload out of the starred view, yet still lets it be unstarred', async () => {
     const { markUploadRemovedById } = await import('../db/uploadHistory.js');
     const id = await upload('taken-down.png');
@@ -771,8 +723,6 @@ describe('uploads favourites', () => {
     markUploadRemovedById(id);
     expect(await favorites()).toEqual([]);
 
-    // Still reachable through the unfiltered browse, still flagged as starred, and
-    // the unstar goes through.
     const all = await agent.get('/api/uploads');
     const row = all.body.items.find((r: { id: number }) => r.id === id);
     expect(row.removed).toBe(true);
@@ -789,12 +739,10 @@ describe('uploads favourites', () => {
   });
 });
 
-// #627: clients hardcoded a cap because nothing advertised one — lurker-ios shipped
-// a Cloudflare-safe 90 MiB guess that is simply wrong for a self-hoster.
+// #627: clients hardcoded a cap because nothing advertised one.
 describe('GET /api/uploads — advertised size cap', () => {
-  // DELETE rather than restore-to-a-number: this user had no row for the key
-  // before, so the registry default applied for the rest of the file. Writing a
-  // value here would silently re-cap every later test in the file.
+  // Delete rather than set a number: the user had no row for the key, and writing
+  // one would re-cap every later test in the file.
   afterEach(async () => {
     delete process.env.LURKER_MAX_UPLOAD_MB;
     const { deleteUserSetting } = await import('../db/settings.js');
@@ -809,10 +757,8 @@ describe('GET /api/uploads — advertised size cap', () => {
     expect(res.body.maxUploadBytes).toBe(25 * 1024 * 1024);
   });
 
-  // The whole point of the feature: what the client is told has to account for the
-  // proxy in front of us, not just the cap this process knows how to enforce. Note
-  // the number is NOT 100 MiB — decimal MB, minus the multipart envelope, because
-  // the proxy's limit is on the whole body while this describes the file part.
+  // Decimal MB minus the multipart envelope, not 100 MiB: the proxy limits the whole
+  // body, and this describes the file part.
   it('reports the transport ceiling when it is lower than the user cap', async () => {
     const { setUserSetting } = await import('../db/settings.js');
     setUserSetting(user.id, 'uploads.image.max_upload_mb', 200);
@@ -824,8 +770,7 @@ describe('GET /api/uploads — advertised size cap', () => {
   });
 });
 
-// #872: the longest edge the pipeline keeps, so a client can shrink a 48MP photo
-// instead of uploading ~100 MB to produce a ~300 KB WebP.
+// #872: the longest edge the pipeline keeps, so a client can downscale before uploading.
 describe('GET /api/uploads — advertised image dimension', () => {
   afterEach(async () => {
     const { deleteUserSetting } = await import('../db/settings.js');
@@ -848,9 +793,7 @@ describe('POST /api/uploads — transport ceiling (#627)', () => {
     deleteUserSetting(user.id, 'uploads.image.max_upload_mb');
   });
 
-  // An over-ceiling body would be killed at the edge with a connection reset the
-  // client can't interpret. Enforcing the operator's declared limit here turns that
-  // into a 413 naming the real number.
+  // Otherwise the proxy kills the body with a connection reset the client can't interpret.
   it('refuses a body over the declared proxy limit with a 413, even under the user cap', async () => {
     const { setUserSetting } = await import('../db/settings.js');
     setUserSetting(user.id, 'uploads.image.max_upload_mb', 200);
@@ -860,8 +803,7 @@ describe('POST /api/uploads — transport ceiling (#627)', () => {
       .post('/api/uploads')
       .attach('image', big, { filename: 'big.bin', contentType: 'text/plain' });
     expect(res.status).toBe(413);
-    // 4.7, not 5: the 413 has to name the number the user can actually hit, or
-    // they come back with another file that fails the same way.
+    // 4.7, not 5: the 413 names the size a file can actually reach.
     expect(res.body.error).toBe('file exceeds 4.7 MB');
   });
 });
@@ -885,8 +827,7 @@ describe('GET /api/uploads/:id/thumb', () => {
 
 describe('DELETE /api/uploads/:id', () => {
   it('409 for a row without a delete handle (no ref → never deletable)', async () => {
-    // The stub's default upload result carries no ref — like x0 or an anonymous
-    // catbox upload. Its row must refuse deletion and stay put.
+    // The stub's default upload result carries no ref, like x0 or an anonymous catbox upload.
     const upload = await agent
       .post('/api/uploads')
       .attach('image', smallPng, { filename: 'delete-me.png', contentType: 'image/png' });
@@ -929,7 +870,6 @@ describe('DELETE /api/uploads/:id', () => {
       expect(row).toBeTruthy();
       expect(row.can_delete).toBe(true);
 
-      // And the retry succeeds once the driver recovers.
       const retry = await agent.delete(`/api/uploads/${up.body.id}`);
       expect(retry.status).toBe(200);
     } finally {
@@ -939,8 +879,8 @@ describe('DELETE /api/uploads/:id', () => {
   });
 
   it('maps a PROVIDER_AUTH delete failure to 502, never 401', async () => {
-    // 401 would make the client treat a revoked provider token as a dead Lurker
-    // session and reload to the login page mid-click.
+    // A 401 would make the client treat a revoked provider token as a dead Lurker
+    // session and reload to the login page.
     stub.capabilities.supportsDelete = true;
     stub.nextResult = { url: 'https://stub.example/auth.png', ref: 'auth.png' };
     try {
@@ -964,9 +904,8 @@ describe('DELETE /api/uploads/:id', () => {
   });
 
   it('409s (and hides the button) when the config no longer satisfies canDeleteWith', async () => {
-    // catbox-shaped case: the row captured a ref while a userhash existed, but
-    // the config has since lost it. The row must not advertise can_delete and
-    // the route must refuse — a button that always errors is not offered.
+    // catbox-shaped: the row captured a ref while a userhash existed, and the config
+    // has since lost it.
     stub.capabilities.supportsDelete = true;
     stub.nextResult = { url: 'https://stub.example/hash.png', ref: 'hash.png' };
     try {
@@ -993,9 +932,8 @@ describe('DELETE /api/uploads/:id', () => {
   });
 });
 
-// #1289 / #629: a row whose bytes are out of reach can still be taken off the
-// list. The record route never touches a driver and never refuses an owned row:
-// deletability is a judgment, and a row it gets wrong must not be stuck.
+// #1289 / #629: the record route never touches a driver and never refuses an owned
+// row, so a row whose bytes are out of reach can still come off the list.
 describe('DELETE /api/uploads/:id/record', () => {
   const rowOf = async (id: number) => {
     const list = await agent.get('/api/uploads');
@@ -1016,9 +954,8 @@ describe('DELETE /api/uploads/:id/record', () => {
   });
 
   it('drops a deletable row too, without asking the driver — the file stays up', async () => {
-    // The case a delete gate gets wrong: everything LOOKS deletable, but the
-    // delete fails every time (userhash swapped since the upload, say). The
-    // record must still come off; the driver is never called.
+    // The case a delete gate gets wrong: the row looks deletable, but the real delete
+    // would fail every time (a userhash swapped since the upload, say).
     stub.capabilities.supportsDelete = true;
     stub.nextResult = { url: 'https://stub.example/live.png', ref: 'live.png' };
     try {
@@ -1038,8 +975,8 @@ describe('DELETE /api/uploads/:id/record', () => {
   });
 
   it("drops a row whose destination is gone (the reporter's case)", async () => {
-    // Uploaded while deletable; then the user removed the uploader config. The
-    // ref is still on the row, but nothing can use it any more.
+    // Uploaded while deletable, then the uploader config was removed: the ref is still
+    // on the row but nothing can use it.
     stub.capabilities.supportsDelete = true;
     stub.nextResult = { url: 'https://stub.example/orphan.png', ref: 'orphan.png' };
     let id: number;
@@ -1077,10 +1014,8 @@ describe('DELETE /api/uploads/:id/record', () => {
   });
 });
 
-// ─────────────────────────────────────────────────────────────────────────────
-// #543: uploads stream through a temp file instead of living in the heap. What
-// matters here is the shape handed to the driver and that the temp file never
-// outlives the request — an orphan per upload is a slow disk leak.
+// #543: uploads stream through a temp file instead of the heap. An orphan per
+// upload is a slow disk leak.
 const tmpDir = (): string => path.join(resolveDataDir(), 'tmp', 'uploads');
 const tempFiles = (): string[] => {
   try {
@@ -1089,10 +1024,9 @@ const tempFiles = (): string[] => {
     return [];
   }
 };
-// The handler unlinks the temp file in a `finally`, which runs AFTER the response
-// is sent, so poll — and poll for the ABSOLUTE invariant (the dir drains to empty),
-// not a delta against a `before` count, which is itself racy against a preceding
-// test's pending unlink.
+// The handler unlinks the temp file in a `finally` that runs after the response is
+// sent, so poll. Poll for an empty dir, not a delta against a `before` count, which
+// races a preceding test's pending unlink.
 const waitForNoTemps = async (timeoutMs = 3000): Promise<void> => {
   const start = Date.now();
   while (tempFiles().length > 0) {
@@ -1104,14 +1038,6 @@ const waitForNoTemps = async (timeoutMs = 3000): Promise<void> => {
 };
 
 describe('temp-file lifecycle (#543)', () => {
-  // The handler unlinks the temp file in a `finally`, which runs AFTER the response
-  // is sent — so the client can observe the reply before the unlink has landed.
-  // Two consequences, both of which bit this test in CI:
-  //   1. Assert by polling, not on the next line (same-tick passes locally, loses
-  //      the race on a slower runner).
-  //   2. Assert the ABSOLUTE invariant — the temp dir drains to empty — not a
-  //      delta against a `before` count, because a previous test's pending unlink
-  //      makes that baseline itself a race.
   const waitForNoTemps = async (timeoutMs = 3000): Promise<void> => {
     const start = Date.now();
     while (tempFiles().length > 0) {
@@ -1132,16 +1058,15 @@ describe('temp-file lifecycle (#543)', () => {
   it('hands the driver a FILE source for passthrough, a BUFFER source for images', async () => {
     stub.shouldThrow = null;
 
-    // Text passes through untouched: it must arrive as a file the driver streams,
-    // never read into memory. This is the property the whole PR exists for.
+    // Text passes through untouched, so it must reach the driver as a file to stream,
+    // never read into memory.
     await agent.post('/api/uploads').attach('image', Buffer.from('a passthrough upload'), {
       filename: 'note.txt',
       contentType: 'text/plain',
     });
     expect(stub.capturedSource!.kind).toBe('file');
 
-    // An image is re-encoded by the pipeline, so what goes out is the optimized
-    // buffer — small, bounded, and not worth a temp-file round trip.
+    // An image is re-encoded, so the driver gets the optimized buffer.
     await agent
       .post('/api/uploads')
       .attach('image', smallPng, { filename: 'pic.png', contentType: 'image/png' });
@@ -1164,7 +1089,6 @@ describe('temp-file lifecycle (#543)', () => {
       .post('/api/uploads')
       .attach('image', smallPng, { filename: 'boom.png', contentType: 'image/png' });
     expect(res.status).toBe(502);
-    // A failed upload must not strand its bytes on disk.
     await waitForNoTemps();
     stub.shouldThrow = null;
   });
@@ -1173,7 +1097,7 @@ describe('temp-file lifecycle (#543)', () => {
     const { setUserSetting } = await import('../db/settings.js');
     setUserSetting(user.id, 'uploads.image.max_upload_mb', 1);
     try {
-      const big = Buffer.alloc(2 * 1024 * 1024, 0x7a); // 2 MB against a 1 MB cap
+      const big = Buffer.alloc(2 * 1024 * 1024, 0x7a);
       const res = await agent
         .post('/api/uploads')
         .attach('image', big, { filename: 'big.bin', contentType: 'text/plain' });
@@ -1192,8 +1116,7 @@ describe('temp-file lifecycle (#543)', () => {
     const fresh = path.join(tmpDir(), 'up-fresh-inflight');
     fs.writeFileSync(stale, 'x');
     fs.writeFileSync(fresh, 'x');
-    // Backdate the orphan past the age gate; the fresh one stands in for an
-    // upload in flight right now, which a sweep must not yank out from under.
+    // Backdate the orphan past the age gate; the fresh one stands in for an upload in flight.
     const old = Date.now() - 2 * 60 * 60 * 1000;
     fs.utimesSync(stale, new Date(old), new Date(old));
 
@@ -1205,15 +1128,11 @@ describe('temp-file lifecycle (#543)', () => {
   });
 });
 
-// ─────────────────────────────────────────────────────────────────────────────
-// #515: media uploads. The route classifies from magic bytes and scrubs metadata
-// before dispatch — the two things that make "we accept video" safe to say.
 describe('filenames are UTF-8', () => {
   it('round-trips a non-ASCII filename intact', async () => {
     stub.shouldThrow = null;
-    // macOS puts a NARROW NO-BREAK SPACE (U+202F) between the time and AM/PM in
-    // screen-recording names. Its UTF-8 bytes are E2 80 AF, and busboy's DEFAULT is
-    // to decode multipart params as latin1 — which renders them as "â¯".
+    // macOS puts U+202F (UTF-8 E2 80 AF) before AM/PM in screen-recording names, and
+    // busboy decodes multipart params as latin1 by default, giving "â¯".
     const name = 'Screen Recording 2026-07-12 at 8.10.56\u202fPM.mov';
     const res = await agent
       .post('/api/uploads')
@@ -1229,7 +1148,7 @@ describe('filenames are UTF-8', () => {
 });
 
 describe('media uploads (#515)', () => {
-  /** An mp4 carrying GPS in moov/udta/©xyz, exactly where a phone puts it. */
+  /** Phones write GPS to moov/udta/©xyz. */
   const GPS = '+37.7749-122.4194/';
   function box(type: string, payload: Buffer): Buffer {
     const size = Buffer.alloc(4);
@@ -1266,7 +1185,7 @@ describe('media uploads (#515)', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.mime).toBe('video/mp4');
-    // Passthrough: the driver gets the temp FILE, streamed, not a buffer.
+    // Passthrough: the driver gets the temp file, streamed, not a buffer.
     expect(stub.capturedSource!.kind).toBe('file');
     expect(stub.capturedMeta!.filename).toMatch(/\.mp4$/);
 
@@ -1276,7 +1195,6 @@ describe('media uploads (#515)', () => {
     await waitForNoTemps();
   });
 
-  // The whole reason video needs anything more than "pass the bytes through".
   it('strips the GPS out of a video BEFORE it leaves the server', async () => {
     stub.shouldThrow = null;
     const original = mp4WithGps();
@@ -1289,15 +1207,13 @@ describe('media uploads (#515)', () => {
     const sent = stub.capturedBytes!;
     expect(sent.includes(Buffer.from(GPS))).toBe(false);
     expect(sent.includes(Buffer.from('udta'))).toBe(false);
-    // Size-preserving, so the recorded byte_size is still right.
+    // The scrub preserves size, so the recorded byte_size stays right.
     expect(sent.length).toBe(original.length);
     await waitForNoTemps();
   });
 
-  // The real-world shape of the case 3GPP support was added for. A Samsung voice memo
-  // arrives NAMED `.m4a` and CLAIMED as audio/x-m4a, but its bytes are a `3gp4`-brand
-  // container — so the claim decides nothing and the sniff picks the class, the served
-  // extension, and the scrub. Before #685 this 415'd.
+  // The bytes are a `3gp4`-brand container, so the sniff, not the claim, picks the
+  // class, the served extension and the scrub (#685).
   it('accepts a Samsung voice memo whose name and claim both say m4a', async () => {
     stub.shouldThrow = null;
     const FINGERPRINT = 'com.sec.android.app.voicenote.common.util.VoiceRecorderData';
@@ -1312,7 +1228,7 @@ describe('media uploads (#515)', () => {
     );
     const udta = box('udta', box('vrdt', Buffer.from(FINGERPRINT)));
     const moov = box('moov', Buffer.concat([box('mvhd', Buffer.alloc(100)), udta]));
-    // mdat BEFORE moov, the way the recorder writes it.
+    // mdat before moov, the way the recorder writes it.
     const memo = Buffer.concat([ftyp, box('mdat', Buffer.alloc(1024, 0xcd)), moov]);
     expect(memo.includes(Buffer.from(FINGERPRINT))).toBe(true);
 
@@ -1323,18 +1239,14 @@ describe('media uploads (#515)', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.mime).toBe('video/3gpp');
-    // The honest container extension, NOT the `.m4a` the recorder and the client
-    // both claimed.
     expect(stub.capturedMeta!.filename).toMatch(/\.3gp$/);
-    // And the recorder's fingerprint never left the machine.
     expect(stub.capturedBytes!.includes(Buffer.from(FINGERPRINT))).toBe(false);
     expect(stub.capturedBytes!.length).toBe(memo.length);
     await waitForNoTemps();
   });
 
-  // #553, end to end, in the shape that prompted it: a screen recording. The EBML
-  // header and an unsized Segment are followed by an Info naming the recorder and a
-  // Tags element — which is where a remux would put a title or a location.
+  // An EBML header and an unsized Segment, then an Info naming the recorder and a
+  // Tags element, where a remux puts a title or a location (#553).
   it('accepts a WebM screen recording and strips it before it leaves the server', async () => {
     stub.shouldThrow = null;
     const RECORDER = 'GStreamer matroskamux on alexs-desktop';
@@ -1373,7 +1285,7 @@ describe('media uploads (#515)', () => {
     const sent = stub.capturedBytes!;
     expect(sent.includes(Buffer.from(GPS))).toBe(false);
     expect(sent.includes(Buffer.from(RECORDER))).toBe(false);
-    // Size-preserving, like the MP4 scrub, so the recorded byte_size is still right.
+    // The scrub preserves size, so the recorded byte_size stays right.
     expect(sent.length).toBe(webm.length);
     expect(sent.subarray(-100).equals(Buffer.alloc(100, 0xab))).toBe(true);
     await waitForNoTemps();
@@ -1394,9 +1306,8 @@ describe('media uploads (#515)', () => {
     await waitForNoTemps();
   });
 
-  // The other way an upload is refused: the type is one we take, and the file is
-  // not one the scrubber can walk (FLAC-in-Ogg sniffs as audio/ogg, same as
-  // Vorbis). Nothing may reach the driver.
+  // FLAC-in-Ogg sniffs as audio/ogg, same as Vorbis, so the type is accepted, but
+  // the scrubber cannot walk it.
   it('415s a container the scrubber cannot clean, and sends nothing', async () => {
     stub.capturedBytes = null;
     const flacInOgg = Buffer.alloc(28 + 51, 1);
@@ -1428,14 +1339,14 @@ describe('media uploads (#515)', () => {
     await waitForNoTemps();
   });
 
-  // The claim cannot pick the class — otherwise it's a route around the EXIF scrub.
+  // A claim that picked the class would be a route around the EXIF scrub.
   it('optimizes an image even when the client swears it is a video', async () => {
     stub.shouldThrow = null;
     const res = await agent
       .post('/api/uploads')
       .attach('image', smallPng, { filename: 'liar.mp4', contentType: 'video/mp4' });
     expect(res.status).toBe(200);
-    expect(res.body.mime).toBe('image/webp'); // ran through the pipeline regardless
+    expect(res.body.mime).toBe('image/webp');
     expect(stub.capturedSource!.kind).toBe('buffer');
     await waitForNoTemps();
   });

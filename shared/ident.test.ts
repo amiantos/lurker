@@ -15,8 +15,7 @@ describe('deriveIdent', () => {
   });
 
   it('node edition ignores an admin ident override (the control plane owns it)', () => {
-    // A cell-local override would break the fleet-wide uniqueness the hosted
-    // ident guarantees, so node edition never honours one.
+    // A cell-local override would break the hosted ident's fleet-wide uniqueness.
     expect(deriveIdent({ nodeMode: true, accountUsername: 'acct-42', accountIdent: 'alice' })).toBe(
       'lu42',
     );
@@ -55,9 +54,7 @@ describe('deriveIdent', () => {
   });
 
   it('strips a leading -, . or _ so the derived path can only emit typeable idents', () => {
-    // Usernames may legally start with these (shared/username.ts); idents
-    // may not, and an admin is blocked from typing one — the two paths have to
-    // agree about what an ident is.
+    // Usernames may start with these (shared/username.ts); idents may not.
     expect(deriveIdent({ nodeMode: false, accountUsername: '-bob' })).toBe('bob');
     expect(deriveIdent({ nodeMode: false, accountUsername: '._x' })).toBe('x');
     expect(isValidIdentOverride(deriveIdent({ nodeMode: false, accountUsername: '-bob' }))).toBe(
@@ -75,13 +72,9 @@ describe('deriveIdent', () => {
   });
 });
 
-// The one property that ties the two halves together: whatever we ANSWER on the
-// wire is something an admin could also have typed.
 describe('deriveIdent output is always a legal override', () => {
   it('holds for every username that exists or ever could have', () => {
-    // Includes shapes only a GRANDFATHERED account can have now ('bob smith'):
-    // those rows are still live and still connect, so the derivation has to keep
-    // producing a legal ident for them.
+    // 'bob smith' is a shape only a grandfathered account has; those rows still connect.
     for (const username of [
       'alice',
       '-bob',
@@ -108,8 +101,8 @@ describe('isValidIdentOverride', () => {
   });
 
   it('rejects values an ircd (or the operator reading it) would choke on', () => {
-    // Rejected rather than silently sanitized: quietly reshaping "bob smith"
-    // into "bobsmith" would hand the admin an identity they didn't type.
+    // Rejected, not sanitized: reshaping "bob smith" into "bobsmith" would hand
+    // the admin an ident they did not type.
     for (const v of ['', ' ', 'bob smith', 'bob@host', '-bob', '.bob', 'a'.repeat(17), 'héllo']) {
       expect(isValidIdentOverride(v)).toBe(false);
     }

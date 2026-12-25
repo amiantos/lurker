@@ -1,15 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Integration test for the schema-17 buffer_id normalization: a DB shaped like
-// a real v16 install (buffers registry present, messages keyed by name, the
-// name-keyed index generation live) is built RAW before db/index.ts is ever
-// imported; importing it then runs the ensureColumn + mint + backfill + index
-// swap against that data. app_meta pins schema_version=16 so no earlier
-// recovery block interferes.
-//
-// Assertions are on VALUES (which buffers row each message landed on), not row
-// counts — a backfill that stamps the wrong id passes any count.
+// A v16-shaped DB is built raw before db/index.ts is imported, so the import
+// runs the schema-17 migration on it. schema_version=16 keeps earlier recovery
+// blocks out. Assertions are on values: a wrong-id backfill passes any count.
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'fs';
@@ -165,11 +159,9 @@ describe('schema 17 — messages.buffer_id backfill', () => {
   });
 
   it('folds non-ASCII casings with the JS rule, not SQL lower()', () => {
-    // '#ÄRGER'.toLowerCase() === '#ärger' (matches the registry row); SQLite
-    // lower() would leave it '#ÄRGER' and this row would either go NULL or
-    // mint a duplicate. Pins the registered fold function.
+    // SQLite lower() is ASCII-only: it would leave '#ÄRGER' unfolded, and the
+    // row would go NULL or mint a duplicate.
     expect(bufferIdOf(4)).toBe(102);
-    // ...and no duplicate '#ärger'-family row was minted:
     const family = db
       .prepare(`SELECT COUNT(*) AS n FROM buffers WHERE network_id = 10 AND target LIKE '#Ä%'`)
       .all() as Array<{ n: number }>;
@@ -214,11 +206,8 @@ describe('schema 17 — messages.buffer_id backfill', () => {
   });
 
   it('coalesces a foreign-numbered :server: stray into the canonical sentinel, minting no hidden row', () => {
-    // ':server:99' on network 10: the walk skips ':'-prefixed registry rows
-    // and nothing can open one, so minting it would strand its history in a
-    // hidden buffer. Instead the backfill maps it onto the network's own
-    // server console — the same coalescing the live insert path applies —
-    // which makes imported console history reachable.
+    // Nothing can open a ':'-prefixed registry row, so minting ':server:99'
+    // would strand its history in a hidden buffer.
     const server10 = db
       .prepare(`SELECT id FROM buffers WHERE network_id = 10 AND kind = 'server'`)
       .get() as { id: number };
@@ -244,8 +233,6 @@ describe('schema 17 — messages.buffer_id backfill', () => {
   });
 
   it('read paths resolve stray-cased requests onto the same history', async () => {
-    // End-to-end through messages.ts: a divergently-cased request finds the
-    // folded buffer's rows — the exact shape that used to open blank.
     const messages = await import('./messages.js');
     const events = messages.listMessages(10, '#CHATTY');
     expect(events.map((e) => e.id)).toEqual([1, 2]);

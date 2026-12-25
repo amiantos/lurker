@@ -1,10 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The admin panes refetch on every mount (#613), so a slow users/invites GET can
-// still be in flight when a local mutation patches the list. These lock in the
-// per-resource fetch-generation guard that drops a superseded GET rather than
-// letting it resurrect a just-deleted row.
+// Admin panes refetch on every mount (#613), so a slow GET can still be in
+// flight when a local mutation patches the list.
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { setActivePinia, createPinia } from 'pinia';
@@ -49,21 +47,18 @@ describe('admin store — refetch race guard (#613)', () => {
     store.users = [user(1, 'a'), user(2, 'b')];
     store.usersLoaded = true;
 
-    // The GET (mount refetch) stays in flight; DELETE resolves immediately.
     const getDefer = deferred<{ users: AdminUser[] }>();
     h.api.mockImplementation((_url: string, opts?: { method?: string }) =>
       opts?.method === 'DELETE' ? Promise.resolve({}) : getDefer.promise,
     );
 
-    const fetching = store.fetchUsers(); // seq = 1, awaiting the GET
-    await store.deleteUser(2); // bumps seq to 2, filters locally
+    const fetching = store.fetchUsers();
+    await store.deleteUser(2);
     expect(store.users.map((u) => u.id)).toEqual([1]);
 
-    // The stale GET resolves with the PRE-delete list.
     getDefer.resolve({ users: [user(1, 'a'), user(2, 'b')] });
     await fetching;
 
-    // User 2 must not be back.
     expect(store.users.map((u) => u.id)).toEqual([1]);
   });
 
@@ -77,11 +72,10 @@ describe('admin store — refetch race guard (#613)', () => {
       opts?.method === 'POST' ? Promise.resolve({ invite: invite('new') }) : getDefer.promise,
     );
 
-    const fetching = store.fetchInvites(); // seq = 1, awaiting the GET
-    await store.createInvite(); // bumps seq, prepends locally
+    const fetching = store.fetchInvites();
+    await store.createInvite();
     expect(store.invites.map((i) => i.token)).toEqual(['new', 'old']);
 
-    // The stale GET resolves without the freshly-created invite.
     getDefer.resolve({ invites: [invite('old')] });
     await fetching;
 
@@ -101,7 +95,7 @@ describe('admin store — refetch race guard (#613)', () => {
       opts?.method === 'DELETE' ? Promise.resolve({ ok: true }) : getDefer.promise,
     );
 
-    const fetching = store.fetchLoginLockouts(); // left over from an earlier mount
+    const fetching = store.fetchLoginLockouts();
     await store.clearLoginLockouts();
     getDefer.resolve(stale);
     await fetching;
@@ -118,9 +112,8 @@ describe('admin store — refetch race guard (#613)', () => {
   });
 });
 
-// The ident write reports on the WRITE, not on the bookkeeping refetch that
-// follows it (#643). Getting this backwards tells an admin their save failed
-// when it landed, and invites them to retry a write that already applied.
+// The result reports the write, not the refetch that follows it (#643):
+// otherwise a landed save reads as failed and invites a retry.
 describe('admin store — setUserIdent', () => {
   it('resolves when the write succeeds even if the follow-up refetch fails', async () => {
     const store = useAdminStore();
@@ -132,10 +125,8 @@ describe('admin store — setUserIdent', () => {
     );
 
     await expect(store.setUserIdent(1, 'ali')).resolves.toMatchObject({ effectiveIdent: 'ali' });
-    // The row still shows the value the write returned...
     expect(store.users[0]).toMatchObject({ ident: 'ali', effectiveIdent: 'ali' });
-    // ...and no error is left on the SHARED store field for the next pane to
-    // render as its own failure.
+    // The error field is shared: the next pane would render it as its own failure.
     expect(store.error).toBe('');
   });
 
@@ -148,8 +139,8 @@ describe('admin store — setUserIdent', () => {
   });
 
   it('refreshes conflict flags from the server after a successful write', async () => {
-    // Assigning an override can clear the duplicate badge on the OTHER side of a
-    // clash, which only a refetch can know.
+    // An override can clear the duplicate badge on the other side of a clash,
+    // which only a refetch can know.
     const store = useAdminStore();
     store.users = [
       { ...user(1, 'bob smith'), effectiveIdent: 'bobsmith', identConflict: true },
@@ -186,7 +177,7 @@ describe('admin store — push relay toggle', () => {
       opts?.method === 'PUT' ? Promise.resolve({ ...push(true), removed: 0 }) : getDefer.promise,
     );
 
-    const fetching = store.fetchPush(); // the pane's mount refetch, still in flight
+    const fetching = store.fetchPush();
     await store.setPushRelayEnabled(true);
     getDefer.resolve(push(false)); // read before the save
     await fetching;
@@ -263,7 +254,7 @@ describe('admin store — push relay toggle', () => {
       return Promise.resolve(withStatus(false, { state: 'unreachable', reason: 'old' }));
     });
     const checking = store.checkPushRelay();
-    await store.fetchPush(); // leave and come back: a plain GET
+    await store.fetchPush();
     answerCheck(withStatus(false, status('2027-10-06T00:00:00Z')));
     await checking;
     expect(store.relayStatus).toEqual(status('2027-10-06T00:00:00Z'));
@@ -275,8 +266,8 @@ describe('admin store — push relay toggle', () => {
     h.api.mockImplementation(() => new Promise((r) => answers.push(r)));
     const first = store.checkPushRelay();
     const second = store.refreshRelayStatus();
-    answers[1]({ status: status('2028-01-01T00:00:00Z') }); // the newer request
-    answers[0](withStatus(false, status('2027-10-06T00:00:00Z'))); // the older, late
+    answers[1]({ status: status('2028-01-01T00:00:00Z') });
+    answers[0](withStatus(false, status('2027-10-06T00:00:00Z')));
     await Promise.all([first, second]);
     expect(store.relayStatus).toEqual(status('2028-01-01T00:00:00Z'));
   });
@@ -316,9 +307,8 @@ describe('admin store — push relay toggle', () => {
   });
 });
 
-// 'unknown' is the server saying it can't tell (the engine's ident is out of
-// its sight, #1138), and folding it to 'off' would hide the ident editor. So
-// would reading an answer this client doesn't know as off.
+// 'unknown' means the server cannot see the engine's ident (#1138). Folding
+// it, or an unrecognised answer, to 'off' would hide the ident editor.
 describe('admin store — ident', () => {
   it.each([
     { status: 'on', host: 'server' },

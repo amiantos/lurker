@@ -7,7 +7,7 @@ import request from 'supertest';
 import { timeHandlers } from './timeHandlers.js';
 import { describeRecentSyncWork } from '../services/syncWork.js';
 
-// Hold the event loop, as a slow synchronous query does.
+// Blocks the event loop, as a slow synchronous query does.
 function block(ms: number): void {
   const until = performance.now() + ms;
   while (performance.now() < until) {
@@ -15,8 +15,7 @@ function block(ms: number): void {
   }
 }
 
-// The app's shape (app.ts): the timer first of all, and again after the body
-// parser. `mounts` picks which, to show what each one is for.
+// Mirrors app.ts: the timer mounted first and again after the body parser.
 function app(mounts: { first: boolean; afterParsers: boolean }) {
   const a = express();
   if (mounts.first) a.use(timeHandlers);

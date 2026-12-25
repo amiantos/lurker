@@ -1,9 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The DCC store's half of #1085: an offer's toast (Accept · Decline · Later,
-// gone once the offer is answered anywhere), speed and time left from
-// progress frames, and the XDCC queue's calls.
+// Offer toasts, progress speed and the XDCC queue (#1085).
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';

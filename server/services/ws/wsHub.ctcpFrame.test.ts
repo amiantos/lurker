@@ -1,14 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The `ctcp` frame (/ctcp, /ping), through a real socket, aimed at a `=nick`
-// DCC chat (#270).
-//
-// A CTCP rides the IRC wire, and `=bob` is a buffer name rather than a nick, so
-// ircManager refuses it — dccChatWiring.test.ts pins that chokepoint. What this
-// pins is what the user is TOLD: ircManager's refusal is a bare false, and
-// wsHub's existing reading of false is "this network isn't connected", which is
-// both wrong here and no help.
+// `=bob` is a DCC chat buffer name, not a nick, so ircManager refuses a CTCP to
+// it (#270). The refusal is a bare false, which wsHub otherwise reports as
+// "this network isn't connected".
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import http from 'http';
@@ -56,8 +51,6 @@ afterAll(() => {
 
 type Frame = Record<string, unknown>;
 
-// Connect, drain the opening burst, then send one frame and return the first
-// `ctcp` status line that comes back.
 async function ctcpReply(frame: Frame): Promise<Frame> {
   const { token } = createSession(userId);
   const ws = new WebSocket(url, { headers: { Authorization: `Bearer ${token}` } });
@@ -88,9 +81,8 @@ const ctcp = (target: string, ctcpType: string, args = '') => ({
 });
 
 describe('a ctcp frame aimed at a DCC chat', () => {
-  // ⚠ The line names no command: `/ping =bob` and `/ctcp =bob PING` send this
-  // same frame, so a `/ping:` prefix would misname the second. The suggestion
-  // follows the CTCP type, which is right for either.
+  // `/ping =bob` and `/ctcp =bob PING` send the same frame, so the line names
+  // no command and the suggestion follows the CTCP type.
   it('says the buffer is a DCC chat and names the nick to use, for a PING', async () => {
     const reply = await ctcpReply(ctcp('=bob', 'PING'));
     expect(reply.text).toBe(
@@ -107,8 +99,8 @@ describe('a ctcp frame aimed at a DCC chat', () => {
     );
   });
 
-  // ⚠ The suggestion is the same request aimed at the nick. `/ping` sends a
-  // fresh timestamp, so it isn't that for a PING carrying its own argument.
+  // `/ping` sends a fresh timestamp, so it is not the same request as a PING
+  // carrying its own argument.
   it('carries arguments over, and offers /ping only for a bare PING', async () => {
     expect((await ctcpReply(ctcp('=bob', 'PING', '12345'))).text).toBe(
       '=bob is a DCC chat, not a nick. CTCP goes over IRC, so use /ctcp bob PING 12345.',
@@ -130,7 +122,6 @@ describe('a ctcp frame aimed at a DCC chat', () => {
     expect(reply.text).toBe('==bob is a DCC chat, not a nick.');
   });
 
-  // The check sits ahead of the old one without taking its place.
   it('still reports a nick on a network with no connection as not connected', async () => {
     const reply = await ctcpReply(ctcp('bob', 'PING'));
     expect(reply.text).toBe('/ping: this network isn’t connected');

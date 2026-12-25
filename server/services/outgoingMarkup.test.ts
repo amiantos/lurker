@@ -1,10 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Typed markup is rewritten on the server, for a send that asks (#1610). What
-// reaches the network for each `markup` level, through the verbs every client
-// sends by, against a real IrcConnection on the fake ircd. The parser's own
-// cases are in shared/formatMarkup.test.ts.
+// What reaches the network for each `markup` level of a send (#1610). The
+// parser's own cases are in shared/formatMarkup.test.ts.
 
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
@@ -25,7 +23,7 @@ let ircManager: typeof import('./irc/ircManager.js').default;
 let ircd: FakeIrcd;
 let userId: number;
 let networkId: number;
-// Our own nick is the one member of #room, and it has underscores in it.
+// The nick is the one member of #room, and it has underscores in it.
 const NICK = '_mark_';
 
 const cleanups: Array<() => void> = [];
@@ -64,7 +62,7 @@ afterEach(() => {
 
 const ctx = () => ({ userId, scope: 'read-write', transport: 'ws' });
 
-// Send through a verb, and the text of the one line it put on the wire.
+// Returns the text of the one line the verb put on the wire.
 async function wire(
   verb: 'send_message' | 'send_action' | 'send_notice',
   target: string,
@@ -88,7 +86,7 @@ async function wire(
 describe('markup on a send', () => {
   const TEXT = '*a* $bb$b ||c||';
 
-  // An MCP caller, an app build that hides its own spoilers, a bouncer client.
+  // Senders that ask for nothing: MCP, an app that hides its own spoilers, a bouncer client.
   it('sends the text exactly as given when nothing is asked', async () => {
     expect(await wire('send_message', '#room', TEXT)).toBe(TEXT);
   });

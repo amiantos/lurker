@@ -1,14 +1,11 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Caller ID (#206): +g on solanum (Libera), hybrid (OFTC) and InspIRCd. A
-// message to someone in +g who hasn't accepted you is discarded, and under
-// echo-message never echoed, so all the user saw was a raw 716 in the server
-// buffer. Lines go in through irc-framework the way a socket's do, so both
-// the 'raw' handler and the parsed 'unknown command' see them.
+// Caller ID (#206): +g on solanum, hybrid and InspIRCd. A message to someone
+// in +g who hasn't accepted you is discarded, and under echo-message never echoed.
+// Lines go in through irc-framework so both 'raw' and 'unknown command' see them.
 
-// MUST be first: points DATABASE_PATH at a throwaway file before the imports
-// below open the database.
+// First, so DATABASE_PATH is a throwaway file before the imports open the database.
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, vi, beforeAll } from 'vitest';
 import { IrcConnection } from './irc/ircConnection.js';
@@ -83,7 +80,7 @@ describe('a message the recipient’s caller ID refused', () => {
     read(TARGNOTIFY);
 
     expect(publish).not.toHaveBeenCalledWith(expect.objectContaining({ target: 'alice' }));
-    // …but typing to them stops, or every keystroke draws another 716.
+    // Typing to them stops, or every keystroke draws another 716.
     expect(conn.unsendableTargets.has('alice')).toBe(true);
   });
 
@@ -267,7 +264,6 @@ describe('someone our caller ID turned away (718)', () => {
 });
 
 describe('the accept list (/accept with no argument)', () => {
-  // A network with caller ID says so in ISUPPORT.
   function makeCallerIdConn() {
     const made = makeConn();
     made.read(':irc.example.test 005 nick CALLERID=g :are supported by this server');
@@ -326,8 +322,7 @@ describe('the accept list (/accept with no argument)', () => {
 });
 
 describe('friends get through caller ID (#1181)', () => {
-  // A connected socket on a network with caller ID, where bob is a friend (a
-  // favorited DM) and carol is only an open DM.
+  // bob is a friend (a favorited DM); carol is only an open DM.
   function makeFriendConn({ callerId = true } = {}) {
     const made = makeConn();
     const { conn, network, read } = made;
@@ -461,7 +456,7 @@ describe('friends get through caller ID (#1181)', () => {
     conn.unacceptFriend('bob');
     read(':irc.example.test NOTICE nick :bob is no longer on your accept list');
     expect(publish).not.toHaveBeenCalled();
-    // The user's own /accept carol is answered as before.
+    // Notices for ACCEPTs the user sent still show.
     read(':irc.example.test NOTICE nick :carol is now on your accept list');
     read(':irc.example.test NOTICE nick :bob is no longer on your accept list');
     expect(publish).toHaveBeenCalledTimes(2);

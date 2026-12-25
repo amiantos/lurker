@@ -1,13 +1,11 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// #1074 in engine mode, where #1070 happened: a stall past the ping timeout
-// must not close a connection the engine holds, and must not turn the
-// re-attach after a dropped link into a redial. The engine and the fake ircd
-// run in this process, so the stall stops them too; what they wrote before it
-// waits unread, as a real engine's frames do.
+// #1074 in engine mode, where #1070 happened. The engine and the fake ircd run
+// in this process, so the stall stops them too; what they wrote before it waits
+// unread, as a real engine's frames do.
 
-// MUST be first: redirects DATABASE_PATH before anything opens the db.
+// Must be first: redirects DATABASE_PATH before anything opens the db.
 import '../../test-utils/isolateDb.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { performance } from 'node:perf_hooks';
@@ -25,8 +23,8 @@ let userId: number;
 const TIMING = { timeoutS: 1, intervalS: 0.5, probeMs: 500 };
 const STALL_MS = 2500;
 
-// From a setImmediate callback, for the reason stallAwarePingTimeout.test.ts
-// gives: after a stall in a timer callback libuv happens to read first.
+// Stalls from a setImmediate callback: after a stall in a timer callback libuv
+// happens to read first (see stallAwarePingTimeout.test.ts).
 function stall(ms: number, before?: () => void): Promise<void> {
   return new Promise((resolve) =>
     setImmediate(() => {
@@ -84,17 +82,14 @@ describe('a stall past the ping timeout, in engine mode (#1074)', { timeout: 20_
     expect(me.socket.destroyed).toBe(false);
     expect(conn.state).toBe('connected');
     expect(registrationsOf('es-alive')).toBe(1);
-    // And it got there by probing, through the engine.
+    // It got there by probing, through the engine.
     expect(me.sent.filter((l) => l.includes('lurker-stall-probe')).length).toBeGreaterThan(0);
     ircManager.stopNetwork(userId, networkId);
   });
 
-  // #1070's shape: the engine gives up on the silent app link during the
-  // stall, so when the loop comes back the link's end waits behind the expired
-  // ping timer. The app must re-attach to the socket the engine kept, not
-  // close it and dial again. Before the fix the timer won every time, but
-  // whether its close then reached the engine (and so became a redial) was a
-  // race, so the test counts the timeouts, not only the registrations.
+  // #1070: the engine drops the silent app link during the stall, so its end
+  // waits behind the expired ping timer. The bug's timeout always fires but only
+  // sometimes reaches the engine as a redial, so timeouts are counted too.
   it('re-attaches after the engine dropped the link, without a redial', async () => {
     const { conn, me, networkId } = await connected('es-relink');
     let pingTimeouts = 0;

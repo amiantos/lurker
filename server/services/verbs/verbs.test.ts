@@ -29,7 +29,7 @@ beforeAll(async () => {
   ({ createUser } = await import('../../db/users.js'));
   ({ createNetwork } = await import('../../db/networks.js'));
   ({ insertMessage } = await import('../../db/messages.js'));
-  // Importing the verbs aggregator triggers registration as a side effect.
+  // Imported for its side effect: registers the verbs.
   await import('./index.js');
   ({ callVerb } = await import('../verbRegistry.js'));
   ircManager = (await import('../irc/ircManager.js')).default;
@@ -128,11 +128,9 @@ describe('list_networks', () => {
     expect(result.map((n) => n.id)).toEqual([otherNet.id]);
   });
 
-  // A netsplit collision SAVEs us to our UID. irc-framework refuses to store a
-  // digit-leading nick, so its copy keeps our OLD nick — which is now free. If a
-  // stranger takes it and renames, the framework matches `user.nick === event
-  // .nick` and writes THEIR new nick into our copy. So during the window it is
-  // not merely stale, it names someone else; only currentNick is us.
+  // A netsplit collision SAVEs the user to their UID. irc-framework refuses a
+  // digit-leading nick, so its copy keeps the old, now free nick; a stranger who
+  // takes it and renames gets their new nick written into that copy.
   it('reports our own nick during a collision, not the framework copy', () => {
     const conn = {
       state: 'connected',
@@ -149,16 +147,14 @@ describe('list_networks', () => {
   });
 });
 
-// ⚠⚠ #528 was public and minted `=nick` DCC buffers as kind 'dm' — it predates
-// the 'dcc' kind. An install that ever ran it has such rows, and filtering on
-// kind alone handed them to MCP (list_buffers) and to bouncer clients (playback
-// and CHATHISTORY TARGETS, both fed by these queries).
+// #528 minted `=nick` DCC buffers as kind 'dm'. Installs that ran it keep such
+// rows, which a filter on kind alone leaks to MCP and to bouncer clients.
 describe('legacy =nick rows kinded as dm', () => {
   it('are hidden from list_buffers and CHATHISTORY TARGETS by shape, not just kind', async () => {
     const { ensureExists } = await import('../../db/buffers.js');
     const { listActiveTargetsInWindow } = await import('../../db/messages.js');
     const { default: db } = await import('../../db/index.js');
-    ensureExists(owner.id, net.id, '=legacy', { kind: 'dm' }); // what #528 left behind
+    ensureExists(owner.id, net.id, '=legacy', { kind: 'dm' });
     insertMessage({
       networkId: net.id,
       target: '=legacy',
@@ -177,7 +173,7 @@ describe('legacy =nick rows kinded as dm', () => {
         50,
       );
       expect(targets.map((t) => t.target)).not.toContain('=legacy');
-      // …while an ordinary DM still shows, so the filter isn't hiding everything.
+      // An ordinary DM still shows: the filter is not hiding everything.
       expect(listed.map((b) => b.target)).toContain('bob');
     } finally {
       db.prepare("DELETE FROM buffers WHERE target = '=legacy'").run();
@@ -282,7 +278,6 @@ describe('search_messages', () => {
     };
     expect(result.messages).toHaveLength(1);
     expect(result.messages[0].text).toBe('deployment ready');
-    // Caller's network only.
     expect(result.messages[0].networkId).toBe(net.id);
   });
 
@@ -295,18 +290,15 @@ describe('search_messages', () => {
     expect(result.messages).toEqual([]);
   });
 
-  // Regression for #91: the inline `from:nick` / `in:#chan` / `on:network`
-  // syntax sends a filter-only payload (no `query`). The schema used to mark
-  // `query` required, which rejected these as invalid_input and silently hung
-  // the modal — the handler and DB layer have always tolerated a missing query
-  // as long as at least one structured filter is present.
+  // #91: the inline `from:nick` / `in:#chan` / `on:network` syntax sends a
+  // filter-only payload with no `query`. A schema requiring `query` rejects it
+  // as invalid_input and hangs the search modal.
   it('accepts filter-only searches with no free-text query', async () => {
     const result = (await callVerb('search_messages', rCtx(owner.id), { nick: 'alice' })) as {
       messages: Array<{ text: string }>;
     };
-    // Pin to message text, not nick — `m.nick = ? COLLATE NOCASE` would still
-    // match if the seed casing ever changed, but a nick-equality assertion
-    // wouldn't.
+    // Asserts on text, not nick: the nick filter is NOCASE, so a nick-equality
+    // assertion would break on a change of seed casing.
     expect(result.messages.map((m) => m.text).toSorted()).toEqual([
       'deployment ready',
       'hello world',
@@ -314,7 +306,7 @@ describe('search_messages', () => {
   });
 
   it('reports hasMore=false when total matches equal the requested limit exactly', async () => {
-    // Seed a fresh user + network so the message count is deterministic.
+    // A fresh user and network keep the match count deterministic.
     const u = createUser('search-limit-edge');
     const n = createNetwork(u.id, {
       name: 'l',
@@ -340,7 +332,7 @@ describe('search_messages', () => {
       hasMore: boolean;
     };
     expect(res.messages).toHaveLength(3);
-    // The pre-fix heuristic (length === limit) would report true here.
+    // A `length === limit` heuristic would report true here.
     expect(res.hasMore).toBe(false);
   });
 
@@ -386,7 +378,7 @@ describe('get_nick_metadata / set_nick_metadata (#1449)', () => {
       key: 'timezone',
       value: 'europe/berlin',
     }) as { values: unknown };
-    // Stored as the wire value would be: in the runtime's spelling.
+    // Stored in the runtime's spelling, as the wire value would be.
     expect(set.values).toEqual({ timezone: 'Europe/Berlin' });
     callVerb('set_nick_metadata', rwCtx(owner.id), { ...on('zed'), key: 'avatar', value: null });
     callVerb('set_nick_metadata', rwCtx(owner.id), { ...on('zed'), key: 'color', value: '07' });
@@ -606,7 +598,6 @@ describe('set_relay_bot', () => {
       marked: true,
       pattern: '',
     });
-    // Stored, and resolvable regardless of case.
     expect(getRelayBot({ userId: owner.id, networkId: net.id, nick: 'relaybot' })).toMatchObject({
       nick: 'RelayBot',
       pattern: '',
@@ -662,7 +653,7 @@ describe('set_relay_bot', () => {
     expect(cleared).toMatchObject({ marked: true, source: '' });
     expect(stored()?.source).toBe('');
 
-    // Nor does setting a source alone touch the template.
+    // Setting a source alone leaves the template untouched.
     callVerb('set_relay_bot', rwCtx(owner.id), { ...base, pattern: '<{nick}> {message}' });
     expect(callVerb('set_relay_bot', rwCtx(owner.id), { ...base, source: 'tg' })).toMatchObject({
       pattern: '<{nick}> {message}',
@@ -697,8 +688,7 @@ describe('set_relay_bot', () => {
       marked: true,
       pattern: '',
     });
-    // NOCASE primary key keeps the first-inserted 'CamelBot'; the response echoes
-    // that, not the 'camelbot' just passed in, so the UI shows consistent casing.
+    // The NOCASE primary key keeps the first-inserted 'CamelBot'.
     const out = callVerb('set_relay_bot', rwCtx(owner.id), {
       networkId: net.id,
       nick: 'camelbot',
@@ -708,7 +698,6 @@ describe('set_relay_bot', () => {
     expect(out).toMatchObject({ nick: 'CamelBot', marked: true, pattern: 'x' });
   });
 
-  // The row is found as the network folds the nick, not by ASCII case alone.
   it('matches a mark by the network’s casemapping', async () => {
     const { getRelayBot } = await import('../../db/relayBots.js');
     const { refoldNetworkBuffers } = await import('../../db/refoldBuffers.js');
@@ -726,12 +715,10 @@ describe('set_relay_bot', () => {
     expect(stored('fold{m}')).toBeNull();
     refoldNetworkBuffers(owner.id, rfc.id, 'rfc1459');
 
-    // A re-mark under the other spelling lands on the same row.
     expect(
       callVerb('set_relay_bot', rwCtx(owner.id), { ...base, nick: 'fold{m}', source: 'WEB' }),
     ).toMatchObject({ nick: 'Fold[m]', pattern: 'x', source: 'WEB' });
     expect(stored('FOLD{M}')?.nick).toBe('Fold[m]');
-    // And an unmark removes it.
     callVerb('set_relay_bot', rwCtx(owner.id), { ...base, nick: 'fold{m}', marked: false });
     expect(stored('Fold[m]')).toBeNull();
   });
@@ -763,16 +750,9 @@ describe('set_relay_bot', () => {
   });
 });
 
-// The agent-control verbs. The connection-bound ones are exercised against a
-// stub IrcConnection injected into the shared ircManager singleton — the same
-// seam wsHub.test.ts uses — because the assertion that matters for most of
-// them is the exact IRC line that reaches the wire, and a not-connected-only
-// test would pass just as happily with the arguments swapped.
-// rfc1459 casefold: ASCII case plus the []\~ ↔ {}|^ equivalences. The stub
-// connection below mirrors production shape — `channels` keyed by the
-// legacy-lowercased WIRE name, resolution through a fold-aware channelState —
-// so a verb that regressed to a raw `channels.get(name.toLowerCase())` probe
-// fails the fold-variant cases rather than quietly passing.
+// rfc1459 casefold. The stub connection keys `channels` by the lowercased wire
+// name and resolves through a fold-aware channelState, so a verb probing
+// `channels.get(name.toLowerCase())` fails the fold-variant cases.
 const fold = (s: string) =>
   s
     .toLowerCase()
@@ -795,9 +775,8 @@ describe('agent control verbs', () => {
       sent,
       joins,
       parts,
-      // Write verbs gate on this: an IrcConnection outlives its socket for the
-      // whole reconnect backoff, and irc-framework silently DROPS writes while
-      // it is down.
+      // Write verbs gate on this: irc-framework silently drops writes while the
+      // socket is down during reconnect backoff.
       state,
       network: { id: networkId },
       channels: map,
@@ -836,16 +815,15 @@ describe('agent control verbs', () => {
     return conn;
   }
 
-  // A lingering live connection would poison the sibling "offline" cases here
-  // and the connected=false expectation in the list_networks suite.
+  // A lingering live connection would poison the sibling offline cases and the
+  // connected=false expectation in the list_networks suite.
   afterEach(() => ircManager.connectionsForUser(owner.id).clear());
 
   describe('send_raw', () => {
     it('sends the line verbatim and names the server buffer to read replies from', () => {
       const conn = live();
-      // The advertised follow-up has to be actionable: recent_messages
-      // REQUIRES a target and list_buffers filters the server buffer out, so
-      // the literal is the only way an agent can ever read a WHOIS reply.
+      // recent_messages requires a target and list_buffers omits the server
+      // buffer, so the returned literal is the only way to read a reply.
       expect(
         callVerb('send_raw', rwCtx(owner.id), { networkId: net.id, line: 'MODE #x +o a' }),
       ).toEqual({ ok: true, serverBuffer: `:server:${net.id}` });
@@ -913,9 +891,8 @@ describe('agent control verbs', () => {
       expect(conn.sent).toEqual(['WHOIS bob']);
     });
 
-    // ⚠ The lookup is a RAW line, which bypasses every `=` guard in ircManager,
-    // so a `=bob` DCC buffer target handed to this verb put `WHOIS =bob` on the
-    // wire. It means bob — the web client's whois store normalizes the same way.
+    // WHOIS goes out as a raw line, past ircManager's `=` guards; a `=bob` DCC
+    // buffer target means bob.
     it('looks up the peer behind a =nick DCC target, never the buffer name', () => {
       const conn = live();
       callVerb('whois', rwCtx(owner.id), { networkId: net.id, nick: '=bob' });
@@ -961,8 +938,8 @@ describe('agent control verbs', () => {
     });
 
     it('rejects a channel that is not a single token', () => {
-      // conn.raw() strips CR/LF, so "#x\r\nfoo" would otherwise become a
-      // silent { ok: true } against a channel the caller never named.
+      // conn.raw() strips CR/LF, so "#x\r\nfoo" would otherwise return ok for a
+      // channel the caller never named.
       for (const verb of ['join_channel', 'part_channel']) {
         expect(callVerb(verb, rwCtx(owner.id), { networkId: net.id, channel: ' ' })).toEqual({
           ok: false,
@@ -1031,7 +1008,7 @@ describe('agent control verbs', () => {
       expect(
         callVerb('get_topic', rCtx(owner.id), { networkId: net.id, channel: '#foo[bar]' }),
       ).toEqual({ ok: true, channel: '#foo[bar]', topic: 'the topic' });
-      // Same channel under rfc1459 — a raw lowercase map probe misses it (#707).
+      // Same channel under rfc1459; a raw lowercase map probe misses it (#707).
       expect(
         callVerb('get_topic', rCtx(owner.id), { networkId: net.id, channel: '#foo{bar}' }),
       ).toEqual({ ok: true, channel: '#foo[bar]', topic: 'the topic' });
@@ -1055,9 +1032,7 @@ describe('agent control verbs', () => {
         callVerb('set_topic', rwCtx(owner.id), { networkId: net.id, channel: '#x', topic: 'hi' }),
       ).toEqual({ ok: true });
       expect(conn.sent).toEqual(['TOPIC #x :hi']);
-      // An OMITTED topic used to default to '' and send this same clearing
-      // line, so a forgotten argument wiped the channel topic. It is now
-      // required, and clearing has to be spelled out.
+      // An omitted topic must not default to '' and clear the channel topic.
       expect(() =>
         callVerb('set_topic', rwCtx(owner.id), { networkId: net.id, channel: '#x' }),
       ).toThrow(/missing required field: topic/);
@@ -1291,8 +1266,6 @@ describe('agent control verbs', () => {
     });
 
     it('caps the page but still reports the true total', () => {
-      // The answer goes straight into a model's context, so a 5k-nick channel
-      // must not be able to flood it — and the cap must stay visible.
       const nicks = Array.from({ length: 300 }, (_, i) => `nick${String(i).padStart(3, '0')}`);
       live([chanOf(nicks)]);
       const capped = callVerb('list_members', rCtx(owner.id), {
@@ -1305,7 +1278,6 @@ describe('agent control verbs', () => {
       expect(capped.members).toHaveLength(10);
       expect(capped.members[0].nick).toBe('nick000');
 
-      // Default cap applies with no limit given.
       const defaulted = callVerb('list_members', rCtx(owner.id), {
         networkId: net.id,
         channel: '#big',
@@ -1329,9 +1301,8 @@ describe('agent control verbs', () => {
 
   describe('connect_network / disconnect_network', () => {
     it('enforces read-write scope and network ownership', () => {
-      // Only the registry guards are asserted for connect — they throw before
-      // the handler runs, and actually invoking startNetwork would open a
-      // real socket.
+      // Only the registry guards are asserted: they throw before the handler,
+      // whose startNetwork call would open a real socket.
       expect(() => callVerb('connect_network', rCtx(owner.id), { networkId: net.id })).toThrow(
         /scope insufficient/,
       );
@@ -1346,11 +1317,8 @@ describe('agent control verbs', () => {
       });
     });
   });
-  // The reconnect-backoff case: the connection OBJECT is still in the manager's
-  // map, so the old `getConnection() !== null` check said "connected" and the
-  // verb answered ok — while irc-framework dropped the line on the floor. An
-  // agent would then poll recent_messages forever for a reply that can never
-  // arrive.
+  // During reconnect backoff the connection object stays in the manager's map,
+  // and irc-framework silently drops any line written to it.
   describe('a connection whose socket is down', () => {
     it('reports not-connected from every write verb, and sends nothing', () => {
       const conn = live([{ name: '#x', topic: 't', members: new Map() }], 'disconnected');
@@ -1379,8 +1347,7 @@ describe('agent control verbs', () => {
     });
 
     it('still answers reads from last-known state', () => {
-      // Deliberately NOT gated: stale membership is not a lie, and refusing
-      // mid-reconnect would be strictly less useful.
+      // Reads are not gated on the socket: stale membership is still an answer.
       live([{ name: '#x', topic: 't', members: new Map() }], 'disconnected');
       expect(callVerb('get_topic', rCtx(owner.id), { networkId: net.id, channel: '#x' })).toEqual({
         ok: true,
@@ -1390,9 +1357,8 @@ describe('agent control verbs', () => {
     });
   });
 
-  // CR/LF in these reaches irc-framework's own client.join/part/quit/raw, which
-  // serialise and write the line VERBATIM — unlike IrcConnection.raw(), nothing
-  // strips it, so an embedded newline really is a second injected command.
+  // irc-framework's client.join/part/quit/raw write CR/LF verbatim, unlike
+  // IrcConnection.raw(), so an embedded newline injects a second command.
   describe('parameters that bypass the CR/LF stripper', () => {
     it('rejects an injected channel key', () => {
       const conn = live();
@@ -1428,8 +1394,7 @@ describe('agent control verbs', () => {
     });
 
     it('rejects an injected away message', () => {
-      // Without a networkId, set_away is every network, so this would have gone
-      // out on EVERY connected network at once.
+      // Without a networkId, set_away goes out on every connected network.
       expect(callVerb('set_away', rwCtx(owner.id), { message: 'brb\r\nJOIN #evil' })).toEqual({
         ok: false,
         error: 'message-must-be-single-line',

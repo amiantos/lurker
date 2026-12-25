@@ -1,15 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// CTCP wiring (#263): the glue between live IRC traffic and our CTCP handling on
-// IrcConnection. The wire-format + reply rules are unit-pinned in ctcp.test.ts;
-// these exercise the PLUMBING — does an inbound request auto-reply over NOTICE
-// and surface a status line; does an inbound reply route back to the issuing
-// buffer with a PING latency; does an outbound /ctcp frame + echo; do the flood
-// guard and the self-echo guard hold.
-
-// MUST be first — redirect DATABASE_PATH before the static imports below open
-// the real data/lurker.db.
+// Must be first: redirects DATABASE_PATH before the imports below open the real database.
 import '../test-utils/isolateDb.js';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IrcConnection } from './irc/ircConnection.js';
@@ -67,8 +59,7 @@ function makeConn(): IrcConnection {
   });
 }
 
-// Spy the wire + publish seams on a freshly-built connection. Connected: a
-// query goes out only then, and a command is read as it goes out (#1149).
+// Connected: a query goes out only while connected, and a command is read as it goes out (#1149).
 function harness() {
   const conn = makeConn();
   conn.state = 'connected';
@@ -78,7 +69,6 @@ function harness() {
   stubCtcpRequest(conn, ctcpRequest);
   conn.client.ctcpResponse = ctcpResponse;
   conn.publishEphemeral = publishEphemeral;
-  // Where each ctcp line went and what it said — all any assertion here reads.
   const ctcpLines = () =>
     publishEphemeral.mock.calls
       .map((c) => c[0])
@@ -108,7 +98,7 @@ describe('inbound CTCP request (auto-reply + surface)', () => {
     expect(ctcpResponse).toHaveBeenCalledWith('bob', 'VERSION', DEFAULT_VERSION_REPLY);
     const lines = ctcpLines();
     expect(lines).toHaveLength(1);
-    expect(lines[0].target).toBe(':server:1'); // probes land in the server buffer
+    expect(lines[0].target).toBe(':server:1');
     expect(lines[0].text).toBe(`bob requested CTCP VERSION (replied: ${DEFAULT_VERSION_REPLY})`);
   });
 
@@ -145,7 +135,6 @@ describe('inbound CTCP request (auto-reply + surface)', () => {
     }
     expect(ctcpResponse).not.toHaveBeenCalled();
     expect(publishEphemeral).not.toHaveBeenCalled();
-    // Their real query is still answered.
     conn.client.emit('ctcp request', {
       nick: 'bob',
       ident: 'b',
@@ -167,7 +156,7 @@ describe('inbound CTCP request (auto-reply + surface)', () => {
         message: 'VERSION',
       });
     }
-    // The shared RateLimiter allows 3 per peer per 60s window, then backoff.
+    // The limiter allows 3 per peer per 60s window.
     expect(ctcpResponse).toHaveBeenCalledTimes(3);
   });
 
@@ -189,14 +178,12 @@ describe('inbound CTCP request (auto-reply + surface)', () => {
       type: 'VERSION',
       message: 'VERSION',
     });
-    // carol's bucket is independent of flood's — she still gets answered.
     expect(ctcpResponse).toHaveBeenCalledWith('carol', 'VERSION', DEFAULT_VERSION_REPLY);
   });
 
   it('a malformed (empty) CTCP does not consume a peer rate-limit slot', () => {
     const { conn, ctcpResponse } = harness();
-    // Empty-body CTCPs (\x01\x01) parse to no type — rejected BEFORE the limiter
-    // records the peer, so they can't burn the budget and starve real probes.
+    // An empty-body CTCP (\x01\x01) parses to no type.
     for (let i = 0; i < 20; i++) {
       conn.client.emit('ctcp request', {
         nick: 'bob',
@@ -207,7 +194,6 @@ describe('inbound CTCP request (auto-reply + surface)', () => {
       });
     }
     expect(ctcpResponse).not.toHaveBeenCalled();
-    // A real VERSION afterward is still answered — the budget is intact.
     conn.client.emit('ctcp request', {
       nick: 'bob',
       ident: 'b',
@@ -255,7 +241,7 @@ describe('inbound CTCP reply (route + latency)', () => {
       type: 'VERSION',
       message: 'VERSION WeeChat 4.0',
     });
-    expect(ctcpResponse).not.toHaveBeenCalled(); // we never reply to a reply
+    expect(ctcpResponse).not.toHaveBeenCalled(); // a reply is never answered
     const reply = ctcpLines().find((l) => l.text.includes('reply'));
     expect(reply?.target).toBe('#chan');
     expect(reply?.text).toBe('CTCP VERSION reply from bob: WeeChat 4.0');
@@ -294,7 +280,7 @@ describe('inbound CTCP reply (route + latency)', () => {
 
   it('rate-limits an UNSOLICITED reply flood but never a solicited reply', () => {
     const { conn, ctcpLines } = harness();
-    // Unsolicited (no outstanding request): per-peer limiter caps at 3/window.
+    // No outstanding request: the per-peer limiter caps at 3 per window.
     for (let i = 0; i < 10; i++) {
       conn.client.emit('ctcp response', {
         nick: 'mal',
@@ -306,8 +292,6 @@ describe('inbound CTCP reply (route + latency)', () => {
     }
     expect(ctcpLines().filter((l) => l.text.includes('reply'))).toHaveLength(3);
 
-    // Solicited replies (matching outstanding /ctcp) bypass the limiter entirely,
-    // so a burst of our own queries to one peer all surface.
     const { conn: conn2, ctcpLines: lines2 } = harness();
     for (let i = 0; i < 6; i++) conn2.sendCtcpRequest('#chan', 'bob', 'VERSION', '');
     for (let i = 0; i < 6; i++) {
@@ -342,8 +326,8 @@ describe('inbound CTCP reply (route + latency)', () => {
 });
 
 describe('inbound CTCP request — settings gating', () => {
-  // Settings persist in the shared isolated DB, so reset every ctcp.* key after
-  // each test or the override leaks into the default-on tests above.
+  // Settings persist in the shared isolated DB: unreset, an override leaks into
+  // the default-on tests above.
   afterEach(() => {
     for (const k of ['replies', 'version', 'time', 'source', 'clientinfo']) {
       settingsService.reset(1, `ctcp.${k}`);
@@ -399,12 +383,10 @@ describe('inbound CTCP request — settings gating', () => {
   });
 });
 
-// With IRC clients attached through the bouncer, one side answers (#932). The
-// integration tests are bouncer.ctcp.test.ts; these pin the handler.
+// With IRC clients attached through the bouncer, one side answers (#932).
 describe('inbound CTCP request — IRC clients attached through the bouncer', () => {
   const A = String.fromCharCode(1);
   const FORWARDED = 'requested CTCP VERSION (forwarded to your IRC client)';
-  // How many attached clients count on the connection, as the bouncer reports.
   let attached = 1;
 
   beforeEach(() => {
@@ -419,7 +401,7 @@ describe('inbound CTCP request — IRC clients attached through the bouncer', ()
     }
   });
 
-  // A request from its own ident, so each has its own limit.
+  // A distinct ident gives a request its own limit.
   const request = (message: string, ident = 'b') => ({
     nick: 'bob',
     ident,
@@ -566,7 +548,7 @@ describe('inbound CTCP request — msgbuffer routing (ctcp.msgbuffer)', () => {
       nick: 'bob',
       ident: 'b',
       hostname: 'h',
-      target: 'alice', // sent to our nick → private
+      target: 'alice',
       type: 'VERSION',
       message: 'VERSION',
     });
@@ -602,22 +584,16 @@ describe('inbound CTCP request — msgbuffer routing (ctcp.msgbuffer)', () => {
     expect(logNet).toHaveBeenCalledWith(
       `bob requested CTCP VERSION (replied: ${DEFAULT_VERSION_REPLY})`,
     );
-    expect(ctcpLines()).toHaveLength(0); // no ephemeral ctcp line in system mode
+    expect(ctcpLines()).toHaveLength(0);
     expect(publishEphemeral).not.toHaveBeenCalled();
     logNet.mockRestore();
   });
 });
 
-// #809. ircManager.ctcpRequest resolved through getConnection(), which during a
-// reconnect backoff still hands back the IrcConnection the retry controller is
-// holding — so the line went to a socket that discards it while the call reported
-// success. The damage here is worse than a silent drop: sendCtcpRequest ALSO
-// surfaces "→ CTCP PING to bob" into the issuing buffer, so the user watched a
-// request they could see go out wait forever for a reply that could never arrive,
-// while wsHub's "this network isn't connected" warning had no way to fire.
+// During a reconnect backoff getConnection() still returns the IrcConnection, whose
+// socket would discard the line, so ctcpRequest has to refuse (#809).
 describe('outbound CTCP needs a writable connection', () => {
-  // The spy lands on the ircManager singleton, which every other describe in this
-  // file shares; nothing restores mocks globally.
+  // The spy lands on the shared ircManager singleton; nothing restores mocks globally.
   afterEach(() => vi.restoreAllMocks());
 
   function stub(state: string) {
@@ -633,8 +609,8 @@ describe('outbound CTCP needs a writable connection', () => {
   it('refuses, and writes nothing, while the network is reconnecting', () => {
     const sendCtcpRequest = stub('reconnecting');
     expect(ircManager.ctcpRequest(1, 1, '#chan', 'bob', 'PING', '')).toBe(false);
-    // ⚠ Both halves. Returning false is what lets wsHub say so; not calling
-    // through is what keeps the "→ CTCP PING to bob" echo off the screen.
+    // Returning false lets wsHub warn; not calling through keeps the
+    // "→ CTCP PING to bob" echo off the screen.
     expect(sendCtcpRequest).not.toHaveBeenCalled();
   });
 
@@ -645,26 +621,17 @@ describe('outbound CTCP needs a writable connection', () => {
   });
 });
 
-// #821. The exchange already routes its two happy halves to the buffer the
-// command was typed in — the "→ CTCP VERSION to bob" echo and, via
-// ctcpOutstanding, the reply. Failures consulted none of it and routed by nick,
-// so the half that says "you tried" and the half that says "it failed" landed in
-// different buffers, and WHICH buffer depended on why it failed.
 describe('a failed /ctcp reports where it was issued (#821)', () => {
-  // ⚠ Under a clock that ticks on EVERY Date.now() reading. Three of these were
-  // the CI flake: sendCtcpRequest stamped the request, then noteUserSend
-  // recorded the send as a nick intent with its own reading, and whenever a
-  // millisecond boundary fell between the two the 401 path took the request's
-  // OWN intent for a newer move and skipped it — or, with two requests, took
-  // the second's for a move newer than the first. A few percent of full-suite
-  // runs; certain here, so the same tests pin the fix instead.
+  // The clock ticks on every Date.now() reading: sendCtcpRequest and noteUserSend
+  // each read it, and a millisecond boundary between the two must not make the
+  // request's own nick intent look like a newer move. On a real clock that is a
+  // rare flake; here it is certain.
   beforeEach(tickingClock);
   afterEach(() => vi.restoreAllMocks());
 
   type Lines = () => Array<{ target: string; text: string }>;
 
-  // Sends a /ctcp from #anime, then hands back only the lines that came after,
-  // so the outbound echo doesn't have to be filtered out of every assertion.
+  // Returns only the lines after the outbound echo.
   function issued(conn: IrcConnection, ctcpLines: Lines) {
     conn.sendCtcpRequest('#anime', 'bob', 'VERSION', '');
     const before = ctcpLines().length;
@@ -683,8 +650,7 @@ describe('a failed /ctcp reports where it was issued (#821)', () => {
   });
 
   it('says it in the issuing buffer even when a DM with that nick exists', () => {
-    // The pre-fix split: with DM history the 401 fell to the DM-miss bucket, so
-    // the attempt showed in #anime and the outcome in the bob query.
+    // With DM history, a 401 routed by nick is published to the bob query.
     const { conn, ctcpLines } = harness();
     const after = issued(conn, ctcpLines);
     conn.recentConversationalSend = (() => true) as never;
@@ -694,13 +660,10 @@ describe('a failed /ctcp reports where it was issued (#821)', () => {
     conn.client.emit('irc error', { error: 'no_such_nick', nick: 'bob' });
 
     expect(after()).toEqual([{ target: '#anime', text: "bob isn't on this network." }]);
-    expect(publish).not.toHaveBeenCalled(); // nothing landed in the bob query
+    expect(publish).not.toHaveBeenCalled();
   });
 
   it('routes a 531 to the same place as a 401 — the whole point', () => {
-    // ⚠ The two failure paths must move together. Fixing only the 401 is worse
-    // than fixing neither: one command would then report in two different
-    // buffers depending on whether the nick was absent or just refusing.
     const { conn, ctcpLines } = harness();
     const after = issued(conn, ctcpLines);
     const publish = vi.fn<(event: unknown) => void>();
@@ -719,9 +682,7 @@ describe('a failed /ctcp reports where it was issued (#821)', () => {
   });
 
   it('still marks the target unsendable when it redirects a 531', () => {
-    // The redirect changes where the failure is SHOWN; the speak-permission mark
-    // that stops us firing typing TAGMSGs at a target that bounces them is a
-    // separate job and must survive it (#283).
+    // The mark stops typing TAGMSGs going to a target that bounces them (#283).
     const { conn } = harness();
     conn.sendCtcpRequest('#anime', 'bob', 'VERSION', '');
     conn.client.emit('irc error', { error: 'cannot_send_to_user', nick: 'bob' });
@@ -729,8 +690,7 @@ describe('a failed /ctcp reports where it was issued (#821)', () => {
   });
 
   it('consumes the request, so a later unrelated 401 is not claimed by it', () => {
-    // The hazard takeCommandIntent had to learn in #815: one command, one
-    // bounce. A spent entry left in the map lies in wait.
+    // One command, one bounce, as for takeCommandIntent (#815).
     const { conn, ctcpLines } = harness();
     const after = issued(conn, ctcpLines);
     conn.client.emit('irc error', { error: 'no_such_nick', nick: 'bob' });
@@ -739,7 +699,7 @@ describe('a failed /ctcp reports where it was issued (#821)', () => {
     const publish = vi.fn<(event: unknown) => void>();
     conn.publish = publish;
     conn.client.say = vi.fn<(target: string, message: string) => void>(); // no real socket
-    conn.say('bob', 'hi'); // a real message, minutes later
+    conn.say('bob', 'hi');
     conn.client.emit('irc error', { error: 'no_such_nick', nick: 'bob' });
 
     expect(after()).toHaveLength(1); // nothing new in #anime
@@ -747,9 +707,8 @@ describe('a failed /ctcp reports where it was issued (#821)', () => {
   });
 
   it('pairs a burst of failures with the requests oldest-first, across types', () => {
-    // ctcpOutstanding is keyed by nick AND type; a 401 names only the nick. Each
-    // CTCP is its own PRIVMSG and draws its own numeric, so the Nth failure
-    // belongs to the Nth request regardless of which type it was.
+    // ctcpOutstanding is keyed by nick and type; a 401 names only the nick. Each
+    // CTCP draws its own numeric, so the Nth failure belongs to the Nth request.
     const { conn, ctcpLines } = harness();
     conn.sendCtcpRequest('#anime', 'bob', 'VERSION', '');
     conn.sendCtcpRequest('#manga', 'bob', 'TIME', '');
@@ -766,7 +725,6 @@ describe('a failed /ctcp reports where it was issued (#821)', () => {
   });
 
   it('leaves a 401 with no outstanding CTCP alone', () => {
-    // The gate that keeps this off every unrelated failure.
     const { conn, ctcpLines } = harness();
     conn.recentConversationalSend = (() => true) as never;
     const publish = vi.fn<(event: unknown) => void>();
@@ -779,12 +737,9 @@ describe('a failed /ctcp reports where it was issued (#821)', () => {
   });
 
   it('falls back to the server buffer when the issuing buffer was closed', () => {
-    // Same guard the reply path uses, and the reason it exists: wsHub drops an
-    // ephemeral event aimed at a closed buffer, so a /ctcp issued in a channel
-    // the user then closed would end in silence rather than in the server
-    // buffer. Really closes it rather than stubbing the lookup — the guard is
-    // shared with the reply path, so what needs proving is that the FAILURE path
-    // goes through it at all.
+    // wsHub drops an ephemeral event aimed at a closed buffer. The buffer is
+    // closed for real, not stubbed: the guard is shared with the reply path, and
+    // this proves the failure path goes through it.
     const { conn, ctcpLines } = harness();
     buffers.ensureExists(1, 1, '#closed-later');
     conn.sendCtcpRequest('#closed-later', 'bob', 'VERSION', '');
@@ -799,22 +754,17 @@ describe('a failed /ctcp reports where it was issued (#821)', () => {
   });
 
   it('does not touch DCC, which reports to the nick on purpose', () => {
-    // DCC calls surfaceCtcp(nick, …) in many places and never records an
-    // outstanding request, so there is nothing here for a failure to claim.
+    // DCC calls surfaceCtcp(nick, …) and never records an outstanding request.
     const { conn } = harness();
     expect(conn.takeCtcpIssuer('bob')).toBeNull();
   });
 });
 
-// Applying the #821 review: the claim on a failure numeric has to be BOUNDED,
-// or an outstanding CTCP quietly becomes an attractor for every later failure
-// naming the same target.
+// Unbounded, an outstanding CTCP would claim every later failure naming its target.
 describe('a CTCP claims a failure only while it is the last thing sent (#821)', () => {
   it('yields to a real message sent after it', () => {
-    // The #434 rule. /ctcp bob from #anime, bob ignores it (they exist), then
-    // the user messages bob and bob has since quit. That 401 answers the
-    // MESSAGE, so it belongs in bob's query as the persisted row #817 puts
-    // there — not pulled into #anime as transient CTCP status.
+    // bob ignores the /ctcp, then quits before the message. The 401 answers the
+    // message, so it belongs in bob's query as a persisted row (#434, #817).
     const { conn, ctcpLines } = harness();
     conn.sendCtcpRequest('#anime', 'bob', 'CLIENTINFO', '');
     const before = ctcpLines().length;
@@ -830,8 +780,8 @@ describe('a CTCP claims a failure only while it is the last thing sent (#821)', 
   });
 
   it('yields to a real message in a channel it was aimed at', () => {
-    // Same shape with a channel target: /ctcp #anime is legal, and a later
-    // refusal to SPEAK in #anime must stay the inline error #283 put there.
+    // /ctcp #anime is legal; a later refusal to speak in #anime stays the
+    // inline error (#283).
     const { conn, ctcpLines } = harness();
     conn.upsertChannel('#anime');
     conn.sendCtcpRequest(':server:1', '#anime', 'VERSION', '');
@@ -854,15 +804,13 @@ describe('a CTCP claims a failure only while it is the last thing sent (#821)', 
   });
 
   it('pairs the failure with the LIVE request, not a stale one of another type', () => {
-    // The per-entry bound, which the last-send window alone does not give: a
-    // second /ctcp refreshes "last thing sent here", so without it the
-    // oldest-first scan would hand this 401 to the 20s-old VERSION request and
-    // report in the buffer that one came from.
+    // A second /ctcp refreshes the last-send window, so without a per-entry bound
+    // the oldest-first scan would hand this 401 to the 20s-old VERSION request.
     vi.useFakeTimers();
     try {
       const { conn, ctcpLines } = harness();
       conn.sendCtcpRequest('#anime', 'bob', 'VERSION', '');
-      vi.advanceTimersByTime(20_000); // VERSION is now past the send window
+      vi.advanceTimersByTime(20_000); // past the send window
       conn.sendCtcpRequest('#manga', 'bob', 'TIME', '');
       const before = ctcpLines().length;
 
@@ -877,11 +825,9 @@ describe('a CTCP claims a failure only while it is the last thing sent (#821)', 
   });
 
   it('yields to a /whois issued after it', () => {
-    // Copilot, PR #823. A nick-only command records a lastNickIntent but is not
-    // a send, so the lastUserSendAt gate is blind to it — and the channel bucket
-    // CONSUMES that intent before the CTCP bucket runs, so the signal is gone by
-    // the time we look. The reachable case: bob exists and ignores the probe,
-    // then quits, then /whois bob draws the 401. That 401 answers the whois.
+    // A nick-only command records a lastNickIntent but is not a send, so the
+    // lastUserSendAt gate misses it, and the channel bucket consumes that intent
+    // before the CTCP bucket runs (PR #823).
     vi.useFakeTimers();
     try {
       const { conn, ctcpLines } = harness();
@@ -902,9 +848,7 @@ describe('a CTCP claims a failure only while it is the last thing sent (#821)', 
   });
 
   it('still claims a request issued AFTER that /whois', () => {
-    // Per-entry, not a blanket refusal: the whois only disqualifies the requests
-    // that predate it. Otherwise one /whois would poison the routing for every
-    // subsequent /ctcp to that nick inside the window.
+    // The whois disqualifies only the requests that predate it.
     vi.useFakeTimers();
     try {
       const { conn, ctcpLines } = harness();
@@ -927,10 +871,8 @@ describe('a CTCP claims a failure only while it is the last thing sent (#821)', 
   });
 
   it('stops claiming once the send window has passed, though the reply TTL has not', () => {
-    // The two windows are deliberately different lengths: a reply may be slow,
-    // a refusal comes back on the same round trip. An entry a peer never
-    // answered must stop catching unrelated failures long before it stops
-    // being able to catch its own late reply.
+    // A reply may be slow; a refusal comes back on the same round trip, so the
+    // send window is shorter than the reply TTL.
     vi.useFakeTimers();
     try {
       const { conn, ctcpLines } = harness();
@@ -952,13 +894,11 @@ describe('a CTCP claims a failure only while it is the last thing sent (#821)', 
 describe('CTCP routing survives the shapes clients actually send (#821 review)', () => {
   it('routes a multi-token type, instead of building a key nothing can match', () => {
     // Only the web client guarantees a single-token type; iOS and MCP pass
-    // through whatever was typed. `PING FOO` used to build the key
-    // `bob PING FOO`, which no lookup could match — costing the reply AND the
-    // failure their routing, silently.
+    // through what was typed. A key `bob PING FOO` would match no lookup.
     const { conn, ctcpRequest, ctcpLines } = harness();
     conn.sendCtcpRequest('#anime', 'bob', 'PING FOO', '');
 
-    // The spare word becomes args, exactly as parseCtcp would split it inbound.
+    // The spare word becomes args, as parseCtcp splits it inbound.
     expect(ctcpRequest).toHaveBeenCalledWith('bob', 'PING', 'FOO');
 
     conn.client.emit('irc error', { error: 'no_such_nick', nick: 'bob' });
@@ -966,8 +906,7 @@ describe('CTCP routing survives the shapes clients actually send (#821 review)',
   });
 
   it('carries an outstanding request through a /nick, for the reply and the failure', () => {
-    // The re-key beside this one looked up the bare nick, but every key is
-    // `<nick-lc> <TYPE>` — so the queue never followed a rename at all.
+    // Every key is `<nick-lc> <TYPE>`, so a re-key that looks up the bare nick misses.
     const { conn, ctcpLines } = harness();
     conn.sendCtcpRequest('#anime', 'bob', 'VERSION', '');
     conn.client.emit('nick', { nick: 'bob', new_nick: 'rob' });
@@ -988,18 +927,17 @@ describe('CTCP routing survives the shapes clients actually send (#821 review)',
 });
 
 describe('a /whois between requests is ordered by sequence, not by the clock', () => {
-  // The other edge of the ticking clock over the #821 block: a frozen one,
-  // where two moves share a millisecond and only their order can tell them
-  // apart. A per-connection move sequence orders them; Date.now() cannot.
+  // Two moves can share a millisecond; a per-connection move sequence orders
+  // them where Date.now() cannot.
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
   it('a /whois between two requests still outranks only the earlier one', () => {
-    // The gate the fix must not loosen: a raw command IS a newer move, and a
-    // later send must not erase its claim on the earlier request. One numeric
-    // on purpose: takeCommandIntent consumes the whois with it.
+    // A raw command is a newer move, and a later send must not erase its claim
+    // on the earlier request. One numeric only: takeCommandIntent consumes the
+    // whois with it.
     tickingClock();
     const { conn, ctcpLines } = harness();
     conn.client.raw = vi.fn<(line: string) => void>();
@@ -1016,10 +954,9 @@ describe('a /whois between requests is ordered by sequence, not by the clock', (
   });
 
   it('a same-type request issued after the /whois is not hidden by the one it outranked', () => {
-    // VERSION is the type people actually send, so both requests share one
-    // queue. Judged by its head alone, the outranked older request hid the
-    // newer one and the #manga echo never got its outcome. The outranked one
-    // stays in the queue, though: it can still catch its own late reply.
+    // Both requests share one queue. Judged by its head alone, the outranked
+    // older request would hide the newer one. The outranked one stays queued
+    // to catch its own late reply.
     tickingClock();
     const { conn, ctcpLines } = harness();
     conn.client.raw = vi.fn<(line: string) => void>();
@@ -1047,9 +984,9 @@ describe('a /whois between requests is ordered by sequence, not by the clock', (
   });
 
   it('a /whois in the same millisecond as the request still outranks it', () => {
-    // A scripted or MCP client can land both frames in one chunk, and wsHub
-    // dispatches them in one tick. The outranked request's 401 still goes
-    // somewhere — the server buffer, as an unclaimed 401 does.
+    // A scripted or MCP client can land both frames in one chunk, which wsHub
+    // dispatches in one tick. The outranked request's 401 goes to the server
+    // buffer, as an unclaimed 401 does.
     vi.useFakeTimers();
     const { conn, ctcpLines } = harness();
     conn.client.raw = vi.fn<(line: string) => void>();
@@ -1062,7 +999,7 @@ describe('a /whois between requests is ordered by sequence, not by the clock', (
     conn.client.connection.addReadBuffer(':irc.example.test 401 nick bob :No such nick/channel');
 
     expect(ctcpLines().slice(before)).toHaveLength(0);
-    // Since #904 the raw handler's line is that report, and the only one.
+    // The raw handler's line is the only report (#904).
     expect(publish).toHaveBeenCalledTimes(1);
     expect(publish).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'motd', target: ':server:1' }),
@@ -1070,7 +1007,7 @@ describe('a /whois between requests is ordered by sequence, not by the clock', (
   });
 
   it('a request in the same millisecond as an earlier /whois still claims', () => {
-    // The other order of the same tie — what a `<=` on timestamps would break.
+    // The other order of the same tie; a `<=` on timestamps would break it.
     vi.useFakeTimers();
     const { conn, ctcpLines } = harness();
     conn.client.raw = vi.fn<(line: string) => void>();
@@ -1180,7 +1117,7 @@ describe('an ignored sender draws nothing automatic (#430)', () => {
     conn.client.emit('ctcp request', probe('pest7', '@#room'));
     expect(ctcpResponse).not.toHaveBeenCalled();
 
-    // Sent to us directly, it is not that channel's business.
+    // A CTCP sent directly is outside the channel rule.
     conn.client.emit('ctcp request', probe('pest7', 'alice'));
     expect(ctcpResponse).toHaveBeenCalledTimes(1);
   });
@@ -1223,8 +1160,8 @@ describe('an ignored sender draws nothing automatic (#430)', () => {
   });
 
   it("does not spend the ignored sender's flood allowance on them", () => {
-    // Checked before the limiter: the rule coming off must not find them
-    // already in backoff for requests nobody answered.
+    // The ignore is checked before the limiter, so lifting the rule does not
+    // find them in backoff for requests nobody answered.
     const { conn, ctcpResponse } = harness();
     ignore('pest6', ['ALL']);
     for (let i = 0; i < 10; i++) conn.client.emit('ctcp request', probe('pest6'));

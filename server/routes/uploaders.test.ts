@@ -1,9 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The user-facing uploader API (#514). The load-bearing property under test —
-// the one the whole design hangs on — is that a SECRET NEVER COMES BACK. Every
-// projection assertion here is really asserting that.
+// User-facing uploader API (#514). No response may carry a secret.
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import type { Express } from 'express';
@@ -65,8 +63,6 @@ describe('GET /api/uploaders', () => {
     expect(res.body.uploaders.map((u: any) => u.driver)).toEqual(
       expect.arrayContaining(['x0', 'catbox', 'local']),
     );
-    // The "add an uploader" menu is the `creatable` subset — NOT the whole list
-    // (see the migrated-hoarder case below for why the list is the whole set).
     // x0 and local are zero-config singletons; hoarder is the seed-managed dropper.
     const creatable = res.body.drivers.filter((d: any) => d.creatable).map((d: any) => d.driver);
     expect(creatable).toEqual(expect.arrayContaining(['catbox', 'zipline', 'chibisafe', 's3']));
@@ -76,17 +72,15 @@ describe('GET /api/uploaders', () => {
     expect(res.body.selectedId).toBeNull();
   });
 
-  // The user reconcileLegacyUploadSettings rescues owns a `hoarder` row: editable,
-  // but NOT creatable. If the driver list only carried creatable drivers, the
-  // client would have no schema to render their edit form from — and the pane blew
-  // up on it. The people this release exists to rescue are exactly the people who
-  // must not hit a wall here.
+  // reconcileLegacyUploadSettings leaves a user owning an editable but
+  // non-creatable row; without its driver's descriptor the client has no schema
+  // to render the edit form from.
   it('describes EVERY driver an owned row can reference, not just the creatable ones', async () => {
     const { createUploaderConfig } = await import('../db/uploaderConfig.js');
     const migrated = createUploaderConfig({
       scope: 'user',
       ownerUserId: user.id,
-      driver: 'dropper', // what the legacy-settings migration produces
+      driver: 'dropper',
       label: 'Hoarder',
       values: { url: 'https://hoard.example', api_key: 'k' },
     });
@@ -95,13 +89,11 @@ describe('GET /api/uploaders', () => {
     const row = res.body.uploaders.find((u: any) => u.id === migrated);
     expect(row.editable).toBe(true);
 
-    // …so a descriptor for its driver MUST be present, or the form can't render.
     const dropper = res.body.drivers.find((d: any) => d.driver === 'dropper');
     expect(dropper).toBeDefined();
-    expect(dropper.creatable).toBe(false); // but still not offered in the add menu
+    expect(dropper.creatable).toBe(false);
     expect(dropper.configSchema.map((f: any) => f.key)).toEqual(['url', 'api_key']);
 
-    // And editing it still works end-to-end, secret preserved on omit.
     const patched = await agent.patch(`/api/uploaders/${migrated}`).send({ label: 'My Hoarder' });
     expect(patched.status).toBe(200);
     const { resolvedConfig } = await import('../db/uploaderConfig.js');
@@ -121,7 +113,6 @@ describe('GET /api/uploaders', () => {
     const res = await agent.get('/api/uploaders');
     const x0 = res.body.uploaders.find((u: any) => u.driver === 'x0');
     expect(x0.editable).toBe(false);
-    // No config/secretsSet projected for rows the caller doesn't own.
     expect(x0.config).toBeUndefined();
     expect(x0.secretsSet).toBeUndefined();
   });
@@ -135,13 +126,11 @@ describe('POST /api/uploaders', () => {
     expect(body.label).toBe('My catbox');
     expect(body.scope).toBe('user');
     expect(body.editable).toBe(true);
-    // The whole contract in two lines: we're told a secret is SET, never what it is.
     expect(body.secretsSet).toEqual({ userhash: true });
     expect(JSON.stringify(body)).not.toContain('sekrit-hash');
 
-    // …but the server still has it, and hands it to the driver at upload time.
     const row = getUploaderConfig(body.id)!;
-    expect(row.config_json).not.toContain('sekrit-hash'); // secrets never in config_json
+    expect(row.config_json).not.toContain('sekrit-hash');
     const { resolvedConfig } = await import('../db/uploaderConfig.js');
     expect(resolvedConfig(row).userhash).toBe('sekrit-hash');
   });
@@ -149,7 +138,7 @@ describe('POST /api/uploaders', () => {
   it('rejects a missing required field', async () => {
     const res = await agent
       .post('/api/uploaders')
-      .send({ driver: 'zipline', values: { url: 'https://z.example' } }); // no token
+      .send({ driver: 'zipline', values: { url: 'https://z.example' } });
     expect(res.status).toBe(400);
     expect(res.body.error).toMatch(/token/i);
   });
@@ -241,7 +230,6 @@ describe('PUT /api/uploaders/selection', () => {
     expect(res.status).toBe(200);
     expect(res.body.selectedId).toBe(created.id);
 
-    // The picker and the upload path must never disagree about what's usable.
     expect(resolveUploader({ userId: user.id }).configId).toBe(created.id);
   });
 
@@ -269,7 +257,6 @@ describe('DELETE /api/uploaders/:id', () => {
     expect((await agent.delete(`/api/uploaders/${created.id}`)).status).toBe(200);
     expect(getUploaderConfig(created.id)).toBeNull();
 
-    // Not left dangling: the pane shows "server default", and the resolver uses it.
     const res = await agent.get('/api/uploaders');
     expect(res.body.selectedId).toBeNull();
   });

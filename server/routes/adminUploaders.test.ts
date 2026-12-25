@@ -1,9 +1,6 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The admin half of uploader management (#514 / #299): instance uploaders, the
-// default a new account inherits, and the lockdown switch.
-
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import type { Express } from 'express';
 import type { LurkerTestAgent } from '../test-utils/testApp.js';
@@ -47,7 +44,6 @@ beforeAll(async () => {
 afterAll(() => ctx.cleanup());
 
 beforeEach(() => {
-  // Drop anything a previous test stood up; the seeded built-ins stay.
   db.prepare(
     `DELETE FROM uploader_config
       WHERE scope = 'instance' AND driver NOT IN ('x0','catbox','local')`,
@@ -78,9 +74,8 @@ describe('GET /api/admin/uploaders', () => {
   });
 
   it('never projects a LOCKED row’s config (the hosted operator’s endpoint)', async () => {
-    // The hosted default is seeded from the operator env and re-derived every
-    // boot. A cell tenant holding the admin role has no business reading its
-    // endpoint, and nothing can edit it anyway (PATCH 409s).
+    // The hosted default is seeded from the operator env; a cell tenant with
+    // the admin role must not read its endpoint.
     const { createUploaderConfig } = await import('../db/uploaderConfig.js');
     createUploaderConfig({
       scope: 'instance',
@@ -92,8 +87,8 @@ describe('GET /api/admin/uploaders', () => {
 
     const res = await adminAgent.get('/api/admin/uploaders');
     const locked = res.body.uploaders.find((u: any) => u.locked);
-    expect(locked.label).toBe('Hosted uploader'); // still nameable…
-    expect(locked.config).toEqual({}); // …but opaque
+    expect(locked.label).toBe('Hosted uploader');
+    expect(locked.config).toEqual({});
     expect(locked.secretsSet).toEqual({});
     expect(JSON.stringify(res.body)).not.toContain('internal-dropper');
     expect(JSON.stringify(res.body)).not.toContain('operator-key');
@@ -102,8 +97,8 @@ describe('GET /api/admin/uploaders', () => {
   it('marks the seeded rows built-in — including catbox, which is ALSO user-creatable', async () => {
     const res = await adminAgent.get('/api/admin/uploaders');
     const byDriver = Object.fromEntries(res.body.uploaders.map((u: any) => [u.driver, u]));
-    // The distinction that matters: "may a user instantiate this driver" and "is
-    // this row one the boot reconcile will put back" are different questions.
+    // Built-in means the boot reconcile restores the row, not that users cannot
+    // instantiate the driver.
     expect(byDriver.catbox.builtIn).toBe(true);
     expect(res.body.drivers.map((d: any) => d.driver)).toContain('catbox');
   });
@@ -152,7 +147,6 @@ describe('creating and configuring an instance uploader', () => {
 
     await adminAgent.patch(`/api/admin/uploaders/${created.id}`).send({ offeredToUsers: false });
     expect(listAllowedUploaders(plainUser.id).map((r) => r.id)).not.toContain(created.id);
-    // …but an admin still sees it.
     expect(listAllowedUploaders(admin.id, true).map((r) => r.id)).toContain(created.id);
   });
 
@@ -169,7 +163,6 @@ describe('creating and configuring an instance uploader', () => {
 
 describe('the instance default (#299)', () => {
   it('moves the default, and a user who has not chosen follows it', async () => {
-    // A brand-new account has no selection, so it resolves to the instance default.
     expect(resolveUploader({ userId: plainUser.id }).driverId).toBe('x0');
 
     const local = instanceRow('local');
@@ -177,7 +170,7 @@ describe('the instance default (#299)', () => {
     expect(res.status).toBe(200);
 
     expect(resolveUploader({ userId: plainUser.id }).driverId).toBe('local');
-    // Exactly one default survives the swap (the unique partial index depends on it).
+    // A unique partial index allows only one default.
     expect(listInstanceUploaders().filter((r) => r.is_default === 1)).toHaveLength(1);
 
     await adminAgent.put(`/api/admin/uploaders/${instanceRow('x0').id}/default`); // restore
@@ -193,9 +186,8 @@ describe('the instance default (#299)', () => {
     await adminAgent.patch(`/api/admin/uploaders/${catbox.id}`).send({ enabled: true });
   });
 
-  // The default is reached WITHOUT going through the allowed-set check (being
-  // offered to you is the whole point of a default), so a disabled one would
-  // otherwise keep quietly serving every account that never picked an uploader.
+  // The default bypasses the allowed-set check, so a disabled one would keep
+  // serving every account that never picked an uploader.
   it('refuses to DISABLE the current default', async () => {
     const x0 = instanceRow('x0');
     const res = await adminAgent.patch(`/api/admin/uploaders/${x0.id}`).send({ enabled: false });
@@ -205,9 +197,7 @@ describe('the instance default (#299)', () => {
   });
 
   it('a default that somehow ends up disabled resolves to nothing, not to itself', async () => {
-    // Belt and braces: the route above blocks the obvious path, but the resolver
-    // must not trust the flag either — a disabled row is not a usable uploader,
-    // and "no usable uploader" is the honest answer (decision 15).
+    // The resolver must not trust the default flag: a disabled row is unusable.
     const { updateUploaderConfig } = await import('../db/uploaderConfig.js');
     const x0 = instanceRow('x0');
     updateUploaderConfig(x0.id, { enabled: false }); // bypass the route guard
@@ -292,8 +282,6 @@ describe('PUT /api/admin/uploaders/policy', () => {
   });
 
   it('locking down does NOT disable the uploaders people already have', async () => {
-    // §10's open decision, resolved: don't strand a self-hoster who flips the
-    // switch — they just can't add NEW ones.
     const { createUploaderConfig } = await import('../db/uploaderConfig.js');
     const mine = createUploaderConfig({
       scope: 'user',
@@ -317,7 +305,7 @@ describe('PUT /api/admin/uploaders/policy', () => {
   });
 });
 
-// #1131: the upload ceiling is the admin's, not a 200 MB constant.
+// The upload ceiling is admin-set (#1131).
 describe('PUT /api/admin/uploaders/ceiling', () => {
   afterEach(() => {
     db.prepare(`DELETE FROM instance_settings WHERE key = 'uploads.max_upload_mb'`).run();

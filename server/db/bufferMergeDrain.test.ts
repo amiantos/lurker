@@ -1,10 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// A merge too big for one transaction (#1307): the newest chunk moves with
-// the merge, the absorbed row stays behind out of sight, and the rest follow.
-// Every test injects the chunk size, so none of them costs what the
-// production constant would.
+// A merge too big for one transaction (#1307). Every test injects the chunk
+// size, so none costs what the production constant would.
 
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import fs from 'fs';
@@ -51,8 +49,7 @@ function seedMany(target: string, n: number, net = networkId): number[] {
   return Array.from({ length: n }, (_, i) => seed(target, `${target} line ${i}`, net));
 }
 
-/** A fresh pair of nicks per test: `old` is the live DM, `new` the one it
- *  absorbs when the peer takes that nick. */
+/** A fresh pair of nicks per test: `old` is the live DM, `new` the one it absorbs. */
 function pair(): { from: string; to: string } {
   serial += 1;
   return { from: `old${serial}`, to: `new${serial}` };
@@ -93,13 +90,11 @@ beforeAll(async () => {
     tls: true,
     nick: 'a',
   })!.id;
-  // The background drain runs on setImmediate; faked, a test moves it by hand
-  // and nothing runs behind its back.
+  // The background drain runs on setImmediate; faked, a test steps it by hand.
   vi.useFakeTimers({ toFake: ['setImmediate', 'setTimeout', 'clearTimeout'] });
 });
 
-// Whatever a test left draining finishes here, so the runner is idle (and
-// nothing is draining) when the next one starts.
+// Finishes whatever a test left draining, so the next one starts idle.
 afterEach(() => {
   vi.runAllTimers();
   drain.drainMergesNow(CHUNK);
@@ -146,7 +141,6 @@ describe('a merge bigger than one chunk', () => {
       mergedFromBufferId: absorbed,
     });
 
-    // The newest five moved; the seven older ones wait under the old id.
     expect(idsIn(survivor)).toEqual([...own, ...theirs.slice(-CHUNK)]);
     expect(idsIn(absorbed)).toEqual(theirs.slice(0, -CHUNK));
     expect(drainingRows()).toEqual([{ id: absorbed, merged_into: survivor }]);
@@ -155,8 +149,8 @@ describe('a merge bigger than one chunk', () => {
       theirs.slice(-CHUNK),
     );
 
-    // Step by step: this is what pins the injected chunk size. Seven rows
-    // left take two steps of five, and the row goes with the last of them.
+    // Stepwise, to pin the injected chunk size: seven rows left take two steps
+    // of five, and the row goes with the last.
     expect(drain.drainMergeChunk(CHUNK)).toBe(true);
     expect(idsIn(absorbed)).toEqual(theirs.slice(0, 2));
     expect(drainingRows()).toHaveLength(1);
@@ -166,7 +160,7 @@ describe('a merge bigger than one chunk', () => {
     expect(drain.drainMergeChunk(CHUNK)).toBe(false);
 
     expect(idsIn(survivor)).toEqual([...own, ...theirs].sort((a, b) => a - b));
-    // The search index followed every row it was told about.
+    // Throws if the search index did not follow the moved rows.
     db.exec(`INSERT INTO messages_fts(messages_fts) VALUES('integrity-check')`);
   });
 
@@ -176,9 +170,8 @@ describe('a merge bigger than one chunk', () => {
     const theirs = seedMany(to, 12);
     const survivor = buffers.getBuffer(userId, networkId, from)!.id;
     const absorbed = buffers.getBuffer(userId, networkId, to)!.id;
-    // State on BOTH sides: the survivor keeps its own, so the absorbed
-    // side's rows lose and are left where they were. With the row deleted the
-    // cascade took them; a row that stays has to be cleared by hand.
+    // State on both sides: the absorbed side's rows lose, and with no row
+    // delete to cascade them they have to be cleared by hand.
     for (const name of [from, to]) {
       bufferReads.setReadState(userId, networkId, name, theirs[3]);
       pinned.pinBuffer(userId, networkId, name);
@@ -189,7 +182,6 @@ describe('a merge bigger than one chunk', () => {
     renameBuffer(userId, networkId, from, to, CHUNK);
     expect(drainingRows()).toEqual([{ id: absorbed, merged_into: survivor }]);
 
-    // The name belongs to the survivor, and the old name to nobody.
     expect(resolve.resolveBuffer(userId, networkId, to)?.id).toBe(survivor);
     expect(resolve.resolveBuffer(userId, networkId, from)).toBeUndefined();
     expect(resolve.getBufferById(absorbed)).toBeUndefined();
@@ -223,7 +215,6 @@ describe('a merge bigger than one chunk', () => {
       [...buffers.closedFoldedSetForNetwork(networkId)].filter((f) => f.includes('merging')),
     ).toEqual([]);
 
-    // Satellites: the survivor's own, and none left under the old id.
     expect(pinned.listPinnedForUserNetwork(userId, networkId)).toContain(to);
     expect(pinned.listPinnedWithIds(userId, networkId).map((p) => p.bufferId)).not.toContain(
       absorbed,
@@ -257,7 +248,6 @@ describe('a merge bigger than one chunk', () => {
     const live = seed(to, 'said mid-drain');
     expect(idsIn(survivor)).toContain(live);
     expect(idsIn(absorbed)).not.toContain(live);
-    // And no second buffer was minted for the name the draining row gave up.
     expect(
       db
         .prepare(`SELECT COUNT(*) AS n FROM buffers WHERE network_id = ? AND target = ?`)
@@ -281,7 +271,6 @@ describe('the background drain', () => {
     renameBuffer(userId, networkId, from, to, CHUNK);
     expect(idsIn(absorbed)).toHaveLength(12);
 
-    // One turn of the loop, one chunk.
     vi.advanceTimersToNextTimer();
     expect(idsIn(absorbed)).toHaveLength(7);
     vi.advanceTimersToNextTimer();
@@ -297,8 +286,8 @@ describe('the background drain', () => {
     const { from, to } = pair();
     seedMany(from, 1);
     const theirs = seedMany(to, 12);
-    // What a process killed mid-drain leaves on disk, written as the merge
-    // writes it but by hand, so that no runner in this process knows of it.
+    // What a process killed mid-drain leaves on disk, written by hand so that
+    // no runner in this process knows of it.
     const src = resolve.resolveBuffer(userId, networkId, from)!;
     const dest = resolve.resolveBuffer(userId, networkId, to)!;
     db.prepare(`UPDATE buffers SET merged_into = ?, target_folded = ? WHERE id = ?`).run(
@@ -309,7 +298,6 @@ describe('the background drain', () => {
     expect(drainingRows()).toEqual([{ id: dest.id, merged_into: src.id }]);
     expect(vi.getTimerCount()).toBe(0);
 
-    // Boot: server.ts calls kickMergeDrain, knowing nothing of what was left.
     drain.kickMergeDrain(CHUNK);
     vi.runAllTimers();
     expect(drainingRows()).toEqual([]);
@@ -323,7 +311,7 @@ describe('the background drain', () => {
     const absorbed = buffers.getBuffer(userId, networkId, to)!.id;
     renameBuffer(userId, networkId, from, to, CHUNK);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    // A write lock held by another connection, and no patience for it: the
+    // Another connection holds the write lock and busy_timeout is 0: the
     // chunk's BEGIN IMMEDIATE throws SQLITE_BUSY.
     const other = new Database(process.env.DATABASE_PATH!);
     other.exec('BEGIN IMMEDIATE');
@@ -353,8 +341,8 @@ describe('merges that meet a drain in progress', () => {
     const first = drainingRows();
     expect(first).toHaveLength(1);
 
-    // A third DM's peer takes the same nick before the drain is done: that
-    // DM survives, and absorbs the survivor of the first merge.
+    // A third DM's peer takes the same nick mid-drain: that DM survives and
+    // absorbs the survivor of the first merge.
     seedMany(c, 1);
     const cId = buffers.getBuffer(userId, networkId, c)!.id;
     renameBuffer(userId, networkId, c, a.to, CHUNK);
@@ -402,7 +390,6 @@ describe('merges that meet a drain in progress', () => {
     const { survivorId, absorbedId } = merges[0];
     expect(drainingRows()).toEqual([{ id: absorbedId, merged_into: survivorId }]);
 
-    // A second refold (the mapping declared again) sees one buffer, not two.
     expect(refoldNetworkBuffers(userId, net, 'rfc1459', CHUNK)).toEqual([]);
     expect(drainingRows()).toEqual([{ id: absorbedId, merged_into: survivorId }]);
 
@@ -412,8 +399,8 @@ describe('merges that meet a drain in progress', () => {
 });
 
 describe('a write that names a line not yet moved', () => {
-  // The oldest line of the absorbed buffer, with a msgid and a reply under
-  // it: all of it older than the first chunk.
+  // The absorbed buffer's oldest line, with a msgid and a reply under it, all
+  // older than the first chunk.
   function mergeWithOldThread(): { survivor: number; absorbed: number; root: number; to: string } {
     const { from, to } = pair();
     seedMany(from, 1);

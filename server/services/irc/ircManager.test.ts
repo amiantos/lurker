@@ -4,10 +4,6 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import { setupTestDb } from '../../test-utils/testApp.js';
 
-// The startNetwork gate is the linchpin of the pause feature: a paused account
-// can never construct an IrcConnection, so every downstream send/join/action
-// no-ops for free. We can assert the paused path without opening a socket
-// because it returns before connect() is ever reached.
 const ctx = setupTestDb('services-ircmanager');
 
 let ircManager: typeof import('./ircManager.js').default;
@@ -35,14 +31,11 @@ beforeAll(async () => {
 
 afterAll(() => ctx.cleanup());
 
-// Any deferrable startNetwork leaves a launch queued in the process-wide
-// scheduler (and a pending timer). Drain it between tests so a staggered
-// launch never fires against a torn-down connection in a later test.
+// A deferrable startNetwork leaves a launch queued in the process-wide scheduler.
+// Draining it keeps a staggered launch from firing in a later test.
 afterEach(() => connectScheduler.reset());
 
-// Poll until a condition holds, bounded by a timeout — for awaiting a scheduler
-// timer to fire without betting on a fixed real-time delay (a 0ms timer can
-// slip well past a hard-coded sleep under CI load).
+// Polls instead of sleeping: a 0ms timer can slip well past a fixed sleep under CI load.
 async function waitUntil(pred: () => boolean, timeoutMs = 1000): Promise<void> {
   const start = Date.now();
   while (!pred()) {
@@ -71,14 +64,9 @@ describe('ircManager pause linchpin', () => {
   });
 });
 
-// #616: the gate the auto-reconnect controller now asks before each retry. Same
-// implementation startNetwork uses, so the two can't drift apart — which is the
-// whole point, since the reconnect path used to skip both checks entirely.
-// #459. A dial refused because the network's client certificate cannot be
-// presented opens no socket, so nothing ever schedules a retry — and
-// startNetwork is a documented no-op when a connection object already exists.
-// Leaving the refused one in the map would make /connect answer ok and do
-// nothing, forever, even after the user removes the certificate.
+// #459: a dial refused over the client certificate opens no socket, so nothing
+// schedules a retry, and startNetwork no-ops while a connection object exists.
+// A refused one left in the map would make /connect answer ok and do nothing.
 describe('ircManager and a connection refused over its certificate', () => {
   it('drops the refused connection so a later /connect builds a working one', async () => {
     const { setNetworkClientCert } = await import('../../db/networks.js');
@@ -91,15 +79,12 @@ describe('ircManager and a connection refused over its certificate', () => {
       nick: 'nick',
       autoconnect: false,
     })!;
-    // Half a pair — what a hand-edited archive plants, and one of the reasons
-    // the dial is refused outright.
+    // Half a pair, which gets the dial refused outright.
     setNetworkClientCert(network.id, user.id, { cert: 'cert-only', key: '' });
 
     expect(ircManager.startNetwork(user.id, network.id)).not.toBe(null);
-    // Refused, and gone: not a corpse the next call would hand back.
     expect(ircManager.getConnection(user.id, network.id)).toBeFalsy();
 
-    // The user fixes it the only way the UI offers.
     setNetworkClientCert(network.id, user.id, null);
     const revived = ircManager.startNetwork(user.id, network.id);
     expect(revived).not.toBe(null);
@@ -124,9 +109,8 @@ describe('ircManager.connectGate', () => {
     return { userId: user.id, networkId: net.id };
   }
 
-  // Hands back the row it read. startNetwork consumes it instead of issuing a
-  // second getNetwork — a duplicate synchronous read on every connect, on the
-  // boot-time fan-out path #460 showed can starve the event loop.
+  // startNetwork consumes the returned row instead of a second synchronous
+  // getNetwork on the boot-time fan-out path (#460).
   it('allows an ordinary account and network, returning the row it read', () => {
     const { userId, networkId } = gateUserNet();
     const gate = ircManager.connectGate(userId, networkId);
@@ -135,8 +119,7 @@ describe('ircManager.connectGate', () => {
     expect(gate.ok === true && gate.network.host).toBe('irc.example.invalid');
   });
 
-  // The refusal reason is user-facing: auto-reconnect publishes it when it stops,
-  // and a connection that quits retrying without saying why reads as a bug.
+  // The reason is user-facing: auto-reconnect publishes it when it stops.
   it('refuses a paused account with a reason', () => {
     const { userId, networkId } = gateUserNet();
     setUserPaused(userId, true);
@@ -175,7 +158,6 @@ describe('ircManager.acceptDccTransfer result codes', () => {
   });
 
   it('returns not-pending for a row that already left pending_approval', () => {
-    // Copilot review: accepting a non-pending row used to no-op yet report 200.
     const { userId, networkId } = dccUserNet();
     const id = insertDccTransfer(userId, {
       network_id: networkId,
@@ -199,7 +181,6 @@ describe('ircManager.acceptDccTransfer result codes', () => {
       peer_host: '203.0.113.7',
       peer_port: 5000,
     });
-    // No live connection registered → can't dial.
     expect(ircManager.acceptDccTransfer(userId, id)).toBe('not-connected');
   });
 });
@@ -238,8 +219,7 @@ describe('ircManager.snapshotForUser offline networks', () => {
     if (!net) throw new Error('createNetwork returned undefined');
     setUserPaused(user.id, true);
 
-    // The pause gate forbids a connection, yet the snapshot must not be empty —
-    // otherwise the "you can read your history" banner has nothing to show.
+    // The "you can read your history" banner needs a non-empty snapshot.
     const snap = ircManager.snapshotForUser(user.id) as Array<Record<string, unknown>>;
     expect(snap).toHaveLength(1);
     expect(snap[0].networkId).toBe(net.id);
@@ -317,15 +297,11 @@ describe('ircManager deferrable connect (issue #236 throttle seam)', () => {
     const before = connectScheduler.pendingCount();
     const conn = ircManager.startNetwork(user.id, net.id, { deferrable: true });
 
-    // The connection object exists and is registered in the manager, but the
-    // socket-opening launch is queued in the scheduler — not run inline. (The
-    // afterEach reset() cancels the pending timer, so no socket ever opens.)
     expect(conn).not.toBeNull();
     expect(ircManager.getConnection(user.id, net.id)).toBe(conn);
     expect(connectScheduler.pendingCount()).toBe(before + 1);
 
-    // Cancel the queued 0ms launch synchronously, before the timer macrotask can
-    // fire — so this test never opens a real socket to irc.example.invalid.
+    // Cancels the queued 0ms launch before its timer fires, so no socket opens.
     connectScheduler.reset();
     expect(connectScheduler.pendingCount()).toBe(0);
   });
@@ -336,27 +312,23 @@ describe('ircManager deferrable connect (issue #236 throttle seam)', () => {
     const conn = ircManager.startNetwork(user.id, net.id, { deferrable: true });
     expect(conn).not.toBeNull();
 
-    // Tear the connection down while it still sits in the scheduler queue. The
-    // default singleton fires the first per-host launch on a 0ms timer, so we
-    // dispose first, then let that timer run.
+    // The scheduler fires the first per-host launch on a 0ms timer, so the
+    // dispose comes before that timer runs.
     ircManager.disposeNetwork(user.id, net.id);
     expect(conn!.disposed).toBe(true);
     expect(ircManager.getConnection(user.id, net.id)).toBeNull();
 
-    // Let the scheduler's queued 0ms launch fire — pump() splices the task out
-    // of the queue and runs it, so the count returning to 0 means the launch
-    // ran (and its guard short-circuited).
+    // pump() splices the task out and runs it, so a count of 0 means the launch ran.
     await waitUntil(() => connectScheduler.pendingCount() === 0);
 
-    // The launch guard short-circuited: it ran without ever logging a "Starting
-    // connection" line (which only the connect path emits).
+    // Only the connect path logs "Starting connection".
     const lines = systemLog.getRecent(user.id);
     expect(lines.some((l) => /Starting connection/.test(l.text))).toBe(false);
   });
 });
 
-// #1588. "Reconnect automatically" is about restarts and outages. A disconnect
-// the user asked for outlasts both, until they ask to connect again.
+// #1588: a disconnect the user asked for outlasts restarts and outages, until
+// they ask to connect again.
 describe('ircManager and a network the user disconnected', () => {
   let getNetwork: typeof import('../../db/networks.js').getNetwork;
   let setUserRestrictions: typeof import('../../db/users.js').setUserRestrictions;
@@ -389,7 +361,7 @@ describe('ircManager and a network the user disconnected', () => {
     expect(ircManager.getConnection(user.id, net.id)).toBeNull();
     expect(marked(user.id, net.id)).toBe(1);
 
-    // What the next boot does, and an un-pause after it.
+    // The next boot, then an un-pause.
     ircManager.initForUser(user.id);
     expect(ircManager.getConnection(user.id, net.id)).toBeNull();
     ircManager.resumeUser(user.id);
@@ -408,13 +380,13 @@ describe('ircManager and a network the user disconnected', () => {
   it('comes back for good once the user asks to connect', () => {
     const { user, net } = autoconnectNetwork('disc-reconnect');
     ircManager.stopNetwork(user.id, net.id);
-    // Starting it is not asking for it (a socket the engine kept open goes
-    // through here). The mark stands.
+    // startNetwork alone is not the user asking (a socket the engine kept open
+    // goes through it), so the mark stands.
     ircManager.startNetwork(user.id, net.id, { deferrable: true });
     ircManager.disposeNetwork(user.id, net.id, 'test over');
     expect(marked(user.id, net.id)).toBe(1);
-    // The connect and reconnect routes, the connect_network verb, a bouncer
-    // client attaching.
+    // Called by the connect and reconnect routes, the connect_network verb and
+    // a bouncer client attaching.
     ircManager.connectAsked(user.id, net.id);
     expect(marked(user.id, net.id)).toBe(0);
     ircManager.initForUser(user.id);
@@ -459,7 +431,7 @@ describe('ircManager and a network the user disconnected', () => {
     const held = { networks: ['home.example.invalid'], uploads: true };
     setUserRestrictions(user.id, held);
     ircManager.stopNetwork(user.id, net.id);
-    // What the /connect route does before it answers 403.
+    // The /connect route calls this before it answers 403.
     ircManager.connectAsked(user.id, net.id);
     const lifted = { networks: null, uploads: true };
     setUserRestrictions(user.id, lifted);
@@ -480,8 +452,6 @@ describe('planChannelRejoins', () => {
       { name: '#plain', key: null },
       { name: '#k2', key: 'key2' },
     ]);
-    // One keyed JOIN line with a positional key list, then the keyless batch —
-    // keyed channels are never folded into the keyless (key-less) line.
     expect(ops).toEqual([
       { channels: '#k1,#k2', keys: 'key1,key2' },
       { channels: '#alsoplain,#plain' },
@@ -499,23 +469,21 @@ describe('planChannelRejoins', () => {
     for (const op of ops) {
       const chans = op.channels.split(',');
       const ks = (op.keys ?? '').split(',');
-      expect(ks).toHaveLength(chans.length); // no misalignment across the split
+      expect(ks).toHaveLength(chans.length);
       expect(op.channels.length + 1 + (op.keys ?? '').length).toBeLessThanOrEqual(400);
       chans.forEach((c, i) => (seen[c] = ks[i]));
     }
-    for (const c of keyed) expect(seen[c.name]).toBe(c.key); // each kept its own key
+    for (const c of keyed) expect(seen[c.name]).toBe(c.key);
   });
 
   it('splits keyless channels into multiple JOINs under the IRC line cap', () => {
-    // 50 channels of 12 chars each (≈650 with separators) blow past the
-    // 400-char budget → more than one batch.
+    // 50 channels of 12 chars (about 650 with separators) exceed the 400-char budget.
     const many = Array.from({ length: 50 }, (_, i) => ({
       name: `#channel-${String(i).padStart(3, '0')}`,
       key: null as string | null,
     }));
     const ops = planChannelRejoins(many);
     expect(ops.length).toBeGreaterThan(1);
-    // Every batch stays under the cap, and every channel appears exactly once.
     for (const op of ops) expect(op.channels.length).toBeLessThanOrEqual(400);
     const rejoined = ops.flatMap((o) => o.channels.split(','));
     expect(rejoined.toSorted()).toEqual(many.map((c) => c.name).toSorted());
@@ -534,15 +502,14 @@ describe('planChannelRejoins', () => {
       tls: true,
       nick: 'a',
     })!;
-    // deferrable parks the socket launch (drained in afterEach); stub join so
-    // no bytes hit the (never-opened) socket.
+    // deferrable parks the socket launch (drained in afterEach). join is stubbed
+    // so nothing is written to the unopened socket.
     const conn = ircManager.startNetwork(user.id, net.id, { deferrable: true })!;
     conn.client.join = vi.fn<(channel: string, key?: string) => void>();
 
     ircManager.joinChannel(user.id, net.id, '#secret', 'hunter2');
 
-    // The request persists NOTHING — the registry row (and its key) is written
-    // by the join echo, the only proof the join landed where we asked.
+    // The request persists nothing: the join echo writes the registry row and its key.
     expect(buffers.getBuffer(user.id, net.id, '#secret')).toBeUndefined();
     conn.client.user.nick = 'a';
     conn.client.emit('join', { channel: '#secret', nick: 'a' });
@@ -566,7 +533,7 @@ describe('planChannelRejoins', () => {
     conn.client.join = vi.fn<(channel: string, key?: string) => void>();
     ircManager.joinChannel(user.id, net.id, '#home');
     conn.client.user.nick = 'a';
-    conn.client.emit('join', { channel: '#home', nick: 'a' }); // the echo lands
+    conn.client.emit('join', { channel: '#home', nick: 'a' });
     const join = vi.spyOn(conn, 'join');
     (conn.client as unknown as { options: unknown }).options = { ping_interval: 0 };
     conn.client.emit('registered', { nick: 'a' });
@@ -574,8 +541,7 @@ describe('planChannelRejoins', () => {
   });
 
   it('partChannel does not create a row for a channel we have none for', () => {
-    // /part takes an arbitrary argument and is not gated on membership, so it
-    // must not conjure a channels row for a channel we were never in.
+    // /part takes an arbitrary argument and is not gated on membership.
     const user = createUser('irc-part-phantom');
     const net = createNetwork(user.id, {
       name: 'n',
@@ -589,8 +555,7 @@ describe('planChannelRejoins', () => {
 
     ircManager.partChannel(user.id, net.id, '#never-heard-of');
 
-    // The network's `:server:` sentinel row (minted at network creation,
-    // schema 17) is the only row — no channel was conjured.
+    // The `:server:` sentinel row is minted at network creation (schema 17).
     expect(buffers.listForNetwork(net.id).filter((b) => b.kind !== 'server')).toHaveLength(0);
     expect(conn.client.part).toHaveBeenCalledWith('#never-heard-of', undefined);
   });
@@ -610,7 +575,7 @@ describe('planChannelRejoins', () => {
 
     ircManager.joinChannel(user.id, net.id, '#real');
     conn.client.user.nick = 'a';
-    conn.client.emit('join', { channel: '#real', nick: 'a' }); // the echo lands
+    conn.client.emit('join', { channel: '#real', nick: 'a' });
     expect(buffers.getBuffer(user.id, net.id, '#real')?.autojoin).toBe(true);
 
     ircManager.partChannel(user.id, net.id, '#real');
@@ -618,10 +583,8 @@ describe('planChannelRejoins', () => {
   });
 
   it('joinChannel reopens a closed buffer only for a channel we are already in', () => {
-    // A join we're waiting on is cleared by the channel-joined echo, so that a
-    // forwarded join (470) can't un-close the buffer for a channel we'll never
-    // be in. But a channel we're already in gets no echo at all, so /join on it
-    // would otherwise never reopen the buffer.
+    // A pending join reopens on its echo, so a forwarded join (470) cannot
+    // un-close the buffer. An already-joined channel gets no echo.
     const user = createUser('irc-join-reopen');
     const net = createNetwork(user.id, {
       name: 'n',
@@ -633,13 +596,11 @@ describe('planChannelRejoins', () => {
     const conn = ircManager.startNetwork(user.id, net.id, { deferrable: true })!;
     conn.client.join = vi.fn<(channel: string, key?: string) => void>();
 
-    // Not in the channel yet: the request must NOT reopen on its own.
     buffers.ensureOpen(user.id, net.id, '#pending', { kind: 'channel' });
     buffers.close(user.id, net.id, '#pending');
     ircManager.joinChannel(user.id, net.id, '#pending');
     expect(buffers.isClosed(user.id, net.id, '#pending')).toBe(true);
 
-    // Already in it: no echo is coming, so reopen right away.
     buffers.ensureOpen(user.id, net.id, '#here', { kind: 'channel' });
     buffers.close(user.id, net.id, '#here');
     conn.upsertChannel('#here');
@@ -648,9 +609,8 @@ describe('planChannelRejoins', () => {
   });
 
   it('joinChannel on an already-joined channel writes the key directly and stashes nothing', () => {
-    // No echo is coming for a channel we are already in, so a stashed key
-    // would sit orphaned until some LATER keyless rejoin's echo consumed it —
-    // re-applying a key that MODE -k may have since cleared.
+    // No echo is coming, so a stashed key would wait for a later keyless
+    // rejoin's echo and re-apply a key that MODE -k may have cleared.
     const user = createUser('irc-join-nostash');
     const net = createNetwork(user.id, {
       name: 'n',
@@ -699,7 +659,6 @@ describe('planChannelRejoins', () => {
     // Nothing stashed: the row already holds the key.
     expect(conn.takeStashedJoinKey('#Secret')).toBeUndefined();
 
-    // A key the caller sends still wins.
     join.mockClear();
     ircManager.joinChannel(user.id, net.id, '#secret', 'newkey');
     expect(join).toHaveBeenCalledWith('#secret', 'newkey');
@@ -732,9 +691,8 @@ describe('planChannelRejoins', () => {
   });
 
   it('a keyless rejoin drops the key a refused JOIN left stashed', () => {
-    // A refused JOIN gets no echo, so its key stays stashed. The keyless rejoin
-    // after it sends the stored key and lands; its echo must not store the
-    // refused key over the one that worked.
+    // A refused JOIN gets no echo, so its key stays stashed. The next echo
+    // must not store that key over the one that worked.
     const user = createUser('irc-join-stalestash');
     const net = createNetwork(user.id, {
       name: 'n',
@@ -774,22 +732,20 @@ describe('planChannelRejoins', () => {
     const conn = ircManager.startNetwork(user.id, net.id, { deferrable: true })!;
     conn.client.join = vi.fn<(channel: string, key?: string) => void>();
 
-    // A number sneaks in via an unvalidated ws/HTTP join payload. It must not
-    // reach encryptSecret (which throws on a non-string and, on the unguarded
-    // ws path, would crash the process).
+    // encryptSecret throws on a non-string, which would crash the process on
+    // the unguarded ws path.
     expect(() =>
       ircManager.joinChannel(user.id, net.id, '#x', 123 as unknown as string),
     ).not.toThrow();
-    // The bogus key was never stashed, so the echo mints a keyless row.
     conn.client.user.nick = 'a';
     conn.client.emit('join', { channel: '#x', nick: 'a' });
-    expect(buffers.getBuffer(user.id, net.id, '#x')!.key).toBeNull(); // dropped
+    expect(buffers.getBuffer(user.id, net.id, '#x')!.key).toBeNull();
     expect(conn.client.join).toHaveBeenCalledWith('#x', undefined);
   });
 });
 
-// #1084: a connection's DCC transfer rows reach wsHub's fan-out as their own
-// frame, tagged with the connection's user, not as a synthetic IRC event.
+// DCC transfer rows reach wsHub's fan-out as their own frame, not as a
+// synthetic IRC event (#1084).
 describe('ircManager and a connection’s user frames', () => {
   it('re-emits them as user-frame, with the connection’s user', async () => {
     const { setNetworkClientCert } = await import('../../db/networks.js');
@@ -802,7 +758,7 @@ describe('ircManager and a connection’s user frames', () => {
       nick: 'nick',
       autoconnect: false,
     })!;
-    // Refused over its certificate, so no socket opens (see above).
+    // Refused over its certificate, so no socket opens.
     setNetworkClientCert(network.id, user.id, { cert: 'cert-only', key: '' });
     const conn = ircManager.startNetwork(user.id, network.id)!;
     const heard = vi.fn<(userId: number, frame: Record<string, unknown>) => void>();
@@ -817,9 +773,6 @@ describe('ircManager and a connection’s user frames', () => {
   });
 });
 
-// Account restrictions (shared/accountRestrictions.ts): the connect gate holds
-// an account to its host list, and restrictUser drops what the list no longer
-// allows without touching what it does.
 describe('ircManager account restrictions', () => {
   let setUserRestrictions: typeof import('../../db/users.js').setUserRestrictions;
 
@@ -857,8 +810,7 @@ describe('ircManager account restrictions', () => {
     const events: unknown[] = [];
     const onRestricted = (e: unknown) => events.push(e);
     ircManager.on('user-restricted', onRestricted);
-    // The quit the room sees: the default, never the policy text. The
-    // restriction is the account's business, not the channel's.
+    // The quit carries the default message, never the policy text.
     const quit = vi.spyOn(awayConn!, 'disconnect');
     try {
       const restrictions = { networks: ['irc.lurker.chat'], uploads: true };
@@ -875,11 +827,7 @@ describe('ircManager account restrictions', () => {
     }
   });
 
-  // The other direction: a lift brings back the autoconnect networks the old
-  // list refused, which have no connection object left to retry on their own.
-  // A proxy of the user's own is the escape the list would otherwise leave
-  // open: the connection goes even though its host is allowed, and comes back
-  // only when the list is lifted altogether.
+  // A proxy of the user's own would bypass the host list.
   it('restrictUser drops a proxied connection to an allowed host, and a full lift restores it', () => {
     const user = createUser('irc-proxied');
     const viaProxy = createNetwork(user.id, {
@@ -934,9 +882,7 @@ describe('ircManager account restrictions', () => {
     expect(homeConn).not.toBeNull();
     expect(ircManager.startNetwork(user.id, away.id)).toBeNull();
     try {
-      // Widened to Libera only: Libera comes back, the kept connection is
-      // untouched, a network the user never autoconnects stays down, and a
-      // host the new list still refuses is still refused.
+      // Widened to Libera only; the non-autoconnect network stays down.
       const next = { networks: ['irc.lurker.chat', 'irc.libera.chat'], uploads: true };
       setUserRestrictions(user.id, next);
       ircManager.restrictUser(user.id, next, held);
@@ -950,9 +896,8 @@ describe('ircManager account restrictions', () => {
     }
   });
 
-  // The widening branch judges against BOTH lists: a change that admits no
-  // new host (uploads only, a list that shrank) starts nothing, so the control
-  // plane's reconciliation does not churn through refused connects.
+  // The widening branch compares both lists, so the control plane's
+  // reconciliation does not churn through refused connects.
   it('restrictUser starts nothing when no host is newly allowed', () => {
     const user = createUser('irc-uploads-flip');
     netOn(user.id, 'away', 'irc.libera.chat');

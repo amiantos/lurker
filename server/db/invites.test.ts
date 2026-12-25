@@ -49,12 +49,10 @@ describe('invites', () => {
     expect(inv!.token).toMatch(/^[A-Za-z0-9_-]{30,}$/);
     expect(inv!.expiresAt).toBeTruthy();
     const expMs = Date.parse(inv!.expiresAt!);
-    // 7 days ± a generous buffer for slow runners.
     expect(expMs - before).toBeGreaterThan(6 * 24 * 60 * 60 * 1000);
     expect(expMs - before).toBeLessThan(8 * 24 * 60 * 60 * 1000);
   });
 
-  // What the redeeming account is born with rides the invite row.
   it('carries the restrictions the account is born with', () => {
     const held = { networks: ['irc.lurker.chat'], uploads: false };
     const inv = createInvite(admin.id, { restrictions: held })!;
@@ -62,7 +60,6 @@ describe('invites', () => {
     expect(inviteRestrictions(listInvites().find((i) => i.token === inv.token)!)).toStrictEqual(
       held,
     );
-    // The norm stores NULL and reads back as no restrictions.
     const plain = createInvite(admin.id)!;
     expect(getInvite(plain.token)!.restrictions).toBeNull();
     expect(inviteRestrictions(plain)).toStrictEqual({ networks: null, uploads: true });
@@ -94,11 +91,7 @@ describe('invites', () => {
       inv!.token,
     );
     expect(inviteStatus(inv!.token).status).toBe('expired');
-    // consumeInvite is the race-safe UPDATE; it will *succeed* on an expired
-    // unconsumed row because the DB doesn't know about the expiry semantics.
-    // The route layer is what gates on inviteStatus before calling consume.
-    // So this just confirms the layering split — consume itself doesn't
-    // re-check expiry.
+    // consumeInvite does not check expiry; the route gates on inviteStatus first.
     expect(consumeInvite(inv!.token, invitee.id)).toBe(true);
   });
 
@@ -126,9 +119,8 @@ describe('invites', () => {
   });
 });
 
-// #590. The redeemer column used to be ON DELETE SET NULL, so removing a user
-// handed their one-time link back to whoever still had the URL — a revoked
-// account's invite silently became a way in for a stranger.
+// The redeemer column was ON DELETE SET NULL, so deleting a user handed their
+// spent link back to whoever still had the URL (#590).
 describe('a spent invite outlives its redeemer', () => {
   it('deleting the redeemer takes the invite with it, rather than reviving it', () => {
     const joiner = createUser('cascade-joiner');
@@ -137,8 +129,6 @@ describe('a spent invite outlives its redeemer', () => {
 
     expect(deleteUser(joiner.id)).toBe(true);
 
-    // The row is gone, so the token is unknown — NOT a row with a null redeemer
-    // that inviteStatus() would have read as live.
     expect(getInvite(inv.token)).toBeNull();
     expect(inviteStatus(inv.token).status).toBe('unknown');
     expect(consumeInvite(inv.token, admin.id)).toBe(false);
@@ -158,10 +148,8 @@ describe('a spent invite outlives its redeemer', () => {
 
   it('reads used_at as spent even if the redeemer id is gone', async () => {
     const { default: db } = await import('./index.js');
-    // Belt and braces for the same invariant: used_by_user_id and used_at are
-    // written together, but only the id is a foreign key, so only the id can be
-    // rewritten out from under us. Forced here rather than produced by a
-    // deletion, since the constraint above now prevents that shape arising.
+    // Only used_by_user_id is a foreign key, so only it can be nulled apart from
+    // used_at. Forced by UPDATE: the cascade keeps a deletion from producing it.
     const inv = createInvite(admin.id)!;
     consumeInvite(inv.token, invitee.id);
     db.prepare(`UPDATE invite_tokens SET used_by_user_id = NULL WHERE token = ?`).run(inv.token);

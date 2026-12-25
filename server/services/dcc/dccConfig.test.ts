@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// MUST be first — redirect DATABASE_PATH before the static imports below open
+// Must be first: redirects DATABASE_PATH before the static imports below open
 // the real data/lurker.db.
 import '../../test-utils/isolateDb.js';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -56,16 +56,12 @@ describe('dcc gate', () => {
   });
 
   it('requires BOTH the master switch and a per-user grant', () => {
-    // neither
     expect(dccReceiveEnabledForUser(userId)).toBe(false);
-    // grant only
     setUserCapability(userId, CAPABILITY_DCC_RECEIVE, true);
     expect(dccReceiveEnabledForUser(userId)).toBe(false);
-    // master only
     setUserCapability(userId, CAPABILITY_DCC_RECEIVE, false);
     process.env.LURKER_DCC_ENABLED = '1';
     expect(dccReceiveEnabledForUser(userId)).toBe(false);
-    // both
     setUserCapability(userId, CAPABILITY_DCC_RECEIVE, true);
     expect(dccReceiveEnabledForUser(userId)).toBe(true);
   });
@@ -120,10 +116,8 @@ describe('dccAllowPrivateHosts', () => {
   });
 });
 
-// Copilot's second pass on #973: "invalid IPv6 configuration validation".
-// dccActiveListenAvailable is what decides whether the server may make active
-// offers, so a host that can't go on the wire has to read as NOT configured —
-// otherwise every offer advertises an address nobody can dial.
+// A host that cannot go on the wire reads as not configured, or every active
+// offer advertises an address nobody can dial (#973).
 describe('dccActiveListenAvailable', () => {
   const setRange = () => {
     process.env.LURKER_DCC_LISTEN_PORT_MIN = '30000';
@@ -141,7 +135,7 @@ describe('dccActiveListenAvailable', () => {
     expect(dccActiveListenAvailable()).toBe(true);
   });
 
-  // ⚠ `1.2.3.4:5` — host:port pasted into the setting — is the realistic slip.
+  // `1.2.3.4:5` is host:port pasted into the setting.
   it.each(['1.2.3.4:5', '1:2', ':::', 'dcc.example.com'])(
     'is NOT available when the host cannot go on the wire: %s',
     (host) => {
@@ -152,9 +146,8 @@ describe('dccActiveListenAvailable', () => {
   );
 });
 
-// ⚠ The default listen address used to be 0.0.0.0 — IPv4 only — no matter what
-// we advertised, so with an IPv6 external host we sent peers to an address we
-// weren't listening on.
+// Binding 0.0.0.0 while advertising an IPv6 external host sends peers to an
+// address nothing listens on.
 describe('dccListenBindHost', () => {
   afterEach(() => {
     delete process.env.LURKER_DCC_EXTERNAL_HOST;

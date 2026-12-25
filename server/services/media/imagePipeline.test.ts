@@ -6,9 +6,6 @@ import sharp from 'sharp';
 import { avatar, optimize, thumbnail } from './imagePipeline.js';
 import { heicFixture, HEIC_WIDTH, HEIC_HEIGHT } from '../../test-utils/heicFixture.js';
 
-// All fixtures are synthesised on the fly so the test stays self-contained
-// and doesn't need committed binary blobs.
-
 async function staticPng(
   width: number,
   height: number,
@@ -21,9 +18,7 @@ async function staticPng(
     .toBuffer();
 }
 
-// A PNG with a real alpha channel: opaque red square centred on a fully
-// transparent field — a logo/sticker/screenshot-with-rounded-corners in
-// miniature. The transparent border is what JPEG destroys.
+// Opaque red square centred on a fully transparent field.
 async function transparentPng(size = 64): Promise<Buffer> {
   const square = await sharp({
     create: {
@@ -43,11 +38,9 @@ async function transparentPng(size = 64): Promise<Buffer> {
     .toBuffer();
 }
 
-// A hand-crafted 2-frame 1×1 GIF89a (white→black). Inlined as base64 because
-// synthesising multi-page output via sharp is fiddly (its encoders don't honour
-// pageHeight on raw-create input) and committing a binary fixture would be
-// noisier than 85 bytes of text. The same passthrough branch handles animated
-// WebP and APNG — we don't need separate fixtures to exercise it.
+// Hand-crafted 2-frame 1×1 GIF89a (white→black), inlined because sharp's encoders
+// do not honour pageHeight on raw-create input. The same passthrough branch
+// handles animated WebP and APNG.
 const TWO_FRAME_GIF_B64 =
   'R0lGODlhAQABAIAAAP///wAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQACgAAACwAAAAA' +
   'AQABAAACAkQBACH5BAAKAAAALAAAAAABAAEAAAICRAEAOw==';
@@ -64,15 +57,13 @@ describe('imagePipeline.optimize', () => {
     expect(out.animated).toBe(false);
     expect(Math.max(out.width ?? 0, out.height ?? 0)).toBeLessThanOrEqual(1024);
     expect(out.byteSize).toBe(out.buffer.length);
-    // Re-encoded is smaller than the original raw PNG
     expect(out.byteSize).toBeLessThan(buf.length);
     const meta = await sharp(out.buffer).metadata();
     expect(meta.format).toBe('webp');
   });
 
-  // The bug #560 exists to fix. JPEG has no alpha channel, so the old
-  // unconditional .jpeg() composited every transparent pixel onto BLACK (verified
-  // against sharp — not white, black) and shipped that as the file the channel saw.
+  // JPEG has no alpha, so the old unconditional .jpeg() composited transparent
+  // pixels onto black (#560).
   it('preserves the alpha channel of a transparent PNG', async () => {
     const buf = await transparentPng(64);
     const out = await optimize(buf, { maxDim: 1024, quality: 80 });
@@ -81,15 +72,13 @@ describe('imagePipeline.optimize', () => {
     expect(meta.format).toBe('webp');
     expect(meta.hasAlpha).toBe(true);
 
-    // The corner was transparent going in; it must still be transparent, not black.
+    // Alpha of the top-left corner pixel.
     const px = await sharp(out.buffer).ensureAlpha().raw().toBuffer();
     expect(px[3]).toBe(0);
   });
 
-  // The reason optimize() re-encodes static images at all (#516): the re-encode is
-  // what drops EXIF, and a phone photo's EXIF carries GPS. That guarantee is a
-  // property of the ENCODER, and #560 swapped it — so assert it for both, or the
-  // next format change (AVIF) can silently reopen the leak with a green suite.
+  // The re-encode is what drops EXIF, and a phone photo's EXIF carries GPS (#516).
+  // Stripping is a property of the encoder, so it is asserted per format.
   it.each(['webp', 'jpeg'] as const)('strips EXIF/GPS when re-encoding to %s', async (format) => {
     const withExif = await sharp({
       create: { width: 800, height: 600, channels: 3, background: { r: 10, g: 120, b: 200 } },
@@ -100,7 +89,7 @@ describe('imagePipeline.optimize', () => {
       })
       .jpeg()
       .toBuffer();
-    // The fixture really does carry it, or the assertions below prove nothing.
+    // Without EXIF in the fixture the assertions below pass vacuously.
     expect((await sharp(withExif).metadata()).exif).toBeTruthy();
 
     const out = await optimize(withExif, { maxDim: 2048, quality: 85, format });
@@ -117,8 +106,6 @@ describe('imagePipeline.optimize', () => {
     expect(out.ext).toBe('jpg');
     const meta = await sharp(out.buffer).metadata();
     expect(meta.format).toBe('jpeg');
-    // Documenting the cost of the escape hatch, not endorsing it: JPEG cannot
-    // carry alpha, so choosing it is choosing this.
     expect(meta.hasAlpha).toBe(false);
   });
 
@@ -149,7 +136,7 @@ describe('imagePipeline.optimize', () => {
       Buffer.from('SECRET-GPS', 'latin1'),
       Buffer.from([0x00]),
     ]);
-    // Splice the comment in just before the trailer (final 0x3B byte).
+    // Spliced in before the trailer (final 0x3B byte).
     const withComment = Buffer.concat([
       base.subarray(0, base.length - 1),
       comment,
@@ -160,7 +147,6 @@ describe('imagePipeline.optimize', () => {
     expect(out.animated).toBe(true);
     expect(out.byteSize).toBe(out.buffer.length);
     expect(out.buffer.toString('latin1')).not.toContain('SECRET-GPS');
-    // Still a valid, still-animated GIF.
     const meta = await sharp(out.buffer).metadata();
     expect(meta.format).toBe('gif');
     expect((meta.pages ?? 1) > 1).toBe(true);
@@ -189,10 +175,8 @@ describe('imagePipeline.optimize', () => {
     });
   });
 
-  // A header that reads and pixels that do not: a photo cut off mid-transfer, or a
-  // codec this libvips has no decoder for. metadata() is happy with both, so the
-  // failure arrives from the encode — which used to be unguarded, and reached the
-  // route as an error it had no status for (a 500).
+  // A truncated file or a codec libvips cannot decode: metadata() succeeds, so the
+  // failure comes from the encode.
   it('rejects an image whose header reads but whose pixels do not decode', async () => {
     const whole = await sharp({
       create: {
@@ -206,7 +190,7 @@ describe('imagePipeline.optimize', () => {
       .png()
       .toBuffer();
     const cut = whole.subarray(0, 200);
-    expect((await sharp(cut).metadata()).format).toBe('png'); // the header really does read
+    expect((await sharp(cut).metadata()).format).toBe('png');
 
     await expect(optimize(cut, { maxDim: 1024, quality: 80 })).rejects.toMatchObject({
       code: 'UNSUPPORTED_FORMAT',
@@ -273,7 +257,7 @@ describe('imagePipeline.thumbnail', () => {
 });
 
 describe('imagePipeline.avatar', () => {
-  // A 3-frame GIF big enough to crop, made from raw frames stacked by pageHeight.
+  // An animated GIF big enough to crop, from raw frames stacked by pageHeight.
   async function animatedGifSized(width: number, height: number, pages = 3): Promise<Buffer> {
     const raw = Buffer.alloc(width * height * pages * 4);
     for (let i = 0; i < raw.length; i += 4) {
@@ -334,17 +318,10 @@ describe('imagePipeline.avatar', () => {
   });
 });
 
-// thumbnailFormat() has its own suite (thumbnailFormat.test.ts). Its fixtures come
-// from thumbnail() here, so the two stay honest about each other: the sniff is
-// tested against bytes this pipeline really produces, not a hand-rolled header.
-
-// An iPhone photo. The bundled sharp reads its header — so the pipeline takes it for
-// an image — and has no HEVC decoder to read the pixels with. Lurker does not ship
-// one either, so the answer is a refusal; what matters is that it is THE refusal,
-// UNSUPPORTED_FORMAT, which the route turns into a 415 that says what to do.
+// The bundled sharp reads a HEIC header but has no HEVC decoder for the pixels.
+// The route turns UNSUPPORTED_FORMAT into a 415.
 describe('HEIC', () => {
-  // The premise, pinned. If a sharp upgrade ever ships an HEVC decoder this fails,
-  // and the refusal below (and the route's message about it) can go.
+  // Fails if a sharp upgrade ships an HEVC decoder; the refusal below can then go.
   it('is a file the bundled sharp can read the header of and nothing more', async () => {
     const meta = await sharp(heicFixture()).metadata();
     expect([meta.format, meta.compression]).toEqual(['heif', 'hevc']);
@@ -363,8 +340,7 @@ describe('HEIC', () => {
     });
   });
 
-  // AVIF is the same container with a codec sharp does decode. The refusal must be
-  // about the codec, not the container.
+  // AVIF is the same container with a codec sharp does decode.
   it('does not take AVIF down with it', async () => {
     const avif = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#0f0' } })
       .avif()

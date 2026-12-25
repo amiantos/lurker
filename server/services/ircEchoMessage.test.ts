@@ -1,13 +1,10 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// echo-message adoption + server-time/msgid capture (#450). With the upstream
-// cap ACKed, ircManager skips its optimistic self publish and the message
-// handler adopts the server's reflection as the persisted self row (real msgid
-// + server @time). Without the cap, reflections stay deduped and the
-// optimistic publish remains the source of truth.
+// echo-message (#450): with the cap ACKed the server's reflection is the
+// persisted self row; without it the optimistic publish is.
 
-// MUST be first: isolate the DB before ircConnection pulls in db/index.js.
+// Must be first: isolates the DB before ircConnection imports db/index.js.
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import { IrcConnection } from './irc/ircConnection.js';
@@ -19,7 +16,6 @@ import { ensureOpen } from '../db/buffers.js';
 import { partitionMultiline, splitAction, splitSay } from './irc/messageSplit.js';
 import settingsService from './settingsService.js';
 
-// Presence lives in its own class now; the stubs below go on it.
 const presenceOf = (conn: IrcConnection) =>
   (conn as unknown as { presence: Pick<IrcConnection, 'markPeerEvent' | 'trackDmPeer'> }).presence;
 
@@ -77,15 +73,13 @@ function makeConn(onEvent: (event: unknown) => void = () => {}): IrcConnection {
     onEvent,
   });
   conn.client.user.nick = 'me';
-  // Presence writes would trip FKs for nicks with no seeded state — not under test.
+  // Presence writes would trip FKs for nicks with no seeded state.
   presenceOf(conn).markPeerEvent = vi.fn<typeof conn.markPeerEvent>();
   presenceOf(conn).trackDmPeer = vi.fn<typeof conn.trackDmPeer>();
   return conn;
 }
 
-// Flip the negotiated cap set the way a registered server would, and mark the
-// socket live — echoActive() requires BOTH (a stale ACKed cap on a dead socket
-// must fall back to the optimistic publish).
+// echoActive() requires both the ACKed cap and a live socket.
 function enableEcho(conn: IrcConnection): void {
   (
     conn.client as unknown as {
@@ -151,8 +145,8 @@ describe('IRCv3 message tags (chat.message_tags)', () => {
     expect(row).toEqual(expect.objectContaining(expected));
   });
 
-  // IRCv3 draft/relaymsg (#1700): who spoke and through which bot is kept
-  // with the line whatever the tags setting says, since Lurker shows it.
+  // IRCv3 draft/relaymsg (#1700): the speaker and the bot are kept with the
+  // line whatever the tags setting says.
   describe('a RELAYMSG line', () => {
     const relayed = (conn: IrcConnection, extra: Record<string, unknown> = {}) =>
       conn.client.emit('message', {
@@ -164,7 +158,7 @@ describe('IRCv3 message tags (chat.message_tags)', () => {
         ...extra,
       });
     const relay = { bot: 'bridge', nick: 'alice', source: 'web' };
-    // The network's `draft/relaymsg=<separators>`: what reserves them.
+    // The cap value `draft/relaymsg=<separators>` names the reserved separators.
     const reserve = (conn: IrcConnection, separators: string | null = '/') => {
       const { available } = (
         conn.client as unknown as { network: { cap: { available: Map<string, string> } } }
@@ -239,8 +233,8 @@ describe('IRCv3 message tags (chat.message_tags)', () => {
       expect(publish.mock.calls[1][0]).not.toHaveProperty('relay');
     });
 
-    // A default is not a statement: with no separators named, a `/` in a nick
-    // is not known to be reserved, whatever the tag says.
+    // With no separators named, a `/` in a nick is not known to be reserved,
+    // whatever the tag says.
     it('reads nothing where the network advertises no separators', () => {
       const { conn, publish } = makeReceiver();
       reserve(conn, null);
@@ -311,10 +305,9 @@ describe('echoActive()', () => {
   });
 
   it('goes false when the socket drops, even though the ACKed cap survives', () => {
-    // irc-framework clears cap.enabled only on the NEXT 'connecting', and its
-    // write() silently discards lines on a dead socket — without this gate, a
-    // send in the disconnect/backoff window would skip the optimistic publish
-    // AND never get an echo: silently lost while send() returns true.
+    // irc-framework clears cap.enabled only on the next 'connecting', and its
+    // write() discards lines on a dead socket: without the socket check, a send
+    // in the backoff window would skip the optimistic publish and never get an echo.
     const conn = makeConn();
     enableEcho(conn);
     setSocketConnected(conn, false);
@@ -333,7 +326,7 @@ describe('self-echo adoption in the message handler', () => {
     const { conn, publish } = makeReceiver();
     enableEcho(conn);
     conn.client.emit('message', {
-      // Case-variant nick: the self check must fold.
+      // Case-variant nick: the self check folds case.
       nick: 'ME',
       ident: 'u',
       hostname: 'h',
@@ -376,23 +369,23 @@ describe('self-echo adoption in the message handler', () => {
     enableEcho(conn);
     conn.client.emit('message', { nick: 'me', target: '#chan', type: 'notice', message: 'n' });
     conn.client.emit('message', { nick: 'me', target: '#chan', type: 'action', message: 'waves' });
-    // Exactly one publish per echo: the closed-buffer :server: mirror path is
-    // skipped for adopted self notices, same as the optimistic path it replaces.
+    // One publish per echo: an adopted self notice skips the closed-buffer
+    // :server: mirror.
     expect(publish).toHaveBeenCalledTimes(2);
     expect(publish.mock.calls[0][0]).toMatchObject({ type: 'notice', kind: 'notice', self: true });
     expect(publish.mock.calls[1][0]).toMatchObject({ type: 'action', kind: 'action', self: true });
   });
 
   it('adopts a self-DM exactly once — the delivery copy and echo copy share a msgid', () => {
-    // /msg <own nick>: ergo and solanum both send the delivery line AND the
-    // echo line, same msgid, both prefixed with our nick.
+    // /msg <own nick>: ergo and solanum send both the delivery line and the
+    // echo line, same msgid, both prefixed with the own nick.
     const { conn, publish } = makeReceiver();
     enableEcho(conn);
     const selfDm = { nick: 'me', target: 'me', type: 'privmsg', message: 'note to self' };
     conn.client.emit('message', { ...selfDm, tags: { msgid: 'twin-1' } });
     conn.client.emit('message', { ...selfDm, tags: { msgid: 'twin-1' } });
     expect(publish).toHaveBeenCalledTimes(1);
-    // A genuinely new message (fresh msgid) still adopts.
+    // A fresh msgid still adopts.
     conn.client.emit('message', { ...selfDm, message: 'second note', tags: { msgid: 'twin-2' } });
     expect(publish).toHaveBeenCalledTimes(2);
   });
@@ -425,10 +418,9 @@ describe('self-echo adoption in the message handler', () => {
   });
 
   it('grafts msgid/@time from the BATCH start line onto a multiline message', () => {
-    // Per the draft/multiline spec the logical message's tags ride the
-    // `BATCH +ref` line — which irc-framework reduces to {id,type,params},
-    // discarding the tags. The raw-line stash must recover them; inner
-    // fragments carry only the batch ref.
+    // draft/multiline puts the message's tags on the `BATCH +ref` line, which
+    // irc-framework reduces to {id,type,params}; they are recovered from the
+    // raw line. Inner fragments carry only the batch ref.
     const { conn, publish } = makeReceiver();
     conn.client.emit('raw', {
       from_server: true,
@@ -448,8 +440,8 @@ describe('self-echo adoption in the message handler', () => {
     expect(publish.mock.calls[0][0]).toMatchObject({
       text: 'part one\npart two',
       msgid: 'batch-mm',
-      // The raw tag value is an ISO string; normalizeEventTime canonicalizes
-      // strings, so the graft passes it through untouched.
+      // The raw tag value is an ISO string, passed through for
+      // normalizeEventTime to canonicalize.
       time: '2025-01-01T00:00:00.000Z',
     });
   });
@@ -464,9 +456,8 @@ describe('self-echo adoption in the message handler', () => {
   });
 });
 
-// chat.notice_buffer (#1174) places our own notice to a nick as it places one
-// from them. In the server buffer the row names who it was for, and carries
-// the line as sent (`sentTo`) for the bouncer's echo.
+// chat.notice_buffer (#1174): in the server buffer the row names who it was
+// for, and carries the line as sent (`sentTo`) for the bouncer's echo.
 describe('our own notice to a nick follows chat.notice_buffer', () => {
   afterEach(() => settingsService.reset(userId, 'chat.notice_buffer'));
 
@@ -502,7 +493,7 @@ describe('our own notice to a nick follows chat.notice_buffer', () => {
       self: true,
       msgid: 'n1',
       sentTo: { target: 'OwnNew', text: 'psst' },
-      // Our own line is not news in the server buffer.
+      // An own line is not news in the server buffer.
       notable: false,
     });
   });
@@ -517,8 +508,8 @@ describe('our own notice to a nick follows chat.notice_buffer', () => {
   });
 
   it('history bringing back a private line that names a channel finds it where it was filed (#1614)', () => {
-    // Filed under its sender while we were out of the channel, and replayed
-    // once we are in it: one row, not one in each.
+    // Filed under its sender while out of the channel, and replayed once in
+    // it: one row, not one in each.
     const conn = makeConn();
     conn.currentNick = 'me';
     const answer = (fields: object) =>
@@ -673,8 +664,8 @@ describe('our own notice to a nick follows chat.notice_buffer', () => {
     const time = 1750000100000;
     const own = { type: 'notice', nick: 'me', self: true, time };
     conn.publish({ ...own, ...conn.ownNoticeElsewhere('RepCy', 'tagged')!, msgid: 'kept-rep' });
-    // As history hands it back: the server buffer's by the setting, with the
-    // nick as the network spells it, then their buffer's once the setting says so.
+    // History replays it twice: the server buffer's row with the network's nick
+    // spelling, then their buffer's row once the setting says so.
     const replay = { ...own, msgid: 'kept-rep', replay: true, replayAsked: true };
     conn.publish({ ...replay, ...conn.ownNoticeElsewhere('repcy', 'tagged')! });
     settingsService.update(userId, { 'chat.notice_buffer': 'private' });
@@ -843,8 +834,7 @@ describe('server-time + msgid persistence (real publish)', () => {
 
 describe('ircManager optimistic-publish gating', () => {
   function fakeConn(overrides: Record<string, unknown> = {}) {
-    // Each sends at once, as an idle queue does: the sender's row is published
-    // as the line goes (SendHooks.row, #1326).
+    // Each send runs its row hook at once, as an idle queue does (#1326).
     type Hooks = { row?: () => void };
     const say = vi.fn<(target: string, text: string, tags?: unknown, hooks?: Hooks) => void>(
       (_target, _text, _tags, hooks) => hooks?.row?.(),
@@ -866,8 +856,7 @@ describe('ircManager optimistic-publish gating', () => {
       notice,
       publish,
       client: { user: { nick: 'me' } },
-      // The writable gate (#809) reads this — these cases are about echo
-      // adoption, so they all start from a live socket.
+      // The writable gate (#809) reads this.
       state: 'connected',
       outboundBatches: () => null,
       ownNoticeElsewhere: () => null,
@@ -898,8 +887,7 @@ describe('ircManager optimistic-publish gating', () => {
     });
   }
 
-  // A connection on a network with draft/multiline: the gate's answer for ergo's
-  // default limits (the real one is pinned in ircConnection.test.ts).
+  // The gate's answer on a draft/multiline network with ergo's default limits.
   function batching(_target: string, text: string) {
     const batches = partitionMultiline(text, { maxBytes: 4096, maxLines: 24 });
     return batches.length === 1 && batches[0].length <= 1 ? null : batches;
@@ -911,8 +899,7 @@ describe('ircManager optimistic-publish gating', () => {
     ircManager.send(userId, networkId, '#gate', 'hi');
     ircManager.action(userId, networkId, '#gate', 'waves');
     ircManager.notice(userId, networkId, '#gate', 'psst');
-    // The third argument is a reply's tags — none here; the last, the
-    // sender's line hooks (#1149).
+    // say/action: the third argument is a reply's tags, the last the sender's line hooks (#1149).
     expect(say).toHaveBeenCalledWith('#gate', 'hi', null, undefined);
     expect(action).toHaveBeenCalledWith('#gate', 'waves', null, undefined);
     expect(notice).toHaveBeenCalledWith('#gate', 'psst', undefined, null);
@@ -920,9 +907,8 @@ describe('ircManager optimistic-publish gating', () => {
   });
 
   it('a notice waiting in the queue keeps the placement it was given', () => {
-    // Decided once: were the row to ask again as the line goes, a buffer
-    // opened meanwhile would part it from its pending line and from where a
-    // refusal is said (#1174).
+    // Placement is decided once: asked again as the line goes, a buffer opened
+    // meanwhile would part the row from its pending line (#1174).
     const moved = {
       target: ':server:1',
       text: '→ bob: psst',
@@ -977,9 +963,8 @@ describe('ircManager optimistic-publish gating', () => {
     expect(noEcho.publish.mock.calls[0][0]).toMatchObject({ text: 'a\nb', self: true });
   });
 
-  // A long line with no newline is still more than one PRIVMSG, so on a network
-  // with the cap it rides one batch (concat continuations) and echoes as the
-  // one message the room sees — not N wire chunks.
+  // A long line with no newline is still several PRIVMSGs, so with the cap it
+  // rides one batch and echoes as one message.
   it('a long single line rides sendMultiline where the network has the cap', () => {
     const text = 'lorem ipsum dolor sit amet '.repeat(40).trim();
     expect(splitSay(text).length).toBeGreaterThan(1);
@@ -997,7 +982,6 @@ describe('ircManager optimistic-publish gating', () => {
     expect(publish.mock.calls[0][0]).toMatchObject({ text, self: true });
     vi.restoreAllMocks();
 
-    // A line that fits stays a bare PRIVMSG.
     const shortMultiline = vi.fn<(target: string, text: string) => string[]>(() => []);
     const short = fakeConn({ outboundBatches: batching, sendMultiline: shortMultiline });
     vi.spyOn(ircManager, 'getConnection').mockReturnValue(short.conn);
@@ -1006,7 +990,7 @@ describe('ircManager optimistic-publish gating', () => {
     expect(short.say).toHaveBeenCalledTimes(1);
     vi.restoreAllMocks();
 
-    // Without the cap the long line still splits the legacy way.
+    // Without the cap the long line splits into PRIVMSG chunks.
     const legacy = fakeConn({ echoActive: () => false });
     vi.spyOn(ircManager, 'getConnection').mockReturnValue(legacy.conn);
     ircManager.send(userId, networkId, '#gate', text);
@@ -1014,9 +998,8 @@ describe('ircManager optimistic-publish gating', () => {
     expect(legacy.publish).toHaveBeenCalledTimes(splitSay(text).length);
   });
 
-  // #809: a network in reconnect backoff keeps its IrcConnection, but every line
-  // written to it is dropped by irc-framework. send/action/notice must refuse
-  // rather than persist a self row and fan it out to every device as sent.
+  // #809: irc-framework drops every line written to a connection in reconnect
+  // backoff, so a send must refuse rather than persist a self row as sent.
   it('refuses send/action/notice while the connection is not writable', () => {
     for (const state of ['reconnecting', 'connecting', 'disconnected']) {
       const { conn, say, action, notice, publish } = fakeConn({ state, echoActive: () => false });
@@ -1032,16 +1015,9 @@ describe('ircManager optimistic-publish gating', () => {
     }
   });
 
-  // ⚠⚠ Who a self row is attributed TO, during a netsplit nick collision
-  // (#972). The server SAVEs us to our UID, and irc-framework refuses to store
-  // a digit-leading nick (client.js:266) — so its `user.nick` keeps our OLD
-  // nick, which is now free, and if a stranger takes that nick and renames,
-  // the framework writes THEIR new nick into our copy. `currentNick` is the
-  // only record that is still us.
-  //
-  // Every case above asserts type/text/self and never `nick`, so the
-  // attribution could have regressed on any of these paths with the suite
-  // still green. Each mode has its own publish site, hence one case per mode.
+  // Netsplit nick collision (#972): irc-framework refuses to store the digit-leading
+  // UID the server SAVEs to, so `user.nick` keeps the old nick and follows a stranger
+  // who takes it and renames. Each mode has its own publish site, hence one case each.
   describe('self rows are attributed to currentNick, not the framework copy', () => {
     const COLLIDED = {
       currentNick: '042AAEL37',

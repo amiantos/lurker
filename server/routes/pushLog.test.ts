@@ -1,9 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The push log's user-facing routes (#1272): a user reads their own log and
-// their own live clients, and the test push goes to every device they have,
-// gates or no gates. The admin side is in adminPush.test.ts.
+// The push log's user-facing routes (#1272). The admin side is in adminPush.test.ts.
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import type { Express } from 'express';
@@ -18,8 +16,6 @@ import type { User } from '../db/users.js';
 
 const ctx = setupTestDb('routes-push-log');
 
-// Web Push is stubbed so the test push exercises deliver() end to end without a
-// network; what the stub answers is what the log should record.
 const sendNotification = vi.fn<(...args: unknown[]) => unknown>();
 vi.mock('web-push', () => ({
   generateVAPIDKeys: () => ({ publicKey: 'fake-pub', privateKey: 'fake-priv' }),
@@ -83,7 +79,6 @@ describe('GET /api/push/log', () => {
       'visible_client',
       'quiet_hours',
     ]);
-    // No username on the user's own view, and never a text column.
     expect(res.body.log[0]).not.toHaveProperty('username');
     expect(res.body.log[0]).not.toHaveProperty('text');
   });
@@ -153,7 +148,6 @@ describe('POST /api/push/test', () => {
     expect(again.status).toBe(429);
     expect(Number(again.headers['retry-after'])).toBeGreaterThan(0);
     expect(again.body.retryAfter).toBeGreaterThan(0);
-    // Another account is not held by alice's cooldown.
     expect((await bobAgent.post('/api/push/test')).status).toBe(200);
   });
 
@@ -181,8 +175,7 @@ describe('POST /api/push/test', () => {
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ sent: 2, dropped: 0, devices: 2, disabled: 0 });
     expect(sendNotification).toHaveBeenCalledTimes(2);
-    // What the device will show, with routing keys every parser accepts (the
-    // iOS relay extension refuses an empty target) and nothing to open.
+    // `target` is set because the iOS relay extension refuses an empty one.
     const body = JSON.parse(sendNotification.mock.calls[0][1] as string);
     expect(body).toMatchObject({
       kind: 'test',
@@ -192,7 +185,6 @@ describe('POST /api/push/test', () => {
       target: 'test',
     });
     expect(body.bufferId).toBeUndefined();
-    // Each device's row, with the service's answer; bob has none.
     expect(pushLog.listPushLogForUser(alice.id, 10)).toMatchObject([
       { kind: 'test', outcome: 'sent', status: 201, device: 'push.example' },
       { kind: 'test', outcome: 'sent', status: 201, device: 'push.example' },
@@ -203,7 +195,6 @@ describe('POST /api/push/test', () => {
 
   it('is an answer about the pipe, not the policy: no gate holds it', async () => {
     const { setUserSetting } = await import('../db/settings.js');
-    // Quiet hours all day and every kind off; the test still goes out.
     setUserSetting(alice.id, 'notifications.push.quiet_hours.enabled', true);
     setUserSetting(alice.id, 'notifications.push.quiet_hours.start', '00:00');
     setUserSetting(alice.id, 'notifications.push.quiet_hours.end', '23:59');

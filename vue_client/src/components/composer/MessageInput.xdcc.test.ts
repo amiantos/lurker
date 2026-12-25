@@ -3,8 +3,7 @@
 
 // @vitest-environment happy-dom
 
-// `/xdcc` and `/dcc retry` through the real composer (#1085): what each one
-// asks the DCC store for, and the receipt it leaves in the buffer.
+// `/xdcc` and `/dcc retry` through the real composer (#1085).
 
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';

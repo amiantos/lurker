@@ -5,7 +5,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import { subscribeErrorMessage } from './usePush.js';
 
 // What Chrome rejects pushManager.subscribe() with when Google's push service
-// is unreachable. A DOMException is an Error with its own `name`.
+// is unreachable.
 function abortError(message: string): Error {
   return new DOMException(message, 'AbortError');
 }
@@ -39,9 +39,8 @@ describe('subscribeErrorMessage', () => {
   });
 });
 
-// Whether a push reaches this browser, which is what lets a hidden tab stay
-// silent. Each case loads a fresh module against a stubbed browser: `endpoint`
-// is the browser's own subscription (null for none), `present` / `enabled` the
+// Each case loads a fresh module against a stubbed browser: `endpoint` is the
+// browser's own subscription (null for none), `present` / `enabled` the
 // server's answer about it (an Error for a failed request).
 describe('pushReachesThisBrowser', () => {
   afterEach(() => vi.unstubAllGlobals());

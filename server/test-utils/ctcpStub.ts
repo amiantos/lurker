@@ -4,11 +4,9 @@
 import type { IrcConnection } from '../services/irc/ircConnection.js';
 
 /**
- * Observe the CTCP requests a connection sends. They go through the outbound
- * queue and out of client.raw as `PRIVMSG <target> :\x01<TYPE> <payload>\x01`
- * (#1149); this reads each back out as (target, type, payload) for assertions
- * written against client.ctcpRequest. Every other line goes on to whatever
- * client.raw was.
+ * CTCP requests leave through the outbound queue and client.raw as
+ * `PRIVMSG <target> :\x01<TYPE> <payload>\x01` (#1149); each goes to
+ * `ctcpRequest`, every other line to the original client.raw.
  */
 export function stubCtcpRequest(
   conn: IrcConnection,
@@ -19,8 +17,8 @@ export function stubCtcpRequest(
     rawString(...args: string[]): string;
   };
   const raw = client.raw.bind(client);
-  // The framework's own ctcpRequest/ctcpResponse call raw with the command's
-  // parts; a queued line arrives whole. Both read the same way.
+  // The framework's ctcpRequest/ctcpResponse call raw with the command's parts;
+  // a queued line arrives whole.
   client.raw = (...args: string[]) => {
     const line = args.length === 1 ? args[0] : client.rawString(...args);
     // eslint-disable-next-line no-control-regex

@@ -18,29 +18,19 @@ const PAGES_ONLY = { inlineMedia: false, linkPreviews: true };
 
 describe('previewableUrls — the toggles', () => {
   it('asks for nothing at all when both settings are off', () => {
-    // The load-bearing property of default-off: no work, not even a request
-    // that gets discarded.
     expect(previewableUrls('https://e.test/a.png and https://e.test/page', NEITHER)).toEqual([]);
   });
 
   it('gates the two classes asymmetrically, because only one of them is knowable', () => {
-    // `mediaKindForUrl` recognises MEDIA extensions and returns null for everything else — a
-    // page, a bare host, an extensionless image alike. So "this is media" is a verdict the
-    // client can act on, and "this is not media" never is. Link-previews-off therefore drops a
-    // .png outright, while inline-media-off cannot drop an unknown without breaking the
-    // extensionless image case below.
+    // `mediaKindForUrl` returns null for anything without a media extension, so "not media" is
+    // never a verdict: inline-media-off drops a .png, but link-previews-off cannot drop an unknown.
     expect(previewableUrls('https://e.test/a.png', PAGES_ONLY)).toEqual([]);
     expect(previewableUrls('https://e.test/a.png', MEDIA_ONLY)).toEqual(['https://e.test/a.png']);
   });
 
   it('inline media still asks about an EXTENSIONLESS link, because it cannot tell', () => {
-    // ⚠ The deliberate trade, and it costs a fetch: with only inline media on, an extensionless
-    // URL is asked about even though most turn out to be pages. The alternative is worse —
-    // imgur, twimg and every CDN serve images from extensionless paths, so treating "no
-    // extension" as "definitely a page" made inline media permanently unable to render the
-    // majority of real image links. Bounded by the CARD cap (3), not the media cap, so a
-    // link-heavy message can't become twenty speculative fetches. A page that comes back is
-    // still not RENDERED — MessageAttachments re-checks the server's answer.
+    // CDNs (imgur, twimg) serve images from extensionless paths, so these are asked about.
+    // Bounded by the card cap, not the media cap.
     expect(previewableUrls('https://i.imgur.com/aBcDeF', MEDIA_ONLY)).toEqual([
       'https://i.imgur.com/aBcDeF',
     ]);
@@ -76,8 +66,7 @@ describe('previewableUrls — what counts as a URL', () => {
   });
 
   it('never resolves an email address', () => {
-    // The shared URL pattern matches these; resolving one would be both useless
-    // and a small privacy insult.
+    // The shared URL pattern matches these.
     expect(previewableUrls('mail me at bob@example.com', BOTH)).toEqual([]);
     expect(previewableUrls('mailto:bob@example.com', BOTH)).toEqual([]);
   });
@@ -94,38 +83,26 @@ describe('previewableUrls — what counts as a URL', () => {
   });
 
   it('ends a URL where the LINKIFIER ends it, brackets and all', () => {
-    // ⚠ Two parsers disagreeing about where a URL stops is the bug. The anchor the user clicks
-    // is built by nickColor's balance-aware trimmer, so stripping ')' unconditionally here
-    // resolved a DIFFERENT address than the one in the message: the real page 200s, the
-    // clipped one 404s, and that 404 is cached for an hour under a string that appears nowhere
-    // in the text. Same helper for both, so they cannot drift.
+    // The anchor is built by nickColor's balance-aware trimmer; stripping ')' unconditionally
+    // would resolve a different address than the one linked.
     const wiki = 'https://en.wikipedia.org/wiki/Rust_(programming_language)';
     expect(previewableUrls(`see ${wiki}`, BOTH)).toEqual([wiki]);
-    // ...while a URL merely wrapped in brackets still loses them.
     expect(previewableUrls('(https://e.test/y)', BOTH)).toEqual(['https://e.test/y']);
   });
 
   it('never resolves a link hidden behind a spoiler', () => {
-    // ⚠⚠ The renderer skips URL splitting inside a spoiler run precisely so a link cannot leak
-    // the hidden content. Resolving one anyway renders the target full-size as a SIBLING of the
-    // click-to-reveal box — the spoiler is defeated by the preview, and for an image the payload
-    // is on screen before anyone chooses to reveal it. Only inline media need be on.
+    // The renderer skips URL splitting inside a spoiler run; resolving the link would render the
+    // target beside the click-to-reveal box.
     const hidden = '\x0301,01https://secret.example/leak.png\x03';
     expect(previewableUrls(hidden, BOTH)).toEqual([]);
     expect(previewableUrls(hidden, MEDIA_ONLY)).toEqual([]);
-    // A visible link in the same message is unaffected.
     expect(previewableUrls(`ok https://e.test/fine.png ${hidden}`, BOTH)).toEqual([
       'https://e.test/fine.png',
     ]);
   });
 
-  // The other side of the same test: a run whose matched pair is a slot the palette can't paint
-  // is NOT hidden, so its links are ordinary links.
-  //
-  // ⚠ This is load-bearing rather than academic. `applySpoilerMarkup` closes a spoiler with
-  // `\x0399,99` when a digit follows it, so the tail of those messages is a 99,99 run — and
-  // skipping it here would silently drop the preview for any URL after such a spoiler. A missing
-  // preview traced back to a colour code is not a debugging session anyone should have.
+  // A matched pair the palette cannot paint is not hidden. `applySpoilerMarkup` closes a spoiler
+  // with `\x0399,99` when a digit follows it, so the tail of such a message is a 99,99 run.
   it('still resolves a link in an unrenderable matched pair, which is not a spoiler', () => {
     expect(previewableUrls('\x0399,99https://e.test/fine.png', BOTH)).toEqual([
       'https://e.test/fine.png',
@@ -143,8 +120,7 @@ describe('previewableUrls — what counts as a URL', () => {
   });
 
   it('strips formatting codes out of the URL rather than resolving them', () => {
-    // A colour reset immediately after a link put \x03 INSIDE the matched token, so the
-    // resolver was handed an address with a control character on the end.
+    // A colour reset right after a link puts \x03 inside the matched token.
     expect(previewableUrls('\x0304https://e.test/red.png\x03 done', BOTH)).toEqual([
       'https://e.test/red.png',
     ]);
@@ -177,9 +153,6 @@ describe('previewableUrls — limits', () => {
   });
 
   it('lets many images through, because a strip costs the same at 2 or at 12', () => {
-    // Media renders as one horizontally-scrolling strip of fixed height and the lightbox
-    // opens as a gallery over the whole thing, so the tenth image costs no more screen than
-    // the second and none of them is unreachable.
     const text = Array.from({ length: 12 }, (_, i) => `https://e.test/${i}.png`).join(' ');
     expect(previewableUrls(text, BOTH).length).toBe(12);
   });
@@ -190,8 +163,6 @@ describe('previewableUrls — limits', () => {
   });
 
   it('counts the two caps independently', () => {
-    // Five cards' worth of pages plus five images: the pages are trimmed to three, the
-    // images all survive. One class filling up must not consume the other's budget.
     const pages = Array.from({ length: 5 }, (_, i) => `https://e.test/page${i}`);
     const images = Array.from({ length: 5 }, (_, i) => `https://e.test/img${i}.png`);
     const got = previewableUrls([...pages, ...images].join(' '), BOTH);
@@ -200,9 +171,6 @@ describe('previewableUrls — limits', () => {
   });
 
   it('counts the cap after deduping, not before', () => {
-    // Four mentions of one link plus two others should yield three previews,
-    // not one — otherwise a message quoting the same URL twice would silently
-    // lose its other links.
     const text = 'https://e.test/a https://e.test/a https://e.test/b https://e.test/c';
     expect(previewableUrls(text, BOTH)).toEqual([
       'https://e.test/a',
@@ -214,9 +182,7 @@ describe('previewableUrls — limits', () => {
 
 describe('previewableUrls — <angle brackets> suppress a preview', () => {
   it('refuses to resolve a URL the author wrapped in brackets', () => {
-    // RFC 3986 Appendix C's delimiter convention, borrowed from Discord as "link, but no unfurl".
-    // It is the only per-link control there is — the two settings are all-or-nothing — so a
-    // person sharing a URL they don't want unfolded has exactly this and nothing else.
+    // RFC 3986 Appendix C's delimiter convention; Discord uses it as "link, but no unfurl".
     expect(previewableUrls('<https://e.test/a.png>', BOTH)).toEqual([]);
     expect(previewableUrls('see <https://e.test/article> for more', BOTH)).toEqual([]);
   });
@@ -228,24 +194,19 @@ describe('previewableUrls — <angle brackets> suppress a preview', () => {
   });
 
   it('needs BOTH brackets, so a stray one is not a suppression', () => {
-    // A `<` in prose is ordinary. Treating a half-open bracket as the convention would silently
-    // eat previews in messages that never asked for it.
     expect(previewableUrls('<https://e.test/a.png', BOTH)).toEqual(['https://e.test/a.png']);
     expect(previewableUrls('https://e.test/a.png>', BOTH)).toEqual(['https://e.test/a.png']);
   });
 
   it('recognises the brackets even when the URL ends in punctuation', () => {
-    // ⚠⚠ The end test measures from the UNTRIMMED match. `trimTrailingPunctuation` eats the `.`
-    // here, so a check against the trimmed length lands on `.` instead of `>` and the brackets
-    // stop working on exactly the URLs whose ends are ambiguous — which is the case the
-    // convention exists for.
+    // The end test measures from the untrimmed match: `trimTrailingPunctuation` eats the `.`, so
+    // a check at the trimmed length would find `.` instead of `>`.
     expect(previewableUrls('<https://e.test/wiki/Foo.>', BOTH)).toEqual([]);
   });
 
   it('suppresses only the occurrence that is wrapped', () => {
-    // The brackets speak for the occurrence, not for the address: a URL posted bare earlier in
-    // the same message still resolves. (Gated BEFORE the dedupe, or the bracketed one would be
-    // recorded as `seen` and cancel its own bare twin.)
+    // Gated before the dedupe, or the bracketed occurrence would be recorded as `seen` and cancel
+    // its bare twin.
     expect(previewableUrls('https://e.test/a.png and <https://e.test/a.png>', BOTH)).toEqual([
       'https://e.test/a.png',
     ]);
@@ -268,87 +229,64 @@ describe('hideableUrls — when the address stops being worth showing', () => {
   });
 
   it('KEEPS a URL with prose on both sides', () => {
-    // The rule's whole point. Mid-sentence the address is part of something somebody wrote —
-    // "I read $URL and then..." — and deleting it leaves a sentence with a hole in it.
     expect([...hideableUrls(`I read ${A} this morning`, all(A))]).toEqual([]);
   });
 
   it('hides every URL in a message that is nothing but URLs', () => {
-    // ⚠⚠ Case (a), and the reason this is a peel rather than a per-URL edge test. `B` touches
-    // neither end of the message; it becomes an edge only once `A` has been taken.
+    // `B` touches neither end; it becomes an edge only once `A` is peeled.
     const got = hideableUrls(`${A} ${B} ${C}`, all(A, B, C));
     expect([...got].sort()).toEqual([A, B, C].sort());
   });
 
   it('stops peeling at a URL that is NOT a candidate', () => {
-    // A page link renders a card and KEEPS its address, so it is not something the peel may step
-    // over: anything behind it is still in the middle of the line. Without the candidate test the
-    // peel would consume the page as though it were hidden — and, worse, report it as hidden,
-    // taking the address off a card that is going to render one.
-    //
-    // ⚠ Both messages need a blocker at the FAR end, or the other peel reaches the image anyway
-    // and the assertion passes for the wrong reason. That is what the first draft of this test
-    // got wrong: `${PAGE} ${B}` really does end with the image, so hiding it is correct there.
+    // A page link keeps its address, so the peel may not step over it. Both messages need a
+    // blocker at the far end, or the other peel reaches the image and the assertion passes
+    // vacuously.
     const PAGE = 'https://news.example/article';
     expect([...hideableUrls(`${PAGE} ${B} tail`, all(B))]).toEqual([]);
     expect([...hideableUrls(`lead ${B} ${PAGE}`, all(B))]).toEqual([]);
   });
 
   it('hides a trailing image even when a card precedes it', () => {
-    // The flip side of the above, and the reason the peel is per-end: the message still ENDS with
-    // the picture, so its address is still a duplicate of what the reader is looking at.
     const PAGE = 'https://news.example/article';
     expect([...hideableUrls(`${PAGE} ${B}`, all(B))]).toEqual([B]);
   });
 
   it('peels from both ends independently', () => {
-    // Leading and trailing images hide; the one buried in the prose does not.
     const text = `${A} some words ${B} more words ${C}`;
     const got = hideableUrls(text, all(A, B, C));
     expect([...got].sort()).toEqual([A, C].sort());
   });
 
   it('does not count a spoiler run as whitespace', () => {
-    // ⚠ Spoiler runs contribute no URLs (a hidden link must never be resolved) but their TEXT
-    // still occupies the line. Ignoring it entirely would make a URL that follows a spoiler look
-    // like the start of the message and take its address away from under the reveal box.
+    // Spoiler runs contribute no URLs, but their text still occupies the line.
     const text = `${applySpoilerMarkup('psst')} ${A}`;
     expect([...hideableUrls(text, all(A))]).toEqual([A]);
     const buried = `${applySpoilerMarkup('psst')} ${A} tail`;
     expect([...hideableUrls(buried, all(A))]).toEqual([]);
   });
 
-  // ⚠⚠ #774. The span's end was measured to the end of the TRIMMED address, so the `.` the
-  // trimmer had just discarded sat between the span and the end of the message and failed the
-  // "nothing but whitespace after it" test. The same URL at the FRONT hid regardless, because
-  // the leading check is vacuously true at offset zero — so identical punctuation produced
-  // opposite verdicts decided by nothing but which end the URL sat at. Ported from
-  // PreviewHidingTests.trimmedPunctuationDoesNotBlockThePeel in lurker-ios.
+  // The span must end after the punctuation the address trim discarded, or that `.` fails the
+  // "only whitespace after it" test (#774).
   it('is not blocked by punctuation the address trim discarded', () => {
     expect([...hideableUrls(`look at this ${A}.`, all(A))]).toEqual([A]);
     expect([...hideableUrls(`look at this ${A}!`, all(A))]).toEqual([A]);
     expect([...hideableUrls(`look at this ${A}?`, all(A))]).toEqual([A]);
     expect([...hideableUrls(`look at this ${A}...`, all(A))]).toEqual([A]);
     expect([...hideableUrls(`look at this ${A}…`, all(A))]).toEqual([A]);
-    // ...and prose still wins over punctuation, which is the rule the fix must not soften.
+    // Prose still wins over punctuation.
     expect([...hideableUrls(`I read ${A}. this morning`, all(A))]).toEqual([]);
   });
 
-  // ⚠⚠ A closing delimiter has a PARTNER sitting before the address, so it is not the URL's to
-  // take. The first cut of #774 absorbed everything trimTrailingPunctuation discarded, which
-  // made these hideable — and rendered `look at this (…)` as a line holding a lone `(` above the
-  // picture, the same orphan the fix exists to remove, moved to the other end. Not hiding them
-  // is the conservative answer: the address stays on screen next to its preview, which is
-  // merely redundant rather than broken.
+  // A closing delimiter's partner sits before the address; absorbing it would leave a lone `(`
+  // above the picture (#774).
   it('will not absorb a delimiter whose partner is in the prose', () => {
     expect([...hideableUrls(`look at this (${A})`, all(A))]).toEqual([]);
     expect([...hideableUrls(`look at this [${A}]`, all(A))]).toEqual([]);
     expect([...hideableUrls(`he said "check ${A}"`, all(A))]).toEqual([]);
   });
 
-  // ⚠ Measured on the VISIBLE text, not on the regex match, which stops at a run boundary. Bold
-  // or colour wrapped around just the address is a common bot output shape, and it used to
-  // decide the verdict: the identical plain-text message hid.
+  // Measured on the visible text, not the regex match, which stops at a run boundary.
   it('sees punctuation across a formatting boundary', () => {
     expect([...hideableUrls(`look at this \u0002${A}\u0002.`, all(A))]).toEqual([A]);
     expect([...hideableUrls(`look at this \u001f${A}\u000f.`, all(A))]).toEqual([A]);
@@ -383,10 +321,8 @@ describe('segmentsWithoutUrls — closing the gap', () => {
     expect(segmentsWithoutUrls([{ text: A, url: A }], new Set([A]))).toEqual([]);
   });
 
-  // ⚠⚠ The other half of #774, and the half that decides whether the span fix is a fix or just
-  // a relocation of the damage. The hiding rule counts trailing punctuation as part of the
-  // address, so the deletion has to as well — the linkifier trims it off into a text segment of
-  // its own, and the end-trim below strips whitespace only.
+  // The linkifier trims trailing punctuation into a text segment of its own, and the end-trim
+  // strips whitespace only (#774).
   it('takes the punctuation the address trim split off with it', () => {
     const segs = [{ text: 'look at this ' }, { text: A, url: A }, { text: '.' }];
     expect(segmentsWithoutUrls(segs, new Set([A]))).toEqual([{ text: 'look at this' }]);
@@ -398,32 +334,25 @@ describe('segmentsWithoutUrls — closing the gap', () => {
   });
 
   it('leaves nothing for a message that was only a link and a full stop', () => {
-    // The worst version of it: the body was a single `.`, which is not empty — so the
-    // attachments-only collapse never fired and a line holding one full stop was painted
-    // above the picture.
+    // A body of a single `.` is not empty, so the attachments-only collapse would not fire.
     const segs = [{ text: A, url: A }, { text: '.' }];
     expect(segmentsWithoutUrls(segs, new Set([A]))).toEqual([]);
   });
 
   it('leaves a closing delimiter alone, because its partner is not the URL to take', () => {
-    // ⚠⚠ The deletion must remove exactly what the SPAN counted, no more. It counted no `)`
-    // (hideableUrls won't hide a wrapped URL at all now), so neither does this — and the
-    // assertion is here rather than only on the verdict because the first cut of the fix did
-    // strip it, leaving `(` alone on a line above the picture. If a caller ever hides one
-    // anyway, the bracket survives rather than being half-deleted.
+    // The deletion removes exactly what the span counted; stripping `)` would leave `(` alone on
+    // a line.
     const wrapped = [{ text: '(' }, { text: A, url: A }, { text: ')' }];
     expect(segmentsWithoutUrls(wrapped, new Set([A]))).toEqual([{ text: '(' }, { text: ')' }]);
   });
 
   it('follows a punctuation run across a formatting boundary', () => {
-    // The span crosses runs, so the deletion has to as well or it leaves the tail behind.
     const segs = [{ text: A, url: A }, { text: '.', bold: true }, { text: '.' }];
     expect(segmentsWithoutUrls(segs, new Set([A]))).toEqual([]);
   });
 
   it('stops absorbing once a segment survives', () => {
-    // ⚠ A positive control for the rule above: carrying on past a segment that kept text would
-    // eat punctuation belonging to whatever came after.
+    // Carrying on past a segment that kept text would eat punctuation belonging to what follows.
     const segs = [{ text: A, url: A }, { text: '. done' }, { text: '. and more' }];
     expect(segmentsWithoutUrls(segs, new Set([A]))).toEqual([
       { text: 'done' },
@@ -432,8 +361,7 @@ describe('segmentsWithoutUrls — closing the gap', () => {
   });
 
   it('does not eat text that merely follows a hidden URL', () => {
-    // The stripping is bounded by what the trimmer would have taken — the run stops at the
-    // first character it would have kept.
+    // The run stops at the first character the trimmer would have kept.
     const segs = [{ text: A, url: A }, { text: ', which I liked' }];
     expect(segmentsWithoutUrls(segs, new Set([A]))).toEqual([{ text: 'which I liked' }]);
     const spaced = [{ text: A, url: A }, { text: ' see also' }];
@@ -441,8 +369,7 @@ describe('segmentsWithoutUrls — closing the gap', () => {
   });
 
   it('leaves punctuation that is painted ink alone', () => {
-    // Same rule as the whitespace trim: a mIRC background run is a drawing, so a `.` sitting on
-    // one is not stray punctuation to be tidied away.
+    // A mIRC background or reverse run paints its cell, so a `.` on one is not stray punctuation.
     const segs = [
       { text: A, url: A },
       { text: '.', bg: 4 },
@@ -461,8 +388,6 @@ describe('segmentsWithoutUrls — closing the gap', () => {
   });
 
   it('keeps a coloured BACKGROUND run, whose spaces are ink', () => {
-    // ⚠ A mIRC background paints its whitespace, so collapsing it deletes part of a drawing —
-    // the one case where a whitespace-only segment is something a reader can see.
     const segs = [
       { text: '   ', bg: 4 },
       { text: A, url: A },
@@ -471,15 +396,9 @@ describe('segmentsWithoutUrls — closing the gap', () => {
   });
 
   it('does not mutate the segments it was given', () => {
-    // They are a Vue PROP, and `filter`/`slice` both preserve object identity — so an in-place
-    // trim writes back into the caller's array. Harmless only for as long as MessageList rebuilds
-    // that array every render; memoise the split and the body stays mangled after the preview
-    // goes away.
-    //
-    // ⚠⚠ BOTH ends, with fixtures chosen so each trim actually FIRES. The first version asserted
-    // one case (`[{text:'hi '}, {url}]`) that no mutation could redden: 'hi ' has no leading
-    // whitespace, so the front trim is a no-op on the string, and by the time the back trim runs
-    // `out[0]` has already been replaced by a copy. A probe said so in seconds; reasoning did not.
+    // The segments are a Vue prop, and `filter`/`slice` preserve object identity, so an in-place
+    // trim writes into the caller's array. Each fixture makes its trim fire: the front needs
+    // leading whitespace, and the back must land on a segment the front trim did not already copy.
     const front = [{ text: A, url: A }, { text: '  and here' }];
     segmentsWithoutUrls(front, new Set([A]));
     expect(front[1].text).toBe('  and here');
@@ -493,10 +412,8 @@ describe('segmentsWithoutUrls — closing the gap', () => {
 describe('segmentsWithoutUrls — whitespace that is actually ink', () => {
   const A = 'https://e.test/a.png';
 
-  // ⚠ /code-review high: the guard excluded `bg` and stopped there, while its own comment claimed
-  // to cover "whitespace a reader can see". An underline or a strike paints a rule across spaces
-  // just as a background paints a block. Reverse (#558) paints one even with no background set:
-  // the unset side is the theme's foreground.
+  // Underline and strike paint a rule across spaces; reverse (#558) paints one even with no
+  // background set.
   it('keeps an UNDERLINED, STRUCK or REVERSED run of spaces', () => {
     for (const attr of [{ underline: true }, { strike: true }, { reverse: true }]) {
       const segs = [
@@ -508,8 +425,7 @@ describe('segmentsWithoutUrls — whitespace that is actually ink', () => {
   });
 
   it('still trims ordinary whitespace that merely carries a colour', () => {
-    // ⚠ The complement, so the guard cannot be "widened" into never trimming anything. A
-    // FOREGROUND colour paints nothing on a space — only bg/underline/strike/reverse do.
+    // A foreground colour paints nothing on a space; only bg/underline/strike/reverse do.
     const segs = [
       { text: 'hi ', fg: 4 },
       { text: A, url: A },

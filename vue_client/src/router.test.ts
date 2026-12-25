@@ -16,17 +16,13 @@ import {
 } from 'vue-router';
 import router from './router.js';
 
-// Shape assertions run against the REAL route table, not a copy. An earlier
-// version of this file rebuilt the table by hand, which is how it managed to
-// pass while the real one was malformed: `/buffer/:id` was declared as an ALIAS
-// of `/`, and an alias must carry the same params as the record it aliases.
-// vue-router warned (R0102) and navigation misbehaved — pushes landed back on
-// `/` — but resolve() still worked, so a hand-copied table looked fine.
+// Shape assertions run against the real route table: a hand-copied one passes while the
+// real one is malformed (an alias with different params still resolves, but
+// pushes land back on `/`).
 
 describe('public routes', () => {
   it('serves account recovery without an auth requirement', () => {
-    // A recovery link is redeemed by someone who by definition cannot sign in,
-    // so a requiresAuth here would bounce every visitor to /login.
+    // A recovery visitor cannot sign in; requiresAuth would bounce them to /login.
     const recover = router.getRoutes().find((r) => r.name === 'recover');
     expect(recover?.path).toBe('/recover/:token');
     expect(recover?.meta?.requiresAuth).toBeUndefined();
@@ -49,7 +45,6 @@ describe('oauth approval route (#891)', () => {
   afterEach(() => vi.restoreAllMocks());
 
   it('requires a signed-in member', () => {
-    // The global guard turns this into /login?next=<fullPath> and back.
     expect(oauthRoute()?.path).toBe('/oauth/authorize');
     expect(oauthRoute()?.meta?.requiresAuth).toBe(true);
     expect(router.resolve('/oauth/authorize?client_id=abc').name).toBe('oauth-authorize');
@@ -77,8 +72,8 @@ describe('chat routes', () => {
     expect(byName.get('chat')).toBe('/');
     expect(byName.get('buffer')).toBe('/buffer/:id');
     expect(byName.get('buffer-members')).toBe('/buffer/:id/members');
-    // Named, not id-addressed: the app-scoped console has to be reachable
-    // before the server has handed out any row ids.
+    // Named, not id-addressed: the console must be reachable before the server
+    // has handed out any row ids.
     expect(byName.get('system')).toBe('/system');
   });
 
@@ -108,9 +103,8 @@ describe('chat routes', () => {
   });
 
   it('routes every chat screen to the same component', () => {
-    // What lets RouterView patch in place instead of remounting the shell (see
-    // below) — they must be the same component object, which is why router.ts
-    // declares one shared lazy loader rather than three inline imports.
+    // RouterView patches in place only when the records share one component
+    // object, so three inline lazy imports would remount the shell.
     const comp = (name: string) =>
       router.getRoutes().find((r) => r.name === name)?.components?.default;
     expect(comp('buffer')).toBe(comp('chat'));
@@ -120,11 +114,10 @@ describe('chat routes', () => {
 
 describe('chat shell lifetime', () => {
   it('does NOT remount moving between /, a buffer, and members', async () => {
-    // A remount re-runs useChatBootstrap's onMounted — a fresh networks.fetchAll
-    // on every mobile trip back to the buffer list. Uses a local router because
-    // the real one's auth guard would try to fetch on navigation; the property
-    // under test is the shared component, which the suite above pins to the real
-    // table.
+    // A remount re-runs useChatBootstrap's onMounted, refetching networks on
+    // every trip back to the buffer list. Local router: the real one's auth
+    // guard fetches on navigation. The suite above pins the shared component
+    // to the real table.
     let mounts = 0;
     const Counted = defineComponent({
       setup() {

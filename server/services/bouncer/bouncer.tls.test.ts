@@ -1,9 +1,6 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// TLS behaviour of the bouncer: the self-signed default speaks TLS end-to-end,
-// and reloadBouncerTls() hot-swaps a renewed cert without a restart.
-
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import tls from 'tls';
 import fs from 'fs';
@@ -34,8 +31,7 @@ describe('self-signed TLS default', () => {
   it('accepts a PASS login over a TLS handshake', async () => {
     const acct = harnessMod.seedAccount({ nick: 'tlsuser' });
     const c = await harness.connect();
-    // The handshake already completed (harness awaited secureConnect) against a
-    // self-signed cert — the presence of a peer cert proves TLS is live.
+    // harness.connect awaits secureConnect; a peer cert proves TLS is live.
     const cert = (c.socket as tls.TLSSocket).getPeerCertificate();
     expect(cert.fingerprint256).toBeTruthy();
     c.send(`PASS ${acct.user.username}:${acct.password}`);
@@ -45,8 +41,6 @@ describe('self-signed TLS default', () => {
     expect(harnessMod.attachedFor(acct)).toBe(1);
   });
 
-  // Settings → Bouncer tells a member what their client will be shown, so the
-  // listener publishes it as it comes up — before any renewal republishes it.
   it('publishes the certificate it serves, as it starts', async () => {
     const c = await harness.connect();
     const served = (c.socket as tls.TLSSocket).getPeerCertificate().fingerprint256;
@@ -67,8 +61,7 @@ describe('reloadBouncerTls', () => {
   it('hot-swaps a renewed cert so new connections get it', async () => {
     const before = (await handshakeFingerprint(harness.port)).toString();
 
-    // Mint a fresh self-signed cert and drop it over the live files (an LE
-    // renewal / wildcard rotation looks the same on disk).
+    // An LE renewal or wildcard rotation looks the same on disk.
     const fresh = await certMod.loadOrCreateSelfSignedCert({
       dataDir: path.join(ctx.tmpDir, 'renewed'),
     });
@@ -79,9 +72,8 @@ describe('reloadBouncerTls', () => {
     expect(bouncerMod.reloadBouncerTls()).toBe('reloaded');
 
     const after = (await handshakeFingerprint(harness.port)).toString();
-    expect(after).not.toBe(before); // the new connection presents the renewed cert
-    // And what Settings → Bouncer shows a member to check against moved with it:
-    // a stale fingerprint has them pinning a certificate that's gone.
+    expect(after).not.toBe(before);
+    // A stale fingerprint in Settings → Bouncer has members pinning a certificate that is gone.
     const shown = (await import('../../utils/bouncerConfig.js')).bouncerTlsInfo();
     expect(shown?.selfSigned).toBe(true);
     expect(shown?.fingerprint.replaceAll(':', '').toUpperCase()).toBe(
@@ -92,22 +84,18 @@ describe('reloadBouncerTls', () => {
   it('does NOT install a cert whose key has not landed yet (partial renewal)', async () => {
     const before = await handshakeFingerprint(harness.port);
     const dataDir = path.dirname(ctx.dbPath);
-    // Mint a fresh pair but copy ONLY the cert over — the on-disk key still
-    // belongs to the current cert, so the pair is momentarily mismatched.
     const fresh = await certMod.loadOrCreateSelfSignedCert({
       dataDir: path.join(ctx.tmpDir, 'partial'),
     });
     fs.copyFileSync(fresh.certPath, path.join(dataDir, 'bouncer-cert.pem'));
     expect(bouncerMod.reloadBouncerTls()).toBe('error');
-    expect(await handshakeFingerprint(harness.port)).toBe(before); // kept the working cert
+    expect(await handshakeFingerprint(harness.port)).toBe(before);
 
-    // Once the matching key lands, the next poll swaps cleanly.
     fs.copyFileSync(fresh.keyPath, path.join(dataDir, 'bouncer-key.pem'));
     expect(bouncerMod.reloadBouncerTls()).toBe('reloaded');
   });
 });
 
-// Open a bare TLS connection and return the server cert's SHA-256 fingerprint.
 function handshakeFingerprint(port: number): Promise<string> {
   return new Promise((resolve, reject) => {
     const socket = tls.connect({ port, host: '127.0.0.1', rejectUnauthorized: false }, () => {

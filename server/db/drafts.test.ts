@@ -6,9 +6,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
-// Point the DB layer at a throwaway file before importing anything that
-// touches it. db/index.js reads DATABASE_PATH at module-load time, so this
-// must happen before the dynamic imports below.
+// db/index.js reads DATABASE_PATH at module load, so set it before the dynamic imports below.
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lurker-test-'));
 process.env.DATABASE_PATH = path.join(tmpDir, 'test.db');
 
@@ -39,7 +37,7 @@ function mkNetwork(userId: number, name: string) {
     tls: true,
     nick: name,
   });
-  // buffer_id-keyed since schema 18 — mint the targets this file writes to.
+  // Drafts are keyed by buffer_id, so the targets need buffers.
   for (const t of ['#a', '#b', '#meta']) ensureBuffer(userId, net!.id, t);
   return net;
 }

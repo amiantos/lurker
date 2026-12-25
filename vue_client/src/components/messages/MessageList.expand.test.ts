@@ -2,9 +2,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// A consolidated summary opened in place (#1430), through the real
-// MessageList: the chevron lists the run's events under the summary, the run
-// stays open as it changes, and a jump onto a folded event opens its run.
+// A consolidated summary opened in place (#1430), through the real MessageList.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
@@ -152,7 +150,6 @@ describe('MessageList — an opened summary', () => {
     await toggle(w).trigger('click');
     expect(run.some((m) => shown(w, m.id))).toBe(false);
 
-    // An older page brings the evicted row back.
     b.messages = run as never;
     await w.vm.$nextTick();
     expect(run.some((m) => shown(w, m.id))).toBe(false);

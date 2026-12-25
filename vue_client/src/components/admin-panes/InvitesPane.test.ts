@@ -3,12 +3,9 @@
 
 // @vitest-environment happy-dom
 
-// #590 gave the consumed rows a working control where a disabled em-dash used to
-// sit, and the two states now share one button whose label, tooltip, confirm text
-// and error message all branch on the row. That is exactly the label-vs-action
-// drift shape: a button that says "revoke" while doing something else, or that
-// reads the wrong row at click time, is invisible to any test of the handler
-// alone. Mount it and click.
+// Pending and consumed rows share one button whose label, tooltip, confirm text
+// and error branch on the row (#590). Label-vs-action drift, or reading the wrong
+// row at click time, only shows when mounted and clicked.
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
@@ -39,10 +36,9 @@ const CONSUMED = invite({
 
 let deleteInvite: ReturnType<typeof vi.fn<(token: string) => Promise<void>>>;
 
-// happy-dom ships no window.confirm, so there is nothing to spy on — install one.
+// happy-dom ships no window.confirm to spy on.
 function stubConfirm(answer: boolean) {
-  // Typed with the message parameter so the recorded calls carry the prompt
-  // text these tests read back.
+  // Typed with the message parameter so mock.calls carry the prompt text.
   const fn = vi.fn<(message?: string) => boolean>((_message?: string) => answer);
   window.confirm = fn as unknown as typeof window.confirm;
   return fn;
@@ -55,15 +51,12 @@ function mountPane(invites: AdminInvite[]): VueWrapper {
   store.fetchInvites = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
   deleteInvite = vi.fn<(token: string) => Promise<void>>().mockResolvedValue(undefined);
   store.deleteInvite = deleteInvite as unknown as typeof store.deleteInvite;
-  // The new-invite modal teleports to body; stubbed, it renders in place so
-  // the tests can find it under the wrapper.
+  // The new-invite modal teleports to body; stubbed, it renders under the wrapper.
   return mount(InvitesPane, { global: { stubs: { Teleport: true } } });
 }
 
-// Let a resolved store call and the re-render that follows it settle.
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
-// The row action is the last button in each row.
 function rowButton(wrapper: VueWrapper, token: string) {
   const row = wrapper.findAll('.invite-row').find((r) => r.text().includes(token));
   if (!row) throw new Error(`no row for ${token}`);
@@ -90,8 +83,6 @@ describe('InvitesPane limits on a new invite', () => {
         throw new Error(`no button ${text}`);
       })();
 
-    // The button opens the modal; nothing is created until it says so, and
-    // with nothing set the call carries no restrictions at all.
     await button('generate invite link').trigger('click');
     expect(wrapper.find('.modal').exists()).toBe(true);
     expect(createInvite).not.toHaveBeenCalled();
@@ -99,10 +90,8 @@ describe('InvitesPane limits on a new invite', () => {
     await wrapper.find('.modal form').trigger('submit');
     await flush();
     expect(createInvite.mock.calls.at(-1)).toEqual([{ expiresInDays: 7 }]);
-    // Created: the modal moves to its second stage, the link with copy and done.
     expect(wrapper.find('.modal .url').text()).toContain('tok-new');
-    // Copied on arrival where the clipboard allows it, so the button may
-    // already be giving its feedback.
+    // Copied on arrival where the clipboard allows it, so the button may already read "copied".
     expect(
       wrapper.findAll('.modal button').some((b) => /^(copy link|copied)$/.test(b.text())),
     ).toBe(true);
@@ -168,8 +157,7 @@ describe('InvitesPane row action (#590)', () => {
   });
 
   it('deletes the row it was clicked on, not whichever is active', async () => {
-    // Both rows present: the handler has to carry the row through, so a global
-    // read (or a stale closure) shows up here as the wrong token.
+    // With both rows present, a global read or a stale closure shows as the wrong token.
     const wrapper = mountPane([PENDING, CONSUMED]);
     stubConfirm(true);
 

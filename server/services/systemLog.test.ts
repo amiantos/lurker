@@ -7,9 +7,8 @@ import os from 'os';
 import path from 'path';
 import type * as SystemLogModule from './systemLog.js';
 
-// systemLog is now DB-backed (system_messages, issue #355), so point the DB
-// layer at a throwaway file before importing anything that touches it — both for
-// isolation and because per-user lines carry a FK to a real users row.
+// DATABASE_PATH must be set before anything imports the DB layer. Per-user
+// lines carry a FK to a real users row (#355).
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lurker-test-'));
 process.env.DATABASE_PATH = path.join(tmpDir, 'test.db');
 
@@ -108,7 +107,7 @@ describe('log', () => {
 
 describe('getRecent', () => {
   it('returns an array (globals only) for a user with no private lines', () => {
-    const recent = systemLog.getRecent(999999); // never logged to / nonexistent
+    const recent = systemLog.getRecent(999999);
     expect(Array.isArray(recent)).toBe(true);
     expect(recent.every((l) => l.userId === null)).toBe(true);
   });
@@ -125,12 +124,10 @@ describe('dropUser', () => {
 
 describe('ring caps', () => {
   it('caps the global ring (exact constant lives in db/systemMessages)', () => {
-    // Push enough lines to overflow the 200-line global cap.
     for (let i = 0; i < 250; i += 1) systemLog.log({ scope: 'flood', text: `g${i}` });
     const recent = systemLog.getRecent(alice);
     const globals = recent.filter((l) => l.userId === null && /^g\d+$/.test(l.text));
     expect(globals.length).toBeLessThanOrEqual(200);
-    // The oldest survivor should be well past g0 (pruned).
     expect(globals[0].text).not.toBe('g0');
   });
 });

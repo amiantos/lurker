@@ -1,15 +1,13 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Socket-driven tests for IRCv3 draft/read-marker. MARKREAD reads and moves the
-// account's read pointer, the one the web and iOS apps share. See
-// bouncerHarness.ts.
+// IRCv3 draft/read-marker: MARKREAD reads and moves the account's read pointer,
+// the one the web and iOS apps share.
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import { setupTestDb } from '../../test-utils/testApp.js';
 
-// The apps' side of a move made over IRC. No WebSocket is open in these tests,
-// so the call itself is what gets checked.
+// No WebSocket is open in these tests, so the broadcast call itself is checked.
 vi.mock('../ws/wsHub.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../ws/wsHub.js')>()),
   broadcastReadState: vi.fn<typeof import('../ws/wsHub.js').broadcastReadState>(),
@@ -58,7 +56,6 @@ function saslPlain(authcid: string, passwd: string): string {
 
 const MARKER_CAPS = 'sasl server-time draft/read-marker';
 
-// Log in over SASL with `caps` and wait for the end of the welcome.
 async function attach(acct: Account, caps = MARKER_CAPS): Promise<Client> {
   const c = await harness.connect();
   c.send('CAP LS 302');
@@ -85,12 +82,10 @@ async function settle(c: Client): Promise<void> {
   await c.waitFor((l) => harnessMod.commandOf(l) === 'PONG' && l.endsWith(`:${token}`));
 }
 
-// 06:00:01, 06:00:02, … on one day.
 function at(second: number): string {
   return `2023-05-23T06:00:${String(second).padStart(2, '0')}.000Z`;
 }
 
-// `n` messages from bob in `target`, a second apart from at(1). Returns their ids.
 function seedMessages(acct: Account, target: string, n: number): number[] {
   const ids: number[] = [];
   for (let i = 1; i <= n; i++) {
@@ -357,7 +352,7 @@ describe('a move made in the apps', () => {
     bufferReads.setReadState(acct.user.id, acct.network.id, '#still', ids[1]);
     const c = await attach(acct);
     expect(ircManager.markRead(acct.user.id, acct.network.id, '#still', ids[0])).toBe(ids[1]);
-    // This one does move, so only the server buffer's carve-out keeps it off the wire.
+    // This one moves, so only the server buffer's carve-out keeps it off the wire.
     const serverMove = ircManager.markRead(acct.user.id, acct.network.id, serverTarget, server[0]);
     expect(serverMove).toBe(server[0]);
     await settle(c);

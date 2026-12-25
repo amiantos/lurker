@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The member list's glyphs and order follow the network's PREFIX (#1032), and
-// the conventional table until the network has sent one.
+// Glyphs and order follow the network's PREFIX (#1032), and the conventional
+// table until the network has sent one.
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
@@ -32,7 +32,7 @@ function mountWith(members: { nick: string; modes: string[] }[], prefix: PrefixM
   } as never;
   const b = useBuffersStore().ensure(1, '#chan', 9);
   b.members = members.map((m) => ({ ...m, away: false }));
-  b.membersKnown = 'full'; // the list is the room; 'none' renders "Loading members…" (lurker#1292)
+  b.membersKnown = 'full'; // 'none' renders "Loading members…" (lurker#1292)
   networks.activeKey = '1::#chan';
   wrapper = mount(MemberList);
   return wrapper.findAll('li').map((li) => ({

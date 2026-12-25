@@ -1,10 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// End-to-end cover for admin-issued account recovery links (#855): an admin
-// issues one, the locked-out member redeems it, and every session that predated
-// the recovery dies. Both routers are mounted so the loop runs as it does in
-// production rather than through hand-built rows.
+// Admin-issued account recovery links (#855). Both routers are mounted so issue and
+// redeem run end to end instead of through hand-built rows.
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import type { Express } from 'express';
@@ -28,7 +26,6 @@ let verifyPassword: typeof import('../services/auth/password.js').verifyPassword
 let recovery: typeof import('../db/accountRecovery.js');
 let admin: ReturnType<typeof import('../db/users.js').createUser>;
 
-// Issue a link for `userId` as the admin and hand back its raw token.
 async function issue(userId: number): Promise<{ token: string; url: string; status: number }> {
   const res = await adminAgent.post(`/api/admin/users/${userId}/recovery`);
   const url: string = res.body?.recovery?.url ?? '';
@@ -55,8 +52,7 @@ describe('POST /api/admin/users/:id/recovery', () => {
     expect(status).toBe(200);
     expect(url).toContain(`/recover/${token}`);
     expect(token).toMatch(/^[A-Za-z0-9_-]{40,}$/);
-    // Stored hashed: the admin listing can say a link is outstanding but can
-    // never re-show it.
+    // Stored hashed: the listing reports an outstanding link but cannot re-show it.
     expect(recovery.getRecoveryTokenForUser(u.id)).toMatchObject({ createdBy: admin.id });
     const list = await adminAgent.get('/api/admin/users');
     const row = list.body.users.find((r: { id: number }) => r.id === u.id);
@@ -139,7 +135,6 @@ describe('GET /api/auth/recovery/:token', () => {
 
   it('answers an unknown token exactly as it answers an expired one', async () => {
     const u = createUser('probe-expired');
-    // Backdate the row rather than waiting out the 24h TTL.
     const { token } = await issue(u.id);
     const { default: db } = await import('../db/index.js');
     db.prepare('UPDATE account_recovery_tokens SET expires_at = ? WHERE user_id = ?').run(
@@ -181,8 +176,7 @@ describe('POST /api/auth/recovery/:token/password', () => {
   });
 
   it('works for an account that had no password at all', async () => {
-    // The passkey-only member who lost their phone: nothing to "reset", so a
-    // password-only reset flow would have stranded them.
+    // A passkey-only member who lost their device has no password to reset.
     const u = createUser('redeem-no-password');
     const { token } = await issue(u.id);
     const res = await testRequest(app)
@@ -200,8 +194,7 @@ describe('POST /api/auth/recovery/:token/password', () => {
     await testRequest(app)
       .post(`/api/auth/recovery/${token}/password`)
       .send({ password: 'kickeveryoneout' });
-    // The lockout that made recovery necessary is indistinguishable from a
-    // takeover, so a session predating it is assumed hostile.
+    // A lockout looks the same as a takeover, so earlier sessions are treated as hostile.
     expect((await oldDevice.get('/api/auth/me')).status).toBe(401);
   });
 
@@ -212,7 +205,6 @@ describe('POST /api/auth/recovery/:token/password', () => {
       .post(`/api/auth/recovery/${token}/password`)
       .send({ password: 'short' });
     expect(bad.status).toBe(400);
-    // A single-use link must survive a typo, or the admin has to issue another.
     const good = await testRequest(app)
       .post(`/api/auth/recovery/${token}/password`)
       .send({ password: 'longenoughpassword' });
@@ -230,7 +222,6 @@ describe('POST /api/auth/recovery/:token/password', () => {
       .post(`/api/auth/recovery/${token}/password`)
       .send({ password: 'thesecondpassword' });
     expect(second.status).toBe(400);
-    // The password from the winning redemption is the one that stands.
     expect(verifyPassword('thefirstpassword', getPasswordHash(u.id))).toBe(true);
   });
 
@@ -242,9 +233,8 @@ describe('POST /api/auth/recovery/:token/password', () => {
   });
 
   it('still works for an IP already throttled by failed logins', async () => {
-    // The regression this route's missing guardCredentialAttempt prevents:
-    // failing at sign-in is HOW someone ends up needing recovery, so a shared
-    // login backoff would 429 exactly the person the link was issued for.
+    // The route skips guardCredentialAttempt: failed sign-ins are how a member comes to
+    // need recovery, so a shared login backoff would 429 them.
     const u = createUser('redeem-throttled');
     setPasswordHash(u.id, hashPassword('theoldpassword'));
     const { token } = await issue(u.id);
@@ -253,12 +243,10 @@ describe('POST /api/auth/recovery/:token/password', () => {
         .post('/api/auth/login/password')
         .send({ username: 'redeem-throttled', password: 'wrongpassword' });
     }
-    // Sign-in is now backed off for this IP...
     const blocked = await testRequest(app)
       .post('/api/auth/login/password')
       .send({ username: 'redeem-throttled', password: 'theoldpassword' });
     expect(blocked.status).toBe(429);
-    // ...and recovery still lets them back in.
     const res = await testRequest(app)
       .post(`/api/auth/recovery/${token}/password`)
       .send({ password: 'thenewpassword' });
@@ -266,8 +254,6 @@ describe('POST /api/auth/recovery/:token/password', () => {
   });
 
   it('revokes API tokens, which outlive every session', async () => {
-    // An attacker holding the account can mint a read-write bearer token and
-    // walk away; without this it keeps working straight through the recovery.
     const u = createUser('redeem-api-tokens');
     const apiTokens = await import('../db/apiTokens.js');
     apiTokens.createToken({ userId: u.id, name: 'attacker script', scope: 'read-write' });
@@ -288,8 +274,7 @@ describe('POST /api/auth/recovery/:token/password', () => {
       redirectUris: ['urn:ietf:wg:oauth:2.0:oob'],
     });
     const accessToken = oauth.createToken(oauthApp.id, u.id);
-    // Approved moments before the recovery and not exchanged yet. Deleting tokens
-    // alone would let this mint a fresh one after the member took the account back.
+    // Approved but not yet exchanged: deleting tokens alone would let this code mint one.
     const code = oauth.createCode({
       appId: oauthApp.id,
       userId: u.id,
@@ -323,8 +308,6 @@ describe('POST /api/auth/recovery/:token/password', () => {
   });
 
   it('removes every existing passkey, which an attacker could have planted', async () => {
-    // Changing the password is worthless while a passkey someone else enrolled
-    // still opens the door. Redeeming leaves exactly the credential just set.
     const u = createUser('redeem-wipes-passkeys');
     const { insertCredential, countForUser } = await import('../db/webauthnCredentials.js');
     insertCredential({
@@ -348,10 +331,9 @@ describe('POST /api/auth/recovery/:token/password', () => {
 
 describe('spendRecoveryAndEnroll', () => {
   it('rolls the spend back when the passkey is already registered elsewhere', async () => {
-    // credential_id is UNIQUE across the instance while the ceremony only
-    // excludes THIS account's keys, so an authenticator enrolled on another
-    // account here clears WebAuthn and then fails the insert. If that spent the
-    // link, the member would be left with no passkey and no way back in.
+    // credential_id is UNIQUE across the instance but the ceremony excludes only this
+    // account's keys, so an authenticator enrolled on another account passes WebAuthn
+    // and then fails the insert.
     const other = createUser('enroll-owner');
     const u = createUser('enroll-clash');
     const { insertCredential, countForUser } = await import('../db/webauthnCredentials.js');
@@ -377,7 +359,6 @@ describe('spendRecoveryAndEnroll', () => {
         label: null,
       }),
     ).toThrow(/UNIQUE constraint failed/);
-    // The link survives, so they can retry with a different authenticator.
     expect(recovery.findLiveRecoveryToken(token)).toMatchObject({ userId: u.id });
     expect(countForUser(u.id)).toBe(0);
   });
@@ -422,11 +403,8 @@ describe('spendRecoveryAndEnroll', () => {
 
 describe('recovering with a passkey clears the password', () => {
   it('leaves an attacker who SET a password unable to sign back in', async () => {
-    // The takeover this feature exists for: someone sets a password on the
-    // account. Alice, whose only credential was a passkey on a lost phone,
-    // recovers with a new passkey. If the password survived, they are back in
-    // seconds — and a password is pure knowledge, so the "can't be used without
-    // the authenticator" argument that spares a passkey does not cover it.
+    // A password is pure knowledge: unlike a planted passkey it needs no authenticator,
+    // so one set by an attacker must not survive a passkey recovery.
     const u = createUser('passkey-clears-password');
     setPasswordHash(u.id, hashPassword('theattackerspassword'));
     const { token } = await issue(u.id);
@@ -441,16 +419,13 @@ describe('recovering with a passkey clears the password', () => {
         label: 'new phone',
       }),
     ).toBe(u.id);
-    // Asserted on the stored hash rather than through POST /login/password: the
-    // throttle test above deliberately trips this IP's login backoff, so a login
-    // here would 429 and prove nothing about the credential.
+    // Asserted on the stored hash: the throttle test above trips this IP's login
+    // backoff, so POST /login/password would 429 here.
     expect(getPasswordHash(u.id)).toBeNull();
     expect(verifyPassword('theattackerspassword', getPasswordHash(u.id))).toBe(false);
   });
 
   it('rolls the credential wipe back when the enroll fails', async () => {
-    // A failed ceremony must not cost the member their existing credentials on
-    // top of leaving them locked out.
     const other = createUser('wipe-rollback-owner');
     const u = createUser('wipe-rollback');
     const { insertCredential, countForUser } = await import('../db/webauthnCredentials.js');
@@ -544,7 +519,6 @@ describe('POST /api/auth/recovery/:token/verify', () => {
     const res = await testRequest(app).post(`/api/auth/recovery/${token}/verify`).send({});
     expect(res.status).toBe(400);
     expect(res.body.error).toBe('no pending recovery');
-    // And the link is untouched, so the member can try again.
     expect(recovery.findLiveRecoveryToken(token)).toMatchObject({ userId: u.id });
   });
 
@@ -555,7 +529,7 @@ describe('POST /api/auth/recovery/:token/verify', () => {
     const theirs = await issue(other.id);
     const agent = (await import('../test-utils/testApp.js')).createAnonAgent(app);
     await agent.post(`/api/auth/recovery/${mine.token}/options`);
-    // Same browser, same challenge cookie, pointed at someone else's link.
+    // Same agent, so the challenge cookie from the first link is sent to the second.
     const res = await agent.post(`/api/auth/recovery/${theirs.token}/verify`).send({});
     expect(res.status).toBe(400);
     expect(recovery.findLiveRecoveryToken(theirs.token)).toBeTruthy();
@@ -568,7 +542,6 @@ describe('POST /api/auth/recovery/:token/verify', () => {
     await agent.post(`/api/auth/recovery/${token}/options`);
     const res = await agent.post(`/api/auth/recovery/${token}/verify`).send({ response: {} });
     expect(res.status).toBe(400);
-    // A failed ceremony must not cost the member their one link.
     expect(recovery.findLiveRecoveryToken(token)).toMatchObject({ userId: u.id });
   });
 });

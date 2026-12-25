@@ -20,10 +20,7 @@ describe('nickFromUsername', () => {
     expect(nickFromUsername('naïve👋')).toBe('nave');
   });
 
-  // The bug this function exists for. A nick may not START with a digit or a
-  // hyphen, so prefilling "1337h4x" verbatim would earn a 432
-  // ERR_ERRONEUSNICKNAME — a failed first-ever connection, from a field the user
-  // never touched because we filled it in for them.
+  // A nick starting with a digit or hyphen earns 432 ERR_ERRONEUSNICKNAME.
   it('strips a leading digit or hyphen rather than seeding an invalid nick', () => {
     expect(nickFromUsername('1337h4x')).toBe('h4x');
     expect(nickFromUsername('-dash')).toBe('dash');
@@ -44,7 +41,6 @@ describe('nickFromUsername', () => {
   it("seeds Guest for a hosted cell's acct-N account, which is a row number, not a name", () => {
     expect(nickFromUsername('acct-2', { hosted: true })).toBe('Guest');
     expect(nickFromUsername('acct-12345', { hosted: true })).toBe('Guest');
-    // A self-hosted user really called acct-2 keeps it.
     expect(nickFromUsername('acct-2')).toBe('acct-2');
     // Only the exact provision shape; a person who picked such a name keeps it.
     expect(nickFromUsername('acct-2b', { hosted: true })).toBe('acct-2b');

@@ -3,8 +3,7 @@
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 
-// Set edition + node config before importing the module under test. vitest runs
-// each file in its own process, so this is scoped here.
+// The module under test reads edition and node config from env at import.
 process.env.LURKER_EDITION = 'node';
 process.env.LURKER_NODE_SECRET = 'fleet-secret';
 process.env.LURKER_ORCHESTRATOR_URL = 'http://orchestrator:8020';
@@ -17,8 +16,7 @@ import { setupTestDb } from '../test-utils/testApp.js';
 // countUsers() reads the DB, so a test DB must exist before the import below.
 const ctx = setupTestDb('orchestrator-client');
 
-// Loose signature for the global fetch mock — reportToOrchestrator only reads
-// `.ok` off the response.
+// reportToOrchestrator only reads `.ok` off the response.
 type FetchMock = (...args: unknown[]) => Promise<{ ok: boolean }>;
 
 let mod: typeof import('./orchestratorClient.js');

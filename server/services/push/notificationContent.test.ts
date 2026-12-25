@@ -52,22 +52,18 @@ describe('composeNotification', () => {
   });
 
   it('titles a friend-online transition with the nick (displayName == target now)', () => {
-    // Under buffer favorites the display name IS the nick, so the vestigial
-    // "(as nick)" branch never fires on real payloads.
     expect(
       composeNotification(
         payload({ kind: 'friend_online', target: 'nostimo', displayName: 'nostimo', text: null }),
       ),
     ).toMatchObject({
       title: 'nostimo came online (Libera)',
-      // No text on a presence transition — the title carries it.
       body: '',
     });
   });
 
   it('keeps the legacy displayName branch byte-compatible (crafted/stale payloads)', () => {
-    // The composition must keep matching sw.js's cached copy even for shapes
-    // the server no longer emits — the parity suite below runs the real worker.
+    // A cached sw.js still composes these shapes, so the output has to match it.
     expect(
       composeNotification(
         payload({ kind: 'friend_online', target: 'nostimo', displayName: 'Amiantos' }),
@@ -80,7 +76,7 @@ describe('composeNotification', () => {
 
   it('falls back when a nick is missing', () => {
     expect(composeNotification(payload({ nick: null })).title).toBe('someone (Libera)');
-    // The same fallback on the channel branch, which is a separate expression.
+    // The channel branch's fallback is a separate expression.
     expect(
       composeNotification(payload({ kind: 'highlight', target: '#lurker', nick: null })).title,
     ).toBe('someone in #lurker');
@@ -93,15 +89,13 @@ describe('composeNotification', () => {
       ),
     ).toEqual({
       title: 'bob kicked you from #lurker (Libera)',
-      // The reason, which is the only thing the title doesn't already say.
       body: 'read the topic',
       tag: '7::#lurker::kick',
     });
   });
 
   it('titles a server-issued kick without inventing a kicker', () => {
-    // "someone kicked you" would read as a person; a kick with no prefix nick
-    // is the server, so the sentence loses its subject instead.
+    // A kick with no prefix nick is the server; "someone kicked you" would read as a person.
     expect(
       composeNotification(payload({ kind: 'kicked', target: '#lurker', nick: null })).title,
     ).toBe('You were kicked from #lurker (Libera)');
@@ -113,29 +107,26 @@ describe('composeNotification', () => {
   });
 
   it('a kick never shares a collapse tag with the channel it happened in', () => {
-    // The one that would bite: without its own namespace, the next line in a
-    // channel you were just removed from REPLACES the notification saying so.
+    // With a shared tag, the next line in the channel would replace the kick notification.
     const kick = composeNotification(payload({ kind: 'kicked', target: '#lurker', nick: 'bob' }));
     const line = composeNotification(payload({ kind: 'highlight', target: '#lurker' }));
     expect(kick.tag).not.toBe(line.tag);
   });
 
   it('strips mIRC formatting codes from the body (#606)', () => {
-    // A native alert renders body as plain text, so \x03 colors and \x02 bold
-    // would otherwise land as literal control chars on the lock screen.
+    // A native alert renders the body as plain text, control chars included.
     const out = composeNotification(payload({ text: '\x0304red\x03 and \x02bold\x02 text' }));
     expect(out.body).toBe('red and bold text');
   });
 
   it('presence pushes never share a collapse tag with the peer’s messages', () => {
-    // Same buffer, different tag namespace: a connection flap must not
-    // replace an unread DM alert with "came online".
+    // A connection flap must not replace an unread DM alert with "came online".
     const dm = composeNotification(payload({ kind: 'dm', target: 'bob', nick: 'bob' }));
     const presence = composeNotification(
       payload({ kind: 'friend_online', target: 'bob', displayName: 'bob' }),
     );
     expect(presence.tag).not.toBe(dm.tag);
-    // ...but repeated flaps from the same peer DO collapse among themselves.
+    // Repeated flaps from the same peer collapse among themselves.
     expect(
       composeNotification(payload({ kind: 'friend_online', target: 'bob', displayName: 'bob' }))
         .tag,
@@ -156,7 +147,6 @@ describe('composeNotification', () => {
     const a = composeNotification(payload({ kind: 'highlight', target: '#lurker', text: 'one' }));
     const b = composeNotification(payload({ kind: 'highlight', target: '#lurker', text: 'two' }));
     expect(a.tag).toBe(b.tag);
-    // ...but a different buffer on the same network does not collapse into it.
     expect(composeNotification(payload({ kind: 'highlight', target: '#other' })).tag).not.toBe(
       a.tag,
     );
@@ -179,16 +169,15 @@ describe('clampPushText', () => {
   });
 
   it('measures what JSON makes of formatting codes, not the raw bytes', () => {
-    // \x02 is one byte raw and six escaped. Counting raw bytes let 1 KB of bold
-    // toggles through as 6 KB of JSON — over every transport's 4 KB cap.
+    // \x02 is one byte raw and six escaped: 1 KB of them is 6 KB of JSON, over
+    // every transport's 4 KB cap.
     for (const text of ['\x02'.repeat(MAX_PUSH_TEXT_BYTES), '"\\'.repeat(MAX_PUSH_TEXT_BYTES)]) {
       expect(jsonBytes(clampPushText(text))).toBeLessThanOrEqual(MAX_PUSH_TEXT_BYTES);
     }
   });
 
   it('never splits an emoji sequence', () => {
-    // A family emoji is five code points joined by ZWJs; a cut inside it would
-    // leave a lone person on the lock screen.
+    // A family emoji is five code points joined by ZWJs.
     const family = '👨\u200d👩\u200d👧';
     const out = clampPushText(family.repeat(MAX_PUSH_TEXT_BYTES));
     expect(jsonBytes(out)).toBeLessThanOrEqual(MAX_PUSH_TEXT_BYTES);
@@ -196,15 +185,9 @@ describe('clampPushText', () => {
   });
 });
 
-// The comments in notificationContent.ts and sw.js both claim the two
-// compositions are byte-for-byte twins, and the phase-2 rollout depends on it: a
-// service worker cached before the server started composing falls back to its own
-// copy, so if the two disagree, the same push renders differently depending on
-// how stale the user's worker is — invisible in every other test.
-//
-// So rather than trust the claim, run the real sw.js. It's plain browser JS with
-// no exports, so it loads in a vm context with a stub `self`; its top-level
-// function declarations land on the context's global.
+// A service worker cached before the server composed falls back to its own copy,
+// so the two must agree. sw.js is plain browser JS with no exports: it loads in a
+// vm context with a stub `self`, and its top-level functions land on the global.
 describe('parity with the service worker fallback', () => {
   const sandbox: Record<string, unknown> = {
     self: {
@@ -229,8 +212,8 @@ describe('parity with the service worker fallback', () => {
     ['highlight', payload({ kind: 'highlight', target: '#lurker' })],
     ['always_notify', payload({ kind: 'always_notify', target: '#lurker' })],
     ['highlight with no target', payload({ kind: 'highlight', target: '' })],
-    // The nick fallback lives in a different expression per branch, so a null
-    // nick has to be paired with EACH kind or one of them drifts untested.
+    // The nick fallback is a separate expression per branch, so a null nick is
+    // paired with each kind.
     ['highlight with no nick', payload({ kind: 'highlight', target: '#lurker', nick: null })],
     [
       'always_notify with no nick',

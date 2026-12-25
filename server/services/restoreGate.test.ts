@@ -1,17 +1,10 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The gate on its own: FIFO grant, synchronous start under the cap, release
-// from either side of the cap, round-robin re-queueing, and the things that
-// would wedge it for the life of the process — a step that throws, and a step
-// that hands its turn straight back. The wire-level behaviour (what a
-// re-attached connection sends and when) is engineRestoreConcurrency.test.ts.
-
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { RestoreGate } from './restoreGate.js';
 import type { RestoreSlot } from './restoreGate.js';
 
-// Reserve a step and ask for its turn; `started` records the order steps ran.
 function step(
   g: RestoreGate,
   label: string,
@@ -121,8 +114,7 @@ describe('RestoreGate', () => {
     const g = new RestoreGate({ concurrency: () => 1 });
     const started: string[] = [];
     const a = step(g, 'A', started);
-    // B has nothing to ask after all (its channel was left while it queued):
-    // it releases inside its own run. C must not be stranded behind that.
+    // B's channel was left while it queued, so it releases inside its own run.
     step(g, 'B', started, (s) => s.release());
     step(g, 'C', started);
     a.release();
@@ -137,8 +129,7 @@ describe('RestoreGate', () => {
     const a1 = step(g, 'A1', started);
     const b1 = step(g, 'B1', started);
     const c1 = step(g, 'C1', started);
-    // A's step ends and A reserves its next one — a new reservation, behind
-    // B and C, the way drainRestoreQueue does — so B and C go first.
+    // A2 is a new reservation, as drainRestoreQueue makes, so it queues behind B and C.
     a1.release();
     step(g, 'A2', started);
     expect(started).toEqual(['A1', 'B1']);
@@ -227,8 +218,7 @@ describe('RestoreGate', () => {
     expect(String(log.mock.calls[0][0])).toBe(
       '[restore-gate] 1 channel-state refresh step in flight after re-attach; the rest take turns (LURKER_RESTORE_CONCURRENCY=1)',
     );
-    // C leaves the queue without ever running: not a step that waited for
-    // a turn, so not in the count.
+    // C leaves the queue without running, so it is not in the waited count.
     c.release();
     now += 2_500;
     a.release();
@@ -251,10 +241,8 @@ describe('RestoreGate', () => {
     const g = new RestoreGate({ concurrency: () => 1, now: () => 0 });
     const started: string[] = [];
     const a = step(g, 'A', started);
-    // B waits behind A. When granted, B finds nothing to ask (its channel
-    // was left while it queued): it gives the slot back and reserves its next
-    // step from inside its own run, the way drainRestoreQueue does. That next
-    // step is granted by the same pass — it never waited.
+    // B releases and reserves its next step (C) inside its own run, as
+    // drainRestoreQueue does; the same pass grants C, so only B waited.
     let c: RestoreSlot | null = null;
     step(g, 'B', started, (slot) => {
       slot.release();

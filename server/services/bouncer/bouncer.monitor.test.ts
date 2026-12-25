@@ -1,10 +1,6 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Socket-driven tests for MONITOR through the bouncer. Each client keeps its
-// own list on the network's single list, and the network's answers reach only
-// the clients watching those nicks. See bouncerHarness.ts.
-
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import { setupTestDb } from '../../test-utils/testApp.js';
 
@@ -33,7 +29,6 @@ beforeEach(() => {
 type Client = Awaited<ReturnType<import('../../test-utils/bouncerHarness.js').Harness['connect']>>;
 type Account = import('../../test-utils/bouncerHarness.js').HarnessAccount;
 
-// A capless client on a single-network account, logged in with PASS.
 async function attach(acct: Account): Promise<Client> {
   const c = await harness.connect();
   c.send(`PASS ${acct.user.username}:${acct.password}`);
@@ -52,14 +47,12 @@ async function settle(c: Client): Promise<void> {
   await c.waitFor((l) => harnessMod.commandOf(l) === 'PONG' && l.endsWith(`:${token}`));
 }
 
-// The params of each line with this numeric.
 function paramsOf(lines: string[], numeric: string): string[][] {
   return lines
     .filter((l) => harnessMod.commandOf(l) === numeric)
     .map((l) => bouncerMod.parseClientLine(l)!.params);
 }
 
-// The MONITOR +, - and C lines sent to the network. MONITOR S is counted apart.
 function monitorSent(acct: Account): string[] {
   return acct.upstream.rawSent.filter((l) => l.startsWith('MONITOR') && l !== 'MONITOR S');
 }
@@ -257,13 +250,11 @@ describe('MONITOR per client', () => {
     await settle(c1);
     expect(statusRequests(acct)).toBe(1);
 
-    // Another client adds a nick the network hasn't answered for yet.
     const c2 = await attach(acct);
     c2.send('MONITOR + quinn');
     await settle(c2);
     expect(statusRequests(acct)).toBe(2);
 
-    // Once it has answered, an add asks for nothing.
     acct.upstream.pushUpstream(':irc.example.test 730 mon11 :quinn,rupert');
     await settle(c1);
     const c3 = await attach(acct);
@@ -299,7 +290,6 @@ describe('MONITOR per client', () => {
   });
 });
 
-// A client with these caps, logged in with PASS.
 async function attachWithCaps(acct: Account, caps: string[]): Promise<Client> {
   const c = await harness.connect();
   c.send('CAP LS 302');
@@ -329,8 +319,7 @@ describe('extended-monitor', () => {
   });
 
   // Lurker's own DM peers and every client's nicks share the network's list, so
-  // the network sends presence lines for all of them. Each goes only to the
-  // clients that share a channel with the nick or watch it with extended-monitor.
+  // the network sends presence lines for all of them.
   it("sends a nick's presence lines only to the clients watching it, or sharing a channel", async () => {
     const acct = harnessMod.seedAccount({ nick: 'emwatch' });
     const watching = await attachWithCaps(acct, ['away-notify', 'chghost', 'extended-monitor']);
@@ -354,7 +343,6 @@ describe('extended-monitor', () => {
     // Watches alice, but without extended-monitor: not even the CHGHOST fallback.
     expect(got(irssi, 2)).toEqual([]);
 
-    // Once alice shares a channel, everyone with the cap hears it.
     acct.upstream.addChannel('#chan', { members: ['alice'] });
     const again = [watching, hexdroid, irssi].map((c) => c.lines.length);
     acct.upstream.pushUpstream(':Alice!a@h AWAY');

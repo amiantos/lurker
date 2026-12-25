@@ -54,16 +54,16 @@ describe('CRUD basics', () => {
   });
 
   it('updateRule re-scopes between global and networks, id-stable', () => {
-    const r = mod.createRule(user.id, { pattern: 'scoped' }); // global
+    const r = mod.createRule(user.id, { pattern: 'scoped' });
     const id = r!.id;
     expect(mod.getRule(id, user.id)!.networkIds).toEqual([]);
-    mod.updateRule(id, user.id, { networkId: net1!.id }); // global → net1
+    mod.updateRule(id, user.id, { networkId: net1!.id });
     expect(mod.getRule(id, user.id)!.networkIds).toEqual([net1!.id]);
-    mod.updateRule(id, user.id, { networkId: net2!.id }); // net1 → net2
+    mod.updateRule(id, user.id, { networkId: net2!.id });
     expect(mod.getRule(id, user.id)!.networkIds).toEqual([net2!.id]);
-    mod.updateRule(id, user.id, { networkId: null }); // net2 → global
+    mod.updateRule(id, user.id, { networkId: null });
     expect(mod.getRule(id, user.id)!.networkIds).toEqual([]);
-    expect(mod.getRule(id, user.id)!.pattern).toBe('scoped'); // same row throughout
+    expect(mod.getRule(id, user.id)!.pattern).toBe('scoped');
     mod.deleteRule(id, user.id);
   });
 
@@ -108,7 +108,6 @@ describe('listScopedRules — network scope', () => {
     expect(scopedB).toContain('global');
     expect(scopedB).not.toContain('onlyA');
 
-    // networkIds is reported on the scoped/listed rules
     expect(mod.getRule(globalRule!.id, scopeUser.id)!.networkIds).toEqual([]);
     expect(mod.getRule(aRule!.id, scopeUser.id)!.networkIds).toEqual([nA!.id]);
   });
@@ -133,8 +132,6 @@ describe('upsertAutoNickRule', () => {
   });
 
   it('attaches additional networks that share the same nick', () => {
-    // Now set net2's nick to also be 'alice' and call upsert; the existing
-    // auto rule should pick up net2.
     const { rule } = mod.upsertAutoNickRule(user.id, net2!.id, 'alice');
     const links = db
       .prepare(
@@ -145,11 +142,8 @@ describe('upsertAutoNickRule', () => {
   });
 
   it("switching a network's nick detaches the old auto rule and sweeps it when orphaned", () => {
-    // net1's nick changes from 'alice' to 'newbie'. After this call the
-    // old auto rule for 'alice' loses net1, gains nothing for 'alice', and
-    // the new auto rule for 'newbie' should appear.
     mod.upsertAutoNickRule(user.id, net1!.id, 'newbie');
-    const { rule: aliceRule } = mod.upsertAutoNickRule(user.id, net2!.id, 'alice'); // ensure stable
+    const { rule: aliceRule } = mod.upsertAutoNickRule(user.id, net2!.id, 'alice');
     const aliceLinks = db
       .prepare(`SELECT network_id FROM highlight_rule_networks WHERE rule_id = ?`)
       .all(aliceRule!.id) as Array<{ network_id: number }>;
@@ -163,25 +157,22 @@ describe('upsertAutoNickRule', () => {
   });
 
   it('skips auto-creation when a matching manual rule already exists (incl. substr default)', () => {
-    // The manual default is substr — it must still suppress the auto rule.
     const manual = mod.createRule(user.id, {
       pattern: 'override',
       kind: 'substr',
       case_sensitive: false,
     });
     const out = mod.upsertAutoNickRule(user.id, net1!.id, 'override');
-    // No auto rule (rule null) because the manual substr rule covers it.
     expect(out.rule).toBeNull();
     expect(mod.listRules(user.id).some((r) => r.pattern === 'override' && r.auto_managed)).toBe(
       false,
     );
-    // The manual rule was not converted to auto_managed.
     expect(mod.getRule(manual!.id, user.id)!.auto_managed).toBe(false);
   });
 
   it('null/empty nick returns null', () => {
     expect(mod.upsertAutoNickRule(user.id, net1!.id, '').rule).toBeNull();
-    // The implementation guards !nick at runtime; cast for the type check
+    // The cast passes the type check; the implementation guards !nick at runtime.
     expect(mod.upsertAutoNickRule(user.id, net1!.id, null as unknown as string).rule).toBeNull();
   });
 
@@ -200,11 +191,9 @@ describe('upsertAutoNickRule', () => {
     const { rule } = mod.upsertAutoNickRule(u.id, n!.id, 'zed');
     db.prepare('UPDATE highlight_rules SET enabled = 0 WHERE id = ?').run(rule!.id);
     expect(mod.getRule(rule!.id, u.id)!.enabled).toBe(false);
-    // Re-running the (otherwise no-op) upsert forces it back on and reports change.
     const again = mod.upsertAutoNickRule(u.id, n!.id, 'zed');
     expect(again.changed).toBe(true);
     expect(mod.getRule(rule!.id, u.id)!.enabled).toBe(true);
-    // ...and a subsequent run is a true no-op again.
     expect(mod.upsertAutoNickRule(u.id, n!.id, 'zed').changed).toBe(false);
   });
 });

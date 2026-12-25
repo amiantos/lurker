@@ -2,8 +2,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The status bar's DCC segment (#1085): in a DM, what is in flight with that
-// nick over DCC, on one line. A phone keeps the numbers and drops the name.
+// The status bar's DCC segment (#1085).
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
@@ -40,7 +39,7 @@ function mountOn(target: string, compact = false) {
   networks.networks = [{ id: 1, name: 'rizon' }] as never;
   networks.states[1] = { networkId: 1, channels: [], state: 'connected' } as never;
   networks.activeKey = `1::${target}`;
-  // The DM, as it is when you're in it: findDm resolves a nick through it.
+  // findDm resolves a nick through the DM's buffer.
   useBuffersStore().ensure(1, target);
   return mount(StatusBar, {
     props: { compact },
@@ -49,7 +48,6 @@ function mountOn(target: string, compact = false) {
 }
 
 const seg = (w: ReturnType<typeof mountOn>) => w.find('.seg.dcc');
-// The segment's pieces, in order: the name, the status, the queue count.
 const parts = (w: ReturnType<typeof mountOn>) =>
   seg(w)
     .findAll('span')

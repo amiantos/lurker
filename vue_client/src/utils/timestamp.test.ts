@@ -4,9 +4,8 @@
 import { describe, it, expect } from 'vitest';
 import { formatDateTime, formatTimestamp } from './timestamp.js';
 
-// formatTimestamp reads d.getHours() (local time). Passing a date-time string
-// with no timezone designator makes the JS engine parse it as local time, so
-// the rendered hour is deterministic regardless of the test runner's TZ.
+// A date-time string with no zone designator parses as local time, so the
+// rendered hour does not depend on the runner's TZ.
 
 describe('formatTimestamp 24-hour tokens', () => {
   it('renders the padded 24-hour clock', () => {
@@ -58,9 +57,7 @@ describe('formatTimestamp guards', () => {
   });
 
   it('substitutes token letters even inside words — no literal escaping', () => {
-    // Documented limitation: these formats drive time/date-only fields, so a
-    // literal letter that collides with a token is still replaced. Pinned here
-    // so the behavior reads as intentional rather than a bug.
+    // Intended: a literal letter that collides with a token is replaced.
     expect(formatTimestamp('2026-05-21T13:05:00', 'at h:mm')).toBe('pmt 1:05');
   });
 });

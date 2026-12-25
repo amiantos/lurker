@@ -1,14 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// DCC SEND wiring (#1086): an offer of one of the account's files becoming a
-// send on IrcConnection. The wire grammar is unit-pinned in dcc.test.ts and the
-// socket engine in dccSender.test.ts; these exercise the plumbing — the offer
-// that goes out, the peer connecting (or answering a passive offer), RESUME
-// answered with ACCEPT, and every way an offer ends without a send.
+// DCC SEND wiring (#1086): offering one of the account's files as a send on IrcConnection.
 
-// MUST be first — redirect DATABASE_PATH before the static imports below open
-// the real data/lurker.db.
+// Must be first: redirects DATABASE_PATH before the static imports open the real data/lurker.db.
 import '../test-utils/isolateDb.js';
 import fs from 'fs';
 import net from 'net';
@@ -204,7 +199,7 @@ function receive(sock: net.Socket, size: number, base = 0): Promise<Buffer> {
   });
 }
 
-// The port an active offer advertised: `SEND "<name>" <addr> <port> <size>`.
+// The port an active offer advertised: `SEND <name> <addr> <port> <size>`.
 function offeredPort(body: string): number {
   const m = /^SEND my_file\.bin (\d+) (\d+) (\d+)$/.exec(body);
   if (!m) throw new Error(`not an active offer: ${body}`);
@@ -244,7 +239,6 @@ describe('offering a file', () => {
     expect(row(id).received_bytes).toBe(DATA.length);
     expect(activeDccListenerCount()).toBe(0);
     expect(h.lines()).toContain(`DCC: sent "my file.bin" (293.0 KB) to bob`);
-    // Every state reached the user's tabs.
     const states = h.frames
       .filter((f) => f.kind === 'dcc-transfer')
       .map((f) => (f.transfer as { state: string }).state);
@@ -350,7 +344,7 @@ describe('offering a file', () => {
     expect(h.lines().at(-1)).toBe('DCC: cancelled sending "my file.bin" to bob');
   });
 
-  // And says so: dispose publishes nothing once its flag is set.
+  // dispose publishes nothing once its flag is set, so the frames must go out before.
   it('ends offers and sends when the connection is disposed, and tells the tabs', async () => {
     enableSend();
     enableListening();
@@ -434,7 +428,6 @@ describe('a passive offer', () => {
     const token = m![2];
     expect(row(id)).toMatchObject({ passive: 1, token: Number(token) });
 
-    // The receiver listens, and answers with its address, port and our token.
     let got!: Promise<Buffer>;
     const listening = net.createServer((sock) => {
       got = receive(sock, DATA.length);
@@ -459,7 +452,7 @@ describe('a passive offer', () => {
     expect(h.sent()).toBe(`ACCEPT my_file.bin 0 5000 ${token}`);
   });
 
-  // WeeChat names the port it listens on, and matches our ACCEPT against it
+  // WeeChat names the port it listens on, and matches the ACCEPT against it
   // (irc-server.c:6364-6378, xfer.c:262-282).
   it("answers WeeChat's passive RESUME, which carries its own port, on that port", () => {
     enableSend();
@@ -500,7 +493,7 @@ describe('a passive offer', () => {
     for (let i = 0; i < 500; i++) expect(mint()).toBeGreaterThan(0);
   });
 
-  // Most receivers never expire an offer, so an answer can come after ours did.
+  // Most receivers never expire an offer, so an answer can come after the sender expired it.
   it('says so when the peer answers an expired passive offer, rather than recording an offer', () => {
     enableSend();
     setUserCapability(1, CAPABILITY_DCC_RECEIVE, true);
@@ -540,7 +533,7 @@ describe('a passive offer', () => {
         .prepare(`SELECT COUNT(*) AS n FROM dcc_transfers WHERE direction = 'recv'`)
         .get() as { n: number };
       expect(offers.n).toBe(0);
-      // And no new offer takes the token while a late answer can still come.
+      // No new offer takes the token while a late answer can still come.
       const dcc = (h.conn as unknown as { dcc: { mintDccToken(): number } }).dcc;
       const mint = dcc.mintDccToken.bind(dcc);
       for (let i = 0; i < 300; i++) expect(mint()).not.toBe(Number(token));
@@ -549,8 +542,8 @@ describe('a passive offer', () => {
     }
   });
 
-  // The DCC flood bucket is 3 a minute per peer; answers to our own offers
-  // don't spend it.
+  // The DCC flood bucket is 3 a minute per peer; answers to the account's own
+  // offers don't spend it.
   it('answers every RESUME of our offers, however many come at once', () => {
     enableSend();
     const h = harness();
@@ -585,15 +578,15 @@ describe('a passive offer', () => {
     expect(row(id)).toMatchObject({ state: 'failed', error: 'blocked address 127.0.0.1' });
   });
 
-  // echo-message hands our own offer back. It must not read as one from us.
-  // With the receive grant, so an offer from anyone else would be recorded.
+  // echo-message hands the offer back. The receive grant is on, so an offer
+  // from anyone else would be recorded.
   it('ignores its own offer echoed back', () => {
     enableSend();
     setUserCapability(1, CAPABILITY_DCC_RECEIVE, true);
     try {
       const h = harness();
       offer(h, { passive: true });
-      // The echo comes back addressed to the peer we offered it to.
+      // The echo comes back addressed to the peer the offer went to.
       h.from('alice', h.sent()!, 'bob');
       const offers = db
         .prepare(`SELECT COUNT(*) AS n FROM dcc_transfers WHERE direction = 'recv'`)
@@ -604,7 +597,7 @@ describe('a passive offer', () => {
     }
   });
 
-  // The token is 6 bits: another peer's own passive offer can carry ours.
+  // The token is 6 bits: another peer's own passive offer can carry the same one.
   it("records another peer's passive offer that happens to carry our token", () => {
     enableSend();
     setUserCapability(1, CAPABILITY_DCC_RECEIVE, true);
@@ -675,9 +668,8 @@ describe('a secure offer (SSEND)', () => {
     await waitFor(() => row(id).state === 'completed');
   });
 
-  // The one-shot port is gone once a peer connected, so a failed handshake
-  // ends the offer now with its reason, rather than leaving it `offered`
-  // until the five minutes run out.
+  // The one-shot port is gone once a peer connected, so a failed handshake ends
+  // the offer at once instead of leaving it `offered` for five minutes.
   it('ends the offer with the reason when the peer connects but fails the handshake', async () => {
     enableSend();
     enableListening();

@@ -2,9 +2,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// A /me relayed by a marked bot (#1684) is drawn as the speaker's action,
-// whether the bot sent a real action with its envelope inside or spelled it
-// out in a message (`[source] * nick waves`).
+// A /me relayed by a marked bot (#1684): a real action with the envelope
+// inside, or spelled out in a message (`[source] * nick waves`).
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
@@ -97,8 +96,6 @@ describe('MessageList: a relayed /me', () => {
     expect(row(2)).toEqual({ prefix: '*', source: '[discord]', body: 'bob [discord]shrugs' });
   });
 
-  // The name is the relay's, not a channel member's: drawn as a relayed
-  // speaker's is, with the relay's own menu behind it.
   it('draws the speaker as a relayed name, apart from the words', () => {
     const el = wrapper!.find('[data-msg-id="3"]').element;
     const name = el.querySelector('.body .nick-ref');
@@ -114,9 +111,8 @@ describe('MessageList: a relayed /me', () => {
     expect(via?.getAttribute('title')).toBe('Relayed via ergobridge');
   });
 
-  // A marked bot's speaker can be another bridge, so its menu offers the
-  // mark. The network named a RELAYMSG speaker: a mark there would land on
-  // whoever holds that name on IRC.
+  // A marked bot's speaker can be another bridge, so its menu offers the mark.
+  // A mark on a RELAYMSG speaker would land on whoever holds that name on IRC.
   it('offers no relay mark on a RELAYMSG speaker', async () => {
     const menu = useContextMenu();
     const labels = async (id: number) => {

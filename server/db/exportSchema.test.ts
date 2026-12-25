@@ -1,11 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The schema tripwire. Asserts that every live table and column in the SQLite
-// schema is declared in EXPORT_TABLES — either as exported (with a column
-// list) or skipped (with a reason). Adding a new table or column without
-// updating exportSchema.js fails this test, which keeps the per-user data
-// export honest as the schema grows.
+// Schema tripwire: a table or column added without an EXPORT_TABLES entry
+// (exported, or skipped with a reason) fails here.
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'fs';
@@ -66,14 +63,12 @@ describe('exportSchema registry', () => {
     const declared = new Set(Object.keys(EXPORT_TABLES));
     const live = liveTables();
     const missing = live.filter((t) => !declared.has(t));
-    // tables present in the DB but missing from EXPORT_TABLES
     expect(missing).toEqual([]);
   });
 
   it('does not declare phantom tables', () => {
     const live = new Set(liveTables());
     const phantoms = Object.keys(EXPORT_TABLES).filter((t) => !live.has(t));
-    // tables declared in EXPORT_TABLES but absent from the DB
     expect(phantoms).toEqual([]);
   });
 
@@ -105,7 +100,6 @@ describe('exportSchema registry', () => {
         }
       }
     }
-    // problems list is printed as the failure description
     expect(problems).toEqual([]);
   });
 
@@ -118,7 +112,6 @@ describe('exportSchema registry', () => {
         problems.push(`${table}: missing reason`);
       }
     }
-    // problems list is printed as the failure description
     expect(problems).toEqual([]);
   });
 
@@ -135,7 +128,6 @@ describe('exportSchema registry', () => {
         }
       }
     }
-    // problems list is printed as the failure description
     expect(problems).toEqual([]);
   });
 
@@ -162,7 +154,6 @@ describe('exportSchema registry', () => {
         }
       }
     }
-    // problems list is printed as the failure description
     expect(problems).toEqual([]);
   });
 });
@@ -186,11 +177,9 @@ describe('at-rest encryptedColumns', () => {
     expect(problems).toEqual([]);
   });
 
-  // The tripwire this whole registry exists for: an encrypted column on an
-  // EXPORTED table that isn't also in `columns` would be dropped by projectRow
-  // and never decrypted — silently shipping ciphertext in a "portable plaintext"
-  // export that a self-host then can't restore. Keep every encrypted column
-  // inside the exported projection.
+  // An encrypted column on an exported table that is not in `columns` is
+  // dropped by projectRow and never decrypted: the export ships ciphertext a
+  // self-host cannot restore.
   it('exports every encrypted column it decrypts (no silent ciphertext)', () => {
     const problems: string[] = [];
     for (const [table, def] of tablesWithEncryptedColumns()) {
@@ -204,13 +193,12 @@ describe('at-rest encryptedColumns', () => {
   });
 
   it('derives the named column view and backfill map from the declarations', () => {
-    // The runtime-CRUD view is just a projection of the schema declaration.
     expect([...ENCRYPTED_NETWORK_COLUMNS]).toEqual(
       (EXPORT_TABLES.networks as Record<string, unknown>)['encryptedColumns'],
     );
 
-    // The boot-backfill map covers exactly the tables that declare columns —
-    // including skip-mode FiSH keys, which are re-sealed but never exported.
+    // The boot-backfill map includes skip-mode FiSH keys, which are re-sealed
+    // but never exported.
     const map = encryptedColumnsByTable();
     expect(new Set(Object.keys(map))).toEqual(
       new Set(tablesWithEncryptedColumns().map(([t]) => t)),
@@ -220,10 +208,9 @@ describe('at-rest encryptedColumns', () => {
     expect(map.fish_keys).toEqual(['key_enc']);
   });
 
-  // FiSH keys must never land in the bulk export. They declare
-  // encryptedColumns solely to feed the boot backfill, so the only thing
-  // keeping them out of the plaintext export is their skip mode: the generic
-  // decrypt loop fires for any export/partial table with encryptedColumns.
+  // FiSH keys declare encryptedColumns only for the boot backfill. Skip mode
+  // alone keeps them out of the plaintext export: the decrypt loop runs for
+  // any export/partial table with encryptedColumns.
   it('keeps FiSH keys in skip mode (never bulk-exported)', () => {
     const registry = EXPORT_TABLES as Record<string, { mode: string; encryptedColumns?: string[] }>;
     expect(registry.fish_keys!.encryptedColumns?.length).toBeGreaterThan(0);

@@ -44,7 +44,6 @@ describe('uploaderConfig', () => {
       values: { url: 'https://u.example', api_key: 'sekret' },
     });
     const row = mod.getUploaderConfig(id)!;
-    // url is a non-secret field → config_json; api_key is secret → secrets_enc.
     expect(JSON.parse(row.config_json)).toEqual({ url: 'https://u.example' });
     expect(row.config_json).not.toContain('sekret');
     expect(mod.resolvedConfig(row)).toEqual({ url: 'https://u.example', api_key: 'sekret' });
@@ -58,7 +57,6 @@ describe('uploaderConfig', () => {
       values: { userhash: 'abc123' },
     });
     const row = mod.getUploaderConfig(id)!;
-    // Without a key, secretCrypto is a plaintext no-op — the value is stored as-is.
     expect(row.secrets_enc).toContain('abc123');
     expect(mod.resolvedConfig(row)).toEqual({ userhash: 'abc123' });
   });
@@ -75,15 +73,13 @@ describe('uploaderConfig', () => {
     const row = mod.getUploaderConfig(id)!;
     expect(row.secrets_enc).toMatch(/^lk1\./); // secretCrypto envelope
     expect(row.secrets_enc).not.toContain('topsecret');
-    // Decrypts back on read.
     expect(mod.resolvedConfig(row)).toEqual({ userhash: 'topsecret' });
   });
 
   it('degrades an undecryptable secret to {} instead of throwing (avoids a 500)', () => {
     process.env.LURKER_SECRET_KEY = Buffer.alloc(32, 7).toString('base64');
     resetKeyRegistryForTests();
-    // A well-formed envelope whose keyid does not match the configured key
-    // (e.g. a row wrapped under a since-rotated key). Must not throw.
+    // Well-formed envelope whose keyid does not match the configured key, as after a rotation.
     expect(mod.decodeSecrets('lk1.00000000.AAAAAAAAAAAAAAAAAAAAAA')).toEqual({});
   });
 

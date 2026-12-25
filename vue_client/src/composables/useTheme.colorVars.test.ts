@@ -11,8 +11,7 @@ import { COLOR_VARS } from './useTheme.js';
 const mainCss = readFileSync(fileURLToPath(new URL('../assets/main.css', import.meta.url)), 'utf8');
 
 describe('COLOR_VARS', () => {
-  // A colour setting with no custom property is a setting that changes
-  // nothing: it saves, exports and imports, and paints nowhere.
+  // A colour setting with no custom property saves and exports but paints nowhere.
   it('gives every themed color setting a custom property', () => {
     const colors = REGISTRY.filter((o) => o.themed && o.type === 'color').map((o) => o.key);
     // Applied by the message renderer per nick, not through a property.
@@ -26,10 +25,9 @@ describe('COLOR_VARS', () => {
     expect(new Set(vars).size).toBe(vars.length);
   });
 
-  // A panel's own background is read where nothing sets it: first paint, the
-  // login screen. It has to be the panel's old colour there already, so each
-  // has its default in main.css. The ones that default to empty (unset, so
-  // their rule's fallback applies) must not be defined there.
+  // A panel colour is read where nothing sets it (first paint, the login
+  // screen), so its default lives in main.css. One that defaults to empty must
+  // stay undeclared there, so its rule's fallback applies.
   it('has the panel defaults in main.css, and leaves the empty ones unset', () => {
     const declared = (cssVar: string) => new RegExp(`^\\s*${cssVar}:`, 'm').test(mainCss);
     for (const cssVar of [

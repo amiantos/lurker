@@ -1,18 +1,11 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Channel membership is the current socket's and nothing else's (#908). Two
-// ways it used to outlive the truth, both against a real IrcConnection and the
-// fake ircd:
-//   - the joined set survived the socket dying, so a channel whose rejoin the
-//     server refused (DALnet's 477 before NickServ identifies us, #873) read as
-//     joined forever, and the 477 itself was taken for a speak rejection;
-//   - a NAMES or TOPIC reply for a channel we are not in created the entry,
-//     with a nicklist that did not have us in it.
-// The engine's side of the first (a link blip keeps the set, a dead IRC socket
-// does not) is in engineChannelMembership.test.ts.
+// Channel membership belongs to the current socket (#908): the joined set dies
+// with the socket (DALnet's 477 on a rejoin before NickServ identifies, #873),
+// and a NAMES or TOPIC reply for a channel not joined creates no entry.
 
-// MUST be first: redirects DATABASE_PATH before anything opens the db.
+// Must be first: redirects DATABASE_PATH before anything opens the db.
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createUser } from '../db/users.js';
@@ -31,8 +24,8 @@ let userId: number;
 let seq = 0;
 
 beforeAll(async () => {
-  // Read once at module load, so set before the import: a dropped socket
-  // reconnects in tens of ms instead of the production 2–5 s.
+  // Read once at module load, so set before the import. Production reconnects
+  // take 2–5 s.
   process.env.LURKER_RECONNECT_BASE_MS = '50';
   process.env.LURKER_RECONNECT_JITTER_MS = '1';
   ({ IrcConnection } = await import('./irc/ircConnection.js'));
@@ -58,8 +51,8 @@ function makeNetwork(nick: string): Network {
   })!;
 }
 
-// No ircManager, so no rejoin pass: a re-registered socket joins nothing, which
-// is exactly the state a refused rejoin leaves.
+// No ircManager, so no rejoin pass: a re-registered socket joins nothing, the
+// state a refused rejoin leaves.
 function connectDirect(nick: string) {
   const network = makeNetwork(nick);
   const events: Ev[] = [];
@@ -84,8 +77,8 @@ describe('a dead socket takes its channels with it', () => {
       await until(() => events.slice(mark).some(isParted('#locked')), 5000, 'channel-parted');
       expect(conn.isChannelJoined('#locked')).toBe(false);
       expect(conn.channelState('#locked')).toBeUndefined();
-      // The row is what the reconnect's rejoin reads; losing the socket is not
-      // the user leaving.
+      // The reconnect's rejoin reads this row; losing the socket is not the
+      // user leaving.
       expect(isAutojoin(userId, network.id, '#locked')).toBe(true);
 
       await until(
@@ -95,9 +88,8 @@ describe('a dead socket takes its channels with it', () => {
       );
       expect(conn.isChannelJoined('#locked')).toBe(false);
 
-      // The DALnet shape: the rejoin refused because services haven't
-      // identified us yet. With the channel no longer (wrongly) joined, this
-      // reads as the failed join it is, not as a message that didn't send.
+      // DALnet shape: the rejoin is refused before services identify the nick.
+      // It reads as a failed join, not as a message that didn't send.
       const nick = ircd.registrations.at(-1)!.nick;
       ircd.sendRaw(nick, `:fake.server 477 ${nick} #locked :You need a registered nick`);
       await until(
@@ -173,7 +165,7 @@ describe('a dead socket takes its channels with it', () => {
         're-registered on a new socket',
       );
 
-      // A keyless join on the new socket stores no key.
+      // A keyless join stores no key, so any key found is the stale one.
       conn.join('#keyed');
       await until(() => conn.isChannelJoined('#keyed'), 5000, 'joined #keyed');
       expect(getBuffer(userId, network.id, '#keyed')?.key ?? null).toBeNull();
@@ -220,7 +212,7 @@ describe('a reply that names a channel is not membership', () => {
           .filter((e) => ['names', 'channel-topic', 'channel-joined'].includes(e.type as string)),
       ).toEqual([]);
 
-      // Control: our own join's NAMES still becomes the nicklist, and stays out
+      // Control: an own join's NAMES still becomes the nicklist, and stays out
       // of the server buffer.
       const joinMark = events.length;
       conn.join('#mine');
@@ -247,7 +239,7 @@ describe('a reply that names a channel is not membership', () => {
       await until(() => conn.state === 'connected', 5000, 'connected');
       const mark = events.length;
       ircd.sendRaw('memberfour', ':stranger!u@h JOIN #elsewhere');
-      // Our own JOIN, echoed with the nick in a different case. Sent second, so
+      // Own JOIN, echoed with the nick in a different case. Sent second, so
       // its channel-joined means the stranger's line was handled too.
       ircd.sendRaw('memberfour', ':MemberFour!u@h JOIN #shouty');
       await until(

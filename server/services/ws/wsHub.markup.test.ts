@@ -1,11 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// `markup` on the send frames (#1610), through a real socket to a real
-// IrcConnection on the fake ircd. The verbs have their own tests
-// (outgoingMarkup.test.ts); this pins that the hub hands them what the frame
-// asked for, for each of the three frames, and nothing when it asked for
-// nothing.
+// `markup` on the send frames (#1610): the hub hands the verbs what the frame
+// asked for. The verbs themselves are tested in outgoingMarkup.test.ts.
 
 import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
 import http from 'http';
@@ -89,7 +86,7 @@ afterEach(() => {
   ircd.client(NICK)!.sent.length = 0;
 });
 
-// Send one frame; the text of the line it put on the wire.
+// Returns the text of the line the frame put on the wire.
 async function wire(frame: Record<string, unknown>): Promise<string> {
   const command = frame.type === 'notice' ? 'NOTICE' : 'PRIVMSG';
   const lines = () =>

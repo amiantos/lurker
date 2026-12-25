@@ -20,7 +20,6 @@ let router: Router;
 let agent: LurkerTestAgent;
 const prevEnv = process.env.LOCAL_UPLOADS_DIR;
 
-// Write a buffer through the real driver and return the served path.
 async function put(buffer: Buffer, filename: string, mime: string): Promise<string> {
   const res = await local.upload(bufferSource(buffer), { filename, mime }, {});
   return res.url; // /uploads/<key>
@@ -30,8 +29,7 @@ beforeAll(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lurker-localserve-'));
   process.env.LOCAL_UPLOADS_DIR = dir;
   router = (await import('./localUploads.js')).default;
-  // Both mounts, mirroring app.ts: the current path plus the legacy alias that
-  // keeps pre-#582 links alive.
+  // The /uploads/local alias keeps pre-#582 links alive.
   app = createTestApp({ '/uploads': router, '/uploads/local': router });
   agent = createAnonAgent(app);
 });
@@ -53,7 +51,7 @@ describe('GET /uploads/:key', () => {
 
     const res = await agent.get(url);
     expect(res.status).toBe(200);
-    // Content-Type comes from the sniffed magic bytes, not any stored claim.
+    // Content-Type comes from the sniffed magic bytes, not a stored claim.
     expect(res.headers['content-type']).toBe('image/png');
     expect(res.headers['content-disposition']).toBe('inline');
     expect(res.headers['x-content-type-options']).toBe('nosniff');
@@ -61,10 +59,9 @@ describe('GET /uploads/:key', () => {
     expect(res.headers['cache-control']).toContain('immutable');
   });
 
-  // #1271: a video link opened directly in Chrome is rendered as a document that
-  // carries THIS response's CSP, and its `<video crossorigin="anonymous">` is both a
-  // media-src check against it and a cross-origin fetch (sandbox → opaque origin).
-  // Without media-src 'self' AND a wildcard CORS header the player blocks itself.
+  // Chrome renders a directly opened video as a document carrying this response's
+  // CSP; its `<video crossorigin="anonymous">` is a media-src check and, under
+  // sandbox (opaque origin), a cross-origin fetch. Both headers are needed (#1271).
   it('serves a video with media-src self and an open CORS header so it plays top-level', async () => {
     const mp4 = Buffer.concat([
       Buffer.from([0, 0, 0, 0x18]), // ftyp box, 24 bytes
@@ -85,10 +82,8 @@ describe('GET /uploads/:key', () => {
     expect(res.headers['access-control-allow-origin']).toBe('*');
   });
 
-  // In app.ts the app-wide cors() runs ahead of this router with credentials on,
-  // so the handler's wildcard lands on a response that already carries its
-  // per-origin answer. The wildcard must replace that answer whole: `*` next to
-  // `Allow-Credentials: true` is a combination every browser refuses.
+  // In app.ts the app-wide cors() runs ahead of this router with credentials on.
+  // Browsers refuse `*` next to `Allow-Credentials: true`.
   it('replaces the credentialed CORS answer cors() wrote upstream, not just its origin', async () => {
     const png = await sharp({
       create: { width: 8, height: 8, channels: 3, background: { r: 9, g: 9, b: 9 } },
@@ -132,8 +127,6 @@ describe('GET /uploads/:key', () => {
   });
 
   it('forces download for a recognized non-inline type (pdf)', async () => {
-    // Minimal PDF header — file-type recognizes application/pdf, which is not on
-    // the inline allowlist, so it must be served as an attachment.
     const pdf = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(64, 0x20)]);
     const url = await put(pdf, 'doc.pdf', 'application/pdf');
     const res = await agent.get(url);
@@ -144,10 +137,8 @@ describe('GET /uploads/:key', () => {
   });
 
   it('serves a 3GPP voice memo inline rather than dropping it in Downloads', async () => {
-    // A Samsung voice recording sniffs as video/3gpp (see contentClass.ts). It is
-    // ordinary AAC in an ISO-BMFF container and browsers play it, so leaving it off
-    // the inline allowlist would have made accepting the upload a WORSE outcome than
-    // the 415 it replaced — the file arrives, and then won't play when you click it.
+    // A Samsung voice recording sniffs as video/3gpp: AAC in an ISO-BMFF container,
+    // which browsers play.
     const bmff = Buffer.concat([
       Buffer.from([0, 0, 0, 0x18]), // ftyp box, 24 bytes
       Buffer.from('ftyp3gp4'),
@@ -163,9 +154,8 @@ describe('GET /uploads/:key', () => {
   });
 
   it('serves an Opus voice memo inline, codec parameter and all', async () => {
-    // file-type reports Opus as `audio/ogg; codecs=opus`. The allowlist is matched
-    // against that exact string, so without its own entry an accepted upload (#553)
-    // would be forced to Downloads — the same trap as the 3GPP case above.
+    // file-type reports Opus as `audio/ogg; codecs=opus`, and the inline allowlist
+    // matches that exact string, so the upload #553 accepted needs its own entry.
     const packet = Buffer.concat([Buffer.from('OpusHead'), Buffer.alloc(11, 1)]);
     const header = Buffer.alloc(28);
     header.write('OggS', 0, 'latin1');
@@ -180,8 +170,8 @@ describe('GET /uploads/:key', () => {
   });
 
   it('serves HTML as inert text/plain source, never executable', async () => {
-    // HTML is valid UTF-8 → sniffs to text/plain (never text/html), and nosniff
-    // stops the browser from re-sniffing it into an executable document.
+    // HTML is valid UTF-8, so it sniffs to text/plain; nosniff stops the browser
+    // re-sniffing it into a document.
     const html = Buffer.from('<html><script>alert(1)</script></html>');
     const url = await put(html, 'evil.html', 'text/html');
     const res = await agent.get(url);
@@ -191,9 +181,8 @@ describe('GET /uploads/:key', () => {
   });
 
   it('serves text inline even when a multibyte char straddles the sniff window', async () => {
-    // 4099 ASCII bytes + a 3-byte '€' (E2 82 AC): byte 4100 (the sniff cutoff)
-    // lands mid-character. Without trimming the partial sequence, the UTF-8 check
-    // would throw and the file would be force-downloaded as octet-stream.
+    // The sniff cutoff (byte 4100) lands inside the 3-byte '€'. An untrimmed partial
+    // sequence fails the UTF-8 check and the file downloads as octet-stream.
     const content = Buffer.concat([
       Buffer.from('a'.repeat(4099)),
       Buffer.from('€ and then some more text to run past the window'),
@@ -218,9 +207,8 @@ describe('GET /uploads/:key', () => {
     expect(res.status).toBe(404);
   });
 
-  // #582 shortened the minted path, but upload_history stores absolutized URLs
-  // that nothing rewrites — so every link shared before the change must still
-  // resolve, including ones pasted into IRC and read by other clients.
+  // upload_history stores absolutized URLs that nothing rewrites, and links pasted
+  // into IRC before #582 shortened the path are still out there.
   it('still serves the same file through the legacy /uploads/local alias', async () => {
     const png = await sharp({
       create: { width: 8, height: 8, channels: 3, background: { r: 9, g: 9, b: 9 } },

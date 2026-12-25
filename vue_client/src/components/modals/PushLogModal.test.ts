@@ -3,10 +3,6 @@
 
 // @vitest-environment happy-dom
 
-// The push log is read to find out why a notification did not arrive, so what
-// it says before its data lands matters: "No client is connected" is a finding,
-// and it used to be shown while the list was still on its way, or had failed.
-
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { setActivePinia, createPinia } from 'pinia';

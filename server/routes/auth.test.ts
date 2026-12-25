@@ -47,9 +47,8 @@ describe('POST /api/auth/setup/password', () => {
   });
 
   it('rejects a username with a space', async () => {
-    // The tightening: a space in a stored username makes 'bob smith', 'bobsmith'
-    // and 'Bob Smith' three lookalike accounts, and it can't survive into the
-    // identd ident either.
+    // A space would make 'bob smith', 'bobsmith' and 'Bob Smith' lookalike accounts,
+    // and cannot survive into the identd ident.
     const res = await testRequest(app).post('/api/auth/setup/password').send({
       username: 'bob smith',
       password: 'longenoughpw',
@@ -119,7 +118,6 @@ describe('login / logout / me', () => {
   });
 
   it('logs in regardless of the case typed', async () => {
-    // 'FirstAdmin' is the same account as 'firstadmin' — case is not identity.
     const res = await testRequest(app).post('/api/auth/login/password').send({
       username: 'FIRSTADMIN',
       password: 'longenoughpw',
@@ -129,9 +127,7 @@ describe('login / logout / me', () => {
   });
 
   it('accepts a grandfathered username with a space at the login prompt', async () => {
-    // Such an account can no longer be CREATED, but one that already exists must
-    // still be able to authenticate — a 400 here would lock a real user out of
-    // their own instance with no recourse but SQL.
+    // Creation rejects such a name; an existing account must still log in.
     const db = (await import('../db/index.js')).default;
     const { setPasswordHash, findUserByUsername } = await import('../db/users.js');
     const { hashPassword } = await import('../services/auth/password.js');
@@ -178,7 +174,7 @@ describe('login / logout / me', () => {
   it('/logout clears the cookie', async () => {
     const res = await testRequest(app).post('/api/auth/logout');
     expect(res.status).toBe(200);
-    // Should set the clearCookie header even when no token was present.
+    // The clearing Set-Cookie is sent even when no token was present.
     expect(
       (res.headers['set-cookie'] as unknown as string[] | undefined)?.some((c: string) =>
         c.startsWith('lurker_session='),
@@ -216,13 +212,11 @@ describe('password management', () => {
     });
     expect(res.status).toBe(200);
 
-    // Old password no longer works.
     const fail = await testRequest(app).post('/api/auth/login/password').send({
       username: 'firstadmin',
       password: 'longenoughpw',
     });
     expect(fail.status).toBe(401);
-    // New one does.
     const ok = await testRequest(app).post('/api/auth/login/password').send({
       username: 'firstadmin',
       password: 'newerpassword',
@@ -339,15 +333,12 @@ describe('POST /api/auth/invite/:token/password', () => {
     expect(res.body.user.role).toBe('user');
   });
 
-  // The account is born with the invite's restrictions: there is no moment in
-  // which the new user could add Libera before an admin limited them.
   it('creates the account with the restrictions the invite carries', async () => {
     const { findUserByUsername, restrictionsOf } = await import('../db/users.js');
     const { createInvite } = await import('../db/invites.js');
     const admin = findUserByUsername('firstadmin')!;
     const held = { networks: ['irc.lurker.chat'], uploads: false };
     const invite = createInvite(admin.id, { expiresInDays: 1, restrictions: held })!;
-    // The landing page can say what the account will be held to.
     const probe = await testRequest(app).get(`/api/auth/invite/${invite.token}`);
     expect(probe.body).toStrictEqual({ valid: true, restrictions: held });
     const res = await testRequest(app).post(`/api/auth/invite/${invite.token}/password`).send({
@@ -358,8 +349,7 @@ describe('POST /api/auth/invite/:token/password', () => {
     expect(restrictionsOf(findUserByUsername('born-held')!)).toStrictEqual(held);
   });
 
-  // The passkey path creates the row at /options, before the credential
-  // exists, so that is where the restrictions have to land.
+  // The passkey path creates the row at /options, before the credential exists.
   it('the passkey path creates the account with them too', async () => {
     const { findUserByUsername, restrictionsOf } = await import('../db/users.js');
     const { createInvite } = await import('../db/invites.js');
@@ -403,8 +393,7 @@ describe('POST /api/auth/invite/:token/password', () => {
 
     deleteUser(findUserByUsername('later-removed')!.id);
 
-    // The redeemer column was ON DELETE SET NULL, so removing the account it let
-    // in handed the one-time link back to anyone still holding the URL.
+    // A redeemer column with ON DELETE SET NULL would reopen the one-time link here.
     const sneak = await testRequest(app).post(`/api/auth/invite/${invite.token}/password`).send({
       username: 'sneaked-in',
       password: 'longenoughpw',
@@ -414,11 +403,7 @@ describe('POST /api/auth/invite/:token/password', () => {
   });
 });
 
-// The native-app front door: password in, session token out, no browser needed.
-//
-// Owns its user rather than reusing `firstadmin`, whose password the
-// password-management suite above rotates mid-file — these tests must not care
-// what order they run in.
+// Owns its user: the password-management suite rotates `firstadmin`'s password mid-file.
 describe('POST /api/auth/login/token', () => {
   const USERNAME = 'nativeclient';
   const PASSWORD = 'nativepassword';
@@ -462,7 +447,6 @@ describe('POST /api/auth/login/token', () => {
     expect(res.body.token.length).toBeGreaterThan(20);
     expect(new Date(res.body.expiresAt).getTime()).toBeGreaterThan(Date.now());
     expect(res.body.user.username).toBe(USERNAME);
-    // A native client has no cookie jar; handing it a Set-Cookie would be noise.
     expect(res.headers['set-cookie']).toBeUndefined();
   });
 

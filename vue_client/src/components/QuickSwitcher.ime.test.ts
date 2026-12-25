@@ -3,17 +3,8 @@
 
 // @vitest-environment happy-dom
 
-// The quick switcher at a real call site, mid-composition.
-//
-// useImeSafeInput.test.ts proves the binding in isolation, with a v-model
-// control to show the assertions can fail. This is the other half: that the
-// switcher's filter is actually wired to it, so the list narrows while an
-// Android keyboard is still composing the word instead of sitting on the
-// unfiltered set until the keyboard is dismissed.
-//
-// The switcher stands in for the other eleven fields (#622) — they all bind the
-// same `:value` + `@input` pair, and the composable's own suite covers what the
-// binding does. Reintroducing v-model here is what this catches.
+// Call-site check that the switcher's filter uses the IME-safe binding (#622).
+// Reintroducing v-model here fails it.
 
 import { describe, it, expect, afterEach, beforeEach } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
@@ -56,8 +47,7 @@ async function nextFrame() {
 }
 
 // A soft keyboard delivering one word: the DOM value updates per keystroke
-// inside a composing run that never ends. See composeWord in
-// useImeSafeInput.test.ts.
+// inside a composing run that never ends.
 async function composeWord(el: HTMLInputElement, word: string) {
   el.dispatchEvent(new Event('compositionstart', { bubbles: true }));
   for (let i = 1; i <= word.length; i++) {
@@ -84,10 +74,8 @@ describe('QuickSwitcher filter under IME composition', () => {
 
   it('narrows the list while the word is still composing', async () => {
     const { wrapper, el } = await mountSwitcher();
-    // Sanity: with no query this is the alt-tab view, so the active buffer
-    // (#apple) is dropped for a reason unrelated to the filter, and the
-    // network's own server row rides along from flattenBufferOrder, as does
-    // the system buffer's.
+    // With no query this is the alt-tab view: the active buffer (#apple) is
+    // dropped, and the server and system rows come from flattenBufferOrder.
     expect(labels(wrapper)).toEqual(['[server]', '[system]', '#mango', '#zebra']);
 
     await composeWord(el, 'zeb');
@@ -96,10 +84,7 @@ describe('QuickSwitcher filter under IME composition', () => {
   });
 
   it('ignores the Enter that confirms an IME candidate', async () => {
-    // The regression a live model opens up: onKeydown's Enter branch picks the
-    // selected row, and with v-model gone this keypress is no longer answered
-    // with a stale-and-harmless query. The IME owns Enter while composing — it
-    // is confirming a candidate, not asking to switch buffers.
+    // With a live model, onKeydown's Enter branch would pick the selected row.
     const { wrapper, el } = await mountSwitcher();
     await composeWord(el, 'zeb');
 
@@ -113,9 +98,8 @@ describe('QuickSwitcher filter under IME composition', () => {
   });
 
   it('keeps narrowing as the composed word grows', async () => {
-    // The frozen-model failure isn't "no filtering at all" — it's filtering on
-    // whatever the model held when the composition opened. Typing a second
-    // word after a committed first would still narrow, just to the wrong set.
+    // A frozen model filters on what it held when the composition opened, so
+    // it still narrows, to the wrong set.
     const { wrapper, el } = await mountSwitcher();
 
     await composeWord(el, 'ma');

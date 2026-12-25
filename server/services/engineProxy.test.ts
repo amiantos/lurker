@@ -1,18 +1,10 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Proxied connections through the engine (#303), end to end: the app configures
-// a proxy in its database, and a different process entirely dials through it.
-//
-// ⚠⚠ The last test here is the one that matters most in the whole feature. An
-// engine below protocol minor 5 has no field to carry the proxy in and would
-// IGNORE it — dialling direct and reporting success. That is worse than the
-// client-certificate skew it mirrors: a missing certificate fails visibly
-// (services refuse you, SASL EXTERNAL errors), while a missing proxy just
-// works, with the user's real address on the wire and the UI saying otherwise.
-// It is invisible to every other test we have, so it is asserted here.
+// Proxied connections through the engine (#303): the app stores the proxy, the
+// engine process dials through it.
 
-// MUST be first: redirects DATABASE_PATH before anything opens the db.
+// Must be first: redirects DATABASE_PATH before anything opens the db.
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createUser } from '../db/users.js';
@@ -84,8 +76,8 @@ describe('proxied connections through the engine', () => {
     const conn = connect(network);
     try {
       await until(() => conn.state === 'connected', 5000, 'connected through the proxy');
-      // The engine opened the socket, so the proxy having seen the request is
-      // the only proof that the app's setting crossed the link at all.
+      // The engine opened the socket, so the proxy's request log is the only
+      // proof the setting crossed the link.
       expect(proxy.requests.length).toBeGreaterThan(0);
       expect(proxy.lastRequest).toMatchObject({ port: ircd.port });
     } finally {
@@ -111,7 +103,9 @@ describe('proxied connections through the engine', () => {
     }
   });
 
-  // ⚠⚠ See the header. This is the silent-failure case.
+  // An engine below protocol minor 5 has no field for the proxy and would
+  // ignore it: a direct dial that reports success, with the user's real
+  // address on the wire.
   it('refuses to dial through an engine that predates the field', async () => {
     const proxy = await proxyToIrcd('socks5');
     const before = proxy.requests.length;
@@ -128,8 +122,7 @@ describe('proxied connections through the engine', () => {
       const conn = connect(network);
       try {
         await until(() => conn.state === 'disconnected', 5000, 'refused');
-        // Neither route was taken: not through the proxy, and — the point —
-        // not around it either.
+        // Neither through the proxy nor around it.
         expect(proxy.requests.length).toBe(before);
         expect(ircd.client('skewedproxy')).toBeUndefined();
       } finally {
@@ -141,8 +134,6 @@ describe('proxied connections through the engine', () => {
   });
 
   it('still dials through an old engine when the network has no proxy', async () => {
-    // The gate is about the network's setting, not about the engine's age: an
-    // unproxied network must keep working against every engine it ever did.
     const network = makeNetwork('oldengineok');
     const link = EngineLink.shared();
     const real = link.engineMinor;

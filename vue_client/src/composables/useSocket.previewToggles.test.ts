@@ -3,26 +3,22 @@
 
 // @vitest-environment happy-dom
 
-// #693: the preview re-prime watcher is created from inside `useSocket`'s `onMounted`, so it was
-// registered in the CALLING COMPONENT's effect scope and stopped when that component unmounted —
-// and the module-level `previewTogglesWired` latch then guaranteed it was never rebuilt. The
-// route that mounts first owns it; opening Settings destroys it.
-//
-// ⚠⚠ Every test here UNMOUNTS the owning component before flipping the toggle. Asserting that the
-// watcher fires while the first component is still mounted passes against the bug.
+// A watcher created in `useSocket`'s `onMounted` joins the calling component's effect scope and
+// stops when it unmounts (#693). Each test unmounts the owning component before flipping the
+// toggle; with it still mounted the assertion passes against the bug.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { defineComponent, nextTick } from 'vue';
 import { mount } from '@vue/test-utils';
 import { setActivePinia, createPinia } from 'pinia';
 
-// `vi.hoisted`, because the `vi.mock` factory below is hoisted above ordinary top-level consts.
+// `vi.hoisted`: the `vi.mock` factory is hoisted above ordinary top-level consts.
 const { primePreviews } = vi.hoisted(() => ({
   primePreviews: vi.fn<(texts: unknown[], toggles: unknown) => void>(),
 }));
 vi.mock('./useLinkPreview.js', () => ({
   primePreviews,
-  // `useSocket` imports the module, so anything else it pulls in must exist.
+  // The mock replaces the whole module, so any other export its importers read must exist.
   previewRevision: { value: 0 },
 }));
 
@@ -46,7 +42,6 @@ import { useConfigStore } from '../stores/config.js';
 import { useSettingsStore } from '../stores/settings.js';
 import { useBuffersStore } from '../stores/buffers.js';
 
-/** A route component, standing in for DesktopChat / Settings. */
 const RouteView = defineComponent({
   setup() {
     useSocket();
@@ -90,22 +85,17 @@ describe('preview toggle re-prime survives a route change (#693)', () => {
   it('still fires after the component that wired it has unmounted', async () => {
     const settings = seed();
 
-    // 1. Load '/': the chat view mounts and calls useSocket().
     const chat = mount(RouteView);
     await nextTick();
 
-    // 2. Navigate to '/settings': the chat view is destroyed. No KeepAlive anywhere in the app,
-    //    so this is a real teardown, not a deactivation.
+    // The app has no KeepAlive, so a route change is a real teardown, not a deactivation.
     chat.unmount();
     await nextTick();
     primePreviews.mockClear();
 
-    // 3. The user switches link previews on, from the Settings route.
     settings.values = { ...settings.values, 'chat.link_previews.enabled': true };
     await nextTick();
 
-    // Under the bug: the watcher died with the chat view, the latch blocked a rebuild, and
-    // nothing primed — every existing message stayed without a preview until a full reload.
     expect(primePreviews).toHaveBeenCalled();
   });
 
@@ -117,7 +107,7 @@ describe('preview toggle re-prime survives a route change (#693)', () => {
     chat.unmount();
     await nextTick();
 
-    // The Settings route calls useSocket() too — and hits the wired-once latch.
+    // The second caller hits the module-level wired-once latch.
     const settingsView = mount(RouteView);
     await nextTick();
     primePreviews.mockClear();
@@ -169,7 +159,6 @@ describe('preview toggle re-prime survives a route change (#693)', () => {
     settings.values = { ...settings.values, 'chat.link_previews.enabled': false };
     await nextTick();
 
-    // Turning one off needs no work — the rows simply stop rendering.
     expect(primePreviews).not.toHaveBeenCalled();
   });
 });

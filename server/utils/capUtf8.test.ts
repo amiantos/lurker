@@ -18,7 +18,6 @@ describe('capUtf8', () => {
   });
 
   it('cuts between graphemes', () => {
-    // A ZWJ family is one grapheme of 25 bytes.
     const family = '👨‍👩‍👧‍👦';
     expect(utf8Bytes(family)).toBe(25);
     expect(capUtf8('a' + family, 25)).toBe('a');

@@ -110,7 +110,7 @@ describe('glob masks', () => {
   it('bare-nick mask is anchored (not a substring)', () => {
     const rules = [r({ mask: 'bozo', levels: ['ALL'] })];
     expect(evalRules(rules, { nick: 'Bozo' }).hide).toBe(true); // case-insensitive
-    expect(evalRules(rules, { nick: 'bozoXYZ' }).hide).toBe(false); // anchored
+    expect(evalRules(rules, { nick: 'bozoXYZ' }).hide).toBe(false);
   });
 });
 
@@ -218,16 +218,13 @@ describe('NOUNREAD / NONOTIFY modifier levels (issue #359)', () => {
   });
 
   it('NOUNREAD alone produces no per-message verdict (badge-only, via channelMutesUnread)', () => {
-    // NOUNREAD is not a per-message verdict field — its only effect is the
-    // whole-buffer badge downgrade tested in the channelMutesUnread block below.
     expect(
       evalRules([r({ channels: ['#chan'], levels: ['NOUNREAD'] })], { target: '#chan' }),
     ).toEqual({ hide: false, nohilight: false, nonotify: false });
   });
 
   it('NONOTIFY vetoes NON-highlightable types too (notices/joins) — quietest wins', () => {
-    // A muted channel/network must silence a notify_always notice/join, not just
-    // messages — so nonotify is NOT bounded to highlightable types.
+    // A muted channel or network also silences a notify_always notice or join.
     const rules = [r({ channels: ['#chan'], levels: ['NONOTIFY'] })];
     expect(evalRules(rules, { target: '#chan', type: 'notice', text: 'hi' }).nonotify).toBe(true);
     expect(evalRules(rules, { target: '#chan', type: 'join', text: '' }).nonotify).toBe(true);
@@ -248,8 +245,7 @@ describe('NOUNREAD / NONOTIFY modifier levels (issue #359)', () => {
   });
 
   it('a scope mute (mask null) vetoes a nick-less event; a sender mute does not', () => {
-    // A nick-less notifying line (e.g. a server notice in a notify_always
-    // channel) must still be silenced by a muted channel/network.
+    // A nick-less line is e.g. a server notice in a notify_always channel.
     expect(
       evalRules([r({ mask: null, channels: ['#chan'], levels: ['NONOTIFY'] })], {
         nick: null,
@@ -258,7 +254,6 @@ describe('NOUNREAD / NONOTIFY modifier levels (issue #359)', () => {
         type: 'notice',
       }).nonotify,
     ).toBe(true);
-    // …but a sender-specific mute can't match a null nick.
     expect(
       evalRules([r({ mask: 'bob', levels: ['NONOTIFY'] })], { nick: null, userhost: null })
         .nonotify,

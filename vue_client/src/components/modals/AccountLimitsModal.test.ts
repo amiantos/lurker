@@ -3,9 +3,6 @@
 
 // @vitest-environment happy-dom
 
-// A hosted cell gets the service's pitch and a Subscribe link; self-hosted,
-// a sentence that follows the restriction set and nothing to buy.
-
 import { describe, it, expect, beforeEach } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';

@@ -15,12 +15,9 @@ const R = '\x0F';
 const all = (text: string, literals: string[] = []) => applyFormatMarkup(text, 'all', literals);
 const md = (text: string) => applyFormatMarkup(text, 'markdown');
 
-// Halloy's encoder tests (data/src/message/formatting/encode.rs, `internal_format`),
-// carried over. Where Lurker differs on purpose the case says how: `__x__`
-// underlines (Discord's dialect), colours are written as two digits, `<url>`
-// keeps its brackets, and `||spoiler||` belongs to applySpoilerMarkup. Every
-// case of theirs is here but the ones for encodings Lurker does not have (one
-// markdown feature at a time).
+// Halloy's encoder tests (data/src/message/formatting/encode.rs, `internal_format`).
+// Deliberate differences: `__x__` underlines (Discord's dialect), colours are two
+// digits, `<url>` keeps its brackets, `||spoiler||` belongs to applySpoilerMarkup.
 describe('applyFormatMarkup — Halloy’s cases', () => {
   it.each([
     ['_hello_', `${I}hello${I}`],
@@ -162,8 +159,7 @@ describe('applyFormatMarkup — markdown', () => {
     );
   });
 
-  // Quadratic here is seconds per keystroke, and the recursive version this
-  // replaced overflowed the stack: neither would finish inside the timeout.
+  // A quadratic or recursive scan would not finish inside the timeout.
   it('is linear on a long line of unclosed delimiters', () => {
     for (const unit of ['*a ', '{"_id":1,"_rev":2},', 'a_ *b ', '~~a ']) {
       const text = unit.repeat(40000);
@@ -254,7 +250,7 @@ describe('applyFormatMarkup — with the spoiler pass after it', () => {
     expect(wire('||secret $r still secret||')).toBe(`${C}14,14secret  still secret${C}`);
     expect(wire('||a $c4 b $c c||')).toBe(`${C}14,14a  b  c${C}`);
     expect(wire('$b||a $r b||')).toBe(`${B}${C}14,14a ${B} b${C}`);
-    // Outside one they are what they were.
+    // Outside a spoiler a token keeps its effect.
     expect(wire('||a|| $r b')).toBe(`${C}14,14a${C} ${R} b`);
   });
 

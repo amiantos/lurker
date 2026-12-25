@@ -37,28 +37,23 @@ describe('splitSay', () => {
   });
 
   it('splits a string that exceeds the byte limit, with every chunk ≤ limit', () => {
-    // Long ASCII word — forces grapheme-level breaks. Picking just over 2x
-    // so we know we get at least 3 chunks.
+    // One unbroken word forces grapheme-level breaks.
     const text = 'a'.repeat(MESSAGE_MAX_BYTES * 2 + 50);
     const chunks = splitSay(text);
     expect(chunks.length).toBeGreaterThanOrEqual(3);
     for (const c of chunks) {
       expect(byteLen(c)).toBeLessThanOrEqual(MESSAGE_MAX_BYTES);
     }
-    // No content loss — concatenating reconstructs the original.
     expect(chunks.join('')).toBe(text);
   });
 
   it('breaks at word boundaries when possible', () => {
-    // Build a stream of short words that adds up past the limit. We should
-    // get a break at a space boundary, not mid-word.
     const word = 'foo ';
     const text = word.repeat(Math.ceil((MESSAGE_MAX_BYTES * 1.5) / word.length));
     const chunks = splitSay(text);
     expect(chunks.length).toBeGreaterThan(1);
     for (const c of chunks) {
-      // Each chunk should consist of whole 'foo' tokens (and spaces) — never
-      // a fragment like 'fo' or 'o'.
+      // Whole 'foo' tokens only, never a fragment.
       expect(
         c
           .replace(/\s+/g, ' ')
@@ -75,13 +70,11 @@ describe('splitSay', () => {
   });
 
   it('drops empty lines between newlines (irc-framework behavior)', () => {
-    // \n\n collapses to one separator with no empty chunk between them.
     expect(splitSay('one\n\ntwo')).toEqual(['one', 'two']);
   });
 
   it('respects byte length, not character length, for multi-byte UTF-8', () => {
-    // '🔥' is 4 UTF-8 bytes per emoji. 100 of them = 400 bytes, over the 350
-    // byte limit, so the result must split.
+    // '🔥' is 4 UTF-8 bytes; 100 of them are 400 bytes.
     const text = '🔥'.repeat(100);
     const chunks = splitSay(text);
     expect(chunks.length).toBeGreaterThan(1);
@@ -98,7 +91,7 @@ describe('splitAction', () => {
   });
 
   it('uses the tighter ACTION byte budget', () => {
-    // A line that fits in PRIVMSG (350) but not in ACTION (341) should split.
+    // 345 bytes fit PRIVMSG (350) but not ACTION (341).
     const text = 'a'.repeat(345);
     expect(splitSay(text)).toHaveLength(1);
     const actionChunks = splitAction(text);
@@ -109,9 +102,8 @@ describe('splitAction', () => {
   });
 
   it('does not pre-split on newlines (matches irc-framework)', () => {
-    // irc-framework's client.action() doesn't split on \n the way sendMessage
-    // does — newlines stay embedded in the CTCP body. We mirror that so the
-    // self-message events match what was actually transmitted.
+    // irc-framework's client.action() leaves newlines embedded in the CTCP
+    // body; the self-message events must match what was transmitted.
     const chunks = splitAction('one\ntwo');
     expect(chunks).toEqual(['one\ntwo']);
   });
@@ -143,8 +135,7 @@ describe('splitMultiline', () => {
   });
 
   it('PRESERVES interior blank lines (unlike splitSay, which drops them)', () => {
-    // A blank line round-trips as an empty PRIVMSG, so a pasted paragraph break
-    // survives. splitSay('a\n\nb') would be ['a','b']; multiline keeps the gap.
+    // A blank line goes out as an empty PRIVMSG, so a paragraph break survives.
     expect(splitMultiline('a\n\nb')).toEqual([
       { content: 'a', concat: false },
       { content: '', concat: false },
@@ -153,8 +144,6 @@ describe('splitMultiline', () => {
   });
 
   it('trims leading/trailing blank lines (no spurious edge messages)', () => {
-    // 'hello\n' must not send a trailing empty PRIVMSG the legacy path would
-    // drop. Interior blanks still survive; pure-blank input is empty.
     expect(splitMultiline('hello\n')).toEqual([{ content: 'hello', concat: false }]);
     expect(splitMultiline('\na\n\nb\n')).toEqual([
       { content: 'a', concat: false },
@@ -165,8 +154,7 @@ describe('splitMultiline', () => {
   });
 
   it('byte-splits an over-long line and marks the continuations concat', () => {
-    // One logical line over the per-message budget: the 2nd+ chunks carry
-    // concat so the receiver rejoins them without inserting a newline.
+    // concat tells the receiver to rejoin a chunk without a newline.
     const long = 'a'.repeat(MESSAGE_MAX_BYTES * 2 + 50);
     const parts = splitMultiline(long);
     expect(parts.length).toBeGreaterThanOrEqual(3);
@@ -175,13 +163,10 @@ describe('splitMultiline', () => {
     for (const p of parts) {
       expect(byteLen(p.content)).toBeLessThanOrEqual(MESSAGE_MAX_BYTES);
     }
-    // Joining the content back (concat = no separator) reconstructs the line.
     expect(parts.map((p) => p.content).join('')).toBe(long);
   });
 
   it('only the first chunk of each line is non-concat', () => {
-    // Two over-long lines: each line restarts with a non-concat head, then
-    // concat continuations — so reassembly inserts exactly one newline between.
     const a = 'a'.repeat(MESSAGE_MAX_BYTES + 10);
     const b = 'b'.repeat(MESSAGE_MAX_BYTES + 10);
     const parts = splitMultiline(`${a}\n${b}`);
@@ -193,9 +178,8 @@ describe('splitMultiline', () => {
 });
 
 describe('splitMultiline keeps the whitespace a concat cut lands on', () => {
-  // A long line as someone types it: words and spaces, no newline. Over the
-  // default budget, so it goes as concat continuations the receiver glues back
-  // together — and lineBreak dropped the space at each cut.
+  // lineBreak drops the space at each cut; concat continuations are glued
+  // back with no separator, so the pieces must keep it.
   const LOREM =
     'Lorem ipsum dolor sit amet consectetur adipiscing elit. Quisque faucibus ex sapien vitae pellentesque sem placerat. In id cursus mi pretium tellus duis convallis. Tempus leo eu aenean sed diam urna tempor. Pulvinar vivamus fringilla lacus nec metus bibendum egestas. Iaculis massa nisl malesuada lacinia integer nunc posuere. Ut hendrerit semper vel class aptent taciti sociosqu. Ad litora torquent per conubia nostra inceptos himenaeos. Lorem ipsum dolor sit amet consectetur adipiscing elit. Quisque faucibus ex sapien vitae pellentesque sem placerat. In id cursus mi pretium tellus duis convallis. Tempus leo eu aenean sed diam urna tempor. Pulvinar vivamus fringilla lacus nec metus bibendum egestas. Iaculis massa nisl malesuada lacinia integer nunc posuere. Ut hendrerit semper vel class aptent taciti sociosqu. Ad litora torquent per conubia nostra inceptos himenaeos.';
 
@@ -232,8 +216,7 @@ describe('splitMultiline keeps the whitespace a concat cut lands on', () => {
   });
 
   it('keeps the cut whitespace of an indented line (a code paste)', () => {
-    // lineBreak keeps an indent that fits inside the first piece, so the first
-    // piece itself begins with whitespace.
+    // lineBreak keeps an indent that fits inside the first piece.
     for (const text of ['    if (x) { return y; } else { z(); }', '   aaaa bbbb cccc']) {
       const wires = splitMultiline(text, 10);
       expect(wires.length).toBeGreaterThan(1);
@@ -276,15 +259,12 @@ describe('partitionMultiline', () => {
   });
 
   it('splits into multiple batches past the byte budget', () => {
-    // Three ~60-byte lines, max-bytes 100 → one line per batch.
     const body = `${'a'.repeat(60)}\n${'b'.repeat(60)}\n${'c'.repeat(60)}`;
     const batches = partitionMultiline(body, { maxBytes: 100, maxLines: 24 });
     expect(batches).toHaveLength(3);
   });
 
   it('keeps a byte-split (concat) logical line whole when it fits a batch', () => {
-    // 'a'*400 → [350 + 50(concat)] = 2 wire messages, 400 bytes — well within
-    // the budget, so it stays in one batch alongside the next line.
     const batches = partitionMultiline(`${'a'.repeat(400)}\nb`, big);
     expect(batches).toHaveLength(1);
     expect(batches[0]).toEqual([
@@ -295,8 +275,7 @@ describe('partitionMultiline', () => {
   });
 
   it('tears a single line that is bigger than a whole batch (no overflow, no data loss)', () => {
-    // max-lines 1 can't hold the 2-wire line whole, so it must split across
-    // batches rather than emit one over-budget batch the server would reject.
+    // The server rejects an over-budget batch, so the 2-wire line splits.
     const byLines = partitionMultiline(`${'a'.repeat(400)}\nb`, { maxBytes: 4096, maxLines: 1 });
     expect(byLines.map((b) => b.map((w) => w.content))).toEqual([
       ['a'.repeat(350)],
@@ -304,13 +283,11 @@ describe('partitionMultiline', () => {
       ['b'],
     ]);
 
-    // Same when the byte budget is the binding constraint.
     const byBytes = partitionMultiline('a'.repeat(400), { maxBytes: 380, maxLines: 24 });
     expect(byBytes.map((b) => b.map((w) => w.content))).toEqual([
       ['a'.repeat(350)],
       ['a'.repeat(50)],
     ]);
-    // Every batch is within budget — the whole point.
     for (const batch of byBytes) {
       const bytes = batch.reduce((n, w) => n + new TextEncoder().encode(w.content).byteLength, 0);
       expect(bytes).toBeLessThanOrEqual(380);
@@ -318,17 +295,15 @@ describe('partitionMultiline', () => {
   });
 
   it('re-chunks wire content so no batch overflows even when max-bytes < 350', () => {
-    // Pathological server (max-bytes 100 < a full wire line): a single wire
-    // message is normally ≤350B, so it would overflow a 100B batch — partition
-    // must re-chunk it smaller. (Production gates this to legacy via
-    // multilineLimits, but the partition must never emit an over-budget batch.)
+    // A wire message is up to 350 bytes, so it overflows a 100-byte batch
+    // unless re-chunked. Production sends such servers down the legacy path
+    // via multilineLimits.
     const batches = partitionMultiline('a'.repeat(900), { maxBytes: 100, maxLines: 24 });
     expect(batches.length).toBeGreaterThan(1);
     for (const batch of batches) {
       const bytes = batch.reduce((n, w) => n + new TextEncoder().encode(w.content).byteLength, 0);
       expect(bytes).toBeLessThanOrEqual(100);
     }
-    // No content lost — joining every wire reconstructs the original line.
     expect(
       batches
         .flat()
@@ -340,8 +315,8 @@ describe('partitionMultiline', () => {
 
 describe('partitionMultiline tearing a line across batches', () => {
   it('keeps the whitespace at a re-cut when a wire piece outgrows max-bytes', () => {
-    // A line budget wider than the batch's max-bytes: the 450-byte wire piece
-    // is re-cut to 400, and that cut must not lose its space either.
+    // The line budget (450) is wider than max-bytes (400), so the wire piece
+    // is re-cut.
     const text = 'word '.repeat(100).trim();
     const batches = partitionMultiline(text, { maxBytes: 400, maxLines: 24 }, 450);
     expect(batches.length).toBeGreaterThan(1);
@@ -377,21 +352,21 @@ describe('reassembleMultiline', () => {
 describe('hasInteriorNewline', () => {
   it('is false for single-line input or edge-only newlines', () => {
     expect(hasInteriorNewline('hello')).toBe(false);
-    expect(hasInteriorNewline('hello\n')).toBe(false); // trailing edge
-    expect(hasInteriorNewline('\nhello')).toBe(false); // leading edge
+    expect(hasInteriorNewline('hello\n')).toBe(false);
+    expect(hasInteriorNewline('\nhello')).toBe(false);
     expect(hasInteriorNewline('\n\nhello\n\n')).toBe(false);
     expect(hasInteriorNewline('')).toBe(false);
   });
 
   it('is true when a newline sits between content (a real multi-line body)', () => {
     expect(hasInteriorNewline('a\nb')).toBe(true);
-    expect(hasInteriorNewline('a\n\nb')).toBe(true); // interior blank counts
-    expect(hasInteriorNewline('hello\nworld\n')).toBe(true); // edges trimmed, interior remains
+    expect(hasInteriorNewline('a\n\nb')).toBe(true);
+    expect(hasInteriorNewline('hello\nworld\n')).toBe(true);
   });
 });
 
-// The send path passes the network's real line budget (#1043); every splitter
-// cuts to it instead of irc-framework's fixed 350.
+// The send path passes the network's real line budget (#1043), not
+// irc-framework's fixed 350.
 describe('a line budget other than 350', () => {
   const line = 'word '.repeat(80).trim(); // 399 bytes
 

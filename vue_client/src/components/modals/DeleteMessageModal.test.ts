@@ -3,8 +3,7 @@
 
 // @vitest-environment happy-dom
 
-// The menu's Delete confirm (#1591): the redact goes out only from here, with
-// the reason when one was typed and can travel.
+// The menu's Delete confirm (#1591).
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';

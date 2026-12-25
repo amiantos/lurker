@@ -4,7 +4,6 @@
 import { describe, it, expect } from 'vitest';
 import { createUrlRegex } from './urlPattern.js';
 
-// Collect every URL the shared regex finds in a string.
 function urls(text: string): string[] {
   return text.match(createUrlRegex()) ?? [];
 }
@@ -28,7 +27,6 @@ describe('createUrlRegex', () => {
   });
 
   it('does not match IRC-style host masks with no TLD', () => {
-    // `nick@server` has no dotted TLD — it must not be mistaken for an email.
     expect(urls('kicked nick@server for spam')).toEqual([]);
   });
 
@@ -52,7 +50,6 @@ describe('createUrlRegex', () => {
     const a = createUrlRegex();
     const b = createUrlRegex();
     expect(a).not.toBe(b);
-    // Advancing one instance's lastIndex must not leak into the other.
     a.exec('https://example.com');
     expect(a.lastIndex).toBeGreaterThan(0);
     expect(b.lastIndex).toBe(0);

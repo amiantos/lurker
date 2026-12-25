@@ -3,9 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // A background written as oklch() or color-mix() computes to that form, not
-// rgb(), and was read as dark whatever its lightness (#1521). happy-dom has
-// no canvas to resolve one, so the resolver is stubbed: this covers that the
-// scheme asks it.
+// rgb(), and read as dark whatever its lightness (#1521). happy-dom has no
+// canvas to resolve one, so the resolver is stubbed.
 
 import { describe, it, expect, vi } from 'vitest';
 import { nextTick } from 'vue';

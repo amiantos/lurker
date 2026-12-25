@@ -1,13 +1,10 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// IRCv3 replies (client-tags/reply, #993) end to end: a real IrcConnection over
-// a real socket to the fake ircd, so the tags go through irc-framework's parser
-// exactly as they would from a network. What's asserted is what the user would
-// see — the reply context a line carries when read back and on its live frame,
-// whether it highlights — plus what goes out on the wire when we reply.
+// IRCv3 replies (#993) over a real IrcConnection and socket to the fake ircd,
+// so the tags go through irc-framework's parser.
 
-// MUST be first: redirects DATABASE_PATH before anything opens the db.
+// Must be first: redirects DATABASE_PATH before anything opens the db.
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import db from '../db/index.js';
@@ -56,8 +53,8 @@ interface Rig {
   ircd: FakeIrcd;
 }
 
-// Connected, through the end of the registration burst (react-support is
-// published once the MOTD closes it, after CLIENTTAGDENY), and in `chans`.
+// react-support is published once the MOTD closes the registration burst,
+// after CLIENTTAGDENY.
 async function connect(nick: string, chans: string[], server = ircd): Promise<Rig> {
   const network = createNetwork(userId, {
     name: `reply-${seq++}`,
@@ -98,7 +95,6 @@ function liveByText(rig: Rig, text: string): Ev {
   return ev;
 }
 
-// A peer's line, stored — returns its msgid.
 async function peerSays(
   rig: Rig,
   from: string,
@@ -112,7 +108,6 @@ async function peerSays(
   return msgid;
 }
 
-// One of our own lines, stored from its echo — returns its row.
 async function weSay(rig: Rig, target: string, text: string): Promise<MessageEvent> {
   rig.conn.say(target, text);
   await until(() => rows(rig, target).some((m) => m.text === text), 5000, `echo "${text}"`);
@@ -148,15 +143,13 @@ describe('receiving replies', () => {
       await peerSays(rig, 'carol', '#r1', 'same here', [`+reply=${parentMsgid}`]);
       expect(rowByText(rig, '#r1', 'same here').replyTo).toEqual(expected);
 
-      // A line that isn't a reply carries nothing.
       expect(rowByText(rig, '#r1', 'anyone tried the new build?')).not.toHaveProperty('replyTo');
     } finally {
       rig.conn.dispose();
     }
   });
 
-  // #998: out of its buffer — a search hit, an activity item — a reply still
-  // quotes what it answers, resolved the same way the timeline resolves it.
+  // #998: a reply read outside its buffer still quotes its parent.
   it('quotes the parent on search and activity reads too', async () => {
     const rig = await connect('recv5', ['#r5']);
     try {
@@ -177,7 +170,6 @@ describe('receiving replies', () => {
       });
       const feed = searchMessages(userId, { matched: true, networkId: rig.network.id });
       expect(feed.find((m) => m.text === 'recv5: the release one')?.replyTo).toEqual(expected);
-      // A line that isn't a reply still carries nothing.
       const plain = searchMessages(userId, { query: 'branch', networkId: rig.network.id });
       expect(plain.map((m) => m.text)).toEqual(['which branch?']);
       expect(plain[0]).not.toHaveProperty('replyTo');
@@ -244,8 +236,7 @@ describe('receiving replies', () => {
   });
 });
 
-// The stored root of a chain of replies (#993): read straight off the row;
-// the wire's copy (replyTo.root) is checked under 'the root on the wire' below.
+// The stored root, read off the row rather than the wire's replyTo.root.
 function rootOf(rig: Rig, target: string, text: string): string | null {
   const id = rowByText(rig, target, text).id;
   return (
@@ -324,7 +315,6 @@ describe('the root on the wire', () => {
 
       expect(rowByText(rig, '#th1', 'nested').replyTo?.root).toBe(top);
       expect(liveByText(rig, 'nested').replyTo).toMatchObject({ msgid: r1, root: top });
-      // In a DM too.
       await peerSays(rig, 'bob', 'thr1', 'thr1: a dm reply', ['+draft/reply=dm-root']);
       expect(rowByText(rig, 'bob', 'thr1: a dm reply').replyTo?.root).toBe('dm-root');
     } finally {
@@ -366,7 +356,7 @@ describe('a reply to the user', () => {
     const rig = await connect('mine2', ['#h2']);
     try {
       const mine = await weSay(rig, '#h2', 'ping me back');
-      // Addressed AND a reply: the own-nick rule matches as well.
+      // Addressed and a reply: the own-nick rule matches as well.
       await peerSays(rig, 'bob', '#h2', 'mine2: sure', [`+draft/reply=${mine.msgid}`]);
       expect(countHighlightsNewer(rig.network.id, '#h2', mine.id)).toBe(1);
     } finally {

@@ -1,13 +1,11 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The TLS layer under secure DCC (#1157), against the two peers that exist:
-// KVIrc without a certificate, which offers only the anonymous suites, and a
-// peer with a self-signed one (KVIrc given a cert, ZNC's schat module). The
-// wire grammar is pinned in dcc.test.ts and the engines take a socket they
-// are handed, so these are what makes a secure DCC secure at all.
+// Secure DCC's TLS layer (#1157) against the two real peer shapes: KVIrc
+// without a certificate (anonymous suites only) and a self-signed peer
+// (KVIrc with a cert, ZNC's schat).
 
-// MUST be first — the certificate lives beside the DB, so DATABASE_PATH must
+// First import: the certificate lives beside the DB, so DATABASE_PATH must
 // point at a temp dir before anything resolves the data dir.
 import '../../test-utils/isolateDb.js';
 import net from 'net';
@@ -63,8 +61,7 @@ describe('dialDccPeer', () => {
     expect(await echoOnce(socket, socket, 'hi')).toBe('hi');
   });
 
-  // ⚠⚠ The case that needed three deliberate choices in the dial's options
-  // (dccTls.ts header): without any one of them this handshake fails.
+  // Fails if any of the three dial options in the dccTls.ts header is dropped.
   it('reaches a cert-less KVIrc listener over anonymous DH at TLS 1.2', async () => {
     const peer = await startTlsPeer({ anonymous: true });
     peers.push(peer);
@@ -88,7 +85,7 @@ describe('dialDccPeer', () => {
     const secured = socket as tls.TLSSocket;
     expect(secured.getProtocol()).toBe('TLSv1.2');
     expect(secured.getCipher().name).not.toMatch(/^(ADH|AECDH)-/);
-    // Nothing is verified: a self-signed peer is taken as it is.
+    // A self-signed peer is accepted unverified.
     expect(secured.authorized).toBe(false);
   });
 
@@ -132,8 +129,8 @@ describe('secureAcceptedDccSocket', () => {
     const ours = await secured;
     sockets.push(ours);
     expect(ours).toBeInstanceOf(tls.TLSSocket);
-    // Our side has a certificate, so KVIrc's client gets an authenticated
-    // suite even though its list allows the anonymous ones.
+    // The accepting side has a certificate, so the suite is authenticated even
+    // though the client's list allows anonymous ones.
     expect(client.getCipher().name).not.toMatch(/^(ADH|AECDH)-/);
     expect(await echoOnce(client, ours, 'hello\r\n')).toBe('hello\r\n');
     expect(await echoOnce(ours, client, 'back\r\n')).toBe('back\r\n');
@@ -162,8 +159,6 @@ describe('secureAcceptedDccSocket', () => {
   });
 });
 
-// The connected line names the suite, as KVIrc's does — the one fact about
-// the TLS worth a line, since nothing verified the other side.
 describe('describeDccTls', () => {
   it('names the protocol and cipher of a TLS socket once the handshake is done', async () => {
     const peer = await startTlsPeer({ anonymous: true });

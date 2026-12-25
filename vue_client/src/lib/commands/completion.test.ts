@@ -14,10 +14,8 @@ import {
 import { specFor } from './registry.js';
 import type { Alias } from '../../../../shared/aliases.js';
 
-// What the caret is sitting in, and the token a pick replaces. The first three
-// groups are the mobile apps' CommandCompletionTests, case for case, so the two
-// classifiers answer alike where they overlap; the rest is what only the web
-// completes.
+// The first three groups mirror the mobile apps' CommandCompletionTests case
+// for case, so the two classifiers agree where they overlap.
 
 function arg(value: string, caret = value.length) {
   const ctx = completionContext(value, caret);
@@ -448,8 +446,7 @@ describe("the user's own aliases (#276)", () => {
   });
 });
 
-// The line kept in view while the arguments are typed (#1369): the usage as
-// text, with the word under the caret in brackets here.
+// #1369. `line` is the usage as text, its part under the caret in braces.
 describe('the usage line', () => {
   const line = (value: string, caret = value.length, aliases: Alias[] = []) => {
     const hint = usageHint(value, caret, aliases);

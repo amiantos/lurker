@@ -135,7 +135,6 @@ describe('matchEvent — URL exclusion', () => {
 
   it('replaces a stripped URL with whitespace so neighbours cannot fuse', () => {
     const compiled = compileRules([rule({ pattern: 'amiantos' })]);
-    // 'ami' + URL + 'antos' must not collapse into 'amiantos' once the URL goes.
     expect(matchEvent(event({ text: 'ami https://x.com antos' }), compiled).matched).toBe(false);
   });
 

@@ -13,7 +13,7 @@ describe('buildTextTest — substr', () => {
   it('matches case-insensitive substring by default', () => {
     const test = buildTextTest('word', 'substr', false)!;
     expect(test('a WORD here')).toBe(true);
-    expect(test('keyword inside')).toBe(true); // substring, not whole-word
+    expect(test('keyword inside')).toBe(true);
     expect(test('nothing')).toBe(false);
   });
 
@@ -45,7 +45,7 @@ describe('buildTextTest — plain/glob/regex parity', () => {
 
 describe('buildTextTest — Unicode word boundaries', () => {
   it('treats non-ASCII letters as word chars, not boundaries', () => {
-    // `\W`-based matching wrongly saw `ł` as a boundary and matched `em` inside.
+    // A `\W` boundary would treat `ł` as one and match `em` inside.
     const test = buildTextTest('em', 'plain', false)!;
     expect(test('zrozumiałem')).toBe(false);
     expect(test('łem')).toBe(false);
@@ -76,18 +76,17 @@ describe('stripFormatting / cleanForMatch', () => {
     expect(stripFormatting('\x0304,08QUACK!\x03')).toBe('QUACK!');
     expect(stripFormatting('\x02bold\x0f \x1ditalic\x1d')).toBe('bold italic');
     expect(stripFormatting('\x04FF0000red\x04000000')).toBe('red');
-    // every toggle the renderer handles: bold/mono/reverse/italic/strike/underline/reset
+    // bold, mono, reverse, italic, strike, underline, reset
     expect(stripFormatting('\x02\x11\x16\x1d\x1e\x1f a \x0f')).toBe(' a ');
-    // strike specifically (was missing from FORMAT_RE) — whole-word match sees through it
     expect(stripFormatting('\x1estruck\x1e')).toBe('struck');
     expect(buildTextTest('struck', 'plain', false)!(cleanForMatch('a \x1estruck\x1e word'))).toBe(
       true,
     );
   });
 
-  // The renderer's \x04 rules (#558): a background after the foreground, and a
-  // bare \x04 is a reset. Both were left in, so a highlight right after a hex
-  // background had digits glued to its front and missed.
+  // The renderer's \x04 rules (#558): a background may follow the foreground,
+  // and a bare \x04 is a reset. Left in, the background's digits glue to the
+  // next word and a highlight there misses.
   it('removes a truecolour background and a bare \\x04, as the renderer does', () => {
     expect(stripFormatting('\x04ff0000,00ff00brad\x04 hi')).toBe('brad hi');
     expect(stripFormatting('a\x04b')).toBe('ab');
@@ -99,17 +98,17 @@ describe('stripFormatting / cleanForMatch', () => {
   });
 
   it('lets whole-word matching see through formatting (the colored-QUACK bug)', () => {
-    // Color code leaves a digit glued to the word, which broke the boundary.
+    // The colour code leaves a digit glued to the word, breaking the boundary.
     const test = buildTextTest('QUACK!', 'plain', false)!;
-    expect(test('\x0304QUACK!\x03')).toBe(false); // raw text: boundary broken
-    expect(test(cleanForMatch('\x0304QUACK!\x03'))).toBe(true); // cleaned: matches
+    expect(test('\x0304QUACK!\x03')).toBe(false);
+    expect(test(cleanForMatch('\x0304QUACK!\x03'))).toBe(true);
   });
 
   it('treats a bare reset before digits/comma as a reset, not a color (matches the renderer)', () => {
-    // \x03 + up to 2 digits IS a color code, so the digits go with it...
+    // \x03 takes at most 2 digits as its colour.
     expect(stripFormatting('see \x03123 done')).toBe('see 3 done');
-    // ...but \x03 immediately followed by ',NN' is a bare reset; the ',NN' is
-    // literal text (a bg with no fg is not a color code).
+    // \x03 followed by ',NN' is a bare reset: a background with no foreground
+    // is literal text.
     expect(stripFormatting('a \x03,12 b')).toBe('a ,12 b');
   });
 
@@ -129,7 +128,7 @@ describe('rawIndexForVisibleOffset', () => {
   });
 
   it('skips colour codes so the raw index lands past them', () => {
-    // 7 visible chars are "<FAST> " — the raw index should point at the message.
+    // The 7 visible chars are "<FAST> ".
     const raw = '<\x0313FAST\x03> hi';
     expect(raw.slice(rawIndexForVisibleOffset(raw, 7))).toBe('hi');
   });

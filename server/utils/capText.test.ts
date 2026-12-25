@@ -34,9 +34,9 @@ describe('capText', () => {
   });
 
   it('drops a character whose combining mark falls past the cap', () => {
-    // 'e' fits, but the accent after it would be cut off.
+    // 'e' fits; the combining accent after it does not.
     expect(capText('abé', 3)).toBe('ab');
-    // A skin tone is itself two units, past a cut that lands right after the hand.
+    // The skin tone is two units, past a cut right after the hand.
     expect(capText('ab👋🏽', 4)).toBe('ab');
   });
 

@@ -1,10 +1,6 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Exercises the active-DCC receive engine against a local fake DCC sender (a
-// plain TCP server) — no IRC involved. Covers the happy path (bytes land on
-// disk, onDone fires), the 4-byte ACK backchannel, and early-close failure.
-
 import fs from 'fs';
 import net from 'net';
 import os from 'os';
@@ -14,7 +10,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { crc32Hex, crc32Update } from './dcc.js';
 import { DccReceiver } from './dccReceiver.js';
 
-// Deterministic payload so we can byte-compare the written file.
 function makePayload(n: number): Buffer {
   return Buffer.from(Array.from({ length: n }, (_, i) => i % 256));
 }
@@ -31,8 +26,6 @@ function waitFor(pred: () => boolean, timeoutMs: number): Promise<void> {
   });
 }
 
-// A fake DCC sender: on connect, writes `toSend` then half-closes; meanwhile it
-// records every byte the receiver sends back (the ACK stream).
 function startSender(toSend: Buffer): Promise<{
   port: number;
   acks: () => number[];
@@ -113,18 +106,16 @@ describe('DccReceiver', () => {
       }).start();
     });
 
-    // ACKs flush asynchronously over the socket; the receiver's onDone fires when
-    // the FILE is flushed, which can precede the sender collecting the final ACK.
+    // onDone fires when the file is flushed, which can precede the sender reading the final ACK.
     await waitFor(() => s.acks().at(-1) === payload.length, 2000);
     const acks = s.acks();
     expect(acks.length).toBeGreaterThan(0);
-    expect(acks).toEqual(acks.toSorted((a, b) => a - b)); // monotonically increasing
+    expect(acks).toEqual(acks.toSorted((a, b) => a - b));
     expect(acks.at(-1)).toBe(payload.length);
   });
 
   it('errors when the connection closes before the advertised size arrives', async () => {
     const full = makePayload(100_000);
-    // Sender ships only the first half but the receiver was promised the full size.
     const s = await startSender(full.subarray(0, 50_000));
     sender = s;
     const dest = tmpFile('partial.bin');
@@ -148,7 +139,7 @@ describe('DccReceiver', () => {
     const err = await new Promise<Error>((resolve, reject) => {
       new DccReceiver({
         host: '127.0.0.1',
-        port: 1, // privileged + nothing listening → ECONNREFUSED
+        port: 1, // privileged and nothing listening, so ECONNREFUSED
         size: 10,
         destPath: dest,
         idleTimeoutMs: 2000,
@@ -160,8 +151,7 @@ describe('DccReceiver', () => {
   });
 
   it('reports onError (does not hang) when the destination file open fails', async () => {
-    // Pre-create the path so the receiver's exclusive 'wx' open fails EEXIST,
-    // exercising the write-stream error path (which must still call onError).
+    // The receiver opens with 'wx', so an existing file fails EEXIST on the write stream.
     const payload = makePayload(1000);
     const s = await startSender(payload);
     sender = s;
@@ -183,7 +173,7 @@ describe('DccReceiver', () => {
 
   it('caps writes at the advertised size and ignores overshoot', async () => {
     const advertised = 5000;
-    const payload = makePayload(8000); // sender ships MORE than advertised
+    const payload = makePayload(8000);
     const s = await startSender(payload);
     sender = s;
     const dest = tmpFile('capped.bin');

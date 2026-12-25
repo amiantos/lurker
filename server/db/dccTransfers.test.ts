@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// MUST be first — redirect DATABASE_PATH before the static imports below open
-// the real data/lurker.db.
+// Must be first: redirects DATABASE_PATH before the imports below open the real DB.
 import '../test-utils/isolateDb.js';
 import { beforeAll, describe, expect, it } from 'vitest';
 
@@ -40,8 +39,7 @@ beforeAll(() => {
 });
 
 describe('dccTransfers', () => {
-  // #1084: the checkpoint's row is what gets published, so it is the row as
-  // written, and only ever the caller's own.
+  // #1084: the returned row is what gets published.
   it('checkpoints progress and hands back the row it wrote, for its owner only', () => {
     const id = insertDccTransfer(userId, {
       network_id: networkId,
@@ -62,7 +60,7 @@ describe('dccTransfers', () => {
       network_id: networkId,
       peer_nick: '[EWG]MArchive',
       filename: 'scene.mkv',
-      advertised_size: 5_368_709_120, // > 4 GiB — must stay exact (64-bit INTEGER)
+      advertised_size: 5_368_709_120, // > 4 GiB, must stay exact (64-bit INTEGER)
       state: 'pending_approval',
     });
     const row = getDccTransfer(userId, id)!;
@@ -89,8 +87,7 @@ describe('dccTransfers', () => {
     expect(row.token).toBe(42);
   });
 
-  // Secure DCC (#1157): an accept or resume after a restart has to wrap its
-  // socket the way the offer asked, so the row remembers.
+  // #1157: an accept or resume after a restart wraps its socket as the offer asked.
   it('records a secure (SSEND) offer, and a plain one as plain', () => {
     const secure = insertDccTransfer(userId, {
       network_id: networkId,
@@ -138,7 +135,6 @@ describe('dccTransfers', () => {
 
     const list = listDccTransfers(userId);
     expect(list.map((r) => r.id)).toContain(id);
-    // newest-first ordering
     expect(list.toSorted((a, b) => b.id - a.id).map((r) => r.id)).toEqual(list.map((r) => r.id));
   });
 
@@ -162,10 +158,8 @@ describe('dccTransfers', () => {
       advertised_size: 0,
       state: 'requested',
     });
-    // Fresh + case-insensitive nick → matched.
     expect(findArmedRequest(userId, networkId, 'queuebot')?.id).toBe(id);
-    // Aged past the arm TTL (120 min) → no longer matched, so a later unsolicited
-    // offer from that nick can't auto-accept.
+    // Past the 120 min arm TTL, so a later unsolicited offer can't auto-accept.
     db.prepare("UPDATE dcc_transfers SET created_at = datetime('now','-3 hours') WHERE id = ?").run(
       id,
     );
@@ -189,7 +183,6 @@ describe('dccTransfers', () => {
     updateDccTransferState(id, 'failed', 'dropped');
     expect(findResumableTransfer(userId, networkId, 'big.iso')?.id).toBe(id);
 
-    // A completed transfer of a different file is not resumable.
     const done = insertDccTransfer(userId, {
       network_id: networkId,
       peer_nick: 'b',
@@ -208,8 +201,7 @@ describe('dccTransfers', () => {
   });
 });
 
-// #1082: a kept file says how it checked out, even once its transfer is
-// cleared from the list.
+// #1082
 describe("a kept file's checksum", () => {
   it('comes from the transfer, and outlives it', async () => {
     const { getDccFile } = await import('./dccFiles.js');
@@ -236,8 +228,7 @@ describe("a kept file's checksum", () => {
   });
 });
 
-// #1133: completing a receive keeps its file. The transfer mirrors the path,
-// and the file must count, and claim its path, once.
+// #1133
 describe('a completed receive', () => {
   it('becomes a kept file, counted once, whose path stays taken', async () => {
     const { dccUsageBytes, dccPathClaimed } = await import('./dccTransfers.js');
@@ -272,14 +263,13 @@ describe('a completed receive', () => {
     // Completing again keeps no second copy.
     expect(markDccCompleted(id, 700)).toBeNull();
     expect(dccUsageBytes(owner).stored).toBe(700);
-    // The file claims its path alone too, as an uploaded one (#1086) will,
-    // with no transfer mirroring it.
+    // The file claims its path with no transfer mirroring it, as an uploaded one will (#1086).
     db.prepare('UPDATE dcc_transfers SET destination_path = NULL WHERE id = ?').run(id);
     expect(dccPathClaimed(owner, '/dcc/kept/show.mkv')).toBe(true);
   });
 });
 
-// #1085: the XDCC queue's rows.
+// #1085
 describe('the XDCC queue', () => {
   let owner: number;
   let net: number;

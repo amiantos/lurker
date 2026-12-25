@@ -3,9 +3,7 @@
 
 // @vitest-environment happy-dom
 
-// Slash-command completion through the real composer (#533): which menu a
-// command line opens, what a pick inserts, and what Enter means while one is
-// up. The grammar itself is covered in lib/commands/completion.test.ts.
+// Completion through the real composer (#533); the grammar is in lib/commands/completion.test.ts.
 
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
@@ -67,13 +65,11 @@ async function key(el: HTMLTextAreaElement, name: string) {
   await flush();
 }
 
-// The rows of whichever popover is open, nearest the input first (the list
-// renders bottom-up).
+// Nearest the input first: the list renders bottom-up.
 const rows = () =>
   [...document.querySelectorAll('.vertical-popover .row')]
     .map((r) => r.textContent?.replace(/\s+/g, ' ').trim() ?? '')
     .toReversed();
-// What went to the server, less the composer's own housekeeping.
 const HOUSEKEEPING = new Set(['input-history-add', 'draft-clear', 'draft-set', 'typing']);
 const sent = () =>
   vi
@@ -109,7 +105,7 @@ describe('slash-command completion', () => {
     await type(el, '/jo');
     await key(el, 'Tab');
     expect(el.value).toBe('/join ');
-    // The channel picker, current channel first.
+    // Current channel first.
     expect(rows()).toEqual(['#mango', '&local', '#apple']);
   });
 
@@ -236,8 +232,7 @@ describe('slash-command completion', () => {
     expect(rows()).toEqual(['on', 'off']);
   });
 
-  // The Appearance pane draws these two by hand, so no registry pane lists
-  // them; /set reaches them all the same.
+  // The Appearance pane draws these two by hand, so no registry pane lists them.
   it('offers the message layout and the avatars switch to /set', async () => {
     const el = await composer();
     await type(el, '/set look.message.lay');
@@ -289,8 +284,7 @@ describe('slash-command completion', () => {
     expect(rows()).toEqual([]);
     await key(el, 'Tab');
     expect(el.value).toBe('/dcc cancel ');
-    // The pick looked again and found nothing to offer for an id, so the next
-    // Tab is still the same walk.
+    // An id has no completions, so the next Tab keeps cycling the subcommand.
     await key(el, 'Tab');
     expect(el.value).toBe('/dcc clear ');
   });
@@ -378,7 +372,6 @@ describe('slash-command completion', () => {
   });
 });
 
-// The usage line (#1369): what the popover's footer says, and the word it marks.
 const usageLine = () =>
   document.querySelector('.vertical-popover .usage-line .usage')?.textContent ?? null;
 const usageMarked = () =>

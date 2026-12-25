@@ -13,10 +13,7 @@ import { useNickNotesStore } from './nickNotes.js';
 
 const send = vi.mocked(socketSend);
 
-// A `=bob` DCC chat is a conversation with bob, so its note IS bob's note.
-// Before this, a note written from the DCC chat header was persisted under
-// `=bob` — a second note about the same person that the DM with bob never
-// showed, and the header's "Edit note" button never found bob's real one.
+// A `=bob` DCC chat's note is bob's note, not a second one stored under `=bob`.
 describe('nick notes — DCC chat targets', () => {
   beforeEach(() => {
     setActivePinia(createPinia());

@@ -1,11 +1,10 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Saving a NickServ login given by hand (#1412): the parser on its own, then a
-// real IrcConnection against the fake ircd, which is where the claim lives. The
-// offer follows the network's 900, never the line that asked for it.
+// Saving a NickServ login given by hand (#1412). The offer follows the
+// network's 900, never the line that asked for it.
 
-// MUST be first: redirects DATABASE_PATH before anything opens the db.
+// Must be first: redirects DATABASE_PATH before anything opens the db.
 import '../../test-utils/isolateDb.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createUser } from '../../db/users.js';
@@ -73,7 +72,6 @@ describe('servicesLoginFromRaw', () => {
       password: 'hunter2',
       registering: true,
     });
-    // Tags are no part of it.
     expect(servicesLoginFromRaw('@label=1 PRIVMSG NickServ :identify hunter2')).toEqual({
       password: 'hunter2',
     });
@@ -148,7 +146,6 @@ describe('offering to save a NickServ login', () => {
     await until(() => conn.state === 'connected', 5000, 'connected');
     await on.waitForRegistration(nick);
     const server = (conn as unknown as { serverTarget(): string }).serverTarget();
-    // The network's word that a login worked.
     const loggedIn = (account: string) =>
       on.sendRaw(
         nick,
@@ -173,7 +170,6 @@ describe('offering to save a NickServ login', () => {
       ensureBufferOpen(userId, t.network.id, 'NickServ');
       t.conn.say('NickServ', 'identify hunter2');
       await t.said('PRIVMSG NickServ :identify hunter2');
-      // Nothing on the strength of the asking alone.
       expect(t.lurkerLines()).toEqual([]);
 
       t.loggedIn('SaverAccount');
@@ -183,13 +179,12 @@ describe('offering to save a NickServ login', () => {
         notable: false,
         text: 'Logged in as SaverAccount. Type /save to log in automatically from now on.',
       });
-      // Offered, not done.
       expect(t.saved().sasl_password).toBeNull();
 
       expect(t.conn.saveLoginOffer('NickServ')).toBe(true);
       // The account is the one the network named, not the nick.
       expect(t.saved()).toMatchObject({ sasl_account: 'SaverAccount', sasl_password: 'hunter2' });
-      // And on the copy this connection's own reconnects read.
+      // Also on the copy this connection's own reconnects read.
       expect(t.conn.network).toMatchObject({
         sasl_account: 'SaverAccount',
         sasl_password: 'hunter2',
@@ -199,7 +194,6 @@ describe('offering to save a NickServ login', () => {
         text: 'Saved. Lurker will log in as SaverAccount on connect.',
       });
 
-      // Once: the offer is spent.
       expect(t.conn.saveLoginOffer('NickServ')).toBe(false);
       expect(t.events.at(-1)).toMatchObject({
         type: 'error',
@@ -355,8 +349,7 @@ describe('offering to save a NickServ login', () => {
   it('offers to replace a saved password that no longer logs in', async () => {
     const t = await connect();
     try {
-      // Saved in the settings since this connection was built, and wrong: no
-      // 900 came of it on this socket.
+      // Saved after this connection was built, and wrong: no 900 on this socket.
       updateNetwork(t.network.id, userId, { sasl_account: 'main', sasl_password: 'old' });
       t.conn.say('NickServ', 'identify main new');
       await t.said('PRIVMSG NickServ :identify main new');

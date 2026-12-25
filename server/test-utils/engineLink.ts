@@ -1,9 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// A bare app-side link to the engine for tests: speaks the frame protocol and
-// nothing else, so engine behaviour can be asserted frame by frame without
-// irc-framework or the real transport in the loop.
+// A bare app-side engine link: the frame protocol only, without irc-framework
+// or the real transport.
 
 import net from 'node:net';
 import { once } from 'node:events';
@@ -45,7 +44,6 @@ export class TestLink {
     return link;
   }
 
-  // Open + hello in one go; resolves once the engine has answered.
   static async connect(
     port: number,
     secret: string,
@@ -56,10 +54,8 @@ export class TestLink {
       op: 'hello',
       protocol: opts.protocol ?? PROTOCOL_MAJOR,
       secret,
-      // One default instance, so the ordinary tests all speak for the same
-      // "database"; the cross-instance cases pass their own.
       instance: opts.instance ?? TEST_INSTANCE,
-      // startedAt is the process generation; omitted, the engine reads 0.
+      // startedAt is the process generation; the engine reads an omitted one as 0.
       app: { version: opts.version ?? 'test', startedAt: opts.startedAt },
     });
     await link.waitFor((f) => f.op === 'hello' || f.op === 'error');
@@ -70,7 +66,6 @@ export class TestLink {
     this.socket.write(encodeFrame(frame));
   }
 
-  // Lines received for `id`, in order.
   lines(id: string): string[] {
     return this.frames
       .filter((f): f is Extract<EngineToApp, { op: 'line' }> => f.op === 'line' && f.id === id)
@@ -100,8 +95,8 @@ export class TestLink {
     });
   }
 
-  // Like waitFor, but only for frames that arrive AFTER this call — for a
-  // second `open` on an id that already had one.
+  // Matches only frames that arrive after this call, e.g. a second `open` on
+  // an id that already had one.
   waitForNew<T extends EngineToApp = EngineToApp>(
     pred: (f: EngineToApp) => boolean,
     timeoutMs = 5000,
@@ -110,7 +105,6 @@ export class TestLink {
     return this.waitFor<T>((f) => this.frames.indexOf(f) >= skip && pred(f), timeoutMs);
   }
 
-  // Wait for an inbound IRC line on `id` matching `re`.
   waitForLine(id: string, re: RegExp, timeoutMs = 5000): Promise<string> {
     return this.waitFor<Extract<EngineToApp, { op: 'line' }>>(
       (f) => f.op === 'line' && f.id === id && re.test(f.line),
@@ -132,7 +126,7 @@ export class TestLink {
     });
   }
 
-  // Simulate the app dying: no detach, no goodbye.
+  // Simulates the app dying: no detach, no goodbye.
   kill(): void {
     this.socket.destroy();
   }

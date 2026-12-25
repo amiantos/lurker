@@ -3,10 +3,7 @@
 
 // @vitest-environment happy-dom
 
-// Admin → DCC (#1080, #1125). Rows are text until "edit", which turns that
-// row's cells into controls under their own headers, with one save. A field
-// that saved silently on blur left admins pressing Enter to make sure, so
-// nothing saves until asked, and "saved" says it landed.
+// Admin → DCC (#1080, #1125). Nothing saves on blur, only on the one save.
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
@@ -75,7 +72,7 @@ describe('Admin → DCC', () => {
     const w = await mountPane();
     await button(w, 'edit').trigger('click');
     expect(w.find('.modal').text()).toContain('dcc for alice');
-    expect(w.find('table.users input').exists()).toBe(false); // the table stays text
+    expect(w.find('table.users input').exists()).toBe(false);
     await boxes(w)[1].setValue(true); // receive
     await limitField(w).setValue('25');
     h.api.mockResolvedValueOnce({ chat: true, receive: true, limitBytes: 25 * GB });
@@ -159,15 +156,13 @@ describe('Admin → DCC', () => {
     expect(w.text()).toContain('above 0');
   });
 
-  // A small limit read back as 0 looked like none, or like an invalid one.
+  // Read back as 0, a small limit looks like none or like an invalid one.
   it('shows a small saved limit with the precision it has', async () => {
     const w = await mountPane({ limitBytes: Math.round(0.001 * GB) });
     await button(w, 'edit').trigger('click');
     expect(limitValue(w)).toBe('0.001');
   });
 
-  // With DCC off for the instance a grant can be cleared before it comes back
-  // on, but not given.
   it('lets a part be taken away, not given, while DCC is off', async () => {
     const w = await mountPane({}, false);
     await button(w, 'edit').trigger('click');

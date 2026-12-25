@@ -4,9 +4,6 @@
 import { describe, it, expect } from 'vitest';
 import { canScrubInPlace, scrubMetadata } from './metadataScrub.js';
 
-// ---- helpers ---------------------------------------------------------------
-
-// Build a RIFF/WebP chunk (FourCC + LE size + payload + even-pad byte).
 function webpChunk(fourcc: string, payload: Buffer): Buffer {
   const head = Buffer.alloc(8);
   head.write(fourcc, 0, 'latin1');
@@ -40,8 +37,7 @@ function listWebpChunks(buf: Buffer): { fourcc: string; payload: Buffer }[] {
 function pngChunk(type: string, payload: Buffer): Buffer {
   const len = Buffer.alloc(4);
   len.writeUInt32BE(payload.length, 0);
-  // CRC is a fixed placeholder — the scrubber copies kept chunks verbatim and
-  // never recomputes or validates CRCs.
+  // Placeholder CRC: the scrubber copies kept chunks verbatim and never validates CRCs.
   return Buffer.concat([len, Buffer.from(type, 'latin1'), payload, Buffer.from([1, 2, 3, 4])]);
 }
 
@@ -60,23 +56,20 @@ function listPngChunks(buf: Buffer): string[] {
   return out;
 }
 
-// A real 2-frame 1×1 GIF89a with a NETSCAPE looping application extension —
-// same fixture the imagePipeline tests use. Exercises the full GIF walker.
+// 2-frame 1×1 GIF89a with a NETSCAPE looping application extension.
 const TWO_FRAME_GIF_B64 =
   'R0lGODlhAQABAIAAAP///wAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQACgAAACwAAAAA' +
   'AQABAAACAkQBACH5BAAKAAAALAAAAAABAAEAAAICRAEAOw==';
 const TWO_FRAME_GIF = Buffer.from(TWO_FRAME_GIF_B64, 'base64');
 
-// Splice `ext` in just before the GIF trailer (0x3B, the final byte).
+// The GIF trailer (0x3B) is the final byte.
 function insertBeforeTrailer(gif: Buffer, ext: Buffer): Buffer {
   return Buffer.concat([gif.subarray(0, gif.length - 1), ext, gif.subarray(gif.length - 1)]);
 }
 
-// ---- WebP ------------------------------------------------------------------
-
 describe('scrubMetadata — WebP', () => {
   it('drops EXIF and XMP chunks and clears the VP8X flag bits, keeping frames', () => {
-    // flags: EXIF(0x08) | XMP(0x04) | Animation(0x02) all set
+    // EXIF (0x08) | XMP (0x04) | Animation (0x02)
     const vp8xPayload = Buffer.concat([Buffer.from([0x0e]), Buffer.alloc(9)]);
     const frame = Buffer.from('framebytes', 'latin1'); // stand-in VP8L payload
     const input = buildWebp([
@@ -90,11 +83,8 @@ describe('scrubMetadata — WebP', () => {
     const chunks = listWebpChunks(out);
 
     expect(chunks.map((c) => c.fourcc)).toEqual(['VP8X', 'VP8L']);
-    // Only the Animation bit survives.
     expect(chunks[0].payload[0]).toBe(0x02);
-    // Frame bytes untouched.
     expect(Buffer.compare(chunks[1].payload, frame)).toBe(0);
-    // RIFF size header matches the new length.
     expect(out.readUInt32LE(4)).toBe(out.length - 8);
     expect(out.toString('latin1')).not.toContain('gps-here');
   });
@@ -104,27 +94,21 @@ describe('scrubMetadata — WebP', () => {
       webpChunk('VP8X', Buffer.concat([Buffer.from([0x02]), Buffer.alloc(9)])),
       webpChunk('VP8L', Buffer.from('framebytes', 'latin1')),
     ]);
-    // Same reference back = provably a no-op.
     expect(scrubMetadata(input, 'webp')).toBe(input);
   });
 
   it('bails (returns input untouched) on a truncated chunk without partial scrubbing', () => {
-    // EXIF first (flagged for removal), then a chunk whose declared size overruns
-    // the buffer. Order matters: the scrubber has already marked the EXIF chunk
-    // gone, so hitting the truncated chunk must make it return the ORIGINAL bytes
-    // (EXIF intact) rather than emit a partially-scrubbed buffer. A broken bail
-    // would drop the EXIF and return a different buffer, failing both assertions.
+    // EXIF precedes the truncated chunk, so it is already marked for removal when
+    // the walk bails. A broken bail returns a new buffer without the EXIF.
     const exif = webpChunk('EXIF', Buffer.from('gps-here', 'latin1'));
     const input = buildWebp([exif, webpChunk('VP8L', Buffer.from('frame', 'latin1'))]);
-    // VP8L size field = RIFF header (12) + EXIF chunk length + FourCC (4).
+    // Offset of the VP8L size field: RIFF header (12) + EXIF chunk + FourCC (4).
     input.writeUInt32LE(9999, 12 + exif.length + 4);
     const out = scrubMetadata(input, 'webp');
     expect(out).toBe(input);
     expect(out.toString('latin1')).toContain('gps-here');
   });
 });
-
-// ---- PNG / APNG ------------------------------------------------------------
 
 describe('scrubMetadata — PNG', () => {
   it('drops text/EXIF/time chunks and keeps structural + frame chunks', () => {
@@ -133,7 +117,7 @@ describe('scrubMetadata — PNG', () => {
       pngChunk('IHDR', Buffer.alloc(13)),
       pngChunk('eXIf', Buffer.from('gps-here', 'latin1')),
       pngChunk('tEXt', Buffer.from('Comment\0secret', 'latin1')),
-      pngChunk('acTL', Buffer.alloc(8)), // APNG animation control — must survive
+      pngChunk('acTL', Buffer.alloc(8)), // APNG animation control
       pngChunk('IDAT', Buffer.from('pixels', 'latin1')),
       pngChunk('IEND', Buffer.alloc(0)),
     ]);
@@ -155,8 +139,6 @@ describe('scrubMetadata — PNG', () => {
   });
 });
 
-// ---- GIF -------------------------------------------------------------------
-
 describe('scrubMetadata — GIF', () => {
   it('is a no-op on a comment-free animated GIF', () => {
     expect(scrubMetadata(TWO_FRAME_GIF, 'gif')).toBe(TWO_FRAME_GIF);
@@ -172,9 +154,7 @@ describe('scrubMetadata — GIF', () => {
 
     const out = scrubMetadata(withComment, 'gif');
     expect(out.toString('latin1')).not.toContain('SECRET-GPS');
-    // The NETSCAPE looping extension is preserved.
     expect(out.toString('latin1')).toContain('NETSCAPE2.0');
-    // Removing exactly what we added reproduces the original.
     expect(Buffer.compare(out, TWO_FRAME_GIF)).toBe(0);
   });
 
@@ -200,8 +180,6 @@ describe('scrubMetadata — GIF', () => {
   });
 });
 
-// ---- SVG -------------------------------------------------------------------
-
 describe('scrubMetadata — SVG', () => {
   it('strips <metadata> elements and XML comments', () => {
     const svg = Buffer.from(
@@ -223,8 +201,6 @@ describe('scrubMetadata — SVG', () => {
   });
 });
 
-// ---- dispatch --------------------------------------------------------------
-
 describe('scrubMetadata — dispatch', () => {
   it('returns the input unchanged for formats without a scrubber', () => {
     const jpeg = Buffer.from('jpeg-ish bytes', 'latin1');
@@ -236,9 +212,8 @@ describe('scrubMetadata — dispatch', () => {
 describe('canScrubInPlace', () => {
   it('is true only for the surgically-scrubbable containers', () => {
     for (const f of ['webp', 'png', 'gif', 'svg']) expect(canScrubInPlace(f)).toBe(true);
-    // Formats that can be animated/multi-page but have no in-place scrubber must
-    // report false so optimize() routes them through the re-encode fallback
-    // rather than passing their EXIF through untouched.
+    // Animated or multi-page formats with no in-place scrubber report false, so
+    // optimize() re-encodes them instead of passing their EXIF through.
     for (const f of ['tiff', 'avif', 'heif', 'jpeg', undefined])
       expect(canScrubInPlace(f)).toBe(false);
   });

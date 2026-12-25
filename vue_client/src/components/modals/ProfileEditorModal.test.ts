@@ -3,8 +3,8 @@
 
 // @vitest-environment happy-dom
 
-// The profile editor (#1189): what it shows, and what Save sends — only the
-// fields that changed, so a key set elsewhere and left alone isn't claimed.
+// Save sends only the fields that changed, so a key set elsewhere and left
+// alone isn't claimed (#1189).
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
@@ -80,8 +80,8 @@ describe('profile editor', () => {
     expect(calls.at(-1)).toEqual({
       url: `/api/networks/${NET}/metadata`,
       method: 'PUT',
-      // The server's pronouns, shown and kept, are saved now too; a saved
-      // field left alone, and an empty one never saved, aren't sent.
+      // The server's pronouns, shown and kept, are saved too; a saved field
+      // left alone, and an empty one never saved, aren't sent.
       body: { values: { 'display-name': null, pronouns: 'from halloy', status: 'lunch' } },
     });
     expect(useProfileEditor().networkId.value).toBeNull();

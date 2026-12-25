@@ -6,8 +6,7 @@ import { SYSTEM_KEY, VIRTUAL_BUFFERS, isVirtualKey, virtualConfig } from './virt
 
 describe('virtualBuffers', () => {
   it('registers the system buffer as a real input buffer', () => {
-    // #355: system is a first-class buffer with a slash-command input and no
-    // nicklist.
+    // #355
     expect(VIRTUAL_BUFFERS[SYSTEM_KEY]).toMatchObject({
       key: SYSTEM_KEY,
       hasNicklist: false,
@@ -22,14 +21,13 @@ describe('virtualBuffers', () => {
   it('isVirtualKey recognizes registered keys and rejects everything else', () => {
     expect(isVirtualKey(SYSTEM_KEY)).toBe(true);
     expect(isVirtualKey('1::#chan')).toBe(false);
-    expect(isVirtualKey(':highlights:')).toBe(false); // not registered yet
+    expect(isVirtualKey(':highlights:')).toBe(false); // sentinel-shaped but unregistered
     expect(isVirtualKey('')).toBe(false);
     expect(isVirtualKey(null)).toBe(false);
     expect(isVirtualKey(undefined)).toBe(false);
   });
 
   it('does not treat inherited Object prototype keys as virtual', () => {
-    // isVirtualKey uses hasOwnProperty, so 'constructor'/'toString' are not virtual.
     expect(isVirtualKey('constructor')).toBe(false);
     expect(isVirtualKey('toString')).toBe(false);
   });

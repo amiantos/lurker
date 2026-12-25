@@ -7,22 +7,13 @@ import os from 'os';
 import path from 'path';
 import Database from 'better-sqlite3';
 
-// Integration test for the schemaVersion-20 cutover (#590): invite_tokens
-// carried `used_by_user_id ... ON DELETE SET NULL`, so deleting a user handed
-// their spent invite back to whoever still had the link.
+// `used_by_user_id ... ON DELETE SET NULL` handed a deleted user's spent invite
+// back to whoever still had the link (#590).
 //
-// The fixture is built by letting db/index.ts create the real schema, then
-// putting ONLY invite_tokens back into its pre-v20 shape and winding
-// schema_version back to 19 — rather than hand-writing a v19 DB, which can't be
-// done from the base DDL alone (several tables reach their current shape through
-// version-gated rebuilds, so pinning an old version skips the very migrations
-// that made them current). Re-importing with a reset module registry then runs
-// migrate() again against that downgraded table.
-//
-// Two things have to be true afterwards, and the second is the one a
-// constraint-only fix would miss: new deletions cascade, AND the invites the old
-// constraint already resurrected are closed rather than carried forward as
-// live-looking links.
+// The fixture is the real schema with only invite_tokens downgraded and
+// schema_version wound back to 19. A hand-written v19 DB cannot work: other
+// tables reach their current shape through version-gated rebuilds that pinning
+// an old version would skip.
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lurker-test-invmig-'));
 const dbPath = path.join(tmpDir, 'test.db');
@@ -37,12 +28,9 @@ interface FkRow {
 }
 
 beforeAll(async () => {
-  // Phase 1 — real, fully-migrated schema.
   const fresh = (await import('./index.js')).default;
   fresh.close();
 
-  // Phase 2 — downgrade invite_tokens to the pre-v20 constraint and seed the
-  // three row shapes that matter.
   const raw = new Database(dbPath);
   raw.pragma('foreign_keys = OFF');
   raw.exec(`
@@ -75,7 +63,7 @@ beforeAll(async () => {
   `);
   raw.close();
 
-  // Phase 3 — boot again; this is the run under test.
+  // The second import runs migrate() against the downgraded table.
   vi.resetModules();
   ({ default: db } = await import('./index.js'));
   invites = await import('./invites.js');
@@ -94,8 +82,6 @@ describe('invite_tokens v20 migration (#590)', () => {
   });
 
   it('closes an invite the old constraint already resurrected', () => {
-    // The whole point: before this migration `tok-revived` read as a live link
-    // that a stranger holding the URL could still redeem.
     expect(invites.inviteStatus('tok-revived').status).toBe('unknown');
     expect(invites.consumeInvite('tok-revived', 2)).toBe(false);
   });

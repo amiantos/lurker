@@ -4,7 +4,7 @@
 import { describe, it, expect } from 'vitest';
 import { is12Hour, theirTimeTitle, timeInZone, zonesBut } from './timeZone.js';
 
-// Loose on separators and locale spelling, strict on the clock.
+// The regex holds U+202F, which Intl puts before AM/PM.
 const clock = (s: string | null) => (s ?? '').replace(/ /g, ' ');
 
 describe('timeInZone', () => {
@@ -26,7 +26,6 @@ describe('timeInZone', () => {
     expect(clock(timeInZone('2026-07-01T12:00:00Z', 'Europe/Berlin', true))).toMatch(/2:00.PM/i);
   });
 
-  // No hour in the user's format: the locale's clock, whichever that is.
   it("uses the locale's clock when given none", () => {
     const own = new Intl.DateTimeFormat(undefined, {
       timeZone: 'Europe/Berlin',

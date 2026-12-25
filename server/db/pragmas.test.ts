@@ -7,9 +7,8 @@ import os from 'os';
 import path from 'path';
 import Database from 'better-sqlite3';
 
-// db/index.js reads DATABASE_PATH at module-load time and opens the connection
-// (applying these pragmas) on first import, so point it at an isolated temp DB
-// before any dynamic import touches it.
+// db/index.js reads DATABASE_PATH and opens the connection at import, so it
+// must be set before any dynamic import.
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lurker-test-'));
 process.env.DATABASE_PATH = path.join(tmpDir, 'test.db');
 
@@ -35,10 +34,8 @@ describe('connection pragmas', () => {
     expect(db.pragma('synchronous', { simple: true })).toBe(1);
   });
 
-  // Two budgets (#748): the migrations run under a long one, and the module
-  // ends by draining the WAL and dropping to the steady-state 5 s — so by the
-  // time anyone imports the connection, a lock wait is bounded for live
-  // traffic again.
+  // Migrations run under a longer budget (#748); the module ends by draining
+  // the WAL and dropping to the steady-state 5 s.
   it('sets busy_timeout so a transient lock retries instead of throwing SQLITE_BUSY', () => {
     expect(db.pragma('busy_timeout', { simple: true })).toBe(5000);
   });
@@ -46,10 +43,8 @@ describe('connection pragmas', () => {
   it('migrations get a two-minute budget, and boot ends with the WAL drained', () => {
     expect(mod.BOOT_BUSY_TIMEOUT_MS).toBeGreaterThan(mod.BUSY_TIMEOUT_MS);
     // A reader on an older snapshot (Litestream's, in production) pins the
-    // checkpoint: frames written after it can't be backfilled. Leave a WAL
-    // behind it the way a migration does; with no budget the drain reports
-    // the backlog and does NOT claim success; once the reader is gone, the
-    // drain empties it and a passive checkpoint finds nothing left.
+    // checkpoint: frames written after it can't be backfilled. With no budget
+    // the drain must report the backlog, not claim success.
     db.exec(`CREATE TABLE IF NOT EXISTS wal_probe (id INTEGER PRIMARY KEY, body TEXT)`);
     const reader = new Database(process.env.DATABASE_PATH!);
     reader.exec('BEGIN');

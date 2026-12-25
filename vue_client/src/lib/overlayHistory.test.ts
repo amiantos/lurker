@@ -144,8 +144,7 @@ describe('on the first page of a visit', () => {
   });
 
   it('gives back somewhere to land, so the overlay closes there too', async () => {
-    // What a cold start looks like to vue-router: an entry with nothing of
-    // ours behind it.
+    // A cold start as vue-router sees it: an entry with nothing behind it.
     router.options.history.destroy();
     resetOverlayHistoryForTest();
     window.history.replaceState(null, '', '/buffer/9');

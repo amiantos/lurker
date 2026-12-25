@@ -1,11 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The history gap-fill (#1283) with the engine holding the socket. Two holes
-// the engine's own buffer does not cover: the network dropped the socket and
-// the engine redialed (a fresh registration, a rejoin, the ordinary fill), and
-// the app was away longer than the buffer holds (a `gap` in the backlog, the
-// fill anchored before the attach and bounded by the drop).
+// The history gap-fill (#1283) for the two holes the engine's buffer does not
+// cover: a redial after the network dropped the socket, and a backlog that
+// overflowed while the app was away.
 
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -42,7 +40,7 @@ beforeAll(async () => {
   harness = await startEngineHarness({
     secret: 'chathistory-engine',
     ircd: { chathistory: { limit: 100 } },
-    // A backlog of a few dozen short lines, so a detach can overflow it.
+    // Holds a few dozen short lines, so a detach can overflow it.
     bufferBytes: 2048,
     env: { LURKER_RECONNECT_BASE_MS: '50', LURKER_RECONNECT_JITTER_MS: '1' },
   });
@@ -102,7 +100,6 @@ describe('the gap-fill through the engine', () => {
     const askedBefore = asked().length;
     ircManager.shutdown();
     await until(() => engine.held().includes(engineId), 5000, 'the engine holds the socket');
-    // More than the buffer holds: the oldest go, and the engine records it.
     const lines = Array.from({ length: 80 }, (_, i) => `away line ${String(i).padStart(2, '0')}`);
     for (const text of lines) ircd.say('peer', '#e', text);
     await harness.until(
@@ -123,7 +120,6 @@ describe('the gap-fill through the engine', () => {
     const again = ircManager.startNetwork(userId, network.id)!;
     await until(() => again.state === 'connected', 8000, 'reattached');
     await until(() => !again.catchingUp, 8000, 'live');
-    // The engine said so, and the app wrote it down.
     const gapNotice = db
       .prepare(
         `SELECT 1 FROM messages WHERE network_id = ? AND type = 'notice' AND text LIKE '%could not be kept%' LIMIT 1`,
@@ -137,9 +133,9 @@ describe('the gap-fill through the engine', () => {
       () => JSON.stringify({ have: texts('#e').length, asked: asked().slice(askedBefore) }),
     );
     await new Promise((r) => setTimeout(r, 300));
-    // Every line once. By id the kept tail sits before the hole's lines: the
-    // backlog stored it during the catch-up, the fill came after (the order
-    // the plan accepts; a client sorts by id, the bouncer serves by time).
+    // By id the kept tail sits before the hole's lines: the backlog stored it
+    // during the catch-up and the fill came after, so the away lines are
+    // compared without regard to order.
     const have = texts('#e');
     expect(have).toHaveLength(2 + lines.length);
     expect([...have].sort()).toEqual(['before', 'while the engine redialed', ...lines].sort());

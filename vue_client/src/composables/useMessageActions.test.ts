@@ -35,8 +35,7 @@ function makeCtx(): MessageContext {
   };
 }
 
-// A message from someone else, with text and a stable id — the case that yields
-// the full action set. Override individual fields per case.
+// Someone else's line with text and a stable id: the case that yields the full action set.
 function other(over: Partial<MessageLike> = {}): MessageLike {
   return { id: 42, networkId: 1, nick: 'bob', text: 'hi', self: false, ...over };
 }
@@ -44,7 +43,7 @@ function other(over: Partial<MessageLike> = {}): MessageLike {
 describe('useMessageActions', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
-    // The context menu is a module-level singleton — reset between cases.
+    // The context menu is a module-level singleton.
     useContextMenu().close();
   });
 
@@ -63,7 +62,7 @@ describe('useMessageActions', () => {
       const aside = keys({ ...line, private: true });
       expect(aside).not.toContain('react');
       expect(aside).not.toContain('reply');
-      // What needs no send still works.
+      // Quote needs no send.
       expect(aside).toContain('quote');
     });
 
@@ -91,9 +90,8 @@ describe('useMessageActions', () => {
       expect(keys(mine())).not.toContain('delete');
       useNetworksStore().states = { 1: { state: 'connected', canRedact: true } } as never;
       expect(keys(mine())).toContain('delete');
-      // Never without a msgid to name, nor off a network.
       expect(keys(mine({ msgid: undefined }))).not.toContain('delete');
-      // Your own encrypted line can go too: a REDACT carries no content.
+      // A REDACT carries no content, so an encrypted line can go too.
       expect(keys(mine({ e2e: true }))).toContain('delete');
       useNetworksStore().states = { 1: { state: 'disconnected', canRedact: true } } as never;
       expect(keys(mine())).not.toContain('delete');
@@ -111,7 +109,7 @@ describe('useMessageActions', () => {
       expect(keys(kept)).toContain('delete');
       expect(keys({ ...kept, sentTo: undefined })).not.toContain('delete');
       expect(keys({ ...kept, self: false })).not.toContain('delete');
-      // Reply stays off: there is nothing in the server buffer to send it to.
+      // The server buffer has nothing to send a reply to.
       expect(keys(kept)).not.toContain('reply');
     });
 
@@ -188,9 +186,7 @@ describe('useMessageActions', () => {
       expect(actions.map((a) => a.key)).toEqual(['quote', 'copy', 'copyQuote', 'save']);
     });
 
-    // #1119: Quote is plain text, so it needs nothing from the network — not a
-    // msgid, not a reply tag — only words. Your own line and a DM take it where
-    // Reply has nothing to offer.
+    // Quote is plain text: it needs no msgid or reply tag from the network (#1119).
     it('offers quote wherever there is a nick and text, with no network gate', () => {
       const api = useMessageActions();
       const quote = (m: MessageLike) => api.buildActions(m).find((a) => a.key === 'quote');
@@ -200,9 +196,8 @@ describe('useMessageActions', () => {
       expect(quote(other({ nick: undefined }))).toBeUndefined();
     });
 
-    // MessageList hands over the row as displayed, a relayed line already
-    // unwrapped: a bridge's text that only looks like an envelope (a reply with
-    // its address stripped) is the bridge's own, and stays so.
+    // MessageList hands over a relayed line already unwrapped, so text that
+    // only looks like an envelope is the bridge's own.
     it('names the line as the row shows it, without unwrapping it again', () => {
       useRelayBotsStore().byKey['1::bridge'] = { nick: 'bridge', pattern: '', source: '' };
       const actions = useMessageActions().buildActions(
@@ -211,8 +206,8 @@ describe('useMessageActions', () => {
       expect(actions.find((a) => a.key === 'quote')?.label).toBe('Quote bridge');
     });
 
-    // #997: on your own line Reply can only make a real reply, so it needs a
-    // line that can take one, on a network that would send the tag.
+    // On your own line Reply can only make a real reply: it needs a line that
+    // can take one, on a network that would send the tag (#997).
     it('offers reply on your own line that can take a real reply', () => {
       const replyableMine = other({ self: true, msgid: 'm1', type: 'message', target: '#chan' });
       const hasReply = (m: MessageLike) =>
@@ -238,19 +233,18 @@ describe('useMessageActions', () => {
           reply: false,
         });
       }
-      // Ignore stays off your own line either way.
       expect(
         useMessageActions()
           .buildActions(replyableMine)
           .map((a) => a.key),
       ).not.toContain('ignore');
 
-      // No reply tag would go out: nothing a Reply on your own line could do.
+      // No reply tag would go out.
       useNetworksStore().states = { 1: { state: 'connected', canReact: false } } as never;
       expect(hasReply(replyableMine)).toBe(false);
       useNetworksStore().states = { 1: { state: 'disconnected', canReact: true } } as never;
       expect(hasReply(replyableMine)).toBe(false);
-      // Someone else's line still offers it — the address is the fallback.
+      // Someone else's line falls back to the address.
       expect(hasReply({ ...replyableMine, self: false })).toBe(true);
     });
 
@@ -300,10 +294,9 @@ describe('useMessageActions', () => {
       expect(hasReact(line)).toBe(false);
     });
 
-    // #1101: reply and react are separate answers. A network without echo-message
-    // (or whose CLIENTTAGDENY allows only the reply tag) takes a reply but no
-    // reaction; one from an older server carries canReact alone, which then
-    // stands for both.
+    // A network without echo-message, or whose CLIENTTAGDENY allows only the
+    // reply tag, takes a reply but no reaction. State from an older server
+    // carries canReact alone, which stands for both (#1101).
     it('gates reply on canReply and react on canReact', () => {
       const mine = other({ self: true, msgid: 'm1', type: 'message', target: '#chan' });
       const keys = (m: MessageLike) =>
@@ -335,24 +328,21 @@ describe('useMessageActions', () => {
     });
 
     it('drops save on a system-buffer line, which has no owning network', () => {
-      // networkId null == the app-scoped system buffer. The server can't save
-      // these (the ownership check joins through networks), so offering it
-      // would be a button that silently does nothing.
+      // networkId null is the app-scoped system buffer. The server cannot save
+      // its lines: the ownership check joins through networks.
       const actions = useMessageActions().buildActions(other({ networkId: null }));
       expect(actions.map((a) => a.key)).toEqual(['reply', 'quote', 'copy', 'copyQuote', 'ignore']);
     });
 
     it('does not label a system line saved when a real message shares its id', () => {
-      // System lines have their own id sequence, so #42 here is NOT the #42 the
-      // user bookmarked in a channel.
+      // System lines have their own id sequence: this #42 is not the channel's.
       useBookmarksStore().noteFromEvents([{ id: 42, bookmarked: true }], 1);
       const actions = useMessageActions().buildActions(other({ networkId: null }));
       expect(actions.find((a) => a.key === 'save')).toBeUndefined();
     });
 
     it('reflects a saved bookmark in the save label, icon, and active flag', () => {
-      // Seeded the way production seeds it: off the `bookmarked` flag riding on
-      // a message row, not a connect-burst snapshot.
+      // Seeded as production does, off the `bookmarked` flag on a message row.
       useBookmarksStore().noteFromEvents([{ id: 42, bookmarked: true }], 1);
       const save = useMessageActions()
         .buildActions(other())
@@ -448,15 +438,14 @@ describe('copy link to message (#744)', () => {
     useContextMenu().close();
   });
 
-  /** A line in a buffer the server has given an id. */
   function inBuffer(target: string, bufferId: number, over: Partial<MessageLike> = {}) {
     useBuffersStore().ensure(1, target, bufferId);
     return other({ target, ...over });
   }
 
   it('uses the id the row carries, without a store lookup', () => {
-    // Server message events ship bufferId, and buildActions runs for every
-    // rendered row — so the common path must not go through findByTarget.
+    // buildActions runs for every rendered row, so the common path must not
+    // go through findByTarget.
     const actions = useMessageActions().buildActions(
       other({ target: '#chan', bufferId: 7 }), // no buffer registered in the store
     );
@@ -483,8 +472,6 @@ describe('copy link to message (#744)', () => {
     const msg = inBuffer('#chan', 7);
     useMessageActions().run('link', msg, makeCtx());
 
-    // The id form is the whole point: no `#` to percent-encode, and the channel
-    // name never reaches the URL.
     expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/buffer/7?msg=42`);
     vi.unstubAllGlobals();
   });
@@ -499,8 +486,6 @@ describe('copy link to message (#744)', () => {
 
       const url = writeText.mock.calls[0][0];
       expect(url).toBe(`${window.location.origin}/buffer/7?msg=42`);
-      // All four channel sigils and a DM nick: none of them reach the URL, so
-      // there is no encoding path here to get wrong.
       expect(url).not.toContain(target);
       vi.unstubAllGlobals();
     },
@@ -514,15 +499,14 @@ describe('copy link to message (#744)', () => {
   });
 
   it('drops the link in a server console, where a jump is refused anyway', () => {
-    // useJumpToMessage bails on `:server:` with "Cannot jump in server buffer",
-    // so a link there would open the buffer and then toast instead of scrolling.
+    // useJumpToMessage refuses `:server:`, so a link there would open the
+    // buffer and toast instead of scrolling.
     const actions = useMessageActions().buildActions(inBuffer(':server:1', 8));
     expect(actions.map((a) => a.key)).not.toContain('link');
   });
 
   it('drops the link while the buffer has no server id yet', () => {
-    // An optimistically created buffer — "Send DM" to a never-DM'd nick — has
-    // no row id until the server answers, so there is nothing to address.
+    // An optimistically created buffer has no row id until the server answers.
     useBuffersStore().ensure(1, 'newpal');
     const actions = useMessageActions().buildActions(other({ target: 'newpal' }));
     expect(actions.map((a) => a.key)).not.toContain('link');
@@ -564,9 +548,8 @@ describe('copy quote (#1218)', () => {
     expect(copied(other({ type: 'notice' }))).toBe('-bob- hi');
   });
 
-  // The rules Quote reads a line by (#1119): no formatting codes on the
-  // clipboard, a spoiler kept hidden as `||…||`, line breaks folded so the
-  // author's name covers the whole line.
+  // Quote's rules (#1119): formatting codes stripped, a spoiler kept hidden as
+  // `||…||`, line breaks folded.
   it('copies the text the way Quote reads it', () => {
     expect(copied(other({ type: 'message', text: '\x02hey\x02 \x0301,01secret\x03' }))).toBe(
       '<bob> hey ||secret||',

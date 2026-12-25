@@ -4,9 +4,7 @@
 import { describe, it, expect } from 'vitest';
 import { matchSwitcherRows, smartSortRows, type SwitcherItem } from './switcherSort.js';
 
-// Build a switcher item; sortKey is derived the way QuickSwitcher does
-// (bufferSortKey: leading '#' stripped, lowercased) so alpha tie-breaks read
-// naturally from the key.
+// sortKey mirrors QuickSwitcher's bufferSortKey.
 function item(key: string, opts: Partial<SwitcherItem> = {}): SwitcherItem {
   const target = key.slice(key.indexOf('::') + 2);
   return {
@@ -18,8 +16,6 @@ function item(key: string, opts: Partial<SwitcherItem> = {}): SwitcherItem {
   };
 }
 
-// recencyRank from an ordered key list, most-recent-first (index = rank);
-// anything absent is unvisited (Infinity).
 function ranker(...mostRecentFirst: string[]) {
   return (key: string) => {
     const i = mostRecentFirst.indexOf(key);
@@ -43,7 +39,6 @@ describe('smartSortRows tier precedence', () => {
 
   it('keeps a recently-visited buffer on top even when it is pinned (recency wins)', () => {
     const rows = [item('1::#pin', { pinned: true }), item('1::#rec')];
-    // #rec is most recent; #pin is pinned but unvisited this session.
     const out = smartSortRows(rows, { recencyRank: ranker('1::#rec') });
     expect(keys(out)).toEqual(['1::#rec', '1::#pin']);
   });
@@ -58,7 +53,6 @@ describe('smartSortRows tier precedence', () => {
 describe('smartSortRows recent tier', () => {
   it('sorts the recent tier most-recently-visited first', () => {
     const rows = [item('1::#a'), item('1::#b'), item('1::#c')];
-    // Visited order (most recent first): c, a, b.
     const out = smartSortRows(rows, { recencyRank: ranker('1::#c', '1::#a', '1::#b') });
     expect(keys(out)).toEqual(['1::#c', '1::#a', '1::#b']);
   });
@@ -71,7 +65,7 @@ describe('smartSortRows pinned tier', () => {
       item('1::#alpha', { pinned: true }),
       item('1::#mu', { pinned: true }),
     ];
-    const out = smartSortRows(rows, { recencyRank: ranker() }); // none visited
+    const out = smartSortRows(rows, { recencyRank: ranker() });
     expect(keys(out)).toEqual(['1::#alpha', '1::#mu', '1::#zeta']);
   });
 });
@@ -84,7 +78,7 @@ describe('smartSortRows unread tier', () => {
       item('1::#c', { unread: 2 }),
     ];
     const out = smartSortRows(rows, { recencyRank: ranker() });
-    expect(keys(out)).toEqual(['1::#k', '1::#m', '1::#c']); // 5s tie-broken alpha, then 2
+    expect(keys(out)).toEqual(['1::#k', '1::#m', '1::#c']);
   });
 });
 

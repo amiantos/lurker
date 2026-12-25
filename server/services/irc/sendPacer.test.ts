@@ -1,9 +1,6 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The per-connection outbound queue (#1149): the burst budget, order, the
-// lanes, the bypasses, thunks, units, cancel, onSent/onDropped, hold and drop.
-
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { SendPacer, lineCostMs, batchCostMs, BURST_BUDGET_MS, EMPTY_HOLD_MS } from './sendPacer.js';
 
@@ -74,8 +71,7 @@ describe('SendPacer', () => {
 
     it('charges long lines by their bytes', () => {
       for (let i = 0; i < 4; i++) pacer.write(LONG);
-      // 4 s each: two fit under the 10 s budget, the third waits for the
-      // charge to decay enough to take it.
+      // 4 s each: two fit under the 10 s budget.
       expect(sent).toHaveLength(2);
       vi.advanceTimersByTime(1999);
       expect(sent).toHaveLength(2);
@@ -117,7 +113,7 @@ describe('SendPacer', () => {
     });
 
     it('sends an unpaced item at its turn past the budget, charged only up to the budget', () => {
-      for (let i = 0; i < 5; i++) pacer.write(SHORT); // the budget, spent
+      for (let i = 0; i < 5; i++) pacer.write(SHORT);
       const log: string[] = [];
       pacer.write('NAMES #c', { priority: 'low', unpaced: true, onSent: () => log.push('names') });
       pacer.write('TOPIC #c', { priority: 'low', unpaced: true });
@@ -128,8 +124,8 @@ describe('SendPacer', () => {
       expect(sent.slice(5)).toEqual(['NAMES #c', 'TOPIC #c', 'MODE #c', 'MODE #d']);
       expect(log).toEqual(['names', 'mode']);
       expect(pacer.pending).toBe(0);
-      // The clock stayed at the budget: the next paced line waits 2 s, as it
-      // would behind the five SHORTs alone, not 8 s more for the four lines.
+      // The clock stayed at the budget: the next paced line waits 2 s, not
+      // 8 s more for the four unpaced lines.
       pacer.write(SHORT);
       expect(sent).toHaveLength(9);
       vi.advanceTimersByTime(1999);
@@ -360,8 +356,7 @@ describe('SendPacer', () => {
       for (let i = 0; i < 5; i++) pacer.write(SHORT);
       pacer.write(() => [LONG, () => `NOTICE ${nick} :REKEY`]);
       vi.advanceTimersByTime(2000);
-      // The outer thunk ran; its long line waits for the budget, and the
-      // thunk behind it has not run.
+      // The outer thunk ran: its long line waits, the inner thunk has not run.
       expect(sent).toHaveLength(5);
       nick = 'carol2';
       vi.advanceTimersByTime(2000);
@@ -573,8 +568,7 @@ describe('SendPacer', () => {
       expect(sent).toEqual([]);
       expect(onSent).not.toHaveBeenCalled();
       expect(onDropped).toHaveBeenCalledOnce();
-      // Uncharged: five short lines still fit the budget exactly, as they do
-      // from a clean start. Had the refused line been charged, the fifth waits.
+      // Had the refused line been charged, the fifth would wait.
       refusing = false;
       for (let i = 0; i < 5; i++) pacer.write(SHORT);
       expect(sent).toHaveLength(5);
@@ -620,8 +614,8 @@ describe('SendPacer', () => {
       const onDropped = vi.fn<() => void>();
       pacer.write(() => ['PRIVMSG #c :a', 'PRIVMSG #c :b', 'PRIVMSG #c :c'], { onDropped });
       refusing = true;
-      // The thunk expands at its turn; its first line is refused and the drain
-      // stops with `b` and `c` still queued, each pointing back at the thunk.
+      // The first line is refused and the drain stops with `b` and `c` still
+      // queued, each pointing back at the thunk.
       vi.advanceTimersByTime(2000);
       expect(onDropped).toHaveBeenCalledOnce();
       expect(pacer.pending).toBe(2);
@@ -685,7 +679,6 @@ describe('SendPacer', () => {
       });
       // A thunk not yet made into its lines is whole, and goes.
       pacer.write(() => 'PRIVMSG #a :whole', { target: '#a', onDropped });
-      // The first line went; two wait.
       expect(sent.at(-1)).toBe('PRIVMSG #a :1/3');
       expect(pacer.withdraw(() => true, 'cleared')).toBe(1);
       expect(onDropped).toHaveBeenCalledExactlyOnceWith('cleared');
@@ -766,7 +759,6 @@ describe('SendPacer', () => {
       expect(sent).toHaveLength(14);
       expect(sent.at(-1)).toBe('JOIN #b');
       expect(pacer.pending).toBe(0);
-      // A thunk and a unit go the same way.
       pacer.write(() => [{ text: 'NOTICE bob :built' }]);
       pacer.unit(['PRIVMSG #c :1/2', 'PRIVMSG #c :2/2']);
       expect(sent.slice(-3)).toEqual(['NOTICE bob :built', 'PRIVMSG #c :1/2', 'PRIVMSG #c :2/2']);
@@ -811,7 +803,6 @@ describe('SendPacer', () => {
       // Charged nothing for those: five of the low lane fit, the sixth waits.
       for (let i = 0; i < 6; i++) pacer.write(`WHO #c${i}`, { priority: 'low' });
       expect(sent).toHaveLength(13);
-      // A normal line goes at once past the waiting one.
       pacer.write('PRIVMSG #c :now');
       expect(sent.at(-1)).toBe('PRIVMSG #c :now');
       vi.advanceTimersByTime(2000);
@@ -987,7 +978,6 @@ describe('SendPacer', () => {
       fill();
       pacer.write(() => ['WHO #a', 'WHO #b'], { priority: 'low' });
       vi.advanceTimersByTime(2000);
-      // The thunk ran: its first line went, its second waits, still low.
       expect(sent.at(-1)).toBe('WHO #a');
       pacer.write('PRIVMSG #c :1');
       vi.advanceTimersByTime(2000);

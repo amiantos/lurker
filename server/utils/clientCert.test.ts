@@ -1,11 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// CertFP cert handling (#459). The generated pair is checked against a REAL TLS
-// handshake rather than against its own PEM: the whole feature rests on a server
-// seeing the fingerprint we told the user to register, so the assertion that
-// matters is that an ircd's `getPeerCertificate()` agrees with
-// describeClientCert() — down to the format services want it pasted in.
+// CertFP (#459). The pair is checked against a real TLS handshake: the
+// fingerprint a server sees must equal the one describeClientCert() reports.
 
 import { describe, it, expect } from 'vitest';
 import net from 'node:net';
@@ -28,9 +25,8 @@ describe('generateClientCert', () => {
     const server = await startCertRequestingServer();
     try {
       const seen = await presentCert(server.port, pair);
-      // Node hands both sides the same digest in different dress: colon-hex
-      // uppercase from the socket, bare lowercase from describeClientCert —
-      // which is the form `/msg NickServ CERT ADD` takes.
+      // The socket gives colon-hex uppercase; describeClientCert gives bare
+      // lowercase, the form `/msg NickServ CERT ADD` takes.
       expect(seen.replace(/:/g, '').toLowerCase()).toBe(info.sha256);
     } finally {
       server.close();
@@ -41,8 +37,7 @@ describe('generateClientCert', () => {
     const info = describeClientCert((await generateClientCert('alice')).cert);
     expect(info.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(info.sha1).toMatch(/^[0-9a-f]{40}$/);
-    // 128 characters, which is what Libera checks for by length before it will
-    // even look at the value.
+    // Libera checks the 128-character length before looking at the value.
     expect(info.sha512).toMatch(/^[0-9a-f]{128}$/);
     expect(info.subject).toContain('alice');
   });
@@ -57,10 +52,8 @@ describe('generateClientCert', () => {
     expect(describeClientCert((await generateClientCert('')).cert).subject).toContain('lurker');
   });
 
-  // A nick is free-form and reaches this as the CN. The DN grammar treats `,`
-  // and `=` as structure, so an unescaped one either rewrites the name into
-  // extra RDNs or throws out of the encoder — which surfaces as a 500 on a nick
-  // the network itself was happy with.
+  // The nick becomes the CN. The DN grammar treats `,` and `=` as structure, so
+  // an unescaped one adds RDNs or throws out of the encoder.
   it('does not let a nick rewrite the distinguished name', async () => {
     const info = describeClientCert((await generateClientCert('O=evil,CN=admin')).cert);
     expect(info.subject).toBe('CN=O evil CN admin');
@@ -76,8 +69,7 @@ describe('generateClientCert', () => {
     expect(describeClientCert((await generateClientCert(',,==')).cert).subject).toContain('lurker');
   });
 
-  // The DN parser reads a leading '#' as "hex-encoded DER follows", so a
-  // channel-shaped nick threw out of the encoder rather than naming anything.
+  // The DN parser reads a leading '#' as hex-encoded DER and throws.
   it('survives a nick that starts like a channel', async () => {
     expect(describeClientCert((await generateClientCert('#chat')).cert).subject).toBe('CN=chat');
     expect(describeClientCert((await generateClientCert('#')).cert).subject).toBe('CN=lurker');
@@ -130,8 +122,7 @@ describe('validateClientCertPair', () => {
     expect(isClientCertProblem(result) && result.error).toMatch(/openssl rsa/);
   });
 
-  // The file HexChat and WeeChat keep on disk, and the file this module exports.
-  // Pasted whole into the certificate box, it is not really a mistake.
+  // The file HexChat and WeeChat keep on disk, and the one this module exports.
   it('accepts a combined client.pem in the certificate field alone', async () => {
     const pair = await generateClientCert('alice');
     const result = validateClientCertPair(clientCertBundle(pair), '');
@@ -139,7 +130,6 @@ describe('validateClientCertPair', () => {
     expect(describeClientCert((result as typeof pair).cert).sha256).toBe(
       describeClientCert(pair.cert).sha256,
     );
-    // And the key that came out of it really is the matching half.
     expect(
       isClientCertProblem(
         validateClientCertPair((result as typeof pair).cert, (result as typeof pair).key),
@@ -153,9 +143,8 @@ describe('validateClientCertPair', () => {
     expect(isClientCertProblem(result) && result.error).toMatch(/no certificate in it/);
   });
 
-  // The traditional PKCS#1 form keeps the ordinary label and announces the
-  // encryption in a header — what `openssl genrsa -aes256` writes, and what a
-  // lot of existing HexChat/WeeChat setups have on disk.
+  // Traditional PKCS#1 keeps the ordinary label and announces encryption in a
+  // header, as `openssl genrsa -aes256` writes.
   it('recognises a passphrase-protected key in its other spelling', () => {
     const result = validateClientCertPair(
       '-----BEGIN CERTIFICATE-----\nx\n-----END CERTIFICATE-----',
@@ -188,15 +177,13 @@ describe('clientCertBundle', () => {
     const bundle = clientCertBundle(pair);
     expect(bundle.indexOf('BEGIN PRIVATE KEY')).toBeLessThan(bundle.indexOf('BEGIN CERTIFICATE'));
     expect(bundle.endsWith('\n')).toBe(true);
-    // Round-trips: a bundle split back apart is still a valid pair.
     const [key, cert] = bundle.split(/(?=-----BEGIN CERTIFICATE-----)/);
     expect(isClientCertProblem(validateClientCertPair(cert, key))).toBe(false);
   });
 });
 
-// A TLS server that asks for a client cert but accepts anything, which is what
-// an ircd doing CertFP does: it hashes what you present rather than verifying a
-// chain.
+// Requests a client cert but accepts anything, as an ircd doing CertFP does: it
+// hashes the cert rather than verifying a chain.
 async function startCertRequestingServer(): Promise<{ port: number; close: () => void }> {
   const pems = await generateSelfSigned([{ name: 'commonName', value: 'localhost' }], {
     keySize: 2048,

@@ -52,13 +52,11 @@ describe('createSession / findSession / deleteSession', () => {
   it('findSession lazily deletes expired rows', () => {
     const u = createUser('s-expired');
     const { token } = sessions.createSession(u.id);
-    // Force expiry into the past.
     db.prepare(`UPDATE sessions SET expires_at = ? WHERE token = ?`).run(
       new Date(Date.now() - 60_000).toISOString(),
       token,
     );
     expect(sessions.findSession(token)).toBeNull();
-    // And the row is gone from disk.
     expect(db.prepare(`SELECT 1 FROM sessions WHERE token = ?`).get(token)).toBeUndefined();
   });
 });
@@ -69,10 +67,8 @@ describe('purgeExpiredSessions', () => {
     const { token: keep } = sessions.createSession(u.id);
     const { token: stale1 } = sessions.createSession(u.id);
     const { token: stale2 } = sessions.createSession(u.id);
-    // Use a same-day past ISO timestamp. This is the case the original purge
-    // SQL silently mis-handled (lexical compare of ISO 8601 vs SQLite-local
-    // format leaves 'T' > ' ' so same-day rows looked "newer" than now).
-    // Both formats now round-trip through datetime() in the query.
+    // Same-day past ISO timestamp: a lexical compare against SQLite's local
+    // format ('T' > ' ') would read it as not yet expired.
     db.prepare(`UPDATE sessions SET expires_at = ? WHERE token IN (?, ?)`).run(
       new Date(Date.now() - 1000).toISOString(),
       stale1,

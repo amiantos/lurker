@@ -1,12 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// FiSH (#1607) for an IRC client attached to the bouncer. The client needs no
-// FiSH of its own: it sets a key with a command Lurker runs (and never hands
-// to the network), what it sends there goes out encrypted, and what arrives
-// reaches it as the text it says.
-//
-// Against a real IrcConnection on the fake ircd, with the real bouncer in front.
+// FiSH (#1607) for an IRC client attached to the bouncer, which needs no FiSH
+// of its own.
 
 import { describe, it, expect, beforeAll, afterAll, afterEach, beforeEach } from 'vitest';
 import { setupTestDb } from '../../test-utils/testApp.js';
@@ -121,7 +117,7 @@ describe('FiSH through the bouncer', () => {
 
     c.send('SHOWKEY #room');
     await c.waitFor((l) => l.includes('cbc:s3kr1tkey'));
-    // No name to fall back on from an IRC client: it says how.
+    // An IRC client gives no buffer name to fall back on, so it gets the usage.
     c.send('SETKEY onlyoneword');
     await c.waitFor((l) => l.includes('usage: /setkey <#chan|nick> <key>'));
 

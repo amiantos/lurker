@@ -24,7 +24,7 @@ function pointerDown(target: Element, pointerType: string): void {
   target.dispatchEvent(e);
 }
 
-// Dispatches a touch-sequence end on `target`; true when it was cancelled.
+// True when the event was cancelled.
 function touchEnd(target: Element, type = 'touchend', cancelable = true): boolean {
   const e = new Event(type, { bubbles: true, cancelable });
   target.dispatchEvent(e);
@@ -56,7 +56,6 @@ describe('ContextMenu touch dismissal', () => {
     pointerDown(elsewhere, 'touch');
     expect(menu.state.open).toBe(false);
     expect(touchEnd(elsewhere)).toBe(true);
-    // The next tap is the user's own.
     expect(touchEnd(elsewhere)).toBe(false);
   });
 

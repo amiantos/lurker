@@ -1,10 +1,6 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// relayBots.unwrap: a line from a marked relay bot as the speaker inside its
-// envelope — what the timeline's rows (#277, #801) and a reply's quote (#996)
-// both read relayed lines through.
-
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { useRelayBotsStore } from './relayBots.js';
@@ -47,8 +43,6 @@ describe('relayBots.unwrap', () => {
     expect(relay.unwrap(1, msg('bridgebot', 'reconnected to Discord'))).toBeNull();
   });
 
-  // A notice keeps its own rendering, and your own line is never someone
-  // else's envelope.
   it('reads only a message or /me from someone else', () => {
     mark(1, 'bridgebot');
     mark(1, 'me');
@@ -63,18 +57,17 @@ describe('relayBots.unwrap', () => {
     mark(1, 'bridgebot');
     mark(1, 'tg', 'tg: {nick}: {message}');
     const relay = useRelayBotsStore();
-    // A real action with the usual envelope inside (matterbridge).
+    // matterbridge sends a real action with the usual envelope inside.
     expect(
       relay.unwrap(1, msg('bridgebot', '[Discord] <alice> waves', { type: 'action' })),
     ).toEqual({ source: 'Discord', nick: 'alice', text: 'waves', action: true });
-    // Spelled out in a message (PyLink, Limnoria).
+    // PyLink and Limnoria spell it out in a message.
     expect(relay.unwrap(1, msg('bridgebot', '[rizon] * alice waves'))).toEqual({
       source: 'rizon',
       nick: 'alice',
       text: 'waves',
       action: true,
     });
-    // The bot's own /me is no envelope, and speech stays speech.
     expect(relay.unwrap(1, msg('bridgebot', 'reconnects', { type: 'action' }))).toBeNull();
     expect(relay.unwrap(1, msg('bridgebot', '<alice> hi'))?.action).toBeUndefined();
     // A bot with its own speech template still spells a /me the common way.
@@ -85,8 +78,7 @@ describe('relayBots.unwrap', () => {
     expect(relay.unwrap(1, msg('tg', 'tg: alice: hi'))?.action).toBeUndefined();
   });
 
-  // IRCv3 draft/relaymsg (#1700): the server stored who spoke and through
-  // which bot. No mark, no envelope.
+  // IRCv3 draft/relaymsg (#1700): needs no mark and no envelope.
   it('reads a RELAYMSG line from what the server stored with it', () => {
     const relay = useRelayBotsStore();
     const by = { bot: 'bridge', nick: 'alice', source: 'web' };
@@ -104,7 +96,6 @@ describe('relayBots.unwrap', () => {
       bot: 'bridge',
       action: true,
     });
-    // Not a notice, not your own line, and not a `relay` that isn't one.
     expect(relay.unwrap(1, msg('alice/web', 'hi', { type: 'notice', relay: by }))).toBeNull();
     expect(relay.unwrap(1, msg('alice/web', 'hi', { self: true, relay: by }))).toBeNull();
     expect(relay.unwrap(1, msg('alice/web', 'hi', { relay: { bot: 'bridge' } }))).toBeNull();
@@ -142,8 +133,7 @@ describe('relayBots.unwrap', () => {
     ]);
   });
 
-  // #801: a relay of a relay lands on the person, but only through hops that
-  // are themselves marked — an unmarked inner `<nick>` is someone quoting.
+  // #801: an unmarked inner `<nick>` is someone quoting, not a hop.
   it('follows a chain through marked hops only', () => {
     mark(1, 'nR');
     mark(1, '|');

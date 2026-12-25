@@ -7,15 +7,8 @@ import os from 'os';
 import path from 'path';
 import Database from 'better-sqlite3';
 
-// Integration test for the schema-32 cleanup: the experimental reply
-// threads (`chat.threads`) were removed in 2.9.0. The follows table and the
-// setting go, and so does the unread counter's tally of hidden replies;
-// replies, their roots and every other setting stay. A database that counted
-// unread under the old triggers is recounted under the new.
-//
-// The fixture is the real schema with what an upgrading instance has
-// put back: the table, the column the old
-// triggers wrote, and the old insert trigger itself.
+// The fixture is the current schema plus what an upgrading instance still has:
+// the follows table, the setting, the tally column and the triggers that wrote it.
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lurker-test-threads-removal-'));
 const dbPath = path.join(tmpDir, 'test.db');
@@ -62,9 +55,8 @@ beforeAll(async () => {
   setting.run('chat.threads', 'true');
   setting.run('look.font.size', '15');
 
-  // As 2.8 left it: the tally column, a stored count, and triggers that
-  // name the column (all three, as there: SQLite will not drop a column a
-  // trigger names).
+  // All three triggers name the column: SQLite will not drop a column a
+  // trigger names.
   raw.exec(`ALTER TABLE buffers ADD COLUMN unread_replies INTEGER NOT NULL DEFAULT 0`);
   for (const [name, when, row, sign] of [
     ['messages_unread_ai', 'INSERT', 'new', '+'],
@@ -79,9 +71,8 @@ beforeAll(async () => {
     );
   }
   raw.prepare(`UPDATE buffers SET unread_count = 2, unread_replies = 1 WHERE id = ?`).run(bufferId);
-  // The version is left where a fresh database put it: this is also what a
-  // 2.8 build leaves behind when it is run after a rollback, and the cleanup
-  // goes by what is there.
+  // The schema version stays where a fresh database put it, as after a
+  // rollback to 2.8: the cleanup goes by what is there, not by the version.
   raw.close();
 
   vi.resetModules();
@@ -140,7 +131,6 @@ describe('schema 32: reply threads are removed', () => {
       db.prepare(`SELECT unread_count AS count FROM buffers WHERE id = ?`).get(bufferId),
     ).toEqual({ count: null });
 
-    // Counted again from the rows.
     const { readUnreadCount } = await import('./unreadCounts.js');
     expect(readUnreadCount(bufferId, 0)).toEqual({ count: 2 });
     db.prepare(

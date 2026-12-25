@@ -1,9 +1,6 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Socket-driven tests for IRCv3 draft/chathistory: CHATHISTORY BEFORE/AFTER/
-// LATEST/BETWEEN/AROUND/TARGETS over the message store. See bouncerHarness.ts.
-
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { setupTestDb } from '../../test-utils/testApp.js';
 
@@ -45,8 +42,7 @@ type Client = Awaited<ReturnType<import('../../test-utils/bouncerHarness.js').Ha
 
 const HISTORY_CAPS = 'sasl batch server-time message-tags draft/chathistory';
 
-// Bind a single-network account (auto-binds without bouncer-networks) with the
-// history-relevant caps negotiated.
+// A single-network account binds without bouncer-networks.
 async function attachBound(
   c: Client,
   acct: { user: { username: string }; password: string },
@@ -87,7 +83,6 @@ function seedMessages(networkId: number, target: string, n: number): number[] {
   return ids;
 }
 
-// Collect the BOUNCER... err, chathistory batch lines between BATCH +/- for a ref.
 function batchBodies(lines: string[], ref: string): string[] {
   return lines.filter((l) => l.includes(`@batch=${ref}`) || l.includes(`;batch=${ref}`));
 }
@@ -106,7 +101,6 @@ describe('CHATHISTORY advertisement', () => {
 });
 
 describe('attach playback', () => {
-  // A joined channel and a DM, both with history.
   async function attachWithHistory(nick: string, caps: string): Promise<Client> {
     const acct = harnessMod.seedAccount({ nick });
     acct.upstream.addChannel('#room', { members: [nick, 'bob'] });
@@ -182,7 +176,6 @@ describe('CHATHISTORY msgids', () => {
   const BACKSLASH = String.fromCharCode(92);
   const NEWLINE = String.fromCharCode(10);
 
-  // One stored message in #tagged, then the batch CHATHISTORY returns for it.
   async function historyOf(
     nick: string,
     row: Partial<Parameters<typeof insertMessage>[0]>,
@@ -211,8 +204,7 @@ describe('CHATHISTORY msgids', () => {
   }
 
   it("carries the network's msgid, not Lurker's row id", async () => {
-    // The spec wants the msgid "as originally sent by the IRC server", the one a
-    // client saw on the line live. A row id was a second id for the same message.
+    // The spec wants the msgid "as originally sent by the IRC server".
     const lines = await historyOf('mid1', { msgid: 'upstream-uuid-1' });
     expect(lines).toHaveLength(1);
     expect(lines[0]).toContain(';msgid=upstream-uuid-1 :bob!u@h PRIVMSG #tagged :tagged msg');
@@ -231,8 +223,7 @@ describe('CHATHISTORY msgids', () => {
   });
 
   it('puts the msgid on the first line of a multiline message, and sends no blank lines', async () => {
-    // As the live multiline fallback does: halloy drops a later line that
-    // repeats an id as a duplicate.
+    // halloy drops a later line that repeats an id as a duplicate.
     const text = ['one', 'two', '', 'three'].join(NEWLINE);
     const lines = await historyOf('mid4', { msgid: 'ml-1', text });
     expect(lines.map((l) => l.slice(l.indexOf(' :bob!u@h ')))).toEqual([
@@ -266,7 +257,7 @@ describe('CHATHISTORY msgids', () => {
 describe('CHATHISTORY BEFORE / AFTER (timestamp, exclusive)', () => {
   it('BEFORE excludes messages at or after the timestamp', async () => {
     const acct = harnessMod.seedAccount({ nick: 'ch3' });
-    seedMessages(acct.network.id, '#r', 4); // at :01 :02 :03 :04
+    seedMessages(acct.network.id, '#r', 4);
     const c = await harness.connect();
     await attachBound(c, acct);
     c.send('CHATHISTORY BEFORE #r timestamp=2023-05-23T06:00:03.000Z 100');
@@ -274,7 +265,6 @@ describe('CHATHISTORY BEFORE / AFTER (timestamp, exclusive)', () => {
     await c.waitFor((l) => l.includes('msg1'));
     await c.waitFor((l) => l.includes('msg2'));
     await c.waitFor((l) => l.includes('BATCH -'));
-    // msg3 (at the bound) and msg4 must NOT appear.
     expect(c.lines.some((l) => l.includes('PRIVMSG #r :msg3'))).toBe(false);
     expect(c.lines.some((l) => l.includes('PRIVMSG #r :msg4'))).toBe(false);
   });
@@ -295,8 +285,8 @@ describe('CHATHISTORY BEFORE / AFTER (timestamp, exclusive)', () => {
 
   it('a netsplit of joins does not truncate the batch (limit counts real messages)', async () => {
     const acct = harnessMod.seedAccount({ nick: 'chns' });
-    seedMessages(acct.network.id, '#split', 1); // one real message at :01
-    // Then a flood of joins (non-replayable) at :02..:09.
+    seedMessages(acct.network.id, '#split', 1);
+    // Joins are not replayed to this client, and all are newer than the message.
     for (let i = 2; i <= 9; i++) {
       insertMessage({
         networkId: acct.network.id,
@@ -311,7 +301,6 @@ describe('CHATHISTORY BEFORE / AFTER (timestamp, exclusive)', () => {
     await attachBound(c, acct);
     c.send('CHATHISTORY LATEST #split * 3');
     await c.waitFor((l) => l.includes('BATCH +'));
-    // The real message is returned even though the newest rows are all joins.
     const line = await c.waitFor((l) => l.includes('PRIVMSG #split :msg1'));
     expect(line).toContain('PRIVMSG #split :msg1');
     await c.waitFor((l) => l.includes('BATCH -'));
@@ -328,14 +317,9 @@ describe('CHATHISTORY msgid rejected', () => {
     expect(isupport).not.toContain('msgid');
     c.send('CHATHISTORY BEFORE #r msgid=5 100');
     const fail = await c.waitForCommand('FAIL');
-    // A well-formed selector of a type we don't implement gets the spec's
-    // dedicated code, NOT INVALID_PARAMS — the client's syntax was fine, the
-    // reftype isn't offered, and only INVALID_MSGREFTYPE says so.
-    //
-    // Asserted as a full param sequence, not substrings: the spec layout is
-    // `<command> <target> [context]`, and a substring check would happily pass
-    // while the target was missing and the client mistook `msgid=5` for a
-    // buffer name.
+    // A well-formed selector of an unsupported type is not INVALID_PARAMS.
+    // The full `<command> <target> [context]` sequence is asserted: substring
+    // checks pass with the target missing.
     expect(fail).toContain('FAIL CHATHISTORY INVALID_MSGREFTYPE BEFORE #r msgid=5 :');
     expect(fail).toContain('Unsupported message reference type');
     c.close();
@@ -355,7 +339,6 @@ describe('CHATHISTORY TARGETS', () => {
     const open = await c.waitFor((l) => l.includes('draft/chathistory-targets'));
     const ref = open.split('BATCH +')[1].split(' ')[0];
     const alpha = await c.waitFor((l) => l.includes('CHATHISTORY TARGETS #alpha'));
-    // The target line carries the buffer's last-activity server-time.
     expect(alpha).toContain('2023-05-23T06:00:02.000Z');
     expect(alpha).toContain(`@batch=${ref}`);
     await c.waitFor((l) => l.includes('CHATHISTORY TARGETS #beta'));
@@ -379,9 +362,7 @@ describe('CHATHISTORY errors', () => {
     const acct = harnessMod.seedAccount({ nick: 'ch8' });
     const c = await harness.connect();
     await attachBound(c, acct);
-    // A SUPPORTED reftype carrying an unparseable value — that's a syntax error
-    // the client can fix, so it stays INVALID_PARAMS. (Deliberately not a
-    // `msgid=` selector: that's an unsupported reftype, covered above.)
+    // A supported reftype with an unparseable value is a syntax error.
     c.send('CHATHISTORY BEFORE #r timestamp=notatimestamp 100');
     const fail = await c.waitForCommand('FAIL');
     expect(fail).toContain('INVALID_PARAMS');
@@ -429,8 +410,6 @@ describe('draft/event-playback', () => {
   const EVENT_CAPS = `${HISTORY_CAPS} draft/event-playback`;
   const at = (s: number) => `2023-05-23T06:00:${String(s).padStart(2, '0')}.000Z`;
 
-  // Rows in `target`, one second apart from :01, then the lines one CHATHISTORY
-  // command returns for them.
   async function history(
     nick: string,
     target: string,
@@ -543,7 +522,7 @@ describe('draft/event-playback', () => {
         { type: 'chghost', nick: 'alice', userhost: 'alice!a@h', extra: { newHost: 'h2' } },
         { type: 'invite', nick: 'op', extra: { invited: 'frank' } },
       ],
-      // The newest rows are the ones left out, so they mustn't use up the limit.
+      // The newest rows are the ones left out, so they must not use up the limit.
       'CHATHISTORY LATEST #ev * 1',
     );
     expect(lines).toHaveLength(1);
@@ -556,7 +535,7 @@ describe('draft/event-playback', () => {
   });
 
   // goguma applies every replayed line to its live state: an old PART from its
-  // own nick marks the channel as left, an old NICK from it renames us.
+  // own nick marks the channel as left, an old NICK from it renames the client.
   it('leaves out events naming our current nick, before the limit is applied', async () => {
     const { lines } = await history(
       'ep5',
@@ -572,7 +551,7 @@ describe('draft/event-playback', () => {
       ],
       'CHATHISTORY LATEST #ev * 2',
     );
-    // Our kick of someone else still goes, and nothing else fills the limit.
+    // A kick by the client's own nick still goes; nothing else fills the limit.
     expect(lines.map((l) => l.slice(l.indexOf(' :') + 1))).toEqual([
       ':zed!z@h JOIN #ev',
       ':EP5!e@h KICK #ev zed :bye',
@@ -616,7 +595,7 @@ describe('draft/event-playback', () => {
     ];
     // rfc1459: [ ] \ ^ are the capitals of { } | ~.
     expect(await replayed('ep[11]~', 'rfc1459', brackets)).toEqual(['JOIN :zed!z@h']);
-    // ascii: they're different characters, so both lines are someone else's.
+    // ascii: they are different characters.
     expect(await replayed('ep[11]^', 'ascii', brackets)).toEqual([
       'JOIN :Ep{11}^!e@h',
       'KICK :op!o@h',
@@ -693,9 +672,8 @@ describe('draft/event-playback', () => {
   });
 });
 
-// #991: history carries what a reply and a reaction were on the wire. A reply
-// line gets its +reply tags back; a reaction comes back as the TAGMSG that made
-// it, in time order among the lines, to the clients soju sends them to.
+// #991: a replayed reply gets its +reply tags back; a reaction replays as its
+// TAGMSG, in time order among the lines, to the clients soju sends them to.
 describe('replies and reactions in history', () => {
   const REACT_CAPS = `${HISTORY_CAPS} draft/event-playback`;
   const at = (s: number) => `2023-05-23T06:00:${String(s).padStart(2, '0')}.000Z`;
@@ -710,8 +688,7 @@ describe('replies and reactions in history', () => {
     removed?: number;
   };
 
-  // Rows in `target` at the given seconds, reactions on them, then the lines one
-  // command's batch returns.
+  // Seeds rows at the given seconds and reactions on them; returns one command's batch.
   async function history(
     nick: string,
     target: string,
@@ -787,8 +764,7 @@ describe('replies and reactions in history', () => {
     ]);
   });
 
-  // Tags kept with a line (chat.message_tags) come back as a live line has
-  // them. Only what the filter that kept them would keep: not a stray name.
+  // Only tags the chat.message_tags filter would keep are replayed: not 'bad name'.
   it('replays the tags kept with a line, on its first line', async () => {
     const tags = { '+bridge.example/title': 'Two words', relaymsg: 'bridge', 'bad name': 'x' };
     const rows = [{ s: 1, msgid: 't1', text: 'one\ntwo', extra: { tags } }];
@@ -890,8 +866,8 @@ describe('replies and reactions in history', () => {
         { s: 2, msgid: 'p2', text: 'anyone?' },
         { s: 4, msgid: 'p3', text: 'ok' },
       ],
-      // On the first line, made after the second: it sits at :03, not beside
-      // the line it's on. A second one at :02 sorts after the line at :02.
+      // The first sits at :03, not beside its line at :01; the second, at :02,
+      // sorts after the line at :02.
       [
         { on: 0, nick: 'alice', value: '👍', time: 3 },
         { on: 1, nick: 'carol', value: 'same', time: 2 },
@@ -1003,9 +979,9 @@ describe('replies and reactions in history', () => {
     expect(other.lines.some((l) => l.includes('TARGETS #quiet'))).toBe(false);
   });
 
-  // A client that takes no self-messages is sent none of our DM lines, so
-  // they, our reactions and reactions on our lines stay out of the window
-  // itself: a batch short of its limit reads as the start of history.
+  // Without echo-message, the user's DM lines, their reactions and reactions on
+  // their lines stay out of the window itself: a batch short of its limit reads
+  // as the start of history.
   it('fills the limit without our own DM lines, for a client that takes none', async () => {
     const rows = [
       { s: 1, msgid: 'a', text: 'first' },
@@ -1018,7 +994,7 @@ describe('replies and reactions in history', () => {
     ];
     const { lines } = await history('sx1', 'bob', rows, reactions, 'CHATHISTORY LATEST bob * 2');
     expect(lines.map((l) => l.split(' :').pop())).toEqual(['first', 'second']);
-    // With echo-message they're ours to replay, and in the window.
+    // With echo-message they are replayed, and in the window.
     const echo = await history(
       'sx2',
       'bob',
@@ -1049,8 +1025,8 @@ describe('replies and reactions in history', () => {
     expect(lines.some((l) => l.includes('reply=') || l.includes('TAGMSG'))).toBe(false);
   });
 
-  // Only on a line the window replays: a reaction on a mirrored copy (or a
-  // line without text) would be an orphan the client can't place.
+  // A reaction on a mirrored copy (or a line without text) would be an orphan
+  // the client can't place.
   it('replays no reaction on a line the window leaves out', async () => {
     const { lines } = await history(
       'rp1',
@@ -1065,8 +1041,7 @@ describe('replies and reactions in history', () => {
     expect(lines.map((l) => l.split(' :').pop())).toEqual(['real']);
   });
 
-  // `extra` is data from the network: a malformed one mustn't throw the window,
-  // and a stray replyMsgid in it mustn't become a reply tag.
+  // `extra` is data from the network: it can be malformed or carry a stray replyMsgid.
   it('survives a malformed extra, and takes no reply tag from one', async () => {
     const acct = harnessMod.seedAccount({ nick: 'ex1' });
     const line = (s: number, msgid: string, text: string) =>
@@ -1117,9 +1092,8 @@ describe('replies and reactions in history', () => {
   });
 
   // Only an edited archive could store a reaction whose line is on another
-  // network; TARGETS for the reaction's network mustn't list that buffer. (The
-  // other network is a second account's here: a second network on this one
-  // would stop the client auto-binding, and the join doesn't care whose it is.)
+  // network. The other network is a second account's: a second network on this
+  // account would stop the client auto-binding.
   it('lists no buffer from another network for a mismatched reaction', async () => {
     const acct = harnessMod.seedAccount({ nick: 'nm1' });
     const other = harnessMod.seedAccount({ nick: 'nm2' }).network;
@@ -1161,7 +1135,7 @@ describe('replies and reactions in history', () => {
   it('lists in TARGETS only reaction news a window would replay', async () => {
     const window =
       'CHATHISTORY TARGETS timestamp=2023-05-23T06:00:02.000Z timestamp=2023-05-24T00:00:00.000Z 100';
-    // Our reaction in a DM: news to a client that takes self-messages only.
+    // The user's reaction in a DM: news only to a client that takes self-messages.
     const dm = [{ s: 1, msgid: 'p1', text: 'hi' }];
     const mine = [{ on: 0, nick: 'tg1', value: '👍', time: 5, self: true }];
     const noSelf = await history('tg1', 'bob', dm, mine, window);
@@ -1186,9 +1160,7 @@ describe('replies and reactions in history', () => {
     expect(e2e.lines.some((l) => l.includes('TARGETS #sec'))).toBe(false);
   });
 
-  // TARGETS lists a buffer, at a time, only for lines its window delivers: not
-  // our own DM lines to a client that takes none, and never our lines to
-  // services (they carry credentials). With and without reactions in play.
+  // The user's lines to services are never delivered (they carry credentials).
   it('lists no buffer or time in TARGETS for our lines a window leaves out', async () => {
     const window =
       'CHATHISTORY TARGETS timestamp=2023-05-23T00:00:00.000Z timestamp=2023-05-24T00:00:00.000Z 100';
@@ -1199,7 +1171,6 @@ describe('replies and reactions in history', () => {
         .pop() ?? null;
     for (const caps of [HISTORY_CAPS, REACT_CAPS]) {
       const tag = caps === REACT_CAPS ? 'r' : 'm';
-      // A DM holding only our own line.
       const mine = (nick: string) => [
         { s: 1, msgid: 'p1', text: 'hi', nick, userhost: `${nick}!s@h`, self: true },
       ];
@@ -1214,7 +1185,7 @@ describe('replies and reactions in history', () => {
         `${caps} echo-message`,
       );
       expect({ caps, listed: listed(echo.lines, 'bob') }).toEqual({ caps, listed: at(1) });
-      // NickServ: our IDENTIFY never counts, even with echo-message; its reply does.
+      // The IDENTIFY never counts, even with echo-message; NickServ's reply does.
       const services = await history(
         `ts3${tag}`,
         'NickServ',
@@ -1241,8 +1212,7 @@ describe('replies and reactions in history', () => {
     }
   });
 
-  // #1009: a reaction taken back is replayed as the unreact that took it back,
-  // at its own time — so a client that was away when it happened hears it.
+  // #1009: a client that was away when the reaction was taken back hears it.
   it('replays an unreact at the time it was taken back', async () => {
     const rows = [
       { s: 1, msgid: 'p1', text: 'which branch?' },

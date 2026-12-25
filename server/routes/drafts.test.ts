@@ -46,8 +46,7 @@ beforeAll(async () => {
     nick: 'bob',
   })!;
 
-  // Drafts are buffer_id-keyed (schema 18) — flush targets must be buffers
-  // the registry knows.
+  // Drafts are keyed by buffer_id, so flush targets must be registered buffers.
   const { ensureExists } = await import('../db/buffers.js');
   for (const t of ['#meta', '#nope', '#ok', '#clear-me', 'bob']) {
     ensureExists(alice.id, aliceNet.id, t);
@@ -142,7 +141,7 @@ describe('POST /api/drafts/flush', () => {
   });
 
   it('accepts an empty body as a no-op', async () => {
-    // sendBeacon may fire with no payload at all on tab-close races.
+    // sendBeacon can fire with no payload on a tab-close race.
     const res = await aliceAgent
       .post('/api/drafts/flush')
       .set('Content-Type', 'text/plain')

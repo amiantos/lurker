@@ -3,20 +3,9 @@
 
 // @vitest-environment happy-dom
 
-// The spoiler box's colour, and the invariant underneath it: the BOX honours
-// whatever the sender named, and the REVEAL is always readable.
-//
-// The two are split for a reason. An fg==bg run is not reliably a spoiler —
-// ASCII art fills a solid block the same way — so the box cannot second-guess
-// the colour without recolouring somebody's picture. But the revealed text can
-// never be allowed to take that colour, because the two commonest values are
-// black and white, and each is unreadable against a faint tint of itself on the
-// scheme that matches it. A reveal that reveals nothing is the one failure this
-// component cannot have.
-//
-// This replaces an earlier rule that special-cased slot 1 (the pair Lurker's own
-// applySpoilerMarkup emits) as "means hidden, not black". That fixed the reveal
-// by way of the box, which is the wrong lever — it also repainted art.
+// An fg==bg run is not reliably a spoiler (ASCII art fills solid blocks the same
+// way), so the box keeps the sender's colour. The revealed text never takes it:
+// black or white is unreadable against a faint tint of itself.
 
 import { describe, it, expect, beforeEach } from 'vitest';
 import { mount } from '@vue/test-utils';
@@ -34,30 +23,20 @@ function mountSpoiler(seg: RenderSegment) {
 describe('SpoilerText box colour', () => {
   beforeEach(() => setActivePinia(createPinia()));
 
-  // ASCII art fills solid blocks with fg==bg runs, so a `01,01` box has to come
-  // out actually black. Substituting the neutral gray here recoloured the art.
   it('paints the 01,01 box black rather than substituting the neutral gray', () => {
     const { root } = mountSpoiler({ text: 'secret', spoiler: true, fg: 1 });
     expect(root.attributes('style') || '').toMatch(/background:\s*#000000/);
   });
 
-  // The mirror case, and a live regression once slot 0 stopped being var(--fg):
-  // white is a colour like any other and the box must be white, even though a
-  // white box on the light canvas is 1.1:1 and barely reads as a box.
+  // White stays white even though the box is 1.1:1 on the light canvas.
   it('paints the 00,00 box white', () => {
     const { root } = mountSpoiler({ text: 'secret', spoiler: true, fg: 0 });
     expect(root.attributes('style') || '').toMatch(/background:\s*#ffffff/);
   });
 
-  // `await` is load-bearing: trigger() resolves on nextTick, and without it the
-  // style assertion below would pass against the UNrevealed markup — i.e. pass
-  // even with the bug present.
-  //
-  // Asserts NO inline colour rather than "not black". Matching on a specific
-  // value is how the previous version of this test went dead: it pinned
-  // var(--bg), the palette stopped containing it, and the assertion could no
-  // longer fail. What the component does is decline to set a colour at all, so
-  // that is what's checked — every colour, not a chosen few.
+  // trigger() resolves on nextTick: without the await the style assertion runs
+  // against the unrevealed markup and passes vacuously. It checks for no inline
+  // colour at all, since pinning one value goes dead when the palette changes.
   it.each([
     ['black', 1],
     ['white', 0],
@@ -69,8 +48,6 @@ describe('SpoilerText box colour', () => {
     expect(body.attributes('style') || '').not.toMatch(/(^|[^-])color:/);
   });
 
-  // The feature this bug came in with is still worth having — a chatter who
-  // picked red should get a red spoiler, not a generic gray one.
   it('still honours a deliberately chosen colour', () => {
     const { root } = mountSpoiler({ text: 'hidden', spoiler: true, fg: 4 });
     expect(root.attributes('style') || '').toMatch(/background/);
@@ -81,7 +58,6 @@ describe('SpoilerText box colour', () => {
     expect(root.attributes('style') || '').not.toMatch(/background/);
   });
 
-  // Reveal is one-way and must not leak the text to assistive tech first.
   it('hides the body from screen readers until revealed', async () => {
     const { root, body } = mountSpoiler({ text: 'secret', spoiler: true, fg: 1 });
     expect(body.attributes('aria-hidden')).toBe('true');

@@ -1,12 +1,11 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// IRCv3 metadata (draft/metadata-2, #607) end to end against the fake ircd,
-// which speaks it the way ergo does: a SUB draws a 770 and a `774 * *ALL`,
-// the SYNC that asks for comes back as a `metadata` batch of 761s, and a
-// peer's change arrives as a bare 761 or 766.
+// The fake ircd speaks draft/metadata-2 (#607) as ergo does: a SUB draws a 770
+// and a `774 * *ALL`, the SYNC returns a `metadata` batch of 761s, and a peer's
+// change arrives as a bare 761 or 766.
 
-// MUST be first: redirects DATABASE_PATH before anything opens the db.
+// Must be first: redirects DATABASE_PATH before anything opens the db.
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
 import db from '../db/index.js';
@@ -24,9 +23,9 @@ let userId: number;
 let seq = 0;
 
 beforeAll(async () => {
-  // The peer-join sync's wait (#1246), shortened: the tests wait on replies.
+  // Shortens the peer-join sync's wait (#1246).
   process.env.LURKER_METADATA_JOIN_SYNC_MS = '50';
-  // The cache's write-behind (#1246), shortened likewise.
+  // Shortens the cache's write-behind (#1246).
   process.env.LURKER_METADATA_FLUSH_MS = '20';
   ({ IrcConnection } = await import('./irc/ircConnection.js'));
   ircd = await FakeIrcd.start({ metadata: true });
@@ -72,7 +71,6 @@ type Snapshot = {
 };
 const snap = (conn: InstanceType<typeof IrcConnection>) => conn.snapshot() as unknown as Snapshot;
 
-// The nick's row in the record cache (#1246), decoded, or undefined.
 function cacheRow(networkId: number, nick: string) {
   const row = db
     .prepare(
@@ -84,7 +82,6 @@ function cacheRow(networkId: number, nick: string) {
   return row ? { record: JSON.parse(row.record), absentSince: row.absent_since } : undefined;
 }
 
-// A peer says something in a channel we're in, and we wait until it's a row.
 async function speaks(
   peer: Awaited<ReturnType<typeof rawClient>>,
   nick: string,
@@ -129,7 +126,7 @@ describe('subscribing', () => {
         maxValueBytes: 512,
         beforeConnect: false,
       });
-      // Nothing of it reached the server buffer: 770 and 774 are acknowledgements.
+      // 770 and 774 are acknowledgements and stay out of the server buffer.
       const serverLines = events.filter(
         (e) => e.type === 'motd' && String(e.text).match(/\b77[04]\b/),
       );
@@ -155,9 +152,8 @@ describe('subscribing', () => {
       await until(() => conn.state === 'connected', 5000, 'connected');
       const me = await plain.waitForRegistration('latecap');
       expect(me.sent.some((l) => l.startsWith('METADATA'))).toBe(false);
-      // The server starts offering it. irc-framework REQs what it wants from
-      // a CAP NEW; the fake doesn't list it, so ACK it by hand as a server
-      // that just turned metadata on would.
+      // irc-framework REQs from a CAP NEW; the fake doesn't list the cap, so
+      // the ACK is injected by hand.
       plain.inject('latecap', ':fake.server CAP latecap NEW :draft/metadata-2=max-subs=3');
       await until(() => me.sent.some((l) => l.startsWith('CAP REQ')), 5000, 'REQ');
       plain.inject('latecap', ':fake.server CAP latecap ACK :draft/metadata-2');
@@ -191,8 +187,7 @@ describe("a peer's metadata", () => {
         values: { displayName: 'Bob the Builder' },
       });
 
-      // Previews off: the avatar is kept but not served, so the client is told
-      // null and shows its generated tile instead.
+      // Previews off: the avatar is kept but not served, so the client gets null.
       ircd.setMetadata('bob', 'avatar', 'https://example.org/bob/{size}.png');
       await until(() => userMeta(events, 'bob').length >= 2, 5000, 'avatar');
       expect(userMeta(events, 'bob').at(-1)!.values).toEqual({
@@ -204,7 +199,7 @@ describe("a peer's metadata", () => {
         avatarUrl: null,
       });
 
-      // A key we don't subscribe to, or a value that fails vetting, changes nothing.
+      // An unsubscribed key or a value that fails vetting changes nothing.
       const before = userMeta(events, 'bob').length;
       ircd.setMetadata('bob', 'homepage', 'javascript:alert(1)');
       ircd.setMetadata('bob', 'status', '');
@@ -217,7 +212,6 @@ describe("a peer's metadata", () => {
         pronouns: 'they/them',
       });
 
-      // Unset.
       ircd.setMetadata('bob', 'display-name', null);
       await until(
         () => !('displayName' in ((userMeta(events, 'bob').at(-1)!.values as object) ?? {})),
@@ -244,9 +238,8 @@ describe("a peer's metadata", () => {
       await until(() => userMeta(events, 'carol').length >= 1, 5000, 'avatar');
       const url = String((userMeta(events, 'carol').at(-1)!.values as Ev).avatarUrl);
       expect(url).toMatch(/^\/api\/link-preview\/avatar\/[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
-      // Opaque to the client, and never the origin.
       expect(url).not.toContain('example.org');
-      // The token names the sized URL.
+      // The token's payload is the sized URL.
       const payload = Buffer.from(url.split('/').at(-1)!.split('.')[0], 'base64url').toString();
       expect(payload).toBe('avatar:https://example.org/carol/256.png');
     } finally {
@@ -264,9 +257,8 @@ describe("a peer's metadata", () => {
       await until(() => conn.state === 'connected', 5000, 'connected');
       conn.join('#early');
       await until(() => conn.channelState('#early')?.members.has('dana') ?? false, 5000, 'in');
-      // The join's SYNC isn't a thing on this fake (a JOIN carries no metadata
-      // and the SUB's *ALL sync ran before we joined), so ask as a client would
-      // after a 774 for the channel.
+      // A JOIN carries no metadata on this fake and the SUB's *ALL sync ran
+      // before the join, so a 774 for the channel is injected to prompt a SYNC.
       ircd.inject('syncer', ':fake.server 774 * #early 0 :Try again later');
       await until(() => snap(conn).userMetadata.dana !== undefined, 5000, 'synced');
       expect(snap(conn).userMetadata.dana).toEqual({ displayName: 'Dana Scully' });
@@ -274,11 +266,10 @@ describe("a peer's metadata", () => {
       peer.send('NICK dana2');
       await until(() => snap(conn).userMetadata.dana2 !== undefined, 5000, 'rekeyed');
       expect(snap(conn).userMetadata.dana).toBeUndefined();
-      // The client is told to forget the old key and learns the new.
+      // Null values tell the client to forget the old key.
       expect(userMeta(events, 'dana').at(-1)!.values).toBeNull();
       expect(userMeta(events, 'dana2').at(-1)!.values).toEqual({ displayName: 'Dana Scully' });
 
-      // Gone from every shared channel: forgotten, and said so.
       peer.send('QUIT :bye');
       await until(() => snap(conn).userMetadata.dana2 === undefined, 5000, 'forgotten');
       expect(userMeta(events, 'dana2').at(-1)!.values).toBeNull();
@@ -297,7 +288,7 @@ describe("a peer's metadata", () => {
       conn.join('#later');
       await until(() => conn.channelState('#later')?.members.has('host') ?? false, 5000, 'in');
       // Set before the join: the server tells the joiner about the room, not
-      // the room about the joiner, so this reaches us only if we ask.
+      // the room about the joiner, so this arrives only if asked for.
       ircd.setMetadata('erin', 'display-name', 'Erin');
       peer.send('JOIN #late');
       peer.send('JOIN #later');
@@ -307,7 +298,6 @@ describe("a peer's metadata", () => {
       // The two joins were one query.
       expect(syncs()).toHaveLength(1);
 
-      // Signed off: forgotten. Back on with a new record: learned afresh.
       peer.send('QUIT :brb');
       await until(() => snap(conn).userMetadata.erin === undefined, 5000, 'forgotten');
       peer.socket.destroy();
@@ -319,8 +309,8 @@ describe("a peer's metadata", () => {
       expect(userMeta(events, 'erin').at(-1)!.values).toEqual({ displayName: 'Erin again' });
       expect(syncs()).toHaveLength(2);
 
-      // Gone again before the query goes: nothing is asked, so no record is
-      // left behind to be taken for current on their next join.
+      // Gone again before the query goes: nothing is asked, so no stale record
+      // is left for their next join.
       peer.send('PART #late');
       await until(() => !conn.channelState('#late')?.members.has('erin'), 5000, 'out');
       peer.send('JOIN #late');
@@ -348,7 +338,7 @@ describe("a peer's metadata", () => {
       await until(() => snap(conn).userMetadata.gail?.pronouns !== undefined, 5000, 'learned');
       expect(snap(conn).userMetadata.gail).toEqual({ displayName: 'Gail', pronouns: 'she/her' });
 
-      // A watched peer's record outlives their QUIT — the DM still shows it.
+      // A watched peer's record outlives their QUIT: the DM still shows it.
       peer.send('QUIT :bye');
       await until(() => !conn.channelState('#dm')?.members.has('gail'), 5000, 'gone');
       expect(snap(conn).userMetadata.gail).toEqual({ displayName: 'Gail', pronouns: 'she/her' });
@@ -423,8 +413,7 @@ describe("a departed peer's record (#1246)", () => {
       await until(() => snap(conn).userMetadata.fay?.pronouns !== undefined, 5000, 'learned');
       await speaks(peer, 'fay', events, '#stay');
 
-      // Signed off: the record stays as last known, and no client is told to
-      // forget it — her lines keep their name.
+      // Signed off: the record stays as last known and no client is told to forget it.
       peer.send('QUIT :bye');
       await until(() => !conn.channelState('#stay')?.members.has('fay'), 5000, 'gone');
       await new Promise((r) => setTimeout(r, 100));
@@ -432,15 +421,13 @@ describe("a departed peer's record (#1246)", () => {
       expect(userMeta(events, 'fay').some((e) => e.values === null)).toBe(false);
       // The bouncer replays what the network holds, and it holds nothing of her.
       expect(conn.userMetadataRecord('fay')).toBeNull();
-      // On disk, dated.
       conn.flushMetadataCache();
       expect(cacheRow(network.id, 'fay')).toMatchObject({
         record: { 'display-name': 'Fay', pronouns: 'she/her' },
       });
       expect(cacheRow(network.id, 'fay')!.absentSince).not.toBeNull();
 
-      // Back with less: the join's sync makes the record exactly what she
-      // sets now, and the row is present again.
+      // Back with less: the join's sync makes the record exactly what she sets.
       peer.socket.destroy();
       ircd.metadata.delete('fay');
       peer = await rawClient(ircd.port, 'fay');
@@ -482,7 +469,7 @@ describe("a departed peer's record (#1246)", () => {
       await speaks(gus, 'gus', events, '#keep');
       await speaks(hal, 'hal', events, '#keep');
 
-      // The socket goes: nobody is present, every record is kept and dated.
+      // With the socket gone nobody is present: every record is kept and dated.
       conn.disconnect();
       await until(() => conn.state === 'disconnected', 5000, 'disconnected');
       expect(snap(conn).userMetadata.gus).toEqual({ displayName: 'Gus' });
@@ -490,14 +477,13 @@ describe("a departed peer's record (#1246)", () => {
       expect(cacheRow(network.id, 'gus')!.absentSince).not.toBeNull();
       expect(cacheRow(network.id, 'hal')!.absentSince).not.toBeNull();
 
-      // A new process: what the last one held, before a socket exists — less
-      // the nick whose lines are gone (retention took them between runs).
+      // A new process, before a socket exists. Deleting hal's lines stands in
+      // for retention taking them between runs.
       deleteLines(network.id, 'hal');
       conn2 = new IrcConnection({ network, onEvent: () => {} });
       expect(snap(conn2).userMetadata).toEqual({ gus: { displayName: 'Gus' } });
       expect(cacheRow(network.id, 'hal')).toBeUndefined();
 
-      // Connected again, with gus still in the room: present, no date.
       conn2.connect();
       await until(() => conn2!.state === 'connected', 5000, 'reconnected');
       conn2.join('#keep');
@@ -538,7 +524,7 @@ describe("a departed peer's record (#1246)", () => {
       expect(snap(conn).userMetadata.ida).toEqual({ displayName: 'Ida' });
       expect(userMeta(events, 'ida').some((e) => e.values === null)).toBe(false);
       expect(userMeta(events, 'ina').at(-1)!.values).toEqual({ displayName: 'Ida' });
-      // But the network holds nothing under it any more.
+      // The network holds nothing under the old nick.
       expect(conn.userMetadataRecord('ida')).toBeNull();
       expect(conn.userMetadataRecord('ina')).toEqual({ 'display-name': 'Ida' });
     } finally {
@@ -563,7 +549,6 @@ describe("a departed peer's record (#1246)", () => {
       conn.flushMetadataCache();
       expect(cacheRow(network.id, 'jay')).toBeDefined();
 
-      // Nothing left to dress: the record, the row and the clients' copies go.
       deleteLines(network.id, 'jay');
       conn.pruneAbsentMetadata();
       expect(snap(conn).userMetadata.jay).toBeUndefined();
@@ -598,14 +583,13 @@ describe("a departed peer's record (#1246)", () => {
         monthAgo,
       );
 
-      // Still on disk, off the wire.
       const events2: Ev[] = [];
       conn2 = new IrcConnection({ network, onEvent: (e) => events2.push(e as Ev) });
       expect(snap(conn2).userMetadata.kay).toBeUndefined();
       expect(cacheRow(network.id, 'kay')).toBeDefined();
 
-      // Back: present, and on the wire again — sent, since no client's
-      // snapshot had it and the sync that follows changes nothing.
+      // Sent on return: no client's snapshot had it, and the sync that follows
+      // changes nothing.
       conn2.connect();
       await until(() => conn2!.state === 'connected', 5000, 'reconnected');
       conn2.join('#age');
@@ -649,8 +633,8 @@ describe("a departed peer's record (#1246)", () => {
       conn2.connect();
       await until(() => conn2!.state === 'connected', 5000, 'reconnected');
       conn2.join('#sweep');
-      // The room's NAMES lists a nick we held without hearing about: one SYNC
-      // of the room, whose end drops what it didn't name.
+      // NAMES lists a nick held without a live record: one SYNC of the room,
+      // whose end drops what it didn't name.
       await until(() => snap(conn2!).userMetadata.lee?.pronouns === undefined, 5000, 'swept');
       expect(snap(conn2).userMetadata.lee).toEqual({ displayName: 'Lee' });
       expect(
@@ -675,7 +659,7 @@ describe("a departed peer's record (#1246)", () => {
       await until(() => snap(conn).userMetadata.mo !== undefined, 5000, 'learned');
       await speaks(peer, 'mo', events, '#names');
 
-      // A list without them — an engine link that was down while they quit.
+      // A list without them: an engine link that was down while they quit.
       ircd.inject('host1246g', ':fake.test 353 host1246g = #names :host1246g');
       ircd.inject('host1246g', ':fake.test 366 host1246g #names :End of /NAMES list');
       await until(
@@ -703,8 +687,7 @@ describe("a departed peer's record (#1246)", () => {
       ircd.setMetadata('ned', 'display-name', 'Ned');
       peer.send('JOIN #gone');
       await until(() => snap(conn).userMetadata.ned !== undefined, 5000, 'learned');
-      // Disposed with ned present: the row says so, and the close that
-      // follows — nobody present now — must not write it absent over the
+      // The close that follows a dispose must not write ned absent over the
       // connection that replaces this one.
       conn.dispose('rebuilt');
       expect(cacheRow(network.id, 'ned')).toEqual({
@@ -725,7 +708,7 @@ describe("a DM peer's record (#1269)", () => {
     const peer = await rawClient(ircd.port, 'dan');
     try {
       await until(() => conn.state === 'connected', 5000, 'connected');
-      // No channel in common: the server would tell us nothing of dan.
+      // No channel in common: the server volunteers nothing of dan.
       ircd.setMetadata('dan', 'display-name', 'Dan');
       const syncs = () => ircd.client('host1269')!.sent.filter((l) => l === 'METADATA dan SYNC');
       conn.trackDmPeer('dan');
@@ -733,7 +716,7 @@ describe("a DM peer's record (#1269)", () => {
       expect(snap(conn).userMetadata.dan).toEqual({ displayName: 'Dan' });
       expect(syncs()).toHaveLength(1);
 
-      // A change while we share nothing reaches us only by asking.
+      // A change made while no channel is shared arrives only when asked for.
       ircd.setMetadata('dan', 'pronouns', 'he/him');
       await new Promise((r) => setTimeout(r, 150));
       expect(snap(conn).userMetadata.dan).toEqual({ displayName: 'Dan' });
@@ -776,7 +759,6 @@ describe("the user's own commands", () => {
       conn.raw('METADATA * SET display-name :The Setter');
       await until(() => serverLines().some((t) => t.includes('display-name')), 5000, 'echo');
       expect(serverLines().at(-1)).toBe('setter display-name: The Setter');
-      // Our own record, under our own nick.
       expect(snap(conn).userMetadata.setter).toEqual({ displayName: 'The Setter' });
 
       conn.raw('METADATA * LIST');

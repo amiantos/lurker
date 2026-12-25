@@ -6,8 +6,7 @@ import { setupTestDb, TEST_SESSION_SECRET } from '../../test-utils/testApp.js';
 import { sign as signCookie } from 'cookie-signature';
 import type { IncomingMessage } from 'http';
 
-// setupTestDb sets DATABASE_PATH before any dynamic import touches db/index.js,
-// so it must run at module top level.
+// Runs at module top level: sets DATABASE_PATH before any dynamic import touches db/index.js.
 const testDb = setupTestDb('wshub');
 
 let createUser: typeof import('../../db/users.js').createUser;
@@ -88,8 +87,7 @@ beforeAll(async () => {
 afterAll(() => testDb.cleanup());
 
 function seed(target: string, text: string): number {
-  // In production a persisted event mints the registry row (the live filter's
-  // ensureExists); tests write history directly, so mirror that here.
+  // Production mints the registry row when an event persists; direct history writes mirror that.
   buffers.ensureExists(userId, networkId, target);
   return Number(
     insertMessage({
@@ -104,8 +102,7 @@ function seed(target: string, text: string): number {
   );
 }
 
-// Registry shims mirroring production: a buffer you can close necessarily has
-// a row (the live filter minted it), and close/reopen are update-only flips.
+// Mirrors production: a closable buffer always has a row, and close/reopen are update-only.
 function closeBuffer(uid: number, nid: number, target: string): void {
   buffers.ensureOpen(uid, nid, target);
   buffers.close(uid, nid, target);
@@ -117,16 +114,14 @@ function reopenBuffer(uid: number, nid: number, target: string): boolean {
   return buffers.reopen(uid, nid, target);
 }
 
-// A WebSocket stand-in that records the frames send() writes. send() gates on
-// `readyState === OPEN`, so the two must match for a frame to be captured.
+// send() gates on `readyState === OPEN`, so the two must match for a frame to be captured.
 function mockWs() {
   const frames: Array<Record<string, unknown>> = [];
   const ws = { OPEN: 1, readyState: 1, send: (s: string) => frames.push(JSON.parse(s)) };
   return { ws: ws as unknown as Parameters<typeof handleOpenBuffer>[0], frames };
 }
 
-// authenticateUpgrade only reads headers, so a bare object stands in for a real
-// upgrade request.
+// authenticateUpgrade only reads headers.
 const upgrade = (headers: Record<string, string>): IncomingMessage =>
   ({ headers }) as unknown as IncomingMessage;
 
@@ -140,9 +135,9 @@ describe('buildBufferBacklog', () => {
     expect(frame.networkId).toBe(networkId);
     expect(frame.target).toBe('#bl');
     expect((frame.events as unknown[]).length).toBe(3);
-    // A one-off hydrate always ships a standalone recent slice, never a gap.
+    // A one-off hydrate ships a standalone recent slice, never a gap.
     expect(frame.mode).toBe('replace');
-    // No live IRC connection in the test → the channel reads as parted.
+    // No live IRC connection in the test, so the channel reads as parted.
     expect(frame.joined).toBe(false);
     expect(frame.unread).toBe(3);
     expect(frame.highlights).toBe(0);
@@ -164,10 +159,8 @@ describe('buildBufferBacklog', () => {
   });
 
   it('says hasMoreOlder:false for an empty buffer so the hydrate is not read as a shell', () => {
-    // The frame answers `open-buffer` — a client's ONE hydrate of this buffer.
-    // Omitting the field left `events:[]` indistinguishable from a shell
-    // (`events:[] + hasMoreOlder:true`), so the client stayed unhydrated on its
-    // loading spinner forever and never re-asked. Non-empty buffers hid it.
+    // Without the field, `events:[]` reads as a shell (`events:[]` + hasMoreOlder:true) and
+    // the client never hydrates.
     buffers.ensureExists(userId, networkId, 'emptybuf');
     const frame = buildBufferBacklog(userId, networkId, 'emptybuf');
     expect((frame.events as unknown[]).length).toBe(0);
@@ -200,15 +193,13 @@ describe('buildBufferBacklog', () => {
         self: false,
         notable: opts.notable,
       });
-    putServer('notice', { nick: 'lurker', notable: false }); // "Connecting…" — not unread
-    putServer('notice', { nick: 'lurker', notable: false }); // "Reconnecting…" — not unread
-    putServer('notice', { nick: 'NickServ' }); // inbound notice → unread
-    putServer('error'); // killed/banned → unread (countNewer would drop this)
+    putServer('notice', { nick: 'lurker', notable: false });
+    putServer('notice', { nick: 'lurker', notable: false });
+    putServer('notice', { nick: 'NickServ' });
+    putServer('error'); // countNewer would drop this
 
     const frame = buildBufferBacklog(userId, networkId, target);
-    // All 4 lines render in the buffer...
     expect((frame.events as unknown[]).length).toBe(4);
-    // ...but only the inbound notice + the error mark it unread.
     expect(frame.unread).toBe(2);
   });
 
@@ -216,20 +207,15 @@ describe('buildBufferBacklog', () => {
     seed('erin', 'one');
     seed('erin', 'two');
     const frame = buildBufferBacklog(userId, networkId, 'erin');
-    // No highlight rule matched these lines, yet a DM still reports highlights
-    // == unread so the buffer-list row lights up yellow with the ● badge.
     expect(frame.unread).toBe(2);
     expect(frame.highlights).toBe(2);
   });
 
-  // #1192. Every client renders a muted buffer as "highlights only", so a DM
-  // whose every line is a highlight could not be muted: the Muted rung looked
-  // exactly like Nothing. A whole-buffer NOUNREAD rule now withholds the
-  // promotion and a muted DM counts like a channel — real matches only.
+  // Clients render a muted buffer as "highlights only", so a whole-buffer NOUNREAD rule
+  // withholds the DM promotion: a muted DM counts real matches only.
   describe('a muted DM (#1192)', () => {
     const MUTE = ['NOUNREAD', 'NONOTIFY'];
-    // The ladder's rule shape: no mask, no pattern, scoped to the one target
-    // (or to the whole network when channels is null).
+    // The ladder's rule shape: no mask, no pattern, one target (whole network on null channels).
     const rule = (levels: string[], channels: string[] | null, mask: string | null = null) => ({
       mask,
       channels,
@@ -239,8 +225,7 @@ describe('buildBufferBacklog', () => {
       isExcept: false,
       expiresAt: null,
     });
-    // Add a rule for the test's duration; the returned remover keeps one test's
-    // mute from leaking into the next DM assertion in this shared DB.
+    // Removed afterwards so a mute does not leak into later DM assertions in this shared DB.
     function withRule(
       networkIdOrNull: number | null,
       r: ReturnType<typeof rule>,
@@ -254,7 +239,6 @@ describe('buildBufferBacklog', () => {
         ignoreRulesService.removeById(userId, networkIdOrNull, added.id);
       }
     }
-    // A line the insert path stamped as a highlight-rule match.
     function seedMatched(target: string, text: string): void {
       buffers.ensureExists(userId, networkId, target);
       insertMessage({
@@ -275,12 +259,10 @@ describe('buildBufferBacklog', () => {
       seedMatched('gwen', 'alice: three');
       withRule(networkId, rule(MUTE, ['gwen']), () => {
         const frame = buildBufferBacklog(userId, networkId, 'gwen');
-        // Still three unread — the clients hide that themselves for a muted
-        // buffer — but only the stamped match badges.
+        // Clients hide unread for a muted buffer themselves; only the stamped match badges.
         expect(frame.unread).toBe(3);
         expect(frame.highlights).toBe(1);
       });
-      // Rule gone: back to every-line-is-a-highlight.
       const after = buildBufferBacklog(userId, networkId, 'gwen');
       expect(after.unread).toBe(3);
       expect(after.highlights).toBe(3);
@@ -308,11 +290,9 @@ describe('buildBufferBacklog', () => {
       withRule(networkId, rule(MUTE, null), () => {
         expect(buildBufferBacklog(userId, networkId, 'jo').highlights).toBe(0);
       });
-      // The same shape in the global bucket (the ladder writes network-scoped
-      // rules; a global one can only come from an import or an older build):
-      // the compiled set is globals ∪ network, so it mutes the same. Note a
-      // hand-typed `/ignore jo NOUNREAD NONOTIFY` is NOT this shape — the
-      // parser stores a bare nick as a mask, i.e. a per-sender rule.
+      // A global rule mutes the same: the compiled set is globals ∪ network. A hand-typed
+      // `/ignore jo NOUNREAD NONOTIFY` is not this shape: the parser stores a bare nick as a
+      // mask, a per-sender rule.
       withRule(null, rule(MUTE, ['jo']), () => {
         expect(buildBufferBacklog(userId, networkId, 'jo').highlights).toBe(0);
       });
@@ -349,11 +329,8 @@ describe('buildBufferBacklog', () => {
 });
 
 describe('buildResumeSlice', () => {
-  // The REAL constants, imported rather than mirrored. A local copy passes even
-  // when it has drifted: raise the server's cap to 800 and a test seeding 500
-  // stops being a boundary case and becomes an ordinary sub-cap gap — still
-  // green, no longer guarding anything. (Lowering the cap fails loudly, so only
-  // the raise direction was silent, which is the one that goes unnoticed.)
+  // The cap constants are imported, not mirrored: a local copy stays green when the server's cap
+  // is raised and the boundary cases stop being boundaries.
 
   it('ships just the missed gap and does not reset when it fits the cap', () => {
     const since = seed('#resumeSmall', 'm0');
@@ -363,26 +340,19 @@ describe('buildResumeSlice', () => {
     expect(slice.reset).toBe(false);
     expect(slice.mode).toBe('append');
     expect(slice.events.length).toBe(5);
-    // The gap, oldest-first — exactly the rows after the cursor.
     expect((slice.events[0] as { id: number }).id).toBe(ids[0]);
     expect((slice.events.at(-1) as { id: number }).id).toBe(ids.at(-1));
-    // hasMoreOlder reflects whether older-than-the-gap rows exist. Here m0 sits
-    // below the gap, so it's true. A LOADED buffer ignores this (it appends),
-    // but a buffer held only as an empty shell empty-seeds from this frame and
-    // would be stranded unopenable if we reported false.
+    // m0 sits below the gap. A shell-only buffer empty-seeds from this frame and would be
+    // stranded unopenable on false.
     expect(slice.hasMoreOlder).toBe(true);
   });
 
   it('reports hasMoreOlder for an empty gap so a shell is not stranded', () => {
-    // A buffer with history but no rows past the cursor (nothing new since the
-    // client last saw it). The resume frame carries events:[], but the buffer
-    // still has older history — a shell client empty-seeds from this frame and
-    // must be told so, or activate()'s lazy-fetch (gated on hasMoreOlder) never
-    // fires and the buffer shows empty forever.
+    // A shell client empty-seeds from this frame; activate()'s lazy fetch is gated on
+    // hasMoreOlder, so false would leave the buffer empty forever.
     seed('#resumeEmptyGap', 'a');
     seed('#resumeEmptyGap', 'b');
     const tail = seed('#resumeEmptyGap', 'c');
-    // Cursor at the tail → the gap (id > tail) is empty.
     const slice = buildResumeSlice(userId, networkId, '#resumeEmptyGap', tail);
     expect(slice.events.length).toBe(0);
     expect(slice.reset).toBe(false);
@@ -394,29 +364,19 @@ describe('buildResumeSlice', () => {
   it('resets to the latest slice when the gap overflows the cap (issue #205)', () => {
     const since = seed('#resumeBig', 'm0');
     let lastId = since;
-    // One more than the cap so the gap is provably truncated.
     for (let i = 1; i <= RESUME_GAP_CAP + 10; i++) lastId = seed('#resumeBig', `m${i}`);
     const slice = buildResumeSlice(userId, networkId, '#resumeBig', since);
     expect(slice.reset).toBe(true);
     expect(slice.mode).toBe('replace');
-    // Latest contiguous slice, NOT the oldest-after-cursor rows.
+    // Latest contiguous slice, not the oldest-after-cursor rows.
     expect(slice.events.length).toBe(RESUME_LATEST_LIMIT);
     expect((slice.events.at(-1) as { id: number }).id).toBe(lastId);
-    // There's older history beyond the latest slice — the client can page up.
     expect(slice.hasMoreOlder).toBe(true);
   });
 
   it('appends a gap that exactly fills the cap without truncating it (#469)', () => {
-    // THE boundary. A gap of exactly RESUME_GAP_CAP rows is complete — the cap
-    // bounded it but nothing was dropped — so it must still append. Getting this
-    // wrong resets the client wholesale on a gap that fit, throwing away its
-    // scrollback for no reason.
-    //
-    // Guards the probe-first rewrite specifically: the old test was "did the read
-    // fill the cap AND is there another row after the last one I read", the new
-    // one is "are there MORE than cap rows after the cursor". They agree only if
-    // the probe's offset is exact — an off-by-one here flips this case to
-    // 'replace' and the cap+10 case above would never catch it.
+    // Catches an off-by-one in the overflow probe, which the cap+10 case above cannot: a reset
+    // here would discard the client's scrollback for a gap that fit.
     const since = seed('#resumeExact', 'm0');
     let lastId = since;
     for (let i = 1; i <= RESUME_GAP_CAP; i++) lastId = seed('#resumeExact', `m${i}`);
@@ -436,17 +396,14 @@ describe('buildResumeSlice', () => {
   });
 
   it('says replace on a fresh connect even though reset is false (#668)', () => {
-    // THE regression this field exists to prevent. Both this slice and the
-    // gap-fill slice above report `reset:false`, but they mean opposite things:
-    // this one is a standalone latest slice (replace), that one is a contiguous
-    // gap (append). Nothing on the wire distinguished them — a client had to
-    // know out-of-band whether it had sent ?since. `mode` says it outright.
+    // Both slices report `reset:false`, but one is a standalone latest slice (replace) and the
+    // other a contiguous gap (append); only `mode` distinguishes them.
     const since = seed('#resumeAmbiguous', 'm0');
     seed('#resumeAmbiguous', 'm1');
     const fresh = buildResumeSlice(userId, networkId, '#resumeAmbiguous', 0);
     const gap = buildResumeSlice(userId, networkId, '#resumeAmbiguous', since);
-    expect(fresh.reset).toBe(gap.reset); // indistinguishable on the old field...
-    expect(fresh.mode).toBe('replace'); // ...and unambiguous on the new one.
+    expect(fresh.reset).toBe(gap.reset);
+    expect(fresh.mode).toBe('replace');
     expect(gap.mode).toBe('append');
   });
 });
@@ -455,24 +412,19 @@ describe('buildBufferShell', () => {
   it('ships a message-free, lazy-loadable shell with a correct unread badge', () => {
     seed('#shellchan', 'a');
     seed('#shellchan', 'b');
-    // Unread reflects the two seeded lines (no read pointer set), so the sidebar
-    // badge is right even though we ship zero message rows.
     const shell = buildBufferShell(userId, networkId, '#shellchan', true);
     expect(shell.kind).toBe('backlog');
     expect((shell.events as unknown[]).length).toBe(0);
-    // speakers/inputHistory are OMITTED (not []): the client applies both under a
-    // presence guard, so an empty array would wipe existing state on a re-snapshot
-    // (isFreshNetwork). Absent keys make the client preserve what it has.
+    // Omitted, not []: the client applies both under a presence guard, so an empty array would
+    // wipe existing state on a re-snapshot.
     expect(shell.inputHistory).toBeUndefined();
     expect(shell.speakers).toBeUndefined();
-    // hasMoreOlder gates the client's open-time lazy fetch — must be true.
+    // hasMoreOlder gates the client's open-time lazy fetch.
     expect(shell.hasMoreOlder).toBe(true);
-    // 'shell', NOT 'replace': events:[] means "nothing shipped", not "this
-    // buffer is empty". A client that replaced on this would un-hydrate a
-    // buffer it had already filled.
+    // 'shell', not 'replace': a client that replaced on `events:[]` would un-hydrate a buffer
+    // it had already filled.
     expect(shell.mode).toBe('shell');
     expect(shell.unread).toBe(2);
-    // joined is caller-supplied (online membership vs offline parted).
     expect(shell.joined).toBe(true);
     expect(buildBufferShell(userId, networkId, '#shellchan', false).joined).toBe(false);
   });
@@ -485,7 +437,6 @@ describe('buildBufferShell', () => {
       for (let i = 0; i < lines; i += 1) last = seed('#deepshell', `line ${i}`);
     })();
     expect(buildBufferShell(userId, networkId, '#deepshell', true).unread).toBe(lines);
-    // A live line moves it by one, with nothing recounted.
     seed('#deepshell', 'one more');
     expect(buildBufferShell(userId, networkId, '#deepshell', true).unread).toBe(lines + 1);
     setReadState(userId, networkId, '#deepshell', last);
@@ -496,8 +447,7 @@ describe('buildBufferShell', () => {
     seed('#shellid', 'x');
     const row = buffers.getBuffer(userId, networkId, '#shellid')!;
     expect(buildBufferShell(userId, networkId, '#shellid', true).bufferId).toBe(row.id);
-    // The snapshot walk passes the id it already holds; null is the defensive
-    // no-row contract and must pass through untouched, not be re-resolved.
+    // null is the no-row contract: passed through, not re-resolved.
     expect(buildBufferShell(userId, networkId, '#shellid', true, { bufferId: null }).bufferId).toBe(
       null,
     );
@@ -514,9 +464,8 @@ describe('maxMessageId (fresh-connect cursor)', () => {
 });
 
 describe('buildOfflineBacklogFrames', () => {
-  // Tests run with no live IRC connection, so every network is "offline" — the
-  // exact case a paused/disconnected user hits. Each test uses a fresh network
-  // so it doesn't depend on history seeded by sibling tests.
+  // No live IRC connection, so every network is offline. Each test uses a fresh network to be
+  // independent of history seeded by sibling tests.
   it('ships offline channel/DM buffers as lazy-load shells; the server buffer stays real', () => {
     const net = createNetwork(userId, {
       name: 'offnet',
@@ -527,7 +476,7 @@ describe('buildOfflineBacklogFrames', () => {
     });
     const offId = net!.id;
     const seedOff = (target: string, text: string): void => {
-      // Mirror the live filter's row-minting — except :server:, never a row.
+      // `:server:` never has a registry row.
       if (!target.startsWith(':')) buffers.ensureExists(userId, offId, target);
       insertMessage({
         networkId: offId,
@@ -550,27 +499,21 @@ describe('buildOfflineBacklogFrames', () => {
         .map((f) => [f.target as string, f]),
     );
 
-    // Channel ships as a SHELL: no message rows, no input history, but marked
-    // hasMoreOlder so the client hydrates it on open — and the unread badge is
-    // still correct (both seeded lines are unread) without touching the body.
     const chan = byTarget.get('#offline')!;
     expect(chan.kind).toBe('backlog');
     expect((chan.events as unknown[]).length).toBe(0);
     expect(chan.hasMoreOlder).toBe(true);
     expect(chan.unread).toBe(2);
-    // inputHistory/speakers are omitted (not []) so a re-snapshot can't wipe them.
+    // Omitted, not [], so a re-snapshot cannot wipe it.
     expect(chan.inputHistory).toBeUndefined();
-    // Channels are parted (no live connection tracks them).
     expect(chan.joined).toBe(false);
 
-    // DM buffers are shells too, but have no join concept → reported joined.
     const dm = byTarget.get('dave')!;
     expect((dm.events as unknown[]).length).toBe(0);
     expect(dm.hasMoreOlder).toBe(true);
     expect(dm.joined).toBe(true);
 
-    // The server pseudo-buffer is NOT shelled: it ships its real recent slice so
-    // the disconnect reason is visible without opening it.
+    // Ships its real recent slice so the disconnect reason is visible without opening it.
     const server = byTarget.get(`:server:${offId}`)!;
     expect((server.events as unknown[]).length).toBe(1);
   });
@@ -606,9 +549,6 @@ describe('buildOfflineBacklogFrames', () => {
 
 describe('DM_ELIGIBLE_TYPES (#439)', () => {
   it('excludes notice so a notice never reopens a closed buffer', () => {
-    // The fan-out guard reopens a closed buffer on a DM-eligible event. NOTICE
-    // must not be in this set: a notice to a buffer the user closed has to stay
-    // closed (it's surfaced transiently in the server buffer instead).
     expect(DM_ELIGIBLE_TYPES.has('message')).toBe(true);
     expect(DM_ELIGIBLE_TYPES.has('action')).toBe(true);
     expect(DM_ELIGIBLE_TYPES.has('notice')).toBe(false);
@@ -617,10 +557,7 @@ describe('DM_ELIGIBLE_TYPES (#439)', () => {
 
 describe('reopensClosedBuffer join-precedence', () => {
   // The live event pipe and the snapshot walk (eachUserBufferTarget) must agree
-  // on which signals outrank a closed flag. They didn't: a self-join carries no
-  // id, so the live channel-joined was dropped while the snapshot showed the
-  // channel regardless — rejoining a closed channel looked like a no-op until
-  // the user reloaded and the buffer reappeared on its own.
+  // on which signals outrank a closed flag.
   it('reopens on a self-join, which carries no message id', () => {
     expect(reopensClosedBuffer('channel-joined', null)).toBe(true);
     expect(reopensClosedBuffer('channel-joined', undefined)).toBe(true);
@@ -636,17 +573,15 @@ describe('reopensClosedBuffer join-precedence', () => {
     expect(reopensClosedBuffer('typing', null)).toBe(false);
     expect(reopensClosedBuffer('names', null)).toBe(false);
     expect(reopensClosedBuffer('notice', 42)).toBe(false);
-    // A part is not a join — leaving a channel must not resurrect its buffer.
+    // Leaving a channel must not resurrect its buffer.
     expect(reopensClosedBuffer('channel-parted', null)).toBe(false);
   });
 });
 
 describe('handleOpenBuffer', () => {
   it("does not mint a dead buffer for a history-less '&'/'+'/'!' channel (no JOIN path)", () => {
-    // Non-'#' channel prefixes have no join wiring here; before the registry
-    // this request was a silent no-op, and it must stay one — minting an open
-    // kind='channel' row would plant a permanently dead channel buffer that
-    // never receives a JOIN.
+    // Non-'#' channel prefixes have no join wiring here: an open kind='channel'
+    // row would be a dead buffer that never receives a JOIN.
     const { ws, frames } = mockWs();
     handleOpenBuffer(ws, userId, networkId, '&local-unvisited');
     expect(frames).toHaveLength(0);
@@ -654,15 +589,13 @@ describe('handleOpenBuffer', () => {
   });
 
   it('answers with a backlog for a joined channel that has no persisted messages', () => {
-    // The permanent-spinner case. Gating only on "has messages" sent a channel you are
-    // sitting in but have no lines for — freshly joined, or history cleared — down the
-    // JOIN branch, which replies `buffer-opened` and NO backlog. An on-demand client
-    // spends its one hydrate request on something that can never be answered and sits on
-    // a loading spinner for the rest of the connection.
+    // A joined channel with no lines (freshly joined, or history cleared) must not take
+    // the JOIN branch, which replies `buffer-opened` and no backlog: an on-demand client
+    // would spend its one hydrate request and spin for the rest of the connection.
     buffers.ensureExists(userId, networkId, '#emptyjoined');
     const spy = vi.spyOn(ircManager, 'getConnection').mockReturnValue({
       isChannelJoined: (n: string) => n.toLowerCase() === '#emptyjoined',
-      namesEventFor: () => undefined, // the per-socket `names` (lurker#1292) is not this test's
+      namesEventFor: () => undefined, // the per-socket `names` (#1292) is not under test
     } as never);
     try {
       const { ws, frames } = mockWs();
@@ -670,8 +603,8 @@ describe('handleOpenBuffer', () => {
       const backlog = frames.find((f) => f.kind === 'backlog');
       expect(backlog, 'open-buffer must always answer an existing buffer').toBeDefined();
       expect((backlog!.events as unknown[]).length).toBe(0);
-      // hasMoreOlder:false is what lets the client read an empty answer as "hydrated,
-      // genuinely nothing here" instead of as another shell to fetch later.
+      // hasMoreOlder:false lets the client read an empty answer as hydrated, not as
+      // a shell to fetch later.
       expect(backlog!.hasMoreOlder).toBe(false);
       expect(frames.some((f) => f.kind === 'buffer-opened')).toBe(true);
     } finally {
@@ -680,10 +613,8 @@ describe('handleOpenBuffer', () => {
   });
 
   it("stays a no-op for an unjoined '&' channel even though it has a row", () => {
-    // '&', '+' and '!' are channels per kindForTarget, but `channelJoined` answers
-    // `true` for anything not starting with '#'. Deciding the backlog branch through
-    // that helper would report an unjoined `&local` as joined and hand back a backlog
-    // for a channel we are not in. Membership is checked directly instead.
+    // `channelJoined` answers `true` for anything not starting with '#', so it would
+    // report an unjoined '&' channel as joined. Membership is checked directly.
     buffers.ensureExists(userId, networkId, '&unjoined');
     const spy = vi
       .spyOn(ircManager, 'getConnection')
@@ -717,22 +648,18 @@ describe('handleOpenBuffer', () => {
     closeBuffer(userId, networkId, '#reopen');
     expect(isClosed(userId, networkId, '#reopen')).toBe(true);
 
-    // Clicked with different casing than the stored target.
     const { ws, frames } = mockWs();
     handleOpenBuffer(ws, userId, networkId, '#ReOpen');
 
-    // The closed flag is cleared — the buffer is reopened.
     expect(isClosed(userId, networkId, '#reopen')).toBe(false);
-    // A backlog frame plus a buffer-opened frame, both keyed by the canonical
-    // stored casing rather than the casing that was clicked.
     expect(frames.find((f) => f.kind === 'backlog')?.target).toBe('#reopen');
     expect(frames.find((f) => f.kind === 'buffer-opened')?.target).toBe('#reopen');
   });
 
   it("sizes the hydrate reply in rendered rows when asked (countBy:'renderable')", () => {
-    // For a client that hydrates with open-buffer rather than {mode:'latest'} —
-    // iOS does — this frame IS the first screenful, so it needs the same knob
-    // `history` carries (#10) or a netsplit-heavy channel opens looking blank.
+    // A client that hydrates with open-buffer rather than {mode:'latest'} (iOS) gets
+    // its first screenful from this frame, so it needs the knob `history` carries
+    // (#10) or a netsplit-heavy channel opens looking blank.
     buffers.ensureExists(userId, networkId, '#churn');
     for (let i = 1; i <= 20; i += 1) {
       for (let j = 0; j < 30; j += 1) {
@@ -759,18 +686,15 @@ describe('handleOpenBuffer', () => {
     const asked = mockWs();
     handleOpenBuffer(asked.ws, userId, networkId, '#churn', 'renderable');
 
-    // The builder's fixed 200-row slice, spent on presence churn: seven messages
-    // out of twenty, and the client folds the other 193 rows into a few lines.
+    // The fixed 200-row slice is mostly presence churn: seven messages of twenty.
     expect(messagesIn(plain.frames)).toEqual(['m14', 'm15', 'm16', 'm17', 'm18', 'm19', 'm20']);
-    // Asked in the unit it renders in, the same buffer hands back everything —
-    // the runs still ride along so consolidation can summarize them.
+    // Sized in rendered rows, every message comes back, join runs included.
     expect(messagesIn(asked.frames)).toHaveLength(20);
   });
 
   it('joins a channel with no history instead of reopening', () => {
     const { ws, frames } = mockWs();
     handleOpenBuffer(ws, userId, networkId, '#never-visited');
-    // No history → no backlog frame, just a buffer-opened for the clicked target.
     expect(frames.some((f) => f.kind === 'backlog')).toBe(false);
     expect(frames.find((f) => f.kind === 'buffer-opened')?.target).toBe('#never-visited');
   });
@@ -784,8 +708,6 @@ describe('handleOpenBuffer', () => {
   });
 });
 
-// A minimal ws stand-in that counts ping/terminate calls. isAlive mirrors the
-// real per-socket flag the reaper reads and writes.
 function hbWs(isAlive: boolean) {
   const calls = { ping: 0, terminate: 0 };
   const ws = {
@@ -800,8 +722,8 @@ function hbWs(isAlive: boolean) {
   return { ws, calls };
 }
 
-// sweepWsHeartbeat is typed for real LurkerWebSockets; the mocks only carry the
-// three fields it touches, so cast at the boundary.
+// The mocks carry only the three fields sweepWsHeartbeat touches, so cast at
+// the boundary.
 function sweep(wss: Array<ReturnType<typeof hbWs>['ws']>): number {
   return sweepWsHeartbeat(wss as unknown as Parameters<typeof sweepWsHeartbeat>[0]);
 }
@@ -818,8 +740,8 @@ describe('sweepWsHeartbeat', () => {
 
   it('terminates a socket that never ponged (isAlive still false next sweep)', () => {
     const { ws, calls } = hbWs(true);
-    sweep([ws]); // ping; isAlive -> false
-    const terminated = sweep([ws]); // no pong arrived -> reap
+    sweep([ws]);
+    const terminated = sweep([ws]);
     expect(calls.terminate).toBe(1);
     // A reaped socket is not re-pinged in the same sweep.
     expect(calls.ping).toBe(1);
@@ -828,16 +750,16 @@ describe('sweepWsHeartbeat', () => {
 
   it('spares a socket that ponged between sweeps', () => {
     const { ws, calls } = hbWs(true);
-    sweep([ws]); // ping; isAlive -> false
-    ws.isAlive = true; // simulate the pong handler firing
-    sweep([ws]); // still alive -> ping again, no terminate
+    sweep([ws]);
+    ws.isAlive = true; // what the pong handler does
+    sweep([ws]);
     expect(calls.terminate).toBe(0);
     expect(calls.ping).toBe(2);
   });
 
   it('handles a mixed batch and reports the terminated count', () => {
-    const live = hbWs(true); // answered last round
-    const dead1 = hbWs(false); // missed last round's pong
+    const live = hbWs(true);
+    const dead1 = hbWs(false);
     const dead2 = hbWs(false);
     const terminated = sweep([live.ws, dead1.ws, dead2.ws]);
     expect(terminated).toBe(2);
@@ -848,8 +770,6 @@ describe('sweepWsHeartbeat', () => {
   });
 });
 
-// A ws stand-in carrying only what the backpressure check reads/calls.
-// bufferedAmount is writable so a test can drain it between observations.
 function bpWs(bufferedAmount: number) {
   const calls = { terminate: 0 };
   const ws = {
@@ -884,8 +804,8 @@ describe('dropIfBackpressured', () => {
   });
 
   it('only starts watching on the first over-cap sighting, never drops on it', () => {
-    // A large synchronous snapshot burst legitimately puts megabytes on the
-    // socket, and the first live event lands while it's still draining.
+    // A large snapshot burst legitimately queues megabytes, and the first live
+    // event lands while it is still draining.
     const { ws, calls } = bpWs(CAP + 1);
     expect(drop(ws, 1000)).toBe(false);
     expect(calls.terminate).toBe(0);
@@ -895,23 +815,22 @@ describe('dropIfBackpressured', () => {
   it('spares a socket that drains back under the cap, and forgets the streak', () => {
     const { ws, calls } = bpWs(CAP + 1);
     drop(ws, 1000);
-    ws.bufferedAmount = 1024; // the burst flushed
+    ws.bufferedAmount = 1024;
     expect(drop(ws, 5000)).toBe(false);
     expect(ws.backpressure).toBeUndefined();
     expect(calls.terminate).toBe(0);
   });
 
   it('spares a big-but-draining socket indefinitely (a slow link, not a wedge)', () => {
-    // The regression that a size-over-time rule gets wrong: a 12 MiB snapshot to
-    // a phone on a weak link stays over the cap for far longer than the grace
-    // while behaving perfectly. Every new low restarts the clock, so it is never
-    // dropped — otherwise it reconnects into an identical burst, forever.
+    // A 12 MiB snapshot on a weak link stays over the cap far longer than the grace
+    // while draining normally. Every new low restarts the clock; dropping it would
+    // reconnect it into an identical burst, forever.
     const { ws, calls } = bpWs(12 * 1024 * 1024);
     let t = 1000;
     for (let queued = 12 * 1024 * 1024; queued > CAP; queued -= 256 * 1024) {
       ws.bufferedAmount = queued;
       expect(drop(ws, t)).toBe(false);
-      t += 10_000; // 10s per observation — three times the grace, cumulatively
+      t += 10_000; // cumulatively several times the grace
     }
     expect(calls.terminate).toBe(0);
   });
@@ -924,9 +843,9 @@ describe('dropIfBackpressured', () => {
   });
 
   it('terminates a socket that made no progress for the full grace period', () => {
-    // terminate, not close(1013): a close frame would queue BEHIND the stuck
-    // bytes and ws would hold the connection for its 30s closeTimeout, so the
-    // memory this exists to reclaim would linger. The client resumes via ?since.
+    // terminate, not close(1013): a close frame would queue behind the stuck
+    // bytes and ws would hold the connection for its 30s closeTimeout. The client
+    // resumes via ?since.
     const { ws, calls } = bpWs(CAP + 1);
     drop(ws, 1000);
     expect(drop(ws, 1000 + GRACE)).toBe(true);
@@ -936,16 +855,15 @@ describe('dropIfBackpressured', () => {
   it('terminates a socket whose queue is still GROWING after the grace', () => {
     const { ws, calls } = bpWs(CAP + 1);
     drop(ws, 1000);
-    ws.bufferedAmount = CAP * 2; // no flush; we kept adding
+    ws.bufferedAmount = CAP * 2;
     expect(drop(ws, 1000 + GRACE)).toBe(true);
     expect(calls.terminate).toBe(1);
   });
 
   it('restarts the streak when the last observation is older than the grace', () => {
-    // We only look during fan-out, so a quiet account can go minutes between
-    // calls. A socket that went over once, drained unobserved, and went over
-    // again on a later burst must not be judged against the stale timestamp —
-    // that would drop it on the FIRST sighting of the new burst.
+    // Observation happens only during fan-out, so calls can be minutes apart. A
+    // socket that drained unobserved and went over again must not be judged against
+    // the stale timestamp, which would drop it on the first sighting.
     const { ws, calls } = bpWs(CAP + 1);
     drop(ws, 1000);
     const muchLater = 1000 + GRACE * 3;
@@ -996,14 +914,13 @@ describe('system buffer delivery (#355)', () => {
       networkId: null,
       target: ':system:',
       type: 'system',
-      originNetworkId: 42, // pulled from fields, drives the prefix-column name
+      originNetworkId: 42,
       text: 'hello',
       time: '2026-01-01T00:00:00.000Z',
       level: 'warn',
       scope: 'net:Libera',
       source: 'server',
     });
-    // A line with no fields.networkId is network-agnostic → originNetworkId null.
     expect(systemLineToEvent({ ...row, fields: null }).originNetworkId).toBeNull();
   });
 
@@ -1015,13 +932,12 @@ describe('system buffer delivery (#355)', () => {
     expect(frame.networkId).toBeNull();
     expect(frame.target).toBe(':system:');
     expect(frame.joined).toBe(true);
-    // The system buffer has always shipped `reset:false` while MEANING replace
-    // (it ignores ?since — its own id sequence makes the cursor meaningless).
-    // That mismatch is the other half of what #668 fixes.
+    // The system buffer ships `reset:false` while meaning replace: it ignores
+    // ?since, since its own id sequence makes the cursor meaningless (#668).
     expect(frame.reset).toBe(false);
     expect(frame.mode).toBe('replace');
     const evIds = (frame.events as Array<{ id: number }>).map((e) => e.id);
-    expect(evIds.slice(-3)).toEqual(ids); // our three, oldest-first
+    expect(evIds.slice(-3)).toEqual(ids);
     expect(frame).toHaveProperty('lastReadId');
     expect(frame).toHaveProperty('hasMoreOlder');
   });
@@ -1065,7 +981,6 @@ describe('startChanlistRefresh (issue #396)', () => {
     });
     const nid = net!.id;
 
-    // First /LIST: three channels land in the cache.
     chanlist.upsertChannels(nid, [
       { channel: '#a', topic: 'a', num_users: 5 },
       { channel: '#b', topic: 'b', num_users: 4 },
@@ -1073,8 +988,8 @@ describe('startChanlistRefresh (issue #396)', () => {
     ]);
     expect(chanlist.countChannels(nid)).toBe(3);
 
-    // Refresh: this is the send-time reset that no longer relies on the server
-    // echoing RPL_LISTSTART (321). The cache is emptied and marked in-progress.
+    // The reset happens at send time and does not rely on the server echoing
+    // RPL_LISTSTART (321).
     startChanlistRefresh(nid);
     expect(chanlist.countChannels(nid)).toBe(0);
     expect(chanlist.getMeta(nid)).toMatchObject({
@@ -1083,8 +998,8 @@ describe('startChanlistRefresh (issue #396)', () => {
       fetchedAt: null,
     });
 
-    // The second /LIST returns a smaller set — #gone has been removed server-side.
-    // Without the reset above it would survive via the additive upsert (#396).
+    // #gone is removed server-side. Without the reset it would survive the
+    // additive upsert (#396).
     chanlist.upsertChannels(nid, [
       { channel: '#a', topic: 'a', num_users: 6 },
       { channel: '#b', topic: 'b', num_users: 4 },
@@ -1097,8 +1012,8 @@ describe('startChanlistRefresh (issue #396)', () => {
   });
 });
 
-// Drives the PWA app-icon badge (#451). Uses its own user/network so the shared
-// per-file DB seeded by the other suites doesn't perturb the totals.
+// Drives the PWA app-icon badge (#451). Own user/network, so the shared per-file
+// DB seeded by the other suites does not perturb the totals.
 describe('computeTotalHighlights', () => {
   it('counts every buffer with history (even never-opened ones), respects read pointers, excludes closed', () => {
     const u = createUser('badger').id;
@@ -1110,7 +1025,7 @@ describe('computeTotalHighlights', () => {
       nick: 'badger',
     })!.id;
     const ins = (target: string, text: string) => {
-      buffers.ensureExists(u, net, target); // the live filter's row-minting
+      buffers.ensureExists(u, net, target); // the live filter mints the row
       return Number(
         insertMessage({
           networkId: net,
@@ -1124,43 +1039,37 @@ describe('computeTotalHighlights', () => {
       );
     };
 
-    // The system-buffer term is constant for this user across the test (we never
-    // add notable system lines), so assert deltas against this baseline rather
-    // than absolute totals — keeps the test immune to the shared per-file DB and
-    // any global (user_id NULL) system messages other suites seeded.
+    // Asserts deltas against a baseline: the system-buffer term includes global
+    // (user_id NULL) system messages other suites seeded in the shared per-file DB.
     const base = computeTotalHighlights(u);
 
-    // Never-opened DM (no read pointer). The client counts these from
-    // lastReadId 0, so the badge total must too — this is the regression that
-    // made the push badge vanish for buffers the user hadn't opened yet.
+    // Never-opened DM (no read pointer). The client counts these from lastReadId 0,
+    // so the badge total must too.
     ins('frank', 'hey');
     ins('frank', 'you around?');
     expect(computeTotalHighlights(u)).toBe(base + 2);
 
-    // Never-opened channel, plain lines, no highlight-rule match → adds 0.
+    // Plain channel lines with no highlight-rule match add 0.
     ins('#noise', 'chatter');
     ins('#noise', 'more chatter');
     expect(computeTotalHighlights(u)).toBe(base + 2);
 
-    // DM 'dave': read the first line, then two more arrive → contributes 2.
     const d1 = ins('dave', 'one');
     setReadState(u, net, 'dave', d1);
     ins('dave', 'two');
     const d3 = ins('dave', 'three');
     expect(computeTotalHighlights(u)).toBe(base + 4); // frank 2 + dave 2
 
-    // Closed buffers are excluded — the client drops them from its store.
+    // Closed buffers are excluded: the client drops them from its store.
     closeBuffer(u, net, 'frank');
     expect(computeTotalHighlights(u)).toBe(base + 2);
     reopenBuffer(u, net, 'frank');
     expect(computeTotalHighlights(u)).toBe(base + 4);
 
-    // Reading dave up to its newest line clears its contribution.
     setReadState(u, net, 'dave', d3);
     expect(computeTotalHighlights(u)).toBe(base + 2);
 
-    // A muted DM drops out of the app-icon badge the way it drops out of the
-    // sidebar (#1192): frank's two plain lines are no longer highlights.
+    // A muted DM drops out of the app-icon badge as it does the sidebar (#1192).
     const mute = ignoreRulesService.add(u, net, {
       mask: null,
       channels: ['frank'],
@@ -1177,20 +1086,15 @@ describe('computeTotalHighlights', () => {
   });
 });
 
-// #454: the connect snapshot's live loop, buildOfflineBacklogFrames, and the
-// push-badge total (computeTotalHighlights) all walk the same set of buffers via
-// eachUserBufferTarget, so the app-icon badge can't drift from the in-app count.
-// These lock the two invariants that used to diverge: the closed-vs-joined
-// precedence on a live network (finding #3), and per-buffer highlight parity
-// between the frames the client receives and the total the badge shows.
+// The connect snapshot's live loop, buildOfflineBacklogFrames and
+// computeTotalHighlights all walk eachUserBufferTarget (#454). These lock the
+// closed-vs-joined precedence on a live network and per-buffer highlight parity
+// between the frames the client receives and the badge total.
 describe('eachUserBufferTarget / badge-vs-snapshot parity (#454)', () => {
-  // A minimal live-connection stand-in: the enumerator reads network.id, the
-  // lowercased-keyed channels map (values().name to surface joined-but-
-  // history-less channels), and the fold-aware isChannelJoined probe (#707)
-  // — stubbed here with the legacy fold, which is exact for these undeclared
-  // test networks. Injected straight into the shared ircManager singleton —
-  // remember to clear it so sibling "offline" tests aren't poisoned by a
-  // lingering live connection.
+  // Live-connection stand-in: the enumerator reads network.id, the lowercased-keyed
+  // channels map (values().name surfaces joined channels with no history) and the
+  // fold-aware isChannelJoined probe (#707), stubbed with the legacy fold. It is injected into the shared ircManager singleton, so clear it
+  // or sibling offline tests see a lingering live connection.
   type LiveConn = ReturnType<typeof ircManager.listConnections>[number];
   function stubLiveConn(netId: number, joinedChannels: string[]): LiveConn {
     const channels = new Map(joinedChannels.map((c) => [c.toLowerCase(), { name: c }]));
@@ -1201,8 +1105,7 @@ describe('eachUserBufferTarget / badge-vs-snapshot parity (#454)', () => {
     } as unknown as LiveConn;
   }
   function setLiveConn(uid: number, conn: LiveConn) {
-    // connectionsForUser creates the inner map if absent — same seam the bouncer
-    // test harness uses to inject upstream connections.
+    // connectionsForUser creates the inner map if absent.
     ircManager.connectionsForUser(uid).set(conn.network.id, conn);
   }
   function clearLiveConns(uid: number) {
@@ -1212,7 +1115,7 @@ describe('eachUserBufferTarget / badge-vs-snapshot parity (#454)', () => {
   const netFor = (uid: number, name: string) =>
     createNetwork(uid, { name, host: 'h', port: 6697, tls: true, nick: 'x' })!.id;
   const ins = (net: number, target: string, text: string, matchedRuleId: number | null = null) => {
-    // The live filter's row-minting; the network row knows its owner.
+    // Mints the buffer row as the live filter does.
     const owner = dbHandle.prepare('SELECT user_id AS uid FROM networks WHERE id = ?').get(net) as {
       uid: number;
     };
@@ -1236,27 +1139,22 @@ describe('eachUserBufferTarget / badge-vs-snapshot parity (#454)', () => {
     const net = netFor(u, 'race');
     const base = computeTotalHighlights(u);
 
-    // Two real channel highlights (matched_rule_id set → countHighlightsNewer).
+    // matched_rule_id set makes these channel highlights.
     ins(net, '#joined', 'ping alice', 1);
     ins(net, '#joined', 'alice again', 1);
-    // Open + offline: enumerated with history → both highlights count.
     expect(computeTotalHighlights(u)).toBe(base + 2);
 
-    // Closing it while offline hides it from the store, so the badge drops it too.
     closeBuffer(u, net, '#joined');
     expect(computeTotalHighlights(u)).toBe(base);
 
-    // The autorejoin/reconnect race: the buffer still carries a stale closed flag
-    // but the live connection reports it currently joined. The snapshot ships it
-    // (isHiddenClosedBuffer join-precedence), so the badge total must count it too
-    // — the exact undercount that used to make the app-icon badge read low.
+    // Autorejoin/reconnect race: stale closed flag, but the live connection reports
+    // it joined. The snapshot ships the buffer, so the badge total must count it.
     setLiveConn(u, stubLiveConn(net, ['#joined']));
     try {
       expect(computeTotalHighlights(u)).toBe(base + 2);
     } finally {
       clearLiveConns(u);
     }
-    // ...and once the connection drops, the closed flag wins again.
     expect(computeTotalHighlights(u)).toBe(base);
   });
 
@@ -1269,16 +1167,14 @@ describe('eachUserBufferTarget / badge-vs-snapshot parity (#454)', () => {
     const targetsFor = () =>
       [...eachUserBufferTarget(u)].filter((t) => t.networkId === net).map((t) => t.target);
 
-    // Offline: nothing is joined, so the closed flag hides #c.
     expect(targetsFor()).not.toContain('#c');
-    // The :server: pseudo-buffer is always present and never filtered.
     expect(targetsFor()).toContain(`:server:${net}`);
 
     setLiveConn(u, stubLiveConn(net, ['#c']));
     try {
       const live = [...eachUserBufferTarget(u)].filter((t) => t.networkId === net);
       expect(live.map((t) => t.target)).toContain('#c');
-      // A live yield carries the connection so callers can pick shell-vs-backlog.
+      // Callers pick shell-vs-backlog from the yielded connection.
       expect(live.find((t) => t.target === '#c')?.conn).not.toBeNull();
     } finally {
       clearLiveConns(u);
@@ -1286,26 +1182,22 @@ describe('eachUserBufferTarget / badge-vs-snapshot parity (#454)', () => {
   });
 
   it('badge total equals the summed highlights of the frames the client actually receives', () => {
-    // The client's totalHighlights getter sums buf.highlighted, and each buffer's
-    // highlighted is set from its snapshot frame's `highlights`. For an all-offline
-    // user the client's frames are the system-buffer frame + buildOfflineBacklogFrames,
-    // so their highlight sum must equal computeTotalHighlights for the same DB state —
-    // the cross-check that fails if the frame path and the badge path ever drift.
+    // The client badge sums each snapshot frame's `highlights`; for an all-offline
+    // user those frames are the system-buffer frame plus buildOfflineBacklogFrames.
+    // Fails if the frame path and the badge path drift.
     const u = createUser('parity').id;
     const net = netFor(u, 'paritynet');
 
-    // Never-opened DM: every unread line is a highlight (DMs are inherently mentions).
+    // Every unread DM line is a highlight.
     ins(net, 'zed', 'yo');
     ins(net, 'zed', 'you there?');
-    // Channel with one genuine mention among plain chatter → contributes 1.
     ins(net, '#chan', 'idle talk');
     ins(net, '#chan', 'hey alice', 1);
-    // Plain channel, no mention → contributes 0 (still enumerated).
     ins(net, '#quiet', 'nothing to see');
-    // Closed buffer with a mention → excluded from both paths.
+    // Closed buffer: excluded from both paths.
     ins(net, '#gone', 'alice?', 1);
     closeBuffer(u, net, '#gone');
-    // Server pseudo-buffer notice → not a DM, no mention rule → 0 highlights.
+    // The server pseudo-buffer is not a DM: 0 highlights.
     ins(net, `:server:${net}`, 'connection notice');
 
     const systemFrame = buildSystemBacklog(u) as { highlights?: number };
@@ -1316,16 +1208,11 @@ describe('eachUserBufferTarget / badge-vs-snapshot parity (#454)', () => {
     const clientTotal = (Number(systemFrame.highlights) || 0) + offlineHighlights;
 
     expect(clientTotal).toBe(computeTotalHighlights(u));
-    // Sanity: the mix actually exercised highlights (DM 2 + channel mention 1),
-    // so this isn't a vacuous 0 === 0.
+    // DM 2 + channel mention 1, so the equality above is not a vacuous 0 === 0.
     expect(computeTotalHighlights(u)).toBe(3 + (Number(systemFrame.highlights) || 0));
   });
 
   it('buildOfflineBacklogFrames reuses a pre-walked enumeration identically to walking itself', () => {
-    // The connect snapshot materializes eachUserBufferTarget once and hands it to
-    // buildOfflineBacklogFrames so the per-network listBufferTargets/listNetworksForUser
-    // DB reads run 1× per snapshot, not once here and once in the live loop. This
-    // locks that the reuse path yields the exact same frames as the standalone walk.
     const u = createUser('reuse').id;
     const net = netFor(u, 'reusenet');
     ins(net, '#a', 'one');
@@ -1343,15 +1230,12 @@ describe('eachUserBufferTarget / badge-vs-snapshot parity (#454)', () => {
     const standalone = shape(buildOfflineBacklogFrames(u));
     const reused = shape(buildOfflineBacklogFrames(u, [...eachUserBufferTarget(u)]));
     expect(reused).toEqual(standalone);
-    // The closed buffer is absent and the server pseudo-buffer is present in both.
     expect(standalone.some((s) => s.startsWith('#closed|'))).toBe(false);
     expect(standalone.some((s) => s.startsWith(`:server:${net}|`))).toBe(true);
   });
 });
 
-// The /ws upgrade accepts two credentials: the signed session cookie (browsers)
-// and a bearer session token (native clients, which can set headers on the
-// upgrade where browsers cannot). Both must land on the same user.
+// Browsers cannot set headers on the upgrade, so they authenticate by cookie.
 describe('authenticateUpgrade', () => {
   let authenticateUpgrade: typeof import('./wsHub.js').authenticateUpgrade;
   let createSession: typeof import('../../db/sessions.js').createSession;
@@ -1413,8 +1297,7 @@ describe('authenticateUpgrade', () => {
   });
 
   it('rejects a raw (unsigned) session token in the cookie', () => {
-    // The cookie path requires the 's:' signature prefix — a bearer token pasted
-    // into the cookie must not authenticate.
+    // A bearer token pasted into the cookie lacks the 's:' signature prefix.
     const { token } = createSession(userId);
     const auth = authenticateUpgrade(
       upgrade({ cookie: `lurker_session=${token}` }),
@@ -1434,8 +1317,7 @@ describe('authenticateUpgrade', () => {
   });
 });
 
-// #574: the /ws upgrade only accepts a same-origin or allowlisted browser
-// upgrade; a native client (no Origin header) always passes.
+// #574
 describe('isAllowedUpgradeOrigin', () => {
   let isAllowedUpgradeOrigin: typeof import('./wsHub.js').isAllowedUpgradeOrigin;
   const savedCors = process.env.CORS_ORIGIN;
@@ -1468,11 +1350,8 @@ describe('isAllowedUpgradeOrigin', () => {
     ).toBe(true);
   });
 
-  // Regression for the 1.1.1 reverse-proxy break: a proxy that rewrites Host to
-  // the upstream address makes the browser Origin host differ from req Host, so
-  // the same-origin path can only fire off the public host the proxy advertises
-  // in X-Forwarded-Host. Without this, every proxied request fell through to the
-  // (brittle) CORS_ORIGIN string match and 403'd.
+  // 1.1.1 reverse-proxy regression: with Host rewritten to the upstream address,
+  // only X-Forwarded-Host carries the public host the Origin matches.
   it('allows a same-origin upgrade via X-Forwarded-Host when the proxy rewrote Host', () => {
     delete process.env.CORS_ORIGIN;
     expect(
@@ -1486,9 +1365,7 @@ describe('isAllowedUpgradeOrigin', () => {
     ).toBe(true);
   });
 
-  // A same-origin match on Host must still pass even when X-Forwarded-Host is an
-  // unrelated value (e.g. an outer proxy hop that rewrites XFH to an internal
-  // name). Matching on EITHER candidate avoids 403'ing a legitimate upgrade.
+  // An outer proxy hop can rewrite X-Forwarded-Host to an internal name.
   it('accepts a same-origin match on Host even when X-Forwarded-Host is unrelated', () => {
     delete process.env.CORS_ORIGIN;
     expect(
@@ -1502,10 +1379,8 @@ describe('isAllowedUpgradeOrigin', () => {
     ).toBe(true);
   });
 
-  // A browser omits the default port in Origin, but a proxy may append it to the
-  // forwarded host (e.g. the nginx `$host:$server_port` idiom on 443). Normalizing
-  // both through the URL parser treats these as the same origin instead of falling
-  // through to the allowlist and 403'ing a genuinely same-origin request.
+  // A browser omits the default port in Origin; a proxy may append it to the
+  // host (the nginx `$host:$server_port` idiom).
   it('treats an explicit default port on the forwarded host as same-origin', () => {
     delete process.env.CORS_ORIGIN;
     expect(
@@ -1529,9 +1404,7 @@ describe('isAllowedUpgradeOrigin', () => {
     ).toBe(true);
   });
 
-  // The default-port normalization must not blur a *different* explicit port into
-  // a match — a cross-port Origin is still cross-origin. CORS_ORIGIN is set to an
-  // unrelated value so the allowlist can't rescue it and mask the same-origin path.
+  // CORS_ORIGIN is unrelated so the allowlist cannot mask the same-origin path.
   it('does not treat a non-default explicit port as same-origin', () => {
     process.env.CORS_ORIGIN = 'https://something-else.example';
     expect(
@@ -1554,9 +1427,6 @@ describe('isAllowedUpgradeOrigin', () => {
     ).toBe(true);
   });
 
-  // The CORS_ORIGIN allowlist path now normalizes both sides, so the two most
-  // common self-host footguns — a trailing slash, and a comma-separated list read
-  // as one literal string — match instead of silently 403'ing.
   it('tolerates a trailing slash on the configured CORS_ORIGIN', () => {
     process.env.CORS_ORIGIN = 'https://client.example/';
     expect(
@@ -1581,10 +1451,6 @@ describe('isAllowedUpgradeOrigin', () => {
     ).toBe(false);
   });
 
-  // A cross-site attacker forging X-Forwarded-Host to match its own Origin still
-  // fails the same-origin path, because the compared host is the *forwarded* one,
-  // not the attacker's Origin. (In a real browser the attacker can't set this
-  // header at all — this just proves the logic doesn't hand them a bypass.)
   it('rejects a cross-site upgrade even if X-Forwarded-Host is forged to another host', () => {
     process.env.CORS_ORIGIN = 'https://app.lurker.chat';
     expect(
@@ -1605,7 +1471,7 @@ describe('isAllowedUpgradeOrigin', () => {
   });
 });
 
-// #569: the client announces its protocol version via ?v= on the upgrade URL.
+// #569
 describe('parseProtocolParam', () => {
   let parseProtocolParam: typeof import('./wsHub.js').parseProtocolParam;
   beforeAll(async () => {
@@ -1629,8 +1495,7 @@ describe('parseProtocolParam', () => {
   });
 });
 
-// #574: per-socket inbound flood control. The bucket starts full, drains one
-// token per message, and refills over time.
+// #574: per-socket token bucket; starts full, refills over time.
 describe('allowInboundMessage', () => {
   let allowInboundMessage: typeof import('./wsHub.js').allowInboundMessage;
   beforeAll(async () => {
@@ -1639,17 +1504,15 @@ describe('allowInboundMessage', () => {
 
   it('passes a normal message rate and eventually throttles a sustained flood', () => {
     const ws = {} as Parameters<typeof allowInboundMessage>[0];
-    // A full bucket admits a burst; a tight loop with no time to refill must hit
-    // the floor and start rejecting.
+    // A tight loop leaves no time to refill.
     let allowed = 0;
     let rejected = 0;
     for (let i = 0; i < 10_000; i++) {
       if (allowInboundMessage(ws)) allowed++;
       else rejected++;
     }
-    expect(allowed).toBeGreaterThan(0); // the initial burst got through
-    expect(rejected).toBeGreaterThan(0); // the flood was throttled
-    // Nowhere near all 10k were admitted — the cap held.
+    expect(allowed).toBeGreaterThan(0);
+    expect(rejected).toBeGreaterThan(0);
     expect(allowed).toBeLessThan(1_000);
   });
 });

@@ -1,21 +1,16 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// #679: decorateMessage's notify-always lookup is a DB point query whose
-// arguments (userId + networkId + target) are identical for every row of a
-// buffer. Every N-row caller hoists it; these tests pin the call COUNT, which is
-// the only thing that regresses if someone later drops the argument back out of
-// a .map(). A behaviour-only test cannot catch that — the naive and hoisted
-// paths return the same answer, just N times instead of once.
+// Pins the call count of the notify-always lookup (#679): the per-row and
+// hoisted paths return the same rows, so only the count shows a regression.
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { setupTestDb } from '../../test-utils/testApp.js';
 
 const testDb = setupTestDb('wshub-notify-hoist');
 
-// Spy at the module boundary: the statement inside channelNotify.js is
-// module-private, and wsHub imports the function by name, so this is the seam
-// where the per-row calls are countable.
+// The statement in channelNotify.js is module-private; the exported function
+// is the only seam where calls are countable.
 vi.mock('../../db/channelNotify.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../db/channelNotify.js')>();
   return {
@@ -84,9 +79,7 @@ describe('notify-always lookups are hoisted out of N-row decorates (#679)', () =
 
     const events = frame.events as Array<{ notifyAlways?: boolean }>;
     expect(events).toHaveLength(25);
-    // The answer still reaches every row...
     expect(events.every((e) => e.notifyAlways === true)).toBe(true);
-    // ...from a single lookup.
     expect(spy()).toHaveBeenCalledTimes(1);
   });
 
@@ -107,14 +100,14 @@ describe('notify-always lookups are hoisted out of N-row decorates (#679)', () =
     for (let i = 0; i < 20; i++) ids.push(seed('#resume', `line ${i}`));
     channelNotify.setChannelNotifyAlways(userId, networkId, '#resume', true);
 
-    // Gap branch: everything after the 5th row.
+    // Gap branch.
     spy().mockClear();
     const gap = buildResumeSlice(userId, networkId, '#resume', ids[4]);
     expect(gap.events).toHaveLength(15);
     expect(gap.events.every((e) => e.notifyAlways === true)).toBe(true);
     expect(spy()).toHaveBeenCalledTimes(1);
 
-    // Latest branch: fresh connect, no cursor.
+    // Latest branch: no cursor.
     spy().mockClear();
     const latest = buildResumeSlice(userId, networkId, '#resume', 0);
     expect(latest.events).toHaveLength(20);
@@ -122,10 +115,7 @@ describe('notify-always lookups are hoisted out of N-row decorates (#679)', () =
     expect(spy()).toHaveBeenCalledTimes(1);
   });
 
-  // ⚠ ZERO, not "at most one". notify-always is a channel setting, and `decorateMessage`
-  // short-circuits before the query for anything else — so hoisting UNCONDITIONALLY would turn no
-  // queries into one for every DM and `:server:` slice, making the commonest backlog slower in
-  // the name of a speedup. The guard inside `bufferNotifyAlways` is what these pin.
+  // Zero, not at most one: an unguarded hoist would add a query to every DM and `:server:` slice.
   it('never queries at all for a DM buffer', () => {
     for (let i = 0; i < 10; i++) seed('carol', `line ${i}`);
     spy().mockClear();
@@ -147,9 +137,7 @@ describe('notify-always lookups are hoisted out of N-row decorates (#679)', () =
     expect(spy()).not.toHaveBeenCalled();
   });
 
-  // #724: notify-always is stored against any target `kindForTarget` calls a channel, but
-  // decorateMessage only CONSULTED it for `#`. So on a network with `&`/`+`/`!` channels the
-  // toggle stored fine, showed as on, and then never fired — the setting was inert.
+  // #724: notify-always was stored for `&`/`+`/`!` channels but consulted only for `#`.
   it('applies notify-always to a &-prefixed channel, not just #', () => {
     for (let i = 0; i < 4; i++) seed('&local', `line ${i}`);
     channelNotify.setChannelNotifyAlways(userId, networkId, '&local', true);
@@ -164,16 +152,11 @@ describe('notify-always lookups are hoisted out of N-row decorates (#679)', () =
     }>;
     expect(events).toHaveLength(4);
     expect(events.every((e) => e.notifyAlways === true)).toBe(true);
-    // And it still costs exactly one lookup, like any other channel.
     expect(spy()).toHaveBeenCalledTimes(1);
   });
 
-  // ⚠⚠ The assertion that makes the one above mean anything. `decorateMessage` sets
-  // `dm = isDirect(event)`, which routed through a `#`-only `isDmTarget` — so an `&local` message
-  // was ALREADY dm:true, `contentNotify` was already true, and widening the notify-always test
-  // changed `notify` for nothing. A `notify === true` assertion passes either way and hides that.
-  // The DM misclassification is also the worse bug: `isDmTarget` feeds `computeUnreadFor`, where
-  // every unread line in a "DM" counts as a highlight.
+  // A `#`-only DM check classes `&` channels as DMs, which makes every line notify-worthy
+  // and a highlight in `computeUnreadFor`.
   it('does not treat a &-prefixed channel as a DM', () => {
     for (let i = 0; i < 3; i++) seed('&notdm', `line ${i}`);
     const frame = buildBufferBacklog(userId, networkId, '&notdm');
@@ -181,7 +164,6 @@ describe('notify-always lookups are hoisted out of N-row decorates (#679)', () =
     const events = frame.events as Array<{ dm?: boolean; notify?: boolean }>;
     expect(events).toHaveLength(3);
     expect(events.every((e) => e.dm === false)).toBe(true);
-    // With no notify-always set and no highlight, an ordinary channel line is not notify-worthy.
     expect(events.every((e) => e.notify === false)).toBe(true);
   });
 

@@ -9,9 +9,7 @@ import type { Express } from 'express';
 import type { LurkerTestAgent } from '../test-utils/testApp.js';
 import { setupTestDb, createTestApp, createAuthedAgent } from '../test-utils/testApp.js';
 
-// Deleting a hosted upload (node edition, control-plane #55): the cell asks the
-// control plane, which holds the delete key. Edition caches on first read, and
-// vitest gives this file its own process.
+// Edition caches on first read; vitest gives this file its own process.
 process.env.LURKER_EDITION = 'node';
 process.env.LURKER_NODE_UPLOAD_URL = 'https://dropper.test';
 process.env.LURKER_NODE_UPLOAD_API_KEY = 'operator-key-123';
@@ -20,8 +18,6 @@ process.env.LURKER_NODE_SECRET = 'fleet-secret';
 
 const ctx = setupTestDb('routes-uploads-hosted-delete');
 
-// A stand-in control plane: the owner-delete endpoint answers whatever the test
-// sets, and the report endpoint records what it's sent.
 type Answer = {
   status: number;
   body: Record<string, unknown> | string;
@@ -31,8 +27,6 @@ type Answer = {
 let deleteAnswers: Answer[] = [];
 const deleteCalls: { auth?: string; body: Record<string, unknown> }[] = [];
 const reports: Record<string, unknown>[] = [];
-// When set, the report endpoint is down: what a cell sees while the control
-// plane is out, so rows stay unsynced.
 let reportsDown = false;
 let cp: http.Server;
 
@@ -83,7 +77,6 @@ beforeAll(async () => {
   otherUserId = createUser('hosted-delete-bob').id;
   app = createTestApp({ '/api/uploads': router });
   agent = await createAuthedAgent(app, userId);
-  // The operator's own account on the cell: no control-plane account behind it.
   adminId = createUser('hosted-delete-operator', { role: 'admin' }).id;
   adminAgent = await createAuthedAgent(app, adminId);
 });
@@ -122,7 +115,7 @@ function hostedUpload(
 }
 
 const exists = (id: number) => history.getUploadForReap(userId, id) !== undefined;
-/** The control plane has acknowledged the latest hostedUpload() row as it stands. */
+/** Valid only for the latest hostedUpload() row: the thumbnail URL comes from n. */
 const acknowledged = (id: number): void =>
   history.markUploadSynced(id, `https://cdn.test/thumbs/f${n}.png`);
 
@@ -147,9 +140,8 @@ describe('hosted upload delete (node edition, control-plane #55)', () => {
     expect(exists(id)).toBe(false);
   });
 
-  // The control plane deletes the objects it has indexed. A row it hasn't
-  // acknowledged can hold one it hasn't heard of (a poster thumbnail stored
-  // after the first report, #778), so the report lands before the delete.
+  // The control plane deletes only objects it has indexed; an unacknowledged row
+  // can hold one it never heard of (a poster thumbnail stored after the first report, #778).
   it('reports a row the control plane has not acknowledged before asking', async () => {
     const id = hostedUpload();
     const res = await agent.delete(`/api/uploads/${id}`);
@@ -277,9 +269,7 @@ describe('hosted upload delete (node edition, control-plane #55)', () => {
     expect(deleteCalls).toEqual([]);
   });
 
-  // #1289: dropping the record never asks the control plane to delete — the
-  // bytes stay in the bucket and only this user's row goes. Another user's row
-  // is not reachable.
+  // #1289: the bytes stay in the bucket.
   it('drops a hosted record without a delete request, and only its owner can', async () => {
     const id = hostedUpload();
     acknowledged(id);
@@ -291,9 +281,8 @@ describe('hosted upload delete (node edition, control-plane #55)', () => {
     expect(reports).toEqual([]);
   });
 
-  // The row is the only copy of the report the control plane never got (it was
-  // down at upload time). The file outlives the row, so the report lands first
-  // — or the row stays until it can.
+  // The row is the only copy of a report the control plane never got, and the
+  // file outlives the row.
   it('reports a still-unsynced row before dropping it, and keeps it while it cannot', async () => {
     const id = hostedUpload();
     reportsDown = true;

@@ -1,12 +1,10 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Receiving a passive DCC SEND (#1145): the sender can't listen, so we do,
-// answer with where to connect, and take the file over the connection they
-// make. The reply grammar is unit-pinned in dcc.test.ts; these exercise the
-// plumbing, from the offer to the file on disk, and every way it ends early.
+// Receiving a passive DCC SEND (#1145): the sender can't listen, so the server
+// does, answers with where to connect, and takes the file over that connection.
 
-// MUST be first — redirect DATABASE_PATH before the static imports below open
+// Must be first: redirects DATABASE_PATH before the static imports below open
 // the real data/lurker.db.
 import '../test-utils/isolateDb.js';
 import fs from 'fs';
@@ -119,7 +117,6 @@ function harness() {
     ephemeral.push(event);
   };
   conn.onUserFrame = () => {};
-  // Every outgoing CTCP DCC request body, oldest first.
   const sent = (): string[] => ctcpRequest.mock.calls.map((c) => c.slice(2).join(' '));
   const lines = () =>
     ephemeral.filter((e) => e.type === 'ctcp' || e.type === 'dcc').map((e) => String(e.text ?? ''));
@@ -163,8 +160,7 @@ const onlyRow = () => {
   return rows[0];
 };
 
-// The port in our answer to a passive offer, checking the rest of it:
-// `SEND <name> <our addr> <port> <size> <token>`.
+// The answer to a passive SEND is `SEND <name> <addr> <port> <size> <token>`.
 function answeredPort(body: string, name: string, size: number, token: number): number {
   const m = /^SEND (.+) (\d+) (\d+) (\d+) (\d+)$/.exec(body);
   if (!m) throw new Error(`not an answer: ${body}`);
@@ -178,7 +174,6 @@ function answeredPort(body: string, name: string, size: number, token: number): 
   return port;
 }
 
-// Connect to `port` the way a passive sender does and send `data`.
 function sendTo(port: number, data: Buffer): net.Socket {
   const sock = net.connect({ host: '127.0.0.1', port }, () => sock.write(data));
   sock.on('error', () => {});
@@ -186,7 +181,6 @@ function sendTo(port: number, data: Buffer): net.Socket {
   return sock;
 }
 
-// Put a partial of `name` on disk with the failed row that owns it.
 function seedPartial(name: string, have: number): string {
   const dir = path.join(tmpDir, 'dcc-pasv-alice');
   fs.mkdirSync(dir, { recursive: true });
@@ -222,7 +216,7 @@ describe('a passive offer', () => {
 
     h.conn.acceptPendingDcc(offered);
     await waitFor(() => h.sent().length === 1);
-    // Their name as they wrote it, their size and their token.
+    // The name goes back as the sender wrote it, quotes included.
     const port = answeredPort(h.sent()[0], '"my show.mkv"', DATA.length, 0);
     expect(h.lines()).toContain(
       'DCC: accepted "my show.mkv" (48.8 KB) from bob, waiting for them to connect…',
@@ -288,8 +282,8 @@ describe('a passive offer', () => {
 });
 
 // Secure DCC (#1157): a passive SSEND is answered with SSEND (KVIrc reads
-// the verb back, DccFileTransfer.cpp:2103-2115) and our port is its TLS
-// server.
+// the verb back, DccFileTransfer.cpp:2103-2115) and the listening port is the
+// TLS server.
 describe('a passive secure offer (SSEND)', () => {
   it('says the sender connected but failed the handshake, not that it never came', async () => {
     enable();
@@ -401,8 +395,8 @@ describe('a passive offer that ends early', () => {
     const offered = onlyRow();
     h.conn.acceptPendingDcc(offered);
     await waitFor(() => activeDccListenerCount() === 1 && h.sent().length === 1);
-    // The listener's own timeout, brought forward: a close() would read as
-    // ours (a cancel), which says nothing.
+    // The listener's own timeout, brought forward: a close() would read as a
+    // local cancel, not as the sender never connecting.
     const listens = (
       h.conn as unknown as {
         dcc: { dccPassiveListens: Map<number, { handle: { armTimeout(ms: number): void } }> };

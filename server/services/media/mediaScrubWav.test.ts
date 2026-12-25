@@ -20,7 +20,7 @@ function write(name: string, bytes: Buffer): string {
   return p;
 }
 
-/** A RIFF chunk, padded to an even length as the format requires. */
+/** RIFF pads each chunk to an even length. */
 function chunk(id: string, body: Buffer, declared = body.length): Buffer {
   const header = Buffer.alloc(8);
   header.write(id, 0, 'latin1');
@@ -36,8 +36,8 @@ function riff(chunks: Buffer[]): Buffer {
   return Buffer.concat([header, body]);
 }
 
-/** Walk the chunks back out: [id, declared length, offset]. Throws if one does not
- *  fit, which is what a scrub that moved anything would cause. */
+/** [id, declared length, offset] per chunk. Throws if one does not fit, as after
+ *  a scrub that moved anything. */
 function chunksOf(buf: Buffer): [string, number, number][] {
   expect(buf.toString('latin1', 0, 4)).toBe('RIFF');
   expect(buf.readUInt32LE(4)).toBe(buf.length - 8);
@@ -58,7 +58,7 @@ const fmt = Buffer.from([1, 0, 1, 0, 0x40, 0x1f, 0, 0, 0x80, 0x3e, 0, 0, 2, 0, 1
 const samples = Buffer.alloc(4000, 0x3d);
 
 const SECRETS = [
-  'IART Someone Identifiable', // odd length on purpose: exercises the pad byte
+  'IART Someone Identifiable', // odd length: exercises the pad byte
   'bext: ZOOM H6 serial 00412 2026-03-14 09:12:44',
   '<BWFXML><PROJECT>Interview at 14 Elm Street</PROJECT>',
   'ID3 TPE1 Secret Artist Name',
@@ -74,7 +74,7 @@ function wav(): Buffer {
     chunk('data', samples),
     chunk('iXML', Buffer.from(SECRETS[2])),
     chunk('id3 ', Buffer.from(SECRETS[3])),
-    chunk('zzzz', Buffer.from(SECRETS[4])), // a chunk nobody has heard of
+    chunk('zzzz', Buffer.from(SECRETS[4])), // unknown chunk id
   ]);
 }
 
@@ -90,8 +90,6 @@ describe('scrubMediaFile — WAV', () => {
     for (const s of SECRETS) expect(after.includes(Buffer.from(s))).toBe(false);
     expect(after.length).toBe(original.length);
 
-    // chunksOf also checks the RIFF length still matches the file. Every chunk is
-    // where it was and as long as it was; the ones that held metadata are padding.
     const before = chunksOf(original);
     const now = chunksOf(after);
     expect(now.map(([, length, at]) => [length, at])).toEqual(
@@ -112,8 +110,8 @@ describe('scrubMediaFile — WAV', () => {
     expect(after.includes(fmt)).toBe(true);
   });
 
-  // What a recorder writing to a pipe produces: it cannot seek back to fill the
-  // length in, so `data` claims 4 GiB and the audio simply runs to the end.
+  // A recorder writing to a pipe cannot seek back to fill in the length, so
+  // `data` claims 4 GiB and the audio runs to the end.
   it('accepts a streamed file whose data chunk claims more than the file holds', async () => {
     const original = Buffer.concat([
       riff([chunk('LIST', Buffer.from(`INFO${SECRETS[0]}`)), chunk('fmt ', fmt)]),
@@ -145,8 +143,7 @@ describe('scrubMediaFile — WAV', () => {
       MediaScrubError,
     );
   });
-  // Padding is kept as padding, not as whatever it holds. An editor that shrinks a
-  // tag in place renames the chunk and leaves the bytes.
+  // An editor that shrinks a tag in place renames the chunk to padding and leaves the bytes.
   it('empties the padding chunks a file came with', async () => {
     const stale = 'IART Someone Identifiable, left behind';
     const original = riff([
@@ -167,10 +164,9 @@ describe('scrubMediaFile — WAV', () => {
     expect(after.subarray(dataAt + 8, dataAt + 8 + samples.length).equals(samples)).toBe(true);
   });
 
-  // The other length a recorder writes when it cannot seek back. Unlike 0xFFFFFFFF
-  // it does not overrun the file, so the walk would carry on INTO the samples —
-  // and silence reads as a run of unnamed zero-length chunks, each of which would
-  // be renamed JUNK. Refused, with the audio untouched.
+  // Zero is the other length a recorder writes when it cannot seek back. It does not
+  // overrun the file, so the walk would continue into the samples, where silence
+  // reads as zero-length chunks that would be renamed JUNK.
   it('refuses a streamed file whose data chunk claims no length at all', async () => {
     const audio = Buffer.concat([Buffer.alloc(64), samples]);
     const original = Buffer.concat([riff([chunk('fmt ', fmt)]), chunk('data', audio, 0)]);

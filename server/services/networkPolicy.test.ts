@@ -6,9 +6,8 @@ import { setupTestDb } from '../test-utils/testApp.js';
 
 const ctx = setupTestDb('services-network-policy');
 
-// Everything that touches the DB is imported lazily: a static import would
-// evaluate db/index.js while the module graph loads, i.e. before setupTestDb has
-// pointed DATABASE_PATH at an isolated file — and that refuses to open at all.
+// DB modules are imported lazily: a static import would evaluate db/index.js
+// before setupTestDb has pointed DATABASE_PATH at an isolated file.
 type Mods = {
   isNetworkHostAllowed: (host: string) => boolean;
   createInstanceNetwork: typeof import('../db/instanceNetworks.js').createInstanceNetwork;
@@ -37,8 +36,6 @@ beforeEach(() => {
 });
 
 describe('isNetworkHostAllowed', () => {
-  // The default, and the one that matters most: an instance nobody has locked
-  // down must not start refusing connections because this code now exists.
   it('allows anything while user-defined networks are permitted', () => {
     expect(m.isNetworkHostAllowed('irc.libera.chat')).toBe(true);
     expect(m.isNetworkHostAllowed('irc.anything-at-all.example')).toBe(true);
@@ -63,8 +60,6 @@ describe('isNetworkHostAllowed', () => {
     expect(m.isNetworkHostAllowed('  IRC.CORP.EXAMPLE  ')).toBe(true);
   });
 
-  // The allowed set is what's listed, so taking a network off the list has to
-  // stop authorizing connections to it too.
   it('does not count a deleted preset', () => {
     const preset = m.createInstanceNetwork({ name: 'Corp', host: 'irc.corp.example' });
     m.createInstanceNetwork({ name: 'Other', host: 'irc.other.example' });
@@ -84,9 +79,8 @@ describe('isNetworkHostAllowed', () => {
   });
 });
 
-// Account restrictions (shared/accountRestrictions.ts) sit UNDER the instance
-// lockdown: a host has to clear both, and an account with none is judged by the
-// instance alone.
+// Account restrictions (shared/accountRestrictions.ts) sit under the instance
+// lockdown: a host has to clear both.
 describe('per-account host restrictions', () => {
   let createUser: typeof import('../db/users.js').createUser;
   let setUserRestrictions: typeof import('../db/users.js').setUserRestrictions;
@@ -122,8 +116,6 @@ describe('per-account host restrictions', () => {
     expect(policy.isNetworkHostAllowed('irc.lurker.chat', u.id)).toBe(false);
   });
 
-  // The instance's answer comes first: a host the admin never listed is refused
-  // for everyone, so the person is sent to the right door.
   it('reports the instance lockdown over the account when both refuse', () => {
     m.createInstanceNetwork({ name: 'Corp', host: 'irc.corp.example' });
     m.setAllowUserDefinedNetworks(false);

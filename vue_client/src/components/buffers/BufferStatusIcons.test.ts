@@ -2,8 +2,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The status icons by a buffer's name in the topic bar (#422, #646): one per
-// standing fact about the buffer, each named for a pointer and a screen reader.
+// The topic bar's status icons (#422, #646).
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { mount } from '@vue/test-utils';

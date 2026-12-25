@@ -22,8 +22,7 @@ function write(name: string, bytes: Buffer): string {
 
 const UNKNOWN = -1;
 
-/** An EBML size field `width` bytes wide. ffmpeg writes eight-byte sizes for the
- *  masters it has to come back and patch, so the fixtures do too. */
+/** ffmpeg writes eight-byte sizes for the masters it patches later, so the fixtures do too. */
 function sizeField(size: number, width: number): Buffer {
   if (size === UNKNOWN) {
     const out = Buffer.alloc(width, 0xff);
@@ -35,8 +34,7 @@ function sizeField(size: number, width: number): Buffer {
   return out.subarray(8 - width);
 }
 
-/** An element: id, size, payload. An id's length marker is part of its value, so
- *  its hex spelling is already its bytes. */
+/** An id's length marker is part of its value, so its hex spelling is already its bytes. */
 function el(id: number, payload: Buffer | string, width = 1, size?: number): Buffer {
   const body = typeof payload === 'string' ? Buffer.from(payload) : payload;
   const idBytes = Buffer.from(id.toString(16), 'hex');
@@ -49,8 +47,8 @@ const uint = (n: number, bytes = 4) => {
   return b;
 };
 
-// The ids the fixtures use. Spelled out here, independently of the scrubber's own
-// table, so a wrong constant there cannot agree with a wrong constant here.
+// Spelled out independently of the scrubber's table, so a wrong constant there
+// cannot agree with one here.
 const EBML = 0x1a45dfa3;
 const SEGMENT = 0x18538067;
 const SEEK_HEAD = 0x114d9b74;
@@ -106,10 +104,8 @@ interface Parsed {
 }
 
 /**
- * An EBML reader that shares nothing with the scrubber: the test's own answer to
- * "is this still a well-formed file, and what is in it". Strict on purpose — every
- * element must fit its parent exactly, which is what a size-preserving edit that
- * got its arithmetic wrong would break.
+ * An EBML reader that shares nothing with the scrubber. Every element must fit its
+ * parent exactly, which a size-preserving edit with wrong arithmetic would break.
  */
 function parse(buf: Buffer, start = 0, end = buf.length): Parsed[] {
   const out: Parsed[] = [];
@@ -242,12 +238,11 @@ describe('scrubMediaFile — Matroska / WebM', () => {
     const [, before] = parse(original);
     const [, segment] = parse(after);
 
-    // Every top-level element is where it was: SeekHead and Cues hold absolute
-    // offsets, so this is the property that keeps the file seekable.
+    // SeekHead and Cues hold absolute offsets, so no top-level element may move.
     expect(segment.children!.map((c) => [c.start, c.end])).toEqual(
       before.children!.map((c) => [c.start, c.end]),
     );
-    // Tags, Attachments and Chapters are now Void; the rest kept their identity.
+    // Tags, Attachments and Chapters become Void.
     expect(segment.children!.map((c) => c.id)).toEqual([
       SEEK_HEAD,
       INFO,
@@ -258,7 +253,6 @@ describe('scrubMediaFile — Matroska / WebM', () => {
       VOID,
       VOID,
     ]);
-    // The media and its index are byte-identical.
     for (const id of [CLUSTER, CUES]) {
       const [a] = find(segment.children!, id);
       expect(after.subarray(a.start, a.end).equals(original.subarray(a.start, a.end))).toBe(true);
@@ -277,12 +271,12 @@ describe('scrubMediaFile — Matroska / WebM', () => {
     const [duration] = find(info.children!, DURATION);
     expect(payload(after, duration).readFloatBE(0)).toBe(5000);
 
-    // Mandatory elements stay, as empty strings (all padding).
+    // MuxingApp and WritingApp are mandatory: kept, zero-filled.
     for (const id of [MUXING_APP, WRITING_APP]) {
       const [app] = find(info.children!, id);
       expect(payload(after, app).every((b) => b === 0)).toBe(true);
     }
-    // The optional ones are gone, and so is the checksum that covered them.
+    // The CRC-32 covered the removed elements, so it goes too.
     for (const id of [TITLE, DATE_UTC, SEGMENT_UID, CRC32]) {
       expect(find(info.children!, id)).toEqual([]);
     }
@@ -323,10 +317,9 @@ describe('scrubMediaFile — Matroska / WebM', () => {
     expect(after.length).toBe(original.length);
   });
 
-  // What a browser's MediaRecorder and a GNOME screencast actually write: nothing
-  // has a size, because the recorder never knew how long it would run. The only way
-  // past a cluster is over each of its blocks, and the metadata a later remux
-  // appended sits beyond all of them.
+  // What MediaRecorder and a GNOME screencast write. The only way past an unsized
+  // cluster is over each of its blocks, and metadata a later remux appended sits
+  // beyond all of them.
   it('walks a live recording, where neither Segment nor Cluster says how long it is', async () => {
     const block = (fill: number) =>
       el(
@@ -358,9 +351,8 @@ describe('scrubMediaFile — Matroska / WebM', () => {
     expect(after.includes(Buffer.from(SECRETS.location))).toBe(false);
     expect(after.includes(Buffer.from('Chrome'))).toBe(false);
     expect(after.length).toBe(original.length);
-    // The Void that replaced Tags now reads as the tail of the last cluster — a
-    // cluster with no size runs until something that cannot be inside one, and
-    // padding can. Which is fine: it is skipped there as it would be anywhere.
+    // The Void that replaced Tags reads as the tail of the last cluster: an unsized
+    // cluster runs until an element that cannot be inside one, and Void can.
     expect(parse(after)[1].children!.map((c) => c.id)).toEqual([INFO, CLUSTER, CLUSTER]);
     const clusters = find(parse(original)[1].children!, CLUSTER);
     expect(clusters.length).toBe(2);
@@ -381,9 +373,8 @@ describe('scrubMediaFile — Matroska / WebM', () => {
     expect(after.subarray(clusterAt).equals(original.subarray(clusterAt))).toBe(true);
   });
 
-  // A Vorbis track keeps its three Ogg headers as codec data, and the middle one is
-  // the comment header. Remuxing a tagged .ogg with `-c copy` carries the tags along
-  // in here, where no Matroska-level scrub would ever look.
+  // A Vorbis track's CodecPrivate holds its three Ogg headers; the middle one is the
+  // comment header. Remuxing a tagged .ogg with `-c copy` carries the tags into it.
   it('empties the comment header inside a Vorbis track, in place', async () => {
     const id = Buffer.concat([Buffer.from('\x01vorbis', 'latin1'), Buffer.alloc(23, 2)]);
     const artist = 'ARTIST=Someone Identifiable';
@@ -403,7 +394,7 @@ describe('scrubMediaFile — Matroska / WebM', () => {
       TRACKS,
       el(
         TRACK_ENTRY,
-        // CodecPrivate BEFORE CodecID: element order inside a master is not fixed.
+        // CodecPrivate before CodecID: element order inside a master is not fixed.
         Buffer.concat([el(CODEC_PRIVATE, codecPrivate, 2), el(CODEC_ID, 'A_VORBIS')]),
         2,
       ),
@@ -418,9 +409,8 @@ describe('scrubMediaFile — Matroska / WebM', () => {
     expect(after.includes(Buffer.from('Someone Identifiable'))).toBe(false);
     expect(after.includes(Buffer.from('Xiph.O'))).toBe(false);
     expect(after.length).toBe(original.length);
-    // The identification and setup headers — the two a decoder reads — are intact,
-    // and the comment header is still a comment header: empty vendor, no comments,
-    // framing bit set.
+    // A decoder reads the identification and setup headers. The comment header stays
+    // valid: empty vendor, no comments, framing bit set.
     expect(after.includes(id)).toBe(true);
     expect(after.includes(setup)).toBe(true);
     const at = after.indexOf(Buffer.from('\x03vorbis', 'latin1'));
@@ -467,9 +457,8 @@ describe('scrubMediaFile — Matroska / WebM', () => {
     const p = write('not.webm', Buffer.from('this is not a matroska file, whatever it says'));
     await expect(scrubMediaFile(p, 'video/webm')).rejects.toBeInstanceOf(MediaScrubError);
   });
-  // A Void is skipped by every reader, so nothing has ever checked what is in one.
-  // A tool that removed Tags the way this scrubber does — retype, same length —
-  // without zeroing would leave the tags sitting there.
+  // Readers skip a Void without looking inside. A tool that retyped Tags to Void
+  // without zeroing would leave the tags in it.
   it('empties the Void elements a file came with, wherever the walk reaches', async () => {
     const stale = (where: string) => el(VOID, `LOCATION=${SECRETS.location} in ${where}`);
     const block = el(
@@ -504,7 +493,6 @@ describe('scrubMediaFile — Matroska / WebM', () => {
     expect(after.includes(Buffer.from(SECRETS.location))).toBe(false);
     expect(after.includes(Buffer.from('LOCATION'))).toBe(false);
     expect(after.length).toBe(original.length);
-    // Every element is where it was and what it was; only Void payloads changed.
     const shape = (nodes: Parsed[]): unknown[] =>
       nodes.map((n) => [n.id, n.start, n.end, n.children && shape(n.children)]);
     expect(shape(parse(after))).toEqual(shape(parse(original)));

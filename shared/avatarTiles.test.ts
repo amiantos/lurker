@@ -41,8 +41,7 @@ describe('avatarInk', () => {
     expect(avatarInk({ r: above, g: above, b: above })).toBe('dark');
   });
 
-  // The threshold is where it is so each built-in theme keeps the ink its
-  // palette was drawn for. A palette edit that crosses it should fail here.
+  // A palette edit that crosses the threshold should fail here.
   it("gives the dark theme's whole nick palette dark ink", () => {
     const palette = REGISTRY.find((o) => o.key === 'look.nick.colors')!.default as string[];
     expect(palette.length).toBeGreaterThan(0);
@@ -55,8 +54,8 @@ describe('avatarInk', () => {
     expect(palette.length).toBeGreaterThan(0);
     for (const hex of palette) expect([hex, avatarInk(rgb(hex))]).toEqual([hex, 'light']);
   });
-  // The apps draw a server line's mark on the theme's muted grey; the number
-  // is theirs too (AvatarInk.luminanceThreshold in both kits).
+  // The apps draw a server line's mark on the theme's muted grey and share the
+  // threshold (AvatarInk.luminanceThreshold in both kits).
   it("keeps dark ink on the dark theme's muted grey", () => {
     expect(AVATAR_INK_LUMINANCE).toBe(0.28);
     expect(avatarInk(rgb('#939293'))).toBe('dark');
@@ -117,7 +116,6 @@ describe('tileIndex', () => {
     expect(tileIndex('bob_', 100)).toBe(tileIndex('bob', 100));
     expect(tileIndex('bob|away', 100)).toBe(tileIndex('bob', 100));
     expect(tileIndex('_bob', 100)).toBe(tileIndex('_bob', 100));
-    // Different stop characters, different trim.
     expect(tileIndex('bob-x', 100, '-')).toBe(tileIndex('bob', 100, '-'));
   });
 

@@ -3,11 +3,8 @@
 
 // @vitest-environment happy-dom
 
-// The ident surface follows the server's ident report. In engine mode ident
-// runs on the engine: 'unknown' is the server unable to see it (#1138), and
-// the pane must not take that as "off" — hiding the editor from an operator
-// whose engine does answer ident was the bug. When the engine does say (#1139),
-// "off" has to point at the engine, where the variables go.
+// In engine mode ident runs on the engine: 'unknown' is the server unable to
+// see it (#1138), not "off". An engine's "off" points at the engine (#1139).
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
@@ -67,7 +64,6 @@ describe('UsersPane ident surface (#1138, #1139)', () => {
     expect(unconfirmed(w)).toBe(false);
   });
 
-  // The variables on this server start nothing while an engine is configured.
   it('points at the engine when the engine says ident is off', () => {
     const w = mountPane('off', 'engine');
     expect(editor(w)).toHaveLength(0);
@@ -89,7 +85,7 @@ describe('UsersPane ident surface (#1138, #1139)', () => {
     expect(notAnswering(w)).toBe(true);
   });
 
-  // Log-reading advice is for the operator. A hosted cell's admin has no logs.
+  // A hosted cell's admin has no logs to read.
   it('says nothing of a failure on a hosted cell', () => {
     useConfigStore().edition = 'node';
     const w = mountPane('failed', 'engine');
@@ -97,8 +93,7 @@ describe('UsersPane ident surface (#1138, #1139)', () => {
     expect(w.find('.ident-tag').exists()).toBe(true);
   });
 
-  // An answer this client could not read is unknown, and says nothing about
-  // an engine the install may not have.
+  // An answer this client could not read is 'unknown' with host 'server'.
   it("keeps the editor and doesn't mention an engine when there may be none", () => {
     const w = mountPane('unknown', 'server');
     expect(editor(w)).toHaveLength(1);
@@ -110,7 +105,7 @@ describe('UsersPane ident surface (#1138, #1139)', () => {
     const w = mountPane('unknown', 'engine');
     expect(editor(w)).toHaveLength(1);
     expect(w.find('.ident-tag').exists()).toBe(true);
-    // A duplicate is still worth flagging: if ident does run, it's ambiguous.
+    // If ident does run, a duplicate is ambiguous.
     expect(w.find('.conflict-tag').exists()).toBe(true);
     expect(banner(w)).toBe(false);
     expect(unconfirmed(w)).toBe(true);

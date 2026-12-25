@@ -15,17 +15,12 @@ import {
   TEST_SESSION_SECRET,
 } from './test-utils/testApp.js';
 
-// buildApp gates routes on the cached edition, resolved once per module
-// instance. vi.resetModules() between builds hands each call a fresh edition
-// module that re-reads LURKER_EDITION, so both editions can be exercised in one
-// process — letting us assert the gating is two-sided (off in node, on in
-// standalone) rather than just that a route happens to be missing.
+// buildApp gates routes on the edition, cached once per module instance;
+// vi.resetModules() in buildFor makes each build re-read LURKER_EDITION.
 const ctx = setupTestDb('app-gating');
 
-// CI runs the suite without building vue_client (.github/workflows/test.yml), so
-// the app serves a one-file stand-in for dist/. The SPA fallback, and the headers
-// it sets on the OAuth approval page, are then checked on every run rather than
-// skipped wherever no build happens to exist.
+// CI runs the suite without building vue_client, so a one-file stand-in for
+// dist/ keeps the SPA fallback tests from depending on a build.
 const clientDist = mkdtempSync(path.join(os.tmpdir(), 'lurker-client-dist-'));
 writeFileSync(path.join(clientDist, 'index.html'), '<!doctype html><div id="app"></div>\n');
 
@@ -48,7 +43,7 @@ describe('buildApp route gating by edition', () => {
   describe('node edition', () => {
     it('does not mount /api/api-tokens', async () => {
       const app = await buildFor('node');
-      // 404 (no route), distinct from the 401 a mounted-but-authless route gives.
+      // A mounted route without auth gives 401, not 404.
       const res = await testRequest(app).get('/api/api-tokens');
       expect(res.status).toBe(404);
     });
@@ -70,8 +65,7 @@ describe('buildApp route gating by edition', () => {
 
     it('mounts the orchestrator control surface /api/node', async () => {
       const app = await buildFor('node');
-      // requireNodeAuth rejects (503 with no secret configured), but the router
-      // IS mounted — the point is it does not 404.
+      // requireNodeAuth answers 503 with no secret configured.
       const res = await testRequest(app).get('/api/node/status');
       expect(res.status).not.toBe(404);
     });
@@ -80,32 +74,25 @@ describe('buildApp route gating by edition', () => {
   describe('SPA fallback', () => {
     it('404s a missing /assets file instead of serving index.html (#571)', async () => {
       const app = await buildFor('standalone');
-      // A stale client asking for a hashed chunk that no longer exists must get
-      // a plain 404. Answering with index.html (200, text/html) turns a dead
-      // lazy route into a confusing module-type refusal the client can't
-      // classify — and the failed import is then memoized forever.
+      // A stale client asking for a removed hashed chunk: index.html in reply
+      // fails the import as a module-type refusal, which is memoized forever.
       const res = await testRequest(app).get('/assets/Settings-deadbeef.js');
       expect(res.status).toBe(404);
-      // Express's own 404 page is HTML, so content-type proves nothing here —
-      // what matters is that the body is not the SPA shell being passed off as
-      // a JS module.
+      // Express's own 404 page is HTML, so content-type proves nothing.
       expect(res.text ?? '').not.toContain('id="app"');
     });
 
     it('still serves index.html for a real client route', async () => {
       const app = await buildFor('standalone');
       const res = await testRequest(app).get('/settings');
-      // Strict: /settings must reach the catch-all and get the SPA shell, not
-      // merely fail to be a hard 404.
       expect(res.status).toBe(200);
       expect(res.headers['content-type']).toMatch(/text\/html/);
       expect(res.text).toContain('id="app"');
     });
 
     it('404s a /.well-known URL nothing serves, rather than handing back the SPA', async () => {
-      // A client probing for a discovery document (an MCP client asking for OAuth
-      // protected-resource metadata, #891) needs a 404 it can act on; the SPA's
-      // HTML with a 200 reads as a broken document instead.
+      // An MCP client probing for OAuth protected-resource metadata (#891) reads
+      // the SPA's 200 HTML as a broken discovery document.
       const app = await buildFor('standalone');
       const res = await testRequest(app).get('/.well-known/oauth-protected-resource/mcp');
       expect(res.status).toBe(404);
@@ -114,7 +101,7 @@ describe('buildApp route gating by edition', () => {
 
     it('serves the OAuth approval page with headers that forbid framing it (#891)', async () => {
       const app = await buildFor('standalone');
-      // Every spelling the client router renders the page for, not just the canonical one.
+      // Every spelling the client router renders the page for.
       for (const spelling of ['/oauth/authorize', '/oauth/authorize/', '/OAuth/Authorize']) {
         const res = await testRequest(app).get(`${spelling}?client_id=x`);
         expect(res.status).toBe(200);
@@ -124,7 +111,7 @@ describe('buildApp route gating by edition', () => {
         expect(res.headers['cache-control']).toBe('no-store');
         expect(res.headers['referrer-policy']).toBe('no-referrer');
       }
-      // …and only there: the rest of the app stays embeddable.
+      // The rest of the app stays embeddable.
       const settings = await testRequest(app).get('/settings');
       expect(settings.headers['x-frame-options']).toBeUndefined();
     });
@@ -153,8 +140,6 @@ describe('buildApp route gating by edition', () => {
   });
 });
 
-// The Settings pane that explains how to attach an IRC client only exists where
-// there is a bouncer to attach to.
 describe('/api/bouncer mounting', () => {
   afterEach(() => {
     delete process.env.LURKER_BOUNCER_ENABLED;
@@ -193,7 +178,6 @@ describe('OAuth (#891) mounting', () => {
     const discovery = await testRequest(app).get('/.well-known/oauth-authorization-server');
     expect(discovery.status).toBe(404);
     expect(discovery.headers['content-type'] ?? '').not.toMatch(/json/);
-    // Everything else answers as it does self-hosted.
     expect((await testRequest(app).get('/api/oauth/apps')).status).toBe(401);
     expect((await testRequest(app).get('/api/oauth/authorize')).status).toBe(401);
     const token = await testRequest(app).post('/api/oauth/token').type('form').send({});
@@ -225,8 +209,8 @@ describe('OAuth (#891) mounting', () => {
 
 describe('request body errors', () => {
   it('answers a malformed body with 400 and never logs it', async () => {
-    // The parser attaches the raw body to its error, and that body can hold a
-    // password or an OAuth code verifier.
+    // The parser attaches the raw body to its error; it can hold a password or
+    // an OAuth code verifier.
     const app = await buildFor('standalone');
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
@@ -244,11 +228,9 @@ describe('request body errors', () => {
 });
 
 describe('compressed request bodies', () => {
-  // Nothing that talks to Lurker compresses what it sends, so a request with a
-  // `Content-Encoding` is refused with a 415 at the app's edge, ahead of every
-  // route, auth check and parser (middleware/requestBody.ts) — never piped
-  // through zlib, which body-parser does by default (CVE-2026-111497 was Node's
-  // Brotli decoder, reachable by an anonymous POST that way).
+  // body-parser inflates a `Content-Encoding` body by default, which exposed
+  // Node's Brotli decoder to an anonymous POST (CVE-2026-111497). The 415 comes
+  // from middleware/requestBody.ts, ahead of every route, auth check and parser.
   const json = Buffer.from('{"grant_type":"authorization_code"}');
   const form = Buffer.from('grant_type=authorization_code');
 
@@ -283,7 +265,7 @@ describe('compressed request bodies', () => {
   });
 
   it('refuses ahead of auth: an anonymous compressed beacon gets 415, not 401', async () => {
-    // routes/drafts.ts orders requireAuth before its own parser, so this 415 can
+    // routes/drafts.ts runs requireAuth before its own parser, so this 415 can
     // only come from the edge.
     const app = await buildFor('standalone');
     const res = await testRequest(app)
@@ -295,8 +277,8 @@ describe('compressed request bodies', () => {
   });
 
   it('still parses an uncompressed body', async () => {
-    // The token route reads grant_type from the parsed body and, with no
-    // client_id, answers 400 invalid_request: proof the JSON reached the handler.
+    // With no client_id the token route answers 400 invalid_request, which
+    // shows the parsed JSON reached the handler.
     const app = await buildFor('standalone');
     const res = await testRequest(app)
       .post('/api/oauth/token')

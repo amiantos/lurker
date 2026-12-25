@@ -1,11 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// #573: the paused-account write block lives centrally in requireAuth, so EVERY
-// authed router inherits it — not just networks + dcc (which used to mount it
-// explicitly). This proves the previously-unguarded routers (settings, push,
-// api-tokens, uploads, exports) now reject writes from a paused account while
-// still serving reads.
+// #573: the paused-account write block lives in requireAuth, so every authed
+// router inherits it.
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import type { Express } from 'express';
@@ -40,10 +37,8 @@ beforeAll(async () => {
 
 afterAll(() => ctx.cleanup());
 
-// Each entry is a mutating request that used to slip past the pause block
-// because its router never mounted blockWritesWhenPaused. The 403 now fires in
-// requireAuth BEFORE the route handler runs, so the request bodies are
-// irrelevant (an empty body still gets the pause 403, never a validation error).
+// The 403 fires in requireAuth before the route handler runs, so an empty body
+// gets the pause 403, never a validation error.
 const WRITES: Array<[string, string]> = [
   ['patch', '/api/settings/'],
   ['delete', '/api/settings/some-key'],
@@ -55,19 +50,16 @@ const WRITES: Array<[string, string]> = [
   ['post', '/api/exports/'],
 ];
 
-// Reads must still work for a paused account so the UI renders read-only.
 const READS: string[] = ['/api/settings/bootstrap', '/api/api-tokens/', '/api/push/subscriptions'];
 
 describe('paused accounts are read-only across every authed router (#573)', () => {
   it('serves reads with 200 both while active and while paused', async () => {
     const { setUserPaused } = await import('../db/users.js');
-    // Active: reads work normally.
     setUserPaused(userId, false);
     for (const path of READS) {
       const res = await agent.get(path);
       expect(res.status, `GET ${path} should be 200 while active`).toBe(200);
     }
-    // Paused: the same reads still return 200 (only writes are blocked).
     setUserPaused(userId, true);
     for (const path of READS) {
       const res = await agent.get(path);
@@ -95,12 +87,11 @@ describe('paused accounts are read-only across every authed router (#573)', () =
 
   it('restores write access once un-paused', async () => {
     const { setUserPaused } = await import('../db/users.js');
-    // While paused the write is blocked...
     setUserPaused(userId, true);
     const blocked = await agent.patch('/api/settings').send({ changes: { 'look.font.size': 18 } });
     expect(blocked.status).toBe(403);
-    // ...and once un-paused the same valid write actually lands (200), proving
-    // the gate released rather than merely stopped returning the pause 403.
+    // A valid write landing proves the gate released, not merely that the pause
+    // 403 stopped.
     setUserPaused(userId, false);
     const ok = await agent.patch('/api/settings').send({ changes: { 'look.font.size': 18 } });
     expect(ok.status).toBe(200);

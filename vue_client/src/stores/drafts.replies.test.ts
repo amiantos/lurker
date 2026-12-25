@@ -3,14 +3,9 @@
 
 // @vitest-environment happy-dom
 
-// A pending reply is part of the draft: it flushes with the text, comes back
-// with it from the snapshot and from another device's update, and the pagehide
-// beacon carries it. A local change holds off a remote one, as typing does.
-
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 
-// Every flush is answered at once, as a live server does.
 vi.mock('../composables/useSocket.js', () => ({
   socketSendWithAck: vi.fn<(payload: Record<string, unknown>) => Promise<{ ok: boolean }>>(() =>
     Promise.resolve({ ok: true }),
@@ -93,8 +88,7 @@ describe('a draft’s reply', () => {
     expect(useRepliesStore().forKey(KEY)).toBeNull();
   });
 
-  // Reply clicked here, not flushed yet: an older copy from elsewhere mustn't
-  // take it away, as it can't take away text still being typed.
+  // An unflushed local reply outranks an older remote copy, as unflushed text does.
   it('holds off a remote update and a snapshot until it has flushed', () => {
     const drafts = useDraftStore();
     useRepliesStore().start(KEY, REPLY);
@@ -128,9 +122,7 @@ describe('a draft’s reply', () => {
     expect(useRepliesStore().forKey('1::bobby')).toBeNull();
   });
 
-  // The server sends the line as stored; the composer names it as the timeline
-  // quotes it, so a reply that came back from another device reads the same as
-  // the one started here.
+  // The server sends the line as stored; the composer names it as the timeline quotes it.
   it('names a relayed line’s speaker, and doesn’t quote someone ignored since', () => {
     const drafts = useDraftStore();
     useRelayBotsStore().byKey['1::bridgebot'] = { nick: 'bridgebot', pattern: '' } as never;

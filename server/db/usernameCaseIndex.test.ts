@@ -1,12 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// A DB that ALREADY contains two accounts differing only by case must still
-// boot. The case-insensitive unique index can't be created against such a
-// table, and an unguarded CREATE at module load would throw during import —
-// taking the whole server down in a restart loop over two legacy rows nobody
-// has complained about. This pins the guard: the index is skipped with a
-// warning, the rows survive untouched, and both accounts stay reachable.
+// The case-insensitive unique index cannot be created over two usernames that
+// differ only by case; an unguarded CREATE at module load would throw on import.
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import Database from 'better-sqlite3';
@@ -17,8 +13,7 @@ import path from 'path';
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lurker-test-username-case-'));
 process.env.DATABASE_PATH = path.join(tmpDir, 'test.db');
 
-// Seed the case-twin pair BEFORE importing ./index.js — the only way they could
-// exist is having been created back when the schema allowed them.
+// Seeded before ./index.js is imported: the schema it creates rejects case twins.
 {
   const seed = new Database(process.env.DATABASE_PATH);
   seed.exec(
@@ -42,8 +37,7 @@ let users: typeof import('./users.js');
 let warnings = '';
 
 beforeAll(async () => {
-  // Must not throw. That IS the assertion — an import-time throw here is a
-  // crash-looping server in production.
+  // The import not throwing is itself the assertion.
   db = (await import('./index.js')).default;
   users = await import('./users.js');
   // Read the import's warnings now: vitest clears mock calls before each test.
@@ -71,8 +65,7 @@ describe('a legacy DB with case-twin usernames', () => {
   });
 
   it('resolves each twin to ITSELF — never to an arbitrary one of the pair', () => {
-    // The exact-match-first rule. Folding case blindly here could authenticate
-    // the wrong person, which is the one outcome worse than a legacy duplicate.
+    // Catches a blind case fold, which would authenticate the wrong account.
     expect(users.findUserByUsername('Twin')!.username).toBe('Twin');
     expect(users.findUserByUsername('twin')!.username).toBe('twin');
   });

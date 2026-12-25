@@ -1,17 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Socket-driven integration harness for the built-in IRC bouncer, modeled on
-// soju's server_test.go: start the real bouncer listener on an ephemeral port,
-// inject a *fake* upstream IrcConnection into ircManager (no real IRC server),
-// and drive the bouncer over a real TCP socket the way an attaching client
-// would. Assert on the exact wire lines the bouncer sends back.
-//
-// The fake upstream implements only the slice of IrcConnection the bouncer
-// touches (state, currentNick, registrationLines, channels, client, raw). Its
-// `client` is a plain EventEmitter — `pushUpstream()` fires the `raw` events the
-// bouncer relays to attached clients, and `rawSent` captures whatever the
-// bouncer forwards back upstream (client → network).
+// Integration harness for the built-in bouncer: the real listener on an
+// ephemeral port, a fake upstream IrcConnection injected into ircManager, and
+// a real TCP socket driven as an attaching client would.
 
 import net from 'net';
 import { REDACTION_CAP } from '../../shared/redaction.js';
@@ -42,8 +34,7 @@ export interface FakeChannel {
   modes: Set<string>;
 }
 
-// The ChannelMember fields the bouncer reads. The optional ones are unknown
-// until a test sets them, as they often are on a real connection.
+// The optional fields are unknown until a test sets them, as on a real connection.
 export interface FakeMember {
   nick: string;
   modes: string[];
@@ -52,10 +43,8 @@ export interface FakeMember {
   host?: string | null;
 }
 
-// What irc-framework and IrcConnection typically end up negotiating with an
-// IRCv3 network. The bouncer offers its pass-through caps only while the bound
-// network has them; replace `upstream.client.network.cap.enabled` in a test to
-// model a network without some.
+// The bouncer offers its pass-through caps only while the bound network has
+// them; replace `upstream.client.network.cap.enabled` to model a network without some.
 export const UPSTREAM_CAPS = [
   'cap-notify',
   'batch',
@@ -76,59 +65,45 @@ export const UPSTREAM_CAPS = [
   CHANNEL_RENAME_CAP,
 ];
 
-// Minimal stand-in for IrcConnection covering exactly what bouncer.ts reads.
+// Covers only what bouncer.ts reads of IrcConnection.
 export class FakeUpstream {
   state = 'connected';
-  // IrcConnection.network: the row the connection was built from. seedAccount
-  // and seedNetwork set it.
   network: Network | null = null;
   currentNick = 'tester';
   registrationLines: string[] = [];
   channels = new Map<string, FakeChannel>();
-  // Lines the bouncer forwarded to the upstream network via conn.raw(), plus
-  // the PART lines conn.part() puts on the wire.
+  // Lines sent upstream via raw(), plus the PART lines part() writes.
   rawSent: string[] = [];
-  // Whether this fake network negotiated IRCv3 message-tags. The bouncer gates
-  // client-only tag relay on it (mirrors IrcConnection.supportsMessageTags);
-  // flip to false in a test to exercise the non-IRCv3 strip path.
+  // Gates client-only tag relay; false exercises the non-IRCv3 strip path.
   messageTags = true;
-  // MONITOR on this network: whether its ISUPPORT offers it, whether that
-  // ISUPPORT is complete, the limit, and the list the attached clients share,
-  // as on a real IrcConnection. Lurker's own nicks aren't modelled.
+  // MONITOR state; the list is shared by attached clients. Lurker's own nicks aren't modelled.
   useMonitor = true;
   isupportComplete = true;
   monitorLimit = 100;
   readonly monitor = new MonitorList((line) => this.raw(line));
-  // IrcConnection.lineArrivedAt: when the line being relayed arrived. Null
-  // leaves the bouncer to stamp untimed lines itself; set it to pin that time.
+  // Null leaves the bouncer to stamp untimed lines itself.
   lineArrivedAt: Date | null = null;
-  // IrcConnection.replyOwner: who the line being relayed is for. Null sends it
-  // to every client, as a line no query asked for; set it to model a reply.
+  // Null sends the relayed line to every client; set it to model a reply.
   replyOwner: import('../services/irc/replyRouter.js').ReplyOwner | null = null;
-  // IrcConnection.ctcpAnswerer: who answers the CTCP request being relayed. Null
-  // relays the line like any other; 'lurker' or 'nobody' keeps it from clients.
+  // Null relays a CTCP request like any other line; 'lurker' or 'nobody' keeps
+  // it from clients.
   ctcpAnswerer: import('../services/irc/ctcp.js').CtcpAnswerer | null = null;
   readonly replies = {
     dropClient: (_client: import('../services/irc/replyRouter.js').ReplyClient): void => {},
   };
-  // IrcConnection.membersPending: channels whose NAMES haven't arrived, folded.
+  // Channels whose NAMES haven't arrived, folded.
   readonly pendingNames = new Set<string>();
   membersPending = (name: string): boolean => this.pendingNames.has(name.toLowerCase());
-  // IrcConnection.channelState, folding with toLowerCase.
   channelState = (name: string): FakeChannel | undefined => this.channels.get(name.toLowerCase());
-  // IrcConnection.isChannelJoined: membership, folded the same way.
   isChannelJoined = (name: string): boolean => this.channels.has(name.toLowerCase());
-  // IrcConnection.mayBeJoined: membership plus any JOIN still awaiting its
-  // echo. The fake has none in flight, so it reduces to membership.
+  // No JOIN ever awaits its echo here, so this reduces to membership.
   mayBeJoined = (name: string): boolean => this.isChannelJoined(name);
-  // No JOIN is ever in flight here, so a close always sends its own PART.
+  // With no JOIN in flight, a close always sends its own PART.
   cancelPendingJoin = (): boolean => false;
   isLeaving = (): boolean => false;
-  // IrcConnection.restoring: true while an engine re-attach replays the session.
+  // True while an engine re-attach replays the session.
   restoring = false;
-  // IRCv3 metadata (#607), as much as the bouncer reads: the network's limits
-  // (null = the cap isn't on), the keys clients asked for, and per-nick
-  // records. A test models the network's lines with pushUpstream.
+  // IRCv3 metadata (#607): null limits mean the cap is off.
   metadataLimits = (): null => null;
   readonly metadataKeys: string[] = [];
   addMetadataKeys = (keys: string[]): void => {
@@ -141,8 +116,7 @@ export class FakeUpstream {
   constructor(nick = 'tester') {
     this.currentNick = nick;
     const client = new EventEmitter();
-    // Several attached sessions listen on one upstream; lift the default cap so
-    // Node doesn't warn during multi-client tests.
+    // Several attached sessions listen on one upstream; avoids Node's listener warning.
     client.setMaxListeners(100);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (client as any).user = { username: nick, host: 'fake.host' };
@@ -159,9 +133,7 @@ export class FakeUpstream {
     this.client = client;
   }
 
-  // IrcConnection.networkEdited: ircManager.networkChanged hands every live
-  // connection the edited row (#1193). The real one applies flood protection;
-  // the fake keeps the row it mirrors in step.
+  // The real one applies flood protection (#1193); the fake keeps its row in step.
   networkEdited(network: Network): void {
     if (this.network) this.network.flood_protection = network.flood_protection;
   }
@@ -170,20 +142,13 @@ export class FakeUpstream {
     this.rawSent.push(line);
   }
 
-  // IrcConnection.part, which on a real connection is irc-framework's
-  // client.part() — the PART line on the wire. Recorded with the rest so a
-  // test can assert on everything the network was sent, in order. Membership
-  // is NOT dropped here: on a real connection the PART *echo* is what leaves
-  // the channel, so a test models that itself (channels.delete) rather than
-  // having the fake quietly do the ircd's half of the exchange.
+  // Membership is not dropped here: on a real connection the PART echo leaves
+  // the channel, so a test models that itself (channels.delete).
   part(channel: string, reason?: string): void {
     this.rawSent.push(reason ? `PART ${channel} :${reason}` : `PART ${channel}`);
   }
 
-  // IrcConnection.dispose: it marks itself disposed before it quits, so it
-  // publishes nothing, not even a state change.
   dispose(): void {}
-  // restartNetwork writes a live connection's quit lines before it disposes.
   announceOwnQuit(): void {}
 
   supportsMessageTags(): boolean {
@@ -194,20 +159,17 @@ export class FakeUpstream {
     return (this.client.network?.cap?.enabled ?? []).includes(REDACTION_CAP);
   }
 
-  // IrcConnection.sendTyping, minus its gates (a refused target, an offline
-  // peer): the TAGMSG it would put on the wire.
+  // Skips IrcConnection.sendTyping's gates (a refused target, an offline peer).
   sendTyping(target: string, state: string): void {
     this.rawSent.push(`@+typing=${state} TAGMSG ${target}`);
   }
 
-  // IrcConnection.syncMonitor, with no nicks of Lurker's own.
   syncMonitor(): MonitorSync | null {
     if (!this.useMonitor || this.state !== 'connected') return null;
     return this.monitor.sync([], this.monitorLimit);
   }
 
-  // Simulate the upstream network sending a raw line down to attached clients.
-  // A MONITOR reply then updates the list, as IrcConnection's handlers do after
+  // A MONITOR reply also updates the list, as IrcConnection's handlers do after
   // irc-framework emits the raw line.
   pushUpstream(line: string): void {
     this.client.emit('raw', { from_server: true, line });
@@ -255,11 +217,7 @@ export interface HarnessAccount {
 
 let accountSeq = 0;
 
-/**
- * Seed a user with a password, a read-write API token, and one network, then
- * inject a live FakeUpstream so the bouncer's getConnection() finds it already
- * "connected" (no real socket, no startNetwork).
- */
+/** Injects a live FakeUpstream so getConnection() finds it connected, with no real socket. */
 export function seedAccount(
   opts: {
     password?: string;
@@ -292,7 +250,6 @@ export function seedAccount(
   return { user, network, password, token, upstream };
 }
 
-/** Remove every network an account owns, leaving it with an empty bouncer. */
 export function dropNetworks(user: User): void {
   for (const network of listNetworksForUser(user.id)) {
     ircManager.connectionsForUser(user.id).delete(network.id);
@@ -300,16 +257,11 @@ export function dropNetworks(user: User): void {
   }
 }
 
-/** Registered bouncer sessions currently attached to an account's network. */
 export function attachedFor(acct: HarnessAccount): number {
   return attachedSessionCount(acct.user.id, acct.network.id);
 }
 
-/**
- * Simulate an upstream network state change flowing through ircManager. Like
- * IrcConnection.setState, the connection's state moves before the event goes
- * out; `extra` rides the event (an `error`, say).
- */
+/** Like IrcConnection.setState, the connection's state moves before the event goes out. */
 export function emitNetworkState(
   userId: number,
   networkId: number,
@@ -321,7 +273,6 @@ export function emitNetworkState(
   ircManager.emit('event', { userId, networkId, type: 'state', state, ...extra });
 }
 
-/** Add a second network + upstream to an already-seeded user. */
 export function seedNetwork(
   user: User,
   opts: { networkName: string; nick?: string; upstream?: FakeUpstream },
@@ -339,10 +290,6 @@ export function seedNetwork(
   ircManager.connectionsForUser(user.id).set(network.id, upstream as never);
   return { network, upstream };
 }
-
-// ---------------------------------------------------------------------------
-// Client socket driver
-// ---------------------------------------------------------------------------
 
 export class BouncerClient {
   readonly socket: net.Socket;
@@ -377,7 +324,7 @@ export class BouncerClient {
     this.socket.write(line + '\r\n');
   }
 
-  /** Resolve with the first line (past or future) matching `pred`. */
+  /** Matches lines already received too. */
   waitFor(pred: (line: string) => boolean, timeoutMs = 2000): Promise<string> {
     const existing = this.lines.find(pred);
     if (existing) return Promise.resolve(existing);
@@ -396,7 +343,6 @@ export class BouncerClient {
     });
   }
 
-  /** Wait until an IRC command (numeric or verb) is seen from the server. */
   waitForCommand(command: string, timeoutMs = 2000): Promise<string> {
     const cmd = command.toUpperCase();
     return this.waitFor((line) => commandOf(line) === cmd, timeoutMs);
@@ -407,7 +353,6 @@ export class BouncerClient {
   }
 }
 
-/** Extract the IRC command/numeric from a server line (skipping tags+prefix). */
 export function commandOf(line: string): string {
   return parseClientLine(line)?.command ?? '';
 }
@@ -419,11 +364,9 @@ export interface Harness {
 }
 
 /**
- * Start the real bouncer on an ephemeral port. Call stop() in afterAll.
- * TLS is a hard default in production, but the protocol tests speak plain IRC,
- * so this forces plaintext (LURKER_BOUNCER_TLS=off) unless `tls: true` is passed
- * — in which case the listener speaks TLS (self-signed) and connect() does a
- * TLS handshake with cert validation off.
+ * TLS is the production default and the protocol tests speak plain IRC, so
+ * this forces plaintext (LURKER_BOUNCER_TLS=off) unless `tls: true`; then the
+ * listener is self-signed TLS and connect() skips cert validation.
  */
 export async function startHarness({
   tls: useTls = false,
@@ -432,8 +375,7 @@ export async function startHarness({
   else process.env.LURKER_BOUNCER_TLS = 'off';
   const srv = await startBouncer(0, '127.0.0.1');
   if (!srv) throw new Error('bouncer already started');
-  // Guard the await: if the server somehow already bound, its 'listening' event
-  // has fired and once() would hang.
+  // If the server already bound, 'listening' has fired and once() would hang.
   if (!srv.listening) await once(srv, 'listening');
   const addr = srv.address();
   if (!addr || typeof addr === 'string') throw new Error('no bouncer address');
@@ -454,7 +396,7 @@ export async function startHarness({
       for (const c of clients) c.close();
       resetAuthThrottle();
       stopBouncer();
-      // Don't leak the TLS override into later tests sharing this worker's env.
+      // Later tests share this worker's env.
       delete process.env.LURKER_BOUNCER_TLS;
     },
   };

@@ -21,8 +21,6 @@ function writeFile(name: string, buf: Buffer): string {
   return p;
 }
 
-// A connected socket pair over loopback: resolves { sender, client } where the
-// DccSender writes to `sender` and the mock receiver reads `client`.
 function socketPair(): Promise<{ sender: net.Socket; client: net.Socket; server: net.Server }> {
   return new Promise((resolve) => {
     const server = net.createServer((sender) => {
@@ -38,9 +36,8 @@ function socketPair(): Promise<{ sender: net.Socket; client: net.Socket; server:
   });
 }
 
-// Read the whole transfer off `client`, ACKing cumulatively (from `base`, the
-// resume point) like a real DCC receiver, and resolve with the collected bytes
-// when it closes. `ackOf` lets a test send a wrong ACK.
+// ACKs cumulatively from `base` (the resume point) like a real DCC receiver.
+// `ackOf` lets a test send a wrong ACK.
 function collect(
   client: net.Socket,
   opts: { ack?: boolean; base?: number; ackOf?: (total: number) => number } = {},
@@ -74,7 +71,7 @@ function run(opts: Omit<DccSendOptions, 'onDone' | 'onError'>): Promise<number> 
 
 describe('DccSender', () => {
   it('streams a whole file and reports done with the full byte count', async () => {
-    const data = Buffer.from('hello dcc world '.repeat(5000)); // ~80 KB
+    const data = Buffer.from('hello dcc world '.repeat(5000));
     const filePath = writeFile('a.bin', data);
     const { sender, client } = await socketPair();
 
@@ -92,12 +89,11 @@ describe('DccSender', () => {
     await run({ socket: sender, filePath, size: data.length, onProgress: (n) => acks.push(n) });
     expect(acks.length).toBeGreaterThan(0);
     expect(acks[acks.length - 1]).toBe(data.length);
-    // ACKs are monotonically non-decreasing.
     for (let i = 1; i < acks.length; i++) expect(acks[i]).toBeGreaterThanOrEqual(acks[i - 1]);
   });
 
   it('honors startOffset (resume): sends only the tail', async () => {
-    const data = Buffer.from('0123456789'.repeat(1000)); // 10 KB
+    const data = Buffer.from('0123456789'.repeat(1000));
     const filePath = writeFile('r.bin', data);
     const { sender, client } = await socketPair();
     const start = 4000;
@@ -117,7 +113,7 @@ describe('DccSender', () => {
     expect((await received).length).toBe(data.length);
   });
 
-  // #528 counted any close after the last byte was queued as done.
+  // Any close after the last byte was queued counted as done (#528).
   it('fails when the receiver closes with an ACK short of the size', async () => {
     const data = Buffer.alloc(100_000, 4);
     const filePath = writeFile('short.bin', data);
@@ -134,7 +130,7 @@ describe('DccSender', () => {
     );
   });
 
-  // An ACK is credited only up to what we've sent (Codex, on the branch).
+  // An ACK is credited only up to what has been sent.
   it('takes no early ACK of the whole file as done', async () => {
     const data = Buffer.alloc(50_000, 8);
     const filePath = writeFile('early.bin', data);
@@ -158,7 +154,7 @@ describe('DccSender', () => {
     const data = Buffer.alloc(20_000, 9);
     const filePath = writeFile('grace.bin', data);
     const { sender, client } = await socketPair();
-    // ACKs one short, and closes only on our FIN.
+    // ACKs one short, and closes only on the sender's FIN.
     collect(client, { ackOf: (n) => n - 1 });
     const started = Date.now();
     await expect(
@@ -177,9 +173,8 @@ describe('DccSender', () => {
     const data = Buffer.alloc(5_000_000, 1); // big enough to still be mid-flight
     const filePath = writeFile('big.bin', data);
     const { sender, client } = await socketPair();
-    // Kill the receiver almost immediately.
     client.on('data', () => client.destroy());
-    // Which error depends on where the close catches the sender: our own
+    // Which error depends on where the close catches the sender: its own
     // 'close' handler, a reset, or a write after the receiver's FIN (node's
     // "This socket has been ended by the other party", seen on CI, #1474).
     await expect(run({ socket: sender, filePath, size: data.length })).rejects.toThrow(
@@ -187,7 +182,7 @@ describe('DccSender', () => {
     );
   });
 
-  // #528 switched the idle timeout off while waiting for 'drain', so this hung.
+  // With the idle timeout off while waiting for 'drain', this hung (#528).
   it('times out a receiver that stops reading', async () => {
     const data = Buffer.alloc(20_000_000, 5);
     const filePath = writeFile('stuck.bin', data);

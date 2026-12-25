@@ -16,9 +16,6 @@ import type { User } from '../db/users.js';
 
 const ctx = setupTestDb('routes-push-devices');
 
-// Credentials are the thing under test in half of these, so the sender registry
-// is stubbed rather than the env poked — what matters here is the route's
-// behavior on either answer.
 const configured: Record<string, boolean> = { webpush: true, apns: true, fcm: true };
 
 vi.mock('../services/push/index.js', () => ({
@@ -40,10 +37,7 @@ let alice: User;
 let bob: User;
 let pushDb: typeof import('../db/pushSubscriptions.js');
 
-// Real-shaped tokens. The route validates shape now, because an unvalidated
-// token reaches the APNs request path. So a made-up fixture is not merely ugly:
-// it is a token the route correctly refuses, and a test built on one proves
-// nothing about the path a real device takes.
+// Real-shaped tokens: the route validates token shape and refuses a made-up one.
 const apnsToken = (seed: string): string =>
   seed
     .padEnd(64, '0')
@@ -126,17 +120,14 @@ describe('POST /api/push/devices', () => {
   });
 
   it('rejects a token that is not the shape APNs issues', async () => {
-    // A token was previously anything under 4096 chars, and it goes STRAIGHT
-    // into the APNs request path as `/3/device/${token}`. Node's http2 does not
-    // validate or encode :path — verified: '/3/device/../../1/apps/other?x=1' is
-    // transmitted verbatim — so an authenticated user could steer our requests,
-    // carrying our valid provider JWT, at arbitrary paths on Apple's gateway.
+    // The token goes into the APNs request path as `/3/device/${token}`, and
+    // Node's http2 neither validates nor encodes :path.
     for (const bad of [
       '../../1/apps/other?x=1',
       'abc/def',
       'token with spaces',
       'tok\r\nX-Injected: 1',
-      'zzzz', // right charset-ish, far too short
+      'zzzz', // too short
       '#{}',
     ]) {
       const res = await aliceAgent
@@ -167,8 +158,7 @@ describe('POST /api/push/devices', () => {
   });
 
   it('accepts a real-shaped FCM registration token', async () => {
-    // FCM tokens look like `<instance-id>:<APA91b…>` — colons, hyphens and
-    // underscores are all legitimate.
+    // FCM tokens look like `<instance-id>:<APA91b…>`; `:`, `-` and `_` are legitimate.
     const real = `cXY-Z_1234567890:APA91b${'A_-x'.repeat(30)}`;
     const res = await aliceAgent.post('/api/push/devices').send({ token: real, transport: 'fcm' });
     expect(res.status).toBe(201);
@@ -182,8 +172,7 @@ describe('POST /api/push/devices', () => {
   });
 
   it('refuses to register webpush here', async () => {
-    // It would file a Web Push row with no keypair — undeliverable, and skipped
-    // by every later read, so push would silently never arrive.
+    // A Web Push row with no keypair is undeliverable and skipped by every later read.
     const res = await aliceAgent
       .post('/api/push/devices')
       .send({ token: 'https://push.test/x', transport: 'webpush' });
@@ -192,9 +181,8 @@ describe('POST /api/push/devices', () => {
   });
 
   it('says so when the server cannot deliver on that transport', async () => {
-    // The self-hosted case: a user running the App Store build against their own
-    // server, which holds no Apple key. Accepting the row would mean a phone
-    // that thinks it has push and never gets any.
+    // A self-hosted server holds no Apple key; accepting the row would leave a
+    // phone that thinks it has push and never gets any.
     configured.apns = false;
     const res = await aliceAgent
       .post('/api/push/devices')
@@ -216,9 +204,8 @@ describe('POST /api/push/devices', () => {
   });
 
   it('rebinds a token to the user who signed in on that phone', async () => {
-    // Alice signs out (without deregistering — crash, no network), Bob signs in
-    // on the same phone and APNs hands back the same token. Refusing would leave
-    // Bob permanently unpushable with no UI anywhere to release it.
+    // Alice signs out without deregistering, Bob signs in on the same phone and
+    // APNs hands back the same token. Refusing would leave Bob unpushable.
     await aliceAgent
       .post('/api/push/devices')
       .send({ token: apnsToken('9b0e'), transport: 'apns' });
@@ -231,8 +218,7 @@ describe('POST /api/push/devices', () => {
   });
 
   it('still refuses to hand a webpush endpoint to another user', async () => {
-    // The opposite rule, on the route that owns it — two users share a browser
-    // concurrently, so rebinding there would steal notifications.
+    // Two users can share a browser concurrently, so rebinding would steal notifications.
     await aliceAgent.post('/api/push/subscriptions').send({
       endpoint: 'https://push.test/shared',
       keys: { p256dh: 'k', auth: 'a' },
@@ -259,9 +245,7 @@ describe('DELETE /api/push/devices', () => {
       .post('/api/push/devices')
       .send({ token: apnsToken('a11ce'), transport: 'apns' });
     const res = await bobAgent.delete('/api/push/devices').send({ token: apnsToken('a11ce') });
-    // Reports ok — there is nothing of Bob's by that token — but Alice's device
-    // survives. A 404 here would confirm the token exists to someone who
-    // shouldn't know.
+    // A 404 would confirm the token exists to a user who does not own it.
     expect(res.status).toBe(200);
     expect(pushDb.getByEndpoint(apnsToken('a11ce'))?.user_id).toBe(alice.id);
   });
@@ -285,9 +269,6 @@ describe('GET /api/push/config', () => {
   });
 
   it('reports webpush only on a server with no native credentials', async () => {
-    // What a self-hosted server looks like — and what lets the iOS app say
-    // "this server does not support push" instead of asking for notification
-    // permission and then silently never delivering.
     configured.apns = false;
     configured.fcm = false;
     const res = await aliceAgent.get('/api/push/config');

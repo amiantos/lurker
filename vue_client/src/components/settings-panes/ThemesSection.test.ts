@@ -3,9 +3,8 @@
 
 // @vitest-environment happy-dom
 
-// Theme files from Settings (#1507): the Export button on a row, and Import,
-// whose only result on screen is the line it prints. Mounted because the file
-// comes through an <input>'s change event and nothing else reaches that path.
+// Mounted because the file comes through an <input>'s change event and nothing
+// else reaches that path (#1507).
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
@@ -39,7 +38,6 @@ function fakeServer(): SavedTheme[] {
   return saved;
 }
 
-// Hand the hidden input a file, as the picker would.
 async function choose(wrapper: VueWrapper, name: string, text: string) {
   const input = wrapper.find('input[type="file"]');
   const file = new File([text], name, { type: 'application/json' });
@@ -76,7 +74,6 @@ describe('ThemesSection theme files', () => {
       '1 setting this version of Lurker does not have was left out.',
     );
     expect(wrapper.find('.error').exists()).toBe(false);
-    // In the list, with Apply: the active theme is still the one it was.
     expect(rowButton(wrapper, 'Nord', 'Apply').exists()).toBe(true);
     expect(useThemesStore().activeThemeId).toBe('dark');
   });

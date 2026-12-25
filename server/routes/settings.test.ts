@@ -82,7 +82,7 @@ describe('PATCH /api/settings', () => {
       .send({ changes: { 'look.message.collapse_authors_window': 10 } });
     const before = await agent.get('/api/settings/bootstrap');
     expect(before.body.values['look.message.collapse_authors_window']).toBe(10);
-    // Default is 5 per the registry.
+    // 5 is the registry default.
     await agent
       .patch('/api/settings')
       .send({ changes: { 'look.message.collapse_authors_window': 5 } });
@@ -91,8 +91,6 @@ describe('PATCH /api/settings', () => {
   });
 
   it('KEEPS a themed key written at its registry default (an override of the active theme)', async () => {
-    // look.color.bg is themed; under a non-default theme, "the default value"
-    // is a statement, so the row must survive. Explicit reset still removes it.
     await agent.patch('/api/settings').send({ changes: { 'look.color.bg': '#212022' } });
     const res = await agent.get('/api/settings/bootstrap');
     expect(res.body.values['look.color.bg']).toBe('#212022');
@@ -111,8 +109,7 @@ describe('PATCH /api/settings', () => {
     await agent.delete('/api/settings/look.theme.active');
   });
 
-  // A tab or an app from before 2.8.1 applies a theme by resetting every key
-  // it thinks is themed, font size among them. Those are the user's own now.
+  // Clients older than 2.8.1 apply a theme by resetting every key they think is themed, font keys included.
   it('keeps font size, weight and smoothing when an older client applies a theme', async () => {
     await agent.patch('/api/settings').send({
       changes: { 'look.font.size': 18, 'look.font.weight': 500, 'look.color.accent': '#ff00ff' },
@@ -131,7 +128,7 @@ describe('PATCH /api/settings', () => {
     expect(res.body.values['look.color.accent']).toBeUndefined();
     expect(res.body.values['look.font.size']).toBe(18);
     expect(res.body.values['look.font.weight']).toBe(500);
-    // Reset on its own, it still resets.
+    // A reset sent without a theme change still resets the key.
     const own = await agent.patch('/api/settings').send({ resets: ['look.font.size'] });
     expect(own.body.values['look.font.size']).toBeUndefined();
     await agent.delete('/api/settings/look.font.weight');

@@ -6,8 +6,6 @@ import { validate, REGISTRY, getOption, defaultsAsObject } from './settingsRegis
 import { THEMED_KEYS } from '../../shared/settingsRegistry.js';
 import { builtinThemes } from '../../shared/themePresets.js';
 
-// Pick representative keys from the live registry so the tests track real
-// schema, not hand-picked fixtures.
 const BOOL_KEY = REGISTRY.find((o) => o.type === 'bool')!.key;
 const INT_KEY = REGISTRY.find((o) => o.type === 'int')!.key;
 const STRING_KEY = REGISTRY.find((o) => o.type === 'string')!.key;
@@ -41,8 +39,6 @@ describe('validate', () => {
       expect(out.ok && out.value).toBe(opt!.default);
     });
     it('rejects values below the min', () => {
-      // The first int registry entry (look.font.size) always has min=9. Use the
-      // live registry value so this stays accurate if the default ever changes.
       const intOpt = opt as unknown as { key: string; min: number; max: number };
       expect(validate(intOpt.key, intOpt.min - 1).ok).toBe(false);
     });
@@ -67,8 +63,7 @@ describe('validate', () => {
   });
 
   describe('int minNonzero', () => {
-    // Retention is the live carrier of the field: 0 = unlimited is valid, a
-    // small live cap is a guarded footgun (pruning is irreversible).
+    // 0 means unlimited; a small nonzero cap is refused because pruning is irreversible.
     const KEY = 'data.retention.lines';
     it('the registry actually carries the field under test', () => {
       const opt = getOption(KEY);
@@ -151,8 +146,7 @@ describe('themed keys', () => {
       expect(THEMED_KEYS).toContain(key);
       expect(getOption(key)?.type).toBe('int');
     }
-    // Both built-ins carry them at the registry default, so applying a theme
-    // sets the same density a fresh install shows.
+    // Applying a built-in theme sets the same density as a fresh install.
     for (const theme of builtinThemes()) {
       for (const key of knobs) expect(theme.values[key]).toBe(getOption(key)!.default);
     }
@@ -173,8 +167,7 @@ describe('themed keys', () => {
 });
 
 describe('sounds where the user is not looking', () => {
-  // Both are opt-in: a buffer on screen and a tab in the background stay
-  // silent until asked. A default of true would ping everyone on upgrade.
+  // A default of true would ping everyone on upgrade.
   it('are off by default', () => {
     expect(getOption('notifications.viewed_buffer.sound')?.default).toBe(false);
     expect(getOption('notifications.background_tab.sound')?.default).toBe(false);

@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The push log in words (#1272): the server's gate names and device forms turn
-// into something a user reads, and the admin dump is a timeline.
+// Push log wording (#1272).
 
 import { describe, it, expect } from 'vitest';
 import {
@@ -51,7 +50,7 @@ describe('outcomeLabel', () => {
     expect(
       outcomeLabel(row({ reason: 'relay_off', transport: 'webpush', device: 'push.lurker.chat' })),
     ).toBe('held for push.lurker.chat: the relay is off');
-    // A reason this build doesn't know is shown as the server said it.
+    // An unknown reason is shown as the server sent it.
     expect(outcomeLabel(row({ reason: 'something_new' }))).toBe('held: something_new');
   });
 

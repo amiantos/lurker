@@ -36,8 +36,7 @@ function prefix(spec: string): void {
   };
 }
 
-// Channel-operator actions are gated on the user's RANK in the network's PREFIX
-// order (#727), not on a hardcoded letter list.
+// Gated on the user's rank in the network's PREFIX order (#727), not on a letter list.
 describe('useMemberActions channel-operator gating', () => {
   beforeEach(() => setActivePinia(createPinia()));
 
@@ -55,7 +54,6 @@ describe('useMemberActions channel-operator gating', () => {
   });
 
   it('offers only the modes the network has', () => {
-    // No voice on this network: nothing may send +v.
     prefix('(Yoh)!@%');
     expect(labelsFor(['Y'])).toContain('Give Op');
     expect(labelsFor(['Y'])).not.toContain('Give Voice');
@@ -67,8 +65,8 @@ describe('useMemberActions channel-operator gating', () => {
   });
 });
 
-// #1015: Reply addresses the speaker, which in a DM is only noise — the line
-// goes to them anyway. A caller with no buffer (channel null) keeps it.
+// #1015: Reply addresses the speaker, which is noise in a DM. A caller with no
+// buffer (channel null) keeps it.
 describe('useMemberActions Reply', () => {
   beforeEach(() => setActivePinia(createPinia()));
 
@@ -85,8 +83,7 @@ describe('useMemberActions Reply', () => {
   });
 });
 
-// The DCC entries on a person (#1085, #1157): chat and send, plain and secure,
-// each pair gated on its grant. KVIrc's menu minus its reverse entries.
+// #1085, #1157
 describe('useMemberActions DCC entries', () => {
   beforeEach(() => setActivePinia(createPinia()));
 

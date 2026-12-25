@@ -1,15 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The upstream registering under an attached client (#1202). A client that
-// binds while the network is down gets Lurker's own 001–004 and no 005, and the
-// network's 001–005 are never relayed live — so until this, its ISUPPORT
-// (NETWORK, CHANTYPES, PREFIX, CASEMAPPING) stayed at the client's defaults
-// until it reconnected. Now the end of every new burst brings the network's
-// 004 (#1503: the server's name, ours in the fallback) and its 005s, after a
-// NICK onto a registered nick the client wasn't told. Against a
-// real IrcConnection and the fake ircd, then the harness's fake upstream for
-// the shapes the ircd can't stage. See bouncerHarness.ts.
+// A client that binds while the network is down gets Lurker's own 001–004 and
+// no 005 (#1202). The end of each new upstream burst brings the network's 004
+// (#1503) and 005s, after a NICK onto a registered nick the client wasn't told.
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import { setupTestDb } from '../../test-utils/testApp.js';
@@ -61,7 +55,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-// A client on a network by its login name, with no caps.
 async function attachPlain(username: string, networkName: string): Promise<Client> {
   const c = await harness.connect();
   cleanups.push(() => c.close());
@@ -99,9 +92,8 @@ describe('a client bound before the network registered', () => {
       nick: 'slownick',
       autoconnect: 0,
     })!;
-    // The ircd sits on the USER, so the connection is up but unregistered —
-    // the window Lurker's own boot leaves while an autoreconnecting client
-    // comes back.
+    // The ircd holds the USER: connected but unregistered, the window Lurker's
+    // boot leaves while an autoreconnecting client comes back.
     let held: string | null = null;
     ircd.hold = (cmd, _params, c) => {
       if (cmd !== 'USER') return false;
@@ -114,7 +106,6 @@ describe('a client bound before the network registered', () => {
     expect(conn.state).not.toBe('connected');
 
     const c = await attachPlain(user.username, 'slow');
-    // The fallback burst: Lurker's own welcome, no 005, the network's nick.
     expect(ofCommand(c.lines, '001')).toEqual([
       ':lurker.bouncer 001 client :Welcome to the Lurker bouncer, client',
     ]);
@@ -142,14 +133,13 @@ describe('a client bound before the network registered', () => {
     ]) {
       expect(isupport[0]).toContain(` ${token} `);
     }
-    // The network's 004 comes ahead of them, so the server the client shows
-    // is no longer the bouncer's own name (#1503).
+    // The network's 004 precedes the 005s, so the client shows its server name (#1503).
     expect(ofCommand(after, '004')).toEqual([
       ':fake.test 004 slownick fake.test fake-1.0 iow ntk :k',
     ]);
     expect(after.indexOf(ofCommand(after, '004')[0])).toBeLessThan(after.indexOf(isupport[0]));
-    // The nick it was told is the one it registered under: no NICK, and the
-    // network's own 001–003 stay dropped (its MOTD is relayed, as ZNC does).
+    // No NICK: the client was told this nick. The network's 001–003 stay
+    // dropped (its MOTD is relayed, as ZNC does).
     expect(ofCommand(after, 'NICK')).toEqual([]);
     for (const numeric of ['001', '002', '003']) {
       expect(ofCommand(after, numeric)).toEqual([]);
@@ -164,7 +154,6 @@ describe('a client bound before the network registered', () => {
   }, 15000);
 });
 
-// A -notify-less client bound to a seeded account's fake upstream.
 async function attachSeeded(acct: Account): Promise<Client> {
   return attachPlain(acct.user.username, acct.network.name);
 }
@@ -172,7 +161,6 @@ async function attachSeeded(acct: Account): Promise<Client> {
 const ISUPPORT = (nick: string) =>
   `:irc.example.test 005 ${nick} NETWORK=Alpha CASEMAPPING=ascii :are supported by this server`;
 
-// The network registers again under `nick`, with its burst recorded.
 function reregister(acct: Account, nick: string): void {
   acct.upstream.currentNick = nick;
   acct.upstream.registrationLines = [`:irc.example.test 001 ${nick} :Welcome`, ISUPPORT(nick)];
@@ -199,7 +187,6 @@ describe('a new registration burst', () => {
       ISUPPORT('alice_'),
     ]);
 
-    // And the next, back on the primary.
     const again = c.lines.length;
     reregister(acct, 'alice');
     await synced(c);
@@ -221,8 +208,7 @@ describe('a new registration burst', () => {
     const c = await attachSeeded(acct);
     expect(ofCommand(c.lines, '004')).toEqual([myinfo('irc.example.test', 'client')]);
 
-    // The network came back on another of its servers, under the fallback
-    // nick. The 004 is recorded last here: it still goes ahead of the 005.
+    // The 004 is recorded last here and still goes ahead of the 005.
     const mark = c.lines.length;
     acct.upstream.currentNick = 'alice_';
     acct.upstream.registrationLines = [
@@ -263,8 +249,8 @@ describe('a new registration burst', () => {
     acct.upstream.registrationLines = [':irc.example.test 001 alice :Welcome', ISUPPORT('alice')];
     const c = await attachSeeded(acct);
 
-    // Nick enforcement renamed us mid-burst; the relay forwarded the NICK. The
-    // command's case is the server's to choose.
+    // Nick enforcement renamed the nick mid-burst; the relay forwarded the NICK.
+    // The command's case is the server's to choose.
     const mark = c.lines.length;
     acct.upstream.pushUpstream(':alice!alice@fake.host nick :alicia');
     reregister(acct, 'alicia');

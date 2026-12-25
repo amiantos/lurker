@@ -1,10 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// `/save` on the wire (#1412): the `save-login` frame asks the network's
-// connection to keep the login it offered, with the buffer it was typed in, and
-// a save is announced like any other network edit. What the connection does
-// with it is servicesLogin.test.ts.
+// `/save` on the wire (#1412).
 
 import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
 import http from 'http';
@@ -54,7 +51,6 @@ afterEach(() => {
   changed.length = 0;
 });
 
-/** A connection with no socket, holding an offer or not. */
 function stubConnection(hasOffer: boolean) {
   const asked: unknown[] = [];
   const conn = {
@@ -86,7 +82,7 @@ async function attach(): Promise<WebSocket> {
   return ws;
 }
 
-/** The hub handles a frame on its own tick; wait for the side effect it must have. */
+/** The hub handles a frame on its own tick. */
 async function until(pred: () => boolean): Promise<void> {
   const deadline = Date.now() + 3000;
   while (Date.now() < deadline) {
@@ -98,12 +94,11 @@ async function until(pred: () => boolean): Promise<void> {
 
 describe('the save-login frame', () => {
   it('saves the offer where it was typed, and announces the network edit', async () => {
-    // Attached first: the welcome snapshot reads every live connection, and
-    // this stub has only what the frame touches.
+    // Attached before the stub: the welcome snapshot reads every live
+    // connection, and the stub has only what the frame touches.
     const ws = await attach();
     const asked = stubConnection(true);
     ircManager.on('network-changed', onChanged);
-    // Every client is told to read the networks again: the row has a login now.
     const kinds: unknown[] = [];
     ws.on('message', (raw) => kinds.push(JSON.parse(raw.toString()).kind));
     try {
@@ -123,7 +118,7 @@ describe('the save-login frame', () => {
     try {
       ws.send(JSON.stringify({ type: 'save-login', networkId, issuingTarget: 7 }));
       await until(() => asked.length > 0);
-      // A frame for a network with no connection is simply dropped.
+      // No connection for this network: dropped.
       ws.send(JSON.stringify({ type: 'save-login', networkId: networkId + 99 }));
       ws.send(JSON.stringify({ type: 'save-login', networkId, issuingTarget: '#room' }));
       await until(() => asked.length === 2);

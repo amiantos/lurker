@@ -1,12 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// A long message is split to what one line can carry as the network relays it
-// — `:nick!user@host PRIVMSG target :text\r\n` within 512 bytes — not to
-// irc-framework's fixed 350 (#1043). That left ~100 bytes of every line unused
-// on most networks, and still overflowed behind a long enough host, where the
-// network truncated the line for everyone else. Against a real IrcConnection on
-// the fake ircd.
+// A long message splits to what one relayed line can carry,
+// `:nick!user@host PRIVMSG target :text\r\n` within 512 bytes, not to
+// irc-framework's fixed 350, which overflows behind a long host (#1043).
 
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
@@ -44,8 +41,7 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup();
 });
 
-// Connect a fresh network to `ircd` and join `#room`, which is what shows the
-// connection its own user@host.
+// Joining `#room` is what shows the connection its own user@host.
 async function joined(ircd: FakeIrcd): Promise<{ networkId: number; nick: string; events: Ev[] }> {
   const nick = `budget${++seq}`;
   const network = createNetwork(userId, {
@@ -73,7 +69,7 @@ async function joined(ircd: FakeIrcd): Promise<{ networkId: number; nick: string
   return { networkId: network.id, nick, events };
 }
 
-// Every PRIVMSG/NOTICE our connection sent to `target`, parsed.
+// The text of every `command` the connection sent to `target`.
 function upstream(ircd: FakeIrcd, nick: string, command: string, target: string): string[] {
   return ircd
     .client(nick)!
@@ -96,7 +92,7 @@ function words(count: number): string {
 describe('the line budget', () => {
   it('sends a message that fits the real line as ONE line, past 350 bytes', async () => {
     const { networkId, nick, events } = await joined(plain);
-    const text = words(85); // 424 bytes
+    const text = words(85);
     expect(Buffer.byteLength(text)).toBeGreaterThan(350);
 
     ircManager.send(userId, networkId, '#room', text);
@@ -107,7 +103,6 @@ describe('the line budget', () => {
     );
     expect(upstream(plain, nick, 'PRIVMSG', '#room')).toEqual([text]);
     expect(relayedBytes(plain, nick, 'PRIVMSG', text)).toBeLessThanOrEqual(512);
-    // One self row, the whole message: what the channel saw.
     expect(events.filter((e) => e.type === 'message' && e.self).map((e) => e.text)).toEqual([text]);
   });
 
@@ -144,8 +139,8 @@ describe('the line budget', () => {
       expect(relayedBytes(longHost, nick, 'PRIVMSG', t)).toBeLessThanOrEqual(512);
   });
 
-  // The composer estimates where a message will split by the same budget; the
-  // user@host bytes are the one input it can't know, so the server tells it.
+  // The composer estimates splits by the same budget; the user@host bytes are
+  // the one input it cannot know.
   it('tells clients the user@host bytes it learned from our JOIN', async () => {
     const { networkId, nick, events } = await joined(plain);
     const user = plain.client(nick)!.user;
@@ -160,8 +155,8 @@ describe('the line budget', () => {
     expect(conn.snapshot().userhostBytes).toBe(real);
   });
 
-  // A cloak or vhost applied AFTER we joined, announced only by 396 (no
-  // CHGHOST): a budget left on the old, shorter host overflows every full line.
+  // A cloak applied after the join is announced only by 396, with no CHGHOST.
+  // A budget left on the old, shorter host overflows every full line.
   it('follows a host change a 396 announces after we joined', async () => {
     const { networkId, nick, events } = await joined(plain);
     const user = plain.client(nick)!.user;
@@ -177,8 +172,8 @@ describe('the line budget', () => {
     expect(ircManager.getConnection(userId, networkId)!.userhostBytes()).toBe(bytes);
   });
 
-  // Our own echo carries our prefix exactly as the network relays it, so even a
-  // connection in no channel learns it from its first line.
+  // The echo carries the prefix as the network relays it, so a connection in no
+  // channel learns it from its first line.
   it('learns our prefix from the echo of our own line', async () => {
     const nick = `budget${++seq}`;
     const network = createNetwork(userId, {
@@ -209,9 +204,8 @@ describe('the line budget', () => {
     expect(events.some((e) => e.type === 'line-budget' && e.userhostBytes === real)).toBe(true);
   });
 
-  // Every PRIVMSG/NOTICE goes out through one writer, and a newline inside the
-  // text must not end the command and start another: a /me body is never
-  // pre-split on newlines, so it can carry one to the wire.
+  // A /me body is never pre-split on newlines, so one can reach the writer,
+  // where it must not end the command and start another.
   it('writes one command per line, whatever the text carries', async () => {
     const { networkId, nick } = await joined(plain);
     const conn = ircManager.getConnection(userId, networkId)!;
@@ -227,9 +221,8 @@ describe('the line budget', () => {
       'the lines upstream',
     );
 
-    // Only our four lines and no injected command. ⚠ Not "exactly four lines
-    // since the mark": the join's own MODE and WHO can still be on their way
-    // out, and on a slow runner they land after it.
+    // Not "exactly four lines since the mark": the join's MODE and WHO can
+    // still be on their way out and land after it on a slow runner.
     const sent = plain
       .client(nick)!
       .sent.slice(before)

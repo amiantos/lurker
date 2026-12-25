@@ -1,11 +1,6 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The activity feed: highlights and other people's reactions to the user's
-// lines, merged newest first, paged by a cursor per source. The paging is the
-// part with teeth — walked end to end below, it must hand back every item
-// exactly once, including when a line's time and its insert order disagree.
-
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import type { LurkerTestAgent } from '../test-utils/testApp.js';
 import type { Express } from 'express';
@@ -43,7 +38,6 @@ beforeAll(async () => {
 
 afterAll(() => ctx.cleanup());
 
-// Minutes past a fixed hour, so tests can place items in time explicitly.
 const at = (min: number) => new Date(Date.UTC(2026, 8, 25, 12, min)).toISOString();
 
 function highlight(target: string, text: string, min: number, networkId = net.id): number {
@@ -82,7 +76,6 @@ function react(messageId: number, nick: string, value: string, min: number, netw
 type Item = { kind: string; id: number; nick: string; text?: string; value?: string };
 const label = (i: Item) => (i.kind === 'reaction' ? `${i.nick} ${i.value}` : i.text);
 
-// Every page, following `next` until it's null.
 async function walk(query: string, limit: number): Promise<Item[]> {
   const all: Item[] = [];
   let cursor = '';
@@ -119,7 +112,7 @@ describe('GET /api/activity', () => {
       'carol 👍',
       'alice: first',
     ]);
-    // A reaction row points at the line it's on — the jump target.
+    // A reaction row's id is the line it is on, the jump target.
     const reaction = res.body.items[0];
     expect(reaction).toMatchObject({ kind: 'reaction', id: mine, text: 'my line' });
     expect(res.body.next).toBeNull();
@@ -152,15 +145,15 @@ describe('GET /api/activity', () => {
     }
   });
 
-  // A line stored LATER can carry an EARLIER time (server-time on a replayed
-  // or delayed line). Each source must still be consumed in its own order, or
-  // the per-source cursor jumps past what the merge skipped.
+  // A line stored later can carry an earlier time (server-time on a replayed
+  // or delayed line). Each source is consumed in its own order, or its cursor
+  // jumps past what the merge skipped.
   it('loses nothing when a line’s time and its insert order disagree', async () => {
     const mine = own('#skew', 'mine', 0);
     highlight('#skew', 'late-stored-but-old', 10);
     react(mine, 'carol', '🎉', 20);
     highlight('#skew', 'stored-second', 30);
-    // Stored after everything above, stamped before all of it.
+    // Stored last, stamped earliest.
     highlight('#skew', 'replayed', 5);
     for (const limit of [1, 2, 3, 50]) {
       const items = await walk('target=%23skew', limit);

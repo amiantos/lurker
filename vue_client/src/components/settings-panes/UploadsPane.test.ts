@@ -3,11 +3,8 @@
 
 // @vitest-environment happy-dom
 
-// The destination list is a radio group: the dot is the selection, and picking a
-// row is the request. It used to be a "use this one" button per row plus an "in
-// use" badge, with the add and edit forms opening inline beneath the list; both
-// are a modal now. Mounted and clicked, because a radio that shows one row and
-// selects another is invisible to a test of the handler alone.
+// Mounted and clicked: a radio that shows one row and selects another is
+// invisible to a test of the handler alone.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';

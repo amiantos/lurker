@@ -3,9 +3,6 @@
 
 // @vitest-environment happy-dom
 
-// The DCC entries shared by every menu on a person (#1085, #1157): what each
-// one asks the server for, and where the user lands.
-
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 
@@ -48,8 +45,7 @@ describe('dccActionItems', () => {
     expect(activate).toHaveBeenCalledWith(1, '=alice');
   });
 
-  // The server's refusals arrive as notices in the buffer. A failed request
-  // never reaches the buffer, so it gets a toast rather than nothing.
+  // Server refusals arrive as buffer notices; a failed request never reaches the buffer.
   it('says so when the request itself fails', async () => {
     h.api.mockRejectedValue(new Error('DCC chat is not enabled for this account'));
     await item('Chat (DCC)').onClick?.();
@@ -59,9 +55,7 @@ describe('dccActionItems', () => {
     });
   });
 
-  // A section of its own, like the Notifications ladder: a divider, a heading,
-  // then the pairs in order. Nothing at all without a grant, so a caller can
-  // spread it in unconditionally.
+  // Empty with neither a chat nor a send grant, so a caller can spread it in unconditionally.
   it('is a headed section, or nothing', () => {
     expect(dccActionItems(1, 'alice').map((i) => i.heading ?? i.label ?? '|')).toEqual([
       '|',

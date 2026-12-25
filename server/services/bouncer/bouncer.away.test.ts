@@ -1,12 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Away through the bouncer (the plan's "Away" section). A client's AWAY sets the
-// network it's attached to (#994), as in ZNC and soju, and that network's clients
-// hear a change as a 305 or 306. A control connection's sets every network.
-// `AWAY *` (draft/pre-away) marks a connection that isn't the user, and any other
-// attached client holds auto-away off. Against real IrcConnections on the fake
-// ircd, with the real bouncer in front of them.
+// A client's AWAY sets only the network it's attached to (#994), as in ZNC and
+// soju; a control connection's sets every network. `AWAY *` (draft/pre-away)
+// marks a connection that isn't the user.
 
 import { describe, it, expect, beforeAll, afterAll, afterEach, beforeEach } from 'vitest';
 import { setupTestDb } from '../../test-utils/testApp.js';
@@ -29,8 +26,8 @@ let ircd: FakeIrcd;
 
 beforeAll(async () => {
   process.env.LURKER_BOUNCER_ENABLED = 'true';
-  // A network the fake ircd drops comes back after the 1 s reconnect floor, not
-  // 2–5 s. Read when the connection module loads, so set before the imports below.
+  // A dropped network comes back after the 1 s reconnect floor, not 2–5 s. Read
+  // when the connection module loads, so set before the imports below.
   process.env.LURKER_RECONNECT_BASE_MS = '50';
   process.env.LURKER_RECONNECT_JITTER_MS = '0';
   harnessMod = await import('../../test-utils/bouncerHarness.js');
@@ -85,7 +82,6 @@ const PASSWORD = 'hunter2hunter2';
 const NUL = String.fromCharCode(0);
 let seq = 0;
 
-// A user with two networks, each a real IrcConnection registered on the fake ircd.
 async function seedAccount(): Promise<Account> {
   seq += 1;
   const user = users.createUser(`away_${seq}`);
@@ -118,8 +114,8 @@ async function seedAccount(): Promise<Account> {
   return { userId: user.id, username: user.username, nets, events };
 }
 
-// Auto-away after 50 ms for this account. It's switched off again before the
-// test's clients close, so no timer outlives the test.
+// Call before `attach`: auto-away is then switched off before the test's clients
+// close, so no timer outlives the test.
 function fastAutoAway(acct: Account): void {
   settings.setUserSetting(acct.userId, 'away.auto.delay_seconds', 0.05);
   cleanups.push(() => {
@@ -128,8 +124,7 @@ function fastAutoAway(acct: Account): void {
   });
 }
 
-// Log in over SASL to `network`, or register a control connection for null, send
-// `before` ahead of CAP END, and wait for the end of the welcome.
+// A null `network` registers a control connection. `before` goes ahead of CAP END.
 async function attach(
   acct: Account,
   network: string | null,
@@ -163,12 +158,10 @@ function fakeOf(nick: string) {
   return client;
 }
 
-// The AWAY lines a network's latest connection got from Lurker.
 function aways(net: Net): string[] {
   return fakeOf(net.nick).sent.filter((line) => commandOf(line) === 'AWAY');
 }
 
-// The 305s and 306s a client got, from line `from` on.
 function awayReplies(c: Client, from = 0): string[] {
   return c.lines.slice(from).filter((line) => ['305', '306'].includes(commandOf(line)));
 }
@@ -181,7 +174,7 @@ function isAway(net: Net): boolean {
   return awayState.isAwayRow(rowOf(net));
 }
 
-// The server-buffer rows a network's connection published after `from`.
+// Server-buffer rows are published as `motd` events.
 function rows(acct: Account, net: Net, from: number): unknown[] {
   return acct.events
     .slice(from)
@@ -190,10 +183,9 @@ function rows(acct: Account, net: Net, from: number): unknown[] {
 }
 
 let tokens = 0;
-// Every line the clients sent has been handled, every line Lurker sent the
-// networks has arrived, and every line they sent back has reached Lurker and the
-// clients. The bouncer answers a PING after the lines before it, and the fake
-// ircd writes the NOTICE after the lines before it.
+// Waits until every line sent in either direction has been handled. The bouncer
+// answers a PING after the lines before it, and the fake ircd writes the NOTICE
+// after the lines before it.
 async function settle(acct: Account, clients: Client[]): Promise<void> {
   const token = `settle${++tokens}`;
   const pong = async (suffix: string) => {
@@ -239,8 +231,7 @@ describe('a client’s AWAY', () => {
     expect(aways(b)).toEqual([]);
     expect(rowOf(a)).toMatchObject({ away_message: 'lunch', back_datetime: null, auto_set: 0 });
     expect(rowOf(b)).toBeNull();
-    // c1's reply and c2's news are the bouncer's. The network's 306 answers
-    // Lurker, so it reaches no client and writes no server-buffer row.
+    // The network's 306 answers Lurker: it reaches no client and writes no server-buffer row.
     [c1, c2].forEach((c, i) => {
       expect(awayReplies(c, marks[i])).toEqual([
         expect.stringMatching(/^:lurker\.bouncer 306 \S+ :You have been marked as being away$/),
@@ -297,7 +288,6 @@ describe('a client’s AWAY', () => {
 
     expect(aways(a)).toEqual(['AWAY :gone']);
     expect(aways(b)).toEqual(['AWAY :gone']);
-    // Each got its own 306 and nothing from the other network.
     expect(awayReplies(ca, marks[0])).toHaveLength(1);
     expect(awayReplies(cb, marks[1])).toHaveLength(1);
     // The apps' away divider moved once on each network.
@@ -344,7 +334,7 @@ describe('a client’s AWAY', () => {
     expect(aways(b)).toEqual([]);
     expect(awayReplies(ca, marks[0])).toEqual([expect.stringMatching(/ 306 /)]);
     expect(awayReplies(cb, marks[1])).toEqual([]);
-    // A control connection hears a change that covered every network.
+    // A control connection hears only a change in whether every network is away.
     expect(awayReplies(control, marks[2])).toEqual([]);
   });
 
@@ -564,7 +554,6 @@ describe('draft/pre-away', () => {
     const acct = await seedAccount();
     ircManager.setAway(acct.userId, 'all', 'afk', { autoSet: true });
 
-    // goguma's background sync, as it connects.
     const sync = await attach(acct, 'neta', {
       caps: 'sasl draft/pre-away',
       before: ['AWAY *'],
@@ -596,8 +585,8 @@ describe('draft/pre-away', () => {
     const mark = c.lines.length;
 
     // Its reply is what comes before the PONG written right behind it. Read
-    // after a `settle` instead, the auto-away below had sometimes come
-    // already, with a 306 of its own (#1474).
+    // after a `settle` instead, the auto-away below can already have come,
+    // with a 306 of its own (#1474).
     c.send('AWAY *');
     c.send('PING awaystar');
     const pong = await c.waitFor((l) => commandOf(l) === 'PONG' && l.endsWith(':awaystar'));

@@ -3,8 +3,7 @@
 
 // @vitest-environment happy-dom
 
-// /topic and /channel through the real composer (#1270): bare /topic asks the
-// server (which answers in the channel), and /channel opens Channel Settings.
+// /topic and /channel through the real composer (#1270).
 
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
@@ -41,8 +40,8 @@ function seed(active = '7::#chan') {
   useRecentBuffersStore().keys = [active];
 }
 
-// A channel name that completes is typed with the space completion leaves
-// behind it: without one, Enter takes the suggestion instead of sending.
+// A channel name that completes is typed with a trailing space: without one,
+// Enter takes the suggestion instead of sending.
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 async function run(command: string) {

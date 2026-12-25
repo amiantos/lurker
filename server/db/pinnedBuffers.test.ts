@@ -31,8 +31,7 @@ beforeAll(async () => {
   user = createUser('pin-alice');
   net = mkNet(user.id, 'libera');
   net2 = mkNet(user.id, 'oftc');
-  // Pins are keyed by buffer_id (schema 18): a pin only exists for a buffer
-  // the registry knows, so the fixtures mint every target used.
+  // Pins are keyed by buffer_id, so every target must exist as a buffer first.
   for (const t of ['#a', '#b', '#c', '#d']) ensureBuffer(user.id, net!.id, t);
   ensureBuffer(user.id, net2!.id, '#meta');
 });
@@ -60,9 +59,9 @@ describe('pinBuffer / listPinnedForUserNetwork', () => {
 describe('unpinBuffer', () => {
   it('densely renumbers remaining rows so positions stay 0..n-1', () => {
     pinned.unpinBuffer(user.id, net!.id, '#b');
-    // Re-listing returns the new order; reorderPins relies on dense positions.
+    // reorderPins relies on dense positions.
     expect(pinned.listPinnedForUserNetwork(user.id, net!.id)).toEqual(['#a', '#c']);
-    // Pinning a fourth then unpinning the head exercises a non-trivial renumber.
+    // Unpinning the head forces a non-trivial renumber.
     pinned.pinBuffer(user.id, net!.id, '#d');
     pinned.unpinBuffer(user.id, net!.id, '#a');
     expect(pinned.listPinnedForUserNetwork(user.id, net!.id)).toEqual(['#c', '#d']);
@@ -85,26 +84,20 @@ describe('reorderPins', () => {
   });
 
   it('returns null on two casings of the same pin (they resolve to one buffer)', () => {
-    // Pre-normalization these were distinct raw strings and failed the
-    // membership check by luck of exact matching; now they resolve to the
-    // same buffer_id and fail the duplicate check deliberately.
     expect(pinned.reorderPins(user.id, net!.id, ['#d', '#D'])).toBeNull();
   });
 
   // The client drops pins it can't render (closed/parted buffers, friend
-  // primary DMs), so a drag legitimately reorders only a subset of the pinned
-  // set. The reorder must still apply, keeping the unmentioned ("hidden") pins
-  // after the visible ones rather than snapping back (issue #405).
+  // primary DMs), so a drag reorders only a subset of the pinned set (#405).
   it('accepts a subset, reordering the supplied targets and keeping hidden pins after them', () => {
     // Fresh user/network so the suite-wide ordering above stays intact.
     const carol = createUser('pin-carol');
     const netC = mkNet(carol.id, 'c');
     for (const t of ['#visibleA', 'hiddenDM', '#visibleB']) ensureBuffer(carol.id, netC!.id, t);
-    pinned.pinBuffer(carol.id, netC!.id, '#visibleA'); // pos 0
-    pinned.pinBuffer(carol.id, netC!.id, 'hiddenDM'); // pos 1 (invisible to the client)
-    pinned.pinBuffer(carol.id, netC!.id, '#visibleB'); // pos 2
+    pinned.pinBuffer(carol.id, netC!.id, '#visibleA');
+    pinned.pinBuffer(carol.id, netC!.id, 'hiddenDM');
+    pinned.pinBuffer(carol.id, netC!.id, '#visibleB');
 
-    // Client only sees the two channels and drags B above A.
     const next = pinned.reorderPins(carol.id, netC!.id, ['#visibleB', '#visibleA']);
     expect(next).toEqual(['#visibleB', '#visibleA', 'hiddenDM']);
     expect(pinned.listPinnedForUserNetwork(carol.id, netC!.id)).toEqual([
@@ -119,7 +112,7 @@ describe('unpinBufferCaseInsensitive', () => {
   it('removes a pin whose stored casing differs from the requested target', () => {
     const dave = createUser('pin-dave');
     const netD = mkNet(dave.id, 'd');
-    ensureBuffer(dave.id, netD!.id, '#Channel'); // canonical casing: capital C
+    ensureBuffer(dave.id, netD!.id, '#Channel');
     ensureBuffer(dave.id, netD!.id, '#other');
     pinned.pinBuffer(dave.id, netD!.id, '#Channel');
     pinned.pinBuffer(dave.id, netD!.id, '#other');
@@ -131,17 +124,12 @@ describe('unpinBufferCaseInsensitive', () => {
   });
 
   it('case variants resolve to ONE pin — a twin row is unrepresentable', () => {
-    // Pre-normalization the raw-string PRIMARY KEY let '#Channel' and
-    // '#channel' coexist as separate pin rows, and this function existed to
-    // sweep all of them. Under (user_id, buffer_id) keying the second pin is
-    // the same buffer, so it's an idempotent no-op, and one unpin (any
-    // casing) clears it with positions staying dense.
     const frank = createUser('pin-frank');
     const netF = mkNet(frank.id, 'f');
     ensureBuffer(frank.id, netF!.id, '#Channel');
     ensureBuffer(frank.id, netF!.id, '#kept');
     pinned.pinBuffer(frank.id, netF!.id, '#Channel');
-    pinned.pinBuffer(frank.id, netF!.id, '#channel'); // same buffer — no-op
+    pinned.pinBuffer(frank.id, netF!.id, '#channel');
     pinned.pinBuffer(frank.id, netF!.id, '#kept');
     expect(pinned.listPinnedForUserNetwork(frank.id, netF!.id)).toEqual(['#Channel', '#kept']);
 
@@ -178,13 +166,6 @@ describe('listPinnedForUser', () => {
   });
 });
 
-// The schemaVersion < 7 orphan-cleanup replay that used to live here is gone
-// with the name-keyed schema: that repair runs only on legacy databases (gated
-// on the retired closed_buffers table existing, always before the v18 rebuild
-// reshapes pinned_buffers), and its SQL cannot execute against the buffer_id
-// schema. The migration path itself is covered by the v15-fixture migration
-// tests.
-
 describe('listPinnedWithIds — the pins-changed dual payload', () => {
   it('stays parallel-indexed with the name list across pin/unpin/reorder', async () => {
     const grace = createUser('pin-grace');
@@ -196,9 +177,6 @@ describe('listPinnedWithIds — the pins-changed dual payload', () => {
 
     const buffers = await import('./buffers.js');
     const check = () => {
-      // The two wire arrays are one read: names in position order, and each
-      // row's id must be the id of the SAME-INDEX name — the property the
-      // pins-changed frame's parallel-indexing contract rests on.
       const rows = pinned.listPinnedWithIds(grace.id, netG!.id);
       expect(rows.map((r) => r.target)).toEqual(
         pinned.listPinnedForUserNetwork(grace.id, netG!.id),

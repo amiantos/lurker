@@ -2,9 +2,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// A deleted line in the timeline (#1013): the placeholder where its words were,
-// on a row read back that way and on one deleted while on screen; its reactions
-// gone with it; its quote in a reply reading as deleted.
+// Deleted lines in the timeline (#1013).
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
@@ -82,7 +80,7 @@ describe('MessageList — deleted lines', () => {
     expect(rowOf(w, kept.id).find('.body').text()).toContain('still here');
   });
 
-  // #1593: the words are kept to one side, and shown to the reader who asks.
+  // The deleted words are kept and shown on request (#1593).
   describe('what it said', () => {
     const toggle = (w: VueWrapper, id: number) => rowOf(w, id).find('.body .cons-toggle');
     const words = (w: VueWrapper, id: number) => rowOf(w, id).find('.body .deleted-words');
@@ -98,7 +96,6 @@ describe('MessageList — deleted lines', () => {
       await toggle(w, gone.id).trigger('click');
       expect(words(w, gone.id).text()).toBe('see https://example.com/x');
       expect(toggle(w, gone.id).attributes('aria-expanded')).toBe('true');
-      // Still a deleted line: the placeholder stays, and nothing is previewed.
       expect(rowOf(w, gone.id).find('.body .deleted').text()).toBe('message deleted');
       expect(rowOf(w, gone.id).find('.message-body, .preview, .attachments').exists()).toBe(false);
 
@@ -151,7 +148,7 @@ describe('MessageList — deleted lines', () => {
       const w = mountWith([gone]);
       expect(rowOf(w, gone.id).text()).toContain('dana');
 
-      // The bridge sent the line and deleted it: nobody else stepped in.
+      // The bridge both sent and deleted the line, so no deleter is named.
       expect(rowOf(w, gone.id).find('.body .deleted').text()).toBe('message deleted');
 
       await toggle(w, gone.id).trigger('click');

@@ -1,11 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The admin half of instance network management (#298): the presets this
-// instance recommends, and the lockdown switch. The *enforcement* of that switch
-// lives with the routes that enforce it (routes/networks.test.ts) and with the
-// predicate itself (services/networkPolicy.test.ts) — same split as the uploader
-// suite. What's tested here is the policy write and its guard rails.
+// Admin presets and the lockdown policy write (#298). Enforcement of the switch
+// is tested in routes/networks.test.ts and services/networkPolicy.test.ts.
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import type { Express } from 'express';
@@ -89,8 +86,6 @@ describe('presets', () => {
     expect((await add({ port: 'ssl' })).status).toBe(400);
   });
 
-  // The pane sends an array; an admin with curl will reach for the same
-  // comma-separated string the rest of the API takes for channels.
   it('accepts recommended channels as an array or a string, de-duplicated', async () => {
     const arr = await add({ channels: ['#general', '#random'] });
     expect(arr.body.preset.channels).toStrictEqual(['#general', '#random']);
@@ -150,9 +145,7 @@ describe('presets', () => {
     expect((await adminAgent.get('/api/admin/networks')).body.presets).toStrictEqual([]);
   });
 
-  // A partial patch trims its strings, so without an explicit non-empty check a
-  // whitespace-only host trims to '' and gets written — leaving a preset that
-  // names no server and, under lockdown, authorizes nothing.
+  // A whitespace-only host trims to '', which would leave a preset naming no server.
   it('refuses to blank a name or host via patch', async () => {
     const created = await add();
     const id = created.body.preset.id;
@@ -175,9 +168,7 @@ describe('presets', () => {
     expect((await adminAgent.delete('/api/admin/networks/9999')).status).toBe(404);
   });
 
-  // A listed network is an offered one. The "Offered" switch is gone, and an
-  // older admin client that still sends its field changes nothing: there is no
-  // way left to hold a network in the list but out of the picker.
+  // A listed network is always offered; older admin clients still send `enabled`.
   it('ignores enabled: false, on create and on update', async () => {
     const created = await add({ enabled: false });
     expect(created.body.preset.enabled).toBe(true);
@@ -204,8 +195,6 @@ describe('the lockdown switch', () => {
     expect((await adminAgent.put('/api/admin/networks/policy').send({})).status).toBe(400);
   });
 
-  // Locking down with nothing on the list would leave every user — the admin
-  // very much included — unable to connect to anything at all.
   it('refuses to lock down when there is nothing to lock down TO', async () => {
     const res = await adminAgent
       .put('/api/admin/networks/policy')
@@ -214,8 +203,6 @@ describe('the lockdown switch', () => {
     expect(allowUserDefinedNetworks()).toBe(true);
   });
 
-  // Same trap from the other direction: delete your way down to nothing while
-  // locked down, and the instance quietly becomes unusable.
   it('refuses to delete the last usable preset while locked down', async () => {
     const created = await add();
     await adminAgent.put('/api/admin/networks/policy').send({ allowUserDefined: false });

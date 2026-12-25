@@ -1,16 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Test vectors for the push relay (lurker-dev/RELAY_PLAN.md §6.3). The relay and
-// both apps decrypt what this server encrypts, and each tests against
-// relayVectors.json — a copy of it lives in each of those repos. This suite is
-// what keeps the file honest: every vector is rebuilt here from fixed inputs with
-// the same pushBody() and http_ece the server sends with, so the three can't
-// agree with each other and still disagree with the server.
-//
-// After a deliberate change to the push body: UPDATE_RELAY_VECTORS=1 npx vitest
-// run server/services/push/relayVectors.test.ts, then copy the file to the relay
-// and the apps.
+// The relay and both apps test against copies of relayVectors.json; each vector
+// is rebuilt here with the serialization and http_ece the server sends with.
+// To regenerate: UPDATE_RELAY_VECTORS=1, then copy the file to those repos.
 
 import { describe, it, expect } from 'vitest';
 import crypto from 'node:crypto';
@@ -27,13 +20,11 @@ import { webpushBody } from './webpushSender.js';
 
 const FILE = fileURLToPath(new URL('./relayVectors.json', import.meta.url));
 
-// The relay wraps every push in an APNs alert (RELAY_PLAN.md §6.2). FCM's data
-// message is just {"p": …}, so this is the larger of the two.
+// Only APNs is checked: its alert wrapper is larger than FCM's {"p": …} data message.
 const APNS_LIMIT = 4096;
 const apnsRelayPayload = (p: string) => RELAY_APNS_WRAPPER.replace('"p":""', `"p":"${p}"`);
 
-// Deterministic keys: a P-256 scalar from a label. (Every 32-byte value below the
-// group order is a valid key, and a SHA-256 output is, overwhelmingly.)
+// Deterministic keys: a SHA-256 output is a valid P-256 scalar, overwhelmingly.
 function ecdh(label: string): crypto.ECDH {
   const k = crypto.createECDH('prime256v1');
   k.setPrivateKey(crypto.createHash('sha256').update(label).digest());
@@ -42,8 +33,7 @@ function ecdh(label: string): crypto.ECDH {
 const bytes = (label: string, n: number) =>
   crypto.createHash('sha256').update(label).digest().subarray(0, n).toString('base64url');
 
-// Exactly the body deliver() hands web-push: the same preparation and the same
-// serialization, not a copy of them.
+// The body deliver() hands web-push, built by the same functions.
 function asDelivered(raw: PushPayload): string {
   const { payload, content } = prepareNotification(raw);
   return webpushBody(payload, content);
@@ -82,9 +72,8 @@ const CASES: { name: string; payload: PushPayload }[] = [
     },
   },
   {
-    // As big as the server will make a push: a kick (kicker, channel and network
-    // all in the title) with every name long and in four-byte characters, so
-    // prepareNotification has to cut it down to fit.
+    // The largest push: a kick titles kicker, channel and network, all long and
+    // four-byte, so prepareNotification has to cut it down.
     name: 'worst-case',
     payload: {
       kind: 'kicked',
@@ -122,7 +111,7 @@ function build(name: string, plaintext: string): Vector {
   const as = ecdh(`lurker-relay-vector/${name}/as`);
   const salt = bytes(`lurker-relay-vector/${name}/salt`, 16);
   const authSecret = bytes(`lurker-relay-vector/${name}/auth`, 16);
-  // Exactly the options web-push's encryption-helper passes.
+  // The options web-push's encryption-helper passes.
   const body = ece.encrypt(Buffer.from(plaintext), {
     version: 'aes128gcm',
     dh: ua.getPublicKey('base64url'),
@@ -143,7 +132,6 @@ function build(name: string, plaintext: string): Vector {
   };
 }
 
-// RFC 8291 Appendix A, verbatim.
 const RFC8291: Vector = {
   name: 'rfc8291-appendix-a',
   plaintext: 'When I grow up, I want to be a watermelon',
@@ -216,9 +204,8 @@ describe('relay test vectors', () => {
   });
 
   it('are encrypted with the http_ece web-push itself sends with', () => {
-    // Pinned for this suite, and handed to web-push through package.json's
-    // overrides; a bump that drifted from web-push's copy would make the
-    // vectors check a different library.
+    // package.json's overrides hand web-push this pinned copy; a drifted bump
+    // would make the vectors check a different library.
     const req = createRequire(import.meta.url);
     const fromWebPush = createRequire(req.resolve('web-push')).resolve('http_ece');
     expect(req.resolve('http_ece')).toBe(fromWebPush);

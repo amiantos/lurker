@@ -3,10 +3,6 @@
 
 // @vitest-environment happy-dom
 
-// The chip row under a message: a chip per value with its count, ours marked,
-// a click that toggles only when the network can carry it, and a + chip that
-// opens the picker.
-
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { nextTick } from 'vue';
@@ -86,8 +82,8 @@ describe('ReactionRow', () => {
     expect(socketSend).not.toHaveBeenCalled();
   });
 
-  // A notice or an encrypted line can show reactions others sent, but the
-  // server won't let us send one there — so no dead buttons.
+  // A notice or an encrypted line shows reactions others sent, but the server
+  // rejects sending one there.
   it('is read-only on a line we can’t react to', async () => {
     useReactionsStore().noteFromEvents([{ id: 10, reactions: [r('alice', '👍')] }], NET);
     useNetworksStore().states[NET] = {
@@ -102,8 +98,7 @@ describe('ReactionRow', () => {
     expect(socketSend).not.toHaveBeenCalled();
   });
 
-  // #1101: irc.so takes +draft/react but denies +draft/unreact. Our own chip
-  // would take the reaction back, so it stays put; anyone else's still adds ours.
+  // #1101: irc.so takes +draft/react but denies +draft/unreact.
   it('keeps our own chip still where the network denies unreact', async () => {
     const wrapper = withReactions([r('me', 'lol', true), r('bob', '🎉')]);
     useNetworksStore().states[NET] = {
@@ -132,7 +127,6 @@ describe('ReactionRow', () => {
     expect(useReactionsStore().picker).toMatchObject({ open: true, messageId: 10, networkId: NET });
   });
 
-  // Like every other chip, and like the message bar, which drops React there.
   it('turns the + chip off while the network is down', async () => {
     const wrapper = withReactions([r('alice', '👍')], false);
     const add = wrapper.find('.chip.add');

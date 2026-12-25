@@ -2,10 +2,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The unread divider and a line the list hides. Entered with nothing unread
-// because the newest line was an ignored sender's (it never counted), the
-// boundary sits under that hidden line; the user's own next line used to be
-// the first visible row past it, and the divider landed over it.
+// Entered with nothing unread because the newest line was an ignored sender's,
+// the boundary sits under that hidden line. The user's own next line is the
+// first visible row past it, and the divider must not land over it.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
@@ -98,7 +97,7 @@ describe('MessageList — the unread divider over hidden lines', () => {
     expect(w.find('.unread-divider').exists()).toBe(true);
     buffers.pushMessage(line(12, 'me') as never);
     await w.vm.$nextTick();
-    // Still there, above grima's line, not moved down to the user's.
+    // Above grima's line, not moved down to the user's.
     const html = w.html();
     expect(html.indexOf('unread-divider')).toBeGreaterThanOrEqual(0);
     expect(html.indexOf('unread-divider')).toBeLessThan(html.indexOf('data-msg-id="11"'));

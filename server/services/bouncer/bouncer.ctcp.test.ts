@@ -1,12 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// CTCP through the bouncer (#932, the plan's "CTCP answers"). One side answers
-// a request, as in ZNC: the IRC clients attached to that network, which are
-// sent it, or Lurker, from the user's settings. A setting the user changed keeps
-// its type Lurker's. A client's VERSION reply goes out with "via Lurker". Against
-// real IrcConnections on the fake ircd, with the real bouncer in front and a
-// real peer asking, so the raw listener and the relay run in their real order.
+// CTCP through the bouncer (#932). Real IrcConnections on the fake ircd, the real
+// bouncer and a real peer, so the raw listener and the relay run in their real order.
 
 import { describe, it, expect, beforeAll, afterAll, afterEach, beforeEach } from 'vitest';
 import { setupTestDb } from '../../test-utils/testApp.js';
@@ -70,7 +66,6 @@ interface Account {
   userId: number;
   username: string;
   nets: Net[];
-  // Everything the account's connections published.
   events: Array<Record<string, unknown>>;
 }
 
@@ -86,7 +81,6 @@ const NUL = String.fromCharCode(0);
 const A = String.fromCharCode(1);
 let seq = 0;
 
-// A user with real IrcConnections registered on the fake ircd, one per name.
 async function seedAccount(names = ['neta']): Promise<Account> {
   seq += 1;
   const user = users.createUser(`ctcp_${seq}`);
@@ -119,8 +113,7 @@ async function seedAccount(names = ['neta']): Promise<Account> {
   return { userId: user.id, username: user.username, nets, events };
 }
 
-// Log in over SASL to `network`, or register a control connection for null, send
-// `before` ahead of CAP END, and wait for the end of the welcome.
+// A null `network` registers a control connection. `before` goes out ahead of CAP END.
 async function attach(
   acct: Account,
   network: string | null,
@@ -145,8 +138,7 @@ async function attach(
   return c;
 }
 
-// Another user on the fake ircd, who asks and sees what comes back. Each peer is
-// its own ident, so its own allowance with Lurker's CTCP limiter.
+// Each peer is its own ident, so it has its own allowance with the CTCP limiter.
 async function peer(): Promise<Peer> {
   const nick = `asker${++seq}`;
   const p = await rawClient(ircd.port, nick);
@@ -173,7 +165,6 @@ function replies(p: Peer): string[] {
   });
 }
 
-// The CTCP request types a client was sent.
 function requests(c: Client): string[] {
   return c.lines.flatMap((line) => {
     const at = line.indexOf(` :${A}`);
@@ -187,7 +178,6 @@ function requests(c: Client): string[] {
   });
 }
 
-// The CTCP status lines a network's connection published for the apps.
 function statusLines(acct: Account, net: Net): unknown[] {
   return acct.events
     .filter((e) => e.type === 'ctcp' && e.networkId === net.networkId)
@@ -195,9 +185,8 @@ function statusLines(acct: Account, net: Net): unknown[] {
 }
 
 let tokens = 0;
-// Every line so far has been handled: the bouncer read each client's lines,
-// Lurker read the peer's, each client got what the relay sent, and the peer got
-// what Lurker sent back. Each marker follows the lines it waits behind.
+// Waits until every line so far has been handled by the bouncer, Lurker, each
+// client and the peer. Each marker follows the lines it waits behind.
 async function settle(p: Peer, net: Net, acct: Account, clients: Client[] = []): Promise<void> {
   const token = `settle${++tokens}`;
   for (const c of clients) {
@@ -244,7 +233,6 @@ describe('who answers a CTCP request', () => {
       `${p.nick} requested CTCP VERSION (forwarded to your IRC client)`,
     ]);
 
-    // ZNC's scenario: the client answers, and the bouncer adds itself.
     c.send(`NOTICE ${p.nick} :${A}VERSION halloy 1${A}`);
     await settle(p, net, acct, [c]);
     expect(replies(p)).toEqual([`${net.nick} VERSION halloy 1 ${via}`]);
@@ -313,8 +301,8 @@ describe('who answers a CTCP request', () => {
     ask(p, restarted, 'VERSION');
     await settle(p, restarted, acct);
 
-    // The bouncer dropped the client left on the old connection as soon as the
-    // new one started (onUpstreamState), so no client counts and Lurker answers.
+    // The bouncer drops a client left on the old connection as soon as the new
+    // one starts (onUpstreamState).
     expect(c.lines).toContain('ERROR :Upstream connection was reset — reconnect to reattach');
     expect(requests(c)).toEqual([]);
     expect(replies(p)).toEqual([
@@ -336,7 +324,7 @@ describe('who answers a CTCP request', () => {
     ircd.sendRaw(net.nick, ':fake.test BATCH -b1');
     await settle(p, net, acct);
 
-    // Three a minute from one peer, and three asked.
+    // The limit is three a minute from one peer, so a request counted twice leaves fewer.
     expect(replies(p)).toHaveLength(3);
   });
 
@@ -382,7 +370,6 @@ describe('a sender the user ignores (#430)', () => {
     expect(replies(p)).toEqual([]);
     expect(statusLines(acct, net)).toEqual([]);
 
-    // Anyone else's still does.
     const other = await peer();
     ask(other, net, 'USERINFO');
     await settle(other, net, acct, [c]);
@@ -505,8 +492,7 @@ describe('the CTCP limit', () => {
     for (let i = 0; i < 4; i++) ask(p, net, 'VERSION');
     await settle(p, net, acct, [c]);
 
-    // Three a minute from one peer (rateLimiter.ts). One more is neither
-    // answered nor sent on.
+    // The limit is three a minute from one peer (rateLimiter.ts).
     expect(requests(c)).toEqual(['VERSION', 'VERSION', 'VERSION']);
     expect(replies(p)).toEqual([]);
   });

@@ -6,8 +6,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import type { PetGraph } from '../lib/sheep/model.js';
 
-// The settings PATCH is the only API call the flock makes: apply it to a map
-// and hand the map back, like the server does.
+// The api mock applies the settings PATCH to a map and returns the map, as the server does.
 type Patch = { changes: Record<string, unknown>; resets: string[] };
 const h = vi.hoisted(() => {
   const values: Record<string, unknown> = {};
@@ -107,18 +106,17 @@ describe('sheep store', () => {
     await sheep.reconcile();
     await flush();
     const sprites = () => Object.values(sheep.sprites).filter((s) => !s.isChild);
-    // The names are the pet file's, one per color.
     expect(sprites().map((s) => [s.key, s.color, s.name])).toEqual([
       ['aaa111', 'red', 'Rick'],
       ['bbb222', 'blue', 'Ben'],
     ]);
 
-    // Another client recolored Rick — a pink sheep has no name in this pet file.
+    // Pink has no name in the pet file.
     settings.values = { 'sheep.flock': ['aaa111:pink', 'bbb222:blue'] };
     await sheep.reconcile();
     expect(sprites().find((s) => s.key === 'aaa111')).toMatchObject({ color: 'pink', name: '' });
 
-    // ...and shooed Ben: his kill fade runs in his own blue, then he is gone. Rick stays.
+    // A shooed sheep keeps its color and name through the kill fade.
     settings.values = { 'sheep.flock': ['aaa111:pink'] };
     await sheep.reconcile();
     expect(sprites()).toHaveLength(2);
@@ -127,7 +125,6 @@ describe('sheep store', () => {
     vi.advanceTimersByTime(2000);
     expect(sprites().map((s) => s.key)).toEqual(['aaa111']);
 
-    // Reconciling again spawns nothing new.
     await sheep.reconcile();
     expect(sprites()).toHaveLength(1);
   });
@@ -150,7 +147,6 @@ describe('sheep store', () => {
     expect(await sheep.shooLast()).toEqual(f);
     expect(sheep.flock).toEqual([{ id: e.id, color: 'green' }]);
     expect(await sheep.shoo('nope')).toBeNull();
-    // Recoloring a sheep that is gone writes nothing.
     const writes = h.patches.length;
     await sheep.recolor('nope', 'pink');
     expect(h.patches).toHaveLength(writes);
@@ -268,14 +264,14 @@ describe('sheep store (session reset)', () => {
     vi.advanceTimersByTime(2000);
     expect(sheep.sprites).toEqual({});
 
-    // The next account's flock (same entry id, even) spawns a running sheep.
+    // Same entry id as the previous account's sheep.
     settings.values = { 'sheep.flock': ['aaa111:blue:Ben'] };
     settings.loaded = true;
     await sheep.reconcile();
     await flush();
     const sprites = Object.values(sheep.sprites);
     expect(sprites.map((s) => [s.key, s.color, s.name])).toEqual([['aaa111', 'blue', 'Ben']]);
-    // ...and it is running: the walk's frames tick over.
+    // Running: the walk's frames tick over.
     const frames = new Set<number>();
     for (let i = 0; i < 4; i++) {
       vi.advanceTimersByTime(50);
@@ -320,7 +316,7 @@ describe('sheep store (debug trace)', () => {
     expect(lines.some((l) => /^ {2}-\d+\.\ds Rick: #1 walk at \d+,\d+$/.test(l))).toBe(true);
     expect(lines.some((l) => l.startsWith('ghost sprites'))).toBe(false);
 
-    // A sprite nothing in the world owns is called out.
+    // A sprite no pet in the world owns.
     sheep.sprites[999] = { ...Object.values(sheep.sprites)[0], id: 999 };
     expect(sheep.status()).toContain('ghost sprites: #999');
   });
@@ -371,7 +367,7 @@ describe('sheep store (phone layout)', () => {
     await sheep.reconcile();
     await flush();
     expect(sheep.sprites).toEqual({});
-    // The flock setting itself is untouched: a /sheep on the phone still writes it.
+    // Parking leaves the flock setting alone: /sheep on the phone still writes it.
     expect(sheep.flock).toHaveLength(1);
     expect(h.patches).toHaveLength(0);
 

@@ -5,10 +5,8 @@
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 
-// Edition is resolved from LURKER_EDITION the first time getEdition() runs and
-// then cached for the process. vitest runs each test file in its own process, so
-// setting it here before importing the router scopes it to this file and lets us
-// assert the endpoint reflects the hosted-node edition.
+// getEdition() caches LURKER_EDITION on first call, so it is set before the
+// router import. vitest runs each file in its own process, which scopes it here.
 process.env.LURKER_EDITION = 'node';
 
 import type { Express } from 'express';
@@ -32,8 +30,7 @@ describe('GET /api/config', () => {
     expect(res.body.edition).toBe('node');
   });
 
-  // #569: a native client reads these to check compatibility before opening the
-  // WebSocket, so they must be present and unauthenticated.
+  // A native client reads these before opening the WebSocket, hence unauthenticated (#569).
   it('advertises the protocol version and minimum supported version', async () => {
     const { PROTOCOL_VERSION, MIN_PROTOCOL_VERSION } = await import('../protocol.js');
     const res = await createAnonAgent(app).get('/api/config');
@@ -43,8 +40,8 @@ describe('GET /api/config', () => {
   });
 });
 
-// A client leaves `||spoiler||` for the server to hide only when it says it will
-// (#1610): a server before 2.9.0 ignores `markup` and would send it in the clear.
+// A client leaves `||spoiler||` for the server to hide only when this is set:
+// a server before 2.9.0 ignores `markup` and would send it in the clear (#1610).
 describe('the markup flag', () => {
   it('is on: this server reads markup on a send', async () => {
     const res = await createAnonAgent(app).get('/api/config');
@@ -53,7 +50,6 @@ describe('the markup flag', () => {
 });
 
 describe('the bouncer flag', () => {
-  // The pane is hidden without it; the port it would name stays behind auth.
   it('follows LURKER_BOUNCER_ENABLED, and is off in the hosted edition', async () => {
     process.env.LURKER_BOUNCER_ENABLED = 'true';
     try {
@@ -98,8 +94,7 @@ describe('feature flags', () => {
   };
 
   it('reports link previews off when no decoder is configured', async () => {
-    // Clients use this to HIDE the two settings rather than offer toggles with no server behind
-    // them — the routes aren't even mounted when the feature is off, and off IS "no decoder URL".
+    // Off means no decoder URL: the routes are not mounted, and clients hide the two settings.
     expect((await withDecoder(undefined)).features?.linkPreviews).toBe(false);
   });
 

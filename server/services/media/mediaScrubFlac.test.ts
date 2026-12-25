@@ -35,8 +35,6 @@ function block(type: number, body: Buffer, last = false): Buffer {
   return Buffer.concat([header, body]);
 }
 
-/** Read the metadata blocks back: [type, length] each, and where the audio starts.
- *  Throws if the chain does not end in a block flagged last. */
 function blocks(buf: Buffer, start = 0): { types: [number, number][]; audioAt: number } {
   expect(buf.toString('latin1', start, start + 4)).toBe('fLaC');
   const types: [number, number][] = [];
@@ -88,8 +86,7 @@ describe('scrubMediaFile — FLAC', () => {
     for (const s of SECRETS) expect(after.includes(Buffer.from(s))).toBe(false);
     expect(after.length).toBe(original.length);
 
-    // Same chain, same lengths — only the types of the metadata-bearing blocks
-    // changed, so the audio is exactly where the seek table says it is.
+    // Lengths unchanged, so the audio stays where the seek table points.
     const before = blocks(original);
     const now = blocks(after);
     expect(now.audioAt).toBe(before.audioAt);
@@ -108,9 +105,8 @@ describe('scrubMediaFile — FLAC', () => {
     expect(after.subarray(now.audioAt).equals(frames)).toBe(true);
   });
 
-  // The "last block" flag lives in the same byte as the type. Retyping the final
-  // block without carrying the flag over would make a decoder read the first audio
-  // frame as a metadata header.
+  // The last-block flag shares a byte with the type. Losing it makes a decoder
+  // read the first audio frame as a metadata header.
   it('keeps the last-block flag when the last block is the one it retypes', async () => {
     const original = flac(VORBIS_COMMENT);
     const p = write('last.flac', original);
@@ -122,9 +118,8 @@ describe('scrubMediaFile — FLAC', () => {
     expect(after.subarray(now.audioAt).equals(frames)).toBe(true);
   });
 
-  // Some taggers put an ID3v2 tag in front of the stream and an ID3v1 after it —
-  // neither belongs in a FLAC, both get written, and file-type looks straight past
-  // the first one to call the file audio/flac.
+  // Some taggers wrap a FLAC in ID3v2 and ID3v1 tags; file-type skips the leading
+  // one and still reports audio/flac.
   it('blanks an ID3 tag wrapped around the stream and still finds the blocks', async () => {
     const id3Body = Buffer.alloc(100);
     Buffer.from('TPE1 Secret Artist Name').copy(id3Body);
@@ -164,8 +159,8 @@ describe('scrubMediaFile — FLAC', () => {
     const p = write('not.flac', Buffer.from('nothing like a flac stream in here'));
     await expect(scrubMediaFile(p, 'audio/flac')).rejects.toBeInstanceOf(MediaScrubError);
   });
-  // PADDING is where a tagger that shrank a tag leaves the rest of it. The spec says
-  // the block is zeros; nothing enforces that.
+  // A tagger that shrinks a tag leaves the rest of it in PADDING. The spec says
+  // zeros; nothing enforces it.
   it('empties a padding block the file came with, and leaves it a padding block', async () => {
     const stale = 'ARTIST=Someone Identifiable, left behind';
     const original = Buffer.concat([
@@ -183,7 +178,7 @@ describe('scrubMediaFile — FLAC', () => {
 
     expect(after.includes(Buffer.from('Identifiable'))).toBe(false);
     expect(after.length).toBe(original.length);
-    expect(blocks(after)).toEqual(blocks(original)); // same types, lengths, last flag
+    expect(blocks(after)).toEqual(blocks(original));
     expect(after.includes(seekTable)).toBe(true);
     expect(after.subarray(blocks(after).audioAt).equals(frames)).toBe(true);
   });

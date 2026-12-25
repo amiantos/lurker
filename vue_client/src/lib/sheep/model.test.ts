@@ -15,7 +15,7 @@ import {
   type PetGraph,
 } from './model.js';
 
-/** mulberry32 — a deterministic stand-in for Math.random. */
+/** mulberry32: a deterministic stand-in for Math.random. */
 function seeded(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
@@ -86,9 +86,8 @@ describe('compileAnimation', () => {
     );
     const ctx = { ...emptyContext(), screenW: 1000, random: 50, scale: 2 };
     updateAnimationValues(a, ctx);
-    // Dynamic repeat uses the C# CalculateTotalSteps form: n + (n - repeatFrom) * rep.
+    // A dynamic repeat uses the C# CalculateTotalSteps form: n + (n - repeatFrom) * rep.
     expect(a.sequence.totalSteps).toBe(3 + (3 - 1) * 10);
-    // Screen-dependent x re-evaluated, then everything scaled.
     expect(a.start.x.value).toBe(100 * 2);
     expect(a.start.offsetY).toBe(4);
   });
@@ -190,7 +189,6 @@ describe('PetModel', () => {
     expect(m.name(m.animationFallSoft)).toBe('fall soft');
     expect(m.name(m.animationFallHard)).toBe('fall hard');
     expect(m.name(m.animationSync)).toBe('sync');
-    // Every edge points at an animation that exists, and every frame at a tile.
     const tiles = m.tilesX * m.tilesY;
     for (const a of Object.values(m.graph.animations)) {
       for (const n of [...a.next, ...(a.border ?? []), ...(a.gravity ?? [])]) {

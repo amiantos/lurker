@@ -1,10 +1,6 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The clamp matrix for effectiveRetentionLines: user setting × operator
-// ceiling, with 0 meaning "unlimited" at both layers, and the fail-open
-// handling of an unparseable ceiling (a typo must never mass-delete history).
-
 import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -76,8 +72,7 @@ describe('declaredRetentionCeilingLines', () => {
   });
 
   it('Number() coercions are NOT accepted — bare decimal integers only', () => {
-    // "1.9" → 1 or "1e5" → 100000 would enable pruning with a ceiling the
-    // operator never wrote; both must fail open instead.
+    // "1.9" → 1 or "1e5" → 100000 would prune to a ceiling the operator never wrote.
     process.env.LURKER_MAX_RETENTION_LINES = '1.9';
     expect(declaredRetentionCeilingLines()).toBeNull();
     process.env.LURKER_MAX_RETENTION_LINES = '1e5';
@@ -125,11 +120,8 @@ describe('effectiveRetentionLines', () => {
   });
 
   it('the 1000-line floor is write-time only — a stored value enforces as stored', () => {
-    // minNonzero lives in validate(), the sole surface a user can write
-    // through. The resolver deliberately does NOT re-floor: no legacy rows
-    // can predate the floor (it shipped with the feature), and keeping the
-    // resolver literal lets tests inject tiny caps instead of looping
-    // thousands of rows per case.
+    // minNonzero lives in validate(), the only user write path; the resolver
+    // does not re-floor, which lets tests inject tiny caps.
     setUserSetting(userId, 'data.retention.lines', 50);
     expect(effectiveRetentionLines(userId)).toBe(50);
   });
@@ -157,17 +149,16 @@ describe('effectiveEventRetentionHours', () => {
   });
 
   it('an absurdly large ceiling fails open instead of feeding date math', () => {
-    // 9999999999 hours survives the digits regex but would make
-    // new Date(now - hours*3600e3) throw RangeError in the sweeper — and the
-    // circuit breaker would then stop ALL retention, line cap included.
+    // 9999999999 passes the digits regex but makes new Date(now - hours*3600e3)
+    // throw RangeError in the sweeper; the circuit breaker would then stop all
+    // retention, line cap included.
     process.env.LURKER_MAX_EVENT_RETENTION_HOURS = '9999999999';
     expect(declaredEventRetentionCeilingHours()).toBeNull();
   });
 
   it('an oversized LINES ceiling clamps instead of vanishing', () => {
-    // Different consequence, different behavior: lines have no date math, and
-    // rejecting an oversized-but-working ceiling would silently UNBOUND an
-    // instance that upgraded — clamp to the rail and keep enforcing.
+    // Lines have no date math; rejecting an oversized ceiling would unbound
+    // the instance, so it clamps to the rail.
     process.env.LURKER_MAX_RETENTION_LINES = '2000000000';
     expect(declaredRetentionCeilingLines()).toBe(1_000_000_000);
   });
@@ -179,8 +170,7 @@ describe('effectiveClosedBufferDays', () => {
   });
 
   it('the operator ceiling carries the same 7-day floor as the user knob', () => {
-    // A 1-day ceiling would force-delete EVERY account's closed buffers after
-    // 24h — the one path that overrides everyone must not skip the footgun rail.
+    // A 1-day ceiling would force-delete every account's closed buffers after 24h.
     process.env.LURKER_MAX_CLOSED_BUFFER_DAYS = '1';
     expect(effectiveClosedBufferDays(userId)).toBe(0);
   });

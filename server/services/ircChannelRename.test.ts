@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// IRCv3 draft/channel-rename (#858), and the rule scopes that follow the
-// buffer (#719). The wire shapes are ergo 2.18's, probed live: RENAME carries
-// two parameters when no reason was given and three when one was.
+// IRCv3 draft/channel-rename (#858) and the rule scopes that follow the buffer
+// (#719). Wire shapes are ergo 2.18's: RENAME carries two parameters without a
+// reason, three with one.
 
-// MUST be first: see ircConnection.test.ts.
+// Must be the first import: see ircConnection.test.ts.
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, vi, beforeAll } from 'vitest';
 import { IrcConnection } from './irc/ircConnection.js';
@@ -50,7 +50,6 @@ function makeConn() {
   conn.publish = vi.fn<(event: unknown) => void>(record) as typeof conn.publish;
   conn.publishEphemeral = vi.fn<(event: unknown) => void>(record) as typeof conn.publishEphemeral;
   const read = (line: string) => conn.client.connection.addReadBuffer(line);
-  /** In `name`, with its buffer open, as a landed JOIN leaves things. */
   const joined = (name: string) => {
     const ch = conn.upsertChannel(name);
     ensureOpen(network.user_id, network.id, name, { kind: 'channel', autojoin: true });
@@ -71,10 +70,8 @@ describe('an inbound RENAME (#858)', () => {
 
     read(':op!u@h RENAME #old #new :tidy up');
 
-    // One buffer, the same one, under the new name.
     expect(row('#old')).toBeUndefined();
     expect(row('#new')).toMatchObject({ id, kind: 'channel', state: 'open', autojoin: true });
-    // Membership and everything riding in it.
     expect(conn.isChannelJoined('#old')).toBe(false);
     expect(conn.isChannelJoined('#new')).toBe(true);
     expect(conn.channelState('#new')).toMatchObject({ name: '#new', topic: 'the topic' });
@@ -82,14 +79,12 @@ describe('an inbound RENAME (#858)', () => {
     expect(of('buffer-renamed')).toEqual([
       expect.objectContaining({ from: '#old', to: '#new', bufferId: id, merged: false }),
     ]);
-    // Said in the channel, under its new name, after the announcement.
     expect(of('motd')).toEqual([
       expect.objectContaining({
         target: '#new',
         text: 'op renamed this channel from #old to #new (tidy up)',
       }),
     ]);
-    // We never left: nothing says parted, and nothing was sent.
     expect(of('channel-parted')).toEqual([]);
     expect(conn.client.raw).not.toHaveBeenCalled();
   });
@@ -165,10 +160,9 @@ describe('an inbound RENAME (#858)', () => {
   });
 
   it('a rename the engine replay got to first: the row with the history survives', () => {
-    // No app was attached when the channel was renamed. The engine's replay
-    // joins a fresh process to the NEW name (it followed the RENAME), and the
-    // RENAME itself comes after, in the backlog: the live map never held the
-    // old name, and the registry has it with all its history.
+    // Renamed while no app was attached: the engine's replay joins the new
+    // name, then the RENAME arrives in the backlog. The live map never held the
+    // old name; the registry holds it with all its history.
     const { conn, network, read, joined, row, of, published } = makeConn();
     ensureOpen(network.user_id, network.id, '#old', { kind: 'channel', autojoin: true });
     const id = row('#old')!.id;
@@ -183,11 +177,9 @@ describe('an inbound RENAME (#858)', () => {
     expect(of('buffer-renamed')).toEqual([
       expect.objectContaining({ bufferId: id, merged: true, mergedFromBufferId: minted }),
     ]);
-    // The entry the replay made is the live one, and stays.
     expect(conn.channelState('#new')!.topic).toBe('asked for after the replay');
-    // Clients held the absorbed row as the joined one and drop it with the
-    // merge; the row that is left is the one they were told we had parted.
-    // So they are told again where things stand, after the rename.
+    // Clients drop the absorbed row, the one they held as joined, and hold the
+    // surviving row as parted, so the join state is re-announced after the rename.
     const renamed = published.indexOf(of('buffer-renamed')[0]);
     const rejoined = published.findIndex((e) => e.type === 'channel-joined' && e.target === '#new');
     const names = published.findIndex((e) => e.type === 'names' && e.target === '#new');
@@ -288,10 +280,9 @@ describe('an inbound RENAME (#858)', () => {
   });
 
   it('finds the live channel by its name, not by the key it is stored under', () => {
-    // The map's keys are a plain lowercase of the joined name. With no
-    // CASEMAPPING declared the fold is the same thing, so this is the case a
-    // key lookup gets right too; what it pins is that the entry moves when
-    // the server spells the old name in another case.
+    // Map keys are a plain lowercase of the joined name, the same as the fold
+    // with no CASEMAPPING declared. Pins that the entry moves when the server
+    // spells the old name in another case.
     const { conn, read, joined } = makeConn();
     joined('#Ärger');
 
@@ -303,10 +294,9 @@ describe('an inbound RENAME (#858)', () => {
   });
 
   it('two renames in one backlog, the second onto the first one’s old name', () => {
-    // While no app was attached: #a became #b, then #c became #a. The replay
-    // joins us to what we are in now, #a and #b; the two RENAMEs follow in
-    // the order they happened. The live #a is the channel that used to be #c
-    // and must still be there at the end.
+    // While no app was attached, #a became #b, then #c became #a. The replay
+    // joins #a and #b, then the RENAMEs follow in order. The live #a is the
+    // former #c and must survive.
     const { conn, network, read, row } = makeConn();
     ensureOpen(network.user_id, network.id, '#a', { kind: 'channel', autojoin: true });
     ensureOpen(network.user_id, network.id, '#c', { kind: 'channel', autojoin: true });
@@ -321,7 +311,6 @@ describe('an inbound RENAME (#858)', () => {
     expect(conn.isChannelJoined('#a')).toBe(true);
     expect(conn.isChannelJoined('#b')).toBe(true);
     expect(conn.channelState('#a')!.topic).toBe('the channel that was #c');
-    // And each history under the name its channel has now.
     expect(row('#b')!.id).toBe(wasA);
     expect(row('#a')!.id).toBe(wasC);
   });
@@ -338,9 +327,9 @@ describe('an inbound RENAME (#858)', () => {
   });
 
   it('given again by the engine after its row was stored, does nothing', () => {
-    // The ack was lost and the line comes back in the next backlog. In
-    // between, the old name was taken again by a channel we then joined:
-    // acting twice would merge that channel into the renamed one for good.
+    // The ack was lost and the line returns in the next backlog. Meanwhile the
+    // old name was taken by another joined channel: acting twice would merge
+    // that channel into the renamed one for good.
     const { conn, read, joined, row, published } = makeConn();
     joined('#new');
     joined('#old');
@@ -366,8 +355,8 @@ describe('an inbound RENAME (#858)', () => {
   });
 
   it('a closed buffer renames without an announcement', () => {
-    // In the channel on the wire, its buffer closed here: nothing for a
-    // client to rekey, and a frame would put it back in every sidebar.
+    // Joined on the wire, buffer closed here: clients have nothing to rekey,
+    // and a frame would put it back in every sidebar.
     const { network, read, joined, row, of } = makeConn();
     joined('#old');
     closeBuffer(network.user_id, network.id, '#old');
@@ -469,8 +458,8 @@ describe('a refused rename', () => {
   });
 
   it('is said in the server buffer when it names a channel we are not in', () => {
-    // `/rename #other #taken` from anywhere. Only numerics print there on
-    // their own, so without this the command would seem to do nothing.
+    // `/rename #other #taken` from anywhere. Only numerics print in the server
+    // buffer unaided, so without this the command would seem to do nothing.
     const { network, read, joined, of } = makeConn();
     joined('#mine');
 
@@ -510,8 +499,7 @@ describe('asking for the cap', () => {
   });
 
   it('stops asking when the engine it would go through cannot follow a rename', () => {
-    // An engine replaced by an older one while this app stayed up: the cap
-    // was wanted through the old one, and the next socket must not ask.
+    // An engine replaced by an older one while the app stayed up.
     const { conn } = makeConn();
     const want = () =>
       (conn as unknown as { wantChannelRenameCap: () => boolean }).wantChannelRenameCap();

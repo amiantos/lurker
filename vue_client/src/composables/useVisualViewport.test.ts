@@ -5,16 +5,16 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
-// The document-scroll guard. happy-dom lays nothing out, so the layout
-// viewport's size and the document's scroll offset are stood in for here; the
-// module keeps one install per page, so each test loads it fresh.
+// happy-dom lays nothing out, so the layout viewport's size and the document's
+// scroll offset are stood in for here. The module keeps one install per page,
+// so each test loads it fresh.
 
 let size = { width: 382, height: 580 };
 let page = { scrollTop: 0 };
 let field: HTMLTextAreaElement;
 
-// Every listener an install adds, so afterEach can take them off again: a
-// guard left over from an earlier test would go on acting on this one's page.
+// Every listener an install adds, for afterEach to remove: a guard left over
+// from an earlier test would act on this one's page.
 type Listener = Parameters<EventTarget['addEventListener']>;
 const added: Array<[EventTarget, ...Listener]> = [];
 
@@ -36,7 +36,7 @@ async function install() {
   for (const spy of spies) spy.mockRestore();
 }
 
-// Any of the signals the module listens to; resize is the plainest.
+// Any signal the module listens to would do.
 function signal() {
   window.dispatchEvent(new Event('resize'));
 }
@@ -75,8 +75,8 @@ describe('document-scroll guard', () => {
   });
 
   it('snaps it home with the keyboard up, once the layout viewport has shrunk for it', async () => {
-    // #1592: iOS Safari in a tab. The shell already ends at the keyboard, and
-    // Safari scrolls the page up anyway.
+    // iOS Safari in a tab scrolls the page up although the shell already ends
+    // at the keyboard (#1592).
     await install();
     openKeyboard(272);
     page.scrollTop = 98;

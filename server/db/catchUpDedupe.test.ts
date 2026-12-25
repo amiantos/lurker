@@ -1,12 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The catch-up repeat probe for lines without a msgid (hasRecentMessageLike).
-// Unbounded, it read every row of the line's type in the buffer for each line
-// that wasn't a repeat; after 2.4.0's migration kept a large cell detached, the
-// backlog's thousands of lines froze the process for minutes. It now looks only
-// at rows stored before the catch-up began (`maxId`), and only at the newest of
-// those (`tailRows`).
+// The repeat probe for catch-up lines without a msgid. Unbounded, it read
+// every row of the line's type in the buffer per non-repeat line and froze the
+// process on a large backlog; `maxId` and `tailRows` bound it.
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'fs';
@@ -52,14 +49,12 @@ describe('hasRecentMessageLike (catch-up repeat probe)', () => {
     say('#tail', 'alice', 'hello', at(0));
     const maxId = m.maxMessageId();
     expect(probe('#tail', 'alice', 'hello', at(1000), { maxId })).toBe(true);
-    // A different line in the same window is not a repeat.
     expect(probe('#tail', 'alice', 'other', at(1000), { maxId })).toBe(false);
   });
 
   it("never treats the catch-up's own rows as an original", () => {
-    // Two identical lines in one backlog (a "lol", twice, within seconds) are
-    // two lines: the first is stored during the catch-up, above `maxId`, so the
-    // second is not mistaken for its re-delivery.
+    // Two identical lines in one backlog are two lines: the first is stored
+    // above `maxId`, so the second is not its re-delivery.
     say('#own', 'bob', 'warm-up', at(0));
     const maxId = m.maxMessageId();
     say('#own', 'bob', 'lol', at(10_000));
@@ -67,13 +62,11 @@ describe('hasRecentMessageLike (catch-up repeat probe)', () => {
   });
 
   it('only looks at the tail: an original buried under more rows than that is out of reach', () => {
-    // Pins the bound itself — the unbounded probe would find it, reading every
-    // row of the buffer to do so. A small tail keeps the test's cost fixed.
+    // An unbounded probe would find it. A small tail keeps the test's cost fixed.
     say('#deep', 'dave', 'buried', at(0));
     for (let i = 0; i < 5; i++) say('#deep', 'eve', `filler ${i}`, at(1));
     const maxId = m.maxMessageId();
     expect(probe('#deep', 'dave', 'buried', at(0), { maxId, tailRows: 5 })).toBe(false);
-    // ...while one inside the tail is still found.
     expect(probe('#deep', 'eve', 'filler 4', at(1), { maxId, tailRows: 5 })).toBe(true);
   });
 });

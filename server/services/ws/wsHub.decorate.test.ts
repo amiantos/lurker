@@ -1,15 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Characterization cover for decorateMessage's `notify` fold (#359 follow-up).
-//
-// `notify` is the single authoritative "alert the user" gate: the content-signal
-// union (matched/dm/notifyAlways) with the ignore/mute veto folded in, so every
-// live client (web toast, native buzz) and the push path can trust one flag
-// instead of re-deriving the verdict — which is how a per-channel mute leaked
-// back through to native clients that trusted `notify`. These lock in which
-// ignore levels clear it: a hide-level or NONOTIFY rule suppresses; a NOHIGHLIGHT
-// rule does NOT (it's display-only — the message stays visible and counted).
+// `notify` is the single alert gate: matched/dm/notifyAlways with the
+// ignore/mute veto folded in (#359). Hide-level and NONOTIFY rules clear it;
+// NOHIGHLIGHT is display-only and does not.
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { setupTestDb } from '../../test-utils/testApp.js';
@@ -39,8 +33,7 @@ beforeAll(async () => {
     tls: true,
     nick: 'decorateuser',
   })!.id;
-  // Notify flags are buffer_id-keyed (schema 18) — the flag only exists for a
-  // registered buffer.
+  // Notify flags are keyed by buffer_id, so the buffer must be registered.
   const { ensureExists } = await import('../../db/buffers.js');
   ensureExists(userId, networkId, '#lurker');
 });
@@ -59,9 +52,7 @@ beforeEach(() => {
   setChannelNotifyAlways(userId, networkId, '#lurker', false);
 });
 
-// A base inbound message event from bob. `id`/`time` don't affect the notify
-// decision; callers override target/type/matched/nick as needed. A bare target
-// (no '#') on a 'message' makes decorateMessage derive dm → notify.
+// A non-channel target on a 'message' makes decorateMessage derive dm, hence notify.
 function ev(overrides: Partial<MessageEvent> = {}): MessageEvent {
   return {
     id: 1,
@@ -83,7 +74,6 @@ function ev(overrides: Partial<MessageEvent> = {}): MessageEvent {
   };
 }
 
-// A sender-scoped rule on bob. `levels` is the only knob most tests touch.
 function addSenderRule(levels: string[]): void {
   ignoreRulesService.add(userId, networkId, {
     mask: 'bob!*@*',
@@ -96,8 +86,7 @@ function addSenderRule(levels: string[]): void {
   });
 }
 
-// A channel-scoped, null-mask mute — exactly what the notify ladder writes to
-// mute #lurker (mask null = anyone, scoped to the channel).
+// The null-mask, channel-scoped rule the notify ladder writes to mute #lurker.
 function addChannelMute(levels: string[]): void {
   ignoreRulesService.add(userId, networkId, {
     mask: null,
@@ -121,14 +110,13 @@ describe('decorateMessage notify fold', () => {
     addSenderRule(['NONOTIFY']);
     const d = decorateMessage(userId, ev());
     expect(d.notify).toBe(false);
-    // The content signal is untouched — clients still learn it was a DM.
     expect(d.dm).toBe(true);
   });
 
   it('a replayed line (a history backfill, #1283) is never a notification', () => {
     const d = decorateMessage(userId, ev({ replay: true }));
     expect(d.notify).toBe(false);
-    // Still a DM for everything else: unread, highlight styling, the badge.
+    // Still a DM for unread, highlight styling and the badge.
     expect(d.dm).toBe(true);
   });
 
@@ -138,17 +126,14 @@ describe('decorateMessage notify fold', () => {
   });
 
   it('a NOHIGHLIGHT rule does NOT clear notify (display-only, matches push)', () => {
-    // Deliberate (#359): NOHIGHLIGHT means "don't light it up", not "don't tell
-    // me". Only hide + NONOTIFY clear notify. If this flips, the levels have
-    // been conflated and a de-highlighted DM would stop notifying.
+    // NOHIGHLIGHT means "don't light it up", not "don't tell me" (#359).
+    // Catches the levels being conflated, which would silence a de-highlighted DM.
     addSenderRule(['NOHIGHLIGHT']);
     expect(decorateMessage(userId, ev()).notify).toBe(true);
   });
 
   it('a muted channel forces notify:false on a highlight while matched stays true', () => {
-    // The headline case: a muted-channel highlight must arrive as
-    // matched:true, notify:false — styled as a highlight in history, but no
-    // toast/buzz. matched is stamped at insert time and rides in on the event.
+    // matched is stamped at insert time and rides in on the event.
     addChannelMute(['NOUNREAD', 'NONOTIFY']);
     const d = decorateMessage(
       userId,
@@ -176,13 +161,9 @@ describe('decorateMessage notify fold', () => {
   });
 });
 
-// #965: the bell says "every message in this channel", not "every frame about
-// it". decorateMessage sees EVERY event a connection publishes — the nicklist
-// republish, the typing notice, the mode sync, ephemeral and persisted alike —
-// so without a type gate the notify-always flag turned channel bookkeeping into
-// notifications. The nick-less ones are how it surfaced: push composes them as
-// "someone in #channel" with an empty body, and the web client toasts on the
-// same flag.
+// decorateMessage sees every event a connection publishes (nicklist, typing,
+// mode sync), so notify-always needs a type gate. Push composes the nick-less
+// ones as "someone in #channel" with an empty body.
 describe('decorateMessage notify-always is conversation-only (#965)', () => {
   const chan = (overrides: Partial<MessageEvent> = {}) =>
     ev({ target: '#lurker', nick: 'carol', userhost: 'carol!c@h', ...overrides });
@@ -197,10 +178,8 @@ describe('decorateMessage notify-always is conversation-only (#965)', () => {
     expect(d.notify).toBe(true);
   });
 
-  // The nick-less control events. The gate is an allow-list, so a type added to
-  // ircConnection later is excluded automatically and nothing forces it into
-  // this list — these are named individually because each is a real publish site
-  // that reached push, not because the enumeration is load-bearing.
+  // Nick-less control events. The gate is an allow-list, so this list need not
+  // be exhaustive; each type here is a real publish site that reached push.
   it.each([
     'names',
     'member-update',
@@ -219,11 +198,8 @@ describe('decorateMessage notify-always is conversation-only (#965)', () => {
     expect(d.notify).toBe(false);
   });
 
-  // The other half, and the louder one: persisted lifecycle rows DO carry a
-  // nick, so under the old gate every person entering or leaving a belled
-  // channel fired a real notification ("bob in #lurker", empty body). A kick or
-  // a topic change goes quiet too — deliberate, and the reason the rule is
-  // "conversation" rather than "has a sender".
+  // Persisted lifecycle rows carry a nick, so the rule is "conversation", not
+  // "has a sender". A kick or a topic change is quiet too, deliberately.
   it.each(['join', 'part', 'quit', 'nick', 'mode', 'topic', 'kick', 'invite'])(
     'does not notify on a %s even though it has a sender',
     (type) => {
@@ -235,19 +211,17 @@ describe('decorateMessage notify-always is conversation-only (#965)', () => {
   );
 
   it('leaves a DM and a highlight alone', () => {
-    // Both paths are already type-limited upstream (DM_ELIGIBLE_TYPES,
-    // matchEvent's eligible types), so the gate must be a no-op for them.
-    // With the bell OFF, so the highlight is carrying the notify on its own.
+    // Both paths are type-limited upstream (DM_ELIGIBLE_TYPES, matchEvent's
+    // eligible types), so the gate must be a no-op for them. The bell is off,
+    // so the highlight carries the notify alone.
     setChannelNotifyAlways(userId, networkId, '#lurker', false);
     expect(decorateMessage(userId, ev()).notify).toBe(true);
     expect(decorateMessage(userId, chan({ matched: true, matchedRuleId: 3 })).notify).toBe(true);
   });
 });
 
-// #968. The one event ABOUT you that isn't conversation, so it rides beside the
-// COUNTABLE_TYPES gate rather than inside it. It is its own signal, not a
-// channel one: it fires with the bell off, because the thing people asked not to
-// happen is a channel vanishing from the sidebar with no word.
+// A kick of the user is not conversation, so it sits beside the
+// COUNTABLE_TYPES gate and fires with the bell off.
 describe('decorateMessage kick-of-us signal (#968)', () => {
   const kick = (overrides: Partial<MessageEvent> = {}) =>
     ev({
@@ -262,7 +236,6 @@ describe('decorateMessage kick-of-us signal (#968)', () => {
     });
 
   it('notifies with the bell OFF', () => {
-    // The whole point: no notify-always flag is set on #lurker here.
     const d = decorateMessage(userId, kick());
     expect(d.notifyAlways).toBe(false);
     expect(d.selfKicked).toBe(true);
@@ -276,27 +249,22 @@ describe('decorateMessage kick-of-us signal (#968)', () => {
   });
 
   it('overwrites a stray flag on a non-kick rather than passing it through', () => {
-    // The gate reads the type too, so a flag that arrived on another row can't
-    // smuggle a notification past the conversation rule — and the decorated
-    // row must not go on carrying it, since maybePush reads the decorate's
-    // answer, not the raw event's.
+    // maybePush reads the decorated row, not the raw event, so the decorated
+    // row must drop the flag.
     const d = decorateMessage(userId, kick({ type: 'part' }));
     expect(d.selfKicked).toBeUndefined();
     expect(d.notify).toBe(false);
   });
 
   it('costs nothing on the wire for the rows it does not apply to', () => {
-    // A snapshot ships ~200 rows per buffer across every buffer, so the flag
-    // must serialize away on the ordinary ones — `undefined` drops out of
-    // JSON.stringify where a `false` would not. This is the assertion that
-    // actually pins the claim; an in-process key set to undefined is fine.
+    // Asserted on the serialized form: `undefined` drops out of JSON.stringify
+    // where `false` would not, and a snapshot ships ~200 rows per buffer.
     const line = JSON.parse(JSON.stringify(decorateMessage(userId, ev())));
     expect(line).not.toHaveProperty('selfKicked');
     const stray = JSON.parse(
       JSON.stringify(decorateMessage(userId, kick({ type: 'message', selfKicked: true }))),
     );
     expect(stray).not.toHaveProperty('selfKicked');
-    // ...and rides the one row that means it.
     expect(JSON.parse(JSON.stringify(decorateMessage(userId, kick())))).toHaveProperty(
       'selfKicked',
       true,
@@ -304,10 +272,8 @@ describe('decorateMessage kick-of-us signal (#968)', () => {
   });
 
   it('a NONOTIFY mute on the channel still wins', () => {
-    // Asked and decided, not defaulted into: the mute is the user's own
-    // standing instruction about this channel, and `notify` stays the one
-    // authoritative gate rather than growing a per-signal exception. The
-    // settings copy says so out loud, so the two move together.
+    // Deliberate: `notify` stays the one gate with no per-signal exception,
+    // and the settings copy says the same.
     addChannelMute(['NONOTIFY']);
     const d = decorateMessage(userId, kick());
     expect(d.selfKicked).toBe(true);

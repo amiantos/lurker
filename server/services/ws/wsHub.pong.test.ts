@@ -1,17 +1,10 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// A heartbeat pong keeps `users.last_seen_at` current — and only the pong that
-// answers our ping does.
-//
-// The column is what the hosted control plane reads to judge a tenant idle
-// (routes/node.ts, GET /api/node/users/activity). Every authenticated request
-// and every upgrade touch it, but a client that only listens makes neither for
-// as long as its socket stays up — the pong it answers every heartbeat with is
-// its one sign of life, so that pong has to count. A pong nobody asked for must
-// NOT: any client can send them at will, outside the inbound rate limit, and a
-// touch is a synchronous statement on the shared connection even when the SQL
-// throttle changes nothing.
+// The hosted control plane reads `users.last_seen_at` to judge a tenant idle. A listen-only
+// client's heartbeat pong is its one sign of life, so it counts. An unsolicited pong does not:
+// clients can send them at will, outside the inbound rate limit, and each touch is a
+// synchronous statement on the shared connection even when the SQL throttle changes nothing.
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import http from 'http';
@@ -80,8 +73,7 @@ async function connect(): Promise<WebSocket> {
 
 describe('a heartbeat pong', () => {
   it('that answers our ping refreshes last_seen_at for a client that only listens', () => {
-    // The sweep marks a socket isAlive=false as it pings it; the pong that
-    // comes back finds it so.
+    // The sweep sets isAlive=false as it pings; the answering pong finds it so.
     makeStale();
     const ws = { isAlive: false } as Socket;
     noteHeartbeatPong(ws, userId);
@@ -99,12 +91,11 @@ describe('a heartbeat pong', () => {
 
   it('through a real socket: unsolicited pongs leave the row alone', async () => {
     const ws = await connect();
-    // The upgrade touched the row and left the socket alive; nothing has pinged
-    // it since, so these answer no ping of ours.
+    // The upgrade touched the row and left the socket alive; nothing has pinged it since, so
+    // these answer no ping.
     makeStale();
     for (let i = 0; i < 200; i += 1) ws.pong();
-    // Let the frames land before looking: the server reads them in order, so a
-    // round trip on the same socket bounds when the last one was handled.
+    // The server reads frames in order, so a ping round trip bounds when the last pong landed.
     await new Promise<void>((resolve) => {
       ws.once('pong', () => resolve());
       ws.ping();

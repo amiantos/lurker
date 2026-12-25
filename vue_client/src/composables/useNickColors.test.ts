@@ -39,11 +39,10 @@ describe('nick colours with metadata', () => {
     expect(shown).toMatch(/^#[0-9a-f]{6}$/);
     expect(shown).not.toBe('#3b5940');
     expect(shown).toBe(nicks.adapted('#3b5940'));
-    // Still green: more green than red or blue.
+    // The hue is kept.
     const [r, g, b] = [1, 3, 5].map((i) => parseInt(shown!.slice(i, i + 2), 16));
     expect(g).toBeGreaterThan(r);
     expect(g).toBeGreaterThan(b);
-    // A colour of the palette is itself.
     expect(nicks.adapted(palette[4])).toBe(palette[4]);
     // Only on the network it was published on.
     expect(nicks.color('bob', 2)).toBe(nicks.color('bob'));

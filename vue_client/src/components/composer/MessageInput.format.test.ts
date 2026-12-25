@@ -3,9 +3,7 @@
 
 // @vitest-environment happy-dom
 
-// The composer's formatting codes (#1609): the six toggle styles, from the
-// shortcuts and from the picker's style row. What lands in the textarea is the
-// byte that goes on the wire, so the tests read the value.
+// Composer formatting codes (#1609). The textarea value is the bytes that go on the wire.
 
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
@@ -60,7 +58,6 @@ async function mountComposer() {
   return wrapper.find('textarea').element as HTMLTextAreaElement;
 }
 
-// Type `value` and select [start, end) of it.
 async function typeAndSelect(el: HTMLTextAreaElement, value: string, start: number, end: number) {
   el.value = value;
   el.dispatchEvent(new Event('input', { bubbles: true }));
@@ -114,7 +111,7 @@ describe('composer formatting — shortcuts', () => {
   it('leaves the shifted and unshifted neighbours alone', async () => {
     const el = await mountComposer();
     await typeAndSelect(el, 'one', 0, 3);
-    // Cmd+X is cut, Cmd+Shift+E and Cmd+Shift+B are nothing of ours.
+    // Cmd+X is cut; Cmd+Shift+E and Cmd+Shift+B are unbound.
     for (const init of [
       { key: 'x', metaKey: true },
       { key: 'E', metaKey: true, shiftKey: true },
@@ -150,9 +147,8 @@ describe('composer formatting — the picker row', () => {
     expect(el.value).toBe('\x02\x16one\x16\x02');
   });
 
-  // The row stays open, so a keyboard user pressing Enter on one style and
-  // then the next must still be in the picker: back in the textarea, the
-  // second Enter would send the message.
+  // The style row stays open: with focus back in the textarea, Enter on the
+  // next style would send the message.
   it('keeps the focus on a style button worked from the keyboard', async () => {
     const el = await mountComposer();
     await typeAndSelect(el, 'one', 0, 3);
@@ -164,7 +160,6 @@ describe('composer formatting — the picker row', () => {
     await flush();
     expect(el.value).toBe('\x16one\x16');
     expect(document.activeElement).toBe(reverse);
-    // The wrapped word is still the selection for the next style.
     expect([el.selectionStart, el.selectionEnd]).toEqual([1, 4]);
   });
 

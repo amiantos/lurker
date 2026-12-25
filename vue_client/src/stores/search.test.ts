@@ -1,11 +1,6 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The search store over GET /api/search (#676): the dedupe that keeps no-op
-// input changes (trailing space, half-typed filter token) from blanking and
-// refetching, plus the token/abort machinery that keeps slow responses from
-// clobbering a newer query's results.
-
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { setActivePinia, createPinia } from 'pinia';
 
@@ -44,7 +39,7 @@ describe('runSearch over REST', () => {
     await store.runSearch();
     expect(api).toHaveBeenCalledTimes(1);
 
-    // Trailing space parses to the same URL — keep the results, no request.
+    // A trailing space parses to the same URL.
     store.setQuery('from:amiantos fart ');
     await store.runSearch();
     expect(api).toHaveBeenCalledTimes(1);
@@ -79,7 +74,6 @@ describe('runSearch over REST', () => {
     expect(store.results).toEqual([{ id: 3 }]);
     expect(firstSignal.signal?.aborted).toBe(true);
 
-    // The slow reply resolves late — it must not clobber the newer results.
     resolveFirst({ items: [{ id: 999 }], nextBefore: null });
     await first;
     expect(store.results).toEqual([{ id: 3 }]);
@@ -103,7 +97,7 @@ describe('runSearch over REST', () => {
     await store.runSearch();
 
     store.setQuery('');
-    await store.runSearch(); // nothing to search — clears the session
+    await store.runSearch();
     expect(store.searched).toBe(false);
     expect(store.results).toEqual([]);
 
@@ -135,7 +129,7 @@ describe('runSearch over REST', () => {
     api.mockRejectedValueOnce(new Error('offline'));
     await store.loadMore();
     expect(store.error).toBe('offline');
-    expect(store.hasMore).toBe(true); // cursor survives the failure — retry is possible
+    expect(store.hasMore).toBe(true); // the cursor survives the failure
 
     api.mockResolvedValueOnce({ items: [{ id: 8 }], nextBefore: null });
     await store.loadMore();

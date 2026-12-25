@@ -5,7 +5,6 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { setActivePinia, createPinia } from 'pinia';
 import { useDccStore, percentReceived, type DccTransfer, type DccState } from './dcc.js';
 
-// Minimal row factory — only the fields the store logic reads.
 function row(id: number, state: DccState, over: Partial<DccTransfer> = {}): DccTransfer {
   return {
     id,
@@ -47,7 +46,7 @@ describe('dcc store applyTransfer', () => {
   it('does not let a terminal row regress to an active state (stale snapshot)', () => {
     const dcc = useDccStore();
     dcc.applyTransfer(row(1, 'completed', { received_bytes: 1000 }));
-    // A late POST-response snapshot carrying the pre-completion 'receiving' state.
+    // A late POST response carrying the pre-completion state.
     dcc.applyTransfer(row(1, 'receiving', { received_bytes: 300 }));
     expect(dcc.transfers[0].state).toBe('completed');
     expect(dcc.transfers[0].received_bytes).toBe(1000);
@@ -93,11 +92,11 @@ describe('percentReceived', () => {
     expect(
       percentReceived(row(1, 'completed', { received_bytes: 1000, advertised_size: 1000 })),
     ).toBe(100);
-    // A bot that over-sends can't push the bar past 100%.
+    // A bot can send more than it advertised.
     expect(
       percentReceived(row(1, 'receiving', { received_bytes: 1500, advertised_size: 1000 })),
     ).toBe(100);
-    // No advertised size → 0 (avoid divide-by-zero).
+    // No advertised size: no divide-by-zero.
     expect(percentReceived(row(1, 'receiving', { received_bytes: 500, advertised_size: 0 }))).toBe(
       0,
     );

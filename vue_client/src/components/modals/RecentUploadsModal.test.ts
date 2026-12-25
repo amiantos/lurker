@@ -3,11 +3,8 @@
 
 // @vitest-environment happy-dom
 
-// The two ways a row leaves the uploads browser (#1289). A tile offers ONE of
-// them: the trash where deleting destroys the stored bytes (can_delete), and
-// "remove from list" everywhere else — no delete handle, a destination the
-// user removed, a moderation tombstone. The second also appears beside a failed
-// delete's reason, so a row that only LOOKS deletable is never stuck.
+// A tile offers the trash where deleting destroys the stored bytes (can_delete),
+// "remove from list" everywhere else (#1289).
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
@@ -34,8 +31,6 @@ function row(id: number, over: Partial<UploadItem> = {}): UploadItem {
   };
 }
 
-// The list request answers with `rows`; every write (DELETE, PUT) succeeds unless
-// a test queues a rejection ahead of it.
 async function open(rows: UploadItem[]) {
   api.mockImplementation(async (_url, opts) => (opts?.method ? { ok: true } : { items: rows }));
   const wrapper = mount(RecentUploadsModal, {
@@ -83,7 +78,6 @@ describe('RecentUploadsModal — taking a row off the list', () => {
     expect(orphan.find('.act.delete').exists()).toBe(false);
     expect(orphan.find('.act.forget').exists()).toBe(true);
 
-    // A tombstone keeps nothing the trash could destroy, so it gets the same exit.
     const tombstone = tile(wrapper, 3);
     expect(tombstone.find('.act.delete').exists()).toBe(false);
     expect(tombstone.find('.act.forget').exists()).toBe(true);
@@ -100,7 +94,6 @@ describe('RecentUploadsModal — taking a row off the list', () => {
     const message = confirm.mock.calls[0][0]!;
     expect(message).toContain('Remove "2.webp" from your uploads?');
     expect(message).toContain('The file stays where it is');
-    // The record route, never the delete.
     expect(writes()).toEqual(['DELETE /api/uploads/2/record']);
     expect(wrapper.findAll('.tile')).toHaveLength(0);
     expect(useUploadsStore().recent).toEqual([]);
@@ -136,7 +129,7 @@ describe('RecentUploadsModal — taking a row off the list', () => {
 
     expect(wrapper.find('p.error').text()).toContain('still being recorded');
     expect(wrapper.findAll('.tile')).toHaveLength(1);
-    // The spinner is released: the tile can be tried again.
+    // The spinner is released.
     expect(tile(wrapper, 2).find('.act.forget').attributes('disabled')).toBeUndefined();
   });
 
@@ -144,7 +137,6 @@ describe('RecentUploadsModal — taking a row off the list', () => {
     wrapper = await open([row(1)]);
     api.mockRejectedValueOnce(new Error('catbox delete failed: file doesn’t exist?'));
 
-    // The tile itself only has the trash; the delete fails and the row stays.
     await tile(wrapper, 1).find('.act.delete').trigger('click');
     await flushPromises();
     expect(writes()).toEqual(['DELETE /api/uploads/1']);
@@ -184,8 +176,8 @@ describe('RecentUploadsModal — taking a row off the list', () => {
     await flushPromises();
     expect(wrapper.find('p.error button.link').exists()).toBe(true);
 
-    // A star on ANOTHER row fails. The error line now explains that failure, so
-    // the "remove it" button must not sit beside it pointing at row 1.
+    // The error line explains the star failure on row 2, so the fallback
+    // pointing at row 1 must not sit beside it.
     api.mockRejectedValueOnce(new Error('could not star'));
     await tile(wrapper, 2).find('.act.star').trigger('click');
     await flushPromises();
@@ -196,8 +188,7 @@ describe('RecentUploadsModal — taking a row off the list', () => {
   });
 });
 
-// Several at once (#1599): Select turns the tiles into ticks, and one Delete
-// does to each what its own tile button would.
+// One Delete does to each ticked tile what its own button would (#1599).
 describe('RecentUploadsModal — selecting several', () => {
   let wrapper: Wrapper | null = null;
 
@@ -225,7 +216,6 @@ describe('RecentUploadsModal — selecting several', () => {
     expect(wrapper.find('.selection').exists()).toBe(false);
 
     await selectMode(wrapper).trigger('click');
-    // The tile's own controls step aside for the tick.
     expect(tile(wrapper, 1).find('.actions').exists()).toBe(false);
     expect(tile(wrapper, 1).find('.star-slot').exists()).toBe(false);
 
@@ -384,7 +374,7 @@ describe('RecentUploadsModal — selecting several', () => {
     await flushPromises();
     expect(count(wrapper)).toBe('2 selected');
 
-    // Keep 3 after all.
+    // Unticks 3.
     await pick(wrapper, 3);
     await wrapper.find('.error .link').trigger('click');
     await flushPromises();

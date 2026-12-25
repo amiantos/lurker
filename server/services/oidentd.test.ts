@@ -27,7 +27,6 @@ const entry = (over: Partial<IdentEntry> = {}): IdentEntry => ({
   ...over,
 });
 
-// Let the coalesced writer flush AND its async write settle.
 const flush = (): Promise<void> => whenOidentdSettled();
 
 describe('formatOidentdConfig', () => {
@@ -95,8 +94,7 @@ describe('oidentd file writer', () => {
   const registered: number[] = [];
 
   beforeEach(() => {
-    // Clear the writer's stopped/dirty/in-flight state so a prior case (e.g. the
-    // shutdown test, which latches oidentdStopped) can't disable this one.
+    // The shutdown tests latch oidentdStopped, which would disable later cases.
     resetOidentdStateForTest();
     vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -106,7 +104,7 @@ describe('oidentd file writer', () => {
   });
 
   afterEach(async () => {
-    // Drain the map so leftover entries can't bleed into the next test's file.
+    // Leftover map entries would bleed into the next test's file.
     for (const id of registered.splice(0)) unregisterIdent(id);
     await flush();
     delete process.env.LURKER_OIDENTD_FILE;
@@ -140,7 +138,6 @@ describe('oidentd file writer', () => {
     for (let i = 0; i < 5; i++) registered.push(registerIdent(entry({ localPort: 40000 + i })));
     await flush();
     expect(writeSpy).toHaveBeenCalledTimes(1);
-    // All five still made it into that one write.
     expect(fs.readFileSync(file, 'utf8').match(/reply/g)).toHaveLength(5);
   });
 
@@ -153,10 +150,8 @@ describe('oidentd file writer', () => {
   });
 
   it('serializes writes — never two in flight at once, even across ticks', async () => {
-    // The bug this guards: writes triggered while a prior writeFile+rename is
-    // still in flight must NOT overlap on the shared `${file}.tmp` path. Make
-    // each write slow and register across separate ticks so a naive per-event
-    // writer would run two concurrently.
+    // Overlapping writes would collide on the shared `${file}.tmp` path. Slow
+    // writes registered across separate ticks make a per-event writer overlap.
     let active = 0;
     let maxActive = 0;
     vi.spyOn(fs.promises, 'writeFile').mockImplementation(async () => {
@@ -221,8 +216,7 @@ describe('oidentd file writer', () => {
     registered.push(registerIdent(entry({ ident: 'frank' })));
     await flush();
     stopOidentdFile();
-    // Mirrors shutdown: ircManager.shutdown() runs AFTER stopOidentdFile and
-    // churns the ident map; none of that may rewrite the truncated file.
+    // ircManager.shutdown() runs after stopOidentdFile and churns the ident map.
     registered.push(registerIdent(entry({ ident: 'grace' })));
     await flush();
     const contents = fs.readFileSync(file, 'utf8');

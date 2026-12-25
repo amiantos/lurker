@@ -3,8 +3,8 @@
 
 // @vitest-environment happy-dom
 
-// What the form sends on save. An edit is merged into the stored config
-// (updateUploaderConfig), so a field the payload leaves out keeps its old value.
+// An edit is merged into the stored config (updateUploaderConfig), so a field
+// the payload leaves out keeps its old value.
 
 import { describe, it, expect } from 'vitest';
 import { mount } from '@vue/test-utils';

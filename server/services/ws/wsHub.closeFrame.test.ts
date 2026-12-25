@@ -1,18 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The `close-buffer` frame, through a real socket.
-//
-// Closing is more than flipping a flag: the row closes, a pin and a favorite on
-// it come off (the client renders those sections as pins ∩ open buffers, so one
-// left behind is an invisible orphan — #112, #405), a DM's peer stops being
-// tracked, the draft goes, and every one of the user's devices hears about it.
-// All of that moved into wsHub.closeBuffer when the bouncer needed the whole of
-// a close, and a refactor is only as good as what proves it preserved behaviour
-// — this frame had no test of its own, so nothing did.
-//
-// Two real sockets for one user, because half the claims here are about what
-// the OTHER device was told, which a mock socket can't see.
+// Two real sockets for one user: half the assertions are about what the other
+// device was told, which a mock socket cannot see.
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import http from 'http';
@@ -149,9 +139,8 @@ describe('the close-buffer frame', () => {
   });
 
   it('takes the pin and the favorite off with it', async () => {
-    // Both sections render as (pins | favorites) ∩ open buffers, so one left on
-    // a closed row is invisible here and still there in our copy — the two
-    // diverge, and the orphan outlives whatever put it there.
+    // The client renders only pins and favorites that are open buffers, so one
+    // left on a closed row is an invisible orphan (#112, #405).
     buffers.ensureOpen(userId, networkId, '#decorated', { kind: 'channel' });
     pinBuffer(userId, networkId, '#decorated');
     favoriteBuffer(userId, networkId, '#decorated');
@@ -170,8 +159,6 @@ describe('the close-buffer frame', () => {
   });
 
   it('closes a DM without looking for a channel to part', async () => {
-    // The other half of the branch: a DM close untracks the peer instead, and
-    // must not go looking for membership of something that was never a channel.
     buffers.ensureOpen(userId, networkId, 'bob', { kind: 'dm' });
     const a = await connect();
 
@@ -183,14 +170,12 @@ describe('the close-buffer frame', () => {
   });
 
   it('refuses to close a server pseudo-buffer', async () => {
-    // It's the per-network log, not a conversation. Guarded before the close,
-    // so nothing is fanned out either.
+    // Guarded before the close, so nothing is fanned out either.
     const serverTarget = `:server:${networkId}`;
     const a = await connect();
 
     a.send({ type: 'close-buffer', networkId, target: serverTarget });
-    // Something that DOES answer, to prove the close was ignored rather than
-    // merely slower than this assertion.
+    // A close that does answer proves the first was ignored, not just slow.
     buffers.ensureOpen(userId, networkId, '#after', { kind: 'channel' });
     a.send({ type: 'close-buffer', networkId, target: '#after' });
     await a.waitFor(closedFor('#after'), 'the close that should work');

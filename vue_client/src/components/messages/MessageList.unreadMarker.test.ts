@@ -2,11 +2,6 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The unread marker and its "Jump to unread" button across a visit (#1697):
-// the button stays until the marker has been seen, and looking away from the
-// client takes nothing off the screen. Only a line that lands while nobody is
-// here moves the marker, and only then is the button offered again.
-
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { mount, type VueWrapper } from '@vue/test-utils';
@@ -36,7 +31,7 @@ vi.mock('../../composables/useSocket.js', () => ({
 
 type Observed = (entries: Array<Partial<IntersectionObserverEntry>>) => void;
 let observed: Observed | null = null;
-// Where the marker is, as the list would measure it. The scroller is 0–500.
+// The marker's top as the list measures it. The scroller spans 0–500.
 let dividerTop = 0;
 let wrapper: VueWrapper | null = null;
 
@@ -88,7 +83,7 @@ async function settle(w: VueWrapper) {
   await w.vm.$nextTick();
 }
 
-// Leave the client, or come back to it, as useChatBootstrap wires it.
+// Mirrors the useChatBootstrap wiring.
 async function attend(attended: boolean, w: VueWrapper) {
   attention.attended = attended;
   const buffers = useBuffersStore();
@@ -143,10 +138,8 @@ describe('MessageList — the unread marker across a visit (#1697)', () => {
     report();
     const { unreadAnchor } = useScrollState();
     expect(unreadAnchor.value).toBe('up');
-    // It used to retire five seconds in.
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(unreadAnchor.value).toBe('up');
-    // Scrolled to: seen, and gone for the visit.
     dividerTop = 200;
     report();
     expect(unreadAnchor.value).toBeNull();
@@ -164,7 +157,7 @@ describe('MessageList — the unread marker across a visit (#1697)', () => {
     const before = marker(w).element.nextElementSibling?.getAttribute('data-msg-id');
 
     await attend(false, w);
-    // The store's boundary is the read pointer now; the list holds the old one.
+    // The store's boundary moves to the read pointer; the list holds the old one.
     expect(b.dividerAfterId).toBe(40);
     expect(marker(w).exists()).toBe(true);
     await attend(true, w);
@@ -178,7 +171,6 @@ describe('MessageList — the unread marker across a visit (#1697)', () => {
     await settle(w);
     report();
     const { unreadAnchor } = useScrollState();
-    // Seen, then read past: it is off the top.
     dividerTop = -400;
     report();
     expect(unreadAnchor.value).toBeNull();
@@ -204,7 +196,7 @@ describe('MessageList — the unread marker across a visit (#1697)', () => {
     // The held one is retired: it does not come back if line 41 goes.
     expect(b.dividerHeldId).toBeNull();
 
-    // Back, with the new marker below the view: nobody has seen this one.
+    // The new marker is below the view, unseen.
     dividerTop = 900;
     await attend(true, w);
     expect(unreadAnchor.value).toBe('down');
@@ -231,7 +223,6 @@ describe('MessageList — the unread marker across a visit (#1697)', () => {
     const { unreadAnchor } = useScrollState();
     await attend(false, w);
     await attend(true, w);
-    // The catch-up, appended with someone here.
     b.messages = [...b.messages, line(41), line(42)] as never;
     dividerTop = 900;
     await settle(w);
@@ -244,7 +235,7 @@ describe('MessageList — the unread marker across a visit (#1697)', () => {
     const { b, w } = open();
     b.hasMoreOlder = true;
     b.oldestId = 1;
-    b.dividerAfterId = 0.5; // older than every row held
+    b.dividerAfterId = 0.5;
     await settle(w);
     report();
     const { unreadAnchor } = useScrollState();

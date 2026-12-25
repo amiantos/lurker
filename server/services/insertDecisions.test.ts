@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Integration: the insert-time stamp decision (decideStamp) drives the real
-// from_ignored / matched_rule_id columns, and the count queries honor them.
+// decideStamp against the real from_ignored / matched_rule_id columns and the
+// count queries that read them.
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'fs';
@@ -147,8 +147,7 @@ describe('JOINS hide — non-countable events are not server-stamped', () => {
     expect(addRule('joiner', ['JOINS']).ok).toBe(true);
     const before = countNewer(net!.id, '#nh', 0);
     const decided = stamp({ type: 'join', nick: 'joiner', target: '#nh', text: '' });
-    // Joins aren't a COUNTABLE_TYPE, so decideStamp skips ignore evaluation
-    // entirely — the row stays from_ignored=0 and the client filters it live.
+    // Joins are not a COUNTABLE_TYPE, so decideStamp skips ignore evaluation.
     expect(decided.fromIgnored).toBe(false);
     insert('#nh', decided, { type: 'join', nick: 'joiner', text: '' });
     expect(countNewer(net!.id, '#nh', 0)).toBe(before);

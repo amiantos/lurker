@@ -1,9 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// tools/engine-closure.mjs decides, for the release workflow, whether the
-// engine changed. Run through its real CLI, the way docker-publish.yml calls
-// it: against this repo, and against small fixture repos for the edges.
+// Runs tools/engine-closure.mjs through its CLI, the way docker-publish.yml calls it.
 
 import { describe, it, expect, afterEach } from 'vitest';
 import { spawnSync } from 'node:child_process';
@@ -28,7 +26,6 @@ afterEach(() => {
   for (const dir of fixtures.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-/** A throwaway repo root holding `files`, for `--root`. */
 function fixture(files: Record<string, string>) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-closure-'));
   fixtures.push(dir);
@@ -39,7 +36,6 @@ function fixture(files: Record<string, string>) {
   return dir;
 }
 
-/** An installed CommonJS package at `dir` (e.g. `node_modules/a`). */
 function pkg(dir: string, src: string): Record<string, string> {
   const name = dir.slice(dir.lastIndexOf('node_modules/') + 'node_modules/'.length);
   return {
@@ -66,12 +62,12 @@ describe('engine-closure against this repo', () => {
         'server/engine/server.ts',
         'server/engine/upstream.ts',
         'server/services/identd.ts',
-        // Reached through upstream.ts and server.ts; not on the old list.
+        // Reached only transitively, through upstream.ts and server.ts.
         'server/utils/proxyDial.ts',
         'shared/proxy.ts',
         'server/utils/clientCert.ts',
         'shared/clientCertPem.ts',
-        // Whatever the engine reads at runtime rather than imports.
+        // Read at runtime rather than imported.
         'server/engine',
         'Dockerfile',
         'tsconfig*.json',

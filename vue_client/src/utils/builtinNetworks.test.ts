@@ -27,8 +27,6 @@ function net(overrides: Partial<NetworkPreset> = {}): NetworkPreset {
 
 describe('suggestedChannels', () => {
   it('offers nothing for a network we know no channel for', () => {
-    // The honest answer, and the common one. Callers turn an empty list into a
-    // placeholder — never into a channel we one-click-join a new user into.
     expect(suggestedChannels(net())).toStrictEqual([]);
   });
 
@@ -41,8 +39,8 @@ describe('suggestedChannels', () => {
   });
 
   it('leads with #lurker when a network has both', () => {
-    // A new user is better served by the room where they can get help with the
-    // client than by the network's general chat.
+    // The client's help room serves a new user better than the network's
+    // general chat.
     expect(suggestedChannels(net({ tags: [LURKER_TAG], defaultChannel: '#libera' }))).toStrictEqual(
       [LURKER_CHANNEL, '#libera'],
     );
@@ -53,9 +51,8 @@ describe('suggestedChannels', () => {
     expect(suggestedChannels(both)).toStrictEqual([LURKER_CHANNEL]);
   });
 
-  // An admin-defined instance preset (#298) is the admin's call, full stop. We
-  // don't append #lurker to it: they run the place, and a corporate instance
-  // doesn't want its new hires auto-joined into a public support channel.
+  // Admin-defined instance preset (#298): a corporate instance doesn't want new
+  // hires auto-joined into a public support channel.
   it('takes an instance preset’s channels verbatim, without adding #lurker', () => {
     const preset = net({
       isInstance: true,
@@ -93,13 +90,10 @@ describe('builtinNetworks order', () => {
 });
 
 describe('builtinNetworks data', () => {
-  // These land a brand-new user in a channel on their first ever session, so a
-  // malformed one is a first-impression bug. Cheap to assert, so assert it.
   it('every defaultChannel is a well-formed channel name', () => {
     const withChannel = builtinNetworks.filter((n) => n.defaultChannel !== undefined);
     expect(withChannel.length).toBeGreaterThan(0);
-    // Collected rather than asserted per-item so a failure reports *which*
-    // networks are malformed, not just the first one.
+    // Collected so a failure names every malformed network, not only the first.
     const malformed = withChannel
       .filter((n) => !/^#{1,2}[^\s,]+$/.test(n.defaultChannel!))
       .map((n) => `${n.name}: ${n.defaultChannel}`);

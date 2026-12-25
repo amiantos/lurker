@@ -1,11 +1,6 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Who each reply is for (replyRouter.ts): every line of a reply to whoever
-// asked, a turn for the queries whose replies name nothing to match by, and an
-// end for a client whose query can't finish. The ircd behaviour these lines copy
-// is in the plan's "Reply routing" section: solanum, InspIRCd, UnrealIRCd, Ergo.
-
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { ircLineParser } from 'irc-framework';
 import { ReplyRouter } from './replyRouter.js';
@@ -109,7 +104,6 @@ describe('CHATHISTORY (the history gap-fill, #1283)', () => {
     expect(hear(':srv BATCH +r chathistory #a')).toBe('lurker');
     vi.advanceTimersByTime(1500);
     vi.runOnlyPendingTimers();
-    // The lines that trickle in late are still the page's, never a client's.
     expect(hear('@batch=r :p!u@h PRIVMSG #a :late')).toBe('lurker');
     expect(hear(':srv BATCH -r')).toBe('lurker');
     expect(hear('@batch=r :p!u@h PRIVMSG #a :after')).toBe('unasked');
@@ -158,8 +152,7 @@ describe('a client that detaches', () => {
 
 describe('a socket that dies with a query still queued', () => {
   it('tells the query it was dropped, as any line dropped with its socket', () => {
-    // A user's /whois behind a paste: reset() takes it out of the queue, and
-    // the sender hears "not sent" through onDropped, as a PRIVMSG's does.
+    // A user's /whois behind a paste: reset() takes it out of the queue.
     const router = new ReplyRouter({
       write: () => ({ cancel: () => true }),
       canSend: () => true,
@@ -207,7 +200,6 @@ describe("Lurker's own query still in the queue", () => {
     const line = ':irc.test 315 me #c :End of /WHO list.';
     const msg = ircLineParser(line)!;
     expect(router.noteServerLine(line, msg.command, msg.params, 'irc.test')).toBe(client);
-    // And now Lurker's goes.
     expect(writes).toEqual(['WHO #c', 'WHO #c', 'WHO #c']);
   });
 });
@@ -267,8 +259,8 @@ describe('what waits its turn', () => {
     const { router, writes, hear } = setup();
     const a = new Client();
     const b = new Client();
-    // A restore asks for our user modes, and a server that never answers that
-    // mustn't hold back every channel's MODE after it.
+    // A restore asks for the user modes; a server that never answers that
+    // must not hold back every channel's MODE after it.
     router.send('lurker', 'MODE me');
     router.send(a, 'MODE #c');
     router.send('lurker', 'TOPIC #held');
@@ -936,7 +928,6 @@ describe('METADATA queries on the wire together', () => {
     expect(hear(':irc.test 770 me :color')).toBe('lurker');
     // ergo's "sync everything later" answers nobody's query by name.
     expect(hear(':irc.test 774 * *ALL 0 :Try again later')).toBe('unasked');
-    // The LIST is still waiting, and its batch is its.
     expect(hear(':irc.test BATCH +m1 metadata bob')).toBe(user);
     expect(hear('@batch=m1 :irc.test 761 me bob display-name * :Bob')).toBe(user);
     expect(hear(':irc.test BATCH -m1')).toBe(user);
@@ -963,7 +954,7 @@ describe('METADATA queries on the wire together', () => {
   });
 });
 
-// A metadata query's replies are the lines tagged with ITS batch, not whatever
+// A metadata query's replies are the lines tagged with its batch, not whatever
 // arrives while the batch is open.
 describe('METADATA replies and the batch tag', () => {
   it('leaves a bare 761 for someone else unasked while a LIST batch is open', () => {
@@ -973,7 +964,6 @@ describe('METADATA replies and the batch tag', () => {
     expect(hear(':irc.test BATCH +m1 metadata bob')).toBe(user);
     expect(hear(':irc.test 761 * carol avatar * :https://x/c.png')).toBe('unasked');
     expect(hear('@batch=m1 :irc.test 761 me bob display-name * :Bob')).toBe(user);
-    // A different batch's line, interleaved, isn't its either.
     expect(hear('@batch=zz :irc.test 761 * dave status * :hi')).toBe('unasked');
     expect(hear(':irc.test BATCH -m1')).toBe(user);
   });

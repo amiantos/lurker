@@ -1,9 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Chunked, resumable uploads (#650), through the real router and a stub
-// uploader. Chunks are a few bytes here (setUploadChunkBytesForTests), so the
-// cost of these doesn't grow with the 16 MiB a real chunk is.
+// Chunked, resumable uploads (#650). Chunks are a few bytes
+// (setUploadChunkBytesForTests), so the cost doesn't scale with the real 16 MiB.
 
 import { describe, it, expect, beforeAll, afterAll, afterEach, beforeEach } from 'vitest';
 import { vi } from 'vitest';
@@ -90,7 +89,6 @@ function put(id: string, offset: number | string, bytes: Buffer, agent = alice) 
     .send(bytes);
 }
 
-/** Send `bytes` a chunk at a time from `from`. */
 async function sendAll(id: string, bytes: Buffer, from = 0) {
   for (let at = from; at < bytes.length; at += CHUNK) {
     const res = await put(id, at, bytes.subarray(at, at + CHUNK));
@@ -119,9 +117,8 @@ describe('/api/upload-sessions', () => {
     expect(done.body.url).toMatch(/^https:\/\/stub\.example\/.*\.txt$/);
     expect(stub.received!.equals(file)).toBe(true);
 
-    // The file is handed on and gone; the session keeps the answer, for a
-    // client whose connection dropped before it arrived.
-    // The unlink is fire-and-forget.
+    // The session keeps the answer for a client whose connection dropped
+    // before it arrived. The unlink is fire-and-forget.
     await until(() => !fs.existsSync(sessions.uploadSessionPath(id)), 5000, 'the file gone');
     const after = await alice.get(`/api/upload-sessions/${id}`);
     expect(after.body).toMatchObject({ state: 'done', offset: file.length });
@@ -150,7 +147,6 @@ describe('/api/upload-sessions', () => {
     const { id } = (await open({ purpose: 'upload', size: file.length, filename: 'a.txt' })).body;
     await put(id, 0, file.subarray(0, CHUNK));
 
-    // A client that lost track (sent the first chunk again, or skipped one).
     for (const wrong of [0, CHUNK * 2, 'abc']) {
       const res = await put(id, wrong, file.subarray(0, CHUNK));
       expect(res.status).toBe(409);
@@ -197,7 +193,7 @@ describe('/api/upload-sessions', () => {
     }
   });
 
-  // The point of all this: a proxy's body limit caps a chunk, not the file.
+  // A proxy's body limit caps a chunk, not the file.
   it('takes a file larger than the proxy in front of the server allows', async () => {
     process.env.LURKER_MAX_UPLOAD_MB = '1';
     limits.setUploadChunkBytesForTests(512 * 1024);
@@ -313,8 +309,7 @@ describe('/api/upload-sessions', () => {
     });
   });
 
-  // #1086: a file uploaded to send over DCC becomes one of the account's DCC
-  // files, under DCC's caps rather than the uploader's.
+  // A file uploaded to send over DCC falls under DCC's caps, not the uploader's (#1086).
   describe('a DCC file to send', () => {
     let dccDir: string;
     let caps: typeof import('../db/userCapabilities.js');
@@ -383,7 +378,6 @@ describe('/api/upload-sessions', () => {
       expect(over.status).toBe(413);
     });
 
-    // Two uploads that each fit alone must not together pass the limit.
     it('counts uploads still under way against the storage limit', async () => {
       storage.setDccStorageLimit(aliceId, 1000);
       const first = await open({ purpose: 'dcc-send', size: 600, filename: 'one' });
@@ -449,7 +443,6 @@ describe('an account held off the uploaders', () => {
     await heldAgent.delete(`/api/upload-sessions/${res.body.id}`);
   });
 
-  // The restriction landed while the chunks were in flight.
   it('refuses to complete a session opened before the restriction', async () => {
     const { setUserRestrictions } = await import('../db/users.js');
     setUserRestrictions(heldId, { networks: null, uploads: true });

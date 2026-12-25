@@ -1,19 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// NOTICE routing (#439): a notice persists to its natural home — the sender's
-// buffer for a nick notice, the channel for a channel notice, the server buffer
-// for a server-sourced one — like a PRIVMSG, so the buffer surfaces on first
-// notice and history lands in the right place. Open/closed is a client display
-// concern; the one server-side exception is the closed-buffer mirror, which
-// persists a second (search-excluded, `mirrored`-flagged) copy in the server
-// buffer so a notice to a buffer you've closed isn't silently lost — including
-// for a client that was offline when it arrived. These exercise that PLUMBING via
-// inbound `message` event. The channel-context helper is unit-pinned in
-// ircConnection.test.ts.
-
-// MUST be first — redirect DATABASE_PATH before the static imports below open
-// the real data/lurker.db.
+// Must be first: redirects DATABASE_PATH before the imports below open the real
+// data/lurker.db.
 import '../test-utils/isolateDb.js';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IrcConnection } from './irc/ircConnection.js';
@@ -25,7 +14,7 @@ import {
   reopen as reopenBufferRow,
 } from '../db/buffers.js';
 
-// A buffer you can close necessarily has a registry row — mirror that here.
+// Closing a buffer requires its registry row.
 function closeBuffer(userId: number, networkId: number, target: string): void {
   ensureBufferOpen(userId, networkId, target);
   closeBufferRow(userId, networkId, target);
@@ -34,7 +23,6 @@ const reopenBuffer = reopenBufferRow;
 import { insertMessage } from '../db/messages.js';
 import settingsService from './settingsService.js';
 
-// Presence lives in its own class now; the stubs below go on it.
 const presenceOf = (conn: IrcConnection) =>
   (conn as unknown as { presence: Pick<IrcConnection, 'markPeerEvent' | 'trackDmPeer'> }).presence;
 
@@ -44,7 +32,7 @@ beforeAll(() => {
 });
 
 afterEach(() => {
-  // closed_buffers persists across tests in this file — reset what we close.
+  // closed_buffers persists across tests in this file.
   reopenBuffer(1, 1, 'NickServ');
   vi.restoreAllMocks();
 });
@@ -85,10 +73,8 @@ function makeConn(): IrcConnection {
   });
 }
 
-// Spy the persist + ephemeral seams on a fresh connection. publish returns the
-// enriched event (with the ignore verdict); the spy returns a stored, not-ignored
-// event by default. An undefined return means nothing was stored, and the mirror
-// then stores nothing either.
+// publish returns the enriched event; `{}` reads as stored and not ignored.
+// Undefined means nothing was stored, and the mirror then stores nothing either.
 function harness() {
   const conn = makeConn();
   const publish = vi.fn<(event: Record<string, unknown>) => unknown>(() => ({}));
@@ -98,11 +84,9 @@ function harness() {
   return { conn, publish, publishEphemeral };
 }
 
-// Seed a real persisted message so DB-backed routing (casing fold, presence
-// gate) sees history. Returns nothing — callers query via the connection.
 function seed(target: string, nick: string, text: string, type = 'message'): void {
   // In production a persisted event mints the registry row (wsHub's live
-  // filter); tests bypass that path, so mirror it here.
+  // filter); insertMessage alone does not.
   ensureBufferOpen(1, 1, target);
   insertMessage({
     networkId: 1,
@@ -115,8 +99,7 @@ function seed(target: string, nick: string, text: string, type = 'message'): voi
   });
 }
 
-// Mark a channel as currently joined (this.channels is keyed lowercase; .name
-// holds the case we joined with).
+// channels is keyed lowercase; .name holds the case joined with.
 function join(conn: IrcConnection, name: string): void {
   conn.upsertChannel(name);
 }
@@ -130,7 +113,7 @@ function emitNotice(conn: IrcConnection, fields: Record<string, unknown>): void 
   });
 }
 
-// What `private` does, the only behaviour before chat.notice_buffer (#1174).
+// Pinned to `private`: the chat.notice_buffer default is `auto` (#1174).
 describe('NOTICE routing (#439)', () => {
   beforeEach(() => settingsService.update(1, { 'chat.notice_buffer': 'private' }));
   afterEach(() => settingsService.reset(1, 'chat.notice_buffer'));
@@ -294,11 +277,9 @@ describe('NOTICE routing (#439)', () => {
     const { conn, publish } = harness();
     closeBuffer(1, 1, 'NickServ');
     emitNotice(conn, { nick: 'NickServ', target: 'alice', message: 'your cloak is set' });
-    // Real copy persisted under the (closed) home buffer.
     expect(publish).toHaveBeenCalledWith(expect.objectContaining({ target: 'NickServ' }));
-    // A second, durable copy persisted in the server buffer, flagged `mirrored`
-    // so it's excluded from search (no duplicate hit). Persisted (publish), not
-    // ephemeral, so a reconnecting/mobile client sees it too.
+    // `mirrored` excludes the copy from search. Persisted, not ephemeral, so a
+    // reconnecting client sees it too.
     expect(publish).toHaveBeenCalledWith(
       expect.objectContaining({
         target: ':server:1',
@@ -310,7 +291,6 @@ describe('NOTICE routing (#439)', () => {
     );
   });
 
-  // The mirror is the copy the reader sees, so it carries the kept tags too.
   it('keeps the tags on the mirror (chat.message_tags)', () => {
     settingsService.update(1, { 'chat.message_tags': true });
     const { conn, publish } = harness();
@@ -326,8 +306,6 @@ describe('NOTICE routing (#439)', () => {
   it('does not mirror an ignored sender into the server buffer', () => {
     const { conn, publish } = harness();
     closeBuffer(1, 1, 'IgnTroll');
-    // publish reports the message was ignore-filtered (from_ignored), so the
-    // mirror must not re-surface the raw text past the ignore list.
     publish.mockReturnValue({ fromIgnored: true });
     emitNotice(conn, { nick: 'IgnTroll', target: 'alice', message: 'rude thing' });
     expect(publish).toHaveBeenCalledWith(expect.objectContaining({ target: 'IgnTroll' }));
@@ -337,16 +315,13 @@ describe('NOTICE routing (#439)', () => {
 
   it('folds the sender nick to an existing buffer casing (no ChanServ/chanserv split)', () => {
     const { conn, publish } = harness();
-    seed('caseserv', 'caseserv', 'earlier reply'); // history exists as lowercase
+    seed('caseserv', 'caseserv', 'earlier reply');
     emitNotice(conn, { nick: 'CaseServ', target: 'alice', message: 'later reply' });
     expect(publish).toHaveBeenCalledWith(expect.objectContaining({ target: 'caseserv' }));
   });
 
   it('routes a notice to an `&` channel into that channel (#724)', () => {
     const { conn, publish } = harness();
-    // ⚠ Retargeted by #724. This used to expect the SERVER buffer, on the stated rationale that
-    // "Lurker does not route `&` as a channel" — which was the bug. An `&` channel is a channel,
-    // so its notice belongs in its own buffer.
     emitNotice(conn, { nick: 'LogBot', target: '&admin', message: 'audit log line' });
     expect(publish).toHaveBeenCalledWith(
       expect.objectContaining({ target: '&admin', type: 'notice' }),
@@ -354,12 +329,8 @@ describe('NOTICE routing (#439)', () => {
   });
 
   it('still falls back to the server buffer for a target it cannot place', () => {
-    // ⚠⚠ The branch the case above USED to cover, restored rather than dropped. Retargeting that
-    // test left `else target = ':server:'` in the notice handler with no coverage at all — the
-    // other `:server:` assertions in this file exercise the no-nick and closed-mirror branches,
-    // which are different code. This is the live case: an oper broadcast has a real sender, a
-    // target that is neither our nick nor any channel, and so no DM home. Fabricating a DM with
-    // the sender is the outcome the fallback exists to prevent.
+    // An oper broadcast has a real sender and a target that is neither our nick nor a
+    // channel. The other `:server:` assertions cover the no-nick and closed-mirror branches.
     const { conn, publish } = harness();
     emitNotice(conn, { nick: 'oper', target: '$$*', message: 'global operator broadcast' });
     expect(publish).toHaveBeenCalledWith(
@@ -369,8 +340,8 @@ describe('NOTICE routing (#439)', () => {
 
   it('probePresence tracks a real conversation but not a notice-only service buffer', () => {
     const { conn } = harness();
-    seed('SvcOnly', 'SvcOnly', 'a notice', 'notice'); // notice-only → not a peer
-    seed('RealPal', 'RealPal', 'hello'); // real conversation → a peer
+    seed('SvcOnly', 'SvcOnly', 'a notice', 'notice');
+    seed('RealPal', 'RealPal', 'hello');
     const track = vi.spyOn(presenceOf(conn), 'trackDmPeer').mockReturnValue(true);
     conn.probePresence('SvcOnly');
     expect(track).not.toHaveBeenCalled();
@@ -379,8 +350,7 @@ describe('NOTICE routing (#439)', () => {
   });
 });
 
-// chat.notice_buffer (#1174): where a notice to our nick is stored. The cases
-// above are `private`, all Lurker did before it; the default is `auto`.
+// chat.notice_buffer (#1174): where a notice to our nick is stored.
 describe('NOTICE placement (chat.notice_buffer)', () => {
   afterEach(() => settingsService.reset(1, 'chat.notice_buffer'));
 
@@ -450,10 +420,9 @@ describe('NOTICE placement (chat.notice_buffer)', () => {
     ]);
   });
 
-  // A refusal of a notice kept in the server buffer is there already, as the
-  // network's own line (the raw handler's). A line of ours in the nick's buffer
-  // would make the buffer the setting said not to; a second in the server
-  // buffer would badge it.
+  // The network's own refusal line is already in the server buffer. A line in the
+  // nick's buffer would create the buffer the setting avoids; a second in the
+  // server buffer would badge it.
   it('adds no line of its own for a refused notice kept in the server buffer', () => {
     const { conn, publish } = harness();
     conn.noteUserSend('ghost', true, ':server:1');

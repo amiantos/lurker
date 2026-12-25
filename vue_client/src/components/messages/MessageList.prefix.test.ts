@@ -2,8 +2,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The speaker's mode glyph in the message list follows the network's PREFIX
-// (#1032).
+// The speaker's mode glyph follows the network's PREFIX (#1032).
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';

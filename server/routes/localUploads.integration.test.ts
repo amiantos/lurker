@@ -1,11 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// End-to-end proof of the local uploader with NO registry mocking: the seeded
-// self-host `local` instance row is selected via the legacy provider dropdown,
-// the real driver writes to disk, the upload route absolutizes the URL, the
-// public serve route streams it back, and deleting the history row reaps the
-// on-disk bytes.
+// No registry mocking: the real `local` driver writes to disk.
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import type { Express } from 'express';
@@ -38,9 +34,7 @@ beforeAll(async () => {
   const localRouter = (await import('./localUploads.js')).default;
 
   user = createUser('localint-alice');
-  // Select the seeded self-host `local` instance uploader the way the picker does
-  // (#514): by uploader_config id. The legacy `uploads.provider` dropdown this
-  // used to go through no longer exists.
+  // Selected by uploader_config id, as the picker does (#514).
   const localRow = listInstanceUploaders().find((r) => r.driver === 'local');
   if (!localRow) throw new Error('expected the seeded self-host local uploader row');
   setUserSetting(user.id, 'uploads.uploader_id', localRow.id);
@@ -71,26 +65,22 @@ describe('local uploader — full round trip', () => {
       .attach('image', smallPng, { filename: 'photo.png', contentType: 'image/png' });
 
     expect(up.status).toBe(200);
-    // Absolutized against the forwarded origin, pointing at our serve route.
     expect(up.body.url).toMatch(
       /^https:\/\/irc\.example\.com\/uploads\/[0-9a-f]{12}\.(png|jpe?g|webp)$/,
     );
 
-    // The image was optimized to JPEG by the pipeline and written to disk (under
-    // its shard subdir).
     const servePath = new URL(up.body.url).pathname; // /uploads/<key>
     const key = servePath.split('/').pop()!;
     expect(fs.existsSync(local.resolveDiskPath(key))).toBe(true);
 
-    // Serve it back through the public route with hardened headers.
     const served = await agent.get(servePath);
     expect(served.status).toBe(200);
     expect(served.headers['content-disposition']).toBe('inline');
     expect(served.headers['x-content-type-options']).toBe('nosniff');
     expect(served.headers['content-type']).toMatch(/^image\//);
 
-    // Delete destroys the bytes BEFORE dropping the row (decision 8), so by the
-    // time the response lands the file is gone from disk.
+    // Delete destroys the bytes before dropping the row, so the file is gone when the
+    // response lands.
     const del = await agent.delete(`/api/uploads/${up.body.id}`);
     expect(del.status).toBe(200);
     expect(fs.existsSync(local.resolveDiskPath(key))).toBe(false);

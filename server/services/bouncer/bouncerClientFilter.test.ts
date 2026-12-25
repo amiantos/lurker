@@ -1,9 +1,6 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The per-client line filter's rules, case by case. The same behaviour end to
-// end, over a real socket, is in bouncer.integration.test.ts.
-
 import { describe, it, expect } from 'vitest';
 import {
   ClientLineFilter,
@@ -109,8 +106,7 @@ describe('ClientLineFilter', () => {
     expect(filterFor([]).apply(line)).toEqual([line]);
   });
 
-  // soju's SendMessage table. Without the cap the command never goes out; with
-  // it, the line does.
+  // Mirrors soju's SendMessage table.
   it.each([
     ['away-notify', ':n!u@h AWAY :gone to lunch'],
     ['away-notify', ':n!u@h AWAY'],
@@ -124,12 +120,11 @@ describe('ClientLineFilter', () => {
     ['chghost', ':n!u@h CHGHOST u2 h2'],
   ])('sends a line gated on %s only to a client that has it', (cap, line) => {
     expect(filterFor([]).apply(line)).toEqual([]);
-    // In a shared channel, so a presence line has an audience (see below).
+    // In a shared channel, so that a presence line has an audience.
     expect(filterFor([cap], IN_A_CHANNEL).apply(line)).toEqual([line]);
   });
 
-  // draft/metadata-2 (#607): its numerics and batches reach only a client that
-  // has the cap. Which keys and targets is the bouncer session's decision.
+  // draft/metadata-2 (#607). Which keys and targets is the bouncer session's decision.
   describe('metadata numerics and batches', () => {
     it('keeps 760–775 from a client without the cap', () => {
       for (const line of [
@@ -156,7 +151,6 @@ describe('ClientLineFilter', () => {
       expect(withCap.apply(open)).toEqual([open]);
       expect(withCap.apply(inner)).toEqual([inner]);
       expect(withCap.apply(close)).toEqual([close]);
-      // The cap without batch: the lines, unwrapped.
       const noBatch = filterFor(['draft/metadata-2']);
       expect(noBatch.apply(open)).toEqual([]);
       expect(noBatch.apply(inner)).toEqual([':irc.test 761 me #c display-name * :The C']);
@@ -164,7 +158,7 @@ describe('ClientLineFilter', () => {
   });
 
   // The network's one MONITOR list has Lurker's nicks and every client's, so a
-  // presence line can be about someone this client neither shares a channel
+  // presence line can be about a nick this client neither shares a channel
   // with nor watches.
   describe('presence lines', () => {
     const CASES = [
@@ -375,8 +369,7 @@ describe('ClientLineFilter', () => {
     });
   });
 
-  // The spec's own example: draft/multiline, "Server sending messages to clients
-  // without multiline support".
+  // The draft/multiline spec's example for clients without multiline support.
   describe('draft/multiline fallback', () => {
     const batch = [
       '@msgid=xxx;account=account :n!u@h BATCH +123 draft/multiline #channel',
@@ -416,8 +409,7 @@ describe('ClientLineFilter', () => {
       expect(lines.flatMap((l) => filter.apply(l))).toEqual(['@msgid=m1 :n!u@h PRIVMSG #c :text']);
     });
 
-    // A network's reconnect replay can hold a multiline message inside its
-    // chathistory batch. Unwrapped, its lines still belong to that batch.
+    // A reconnect replay can hold a multiline message inside its chathistory batch.
     it('keeps an enclosing batch the client was sent on the unwrapped lines', () => {
       const filter = filterFor(['message-tags', 'batch']);
       const lines = [
@@ -452,8 +444,6 @@ describe('ClientLineFilter', () => {
     });
   });
 
-  // soju stamps what it relays, so a server-time client has a time on every
-  // message. apply() does it for a line given the time it was relayed.
   describe('time on relayed lines', () => {
     const relayedAt = new Date('2026-09-12T19:33:25.000Z');
     const stamp = 'time=2026-09-12T19:33:25.000Z';

@@ -26,7 +26,7 @@ afterAll(() => {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
-/** Write a raw settings row, bypassing the registry validation the API applies. */
+/** Bypasses the registry validation the API applies. */
 function setRaw(userId: number, key: string, json: string): void {
   db.prepare(
     `INSERT INTO user_settings (user_id, key, value, updated_at)
@@ -47,10 +47,8 @@ function rawKeys(userId: number): string[] {
 
 describe('migrateSmartFilterToEventMode (#666)', () => {
   it('carries an enabled smart filter onto BOTH tier keys', () => {
-    // The whole point of the migration. Writing only the desktop key would
-    // quietly downgrade this person's phone to "show me everything" — a
-    // behavior change on a device they never touched a setting for, since
-    // smart filtering was one global preference before the tier split it.
+    // Smart filtering was one global preference; writing only the desktop key
+    // would downgrade the phone to showing everything.
     const user = createUser('sf-on');
     setRaw(user.id, 'chat.smart_filter', 'true');
 
@@ -63,9 +61,8 @@ describe('migrateSmartFilterToEventMode (#666)', () => {
   });
 
   it('retires an explicitly-disabled smart filter without storing a default row', () => {
-    // `all` IS the registry default, and the server drops rows equal to their
-    // default on ordinary writes. Persisting one here would light the Settings
-    // UI's "modified" marker up on a setting the user never chose.
+    // `all` is the registry default; a stored default row would light the
+    // Settings UI's "modified" marker.
     const user = createUser('sf-off');
     setRaw(user.id, 'chat.smart_filter', 'false');
 
@@ -76,9 +73,8 @@ describe('migrateSmartFilterToEventMode (#666)', () => {
   });
 
   it('never clobbers a tier the user has already set', () => {
-    // A client on the new build can write a tier before this runs — a
-    // mid-upgrade session, or a DB restored from a mixed backup. The explicit
-    // newer choice outranks the legacy row we are here to retire.
+    // A client on the new build can write a tier before this runs: a
+    // mid-upgrade session, or a DB restored from a mixed backup.
     const user = createUser('sf-conflict');
     setRaw(user.id, 'chat.smart_filter', 'true');
     setRaw(user.id, 'chat.events', '"none"');
@@ -87,14 +83,11 @@ describe('migrateSmartFilterToEventMode (#666)', () => {
 
     const values = getUserSettings(user.id);
     expect(values['chat.events']).toBe('none');
-    // The key they hadn't set still gets the legacy preference.
     expect(values['chat.events.mobile']).toBe('smart');
   });
 
   it('treats a malformed legacy row as unset and retires it', () => {
-    // getUserSettings already skips unparseable rows, so this one was doing
-    // nothing. Converting it to the default and deleting it stops it being a
-    // row nothing in the system can read.
+    // getUserSettings skips unparseable rows, so the row was already inert.
     const user = createUser('sf-garbage');
     setRaw(user.id, 'chat.smart_filter', 'not json');
 
@@ -109,8 +102,8 @@ describe('migrateSmartFilterToEventMode (#666)', () => {
     setRaw(user.id, 'chat.smart_filter', 'true');
 
     expect(migrateSmartFilterToEventMode(db)).toBe(1);
-    // Nothing left to convert — this is what lets it run unguarded on every
-    // boot instead of needing a schema_version it could be stamped past.
+    // Returning 0 lets it run unguarded on every boot, with no schema_version
+    // gate it could be stamped past.
     expect(migrateSmartFilterToEventMode(db)).toBe(0);
     expect(getUserSettings(user.id)['chat.events']).toBe('smart');
   });

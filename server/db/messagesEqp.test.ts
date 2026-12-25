@@ -1,12 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// EXPLAIN QUERY PLAN assertions for the id-keyed message paths. The unread
-// count being INDEX-ONLY is a load-bearing property (#469: reaching the count
-// cap used to mean thousands of scattered rowid lookups per buffer per connect
-// snapshot) — these tests pin the plan itself so an index or predicate edit
-// that silently de-covers the query fails CI instead of shipping a
-// spinning-disk regression.
+// EXPLAIN QUERY PLAN pins for the id-keyed message paths, so an index or
+// predicate edit that de-covers a query fails here (#469).
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'fs';
@@ -47,9 +43,7 @@ describe('unread-count path', () => {
 });
 
 describe('stored unread count walks (#1436)', () => {
-  // The window a fill chunk, a first read and a mark-read all run. In id
-  // order off the per-buffer index with no sort: a sort would read the whole
-  // range before the LIMIT could stop it, which is the cost the LIMIT bounds.
+  // A sort would read the whole range before the LIMIT could stop it.
   it('walk a window of the per-buffer index without a sort', async () => {
     const { UNREAD_WALK_SQL } = await import('./unreadCounts.js');
     const detail = (
@@ -59,8 +53,6 @@ describe('stored unread count walks (#1436)', () => {
     )
       .map((r) => r.detail)
       .join(' | ');
-    // Covering: the rule reads only what the index carries, so no row is
-    // fetched from the table.
     expect(detail).toMatch(
       /USING COVERING INDEX idx_messages_buf_unread \(buffer_id=\? AND id>\? AND id<\?\)/,
     );
@@ -74,9 +66,7 @@ describe('page and probe paths', () => {
     expect(detail).toMatch(/USING INDEX idx_messages_buf_unread/);
   });
 
-  // The bouncer's attach playback, per buffer on every attach. A time-ordered
-  // window here read and sorted the whole buffer (/code-review of
-  // draft/event-playback).
+  // The bouncer's attach playback: a time-ordered window sorts the whole buffer.
   it('recent messages walk the per-buffer index without a sort (listRecentMessages shape)', () => {
     const detail = plan(
       `SELECT * FROM messages
@@ -107,8 +97,6 @@ describe('repeat probe', () => {
 
   it('a line without a msgid reads only the buffer tail (the real hasRecentMessageLike statement)', async () => {
     const { HAS_LIKE_SQL } = await import('./messages.js');
-    // The tail subquery walks the per-buffer index newest-first under the id
-    // bound and the LIMIT; nothing sorts, and the rest of the buffer is never read.
     const detail = (
       db.prepare(`EXPLAIN QUERY PLAN ${HAS_LIKE_SQL}`).all({
         bufferId: 1,
@@ -142,8 +130,7 @@ describe('highlight-count path', () => {
     expect(detail).toMatch(/USING COVERING INDEX idx_messages_matched_buf/);
   });
 
-  // The reply half (#993): a probe of its own, so it walks its own partial
-  // index rather than every unread row an OR with the rule half would cost.
+  // A probe of its own (#993): an OR with the rule half walks every unread row.
   it('the reply half uses the partial reply index (countHighlightsNewer shape)', () => {
     const detail = plan(
       `SELECT COUNT(*) FROM messages
@@ -157,8 +144,7 @@ describe('highlight-count path', () => {
 });
 
 describe('reply root path', () => {
-  // Every reply naming a root, as one range on the partial root index
-  // (retention's probes).
+  // The shape of retention's probes.
   it('reads a root’s replies as one range on the root index', () => {
     const detail = plan(
       `SELECT id FROM messages WHERE buffer_id = 1 AND reply_root_msgid = 'x' ORDER BY id`,
@@ -178,9 +164,8 @@ describe('reply root path', () => {
 });
 
 describe('reply parent path', () => {
-  // REPLY_COL / findReplyParent: one seek on the msgid index per reply row. The
-  // `+` on buffer_id keeps the planner off the per-buffer index, which would
-  // walk the whole buffer looking for one msgid.
+  // REPLY_COL / findReplyParent. The `+` on buffer_id keeps the planner off the
+  // per-buffer index, which would walk the whole buffer for one msgid.
   it('finds the parent by a seek on the msgid index', () => {
     const detail = plan(
       `SELECT p.id FROM messages p
@@ -192,21 +177,15 @@ describe('reply parent path', () => {
   });
 });
 
-// The searchMessages driving-filter shapes (SEARCH_FILTER_INDEX_PLAN in
-// lurker-dev). searchMessages picks which predicate drives each filter-only
-// search — these pin the planner's side of that contract. Two of them guard
-// regressions that LOOK like simplifications: dropping idx_messages_net
-// ("redundant with net_nick's prefix" — it isn't: no id-ordering through the
-// nick column, so on:-only degrades to gather-and-sort), and removing the
-// unary `+` on the buffer term (the planner then drives from:+in: through the
-// buffer index, whose worst case walks a big buffer row-by-row for a nick
-// that never spoke there).
+// idx_messages_net is not redundant with net_nick's prefix: without it on:-only
+// gathers and sorts. Without the unary `+` on the buffer term, from:+in: walks
+// a big buffer row by row for a nick that never spoke there.
 describe('search filter paths', () => {
   const ROW_FILTERS = `m.type IN ('message','action','notice')
     AND m.from_ignored = 0 AND m.mirrored = 0`;
 
-  // The network set arrives as a subquery over the caller's own rows, exactly
-  // as searchMessages emits it — ownership-checked by construction (#798).
+  // The network set as searchMessages emits it: a subquery over the caller's
+  // own rows (#798).
   const OWN_NETS = `(SELECT id FROM networks WHERE user_id = 1)`;
   const OWN_NET_1 = `(SELECT id FROM networks WHERE user_id = 1 AND id = 1)`;
 
@@ -274,13 +253,9 @@ describe('search filter paths', () => {
   });
 });
 
-// The highlights / activity feed (searchMessages with `matched`, no free
-// text). Pinned on the statement searchMessagesSql actually builds, not a
-// copy: #1070 was "all my highlights" walking every message on every one of
-// 17 networks through idx_messages_net and sorting the lot — a 139s stall
-// that expired every IRC ping timer. The contract: the two partial indexes
-// supply the id list, the outer query is a rowid (or network+id) seek per
-// listed id, and nothing sorts, so the LIMIT bounds the table fetches.
+// Pinned on the statement searchMessagesSql builds, not a copy. #1070: "all my
+// highlights" walked and sorted every message on every network through
+// idx_messages_net, a 139s stall.
 describe('highlight feed paths', () => {
   let searchMessagesSql: typeof import('./messages.js').searchMessagesSql;
   let userId: number;
@@ -299,8 +274,8 @@ describe('highlight feed paths', () => {
       tls: true,
       nick: 'me',
     })!;
-    // Real buffers — the same channel on both networks — so in: resolves to
-    // ids instead of short-circuiting.
+    // The same channel on both networks, so in: resolves to ids instead of
+    // short-circuiting.
     for (const networkId of [netId, net2.id]) {
       insertMessage({
         networkId,
@@ -330,9 +305,7 @@ describe('highlight feed paths', () => {
   const highlightPlan = (opts: Parameters<typeof searchMessagesSql>[1]) =>
     searchPlan({ matched: true, ...opts });
 
-  // Every shape: both partial indexes feed the list, each SEEKING the caller's
-  // buffers (never a scan of every user's highlights), the page is seeks, no
-  // sort.
+  // Each half seeks the caller's buffers, never a scan of every user's highlights.
   function expectDriven(detail: string) {
     expect(detail).toMatch(/LIST SUBQUERY/);
     expect(detail).toMatch(
@@ -367,7 +340,6 @@ describe('highlight feed paths', () => {
     expectDriven(detail);
     expect(detail).toMatch(/idx_messages_matched_buf \(buffer_id=\? AND id<\?\)/);
     expect(detail).toMatch(/idx_messages_reply_self_buf \(buffer_id=\? AND id<\?\)/);
-    // The buffer set comes from the caller's own networks, index-only.
     expect(detail).toMatch(/SEARCH n USING COVERING INDEX idx_networks_user \(user_id=\?\)/);
   });
 
@@ -379,14 +351,11 @@ describe('highlight feed paths', () => {
     ]) {
       const detail = highlightPlan(opts);
       expectDriven(detail);
-      // Neither a bare network walk nor the nick index takes over the page.
       expect(detail).not.toMatch(/idx_messages_net \(network_id=\?\)|idx_messages_net_nick/);
     }
   });
 
-  // in: alone, the channel held on two networks: each buffer pages itself
-  // through the per-buffer index and the union is seeked by rowid — never the
-  // gather-and-sort of both buffers' whole history a multi-value IN produced.
+  // A multi-value IN gathers and sorts both buffers' whole history.
   it('in: on several networks pages each buffer, no sort', () => {
     const detail = searchPlan({ target: '#eqp' });
     expect(detail.match(/idx_messages_buf_unread \(buffer_id=\?\)/g)).toHaveLength(2);
@@ -394,8 +363,8 @@ describe('highlight feed paths', () => {
     expect(detail).not.toMatch(/TEMP B-TREE/);
   });
 
-  // The plan can't show a LIMIT, and a half without one would plan the same
-  // while walking each buffer's whole history: pin it in the statement.
+  // The plan cannot show a LIMIT, and a half without one plans the same while
+  // walking each buffer's whole history.
   it('in: on several networks LIMITs every buffer’s contribution', () => {
     const built = searchMessagesSql(userId, { target: '#eqp' });
     expect(built!.sql.match(/ORDER BY h\.id DESC LIMIT \?\)/g)).toHaveLength(2);
@@ -417,19 +386,15 @@ describe('highlight feed paths', () => {
     const detail = highlightPlan({ query: 'hello' });
     expect(detail).toMatch(/SCAN messages_fts/);
     expect(detail).not.toMatch(/LIST SUBQUERY/);
-    // withReplyCol's outer ORDER BY re-sorts the LIMITed page (SQLite can't
-    // see that the FTS rowid is the page id); the page itself streams unsorted.
+    // withReplyCol's outer ORDER BY re-sorts the LIMITed page (SQLite cannot see
+    // that the FTS rowid is the page id); the page itself streams unsorted.
     expect(detail.split('SCAN page')[0]).not.toMatch(/TEMP B-TREE/);
   });
 });
 
-// Every feed statement, every filter combination. #1070 was a shape nobody
-// had hand-picked (a bare in: resolving on two networks; all-my-highlights),
-// so the pins above are joined by a grid: each statement builder is driven
-// through the full cross product of its filters and each plan is checked by
-// one rule — the page itself (before withReplyCol's re-sort of the LIMITed
-// page) never sorts and never scans a base table. Those are the two shapes
-// whose cost scales with history rather than with the page.
+// #1070 was a shape nobody had hand-picked, so each statement builder runs the
+// cross product of its filters. The page never sorts and never scans a base
+// table: the two costs that scale with history.
 describe('feed plan grid', () => {
   let searchMessagesSql: typeof import('./messages.js').searchMessagesSql;
   let listReactionsToUserSql: typeof import('./reactions.js').listReactionsToUserSql;
@@ -444,8 +409,7 @@ describe('feed plan grid', () => {
     const { createNetwork } = await import('./networks.js');
     const { insertMessage } = await import('./messages.js');
     userId = createUser('eqp-grid').id;
-    // The channel on two networks, so in: resolves to several buffers — the
-    // shape a single-network fixture can never produce.
+    // The channel on two networks, so in: resolves to several buffers.
     const nets = ['g1', 'g2'].map(
       (name) => createNetwork(userId, { name, host: 'h', port: 6697, tls: true, nick: 'me' })!.id,
     );
@@ -463,8 +427,8 @@ describe('feed plan grid', () => {
     }
   });
 
-  // The lines of the page's own plan: everything before withReplyCol's
-  // `SCAN page`, whose ORDER BY re-sorts at most LIMIT rows.
+  // Everything before withReplyCol's `SCAN page`, whose ORDER BY re-sorts at
+  // most LIMIT rows.
   function pagePlan(sql: string, params: unknown[]): string[] {
     const rows = (
       db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params) as Array<{ detail: string }>
@@ -472,16 +436,14 @@ describe('feed plan grid', () => {
     const cut = rows.indexOf('SCAN page');
     return cut >= 0 ? rows.slice(0, cut) : rows;
   }
-  // A sort, or a walk of a base table that isn't an index seek, is the
-  // history-shaped cost. `SCAN messages_fts` is FTS streaming matches; `SCAN
-  // (subquery-N)` is a co-routine half.
+  // `SCAN messages_fts` is FTS streaming matches; `SCAN (subquery-N)` is a
+  // co-routine half.
   const offending = (lines: string[]) =>
     lines.filter(
       (d) =>
         /TEMP B-TREE/.test(d) ||
         /^SCAN (m|h|r|b|n|messages|message_reactions|user_bookmarks|networks|buffers)\b/.test(d),
     );
-  // Every subset of a filter set, as option objects.
   function grid<T extends Record<string, unknown>>(dims: T): Partial<T>[] {
     const keys = Object.keys(dims) as (keyof T)[];
     const out: Partial<T>[] = [];
@@ -495,29 +457,26 @@ describe('feed plan grid', () => {
     return out;
   }
 
-  // Not only "no sort, no scan": a weak plan can pass that (a nick walk
-  // demoted to its network prefix, a cursor that FTS no longer ranges, a
-  // half with no LIMIT). Each shape also has to show the SEEK its driver
-  // owes it — with the cursor inside the seek's range when there is one —
-  // and, when a list of halves drives, one LIMIT per half in the statement.
+  // "No sort, no scan" passes a weak plan (a nick walk demoted to its network
+  // prefix, a cursor FTS no longer ranges, a half with no LIMIT), so each shape
+  // also shows its driver's seek, cursor in range, and one LIMIT per half.
   const seek = (index: string, prefix: string, cursor: string | null) =>
     new RegExp(`${index} \\(${prefix}${cursor ? ` AND ${cursor}` : ''}\\)`, 'g');
   const count = (text: string, re: RegExp) => (text.match(re) ?? []).length;
-  // A half's own LIMIT (the page's is never followed by `)` in this form).
+  // The page's own LIMIT is never followed by `)`.
   const halfLimits = (sql: string, alias: string) =>
     count(sql, new RegExp(`ORDER BY ${alias}\\.id DESC LIMIT \\?\\)`, 'g'));
 
   it('a text search over a scope that holds nothing is not run at all', () => {
-    // Not the caller's network, or a channel none of their networks holds:
-    // there are no rows to find, and on the word alone the statement would
-    // walk every hit on the instance to return none (#1302).
+    // On the word alone the statement would walk every hit on the instance to
+    // return none (#1302).
     const foreign = netId + 1000;
     expect(searchMessagesSql(userId, { query: 'hello', networkId: foreign })).toBeNull();
     expect(searchMessagesSql(userId, { query: 'hello', target: '#nowhere' })).toBeNull();
     expect(
       searchMessagesSql(userId, { query: 'hello', target: '#grid', networkId: foreign }),
     ).toBeNull();
-    // Without text those shapes keep their statement (and match nothing).
+    // Without text the same scope keeps its statement and matches nothing.
     expect(searchMessagesSql(userId, { networkId: foreign })).not.toBeNull();
   });
 
@@ -539,14 +498,14 @@ describe('feed plan grid', () => {
       const id = opts.before ? 'id<\\?' : null;
       // The buffers in: resolves to: both networks', or on:'s one.
       const buffers = opts.networkId ? 1 : 2;
-      // `second`: a companion the shape also owes, exactly once — the reply
-      // half of a highlight read, FTS matched once (never re-probed per row),
-      // the page's rowid seek when a list drives.
+      // `second`: a companion the shape owes exactly once: the reply half of a
+      // highlight read, the FTS match (never re-probed per row), the page's rowid
+      // seek when a list drives.
       const rowidPage = /SEARCH m USING INTEGER PRIMARY KEY \(rowid=\?\)/g;
       let expected: { driver: RegExp; seeks: number; halves: number | null; second: RegExp };
       if (opts.query) {
-        // FTS streams, the cursor as a native rowid range (`<`). `M3` is a
-        // MATCH on the three-column index (text, buffer, network).
+        // The cursor is a native rowid range (`<`). `M3` is a MATCH on the
+        // three-column index (text, buffer, network).
         expected = {
           driver: new RegExp(
             `SCAN messages_fts VIRTUAL TABLE INDEX \\d+:M3${opts.before ? '<' : ''}(?: |$)`,
@@ -557,8 +516,8 @@ describe('feed plan grid', () => {
           second: /SCAN messages_fts/g,
         };
       } else if (opts.matched) {
-        // Both stamps, each seeked by buffer; no LIMIT inside (a partial
-        // index holds only highlights, so the probe is the bound).
+        // No LIMIT inside: a partial index holds only highlights, so the probe
+        // is the bound.
         expected = {
           driver: seek('COVERING INDEX idx_messages_matched_buf', 'buffer_id=\\?', id),
           seeks: 1,
@@ -588,9 +547,9 @@ describe('feed plan grid', () => {
           second: /SEARCH n USING INTEGER PRIMARY KEY/g,
         };
       }
-      // The MATCH names where to look as well as the word (#1302): in:'s
-      // buffers, else the caller's networks. No plan line shows a missing
-      // scope term, and no result does either — only the cost.
+      // The MATCH names the scope as well as the word (#1302): in:'s buffers,
+      // else the caller's networks. A missing scope term shows in no plan line
+      // or result, only the cost.
       const scope = opts.target
         ? `buffer:\\("buf\\d+"${buffers > 1 ? ' OR "buf\\d+"' : ''}\\)`
         : `network:\\("net\\d+"${opts.networkId ? '' : ' OR "net\\d+"'}\\)`;
@@ -688,12 +647,8 @@ describe('feed plan grid', () => {
   });
 });
 
-// The retention sweep's two statements (db/retention.ts). Count-based
-// retention was chosen partly BECAUSE these ride idx_messages_buf_unread with
-// no new index; these pins are what make that a property rather than a hope.
-// The bookmark-exemption probe must stay a seek on the (user_id, message_id)
-// primary key — dropping the user_id term demotes it to a scan of the whole
-// bookmarks table per candidate row.
+// Dropping the user_id term from the bookmark probe demotes it to a scan of
+// the whole bookmarks table per candidate row.
 describe('retention prune paths', () => {
   it('the boundary probe walks the covering per-buffer index', () => {
     const detail = plan(
@@ -723,13 +678,8 @@ describe('retention prune paths', () => {
   });
 });
 
-// The noise clock's access path (db/retention.ts deleteNoiseBatch). Two pins:
-// the partial index must drive the time-range scan (SQLite only considers it
-// when the query's type list implies the index predicate — both are generated
-// from shared EARLY_PRUNE_TYPES, so they match by construction), and the LIVE
-// index's DDL must still contain the generated list — someone widening the
-// shared set without migrating the index would otherwise silently stop
-// covering the new type.
+// SQLite only considers the partial index when the query's type list implies
+// the index predicate; both are generated from EARLY_PRUNE_TYPES.
 describe('noise-clock paths', () => {
   let earlyPruneSql: string;
   beforeAll(async () => {
@@ -753,11 +703,9 @@ describe('noise-clock paths', () => {
   });
 
   it('a stale index predicate is rebuilt by the boot self-heal, not left to crash', async () => {
-    // Simulate a deployed DB whose index predates an EARLY_PRUNE_TYPES edit:
-    // without the heal, db/retention.ts's INDEXED BY statements fail to
-    // prepare at module load — a boot crash-loop a fresh-DB CI run can never
-    // reproduce, which is exactly why this exercises the rebuild path
-    // directly instead of asserting the (always-fresh) index matches.
+    // An index that predates an EARLY_PRUNE_TYPES edit makes db/retention.ts's
+    // INDEXED BY statements fail to prepare at module load. A fresh DB never
+    // has one, so the stale index is built by hand.
     const { ensureNoiseIndexCurrent } = await import('./index.js');
     db.exec(`DROP INDEX idx_messages_noise_time`);
     db.exec(
@@ -772,14 +720,12 @@ describe('noise-clock paths', () => {
   });
 });
 
-// The highlight partial indexes carry their payload columns so the highlight
-// reads and counts are index-only (#1073). A deployed DB keeps the older
-// payload-less shape under the same name unless the boot heal compares the
-// DDL — exercised here against deliberately old indexes, as a fresh DB never
-// takes that path — and a heal of the current shape must not rebuild.
+// A deployed DB keeps the payload-less index shape under the same name unless
+// the boot heal compares the DDL (#1073). A fresh DB never takes that path, so
+// the old indexes are built by hand.
 describe('highlight index heal', () => {
-  // Any DDL bumps the schema version; a freed root page can be reused by the
-  // CREATE, so the page number alone can't tell a no-op from a rebuild.
+  // Any DDL bumps the schema version. A freed root page can be reused by the
+  // CREATE, so the page number cannot tell a no-op from a rebuild.
   const schemaVersion = () => db.pragma('schema_version', { simple: true }) as number;
 
   it('rebuilds payload-less highlight indexes to the covering shape, once', async () => {
@@ -811,11 +757,8 @@ describe('highlight index heal', () => {
   });
 });
 
-// The bouncer's CHATHISTORY windows (loadHistoryWindow) order by TIME — a
-// timestamp API — and before idx_messages_buf_time every window walked the
-// buffer's whole history through the id index and sorted it (#1075). Every
-// window shape, with and without event playback, must be one range seek on
-// the time index, cursor bounds inside the seek, no sort.
+// CHATHISTORY windows order by time. Through the id index a window walks the
+// buffer's whole history and sorts it (#1075).
 describe('chathistory window grid', () => {
   it('32 window shapes, each one seek on idx_messages_buf_time', async () => {
     const { loadHistoryWindowSql } = await import('./messages.js');
@@ -856,9 +799,7 @@ describe('chathistory window grid', () => {
     expect(checked).toBe(32);
   });
 
-  // CHATHISTORY TARGETS (listActiveTargetsInWindow shape, messages arm): the
-  // same index turns each buffer's contribution from a walk of its whole
-  // history into a seek of the asked-for time range. The sort is over one row
+  // listActiveTargetsInWindow shape, messages arm. The sort is over one row
   // per buffer, not per message.
   it('TARGETS seeks each buffer by the time range', async () => {
     await import('./messages.js'); // registers the SQL functions the statement names
@@ -879,13 +820,9 @@ describe('chathistory window grid', () => {
   });
 });
 
-// The backfill anchor (newestConversationTime/-Times, #1283): the newest
-// conversation line a buffer holds, read synchronously once per buffer when a
-// draft/chathistory network registers and again at each JOIN. Its `id <= ?`
-// bound must not choose the index: through idx_messages_buf_unread it read the
-// whole buffer and sorted it by time, seconds per call on a big channel, which
-// stalled the event loop long enough for other networks' registrations to
-// time out.
+// The `id <= ?` bound must not choose the index: through
+// idx_messages_buf_unread the read walks the whole buffer and sorts it by
+// time, synchronously, long enough to time out other registrations (#1283).
 describe('backfill anchor', () => {
   it('is one seek on idx_messages_buf_time from the newest end, no sort', async () => {
     const { NEWEST_CONVERSATION_SQL } = await import('./messages.js');
@@ -903,11 +840,9 @@ describe('backfill anchor', () => {
   });
 });
 
-// MARKREAD maps a read pointer (an id) to a time and back (bouncer.ts). Both
-// lookups run on a client's command and must stay seeks on the per-buffer id
-// index. idx_messages_buf_time (buffer_id, time) now offers the planner a
-// competing path for the time-bounded steps; these pins are what keep it
-// from taking one and turning a MARKREAD into a walk and a sort.
+// MARKREAD maps a read pointer (an id) to a time and back. For the
+// time-bounded steps idx_messages_buf_time is a competing path that would
+// turn the seek into a walk and a sort.
 describe('read-marker paths', () => {
   it('each bisection step is an index seek (newestIdAtOrBefore shape)', () => {
     const detail = plan(
@@ -939,9 +874,6 @@ describe('read-marker paths', () => {
 });
 
 describe('retention paths', () => {
-  // The band window's delete (db/retention.ts), planned from the text it
-  // prepares: the window rides the per-buffer index, and each thread probe
-  // is a seek.
   it('the band delete rides the per-buffer index, its thread probes seeks', async () => {
     const { BAND_DELETE_SQL } = await import('./retention.js');
     const detail = (

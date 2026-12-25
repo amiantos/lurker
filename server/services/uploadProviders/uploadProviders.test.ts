@@ -13,12 +13,8 @@ import type { PostBufferResult } from './multipart.js';
 import { bufferSource } from './source.js';
 import { createHash } from 'node:crypto';
 
-// UPLOADS now go through multipart.postMultipart (node:http + pipeline), never
-// fetch — undici buffers request bodies, which is the whole point of #543. So the
-// upload path is captured by spying on that one helper, and what we assert is the
-// multipart PARTS (field name, filename, content type, source) rather than a
-// FormData object. The DELETE paths still use fetch (tiny bodies), so the fetch
-// capture below stays for them.
+// Uploads go through multipart.postMultipart, never fetch: undici buffers
+// request bodies (#543).
 interface CapturedPost {
   url: string | null;
   parts: multipart.StreamPart[] | null;
@@ -37,15 +33,14 @@ function capturePost(): CapturedPost {
   return captured;
 }
 
-/** The file part of a captured multipart post, for shape assertions. */
 function filePart(cap: CapturedPost, name: string): multipart.StreamPart & { source: unknown } {
   const part = cap.parts?.find((p) => p.name === name);
   if (!part || !('source' in part)) throw new Error(`no file part named ${name}`);
   return part as multipart.StreamPart & { source: unknown };
 }
 
-// Captures a fetch() call — used by the DELETE tests (and catbox's HEAD probe),
-// which legitimately still use fetch.
+// Captures fetch(), which the delete requests other than catbox's use; catbox
+// posts its delete through postBuffer and uses fetch only for the probe.
 function captureFormData(): {
   url: string | null;
   init: RequestInit | null;
@@ -67,7 +62,6 @@ function captureFormData(): {
   return captured;
 }
 
-// Catbox's DELETE still uses postBuffer (a small hand-encoded body).
 function captureCatboxCall(): {
   url: string | null;
   body: Buffer | null;
@@ -89,7 +83,6 @@ function captureCatboxCall(): {
   return captured;
 }
 
-/** Stub the streamed PUT the s3 driver uses. */
 function capturePut(): { url: string | null; headers: Record<string, string> | null } {
   const captured: { url: string | null; headers: Record<string, string> | null } = {
     url: null,
@@ -109,9 +102,7 @@ let captureResponse: Response;
 let catboxResponse: PostBufferResult;
 let postResponse: PostBufferResult;
 
-/** Every driver takes an UploadSource now; the tests' bytes are small, so a
- *  buffer source is the natural stand-in. The streaming (file-source) path gets
- *  its own real-HTTP coverage in multipart.test.ts. */
+/** The file-source streaming path is covered over real HTTP in multipart.test.ts. */
 function src(bytes: number[]): ReturnType<typeof bufferSource> {
   return bufferSource(Buffer.from(bytes));
 }
@@ -175,9 +166,8 @@ describe('catbox provider', () => {
     );
     expect(cap.url).toBe('https://catbox.moe/user/api.php');
     expect(cap.headers!['User-Agent']).toMatch(/^Lurker\//);
-    // Text fields carry values; the file part carries a source postMultipart
-    // streams. Content-Length is still exact (catbox stalls on chunked encoding),
-    // which multipart.test.ts asserts against a real socket.
+    // Catbox stalls on chunked encoding; multipart.test.ts asserts the exact
+    // Content-Length against a real socket.
     expect(cap.parts).toEqual([
       { name: 'reqtype', value: 'fileupload' },
       { name: 'userhash', value: 'abc123' },
@@ -219,8 +209,7 @@ describe('catbox provider', () => {
     });
   });
 
-  // Deletability is decided at capture time: only a userhash upload can ever be
-  // deleted on catbox's side, so only it carries a ref.
+  // Catbox can only delete a userhash upload, so only that one carries a ref.
   it('returns the served filename as ref for userhash uploads, no ref when anonymous', async () => {
     capturePost();
     postResponse = { status: 200, headers: {}, text: 'https://files.catbox.moe/xyz.png' };
@@ -249,17 +238,15 @@ describe('catbox provider', () => {
   });
 
   it('delete resolves a non-success reply only when the public URL proves the file is gone', async () => {
-    // Catbox says "doesn't exist" both for a genuinely-deleted file and for one
-    // the current userhash doesn't own. The driver probes the public URL to
-    // disambiguate: 404 → really gone (success)…
+    // Catbox says "doesn't exist" both for a deleted file and for one the
+    // userhash doesn't own; a 404 on the public URL tells them apart.
     vi.spyOn(multipart, 'postBuffer').mockResolvedValue({
       status: 200,
       headers: {},
       text: "File doesn't exist?",
     });
-    // ⚠ A one-byte GET, never a HEAD: files.catbox.moe answers a HEAD for a
-    // missing file with 200 and an empty body (#1289), so a HEAD could never
-    // prove the file gone.
+    // A one-byte GET, not a HEAD: files.catbox.moe answers a HEAD for a missing
+    // file with 200 and an empty body (#1289).
     globalThis.fetch = vi.fn<typeof fetch>(async (url, init) => {
       expect(String(url)).toBe('https://files.catbox.moe/gone.png');
       expect(init?.method).toBe('GET');
@@ -268,9 +255,8 @@ describe('catbox provider', () => {
     });
     await expect(catbox.delete('gone.png', { userhash: 'h' })).resolves.toBeUndefined();
 
-    // …but a file that's still being served must NOT count as deleted — that's
-    // the userhash-mismatch case, and dropping the record would strand the file.
-    // The served byte is cancelled, not read.
+    // A file still served is the userhash-mismatch case: dropping the record
+    // would strand it. The served byte is cancelled, not read.
     let cancelled = false;
     globalThis.fetch = vi.fn<typeof fetch>(async () => {
       const body = new ReadableStream({
@@ -328,11 +314,9 @@ describe('dropper provider', () => {
     expect(result.url).toBe('https://cdn.test/aB3kZ.gif');
   });
 
-  // ⚠⚠ The claim posted to dropper must stay the BARE mime, never the stored-header
-  // form the s3 driver sends (#788). Dropper matches a claim against an exact
-  // allowlist of bare types, so a `text/plain; charset=utf-8` claim 415s EVERY text
-  // upload on the hosted service — dropper pins the charset on its own PutObject.
-  // The bare mime is the identity; the parameter belongs only on a header we write.
+  // Dropper matches the claim against an exact allowlist of bare types, so the
+  // `text/plain; charset=utf-8` form the s3 driver stores would 415 every text
+  // upload (#788). Dropper pins the charset on its own PutObject.
   it('posts the bare mime as its claim, with no charset parameter', async () => {
     for (const mime of ['text/plain', 'text/markdown', 'application/json']) {
       const cap = capturePost();
@@ -424,11 +408,11 @@ describe('zipline provider', () => {
       { url: 'https://zl.test', token: 'ziptok' },
     );
     expect(cap.url).toBe('https://zl.test/api/upload');
-    // Raw token, NOT "Bearer …" — Zipline's middleware decrypts the header verbatim.
+    // Raw token, no "Bearer": Zipline's middleware decrypts the header verbatim.
     expect(cap.headers!.authorization).toBe('ziptok');
     expect(cap.headers!['User-Agent']).toMatch(/^Lurker\//);
     expect(filePart(cap, 'file').filename).toBe('x.png');
-    // The upstream /u/ view path is rewritten to /raw/ on the way out (#589).
+    // The /u/ view path is rewritten to /raw/ (#589).
     expect(result.url).toBe('https://zl.test/raw/x.png');
   });
 
@@ -511,9 +495,8 @@ describe('zipline provider', () => {
     expect(v3.ref).toBeUndefined();
   });
 
-  // #589: /u/ serves an HTML viewer page wrapping the file. Lurker's media
-  // viewer classifies by extension, so a /u/*.txt link fetched into the text
-  // pane renders Zipline's HTML at the reader; /raw/ serves the bytes.
+  // /u/ serves an HTML viewer page wrapping the file, which the media viewer's
+  // text pane would render for a /u/*.txt link; /raw/ serves the bytes (#589).
   it('rewrites the /u/ view path to /raw/ on both response shapes', async () => {
     capturePost();
     postResponse = {
@@ -542,11 +525,10 @@ describe('zipline provider', () => {
   });
 
   it('only rewrites the leading path segment, and leaves other shapes alone', async () => {
-    // A substring replace would corrupt each of these.
+    // A substring replace would corrupt each of the first three.
     expect(zipline.toRawUrl('https://zl.test/u/u/x.txt')).toBe('https://zl.test/raw/u/x.txt');
     expect(zipline.toRawUrl('https://u.test/u/x.txt')).toBe('https://u.test/raw/x.txt');
     expect(zipline.toRawUrl('https://zl.test/files/u/x.txt')).toBe('https://zl.test/files/u/x.txt');
-    // Already raw, an unrecognized route, and an unparseable value all pass through.
     expect(zipline.toRawUrl('https://zl.test/raw/x.txt')).toBe('https://zl.test/raw/x.txt');
     expect(zipline.toRawUrl('https://zl.test/view/x.txt')).toBe('https://zl.test/view/x.txt');
     expect(zipline.toRawUrl('not a url')).toBe('not a url');
@@ -594,7 +576,7 @@ describe('chibisafe provider', () => {
     expect(cap.url).toBe('https://cb.test/api/upload');
     expect(cap.headers!['x-api-key']).toBe('chibikey');
     expect(cap.headers!['User-Agent']).toMatch(/^Lurker\//);
-    // Chibisafe's uploader expects the lolisafe-lineage field name `file[]`.
+    // Chibisafe's uploader expects the lolisafe field name `file[]`.
     expect(filePart(cap, 'file[]').filename).toBe('x.png');
     expect(result.url).toBe('https://cb.test/x1y2z.png');
   });
@@ -700,8 +682,7 @@ describe('s3 provider', () => {
 
   it('buildObjectKey sanitizes prefix/kind and keeps a safe extension', () => {
     const key = s3.buildObjectKey('photo.PNG', { prefix: 'lurker/../etc', kind: 'thumb' });
-    // '..' segments are dropped entirely — a proxy serving the bucket could
-    // normalize them.
+    // '..' segments are dropped: a proxy serving the bucket could normalize them.
     expect(key).toMatch(/^lurker\/etc\/thumb\/[A-Za-z0-9_-]{8}\.png$/);
     expect(s3.buildObjectKey('noext', {})).toMatch(/^[A-Za-z0-9_-]{8}\.bin$/);
     expect(s3.buildObjectKey('evil.<scr>', {})).toMatch(/\.bin$/);
@@ -728,7 +709,6 @@ describe('s3 provider', () => {
     expect(a.headers.authorization).toMatch(
       /^AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE\/20260102\/auto\/s3\/aws4_request, SignedHeaders=cache-control;content-type;host;x-amz-content-sha256;x-amz-date, Signature=[0-9a-f]{64}$/,
     );
-    // A different secret must change the signature.
     const c = s3.signObjectRequest({ ...args, secretAccessKey: 'other' }, now);
     expect(c.headers.authorization).not.toBe(a.headers.authorization);
   });
@@ -744,8 +724,7 @@ describe('s3 provider', () => {
     expect(cap.url).toMatch(/^http:\/\/minio\.test:9000\/lurker\/[A-Za-z0-9_-]{8}\.png$/);
     const key = cap.url!.slice('http://minio.test:9000/lurker/'.length);
     expect(result.url).toBe(`https://cdn.test/${key}`);
-    // The payload hash is streamed from the source (source.hashOf), not computed
-    // from a Buffer the driver holds — but it must still be the real sha256.
+    // The hash is streamed via source.hashOf; it must still be the real sha256.
     expect(cap.headers!['x-amz-content-sha256']).toBe(
       createHash('sha256')
         .update(Buffer.from([0x89, 0x50]))
@@ -755,18 +734,14 @@ describe('s3 provider', () => {
     expect(cap.headers!.authorization).toContain('AWS4-HMAC-SHA256');
   });
 
-  // #788, the self-host half. The bucket replays this header verbatim to every viewer
-  // and nothing of ours is in front of it to add the charset later — so a bare
-  // `text/plain` is what a browser decodes as Latin-1, turning a UTF-8 paste into
-  // mojibake. routes/localUploads.ts has always sent the parameter when serving from
-  // disk; a bucket-backed self-host was the path that didn't.
+  // #788: the bucket replays this header to every viewer, and a browser decodes a
+  // bare `text/plain` as Latin-1, garbling a UTF-8 paste.
   it('states the charset on the stored content-type for text', async () => {
     const cases: [string, string, string][] = [
       ['n.txt', 'text/plain', 'text/plain; charset=utf-8'],
       ['r.md', 'text/markdown', 'text/markdown; charset=utf-8'],
       // RFC 8259 defines no charset parameter for application/json.
       ['d.json', 'application/json', 'application/json'],
-      // Untouched for everything else.
       ['x.png', 'image/png', 'image/png'],
     ];
     for (const [filename, mime, stored] of cases) {
@@ -774,8 +749,7 @@ describe('s3 provider', () => {
       postResponse = { status: 200, headers: {}, text: '' };
       await s3.upload(src([0x68, 0x69]), { filename, mime }, SECRETS);
       expect({ mime, sent: cap.headers!['content-type'] }).toEqual({ mime, sent: stored });
-      // ⚠ And it must be the SIGNED value: content-type is in SignedHeaders, so a
-      // header the signature didn't cover is a 403 from the store, not a wrong label.
+      // content-type is in SignedHeaders: an unsigned value is a 403 from the store.
       expect(cap.headers!.authorization).toContain('content-type');
     }
   });
@@ -826,7 +800,7 @@ describe('s3 provider', () => {
       now,
     );
     expect(signed.url).toBe('http://minio.test:9000/lurker/abc123.png');
-    // Empty payload hash (sha256 of zero bytes), no content-type/cache-control.
+    // sha256 of zero bytes.
     expect(signed.headers['x-amz-content-sha256']).toBe(
       'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
     );
@@ -850,9 +824,6 @@ describe('s3 provider', () => {
   });
 
   it('delete rejects on 404 — a real DeleteObject never 404s, so the target was wrong', async () => {
-    // S3 answers 204 even for a missing key; a 404 means the config points
-    // somewhere that isn't the object's home (repointed endpoint/bucket) and
-    // must NOT count as "already gone".
     globalThis.fetch = vi.fn<typeof fetch>(async () => new Response('NoSuchKey', { status: 404 }));
     await expect(s3.delete('abc123.png', SECRETS)).rejects.toMatchObject({
       code: 'PROVIDER_ERROR',
@@ -872,8 +843,7 @@ describe('s3 provider', () => {
   });
 });
 
-// #1038: a provider's error body reaches the user in the upload or delete error, so
-// the 200-unit cap on it must not leave half of an emoji behind.
+// #1038: the body reaches the user, so the 200-unit cap must not split a surrogate pair.
 describe('provider error bodies are capped without splitting an emoji', () => {
   const body = 'x'.repeat(199) + '😀';
   const meta = { filename: 'x.png', mime: 'image/png' };

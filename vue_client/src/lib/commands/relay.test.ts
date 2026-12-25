@@ -121,7 +121,6 @@ describe('parseRelayCommand', () => {
       });
     });
 
-    // A template that really does open with the word is quoted.
     it('takes a quoted pattern that opens with -source as the pattern', () => {
       expect(parseRelayCommand('add webbot "-source <{nick}> {message}"')).toEqual({
         kind: 'add',

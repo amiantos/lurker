@@ -3,8 +3,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { buildNickCandidates } from './nickCompletion.js';
-// Display names (#607): `@bra` finds the user shown as "Brad Root", by the
-// start of the name or of any word in it; the nick is what comes back.
+// Display names (#607): matched by the start of any word; the nick is what comes back.
 describe('buildNickCandidates — display names', () => {
   const buf = {
     target: '#c',
@@ -31,8 +30,7 @@ describe('buildNickCandidates — display names', () => {
   });
 });
 
-// Your own nick is offered, always last (#1496): after the recent speakers and
-// after the alphabetical members, even when it spoke most recently.
+// The own nick comes last even when it spoke most recently (#1496).
 describe('buildNickCandidates — own nick', () => {
   const buf = {
     target: '#c',

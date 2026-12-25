@@ -2,13 +2,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The DCC chat buffer's "not connected" line (#270).
-//
-// QA asked for the same affordance a DM shows when its peer is offline, for a
-// DCC chat whose session is down. A `=nick` buffer has no IRC presence —
-// peerFor deliberately answers null for it — so without this it looks exactly
-// as usable as a live chat, and the first sign of trouble is a line that
-// doesn't send.
+// The DCC chat buffer's "not connected" line (#270). A `=nick` buffer has no
+// IRC presence (peerFor answers null), so the DCC session is its only signal.
 
 import { describe, it, expect, beforeEach } from 'vitest';
 import { mount } from '@vue/test-utils';
@@ -51,9 +46,6 @@ describe('StatusBar — DCC chat session state', () => {
     expect(w.find('.peer-status').exists()).toBe(false);
   });
 
-  // ⚠ The session is independent of the IRC link, so a live chat on a
-  // DISCONNECTED network must still read as live — the inverse of a DM, whose
-  // peer is reported offline the moment our link drops.
   it('reads the DCC session, never the network, so a live chat stays live offline', () => {
     const w = mountOn('=bob', { state: 'disconnected', dccChats: ['bob'] });
     expect(w.find('.peer-status').exists()).toBe(false);
@@ -64,16 +56,14 @@ describe('StatusBar — DCC chat session state', () => {
     expect(w.find('.peer-status').exists()).toBe(false);
   });
 
-  // The line is for DCC chats only — a DM's offline line is unchanged.
   it("leaves a DM's own offline line alone", () => {
     const w = mountOn('bob', { state: 'disconnected' });
     expect(statusText(w)).toBe('bob is offline');
   });
 });
 
-// A chat over TLS (#1157) says so for as long as it is up: the connected line
-// that named the cipher scrolls away, and nothing else in a `=nick` buffer
-// tells a secure chat from a plain one.
+// A chat over TLS (#1157): the connected line naming the cipher scrolls away,
+// and nothing else in a `=nick` buffer tells a secure chat from a plain one.
 describe('StatusBar — secure DCC chat', () => {
   beforeEach(() => {
     setActivePinia(createPinia());

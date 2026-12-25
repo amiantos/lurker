@@ -2,14 +2,9 @@
 // SPDX-License-Identifier: MPL-2.0
 
 /**
- * A real HEVC-coded HEIC, 711 bytes: 96x64, a green band across the top eight rows,
- * red below it on the left half and blue on the right.
- *
- * Written by an actual HEIF encoder (Windows' own, through
- * Windows.Graphics.Imaging.BitmapEncoder), not assembled by hand: what the tests
- * need from it is a real HEVC bitstream, the thing sharp's prebuilt libvips reads
- * the header of and cannot decode, and nothing in this repo can produce one. It
- * carries an `Exif` item, as a camera's would.
+ * A 96x64 HEIC with an `Exif` item: green across the top eight rows, red below
+ * on the left half, blue on the right. Encoder output (Windows BitmapEncoder):
+ * sharp's prebuilt libvips reads a real HEVC bitstream's header and cannot decode it.
  */
 export const HEIC_WIDTH = 96;
 export const HEIC_HEIGHT = 64;

@@ -1,13 +1,10 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// A message the network sends twice is stored once (IrcConnection.publish →
-// alreadyPersisted). A self-hosted ircd did this in production: one PRIVMSG
-// reached one connection twice, with the same msgid and server-time. Driven
-// through the inbound `message` event with the real publish, against the
-// isolated database.
+// A self-hosted ircd delivered one PRIVMSG to one connection twice, with the
+// same msgid and server-time.
 
-// MUST be first: redirects DATABASE_PATH before the imports below open the db.
+// Must be first: redirects DATABASE_PATH before the imports below open the db.
 import '../test-utils/isolateDb.js';
 import { beforeAll, describe, expect, it } from 'vitest';
 import db from '../db/index.js';
@@ -38,8 +35,6 @@ function makeConn(): IrcConnection {
   return new IrcConnection({ network, onEvent: () => {} });
 }
 
-// Mark a channel as joined (this.channels is keyed lowercase; .name is the case
-// we joined with).
 function join(conn: IrcConnection, name: string): void {
   conn.upsertChannel(name);
 }
@@ -88,8 +83,8 @@ describe('a message the network sends twice', () => {
 
   it('is kept in each buffer when the msgid is the same', () => {
     const conn = makeConn();
-    // Both channels already have history, as channels do: a buffer that doesn't
-    // exist yet can't hold a repeat, so the lookup is skipped for it.
+    // Both channels need history first: the repeat lookup is skipped for a
+    // buffer that doesn't exist yet.
     receive(conn, { target: '#one', message: 'earlier in one', tags: { msgid: 'one-0' } });
     receive(conn, { target: '#two', message: 'earlier in two', tags: { msgid: 'two-0' } });
     receive(conn, { target: '#one', message: 'to both', tags: { msgid: 'shared-1' } });
@@ -134,8 +129,7 @@ describe('a message the network sends twice', () => {
 
   it("in an engine catch-up, never takes the catch-up's own line for a re-delivery (2.4.1)", () => {
     // The engine's `attached` phase marks where stored history ended; a line the
-    // backlog itself stored is above it, so a second identical line is a second
-    // line, not a re-delivery of the first.
+    // backlog itself stored is above it, so an identical second line is new.
     const conn = makeConn();
     join(conn, '#lobby');
     const phase = (p: string, info = {}) =>
@@ -190,7 +184,7 @@ describe('a message the network sends twice', () => {
       hostname: 'h',
       time: TIME,
     });
-    // The rename moves the buffer. The row's own `target` keeps the name it
+    // The rename moves the buffer; the row's own `target` keeps the name it
     // arrived under.
     expect(rows('brb').map((r) => r.buffer)).toEqual(['bob_away']);
     conn.catchingUp = true;

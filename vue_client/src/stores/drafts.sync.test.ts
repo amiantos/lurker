@@ -3,10 +3,9 @@
 
 // @vitest-environment happy-dom
 
-// What was typed is never replaced by an older copy from the server. A flush is
-// only done when the server says it has it: one sent with no socket, or into a
-// socket that died, is sent again behind the snapshot that follows the
-// reconnect, and that snapshot leaves the typed text alone.
+// A flush is done only when the server says it has the draft. One sent with no
+// socket, into a socket that died, or never answered is sent again behind the
+// reconnect snapshot, which leaves the typed text alone.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
@@ -179,8 +178,8 @@ describe('a draft the server has', () => {
     expect(drafts.forBuffer(1, '#chan')).toBe('theirs, and newer');
   });
 
-  // The server's own answer to a flush whose reply it didn't keep comes back
-  // to the sender ahead of the ACK. It has the sender's text.
+  // The server's answer to a flush whose reply it didn't keep reaches the
+  // sender ahead of the ACK, carrying the sender's text.
   it('takes the server’s answer to the flush in flight, but not once more is typed', async () => {
     const drafts = useDraftStore();
     const answer = held();
@@ -256,7 +255,6 @@ describe('a draft another device changed meanwhile', () => {
     drafts.setLocal(1, '#chan', 'typed offline');
     vi.advanceTimersByTime(60_000);
     send.mockImplementation(() => Promise.resolve({ ok: true }));
-    // The other device wrote meanwhile: the snapshot is at 9.
     drafts.seed(serverHasAt('written elsewhere', 9));
     expect(frames().at(-1)).toMatchObject({ body: 'typed offline', base: 7, age: 60_000 });
   });
@@ -274,7 +272,7 @@ describe('a draft another device changed meanwhile', () => {
     // The server follows its refusal with the draft that stands.
     drafts.applyRemoteUpdate(1, '#chan', 'written elsewhere', null, 9);
     expect(drafts.forBuffer(1, '#chan')).toBe('written elsewhere');
-    // And nothing is held over the next snapshot.
+    // Nothing is held over the next snapshot.
     drafts.seed(serverHasAt('written elsewhere', 9));
     expect(drafts.forBuffer(1, '#chan')).toBe('written elsewhere');
   });

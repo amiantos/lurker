@@ -11,13 +11,10 @@ import { useAvatarSetsStore } from '../stores/avatarSets.js';
 import { useViewport } from '../composables/useViewport.js';
 import { resetOnboarding, useOnboarding } from '../composables/useOnboarding.js';
 
-// The first-run flow's first step: how chat should look. What a new account's
-// answer writes, and what it gets when it never answers.
-
 let wrapper: VueWrapper | null = null;
 type PatchMany = (changes: Record<string, unknown>) => Promise<void>;
 let patchMany: ReturnType<typeof vi.fn<PatchMany>>;
-// Requests the flow tried to make. None: see the last test.
+// Never reset: the last test asserts on every mount in the file.
 let fetched = 0;
 
 function mountFlow(isMobile: boolean, values: Record<string, unknown> = {}) {
@@ -26,8 +23,7 @@ function mountFlow(isMobile: boolean, values: Record<string, unknown> = {}) {
   settings.values = values as never;
   patchMany = vi.fn<PatchMany>(async () => {});
   settings.patchMany = patchMany as never;
-  // Every bundled tile set, as if its manifest had loaded: the avatar card
-  // draws real tiles, and nothing here may reach for the network.
+  // Manifests preloaded: the avatar card draws real tiles and would otherwise fetch them.
   useAvatarSetsStore().builtinManifests = {
     '/avatars/ealain': { count: 32, ext: 'webp' },
     '/avatars/plain-light': { count: 1, ext: 'webp' },
@@ -231,8 +227,6 @@ describe('OnboardingFlow — the look step', () => {
     expect(useOnboarding().isOpen.value).toBe(false);
   });
 
-  // The avatar card draws real tiles; with the manifests in place none of the
-  // mounts above should have asked a server for anything.
   it('never reached for the network', () => {
     expect(fetched).toBe(0);
   });

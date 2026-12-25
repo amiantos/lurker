@@ -3,14 +3,8 @@
 
 // @vitest-environment happy-dom
 
-// Keystroke-level coverage of the composer's Tab-completion. This is the one
-// corner of the client where the logic is genuinely intricate — three selection
-// UIs (`@` picker, `#` picker, mobile strip), an in-place cycle, and a shared
-// session that has to survive a commit — and all of it only runs in response to
-// real key events, so a pure unit test of the candidate builders can't see it.
-// Two shipped bugs hid in exactly that gap: a picker prop nothing bound, and a
-// Tab cycle that dead-ended on the first match because the commit appended a
-// space that terminated the token.
+// Tab-completion runs only in response to real key events, so unit tests of
+// the candidate builders cannot reach it.
 
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
@@ -32,30 +26,22 @@ import { useScrollState } from '../../composables/useScrollState.js';
 import MessageInput from './MessageInput.vue';
 import NickPicker from '../pickers/NickPicker.vue';
 
-// Module-level singleton shared by every consumer, so a test that flips it to
-// mobile has to put it back (see the afterEach) or it leaks into the rest of
-// the file.
+// Module-level singleton: a test that sets it to mobile must reset it (afterEach).
 const { isMobile } = useViewport();
 
-// The composer sends typing state / drafts over the socket as you type. There's
-// no socket in a test, and none of it is what we're exercising.
-// socketSendWithAck carries the real signature rather than `() => null`: it
-// returns a promise when the socket is open, and the tests that need a send to
-// look like it landed have to be able to say so without cast-fighting the mock.
+// socketSendWithAck keeps the real signature: it returns a promise when the
+// socket is open, and some tests resolve it to simulate a delivered send.
 vi.mock('../../composables/useSocket.js', () => ({
   socketSend: vi.fn<() => void>(),
   socketSendWithAck: vi.fn<() => Promise<AckResult> | null>(() => null),
   onSocketOpen: vi.fn<() => () => void>(() => () => {}),
 }));
 
-// The mocked socket senders, so the command-dispatch tests can assert the wire
-// payload. Which one a command uses is not incidental: `sendOrToast` fires
-// socketSend, while anything that wants delivery confirmation (`ackedSend`, and
-// so every message-shaped command) goes through socketSendWithAck.
+// `sendOrToast` fires socketSend; anything wanting delivery confirmation
+// (`ackedSend`, so every message-shaped command) uses socketSendWithAck.
 import { socketSend, socketSendWithAck, type AckResult } from '../../composables/useSocket.js';
 
-// What went out for the server to act on. A draft's saves ride the same
-// acknowledged path and are not what these tests are about.
+// Draft saves ride the same acknowledged path and are filtered out.
 const ackedSends = () =>
   vi
     .mocked(socketSendWithAck)
@@ -63,8 +49,8 @@ const ackedSends = () =>
     .filter((f) => !String(f.type).startsWith('draft-'));
 
 const CHANNELS = ['#apple', '#mango', '#zebra'];
-// `mallory` is a second m-nick beside your own, so the own-nick test can see
-// the order the two come in.
+// `mallory` is a second m-nick beside the own nick, so the own-nick test can
+// see their order.
 const MEMBERS = ['alice', 'alexis', 'bob', 'mallory', 'me'];
 
 function seedStores(activeTarget = '#zebra', recent: string[] = []) {
@@ -86,16 +72,14 @@ function seedStores(activeTarget = '#zebra', recent: string[] = []) {
     } as never;
   }
   networks.activeKey = `1::${activeTarget}`;
-  // The MRU trail the real store would have built from activeKey activations:
-  // most-recent first, and the buffer you're in is always at the front.
+  // Most-recent first; the active buffer always leads.
   recentBuffers.keys = [`1::${activeTarget}`, ...recent.map((t) => `1::${t}`)];
   return { networks, buffers, recentBuffers };
 }
 
-// Mounted composers are torn down in afterEach: MessageInput's onMounted adds a
-// window listener and registers itself with setComposerOverlayHandlers — module
-// singletons — so a leaked mount would leave the *previous* test's composer
-// wired to the overlay handlers.
+// Unmounted in afterEach: onMounted adds a window listener and registers with
+// the setComposerOverlayHandlers singleton, so a leaked mount stays wired to
+// the overlay handlers.
 let mounted: VueWrapper[] = [];
 
 async function mountComposer() {
@@ -107,15 +91,12 @@ async function mountComposer() {
   return { wrapper, textarea, el: textarea.element as HTMLTextAreaElement };
 }
 
-// Let Vue's render flush and applyCompletion's queueMicrotask (which parks the
+// Lets Vue's render and applyCompletion's queueMicrotask (which parks the
 // caret and records it on the session) run before the next keystroke.
 async function flush() {
   await new Promise((r) => setTimeout(r, 0));
 }
 
-// Type `value` into the composer: set it, put the caret at the end, and fire the
-// input event the composer listens for — the same sequence a real keystroke
-// produces.
 async function type(el: HTMLTextAreaElement, value: string) {
   el.value = value;
   el.setSelectionRange(value.length, value.length);
@@ -130,19 +111,15 @@ async function tab(el: HTMLTextAreaElement, opts: { shift?: boolean } = {}) {
   await flush();
 }
 
-// Open an IME composition. Everything typed after this and before the matching
-// commit is one composing run: the DOM value still updates per keystroke, but
-// Vue's v-model stops tracking it (vModelText bails on `el.composing`), so the
-// model — and every suggester decision made from it — freezes at whatever the
-// draft was when the composition opened. Android soft keyboards do this for
-// every word; Firefox on Android is where it was first reported.
+// While composing, the DOM value updates per keystroke but v-model would not
+// track it (vModelText bails on `el.composing`), so the composer binds
+// `:value` + `@input`. Android soft keyboards compose every word.
 function composeStart(el: HTMLTextAreaElement) {
   el.dispatchEvent(new Event('compositionstart', { bubbles: true }));
 }
 
-// Close the composing run. Deliberately fires compositionend *alone*, with no
-// trailing `input` — that's the case the composer's own compositionend listener
-// exists to cover.
+// Fires compositionend alone, with no trailing `input`: the case the
+// composer's compositionend listener covers.
 async function commitComposition(el: HTMLTextAreaElement) {
   el.dispatchEvent(new Event('compositionend', { bubbles: true }));
   await flush();
@@ -167,13 +144,12 @@ describe('MessageInput Tab-completion', () => {
       await type(el, '#');
       await tab(el);
 
-      // Alphabetically #apple would lead; recency puts the buffer you're in first.
       expect(el.value).toBe('#zebra ');
     });
 
     it('cycles through the candidates on repeat Tab', async () => {
-      // The bug this whole file exists for: the commit appends a trailing space,
-      // so a second Tab found no token under the caret and dead-ended here.
+      // Regression: the commit's trailing space left no token under the caret for
+      // the second Tab.
       seedStores('#zebra');
       const { el } = await mountComposer();
 
@@ -187,7 +163,6 @@ describe('MessageInput Tab-completion', () => {
       await tab(el);
       expect(el.value).toBe('#mango ');
 
-      // …and wraps.
       await tab(el);
       expect(el.value).toBe('#zebra ');
     });
@@ -204,7 +179,7 @@ describe('MessageInput Tab-completion', () => {
     });
 
     it('orders the cycle by recency, then alphabetically', async () => {
-      // In #zebra, was just in #mango; #apple is unvisited this session.
+      // #mango is the previous buffer; #apple is unvisited.
       seedStores('#zebra', ['#mango']);
       const { el } = await mountComposer();
 
@@ -225,8 +200,7 @@ describe('MessageInput Tab-completion', () => {
       await tab(el);
 
       expect(el.value).toBe('join #apple ');
-      // Cycling replaces only the completed token — #apple is the sole match for
-      // the "#a" prefix, so it stays put rather than walking into #mango.
+      // #apple is the sole match for "#a", so the cycle stays on it.
       await tab(el);
       expect(el.value).toBe('join #apple ');
     });
@@ -246,9 +220,7 @@ describe('MessageInput Tab-completion', () => {
     });
 
     it('keeps the addressing colon across a cycle at line start', async () => {
-      // A nick at line start is being addressed, so it gets ': ' — and every Tab
-      // in the cycle has to keep reproducing it. The suffix rides on the session
-      // for exactly this reason; re-deriving it per cycle dropped it.
+      // The ': ' suffix rides on the session; re-deriving it per cycle dropped it.
       seedStores('#zebra');
       const { el } = await mountComposer();
 
@@ -260,11 +232,9 @@ describe('MessageInput Tab-completion', () => {
       expect(el.value).toBe('alice: ');
     });
 
-    // The addressing punctuation is a setting (#835). It stores the mark alone
-    // and the space is always appended, so the four cases below are the four
-    // code paths that seed a line-start session — picker, in-place Tab, strip,
-    // Reply — each read through the one helper, and any of them could regress
-    // back to the literal on its own.
+    // The setting (#835) stores the mark alone; the space is always appended. The
+    // four tests below cover the four paths that seed a line-start session:
+    // picker, in-place Tab, strip, Reply.
     it('takes the addressing punctuation from the setting, across the cycle', async () => {
       seedStores('#zebra');
       useSettingsStore().values['input.completion.nick_suffix'] = ',';
@@ -279,9 +249,8 @@ describe('MessageInput Tab-completion', () => {
     });
 
     it('addresses with a bare space when the punctuation setting is empty', async () => {
-      // In-place Tab (no '@', no picker) is the path that appends nothing
-      // mid-line, so it is the one most likely to be handed '' and drop the
-      // space too.
+      // In-place Tab appends nothing mid-line, so it is the path most likely to
+      // drop the space when handed ''.
       seedStores('#zebra');
       useSettingsStore().values['input.completion.nick_suffix'] = '';
       const { el } = await mountComposer();
@@ -313,18 +282,17 @@ describe('MessageInput Tab-completion', () => {
       await flush();
       expect(el.value).toBe('bob, sure');
 
-      // Already addressed under THIS suffix — a second Reply must not stack a
-      // second `bob, ` (the check compares against the configured form, not
-      // the old literal).
+      // A second Reply must not stack a second `bob, `: the check compares against
+      // the configured suffix.
       addressNick('bob');
       await flush();
       expect(el.value).toBe('bob, sure');
     });
 
     it('Reply recognises a draft addressed under another form', async () => {
-      // The draft can predate a settings change, or come from a client with its
-      // own form (iOS still writes `nick: `, and drafts sync) — any punctuation
-      // after the nick counts, so this must not become `bob, bob: sure`.
+      // A draft can predate a settings change or come from a client with its own
+      // form (iOS writes `nick: `, and drafts sync); any punctuation after the
+      // nick counts.
       seedStores('#zebra');
       useSettingsStore().values['input.completion.nick_suffix'] = ',';
       const { el } = await mountComposer();
@@ -336,9 +304,8 @@ describe('MessageInput Tab-completion', () => {
     });
 
     it('Reply still addresses a draft that merely opens with the nick as a word', async () => {
-      // "will" is a nick and a word. Under any non-empty suffix the bare
-      // `will ` form is NOT an address, so Reply prepends — the "already
-      // addressed" check must demand punctuation, not just the nick.
+      // "will" is a nick and a word. Under a non-empty suffix the
+      // already-addressed check must demand punctuation, not just the nick.
       seedStores('#zebra');
       const { el } = await mountComposer();
 
@@ -349,10 +316,8 @@ describe('MessageInput Tab-completion', () => {
     });
 
     it('Reply does not mistake a longer nick for the addressed one', async () => {
-      // `bob_` is bob's ghost and `bobł` is someone else; a draft addressed to
-      // either must not read as "already addressed to bob". The mark run has
-      // to exclude nick characters — Unicode letters (`\w` is ASCII-only) and
-      // the RFC specials — not just `\w`.
+      // The mark run must exclude nick characters: Unicode letters (`\w` is
+      // ASCII-only) and the RFC specials.
       seedStores('#zebra');
       const { el } = await mountComposer();
 
@@ -368,9 +333,8 @@ describe('MessageInput Tab-completion', () => {
     });
 
     it('under an empty suffix, a draft opening with the nick already counts as addressed', async () => {
-      // With "space only" the addressed form and the nick-as-a-word form are
-      // the same text; that ambiguity is the convention's, and Reply follows
-      // it rather than producing `bob bob is wrong`.
+      // With an empty suffix the addressed form and the nick-as-a-word form are
+      // the same text.
       seedStores('#zebra');
       useSettingsStore().values['input.completion.nick_suffix'] = '';
       const { el } = await mountComposer();
@@ -382,9 +346,8 @@ describe('MessageInput Tab-completion', () => {
     });
 
     it('drops trailing whitespace typed into the setting instead of doubling it', async () => {
-      // The description shows the form as `nick: `; typing exactly that into
-      // the field is the natural mistake, and a quoted " " from /set is the
-      // natural way to ask for "space only".
+      // `, ` mirrors the `nick: ` form the description shows; a quoted " " from
+      // /set asks for space only.
       seedStores('#zebra');
       useSettingsStore().values['input.completion.nick_suffix'] = ', ';
       const { el } = await mountComposer();
@@ -400,13 +363,12 @@ describe('MessageInput Tab-completion', () => {
     });
 
     it('offers your own nick last', async () => {
-      // Both m-nicks match "@m": mallory is the first hit and `me` the next
-      // (#1496). The ordering rule itself is covered in nickCompletion.test.ts.
+      // Both m-nicks match "@m" (#1496).
       seedStores('#zebra');
       const { el } = await mountComposer();
 
       await type(el, '@m');
-      // The picker's own rows; it lists bottom-up, nearest the input first.
+      // The picker lists bottom-up, nearest the input first.
       const rows = [...document.querySelectorAll('.vertical-popover .row')]
         .map((r) => r.textContent?.replace(/\s+/g, ' ').trim() ?? '')
         .toReversed();
@@ -418,10 +380,8 @@ describe('MessageInput Tab-completion', () => {
     });
 
     it('completes an @-token in place once the picker is dismissed', async () => {
-      // The picker owns Tab only while it's open. Escape closes it, and Tab then
-      // falls through to in-place completion — which used to match nothing,
-      // because it stripped the '#' sigil off channels but left the '@' on
-      // nicks, then asked for nicks beginning with '@'.
+      // Escape closes the picker and Tab falls through to in-place completion,
+      // which must strip the '@' before matching nicks.
       seedStores('#zebra');
       const { el } = await mountComposer();
 
@@ -436,9 +396,8 @@ describe('MessageInput Tab-completion', () => {
 
   describe('session staleness', () => {
     it('does not rewrite the wrong span after the caret moves', async () => {
-      // A click or tap inside the textarea moves the caret with no keydown to
-      // reset the session. Applying it then would splice the pick in at the old
-      // prefix/tail offsets, mangling the text.
+      // A click moves the caret with no keydown to reset the session; applying it
+      // would splice the pick in at the old offsets.
       seedStores('#zebra');
       const { el } = await mountComposer();
 
@@ -446,8 +405,7 @@ describe('MessageInput Tab-completion', () => {
       await tab(el);
       expect(el.value).toBe('#zebra ');
 
-      // Caret jumps to the very start, as if clicked there. There's no token
-      // under it, so Tab has nothing to complete and must leave the text alone.
+      // No token under the caret at the start, so Tab must leave the text alone.
       el.setSelectionRange(0, 0);
       await tab(el);
 
@@ -455,21 +413,11 @@ describe('MessageInput Tab-completion', () => {
     });
   });
 
-  // A mobile keyboard types a whole word inside one IME composition, and
-  // v-model deliberately drops every input event for its duration — so the
-  // model, and everything derived from it, used to freeze until the word was
-  // committed. The suggester was the reported symptom (the nick strip never
-  // opened; an open `@` picker sat on its unfiltered first page until the
-  // keyboard was dismissed), but the Send button, submit(), the typing
-  // indicator and the draft sync were all stalled on the same stale model.
-  //
-  // Note none of these press Enter to accept: a soft-keyboard Enter arrives
-  // with `isComposing === true`, which every suggester key handler is gated
-  // against on purpose (the IME owns those keys while composing). The real
-  // mobile accept path is a tap on a row, which is what these drive.
+  // A mobile keyboard composes each whole word, and v-model would drop every
+  // input event meanwhile. No test accepts with Enter: a soft-keyboard Enter
+  // has `isComposing === true`, which the suggester key handlers ignore.
   describe('IME composition', () => {
     it('keeps the model tracking the textarea', async () => {
-      // The root fix. Everything below is a consequence of this holding.
       seedStores('#zebra');
       const { el } = await mountComposer();
       const drafts = useDraftStore();
@@ -481,9 +429,8 @@ describe('MessageInput Tab-completion', () => {
     });
 
     it('leaves the Send button usable during the first composed word', async () => {
-      // hasComposerContent reads the model, so a frozen model meant a one-word
-      // message could not be sent at all: Send stayed disabled and the
-      // soft-keyboard Enter is ignored while composing.
+      // hasComposerContent reads the model and the soft-keyboard Enter is ignored
+      // while composing, so a stale model makes a one-word message unsendable.
       seedStores('#zebra');
       const { wrapper, el } = await mountComposer();
 
@@ -497,21 +444,17 @@ describe('MessageInput Tab-completion', () => {
       seedStores('#zebra');
       const { wrapper, el } = await mountComposer();
 
-      // '@' commits on its own — punctuation ends the composing run — so the
-      // picker opens here, unfiltered.
+      // '@' commits on its own (punctuation ends the composing run), so the
+      // picker opens unfiltered.
       await type(el, '@');
-      // …and the nick itself is composed, invisible to v-model.
       composeStart(el);
       await type(el, '@b');
 
-      // The query the picker filters on. Frozen, it stayed '' and the list went
-      // on offering the whole channel.
       expect(wrapper.findComponent(NickPicker).props('query')).toBe('b');
     });
 
     it('opens the mobile nick strip while a composition is in flight', async () => {
-      // The strip is the mobile-only path and never opened at all: it is driven
-      // purely by refreshPicker, which only ran when the model moved.
+      // The mobile strip is driven only by refreshPicker.
       seedStores('#zebra');
       isMobile.value = true;
       const { el } = await mountComposer();
@@ -525,9 +468,8 @@ describe('MessageInput Tab-completion', () => {
     });
 
     it('writes a tapped pick through to the textarea mid-composition', async () => {
-      // v-model skips its DOM write as hard as its model read while composing,
-      // so the splice landed in the model and never appeared on screen — the
-      // pre-fix run left the typed '@b' sitting there untouched.
+      // v-model would skip its DOM write while composing and keep the pick off
+      // screen.
       seedStores('#zebra');
       isMobile.value = true;
       const { el } = await mountComposer();
@@ -544,15 +486,12 @@ describe('MessageInput Tab-completion', () => {
     });
 
     it('clears the textarea when a message is sent mid-composition', async () => {
-      // This PR leaves Send enabled during the first composed word, so the
-      // post-send clear has to actually repaint. It used to land in the model
-      // only: the sent text stayed on screen, and the next composed keystroke
-      // adopted it as the draft again — the message reappearing in the
-      // composer after being sent.
+      // A clear that lands in the model only leaves the sent text on screen, and
+      // the next composed keystroke adopts it as the draft again.
       seedStores('#zebra');
       const { wrapper, el } = await mountComposer();
       const drafts = useDraftStore();
-      // Once, so the file-wide `() => null` default is back for the next test.
+      // Once, so the file-wide `() => null` default returns for the next test.
       vi.mocked(socketSendWithAck).mockReturnValueOnce(Promise.resolve({ ok: true }) as never);
 
       composeStart(el);
@@ -561,16 +500,13 @@ describe('MessageInput Tab-completion', () => {
       await flush();
 
       expect(el.value).toBe('');
-      // …and the composition carries on into an empty composer rather than
-      // resurrecting what was just sent.
       await type(el, 'x');
       expect(drafts.forBuffer(1, '#zebra')).toBe('x');
     });
 
     it('does not leak a composed draft into the next buffer on a switch', async () => {
-      // The nastiest version: the textarea kept showing the old buffer's text
-      // after the switch, and the next composed keystroke wrote it over the
-      // buffer we had just moved to — silently destroying that draft.
+      // A stale textarea would let the next composed keystroke overwrite the new
+      // buffer's draft.
       seedStores('#zebra');
       const networks = useNetworksStore();
       const drafts = useDraftStore();
@@ -589,9 +525,8 @@ describe('MessageInput Tab-completion', () => {
     });
 
     it('keeps tracking after the composition commits', async () => {
-      // The commit path: the IME replaces its preedit and fires compositionend.
-      // The input events on either side are what normally carry the text, so
-      // the commit itself should be a non-event — nothing here changes.
+      // The input events on either side carry the text, so the commit itself
+      // changes nothing.
       seedStores('#zebra');
       const { el } = await mountComposer();
       const drafts = useDraftStore();
@@ -607,18 +542,16 @@ describe('MessageInput Tab-completion', () => {
     });
 
     it('resyncs on compositionend when the commit fires no input event', async () => {
-      // The backstop. v-model used to re-dispatch a synthetic `input` on
-      // compositionend; binding :value + @input dropped that, so a commit (or
-      // cancel) that rewrites the field without a trailing `input` — engines
-      // disagree on whether one is owed — would strand the model on the preedit
-      // with nothing left to resync it, and the next Send would ship it.
+      // Binding :value + @input gets no synthetic `input` on compositionend, and
+      // engines disagree on whether a commit or cancel fires one; without the
+      // listener the model stays on the preedit.
       seedStores('#zebra');
       const { el } = await mountComposer();
       const drafts = useDraftStore();
 
       composeStart(el);
       await type(el, 'ami');
-      // The IME swaps its preedit for the committed text and fires *only*
+      // The IME swaps its preedit for the committed text and fires only
       // compositionend.
       el.value = 'amiantos';
       await commitComposition(el);
@@ -627,9 +560,8 @@ describe('MessageInput Tab-completion', () => {
     });
 
     it('keeps tracking after a pick, without waiting for the composition to end', async () => {
-      // The splice does not forge a compositionend, so v-model stays parked on
-      // its stale `composing` flag. Our own listener is what has to keep the
-      // model moving afterwards.
+      // The splice forges no compositionend; the composer's own input listener
+      // keeps the model moving.
       seedStores('#zebra');
       isMobile.value = true;
       const { el } = await mountComposer();
@@ -646,11 +578,9 @@ describe('MessageInput Tab-completion', () => {
     });
 
     it('drops a remote draft update aimed at the buffer being composed into', async () => {
-      // Dropping v-model also dropped its beforeUpdate write-guard, so a
-      // draft-updated fan-out from another device could repaint the focused
-      // textarea under a live preedit — the store's composing mark is the
-      // replacement guard, and it must hold even though `pending` would have
-      // been disarmed by the debounce flush by then.
+      // The store's composing mark guards the focused textarea against a remote
+      // draft-updated repaint under a live preedit; it must hold after the
+      // debounce flush disarms `pending`.
       seedStores('#zebra');
       const { el } = await mountComposer();
       const drafts = useDraftStore();
@@ -661,8 +591,7 @@ describe('MessageInput Tab-completion', () => {
       drafts.applyRemoteUpdate(1, '#zebra', 'clobber from another device');
       expect(drafts.forBuffer(1, '#zebra')).toBe('hei');
 
-      // Commit + flush, and remote updates land again — the guard is scoped to
-      // the composition, not sticky.
+      // The guard is scoped to the composition, not sticky.
       await commitComposition(el);
       vi.mocked(socketSendWithAck).mockReturnValueOnce(Promise.resolve({ ok: true }) as never);
       drafts.flushBuffer(1, '#zebra');
@@ -672,14 +601,9 @@ describe('MessageInput Tab-completion', () => {
     });
 
     it('defers the debounced draft flush until the composition ends', async () => {
-      // A >500ms mid-word pause used to ship raw phonetic preedit as the
-      // durable cross-device draft (and disarm `pending` with it). The flush
-      // must wait for compositionend; the committed text then flushes normally.
-      //
-      // Mount and helpers run under REAL timers — flush() awaits a setTimeout,
-      // which would hang forever under fake ones (and a timed-out test never
-      // reaches its finally, leaking frozen timers into every later test). The
-      // fake-timer window below contains only synchronous dispatches.
+      // A mid-word pause must not flush raw preedit as the cross-device draft.
+      // Mount and helpers run under real timers: flush() awaits a setTimeout,
+      // which hangs under fake ones. The fake-timer window is synchronous only.
       seedStores('#zebra');
       const { el } = await mountComposer();
       const drafts = useDraftStore();
@@ -707,9 +631,8 @@ describe('MessageInput Tab-completion', () => {
     });
 
     it('ignores the Enter that confirms a composition on Safari (keyCode 229)', async () => {
-      // Safari fires compositionend first, THEN the confirming Enter's keydown
-      // with isComposing already false but keyCode still 229 — the keydown
-      // gate has to catch it or committing a word sends the message.
+      // Safari fires compositionend first, then the confirming Enter's keydown
+      // with isComposing false but keyCode 229.
       seedStores('#zebra');
       const { el } = await mountComposer();
       useDraftStore().resetTimers();
@@ -726,8 +649,6 @@ describe('MessageInput Tab-completion', () => {
     });
 
     it('keeps Cmd+B from splicing formatting codes under a live preedit', async () => {
-      // One of the two branches the scattered per-branch gates had missed —
-      // now covered by the single composition gate at the top of onKeydown.
       seedStores('#zebra');
       const { el } = await mountComposer();
       useDraftStore().resetTimers();
@@ -746,20 +667,14 @@ describe('MessageInput Tab-completion', () => {
   });
 });
 
-// The command dispatcher (handleCommand) had no coverage; this locks the /part
-// parsing the PR changed. `/part [reason]` must leave the CURRENT channel with
-// that reason (not read the first word as a channel), and a leading #chan must
-// still retarget.
 describe('MessageInput command dispatch', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     vi.mocked(socketSend).mockClear();
     vi.mocked(socketSendWithAck).mockClear();
-    // sendOrToast reads the return value to decide whether to toast a failure; a
-    // real open socket returns true, so make the mock say the send landed.
+    // sendOrToast toasts a failure on a falsy return.
     vi.mocked(socketSend).mockReturnValue(true as never);
-    // ackedSend treats a null return as "socket closed" and bails before the
-    // payload matters, so hand it a resolved ack.
+    // ackedSend bails on a null return, before the payload matters.
     vi.mocked(socketSendWithAck).mockReturnValue(Promise.resolve({ ok: true }) as never);
   });
 
@@ -768,7 +683,7 @@ describe('MessageInput command dispatch', () => {
     mounted = [];
   });
 
-  // Press Enter to submit, then let submit()'s async body reach socketSend.
+  // The flush lets submit()'s async body reach socketSend.
   async function enter(el: HTMLTextAreaElement) {
     el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     await flush();
@@ -789,10 +704,8 @@ describe('MessageInput command dispatch', () => {
     });
   });
 
-  // #809 QA. The clear is optimistic — commitInput runs before the ACK — so a send
-  // that comes back not-connected used to leave the composer empty with nothing
-  // but a toast and up-arrow. Fine while a failed send was a rarity; the
-  // writable-connection gate makes it the ordinary outcome of any outage.
+  // #809: the composer clears before the ACK, so a not-connected send would
+  // otherwise lose the typed text.
   describe('a failed send comes back to the composer', () => {
     async function failingSend(input: string) {
       seedStores('#zebra');
@@ -813,7 +726,6 @@ describe('MessageInput command dispatch', () => {
     });
 
     it('restores the whole typed line for a command, not just its body', async () => {
-      // ⚠ `/me waves` and not `waves` — what comes back has to be re-sendable.
       const drafts = await failingSend('/me waves');
       expect(drafts.forBuffer(1, '#zebra')).toBe('/me waves');
     });
@@ -824,8 +736,6 @@ describe('MessageInput command dispatch', () => {
       expect(drafts.forBuffer(1, 'bob')).toBe('');
     });
 
-    // ⚠⚠ The rule that keeps this from being a regression of its own: the ACK is
-    // late, so the user may already be typing something else. Theirs wins.
     it('never clobbers text typed while the ACK was in flight', async () => {
       seedStores('#zebra');
       let settle: (r: { ok: boolean; error: string }) => void = () => {};
@@ -845,11 +755,8 @@ describe('MessageInput command dispatch', () => {
     });
   });
 
-  // #785. `/disconnect` is the word people reach for when a network is stuck in a reconnect
-  // loop, and it used to fall through to the raw-line default — so it went out as an unknown
-  // IRC verb, and during a backoff nowhere at all. It shares /quit's branch: both route through
-  // the intentional-disconnect path, which is what sets irc-framework's requested_disconnect
-  // flag so the close doesn't look unexpected and trigger another auto-reconnect.
+  // #785: /disconnect shares /quit's intentional-disconnect path, which sets irc-framework's
+  // requested_disconnect flag so the close does not trigger an auto-reconnect.
   it.each([
     ['/quit', undefined],
     ['/disconnect', undefined],
@@ -866,14 +773,10 @@ describe('MessageInput command dispatch', () => {
     await enter(el);
 
     expect(disconnect).toHaveBeenCalledWith(1, reason);
-    // ⚠ And emphatically not as a raw line — that is the shape of the bug.
     expect(socketSend).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'raw' }));
   });
 
   it('reports a failed /disconnect in the buffer rather than swallowing it', async () => {
-    // The one branch the happy-path cases can't reach. It matters here more than for most
-    // commands: the whole point of #785 is a user trying to stop a network that won't stop, so
-    // "nothing happened" is precisely the wrong feedback if the call fails.
     seedStores('#zebra');
     const networks = useNetworksStore();
     vi.spyOn(networks, 'disconnect').mockRejectedValue(new Error('network is paused'));
@@ -920,14 +823,9 @@ describe('MessageInput command dispatch', () => {
     });
   });
 
-  // #652: `||spoiler||` was rewritten on the plain-send path only, so the same input produced a
-  // click-to-reveal box when typed and literal pipes when sent through a command. Silent and
-  // non-recoverable — the spoiler is on the wire before the user can see it didn't work.
   describe('||spoiler|| markup in commands (#652)', () => {
-    // The server does the rewriting (#1610; services/outgoingMarkup.ts has
-    // those tests). What the composer owes is to ASK: every chat send carries
-    // the typed text and `markup`, and a command that is not chat carries
-    // neither.
+    // The server does the rewriting (#1610). The composer only asks for it: a chat
+    // send carries the typed text and `markup`, a non-chat command carries neither.
     it('/me asks for its ACTION body to be read', async () => {
       seedStores('#zebra');
       const { el } = await mountComposer();
@@ -992,9 +890,8 @@ describe('MessageInput command dispatch', () => {
       });
     });
 
-    // ⚠⚠ The reason `markup` is opt-in per command rather than folded into ackedSend /
-    // sendOrToast. These route a raw PRIVMSG to a service, and the body is usually
-    // `identify <password>` — rewriting bytes headed for an auth handshake is a bug.
+    // `markup` is opt-in per command: these send a raw PRIVMSG to a service, usually
+    // `identify <password>`, which must not be rewritten.
     it('/ns and /cs send their body VERBATIM', async () => {
       seedStores('#zebra');
       const { el } = await mountComposer();
@@ -1018,14 +915,9 @@ describe('MessageInput command dispatch', () => {
       });
     });
 
-    // The split estimator drives the outgoing-flood GATE, not just the indicator — a body it
-    // counts as >1 chunk is held back for split confirmation instead of being sent. So bytes it
-    // counts that the send path never puts on the wire can stall a message that would have gone
-    // out fine.
-    //
-    // 150 single-letter words at MESSAGE_MAX_BYTES 350: the send path collapses the separators
-    // and puts 299 bytes on the wire (one chunk), while slicing at the first space preserved the
-    // doubled runs for 448 (two chunks) — enough to trip the gate on a message that fits.
+    // The split estimator drives the outgoing-flood gate: a body it counts as more than one chunk
+    // is held for confirmation. 150 one-letter words at MESSAGE_MAX_BYTES 350 are 299 bytes once
+    // the send path collapses the separators (one chunk), 448 with the doubled spaces (two).
     it('does not stall a /msg whose extra bytes are whitespace the send path collapses', async () => {
       seedStores('#zebra');
       const { el } = await mountComposer();
@@ -1043,12 +935,8 @@ describe('MessageInput command dispatch', () => {
       });
     });
 
-    // The same collapsing, shown directly on a short body.
-    //
-    // ⚠ The expected text keeps its TRAILING SPACE, and that is not a typo. `/\s+/` on a string
-    // ending in whitespace yields a final empty element, which `join(' ')` turns back into one
-    // space. Asserting the tidy form here would be asserting something the composer doesn't send,
-    // and the estimator's job is to match the payload byte-for-byte, not to improve it.
+    // The trailing space is expected: `/\s+/` on a string ending in whitespace yields a final
+    // empty element, which `join(' ')` turns back into one space.
     it('counts a /msg body the way the send path builds it', async () => {
       seedStores('#zebra');
       const { el } = await mountComposer();
@@ -1082,8 +970,8 @@ describe('MessageInput command dispatch', () => {
     });
   });
 
-  // ⚠ Find the RAW call by its verb rather than taking the last one: the composer also fires
-  // typing/draft sends around a submit, so `.at(-1)` is whichever of those landed last.
+  // Finds the raw call by its verb: the composer also fires typing/draft sends around a
+  // submit, so an unfiltered `.at(-1)` is whichever of those landed last.
   const rawLine = (verb: string): string | undefined =>
     vi
       .mocked(socketSend)
@@ -1091,9 +979,8 @@ describe('MessageInput command dispatch', () => {
       .filter((p) => p?.type === 'raw' && p.line?.startsWith(verb))
       .at(-1)?.line;
 
-  // #724: commands whose first argument may be free text can't use the plain prefix test. `#`
-  // never starts a sentence, but `+` and `!` do — so the other three prefixes only address a
-  // channel when one by that name is actually open.
+  // Where a command's first argument may be free text, `+`, `!` and `&` address a channel
+  // only when one by that name is open. `#` always does.
   describe('channel-vs-free-text arguments (#724)', () => {
     it('/part &local parts that channel when it exists', async () => {
       const { buffers } = seedStores('#zebra');
@@ -1117,8 +1004,7 @@ describe('MessageInput command dispatch', () => {
     });
 
     it('/part +brb leaves the CURRENT channel with that reason', async () => {
-      // No `+brb` buffer exists, so the argument is prose. Reading it as a channel would part a
-      // channel that isn't there and silently leave the user where they were.
+      // No `+brb` buffer exists, so the argument is prose.
       seedStores('#zebra');
       const { el } = await mountComposer();
 
@@ -1144,8 +1030,8 @@ describe('MessageInput command dispatch', () => {
     });
 
     it('/mode +local +m targets the channel, not the current buffer flags', async () => {
-      // `+local` satisfies the leading-sign flag heuristic AND is a channel name. With an open
-      // buffer by that name the channel reading wins; without one it is flags (next case).
+      // `+local` reads both as flags and as a channel name. An open buffer by that name makes
+      // it a channel.
       const { buffers } = seedStores('#zebra');
       buffers.buffers['1::+local'] = {
         networkId: 1,
@@ -1162,7 +1048,6 @@ describe('MessageInput command dispatch', () => {
     });
 
     it('/mode +m still applies flags to the current channel', async () => {
-      // The positive control: no buffer is ever named `+m`, so real flags keep working.
       seedStores('#zebra');
       const { el } = await mountComposer();
 
@@ -1173,8 +1058,8 @@ describe('MessageInput command dispatch', () => {
     });
 
     it('/kick &local bob still takes the channel-first form', async () => {
-      // Unambiguous by shape: /kick's first argument is a nick or a channel, never prose, so it
-      // uses the plain prefix test and needs no open buffer.
+      // /kick's first argument is never prose, so it uses the plain prefix test and needs no
+      // open buffer.
       seedStores('#zebra');
       const { el } = await mountComposer();
 
@@ -1185,8 +1070,6 @@ describe('MessageInput command dispatch', () => {
     });
   });
 
-  // #727: the network's own MODES decides how many nicks share a line, and /quiet only speaks +q
-  // where the network lists q as a list mode.
   describe('mode shortcuts (#727)', () => {
     const rawLines = (verb: string): string[] =>
       vi
@@ -1229,7 +1112,7 @@ describe('MessageInput command dispatch', () => {
 
     it('/quiet sends +q where q is a quiet list', async () => {
       const { networks } = seedStores('#zebra');
-      // solanum: q is a quiet LIST, and PREFIX has only ops and voices.
+      // solanum: q is a quiet list, and PREFIX has only ops and voices.
       withSpec(networks, {
         CHANMODES: ['eIbq', 'k', 'flj', 'imnst'],
         PREFIX: [
@@ -1246,7 +1129,7 @@ describe('MessageInput command dispatch', () => {
     });
 
     it('/quiet refuses where +q is the owner rank', async () => {
-      // InspIRCd / Unreal shape: q is a PREFIX mode, not a list.
+      // InspIRCd / Unreal: q is a PREFIX mode, not a list.
       const { networks, buffers } = seedStores('#zebra');
       withSpec(networks, {
         CHANMODES: ['beI', 'k', 'l', 'imnst'],
@@ -1266,9 +1149,7 @@ describe('MessageInput command dispatch', () => {
     });
   });
 
-  // #412. Worth real coverage rather than trusting the switch: an unknown command
-  // falls through to `default:`, which ships it as a RAW IRC line — so before this
-  // existed, `/p cya` didn't fail loudly, it sent the server a bogus `p cya`.
+  // #412: without the alias, `/p cya` falls through to `default:` and goes out as a raw IRC line.
   it('/p is an alias for /part, reason parsing and all', async () => {
     seedStores('#zebra');
     const { el } = await mountComposer();
@@ -1284,8 +1165,8 @@ describe('MessageInput command dispatch', () => {
     });
   });
 
-  // The reason is sliced with `line.slice(1 + cmd.length)`, so a shorter alias
-  // would silently eat or keep the wrong characters if that were hardcoded.
+  // The reason is sliced with `line.slice(1 + cmd.length)`; a hardcoded length would
+  // mis-slice the shorter alias.
   it('/p <#chan> [reason] retargets like /part does', async () => {
     seedStores('#zebra');
     const { el } = await mountComposer();
@@ -1301,9 +1182,8 @@ describe('MessageInput command dispatch', () => {
     });
   });
 
-  // A channel NOT in the seeded set: joinOrActivate short-circuits to a plain
-  // activate() for a buffer that's already open and joined, so asserting the
-  // JOIN went out needs a channel the user isn't in.
+  // Uses a channel outside the seeded set: joinOrActivate only activates a buffer
+  // that is already open and joined, and sends no JOIN.
   it('/j is an alias for /join', async () => {
     seedStores('#zebra');
     const { el } = await mountComposer();
@@ -1328,7 +1208,7 @@ describe('MessageInput command dispatch', () => {
     );
   });
 
-  // #532. A plain message, not an ACTION — /shrug SAYS the kaomoji.
+  // #532: a plain message, not an ACTION.
   it('/shrug says the kaomoji after your text', async () => {
     seedStores('#zebra');
     const { el } = await mountComposer();
@@ -1346,10 +1226,7 @@ describe('MessageInput command dispatch', () => {
     );
   });
 
-  // /shrug produces a real PRIVMSG body, so it has to face the same split gate a
-  // plain message does. Without teaching bodyForSplit about it, the estimator
-  // reported 0 chunks and the identical text went straight out unconfirmed just
-  // because it was typed behind a slash command.
+  // /shrug produces a PRIVMSG body, so bodyForSplit has to count it for the split gate.
   it('gates a long /shrug behind the split confirmation, like plain text', async () => {
     seedStores('#zebra');
     const { el } = await mountComposer();
@@ -1358,7 +1235,6 @@ describe('MessageInput command dispatch', () => {
     await enter(el);
     expect(ackedSends()).toHaveLength(0);
 
-    // Send again to confirm — the gate is a confirmation, not a refusal.
     await enter(el);
     expect(ackedSends()).toHaveLength(1);
   });
@@ -1376,14 +1252,9 @@ describe('MessageInput command dispatch', () => {
   });
 });
 
-// Where the composer leaves the viewport after a send (#628). Driven through
-// real keystrokes for the same reason the completion tests are: the rule reads
-// three sources — the setting, whether the draft is a message or a command, and
-// whether the buffer is detached — and only submit() assembles all three.
-//
-// The observable is useScrollState's token rather than a spy on the composable:
-// it's the same thing MessageList watches, so a test that passes here is
-// asserting the signal the list actually acts on.
+// Driven through real keystrokes: only submit() assembles the setting, the
+// draft's kind and the detached state. The observable is useScrollState's
+// token, the signal MessageList watches.
 describe('scroll position on send (#628)', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
@@ -1404,9 +1275,8 @@ describe('scroll position on send (#628)', () => {
     useSettingsStore().values['chat.keep_position_on_send'] = on;
   }
 
-  // submit() bails before commitInput when the ack send reports a closed
-  // socket, and the shared mock returns null. Every message-shaped case needs
-  // delivery to look like it happened.
+  // The shared mock returns null, which submit() reads as a closed socket,
+  // bailing before commitInput.
   function allowSend() {
     vi.mocked(socketSendWithAck).mockReturnValue(Promise.resolve({ ok: true }));
   }
@@ -1436,16 +1306,14 @@ describe('scroll position on send (#628)', () => {
     await enter(el);
 
     expect(token()).toBe(before);
-    // The send itself is unaffected — this is a scroll rule, not a send gate.
     expect(socketSendWithAck).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'send', text: 'hello' }),
     );
   });
 
   it('re-pins for a command even with the setting on', async () => {
-    // /commands answers with 40-odd localInfo lines, and those rows are id-less
-    // so the "N new ↓" badge never counts them. Keeping your place would put
-    // the answer below the fold with nothing to say it arrived.
+    // /commands answers with id-less localInfo rows the "N new ↓" badge never
+    // counts, so keeping place would hide the answer below the fold.
     seedStores('#zebra');
     keepPosition(true);
     const { el } = await mountComposer();
@@ -1457,11 +1325,8 @@ describe('scroll position on send (#628)', () => {
     expect(token()).toBeGreaterThan(before);
   });
 
-  // One case per shape of message-producing command, because the first cut of
-  // this classified by parsing the verb and only knew the four that bodyForSplit
-  // knows for split-gating — so /slap and /jitsi jumped to the bottom while /me
-  // and /shrug stayed put. Now it's whether the command actually put something
-  // on the wire, and these are the three ways that happens.
+  // One case per way a command puts something on the wire; classifying by
+  // verb misses /slap and /jitsi.
   it.each([
     ['/me waves', 'action'],
     ['/slap bob', 'action'],
@@ -1477,15 +1342,14 @@ describe('scroll position on send (#628)', () => {
     await enter(el);
 
     expect(token()).toBe(before);
-    // Positive control: without this, a command that never reached commitInput
-    // would produce the same unchanged token and pass for the wrong reason.
+    // Positive control: a command that never reached commitInput would leave
+    // the token unchanged too.
     expect(socketSendWithAck).toHaveBeenCalledWith(expect.objectContaining({ type: wireType }));
   });
 
   it('rejoins live when the send came from a detached slice', async () => {
-    // The message goes to the live tail, which a detached buffer holds out of
-    // the log — so staying put, setting or no setting, would show a stretch of
-    // history the message can never appear in.
+    // A detached buffer holds the live tail out of the log, so the sent message
+    // could never appear in the slice.
     const { buffers } = seedStores('#zebra');
     buffers.buffers['1::#zebra'].detached = true;
     keepPosition(true);
@@ -1502,9 +1366,7 @@ describe('scroll position on send (#628)', () => {
   });
 
   it('does not rejoin live for a command run from a detached slice', async () => {
-    // A command isn't a send: nothing of the user's went to the live tail, so
-    // throwing away the history slice they deliberately jumped to would be a
-    // change they never asked for — and this path is on by default.
+    // A command sends nothing to the live tail, so the history slice stays.
     const { buffers } = seedStores('#zebra');
     buffers.buffers['1::#zebra'].detached = true;
     const reattach = vi.spyOn(buffers, 'reattachToLive').mockReturnValue(true);
@@ -1562,9 +1424,8 @@ describe('scroll position on send (#628)', () => {
   });
 
   it('stays put when the rejoin request could not go out', async () => {
-    // reattachToLive returns false while another history page is in flight. The
-    // buffer is still detached and the message still isn't loaded, so scrolling
-    // would claim an arrival that hasn't happened; "Return ↓" stays the way back.
+    // reattachToLive returns false while another history page is in flight; the
+    // buffer stays detached and the message is not loaded.
     const { buffers } = seedStores('#zebra');
     buffers.buffers['1::#zebra'].detached = true;
     allowSend();
@@ -1576,13 +1437,11 @@ describe('scroll position on send (#628)', () => {
     await enter(el);
 
     expect(token()).toBe(before);
-    // Positive control, as above: proves the send got as far as the detached
-    // branch rather than falling out of submit() somewhere earlier.
+    // Positive control: the send reached the detached branch.
     expect(reattach).toHaveBeenCalled();
   });
 
-  // /jitsi posts a room on the first server anyone named: the user's setting,
-  // then the instance's, then the public one (#527).
+  // Server precedence: the user's setting, the instance's, then the public one (#527).
   describe('/jitsi', () => {
     async function room(): Promise<string> {
       allowSend();
@@ -1610,8 +1469,8 @@ describe('scroll position on send (#628)', () => {
       expect(await room()).toMatch(/^https:\/\/mine\.example\/lurker-[0-9a-f]{12}$/);
     });
 
-    // A link can't be unsent: a setting that isn't a URL sends nothing, where
-    // falling back would post a room on a server the user didn't choose.
+    // A link cannot be unsent: falling back would post a room on a server the
+    // user did not choose.
     it("sends nothing when the user's server is not a URL", async () => {
       const { buffers } = seedStores('#zebra');
       useConfigStore().jitsiUrl = 'https://meet.example.org';

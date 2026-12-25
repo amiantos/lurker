@@ -7,16 +7,11 @@ import os from 'os';
 import path from 'path';
 import Database from 'better-sqlite3';
 
-// Integration test for the schemaVersion-23 block (#1125). Received files count
-// against a storage limit through the rows that own them, so:
-//   - deleting a network must no longer cascade its transfer rows away (the
-//     files stay on disk, and would be uncounted and out of reach);
-//   - a resumed file that two rows shared goes to the newest row only.
-//
-// The fixture is the real schema with dcc_transfers put back in its old shape
-// (network_id NOT NULL, ON DELETE CASCADE) and schema_version wound back to 22
-// (see inviteRevivalMigration.test.ts for why a hand-written old DB doesn't
-// work).
+// Received files count against a storage limit through the rows that own them,
+// so a file on disk needs exactly one owning row, which outlives its network (#1125).
+// The fixture is the real schema with dcc_transfers put back in its v22 shape
+// and schema_version wound back to 22; a hand-written old DB does not work
+// (see inviteRevivalMigration.test.ts).
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lurker-test-dccown-'));
 const dbPath = path.join(tmpDir, 'test.db');
@@ -25,12 +20,9 @@ process.env.DATABASE_PATH = dbPath;
 let db: typeof import('./index.js').default;
 
 beforeAll(async () => {
-  // Phase 1 — real, fully-migrated schema.
   const fresh = (await import('./index.js')).default;
   fresh.close();
 
-  // Phase 2 — the old table shape, a resumed file both rows still point at, and
-  // a finished file of its own.
   const raw = new Database(dbPath);
   raw.pragma('foreign_keys = OFF');
   raw.exec(`
@@ -75,7 +67,6 @@ beforeAll(async () => {
   `);
   raw.close();
 
-  // Phase 3 — boot again; this is the run under test.
   vi.resetModules();
   ({ default: db } = await import('./index.js'));
 });

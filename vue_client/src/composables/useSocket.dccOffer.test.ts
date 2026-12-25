@@ -3,13 +3,9 @@
 
 // @vitest-environment happy-dom
 
-// A DCC chat offer surfaces as a STICKY toast (#270). Normally the live
-// `dcc-chat-offer-closed` event retires it — but that event can be missed: the
-// tab's socket drops, or the server restarts, while an offer is pending. Then
-// the toast outlives its offer, and its Accept button quietly sends the peer a
-// FRESH offer, a different act than the one it names. Every snapshot carries
-// the offers still pending, and these drive real frames through the socket's
-// message listener to prove the toast reconciles against it.
+// A DCC chat offer toast is sticky (#270). If `dcc-chat-offer-closed` is missed
+// (socket drop, server restart), Accept on the stale toast would send the peer a
+// fresh offer, so the toast reconciles against each snapshot's pending offers.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { defineComponent, nextTick } from 'vue';
@@ -21,7 +17,6 @@ vi.mock('./useLinkPreview.js', () => ({
   previewRevision: { value: 0 },
 }));
 
-// Records listeners so a test can deliver frames exactly as the browser would.
 const sockets: FakeWebSocket[] = [];
 class FakeWebSocket {
   static OPEN = 1;
@@ -54,7 +49,6 @@ const RouteView = defineComponent({
   },
 });
 
-// A network's snapshot blob, carrying only what these tests turn on.
 function netSnapshot(dccChatOffers: string[]) {
   return {
     networkId: 1,
@@ -94,9 +88,8 @@ describe('DCC chat offer toast — reconciled against every snapshot', () => {
     resetSocket(); // the socket is a module-level singleton
     sockets.length = 0;
     vi.stubGlobal('WebSocket', FakeWebSocket);
-    // Applying a snapshot starts API fetches in other stores. Left pending,
-    // happy-dom aborts them at teardown and prints AbortErrors that would bury
-    // a real failure; settling them keeps the output honest.
+    // Applying a snapshot starts fetches in other stores; left pending,
+    // happy-dom aborts them at teardown and prints AbortErrors.
     vi.stubGlobal(
       'fetch',
       vi.fn(() => Promise.resolve(new Response('{}', { status: 200 }))),
@@ -115,9 +108,8 @@ describe('DCC chat offer toast — reconciled against every snapshot', () => {
     expect(offerToasts()).toHaveLength(1);
   });
 
-  // Secure DCC (#1157): the toast says so, and Accept asks for what it showed,
-  // so a plain offer that replaced the secure one meanwhile is refused by the
-  // server instead of opened in the clear.
+  // Secure DCC (#1157): Accept asks for what the toast showed, so the server
+  // refuses a plain offer that replaced the secure one meanwhile.
   it('names a secure offer, and accepts it as secure', async () => {
     const ws = await openSocket();
     ws.deliver({ ...offerFrame, secure: true });
@@ -135,8 +127,6 @@ describe('DCC chat offer toast — reconciled against every snapshot', () => {
     });
   });
 
-  // The case the review caught: the close event never arrived, so only the
-  // next snapshot can say the offer is gone.
   it('retires the toast when a snapshot no longer lists the offer', async () => {
     const ws = await openSocket();
     ws.deliver(offerFrame);
@@ -146,8 +136,7 @@ describe('DCC chat offer toast — reconciled against every snapshot', () => {
     expect(offerToasts()).toHaveLength(0);
   });
 
-  // …and must leave a still-pending offer alone, or every reconnect would
-  // throw away an offer the user hasn't answered yet.
+  // Otherwise every reconnect would discard an unanswered offer.
   it('keeps the toast while the snapshot still lists the offer', async () => {
     const ws = await openSocket();
     ws.deliver(offerFrame);
@@ -162,10 +151,8 @@ describe('DCC chat offer toast — reconciled against every snapshot', () => {
     expect(offerToasts()).toHaveLength(1);
   });
 
-  // ⚠⚠ Copilot review on #973. resetSession never clears the toast store, and
-  // every other toast expires within seconds — but this one is sticky, so it
-  // would sit on the NEXT user's screen after a logout, with an Accept button
-  // bound to the previous account's session.
+  // resetSession never clears the toast store, and this toast is sticky: it
+  // would stay for the next user, Accept bound to the previous session (#973).
   it('is dismissed on logout, not just forgotten', async () => {
     const ws = await openSocket();
     ws.deliver(offerFrame);

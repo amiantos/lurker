@@ -1,10 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The APNs connection's lifecycle, against local gateways standing in for Apple:
-// one that accepts TCP and never finishes TLS, one that never answers a stream,
-// and one that sends a graceful GOAWAY with a push in flight. Ported from the
-// push relay's tests (lurker-control-plane#73), where Codex found both bugs.
+// Local gateways stand in for Apple. Ported from the push relay's tests
+// (lurker-control-plane#73).
 
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import crypto from 'crypto';
@@ -85,7 +83,7 @@ function pointAt(host: string, over: { connectTimeoutMs?: number; requestTimeout
   });
 }
 
-// TCP connects, TLS never completes: a gateway that has stalled.
+// TCP connects, TLS never completes.
 async function stalledGateway() {
   const sockets: net.Socket[] = [];
   let connections = 0;
@@ -95,8 +93,8 @@ async function stalledGateway() {
     sockets.push(socket);
     socket.on('close', () => closed++);
     socket.on('error', () => {});
-    // Read (and ignore) the TLS hello. A socket left paused with unread data
-    // never sees the client's FIN, so its close would never be observed.
+    // A socket left paused with unread data never sees the client's FIN, so
+    // its close would never be observed.
     socket.resume();
   });
   await new Promise<void>((resolve) => server.listen(0, 'localhost', resolve));
@@ -133,8 +131,7 @@ describe('APNs connection lifecycle', () => {
     try {
       pointAt(gw.host, { connectTimeoutMs: 100, requestTimeoutMs: 60_000 });
       const first = await failureOf(send());
-      // The connect deadline failed the push long before its own timeout, and
-      // with no status: transient, never the device's fault.
+      // Failed by the connect deadline, not the 60s request timeout.
       expect(first).toMatchObject({ status: null });
       expect(apnsSender.classify(first)).toBe('transient');
       await vi.waitFor(() => expect(gw.closed()).toBe(1));
@@ -174,7 +171,7 @@ describe('APNs connection lifecycle', () => {
       const err = await failureOf(send());
       expect(err).toMatchObject({ status: null, message: 'APNs request timed out' });
       expect(apnsSender.classify(err)).toBe('transient');
-      // Reset, not left waiting on the connection forever.
+      // Resolves only once the client resets the stream.
       await closed;
     } finally {
       await gw.stop();
@@ -189,14 +186,14 @@ describe('APNs connection lifecycle', () => {
       stream.on('data', () => {});
       stream.on('end', () => {
         if (!held) {
-          // Apple shutting the connection down gracefully: no new streams, but
-          // this one (lastStreamID = its id) will still be answered.
+          // Graceful GOAWAY: no new streams, but this one (lastStreamID) is
+          // still answered.
           held = stream;
           stream.session?.goaway(http2.constants.NGHTTP2_NO_ERROR, stream.id);
           firstArrived();
           return;
         }
-        // The next push, on a new connection. Answer it, then the held one.
+        // The next push, on a new connection.
         stream.respond({ ':status': 200 });
         stream.end();
         held.respond({ ':status': 410 });
@@ -207,12 +204,11 @@ describe('APNs connection lifecycle', () => {
       pointAt(gw.host, { requestTimeoutMs: 5_000 });
       const first = failureOf(send());
       await arrived;
-      // Give the client a moment to read the GOAWAY.
+      // Lets the client read the GOAWAY.
       await new Promise((resolve) => setTimeout(resolve, 50));
       await send();
 
-      // The held push got Apple's real answer, not a destroyed stream: the
-      // device is deleted as gone rather than kept as a transient failure.
+      // A destroyed stream would have read as transient, with no status.
       const err = await first;
       expect(err).toMatchObject({ status: 410, reason: 'Unregistered' });
       expect(apnsSender.classify(err)).toBe('permanent');
@@ -223,8 +219,7 @@ describe('APNs connection lifecycle', () => {
   });
 
   it('still drops the old session at once when the gateway itself changes', async () => {
-    // Sandbox ↔ production is a config switch, and nothing on the old session
-    // is wanted — the host stays part of the cache key (review of #490).
+    // The host is part of the session cache key (#490).
     const a = await http2Gateway((stream) => {
       stream.respond({ ':status': 200 });
       stream.end();

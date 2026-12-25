@@ -1,11 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// A soju.im/bouncer-networks-notify client hears when a network is added,
-// edited or deleted in the web app, and why one isn't connecting. Through the
-// real network routes and ircManager. Dials are faked with the harness's
-// upstreams, except in the `error` tests, which dial for real. See
-// bouncerHarness.ts.
+// Runs through the real network routes and ircManager. Dials are faked with the
+// harness's upstreams, except in 'error, on real connections'.
 
 import net from 'node:net';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
@@ -56,8 +53,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-// startNetwork stands in for a dial: a fake connection that's connecting, with
-// the network's nick until it registers, as a real one has.
+// A fake connection that's connecting, with the network's nick until it
+// registers, as a real one has.
 function fakeDials(): void {
   vi.spyOn(ircManager, 'startNetwork').mockImplementation((userId, networkId) => {
     const row = networksDb.getNetwork(networkId, userId)!;
@@ -72,7 +69,6 @@ function fakeDials(): void {
 const NUL = String.fromCharCode(0);
 const NOTIFY_CAPS = 'sasl soju.im/bouncer-networks soju.im/bouncer-networks-notify';
 
-// Log in over SASL and register, binding `bind` if given.
 async function attach(acct: Account, caps: string, bind?: number): Promise<Client> {
   const c = await harness.connect();
   cleanups.push(() => c.close());
@@ -93,7 +89,6 @@ async function attach(acct: Account, caps: string, bind?: number): Promise<Clien
   return c;
 }
 
-// A client on the network by its login name, with no caps.
 async function attachPlain(acct: Account, networkName: string): Promise<Client> {
   const c = await harness.connect();
   cleanups.push(() => c.close());
@@ -112,7 +107,6 @@ async function synced(c: Client): Promise<void> {
   await c.waitFor((l) => l.includes(' PONG ') && l.endsWith(`:${token}`));
 }
 
-// The BOUNCER NETWORK lines a client got after `mark` lines.
 function networkLines(c: Client, mark: number): string[] {
   return c.lines.slice(mark).filter((l) => l.includes(' BOUNCER NETWORK '));
 }
@@ -311,9 +305,8 @@ describe('a state change', () => {
     expect(notices.join('\n')).not.toContain('keep retrying');
   });
 
-  // The app's link to the engine dropped while the engine kept the IRC socket
-  // open. Nothing about the network changed, so the client hears nothing: the
-  // caps it negotiated would otherwise be taken away and re-offered.
+  // The engine kept the IRC socket open, so nothing about the network changed.
+  // Treating it as one would take the client's negotiated caps away and re-offer them.
   it('says nothing, and takes no caps away, when only the engine link moved', async () => {
     const acct = harnessMod.seedAccount({ networkName: 'alpha' });
     const c = await attach(acct, `${NOTIFY_CAPS} away-notify`, acct.network.id);
@@ -345,7 +338,6 @@ describe('a state change', () => {
       error: 'Connection failed (irc.example.test:6697): ECONNRESET.',
     });
     harnessMod.emitNetworkState(acct.user.id, acct.network.id, 'disconnected');
-    // The same reason again is the same news.
     harnessMod.emitNetworkState(acct.user.id, acct.network.id, 'disconnected', {
       error: 'Connection failed (irc.example.test:6697): ECONNRESET.',
     });
@@ -364,7 +356,6 @@ describe('a state change', () => {
     expect(notices[1]).toContain('banned by the server (G-Lined)');
   });
 
-  // A ban reason is the server's own words, and the notice has 512 bytes.
   it('keeps a long reason on one line', async () => {
     const acct = harnessMod.seedAccount({ networkName: 'alpha' });
     const c = await attachPlain(acct, 'alpha');
@@ -393,8 +384,7 @@ describe('a state change', () => {
     const notice = c.lines.find((l) => l.includes("Network 'alpha' is"));
     expect(notice).toContain('ECONNREFUSED');
 
-    // Having been told on attach, the client isn't told again when the
-    // connection repeats itself.
+    // Told on attach, so a repeat says nothing.
     const mark = c.lines.length;
     harnessMod.emitNetworkState(acct.user.id, acct.network.id, 'reconnecting', {
       error: 'Connection failed (irc.example.test:6697): ECONNREFUSED.',
@@ -512,7 +502,6 @@ describe('a state change', () => {
   });
 });
 
-// The accounts ircManager holds a connection error for.
 function accountsWithErrors(): Map<number, unknown> {
   return (ircManager as unknown as { connectionErrors: Map<number, unknown> }).connectionErrors;
 }
@@ -541,7 +530,6 @@ describe('error', () => {
   });
 });
 
-// A port nothing listens on.
 async function closedPort(): Promise<number> {
   const server = net.createServer();
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -550,8 +538,6 @@ async function closedPort(): Promise<number> {
   return port;
 }
 
-// The attribute list a client was sent for one network, from its list or a
-// notification: the last line naming it.
 function lastAttrs(c: Client, networkId: number): string {
   const prefix = `BOUNCER NETWORK ${networkId} `;
   const line = c.lines.filter((l) => l.includes(prefix)).at(-1) ?? '';
@@ -638,8 +624,7 @@ describe('error, on real connections', () => {
   });
 });
 
-// A ban reason is the server's own words: it can be long, and it can be
-// multibyte. The line it rides has 512 bytes.
+// A ban reason is the server's own words: long, possibly multibyte, on a 512-byte line.
 describe('clampToBudget', () => {
   it('honours the budget in bytes, marker included, without splitting a character', () => {
     const budget = 20;

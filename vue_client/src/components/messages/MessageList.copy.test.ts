@@ -2,8 +2,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Copying a stretch of the message list copies a text log (#608): whole lines,
-// each with its time and nick, whatever the selection's two ends cut through.
+// A copied stretch of the list is a text log of whole lines (#608).
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
@@ -56,7 +55,6 @@ function mountList(settings: Record<string, unknown> = {}, members: unknown[] = 
   wrapper = mount(MessageList, { attachTo: document.body });
 }
 
-// The text node holding `text` inside row `id`.
 function textNode(id: number, text: string): Text {
   const row = wrapper!.find(`[data-msg-id="${id}"]`).element;
   const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
@@ -75,7 +73,7 @@ function select(from: [Text, number], to: [Text, number]): void {
   selection.addRange(range);
 }
 
-// Fire a copy and say what, if anything, the list put on the clipboard.
+// Returns what the list put on the clipboard, null when it left the copy alone.
 function copy(target: EventTarget = document.body): string | null {
   let copied: string | null = null;
   const e = new Event('copy', { bubbles: true, cancelable: true });
@@ -100,7 +98,6 @@ afterEach(() => {
 describe('MessageList copy', () => {
   it('copies every touched line whole, a continuation row with its nick', () => {
     mountList();
-    // From the middle of alice's first line to the middle of bob's last.
     select([textNode(1, 'thinking'), 5], [textNode(5, 'sure'), 4]);
     expect(copy()).toBe(
       [
@@ -120,7 +117,7 @@ describe('MessageList copy', () => {
     ];
     mountList({ 'look.nick.show_mode_prefix': true }, members);
     select([textNode(2, 'fix'), 0], [textNode(5, 'sure'), 4]);
-    // A message alone: bob's action and carol's join carry none.
+    // Only a message carries the prefix: bob's action and carol's join do not.
     expect(copy()).toBe(
       [
         '[12:04:02] <@alice> it has the fix',
@@ -193,8 +190,7 @@ describe('MessageList copy', () => {
 
   it('copies a triple-clicked line whole, with its time and nick', () => {
     mountList();
-    // As a triple-click leaves it: from the start of the words to the start
-    // of the next row.
+    // A triple-click selects from the start of the words to the start of the next row.
     const next = wrapper!.find('[data-msg-id="3"]').element;
     const range = document.createRange();
     range.setStart(textNode(2, 'it has the fix'), 0);
@@ -220,7 +216,7 @@ describe('MessageList copy', () => {
     field.value = 'draft';
     field.setSelectionRange(0, 5);
     expect(copy(field)).toBeNull();
-    // Nothing selected in it: the copy is the list's, as the browser has it.
+    // With nothing selected in the field, the copy is the list's.
     field.setSelectionRange(5, 5);
     select([textNode(1, 'thinking'), 5], [textNode(5, 'sure'), 4]);
     expect(copy(field)).not.toBeNull();

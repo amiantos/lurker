@@ -4,10 +4,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import { ConnectScheduler } from './connectScheduler.js';
 
-// A deterministic virtual clock + timer harness. The scheduler is purely
-// timing-driven, so we inject `now`/`setTimer`/`clearTimer` and drive time by
-// hand rather than leaning on real timers (flaky) or vitest fake timers (which
-// the rest of this codebase doesn't use).
+// Hand-driven virtual clock: the scheduler is purely timing-driven and real
+// timers flake.
 function makeHarness() {
   interface Pending {
     fireAt: number;
@@ -26,9 +24,8 @@ function makeHarness() {
   const clearTimer = (h: ReturnType<typeof setTimeout>) => {
     (h as unknown as Pending).cancelled = true;
   };
-  // Advance virtual time by `ms`, firing every due (non-cancelled) timer in
-  // chronological order. Re-reads the list each step because firing a timer can
-  // synchronously schedule the next one.
+  // Re-reads the list each step: firing a timer can synchronously schedule the
+  // next one.
   const advance = (ms: number) => {
     const target = clock + ms;
     for (let guard = 0; guard < 100000; guard++) {
@@ -71,7 +68,7 @@ describe('ConnectScheduler', () => {
   it('adds jitter on top of the per-host base so a synchronised herd de-syncs', () => {
     const h = makeHarness();
     const launches: number[] = [];
-    // random pinned at 0.5 → jitter = floor(0.5 * 2000) = 1000 → spacing 3000.
+    // random 0.5 → jitter floor(0.5 * 2000) = 1000 → spacing 3000.
     const s = new ConnectScheduler({
       perHostMs: 2000,
       jitterMs: 2000,
@@ -106,9 +103,9 @@ describe('ConnectScheduler', () => {
     s.schedule('host-b', () => log.push(['B1', h.now()]));
     s.schedule('host-a', () => log.push(['A2', h.now()]));
 
-    h.advance(0); // A1
-    h.advance(150); // B1 — held only by the 150ms global floor, NOT host-a's 2s gate
-    h.advance(2000); // A2 — held by host-a's per-host gate
+    h.advance(0);
+    h.advance(150);
+    h.advance(2000);
 
     expect(log).toEqual([
       ['A1', 0],
@@ -155,7 +152,7 @@ describe('ConnectScheduler', () => {
     s.schedule('irc.libera.chat', () => launches.push(h.now()));
 
     h.advance(0);
-    expect(launches).toEqual([0]); // second is throttled behind the first
+    expect(launches).toEqual([0]);
     h.advance(2000);
     expect(launches).toEqual([0, 2000]);
   });
@@ -175,7 +172,7 @@ describe('ConnectScheduler', () => {
       ran = true;
     });
 
-    expect(ran).toBe(true); // no advance needed
+    expect(ran).toBe(true);
     expect(s.pendingCount()).toBe(0);
   });
 
@@ -200,7 +197,7 @@ describe('ConnectScheduler', () => {
     s.reset();
     expect(s.pendingCount()).toBe(0);
     h.advance(100000);
-    expect(launches.length).toBe(1); // the queued second launch never fired
+    expect(launches.length).toBe(1);
   });
 
   it('does not strand a fresh-host connect behind another host’s far-future gate', () => {
@@ -215,15 +212,11 @@ describe('ConnectScheduler', () => {
       clearTimer: h.clearTimer,
     });
 
-    // host-a's second connect gets pushed ~100s out after the first launches.
     s.schedule('host-a', () => log.push(['A1', h.now()]));
     s.schedule('host-a', () => log.push(['A2', h.now()]));
     h.advance(0);
     expect(log).toEqual([['A1', 0]]);
 
-    // A connect to a brand-new host arrives while host-a's gate is far away. It
-    // must launch promptly (its own host is unthrottled) — not wait for the
-    // pending far-future timer.
     s.schedule('host-b', () => log.push(['B1', h.now()]));
     h.advance(0);
     expect(log).toEqual([

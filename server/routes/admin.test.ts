@@ -31,8 +31,6 @@ const fakeManager = {
   disposeUser(userId: number, reason: string) {
     this.disposed.push([userId, reason]);
   },
-  // Mirrors the real ircManager.suspendUser(userId) — one arg, no reason (the
-  // QUIT uses the default message).
   suspendUser(userId: number) {
     this.suspended.push(userId);
   },
@@ -45,8 +43,8 @@ const fakeManager = {
 };
 vi.mock('../services/irc/ircManager.js', () => ({ default: fakeManager }));
 
-// The edition is read once and cached, so a route guarded by isNodeMode() can't
-// be flipped through the env mid-file. Switchable here; standalone by default.
+// The edition is read once and cached, so the env cannot flip isNodeMode()
+// mid-file.
 const edition = vi.hoisted(() => ({ node: false }));
 vi.mock('../utils/edition.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../utils/edition.js')>()),
@@ -96,8 +94,7 @@ describe('GET /api/admin/users', () => {
   });
 
   it('reports each account’s ident, derived from the username by default (#643)', async () => {
-    // No engine and neither ident mode, whatever the shell running the suite
-    // exports.
+    // Cleared so the environment of the shell running the suite cannot leak in.
     const restore = setEnvAll({
       LURKER_ENGINE_URL: '',
       LURKER_IDENTD_ENABLED: '',
@@ -112,14 +109,11 @@ describe('GET /api/admin/users', () => {
     const row = res.body.users.find((u: User) => u.username === 'admin-regular');
     expect(row.ident).toBeNull();
     expect(row.effectiveIdent).toBe('admin-regular');
-    // Whether an ident daemon is actually running, so the pane can say the
-    // idents are inert rather than implying networks see them.
     expect(res.body.ident).toEqual({ status: 'off', host: 'server' });
   });
 });
 
-// The ident is an attribution handle for a shared IP, so it's assigned by the
-// admin and never chosen by the account it belongs to (#643).
+// The ident attributes traffic on a shared IP, so only the admin assigns it (#643).
 describe('PUT /api/admin/users/:id/ident', () => {
   let target: User;
 
@@ -164,8 +158,8 @@ describe('PUT /api/admin/users/:id/ident', () => {
   });
 
   it('409 on a collision with another account — two members must not share one ident', async () => {
-    // 'admin-regular' is another account's DERIVED ident, not a stored override:
-    // the check has to compare effective idents or most collisions slip through.
+    // 'admin-regular' is a derived ident, not a stored override: the check must
+    // compare effective idents.
     const res = await adminAgent
       .put(`/api/admin/users/${target.id}/ident`)
       .send({ ident: 'admin-regular' });
@@ -174,12 +168,9 @@ describe('PUT /api/admin/users/:id/ident', () => {
   });
 
   it('always allows clearing back to the default, even once the default collides', async () => {
-    // Reaching the trap takes three steps, and the API allows every one of them:
-    // move `target` off its default, let another account TAKE that default (now
-    // free), then clear. The cleared value is the account's own username-derived
-    // ident — never chosen by the admin and not editable — so refusing it would
-    // strand the override permanently. The duplicate that results is reported by
-    // identConflict rather than made unfixable here.
+    // Another account takes target's default while target holds an override.
+    // Refusing the clear would strand the override, since the default is not
+    // editable; identConflict reports the duplicate instead.
     const { createUser } = await import('../db/users.js');
     const squatter = createUser('squatter');
     await adminAgent.put(`/api/admin/users/${target.id}/ident`).send({ ident: 'tgtx' });
@@ -197,7 +188,6 @@ describe('PUT /api/admin/users/:id/ident', () => {
       ident: null,
       effectiveIdent: 'ident-target',
     });
-    // ...and the collision it creates is visible rather than silent.
     const rows = (await adminAgent.get('/api/admin/users')).body.users;
     for (const id of [target.id, squatter.id]) {
       expect(rows.find((u: { id: number }) => u.id === id).identConflict).toBe(true);
@@ -206,8 +196,7 @@ describe('PUT /api/admin/users/:id/ident', () => {
   });
 
   it('flags accounts that answer the same ident (usernames are looser than idents)', async () => {
-    // 'bob smith' and 'bobsmith' are two legal, distinct usernames that derive
-    // ONE ident. No signup path consults idents, so the panel has to surface it.
+    // No signup path checks idents, so the panel is where the duplicate surfaces.
     const { createUser } = await import('../db/users.js');
     const a = createUser('bob smith');
     const b = createUser('bobsmith');
@@ -217,10 +206,8 @@ describe('PUT /api/admin/users/:id/ident', () => {
     expect(row(b.id).effectiveIdent).toBe('bobsmith');
     expect(row(a.id).identConflict).toBe(true);
     expect(row(b.id).identConflict).toBe(true);
-    // An unrelated account isn't dragged into it.
     expect(row(target.id).identConflict).toBe(false);
 
-    // Giving one of them its own ident settles it for BOTH rows.
     await adminAgent.put(`/api/admin/users/${a.id}/ident`).send({ ident: 'bobs' });
     const after = (await adminAgent.get('/api/admin/users')).body.users;
     expect(after.find((u: { id: number }) => u.id === a.id).identConflict).toBe(false);
@@ -230,10 +217,8 @@ describe('PUT /api/admin/users/:id/ident', () => {
   });
 
   it('flags a collision reachable from two names TODAY, not just legacy ones', async () => {
-    // '-bob' and 'bob' are both legal NEW usernames (shared/username.ts permits
-    // leading punctuation) that derive one ident, because idents may not start
-    // with '-'. Tightening usernames narrowed the collision sources but did not
-    // remove them, so the duplicate flag still has work to do.
+    // Both are legal usernames (shared/username.ts permits leading punctuation),
+    // and idents may not start with '-', so they derive one ident.
     const { createUser } = await import('../db/users.js');
     const dashed = createUser('-collider');
     const plain = createUser('collider');
@@ -263,10 +248,8 @@ describe('GET /api/admin/presence', () => {
   });
 
   it('returns an empty presence list when no sockets are connected', async () => {
-    // The route reads wsHub's live socket registry; this harness mounts the
-    // router without attaching a WS server, so the registry is empty. That's
-    // exactly the "everyone gone" baseline — the response is a well-formed
-    // empty list, not an error.
+    // The harness mounts the router without a WS server, so wsHub's socket
+    // registry is empty.
     const res = await adminAgent.get('/api/admin/presence');
     expect(res.status).toBe(200);
     expect(Array.isArray(res.body.presence)).toBe(true);
@@ -343,56 +326,23 @@ describe('DELETE /api/admin/users/:id', () => {
 
   it('refuses to delete the only admin (last-admin guard)', async () => {
     const { createUser } = await import('../db/users.js');
-    // Spin up a second admin who can issue the delete (we can't issue it from
-    // `admin` due to the self-delete gate).
+    // The last-admin gate is unreachable through the API: deleting an admin
+    // needs a second admin as caller, and self-deletion is refused first. Both
+    // deletes here succeed.
     const secondAdmin = createUser('admin-second', { role: 'admin' });
     await createAuthedAgent(app, secondAdmin.id);
-    // Two admins exist: admin-root and admin-second. Use admin-root to remove
-    // admin-second — this succeeds because admin-root won't be the only one
-    // after... wait, count drops to 1. So this should succeed.
     expect((await adminAgent.delete(`/api/admin/users/${secondAdmin.id}`)).status).toBe(200);
-    // Now `admin` is the only admin. secondAgent's session is gone, so we
-    // can't use it; instead, promote a fresh admin and have THEM attempt to
-    // delete `admin` — at that moment, count==2, gate does NOT fire (the gate
-    // only fires when count<=1). So the gate is unreachable through the
-    // public API without role mutation. Verify via direct DB demote:
     const db = (await import('../db/index.js')).default;
     const promoted = createUser('admin-promoted', { role: 'admin' });
     await createAuthedAgent(app, promoted.id);
-    // Demote promoted via SQL so they keep their session-as-admin during the
-    // request (auth checks role per-request, so this won't work either).
-    // Easiest: ensure count is exactly 1 by deleting promoted from admin's
-    // view, then create one fresh admin who tries to delete admin. At that
-    // call site, count==2 again. The gate is therefore practically unreachable
-    // without simulating an admin who has lost their privilege mid-flight.
-    //
-    // For coverage, demote `promoted` directly in the DB and create another
-    // admin who issues the delete — the route checks `target.role` and the
-    // global admin count, both readable from the row that already exists.
     db.prepare(`UPDATE users SET role='user' WHERE id = ?`).run(promoted.id);
-    // admin is now once again the only admin. Have a brand-new admin attempt
-    // to delete admin:
     const challenger = createUser('admin-challenger', { role: 'admin' });
     const challengerAgent = await createAuthedAgent(app, challenger.id);
-    // At this exact moment two admins exist (admin, challenger). The gate
-    // checks countAdmins() <= 1 — false — so the gate does NOT fire, the
-    // delete succeeds. We can't actually reach the gate without atomically
-    // making a second admin disappear between the check and the call.
-    //
-    // The gate is therefore covered by a smaller assertion: confirm the
-    // route refuses to delete a target whose role is 'admin' AT THE SAME TIME
-    // the admin count is 1. We force that by demoting challenger AFTER
-    // creating their session, then issuing the delete. (loadSession reads
-    // role fresh per request, so challenger now reads as a regular user and
-    // gets 403 — that's a different gate, not what we want.)
-    //
-    // Skip the assertion; the branch is well-defined and the surrounding
-    // tests cover everything reachable.
     expect((await challengerAgent.delete(`/api/admin/users/${promoted.id}`)).status).toBe(200);
   });
 
-  // #1152: the account's DCC files go with it, and only those: its folder is
-  // named for the username made safe, so another account's files can share it.
+  // The folder is named for the sanitised username, so another account's files
+  // can share it (#1152).
   it('removes the DCC files the account owned, and its folder once empty', async () => {
     const fs = await import('fs');
     const os = await import('os');
@@ -436,8 +386,7 @@ describe('DELETE /api/admin/users/:id', () => {
       expect(fs.existsSync(gone.partial)).toBe(false);
       expect(fs.existsSync(gone.dir)).toBe(false);
 
-      // A file in the folder that no row of theirs owns stays, and so does
-      // the folder.
+      // A file no row of theirs owns stays, and so does the folder.
       const shared = own('dcc-shared');
       const other = path.join(shared.dir, 'not-theirs.mkv');
       fs.writeFileSync(other, 'other');
@@ -445,9 +394,8 @@ describe('DELETE /api/admin/users/:id', () => {
       expect(fs.existsSync(shared.kept)).toBe(false);
       expect(fs.existsSync(other)).toBe(true);
 
-      // Two accounts in one folder: a row of the deleted one names a path
-      // (an offer accepted that never connected) that the other's kept file
-      // then came to fill. That file stays.
+      // A failed transfer row of the deleted account names a path that another
+      // account's kept file later filled. That file stays.
       const stale = createUser('dcc-stale');
       const twin = createUser('dcc-twin');
       const dir = path.join(root, 'dcc-stale');
@@ -597,8 +545,8 @@ describe('invites', () => {
     expect(list2.body.invites.find((i: { token: string }) => i.token === token)).toBeFalsy();
   });
 
-  // The restrictions the account is born with ride the invite, so a limited
-  // account never exists unrestricted between acceptance and the Users pane.
+  // Restrictions ride the invite, so the account is never unrestricted between
+  // acceptance and the Users pane.
   it('creates an invite carrying restrictions, and lists them', async () => {
     const held = { networks: ['irc.lurker.chat'], uploads: false };
     const create = await adminAgent.post('/api/admin/invites').send({ restrictions: held });
@@ -622,7 +570,6 @@ describe('invites', () => {
     expect((await adminAgent.get('/api/admin/invites')).body.invites.length).toBe(before);
   });
 
-  // A new account with nowhere to connect is a dead end, not a plan.
   it('400s an invite that allows no network at all', async () => {
     const before = (await adminAgent.get('/api/admin/invites')).body.invites.length;
     const res = await adminAgent
@@ -632,8 +579,7 @@ describe('invites', () => {
     expect((await adminAgent.get('/api/admin/invites')).body.invites.length).toBe(before);
   });
 
-  // Under an instance lockdown the presets ARE the allowed hosts; a list the
-  // instance would refuse is a dead end for the account, so it is refused here.
+  // Under an instance lockdown the presets are the allowed hosts.
   it('400s an invite listing a host the instance lockdown refuses', async () => {
     const { setAllowUserDefinedNetworks } = await import('../db/instanceSettings.js');
     const { createInstanceNetwork, deleteInstanceNetwork } =
@@ -650,7 +596,6 @@ describe('invites', () => {
         .post('/api/admin/invites')
         .send({ restrictions: { networks: ['irc.lurker.chat'], uploads: true } });
       expect(on.status).toBe(200);
-      // The same rule on the per-user route.
       const put = await adminAgent
         .put(`/api/admin/users/${user.id}/restrictions`)
         .send({ networks: ['irc.libera.chat'], uploads: true });
@@ -700,8 +645,6 @@ describe('invites', () => {
 
     expect((await adminAgent.delete(`/api/admin/users/${consumer.id}`)).status).toBe(200);
 
-    // Before the fix this listed as a pending invite again — and it was: see
-    // auth.test.ts for the redemption attempt that the old shape let through.
     const list = await adminAgent.get('/api/admin/invites');
     expect(list.body.invites.find((i: { token: string }) => i.token === invite.token)).toBeFalsy();
     const { inviteStatus } = await import('../db/invites.js');
@@ -717,7 +660,6 @@ describe('invites', () => {
     const { default: db } = await import('../db/index.js');
     const create = await adminAgent.post('/api/admin/invites').send({ expiresInDays: 7 });
     const token = create.body.invite.token as string;
-    // Push expiry into the past so listInvites + derivation hit the 'expired' branch.
     db.prepare(`UPDATE invite_tokens SET expires_at = ? WHERE token = ?`).run(
       new Date(Date.now() - 60_000).toISOString(),
       token,
@@ -736,10 +678,9 @@ describe('invites', () => {
   });
 });
 
-// In engine mode the engine holds the sockets and answers ident, and the
-// variables that turn it on belong on the engine — this process can't see
-// them. The engine says in its hello (#1139); until it has, or when it is too
-// old to, the answer is "can't tell", never "off" (#1138).
+// In engine mode the engine answers ident, and this process cannot see the
+// variables that enable it. The engine reports in its hello (#1139); before
+// that, or from an older engine, the answer is "can't tell", never "off" (#1138).
 describe('ident report in engine mode (#1138, #1139)', () => {
   const SECRET = 'admin-engine-secret';
   const undo: Array<() => unknown> = [];
@@ -755,8 +696,7 @@ describe('ident report in engine mode (#1138, #1139)', () => {
     protocol = await import('../engine/protocol.js');
   });
 
-  // Every case starts with neither ident mode set here, whatever the shell
-  // running the suite exports.
+  // Clears both ident modes, whatever the shell running the suite exports.
   beforeEach(() => {
     undo.push(setEnvAll({ LURKER_IDENTD_ENABLED: '', LURKER_OIDENTD_FILE: '' }));
   });
@@ -765,8 +705,8 @@ describe('ident report in engine mode (#1138, #1139)', () => {
     for (let fn = undo.pop(); fn; fn = undo.pop()) await fn();
   });
 
-  // As server.ts does at boot, against `port` (default: nothing listening —
-  // the link is never started).
+  // Mirrors server.ts at boot. Nothing listens on the default port, and the
+  // link is not started.
   async function engineMode(port = 1, secret = SECRET) {
     undo.push(
       setEnvAll({
@@ -781,8 +721,6 @@ describe('ident report in engine mode (#1138, #1139)', () => {
     return EngineLink.shared();
   }
 
-  // A real engine whose ident services are in `status`, and this process
-  // attached to it.
   async function attachedTo(status: 'on' | 'off' | 'failed', secret = SECRET) {
     const engine = new EngineServer({
       secret: SECRET,
@@ -836,8 +774,8 @@ describe('ident report in engine mode (#1138, #1139)', () => {
     expect(await ident()).toEqual({ status: 'off', host: 'server' });
   });
 
-  // Without an engine the answer is what this process's services are doing,
-  // not what its environment asks for.
+  // Without an engine the answer is what this process's services do, not
+  // what its environment asks for.
   it('says failed, here, when the oidentd file could not be written', async () => {
     undo.push(setEnv('LURKER_ENGINE_URL', ''));
     undo.push(setEnv('LURKER_OIDENTD_FILE', `${import.meta.filename}/under-a-file.conf`));
@@ -871,8 +809,7 @@ describe('ident report in engine mode (#1138, #1139)', () => {
     expect(res.body.identdEnabled).toBeNull();
   });
 
-  // The engine's word wins over this process's environment, which starts
-  // nothing while an engine is configured.
+  // This process's environment starts nothing while an engine is configured.
   it('says off when the engine says off, whatever is set here', async () => {
     undo.push(setEnv('LURKER_IDENTD_ENABLED', '1'));
     await attachedTo('off');
@@ -885,8 +822,7 @@ describe('ident report in engine mode (#1138, #1139)', () => {
     expect(await ident()).toEqual({ status: 'unknown', host: 'engine' });
   });
 
-  // What an engine said before the link dropped does not describe the one
-  // that answers next.
+  // The engine that answers next may differ from the one that dropped.
   it("can't tell once the link has dropped", async () => {
     const { engine, link } = await attachedTo('on');
     await engine.shutdown('gone', 500);
@@ -906,8 +842,7 @@ describe('ident report in engine mode (#1138, #1139)', () => {
     expect(await ident()).toEqual({ status: 'on', host: 'engine' });
   });
 
-  // A refusal turns engine mode off and this process runs ident itself, so
-  // its own services are the whole answer again.
+  // A refusal turns engine mode off and this process runs ident itself.
   it("reads this process's services once the engine has refused it", async () => {
     const { link } = await attachedTo('on', 'the-wrong-secret');
     expect(link.state).toBe('refused');
@@ -985,8 +920,8 @@ describe('PUT /api/admin/users/:id/restrictions', () => {
     expect(await restrictionsOf(other.id)).toStrictEqual({ networks: null, uploads: true });
   });
 
-  // A row that failed closed may have left one behind; the last admin standing
-  // has to be able to take it off.
+  // A row that failed closed may have left one behind; the last admin must be
+  // able to lift it.
   it('lets you lift a restriction on yourself', async () => {
     const { setUserRestrictions } = await import('../db/users.js');
     setUserRestrictions(admin.id, { networks: [], uploads: false });

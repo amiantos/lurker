@@ -7,13 +7,9 @@ import os from 'os';
 import path from 'path';
 import Database from 'better-sqlite3';
 
-// Integration test for the schemaVersion-21 cutover (#994): away moved from one
-// user_away_state row per user to one network_away_state row per network. An
-// account that was away stays away on every one of its networks.
-//
-// The fixture is the real schema with the old table put back and
-// schema_version wound back to 20 (see inviteRevivalMigration.test.ts for why a
-// hand-written old DB doesn't work).
+// Schema 21 cutover (#994): away moved from one user_away_state row per user to
+// one network_away_state row per network. The fixture is the real schema wound
+// back to 20; a hand-written old DB fails (see inviteRevivalMigration.test.ts).
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lurker-test-awaymig-'));
 const dbPath = path.join(tmpDir, 'test.db');
@@ -23,12 +19,9 @@ let db: typeof import('./index.js').default;
 let away: typeof import('./networkAwayState.js');
 
 beforeAll(async () => {
-  // Phase 1 — real, fully-migrated schema.
   const fresh = (await import('./index.js')).default;
   fresh.close();
 
-  // Phase 2 — put user_away_state back, and seed an away user with two
-  // networks, a user who came back, and a user with no networks.
   const raw = new Database(dbPath);
   raw.pragma('foreign_keys = OFF');
   raw.exec(`
@@ -53,7 +46,7 @@ beforeAll(async () => {
   `);
   raw.close();
 
-  // Phase 3 — boot again; this is the run under test.
+  // The second boot runs the migration.
   vi.resetModules();
   ({ default: db } = await import('./index.js'));
   away = await import('./networkAwayState.js');

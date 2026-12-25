@@ -3,17 +3,9 @@
 
 // @vitest-environment happy-dom
 
-// Implicit form submission under an IME (#622).
-//
-// The other half of unfreezing a model, at the call site where it is easiest to
-// reach. This form's save button goes live as soon as the DRIVER fields are
-// complete — which is before you have finished the Name if you type it last —
-// so the Enter that confirms a CJK candidate would implicitly submit the form
-// and create the uploader early, under the driver's default name rather than the
-// one still sitting in the preedit.
-//
-// Worth a call-site test rather than trusting blockImeEnter's own unit coverage:
-// what can go wrong here is the binding, not the handler.
+// The save button goes live once the driver fields are complete, so the Enter
+// that confirms a CJK candidate in Name would implicitly submit the form under
+// the driver's default name (#622).
 
 import { describe, it, expect } from 'vitest';
 import { mount } from '@vue/test-utils';
@@ -29,8 +21,7 @@ const DRIVER: UploaderDriver = {
   ],
 };
 
-// A form whose required driver field is already filled, so the submit button is
-// enabled and implicit submission is actually reachable.
+// The required driver field is filled so the submit button is enabled.
 function mountReady() {
   const wrapper = mount(UploaderConfigForm, {
     props: { driver: DRIVER },
@@ -53,20 +44,14 @@ function pressEnter(el: HTMLInputElement, init: KeyboardEventInit = {}) {
   return e;
 }
 
-// NB: these assert on defaultPrevented rather than on a 'save' emit, because
-// happy-dom does not implement implicit form submission — a synthetic Enter
-// never submits there, IME or not, so an emit-based assertion would pass
-// whether or not the binding existed. Cancelling the default IS the mechanism
-// that stops the real browser submitting, so this is the observable half; the
-// consequence is a browser behaviour, and belongs to the manual QA recipe.
+// happy-dom does not implement implicit form submission, so a 'save' emit
+// assertion would pass without the binding. defaultPrevented is what stops a
+// real browser submitting.
 describe('UploaderConfigForm under IME composition', () => {
   it("cancels the Enter that confirms a candidate, so the form can't submit", async () => {
     const { wrapper, nameEl } = mountReady();
     await wrapper.vm.$nextTick();
 
-    // Mid-composition the visible name is preedit and `label` is whatever
-    // v-model last let through — neither is what the user means to save, and
-    // onSubmit would fall back to the driver's default name.
     nameEl.dispatchEvent(new Event('compositionstart', { bubbles: true }));
     nameEl.value = 'nihao';
     nameEl.dispatchEvent(new Event('input', { bubbles: true }));
@@ -77,8 +62,6 @@ describe('UploaderConfigForm under IME composition', () => {
   });
 
   it('leaves a real Enter alone, so the form still submits from the keyboard', async () => {
-    // A form you can no longer submit from the keyboard would be a worse bug
-    // than the one being fixed.
     const { wrapper, nameEl } = mountReady();
     await wrapper.vm.$nextTick();
 

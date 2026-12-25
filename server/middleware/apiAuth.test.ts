@@ -78,8 +78,8 @@ describe('requireApiAuth', () => {
   });
 
   it('counts a request on either bearer as the member being seen', async () => {
-    // The hosted control plane judges idleness from users.last_seen_at; a member
-    // who only ever arrives through an MCP client must not read as gone.
+    // The hosted control plane judges idleness from users.last_seen_at; an
+    // MCP-only member must not read as gone.
     const db = (await import('../db/index.js')).default;
     const lastSeen = (id: number) =>
       (
@@ -130,8 +130,8 @@ describe('requireApiAuth', () => {
     expect(r2.body.tokenScope).toBe('read-write');
   });
 
-  // #891: an MCP client that signs in through OAuth comes back with an access
-  // token. Refusing it sends the client round the approval again.
+  // #891: an MCP client that signs in through OAuth presents an access token;
+  // refusing it sends the client round the approval again.
   it('authenticates an OAuth access token as the member, without an API token', async () => {
     const u: User = createUser('mw-oauth');
     const token = oauthTokenFor(u.id);

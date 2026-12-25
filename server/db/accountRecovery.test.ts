@@ -32,8 +32,6 @@ describe('createRecoveryToken', () => {
     const { token } = recovery.createRecoveryToken(u.id, admin.id);
     expect(token).toMatch(/^[A-Za-z0-9_-]{40,}$/);
 
-    // The raw token must not appear anywhere in the row -- a read of this table
-    // is not supposed to be enough to recover the account.
     const row = db
       .prepare('SELECT * FROM account_recovery_tokens WHERE user_id = ?')
       .get(u.id) as Record<string, unknown>;
@@ -46,7 +44,7 @@ describe('createRecoveryToken', () => {
     const now = Date.UTC(2026, 0, 1);
     const { expiresAt } = recovery.createRecoveryToken(u.id, admin.id, now);
     expect(Date.parse(expiresAt) - now).toBe(DAY);
-    // The returned expiry is the one that was stored, not a second computation.
+    // Catches the expiry being computed a second time instead of read back.
     expect(recovery.getRecoveryTokenForUser(u.id, now)!.expiresAt).toBe(expiresAt);
   });
 
@@ -57,7 +55,6 @@ describe('createRecoveryToken', () => {
     expect(second).not.toBe(first);
     expect(recovery.findLiveRecoveryToken(first)).toBeNull();
     expect(recovery.findLiveRecoveryToken(second)).toMatchObject({ userId: u.id });
-    // One row per account, always.
     const count = db
       .prepare('SELECT COUNT(*) AS n FROM account_recovery_tokens WHERE user_id = ?')
       .get(u.id) as { n: number };
@@ -107,7 +104,6 @@ describe('consumeRecoveryToken', () => {
     const u = createUser('r-consume');
     const { token } = recovery.createRecoveryToken(u.id, admin.id);
     expect(recovery.consumeRecoveryToken(token)).toBe(u.id);
-    // The second attempt is the one a leaked link would make.
     expect(recovery.consumeRecoveryToken(token)).toBeNull();
     expect(recovery.findLiveRecoveryToken(token)).toBeNull();
   });
@@ -117,7 +113,6 @@ describe('consumeRecoveryToken', () => {
     const now = Date.UTC(2026, 0, 1);
     const { token } = recovery.createRecoveryToken(u.id, admin.id, now);
     expect(recovery.consumeRecoveryToken(token, now + DAY + 1)).toBeNull();
-    // Still live a minute before the deadline.
     const { token: fresh } = recovery.createRecoveryToken(u.id, admin.id, now);
     expect(recovery.consumeRecoveryToken(fresh, now + DAY - 60_000)).toBe(u.id);
   });
@@ -163,8 +158,7 @@ describe('foreign keys', () => {
   });
 
   it('deleting the issuing admin leaves the link usable', () => {
-    // An admin leaving must not strand a member mid-recovery -- the link belongs
-    // to the account being recovered, not to whoever issued it.
+    // The link belongs to the recovered account, not to its issuer.
     const issuer = createUser('r-departing-admin', { role: 'admin' });
     const u = createUser('r-orphaned-link');
     const { token } = recovery.createRecoveryToken(u.id, issuer.id);

@@ -40,10 +40,8 @@ describe('videoEmbedFor — YouTube', () => {
   });
 
   it("understands YouTube's own 1h2m3s timestamp syntax", () => {
-    // ⚠⚠ Regression guard. `Number.parseInt` PREFIX-parses, so `?t=1m30s` — the form YouTube's
-    // share dialog emits for any timestamp past a minute — silently became `start=1`. A link
-    // shared at 1:30 started the player one second in, with no signal, which is strictly worse
-    // than the `?t=notanumber` case below where the guard correctly emits nothing.
+    // `?t=1m30s` is what YouTube's share dialog emits past a minute; `Number.parseInt`
+    // prefix-parses it to 1.
     const start = (u: string) => new URL(embed(u)!.embedUrl).searchParams.get('start');
     expect(start('https://youtu.be/abc123?t=1m30s')).toBe('90');
     expect(start('https://youtu.be/abc123?t=1h2m3s')).toBe('3723');
@@ -54,9 +52,7 @@ describe('videoEmbedFor — YouTube', () => {
   it('ignores a nonsense start time rather than passing it on', () => {
     expect(embed('https://youtu.be/abc123?t=notanumber')?.embedUrl).not.toContain('start=');
     expect(embed('https://youtu.be/abc123?t=-5')?.embedUrl).not.toContain('start=');
-    // ⚠ `1e3` prefix-parsed to 1, and a huge value passed `Number.isFinite` and `> 0` while
-    // `String(1e21)` is '1e+21' — so `start=1e%2B21` went to a third-party origin immediately
-    // after the module had validated the video id against SAFE_ID.
+    // `1e3` prefix-parses to 1; `String(1e21)` is '1e+21', which would emit `start=1e%2B21`.
     expect(embed('https://youtu.be/abc123?t=1e3')?.embedUrl).not.toContain('start=');
     expect(embed('https://youtu.be/abc123?t=999999999999999999999')?.embedUrl).not.toContain(
       'start=',
@@ -66,10 +62,7 @@ describe('videoEmbedFor — YouTube', () => {
   });
 
   it('does not advertise a fragment form that cannot reach it', () => {
-    // ⚠ `normalizeUrl` strips the fragment upstream (deliberately, so #a and #b share a cache
-    // entry), so `searchParams` never sees one. The comment here used to claim `youtu.be#t=`
-    // was supported — a class-I defect: a comment asserting a behaviour is a testable
-    // assertion, and that one was false.
+    // `normalizeUrl` strips the fragment upstream, so `searchParams` never sees one.
     expect(embed('https://youtu.be/dQw4w9WgXcQ#t=90')?.embedUrl).not.toContain('start=');
   });
 
@@ -78,8 +71,7 @@ describe('videoEmbedFor — YouTube', () => {
   });
 
   it('refuses an id that is not id-shaped', () => {
-    // The id lands in a URL we construct, so anything with structure in it is
-    // either a parse mistake or someone probing.
+    // The id is interpolated into the embed URL.
     expect(embed('https://www.youtube.com/watch?v=../../evil')).toBeNull();
     expect(embed('https://www.youtube.com/watch?v=a%2Fb')).toBeNull();
     expect(embed('https://www.youtube.com/watch?v=')).toBeNull();
@@ -102,10 +94,7 @@ describe('videoEmbedFor — Vimeo', () => {
   });
 
   it('does not take digits out of an arbitrary path segment', () => {
-    // ⚠⚠ Regression guard. The pattern was unanchored where YouTube's is anchored, so an
-    // ordinary Vimeo page became an embed of an unrelated video — `/blog/post/10-tips` yielded
-    // id `10` and rendered video #10's title, author and thumbnail with a ▶ over it. A wrong
-    // answer presented as a right one, cached under the blog post's key.
+    // An unanchored pattern takes id `10` from `/blog/post/10-tips` and embeds an unrelated video.
     expect(embed('https://vimeo.com/blog/post/10-tips-for-video')).toBeNull();
     expect(embed('https://vimeo.com/album/12345/video/67890')).toBeNull();
     expect(embed('https://vimeo.com/channels/staffpicks/page/2')).toBeNull();
@@ -113,8 +102,7 @@ describe('videoEmbedFor — Vimeo', () => {
   });
 
   it('carries the privacy hash of an unlisted video, in either form', () => {
-    // ⚠ Without `h`, the player refuses the video — so the facade's ▶ opened a broken frame,
-    // which is worse than showing no button at all.
+    // Without `h`, the player refuses an unlisted video.
     expect(embed('https://vimeo.com/123456789?h=deadbeef')?.embedUrl).toContain('h=deadbeef');
     expect(embed('https://vimeo.com/123456789/deadbeef')?.embedUrl).toContain('h=deadbeef');
     expect(oembedEndpointFor(new URL('https://vimeo.com/123456789/deadbeef'))).toContain(
@@ -129,7 +117,6 @@ describe('videoEmbedFor — Vimeo', () => {
 
 describe('videoEmbedFor — everything else', () => {
   it('returns null, which is an ordinary outcome', () => {
-    // A non-video link still gets a normal card; it just has no play button.
     expect(embed('https://example.com/an-article')).toBeNull();
   });
 });
@@ -142,16 +129,13 @@ describe('EMBED_ORIGINS / isEmbeddableOrigin', () => {
     ];
     for (const url of emitted) {
       expect(isEmbeddableOrigin(url)).toBe(true);
-      // The exported array is what a client CSP would be generated from, so it has to contain
-      // the origin in its own right, not merely satisfy the predicate.
+      // A client CSP would be generated from the array, so it must contain the origin itself.
       expect(EMBED_ORIGINS).toContain(new URL(url).origin);
     }
   });
 
   it('compares origins, not prefixes', () => {
-    // ⚠⚠ Regression guard. This test used to assert `url.startsWith(origin)`, which is unsound
-    // as an allowlist — and since nothing shipping consumed EMBED_ORIGINS at all, the unsound
-    // check lived only here, verifying the constant against its own module.
+    // The first expect shows why a prefix check is unsound as an allowlist.
     expect('https://player.vimeo.com.evil.test/x'.startsWith('https://player.vimeo.com')).toBe(
       true,
     );
@@ -171,10 +155,8 @@ describe('oembedEndpointFor', () => {
   const endpoint = (raw: string) => oembedEndpointFor(new URL(raw));
 
   it('knows YouTube, from any shape the link was pasted in', () => {
-    // ⚠ This is the whole reason the provider table exists. Measured against the real
-    // site: 256 KB of youtube.com HTML read, truncated, and `og:title` NOT PRESENT in it
-    // — YouTube front-loads a huge inline config blob. The oEmbed endpoint answers the
-    // same question in 848 bytes.
+    // YouTube front-loads a large inline config blob: `og:title` is absent from the first
+    // 256 KB of its HTML, so the scraper cannot title it.
     for (const raw of [
       'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
       'https://youtu.be/dQw4w9WgXcQ',
@@ -189,8 +171,6 @@ describe('oembedEndpointFor', () => {
   });
 
   it('canonicalises before asking, so one video is one cache entry', () => {
-    // youtu.be/X and youtube.com/watch?v=X are the same video; the endpoint must not
-    // depend on which one was typed.
     expect(endpoint('https://youtu.be/abc123')).toBe(
       endpoint('https://www.youtube.com/watch?v=abc123'),
     );

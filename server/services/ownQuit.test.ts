@@ -1,14 +1,11 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// A quit the user asked for leaves its own record (#1510): our quit line in
-// every joined channel and a "Disconnected from…" line in the server buffer,
-// written by Lurker. What the network says back (its echo of our QUIT, its
-// closing ERROR) differs by ircd and never arrives in engine mode, so it is
-// dropped as a second copy.
+// Lurker writes the record of a user-requested quit itself (#1510). The
+// network's echo of the QUIT and its closing ERROR differ by ircd and never
+// arrive in engine mode, so they are dropped as a second copy.
 
-// MUST be first: points DATABASE_PATH at a throwaway file before the imports
-// below open the database.
+// Must be first: sets DATABASE_PATH before the imports below open the database.
 import '../test-utils/isolateDb.js';
 import { describe, it, expect, beforeAll, vi } from 'vitest';
 import { IrcConnection } from './irc/ircConnection.js';
@@ -72,7 +69,7 @@ describe('a quit the user asked for', () => {
     conn.disconnect('gone fishing', { userAsked: true });
     expect(lines().map((l) => l.replace(/:server:\d+/, ':server:ID'))).toEqual(OURS);
     expect(conn.client.quit).toHaveBeenCalledWith('gone fishing');
-    // Marked as ours: an ignore rule matching our own nick must not hide it.
+    // Marked as self so an ignore rule matching the user's own nick cannot hide it.
     const quits = vi
       .mocked(conn.publish)
       .mock.calls.map(([e]) => e)
@@ -96,8 +93,8 @@ describe('a quit the user asked for', () => {
     expect(lines()).toContain('quit #one pal later');
   });
 
-  // A Reconnect is a quit and a join; the manager announces it before the
-  // dispose that lets nothing more be written (restartNetwork).
+  // restartNetwork announces the quit before the dispose, after which nothing
+  // more can be written.
   it('writes the same lines for a reconnect, and nothing once disconnected', () => {
     const { conn, lines } = makeConn();
     conn.announceOwnQuit('reconnecting');
@@ -112,7 +109,7 @@ describe('a quit the user asked for', () => {
     const { conn, read, lines } = makeConn();
     conn.disconnect();
     expect(lines()).toEqual([]);
-    // And then the network's own lines are the only record, as before.
+    // The network's own lines are then the only record.
     read('ERROR :Closing Link: example.test (Quit: Lurker)');
     expect(lines().some((l) => l.startsWith('error '))).toBe(true);
   });

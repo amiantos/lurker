@@ -1,10 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The channel modal's two WS messages (#727), through a real socket. Each
-// answers on the send-result ACK with the verb's whole result as `data` — and
-// get-mode-list answers LATE, after the server's list has come back, so the
-// ACK has to wait for the verb's promise rather than go out on the spot.
+// The channel modal's WS messages (#727). get-mode-list answers after the
+// server's list is back, so the send-result ACK waits for the verb's promise.
 
 import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
 import http from 'http';
@@ -59,7 +57,7 @@ afterEach(() => ircManager.connectionsForUser(userId).clear());
 
 type Frame = Record<string, unknown>;
 
-// A connected network whose list fetch answers after a delay, as a server does.
+// The list fetch answers after a delay, as a server does.
 function liveNetwork(result: ModeListResult) {
   const sent: string[] = [];
   const conn = {
@@ -77,8 +75,7 @@ function liveNetwork(result: ModeListResult) {
   return sent;
 }
 
-// Connect, drain the opening burst, send one frame, return its send-result.
-// `setup` runs after the burst: a stub connection has no snapshot() to give it.
+// `setup` runs after the opening burst: a stub connection has no snapshot() for it.
 async function ack(frame: Frame, setup: () => void = () => {}): Promise<Frame> {
   const { token } = createSession(userId);
   const ws = new WebSocket(url, { headers: { Authorization: `Bearer ${token}` } });
@@ -167,7 +164,7 @@ describe('channel modal WS messages', () => {
     );
     expect(reply).toMatchObject({ ok: true });
     expect(sent).toEqual(['TOPIC #chan :hello there']);
-    // A raw TOPIC to a down network is dropped in silence; this isn't.
+    // A raw TOPIC to a down network is dropped in silence; the verb reports it.
     ircManager.connectionsForUser(userId).clear();
     const offline = await ack({ type: 'set-topic', networkId, channel: '#chan', topic: 'x' });
     expect(offline).toMatchObject({ ok: false, error: 'not-connected' });

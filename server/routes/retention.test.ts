@@ -1,10 +1,6 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Integration tests for the read-only retention surface: the ceilings the
-// Settings pane renders and the per-buffer picture /retention prints. Driven
-// through the real router against a real temp DB (testApp harness).
-
 import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
 import type { Express } from 'express';
 import { setupTestDb, createTestApp, createAuthedAgent } from '../test-utils/testApp.js';
@@ -27,7 +23,7 @@ beforeAll(async () => {
   userId = user.id;
   const net = createNetwork(userId, { name: 'n', host: 'h', port: 6697, tls: true, nick: 'n' });
   networkId = net!.id;
-  // 30 lines spread over exactly 3 days → recent pace ≈ 10/day.
+  // 30 lines over 3 days: recent pace ≈ 10/day.
   const base = Date.parse('2026-08-24T00:00:00Z');
   for (let i = 0; i < 30; i++) {
     insertMessage({
@@ -78,19 +74,16 @@ describe('GET /api/retention/buffer', () => {
     const { setUserSetting } = await import('../db/settings.js');
     const { setBufferRetention } = await import('../db/bufferRetention.js');
 
-    // Inherited global.
     setUserSetting(userId, 'data.retention.lines', 2000);
     let res = await agent.get(`/api/retention/buffer?networkId=${networkId}&target=%23chan`);
     expect(res.status).toBe(200);
     expect(res.body.overrideLines).toBeNull();
     expect(res.body.effectiveLines).toBe(2000);
     expect(res.body.effectiveEventHours).toBe(168); // registry default
-    // 30 lines over 3 days.
     expect(res.body.recentLinesPerDay).toBeGreaterThanOrEqual(9);
     expect(res.body.recentLinesPerDay).toBeLessThanOrEqual(11);
 
-    // Override wins — and the ceiling clamps what is REPORTED, because this
-    // endpoint resolves through effectiveRetentionLines, not around it.
+    // The ceiling clamps the reported value too.
     setBufferRetention(userId, networkId, '#chan', 50000);
     process.env.LURKER_MAX_RETENTION_LINES = '10000';
     res = await agent.get(`/api/retention/buffer?networkId=${networkId}&target=%23chan`);

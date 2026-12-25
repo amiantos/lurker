@@ -1,21 +1,10 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The byte cache through the ROUTE, against a real origin that counts how often
-// it is asked. Its own file rather than cases bolted onto linkPreview.media.test:
-// the cache is configured from the environment and resolved once per process, so
-// a suite that shares a module registry with the uncached tests cannot have both.
-//
-// ⚠⚠ The assertion that matters everywhere here is the ORIGIN HIT COUNT. "The
-// second request returned the right bytes" is true with the cache ripped out —
-// it would just fetch them again. Counting the fetches is the only thing that
-// distinguishes a working cache from a working proxy, and it is the property the
-// whole feature exists for.
-//
-// ⚠ What's mocked is the POLICY, never the mechanism: the address guard is
-// inverted so a loopback origin is reachable at all. Express, the token, the
-// throttles, the pool, safeRequest, the pinned lookup, the pipe, the filesystem
-// and the SQLite index are all shipping code.
+// Its own file: the cache is configured from the environment and resolved once
+// per process, so it cannot share a module registry with the uncached tests.
+// The origin hit count is what tells a working cache from a working proxy.
+// Only the address guard is relaxed, so a loopback origin is reachable.
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import http from 'node:http';
@@ -43,7 +32,6 @@ type Handler = (req: http.IncomingMessage, res: http.ServerResponse) => void;
 let handler: Handler;
 let origin: http.Server;
 let base: string;
-/** How many times the ORIGIN was actually asked. The whole point, in one number. */
 let originHits = 0;
 /** Connections to the raw (unframed) origin, which is its own server. */
 let rawHits = 0;
@@ -79,11 +67,8 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  // ⚠⚠ Drains BEFORE clearing. The route stores fire-and-forget so a slow bucket
-  // cannot hold a response open, which means a write from the previous test can
-  // still be in flight while this one wipes the table — and it then lands in the
-  // clean state and reads as "this test cached something". That is precisely how
-  // the absence assertions below (`toBe(0)`) went green against the wrong cause.
+  // Drain before clearing: stores are fire-and-forget, so a write from the
+  // previous test could land after the wipe and read as this test's entry.
   await whenStoresSettle();
   originHits = 0;
   rawHits = 0;
@@ -117,8 +102,6 @@ describe('the byte cache, end to end', () => {
 
     const second = await agent.get(`/api/link-preview/media/${token}`);
     expect(second.status).toBe(200);
-    // ⚠ THE assertion. Same bytes proves nothing on its own — the uncached path
-    // returns those too. One origin hit for two reads is the feature.
     expect(originHits).toBe(1);
     expect(Buffer.from(second.body).equals(PNG)).toBe(true);
   });
@@ -131,11 +114,6 @@ describe('the byte cache, end to end', () => {
     const cached = await agent.get(`/api/link-preview/media/${token}`);
     expect(originHits).toBe(1);
 
-    // ⚠⚠ The cache added a SECOND way to send a response body, and these headers are
-    // what stop a third party's bytes being interpreted as something other than the
-    // type we allowlisted. A cached image served without `nosniff` is the same
-    // vulnerability as an uncached one, reached by omission — which is exactly the
-    // kind of gap a "does it return the bytes" test sails past.
     for (const h of [
       'content-type',
       'x-content-type-options',
@@ -149,9 +127,7 @@ describe('the byte cache, end to end', () => {
   });
 
   it('does not cache a video, however many times it is asked for', async () => {
-    // ⚠ Deliberate: 64 MB against images' 8 MB, and range-read, so a cached copy
-    // would have to answer partial reads. Buffering one per miss to store it trades
-    // the bandwidth this feature saves for memory it cannot bound.
+    // Video is range-read and up to 64 MB, so it is never buffered for the cache.
     const MP4 = Buffer.alloc(2048, 7);
     handler = (_req, res) => {
       res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': String(MP4.length) });
@@ -166,9 +142,7 @@ describe('the byte cache, end to end', () => {
   });
 
   it('passes a RANGE request through and stores nothing from it', async () => {
-    // Serving a whole object to a request that asked for a window is a correctness
-    // bug, not a slow path — so a ranged read is neither answered from the cache nor
-    // allowed to populate it with a partial body.
+    // A ranged read is neither answered from the cache nor allowed to populate it.
     handler = (req, res) => {
       if (req.headers.range) {
         res.writeHead(206, {
@@ -188,27 +162,18 @@ describe('the byte cache, end to end', () => {
     await whenStoresSettle();
     expect(countCached()).toBe(0);
 
-    // ...and the partial read did not poison the full one.
     const full = await agent.get(`/api/link-preview/media/${token}`);
     expect(full.status).toBe(200);
     expect(Buffer.from(full.body).equals(PNG)).toBe(true);
   });
 
   it('stores nothing when the origin dies mid-body, and re-fetches next time', async () => {
-    // ⚠⚠ The corruption this design must not have. A body cut short is still a
-    // stream of real bytes; cached, it becomes a permanently broken image served to
-    // everyone afterwards, and the browser holds it for a day. Only `end` on the
-    // upstream means "complete object", which is why the store hangs off that rather
-    // than off the response finishing.
+    // The store hangs off upstream `end`, the only signal of a complete object.
     handler = (_req, res) => {
       res.writeHead(200, { 'content-type': 'image/png', 'content-length': String(PNG.length) });
       res.write(PNG.subarray(0, 10));
-      // ⚠ Killed on a LATER tick, deliberately. Destroying the socket in the same
-      // breath as the headers made `safeRequest` itself reject, so the route took
-      // its catch branch and never began streaming — the test passed while proving
-      // only "a dead origin caches nothing", which is not the guard it names. The
-      // delay is what gets a partial body through the pipe and into the collector,
-      // which is the state the truncation check actually exists for.
+      // Destroyed on a later tick: in the same tick as the headers, safeRequest
+      // rejects and the route never streams, so no partial body reaches the collector.
       setTimeout(() => res.destroy(), 60);
     };
     const token = tokenFor('/truncated.png');
@@ -223,17 +188,9 @@ describe('the byte cache, end to end', () => {
   });
 
   it('refuses to cache a body framed only by the connection closing', async () => {
-    // ⚠⚠ The hazard `ended` cannot see. With no Content-Length and no chunked
-    // encoding, the close of the connection IS the terminator — so node emits `end`
-    // with `complete: true` for a body that was cut short, and a truncated image
-    // looks exactly like a finished one. This route makes that ordinary rather than
-    // exotic: `linkFetch` sets `keepAlive: false`, so every request carries
-    // `Connection: close`, which is precisely when RFC 7230 lets an origin omit
-    // framing.
-    //
-    // A raw socket rather than `http.Server`, because node's server always frames a
-    // response for you — Content-Length or chunked — so the state under test cannot
-    // be produced through it at all.
+    // With no Content-Length and no chunked encoding, connection close is the
+    // terminator, so node emits `end` with `complete: true` for a cut-short body.
+    // A raw socket, because http.Server always frames its responses.
     const raw = net.createServer((sock) => {
       rawHits++;
       sock.write('HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nConnection: close\r\n\r\n');
@@ -246,12 +203,8 @@ describe('the byte cache, end to end', () => {
       const token = mintProxyToken(`http://localhost:${rawPort}/unframed.png`);
       await agent.get(`/api/link-preview/media/${token}`).catch(() => undefined);
       await whenStoresSettle();
-      // ⚠ The origin WAS reached — otherwise this would pass for the boring reason
-      // that nothing happened, which is the failure mode absence tests have.
+      // The origin was reached; otherwise the absence below passes vacuously.
       expect(rawHits).toBe(1);
-      // The half-image must not have been kept. Cached, it would be served to every
-      // viewer thereafter under `immutable`, and the repair path only fires for a
-      // file that is MISSING — a broken-but-present entry has none.
       expect(countCached()).toBe(0);
     } finally {
       await new Promise<void>((r) => raw.close(() => r()));
@@ -259,11 +212,8 @@ describe('the byte cache, end to end', () => {
   });
 
   it('still caches a CHUNKED response, which framing does prove', async () => {
-    // ⚠ The other half, and the reason the guard is not simply "require
-    // Content-Length". A chunked body cut short does NOT emit `end` — node raises
-    // `aborted` and leaves `complete` false — so `ended` already proves completeness
-    // there. Refusing chunked outright would have declined to cache a great many
-    // perfectly ordinary origins to fix a hazard chunked does not have.
+    // A chunked body cut short raises `aborted` and never emits `end`, so `end`
+    // already proves completeness.
     handler = (_req, res) => {
       res.writeHead(200, { 'content-type': 'image/png' }); // no content-length → chunked
       res.end(PNG);
@@ -280,12 +230,7 @@ describe('the byte cache, end to end', () => {
   });
 
   it('leaves no temp file behind when the origin sends an empty body', async () => {
-    // ⚠⚠ A 200 with `Content-Length: 0` is framed, complete and cacheable-looking —
-    // it just has nothing in it. The commit path declined it without closing or
-    // aborting the writer, so the stream's fd stayed open and its `.tmp` stayed on
-    // disk: one leaked descriptor and one orphaned file PER REQUEST, invisible to
-    // eviction because the index never learned about them, and nothing sweeps the
-    // shard directories. Repeatable by any origin serving an empty image.
+    // A declined empty body must still close the writer, or its fd and `.tmp` leak.
     handler = (_req, res) => {
       res.writeHead(200, { 'content-type': 'image/png', 'content-length': '0' });
       res.end();
@@ -295,8 +240,7 @@ describe('the byte cache, end to end', () => {
     await whenStoresSettle();
 
     expect(countCached()).toBe(0);
-    // ⚠ The assertion that bites. countCached() is 0 whether or not the temp file
-    // was cleaned up — the leak is only visible on disk.
+    // countCached() is 0 either way; the leak is only visible on disk.
     const dir = process.env.LURKER_PREVIEW_CACHE_DIR!;
     const stray: string[] = [];
     if (fs.existsSync(dir)) {
@@ -323,12 +267,7 @@ describe('the byte cache, end to end', () => {
   });
 
   it('refuses to cache a document served as an image, but still serves the reader', async () => {
-    // ⚠⚠ The attack this closes. `cacheable` asks `kindForContentType`, which reads
-    // the header the ORIGIN sent — so an origin under someone else's control answers
-    // `Content-Type: image/png` with an HTML document and, before the signature
-    // check, we kept those bytes and served them back under our own name with
-    // `Content-Disposition: inline`. The URL is minted to the poster's own client,
-    // so handing it to a victim is not a hurdle.
+    // The cache gate sniffs the bytes rather than trusting the origin's Content-Type.
     const HTML = Buffer.from('<!DOCTYPE html><html><script>alert(1)</script></html>', 'utf8');
     handler = (_req, res) => {
       res.writeHead(200, { 'content-type': 'image/png', 'content-length': String(HTML.length) });
@@ -336,16 +275,12 @@ describe('the byte cache, end to end', () => {
     };
     const token = tokenFor('/not-really.png');
     const res = await agent.get(`/api/link-preview/media/${token}`);
-    // ⚠ The reader is NOT failed. This is a cache gate, not a content filter — the
-    // proxy has always passed these bytes through with `nosniff` and a CSP sandbox
-    // on them, and changing that is a different decision from declining to KEEP
-    // them. Failing here would be a behaviour change for every uncached instance.
+    // A cache gate, not a content filter: the proxy still passes the bytes through.
     expect(res.status).toBe(200);
     await whenStoresSettle();
     expect(countCached()).toBe(0);
 
-    // ...and nothing was left on disk either, since the writer was aborted rather
-    // than merely un-recorded.
+    // The writer was aborted, not merely left unrecorded.
     const dir = process.env.LURKER_PREVIEW_CACHE_DIR!;
     const stray: string[] = [];
     if (fs.existsSync(dir)) {
@@ -357,12 +292,11 @@ describe('the byte cache, end to end', () => {
   });
 
   it('still caches a real image whose content type the origin got wrong', async () => {
-    // ⚠ The gate asks "are these bytes an image at all", NOT "do they match the
-    // declared subtype". Origins mislabel real images routinely, browsers decode by
-    // magic bytes regardless, and refusing those would cost hit rate to fix nothing.
+    // The gate checks that the bytes are an image at all, not that they match the
+    // declared subtype.
     handler = (_req, res) => {
       res.writeHead(200, { 'content-type': 'image/jpeg', 'content-length': String(PNG.length) });
-      res.end(PNG); // actually a PNG
+      res.end(PNG);
     };
     const token = tokenFor('/mislabelled.png');
     await agent.get(`/api/link-preview/media/${token}`);
@@ -372,18 +306,12 @@ describe('the byte cache, end to end', () => {
     const second = await agent.get(`/api/link-preview/media/${token}`);
     expect(originHits).toBe(1);
     expect(Buffer.from(second.body).equals(PNG)).toBe(true);
-    // ⚠ Served back with what the ORIGIN said, not with the sniffed type: the
-    // uncached path passes the origin's header through untouched, so correcting it
-    // only when cached would make the first and second loads disagree.
+    // The origin's type, not the sniffed one, so cached and live loads agree.
     expect(second.headers['content-type']).toBe('image/jpeg');
   });
 
   it('assembles the signature from a header that arrives one byte at a time', async () => {
-    // ⚠ The header is not guaranteed to be in the first chunk. A slow origin, a
-    // proxy, or TCP itself can split it anywhere — and the accumulator that stitches
-    // it back together is the kind of index arithmetic that is wrong by one and
-    // still passes every single-chunk test. A PNG signature is 8 bytes, so dribbling
-    // guarantees it spans several.
+    // A PNG signature is 8 bytes, so one-byte writes split it across chunks.
     handler = (_req, res) => {
       res.writeHead(200, { 'content-type': 'image/png', 'content-length': String(PNG.length) });
       let i = 0;
@@ -403,9 +331,6 @@ describe('the byte cache, end to end', () => {
     expect(first.status).toBe(200);
     expect(Buffer.from(first.body).equals(PNG)).toBe(true);
     await whenStoresSettle();
-    // ⚠ It must be CACHED — a gate that cannot reassemble a split header would
-    // silently refuse every slow origin, which reads as "caching does not work"
-    // rather than as a bug.
     expect(countCached()).toBe(1);
   });
 });

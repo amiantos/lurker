@@ -3,9 +3,6 @@
 
 // @vitest-environment happy-dom
 
-// The box that names a dropped link, and the grace that keeps it from
-// flashing on every page load and app switch.
-
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { nextTick } from 'vue';
 import { mount, type VueWrapper } from '@vue/test-utils';
@@ -105,7 +102,6 @@ describe('ConnectionBanner', () => {
       'https://docs.lurker.chat/SELF_HOSTING#alternative-any-reverse-proxy',
     );
     expect(link.attributes('target')).toBe('_blank');
-    // It opened after all.
     socket.connected.value = true;
     await nextTick();
     expect(words(w)).toBeNull();
@@ -168,7 +164,7 @@ describe('ConnectionBanner', () => {
     await vi.advanceTimersByTimeAsync(600);
     expect(words(w)).toBe('No internet connection');
     expect(w.find('.box').classes()).toContain('offline');
-    // Back online, still no socket: reworded in place, no second grace.
+    // Reworded in place, with no second grace.
     setOnline(true);
     await nextTick();
     expect(words(w)).toBe('Reconnecting…');
@@ -192,7 +188,7 @@ describe('ConnectionBanner', () => {
     socket.connected.value = false;
     await vi.advanceTimersByTimeAsync(30_000);
     expect(words(w)).toBeNull();
-    // Back, and the reconnect lands inside the grace: never shown.
+    // The reconnect lands inside the grace.
     setHidden(false);
     await vi.advanceTimersByTimeAsync(400);
     expect(words(w)).toBeNull();

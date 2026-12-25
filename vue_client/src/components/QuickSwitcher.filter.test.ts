@@ -3,9 +3,8 @@
 
 // @vitest-environment happy-dom
 
-// The quick switcher's query against network names (#1465), at the mounted
-// component. switcherSort.test.ts covers the matching rules; this is that the
-// switcher uses them, and lists name matches ahead of network matches.
+// The mounted switcher's use of the network-name matching rules (#1465);
+// switcherSort.test.ts covers the rules themselves.
 
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
@@ -183,7 +182,6 @@ describe('QuickSwitcher selection', () => {
     await input.trigger('keydown', { key: 'ArrowDown' });
     expect(selectedRow(wrapper)).toBe('#senpai');
 
-    // A message lands in #soju: it jumps ahead of #senpai in the list.
     (useBuffersStore().buffers['1::#soju'] as { unread: number }).unread = 3;
     await wrapper.vm.$nextTick();
     expect(wrapper.findAll('li.row .target').map((n) => n.text())).toEqual([

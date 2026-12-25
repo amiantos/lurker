@@ -171,8 +171,8 @@ describe('sweepExpired', () => {
   it('sweeps an ISO expiry that has just passed (same-day format), keeps future + unexpiring', () => {
     const u = createUser('ig-carol');
     const n = createNetwork(u.id, { name: 'a', host: 'h', port: 6697, tls: true, nick: 'c' })!;
-    // A few seconds ago, today, in ISO form — this is the case the old
-    // lexicographic `expires_at <= datetime('now')` compare got wrong.
+    // Same-day ISO expiry: a lexicographic compare against datetime('now')
+    // sorts its 'T' after the space and does not sweep it that day.
     const justExpired = new Date(Date.now() - 60_000).toISOString();
     const future = new Date(Date.now() + 3_600_000).toISOString();
     mod.addRule({
@@ -242,7 +242,6 @@ describe('global scope (network_id NULL, #350)', () => {
     mod.addRule({ userId: u.id, networkId: null, rule: rule({ mask: 'spammer' }) });
     mod.addRule({ userId: u.id, networkId: n.id, rule: rule({ mask: 'spammer' }) });
     mod.addRule({ userId: u.id, networkId: other.id, rule: rule({ mask: 'spammer' }) });
-    // From network n: removes the global + n's, leaves the other network's.
     expect(mod.removeRuleByMask({ userId: u.id, networkId: n.id, mask: 'spammer' })).toBe(2);
     expect(mod.listRules({ userId: u.id, networkId: other.id }).map((r) => r.mask)).toEqual([
       'spammer',

@@ -124,7 +124,6 @@ describe('MonitorList.status', () => {
 
     // The network is full at two, whatever it advertised.
     expect(list.sync(['a', 'b', 'c'], Infinity)).toEqual({ added: [], skipped: ['c'], limit: 2 });
-    // b coming off makes room for c.
     list.sync(['a', 'c'], Infinity);
     expect(sent).toEqual(['MONITOR + a,b,c', 'MONITOR - b', 'MONITOR + c']);
     // A new socket has only the advertised limit again.
