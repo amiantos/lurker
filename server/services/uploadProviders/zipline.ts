@@ -41,8 +41,8 @@ export const configSchema: ConfigField[] = [
 ];
 
 /** `/u/<name>` serves an HTML viewer page; `/raw/<name>` serves the bytes (#589).
- *  Only the first path segment is rewritten, so a Zipline under a `/u/`
- *  subdirectory survives. */
+ *  Only a first path segment of `u` is rewritten; a `/u/` deeper in the path
+ *  is left alone, and any other URL is returned untouched. */
 export function toRawUrl(url: string): string {
   let parsed: URL;
   try {

@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // Folds an IRC nick or channel by its network's CASEMAPPING (#1425): under
-// rfc1459 `[ \ ] ^` are the upper case of `{ | } ~`. Do not key a map shared
-// with the server by the result: its lowercase-keyed maps use its own rule.
+// rfc1459 `[ \ ] ^` are the upper case of `{ | } ~`. A bare `toLowerCase()`
+// misses those, and on an ascii network folds letters the server keeps apart.
+// Do not key a map shared with the server by the result: its lowercase-keyed
+// maps use its own rule.
 
 import { foldTargetWith, type Casemapping } from '../../../shared/casemapping.js';
 import { useNetworksStore } from '../stores/networks.js';

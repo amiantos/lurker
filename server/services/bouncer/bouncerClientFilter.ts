@@ -148,7 +148,8 @@ export interface ClientView {
 // halloy asks only for the ratified name, HexDroid only for the draft.
 export const EXTENDED_MONITOR_CAPS = ['extended-monitor', 'draft/extended-monitor'];
 
-// Sent only to a client that shares a channel with the nick or monitors it.
+// Sent only to a client that shares a channel with the nick, or monitors it
+// with extended-monitor.
 const PRESENCE_COMMANDS = new Set(['AWAY', 'ACCOUNT', 'CHGHOST', 'SETNAME']);
 
 const MULTILINE_BATCH = 'draft/multiline';
@@ -365,7 +366,7 @@ export class ClientLineFilter {
     return this.view.caps.has('batch') && this.batches.get(ref)?.opened === true;
   }
 
-  // The network's one MONITOR list holds every client's nicks, so a presence
+  // The network's one MONITOR list holds Lurker's nicks and every client's, so a presence
   // line can be about someone this client never asked for (soju relays those
   // to everyone). HexDroid and irssi print them in the server buffer.
   private inAudience(msg: ClientLine): boolean {

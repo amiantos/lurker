@@ -92,7 +92,8 @@ async function readImage(input: Buffer | string): Promise<{ meta: Metadata; fmt:
   return { meta, fmt };
 }
 
-// Animated images (pages > 1) skip the resize and re-encode so they keep their animation.
+// Animated images (pages > 1) are not resized, so they keep their animation; they are
+// re-encoded only where no in-place scrubber exists.
 export async function optimize(
   input: Buffer | string,
   {

@@ -917,8 +917,9 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
     default: 'var(--warn)',
     description: 'Rows with highlights.',
   },
-  // Resting colours (#1433). An unread or highlighted row takes its own colour
-  // over these; a row both muted and offline is drawn as offline.
+  // Resting colours (#1433): one for headers, three for rows. An unread or
+  // highlighted row takes its own colour over the three row colours; a row both
+  // muted and offline is drawn as offline.
   {
     key: 'look.color.buffer.header',
     label: 'Header color',
@@ -1478,8 +1479,9 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
   },
 
   {
-    // Renaming the key needs a migration: the stored row lives under this one,
-    // and a new key would switch the viewer back on for those who turned it off (#563).
+    // The key predates video, audio and text in the viewer (#563). Renaming it
+    // needs a migration: the stored row lives under this one, and a new key
+    // would switch the viewer back on for those who turned it off.
     key: 'chat.image_modal.enabled',
     label: 'Media viewer',
     category: 'chat',
@@ -1718,8 +1720,8 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
     type: 'enum',
     choices: ['webp', 'jpeg'],
     default: 'webp',
-    // Not selfHostedOnly like the rest of the group: a compatibility preference,
-    // and the hosted dropper accepts both formats.
+    // Not selfHostedOnly, unlike the other `uploads.image.*` keys: a compatibility
+    // preference, and the hosted dropper accepts both formats.
     description:
       'Format static images are re-encoded to. WebP is smaller and keeps ' +
       'transparency. Use JPEG if a client or host mangles WebP. Animated images are ' +

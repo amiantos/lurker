@@ -9,7 +9,8 @@ import ircManager from '../irc/ircManager.js';
 /**
  * IRC connections go first: an event persisted after the delete crashes the
  * process on a FOREIGN KEY violation in messages.network_id. DCC paths (#1152)
- * are read before the delete and removed after it, so a failed delete loses nothing.
+ * are read before the delete, while the rows naming them exist, and removed
+ * after it, so a failed delete loses nothing.
  */
 export function deleteAccount(user: { id: number; username: string }, reason: string): void {
   ircManager.disposeUser(user.id, reason);

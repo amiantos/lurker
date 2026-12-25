@@ -118,8 +118,8 @@ export function requireCookieSession(req: Request, res: Response, next: NextFunc
   next();
 }
 
-// Runs after requireAuth. 403, not 401: the client's auth store redirects to
-// sign-in on a 401.
+// Runs after requireAuth. A missing role is 403, not 401: the client's auth
+// store redirects to sign-in on a 401.
 export function requireAdmin(req: Request, res: Response, next: NextFunction): void {
   if (!req.user) {
     res.status(401).json({ error: 'unauthorized' });

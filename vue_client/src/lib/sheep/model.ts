@@ -193,8 +193,9 @@ function compileNext(list: PetNextSpec[] | undefined): PetNext[] {
 
 /**
  * A mutable per-pet copy: updateAnimationValues() rewrites its values in place.
- * `ctx` must carry the real screen and sprite sizes, since screen-only values
- * (`screenW/32`) are never re-evaluated, as in the original.
+ * `ctx` must carry the real screen and sprite sizes: as in the original, a
+ * screen-only repeat count (`screenW/32`) is never re-evaluated, nor is a sprite-only
+ * offset (`-imageW*0.45`) unless its movement has a dynamic or screen value.
  */
 export function compileAnimation(
   spec: PetAnimationSpec,

@@ -179,7 +179,7 @@ export function useKeyboardShortcuts({
       onOpenSearch?.();
       return;
     }
-    // Some layouts report '?' for Cmd/Ctrl + /.
+    // '?' is accepted too, in case a layout reports it for Cmd/Ctrl + /.
     if (isCmd(e) && !e.altKey && (e.key === '/' || e.key === '?')) {
       e.preventDefault();
       onOpenHelp?.();

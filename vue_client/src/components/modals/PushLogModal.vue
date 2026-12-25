@@ -3,7 +3,7 @@
   SPDX-License-Identifier: MPL-2.0
 
   The push trail (#1272): connected clients, and the outcome of each
-  notification sent in the last week.
+  notification the server tried to send in the last week.
 -->
 
 <template>

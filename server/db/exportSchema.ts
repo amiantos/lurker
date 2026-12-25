@@ -481,7 +481,7 @@ export const EXPORT_TABLES = Object.freeze({
 
   // look.theme.* user_settings values reference these ids as decimal strings;
   // the importer rewrites them through this table's id map and drops a pointer
-  // to a theme missing from the archive.
+  // to a theme missing from the archive. A built-in id travels as-is.
   user_themes: {
     mode: 'export',
     scope: 'user_id',
@@ -751,7 +751,8 @@ export const EXPORT_TABLES = Object.freeze({
   },
 
   // encryptedColumns is declared so the boot backfill (secretBackfill.ts)
-  // re-seals plaintext left from a keyless window.
+  // re-seals plaintext left from a keyless window. mode 'skip' keeps it out of
+  // the export, which decrypts what it carries.
   fish_keys: {
     mode: 'skip',
     encryptedColumns: ['key_enc'],

@@ -188,6 +188,7 @@ export function parseIgnoreArgs(argLine: string, now: number = Date.now()): Pars
     if (lower === '-time') {
       let val = tokens[++i];
       // Unquoted `7 days` arrives as two tokens; join a bare count with a following unit.
+      // Taking only the first would make a seven-second rule whose mask is "days".
       if (
         val !== undefined &&
         /^\d+$/.test(val) &&

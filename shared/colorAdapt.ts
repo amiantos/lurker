@@ -81,7 +81,8 @@ function toLchs(rgb: Rgb8): { l: number; c: number; h: number; s: number } {
 
 /**
  * `target` with its own hue, its lightness held inside the palette's range and
- * its chroma capped at the palette's most vivid entry. Null for an empty palette.
+ * its saturation kept, with chroma capped at the palette's most vivid entry.
+ * Null for a palette with no colour in it.
  */
 export function adaptToPalette(target: Rgb8, palette: ReadonlyArray<Rgb8 | null>): Rgb8 | null {
   const tones = palette.filter((entry): entry is Rgb8 => !!entry).map(toLchs);
@@ -102,9 +103,10 @@ export function rgbToHex({ r, g, b }: Rgb8): string {
 }
 
 /**
- * Index of the palette entry nearest in hue and chroma to `target`. Lightness is
- * left out of the distance: a palette sits near one lightness, so it would
- * outweigh hue. -1 for an empty palette or a target with no tint.
+ * Index of the palette entry nearest in hue and chroma to `target` once
+ * adapted. Lightness is left out of the distance: a palette sits near one
+ * lightness, so it would outweigh hue. -1 for a palette with no colour in it or
+ * an adapted target with no tint.
  */
 export function snapToPalette(target: Rgb8, palette: ReadonlyArray<Rgb8 | null>): number {
   const adapted = adaptToPalette(target, palette);

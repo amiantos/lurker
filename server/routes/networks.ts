@@ -351,8 +351,8 @@ router.patch('/:id', (req: Request, res: Response) => {
     res.status(404).json({ error: 'network not found' });
     return;
   }
-  // Only a changed host is checked: an off-list network stays editable, but it
-  // cannot be pointed at another off-list host.
+  // A changed host clears the same bar as creating one, or an approved network
+  // could be repointed anywhere. An unchanged off-list host stays editable.
   const nextHost = (req.body || {}).host;
   if (typeof nextHost === 'string' && nextHost.toLowerCase() !== existing.host.toLowerCase()) {
     const refusal = networkRefusal(nextHost, req.user!.id);

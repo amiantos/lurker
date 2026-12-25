@@ -54,6 +54,7 @@ registerVerb({
   async handler(ctx: VerbContext, input: Record<string, unknown>) {
     const limit = Math.min(Math.max(Number(input.limit) || 50, 1), 100);
     // One extra row tells whether more matches exist without a second FTS scan.
+    // `results.length === limit` is a false positive when the total is exactly `limit`.
     const rows = await searchMessagesOffLoop(
       ctx.userId,
       {

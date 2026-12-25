@@ -128,7 +128,7 @@ function safeSegment(name: string): string {
   return DEVICE_NAME.test(cleaned) ? `_${cleaned}` : cleaned;
 }
 
-// Appends ` (2)`, ` (3)`… when a name differing only in case is taken.
+// Appends ` (2)`, ` (3)`… when the name is taken, compared without case.
 function unique(wanted: string, taken: Set<string>, suffix = ''): string {
   let name = wanted;
   for (let n = 2; taken.has((name + suffix).toLowerCase()); n++) name = `${wanted} (${n})`;

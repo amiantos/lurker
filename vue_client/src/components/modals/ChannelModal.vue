@@ -5,7 +5,8 @@
 
 <!--
   A channel's topic, modes and lists (#727), drawn from the network's modeSpec.
-  Anyone can read it; editing is gated by PREFIX rank, and a server refusal shows here.
+  Anyone can read it. Editing modes and lists takes op by PREFIX rank; the topic
+  takes halfop only under +t. A server refusal shows here.
 -->
 
 <template>

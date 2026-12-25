@@ -40,7 +40,8 @@ export interface FoldReport {
 
 // Tables keyed by a `target` column; channels.name is handled separately.
 // After the v18 rebuild the view-state tables key by buffer_id, so on a
-// migrated database only messages.target is still foldable.
+// migrated database only messages.target and any lingering legacy tables are
+// still foldable.
 const TARGET_TABLES = [
   'messages',
   'input_history',
@@ -260,6 +261,7 @@ export function foldBufferCase(
     return { scope, applied: !dryRun, rowsAffected, forks };
   };
 
-  // One transaction, so a failure cannot leave a half-folded buffer.
+  // Apply runs in one transaction, so a failure cannot leave a half-folded
+  // buffer; dryRun only reads and runs outside one.
   return dryRun ? work() : db.transaction(work)();
 }

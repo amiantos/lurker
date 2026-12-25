@@ -126,7 +126,7 @@
       <section v-else-if="statusLine === 'waiting'" class="section status">
         <p class="muted"><LoaderCircleIcon class="icon-spin" /> Waiting for whois reply…</p>
       </section>
-      <!-- Your own profile shows the note alone; its metadata goes through Edit Profile (#1449). -->
+      <!-- Your own profile shows the note alone; its metadata goes through Edit Profile (#1189). -->
       <section class="section note-section" :class="{ divided: hasDetails || !!statusLine }">
         <NickMetadataEditor :network-id="networkId" :nick="nick" :metadata="!isSelf" />
       </section>
@@ -251,8 +251,8 @@ const awayMessage = computed(() => {
   return (whois.value?.away as string) || '';
 });
 
-// Until the WHOIS lands, falls back to what extended-join / account-notify
-// taught the nicklist (#508).
+// Prefers the WHOIS account; without one, falls back to what extended-join /
+// account-notify taught the nicklist (#508).
 const account = computed(() => {
   const fromWhois = (whois.value?.account as string) || '';
   if (fromWhois) return fromWhois;

@@ -150,8 +150,8 @@ export function onUnclearBuffer(ws: LurkerWebSocket, user: User, msg: WsPayload)
 export function onMarkAllRead(ws: LurkerWebSocket, user: User): void {
   const userId = user.id;
   // A closed buffer's read pointer is still clamped, or reopening it
-  // resurfaces the stale unread. Its read-state is not broadcast: the
-  // client would re-materialize it in the sidebar (#319).
+  // resurfaces the stale unread. If it is also not joined, its read-state
+  // is not broadcast: the client would re-materialize it in the sidebar (#319).
   const closed = closedBufferKeySet(userId);
   for (const conn of ircManager.listConnections(userId)) {
     const networkId = conn.network.id;

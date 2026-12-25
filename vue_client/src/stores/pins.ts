@@ -5,8 +5,8 @@ import { defineStore } from 'pinia';
 import { socketSend } from '../composables/useSocket.js';
 import { idFor } from './buffers.js';
 
-// Pinned buffers per network, in user order. Server-authoritative: state
-// changes only on the `pins-changed` echo.
+// Pinned buffers per network, in user order. Server-authoritative: pin, unpin
+// and reorder change state only on the `pins-changed` echo.
 export const usePinsStore = defineStore('pins', {
   state: () => ({
     byNetwork: {} as Record<number | string, string[]>,

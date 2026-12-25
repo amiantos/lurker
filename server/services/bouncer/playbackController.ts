@@ -130,7 +130,8 @@ export class PlaybackController {
     if (limit === null) return;
     // Closed buffers are excluded, matching the playback burst.
     const closed = closedFoldedSetForNetwork(this.session.networkId);
-    // The set holds per-network target_folded values (#707), so the probe must fold the same way.
+    // The set holds per-network target_folded values (#707), so the probe must fold the same way,
+    // or a closed buffer whose fold differs from its lowercase form is offered again.
     const targets = listActiveTargetsInWindow(this.session.networkId, isoA, isoB, limit, {
       events: this.historyEvents(),
       reactions: this.replaysReactions(),
@@ -221,8 +222,8 @@ export class PlaybackController {
     });
   }
 
-  // The event rows a draft/event-playback client's history windows also hold: all but those
-  // naming the current nick.
+  // The event rows a draft/event-playback client's history windows also hold: all but a JOIN,
+  // PART, QUIT or NICK from the current nick, or a KICK of it.
   private historyEvents(): HistoryEvents | null {
     if (!this.session.caps.has(CAP_EVENT_PLAYBACK)) return null;
     return { me: this.session.currentNick() || this.session.network?.nick || null };

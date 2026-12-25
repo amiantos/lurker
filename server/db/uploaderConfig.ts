@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Configured uploaders (#510): a named upload driver instance. Secret fields are
-// encrypted into `secrets_enc` and never reach a client.
+// Configured uploaders (#510): a named upload driver instance. Secret fields go
+// into `secrets_enc`, encrypted unless self-hosted without LURKER_SECRET_KEY,
+// and never reach a client.
 // db/uploaderConfigSeed.ts runs during db/index.ts evaluation and cannot import
 // this module (import cycle).
 

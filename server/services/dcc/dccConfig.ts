@@ -44,6 +44,7 @@ export function dccSendEnabledForUser(userId: number): boolean {
 export function dccMaxFileBytes(): number {
   const mb = Number((process.env.LURKER_DCC_MAX_FILE_MB ?? '').trim());
   // Floor the bytes, not the MB: 0.5 floored first is 0, which reads as no cap.
+  // A positive value is always a cap, however small, hence the minimum of 1.
   return Number.isFinite(mb) && mb > 0 ? Math.max(1, Math.floor(mb * 1024 * 1024)) : 0;
 }
 

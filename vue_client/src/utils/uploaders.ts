@@ -161,7 +161,7 @@ export function isUploadableType(mime: string, filename = ''): boolean {
     mime.startsWith('image/') ||
     mime.startsWith('audio/') ||
     mime.startsWith('video/') ||
-    // IANA files JSON outside `text/` (#788).
+    // Any text/* dialect; JSON is named because IANA files it outside `text/` (#788).
     mime.startsWith('text/') ||
     mime === 'application/json'
   ) {

@@ -51,7 +51,8 @@ router.get('/status', (_req: Request, res: Response) => {
 
 // `last_seen_at` is touched by every authenticated request, WS upgrade and answered
 // heartbeat. ISO 8601 UTC; null if never seen. `is_paused` lets the control plane
-// tell a resume that never landed. Must stay mounted before `/users/:id/*`.
+// tell a resume that never landed. Mounted before `/users/:id/*`; nothing there
+// answers a GET.
 router.get('/users/activity', (_req: Request, res: Response) => {
   const users = listUsers()
     .filter((u) => u.role !== 'admin')

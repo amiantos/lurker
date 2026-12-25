@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The FiSH commands (#1607), shared by the `fish` WS verb, raw lines from web
-// clients and IRC clients attached to the bouncer.
+// The FiSH commands (#1607), shared by the `fish` WS verb, raw lines from
+// clients without the verb and IRC clients attached to the bouncer.
 
 import { isChannelTarget } from '../../../shared/channels.js';
 import ircManager from '../irc/ircManager.js';

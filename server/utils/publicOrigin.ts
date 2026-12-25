@@ -19,6 +19,7 @@ const HOST_RE = /^[A-Za-z0-9.\-:[\]]+$/;
 
 /** The origin the request arrived on, or '' when the Host header is unusable. */
 export function requestOrigin(req: Request): string {
+  // Only http and https are accepted, so a spoofed X-Forwarded-Proto never reaches the built URL.
   const rawProto = firstHeaderValue(req.headers['x-forwarded-proto']) || req.protocol;
   const proto = rawProto === 'http' || rawProto === 'https' ? rawProto : 'https';
   const rawHost = firstHeaderValue(req.headers['x-forwarded-host']) || req.get('host') || '';

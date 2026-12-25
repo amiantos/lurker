@@ -25,7 +25,7 @@ export interface BuiltinNetwork {
   saslLikelyRequired: boolean;
   /**
    * The network Lurker's own people run (irc.lurker.chat). Sorts above every
-   * other builtin; exactly one entry carries it.
+   * other builtin; exactly one entry should carry it.
    */
   firstParty?: boolean;
   tags: string[];
@@ -66,7 +66,7 @@ export const LURKER_CHANNEL = '#lurker';
 export const FALLBACK_CHANNEL = '#chat';
 
 // An instance preset's channels are the admin's list, without #lurker. On a
-// builtin, #lurker leads the network's own channel (#308).
+// builtin, #lurker, where tagged, leads the network's own channel (#308).
 export function suggestedChannels(net: NetworkPreset): string[] {
   if (net.isInstance) return [...(net.recommendedChannels ?? [])];
   const out: string[] = [];

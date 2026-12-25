@@ -13,7 +13,9 @@
 //
 // Not paced: lines before registration (uncharged); PING, PONG and QUIT
 // (charged); and `unpaced` items, which the server's own replies already pace
-// (#840). Those are charged, but never past the budget.
+// (#840). Those are charged, but never past the budget: a server that
+// answered a line had its clock under the budget, and charging the walk in
+// full would hold the user's next line for the walk's whole length.
 //
 // A draft/multiline batch is charged as one (#1318): its lines' own price,
 // capped at UnrealIRCd's 17 s (multiline.c, calculate_multiline_fakelag) and

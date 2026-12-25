@@ -145,7 +145,7 @@ const appearanceSubsections = computed<SettingsSubsection[]>(() => {
 watch(
   [() => route.params.category, activeCategoryId, () => config.checked],
   ([param, active], _old, onCleanup) => {
-    // The category set can still change until the edition is known.
+    // The category set can still change until the user and the edition are known.
     if (!auth.checked || !config.checked) return;
     if (param !== active) {
       router.replace({ name: 'settings', params: { category: active }, hash: route.hash });

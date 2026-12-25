@@ -29,7 +29,8 @@
         }}</span>
       </button>
       <div ref="footEl" class="sidebar-foot" :class="{ 'foot-wrapped': footWrapped }">
-        <!-- The LURKER header that holds these (#411) is unmounted while collapsed. -->
+        <!-- The LURKER header that holds Settings and Add network (#411) is
+             unmounted while collapsed. -->
         <button v-if="!showChannels" class="link" @click="openSettings" title="Settings">
           <SettingsIcon />
         </button>
@@ -605,7 +606,8 @@ function toggleMembers() {
   nicklistCollapse.setCollapsed(networkId, target, !!showMembers.value);
 }
 
-// Stray clicks anywhere in the chat frame focus the message input.
+// Stray clicks anywhere in the chat frame focus the message input, except
+// while text is selected: focusing would clear the selection.
 function onChatClick(e: MouseEvent) {
   if (
     (e.target as Element).closest(
@@ -743,9 +745,9 @@ useChatBootstrap({ onJump: onJumpToMessage });
   display: flex;
   flex-direction: column;
 }
-/* padding-top is 1ch like the status bar's, so the two top borders line up at
-   any font size. Wraps because look.font.size scales the icons but not the
-   fixed-width sidebar (#64). */
+/* padding-top is 1ch like the status bar's, so when the icons wrap to two rows
+   the two top borders line up at any font size. Wraps because look.font.size
+   scales the icons but not the fixed-width sidebar (#64). */
 .sidebar-foot {
   margin-top: auto;
   padding: 1ch var(--space-6) var(--space-4);

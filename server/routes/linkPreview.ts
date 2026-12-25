@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // Authenticated link-preview endpoints: resolve, and the media, poster and avatar byte routes.
-// This process never dials an origin: bytes come from the decoder's /fetch and are relayed.
+// This process never dials an origin: the media route asks the decoder's /fetch and relays.
 
 import { Router } from 'express';
 import type { Request, Response } from 'express';
@@ -192,8 +192,8 @@ async function relayImage(req: Request, res: Response, raw: string): Promise<voi
       return;
     }
 
-    // 416 and 413 pass through; 503 stays transient and keeps Retry-After. Everything else
-    // becomes 404, which an <img> treats as permanent.
+    // 416 and 413 pass through; 503 stays transient and keeps Retry-After. Any other status
+    // but 200 or 206 becomes 404, which an <img> treats as permanent.
     if (upstream.status === 416) {
       upstream.stream.destroy();
       if (upstream.headers['content-range']) {
@@ -249,7 +249,7 @@ async function relayImage(req: Request, res: Response, raw: string): Promise<voi
 
     // Streamed to the cache, never buffered. The writer reserves room up front: `declared`
     // when known, otherwise the cap.
-    // The origin's Cache-Control decides the store (see `originPermitsStoring`).
+    // The origin's Cache-Control is consulted for the store (see `originPermitsStoring`).
     const wantCache =
       cacheable(contentType, isRange, upstream.headers['cache-control'] as string | undefined) &&
       upstream.status !== 206;
@@ -307,8 +307,8 @@ async function relayImage(req: Request, res: Response, raw: string): Promise<voi
     });
     stream.pipe(res);
   } catch {
-    // `decoderFetch` rejects only for the seam itself (decoder down or restarting), which is
-    // transient: 503, since an <img> holds a 404 for good.
+    // `decoderFetch` rejects only for the seam itself (decoder down or restarting) or this
+    // route's own abort. The seam is transient: 503, since an <img> holds a 404 for good.
     release();
     if (!res.headersSent) {
       res.set('Retry-After', '30');

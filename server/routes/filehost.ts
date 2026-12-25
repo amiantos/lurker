@@ -44,7 +44,8 @@ const LINGER_MS = 10_000;
 
 // Answers before the body is read, then drains it so the client finishes
 // writing and reads the answer: a client whose write fails can report a reset
-// instead of the 413.
+// instead of the 413. Node would read an unread body to the end on its own;
+// past LINGER_BYTES or LINGER_MS this closes it instead.
 function refuse(req: Request, res: Response, status: number, text: string): void {
   sendText(res, status, text);
   if (req.complete) return;

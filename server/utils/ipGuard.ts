@@ -24,7 +24,8 @@ export function isBlockedIpv4(ip: string): boolean {
 
 /**
  * The eight 16-bit groups of an IPv6 literal, or null if it is not one.
- * DCC passes a trailing dotted quad (`::ffff:1.2.3.4`); the URL parser has already made it hex.
+ * DCC passes a trailing dotted quad (`::ffff:1.2.3.4`); in a preview URL the URL parser has
+ * already made it hex.
  */
 function parseIpv6(input: string): number[] | null {
   let text = input;

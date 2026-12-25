@@ -6,10 +6,13 @@ import { foldTargetWith, normalizeCasemapping } from './casemapping.js';
 
 // The v17/v18 buffer_id normalization bodies. Takes the db as an argument:
 // index.ts calls these at module load, so importing it or buffers.ts back
-// would cycle. Everything is idempotent and resumes after a kill mid-run.
+// would cycle. The v17 mints and backfill are idempotent, and the backfill
+// resumes after a kill mid-run.
 //
 // The SQL passes fold with a registered toLowerCase function, because
-// SQLite's lower() is ASCII-only (#707). The JS-side mints also run on retry
+// SQLite's lower() is ASCII-only (#707). That fold is exact in the
+// version-gated bodies, which run before any network can declare a
+// CASEMAPPING. The JS-side mints also run on retry
 // boots and archive import, where a network may declare a CASEMAPPING, so
 // they fold per network; the legacy fold there would miss a refolded row and
 // mint an unreachable twin.

@@ -153,7 +153,9 @@ function slotValue(key: string): string {
 }
 
 async function run(fn: () => Promise<void>) {
-  // Enter in the save box and key auto-repeat bypass the buttons' :disabled.
+  // Re-entrancy guard: Enter in the save box and key auto-repeat bypass the
+  // buttons' :disabled, and two interleaved create+apply runs would paint a
+  // spurious "already exists" error over a good save.
   if (busy.value) return;
   error.value = '';
   notice.value = '';

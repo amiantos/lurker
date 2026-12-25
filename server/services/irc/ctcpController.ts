@@ -274,7 +274,8 @@ export class CtcpController {
     // Validated before the rate limit, so a malformed CTCP can't burn the peer's budget.
     if (!type) return;
     // The answerer was decided in the raw listener, before a bouncer client's relay; a batched
-    // one waited for the batch's end. Deciding again here would spend the peer's allowance twice.
+    // one waited for the batch's end. Only a request that came through no raw line is decided
+    // here, so the peer's allowance is spent once.
     const answerer = isAnswerableCtcp(type)
       ? (this.conn.ctcpAnswerer ??
         this.takeBatchedCtcpAnswerer(event) ??
@@ -362,7 +363,8 @@ export class CtcpController {
 
   // Who answers a CTCP request of `type` (#932), or null for an unanswerable type. One side
   // answers, as in ZNC (IRCSock.cpp:550): nobody for an ignored (#430) or over-limit peer, Lurker
-  // once the user changed that type's reply, else the attached bouncer clients, else Lurker.
+  // once the user changed that type's reply or turned replies off, else the attached bouncer
+  // clients, else Lurker.
   // Each call takes one of the peer's allowance.
   private ctcpAnswererFor(type: string, peer: Record<string, unknown>): CtcpAnswerer | null {
     if (!isAnswerableCtcp(type)) return null;

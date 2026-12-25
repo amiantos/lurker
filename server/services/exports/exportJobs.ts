@@ -283,7 +283,8 @@ export function sweepExpiredExports(): number {
   return removed;
 }
 
-// Removes files no row claims: partials left by a crash.
+// Removes files no row claims: partials left by a crash, or artifacts whose
+// row was already swept.
 function sweepOrphanFiles(): void {
   let names: string[];
   try {

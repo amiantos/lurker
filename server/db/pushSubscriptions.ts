@@ -132,11 +132,13 @@ export type SubscriptionInput =
 //   after a sign-out that failed to deregister.
 // - push.lurker.chat endpoint: the URL carries the device token, so it names an
 //   install too. Rebinds.
-// The test is on the stored row, never on the transport the caller declares, or
-// claiming `apns` with someone else's push URL would take their subscription.
+// A rebind needs both the stored row and the caller to be native, or both to be a
+// relay endpoint. Testing only the transport the caller declares would let a
+// claim of `apns` with someone else's push URL take their subscription.
 //
 // `oauthTokenId` is the registering OAuth token (#891), null for a session. The
-// column cascades from oauth_tokens, so revoking an app deletes its registrations.
+// column cascades from oauth_tokens, so revoking an app deletes its registrations;
+// otherwise a revoked app would keep receiving message content.
 export function upsertSubscription(
   userId: number,
   input: SubscriptionInput,

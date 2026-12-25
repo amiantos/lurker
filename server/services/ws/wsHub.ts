@@ -200,7 +200,8 @@ export interface LurkerWebSocket extends WebSocket {
   isAlive?: boolean;
   // Set by closeSocketsForUser. close() only sends a close frame; `ws` keeps
   // dispatching inbound frames until the peer echoes it or 30s pass, so the
-  // message handler drops everything once this is set.
+  // message handler drops everything once this is set. A revoked socket is
+  // assumed attacker-held and would otherwise keep acting as the account.
   revoked?: boolean;
   // No-progress streak on the outbound queue; undefined when not over
   // MAX_BUFFERED_BYTES. `since` is when it began, `at` the last check, `floor`
@@ -411,7 +412,7 @@ function isInQuietWindow(currentMin: number, startMin: number, endMin: number): 
 // notice must not fire a DM notification.
 export const DM_ELIGIBLE_TYPES = new Set(['message', 'action']);
 
-// A persisted DM line or a self-join reopens a closed buffer, matching the
+// A persisted message or action, or a self-join, reopens a closed buffer, matching the
 // snapshot walk (eachUserBufferTarget). Ephemeral traffic (typing, away, names)
 // does not.
 export function reopensClosedBuffer(type: string, id: unknown): boolean {
@@ -588,7 +589,8 @@ export interface UserBufferTarget {
 
 // The single source of which buffers belong in a user's client store (#454): the system buffer,
 // then per network its :server: pseudo-buffer and open buffer rows. A closed row is yielded while
-// its channel is joined; a joined channel with no row is yielded too.
+// its channel is joined, which covers the window between a close and its PART echo; a joined
+// channel with no row is yielded too.
 export function* eachUserBufferTarget(userId: number): Generator<UserBufferTarget> {
   const liveById = new Map<number, IrcConnection>(
     ircManager.listConnections(userId).map((c) => [c.network.id, c]),
@@ -760,6 +762,8 @@ export function buildBufferShell(
     // replacement and would wipe state it holds on a re-snapshot.
     joined,
     hasMoreOlder: true,
+    // 'shell' marks the empty `events` as nothing shipped, not an empty buffer, so a client does
+    // not replace a buffer it already hydrated with nothing.
     mode: 'shell' satisfies BacklogMode,
     ...bufferStateFields(userId, networkId, target, precomputed),
   };
@@ -1229,7 +1233,8 @@ function sendJson(ws: LurkerWebSocket, json: string): void {
 // past what iOS reads by default (lurker-ios#257). The list is sent once per
 // socket per channel, before the frame it accompanies, so a client that marks
 // the buffer hydrated on the reply already holds it. The 366 fan-out covers
-// rejoins, so the memo is never cleared. `force` is the `names` verb.
+// rejoins, so the memo is never cleared. A miss is not memoized, so a channel
+// joined later still gets its list on open. `force` is the `names` verb.
 export function sendNames(
   ws: LurkerWebSocket,
   userId: number,
@@ -1901,8 +1906,9 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
   // push. Push ignores attached IRC clients, which report no visibility.
   setPresenceSource('web', (userId) => (userHasVisibleClient(userId) ? 1 : 0));
 
-  // A manual /away holds a push; auto-away does not, since that is when push
-  // matters most. Returns the gate that holds the push, or null (#1272).
+  // With mute_when_away on, a manual /away on the push's network holds it; auto-away
+  // does not, since that is when push matters most. Quiet hours hold it too.
+  // Returns the gate that holds the push, or null (#1272).
   function pushQuietOrAway(userId: number, networkId: number): PushSuppressedReason | null {
     if (effectiveSetting(userId, 'notifications.push.mute_when_away')) {
       const away = getNetworkAwayState(networkId);
@@ -2002,7 +2008,7 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
   }
 
   // Pushed when the peer of a favorited DM comes online and no client is visible,
-  // gated by the friend_online settings.
+  // gated by friend_online.enabled and the same quiet/away gates as message pushes.
   function maybePushFavoriteOnline(
     userId: number,
     networkId: number,

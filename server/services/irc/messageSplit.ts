@@ -3,7 +3,8 @@
 
 // Mirrors irc-framework's outgoing splitter, using its own lineBreak(), so
 // self-message events match what peers receive: one event per PRIVMSG sent.
-// The import reaches into src/ because the package has no exports map.
+// The import reaches into src/, which resolves only while the package has no
+// exports map; adding one fails the import loudly.
 //
 // `bytes` is the network's real line budget (shared/wireBudget, #1043); the
 // defaults are irc-framework's fixed budgets.

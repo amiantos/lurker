@@ -204,7 +204,7 @@ async function scrubTrackEntry(file: ScrubFile, start: number, end: number): Pro
   }
 }
 
-/** Xiph codec data: a count, the sizes of all packets but the last, then the
+/** Vorbis and Theora codec data: a count, the sizes of all packets but the last, then the
  *  packets (identification, comments, setup). */
 async function scrubXiphHeaders(
   file: ScrubFile,

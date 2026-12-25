@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // The DCC entries shared by every menu on a person (#1085, #1157). No reverse
-// (passive) entries: the server goes passive on its own when it can't listen.
+// (passive) entries: when the server can't listen, a send goes passive on its
+// own and a chat says to use `/dcc chat -passive`.
 
 import { FileUpIcon, LockIcon, MessageSquareIcon } from '@lucide/vue';
 

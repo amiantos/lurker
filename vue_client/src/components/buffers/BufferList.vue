@@ -832,7 +832,8 @@ function syncNetworks(): void {
 watch(() => [...networks.networks], syncNetworks, { immediate: true });
 
 // The order a drag began with. A drop is compared against this and not the
-// store, which another device may reorder mid-drag.
+// store, which another device may reorder mid-drag: a header put back where
+// it was must not send the old order over theirs.
 let networkDragFrom: number[] = [];
 function onNetworkDragStart(): void {
   dragging.value = true;
@@ -1246,8 +1247,8 @@ onBeforeUnmount(() => {
 .unread-edge:hover {
   background: transparent;
 }
-/* One pixel up over the LURKER header's rule, the stripe a pixel taller: flush
-   against the header, rows scrolling under show through a seam (#1511). */
+/* One pixel up over the LURKER header's rule, the stripe a pixel taller: set
+   flush against the header, a seam opened and rows showed through it (#1511). */
 .unread-edge.top {
   top: -1px;
 }
@@ -1409,8 +1410,8 @@ onBeforeUnmount(() => {
 .net-action:disabled {
   pointer-events: none;
 }
-/* Phone layout (#1527): the fold chevron is the header's only control, always
-   shown and stretched to the row's edges. The add and menu buttons stay hidden;
+/* Phone layout (#1527): the fold chevron is a network header's only control,
+   always shown and stretched to the row's edges. Its add and menu buttons hide;
    the server buffer's kebab has the menu, as iOS gives no long-press. */
 @media (max-width: 768px) {
   .system-net .net-actions {
@@ -1611,7 +1612,7 @@ onBeforeUnmount(() => {
 }
 
 /* Absolute so it overlays the badges rather than displacing them; the badge
-   hides while it shows (#411). */
+   hides while the row is active or hovered (#411). */
 .channels :deep(.row-actions) {
   position: absolute;
   right: var(--space-2);

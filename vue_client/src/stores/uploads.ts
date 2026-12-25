@@ -59,6 +59,7 @@ function uploadsUrl({
   favorites?: boolean;
   limit?: number;
 }): string {
+  // URLSearchParams, not concatenation: a filename search is arbitrary text with `&`, `#`, `+`.
   const params = new URLSearchParams({ limit: String(limit) });
   if (before != null) params.set('before', String(before));
   if (q) params.set('q', q);

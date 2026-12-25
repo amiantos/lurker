@@ -44,7 +44,7 @@ export function filehostToken(userId: number): string | null {
   } catch {
     return null;
   }
-  // `/api/filehost` is appended, so no query or fragment.
+  // `/api/filehost` is appended, so no credentials, query or fragment.
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
     return null;
   }
@@ -115,7 +115,7 @@ export interface ReplayTags {
   clientTags?: Array<[string, string]>;
 }
 
-// Both names: senders write either and clients read one or the other (#1614).
+// Both names, as senders write them: clients read one or the other (#1614).
 export function channelContextTags(channel: string): Array<[string, string]> {
   return [
     ['+channel-context', channel],

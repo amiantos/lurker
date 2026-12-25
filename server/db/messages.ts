@@ -470,7 +470,7 @@ const replySendStmt = db.prepare(`
 `);
 
 // The msgid for a reply the user sends to `target`, naming their stored line
-// `messageId`. Null unless the line is theirs, has a msgid and sits in that
+// `messageId`. Null unless the line is theirs to see, has a msgid and sits in that
 // buffer: a reply in #b naming a line from #a would quote to #b something only
 // #a saw. For the same reason, not a line sent to the user alone and shown in
 // a channel (+channel-context, #1614).
@@ -644,8 +644,8 @@ export const redactMessage = db.transaction((r: RedactInput): RedactedLine | nul
 });
 
 // For a client re-syncing after a resume: a `message-redacted` frame only
-// reaches connected sockets, and a resume ships only new rows. Chunked under
-// SQLite's variable limit.
+// reaches connected sockets, and a resume ships only new rows. The join on
+// networks limits it to the user's own lines. Chunked under SQLite's variable limit.
 const REDACTION_SYNC_CHUNK = 500;
 export function redactionsForMessages(
   userId: number,
@@ -987,10 +987,9 @@ db.function(SERVICES_NICK_FN, { deterministic: true }, (nick: unknown) =>
 // playback: a batch shorter than its limit reads as the start of history to
 // halloy and gamja.
 //
-// A JOIN, PART, QUIT or NICK from the current nick, or a KICK of it (compared
-// under the network's CASEMAPPING), stays out: goguma applies replayed lines to
-// its live state, so an old PART marks the channel as left and an old NICK
-// renames the user; HexDroid rejoins on an old JOIN. MODE and TOPIC still replay.
+// A JOIN, PART, QUIT or NICK from the current nick, or a KICK of it (under the
+// network's CASEMAPPING), stays out; its MODE and TOPIC rows do not. goguma applies replayed lines to its live state, so an old PART marks the
+// channel as left and an old NICK renames the user; HexDroid rejoins on an old JOIN.
 function historyFilter(
   alias: string,
   events: HistoryEvents | null | undefined,

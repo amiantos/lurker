@@ -368,7 +368,8 @@ function startEdit(entry: HighlightRule) {
   formError.value = '';
 }
 
-// An edit is one atomic update, so the rule keeps its id and list position.
+// An edit is one atomic update, so the rule keeps its id and list position, and
+// there is no create-then-delete window that could orphan a duplicate.
 async function submit() {
   if (saving.value) return;
   const fields = buildFields();

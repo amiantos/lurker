@@ -205,7 +205,7 @@ router.patch('/:id', (req: Request, res: Response) => {
     return;
   }
   const row = getUploaderConfig(id);
-  // 404 for a row owned by someone else, so ids cannot be probed.
+  // 404 for any row the caller does not own, so ids cannot be probed.
   if (!row || !isOwnedBy(row, userId)) {
     res.status(404).json({ error: 'not found' });
     return;

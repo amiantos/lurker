@@ -126,7 +126,8 @@ const showList = computed(
   () => uploads.canInsert && (uploads.menuItems.length > 0 || uploads.menuMode === 'favorites'),
 );
 
-// The last starred upload was unstarred while the menu was open.
+// Starred mode with nothing starred: the tab was picked with no stars, or the last
+// starred upload was unstarred while the menu was open.
 const emptyStarred = computed(
   () => uploads.menuMode === 'favorites' && !uploads.menuItems.length && !uploads.menuLoading,
 );

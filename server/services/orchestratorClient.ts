@@ -75,6 +75,7 @@ export async function reportToOrchestrator(cfg: OrchestratorConfig): Promise<boo
 let timer: ReturnType<typeof setInterval> | null = null;
 
 export function startOrchestratorClient(intervalMs = DEFAULT_INTERVAL_MS): void {
+  // A double start must not leak timers or run concurrent heartbeats.
   stopOrchestratorClient();
   const cfg = readOrchestratorConfig();
   if (!cfg) return;

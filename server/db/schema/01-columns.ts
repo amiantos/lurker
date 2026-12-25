@@ -199,8 +199,9 @@ ensureColumn('messages', 'reply_to_self', 'INTEGER NOT NULL DEFAULT 0');
 // ensureHighlightIndexesCurrent, after its payload columns (from_ignored,
 // notable) exist.
 // The root msgid of a reply chain, set on every reply at insert: the parent's
-// root, or the parent's msgid when it has none. The root row itself stores
-// NULL. Read by retention, which keeps a reply with what it answers.
+// root, or the parent's msgid when it has none or is not held. The root row
+// itself stores NULL. Read by retention, which keeps a reply with what it
+// answers.
 ensureColumn('messages', 'reply_root_msgid', 'TEXT');
 db.exec(`CREATE INDEX IF NOT EXISTS idx_messages_reply_root
          ON messages(buffer_id, reply_root_msgid)
@@ -230,6 +231,8 @@ ensureColumn('messages', 'mirrored', 'INTEGER NOT NULL DEFAULT 0');
 // the :server: unread count and the highlight counts.
 const hadNotableColumn = columnExists('messages', 'notable');
 ensureColumn('messages', 'notable', 'INTEGER NOT NULL DEFAULT 1');
+// Gated on the column having been absent, so the full-table backfill runs once
+// and not on every later boot.
 if (!hadNotableColumn) demoteLegacyServerStatusNotices();
 
 db.exec(`DROP INDEX IF EXISTS idx_messages_buffer`);

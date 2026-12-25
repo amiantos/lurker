@@ -19,6 +19,7 @@ interface WebPushErrorish {
 
 // deliver() hands one `content` object to every subscription of a push, so
 // keying on its identity serializes the body once per push, not once per device.
+// A WeakMap, so the entry dies with the push.
 const bodyCache = new WeakMap<NotificationContent, string>();
 
 export function webpushBody(payload: PushPayload, content: NotificationContent): string {

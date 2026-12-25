@@ -257,7 +257,7 @@ if (schemaVersion < 9 && tableExists('channels')) {
 if (schemaVersion < 10) {
   // Rebuild ignored_masks into the irssi-style shape (#301): mask becomes nullable (NULL = anyone)
   // and the UNIQUE constraint goes. Legacy rows become ALL-level, all-channel rules.
-  // Foreign keys are off during the swap so DROP does not cascade.
+  // SQLite cannot change a constraint via ALTER, so rebuild. Foreign keys are off during the swap so DROP does not cascade.
   const hasLegacyShape =
     columnExists('ignored_masks', 'mask') && !columnExists('ignored_masks', 'levels');
   if (hasLegacyShape) {

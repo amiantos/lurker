@@ -4,6 +4,7 @@
 // The effective cap is the smaller of the operator ceiling (env) and the user's
 // setting, among those set. 0 or unset means unlimited at every layer. Every
 // path that enforces or advertises a cap goes through effectiveRetentionLines.
+// The ceiling is an env var, not a setting, so a tenant cannot raise it.
 
 import { getUserSettings } from '../db/settings.js';
 import { getBufferRetentionOverride } from '../db/bufferRetention.js';

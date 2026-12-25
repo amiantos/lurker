@@ -81,7 +81,7 @@ export function verifyPosterToken(token: string): string | null {
 }
 
 /**
- * Signs `avatar:<origin url>` (lurker#1190). The prefix makes this route refuse a media
+ * Signs `avatar:<origin url>` (lurker#1190). The prefix makes the avatar route refuse a media
  * token; the media route takes only http(s) URLs, so it refuses this one.
  */
 const AVATAR_TOKEN_PREFIX = 'avatar:';

@@ -588,7 +588,7 @@ const showSaslHint = computed(() => {
 
 const saslRequired = computed(() => showSaslHint.value);
 
-// Raw wire lines, not slash commands (#540).
+// Raw wire lines plus the WAIT pseudo-command, not slash commands (#540).
 const connectCommandsPlaceholder = [
   'PRIVMSG NickServ :IDENTIFY hunter2',
   'WAIT 5',
@@ -633,7 +633,8 @@ const saslPasswordPlaceholder = computed(() =>
 );
 
 // Accessible names say which field the toggle acts on; the leading verb matches
-// the visible label (WCAG 2.5.3) (#420).
+// the visible label (WCAG 2.5.3) (#420). The name carries the state; an
+// aria-pressed would fight the changing label.
 const serverPasswordClearLabel = computed(() =>
   clearServerPassword.value ? 'keep saved server password' : 'clear saved server password',
 );

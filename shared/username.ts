@@ -15,7 +15,7 @@ const USERNAME_CHARS = new RegExp(`^${USERNAME_CHARS_SOURCE}$`);
 // browser tests the raw field value while the server trims first.
 export const USERNAME_PATTERN = `\\s*${USERNAME_CHARS_SOURCE}\\s*`;
 
-// A payload sanity bound, not a username rule. Accounts seeded through
+// A payload sanity bound, not a username rule. Early accounts seeded through
 // INITIAL_USERNAME were never validated and there is no rename route, so login
 // cannot enforce a charset or the creation length cap.
 const MAX_SUBMITTED_USERNAME_LENGTH = 512;

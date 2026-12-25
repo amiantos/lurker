@@ -45,8 +45,8 @@ export function useOnboarding() {
     const networks = useNetworksStore();
     const config = useConfigStore();
     // Not a verdict: `decided` stays unset so a later call can reach one. `config`
-    // is required because the SASL step keys off config.isNode, which reads
-    // 'standalone' until the fetch answers and would hide SASL on a hosted cell.
+    // is required because the SASL step keys off config.isNode, and the edition
+    // reads 'standalone' until the fetch answers, hiding SASL on a hosted cell.
     if (!settings.loaded || !networks.loaded || !config.checked) return;
     if (settings.effective(ONBOARDING_SETTING) === true) {
       decided = true;

@@ -72,8 +72,8 @@ export function bouncerTlsInfo(): { selfSigned: boolean; fingerprint: string } |
   return tlsState;
 }
 
-/** False when an operator terminates TLS in front, which is what
- *  LURKER_BOUNCER_PUBLIC_URL is for. */
+/** False when LURKER_BOUNCER_TLS is off. An operator may terminate TLS in
+ *  front instead, which is what LURKER_BOUNCER_PUBLIC_URL is for. */
 export function bouncerTerminatesTls(): boolean {
   return !bouncerTlsDisabled();
 }

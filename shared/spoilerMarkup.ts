@@ -12,6 +12,7 @@ const SPOILER_CLOSE = '\x03';
 // \x03 before a digit is a colour code that eats up to two digits, so the close
 // there is the two-digit default colour 99,99. A bare \x0399 would keep the grey
 // background; \x0F would drop bold/italic. splitTextByTokens must not read 99,99 as a spoiler.
+// Not used for every close: 99 is less widely understood than a bare reset.
 const SPOILER_CLOSE_BEFORE_DIGIT = '\x0399,99';
 
 function spoilerClose(next: string | undefined): string {

@@ -119,7 +119,7 @@ export function buildApp(sessionSecret: string, options: BuildAppOptions = {}): 
   // non-guessable key. Mounted before the SPA fallback. The local driver is not
   // offered in node edition.
   if (!isNodeMode()) {
-    // /uploads/local is the original mount (#582), kept as an alias: links already
+    // /uploads/local was the mount before #582, kept as an alias: links already
     // pasted into IRC cannot be rewritten.
     app.use('/uploads/local', localUploadsRouter);
     app.use('/uploads', localUploadsRouter);
@@ -139,7 +139,7 @@ export function buildApp(sessionSecret: string, options: BuildAppOptions = {}): 
   }
 
   // The hosted proxy routes by the cp_session cookie and an API token does not
-  // name its cell, so node edition mounts no token routes.
+  // name its cell, so node edition does not mount the API token routes.
   if (!isNodeMode()) {
     app.use('/api/api-tokens', apiTokensRouter);
   }
@@ -171,7 +171,8 @@ export function buildApp(sessionSecret: string, options: BuildAppOptions = {}): 
   app.use(express.static(clientDist));
   app.get(/^\/(?!api|ws|mcp|assets|[.]well-known).*/, (req, res, next) => {
     // The OAuth approval page (#891) must not render in a foreign frame, where an
-    // Approve click could be steered. Only this path, so the rest stays embeddable.
+    // Approve click could be steered. Only this path, so the rest stays embeddable;
+    // the page's route forces a full document load, so the headers always reach it.
     // Compared as the client router matches: case-insensitive, trailing slash optional.
     if (req.path.toLowerCase().replace(/\/+$/, '') === '/oauth/authorize') {
       res.set({

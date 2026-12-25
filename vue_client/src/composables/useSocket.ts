@@ -288,6 +288,7 @@ function scheduleReconnect(loss: SocketLoss): void {
 }
 
 function countLoss({ lostInBackground, livedMs }: SocketLoss): void {
+  // Runs before the reconnect is scheduled: the delay is computed from the count.
   reconnectAttempts =
     livedMs >= RECONNECT_STABLE_MS || lostInBackground ? 0 : reconnectAttempts + 1;
 }
@@ -957,8 +958,8 @@ function handleMessage(raw: string): void {
         payload.speakers,
       );
     } else {
-      // Older pages do not advance the resume cursor. An older server sends hasMore instead
-      // of hasMoreOlder.
+      // Older pages do not advance the resume cursor. hasMore is the legacy alias of
+      // hasMoreOlder; either is accepted.
       const hasMoreOlder = payload.hasMoreOlder != null ? payload.hasMoreOlder : payload.hasMore;
       buffers.prependHistory(
         payload.networkId,
@@ -1258,7 +1259,8 @@ function handleMessage(raw: string): void {
 function open() {
   // A CLOSING or CLOSED socket is retired first so its late 'close' can't
   // clobber the new one. Its close handler never runs, so the loss is counted
-  // here; a revocation close code it carried is caught by the next REST 401.
+  // here; a close code it carried is not read, so a session revoked in that
+  // instant is caught by the next REST 401.
   if (socket && socket.readyState >= WebSocket.CLOSING) countLoss(retireSocket());
   if (
     socket &&

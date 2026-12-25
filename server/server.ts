@@ -171,7 +171,8 @@ setInterval(sweepExpiredPreviews, 60 * 60 * 1000).unref();
 void sweepPreviewCache();
 setInterval(() => void sweepPreviewCache(), 60 * 60 * 1000).unref();
 
-// Started unconditionally: with no ceiling and no user opt-in every tick is a no-op.
+// Started unconditionally: with no ceiling and no user opt-in the boot-seeded first pass
+// drains to nothing and every later tick is a no-op.
 startRetentionSweeper();
 // Unread counts a previous process was still building (#1436).
 startUnreadFiller();
@@ -183,7 +184,8 @@ onRetentionUserPass((userId) => ircManager.pruneUserMetadataCaches(userId));
 systemLog.log({ scope: 'server', text: `Lurker server starting up (edition: ${EDITION})` });
 
 // Logs synchronous event-loop stalls, which starve IRC socket I/O and trip ping timeouts.
-// The stall line names the handler or engine-restore refresh in flight, if any (#842).
+// The stall line names the handler that just held the loop, if one did, and the
+// engine-restore refreshes in flight, if any (#842).
 startEventLoopMonitor({
   context: () =>
     [describeRecentSyncWork(), restoreGate.describeInFlight()].filter(Boolean).join('; ') || null,

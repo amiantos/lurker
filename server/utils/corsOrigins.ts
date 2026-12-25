@@ -23,8 +23,8 @@ export function allowedBrowserOrigins(): string[] {
   return [...origins];
 }
 
-// A missing origin is never allowed here; callers decide what an absent Origin
-// means.
+// A missing or unparseable origin is never allowed here; callers decide what an
+// absent Origin means.
 export function isAllowedBrowserOrigin(origin: string | undefined): boolean {
   if (!origin) return false;
   let normalized: string;

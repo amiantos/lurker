@@ -264,7 +264,8 @@ class IrcManager extends EventEmitter {
   networkChanged(userId: number, networkId: number): void {
     const network = getNetwork(networkId, userId);
     if (!network) this.forgetConnectionError(userId, networkId);
-    // Host, nick and credentials wait for the next connect; the rest applies live.
+    // Most of an edit (host, nick, credentials) waits for the next connect; what
+    // can apply to the live connection does so here.
     else this.getConnection(userId, networkId)?.networkEdited(network);
     this.emit('network-changed', { userId, networkId });
   }
@@ -373,8 +374,10 @@ class IrcManager extends EventEmitter {
   /**
    * The connect gate: every path that opens a socket clears it here, including
    * auto-reconnect retries (#616) and boot-time autoconnect under the instance
-   * lockdown (#298). The reason is shown to the user. Returns the network row so
-   * startNetwork does not read it again (#460).
+   * lockdown (#298). Gating only the create route would let an existing network
+   * bypass the lockdown, and a retry's backoff can outlive the network row. The
+   * reason is shown to the user. Returns the network row so startNetwork does not
+   * read it again (#460).
    */
   connectGate(
     userId: number,
@@ -589,7 +592,8 @@ class IrcManager extends EventEmitter {
     // forward (470) or a ban leaves no row behind; the key is stashed until then.
     // A channel already joined gets no echo: its row and key are written here,
     // and nothing is stashed, since a later join's echo would misapply it.
-    // isChannelJoined is fold-aware (#707).
+    // isChannelJoined is fold-aware (#707): a raw map probe misses `#ops{1}`
+    // joined as `#ops[1]` on an rfc1459 network and stashes an orphaned key.
     let wireKey = safeKey;
     if (conn.isChannelJoined(name)) {
       ensureOpenBuffer(userId, networkId, name, {
@@ -1125,8 +1129,8 @@ class IrcManager extends EventEmitter {
   }
 
   // Asks the network to delete a stored line (#1013). Nothing is written: the
-  // network's REDACT echo applies it, and its FAIL answers a redact of someone
-  // else's line.
+  // network's REDACT echo applies it, and its FAIL refuses a line the user may
+  // not delete, so ownership is not checked here.
   redact(userId: number, messageId: number, reason?: string | null): boolean {
     const dest = redactSendTarget(userId, messageId);
     if (!dest) return false;
@@ -1338,8 +1342,10 @@ class IrcManager extends EventEmitter {
   }
 
   // Call after setUserRestrictions so a retry timer firing mid-teardown meets
-  // the closed gate. Narrowing drops live connections the new host list refuses.
-  // Widening starts the networks the old list refused, which have no connection.
+  // the closed gate. Narrowing drops live connections the new host list refuses
+  // at once: waiting for a reconnect would let a limited account keep chatting.
+  // Widening starts the networks the old list refused and the new one allows,
+  // which have no connection; one the user disconnected stays down.
   restrictUser(
     userId: number,
     next: AccountRestrictions,

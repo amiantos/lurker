@@ -64,7 +64,8 @@ const networks = useNetworksStore();
 const groups = computed(() => reactions.groupsFor(props.message.id));
 
 // A live reaction can add or wrap the row, growing the line under a reader at
-// the tail; `measured` after the DOM update lets the list re-pin.
+// the tail; `measured` after the DOM update lets the list re-pin. Only on
+// change: a line that arrives with its reactions is measured with them.
 watch(
   () => groups.value.map((g) => `${g.value}:${g.nicks.length}`).join('|'),
   async () => {
@@ -122,7 +123,8 @@ function onChipClick(g: { value: string }) {
   padding: var(--space-2) var(--space-4) calc(var(--space-2) + 1px);
   cursor: pointer;
 }
-/* A value can be 64 graphemes; the tooltip shows the whole (#1014). Clipped
+/* A value can be up to 64 graphemes; the tooltip shows the whole (#1014). Cut
+   by the browser, so an emoji or a combining mark is never split. Clipped
    sideways only: `overflow: hidden` shaves the bottom off a low-sitting emoji. */
 .value {
   max-width: 12ch;

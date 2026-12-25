@@ -45,7 +45,7 @@ export function useNetworkActions() {
     p.catch((err) => connectionToggleFailed(networkId, offerDisconnect, err));
   }
 
-  // Disconnect covers the in-flight states too: during a backoff it stops the loop (#785).
+  // Disconnect covers `reconnecting` too: during a backoff it stops the loop (#785).
   function connectionItem(networkId: number): ContextMenuItem {
     const offerDisconnect = canDisconnect(networks.states[networkId]?.state);
     return {

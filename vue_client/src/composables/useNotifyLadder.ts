@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// The notification ladder (#359): one radio group per buffer or network, stored as ignore rules.
+// The notification ladder (#359): one radio group per buffer or network. "Nothing" and "Muted"
+// are ignore rules; "All messages" is the channel-only notify_always flag.
 // "Suppress Highlights" (#1414) is a separate NOHIGHLIGHT rule at the same scope, never merged
 // into the rung's rule.
 // The menu shows every silencing rule at exactly that scope, not only the ones it writes.

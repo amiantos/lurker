@@ -1113,7 +1113,8 @@ export function useSlashCommands(host: SlashCommandHost) {
     if (cmd.kind === 'error') return reply(`/theme: ${cmd.message}`);
     const themes = useThemesStore();
     // foldThemeName, not toLowerCase(): the server's uniqueness domain is SQLite
-    // NOCASE (ASCII-only), so a wider fold would overwrite a name the server considers new.
+    // NOCASE (ASCII-only), so a wider fold would make `save` overwrite an existing
+    // theme for a name the server considers new.
     // Built-in ids double as aliases; 'dark'/'light' are reserved names.
     const findByName = (name: string): ThemePreset | null =>
       themes.all.find(
@@ -2507,8 +2508,9 @@ export function useSlashCommands(host: SlashCommandHost) {
           `/${name}: /${stoppedAt} not run, ${MAX_ALIAS_DEPTH} aliases deep.`,
         );
       }
-      // A failed send means the socket is closed: the run ends and the typed
-      // line stays in the composer.
+      // A failed send means the socket is closed, and for the earlier commands
+      // too, as this loop never yields: the run ends and the typed line stays
+      // in the composer.
       const before = pendingCommandAcks.length;
       typedAliasLine = line;
       try {

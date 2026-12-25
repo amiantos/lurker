@@ -4,6 +4,8 @@
 // Fills what a buffer missed while off the network, from IRCv3 draft/chathistory (#1283).
 // Asks BETWEEN the buffer's newest line and the rejoin, as goguma does: AFTER with no upper
 // bound would walk everything that arrived live. An empty buffer has no gap and is not asked.
+// Anchors are read before the socket can deliver anything new, never when the reply comes:
+// a live line landing meanwhile would move the anchor past the whole outage.
 
 import type { QueryEnd } from './replyRouter.js';
 import { isChannelTarget } from '../../../shared/channels.js';

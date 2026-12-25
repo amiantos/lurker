@@ -270,7 +270,7 @@ export class PresenceController {
 
   // A raw MONITOR +, - or C goes to the raw sender's own list: sent verbatim, a
   // C would clear every watch while MonitorList still counted them. False for L,
-  // S and networks without MONITOR, which go out as sent.
+  // S and networks known to lack MONITOR, which go out as sent.
   takeRawMonitor(line: string): boolean {
     if (!this.applyRawMonitor(line)) return false;
     this.syncMonitor();
@@ -418,7 +418,8 @@ export class PresenceController {
 
   // Presence rows must be a subset of tracked peers: an untracked row is never
   // refreshed, yet would be served as live state if its nick were tracked again
-  // (on a no-MONITOR network nothing would correct it).
+  // (on a no-MONITOR network nothing would correct it). Run after hydration,
+  // which fills trackedPeers.
   sweepUntrackedPresenceRows(): void {
     for (const row of listPeerPresenceForNetwork(this.conn.network.id)) {
       if (!row) continue;

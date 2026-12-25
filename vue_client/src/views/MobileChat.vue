@@ -346,8 +346,8 @@ const networkActions = useNetworkActions();
 // `/` → list, `/buffer/<id>` → buffer, `/buffer/<id>/members` → members.
 // A cold launch stays on the list until the routed buffer arrives.
 //
-// True while the active buffer is an optimistically opened DM with no row id
-// yet. Nothing can route to it.
+// True while the active buffer is an IRC buffer with no row id yet, such as an
+// optimistically opened DM. Nothing can route to it.
 const activeLacksId = computed(() => {
   const buf = activeBuf.value as { id?: number; networkId?: number | null } | null;
   return !!buf && buf.networkId != null && buf.id == null;

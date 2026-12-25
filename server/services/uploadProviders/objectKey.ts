@@ -7,6 +7,7 @@
 
 import { randomBytes } from 'crypto';
 
+// 48 bits of randomness keeps keys non-guessable and non-enumerable.
 const RANDOM_BYTES = 6;
 const SEGMENT_MAX = 96;
 // Must stay within the local serving route's KEY_RE ([a-z0-9]{1,16},

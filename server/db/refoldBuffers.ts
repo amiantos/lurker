@@ -125,8 +125,8 @@ const work = db.transaction(
 
 /**
  * Returns the merges for the caller to announce. Runs as an IMMEDIATE
- * transaction: it reads before it writes, which under Litestream otherwise
- * fails with SQLITE_BUSY_SNAPSHOT. History past a merge's first chunk follows
+ * transaction: it reads before it writes, which under Litestream can otherwise
+ * fail with SQLITE_BUSY_SNAPSHOT. History past a merge's first chunk follows
  * in the background (#1307).
  */
 export function refoldNetworkBuffers(

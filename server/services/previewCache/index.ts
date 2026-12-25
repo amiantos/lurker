@@ -59,7 +59,8 @@ export interface StoreWriter {
 
 /**
  * Drops index rows past the age bound; returns how many went. `s3` has no size
- * ceiling and no read repair, so this sweep is what bounds its index. Bounded per pass.
+ * ceiling and few reads to repair on (its hits are served from a URL the cell never
+ * sees fetched), so this sweep is what bounds its index. Bounded per pass.
  */
 const SWEEP_BATCH = 500;
 

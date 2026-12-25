@@ -4,6 +4,8 @@
 // An irc-framework transport backed by the engine (server/engine.ts) instead of
 // a socket. On `attached` it feeds the new Client the engine's replay and
 // swallows the registration commands sent back, up to a made-up PING marker.
+// The Client's PONG for the marker ends the restore, so nothing here depends on
+// irc-framework's read path being synchronous.
 
 import { EventEmitter } from 'node:events';
 import type { ConnectOptions } from 'irc-framework';

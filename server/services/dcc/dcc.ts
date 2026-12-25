@@ -81,6 +81,7 @@ function parseUint(s: string): number | null {
 export function decodeDccAddress(addr: string): string | null {
   const s = addr.trim();
   if (s === '') return null;
+  // net.isIPv6, not a character class: that let `:::` and `f:f:f` reach the dialler.
   if (s.includes(':')) return net.isIPv6(s) ? s : null;
   if (/^\d{1,3}(\.\d{1,3}){3}$/.test(s)) {
     return s.split('.').every((o) => Number(o) <= 255) ? s : null;
@@ -289,7 +290,8 @@ export function buildDccSendPassive(
 }
 
 /** A peer's filename echoed as written, quoted when it has a space: irssi,
- *  halloy and HexDroid find their offer by exact name. */
+ *  halloy and HexDroid find their offer by exact name. An ASCII space only,
+ *  the one parseNamed splits on. */
 function echoDccFilename(name: string): string {
   return name.includes(' ') ? `"${name}"` : name;
 }
@@ -423,7 +425,8 @@ export function formatDccOfferLine(nick: string, offer: DccSend): string {
 
 /**
  * The address comes from the peer's offer and is dialled directly, so internal
- * ranges are refused (SSRF) unless LURKER_DCC_ALLOW_PRIVATE_HOSTS is set.
+ * ranges are refused (SSRF). The LURKER_DCC_ALLOW_PRIVATE_HOSTS opt-in is the
+ * caller's check (dccConfig), not this function's.
  */
 export function isBlockedDccHost(host: string): boolean {
   return isBlockedIpLiteral(host);

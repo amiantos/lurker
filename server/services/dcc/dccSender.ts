@@ -11,7 +11,7 @@
 // is sent. ACKs count from the start of the file, including what a resume
 // skipped (irssi dcc-resume.c:127), and are credited only up to what was sent.
 //
-// The FIN waits for the final ACK, as irssi, HexChat and KVIrc senders do:
+// The FIN waits a while for the final ACK, as irssi, HexChat and KVIrc senders do:
 // through znc's bouncedcc a FIN tears down the user's side before their last
 // ACK is relayed. A receiver that has never ACKed may be waiting for the FIN and
 // gets it after a short wait: a small file is read to its end before the first
@@ -156,7 +156,8 @@ export class DccSender {
         return;
       }
       // A receiver that ACKs completes the send in the data handler, and the
-      // FIN waits for that. One that never ACKs may be waiting for the FIN.
+      // FIN waits finalAckGraceMs for that. One that never ACKs may be waiting
+      // for the FIN.
       const fin = (): void => {
         if (!this.settled) sock.end();
       };

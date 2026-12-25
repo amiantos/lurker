@@ -118,8 +118,8 @@ function isCredentialRejection(status: number | null, reason: string | null): bo
  * notification itself and never calls its FirebaseMessagingService, so the app
  * could not channel, group, replace by tag, or decrypt a relayed push (#1045).
  *
- * No `collapse_key`: FCM keeps at most four per offline device and drops the
- * rest, so keying per buffer would lose whole buffers' notifications.
+ * No `collapse_key`: FCM keeps at most four collapse keys per offline device
+ * and drops the rest, so keying per buffer would lose whole buffers' notifications.
  */
 export function buildFcmMessage(
   sub: PushSubscription,

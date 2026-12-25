@@ -39,7 +39,10 @@ export function userDate(iso: string): string {
   return tokenDate(iso) || formatLocaleDate(iso);
 }
 
-/** The time follows the 12/24-hour clock of the message timestamps (#1661). */
+/**
+ * The time follows the 12/24-hour clock of the message timestamps (#1661), or
+ * the locale's where their format names no hour.
+ */
 export function userDateTime(iso: string): string {
   const date = tokenDate(iso);
   if (!date) return formatDateTime(iso, userHour12());

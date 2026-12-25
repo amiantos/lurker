@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // Preview byte cache configuration, read from env like the other operator-level
-// knobs rather than instance settings (#681).
+// knobs rather than the instance settings #681 asks for.
 
 import crypto from 'crypto';
 import path from 'path';

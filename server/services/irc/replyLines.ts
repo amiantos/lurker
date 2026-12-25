@@ -8,7 +8,9 @@ import { isChannelTarget } from '../../../shared/channels.js';
 
 // Numerics kept out of the server buffer; the 'raw' handler shows every other
 // one verbatim (#342). Only numerics another handler already writes there, and
-// high-volume or Lurker-initiated floods. 005 ISUPPORT is shown.
+// high-volume or Lurker-initiated floods. 005 ISUPPORT is shown. The 'raw'
+// handler also drops a few lines by who asked or whom they concern, not by
+// number: a 301 for a DM peer, a profile's WHOIS, the topic a JOIN volunteers.
 const SERVER_BUFFER_DENIED_NUMERICS = new Set<string>([
   // RPL_LISTSTART/RPL_LIST/RPL_LISTEND: cached for the chanlist search.
   '321',

@@ -136,7 +136,7 @@ export class MetadataController {
   // self is the server's old record, not a change made elsewhere to save.
   private ownMetadataSettled: boolean;
 
-  // Keys with a RATE_LIMITED retry scheduled (timer) or sent (null). A key is
+  // Keys with a RATE_LIMITED retry scheduled (timer) or fired (null). A key is
   // not retried again until a line for it lands.
   private ownMetadataRetries: Map<string, ReturnType<typeof setTimeout> | null>;
 
@@ -147,8 +147,8 @@ export class MetadataController {
   // registration, after a re-attach only if the profile was saved meanwhile.
   private ownMetadataReconcileWanted: boolean;
 
-  // Own SETs sent and not yet answered, by key: newer than the saved row, so a
-  // re-set never undoes one.
+  // A user's or bouncer client's SETs on self, not yet answered, by key: newer
+  // than the saved row, so a re-set never undoes one.
   private ownMetadataPending: Map<string, string | null>;
 
   // The cap's advertised limits, or null when the cap is off.

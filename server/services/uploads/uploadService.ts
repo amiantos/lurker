@@ -202,7 +202,7 @@ export async function processUpload(input: UploadInput): Promise<UploadOutput> {
     // Passthrough: the driver streams the temp file (#543).
     if (contentClass === 'media') {
       // Metadata is stripped in place first: a phone's MP4 carries GPS in
-      // moov/udta (#516).
+      // moov/udta, the leak #516 closed for photos.
       try {
         await scrubMediaFile(input.tempPath, classified.mime);
       } catch (err) {

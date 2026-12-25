@@ -169,7 +169,8 @@ const rows = computed<Row[]>(() => {
 });
 
 // Only a new query resets the selection. Any other rebuild of the list keeps a
-// moved highlight on its row and an untouched one on the top row.
+// moved highlight on its row and an untouched one on the top row. The query is
+// compared normalized, so a trailing space or a change of case is not a new one.
 const userMoved = ref(false);
 const normalizedQuery = computed(() => query.value.trim().toLowerCase());
 watch([normalizedQuery, rows], ([q, next], [prevQ, prev]) => {

@@ -218,7 +218,8 @@ export function seedUploaderConfig(db: Database.Database): void {
 
 /**
  * Runs every boot so a built-in added later reaches an already-migrated DB
- * without a SCHEMA_VERSION bump. Self-host only.
+ * without a SCHEMA_VERSION bump, which is fragile: an interleaved boot can
+ * bump the version without inserting the row. Self-host only.
  */
 export function reconcileBuiltInUploaders(db: Database.Database): void {
   if (isNodeMode()) return;

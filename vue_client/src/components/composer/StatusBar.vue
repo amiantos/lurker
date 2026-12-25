@@ -669,7 +669,8 @@ function onToggleUploadMenu() {
 }
 /* Zero basis, growing: takes leftover width without shrinking the others. The
    body is a grid so the excerpt's `minmax(0, max-content)` track counts as 0
-   toward min-content, and a child so the segment's `|` ::before stays out of it. */
+   toward min-content (in flex a nowrap excerpt's min-content is its whole text),
+   and a child so the segment's `|` ::before stays out of it. */
 .seg.reply {
   flex: 1 1 0;
   display: flex;

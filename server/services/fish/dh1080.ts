@@ -62,7 +62,7 @@ export function generateDh1080(): Dh1080Keypair {
   for (;;) {
     const secret = (BigInt(`0x${randomBytes(PRIME_BYTES).toString('hex')}`) % (PRIME - 3n)) + 2n;
     const pub = bytesOf(modPow(2n, secret, PRIME));
-    // A public value with a zero top byte encodes a character short, which
+    // A public value with a zero top byte encodes to fewer characters, which
     // HexChat and Quassel refuse by length.
     if (pub.length !== PRIME_BYTES) continue;
     return { secret, publicKey: encode(pub) };

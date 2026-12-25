@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// catbox answers 200 with the bare URL on success and an error string on
-// failure. Uploads go through https.request, not fetch: catbox stalls on
-// chunked transfer-encoding and undici fails intermittently against it.
+// For anonymous uploads catbox answers 200 with the bare URL on success and an
+// error string on failure. Uploads go through https.request, not fetch: catbox
+// stalls on chunked transfer-encoding and undici fails intermittently against it.
 
 import { buildMultipart, postBuffer, postMultipart } from './multipart.js';
 import type { StreamPart } from './multipart.js';

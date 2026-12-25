@@ -42,6 +42,8 @@ const DEPRECATED_DRIVER_IDS: Record<string, string | undefined> = {
 export function getDriver(id: string): UploadDriver | null {
   const direct = DRIVERS[id];
   if (direct) return direct;
+  // Not chained: with no alias, `DRIVERS[undefined]` would miss only because
+  // the key coerces to the string "undefined".
   const alias = DEPRECATED_DRIVER_IDS[id];
   return alias ? (DRIVERS[alias] ?? null) : null;
 }

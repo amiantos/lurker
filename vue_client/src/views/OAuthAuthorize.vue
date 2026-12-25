@@ -237,7 +237,7 @@ async function onCopy() {
     await navigator.clipboard.writeText(code.value);
     copied.value = true;
   } catch (_) {
-    // navigator.clipboard is missing in an insecure context.
+    // Clipboard permission denied, or navigator.clipboard missing in an insecure context.
     copyError.value = 'Clipboard unavailable — select and copy the code manually.';
   }
 }

@@ -17,7 +17,7 @@ import { compileRules } from './highlightEngine.js';
 import { normalizeChannelList, parseChannelList } from '../../../shared/channels.js';
 import { ownsNetwork } from '../../db/networks.js';
 
-// null = global. Returns false for an id the user does not own: a bad id is a
+// null = global. Returns false for an invalid or unowned id: a bad id is a
 // SQLite FK error and a foreign one would create a cross-tenant row.
 function resolveNetworkId(userId: number, raw: unknown): number | null | false {
   if (raw == null) return null;

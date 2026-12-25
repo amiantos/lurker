@@ -78,8 +78,9 @@ function tabVisible(): boolean {
 }
 
 /**
- * A hidden tab sounds only where no push reaches this browser (unknown counts
- * as reached), and in one tab only (useTabSiblings).
+ * A hidden tab sounds only with `notifications.background_tab.sound` on, where
+ * no push reaches this browser (unknown counts as reached), in one tab only,
+ * and in none while a sibling tab is in front (useTabSiblings).
  */
 export async function soundsWhileHidden(key: string): Promise<boolean> {
   if (!useSettingsStore().effective('notifications.background_tab.sound')) return false;

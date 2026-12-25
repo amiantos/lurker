@@ -6,8 +6,8 @@ import { useBuffersStore } from './buffers.js';
 import { isVirtualKey } from '../lib/virtualBuffers.js';
 import { createNavHistory, recordVisit, stepIndex } from '../utils/navHistory.js';
 
-// True during a back()/forward() activation, so the activeKey watcher does not
-// record the hop as a new visit.
+// True only for the synchronous span of a back()/forward() activation, so the
+// activeKey watcher does not record the hop as a new visit.
 let navigating = false;
 
 // Back/forward across recently visited buffers (#309). In-memory only. A hop

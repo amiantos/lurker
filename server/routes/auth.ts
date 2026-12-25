@@ -126,8 +126,9 @@ router.get('/setup-status', (_req: Request, res: Response) => {
 });
 
 // /setup/options creates the admin before the passkey ceremony, so an unfinished one leaves a
-// lone admin with no credential; the next setup attempt deletes it, unless a setup challenge is
-// live. Exempt: a live recovery link (the delete would cascade it), and hosted cells (CP sign-in).
+// lone admin with no credential; the next setup attempt deletes it, unless a setup ceremony is
+// live, or a second /setup/options would delete the operator's user mid-ceremony. Exempt: a
+// live recovery link (the delete would cascade it), and hosted cells (CP sign-in).
 function strandedAdmin(): { id: number } | null {
   if (isNodeMode()) return null;
   if (countUsers() !== 1 || countAllCredentials() > 0) return null;
@@ -219,7 +220,8 @@ router.post('/setup/verify', async (req: Request, res: Response) => {
     res.status(400).json({ error: 'no pending setup' });
     return;
   }
-  // Another tab may have finished setup between options and verify.
+  // Another tab may have finished setup between options and verify. An anonymous
+  // request must not add a credential to the admin that now exists.
   if (countAllCredentials() > 0) {
     res.status(409).json({ error: 'setup already complete' });
     return;
@@ -299,8 +301,8 @@ router.post('/setup/password', (req: Request, res: Response) => {
   res.json({ user: { id: user.id, username: user.username, role: user.role } });
 });
 
-// Public probe. Reveals nothing about the invite except the restrictions the account
-// will be born with, which are the link holder's business.
+// Public probe. Reveals nothing about who created the invite or for whom. The restrictions
+// the account will be born with ride along; they are the link holder's business.
 router.get('/invite/:token', (req: Request<{ token: string }>, res: Response) => {
   const result = inviteStatus(req.params.token);
   if (result.status === 'valid') {
@@ -467,8 +469,8 @@ router.post('/invite/:token/password', (req: Request<{ token: string }>, res: Re
 });
 
 // Redemption of an admin-issued recovery link (#855). A lockout is indistinguishable
-// from a takeover, so finishRecovery() leaves one way into the account: the credential
-// just established.
+// from a takeover, so redeeming leaves one way into the account: the credential just
+// established. Every path ends in finishRecovery(), which signs the account out everywhere.
 
 // A cell's sign-in belongs to the control plane. Issuing already refuses there, but a
 // link minted before the instance became a cell, or by the CLI, would drop session rows

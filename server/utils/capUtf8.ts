@@ -10,7 +10,8 @@ export function utf8Bytes(text: string): number {
   return Buffer.byteLength(text, 'utf8');
 }
 
-/** Cuts only between graphemes. */
+/** Cuts between graphemes, or between code points when the first grapheme
+ *  alone exceeds the budget. */
 export function capUtf8(text: string, maxBytes: number): string {
   if (utf8Bytes(text) <= maxBytes) return text;
   if (maxBytes <= 0) return '';

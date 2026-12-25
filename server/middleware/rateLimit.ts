@@ -46,6 +46,7 @@ export interface FailureThrottleConfig {
   windowMs: number;
   maxFailures: number;
   backoffMs: number;
+  /** Caps tracked keys so a spray of failures from distinct IPs cannot grow the map unbounded. */
   maxKeys?: number;
 }
 

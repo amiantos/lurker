@@ -5,7 +5,7 @@
 // loop stall (eventLoopMonitor.ts). A label is the frame type or route pattern,
 // never a request value: it goes to the console of a hosted cell.
 
-/** The monitor warns at 500 ms. */
+/** Shorter work is not remembered: the monitor warns at 500 ms. */
 const NOTABLE_MS = 100;
 /** A stall line is written within a poll (1 s) of the stall's end. */
 const RECENT_MS = 3000;

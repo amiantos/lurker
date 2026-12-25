@@ -83,7 +83,7 @@ export interface RetentionVisit {
   /** Below this, everything but bookmarks goes; 0 means nothing is that old. */
   ceilingId: number;
   /** The boundary this walk began from; older than the visit's own when it
-   *  resumed an earlier visit's walk. */
+   *  resumed an earlier visit's walk and the boundary has moved since. */
   fromBoundary: number;
   /** The ceiling's tail is done; the band is being walked. */
   belowCeilingDone: boolean;

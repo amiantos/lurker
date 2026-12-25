@@ -147,7 +147,7 @@ function post(
 }
 
 /**
- * Only errors with a syscall `code` (ENOTFOUND, ECONNREFUSED, ETIMEDOUT) mean the decoder is
+ * Only errors with a syscall `code` (such as ENOTFOUND, ECONNREFUSED, ETIMEDOUT) mean the decoder is
  * unreachable; local deadline and abort errors carry none, and a 502/503 is the decoder answering.
  */
 let lastUnreachableWarnMs = 0;

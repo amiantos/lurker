@@ -5,8 +5,9 @@
 // under the importing user's id. Fresh accounts only.
 //
 // Messages are inserted in batched transactions with a yield between batches,
-// so a large restore does not freeze the event loop (#180). With no single
-// transaction, a failure wipes the account back to empty (resetImportedData).
+// so a large restore does not freeze the event loop (#180). A better-sqlite3
+// transaction is synchronous and cannot span a yield, so there is no single
+// transaction: a failure wipes the account back to empty (resetImportedData).
 
 import yauzl from 'yauzl';
 import type { ZipFile, Entry } from 'yauzl';
@@ -923,7 +924,8 @@ export async function importFromZipFile(
         }
         // The v30 migration for an older archive: the active theme's font values
         // become the user's settings. After the loop, so the archive's own settings
-        // win. The active theme is read from the archive's settings, by its ids.
+        // win. The active theme is read from the archive's settings, by its ids:
+        // a theme that did not survive has no new id and its pointer was dropped.
         const fonts = idMaps.user_theme_fonts as Map<unknown, Record<string, unknown>> | undefined;
         if (fonts?.size) {
           const archived = new Map<string, unknown>();

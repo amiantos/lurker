@@ -178,7 +178,8 @@ export function signObjectRequest(
   const scope = `${dateStamp}/${region}/s3/aws4_request`;
   const payloadHash = precomputedHash ?? sha256hex(payload);
 
-  // Every header sent is signed, sorted by lowercase name.
+  // Signed headers, sorted by lowercase name. Everything a store may validate is
+  // signed, cache-control included.
   const headers: Record<string, string> = {
     host,
     'x-amz-content-sha256': payloadHash,
@@ -246,7 +247,8 @@ export async function upload(
     key,
     payloadHash,
     // The bucket replays this header verbatim, and a bare `text/plain` is decoded
-    // as Latin-1 by browsers (#788).
+    // as Latin-1 by browsers (#788). Only for a header written here: the dropper
+    // driver posts `mime` as its multipart claim, matched against bare types.
     contentType: storedContentType(mime),
     region,
     accessKeyId,

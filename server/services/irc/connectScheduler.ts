@@ -79,7 +79,7 @@ export class ConnectScheduler {
     const pendingForHost = this.queue.reduce((n, t) => (t.hostKey === hostKey ? n + 1 : n), 0);
     this.queue.push({ hostKey, run });
     if (pendingForHost === 1) {
-      // Logged once per host, when it first becomes contended.
+      // Logged when a host's second connect queues, not for each one after.
       console.log(
         `[connect-scheduler] staggering outbound connects to ${hostKey || '(unknown)'} ` +
           `to avoid a registration flood`,

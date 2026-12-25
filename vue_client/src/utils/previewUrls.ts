@@ -129,7 +129,8 @@ function urlSpans(text: string): { visible: string; spans: UrlSpan[] } {
 /**
  * Candidates whose URL text may be removed: only whitespace and other hideable URLs sit between
  * them and an end of the message. Peeled from each end so a middle URL in a run of links counts;
- * the peel stops at a non-candidate. Hiding is by URL string, so a repeat loses every occurrence.
+ * the peel stops at a non-candidate. Hiding is by URL string, so a URL hidden at an edge loses
+ * every occurrence.
  */
 export function hideableUrls(
   text: string | null | undefined,

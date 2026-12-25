@@ -88,9 +88,10 @@ const entries = computed(() => urls.value.map((url) => useLinkPreview(url)));
 
 // Atomic reveal: no attachment shows until every URL in the message has an answer, so the
 // arrangement never depends on when a sibling resolves. The text is gated by the same latch, so
-// a URL leaves the body in the frame its image appears. Not a timeout: the server allows 10s
-// of queue wait plus 30s to resolve each URL. Not predicted from the URL list either:
-// extensionless hosts (imgur, twimg) are guessed as cards and resolve as media.
+// a URL leaves the body in the frame its image appears; gating the text on `settled` instead
+// would un-hide a URL for a tick when a settings flip admits a new one. Not a timeout: the
+// server allows 10s of queue wait plus 30s to resolve each URL. Not predicted from the URL list
+// either: extensionless hosts (imgur, twimg) are guessed as cards and resolve as media.
 const settled = usePreviewsSettled(urls);
 
 /**

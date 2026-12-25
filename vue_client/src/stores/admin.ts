@@ -314,8 +314,8 @@ export const useAdminStore = defineStore('admin', {
       this.invites = this.invites.filter((i) => i.token !== token);
     },
 
-    // Uploader mutations refetch instead of patching: the flags are interdependent
-    // server-side (setting one default clears the incumbent) (#514).
+    // Create, update, set-default and delete refetch instead of patching: the flags
+    // are interdependent server-side (setting one default clears the incumbent) (#514).
     async fetchUploaders() {
       this.error = '';
       try {

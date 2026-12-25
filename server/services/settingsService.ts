@@ -81,8 +81,9 @@ export function changedSettings(userId: number, keys: readonly string[]): Set<st
 
 class SettingsService extends EventEmitter {
   // Nothing is written if any entry is invalid. The event's `changes` carries
-  // { key: default } for each deleted key, for clients that predate `resets`,
-  // which tells a themed key's reset from an override equal to the default.
+  // { key: default } for each deleted key, for clients that predate `resets`.
+  // The web client applies changes then resets, which tells a themed key's
+  // reset from an override equal to the default.
   update(
     userId: number,
     changes: Record<string, unknown>,

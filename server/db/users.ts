@@ -161,7 +161,7 @@ export function listGrandfatheredUsernames(): Array<{ id: number; username: stri
   return out;
 }
 
-// Dependent rows (sessions, networks, messages, settings) go by ON DELETE CASCADE.
+// Dependent rows (sessions, networks, messages, settings, etc.) go by ON DELETE CASCADE.
 export function deleteUser(id: number): boolean {
   const info = db.prepare('DELETE FROM users WHERE id = ?').run(id);
   return info.changes > 0;

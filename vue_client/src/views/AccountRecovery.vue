@@ -6,7 +6,9 @@
 <!--
   Redemption page for an admin-issued account recovery link (#855). The token in
   the URL is the whole authorization. The credential chosen here replaces every
-  other one, since the account may have been taken over.
+  other one, since the account may have been taken over. A passkey is offered
+  beside a password because a member whose only credential was a lost passkey
+  has no password to reset.
 -->
 
 <template>

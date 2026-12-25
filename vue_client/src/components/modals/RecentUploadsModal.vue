@@ -3,7 +3,7 @@
   SPDX-License-Identifier: MPL-2.0
 
   The shares browser (#547, #1085); with `view="dcc"` it is the DCC window (DccFilesTab).
-  Search is server-side: the client holds only the pages it has scrolled through.
+  Shares search is server-side: the client holds only the pages it has scrolled through.
 -->
 
 <template>
@@ -332,6 +332,8 @@ const deletingId = ref<number | null>(null);
 const actionError = ref('');
 const failedDelete = ref<UploadRow | null>(null);
 // A set, not one id: stars on different tiles run concurrently, each guarding itself.
+// A second tile would overwrite a lone id and re-enable the first mid-request,
+// letting another click fire a duplicate toggle off the stale `u.favorite`.
 const starring = ref(new Set<number>());
 
 // Local so typing never waits on a round trip; pushed to the store on a debounce.
@@ -485,7 +487,8 @@ async function onToggleStar(u: UploadRow) {
 }
 
 async function onDelete(u: UploadRow) {
-  // The buttons are disabled while a delete runs; this covers the pre-render window.
+  // One delete at a time: a second in flight would fight over the single deletingId.
+  // The buttons are disabled while one runs; this covers the pre-render window.
   if (deletingId.value !== null || bulk.value) return;
   if (!confirm(`Delete "${u.filename || u.url}"? The file is removed from storage.`)) return;
   deletingId.value = u.id;

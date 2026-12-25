@@ -6,7 +6,7 @@ import { socketSend } from '../composables/useSocket.js';
 import { idFor } from './buffers.js';
 
 // notifyAlways: every message in the channel triggers push/toast without marking it a highlight.
-// The server is the source of truth; state changes only on its `channel-notify-changed` echo.
+// The server is the source of truth: a toggle changes state only on its `channel-notify-changed` echo.
 
 export interface ChannelNotifyFlags {
   notifyAlways: boolean;

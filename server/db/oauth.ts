@@ -169,6 +169,8 @@ export interface ConsumedCode {
  * One auto-committing statement, so two simultaneous exchanges cannot both win.
  * The caller checks client, redirect and PKCE verifier after the code is gone;
  * a transaction that rolled back on a failed check would hand the code back.
+ * A code that fails those checks was seen by someone it wasn't issued to, so
+ * burning it is intended.
  */
 export function consumeCode(code: string, now = Date.now()): ConsumedCode | null {
   const row = db

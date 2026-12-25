@@ -16,7 +16,8 @@ const EXTENSIONS: Record<MediaKind, readonly string[]> = {
   audio: ['.mp3', '.m4a', '.ogg', '.oga', '.opus', '.wav', '.flac'],
   // `.md` and `.json` are absent though the uploader mints both (#788): on
   // arbitrary links they are mostly page URLs, and listing them would swallow the
-  // click and drop the link's preview card. Re-add only keyed on upload hosts.
+  // click and, where link previews run without inline media, drop the link's
+  // preview card. Re-add only keyed on upload hosts.
   text: ['.txt'],
 };
 

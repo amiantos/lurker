@@ -27,7 +27,8 @@ export function isNetworkHostAllowed(host: string, who?: Who): boolean {
 
 // A user-supplied proxy is an outbound connection to an address the admin
 // never approved, so a locked-down instance or a host-restricted account may
-// not use one (#303). Checked on write and again on connect.
+// not use one (#303). Checked on write and again on connect: an admin can
+// flip the switch after the write.
 export function mayUseProxy(who?: Who): boolean {
   if (!allowUserDefinedNetworks()) return false;
   return ownHosts(who) === null;

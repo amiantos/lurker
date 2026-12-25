@@ -50,7 +50,7 @@ export function goneSignal(res: Response): AbortSignal {
   return gone.signal;
 }
 
-// True if `err` was the search runner's and has been answered; false leaves it
+// True if `err` was the search runner's and has been dealt with; false leaves it
 // to the caller to throw.
 export function sendFeedError(res: Response, gone: AbortSignal, err: unknown): boolean {
   if ((err as { code?: string } | null)?.code === 'search_aborted') {

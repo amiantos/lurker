@@ -5,8 +5,8 @@ import { defineStore } from 'pinia';
 import { socketSend } from '../composables/useSocket.js';
 import { dccChatPeer } from '../../../shared/channels.js';
 
-// Per-(network, nick) notes. Server-authoritative: state changes only on the
-// `nick-note-updated` echo.
+// Per-(network, nick) notes. Server-authoritative: a save changes a note only
+// on the `nick-note-updated` echo.
 // A `=bob` DCC chat shares bob's note: the nick is normalized in the key and
 // wherever it leaves the store, or bob gets a second note under `=bob`.
 function key(networkId: number | string, nick: string) {

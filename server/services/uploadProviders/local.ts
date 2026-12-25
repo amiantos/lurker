@@ -38,8 +38,9 @@ const BAD_PUBLIC_BASE =
   'Public base URL must be an https address with nothing after the host, e.g. https://files.example.com';
 
 /** The public_base_url origin, '' when unset, null when unusable. https only: an
- *  http link would be mixed content in the web client. href is compared because it
- *  keeps what the parsed fields drop (a bare `?` or `#`). */
+ *  http link would be mixed content in the web client. The link is built from the
+ *  parsed origin, never the typed text. href is compared because it keeps what the
+ *  parsed fields drop (a bare `?` or `#`). */
 function publicBase(value: string | undefined): string | null {
   const raw = (value || '').trim();
   if (!raw) return '';

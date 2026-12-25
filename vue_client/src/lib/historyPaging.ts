@@ -3,8 +3,9 @@
 
 // The unit `limit` counts on a `history` request. The server pages in stored
 // rows and the list folds presence runs, so the unit asked for must match the
-// unit rendered: too coarse and a page comes up short, too fine and it pulls
-// the server's whole scan window. pageUnitFor owns the mapping for all clients.
+// unit rendered: counting rows the list folds or hides leaves a page short,
+// and not counting rows it draws singly pulls the server's whole scan window.
+// pageUnitFor owns the mapping for all clients.
 // The `smart` tier has no unit: what it hides depends on who spoke recently in
 // this client. It asks as `all` does and can still see a short page.
 

@@ -78,8 +78,9 @@ if (schemaVersion < 19 && tableExists('contacts')) {
 }
 
 // v20 (#590): used_by_user_id was ON DELETE SET NULL, so deleting a user made
-// the invite they redeemed valid again. Rebuild with CASCADE and drop rows with
-// used_at set but no redeemer: spent invites whose redeemer was deleted.
+// the invite they redeemed valid again. Rebuild with CASCADE (SQLite cannot
+// alter a foreign key in place) and drop rows with used_at set but no redeemer:
+// spent invites whose redeemer was deleted.
 // Only a count is logged: an invite token is a credential.
 // Gated on the live constraint: fresh installs already have CASCADE.
 if (schemaVersion < 20) {
@@ -443,6 +444,8 @@ if (schemaVersion < 30) {
 if (schemaVersion < 31) {
   // One immediate transaction, so the notice lines and the drops land together.
   db.transaction(() => {
+    // A channel that had /e2e on now sends in the clear. The notice is written
+    // before the drops: the config table is what names those channels.
     const hadConfig = db
       .prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'e2e_channel_config'`)
       .get();

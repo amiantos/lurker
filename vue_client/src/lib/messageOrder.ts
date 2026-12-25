@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // Rows display by server time, id as the tiebreak. Ids are storage order, and
-// a replayed history line (#1283) is stored after the JOIN it precedes. gamja,
+// history replayed after a reconnect (#1283) is stored after the JOIN it precedes. gamja,
 // goguma and halloy also place history by time. Ids stay the paging cursor,
 // the dedupe key and the unread boundary (CLIENT_PROTOCOL §9).
 //

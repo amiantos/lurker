@@ -205,8 +205,8 @@ function time(at: Date, key: string): string {
   }
 }
 
-/* The gaps are cell padding, not column-gap, so the separator down the text
-   column's left edge is continuous from row to row. */
+/* The gaps are each cell's padding. A separator runs down the text column's
+   left edge, continuous from row to row. */
 .sample.traditional {
   display: grid;
   grid-template-columns: max-content minmax(var(--nick-col-min, 0px), max-content) minmax(0, 1fr);

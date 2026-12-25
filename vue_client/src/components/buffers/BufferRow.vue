@@ -65,7 +65,7 @@ const props = defineProps<{
   buf: Buffer;
   // Non-null, where Buffer.networkId is null for the app-scoped system buffer.
   networkId: number;
-  // Rows come from any network, so the tooltip names the row's network.
+  // Set where rows come from any network: the tooltip names the row's network.
   crossNetwork?: boolean;
   // The network's short form, shown when two rows share a name. Empty for none.
   hint?: string;
@@ -122,7 +122,8 @@ const row = computed(() => {
 
   return {
     isServer,
-    // A DM shows the peer's display name (#607); key and sort stay on the target.
+    // A DM shows the peer's display name when one is set (#607); key and sort
+    // stay on the target.
     label:
       isDm && buf.networkId != null
         ? (plainDisplayNameIn(networks, displayNamesEnabled(settings), buf.networkId, buf.target) ??

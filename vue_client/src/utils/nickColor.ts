@@ -446,11 +446,11 @@ export interface RenderSegment {
   fg?: IrcColor | null;
   bg?: IrcColor | null;
   // A run whose fg and bg are the same colour: invisible text the renderer
-  // shows as a click-to-reveal spoiler. Carries no fg/bg — SpoilerText draws
-  // its own box — but keeps any bold/italic/underline/strike/monospace for the
-  // reveal.
+  // shows as a click-to-reveal spoiler. Carries fg, the colour of the box
+  // SpoilerText draws, but no bg or reverse; keeps any
+  // bold/italic/underline/strike/monospace for the reveal.
   spoiler?: boolean;
-  // An IRC channel name (#/&-prefixed). `text` holds the same string; the
+  // An IRC channel name (#-prefixed only). `text` holds the same string; the
   // renderer turns it into a clickable join/switch affordance when it has a
   // network to act on, otherwise it renders as plain text.
   channel?: string;

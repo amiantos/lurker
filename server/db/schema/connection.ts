@@ -31,7 +31,8 @@ db.pragma('journal_mode = WAL');
 db.pragma('synchronous = NORMAL');
 // Two lock budgets (#748): 5 s in steady state, where a blocked write blocks the
 // event loop; two minutes during migrations, where Litestream's RESTART
-// checkpoint can hold the write lock for minutes. drainWal drops it back.
+// checkpoint can hold the write lock for minutes. It drops back once drainWal
+// has emptied the WAL.
 export const BOOT_BUSY_TIMEOUT_MS = 120_000;
 export const BUSY_TIMEOUT_MS = 5000;
 db.pragma(`busy_timeout = ${BOOT_BUSY_TIMEOUT_MS}`);

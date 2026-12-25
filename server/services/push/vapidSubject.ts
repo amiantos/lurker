@@ -35,7 +35,9 @@ function isPublicDomain(host: string): boolean {
 // suffix check.
 const MAILTO = /^mailto:[^\s@<>()",;:\\[\]%]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.?)(?:\?.*)?$/;
 
-// The contact's domain, or null when web-push would throw on the subject.
+// The contact's domain, or null for a subject that is not a URL, not https: or
+// mailto: (web-push throws on those), or not one plain mailbox. web-push accepts
+// anything this returns a domain for.
 function contactDomain(subject: string): string | null {
   let url: URL;
   try {
@@ -73,7 +75,7 @@ export function resolveVapidSubject(env: NodeJS.ProcessEnv = process.env): Vapid
     return { subject: configured, appleAccepts: true, ignored: null };
   }
   // A subject Apple refuses, or one web-push would throw on, loses to the
-  // server's own URL.
+  // server's own URL when there is one.
   const origin = publicOrigin(env);
   if (origin) return { subject: origin, appleAccepts: true, ignored: configured };
   // A subject web-push accepts stands, so Chrome and Firefox work.

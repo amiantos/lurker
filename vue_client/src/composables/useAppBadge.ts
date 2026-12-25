@@ -12,8 +12,9 @@ function badgeSupported(): boolean {
   return typeof navigator !== 'undefined' && 'setAppBadge' in navigator;
 }
 
-// 0 clears via clearAppBadge. Both calls reject rather than throw. Mirrors
-// syncAppBadge in public/sw.js.
+// 0 clears via clearAppBadge. The two ship together as one NavigatorBadge
+// mixin, so badgeSupported() gates both. Both reject rather than throw.
+// Mirrors syncAppBadge in public/sw.js.
 function applyBadge(count: number): void {
   if (!badgeSupported()) return;
   const op = count > 0 ? navigator.setAppBadge(count) : navigator.clearAppBadge();

@@ -286,7 +286,8 @@ export class Pet {
   kill(): void {
     for (const c of this.children.slice()) c.close(); // close() splices itself out
     this.children.length = 0;
-    // A shoo from another client can land mid-drag or mid-toss.
+    // A shoo from another client can land mid-drag or mid-toss: the fade must
+    // not wait for the gesture to end, and the toss frames must stop.
     this.isDragging = false;
     this.isTossing = false;
     if (this.model.animationKill > 1) {

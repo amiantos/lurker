@@ -70,8 +70,9 @@ function listedZone(lower: string): string | undefined {
 
 /**
  * An IANA zone this runtime knows, with only its case corrected, or null.
- * `resolvedOptions().timeZone` is not returned: it gives a renamed zone's old
- * name (`Europe/Kyiv` as `Europe/Kiev`) and an alias another place entirely.
+ * `resolvedOptions().timeZone` is returned only when it differs in case alone:
+ * it gives a renamed zone's old name (`Europe/Kyiv` as `Europe/Kiev`) and an
+ * alias another place entirely.
  */
 export function normalizeTimeZone(value: string | null | undefined): string | null {
   const zone = (value ?? '').trim();

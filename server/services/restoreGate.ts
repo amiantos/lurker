@@ -89,7 +89,8 @@ export class RestoreGate {
     return this.waiting.length;
   }
 
-  // For the [event-loop] stall line; null when idle.
+  // For the [event-loop] stall line; null when idle. The monitor samples this
+  // after the stall it reports, so it names the steps in flight just after.
   describeInFlight(): string | null {
     if (this.active.size === 0 && this.waiting.length === 0) return null;
     const names: string[] = [];
@@ -112,6 +113,7 @@ export class RestoreGate {
   // For shutdown only, before the connections detach: a detach's synchronous
   // 'close' releases its slot, which would grant the next queued step to a
   // connection about to detach, and its replies would replay to the next process.
+  // Any other caller strands the queued steps and lifts the cap for those running.
   reset(): void {
     this.waiting.length = 0;
     this.active.clear();

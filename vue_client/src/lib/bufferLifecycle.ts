@@ -42,7 +42,7 @@ const participants: Array<() => BufferLifecycleParticipant> = [
 // rename and on a merge-absorbed buffer.
 const keptOnClose: Array<() => BufferLifecycleParticipant> = [() => useChannelNotifyStore()];
 
-// The server can send a differently-cased name (#289/#327); the other stores
+// The server can send a differently-cased name (#289/#327); most other stores
 // key by the exact casing the buffers store holds.
 function canonicalTarget(networkId: number | string | null, target: string): string {
   return useBuffersStore().findByTarget(networkId, target)?.target ?? target;
@@ -66,9 +66,10 @@ function bufferAbsorbed(networkId: number | string | null, target: string): void
  *  canonicalized before that, while the old name still resolves. */
 export function bufferRenamed(networkId: number | string | null, from: string, to: string): void {
   const canonicalFrom = canonicalTarget(networkId, from);
-  // Casemapping refold merge (#1425): `from` resolves to the survivor itself,
-  // and rekeying a buffer onto its own key would run every store's
-  // destination-wins branch, deleting its pins, draft and history.
+  // Casemapping refold merge: names fold by the network's casemapping (#1425),
+  // so `from` resolves to the survivor itself, and rekeying a buffer onto its
+  // own key would run every store's destination-wins branch, deleting its
+  // pins, draft and history.
   if (canonicalFrom === to) return;
   for (const get of participants) get().rekeyBuffer(networkId, canonicalFrom, to);
 }

@@ -14,9 +14,10 @@ export function rejectField(ws: LurkerWebSocket, msg: WsPayload, field: string):
   }
 }
 
-// Answered only when the write carries a clientId; an unanswered write is
-// resent by the client after it reconnects. A `stale` writer (the stored
-// draft was typed later) is sent the standing draft, which the fan-out skipped.
+// Answered only when the write carries a clientId; one sent into a dead
+// socket is never answered, and the client resends it after it reconnects.
+// A `stale` writer (the stored draft was typed later) is sent the standing
+// draft, which the fan-out skipped it for.
 export function ackDraft(
   ws: LurkerWebSocket,
   msg: WsPayload,

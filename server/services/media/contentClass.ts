@@ -47,9 +47,9 @@ const IMAGE_SNIFF_MIMES = new Set([
 
 /**
  * Sniffed MIME → served extension. Only formats mediaScrub.ts can scrub (#553).
- * file-type labels ISO-BMFF by its major `ftyp` brand and Ogg by its first stream's
- * codec, so audio-only files usually sniff as `video/mp4` or `video/webm`, and an
- * Ogg label does not mean the scrubber knows the codec.
+ * file-type labels ISO-BMFF by its major `ftyp` brand, so most audio-only files sniff
+ * as `video/mp4`; an audio-only WebM is still `video/webm`. Ogg is labelled by its
+ * first stream's codec, so an Ogg label does not mean the scrubber knows the codec.
  * Samsung's voice recorder writes `3gp4`-branded AAC named `.m4a`, hence the 3GPP entries.
  */
 const MEDIA_MIMES = new Map<string, string>([
@@ -135,8 +135,8 @@ async function looksLikeSvg(path: string): Promise<boolean> {
 
 /**
  * Throws UnsupportedTypeError (→ 415) outside the accepted set. `claimedMime` and
- * `filename` are untrusted: they pick the text dialect label and whether the SVG
- * probe runs, never what is accepted.
+ * `filename` are untrusted: the claim decides whether the SVG probe runs, both pick
+ * the text dialect label, and neither widens what is accepted.
  */
 export async function classifyUpload(
   path: string,

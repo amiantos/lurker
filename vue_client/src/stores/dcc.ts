@@ -296,7 +296,8 @@ export const useDccStore = defineStore('dcc', {
     canSend: (s): boolean => useConfigStore().features.dcc && !!s.account?.send,
     // Accepting an offered chat is gated the same way, server-side.
     canChat: (s): boolean => useConfigStore().features.dcc && !!s.account?.chat,
-    // True with a grant, or with something left from before a grant was removed.
+    // DCC runs here, and the account has a grant or something left from before
+    // one was removed.
     hasDcc(s): boolean {
       if (!useConfigStore().features.dcc) return false;
       const a = s.account;

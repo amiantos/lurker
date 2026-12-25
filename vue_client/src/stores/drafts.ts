@@ -429,7 +429,7 @@ export const useDraftStore = defineStore('drafts', {
         pending.delete(k);
         // Stale: the server's later draft is on its way to replace this one.
         // Otherwise unanswered, or the server kept nothing: stop holding off
-        // other devices, but resend after the next snapshot if text remains.
+        // other devices, but resend after the next snapshot if text or a reply remains.
         const holds = !!this.drafts[k] || !!this.replies[k];
         if (!result.ok && result.error !== 'stale' && holds) {
           unconfirmed.set(k, { networkId, target });

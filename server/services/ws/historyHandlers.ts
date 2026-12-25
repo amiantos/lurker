@@ -140,7 +140,8 @@ export function onHistory(ws: LurkerWebSocket, user: User, msg: WsPayload): void
   }
   // messages.target is BINARY-collated and keeps the network's casing, so fold
   // the caller's casing to the row's. A client can hold a key built before the
-  // row existed. No row (a :server: pseudo-buffer) falls through to what was asked.
+  // row existed. No row (a :server: pseudo-buffer, or a target with history but
+  // no row) falls through to what was asked.
   const histRow = getBuffer(userId, histNetworkId, histTarget);
   histTarget = histRow?.target ?? histTarget;
   // Channel members go once per socket, ahead of the page (#1292).

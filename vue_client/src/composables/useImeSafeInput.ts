@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // Binds a text input to a ref with `:value` + `@input` instead of v-model: vModelText
-// neither reads nor writes during IME composition, which on Android covers every word (#624).
+// neither reads nor writes during IME composition, which on an Android soft keyboard
+// with suggestions on covers every word (#624).
 // The model then holds live preedit, so a field that acts on Enter needs isImeKey.
 
 import type { Ref } from 'vue';

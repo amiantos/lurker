@@ -114,8 +114,8 @@ function scrubPng(buffer: Buffer): Buffer {
 }
 
 // GIF has no EXIF. Comment Extensions (0x21 0xFE) and the XMP Application
-// Extension (0x21 0xFF, app-id "XMP DataXMP") are dropped; other extensions
-// (NETSCAPE looping, graphic control) carry animation and timing.
+// Extension (0x21 0xFF, app-id "XMP DataXMP") are dropped. Every other extension
+// is kept: NETSCAPE looping and graphic control carry animation and timing.
 function scrubGif(buffer: Buffer): Buffer {
   if (buffer.length < 13) return buffer;
   const sig = buffer.toString('latin1', 0, 6);

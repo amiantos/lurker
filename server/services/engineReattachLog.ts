@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // The stdout record of engine re-attaches (#1069): one line per connection
-// when its catch-up ends, and one total per burst of them.
+// when its catch-up goes live, and one total per burst of them.
 //
-// A burst ends on a quiet spell, not on a count of what is open: the engine
-// answers the CONNECTs one at a time, so a connection can be live before its
-// neighbour's `attached` has been read.
+// A burst ends once none is open and none has started or ended for QUIET_MS,
+// not as soon as none is open: the engine answers the CONNECTs one at a time,
+// so a connection can be live before its neighbour's `attached` has been read.
+// A catch-up open past STALE_MS stops holding the burst open: one that never
+// closes would otherwise silence the totals for the life of the process.
 // Elapsed time runs from the first `attached`, not the CONNECT: until the
 // engine answers, it may be a dial rather than an attach.
 

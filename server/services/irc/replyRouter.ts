@@ -309,8 +309,8 @@ export class ReplyRouter {
    */
   endedEmpty = false;
   /**
-   * The `tag` of the query the line just noted replies to. Set on its end and
-   * on the end that follows an error, not on the error itself.
+   * The `tag` of the query the line just noted is part of the reply to, its
+   * end included, and the end that follows an error but not the error itself.
    */
   lineTag: string | null = null;
   // Batch reference → asker, for a query that timed out before its batch

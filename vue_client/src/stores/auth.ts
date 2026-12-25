@@ -339,7 +339,8 @@ export const useAuthStore = defineStore('auth', {
       }
       // A hosted cell's user also holds an httpOnly control-plane cookie
       // (cp_session) that the cell's logout does not clear; without this call
-      // the user stays signed in to the proxy and /billing.
+      // the user stays signed in to the proxy and /billing. Config is fetched
+      // at boot, before any sign-out click, so isNode is reliable here.
       if (useConfigStore().isNode) {
         try {
           await api('/_cp/auth/logout', { method: 'POST' });

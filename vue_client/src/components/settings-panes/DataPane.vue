@@ -355,7 +355,7 @@ onMounted(async () => {
     const res = await api('/api/exports/logs/latest');
     if (res.job) exportStore.applyLogs(res.job);
   } catch {
-    /* a 404 on a server older than log exports */
+    /* non-fatal; a 404 on a server older than log exports */
   }
 });
 

@@ -225,8 +225,8 @@ router.get('/', (req: Request, res: Response) => {
   // time, not id.
   const favorites = req.query.favorites === '1' || req.query.favorites === 'true';
   const rows: UploadListRow[] = listUploads(req.user!.id, { before, limit, q, kind, favorites });
-  // Video and audio rows with no poster are queued; each thumbnail arrives as an
-  // `upload-thumbnail` frame (#778).
+  // Video and audio rows with no poster and no earlier attempt at one are queued;
+  // each thumbnail arrives as an `upload-thumbnail` frame (#778).
   queuePosterCatchUp(req.user!.id, rows, () => requestBaseUrl(req));
   const configDeletable = configDeletableCheck();
   // Hosted rows are deleted through the control plane, not a driver handle.
@@ -247,8 +247,8 @@ router.get('/', (req: Request, res: Response) => {
       const favorite = favorited_at != null;
       // A moderated-away upload is a tombstone with no bytes: no thumbnail.
       if (removed) return { ...item, favorite, removed: true };
-      // Needs a delete ref captured at upload time and a still-configured,
-      // delete-capable uploader.
+      // A non-hosted row needs a delete ref captured at upload time and a
+      // still-configured, delete-capable uploader.
       const can_delete =
         hostedDeletable({ provider: r.provider, uploader_config_id }, isAdmin) ||
         (Boolean(has_ref) && configDeletable(uploader_config_id));

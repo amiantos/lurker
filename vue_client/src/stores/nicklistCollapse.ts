@@ -6,7 +6,8 @@ import { socketSend } from '../composables/useSocket.js';
 import { idFor } from './buffers.js';
 
 // Per-channel override of the desktop nicklist's collapsed state.
-// Server-authoritative: state changes only on the `nicklist-collapsed-changed` echo.
+// Server-authoritative: a toggle changes state only on the
+// `nicklist-collapsed-changed` echo.
 export const useNicklistCollapseStore = defineStore('nicklistCollapse', {
   state: () => ({
     // true = collapsed.

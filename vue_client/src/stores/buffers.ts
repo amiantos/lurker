@@ -204,7 +204,7 @@ export interface Buffer {
   // chat.open_at_unread has settled for this visit. Kept here because MessageList remounts
   // within a visit and must not jump twice.
   openedAtUnread?: boolean;
-  // /clear marker: rows with id <= clearedBeforeId are hidden (0 = no clear), in the live tail only.
+  // /clear marker: rows with id <= clearedBeforeId are hidden (0 = no clear), except in a jump's slice.
   // clearedAt is when /clear was issued; null when no clear is in effect.
   clearedBeforeId: number;
   clearedAt: string | null;
@@ -649,8 +649,9 @@ export const useBuffersStore = defineStore('buffers', {
         const awaitingBacklog = buf.unseeded || (prevMaxId === 0 && buf.hasMoreOlder);
         if (isActive && isAttended() && !awaitingBacklog) {
           // The divider tracks the bottom unless an unread boundary is drawn.
-          // The list (lib/unreadDivider) says whether one is, but not before the
-          // backlog has loaded; until it does, no row past the divider means none.
+          // The list (lib/unreadDivider) says whether one is, once it has spoken
+          // this visit and the backlog has loaded; until then, no row past the
+          // divider means none.
           if (buf.dividerAfterId != null) {
             const listSays = buf.unseeded
               ? null
@@ -1125,8 +1126,8 @@ export const useBuffersStore = defineStore('buffers', {
       buf.loadingHistory = loading;
     },
     // `provisional`: the server says this frame is not the list (`membersPending`,
-    // CLIENT_PROTOCOL §9.1). A list already known is kept; a buffer with none
-    // takes a non-empty provisional list as 'partial'. The real list is 'full'.
+    // CLIENT_PROTOCOL §9.1). A 'full' list is kept; otherwise a non-empty
+    // provisional list is taken as 'partial'. The real list is 'full'.
     setMembers(
       networkId: number | string,
       target: string,
@@ -1230,8 +1231,8 @@ export const useBuffersStore = defineStore('buffers', {
       const lc = fold(nick);
       const m = buf.members.find((x) => typeof x === 'object' && fold(x.nick || '') === lc);
       if (!m) return;
-      // undefined keys are skipped, so a chghost carrying only the changed half
-      // cannot wipe the other.
+      // A patch never changes the nick, and undefined keys are skipped, so a
+      // chghost carrying only the changed half cannot wipe the other.
       for (const [k, v] of Object.entries(patch)) {
         if (k === 'nick' || v === undefined) continue;
         (m as unknown as Record<string, unknown>)[k] = v;
@@ -1396,8 +1397,8 @@ export const useBuffersStore = defineStore('buffers', {
         if (existing.joined) return true;
         return socketSend({ type: 'join', networkId: nid, channel: existing.target, key });
       }
-      // A new channel is not opened optimistically (#260): requestJoin focuses
-      // on the channel-joined confirmation.
+      // A new channel is not opened optimistically (#260): confirmPendingJoin
+      // focuses it on the channel-joined confirmation.
       const ok = socketSend({ type: 'join', networkId: nid, channel, key });
       if (ok) this.requestJoin(nid, channel);
       return ok;

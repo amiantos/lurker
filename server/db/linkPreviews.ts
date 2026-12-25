@@ -45,7 +45,8 @@ const RESOLVER_VERSION = 5;
  */
 export function urlHash(url: string): string {
   // Canonicalised by `URL` (host case, default port, dot-segments, no fragment), not by
-  // `normalizeUrl`, so the key does not depend on the SSRF address policy.
+  // `normalizeUrl`, so the key does not depend on the SSRF address policy. Keying the raw
+  // string would let a client force a fresh outbound fetch by varying the host's case.
   let key: string;
   try {
     const canonical = new URL(url);

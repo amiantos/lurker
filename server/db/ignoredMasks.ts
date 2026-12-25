@@ -65,7 +65,8 @@ const removeByIdStmt = db.prepare(`
   WHERE user_id = @userId AND id = @id
 `);
 
-// IS, not =: a NULL @networkId must match nothing beyond the globals.
+// Scope is the globals plus @networkId's rules; a NULL @networkId leaves the
+// globals only.
 const removeByMaskStmt = db.prepare(`
   DELETE FROM ignored_masks
   WHERE user_id = @userId AND mask = @mask COLLATE NOCASE

@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // What an image's first bytes say it is; a Content-Type is only the origin's claim.
+// Unchecked, an HTML body labelled image/png would be cached and served inline
+// under this server's name. SVG has no signature and never matches.
 // A gate: the stored Content-Type is not rewritten, so cached and uncached loads agree.
 // Signatures rather than sharp, which throws on a truncated webp, gif or tiff.
 
-/** AVIF's brand is the deepest signature, at byte 12. */
+/** AVIF's brand is the deepest signature, ending at byte 12. */
 export const SIGNATURE_BYTES = 16;
 
 const ASCII = (buf: Buffer, start: number, end: number): string =>

@@ -34,10 +34,14 @@ export function pruneEngineMarks(networkId: number, keep: string | null): void {
   pruneStmt.run(networkId, keep);
 }
 
+// The row and the mark commit in one transaction: a mark without its row would
+// lose the line.
 // Immediate, so the mark re-check holds the write lock and the second process of
 // a takeover stores nothing. Under a deferred BEGIN the read-then-write fails
-// with BUSY_SNAPSHOT, which busy_timeout does not retry.
-// Returns null, storing nothing, when the mark has already reached `seq`.
+// with BUSY_SNAPSHOT when another connection commits in between, which
+// busy_timeout does not retry.
+// Returns null, storing nothing, when the mark has already reached `seq`, or
+// with `ours` passed it.
 const storeTx = db.transaction(
   <T>(networkId: number, socket: string, seq: number, ours: boolean, insert: () => T): T | null => {
     const mark = getEngineMark(networkId, socket) ?? 0;

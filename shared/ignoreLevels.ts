@@ -6,8 +6,8 @@
 
 // ALL and the NO* modifier levels are handled by the matcher, not listed here.
 // `ctcp-request` is not a stored event: the server checks it before answering a
-// sender on its own (CTCP reply, FiSH key exchange). `ctcp` is the type of
-// Lurker's own CTCP status lines (#430).
+// sender on its own (CTCP reply, FiSH key exchange) (#430). CTCPS does not
+// cover `ctcp`, the type of Lurker's own CTCP status lines.
 export const LEVEL_DEFS: Record<string, { types: string[]; dm?: boolean }> = {
   PUBLIC: { types: ['message'], dm: false },
   MSGS: { types: ['message'], dm: true },

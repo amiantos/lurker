@@ -85,8 +85,8 @@ export function optionEnabled(
 }
 
 /**
- * The clauses the user can act on. A clause whose value is satisfied but whose parent is
- * inactive is replaced by what the parent needs.
+ * The clauses the user can act on: those with the wrong value. When there are none, every
+ * failure is an inactive parent, and what the parents need is returned instead.
  */
 function unmetClauses(
   opt: SettingOption,

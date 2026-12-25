@@ -49,7 +49,7 @@ export interface UploadMeta {
   mime: string;
   contentClass?: ContentClass;
   // Asks the in-house dropper to store a thumbnail under a `thumbs/` prefix.
-  // Other hosts ignore it.
+  // Hosts that do not understand it ignore it.
   kind?: 'thumb';
   // Byte progress for the server-to-provider leg (#545). A driver may ignore it
   // (`local` renames the temp file, so there is nothing to count); the client
@@ -78,7 +78,8 @@ export interface UploadDriver {
   ): Promise<UploadResult>;
   // Present iff capabilities.supportsDelete. Must be idempotent: the route drops
   // the DB row only after delete() succeeds, so a lost response is retried
-  // against bytes already gone. Never resolves on an ambiguous outcome.
+  // against bytes already gone. Must not resolve on an ambiguous outcome: a
+  // resolved delete() lets the route destroy the only record of the file.
   delete?(ref: string, config: Record<string, string>): Promise<void>;
   // Whether delete() can work with this config (catbox: only with a userhash).
   // Absent means yes.

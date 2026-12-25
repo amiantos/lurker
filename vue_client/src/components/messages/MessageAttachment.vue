@@ -313,7 +313,8 @@ const reserveStyle = computed(() => {
 
 /**
  * Focus moves to the iframe: `v-if` unmounts the focused button, which would drop focus to
- * `<body>`. The card may unmount in the same tick, hence `?.`.
+ * `<body>`. `nextTick` because the iframe does not exist until the re-render; the card may
+ * unmount in the same tick, hence `?.`.
  */
 function play(): void {
   playing.value = true;

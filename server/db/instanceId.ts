@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // Namespaces engine connection ids (`<instance>:<userId>:<networkId>`), whose
-// rowids would otherwise collide when two instances share one engine. Stored in
-// the database so it travels with the rowids it namespaces. Not a secret.
+// rowids would otherwise collide when two instances share one engine. The
+// engine's dial check cannot tell colliding ids apart (same host, port and TLS),
+// so one user's connection would be exposed to another. Stored in the database
+// so it travels with the rowids it namespaces. Not a secret.
 
 import { randomBytes } from 'node:crypto';
 import db from './index.js';

@@ -191,7 +191,8 @@ export class DccController {
 
   private readonly dccSendOffers = new Map<number, DccSendOffer>();
 
-  // XDCC requests a bot has not answered yet (#1085), by transfer id.
+  // XDCC requests out to a bot, awaiting its answer or then its offer (#1085),
+  // by transfer id.
   private readonly xdccWaiting = new Map<
     number,
     { bot: string; timer: ReturnType<typeof setTimeout>; acked: boolean }
@@ -903,6 +904,8 @@ export class DccController {
               this.lateDccSendReply(nick, parsed.token) !== undefined))
         );
       case 'resume':
+        // One answering no offer of ours shows the generic line, as for the
+        // default below, so any grant passes it.
         return (
           this.dccSendOfferForResume(nick, parsed) !== undefined ||
           dccChatEnabledForUser(userId) ||
@@ -1303,6 +1306,8 @@ export class DccController {
     });
   }
 
+  // Only the offer states, so a late reject can't overwrite a row that already
+  // completed, failed or was cancelled.
   rejectDcc(transferId: number): void {
     const row = getDccTransfer(this.conn.network.user_id, transferId);
     if (!row || (row.state !== 'pending_approval' && row.state !== 'requested')) return;
@@ -1324,8 +1329,8 @@ export class DccController {
       if (this.conn.state === 'connected') {
         if (xdcc.state === 'requested') {
           this.conn.writeLine('PRIVMSG', xdcc.peer_nick, 'XDCC REMOVE', null);
-          // REMOVE drops every request the bot holds, so any other out to it
-          // ends too.
+          // REMOVE drops every request of ours the bot holds, so any other out
+          // to it ends too.
           for (const other of listXdccQueue(this.conn.network.user_id, this.conn.network.id)) {
             if (
               other.id === transferId ||
@@ -1369,7 +1374,7 @@ export class DccController {
     // Clear it, or the timer fails the row or a late ACCEPT starts the download.
     this.clearPendingResume(transferId);
     const row = getDccTransfer(this.conn.network.user_id, transferId);
-    if (!row || !DCC_ACTIVE_STATES.has(row.state)) return;
+    if (!row || !DCC_ACTIVE_STATES.has(row.state)) return; // don't clobber a terminal row
     // No receiver: the file on disk is the truth, not the last checkpoint (#1125).
     markDccCancelled(transferId, dccFileBytes(row.destination_path));
     this.publishDcc(transferId);
@@ -1732,8 +1737,8 @@ export class DccController {
     return true;
   }
 
-  // Cancels a passive offer while its port binds or once it listens. False
-  // when there was none.
+  // Stops answering a peer's passive offer, as cancelled, while its port binds
+  // or once it listens. False when there was none.
   private endPassiveDccListen(transferId: number): boolean {
     const listen = this.dccPassiveListens.get(transferId);
     if (!listen) return false;
@@ -1865,7 +1870,8 @@ export class DccController {
   }
 
   // Correlates a passive offer with its reverse reply. irssi and repartee mint
-  // `rand() % 64` (dcc-chat.c:527, handlers_dcc.rs:204).
+  // `rand() % 64` (dcc-chat.c:527, handlers_dcc.rs:204); staying in that range
+  // keeps to what every implementation round-trips.
   // Never 0: HexChat and ZoiteChat silently drop token 0 (dcc.c:2534, 2648-2650).
   private mintDccToken(): number {
     // Skip a token in flight: reuse would fire the displaced offer's timer
@@ -2105,9 +2111,10 @@ export class DccController {
   }
 
   /**
-   * handleInboundDccChat dials a reply to a passive offer (real port, minted
-   * token) and a plain active offer, and listens for a peer's passive offer
-   * (port 0, their token). parseDcc refuses port 0 with no token.
+   * handleInboundDccChat dials a reply to a passive offer made here (real port,
+   * minted token). A peer's own offer, active (real port) or passive (port 0,
+   * their token), is held until the user accepts it. parseDcc refuses port 0
+   * with no token, the one shape that would become a dial to port 0.
    */
   /** An active reply carrying a token minted for that same peer. */
   private answersOurPassiveChat(nick: string, offer: DccChatOffer): boolean {
@@ -2343,8 +2350,8 @@ export class DccController {
     });
     this.dccChats.set(key, { nick, chat, secure });
     this.dccChatDeadWarned.delete(key);
-    // The socket outlives the IRC link, as irssi's does (dcc.c:300-312), so it
-    // stays reachable after ircManager drops this connection.
+    // The socket outlives the IRC link, as irssi's does (dcc.c:300-312); the
+    // registry keeps it reachable after ircManager drops this connection.
     registerDccChatHost(dccChatKey(this.conn.network.user_id, this.conn.network.id), this);
     chat.start();
     // Names the TLS suite, as KVIrc does; the peer is unverified.

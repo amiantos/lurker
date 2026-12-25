@@ -21,7 +21,8 @@
         spellcheck="false"
         aria-label="Search networks"
       />
-      <!-- Tags describe the builtin catalogue only. -->
+      <!-- The tag chips come from the builtin catalogue; with the builtins
+           hidden they would filter nothing. -->
       <button
         v-if="showTagFilter"
         type="button"

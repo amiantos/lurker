@@ -4,6 +4,7 @@
 // Public, unauthenticated route for files written by the `local` upload driver.
 // The links are pasted into IRC, so the unguessable key is the only protection.
 // Every security header is set in the handler: middleware ordering could drop one.
+// nosniff backstops the text/plain fallback so a browser does not sniff and execute it.
 
 import { Router } from 'express';
 import type { Request, Response } from 'express';
@@ -14,7 +15,8 @@ import { resolveDiskPath } from '../services/uploadProviders/local.js';
 
 const router = Router();
 
-// The only key shape the `local` driver mints: {12 hex}.{ext}.
+// The only key shape the `local` driver mints: {12 hex}.{ext}. Anything else is
+// rejected before touching the filesystem, which rules out path traversal.
 const KEY_RE = /^[0-9a-f]{12}\.[a-z0-9]{1,16}$/;
 
 // MIME types safe to render inline. SVG/HTML/XML are excluded and download instead.
@@ -117,7 +119,7 @@ router.get('/:key', async (req: Request, res: Response) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.removeHeader('Access-Control-Allow-Credentials');
   res.removeHeader('Vary');
-  // The key's extension is safe to use as the download name.
+  // The key is the download name: it already carries a safe extension.
   res.setHeader('Content-Disposition', inline ? 'inline' : `attachment; filename="${key}"`);
 
   res.sendFile(fullPath, { maxAge: '365d', immutable: true }, (err) => {

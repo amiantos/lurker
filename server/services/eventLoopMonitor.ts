@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Event-loop stall detector: a blocked loop answers no IRC PINGs, so servers drop the client.
+// Event-loop stall detector: a blocked loop answers no IRC PINGs, so a long enough stall gets the client dropped.
 // Uses the native delay histogram: a JS timer is delayed by the block it
 // measures and under-reports the worst stalls.
 // Console-only: a stall is when SQLite is busy, so this never writes to the DB.

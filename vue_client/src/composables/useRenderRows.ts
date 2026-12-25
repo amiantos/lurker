@@ -334,7 +334,8 @@ export function useRenderRows(host: RenderRowsHost) {
       if (clearedBeforeId > 0 && m.id != null && Number(m.id) <= clearedBeforeId) continue;
 
       // `none` tier (#666): every event row goes, own ones included. Kicks, topic
-      // changes and invites are outside NOISE_TYPES and still render.
+      // changes and invites are outside NOISE_TYPES and still render. Runs before
+      // the dividers below, so they anchor to the first row that is shown.
       if (hideAllEvents && isNoiseType(m.type)) continue;
 
       // A `usermode` row has no text and would draw blank (#1518); old history
@@ -408,8 +409,9 @@ export function useRenderRows(host: RenderRowsHost) {
               lastSpoke > mTimeMs &&
               lastSpoke - mTimeMs <= unmaskMs;
             // Unmasking is joins only, as weechat scopes smart_filter_join_unmask.
-            // Judged by the old nick only: renameMember copies a speaker's entry to the
-            // new nick, so asking the new nick too would credit an earlier holder's lines.
+            // Judged by the old nick only: renameMember copies a speaker's entry rather than
+            // moving it, so the old nick still holds the actor's lines; asking the new nick
+            // too would credit an earlier holder's.
             if (!spokeRecently(m.nick, mTimeMs) && !unmasked) hidden = true;
           }
         }

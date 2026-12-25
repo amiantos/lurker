@@ -56,9 +56,9 @@ const stacked = computed(() => {
 
 /**
  * Opens the viewer over every image in the message, at the clicked one. The viewer gets the
- * proxy `src`, never the origin URL (privacy, mixed content); `shareUrl` carries the origin for
- * "copy link". `ownDecodeUrl`: Safari 27 hands a second `<img>` on the same URL the small
- * inline decode's size (#1163).
+ * proxy `src` when there is one, not the origin URL (privacy, mixed content); `shareUrl`
+ * carries the origin for "copy link". `ownDecodeUrl`: Safari 27 hands a second `<img>` on the
+ * same URL the small inline decode's size (#1163).
  */
 function openAt(item: LinkPreview): void {
   // Video and audio open on the origin URL: playback is a deliberate click and is not relayed.

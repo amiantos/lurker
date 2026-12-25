@@ -118,7 +118,7 @@ export const useRedactionsStore = defineStore('redactions', {
     },
 
     // The `sync-reactions` answer also names lines deleted while the socket
-    // was away. A deletion is permanent, so entries are only ever added.
+    // was away. A deletion is permanent, so a sync only ever adds entries.
     applySync(frame: { redactions?: Record<string, Redaction> }) {
       for (const [key, redaction] of Object.entries(frame.redactions ?? {})) {
         const id = Number(key);

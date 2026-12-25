@@ -351,8 +351,8 @@ watch(searchEl, (el) => {
     width: calc(100% - 24px);
     margin: 0 var(--space-6) var(--space-4);
     font: inherit;
-    /* UA select styling makes it shorter than the search input, even with the
-       same padding and border. */
+    /* Strips the UA select styling, which otherwise makes it shorter than the
+       search input even with the same padding and border. */
     appearance: none;
     -webkit-appearance: none;
     padding: var(--space-2) var(--space-9) var(--space-2) var(--space-3);

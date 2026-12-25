@@ -56,7 +56,7 @@ export function installVisualViewport(): void {
     const offsetTop = vv ? vv.offsetTop : 0;
     // iOS can scroll the visual viewport instead of shrinking it (offsetTop),
     // and an iOS PWA may not resize it at all, hence the focus signal. Focus
-    // is a false positive on desktop, where nothing reads it.
+    // is a false positive on desktop, with no visible effect there.
     const heightOpen = window.innerHeight - height > KEYBOARD_HEIGHT_THRESHOLD_PX;
     const offsetOpen = offsetTop > 50;
     const focusOpen = isTextInputFocused();

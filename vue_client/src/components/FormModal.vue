@@ -3,7 +3,8 @@
   SPDX-License-Identifier: MPL-2.0
 
   The shell for every add and edit form in the Settings panes. The fields are the
-  default slot, so the caller's scoped styles still reach them.
+  default slot, so the caller's scoped styles still reach them. The footer stays
+  inside the <form> so Enter submits; an IME's confirming Enter does not.
 -->
 
 <template>

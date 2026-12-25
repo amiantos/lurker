@@ -59,8 +59,8 @@ export class SlotPool {
   }
 
   /**
-   * The slot passes straight to the next waiter with no decrement, so a new caller cannot
-   * take it synchronously before the woken waiter's microtask runs.
+   * With a waiter queued, the slot passes straight to it with no decrement, so a new caller
+   * cannot take it synchronously before the woken waiter's microtask runs.
    */
   release(): void {
     while (this.waiters.length > 0) {

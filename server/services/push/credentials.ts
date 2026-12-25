@@ -5,7 +5,7 @@
 // APNs key signs only for its bundle id and an FCM token is scoped to the APK's
 // Firebase project, so these push only to the first-party app builds.
 
-/** Accepts the raw value or its base64; an env var mangles a multi-line PEM. */
+/** Accepts the raw value or its base64; an env var can mangle a multi-line PEM. */
 function decodeMaybeBase64(raw: string, rawPrefix: string, envName: string): string {
   const trimmed = raw.trim();
   if (trimmed.startsWith(rawPrefix)) return trimmed;

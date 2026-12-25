@@ -26,8 +26,8 @@ router.use(requireAuth);
 
 // A device token is untrusted and reaches the APNs request path
 // (`/3/device/${token}`). Node's http2 neither validates nor encodes `:path`, so
-// an unchecked token is a path injection (#490). Length is loose: 64 hex today,
-// but Apple may grow it.
+// an unchecked token is a path injection (#490). The APNs length is loose: 64
+// hex today, but Apple may grow it.
 const TOKEN_SHAPES: Record<NativeTransport, RegExp> = {
   apns: /^[0-9a-fA-F]{64,200}$/,
   // `<instance-id>:<APA91b…>`: base64url plus the colon and the dots of older tokens.

@@ -142,7 +142,8 @@ export function ensureMessagesFts(phase: 'drop' | 'build' = 'build', chunkRows =
           cursor = to;
           return false;
         }
-        // Triggers go on and the cursor comes off in the same commit.
+        // Triggers go on and the cursor comes off in the same commit, so a
+        // part-built index is never taken for a whole one.
         for (const name of MESSAGES_FTS_TRIGGERS) db.exec(MESSAGES_FTS_OBJECTS[name]!);
         db.prepare(`DELETE FROM app_meta WHERE key = ?`).run(MESSAGES_FTS_FILL_KEY);
         return true;

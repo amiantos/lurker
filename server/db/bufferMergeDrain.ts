@@ -87,7 +87,8 @@ const nextDrainingStmt = db.prepare(`
   SELECT id, merged_into AS survivorId FROM buffers
    WHERE merged_into IS NOT NULL ORDER BY id LIMIT 1
 `);
-// Only an empty row goes: the delete cascades to messages.
+// Only an empty row goes: the delete cascades to messages, and a row that
+// reached this buffer by its id since the chunk was read must not go with it.
 const deleteDrainedStmt = db.prepare(`
   DELETE FROM buffers
    WHERE id = ? AND merged_into IS NOT NULL

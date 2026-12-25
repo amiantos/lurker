@@ -141,6 +141,8 @@ export function clampToBudget(text: string, budget: number): string {
   return `${out}${marker}`;
 }
 
+// Network names are unbounded and may be multi-byte, so a bare join can pass
+// the 512-byte wire cap. Counted in bytes, not code units; the rest is `+N more`.
 export function withNetworkList(head: string, names: string[], budget: number): string {
   let out = head;
   let shown = 0;

@@ -7,7 +7,8 @@
 import { MediaScrubError, type ScrubFile } from './mediaScrubIo.js';
 
 // An allowlist of what a decoder needs: an unknown chunk is more likely a
-// recorder's notes (`bext`, `iXML`, `LIST`) than something playback depends on.
+// recorder's notes (`bext`, `iXML`, `LIST`) than something playback depends on,
+// and keeping one can leak a location where blanking one costs at most a loop point.
 const KEPT = new Set(['fmt ', 'fact', 'data']);
 
 // Padding is zeroed too: an editor that shrank a tag in place can leave the old

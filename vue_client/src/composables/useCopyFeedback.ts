@@ -19,7 +19,7 @@ export function useCopyFeedback(resetMs = RESET_MS) {
     try {
       await navigator.clipboard.writeText(text);
     } catch (_) {
-      // The Clipboard API rejects without a user gesture and is absent outside
+      // The Clipboard API can reject without a user gesture and is absent outside
       // secure contexts (LAN dev mode serves plain HTTP).
       return false;
     }

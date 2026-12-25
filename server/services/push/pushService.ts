@@ -225,8 +225,9 @@ export async function deliver(
       return;
     }
     if (verdict === 'transient') {
-      // Not counted against the device: broken server credentials fail identically for every
-      // device. No console line, since a rate limit during a burst would write one per push.
+      // Network or provider trouble, or broken server credentials, which fail identically for
+      // every device: not counted against this one. No console line, since a rate limit or 5xx
+      // during a burst would write one per device per push.
       return;
     }
     // A rejection of this subscription. A re-subscribe re-enables a disabled one (#441).

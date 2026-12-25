@@ -83,8 +83,9 @@ export class MonitorList {
 
   /**
    * 734: the network's list was full at the refused nick's slot, so that
-   * becomes the cap. The slot and not the current size, which a removal since
-   * the add would leave too low.
+   * becomes the cap. Without a cap every sync would resend the refused nicks
+   * and draw another 734. The slot and not the current size, which a removal
+   * since the add would leave too low.
    */
   noteRefused(nicks: string[]): void {
     let slot = Infinity;

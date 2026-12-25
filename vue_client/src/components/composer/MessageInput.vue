@@ -385,8 +385,8 @@ const text = computed({
     onInput();
   },
 });
-// Firefox doesn't support CSS `field-sizing: content` (#336), so it alone gets a JS
-// measure-and-set fallback.
+// Firefox doesn't support CSS `field-sizing: content` (#336), so browsers without it, and
+// only those, get a JS measure-and-set fallback.
 const supportsFieldSizing =
   typeof CSS !== 'undefined' &&
   typeof CSS.supports === 'function' &&
@@ -516,6 +516,8 @@ function chatBody(text: string, level: MarkupLevel = markupLevel.value): string 
 }
 // A server that does not advertise `features.markup` ignores the field and would send
 // `||secret||` in the clear, so for one of those the text is rewritten here.
+// Opt-in per command, never folded into `ackedSend`/`sendOrToast`: `/ns` and `/cs` bodies are
+// usually `identify <password>` and must not be rewritten.
 function asked(
   text: string,
   level: MarkupLevel = markupLevel.value,
@@ -569,7 +571,8 @@ function bodyForSplit(
   const cmd = m[1].toLowerCase();
   // Every branch counts post-rewrite bytes (the spoiler rewrite adds some) and reproduces its
   // command's whitespace handling: the count drives the flood gate, so bytes the send path
-  // never sends could block a message that fits.
+  // never sends could block a message that fits. /me is counted untrimmed: `\s*` eats the
+  // leading run and the splitter never charges for a trailing one.
   if (cmd === 'me') return { body: chatBody(m[2]), isAction: true };
   if (cmd === 'shrug') return { body: chatBody(shrugBody(m[2])), isAction: false };
   // The send path trims the text.
@@ -1042,9 +1045,10 @@ const isMac =
 
 function onKeydown(e: KeyboardEvent): void {
   // During an IME composition every key belongs to the IME. isImeKey also covers
-  // keyCode 229, for Safari's confirm-Enter arriving after compositionend (#622).
-  // Tab still preventDefaults, or focus would walk onto Send; on Firefox/Gboard
-  // Android a composition is open for every word.
+  // keyCode 229, for Safari's confirm-Enter arriving after compositionend; the
+  // other live-model fields share it (#622). Tab still preventDefaults, or focus
+  // would walk onto Send; on Firefox/Gboard Android a composition is open for
+  // every word.
   if (isImeKey(e)) {
     if (e.key === 'Tab') e.preventDefault();
     return;
@@ -1611,8 +1615,9 @@ function commandTabMatches(ctx: CompletionContext): string[] {
 }
 
 // Whether Enter sends the line instead of accepting the highlighted row. A row
-// the arrows chose is accepted. A nick or channel argument always sends: the
-// lists hold who is here, not everyone `/msg` can reach.
+// the arrows chose is accepted. Otherwise the command picker sends when what is
+// typed already stands, and a nick or channel argument sends: the lists hold
+// who is here, not everyone `/msg` can reach.
 function commandEnterSends(): boolean {
   const ctx = commandCtx;
   if (!ctx) return false;
@@ -1828,8 +1833,8 @@ function refreshSuggesters() {
     return;
   }
 
-  // `@` opts in to the vertical picker; anything else goes to the strip. Mobile
-  // always has the strip, desktop only with the setting.
+  // `@` opts in to the vertical picker; anything else goes to the strip, or to
+  // nothing without one. Mobile always has the strip, desktop only with the setting.
   const stripEnabled = isMobile.value || !!settings.effective('input.suggestion_strip_on_desktop');
   const useStrip = stripEnabled && !token.startsWith('@');
 
@@ -1990,6 +1995,8 @@ function toggleHistory(): void {
     closeHistoryPicker();
     return;
   }
+  // The prompt button renders only with history, but the list can empty between
+  // render and tap.
   if (!hasHistory.value) return;
   closePicker();
   closeStrip();
@@ -2367,9 +2374,10 @@ function commitInput(
     return;
   }
 
-  // chat.keep_position_on_send opts out of the re-pin (#628). The buffer tested
-  // is the active one, not the send's target: `/msg nick text` has already
-  // activated the DM, which is never detached.
+  // chat.keep_position_on_send opts out of the re-pin (#628), except from a
+  // detached buffer (see shouldRepinOnSend). The buffer tested is the active one,
+  // not the send's target: `/msg nick text` has already activated the DM, which
+  // is never detached.
   const detached = !!onScreen?.detached;
   if (detached) {
     // Sending from a detached slice returns to live: the message went to the

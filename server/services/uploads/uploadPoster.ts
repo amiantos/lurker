@@ -125,6 +125,8 @@ export async function posterForUpload(job: UploadPosterJob): Promise<PosterOutco
   }
 }
 
+/** Not awaited: the decoder takes seconds, and the upload's response must not
+ *  wait for it. */
 export function posterForUploadSoon(job: Omit<UploadPosterJob, 'retryBusy'>): void {
   pending.add(job.uploadId);
   void posterForUpload({ ...job, retryBusy: true }).finally(() => pending.delete(job.uploadId));

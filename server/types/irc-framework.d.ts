@@ -17,7 +17,8 @@ declare module 'irc-framework' {
     password?: string;
     account?: { account: string; password: string };
     /** Defaults to PLAIN when `account` is set; EXTERNAL authenticates with the
-     *  TLS client certificate. The library compares it case-sensitively. */
+     *  TLS client certificate. Two of the library's three reads compare it
+     *  case-sensitively, so it must be spelled exactly. */
     sasl_mechanism?: 'PLAIN' | 'EXTERNAL';
     /** TLS client certificate (CertFP, #459). Only the net transport forwards
      *  it; the engine transport cannot carry it. */
@@ -34,8 +35,8 @@ declare module 'irc-framework' {
     /** CTCP VERSION reply, or `false` to disable the built-in reply. connect()
      *  overwrites client.options, so this is the one that governs. */
     version?: string | false;
-    /** Local address the outgoing socket binds to; it selects which identd the
-     *  connection appears to come from. */
+    /** Local address the outgoing socket binds to; it selects the local IP, and
+     *  so the identd, the connection appears to come from. */
     outgoing_addr?: string;
     /** Transport class the Connection instantiates; unset means the built-in
      *  TCP/TLS transport. */
@@ -216,7 +217,8 @@ declare module 'irc-framework/src/transports/net.js' {
     constructor(options: Record<string, unknown>);
     options: Record<string, unknown>;
     socket: Socket | null;
-    /** 0 disconnected, 1 connecting, 2 connected. */
+    /** 0 disconnected, 1 connecting, 2 connected. The source's constants are
+     *  module-private, so the numbers are the contract. */
     state: number;
     requested_disconnect: boolean;
     incoming_buffer: Buffer;

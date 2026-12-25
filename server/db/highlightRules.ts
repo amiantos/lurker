@@ -218,8 +218,8 @@ export function deleteRule(id: number, userId: number): void {
 
 // Auto-nick rules are shared across every network using the same nick.
 // A manual case-insensitive, no-mask rule whose pattern is exactly the nick
-// suppresses the auto rule, whatever its kind: a wildcard-free glob matches
-// like a literal.
+// suppresses the auto rule for any kind but regex: a wildcard-free glob
+// matches like a literal.
 const manualCoveringStmt = db.prepare(`
   SELECT id FROM highlight_rules
   WHERE user_id = ? AND pattern = ? AND mask IS NULL AND auto_managed = 0

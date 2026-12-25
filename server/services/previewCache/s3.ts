@@ -26,7 +26,8 @@ const OBJECT_CACHE_CONTROL = 'public, max-age=86400';
 /** No filename: it would come from a URL someone else controls. */
 const OBJECT_CONTENT_DISPOSITION = 'inline';
 
-/** Cancels rather than reads: `res.text()` would buffer an unbounded body, and
+/** Undici keeps the connection alive for an unread body, so it cannot be left.
+ *  Cancels rather than reads: `res.text()` would buffer an unbounded body, and
  *  blocks for the full timeout on a bucket that stalls after the headers. */
 async function discard(res: Response): Promise<void> {
   try {

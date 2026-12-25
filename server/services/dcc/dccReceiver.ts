@@ -61,7 +61,8 @@ export class DccReceiver {
     const onConnected = (): void => {
       // The file opens only once connected, so a failed connect leaves no empty
       // file. The socket stays paused until the open succeeds: data could
-      // otherwise reach the advertised size before a 'wx' failure surfaces.
+      // otherwise reach the advertised size before a 'wx' failure surfaces,
+      // completing a transfer that never wrote to disk.
       sock.pause();
       // A resume writes at an explicit position, not at EOF, so the write
       // offset cannot drift from the byte counter if the file's length changed

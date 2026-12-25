@@ -51,7 +51,8 @@ const nicksStmt = db.prepare(`
   SELECT nick FROM user_relay_bots WHERE user_id = ? AND network_id = ?
 `);
 
-// The spelling the mark is stored under: the exact row, else the one the network folds the nick onto.
+// The spelling the mark is stored under: the exact row, else the one the network folds the nick onto,
+// else the nick as given.
 function storedNick(userId: number, networkId: number, nick: string): string {
   const rows = nicksStmt.all(userId, networkId) as Array<{ nick: string }>;
   if (rows.some((r) => r.nick === nick)) return nick;
@@ -59,7 +60,10 @@ function storedNick(userId: number, networkId: number, nick: string): string {
   return rows.find((r) => foldTargetFor(networkId, r.nick) === folded)?.nick ?? nick;
 }
 
-/** An undefined `pattern` or `source` keeps the stored value; `''` resets the template or clears the source. */
+/**
+ * An undefined `pattern` or `source` keeps the stored value, so a client that predates `source` cannot
+ * wipe it; `''` resets the template or clears the source.
+ */
 export function setRelayBot({
   userId,
   networkId,

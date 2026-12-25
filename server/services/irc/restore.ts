@@ -13,7 +13,9 @@ export const RESTORE_QUIET_MS = 10_000;
 // Overridden by LURKER_RESTORE_STEP_DEADLINE_MS, read per step.
 export const RESTORE_STEP_DEADLINE_MS = 10_000;
 // How long a step may hold its process-wide restoreGate slot while its requests
-// are still queued (#1149). The slot is then released, but the walk still waits
+// are still queued (#1149). The step deadline counts from the last request
+// going, so behind a long paste it cannot free the slot in time. The slot is
+// then released, but the walk still waits
 // for the requests to go: they are unpaced (rawQuiet), and channels queued
 // behind one paste would burst past solanum's 20-line receive queue.
 export const RESTORE_STEP_SLOT_CAP_MS = 60_000;

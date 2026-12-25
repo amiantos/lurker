@@ -145,7 +145,7 @@ export const useIgnoresStore = defineStore('ignores', {
     masksFor: (state) => (networkId: number | string) =>
       state.byNetwork[networkId] || state.byNetwork[Number(networkId)] || EMPTY,
 
-    // networkId may arrive as a string: Vue templates stringify keys.
+    // networkId may arrive as a string: Vue templates often stringify keys.
     evaluate:
       (state) =>
       (networkId: number | string, ctx: IgnoreInput): IgnoreVerdict => {
@@ -283,7 +283,7 @@ export const useIgnoresStore = defineStore('ignores', {
       },
 
     // For callers with no message context (autocomplete, typing indicator): only
-    // an ALL-level rule with no pattern or channel scope counts.
+    // a non-except ALL-level rule with no pattern or channel scope counts.
     isIgnored:
       (state) =>
       (networkId: number | string, nick: string, userhost: string): boolean => {

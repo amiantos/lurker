@@ -20,7 +20,8 @@
     @focusout="onListFocusOut"
   >
     <!-- No "loading older…" notice: appearing above the view during a fetch
-         shifts scrollTop and breaks the prepend anchor. -->
+         shifts scrollTop and breaks the prepend anchor, or with browser scroll
+         anchoring leaves scrollTop near the top so maybeRequestHistory cascades. -->
     <!-- "no older", not "start of history": with retention the oldest stored
          line is usually not the first ever said. -->
     <div v-if="!buffer?.hasMoreOlder && messages.length" class="notice">— no older messages —</div>
@@ -1299,7 +1300,8 @@ function onListFocusOut(e: FocusEvent) {
 function onMessageRowClick(e: MouseEvent, m: ChatMessage | undefined | null): void {
   if (barsOn.value && lastPointerType !== 'touch') return;
   if (!eligibleForActions(m)) return;
-  // Nick clicks never reach here: NickRef stops propagation.
+  // A click on a link follows the link. Nick clicks never reach here: NickRef
+  // stops propagation.
   if ((e.target as Element | null)?.closest('a')) return;
   const sel = window.getSelection();
   if (sel && !sel.isCollapsed) return;
@@ -1319,6 +1321,7 @@ function onMessageRowClick(e: MouseEvent, m: ChatMessage | undefined | null): vo
 // right click selects the word under the pointer before `contextmenu`. Only a
 // selection under the pointer counts: the browser's menu over a link leaves the
 // link selected. Null when no press came first (the keyboard's menu key).
+// The browser keeps its own menu on touch, where a long press selects text.
 let selectedAtPress: boolean | null = null;
 // True while a right-click opens a nick's menu.
 let nickRightClick = false;
@@ -1558,7 +1561,8 @@ const awayState = computed((): AwayState | null => {
 // Away/back markers hide 30 min after backAt; the minute-ticking `now` drives
 // it without a new message.
 const now = ref(Date.now());
-// Today's date, for rows that print theirs when it differs.
+// Today's date, for rows that print theirs when it differs. Reactive: a row
+// draws again only when something it read changes.
 const today = computed(() => formatDate(new Date(now.value).toISOString()));
 let nowTimer: ReturnType<typeof setInterval> | null = null;
 // The day turns at midnight, not up to a minute late.
@@ -1697,8 +1701,8 @@ function prefixText(m: ChatMessage | undefined): string {
   }
 }
 
-// The ` (user@host)` suffix for a presence line (#322), or '' when either half
-// is missing: a half-mask reads worse than nothing. On a chghost line this is
+// The ` (user@host)` suffix for a presence line (#322), or '' when the setting
+// is off or either half is missing: a half-mask reads worse than nothing. On a chghost line this is
 // the old mask, as in weechat's "nick (old) has changed host to new".
 function eventHostSuffix(m: ChatMessage | undefined): string {
   if (!showEventHost.value) return '';
@@ -1902,7 +1906,8 @@ function requestMoreHistory() {
   if (!buf) return;
   if (!buf.hasMoreOlder || buf.loadingHistory) return;
   // A jump's slice is pending: an older page would be joined to rows it is not
-  // next to.
+  // next to. loadingHistory does not cover it: an older page already in flight
+  // clears that flag when it lands.
   if (buf.pendingHistoryToken != null) return;
   if (buf.target.startsWith(':server:')) return;
   const before = buf.oldestId ?? buf.messages[0]?.id;
@@ -3082,7 +3087,8 @@ watch(
   white-space: nowrap;
 }
 /* A bridge's source can be any length, so it shrinks before the nick does.
-   Its floor is set per label in the template (relaySourceFloor). */
+   Its floor is set per label in the template (relaySourceFloor): a fixed floor here would
+   pad a label shorter than it. */
 .message-list.compact .line > .head .relay-source {
   color: var(--fg-muted);
   flex-shrink: 2;
@@ -3102,7 +3108,9 @@ watch(
 }
 /* A body that is only attachments has no line box, so `baseline` aligns the nick to whatever
    baseline the attachment exposes. Other rows need `baseline` (spoiler box, emoji glyph).
-   `:has()` because the marker is set by MessageBody, inside `.body`, which cannot reach the row. */
+   `:has()` because the marker is set by MessageBody, inside `.body`, which cannot reach the row.
+   A position selector would not do: plain text renders as text nodes, so `.attachments` is
+   `:first-child` either way. */
 .line:has(> .body > .attachments.body-only) {
   align-items: start;
 }

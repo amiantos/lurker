@@ -6,6 +6,7 @@
 <!--
   Viewport and mobile shell geometry readout for soft-keyboard QA.
   Shown only when localStorage 'lurker.debug.viewport' is '1'.
+  Its top follows the visual viewport, so it stays on screen when the browser scrolls the page under it.
 -->
 <template>
   <div class="viewport-debug" aria-hidden="true" :style="{ top: `${snap.vvTop}px` }">

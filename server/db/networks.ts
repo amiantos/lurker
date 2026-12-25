@@ -43,9 +43,9 @@ export interface Network {
    *  re-checks the pair. */
   client_cert: string | null;
   client_key: string | null;
-  /** SOCKS5 / HTTP CONNECT proxy for the IRC socket (#303). Only
-   *  `proxy_enabled` decides whether to proxy: details with the flag off mean
-   *  direct. Read these six through `networkProxy()`. */
+  /** SOCKS5 / HTTP CONNECT proxy for the IRC socket (#303). Details with
+   *  `proxy_enabled` off mean direct, as does the flag on with no type and no
+   *  host. Read these six through `networkProxy()`. */
   proxy_enabled: number;
   proxy_type: string | null;
   proxy_host: string | null;

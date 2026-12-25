@@ -80,6 +80,7 @@ try {
 // p256dh/auth must be nullable: an APNs/FCM device token has no Web Push ECDH
 // keys (#490). Shape-gated rebuild. `endpoint` stays globally UNIQUE: a device
 // token and a push-service URL cannot collide.
+// Must run after 01-columns.ts adds `transport` and `fail_count`: the rebuild copies them.
 {
   const p256Col = (
     db.prepare(`PRAGMA table_info(push_subscriptions)`).all() as TableInfoRow[]

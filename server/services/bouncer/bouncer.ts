@@ -9,6 +9,7 @@
 // network, which is attached (ZNC parity).
 // Upstream lines are relayed raw and trimmed to each client's caps
 // (bouncerClientFilter.ts), so Lurker ignore rules do not apply to live relay.
+// A FiSH line is not raw: it is relayed as what it says (fishManager.relayLine).
 
 import net from 'net';
 import tls from 'tls';
@@ -265,7 +266,8 @@ class BouncerSession implements MonitorHolder, ReplyClient {
   // (presence.ts).
   private notPresent = false;
   // The last 305 (false) or 306 (true) sent. A control connection is away when
-  // every network is (allNetworksAway), so it is reconciled against this.
+  // every network is (allNetworksAway), which a network added or deleted can
+  // change as well as an away, so it is reconciled against this.
   private reportedAway = false;
   // Pre-registration `BOUNCER BIND <id>`. Takes precedence over a network name
   // in the username.
@@ -655,7 +657,8 @@ class BouncerSession implements MonitorHolder, ReplyClient {
     this.closeWithError(text);
   }
 
-  // Runs at CAP END; without SASL, falls back to ZNC-style PASS.
+  // Runs at CAP END or registration completion; without SASL, falls back to
+  // ZNC-style PASS.
   private authenticate(): void {
     if (this.saslAuthenticated) {
       // The network selector rides the SASL authcid, falling back to the USER
@@ -718,7 +721,8 @@ class BouncerSession implements MonitorHolder, ReplyClient {
       );
       return;
     }
-    // Bound and control connections both count toward the per-account cap.
+    // A valid login could otherwise open unbounded connections. Bound and control
+    // connections both count toward the per-account cap.
     if (attachedSessionCount(user.id) >= maxSessionsPerUser()) {
       this.failRegistration(
         `Too many bouncer connections for this account (max ${maxSessionsPerUser()})`,
@@ -728,7 +732,8 @@ class BouncerSession implements MonitorHolder, ReplyClient {
 
     // Control (unbound) mode. soju parity: a client that named no network still
     // registers (Goguma's first run negotiates only sasl and names none). Exception:
-    // the ZNC floor (one network, no bouncer-networks cap) auto-binds it.
+    // the ZNC floor (one network, no bouncer-networks cap) auto-binds it, since
+    // control mode carries no channel traffic and is no use to such a client.
     const hasSelector = this.boundNetId !== null || !!networkSel;
     const networks = listNetworksForUser(user.id);
     if (!hasSelector && (this.caps.has(CAP_BOUNCER_NETWORKS) || networks.length !== 1)) {
@@ -945,7 +950,7 @@ class BouncerSession implements MonitorHolder, ReplyClient {
         : null;
       // A replayed line is relayed only if it's news: a JOIN for a channel not yet
       // sent (irssi rebuilds a channel on a second self-JOIN), a self-NICK off the
-      // nick the client was told, or anything when it hasn't had a welcome.
+      // nick the client was told, or anything else when it hasn't had a welcome.
       if (replaying) {
         const news = joined
           ? !this.joinsSent.has(foldTargetFor(this.networkId, joined))
@@ -1164,7 +1169,7 @@ class BouncerSession implements MonitorHolder, ReplyClient {
       case 'ADDNETWORK':
       case 'CHANGENETWORK':
       case 'DELNETWORK':
-        // UNKNOWN_COMMAND is what soju's error vocabulary has for this.
+        // Managed in the web UI; the code stays within soju's error vocabulary.
         this.write(
           `:${SERVER_NAME} FAIL BOUNCER UNKNOWN_COMMAND ${sub} :Manage networks in the ${APP_NAME} web UI`,
         );
@@ -1380,7 +1385,8 @@ class BouncerSession implements MonitorHolder, ReplyClient {
 
   // soju has no downstream METADATA; this follows the MONITOR shape. SUB, UNSUB
   // and SUBS answer from this client's list, and the network's one subscription
-  // is the union of every client's keys and Lurker's. The rest relays.
+  // is the union of every client's keys and Lurker's. SYNC is answered from
+  // the connection's state; the rest relays.
   private handleMetadata(conn: IrcConnection, msg: ParsedClientLine): void {
     const nick = this.currentNick() || this.clientNick || '*';
     if (!this.caps.has(METADATA_CAP) || !conn.metadataLimits()) {
@@ -1464,8 +1470,8 @@ class BouncerSession implements MonitorHolder, ReplyClient {
 
   // An unasked metadata line is wanted for a subscribed key on a channel (every
   // client is in all of the connection's channels), on self, or on a nick it
-  // shares a channel with or monitors. Replies to Lurker's own SUB/UNSUB
-  // (770–774) are never relayed. Any other line: true.
+  // shares a channel with or monitors. The 770, 771, 772 and 774 replies
+  // answer Lurker's own commands and are never wanted. Any other line: true.
   private wantsMetadataLine(line: string): boolean {
     // Hot path: test before parsing.
     if (!METADATA_LINE_RE.test(line)) return true;
@@ -1987,8 +1993,9 @@ class BouncerSession implements MonitorHolder, ReplyClient {
   }
 
   // `REDACT <target> <msgid> [:reason]` (#1013), sent through ircManager.redact
-  // so the web app's rules apply. The network's REDACT or FAIL comes back through
-  // the relay to every client: a REDACT isn't a query the reply router owns.
+  // so the web app's rules apply. The network's REDACT comes back through the
+  // relay to every client with the cap, its FAIL to every client: a REDACT isn't
+  // a query the reply router owns.
   private handleClientRedact(conn: IrcConnection, msg: ParsedClientLine): void {
     const target = msg.params[0] || '';
     const msgid = msg.params[1] || '';
@@ -2083,7 +2090,8 @@ class BouncerSession implements MonitorHolder, ReplyClient {
       }
       const kind = isAction ? 'action' : msg.command === 'PRIVMSG' ? 'message' : 'notice';
       // Echo keys match the self events ircManager will publish: one per wire
-      // chunk, or with draft/multiline one per batch (the reassembled text);
+      // chunk, or for a line too long for the wire on a network with
+      // draft/multiline, one per batch (the reassembled text);
       // ircManager.send takes the same conn.outboundBatches gate. With a FiSH
       // key (#1607) it is neither: the text cut to fit its ciphertext, a `+p `
       // taken off, or the client's own `+OK` line read.
@@ -2142,7 +2150,8 @@ class BouncerSession implements MonitorHolder, ReplyClient {
   }
 
   // The stored line a client's reply names, in the buffer the message goes to.
-  // A line not held, from someone ignored, or from another buffer sends a plain line.
+  // A line not held, from someone ignored, or from another buffer sends a plain
+  // line: #b must not be told about a line only #a saw.
   private clientReplyTo(msgid: string, target: string): number | undefined {
     const bufferId = resolveBufferIdByNetwork(this.networkId, target);
     if (bufferId === undefined) return undefined;
@@ -2150,7 +2159,7 @@ class BouncerSession implements MonitorHolder, ReplyClient {
   }
 
   // `at` is 0 until the line is on the wire (stampEcho); the 30 s window counts
-  // from then. A line never sent or dropped is pruned on `since`.
+  // from then. A line neither sent nor dropped is pruned on `since`.
   private registerEcho(type: string, target: string, text: string): string {
     this.prunePendingEcho();
     const key = echoKey(type, target, text);
@@ -2406,7 +2415,8 @@ function allNetworksAway(userId: number): boolean {
   return networks.length > 0 && networks.every((n) => away.has(n.id));
 }
 
-// Attached clients hear a 305 or 306, so irssi and halloy stay in step. The
+// Clients attached to a changed network hear a 305 or 306, so irssi and halloy
+// stay in step; a control connection is reconciled with allNetworksAway. The
 // client whose AWAY made the change sends its own reply.
 function dispatchAway(change: AwayChange): void {
   const networks = new Set(change.networkIds);

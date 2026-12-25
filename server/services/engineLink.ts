@@ -123,7 +123,8 @@ export class EngineLink extends EventEmitter {
   private readonly heldSet = new Set<string>();
   // Closes requested while the link was down, sent on reconnect before 'ready'.
   private readonly pendingCloses = new Set<string>();
-  // Ids this link sent a `close` for; a later `held` offer for one is stale.
+  // Ids this link sent a `close` for; a later `held` offer for one is stale:
+  // the close is ahead of it on the link, which the engine reads in order.
   // Cleared by a `connect` for the id and at the next hello.
   private readonly closedHere = new Set<string>();
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -201,7 +202,8 @@ export class EngineLink extends EventEmitter {
     return this.engineMinor !== null && this.engineMinor >= PROXY_MINOR;
   }
 
-  // null when the engine predates the report or the link is not up (#1139).
+  // null when the engine predates the report or the link is not up (#1139):
+  // a status from before a drop does not describe the engine that answers next.
   identStatus(): IdentStatus | null {
     return this.state === 'ready' ? this.engineIdent : null;
   }

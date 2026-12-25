@@ -360,7 +360,7 @@ function buildRule(): IgnoreRule | null {
   const pattern = form.pattern.trim() || null;
   const patternKind = form.patternKind;
   // Mirrors the server's cap: an add rejected after an edit's remove would lose
-  // the original rule.
+  // the original rule. submit() runs buildRule before that remove.
   if (pattern && pattern.length > MAX_PATTERN_LENGTH) {
     formError.value = `message text is too long (max ${MAX_PATTERN_LENGTH} characters).`;
     return null;

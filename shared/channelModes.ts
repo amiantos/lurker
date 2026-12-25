@@ -10,7 +10,7 @@
 //   - MODES caps the param-taking changes per MODE line. A bare `MODES` token
 //     means no limit; absent means 3.
 //   - `q` is a quiet list mode on solanum and an owner prefix on InspIRCd and
-//     Unreal, so no letter's meaning is hardcoded.
+//     Unreal, so its meaning is not hardcoded.
 
 export interface PrefixMode {
   mode: string;
