@@ -11,7 +11,7 @@
 
 import yauzl from 'yauzl';
 import type { ZipFile, Entry } from 'yauzl';
-import readline from 'node:readline';
+import { StringDecoder } from 'node:string_decoder';
 import { Transform } from 'node:stream';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -197,7 +197,7 @@ async function readEntryBounded(
   return buf;
 }
 
-// readline buffers a line until its newline arrives, so one newline-less line
+// ndjsonLines buffers a line until its newline arrives, so one newline-less line
 // would be the whole entry in memory. Ends the stream once a line passes `max`;
 // the caller checks `overflowed()` after the last line.
 function boundLineLength(
@@ -211,7 +211,7 @@ function boundLineLength(
       let pos = 0;
       let over = false;
       while (pos < chunk.length) {
-        // readline ends a line at \n, \r or \r\n, so a bare \r counts too.
+        // ndjsonLines ends a line at \n or \r, so a bare \r counts too.
         const lf = chunk.indexOf(10, pos);
         const cr = chunk.indexOf(13, pos);
         const term = lf === -1 ? cr : cr === -1 ? lf : Math.min(lf, cr);
@@ -238,10 +238,26 @@ function boundLineLength(
   });
   // pipe() installs no error handler on its source, and yauzl reports a corrupt
   // entry as an 'error' on the entry stream: unhandled, an uncaughtException.
-  // Forwarded so readline sees it.
+  // Forwarded so the line reader sees it.
   input.on('error', (err) => stream.destroy(err as Error));
   input.pipe(stream);
   return { stream, overflowed: () => overflowed };
+}
+
+// Not readline: it also ends a line at U+2028 and U+2029, which JSON allows
+// raw inside a string, so one message holding either arrived in pieces. A raw
+// \r or \n cannot be inside a JSON string. A \r\n pair yields an empty line,
+// which the caller skips.
+async function* ndjsonLines(input: AsyncIterable<Buffer>): AsyncGenerator<string> {
+  const decoder = new StringDecoder('utf8');
+  let rest = '';
+  for await (const chunk of input) {
+    const parts = (rest + decoder.write(chunk)).split(/[\r\n]/);
+    rest = parts.pop() ?? '';
+    yield* parts;
+  }
+  rest += decoder.end();
+  if (rest) yield rest;
 }
 
 function parseJson<T>(buf: Buffer, code: string, label: string): T {
@@ -706,9 +722,8 @@ async function streamMessagesInBatches(
   });
 
   const bounded = boundLineLength(await openEntryStream(zip, entry), maxLineBytes);
-  const rl = readline.createInterface({ input: bounded.stream, crlfDelay: Infinity });
   let batch: string[] = [];
-  for await (const line of rl) {
+  for await (const line of ndjsonLines(bounded.stream)) {
     batch.push(line);
     if (batch.length >= MESSAGE_BATCH) {
       flush(batch);
