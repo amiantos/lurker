@@ -707,6 +707,32 @@ describe('importFromZipBuffer — roundtrip', () => {
     ]);
   });
 
+  it('keeps a line with U+2028 or U+2029 in it whole', async () => {
+    const { alice, net } = seedAlice();
+    const text = 'one\u2028two\u2029three';
+    insertMessage({
+      networkId: net.id,
+      target: '#general',
+      time: '2026-05-17T10:02:00Z',
+      type: 'message',
+      nick: 'bob',
+      text,
+      self: false,
+    });
+    const buf = await exportToBuffer(alice.id, { includeMessages: true });
+
+    const dave = createUser(uniqueUsername('dave'));
+    const result = await importFromZipBuffer(dave.id, buf);
+    expect(result.counts.messages).toBe(3);
+    const landed = db
+      .prepare(
+        `SELECT m.text FROM messages m JOIN networks n ON n.id = m.network_id
+          WHERE n.user_id = ? AND m.nick = 'bob' ORDER BY m.id`,
+      )
+      .all(dave.id);
+    expect(landed).toEqual([{ text: 'hi alice' }, { text }]);
+  });
+
   it('drops a reaction whose line didn’t make the trip', async () => {
     const { alice, net } = seedAlice();
     const [hello] = db
@@ -1943,10 +1969,10 @@ describe('import archive bounds', () => {
     expect((await rejection(user, await archive(extra))).code).toBe('too_many_entries');
   });
 
-  it('accepts CR-separated messages.ndjson rows like readline does', async () => {
+  it('accepts CR-separated messages.ndjson rows', async () => {
     const user = createUser(`bounds_cr_${Date.now()}`);
     // Five short rows: as one LF-less run they would be 45 bytes against a
-    // 12-byte line bound; as the five lines readline sees, each is 8.
+    // 12-byte line bound; as five lines, each is 8.
     const buf = await archive({ 'messages.ndjson': Buffer.from('{"id":1}\r'.repeat(5)) });
     const result = await importFromZipBuffer(user.id, buf, { ...limits, ndjsonLineBytes: 12 });
     // Rows with no network to map to are dropped; the point is no throw.
