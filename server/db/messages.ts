@@ -987,9 +987,10 @@ db.function(SERVICES_NICK_FN, { deterministic: true }, (nick: unknown) =>
 // playback: a batch shorter than its limit reads as the start of history to
 // halloy and gamja.
 //
-// Events naming the current nick (under the network's CASEMAPPING) stay out:
-// goguma applies replayed lines to its live state, so an old PART marks the
-// channel as left and an old NICK renames the user; HexDroid rejoins on an old JOIN.
+// A JOIN, PART, QUIT or NICK from the current nick, or a KICK of it (compared
+// under the network's CASEMAPPING), stays out: goguma applies replayed lines to
+// its live state, so an old PART marks the channel as left and an old NICK
+// renames the user; HexDroid rejoins on an old JOIN. MODE and TOPIC still replay.
 function historyFilter(
   alias: string,
   events: HistoryEvents | null | undefined,

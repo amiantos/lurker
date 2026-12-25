@@ -34,6 +34,7 @@ try {
 // buffer_reads.network_id must be nullable for the app-scoped system buffer (#355).
 // A PK treats NULL network_id as distinct, so uniqueness is idx_buffer_reads_key.
 // Gated on the column shape, not schema_version, so a half-migrated DB heals.
+// Must run after 01-columns.ts adds the cleared_* columns: the rebuild copies them.
 {
   const nrCol = (db.prepare(`PRAGMA table_info(buffer_reads)`).all() as TableInfoRow[]).find(
     (c) => c.name === 'network_id',
