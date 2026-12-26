@@ -265,6 +265,25 @@ describe('per-buffer state follows the buffer id, not the name', () => {
       expect(useNetworksStore().activeKey).toBe('7');
     });
 
+    // The ack for a channel still being joined has no id: its row is written
+    // by the join echo.
+    it('a channel opened by name is focused when the join makes its buffer', async () => {
+      const ws = await openSocket();
+      ws.deliver(snapshot);
+      ws.readyState = FakeWebSocket.OPEN;
+      expect(useBuffersStore().openBuffer(1, '#new')).toBe(true);
+      ws.deliver({ kind: 'buffer-opened', networkId: 1, target: '#new' });
+      expect(useNetworksStore().activeKey).toBeNull();
+      ws.deliver({
+        kind: 'irc',
+        type: 'channel-joined',
+        networkId: 1,
+        target: '#new',
+        bufferId: 9,
+      });
+      expect(useNetworksStore().activeKey).toBe('9');
+    });
+
     it('a name the server has given to another row replaces the one held', async () => {
       const ws = await openSocket();
       ws.deliver(snapshot);

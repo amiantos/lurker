@@ -429,4 +429,30 @@ describe('every frame that names a buffer carries its id', () => {
       client.close();
     }
   });
+
+  // A line the client draws needs a buffer to be drawn in, and a client holds
+  // one only by id: a key exchange with someone there is no DM with.
+  it('a status line for a target with no buffer goes to the network’s console', async () => {
+    const { resolveBuffer } = await import('../../db/bufferResolve.js');
+    const client = await connect();
+    try {
+      const conn = ircManager.getConnection(userId, networkId)!;
+      conn.publishEphemeral({ type: 'e2e', level: 'info', target: 'nobody', text: 'keyed' });
+      const line = await client.waitFor((f) => f.kind === 'irc' && f.type === 'e2e', 'e2e');
+      expect(line.target).toBe(`:server:${networkId}`);
+      expect(line.bufferId).toBe(resolveBuffer(userId, networkId, `:server:${networkId}`)!.id);
+      expect(resolveBuffer(userId, networkId, 'nobody')).toBeUndefined();
+
+      // With a buffer to name, it stays there.
+      const before = client.frames.length;
+      conn.publishEphemeral({ type: 'e2e', level: 'info', target: '#big', text: 'here' });
+      const held = await client.waitFor(
+        (f) => client.frames.indexOf(f) >= before && f.kind === 'irc' && f.type === 'e2e',
+        'e2e in #big',
+      );
+      expect(held.bufferId).toBe(resolveBuffer(userId, networkId, '#big')!.id);
+    } finally {
+      client.close();
+    }
+  });
 });

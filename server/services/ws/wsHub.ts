@@ -547,6 +547,9 @@ export const SYSTEM_TARGET = ':system:';
  *  has it from its insert; this is for an event that is not stored (`names`,
  *  `typing`, a status line). Absent where no row exists: such an event is about
  *  no buffer a client holds. */
+// Unstored events a client draws as a line in the buffer they name.
+const UNSTORED_LINES = new Set(['e2e', 'ctcp']);
+
 export function withBufferId<
   T extends { networkId?: number | null; target?: string | null; bufferId?: number | null },
 >(userId: number, event: T): T {
@@ -2226,6 +2229,7 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
     }
     const decorated = decorateMessage(eventUserId, event);
     const target = decorated.target;
+    let outgoing = decorated;
     if (target && decorated.networkId != null && !target.startsWith(':server:')) {
       const state = getBufferState(eventUserId, decorated.networkId, target);
       if (state === 'closed') {
@@ -2254,10 +2258,15 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
         // A persisted event for a target with no registry row mints one: first-contact
         // DMs (a NOTICE may create a buffer, #439) and stray channel traffic.
         ensureBufferExists(eventUserId, decorated.networkId, target);
+      } else if (state === undefined && UNSTORED_LINES.has(decorated.type)) {
+        // A client holds a buffer only by its id (§5.2), and this target has no row to
+        // give one. The network's console stands in, as it does for a closed buffer
+        // (ctcpIssuingBuffer).
+        outgoing = { ...decorated, target: `:server:${decorated.networkId}` };
       }
     }
     // After the mint above, so a first-contact line's row is there to find.
-    fanOut(eventUserId, { ...withBufferId(eventUserId, decorated), kind: 'irc' });
+    fanOut(eventUserId, { ...withBufferId(eventUserId, outgoing), kind: 'irc' });
     maybePush(eventUserId, decorated);
     // peer-presence carries no `notify`, so maybePush skips it.
     if (event.type === 'peer-presence' && (event as { cameOnline?: boolean }).cameOnline) {

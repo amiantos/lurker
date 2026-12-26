@@ -1269,7 +1269,12 @@ function dispatchFrame(payload: any): void {
     const buffers = useBuffersStore();
     // Only the device that asked activates. A fan-out from another device has already
     // added the sidebar row; activating would drag this tab to that buffer.
-    if (buffers.claimPendingOpen(payload.networkId, payload.target)) {
+    // The ack for a channel still being joined names no buffer yet: the ask stays
+    // pending for the frame that makes it (handleMessage).
+    if (
+      buffers.findByTarget(payload.networkId, payload.target) &&
+      buffers.claimPendingOpen(payload.networkId, payload.target)
+    ) {
       buffers.activate(payload.networkId, payload.target);
     }
     return;
