@@ -80,9 +80,12 @@ export const useChannelNotifyStore = defineStore('channelNotify', {
       const toKey = findNameKey(networkId, map, to);
       const flags = map[fromKey];
       delete map[fromKey];
-      // Destination wins on a merge collision. A rename that folds to the same
-      // name finds its own entry at `to`.
-      if (toKey === undefined || toKey === fromKey) map[to] = flags;
+      // Destination wins on a merge collision.
+      if (toKey === to && toKey !== fromKey) return;
+      // An entry at another casing of `to` is the absorbed buffer's, which the
+      // exact drop missed.
+      if (toKey !== undefined && toKey !== fromKey) delete map[toKey];
+      map[to] = flags;
     },
   },
 });

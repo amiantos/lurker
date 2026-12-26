@@ -28,16 +28,31 @@ describe('nicklistCollapse store across casings', () => {
     expect(store.byNetwork[1]).toEqual({ '#Chan': false });
   });
 
-  it('drops and rekeys by the folded name', () => {
+  it('rekeys by the folded name', () => {
     const store = useNicklistCollapseStore();
     store.applyChange(1, '#Chan', true);
+    // A rename that changes only the casing keeps the entry.
     store.rekeyBuffer(1, '#chan', '#CHAN');
     expect(store.byNetwork[1]).toEqual({ '#CHAN': true });
     store.applyChange(1, '#taken', false);
     // Destination wins on a merge collision.
-    store.rekeyBuffer(1, '#chan', '#Taken');
+    store.rekeyBuffer(1, '#chan', '#taken');
     expect(store.byNetwork[1]).toEqual({ '#taken': false });
-    // A drop is exact: a refold merge drops a twin that folds onto the survivor.
+  });
+
+  // The exact drop misses an absorbed buffer's entry the server cased
+  // differently; it must not beat the survivor's.
+  it('a rename replaces an entry held under another casing of the new name', () => {
+    const store = useNicklistCollapseStore();
+    store.applySnapshot([{ networkId: 1, collapsedNicklists: { '#old': false, '#New': true } }]);
+    store.dropBuffer(1, '#new');
+    store.rekeyBuffer(1, '#old', '#new');
+    expect(store.byNetwork[1]).toEqual({ '#new': false });
+  });
+
+  it('drops by the exact name: a refold merge drops a twin that folds onto the survivor', () => {
+    const store = useNicklistCollapseStore();
+    store.applyChange(1, '#taken', false);
     store.dropBuffer(1, '#TAKEN');
     expect(store.byNetwork[1]).toEqual({ '#taken': false });
     store.dropBuffer(1, '#taken');
