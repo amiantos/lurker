@@ -69,6 +69,20 @@ export function findNameKey(
 }
 
 /**
+ * Every key of `map` that names `name`. More than one after a merge whose
+ * absorbed entry the server cased differently from the open buffer.
+ */
+export function findNameKeys(
+  networkId: number | string | null | undefined,
+  map: Record<string, unknown>,
+  name: string,
+): string[] {
+  const fold = folderFor(networkId);
+  const folded = fold(name);
+  return Object.keys(map).filter((k) => k === name || fold(k) === folded);
+}
+
+/**
  * sameName, or equal ignoring letter case. For "is this me" and "is this the
  * open channel" checks, where a miss costs more than a false match: ergo
  * declares `CASEMAPPING=ascii` and still folds `Élan` to `élan`. Not for keying.

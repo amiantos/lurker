@@ -4,7 +4,7 @@
 import { defineStore } from 'pinia';
 import { socketSend } from '../composables/useSocket.js';
 import { idFor } from './buffers.js';
-import { findNameKey } from '../utils/foldName.js';
+import { findNameKey, findNameKeys } from '../utils/foldName.js';
 
 // Per-channel override of the desktop nicklist's collapsed state.
 // Server-authoritative: a toggle changes state only on the
@@ -36,7 +36,8 @@ export const useNicklistCollapseStore = defineStore('nicklistCollapse', {
     applyChange(networkId: number | string, target: string, collapsed: boolean) {
       if (!this.byNetwork[networkId]) this.byNetwork[networkId] = {};
       const map = this.byNetwork[networkId];
-      map[findNameKey(networkId, map, target) ?? target] = collapsed;
+      for (const key of findNameKeys(networkId, map, target)) delete map[key];
+      map[target] = collapsed;
     },
     setCollapsed(networkId: number | string, target: string, collapsed: boolean) {
       socketSend({

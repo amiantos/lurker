@@ -43,6 +43,20 @@ describe('channelNotify store across casings', () => {
     expect(notify.alwaysNotifyChannels).toEqual([]);
   });
 
+  // Twins from before a refold merge can each leave an entry.
+  it('turns off every entry that folds to the name', () => {
+    const notify = useChannelNotifyStore();
+    notify.applySnapshot([
+      {
+        networkId: 1,
+        channelNotify: { '#a[b]': { notifyAlways: true }, '#A{B}': { notifyAlways: true } },
+      },
+    ]);
+    useNetworksStore().applyCasemapping({ networkId: 1, casemapping: 'rfc1459' });
+    notify.applyChange(1, '#a{b}', { notifyAlways: false });
+    expect(notify.notifyAlways(1, '#a{b}')).toBe(false);
+  });
+
   it('drops and rekeys by the folded name', () => {
     const notify = useChannelNotifyStore();
     notify.applyChange(1, '#Chan', { notifyAlways: true });

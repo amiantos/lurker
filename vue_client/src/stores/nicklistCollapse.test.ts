@@ -25,7 +25,7 @@ describe('nicklistCollapse store across casings', () => {
     const store = useNicklistCollapseStore();
     store.applyChange(1, '#Chan', true);
     store.applyChange(1, '#chan', false);
-    expect(store.byNetwork[1]).toEqual({ '#Chan': false });
+    expect(store.byNetwork[1]).toEqual({ '#chan': false });
   });
 
   it('rekeys by the folded name', () => {

@@ -4,7 +4,7 @@
 import { defineStore } from 'pinia';
 import { socketSend } from '../composables/useSocket.js';
 import { idFor } from './buffers.js';
-import { findNameKey } from '../utils/foldName.js';
+import { findNameKey, findNameKeys } from '../utils/foldName.js';
 
 // notifyAlways: every message in the channel triggers push/toast without marking it a highlight.
 // The server is the source of truth: a toggle changes state only on its `channel-notify-changed` echo.
@@ -50,8 +50,7 @@ export const useChannelNotifyStore = defineStore('channelNotify', {
     applyChange(networkId: number | string, target: string, flags: ChannelNotifyFlags) {
       if (!this.byNetwork[networkId]) this.byNetwork[networkId] = {};
       const map = this.byNetwork[networkId];
-      const key = findNameKey(networkId, map, target);
-      if (key !== undefined) delete map[key];
+      for (const key of findNameKeys(networkId, map, target)) delete map[key];
       if (flags.notifyAlways) map[target] = { notifyAlways: true };
     },
     setNotifyAlways(networkId: number | string, target: string, notifyAlways: boolean) {
