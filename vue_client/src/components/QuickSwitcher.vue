@@ -33,7 +33,13 @@
           <span class="net">{{ row.networkName }}</span>
           <span class="sep">/</span>
           <span class="target" :style="row.style">{{ row.label }}</span>
-          <span v-if="row.unread > 0" class="badge">{{ unreadLabel(row.unread) }}</span>
+          <span
+            v-if="row.highlighted > 0"
+            class="badge highlight"
+            :title="`${row.highlighted} highlight${row.highlighted === 1 ? '' : 's'}`"
+            >{{ unreadLabel(row.highlighted) }}</span
+          >
+          <span v-else-if="row.unread > 0" class="badge">{{ unreadLabel(row.unread) }}</span>
         </li>
       </ul>
       <p v-else class="empty">No matches.</p>
@@ -66,6 +72,7 @@ interface Row {
   networkName: string;
   label: string;
   unread: number;
+  highlighted: number;
   style: { color: string } | null;
   key: string;
   pinned: boolean;
@@ -123,6 +130,7 @@ const allRows = computed<Row[]>(() => {
     networkName: v.label,
     label: v.switcherLabel,
     unread: buffers.byKey(v.key)?.unread || 0,
+    highlighted: buffers.byKey(v.key)?.highlighted || 0,
     style: null,
     key: v.key,
     pinned: false,
@@ -138,6 +146,7 @@ const allRows = computed<Row[]>(() => {
       networkName: net?.name || `net:${entry.networkId}`,
       label: isServer ? '[server]' : entry.target,
       unread: buf?.unread || 0,
+      highlighted: buf?.highlighted || 0,
       style: dmStyle(entry.networkId, entry.target),
       key: entry.key,
       pinned: pins.isPinned(buf?.id),
@@ -150,7 +159,9 @@ const allRows = computed<Row[]>(() => {
 const rows = computed<Row[]>(() => {
   const q = normalizedQuery.value;
   // With no query the active buffer is dropped, so the previous buffer is row 0
-  // and Cmd+K then Enter toggles back. A query keeps it matchable by name.
+  // and Cmd+K then Enter toggles back. Highlighted buffers go above it (#1734):
+  // Cmd+K then Enter walks them first. A query keeps the active buffer
+  // matchable by name.
   // Each match group is sorted on its own, after filtering (#393, #1465).
   const ranks = recent.keys;
   const sort = (list: Row[]) =>
@@ -338,6 +349,9 @@ onMounted(() => {
 }
 .row .badge {
   color: var(--accent);
+}
+.row .badge.highlight {
+  color: var(--buffer-highlight);
 }
 
 .empty {

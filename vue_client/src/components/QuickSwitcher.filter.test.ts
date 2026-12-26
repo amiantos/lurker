@@ -91,6 +91,24 @@ describe('QuickSwitcher query matches network names', () => {
     expect(await type('libera')).toEqual(['libera/#soju', 'libera/[server]']);
   });
 
+  // #1734: Cmd+K then Enter goes to a waiting highlight before the previous buffer.
+  it('lists a highlighted buffer first, above the buffer you came from', async () => {
+    const buffers = useBuffersStore();
+    const recent = useRecentBuffersStore();
+    recent.record(buffers.findByTarget(1, '#soju')!.key);
+    recent.record(buffers.findByTarget(2, '#debian')!.key);
+    const hl = buffers.findByTarget(1, '#senpai')!;
+    hl.unread = 12;
+    hl.highlighted = 2;
+
+    const wrapper = mount(QuickSwitcher, { attachTo: document.body });
+    mounted.push(wrapper);
+    const rows = wrapper.findAll('li.row');
+    expect(rows.slice(0, 2).map((n) => n.find('.target').text())).toEqual(['#senpai', '#soju']);
+    // The badge counts the highlights, not every unread line.
+    expect(rows[0]!.find('.badge.highlight').text()).toBe('2');
+  });
+
   it('still finds the buffer you are in by its own name', async () => {
     useNetworksStore().activeKey = announced(1, '#senpai').key;
     expect(await type('sen')).toEqual(['libera/#senpai']);

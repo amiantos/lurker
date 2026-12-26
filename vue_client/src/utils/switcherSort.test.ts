@@ -11,6 +11,7 @@ function item(key: string, opts: Partial<SwitcherItem> = {}): SwitcherItem {
     key,
     pinned: false,
     unread: 0,
+    highlighted: 0,
     sortKey: target.replace(/^#+/, '').toLowerCase(),
     ...opts,
   };
@@ -47,6 +48,25 @@ describe('smartSortRows tier precedence', () => {
     const rows = [item('1::#unr', { unread: 9 }), item('1::#rec')];
     const out = smartSortRows(rows, { recencyRank: ranker('1::#rec') });
     expect(keys(out)).toEqual(['1::#rec', '1::#unr']);
+  });
+});
+
+describe('smartSortRows highlight tier (#1734)', () => {
+  it('puts a highlighted buffer above a recently-visited one', () => {
+    const rows = [item('1::#rec'), item('1::#hl', { unread: 4, highlighted: 1 })];
+    const out = smartSortRows(rows, { recencyRank: ranker('1::#rec') });
+    expect(keys(out)).toEqual(['1::#hl', '1::#rec']);
+  });
+
+  it('sorts by highlight count descending, then alphabetically, whatever the recency', () => {
+    const rows = [
+      item('1::#m', { highlighted: 2 }),
+      item('1::#k', { highlighted: 2 }),
+      item('1::#z', { highlighted: 5 }),
+      item('1::#c', { highlighted: 1, unread: 90 }),
+    ];
+    const out = smartSortRows(rows, { recencyRank: ranker('1::#c', '1::#m') });
+    expect(keys(out)).toEqual(['1::#z', '1::#k', '1::#m', '1::#c']);
   });
 });
 

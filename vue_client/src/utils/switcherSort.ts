@@ -1,14 +1,16 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Tiered sort for the quick switcher (#393): recent, pinned, unread, then
-// alphabetical. Each buffer lands in the highest tier it qualifies for.
+// Tiered sort for the quick switcher (#393): highlighted (#1734), recent,
+// pinned, unread, then alphabetical. Each buffer lands in the highest tier it
+// qualifies for.
 
 export interface SwitcherItem {
   // The buffer's handle, or a bare sentinel (`:system:`) for a virtual buffer.
   key: string;
   pinned: boolean;
   unread: number;
+  highlighted: number;
   // Lowercased, leading '#' stripped (bufferSortKey).
   sortKey: string;
 }
@@ -18,15 +20,17 @@ export interface SmartSortOptions {
   recencyRank: (key: string) => number;
 }
 
-const TIER_RECENT = 0;
-const TIER_PINNED = 1;
-const TIER_UNREAD = 2;
-const TIER_ALPHA = 3;
+const TIER_HIGHLIGHT = 0;
+const TIER_RECENT = 1;
+const TIER_PINNED = 2;
+const TIER_UNREAD = 3;
+const TIER_ALPHA = 4;
 
 export function smartSortRows<T extends SwitcherItem>(rows: T[], opts: SmartSortOptions): T[] {
   const { recencyRank } = opts;
 
   const tierOf = (r: T): number => {
+    if (r.highlighted > 0) return TIER_HIGHLIGHT;
     if (recencyRank(r.key) !== Infinity) return TIER_RECENT;
     if (r.pinned) return TIER_PINNED;
     if (r.unread > 0) return TIER_UNREAD;
@@ -38,6 +42,9 @@ export function smartSortRows<T extends SwitcherItem>(rows: T[], opts: SmartSort
     const tb = tierOf(b);
     if (ta !== tb) return ta - tb;
     if (ta === TIER_RECENT) return recencyRank(a.key) - recencyRank(b.key);
+    if (ta === TIER_HIGHLIGHT && a.highlighted !== b.highlighted) {
+      return b.highlighted - a.highlighted;
+    }
     if (ta === TIER_UNREAD && a.unread !== b.unread) return b.unread - a.unread;
     return a.sortKey.localeCompare(b.sortKey);
   });
