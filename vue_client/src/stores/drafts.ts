@@ -7,11 +7,25 @@ import { socketSendWithAck } from '../composables/useSocket.js';
 import type { PendingReply } from './replies.js';
 import type { DraftReply } from '../../../shared/replies.js';
 import { useReplyQuote } from '../composables/useReplyQuote.js';
+import { bufferKeyForId, idFor, useBuffersStore } from './buffers.js';
 
 const FLUSH_DEBOUNCE_MS = 500;
 
-function key(networkId: number | string, target: string) {
+function rawKey(networkId: number | string, target: string) {
   return `${networkId}::${target}`;
+}
+
+// The open buffer's key. A draft is typed into an open buffer and held under
+// its name, but the server names a buffer as its row is spelled (`#Chan` for an
+// open `#chan`): by id first, then by the network's fold. With no open buffer,
+// the name as given.
+function key(networkId: number | string, target: string, bufferId?: number | null) {
+  if (typeof bufferId === 'number') {
+    const known = bufferKeyForId(bufferId);
+    if (known) return known;
+  }
+  const open = useBuffersStore().findByTarget(networkId, target);
+  return rawKey(networkId, open ? open.target : target);
 }
 
 // Split on the first `::`: a channel name may hold `::` itself.
@@ -141,7 +155,7 @@ export const useDraftStore = defineStore('drafts', {
       if (Array.isArray(list)) {
         for (const d of list) {
           if (!d) continue;
-          const k = key(d.networkId, d.target);
+          const k = key(d.networkId, d.target, d.bufferId);
           if (pending.has(k) || unconfirmed.has(k) || k === composingKey) {
             keep(k);
             keepRev(k);
@@ -184,8 +198,9 @@ export const useDraftStore = defineStore('drafts', {
       body: string,
       reply?: DraftReply | null,
       rev?: number,
+      bufferId?: number | null,
     ) {
-      const k = key(networkId, target);
+      const k = key(networkId, target, bufferId);
       // A remote update would repaint the composing textarea and destroy the
       // in-flight word.
       if (k === composingKey) return;
@@ -238,7 +253,9 @@ export const useDraftStore = defineStore('drafts', {
     },
     // The server clears its row on close-buffer, so no flush is needed.
     drop(networkId: number | string, target: string) {
-      const k = key(networkId, target);
+      // The name as given: the buffer is already gone, and the twin a refold
+      // merge absorbs folds onto the survivor's name (#1425).
+      const k = rawKey(networkId, target);
       delete this.drafts[k];
       delete this.replies[k];
       this.clearTimer(k);
@@ -258,8 +275,10 @@ export const useDraftStore = defineStore('drafts', {
     },
     rekeyBuffer(networkId: number | string | null, from: string, to: string) {
       if (networkId == null) return;
-      const fromKey = key(networkId, from);
-      const toKey = key(networkId, to);
+      // The names as given: once the buffer is renamed, `from` under a fold
+      // that also matches `to` would resolve to the destination.
+      const fromKey = rawKey(networkId, from);
+      const toKey = rawKey(networkId, to);
       // Destination wins on a merge collision: any local draft state there
       // drops the source's, mirroring the server's merge.
       const destHasState =
@@ -398,10 +417,11 @@ export const useDraftStore = defineStore('drafts', {
       const body = withoutFishKey(this.drafts[k] || '');
       const reply = replyRef(this.replies[k]);
       const sent = version.get(k) ?? 0;
+      const bufferId = idFor(networkId, target);
       const ack = socketSendWithAck(
         body.length > 0 || reply
-          ? { type: 'draft-set', networkId, target, body, reply, ...guardFor(k) }
-          : { type: 'draft-clear', networkId, target, ...guardFor(k) },
+          ? { type: 'draft-set', networkId, target, bufferId, body, reply, ...guardFor(k) }
+          : { type: 'draft-clear', networkId, target, bufferId, ...guardFor(k) },
       );
       // No socket: the buffer stays pending, and goes behind the next snapshot.
       if (!ack) return;

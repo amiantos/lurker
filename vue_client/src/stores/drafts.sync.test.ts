@@ -327,3 +327,54 @@ describe('a draft another device changed meanwhile', () => {
     expect(frames().at(-1)).toMatchObject({ body: 'first and more', base: 8 });
   });
 });
+
+// The server names a buffer as its row is spelled; the composer asks by the
+// open buffer's name. Filed under the server's spelling, a saved draft was
+// invisible, and typing a new one replaced it unseen.
+describe('a draft the server spells differently from the open buffer', () => {
+  it('is the open buffer’s draft, by id', async () => {
+    const { useBuffersStore } = await import('./buffers.js');
+    useBuffersStore().ensure(1, '#chan', 7);
+    const drafts = useDraftStore();
+    drafts.seed([{ networkId: 1, target: '#Chan', bufferId: 7, body: 'saved' }]);
+    expect(drafts.forBuffer(1, '#chan')).toBe('saved');
+    expect(drafts.hasDraft(1, '#chan')).toBe(true);
+
+    drafts.applyRemoteUpdate(1, '#Chan', 'from another device', null, 2, 7);
+    expect(drafts.forBuffer(1, '#chan')).toBe('from another device');
+    expect(Object.keys(drafts.drafts)).toEqual(['1::#chan']);
+  });
+
+  it('is the open buffer’s draft by the fold, when the frame has no id', async () => {
+    const { useBuffersStore } = await import('./buffers.js');
+    useBuffersStore().ensure(1, '#chan');
+    const drafts = useDraftStore();
+    drafts.seed([{ networkId: 1, target: '#Chan', body: 'saved' }]);
+    expect(drafts.forBuffer(1, '#chan')).toBe('saved');
+    drafts.applyRemoteUpdate(1, '#CHAN', '');
+    expect(drafts.forBuffer(1, '#chan')).toBe('');
+  });
+
+  it('a renamed buffer’s draft follows its id, whatever name the frame carries', async () => {
+    const { useBuffersStore } = await import('./buffers.js');
+    useBuffersStore().ensure(1, 'bob_', 7);
+    const drafts = useDraftStore();
+    drafts.applyRemoteUpdate(1, 'bob', 'typed elsewhere', null, 1, 7);
+    expect(drafts.forBuffer(1, 'bob_')).toBe('typed elsewhere');
+  });
+
+  it('flushes with the buffer’s id', async () => {
+    const { useBuffersStore } = await import('./buffers.js');
+    useBuffersStore().ensure(1, '#chan', 7);
+    const drafts = useDraftStore();
+    drafts.setLocal(1, '#chan', 'typing');
+    vi.advanceTimersByTime(600);
+    expect(frames().at(-1)).toMatchObject({ type: 'draft-set', target: '#chan', bufferId: 7 });
+  });
+
+  it('with no open buffer, is held under the name the server gave', () => {
+    const drafts = useDraftStore();
+    drafts.seed([{ networkId: 1, target: '#Closed', bufferId: 9, body: 'kept' }]);
+    expect(drafts.forBuffer(1, '#Closed')).toBe('kept');
+  });
+});

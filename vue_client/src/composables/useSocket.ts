@@ -1097,6 +1097,7 @@ function handleMessage(raw: string): void {
       payload.body,
       'reply' in payload ? payload.reply : undefined,
       payload.rev,
+      payload.bufferId,
     );
     return;
   }
