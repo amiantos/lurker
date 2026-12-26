@@ -227,6 +227,57 @@ describe('ircManager.snapshotForUser offline networks', () => {
   });
 });
 
+// A client keys this state by buffer id (CLIENT_PROTOCOL §5.2): the names are
+// the row's spelling, which is not always the one the ircd uses.
+describe('ircManager.snapshotForUser buffer ids', () => {
+  it('names each pin, notify flag and nicklist override by buffer id too', async () => {
+    const { pinBuffer } = await import('../../db/pinnedBuffers.js');
+    const { setChannelNotifyAlways } = await import('../../db/channelNotify.js');
+    const { setNicklistCollapsed } = await import('../../db/nicklistCollapsed.js');
+    const user = createUser('snap-ids');
+    const net = createNetwork(user.id, {
+      name: 'n',
+      host: 'irc.example.invalid',
+      port: 6697,
+      tls: true,
+      nick: 'ida',
+      autoconnect: false,
+    });
+    if (!net) throw new Error('createNetwork returned undefined');
+    const id = (t: string) => buffers.ensureExists(user.id, net.id, t).record.id;
+    const [one, two, three] = [id('#One'), id('#two'), id('#three')];
+    pinBuffer(user.id, net.id, '#two');
+    pinBuffer(user.id, net.id, '#One');
+    setChannelNotifyAlways(user.id, net.id, '#one', true);
+    setNicklistCollapsed(user.id, net.id, '#three', true);
+    setNicklistCollapsed(user.id, net.id, '#One', false);
+
+    const [snap] = ircManager.snapshotForUser(user.id) as Array<Record<string, unknown>>;
+    expect(snap.pinned).toEqual(['#two', '#One']);
+    expect(snap.pinnedIds).toEqual([two, one]);
+    expect(snap.channelNotify).toEqual({ '#One': { notifyAlways: true } });
+    expect(snap.channelNotifyIds).toEqual([one]);
+    expect(snap.collapsedNicklists).toEqual({ '#three': true, '#One': false });
+    expect(snap.collapsedNicklistIds).toEqual({ [three]: true, [one]: false });
+  });
+
+  it('sends empty id fields for a network with none', () => {
+    const user = createUser('snap-ids-empty');
+    createNetwork(user.id, {
+      name: 'n',
+      host: 'irc.example.invalid',
+      port: 6697,
+      tls: true,
+      nick: 'eve',
+      autoconnect: false,
+    });
+    const [snap] = ircManager.snapshotForUser(user.id) as Array<Record<string, unknown>>;
+    expect(snap.pinnedIds).toEqual([]);
+    expect(snap.channelNotifyIds).toEqual([]);
+    expect(snap.collapsedNicklistIds).toEqual({});
+  });
+});
+
 describe('ircManager ignore scoping (#350)', () => {
   const igRule = (mask: string) => ({
     mask,

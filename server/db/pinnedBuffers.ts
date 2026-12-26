@@ -15,7 +15,7 @@ const listForUserNetworkStmt = db.prepare(`
 `);
 
 const listForUserStmt = db.prepare(`
-  SELECT p.network_id AS networkId, b.target AS target
+  SELECT p.network_id AS networkId, b.target AS target, p.buffer_id AS bufferId
   FROM pinned_buffers p JOIN buffers b ON b.id = p.buffer_id
   WHERE p.user_id = ?
   ORDER BY p.network_id ASC, p.position ASC, b.target ASC
@@ -77,6 +77,16 @@ export function listPinnedForUser(userId: number): Map<number, string[]> {
   }>) {
     if (!byNetwork.has(row.networkId)) byNetwork.set(row.networkId, []);
     byNetwork.get(row.networkId)!.push(row.target);
+  }
+  return byNetwork;
+}
+
+/** The snapshot's `pinnedIds`: the same rows in the same order as listPinnedForUser. */
+export function listPinnedIdsForUser(userId: number): Map<number, number[]> {
+  const byNetwork = new Map<number, number[]>();
+  for (const row of listForUserStmt.all(userId) as Array<{ networkId: number; bufferId: number }>) {
+    if (!byNetwork.has(row.networkId)) byNetwork.set(row.networkId, []);
+    byNetwork.get(row.networkId)!.push(row.bufferId);
   }
   return byNetwork;
 }

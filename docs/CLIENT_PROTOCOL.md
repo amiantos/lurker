@@ -453,7 +453,8 @@ One per network inside `kind:'snapshot'` (`ircConnection.snapshot()`,
   userhostBytes,                      // for estimating where a long message splits — see below
   casemapping,                        // 'ascii'|'rfc1459'|'rfc1459-strict'|'rfc7613'|null — how names fold here; see below
   away: { active, since, message, autoSet, backAt } | null,
-  channels: [ { name, topic, topicSetBy, topicSetAt,
+  channels: [ { name, bufferId,              // bufferId: the channel's buffer (§5.2); null if its row was lost
+                topic, topicSetBy, topicSetAt,
                 modes, modeParams: { "<letter>": "<value>" }, createdAt,
                 members: [],                 // ALWAYS empty here — see §8 "Member lists"
                 membersPending: true,        // always, for the same reason — see §9.1
@@ -463,6 +464,11 @@ One per network inside `kind:'snapshot'` (`ircConnection.snapshot()`,
   userMetadata: { "<lowercased nick>": { displayName?, avatarUrl?, pronouns?, homepage?, status?, color?, tz? } },
   metadataLimits: { maxSubs, maxKeys, maxValueBytes, beforeConnect } | null,   // null: no draft/metadata-2
   pinned: [], collapsedNicklists: {}, channelNotify: {},
+  // The same three by buffer id (§5.2). Key by these: a name here is the buffer row's
+  // spelling, which can differ in case from `channels[].name`, the ircd's.
+  pinnedIds: [ <bufferId> ],               // parallel-indexed with `pinned`
+  collapsedNicklistIds: { "<bufferId>": true },
+  channelNotifyIds: [ <bufferId> ],        // the buffers with notify-always on
   collapsed: false, hideMuted: false,      // sidebar view state for this network (#1432, #1034)
   e2eChannels: [],                         // always empty since 2.9.0 (RPE2E was removed); ignore
   fishTargets: [ "<channel or nick>" ],    // names with a FiSH key (2.9.0, §9.9). Never the keys

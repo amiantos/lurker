@@ -7679,6 +7679,8 @@ export class IrcConnection {
         : null,
       channels: Array.from(this.channels.values()).map((ch) => ({
         name: ch.name,
+        // Null for a joined channel whose row was lost (CLIENT_PROTOCOL §5.2).
+        bufferId: resolveBufferIdByNetwork(this.network.id, ch.name) ?? null,
         topic: ch.topic,
         topicSetBy: ch.topicSetBy ?? null,
         topicSetAt: ch.topicSetAt ?? null,

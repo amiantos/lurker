@@ -57,9 +57,9 @@ import {
   writeBackMarker,
 } from '../../db/networkAwayState.js';
 import { getReadState, setReadState } from '../../db/bufferReads.js';
-import { listPinnedForUser } from '../../db/pinnedBuffers.js';
-import { listCollapsedForUser } from '../../db/nicklistCollapsed.js';
-import { listChannelNotifyForUser } from '../../db/channelNotify.js';
+import { listPinnedForUser, listPinnedIdsForUser } from '../../db/pinnedBuffers.js';
+import { listCollapsedForUser, listCollapsedIdsForUser } from '../../db/nicklistCollapsed.js';
+import { listChannelNotifyForUser, listChannelNotifyIdsForUser } from '../../db/channelNotify.js';
 import { listAllRulesForUser } from '../../db/ignoredMasks.js';
 import type { IgnoreRuleRow, IgnoreRuleInput } from '../../db/ignoredMasks.js';
 import ignoreRulesService from '../rules/ignoreRulesService.js';
@@ -1423,6 +1423,10 @@ class IrcManager extends EventEmitter {
     const pinsByNetwork = listPinnedForUser(userId);
     const collapsedByNetwork = listCollapsedForUser(userId);
     const notifyByNetwork = listChannelNotifyForUser(userId);
+    // The same three keyed by buffer id, the identity (CLIENT_PROTOCOL §5.2).
+    const pinIdsByNetwork = listPinnedIdsForUser(userId);
+    const collapsedIdsByNetwork = listCollapsedIdsForUser(userId);
+    const notifyIdsByNetwork = listChannelNotifyIdsForUser(userId);
     const ignoresByNetwork = ignoresGrouped(userId);
     const notesByNetwork = listNickNotesGrouped(userId);
     const nickMetadataByNetwork = listNickMetadataGrouped(userId);
@@ -1435,12 +1439,15 @@ class IrcManager extends EventEmitter {
       return {
         ...snap,
         pinned: pinsByNetwork.get(networkId) || [],
+        pinnedIds: pinIdsByNetwork.get(networkId) || [],
         collapsedNicklists: collapsedByNetwork.get(networkId) || {},
+        collapsedNicklistIds: collapsedIdsByNetwork.get(networkId) || {},
         // Also on the REST payload; here for a client that was away for the
         // change (#1432, #1034).
         collapsed: !!net?.collapsed,
         hideMuted: !!net?.hide_muted,
         channelNotify: notifyByNetwork.get(networkId) || {},
+        channelNotifyIds: notifyIdsByNetwork.get(networkId) || [],
         // Deprecated, always empty (RPE2E, #422). Still sent for a client that
         // reads it.
         e2eChannels: [],

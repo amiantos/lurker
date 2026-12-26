@@ -4864,6 +4864,17 @@ describe('channel control state (#727)', () => {
   const snapChannel = (conn: IrcConnection, name: string) =>
     conn.snapshot().channels.find((c) => c.name === name)!;
 
+  // The row keeps the spelling it was made with; the id names it either way.
+  it('names a joined channel by its buffer id, whatever the row is spelled', async () => {
+    const { ensureExists } = await import('../../db/buffers.js');
+    const { conn } = makeConn('cc-snap-id');
+    const row = ensureExists(conn.network.user_id, conn.network.id, '#Chan').record;
+    conn.upsertChannel('#chan');
+    conn.upsertChannel('#rowless');
+    expect(snapChannel(conn, '#chan').bufferId).toBe(row.id);
+    expect(snapChannel(conn, '#rowless').bufferId).toBeNull();
+  });
+
   it('324 replaces the modes and their params, and never carries the key', () => {
     const { conn, frames } = makeConn('cc-324');
     conn.upsertChannel('#chan');

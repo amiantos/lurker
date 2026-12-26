@@ -8,7 +8,8 @@ import { resolveBuffer } from './bufferResolve.js';
 // client's look.layout.show_member_list default.
 
 const listForUserStmt = db.prepare(`
-  SELECT b.network_id AS networkId, b.target AS target, n.collapsed AS collapsed
+  SELECT b.network_id AS networkId, b.target AS target, b.id AS bufferId,
+         n.collapsed AS collapsed
   FROM nicklist_collapsed n JOIN buffers b ON b.id = n.buffer_id
   WHERE n.user_id = ?
 `);
@@ -35,6 +36,20 @@ export function listCollapsedForUser(userId: number): Map<number, Record<string,
   }>) {
     if (!byNetwork.has(row.networkId)) byNetwork.set(row.networkId, {});
     byNetwork.get(row.networkId)![row.target] = !!row.collapsed;
+  }
+  return byNetwork;
+}
+
+/** The snapshot's `collapsedNicklistIds`: listCollapsedForUser keyed by buffer id. */
+export function listCollapsedIdsForUser(userId: number): Map<number, Record<number, boolean>> {
+  const byNetwork = new Map<number, Record<number, boolean>>();
+  for (const row of listForUserStmt.all(userId) as Array<{
+    networkId: number;
+    bufferId: number;
+    collapsed: number;
+  }>) {
+    if (!byNetwork.has(row.networkId)) byNetwork.set(row.networkId, {});
+    byNetwork.get(row.networkId)![row.bufferId] = !!row.collapsed;
   }
   return byNetwork;
 }
