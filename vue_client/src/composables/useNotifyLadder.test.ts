@@ -44,6 +44,18 @@ describe('useNotifyLadder channel rungs', () => {
     items.find((i) => i.label === 'Highlights only')?.onClick?.();
     expect(set).not.toHaveBeenCalled();
   });
+
+  // The server keys the flag by its buffer row's casing; the menu asks by the
+  // open buffer's.
+  it('reads and clears a flag the server keyed under another casing', () => {
+    const notify = useChannelNotifyStore();
+    const set = vi.spyOn(notify, 'setNotifyAlways');
+    notify.applySnapshot([{ networkId: 1, channelNotify: { '#Chan': { notifyAlways: true } } }]);
+    const items = useNotifyLadder().channelItems(1, '#chan');
+    expect(items.find((i) => i.label === 'All messages')?.icon).toBe(CircleDotIcon);
+    items.find((i) => i.label === 'Highlights only')?.onClick?.();
+    expect(set).toHaveBeenCalledWith(1, '#chan', false);
+  });
 });
 
 // "Suppress Highlights" (#1414): a box beside the ladder, stored as a

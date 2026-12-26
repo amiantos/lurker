@@ -3,7 +3,8 @@
 
 import { defineStore } from 'pinia';
 import { socketSend } from '../composables/useSocket.js';
-import { idFor } from './buffers.js';
+import { idFor, useBuffersStore } from './buffers.js';
+import { sameName } from '../utils/foldName.js';
 
 // Pinned buffers per network, in user order. Server-authoritative: pin, unpin
 // and reorder change state only on the `pins-changed` echo.
@@ -12,9 +13,16 @@ export const usePinsStore = defineStore('pins', {
     byNetwork: {} as Record<number | string, string[]>,
   }),
   getters: {
-    forNetwork: (state) => (networkId: number | string) => state.byNetwork[networkId] || [],
+    // Each target takes the open buffer's casing, which can differ from the
+    // server's (#327): consumers match it against buffer targets exactly.
+    forNetwork: (state) => (networkId: number | string) => {
+      const buffers = useBuffersStore();
+      return (state.byNetwork[networkId] || []).map(
+        (t) => buffers.findByTarget(networkId, t)?.target ?? t,
+      );
+    },
     isPinned: (state) => (networkId: number | string, target: string) =>
-      (state.byNetwork[networkId] || []).includes(target),
+      (state.byNetwork[networkId] || []).some((t) => sameName(networkId, t, target)),
   },
   actions: {
     setNetwork(networkId: number | string, pinned: string[]) {
@@ -40,6 +48,8 @@ export const usePinsStore = defineStore('pins', {
     dropBuffer(networkId: number | string | null, target: string) {
       if (networkId == null) return;
       const list = this.byNetwork[networkId];
+      // Exact: the twin a refold merge absorbs folds onto the survivor's name
+      // (#1425), and the entry may be the survivor's.
       if (list?.includes(target)) {
         this.byNetwork[networkId] = list.filter((t) => t !== target);
       }
@@ -47,11 +57,14 @@ export const usePinsStore = defineStore('pins', {
     rekeyBuffer(networkId: number | string | null, from: string, to: string) {
       if (networkId == null) return;
       const list = this.byNetwork[networkId];
-      if (!list?.includes(from)) return;
+      const isFrom = (t: string) => sameName(networkId, t, from);
+      if (!list?.some(isFrom)) return;
       // If `to` is already pinned, drop the source pin rather than duplicate it.
-      this.byNetwork[networkId] = list.includes(to)
-        ? list.filter((t) => t !== from)
-        : list.map((t) => (t === from ? to : t));
+      // A rename that folds to the same name is a rekey of the one pin.
+      const toPinned = list.some((t) => sameName(networkId, t, to) && !isFrom(t));
+      this.byNetwork[networkId] = toPinned
+        ? list.filter((t) => !isFrom(t))
+        : list.map((t) => (isFrom(t) ? to : t));
     },
   },
 });

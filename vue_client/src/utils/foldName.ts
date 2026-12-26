@@ -53,6 +53,22 @@ export function sameName(
 }
 
 /**
+ * The key of `map` that names `name`. A map the server fills is keyed by the
+ * casing of its buffer row, which can differ from the open buffer's (#327).
+ */
+export function findNameKey(
+  networkId: number | string | null | undefined,
+  map: Record<string, unknown> | undefined,
+  name: string,
+): string | undefined {
+  if (!map) return undefined;
+  if (name in map) return name;
+  const fold = folderFor(networkId);
+  const folded = fold(name);
+  return Object.keys(map).find((k) => fold(k) === folded);
+}
+
+/**
  * sameName, or equal ignoring letter case. For "is this me" and "is this the
  * open channel" checks, where a miss costs more than a false match: ergo
  * declares `CASEMAPPING=ascii` and still folds `Élan` to `élan`. Not for keying.
