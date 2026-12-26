@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import db from './index.js';
+import { resolveBuffer } from './bufferResolve.js';
 
 // Numbered buffers (#1734). A number names one buffer and a buffer has one
 // number, per user.
@@ -43,6 +44,17 @@ const setTx = db.transaction((userId: number, bufferId: number, number: number) 
 
 export function setBufferNumber(userId: number, bufferId: number, number: number): void {
   setTx(userId, bufferId, number);
+}
+
+/** By name, for a caller about to delete the row: the cascade would take the
+ *  number without anyone telling the clients. True when it had one. */
+export function clearBufferNumberByName(
+  userId: number,
+  networkId: number,
+  target: string,
+): boolean {
+  const buffer = resolveBuffer(userId, networkId, target);
+  return buffer ? clearBufferNumber(userId, buffer.id) : false;
 }
 
 /** True when the buffer had a number. */

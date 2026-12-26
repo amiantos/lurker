@@ -2294,6 +2294,10 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
     if ((event as { categoriesChanged?: boolean }).categoriesChanged) {
       fanOut(eventUserId, categoriesChangedFrame(eventUserId));
     }
+    // And for one that had a number (#1734).
+    if ((event as { numbersChanged?: boolean }).numbersChanged) {
+      fanOut(eventUserId, bufferNumbersChangedFrame(eventUserId));
+    }
 
     // Every tab gets the recomputed read-state, so clients need not mirror the
     // counting. The `:server:` buffer also counts 'error' lines (#470).

@@ -377,6 +377,8 @@ export const EXPORT_TABLES = Object.freeze({
     columns: ['user_id', 'buffer_id', 'category_id', 'position'],
   },
 
+  // A number on a server console or the system buffer does not travel: those
+  // buffers are not exported, so the importer drops the row.
   buffer_numbers: {
     mode: 'export',
     scope: 'user_id',
