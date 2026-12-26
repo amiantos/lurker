@@ -284,6 +284,23 @@ describe('per-buffer state follows the buffer id, not the name', () => {
       expect(useNetworksStore().activeKey).toBe('9');
     });
 
+    it('the connect burst renames a buffer renamed while this tab was away', async () => {
+      const ws = await openSocket();
+      ws.deliver(snapshot);
+      ws.deliver(line(100, 'bob', 12));
+      useBuffersStore().activate(1, 'bob');
+      // Reconnected: buffer 12 is listed under its new name.
+      ws.deliver({ kind: 'backlog', networkId: 1, target: 'robert', bufferId: 12, events: [] });
+      expect(useBuffersStore().byId(12)).toMatchObject({ key: '12', target: 'robert' });
+      expect(useNetworksStore().activeBuffer?.target).toBe('robert');
+      // The row's own spelling of a held name is not a rename.
+      ws.deliver({ kind: 'backlog', networkId: 1, target: '#Chan', bufferId: 7, events: [] });
+      expect(useBuffersStore().byId(7)!.target).toBe('#chan');
+      // Nor is a live line that crossed a rename.
+      ws.deliver(line(101, 'bob', 12));
+      expect(useBuffersStore().byId(12)!.target).toBe('robert');
+    });
+
     it('a name the server has given to another row replaces the one held', async () => {
       const ws = await openSocket();
       ws.deliver(snapshot);

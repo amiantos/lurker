@@ -2188,12 +2188,14 @@ describe('openDm (#1182)', () => {
     expect(toastPush.mock.calls.map(([t]) => t.title)).toEqual(['Buffer is closed']);
   });
 
-  it('waits for a DCC chat, which comes with the session’s first line', () => {
+  // Its buffer comes with the session's first line. The ask makes none on the
+  // server, and reopens one that was closed, which that line would not.
+  it('asks for a DCC chat and waits for it', () => {
     stopAnnouncing();
     vi.mocked(socketSend).mockReturnValue(true);
     const store = useBuffersStore();
     store.openDm(1, '=bob');
-    expect(opens()).toEqual([]);
+    expect(opens()).toEqual([expect.objectContaining({ networkId: 1, target: '=bob' })]);
     expect(store.findByTarget(1, '=bob')).toBeNull();
     expect(store.claimPendingOpen(1, '=bob')).toBe(true);
   });

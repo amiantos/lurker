@@ -19,6 +19,7 @@ import {
   runFishCommand,
   sayE2eRemoved,
   fishCommandFromRaw,
+  withBufferId,
 } from './wsHub.js';
 import { rejectField } from './replies.js';
 
@@ -133,7 +134,7 @@ export function onCtcp(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
       time: new Date().toISOString(),
       self: false,
     } as unknown as MessageEvent;
-    fanOut(userId, { ...decorateMessage(userId, evt), kind: 'irc' });
+    fanOut(userId, { ...withBufferId(userId, decorateMessage(userId, evt)), kind: 'irc' });
     return;
   }
   const ok = ircManager.ctcpRequest(
@@ -156,7 +157,7 @@ export function onCtcp(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
       time: new Date().toISOString(),
       self: false,
     } as unknown as MessageEvent;
-    fanOut(userId, { ...decorateMessage(userId, evt), kind: 'irc' });
+    fanOut(userId, { ...withBufferId(userId, decorateMessage(userId, evt)), kind: 'irc' });
   }
 }
 

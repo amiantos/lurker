@@ -788,7 +788,7 @@ export function useSlashCommands(host: SlashCommandHost) {
         try {
           await dcc.openChat(networkId, cmd.nick, cmd.passive, cmd.secure);
           // The `=nick` buffer comes with the server's first notice.
-          buffers.activateWhenHere(networkId, `=${cmd.nick}`);
+          buffers.openDm(networkId, `=${cmd.nick}`);
         } catch (e: any) {
           localInfo(networkId, target, `/dcc chat: ${e?.message || 'failed'}`);
         }

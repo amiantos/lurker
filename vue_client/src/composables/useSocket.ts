@@ -20,6 +20,7 @@ import { useHighlightRulesStore } from '../stores/highlightRules.js';
 import { useAliasesStore } from '../stores/aliases.js';
 import { useInputHistoryStore } from '../stores/inputHistory.js';
 import { bufferClosed, applyBufferRenamed } from '../lib/bufferLifecycle.js';
+import { sameName } from '../utils/foldName.js';
 import { useDraftStore, pendingReplyFrom } from '../stores/drafts.js';
 import { useChanlistStore } from '../stores/chanlist.js';
 import { usePinsStore } from '../stores/pins.js';
@@ -557,7 +558,7 @@ function applyEvent(event: any): boolean {
                 // in the clear.
                 void useDccStore()
                   .openChat(networkId, from, false, !!event.secure)
-                  .then(() => buffers.activateWhenHere(networkId, `=${from}`))
+                  .then(() => buffers.openDm(networkId, `=${from}`))
                   .catch(() => {});
               },
             },
@@ -900,6 +901,21 @@ function resolveFrameBuffer(payload: any): Buffer | null {
     (payload.networkId != null && announcesBuffer(payload)
       ? buffers.ensure(payload.networkId, payload.target, payload.bufferId)
       : null);
+  // The connect burst is the server's own list of its buffers. A name there that
+  // is not a spelling of the held one is a rename missed while disconnected. A
+  // live frame is not read so: it may have crossed a rename the other way.
+  if (
+    held?.networkId != null &&
+    payload.kind === 'backlog' &&
+    !sameName(held.networkId, held.target, payload.target)
+  ) {
+    applyBufferRenamed({
+      networkId: held.networkId,
+      from: held.target,
+      to: payload.target,
+      bufferId: payload.bufferId,
+    });
+  }
   if (buf?.networkId != null) payload.target = buf.target;
   return held ? null : buf;
 }

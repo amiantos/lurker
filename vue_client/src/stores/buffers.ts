@@ -1076,16 +1076,13 @@ export const useBuffersStore = defineStore('buffers', {
     // chat: those arrive with a join or a first line, and are focused then.
     openDm(networkId: number | string, nick: string): void {
       if (this.activate(networkId, nick)) return;
-      // A DCC chat's buffer comes with the session's first line.
-      if (isDccChatTarget(nick)) {
-        awaitOpen(networkId, nick);
-        return;
-      }
       // open-buffer would JOIN a channel.
       if (isChannelTarget(nick)) {
         useToastsStore().push({ kind: 'info', title: 'Buffer is closed', body: '', ttlMs: 4000 });
         return;
       }
+      // A DCC chat's buffer comes with the session's first line, and the ask
+      // makes none; it reopens one that was closed, which that line does not.
       if (this.openBuffer(networkId, nick)) return;
       useToastsStore().push({
         kind: 'warn',
