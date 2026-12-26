@@ -1,13 +1,17 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Client frames for favorites and the categories of the buffer list.
+// Client frames for favorites, the categories of the buffer list and buffer
+// numbers.
 
 import type { User } from '../../db/users.js';
 import { isDccChatTarget } from '../../../shared/channels.js';
 import ircManager from '../irc/ircManager.js';
 import { unpinBufferCaseInsensitive } from '../../db/pinnedBuffers.js';
 import { favoriteBuffer, reorderFavorites } from '../../db/favoriteBuffers.js';
+import { clearBufferNumber, setBufferNumber } from '../../db/bufferNumbers.js';
+import { requireBufferForUser, resolveBuffer } from '../../db/bufferResolve.js';
+import { isBufferNumber } from '../../../shared/bufferNumbers.js';
 import {
   createCategory,
   renameCategory,
@@ -25,6 +29,7 @@ import {
   dropFavorite,
   favoritesChangedFrame,
   categoriesChangedFrame,
+  bufferNumbersChangedFrame,
   dropCategory,
   fileBuffer,
   verbBuffer,
@@ -136,4 +141,26 @@ export function onReorderFavorites(ws: LurkerWebSocket, user: User, msg: WsPaylo
     reorderFavorites(userId, raw);
   }
   fanOut(userId, favoritesChangedFrame(userId));
+}
+
+// Numbered buffers (#1734). `number: null` takes the buffer's number away; a
+// number another buffer holds moves here. Any buffer the user has open takes
+// one, a server console and the system buffer included. Answered with the
+// whole state even when refused, so the asking tab snaps back.
+export function onSetBufferNumber(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
+  const userId = user.id;
+  const buffer =
+    typeof msg.bufferId === 'number'
+      ? requireBufferForUser(userId, msg.bufferId)
+      : typeof msg.target === 'string' && Number(msg.networkId)
+        ? resolveBuffer(userId, Number(msg.networkId), msg.target)
+        : undefined;
+  if (buffer) {
+    if (msg.number === null) clearBufferNumber(userId, buffer.id);
+    // A closed buffer is refused: closing gives the number up.
+    else if (isBufferNumber(msg.number) && buffer.state !== 'closed') {
+      setBufferNumber(userId, buffer.id, msg.number);
+    }
+  }
+  fanOut(userId, bufferNumbersChangedFrame(userId));
 }

@@ -60,7 +60,12 @@ import {
 } from '../utils/settingsRegistry.js';
 import type { SettingOption } from '../../../shared/settingsRegistry.js';
 import { useConfigStore } from '../stores/config.js';
-import { ignoresClear, useBuffersStore, type BufferMessage } from '../stores/buffers.js';
+import {
+  ignoresClear,
+  useBuffersStore,
+  type Buffer,
+  type BufferMessage,
+} from '../stores/buffers.js';
 import { orderByTime } from '../lib/messageOrder.js';
 import { useReactionsStore } from '../stores/reactions.js';
 import { useRedactionsStore } from '../stores/redactions.js';
@@ -81,6 +86,9 @@ import {
 import { useIgnoresStore, type IgnoreEntry } from '../stores/ignores.js';
 import { useRelayBotsStore } from '../stores/relayBots.js';
 import { useCategoriesStore, CATEGORY_NAME_MAX } from '../stores/categories.js';
+import { useBufferNumbersStore } from '../stores/bufferNumbers.js';
+import { GO_USAGE, parseGoCommand, parseNumberCommand } from '../lib/commands/number.js';
+import { virtualConfig } from '../lib/virtualBuffers.js';
 import { useHighlightRulesStore, type HighlightRule } from '../stores/highlightRules.js';
 import { useAliasesStore } from '../stores/aliases.js';
 import {
@@ -140,6 +148,7 @@ export function useSlashCommands(host: SlashCommandHost) {
   const ignores = useIgnoresStore();
   const relayBots = useRelayBotsStore();
   const categories = useCategoriesStore();
+  const bufferNumbers = useBufferNumbersStore();
   const highlightRules = useHighlightRulesStore();
   const aliases = useAliasesStore();
   const chanlist = useChanlistStore();
@@ -555,6 +564,77 @@ export function useSlashCommands(host: SlashCommandHost) {
 
   // /category (#1531). Checked against the store before anything is sent.
   // Returns false when nothing went out, so the line stays.
+  // A buffer as the quick switcher names it: `libera/#ops`.
+  function switcherName(buf: Buffer): string {
+    const virtual = virtualConfig(buf.key);
+    if (virtual) return `${virtual.label}/${virtual.switcherLabel}`;
+    const network = networks.networkById(buf.networkId as number)?.name || `net:${buf.networkId}`;
+    return `${network}/${buf.target.startsWith(':server:') ? '[server]' : buf.target}`;
+  }
+
+  // Numbered buffers (#1734). The server's echo is what changes the numbers.
+  function runNumber(argLine: string, networkId: number | null, target: string): boolean {
+    const cmd = parseNumberCommand(argLine);
+    const reply = (msg: string) => localInfo(networkId, target, msg);
+    if (cmd.kind === 'error') {
+      reply(cmd.message);
+      return true;
+    }
+    if (cmd.kind === 'list') {
+      const rows = bufferNumbers.entries.flatMap((e) => {
+        const buf = buffers.byId(e.bufferId);
+        return buf ? [`  ${e.number}  ${switcherName(buf)}`] : [];
+      });
+      if (!rows.length) reply('no numbered buffers yet. /number <n> numbers this one.');
+      else for (const row of [`numbered buffers (${rows.length}):`, ...rows]) reply(row);
+      return true;
+    }
+    const here = buffers.findByTarget(networkId, target);
+    if (here?.id == null) {
+      reply('/number: this buffer cannot be numbered yet.');
+      return true;
+    }
+    const sent = (ok: boolean, msg: string): boolean => {
+      reply(ok ? msg : '/number: not connected to the server, nothing changed.');
+      return ok;
+    };
+    const had = bufferNumbers.numberOf(here.id);
+    if (cmd.kind === 'clear') {
+      if (had === null) {
+        reply('this buffer has no number. /number <n> gives it one, /go <n> jumps to it.');
+        return true;
+      }
+      return sent(bufferNumbers.set(here.id, null), `this buffer is no longer number ${had}.`);
+    }
+    if (had === cmd.number) {
+      reply(`this buffer is already number ${had}.`);
+      return true;
+    }
+    const holderId = bufferNumbers.bufferIdFor(cmd.number);
+    const holder = holderId === null ? null : buffers.byId(holderId);
+    return sent(
+      bufferNumbers.set(here.id, cmd.number),
+      `this buffer is now number ${cmd.number}` +
+        (holder ? `, taken from ${switcherName(holder)}.` : '.'),
+    );
+  }
+
+  function runGo(argLine: string, networkId: number | null, target: string): boolean {
+    const number = parseGoCommand(argLine);
+    if (number === null) {
+      localInfo(networkId, target, GO_USAGE);
+      return true;
+    }
+    const id = bufferNumbers.bufferIdFor(number);
+    const buf = id === null ? null : buffers.byId(id);
+    if (!buf) {
+      localInfo(networkId, target, `/go: no buffer is number ${number}. /number list`);
+      return true;
+    }
+    buffers.activate(buf.networkId, buf.target);
+    return true;
+  }
+
   function runCategory(argLine: string, networkId: number | null, target: string): boolean {
     const cmd = parseCategoryCommand(argLine);
     const reply = (msg: string) => localInfo(networkId, target, msg);
@@ -2563,6 +2643,10 @@ export function useSlashCommands(host: SlashCommandHost) {
       case 'category':
       case 'cat':
         return runCategory(argLine, networkId, target);
+      case 'number':
+        return runNumber(argLine, networkId, target);
+      case 'go':
+        return runGo(argLine, networkId, target);
       case 'network':
       case 'net':
         // Async: reports into the buffer when it settles and catches its own errors.

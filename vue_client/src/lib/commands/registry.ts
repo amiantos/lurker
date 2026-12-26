@@ -523,6 +523,19 @@ export const COMMANDS = [
       'quote a name with spaces: /category move #ops "Side Projects"',
     ],
   }),
+  cmd(['number'], 'App', 'give this buffer a number, to jump to it with /go', {
+    networkAgnostic: true,
+    forms: [
+      form([arg('n', 'word')], 'number this buffer; a number in use moves here'),
+      form([], "take this buffer's number away"),
+      form([kw('list', 'ls')], 'your numbered buffers'),
+    ],
+    notes: ['typing the number in the quick switcher jumps there too'],
+  }),
+  cmd(['go'], 'App', 'jump to a numbered buffer', {
+    networkAgnostic: true,
+    args: [arg('n', 'word')],
+  }),
   cmd(['network', 'net'], 'App', 'manage networks; runs from the system buffer', {
     usage: '/network [list]',
     quoted: true,

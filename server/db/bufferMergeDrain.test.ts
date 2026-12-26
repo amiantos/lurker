@@ -226,6 +226,7 @@ describe('a merge bigger than one chunk', () => {
       'pinned_buffers',
       'favorite_buffers',
       'category_buffers',
+      'buffer_numbers',
       'user_drafts',
       'input_history',
     ]) {

@@ -83,6 +83,7 @@ import { onMergeDrained } from '../../db/bufferMergeDrain.js';
 import { getDraftForBuffer } from '../../db/drafts.js';
 import type { BufferStateRow } from '../../db/buffers.js';
 import { unpinBufferCaseInsensitive, listPinnedWithIds } from '../../db/pinnedBuffers.js';
+import { clearBufferNumber, listBufferNumbers } from '../../db/bufferNumbers.js';
 import {
   unfavoriteBuffer,
   listFavoritesForUser,
@@ -170,6 +171,7 @@ import {
   onReorderCategoryBuffers,
   onUnfavoriteBuffer,
   onReorderFavorites,
+  onSetBufferNumber,
 } from './favoriteHandlers.js';
 import { onInputHistoryAdd, onDraftSet, onDraftClear, onHistory } from './historyHandlers.js';
 import {
@@ -1081,6 +1083,11 @@ export function categoriesChangedFrame(userId: number): WsPayload {
   };
 }
 
+// Numbered buffers (#1734), whole; clients replace wholesale.
+export function bufferNumbersChangedFrame(userId: number): WsPayload {
+  return { kind: 'buffer-numbers-changed', numbers: listBufferNumbers(userId) };
+}
+
 // One home per buffer: a favorite, a pin and a close each call this.
 export function dropCategory(userId: number, networkId: number, target: string): void {
   if (!uncategorizeBuffer(userId, networkId, target)) return;
@@ -1517,6 +1524,10 @@ export function closeBuffer(
   // Favorites and categories (#1531) would be the same orphan.
   dropFavorite(userId, networkId, target);
   dropCategory(userId, networkId, target);
+  // A closed buffer gives its number up (#1734): `/go` could not open it.
+  if (closedBufferId != null && clearBufferNumber(userId, closedBufferId)) {
+    fanOut(userId, bufferNumbersChangedFrame(userId));
+  }
   if (isChannelTarget(target)) {
     const conn = ircManager.getConnection(userId, networkId);
     // mayBeJoined, not isChannelJoined: between a JOIN and its echo the
@@ -2212,6 +2223,8 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
         fanOut(eventUserId, favoritesChangedFrame(eventUserId));
         // Category membership is held by bufferId too (#1531).
         fanOut(eventUserId, categoriesChangedFrame(eventUserId));
+        // So is a buffer's number (#1734).
+        fanOut(eventUserId, bufferNumbersChangedFrame(eventUserId));
         if (ev.draftChanged) {
           const draft = getDraftForBuffer(eventUserId, ev.bufferId);
           fanOut(eventUserId, {
@@ -2670,6 +2683,7 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
     send(ws, buildSystemBacklog(userId));
     send(ws, favoritesChangedFrame(userId));
     send(ws, categoriesChangedFrame(userId));
+    send(ws, bufferNumbersChangedFrame(userId));
     const readState = listReadStateForUser(userId);
     const clearedState = listClearedStateForUser(userId);
     // Materialized once and reused for the live loop and the offline backlog, to
@@ -2971,6 +2985,9 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
         break;
       case 'unfavorite-buffer':
         onUnfavoriteBuffer(ws, user, msg);
+        break;
+      case 'set-buffer-number':
+        onSetBufferNumber(ws, user, msg);
         break;
       case 'reorder-favorites':
         onReorderFavorites(ws, user, msg);

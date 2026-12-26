@@ -33,6 +33,12 @@ A tour of the Lurker window and how messages are organized.
 - **Hide Muted Channels**, in a network's menu, leaves that network's muted
   channels and DMs out of the list until they have a highlight. Pinned and
   favorited ones stay, and the quick switcher still finds them.
+- The quick switcher (Ctrl/Cmd + K) lists buffers with a highlight first, so
+  Enter takes you to the next one waiting.
+- **Numbered buffers.** `/number 3` gives the buffer you are in a number.
+  `/go 3` jumps to it from anywhere, and so does typing `3` in the quick
+  switcher. `/number` alone takes the number away, and `/number list` shows
+  them all. Numbers follow you to every device.
 
 ## Reading and writing
 

@@ -13,7 +13,7 @@
           @input="onQueryInput"
           class="filter"
           type="text"
-          placeholder="jump to channel, DM or network…"
+          placeholder="jump to channel, DM, network or number…"
           autocomplete="off"
           spellcheck="false"
           @keydown="onKeydown"
@@ -40,6 +40,9 @@
             >{{ unreadLabel(row.highlighted) }}</span
           >
           <span v-else-if="row.unread > 0" class="badge">{{ unreadLabel(row.unread) }}</span>
+          <span v-if="row.number !== null" class="number" :title="`/go ${row.number}`">{{
+            row.number
+          }}</span>
         </li>
       </ul>
       <p v-else class="empty">No matches.</p>
@@ -55,6 +58,8 @@ import { useBackCloses } from '../composables/useBackCloses.js';
 import { unreadLabel } from '../utils/unreadLabel.js';
 import { useBuffersStore } from '../stores/buffers.js';
 import { usePinsStore } from '../stores/pins.js';
+import { useBufferNumbersStore } from '../stores/bufferNumbers.js';
+import { parseBufferNumber } from '../../../shared/bufferNumbers.js';
 import { sidebarSectionOrder } from '../utils/sidebarSections.js';
 import { useRecentBuffersStore } from '../stores/recentBuffers.js';
 import { useNickColors } from '../composables/useNickColors.js';
@@ -73,6 +78,8 @@ interface Row {
   label: string;
   unread: number;
   highlighted: number;
+  // The buffer's `/number` (#1734), null without one.
+  number: number | null;
   style: { color: string } | null;
   key: string;
   pinned: boolean;
@@ -87,6 +94,7 @@ useBackCloses(() => emit('close'));
 const networks = useNetworksStore();
 const buffers = useBuffersStore();
 const pins = usePinsStore();
+const numbers = useBufferNumbersStore();
 const recent = useRecentBuffersStore();
 const nicks = useNickColors();
 
@@ -131,6 +139,7 @@ const allRows = computed<Row[]>(() => {
     label: v.switcherLabel,
     unread: buffers.byKey(v.key)?.unread || 0,
     highlighted: buffers.byKey(v.key)?.highlighted || 0,
+    number: numbers.numberOf(buffers.byKey(v.key)?.id),
     style: null,
     key: v.key,
     pinned: false,
@@ -147,6 +156,7 @@ const allRows = computed<Row[]>(() => {
       label: isServer ? '[server]' : entry.target,
       unread: buf?.unread || 0,
       highlighted: buf?.highlighted || 0,
+      number: numbers.numberOf(buf?.id),
       style: dmStyle(entry.networkId, entry.target),
       key: entry.key,
       pinned: pins.isPinned(buf?.id),
@@ -176,7 +186,12 @@ const rows = computed<Row[]>(() => {
   // The active buffer is dropped from network matches: as the most recent it
   // would lead the group, and the current network then Enter would go nowhere.
   const others = byNetwork.filter((r) => r.key !== networks.activeKey);
-  return [...sort(byName), ...sort(others)];
+  const matches = [...sort(byName), ...sort(others)];
+  // A number typed alone leads with the buffer that has it (#1734), ahead of
+  // names that happen to hold the digits.
+  const asked = parseBufferNumber(q);
+  const numbered = asked === null ? undefined : allRows.value.find((r) => r.number === asked);
+  return numbered ? [numbered, ...matches.filter((r) => r.key !== numbered.key)] : matches;
 });
 
 // Only a new query resets the selection. Any other rebuild of the list keeps a
@@ -352,6 +367,9 @@ onMounted(() => {
 }
 .row .badge.highlight {
   color: var(--buffer-highlight);
+}
+.row .number {
+  color: var(--fg-muted);
 }
 
 .empty {

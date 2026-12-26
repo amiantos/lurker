@@ -36,6 +36,7 @@ import {
   fanOutToUser,
   favoritesChangedFrame,
   categoriesChangedFrame,
+  bufferNumbersChangedFrame,
 } from '../services/ws/wsHub.js';
 import { renumberFavorites } from '../db/favoriteBuffers.js';
 import { dropXdccQueue } from '../db/dccTransfers.js';
@@ -411,6 +412,8 @@ router.delete('/:id', (req: Request, res: Response) => {
   fanOutToUser(req.user!.id, favoritesChangedFrame(req.user!.id));
   // Category rows went the same way (#1531); they need no renumber.
   fanOutToUser(req.user!.id, categoriesChangedFrame(req.user!.id));
+  // So did the buffers' numbers (#1734).
+  fanOutToUser(req.user!.id, bufferNumbersChangedFrame(req.user!.id));
   res.json({ ok: true });
 });
 
