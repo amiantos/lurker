@@ -110,7 +110,7 @@ function known(key: string, id?: number): void {
   const sep = key.indexOf('::');
   const networkId = sep === -1 ? null : Number(key.slice(0, sep));
   const target = sep === -1 ? key : key.slice(sep + 2);
-  h.s.buffers[key] = { networkId, target, ...(id == null ? {} : { id }) };
+  h.s.buffers[key] = { key: key, networkId, target, ...(id == null ? {} : { id }) };
 }
 
 let wrapper: ReturnType<typeof mount> | null = null;
@@ -126,7 +126,10 @@ beforeEach(() => {
         this.activeKey = null;
       },
     },
-    buffers: {} as Record<string, { id?: number; networkId: number | null; target: string }>,
+    buffers: {} as Record<
+      string,
+      { key: string; id?: number; networkId: number | null; target: string }
+    >,
   });
   h.push.mockReset();
   h.replace.mockReset();
@@ -323,7 +326,7 @@ describe('useBufferRoute — URL to active buffer', () => {
   });
 
   it('activates the system buffer from /system, and routes back to it by name', async () => {
-    h.s.buffers[':system:'] = { networkId: null, target: ':system:' };
+    h.s.buffers[':system:'] = { key: ':system:', networkId: null, target: ':system:' };
     start();
     h.s.route.name = 'system';
     h.s.route.path = '/system';
@@ -335,7 +338,7 @@ describe('useBufferRoute — URL to active buffer', () => {
   it('sends an active app-scoped buffer to /system rather than an id', async () => {
     // It may have no row id before the socket connects, so an id-based URL
     // could not reach it.
-    h.s.buffers[':system:'] = { networkId: null, target: ':system:' };
+    h.s.buffers[':system:'] = { key: ':system:', networkId: null, target: ':system:' };
     start();
     await activate(':system:');
 

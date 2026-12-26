@@ -51,6 +51,7 @@ describe('BufferList: what a change re-renders', () => {
     networks.states = { 1: { state: 'connected' }, 2: { state: 'connected' } } as never;
     for (const [i, target] of ['#b1', '#b2'].entries()) {
       buffers.buffers[`2::${target}`] = {
+        key: `2::${target}`,
         id: 20 + i,
         networkId: 2,
         target,
@@ -63,6 +64,7 @@ describe('BufferList: what a change re-renders', () => {
     }
     TARGETS.forEach((target, i) => {
       buffers.buffers[`1::${target}`] = {
+        key: `1::${target}`,
         id: i + 1,
         networkId: 1,
         target,
@@ -143,6 +145,7 @@ describe('BufferList: what a change re-renders', () => {
 
   it('re-renders the list when a buffer is added', async () => {
     useBuffersStore().buffers['1::#a0'] = {
+      key: '1::#a0',
       id: 9,
       networkId: 1,
       target: '#a0',

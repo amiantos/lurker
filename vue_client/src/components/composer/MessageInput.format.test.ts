@@ -46,6 +46,7 @@ async function mountComposer() {
   networks.networks = [{ id: 1, name: 'testnet' }] as never;
   networks.states = { 1: { nick: 'me' } } as never;
   buffers.buffers['1::#zebra'] = {
+    key: '1::#zebra',
     networkId: 1,
     target: '#zebra',
     members: [],

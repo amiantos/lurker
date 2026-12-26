@@ -14,7 +14,10 @@ import { createRouter, createMemoryHistory, RouterView } from 'vue-router';
 
 const s = reactive({
   networks: { activeKey: null as string | null },
-  buffers: {} as Record<string, { id?: number; networkId: number | null; target: string }>,
+  buffers: {} as Record<
+    string,
+    { key: string; id?: number; networkId: number | null; target: string }
+  >,
 });
 
 vi.mock('./useSocket.js', () => ({ connected: { value: true } }));
@@ -39,7 +42,12 @@ import { useBufferRoute, pushBuffer } from './useBufferRoute.js';
 
 function known(key: string, id: number): void {
   const sep = key.indexOf('::');
-  s.buffers[key] = { networkId: Number(key.slice(0, sep)), target: key.slice(sep + 2), id };
+  s.buffers[key] = {
+    key: key,
+    networkId: Number(key.slice(0, sep)),
+    target: key.slice(sep + 2),
+    id,
+  };
 }
 
 /** Lets an in-flight navigation land. */

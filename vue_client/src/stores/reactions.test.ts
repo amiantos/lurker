@@ -179,6 +179,7 @@ describe('resync after a resume', () => {
     const buffers = useBuffersStore();
     buffers.buffers['1::#c'] = {
       ...buffers.buffers[Object.keys(buffers.buffers)[0]],
+      key: '1::#c',
       networkId: 1,
       target: '#c',
       messages: Array.from({ length: 250 }, (_, i) => ({

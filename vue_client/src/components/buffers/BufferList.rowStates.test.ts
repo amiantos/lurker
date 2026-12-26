@@ -36,6 +36,7 @@ describe('BufferList row states', () => {
     networks.states = { 1: { state: 'connected' } } as never;
     const seed = (target: string, extra: Record<string, unknown> = {}) => {
       buffers.buffers[`1::${target}`] = {
+        key: `1::${target}`,
         networkId: 1,
         target,
         members: [],
@@ -96,6 +97,7 @@ describe('BufferList row states', () => {
     const buffers = useBuffersStore();
     for (const target of ['=live', '=closed']) {
       buffers.buffers[`1::${target}`] = {
+        key: `1::${target}`,
         networkId: 1,
         target,
         members: [],

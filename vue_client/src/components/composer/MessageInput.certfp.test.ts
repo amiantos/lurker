@@ -38,6 +38,7 @@ function seed(networkExtra: Record<string, unknown> = {}) {
   networks.networks = [{ id: 1, name: 'testnet', ...networkExtra }] as never;
   networks.states = { 1: { nick: 'me' } } as never;
   buffers.buffers['1::#chan'] = {
+    key: '1::#chan',
     networkId: 1,
     target: '#chan',
     members: [],

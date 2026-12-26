@@ -16,7 +16,11 @@ const h = vi.hoisted(() => ({
 
 vi.mock('./buffers.js', () => ({
   useBuffersStore: () => ({
-    byKey: (k: string) => (h.live.has(k) ? { key: k } : null),
+    // The fixtures' handles read as `<networkId>::<target>`.
+    byKey: (k: string) =>
+      h.live.has(k)
+        ? { key: k, networkId: Number(k.split('::')[0]), target: k.split('::')[1] }
+        : null,
     activate: h.activate,
   }),
 }));

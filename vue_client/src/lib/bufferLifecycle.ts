@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // Every store holding per-buffer state, and the lifecycle sweeps over it. A
-// store that keys anything by buffer must join one of the two lists below:
-// by name (`participants`) or by buffer id (`idKeyed`).
+// store that keys anything by buffer must join one of the three lists below:
+// by the buffer's handle (`handleKeyed`), by its server id (`idKeyed`), or,
+// where what it holds IS a name, by name (`nameKeyed`).
 
-import { useBuffersStore, bufferKeyForId } from '../stores/buffers.js';
+import { useBuffersStore, bufferKeyForId, handleFor } from '../stores/buffers.js';
 import { useNetworksStore } from '../stores/networks.js';
 import { useNavHistoryStore } from '../stores/navHistory.js';
 import { useRecentBuffersStore } from '../stores/recentBuffers.js';
@@ -17,20 +18,34 @@ import { useCategoriesStore } from '../stores/categories.js';
 import { useNicklistCollapseStore } from '../stores/nicklistCollapse.js';
 import { useChannelNotifyStore } from '../stores/channelNotify.js';
 
-export interface BufferLifecycleParticipant {
-  dropBuffer(networkId: number | string | null, target: string): void;
-  rekeyBuffer(networkId: number | string | null, from: string, to: string): void;
+/** A store of this client's own state, keyed by the buffer's handle
+ *  (`Buffer.key`). The handle outlives a rename, so only the buffer's end
+ *  touches it. */
+export interface HandleKeyedParticipant {
+  dropBuffer(key: string): void;
+  /** For a store with something to send under the buffer's name. */
+  renameBuffer?(key: string): void;
 }
 
 // Getter thunks: a Pinia store needs an active pinia to instantiate.
 // Not registered: search scope (display string), whois/nickNotes/relayBots
 // (nick-keyed), bookmarks/highlights (message-id-keyed, outlive the buffer).
-const participants: Array<() => BufferLifecycleParticipant> = [
+const handleKeyed: Array<() => HandleKeyedParticipant> = [
   () => useBuffersStore(),
   () => useNetworksStore(),
   () => useNavHistoryStore(),
   () => useRecentBuffersStore(),
   () => useDraftStore(),
+];
+
+/** A store of server lists whose entries name a buffer for display, matched by
+ *  the network's fold. */
+export interface NameKeyedParticipant {
+  dropBuffer(networkId: number | string | null, target: string): void;
+  rekeyBuffer(networkId: number | string | null, from: string, to: string): void;
+}
+
+const nameKeyed: Array<() => NameKeyedParticipant> = [
   () => useFavoritesStore(),
   () => useCategoriesStore(),
 ];
@@ -54,35 +69,54 @@ const idKeyed: Array<() => IdKeyedParticipant> = [
   () => useInputHistoryStore(),
 ];
 
-// The server can send a differently-cased name (#289/#327); most other stores
-// key by the exact casing the buffers store holds.
-function canonicalTarget(networkId: number | string | null, target: string): string {
-  return useBuffersStore().findByTarget(networkId, target)?.target ?? target;
+// Read before the sweep: the buffers store forgets the buffer in it.
+function gone(networkId: number | string | null, target: string) {
+  const buf = useBuffersStore().findByTarget(networkId, target);
+  return {
+    // With no buffer open, the handle its state was held under (a draft).
+    key: buf?.key ?? handleFor(networkId, target),
+    // The server can send a differently-cased name (#289/#327).
+    canonical: buf?.target ?? target,
+    id: buf?.id,
+  };
+}
+
+function sweep(networkId: number | string | null, key: string, canonical: string): void {
+  for (const get of handleKeyed) get().dropBuffer(key);
+  for (const get of nameKeyed) get().dropBuffer(networkId, canonical);
 }
 
 export function bufferClosed(networkId: number | string | null, target: string): void {
-  const canonical = canonicalTarget(networkId, target);
-  // Read before the buffers store, first in the list, forgets the buffer.
-  const id = useBuffersStore().findByTarget(networkId, target)?.id;
-  for (const get of participants) get().dropBuffer(networkId, canonical);
+  const { key, canonical, id } = gone(networkId, target);
+  sweep(networkId, key, canonical);
   if (id !== undefined) for (const get of idKeyed) get().closeBuffer?.(id);
 }
 
 function bufferAbsorbed(networkId: number | string | null, target: string): void {
-  const canonical = canonicalTarget(networkId, target);
-  for (const get of participants) get().dropBuffer(networkId, canonical);
+  const { key, canonical } = gone(networkId, target);
+  sweep(networkId, key, canonical);
 }
 
-/** The buffers store is first in the list and must rekey first; `from` is
- *  canonicalized before that, while the old name still resolves. */
 export function bufferRenamed(networkId: number | string | null, from: string, to: string): void {
-  const canonicalFrom = canonicalTarget(networkId, from);
+  const buffers = useBuffersStore();
+  const src = buffers.findByTarget(networkId, from);
+  const canonicalFrom = src?.target ?? from;
   // Casemapping refold merge: names fold by the network's casemapping (#1425),
-  // so `from` resolves to the survivor itself, and rekeying a buffer onto its
-  // own key would run every store's destination-wins branch, deleting its
-  // pins, draft and history.
+  // so `from` resolves to the survivor itself, already under its name.
   if (canonicalFrom === to) return;
-  for (const get of participants) get().rekeyBuffer(networkId, canonicalFrom, to);
+  const dest = buffers.findByTarget(networkId, to);
+  if (src && dest && dest !== src) {
+    // A merge whose frames raced: the destination wins and the source goes,
+    // mirroring the server's merge. A reader in the source lands in it.
+    const networks = useNetworksStore();
+    const follow = networks.activeKey === src.key;
+    for (const get of handleKeyed) get().dropBuffer(src.key);
+    if (follow) networks.setActive(dest.key);
+  } else if (src) {
+    buffers.rename(src.key, to);
+    for (const get of handleKeyed) get().renameBuffer?.(src.key);
+  }
+  for (const get of nameKeyed) get().rekeyBuffer(networkId, canonicalFrom, to);
 }
 
 /**

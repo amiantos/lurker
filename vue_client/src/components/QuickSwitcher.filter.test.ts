@@ -32,6 +32,7 @@ function seedStores() {
   ];
   for (const [networkId, target] of seed) {
     buffers.buffers[`${networkId}::${target}`] = {
+      key: `${networkId}::${target}`,
       networkId,
       target,
       members: [],

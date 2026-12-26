@@ -3,7 +3,7 @@
 
 import { defineStore } from 'pinia';
 import { socketSend } from '../composables/useSocket.js';
-import { idFor, useBuffersStore } from './buffers.js';
+import { handleFor, idFor, useBuffersStore } from './buffers.js';
 import { isChannelTarget } from '../../../shared/channels.js';
 import { sameName } from '../utils/foldName.js';
 
@@ -31,8 +31,7 @@ export const useFavoritesStore = defineStore('favorites', {
     isFavorite: (state) => (networkId: number | string, target: string) =>
       state.entries.some((e) => isEntry(e, networkId, target)),
     // Entries with no buffer yet are skipped. `target` takes the local buffer's
-    // casing, which can differ from the server's (#327): consumers look up the
-    // exact `${networkId}::${target}` key.
+    // casing, which can differ from the server's (#327).
     sections(state): { friends: FavoriteEntry[]; channels: FavoriteEntry[] } {
       const buffers = useBuffersStore();
       const friends: FavoriteEntry[] = [];
@@ -49,11 +48,10 @@ export const useFavoritesStore = defineStore('favorites', {
       }
       return { friends, channels };
     },
-    // The keys the network groups leave out. Built from `sections` so each key
-    // has the local buffer's spelling.
+    // The handles of the buffers the network groups leave out.
     favoriteKeys(): Set<string> {
       const { friends, channels } = this.sections;
-      return new Set([...friends, ...channels].map((e) => `${e.networkId}::${e.target}`));
+      return new Set([...friends, ...channels].map((e) => handleFor(e.networkId, e.target)));
     },
     // The bufferOrder injection for keyboard nav and the quick switcher.
     orderInjection(): {

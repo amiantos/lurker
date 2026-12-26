@@ -401,7 +401,7 @@ import draggable from 'vuedraggable';
 import { listEditMode, isTouchPress, touchSeen } from '../../lib/listEditMode.js';
 import BufferRow from './BufferRow.vue';
 import { useNetworksStore, type Network } from '../../stores/networks.js';
-import { useBuffersStore, type Buffer } from '../../stores/buffers.js';
+import { keyFor, useBuffersStore, type Buffer } from '../../stores/buffers.js';
 import { SYSTEM_KEY } from '../../lib/virtualBuffers.js';
 import { connected as lurkerConnected } from '../../composables/useSocket.js';
 import { usePinsStore } from '../../stores/pins.js';
@@ -528,7 +528,7 @@ function serverTarget(networkId: number): string {
 }
 
 function serverBuf(networkId: number): Buffer | null {
-  return buffers.byKey(`${networkId}::${serverTarget(networkId)}`);
+  return buffers.findByTarget(networkId, serverTarget(networkId));
 }
 
 function serverUnread(networkId: number): number {
@@ -555,7 +555,7 @@ const filedKeys = computed<Set<string>>((prev) => {
   return prev && prev.size === next.size && [...next].every((k) => prev.has(k)) ? prev : next;
 });
 function isFavoriteBuf(b: Buffer): boolean {
-  return b.networkId != null && filedKeys.value.has(`${b.networkId}::${b.target}`);
+  return filedKeys.value.has(b.key);
 }
 
 // "Hide Muted Channels" (#1034). Only asked of unpinned, unfavorited rows.
@@ -799,7 +799,7 @@ function toRows(entries: FavoriteEntry[]): FavoriteRow[] {
     return buf
       ? [
           {
-            key: `${e.networkId}::${buf.target}`,
+            key: buf.key,
             bufferId: e.bufferId,
             networkId: e.networkId,
             networkName: networks.networkById(e.networkId)?.name || `net:${e.networkId}`,
@@ -1032,7 +1032,7 @@ function select(networkId: number, target: string): void {
 }
 
 function isActive(networkId: number, target: string): boolean {
-  return networks.activeKey === `${networkId}::${target}`;
+  return networks.activeKey === keyFor(networkId, target);
 }
 
 function stateClass(networkId: number): string {

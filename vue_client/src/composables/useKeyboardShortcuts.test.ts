@@ -81,6 +81,7 @@ describe('useKeyboardShortcuts — rows the sidebar is not listing', () => {
     networks.networks = [{ id: 1, name: 'libera' }] as never;
     for (const [i, target] of ['#a', '#b', '#c'].entries()) {
       buffers.buffers[`1::${target}`] = {
+        key: `1::${target}`,
         id: i + 1,
         networkId: 1,
         target,
@@ -154,6 +155,7 @@ describe('useKeyboardShortcuts — rows the sidebar is not listing', () => {
       { id: 2, name: 'oftc' },
     ] as never;
     useBuffersStore().buffers['2::#z'] = {
+      key: '2::#z',
       networkId: 2,
       target: '#z',
       members: [],

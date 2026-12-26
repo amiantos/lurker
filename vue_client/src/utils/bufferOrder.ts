@@ -7,6 +7,8 @@
 import { isChannelTarget, stripChannelPrefix, dccChatPeer } from '../../../shared/channels.js';
 
 interface BufferEntry {
+  // The buffer's handle (buffers store).
+  key: string;
   target: string;
   // The server's id; absent until the client has learned it.
   id?: number;
@@ -24,6 +26,8 @@ interface PinsStore {
 interface BuffersStore {
   forNetwork(networkId: string | number): BufferEntry[];
   byKey(key: string): { unread: number } | null | undefined;
+  // The handle of the buffer a name means.
+  handleOf(networkId: string | number, target: string): string;
 }
 
 // FRIENDS and FAVORITES are two kind-filtered views of the one global favorites list.
@@ -35,8 +39,8 @@ export interface FavoritesOrder {
     id: number;
     buffers: Array<{ networkId: string | number; target: string }>;
   }>;
-  // Buffer keys (`${networkId}::${target}`) of every favorite and categorised
-  // buffer; their network groups leave these out.
+  // The handles of every favorite and categorised buffer; their network
+  // groups leave these out.
   excludeKeys: Set<string>;
 }
 
@@ -60,7 +64,7 @@ export function categoryIdOfGroup(groupId: string | number): number | null {
 interface BufferOrderEntry {
   networkId: string | number;
   target: string;
-  // `${networkId}::${target}`
+  // The buffer's handle: what networks.activeKey and buffers.byKey take.
   key: string;
   // The networkId, or a section's group id for a favorite or categorised buffer.
   groupId: string | number;
@@ -89,14 +93,13 @@ export function flattenBufferOrder({
 }: BufferOrderArgs): BufferOrderEntry[] {
   const out: BufferOrderEntry[] = [];
   const exclude = favorites?.excludeKeys;
-  const isExcluded = (networkId: string | number, target: string): boolean =>
-    !!exclude && exclude.has(`${networkId}::${target}`);
+  const isExcluded = (b: BufferEntry): boolean => !!exclude && exclude.has(b.key);
 
   for (const dm of favorites?.friends || []) {
     out.push({
       networkId: dm.networkId,
       target: dm.target,
-      key: `${dm.networkId}::${dm.target}`,
+      key: buffers.handleOf(dm.networkId, dm.target),
       groupId: FRIENDS_GROUP_ID,
     });
   }
@@ -104,7 +107,7 @@ export function flattenBufferOrder({
     out.push({
       networkId: ch.networkId,
       target: ch.target,
-      key: `${ch.networkId}::${ch.target}`,
+      key: buffers.handleOf(ch.networkId, ch.target),
       groupId: FAVORITES_GROUP_ID,
     });
   }
@@ -113,7 +116,7 @@ export function flattenBufferOrder({
       out.push({
         networkId: row.networkId,
         target: row.target,
-        key: `${row.networkId}::${row.target}`,
+        key: buffers.handleOf(row.networkId, row.target),
         groupId: categoryGroupId(category.id),
       });
     }
@@ -124,7 +127,7 @@ export function flattenBufferOrder({
     out.push({
       networkId: net.id,
       target: serverTarget,
-      key: `${net.id}::${serverTarget}`,
+      key: buffers.handleOf(net.id, serverTarget),
       groupId: net.id,
     });
 
@@ -137,11 +140,11 @@ export function flattenBufferOrder({
     // A pin with no open buffer (the pin persists on the server) is left out.
     for (const id of pinnedIds) {
       const b = byId.get(id);
-      if (b && !isExcluded(net.id, b.target))
+      if (b && !isExcluded(b))
         out.push({
           networkId: net.id,
           target: b.target,
-          key: `${net.id}::${b.target}`,
+          key: b.key,
           groupId: net.id,
         });
     }
@@ -149,9 +152,7 @@ export function flattenBufferOrder({
     const unpinned = all
       .filter(
         (b) =>
-          !isServerTarget(b.target) &&
-          !(b.id != null && pinnedSet.has(b.id)) &&
-          !isExcluded(net.id, b.target),
+          !isServerTarget(b.target) && !(b.id != null && pinnedSet.has(b.id)) && !isExcluded(b),
       )
       .toSorted((a, b) => {
         const oa = bufferOrder(a.target);
@@ -163,7 +164,7 @@ export function flattenBufferOrder({
       out.push({
         networkId: net.id,
         target: b.target,
-        key: `${net.id}::${b.target}`,
+        key: b.key,
         groupId: net.id,
       });
   }

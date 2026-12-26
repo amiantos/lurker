@@ -35,7 +35,13 @@ function seed(active = '7::#chan') {
   buffers.buffers['7::#chan'] = channel('#chan') as never;
   buffers.buffers['7::&local'] = channel('&local') as never;
   buffers.buffers['7::#parted'] = channel('#parted', { joined: false }) as never;
-  buffers.buffers['7::bob'] = { networkId: 7, target: 'bob', members: [], messages: [] } as never;
+  buffers.buffers['7::bob'] = {
+    key: '7::bob',
+    networkId: 7,
+    target: 'bob',
+    members: [],
+    messages: [],
+  } as never;
   networks.activeKey = active;
   useRecentBuffersStore().keys = [active];
 }

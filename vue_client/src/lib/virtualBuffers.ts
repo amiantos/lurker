@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Sidebar buffers not tied to an IRC network. Their keys have no `::`, so the
-// `${networkId}::${target}` parsers ignore them. `:system:` (#355) holds the
+// Sidebar buffers not tied to an IRC network, keyed by a bare sentinel.
+// `:system:` (#355) holds the
 // server lifecycle log and command output that has no other buffer.
 
 export const SYSTEM_KEY = ':system:';

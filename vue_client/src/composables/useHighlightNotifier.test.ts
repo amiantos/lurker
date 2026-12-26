@@ -44,6 +44,9 @@ async function load(
   vi.doMock('../stores/networks.js', () => ({
     useNetworksStore: () => ({ networkById: () => ({ name: 'libera' }) }),
   }));
+  vi.doMock('../stores/buffers.js', () => ({
+    keyFor: (networkId: number, target: string) => `${networkId}::${target}`,
+  }));
   vi.doMock('./useViewedBuffer.js', () => ({ viewedBuffer: () => opts.viewed ?? '' }));
   vi.doMock('./usePush.js', () => ({
     pushReachesThisBrowser: async () => (opts.pushHere === undefined ? true : opts.pushHere),

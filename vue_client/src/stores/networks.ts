@@ -10,7 +10,7 @@ import { defineStore } from 'pinia';
 import { api } from '../api.js';
 import { socketSend } from '../composables/useSocket.js';
 import { useAuthStore } from './auth.js';
-import { isVirtualKey } from '../lib/virtualBuffers.js';
+import { useBuffersStore } from './buffers.js';
 import { dccChatPeer, isDccChatTarget } from '../../../shared/channels.js';
 import { effectiveMetadata } from '../../../shared/nickMetadata.js';
 import { useNickMetadataStore } from './nickMetadata.js';
@@ -274,12 +274,15 @@ export const useNetworksStore = defineStore('networks', {
     },
     activeBuffer(state): ActiveBuffer | null {
       if (!state.activeKey) return null;
+      const buf = useBuffersStore().byKey(state.activeKey);
       // Virtual buffers have no IRC send target.
-      if (isVirtualKey(state.activeKey)) return null;
-      if (!state.activeKey.includes('::')) return null;
-      const [networkId, name] = state.activeKey.split('::');
-      const id = Number(networkId);
-      return { networkId: id, target: name, network: state.networks.find((n) => n.id === id) };
+      if (!buf || buf.networkId == null) return null;
+      const id = buf.networkId;
+      return {
+        networkId: id,
+        target: buf.target,
+        network: state.networks.find((n) => n.id === id),
+      };
     },
   },
   actions: {
@@ -365,7 +368,7 @@ export const useNetworksStore = defineStore('networks', {
       await api(`/api/networks/${id}`, { method: 'DELETE' });
       this.networks = this.networks.filter((n) => n.id !== id);
       delete this.states[id];
-      if (this.activeKey?.startsWith(`${id}::`)) this.activeKey = null;
+      if (this.activeBuffer?.networkId === id) this.activeKey = null;
     },
     // Short-circuited client-side for a paused user: these are reachable from the read-only
     // browse view, and the server would 403.
@@ -384,20 +387,13 @@ export const useNetworksStore = defineStore('networks', {
       if (useAuthStore().isPaused) return;
       await api(`/api/networks/${id}/reconnect`, { method: 'POST' });
     },
-    // Lifecycle hooks (lib/bufferLifecycle.ts).
-    dropBuffer(networkId: number | string | null, target: string) {
-      const k = networkId == null ? target : `${networkId}::${target}`;
-      if (this.activeKey === k) this.activeKey = null;
+    // Lifecycle hook (lib/bufferLifecycle.ts).
+    dropBuffer(key: string) {
+      if (this.activeKey === key) this.activeKey = null;
     },
-    rekeyBuffer(networkId: number | string | null, from: string, to: string) {
-      const fromKey = networkId == null ? from : `${networkId}::${from}`;
-      if (this.activeKey === fromKey) {
-        this.activeKey = networkId == null ? to : `${networkId}::${to}`;
-      }
-    },
-    setActive(networkId: number | string | null, target: string) {
-      // The system buffer (#355) has no network and keys on the bare sentinel target.
-      this.activeKey = networkId == null ? target : `${networkId}::${target}`;
+    // A buffer's handle (buffers store), or a virtual buffer's sentinel.
+    setActive(key: string) {
+      this.activeKey = key;
       this.leftKey = null;
     },
     // Leaves no buffer active without closing anything. An optimistically created buffer (#744)
@@ -406,8 +402,6 @@ export const useNetworksStore = defineStore('networks', {
       this.leftKey = this.activeKey;
       this.activeKey = null;
     },
-    // Virtual buffers use a flat sentinel key (no `::`), which the `${networkId}::${target}`
-    // parsers ignore.
     activateVirtual(key: string) {
       this.activeKey = key;
     },

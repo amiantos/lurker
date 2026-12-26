@@ -15,6 +15,8 @@ vi.mock('../composables/useSocket.js', () => ({
 import { socketSendWithAck } from '../composables/useSocket.js';
 import { useDraftStore } from './drafts.js';
 import { useRepliesStore } from './replies.js';
+import { useBuffersStore } from './buffers.js';
+import { bufferClosed, bufferRenamed } from '../lib/bufferLifecycle.js';
 import { useRelayBotsStore } from './relayBots.js';
 import { useIgnoresStore } from './ignores.js';
 import type { DraftReply } from '../../../shared/replies.js';
@@ -40,6 +42,7 @@ const frames = () =>
 describe('a draft’s reply', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
+    useBuffersStore().ensure(1, '#chan');
     vi.mocked(socketSendWithAck).mockClear();
     useDraftStore().resetTimers();
   });
@@ -115,11 +118,12 @@ describe('a draft’s reply', () => {
   it('moves with a renamed buffer and goes with a closed one', () => {
     const drafts = useDraftStore();
     drafts.seed([{ networkId: 1, target: 'bob', body: '', reply: fromServer() }]);
-    drafts.rekeyBuffer(1, 'bob', 'bobby');
-    expect(useRepliesStore().forKey('1::bob')).toBeNull();
-    expect(useRepliesStore().forKey('1::bobby')?.messageId).toBe(42);
-    drafts.dropBuffer(1, 'bobby');
-    expect(useRepliesStore().forKey('1::bobby')).toBeNull();
+    const { key } = useBuffersStore().ensure(1, 'bob');
+    bufferRenamed(1, 'bob', 'bobby');
+    expect(useRepliesStore().forKey(key)?.messageId).toBe(42);
+    expect(drafts.hasDraft(1, 'bobby')).toBe(true);
+    bufferClosed(1, 'bobby');
+    expect(useRepliesStore().forKey(key)).toBeNull();
   });
 
   // The server sends the line as stored; the composer names it as the timeline quotes it.

@@ -21,7 +21,13 @@ function seedStores() {
   networks.networks = [{ id: 1, name: 'testnet' }] as never;
   networks.states = { 1: { nick: 'me' } } as never;
   for (const target of CHANNELS) {
-    buffers.buffers[`1::${target}`] = { networkId: 1, target, members: [], messages: [] } as never;
+    buffers.buffers[`1::${target}`] = {
+      key: `1::${target}`,
+      networkId: 1,
+      target,
+      members: [],
+      messages: [],
+    } as never;
   }
   networks.activeKey = '1::#apple';
   buffersActivated = [];

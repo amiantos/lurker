@@ -17,6 +17,8 @@ vi.mock('../composables/useSocket.js', () => ({
 
 import { socketSendWithAck } from '../composables/useSocket.js';
 import { useDraftStore } from './drafts.js';
+import { useBuffersStore } from './buffers.js';
+import { bufferRenamed } from '../lib/bufferLifecycle.js';
 
 const send = vi.mocked(socketSendWithAck);
 const frames = () => send.mock.calls.map((c) => c[0]);
@@ -141,9 +143,10 @@ describe('a renamed buffer', () => {
   it('sends its unsaved draft again under the new name', async () => {
     const drafts = useDraftStore();
     const answer = held();
+    useBuffersStore().ensure(1, 'bob');
     drafts.setLocal(1, 'bob', 'hey bob');
     vi.advanceTimersByTime(600);
-    drafts.rekeyBuffer(1, 'bob', 'bobby');
+    bufferRenamed(1, 'bob', 'bobby');
     await answer({ ok: true }); // about the old name: settles nothing
     vi.advanceTimersByTime(600);
     expect(frames().at(-1)).toMatchObject({ type: 'draft-set', target: 'bobby', body: 'hey bob' });
@@ -303,10 +306,11 @@ describe('a draft another device changed meanwhile', () => {
   it('keeps the typing time of a draft that moved with a rename', () => {
     const drafts = useDraftStore();
     send.mockReturnValue(null);
+    useBuffersStore().ensure(1, 'bob');
     drafts.setLocal(1, 'bob', 'hey bob');
     vi.advanceTimersByTime(60_000);
     send.mockImplementation(() => Promise.resolve({ ok: true }));
-    drafts.rekeyBuffer(1, 'bob', 'bobby');
+    bufferRenamed(1, 'bob', 'bobby');
     vi.advanceTimersByTime(600);
     const sent = frames().at(-1) as { target: string; age: number };
     expect(sent.target).toBe('bobby');
@@ -333,7 +337,6 @@ describe('a draft another device changed meanwhile', () => {
 // invisible, and typing a new one replaced it unseen.
 describe('a draft the server spells differently from the open buffer', () => {
   it('is the open buffer’s draft, by id', async () => {
-    const { useBuffersStore } = await import('./buffers.js');
     useBuffersStore().ensure(1, '#chan', 7);
     const drafts = useDraftStore();
     drafts.seed([{ networkId: 1, target: '#Chan', bufferId: 7, body: 'saved' }]);
@@ -346,7 +349,6 @@ describe('a draft the server spells differently from the open buffer', () => {
   });
 
   it('is the open buffer’s draft by the fold, when the frame has no id', async () => {
-    const { useBuffersStore } = await import('./buffers.js');
     useBuffersStore().ensure(1, '#chan');
     const drafts = useDraftStore();
     drafts.seed([{ networkId: 1, target: '#Chan', body: 'saved' }]);
@@ -356,7 +358,6 @@ describe('a draft the server spells differently from the open buffer', () => {
   });
 
   it('a renamed buffer’s draft follows its id, whatever name the frame carries', async () => {
-    const { useBuffersStore } = await import('./buffers.js');
     useBuffersStore().ensure(1, 'bob_', 7);
     const drafts = useDraftStore();
     drafts.applyRemoteUpdate(1, 'bob', 'typed elsewhere', null, 1, 7);
@@ -364,7 +365,6 @@ describe('a draft the server spells differently from the open buffer', () => {
   });
 
   it('flushes with the buffer’s id', async () => {
-    const { useBuffersStore } = await import('./buffers.js');
     useBuffersStore().ensure(1, '#chan', 7);
     const drafts = useDraftStore();
     drafts.setLocal(1, '#chan', 'typing');

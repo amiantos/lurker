@@ -5,7 +5,7 @@
 // alphabetical. Each buffer lands in the highest tier it qualifies for.
 
 export interface SwitcherItem {
-  // `${networkId}::${target}`, or a bare sentinel (`:system:`) for a virtual buffer.
+  // The buffer's handle, or a bare sentinel (`:system:`) for a virtual buffer.
   key: string;
   pinned: boolean;
   unread: number;

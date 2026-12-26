@@ -65,6 +65,7 @@ function seedStores(activeTarget = '#zebra', recent: string[] = []) {
 
   for (const target of CHANNELS) {
     buffers.buffers[`1::${target}`] = {
+      key: `1::${target}`,
       networkId: 1,
       target,
       members: MEMBERS.map((nick) => ({ nick, modes: [], away: false })),
@@ -985,6 +986,7 @@ describe('MessageInput command dispatch', () => {
     it('/part &local parts that channel when it exists', async () => {
       const { buffers } = seedStores('#zebra');
       buffers.buffers['1::&local'] = {
+        key: '1::&local',
         networkId: 1,
         target: '&local',
         members: [],
@@ -1034,6 +1036,7 @@ describe('MessageInput command dispatch', () => {
       // it a channel.
       const { buffers } = seedStores('#zebra');
       buffers.buffers['1::+local'] = {
+        key: '1::+local',
         networkId: 1,
         target: '+local',
         members: [],

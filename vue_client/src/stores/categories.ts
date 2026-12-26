@@ -3,7 +3,7 @@
 
 import { defineStore } from 'pinia';
 import { socketSend } from '../composables/useSocket.js';
-import { idFor, useBuffersStore } from './buffers.js';
+import { handleFor, idFor, useBuffersStore } from './buffers.js';
 import { sameName } from '../utils/foldName.js';
 
 // Custom categories (#1531): named, ordered groups of buffers from any
@@ -71,11 +71,10 @@ export const useCategoriesStore = defineStore('categories', {
         }),
       }));
     },
-    // Built from `sections` so the key uses the local buffer's spelling: an
-    // entry the server spells differently under the casemapping still matches.
+    // The handles of the buffers filed in a category.
     memberKeys(): Set<string> {
       return new Set(
-        this.sections.flatMap((c) => c.buffers.map((e) => `${e.networkId}::${e.target}`)),
+        this.sections.flatMap((c) => c.buffers.map((e) => handleFor(e.networkId, e.target))),
       );
     },
   },

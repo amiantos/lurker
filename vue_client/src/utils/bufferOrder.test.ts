@@ -22,7 +22,12 @@ function idOf(target: string): number {
 function makeBuffers(byNetwork: Record<string, string[]>, unread: Record<string, number> = {}) {
   return {
     forNetwork: (id: string | number) =>
-      (byNetwork[String(id)] || []).map((target) => ({ target, id: idOf(target) })),
+      (byNetwork[String(id)] || []).map((target) => ({
+        key: `${id}::${target}`,
+        target,
+        id: idOf(target),
+      })),
+    handleOf: (id: string | number, target: string) => `${id}::${target}`,
     byKey: (key: string) => (key in unread ? { unread: unread[key] } : null),
   };
 }

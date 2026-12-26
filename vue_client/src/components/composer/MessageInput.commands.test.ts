@@ -31,6 +31,7 @@ function seed() {
   networks.states = { 1: { nick: 'me' } } as never;
   for (const target of CHANNELS) {
     buffers.buffers[`1::${target}`] = {
+      key: `1::${target}`,
       networkId: 1,
       target,
       members: MEMBERS.map((nick) => ({ nick, modes: [], away: false })),
@@ -300,6 +301,7 @@ describe('slash-command completion', () => {
   it('completes commands in a server buffer, where nothing else completes', async () => {
     const networks = useNetworksStore();
     useBuffersStore().buffers['1:::server:1'] = {
+      key: '1:::server:1',
       networkId: 1,
       target: ':server:1',
       members: [],
@@ -316,6 +318,7 @@ describe('slash-command completion', () => {
   it('closes the channel picker in a server buffer once the caret moves past it', async () => {
     const networks = useNetworksStore();
     useBuffersStore().buffers['1:::server:1'] = {
+      key: '1:::server:1',
       networkId: 1,
       target: ':server:1',
       members: [],

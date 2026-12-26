@@ -7,6 +7,7 @@ import { useRedactionsStore } from './redactions.js';
 import { useReactionsStore } from './reactions.js';
 import { useHighlightsStore } from './highlights.js';
 import { useDraftStore } from './drafts.js';
+import { useBuffersStore } from './buffers.js';
 
 vi.mock('../composables/useSocket.js', () => ({
   socketSend: vi.fn<() => boolean>(() => true),
@@ -66,6 +67,8 @@ describe('redactions store', () => {
       { kind: 'highlight', id: 5, nick: 'bob', text: 'gone' },
     ] as never;
     reactions.picker = { open: true, messageId: 5, networkId: 1, nick: 'bob', text: 'gone' };
+    useBuffersStore().ensure(1, '#chan');
+    useBuffersStore().ensure(1, '#other');
     drafts.setReplyForKey('1::#chan', { messageId: 5, nick: 'bob', type: 'message', text: 'gone' });
     drafts.setReplyForKey('1::#other', {
       messageId: 6,

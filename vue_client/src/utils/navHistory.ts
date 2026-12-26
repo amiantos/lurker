@@ -3,7 +3,7 @@
 
 // Back/forward buffer-navigation stack (#309), with browser history semantics.
 
-// Entries are networks.activeKey strings: `${networkId}::${target}`, or a bare
+// Entries are networks.activeKey strings: a buffer's handle, or a bare
 // sentinel (:system:) for the virtual panes.
 export interface NavHistory {
   stack: string[];

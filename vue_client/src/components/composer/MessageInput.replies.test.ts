@@ -45,6 +45,7 @@ function seed() {
   networks.networks = [{ id: 1, name: 'testnet' }] as never;
   networks.states = { 1: { nick: 'me', state: 'connected' } } as never;
   buffers.buffers[KEY] = {
+    key: KEY,
     id: 5,
     networkId: 1,
     target: '#chan',
@@ -256,6 +257,7 @@ describe('composing a reply', () => {
 
   it('keeps each buffer’s reply to itself', async () => {
     seed();
+    useBuffersStore().ensure(1, '#other');
     useRepliesStore().start('1::#other', REPLY);
     const el = await composer();
     await type(el, 'unrelated');

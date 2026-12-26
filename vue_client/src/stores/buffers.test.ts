@@ -23,8 +23,8 @@ vi.mock('./networks.js', () => ({
     set activeKey(v: string | null) {
       h.activeKey = v;
     },
-    setActive(networkId: number | string, target: string) {
-      h.activeKey = `${networkId}::${target}`;
+    setActive(key: string) {
+      h.activeKey = key;
     },
     clearActive() {
       h.activeKey = null;

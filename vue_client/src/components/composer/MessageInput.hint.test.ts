@@ -31,6 +31,7 @@ function seed(key: string) {
   networks.states = { 1: { nick: 'me' } } as never;
   for (const target of ['#mango', ':server:1']) {
     useBuffersStore().buffers[`1::${target}`] = {
+      key: `1::${target}`,
       networkId: 1,
       target,
       members: [],

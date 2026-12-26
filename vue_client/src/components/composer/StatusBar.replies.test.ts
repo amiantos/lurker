@@ -10,6 +10,7 @@ import { createPinia, setActivePinia } from 'pinia';
 
 import StatusBar from './StatusBar.vue';
 import { useNetworksStore } from '../../stores/networks.js';
+import { useBuffersStore } from '../../stores/buffers.js';
 import { useRepliesStore } from '../../stores/replies.js';
 import * as overlay from '../../composables/useComposerOverlay.js';
 
@@ -19,7 +20,7 @@ function mountBar(compact = false) {
   const networks = useNetworksStore();
   networks.networks = [{ id: 1, name: 'libera' }] as never;
   networks.states[1] = { networkId: 1, channels: [], state: 'connected' } as never;
-  networks.activeKey = KEY;
+  networks.activeKey = useBuffersStore().ensure(1, '#chan').key;
   return mount(StatusBar, {
     props: { compact },
     global: { stubs: { SuggestionStrip: true, MircColorPicker: true, UploadMenu: true } },
@@ -27,7 +28,10 @@ function mountBar(compact = false) {
 }
 
 describe('StatusBar — pending reply', () => {
-  beforeEach(() => setActivePinia(createPinia()));
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    useBuffersStore().ensure(1, '#chan');
+  });
 
   it('shows who and what the next line answers', async () => {
     useRepliesStore().start(KEY, {

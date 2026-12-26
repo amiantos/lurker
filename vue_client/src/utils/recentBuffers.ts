@@ -3,7 +3,7 @@
 
 // Move-to-front recency list of buffers for the quick switcher's smart sort (#393).
 
-// Keys are networks.activeKey strings: `${networkId}::${target}`, or a bare sentinel
+// Keys are networks.activeKey strings: a buffer's handle, or a bare sentinel
 // (:system:) for the virtual panes.
 export interface RecentBuffers {
   keys: string[]; // most-recent first

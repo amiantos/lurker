@@ -8,6 +8,7 @@ import { useToastsStore, type ToastKind } from '../stores/toasts.js';
 import { useSettingsStore } from '../stores/settings.js';
 import { useNetworksStore } from '../stores/networks.js';
 import { viewedBuffer } from './useViewedBuffer.js';
+import { keyFor } from '../stores/buffers.js';
 import { pushReachesThisBrowser } from './usePush.js';
 import { claimHiddenSound } from './useTabSiblings.js';
 import { META_SEPARATOR } from '../utils/metaLine.js';
@@ -89,7 +90,8 @@ export async function soundsWhileHidden(key: string): Promise<boolean> {
 }
 
 function viewing(event: NotifyEvent): boolean {
-  return viewedBuffer() === `${event.networkId}::${event.target}`;
+  const key = keyFor(event.networkId ?? null, event.target ?? '');
+  return key != null && viewedBuffer() === key;
 }
 
 export function notifyForEvent(event: NotifyEvent | null | undefined): void {

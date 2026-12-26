@@ -11,6 +11,7 @@ import { createPinia, setActivePinia } from 'pinia';
 
 import StatusBar from './StatusBar.vue';
 import { useNetworksStore } from '../../stores/networks.js';
+import { useBuffersStore } from '../../stores/buffers.js';
 
 function mountOn(
   target: string,
@@ -20,7 +21,7 @@ function mountOn(
   const networks = useNetworksStore();
   networks.networks = [{ id: 1, name: 'libera' }] as never;
   networks.states[1] = { networkId: 1, channels: [], ...state } as never;
-  networks.activeKey = `1::${target}`;
+  networks.activeKey = useBuffersStore().ensure(1, target).key;
   return mount(StatusBar, {
     props,
     global: { stubs: { SuggestionStrip: true, MircColorPicker: true, UploadMenu: true } },

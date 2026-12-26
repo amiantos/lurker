@@ -39,6 +39,7 @@ function seed(state: Record<string, unknown>) {
   networks.networks = [{ id: 7, name: 'testnet' }] as never;
   networks.states = { 7: { nick: 'me', ...state } } as never;
   buffers.buffers['7::#chan'] = {
+    key: '7::#chan',
     networkId: 7,
     target: '#chan',
     members: [],

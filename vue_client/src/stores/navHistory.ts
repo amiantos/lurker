@@ -44,25 +44,20 @@ export const useNavHistoryStore = defineStore('navHistory', {
     exists(activeKey: string): boolean {
       return isVirtualKey(activeKey) || !!useBuffersStore().byKey(activeKey);
     },
-    // Lifecycle hooks (lib/bufferLifecycle.ts).
-    dropBuffer(networkId: number | string | null, target: string) {
-      const k = networkId == null ? target : `${networkId}::${target}`;
+    // Lifecycle hook (lib/bufferLifecycle.ts).
+    dropBuffer(k: string) {
       const removedBeforeCursor = this.stack
         .slice(0, this.index + 1)
         .filter((x: string) => x === k).length;
       this.stack = this.stack.filter((x: string) => x !== k);
       this.index = Math.min(Math.max(this.index - removedBeforeCursor, -1), this.stack.length - 1);
     },
-    rekeyBuffer(networkId: number | string | null, from: string, to: string) {
-      const fromKey = networkId == null ? from : `${networkId}::${from}`;
-      const toKey = networkId == null ? to : `${networkId}::${to}`;
-      this.stack = this.stack.map((x: string) => (x === fromKey ? toKey : x));
-    },
     go(activeKey: string) {
-      // A bare sentinel (:system:) has no `::` and activates with a null networkId.
-      const sep = activeKey.indexOf('::');
-      if (sep === -1) useBuffersStore().activate(null, activeKey);
-      else useBuffersStore().activate(Number(activeKey.slice(0, sep)), activeKey.slice(sep + 2));
+      const buffers = useBuffersStore();
+      const buf = buffers.byKey(activeKey);
+      // A virtual buffer's sentinel activates with a null networkId.
+      if (buf) buffers.activate(buf.networkId, buf.target);
+      else if (isVirtualKey(activeKey)) buffers.activate(null, activeKey);
     },
   },
 });

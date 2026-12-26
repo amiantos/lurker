@@ -182,7 +182,7 @@ import {
 import { REGISTRY } from '../../utils/settingsRegistry.js';
 import type { SettingOption } from '../../../../shared/settingsRegistry.js';
 import { useConfigStore } from '../../stores/config.js';
-import { bufferKey, idFor, useBuffersStore } from '../../stores/buffers.js';
+import { handleFor, idFor, useBuffersStore } from '../../stores/buffers.js';
 import { useReactionsStore } from '../../stores/reactions.js';
 import { useRedactionsStore } from '../../stores/redactions.js';
 import { useRepliesStore } from '../../stores/replies.js';
@@ -405,9 +405,7 @@ if (!supportsFieldSizing) {
   onMounted(() => nextTick(autosizeInput));
 }
 
-const buffer = computed(() =>
-  active.value ? buffers.byKey(`${active.value.networkId}::${active.value.target}`) : null,
-);
+const buffer = computed(() => (networks.activeKey ? buffers.byKey(networks.activeKey) : null));
 const historyEntries = computed(() => inputHistory.forBuffer(buffer.value?.id));
 const hasHistory = computed(() => historyEntries.value.length > 0);
 const ownNick = computed(() => {
@@ -879,7 +877,7 @@ function buildNickStripItems(buf: Buffer, networkId: number, prefix: string): Ni
 // `#`+Tab offers it first.
 function buildChannelMatches(networkId: number, prefix: string): string[] {
   return buildChannelCandidates(buffers.forNetwork(networkId), prefix, (target) =>
-    recentBuffers.rank(bufferKey(networkId, target)),
+    recentBuffers.rank(handleFor(networkId, target)),
   );
 }
 

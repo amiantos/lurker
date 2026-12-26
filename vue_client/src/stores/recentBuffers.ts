@@ -25,18 +25,9 @@ export const useRecentBuffersStore = defineStore('recentBuffers', {
     landOn(activeKey: string) {
       markLanding(this, activeKey);
     },
-    dropBuffer(networkId: number | string | null, target: string) {
-      const k = networkId == null ? target : `${networkId}::${target}`;
+    // Lifecycle hook (lib/bufferLifecycle.ts).
+    dropBuffer(k: string) {
       this.keys = this.keys.filter((x: string) => x !== k);
-    },
-    rekeyBuffer(networkId: number | string | null, from: string, to: string) {
-      const fromKey = networkId == null ? from : `${networkId}::${from}`;
-      const toKey = networkId == null ? to : `${networkId}::${to}`;
-      // Entries are unique: on a merge collision the destination keeps its
-      // slot and the source entry is dropped.
-      this.keys = this.keys.includes(toKey)
-        ? this.keys.filter((x: string) => x !== fromKey)
-        : this.keys.map((x: string) => (x === fromKey ? toKey : x));
     },
   },
 });

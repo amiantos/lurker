@@ -60,6 +60,7 @@ describe('/category', () => {
     networks.states = { 7: { nick: 'me' } } as never;
     for (const target of ['#chan', '&ops', 'alice', ':server:7']) {
       buffers.buffers[`7::${target}`] = {
+        key: `7::${target}`,
         networkId: 7,
         target,
         members: [],

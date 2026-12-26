@@ -79,7 +79,7 @@ const ignores = useIgnoresStore();
 const settings = useSettingsStore();
 
 // A computed of its own so only the row left and the row entered re-render.
-const active = computed(() => networks.activeKey === `${props.networkId}::${props.buf.target}`);
+const active = computed(() => networks.activeKey === props.buf.key);
 
 // One computed, not one per field: the list mounts a row per buffer.
 const row = computed(() => {

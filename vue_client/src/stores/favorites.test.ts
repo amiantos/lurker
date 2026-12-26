@@ -23,7 +23,13 @@ function seed(casemapping: 'rfc1459' | 'ascii') {
   networks.states = { 1: { state: 'connected', casemapping } } as never;
   const buffers = useBuffersStore();
   for (const target of ['Nick{a}', '#Chan']) {
-    buffers.buffers[`1::${target}`] = { networkId: 1, target, members: [], messages: [] } as never;
+    buffers.buffers[`1::${target}`] = {
+      key: `1::${target}`,
+      networkId: 1,
+      target,
+      members: [],
+      messages: [],
+    } as never;
   }
   const store = useFavoritesStore();
   store.apply([

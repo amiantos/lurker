@@ -41,6 +41,7 @@ function seed(aliases: Alias[]) {
   networks.networks = [{ id: 7, name: 'testnet' }] as never;
   networks.states = { 7: { nick: 'me' } } as never;
   buffers.buffers['7::#chan'] = {
+    key: '7::#chan',
     networkId: 7,
     target: '#chan',
     members: [],
@@ -207,6 +208,7 @@ describe('running an alias', () => {
     seed([{ name: 'here', body: '/quote AT [$channel] $nick' }]);
     const networks = useNetworksStore();
     useBuffersStore().buffers['7:::server:7'] = {
+      key: '7:::server:7',
       networkId: 7,
       target: ':server:7',
       members: [],

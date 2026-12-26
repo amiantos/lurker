@@ -4,7 +4,7 @@
 import { onBeforeUnmount, watch } from 'vue';
 import { useRoute, useRouter, type Router } from 'vue-router';
 import { useNetworksStore } from '../stores/networks.js';
-import { useBuffersStore, bufferKey } from '../stores/buffers.js';
+import { useBuffersStore } from '../stores/buffers.js';
 import { useToastsStore } from '../stores/toasts.js';
 import { SYSTEM_KEY } from '../lib/virtualBuffers.js';
 import { connected } from './useSocket.js';
@@ -117,8 +117,7 @@ export function useBufferRoute(): void {
   function open(id: number): boolean {
     const buf = buffers.byId(id);
     if (!buf) return false;
-    const key = bufferKey(buf.networkId, buf.target);
-    if (key !== networks.activeKey) buffers.activate(buf.networkId, buf.target);
+    if (buf.key !== networks.activeKey) buffers.activate(buf.networkId, buf.target);
     return true;
   }
 

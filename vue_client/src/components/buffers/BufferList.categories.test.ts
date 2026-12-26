@@ -75,6 +75,7 @@ describe('BufferList custom categories', () => {
       const key = `${networkId}::${target}`;
       ids[key] = nextBufferId++;
       buffers.buffers[key] = {
+        key: key,
         id: ids[key],
         networkId,
         target,

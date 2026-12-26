@@ -29,7 +29,13 @@ function seed(uploads: boolean) {
   const buffers = useBuffersStore();
   networks.networks = [{ id: 1, name: 'testnet', host: 'irc.lurker.chat' }] as never;
   networks.states = { 1: { nick: 'me', state: 'connected' } } as never;
-  buffers.buffers[KEY] = { networkId: 1, target: '#chan', members: [], messages: [] } as never;
+  buffers.buffers[KEY] = {
+    key: KEY,
+    networkId: 1,
+    target: '#chan',
+    members: [],
+    messages: [],
+  } as never;
   networks.activeKey = KEY;
   useRecentBuffersStore().keys = [KEY];
   const auth = useAuthStore();
