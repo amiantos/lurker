@@ -3,7 +3,7 @@
 
 import { onBeforeUnmount, onMounted, watch } from 'vue';
 import { useNetworksStore } from '../stores/networks.js';
-import { useBuffersStore } from '../stores/buffers.js';
+import { idFor, useBuffersStore } from '../stores/buffers.js';
 import { usePinsStore } from '../stores/pins.js';
 import { useIgnoresStore } from '../stores/ignores.js';
 import { useCategoriesStore } from '../stores/categories.js';
@@ -141,7 +141,8 @@ export function useKeyboardShortcuts({
       highlighted,
       active,
       // Under FRIENDS / FAVORITES (a section group, not its network), or pinned.
-      kept: entry.groupId !== entry.networkId || pins.isPinned(entry.networkId, entry.target),
+      kept:
+        entry.groupId !== entry.networkId || pins.isPinned(idFor(entry.networkId, entry.target)),
     });
   }
 

@@ -82,8 +82,15 @@ describe('BufferStatusIcons', () => {
   });
 
   it('marks an always-notify channel', () => {
-    useChannelNotifyStore().applyChange(1, '#loud', { notifyAlways: true });
-    expect(labels(useBuffersStore().ensure(1, '#loud'))).toEqual(['Always notify']);
+    useChannelNotifyStore().applyChange({
+      bufferId: 7,
+      networkId: 1,
+      target: '#Loud',
+      notifyAlways: true,
+    });
+    // By id: the server's spelling of the channel is not the buffer's.
+    expect(labels(useBuffersStore().ensure(1, '#loud', 7))).toEqual(['Always notify']);
+    expect(labels(useBuffersStore().ensure(1, '#quiet', 8))).toEqual([]);
   });
 
   it('marks a muted channel and a muted DM, not one that is only un-notified', () => {
@@ -118,8 +125,13 @@ describe('BufferStatusIcons', () => {
 
   it('shows every state that holds, encryption first', () => {
     useFishTargetsStore().applySnapshot([{ networkId: 1, fishTargets: ['#all'] }]);
-    useChannelNotifyStore().applyChange(1, '#all', { notifyAlways: true });
-    expect(labels(useBuffersStore().ensure(1, '#all'))).toEqual([
+    useChannelNotifyStore().applyChange({
+      bufferId: 9,
+      networkId: 1,
+      target: '#all',
+      notifyAlways: true,
+    });
+    expect(labels(useBuffersStore().ensure(1, '#all', 9))).toEqual([
       'Encrypted with a FiSH key',
       'Always notify',
     ]);

@@ -1109,7 +1109,7 @@ function handleMessage(raw: string): void {
   }
   if (payload.kind === 'pins-changed') {
     const pins = usePinsStore();
-    pins.setNetwork(payload.networkId, payload.pinned || []);
+    pins.setNetwork(payload.networkId, payload.pinnedIds);
     return;
   }
   if (payload.kind === 'networks-changed') {
@@ -1141,12 +1141,15 @@ function handleMessage(raw: string): void {
   }
   if (payload.kind === 'nicklist-collapsed-changed') {
     const nicklistCollapse = useNicklistCollapseStore();
-    nicklistCollapse.applyChange(payload.networkId, payload.target, !!payload.collapsed);
+    nicklistCollapse.applyChange(payload.bufferId, !!payload.collapsed);
     return;
   }
   if (payload.kind === 'channel-notify-changed') {
     const channelNotify = useChannelNotifyStore();
-    channelNotify.applyChange(payload.networkId, payload.target, {
+    channelNotify.applyChange({
+      bufferId: payload.bufferId,
+      networkId: payload.networkId,
+      target: payload.target,
       notifyAlways: !!payload.notifyAlways,
     });
     return;

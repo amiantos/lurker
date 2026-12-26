@@ -3,77 +3,89 @@
 
 import { defineStore } from 'pinia';
 import { socketSend } from '../composables/useSocket.js';
-import { idFor } from './buffers.js';
 
 // notifyAlways: every message in the channel triggers push/toast without marking it a highlight.
 // The server is the source of truth: a toggle changes state only on its `channel-notify-changed` echo.
-
-export interface ChannelNotifyFlags {
-  notifyAlways: boolean;
-}
+// Keyed by buffer id, never by name: the server's spelling of a channel is not
+// always the open buffer's.
 
 export interface ChannelNotifyEntry {
+  bufferId: number;
   networkId: number;
+  /** As the server spells it. For display; a closed channel has no open buffer to name it. */
   target: string;
 }
 
 export const useChannelNotifyStore = defineStore('channelNotify', {
   state: () => ({
     // Only channels with the flag set have an entry.
-    byNetwork: {} as Record<number | string, Record<string, ChannelNotifyFlags>>,
+    byId: {} as Record<number, ChannelNotifyEntry>,
   }),
   getters: {
-    notifyAlways: (state) => (networkId: number | string, target: string) =>
-      !!state.byNetwork[networkId]?.[target]?.notifyAlways,
-    alwaysNotifyChannels: (state): ChannelNotifyEntry[] => {
-      const out: ChannelNotifyEntry[] = [];
-      for (const [networkId, byTarget] of Object.entries(state.byNetwork)) {
-        for (const [target, flags] of Object.entries(byTarget || {})) {
-          if (flags?.notifyAlways) out.push({ networkId: Number(networkId), target });
-        }
-      }
-      return out;
-    },
+    // A buffer with no id yet has no row on the server, so no flag.
+    notifyAlways: (state) => (bufferId: number | null | undefined) =>
+      bufferId != null && bufferId in state.byId,
+    alwaysNotifyChannels: (state): ChannelNotifyEntry[] => Object.values(state.byId),
   },
   actions: {
     applySnapshot(networks: any[]) {
-      const next: Record<number | string, Record<string, ChannelNotifyFlags>> = {};
+      const next: Record<number, ChannelNotifyEntry> = {};
       for (const n of networks || []) {
-        if (n?.networkId != null) next[n.networkId] = { ...n.channelNotify };
+        if (n?.networkId == null) continue;
+        for (const e of n.channelNotifyBuffers || []) {
+          if (typeof e?.bufferId !== 'number') continue;
+          next[e.bufferId] = {
+            bufferId: e.bufferId,
+            networkId: Number(n.networkId),
+            target: String(e.target ?? ''),
+          };
+        }
       }
-      this.byNetwork = next;
+      this.byId = next;
     },
-    applyChange(networkId: number | string, target: string, flags: ChannelNotifyFlags) {
-      if (!this.byNetwork[networkId]) this.byNetwork[networkId] = {};
-      if (flags.notifyAlways) {
-        this.byNetwork[networkId][target] = { notifyAlways: true };
+    applyChange(change: {
+      bufferId?: number | null;
+      networkId: number | string;
+      target: string;
+      notifyAlways: boolean;
+    }) {
+      const { bufferId } = change;
+      if (typeof bufferId !== 'number') return;
+      if (change.notifyAlways) {
+        this.byId[bufferId] = {
+          bufferId,
+          networkId: Number(change.networkId),
+          target: change.target,
+        };
       } else {
-        delete this.byNetwork[networkId][target];
+        delete this.byId[bufferId];
       }
     },
-    setNotifyAlways(networkId: number | string, target: string, notifyAlways: boolean) {
+    // The names address a buffer whose id this client has not learned yet.
+    setNotifyAlways(
+      buf: { id?: number; networkId: number | string | null; target: string },
+      notifyAlways: boolean,
+    ) {
       socketSend({
         type: 'set-channel-notify-always',
-        networkId,
-        target,
+        networkId: buf.networkId,
+        target: buf.target,
         notifyAlways,
-        bufferId: idFor(networkId, target),
+        bufferId: buf.id,
       });
     },
-    // A closed buffer keeps its flag, as on the server (#1421); only a buffer
-    // absorbed by a merge is dropped.
-    dropBuffer(networkId: number | string | null, target: string) {
-      if (networkId == null) return;
-      const map = this.byNetwork[networkId];
-      if (map && target in map) delete map[target];
+    // A merge: the survivor keeps its own flag, else adopts the absorbed
+    // buffer's, as the server does.
+    absorbBuffer(absorbedId: number, survivorId: number) {
+      const absorbed = this.byId[absorbedId];
+      if (!absorbed) return;
+      delete this.byId[absorbedId];
+      if (!(survivorId in this.byId)) this.byId[survivorId] = { ...absorbed, bufferId: survivorId };
     },
-    rekeyBuffer(networkId: number | string | null, from: string, to: string) {
-      if (networkId == null) return;
-      const map = this.byNetwork[networkId];
-      if (!map || !(from in map)) return;
-      // Destination wins on a merge collision.
-      if (!(to in map)) map[to] = map[from];
-      delete map[from];
+    // The name is for display only.
+    renameBuffer(bufferId: number, to: string) {
+      const entry = this.byId[bufferId];
+      if (entry) entry.target = to;
     },
   },
 });

@@ -73,7 +73,7 @@ export function useBufferActions(): BufferActionsAPI {
     const isDccChat = isDccChatTarget(buf.target);
     const peerNick = isDccChat ? dccChatPeer(buf.target) : buf.target;
     const kind = isChannel ? 'Channel' : isDccChat ? 'DCC Chat' : 'DM';
-    const pinned = pins.isPinned(networkId, buf.target);
+    const pinned = pins.isPinned(buf.id);
     const favorited = !isDccChat && favorites.isFavorite(networkId, buf.target);
     const favoriteSection = isChannel ? 'Favorites' : 'Friends';
     const items: ContextMenuItem[] = [];
@@ -98,12 +98,12 @@ export function useBufferActions(): BufferActionsAPI {
           ? {
               label: `Unpin ${kind}`,
               icon: PinOffIcon,
-              onClick: () => pins.unpin(networkId, buf.target),
+              onClick: () => pins.unpin(buf),
             }
           : {
               label: `Pin ${kind}`,
               icon: PinIcon,
-              onClick: () => pins.pin(networkId, buf.target),
+              onClick: () => pins.pin(buf),
             },
       );
     }
@@ -151,7 +151,7 @@ export function useBufferActions(): BufferActionsAPI {
     items.push(
       { divider: true },
       ...(isChannel
-        ? notify.channelItems(networkId, buf.target)
+        ? notify.channelItems(networkId, buf.target, buf.id)
         : notify.dmItems(networkId, buf.target)),
     );
     if (isChannel) {

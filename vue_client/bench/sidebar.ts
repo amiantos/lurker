@@ -73,7 +73,7 @@ const ids = new Map<string, number>();
 function seed(): void {
   const nets = [];
   const states: Record<number, unknown> = {};
-  const pins: Record<number, string[]> = {};
+  const pins: Record<number, number[]> = {};
   for (let n = 1; n <= NETS; n++) {
     nets.push({ id: n, name: `network-${n}`, collapsed: false, hide_muted: false });
     states[n] = { networkId: n, state: 'connected', nick: 'me', channels: [] };
@@ -98,7 +98,7 @@ function seed(): void {
       } as never;
       if (!target.startsWith(':')) keys.push(key);
     }
-    pins[n] = targets.slice(1, 4);
+    pins[n] = targets.slice(1, 4).map((t) => ids.get(`${n}::${t}`)!);
   }
   networks.networks = nets as never;
   networks.states = states as never;

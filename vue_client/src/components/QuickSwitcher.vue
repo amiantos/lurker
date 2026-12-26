@@ -140,7 +140,7 @@ const allRows = computed<Row[]>(() => {
       unread: buf?.unread || 0,
       style: dmStyle(entry.networkId, entry.target),
       key: entry.key,
-      pinned: pins.isPinned(entry.networkId, entry.target),
+      pinned: pins.isPinned(buf?.id),
       sortKey: bufferSortKey(entry.target as string),
     };
   });

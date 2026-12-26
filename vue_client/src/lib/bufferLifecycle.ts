@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // Every store holding per-buffer state, and the lifecycle sweeps over it. A
-// store that keys anything by buffer must join the list below.
+// store that keys anything by buffer must join one of the two lists below:
+// by name (`participants`) or by buffer id (`idKeyed`).
 
 import { useBuffersStore, bufferKeyForId } from '../stores/buffers.js';
 import { useNetworksStore } from '../stores/networks.js';
@@ -31,16 +32,25 @@ const participants: Array<() => BufferLifecycleParticipant> = [
   () => useRecentBuffersStore(),
   () => useDraftStore(),
   () => useInputHistoryStore(),
-  () => usePinsStore(),
   () => useFavoritesStore(),
   () => useCategoriesStore(),
+];
+
+/** A store of server-owned state, keyed by buffer id. A rename does not touch
+ *  it and neither does a close: the server keeps the row (#1421), and where it
+ *  does not, its own echo says so. Only a merge moves anything. */
+export interface IdKeyedParticipant {
+  /** The survivor keeps its own state, else takes the absorbed buffer's. */
+  absorbBuffer(absorbedId: number, survivorId: number): void;
+  /** For a store that holds the name for display. */
+  renameBuffer?(bufferId: number, to: string): void;
+}
+
+const idKeyed: Array<() => IdKeyedParticipant> = [
+  () => usePinsStore(),
   () => useNicklistCollapseStore(),
   () => useChannelNotifyStore(),
 ];
-
-// State the server keeps across a close and rejoin (#1421). Still swept on a
-// rename and on a merge-absorbed buffer.
-const keptOnClose: Array<() => BufferLifecycleParticipant> = [() => useChannelNotifyStore()];
 
 // The server can send a differently-cased name (#289/#327); most other stores
 // key by the exact casing the buffers store holds.
@@ -50,11 +60,7 @@ function canonicalTarget(networkId: number | string | null, target: string): str
 
 export function bufferClosed(networkId: number | string | null, target: string): void {
   const canonical = canonicalTarget(networkId, target);
-  const kept = new Set(keptOnClose.map((get) => get()));
-  for (const get of participants) {
-    const store = get();
-    if (!kept.has(store)) store.dropBuffer(networkId, canonical);
-  }
+  for (const get of participants) get().dropBuffer(networkId, canonical);
 }
 
 function bufferAbsorbed(networkId: number | string | null, target: string): void {
@@ -89,6 +95,19 @@ export function applyBufferRenamed(payload: {
 }): void {
   const { networkId, from, to, bufferId, merged, mergedFromBufferId } = payload;
   let followToSurvivor = false;
+  if (typeof bufferId === 'number') {
+    // While the absorbed buffer still resolves: its id may only be known locally.
+    const absorbedId = merged
+      ? (mergedFromBufferId ?? useBuffersStore().findByTarget(networkId, to)?.id)
+      : undefined;
+    for (const get of idKeyed) {
+      const store = get();
+      if (typeof absorbedId === 'number' && absorbedId !== bufferId) {
+        store.absorbBuffer(absorbedId, bufferId);
+      }
+      store.renameBuffer?.(bufferId, to);
+    }
+  }
   if (merged) {
     // Identify the absorbed row by id, not by from/to: a DM nick collision
     // absorbs the row at `to`, a casemapping refold (#707) the row at `from`.

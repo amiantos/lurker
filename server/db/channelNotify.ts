@@ -67,13 +67,19 @@ export function listChannelNotifyForUser(
   return byNetwork;
 }
 
-/** The snapshot's `channelNotifyIds`: the buffers listChannelNotifyForUser names. */
-export function listChannelNotifyIdsForUser(userId: number): Map<number, number[]> {
-  const byNetwork = new Map<number, number[]>();
-  for (const row of listForUserStmt.all(userId) as Array<{ networkId: number; bufferId: number }>) {
+/** The snapshot's `channelNotifyBuffers`: listChannelNotifyForUser by buffer id. */
+export function listChannelNotifyBuffersForUser(
+  userId: number,
+): Map<number, Array<{ bufferId: number; target: string }>> {
+  const byNetwork = new Map<number, Array<{ bufferId: number; target: string }>>();
+  for (const row of listForUserStmt.all(userId) as Array<{
+    networkId: number;
+    bufferId: number;
+    target: string;
+  }>) {
     if (!byNetwork.has(row.networkId)) byNetwork.set(row.networkId, []);
     // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-    byNetwork.get(row.networkId)!.push(row.bufferId);
+    byNetwork.get(row.networkId)!.push({ bufferId: row.bufferId, target: row.target });
   }
   return byNetwork;
 }

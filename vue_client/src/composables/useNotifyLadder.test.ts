@@ -27,22 +27,37 @@ describe('useNotifyLadder channel rungs', () => {
   it('clears notify-always set elsewhere while the menu was open', () => {
     const notify = useChannelNotifyStore();
     const set = vi.spyOn(notify, 'setNotifyAlways');
-    const items = useNotifyLadder().channelItems(1, '#chan');
+    const items = useNotifyLadder().channelItems(1, '#chan', 42);
     // Another device turns All messages on while this menu sits open.
-    notify.applyChange(1, '#chan', { notifyAlways: true });
+    notify.applyChange({ bufferId: 42, networkId: 1, target: '#chan', notifyAlways: true });
     items.find((i) => i.label === 'Highlights only')?.onClick?.();
-    expect(set).toHaveBeenCalledWith(1, '#chan', false);
+    expect(set).toHaveBeenCalledWith({ id: 42, networkId: 1, target: '#chan' }, false);
   });
 
   it('leaves notify-always alone when it already matches at the tap', () => {
     const notify = useChannelNotifyStore();
     const set = vi.spyOn(notify, 'setNotifyAlways');
-    notify.applyChange(1, '#chan', { notifyAlways: true });
-    const items = useNotifyLadder().channelItems(1, '#chan');
+    notify.applyChange({ bufferId: 42, networkId: 1, target: '#chan', notifyAlways: true });
+    const items = useNotifyLadder().channelItems(1, '#chan', 42);
     // Turned off elsewhere while the menu was open: nothing to change.
-    notify.applyChange(1, '#chan', { notifyAlways: false });
+    notify.applyChange({ bufferId: 42, networkId: 1, target: '#chan', notifyAlways: false });
     items.find((i) => i.label === 'Highlights only')?.onClick?.();
     expect(set).not.toHaveBeenCalled();
+  });
+
+  // The reported bug: the row is `#Chan`, the open buffer `#chan`. Looked up
+  // by name the flag was missed, so the menu showed Highlights only and
+  // neither rung sent anything useful.
+  it('reads and clears a flag whose server name is cased differently', () => {
+    const notify = useChannelNotifyStore();
+    const set = vi.spyOn(notify, 'setNotifyAlways');
+    notify.applySnapshot([
+      { networkId: 1, channelNotifyBuffers: [{ bufferId: 42, target: '#Chan' }] },
+    ]);
+    const items = useNotifyLadder().channelItems(1, '#chan', 42);
+    expect(items.find((i) => i.label === 'All messages')?.icon).toBe(CircleDotIcon);
+    items.find((i) => i.label === 'Highlights only')?.onClick?.();
+    expect(set).toHaveBeenCalledWith({ id: 42, networkId: 1, target: '#chan' }, false);
   });
 });
 
@@ -87,7 +102,7 @@ describe('useNotifyLadder Suppress Highlights', () => {
 
   it('adds a rule of its own and touches nothing else', () => {
     seed([rule(['NOUNREAD', 'NONOTIFY'], ['#chan'])]);
-    const items = useNotifyLadder().channelItems(1, '#chan');
+    const items = useNotifyLadder().channelItems(1, '#chan', 42);
     expect(box(items)!.icon).toBe(SquareIcon);
     tap(items, 'Suppress Highlights');
     expect(added).toEqual([{ channels: ['#chan'], levels: ['NOHIGHLIGHT'] }]);
@@ -96,7 +111,7 @@ describe('useNotifyLadder Suppress Highlights', () => {
 
   it('shows checked, beside whatever level is set', () => {
     seed([rule(['NOUNREAD', 'NONOTIFY'], ['#chan']), rule(['NOHIGHLIGHT'], ['#chan'], 10)]);
-    const items = useNotifyLadder().channelItems(1, '#chan');
+    const items = useNotifyLadder().channelItems(1, '#chan', 42);
     expect(box(items)!.icon).toBe(SquareCheckIcon);
     expect(items.find((i) => i.label === 'Muted')!.icon).not.toBe(
       items.find((i) => i.label === 'Nothing')!.icon,
@@ -105,14 +120,14 @@ describe('useNotifyLadder Suppress Highlights', () => {
 
   it('clearing it removes only its own rule', () => {
     seed([rule(['NOUNREAD', 'NONOTIFY'], ['#chan']), rule(['NOHIGHLIGHT'], ['#chan'], 10)]);
-    tap(useNotifyLadder().channelItems(1, '#chan'), 'Suppress Highlights');
+    tap(useNotifyLadder().channelItems(1, '#chan', 42), 'Suppress Highlights');
     expect(removed).toEqual([10]);
     expect(added).toEqual([]);
   });
 
   it('is left alone by a change of level', () => {
     seed([rule(['NOHIGHLIGHT'], ['#chan'], 10)]);
-    tap(useNotifyLadder().channelItems(1, '#chan'), 'Muted');
+    tap(useNotifyLadder().channelItems(1, '#chan', 42), 'Muted');
     expect(removed).toEqual([]);
     expect(added).toHaveLength(1);
     expect(added[0].levels).not.toContain('NOHIGHLIGHT');
@@ -120,7 +135,7 @@ describe('useNotifyLadder Suppress Highlights', () => {
 
   it('does not read a hand-typed NOUNREAD rule as its own, or disturb it', () => {
     seed([rule(['NOUNREAD'], ['#chan'])]);
-    const items = useNotifyLadder().channelItems(1, '#chan');
+    const items = useNotifyLadder().channelItems(1, '#chan', 42);
     expect(box(items)!.icon).toBe(SquareIcon);
     tap(items, 'Suppress Highlights');
     expect(removed).toEqual([]);
@@ -128,7 +143,7 @@ describe('useNotifyLadder Suppress Highlights', () => {
 
   it('acts on the state at the tap, not as the menu opened', () => {
     seed([]);
-    const items = useNotifyLadder().channelItems(1, '#chan');
+    const items = useNotifyLadder().channelItems(1, '#chan', 42);
     // Ticked on another device while this menu sat open: nothing to add.
     seed([rule(['NOHIGHLIGHT'], ['#chan'], 10)]);
     tap(items, 'Suppress Highlights');
@@ -183,7 +198,7 @@ describe('useNotifyLadder with custom rules', () => {
 
   it('shows a combined rule as what it does, and does not edit it', () => {
     seed([rule({ levels: ['NOHIGHLIGHT', 'NOUNREAD', 'NONOTIFY'] })]);
-    const items = useNotifyLadder().channelItems(1, '#chan');
+    const items = useNotifyLadder().channelItems(1, '#chan', 42);
     expect(picked(items)).toBe('Muted');
     expect(box(items).icon).toBe(SquareCheckIcon);
     expect(locked(items)).toBe(true);
@@ -191,7 +206,7 @@ describe('useNotifyLadder with custom rules', () => {
 
   it('leaves the rules the menu writes itself editable', () => {
     seed([rule({ levels: ['NOUNREAD', 'NONOTIFY'] }), rule({ id: 10, levels: ['NOHIGHLIGHT'] })]);
-    const items = useNotifyLadder().channelItems(1, '#chan');
+    const items = useNotifyLadder().channelItems(1, '#chan', 42);
     expect(picked(items)).toBe('Muted');
     expect(box(items).icon).toBe(SquareCheckIcon);
     expect(open(items)).toBe(true);
@@ -199,7 +214,7 @@ describe('useNotifyLadder with custom rules', () => {
 
   it('does not edit a timed mute, which a level change would make permanent', () => {
     seed([rule({ levels: ['NOUNREAD', 'NONOTIFY'], expiresAt: '2999-01-01T00:00:00.000Z' })]);
-    const items = useNotifyLadder().channelItems(1, '#chan');
+    const items = useNotifyLadder().channelItems(1, '#chan', 42);
     expect(picked(items)).toBe('Muted');
     expect(rungsLocked(items)).toBe(true);
     expect(noted(items)).toBe(true);
@@ -209,7 +224,7 @@ describe('useNotifyLadder with custom rules', () => {
 
   it('locks only the box for a timed Suppress Highlights', () => {
     seed([rule({ levels: ['NOHIGHLIGHT'], expiresAt: '2999-01-01T00:00:00.000Z' })]);
-    const items = useNotifyLadder().channelItems(1, '#chan');
+    const items = useNotifyLadder().channelItems(1, '#chan', 42);
     expect(box(items).icon).toBe(SquareCheckIcon);
     expect(box(items).disabled).toBe(true);
     expect(rungsOpen(items)).toBe(true);
@@ -218,7 +233,7 @@ describe('useNotifyLadder with custom rules', () => {
 
   it('does not edit a hand-typed NOUNREAD with no NONOTIFY', () => {
     seed([rule({ levels: ['NOUNREAD'] })]);
-    const items = useNotifyLadder().channelItems(1, '#chan');
+    const items = useNotifyLadder().channelItems(1, '#chan', 42);
     expect(rungsLocked(items)).toBe(true);
   });
 
@@ -228,7 +243,7 @@ describe('useNotifyLadder with custom rules', () => {
     const remove = vi.spyOn(ignores, 'removeRule').mockImplementation(() => undefined as never);
     seed([rule({ levels: ['NOUNREAD', 'NONOTIFY'], expiresAt: '2001-01-01T00:00:00.000Z' })]);
     useNotifyLadder()
-      .channelItems(1, '#chan')
+      .channelItems(1, '#chan', 42)
       .find((i) => i.label === 'Muted')!.onClick!();
     expect(add).toHaveBeenCalledTimes(1);
     expect(remove).not.toHaveBeenCalled();
@@ -236,30 +251,40 @@ describe('useNotifyLadder with custom rules', () => {
 
   it("shows the menu's own Nothing over All messages, as the veto would", () => {
     seed([rule({ levels: ['NONOTIFY'] })]);
-    useChannelNotifyStore().applyChange(1, '#chan', { notifyAlways: true });
-    const items = useNotifyLadder().channelItems(1, '#chan');
+    useChannelNotifyStore().applyChange({
+      bufferId: 42,
+      networkId: 1,
+      target: '#chan',
+      notifyAlways: true,
+    });
+    const items = useNotifyLadder().channelItems(1, '#chan', 42);
     expect(picked(items)).toBe('Nothing');
     expect(open(items)).toBe(true);
   });
 
   it('ignores a timed mute that has lapsed', () => {
     seed([rule({ levels: ['NOUNREAD', 'NONOTIFY'], expiresAt: '2001-01-01T00:00:00.000Z' })]);
-    const items = useNotifyLadder().channelItems(1, '#chan');
+    const items = useNotifyLadder().channelItems(1, '#chan', 42);
     expect(picked(items)).toBe('Highlights only');
     expect(open(items)).toBe(true);
   });
 
   it('does not edit when two rules of a kind cover the scope', () => {
     seed([rule({ levels: ['NONOTIFY'] })], [rule({ id: 10, levels: ['NOUNREAD', 'NONOTIFY'] })]);
-    const items = useNotifyLadder().channelItems(1, '#chan');
+    const items = useNotifyLadder().channelItems(1, '#chan', 42);
     expect(picked(items)).toBe('Muted');
     expect(locked(items)).toBe(true);
   });
 
   it('shows a custom silencing rule over All messages, as the veto would', () => {
     seed([rule({ levels: ['NOHIGHLIGHT', 'NONOTIFY'] })]);
-    useChannelNotifyStore().applyChange(1, '#chan', { notifyAlways: true });
-    expect(picked(useNotifyLadder().channelItems(1, '#chan'))).toBe('Nothing');
+    useChannelNotifyStore().applyChange({
+      bufferId: 42,
+      networkId: 1,
+      target: '#chan',
+      notifyAlways: true,
+    });
+    expect(picked(useNotifyLadder().channelItems(1, '#chan', 42))).toBe('Nothing');
   });
 
   it('is not moved by rules about a sender, a phrase, or event types', () => {
@@ -270,7 +295,7 @@ describe('useNotifyLadder with custom rules', () => {
       rule({ id: 4, isExcept: true, levels: ['NONOTIFY'] }),
       rule({ id: 5, channels: ['#other'], levels: ['NOUNREAD', 'NONOTIFY'] }),
     ]);
-    const items = useNotifyLadder().channelItems(1, '#chan');
+    const items = useNotifyLadder().channelItems(1, '#chan', 42);
     expect(picked(items)).toBe('Highlights only');
     expect(box(items).icon).toBe(SquareIcon);
     expect(open(items)).toBe(true);

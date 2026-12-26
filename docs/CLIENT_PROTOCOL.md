@@ -468,7 +468,7 @@ One per network inside `kind:'snapshot'` (`ircConnection.snapshot()`,
   // spelling, which can differ in case from `channels[].name`, the ircd's.
   pinnedIds: [ <bufferId> ],               // parallel-indexed with `pinned`
   collapsedNicklistIds: { "<bufferId>": true },
-  channelNotifyIds: [ <bufferId> ],        // the buffers with notify-always on
+  channelNotifyBuffers: [ { bufferId, target } ],   // the buffers with notify-always on
   collapsed: false, hideMuted: false,      // sidebar view state for this network (#1432, #1034)
   e2eChannels: [],                         // always empty since 2.9.0 (RPE2E was removed); ignore
   fishTargets: [ "<channel or nick>" ],    // names with a FiSH key (2.9.0, §9.9). Never the keys

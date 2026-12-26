@@ -8,6 +8,8 @@ import { isChannelTarget, stripChannelPrefix, dccChatPeer } from '../../../share
 
 interface BufferEntry {
   target: string;
+  // The server's id; absent until the client has learned it.
+  id?: number;
 }
 
 interface Network {
@@ -15,7 +17,8 @@ interface Network {
 }
 
 interface PinsStore {
-  forNetwork(networkId: string | number): string[] | null | undefined;
+  // Buffer ids, in pin order.
+  forNetwork(networkId: string | number): number[] | null | undefined;
 }
 
 interface BuffersStore {
@@ -125,21 +128,30 @@ export function flattenBufferOrder({
       groupId: net.id,
     });
 
-    const pinnedTargets = pins.forNetwork(net.id) || [];
-    const pinnedSet = new Set(pinnedTargets);
+    const pinnedIds = pins.forNetwork(net.id) || [];
+    const pinnedSet = new Set(pinnedIds);
     const all = buffers.forNetwork(net.id);
-    const byTarget = new Map<string, BufferEntry>();
-    for (const b of all) byTarget.set(b.target, b);
+    const byId = new Map<number, BufferEntry>();
+    for (const b of all) if (b.id != null) byId.set(b.id, b);
 
-    for (const t of pinnedTargets) {
-      if (byTarget.has(t) && !isExcluded(net.id, t))
-        out.push({ networkId: net.id, target: t, key: `${net.id}::${t}`, groupId: net.id });
+    // A pin with no open buffer (the pin persists on the server) is left out.
+    for (const id of pinnedIds) {
+      const b = byId.get(id);
+      if (b && !isExcluded(net.id, b.target))
+        out.push({
+          networkId: net.id,
+          target: b.target,
+          key: `${net.id}::${b.target}`,
+          groupId: net.id,
+        });
     }
 
     const unpinned = all
       .filter(
         (b) =>
-          !isServerTarget(b.target) && !pinnedSet.has(b.target) && !isExcluded(net.id, b.target),
+          !isServerTarget(b.target) &&
+          !(b.id != null && pinnedSet.has(b.id)) &&
+          !isExcluded(net.id, b.target),
       )
       .toSorted((a, b) => {
         const oa = bufferOrder(a.target);

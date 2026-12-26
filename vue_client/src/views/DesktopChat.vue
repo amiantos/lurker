@@ -589,8 +589,7 @@ const memberCount = computed(() => {
 // look.layout.show_member_list default.
 const showMembers = computed(() => {
   if (!isChannel.value || !active.value) return false;
-  const { networkId, target } = active.value;
-  const override = nicklistCollapse.override(networkId, target);
+  const override = nicklistCollapse.override((activeBuf.value as Buffer | null)?.id);
   if (override !== undefined) return !override;
   return settings.effective('look.layout.show_member_list');
 });
@@ -603,7 +602,10 @@ function toggleMembers() {
   if (!isChannel.value || !active.value) return;
   const { networkId, target } = active.value;
   // The current visibility is the new collapsed flag.
-  nicklistCollapse.setCollapsed(networkId, target, !!showMembers.value);
+  nicklistCollapse.setCollapsed(
+    { id: (activeBuf.value as Buffer | null)?.id, networkId, target },
+    !!showMembers.value,
+  );
 }
 
 // Stray clicks in the chat frame focus the message input, except on

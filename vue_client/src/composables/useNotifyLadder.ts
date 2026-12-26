@@ -112,8 +112,13 @@ export function useNotifyLadder() {
     });
   }
 
-  function channelItems(networkId: number, target: string): ContextMenuItem[] {
-    const notifyAlways = channelNotify.notifyAlways(networkId, target);
+  // `bufferId` is undefined until the buffer's id is known; it then has no flag.
+  function channelItems(
+    networkId: number,
+    target: string,
+    bufferId: number | undefined,
+  ): ContextMenuItem[] {
+    const notifyAlways = channelNotify.notifyAlways(bufferId);
     const state = ignores.bufferSilencing(networkId, target);
     const { levels } = state;
     // A silencing rule wins over All messages, as the ignore veto does when a line arrives.
@@ -121,8 +126,8 @@ export function useNotifyLadder() {
       notifyAlways && !levels.includes('NONOTIFY') ? 'all' : rungFromLevels(levels, 'highlights');
     // Reconciles against the state when tapped, not when the menu opened (#1136).
     const set = (rung: Rung) => {
-      if ((rung === 'all') !== channelNotify.notifyAlways(networkId, target)) {
-        channelNotify.setNotifyAlways(networkId, target, rung === 'all');
+      if ((rung === 'all') !== channelNotify.notifyAlways(bufferId)) {
+        channelNotify.setNotifyAlways({ id: bufferId, networkId, target }, rung === 'all');
       }
       reconcileRule(networkId, ignores.bufferMuteRule(networkId, target), levelsForRung(rung), [
         target.toLowerCase(),

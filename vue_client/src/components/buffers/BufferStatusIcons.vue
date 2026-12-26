@@ -51,7 +51,7 @@ const items = computed<StatusItem[]>(() => {
   if (fishTargets.hasKey(networkId, target)) {
     out.push({ key: 'fish', icon: LockIcon, label: 'Encrypted with a FiSH key' });
   }
-  if (channelNotify.notifyAlways(networkId, target)) {
+  if (channelNotify.notifyAlways(props.buf.id)) {
     out.push({ key: 'notify', icon: BellRingIcon, label: 'Always notify' });
   }
   if (ignores.bufferMutesUnread(networkId, target)) {

@@ -3,57 +3,55 @@
 
 import { defineStore } from 'pinia';
 import { socketSend } from '../composables/useSocket.js';
-import { idFor } from './buffers.js';
 
 // Per-channel override of the desktop nicklist's collapsed state.
 // Server-authoritative: a toggle changes state only on the
 // `nicklist-collapsed-changed` echo.
+// Keyed by buffer id, never by name: the server's spelling of a channel is not
+// always the open buffer's.
 export const useNicklistCollapseStore = defineStore('nicklistCollapse', {
   state: () => ({
     // true = collapsed.
-    byNetwork: {} as Record<number | string, Record<string, boolean>>,
+    byId: {} as Record<number, boolean>,
   }),
   getters: {
     // undefined = never toggled; the caller uses look.layout.show_member_list.
-    override: (state) => (networkId: number | string, target: string) =>
-      state.byNetwork[networkId]?.[target],
+    override: (state) => (bufferId: number | null | undefined) =>
+      bufferId == null ? undefined : state.byId[bufferId],
   },
   actions: {
-    setNetwork(networkId: number | string, map: Record<string, boolean>) {
-      this.byNetwork[networkId] = { ...map };
-    },
     applySnapshot(networks: any[]) {
-      const next: Record<number | string, Record<string, boolean>> = {};
+      const next: Record<number, boolean> = {};
       for (const n of networks || []) {
-        if (n?.networkId != null) next[n.networkId] = { ...n.collapsedNicklists };
+        for (const [id, collapsed] of Object.entries(n?.collapsedNicklistIds || {})) {
+          if (Number.isInteger(Number(id))) next[Number(id)] = !!collapsed;
+        }
       }
-      this.byNetwork = next;
+      this.byId = next;
     },
-    applyChange(networkId: number | string, target: string, collapsed: boolean) {
-      if (!this.byNetwork[networkId]) this.byNetwork[networkId] = {};
-      this.byNetwork[networkId][target] = collapsed;
+    applyChange(bufferId: number | null | undefined, collapsed: boolean) {
+      if (typeof bufferId === 'number') this.byId[bufferId] = collapsed;
     },
-    setCollapsed(networkId: number | string, target: string, collapsed: boolean) {
+    // The names address a buffer whose id this client has not learned yet.
+    setCollapsed(
+      buf: { id?: number; networkId: number | string | null; target: string },
+      collapsed: boolean,
+    ) {
       socketSend({
         type: 'set-nicklist-collapsed',
-        networkId,
-        target,
+        networkId: buf.networkId,
+        target: buf.target,
         collapsed,
-        bufferId: idFor(networkId, target),
+        bufferId: buf.id,
       });
     },
-    dropBuffer(networkId: number | string | null, target: string) {
-      if (networkId == null) return;
-      const map = this.byNetwork[networkId];
-      if (map && target in map) delete map[target];
-    },
-    rekeyBuffer(networkId: number | string | null, from: string, to: string) {
-      if (networkId == null) return;
-      const map = this.byNetwork[networkId];
-      if (!map || !(from in map)) return;
-      // Destination wins on a merge collision.
-      if (!(to in map)) map[to] = map[from];
-      delete map[from];
+    // A merge: the survivor keeps its own override, else adopts the absorbed
+    // buffer's, as the server does.
+    absorbBuffer(absorbedId: number, survivorId: number) {
+      if (!(absorbedId in this.byId)) return;
+      const collapsed = this.byId[absorbedId];
+      delete this.byId[absorbedId];
+      if (!(survivorId in this.byId)) this.byId[survivorId] = collapsed;
     },
   },
 });

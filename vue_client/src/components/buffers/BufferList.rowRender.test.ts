@@ -73,7 +73,7 @@ describe('BufferList: what a change re-renders', () => {
         joined: true,
       } as never;
     });
-    usePinsStore().byNetwork = { 1: ['#a3'] } as never;
+    usePinsStore().byNetwork = { 1: [3] };
     useFavoritesStore().apply([
       { networkId: 1, target: '#a5', bufferId: 5, kind: 'channel' },
       { networkId: 1, target: 'friend', bufferId: 6, kind: 'friend' },

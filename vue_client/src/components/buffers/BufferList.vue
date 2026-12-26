@@ -613,7 +613,9 @@ const placedUnpinnedByNet = computed(() => {
   for (const net of networks.networks) {
     const pinnedSet = new Set(pins.forNetwork(net.id));
     const rows = (buffersByNet.value.get(net.id) ?? [])
-      .filter((b) => !isServerBuffer(b) && !pinnedSet.has(b.target) && !isFavoriteBuf(b))
+      .filter(
+        (b) => !isServerBuffer(b) && !(b.id != null && pinnedSet.has(b.id)) && !isFavoriteBuf(b),
+      )
       .map((buf) => ({ buf, order: bufferOrder(buf), key: sortKey(buf.target) }))
       .toSorted((a, b) => a.order - b.order || a.key.localeCompare(b.key))
       .map((r) => r.buf);
@@ -673,11 +675,13 @@ function netHeadCount(networkId: number): number {
 function syncPinned(): void {
   if (dragging.value) return;
   for (const net of networks.networks) {
-    const targets = pins.forNetwork(net.id);
-    const bufByTarget = new Map<string, Buffer>();
-    for (const b of buffersByNet.value.get(net.id) ?? []) bufByTarget.set(b.target, b);
-    const list = targets
-      .map((t) => bufByTarget.get(t))
+    const bufById = new Map<number, Buffer>();
+    for (const b of buffersByNet.value.get(net.id) ?? []) {
+      if (b.id != null) bufById.set(b.id, b);
+    }
+    const list = pins
+      .forNetwork(net.id)
+      .map((id) => bufById.get(id))
       .filter((b): b is Buffer => !!b && !isFavoriteBuf(b));
     if (!pinnedBufsByNet[net.id]) {
       pinnedBufsByNet[net.id] = list;
@@ -712,7 +716,7 @@ function onPinDragEnd(networkId: number): void {
   const list = pinnedBufsByNet[networkId] || [];
   pins.reorder(
     networkId,
-    list.map((b) => b.target),
+    list.map((b) => b.id).filter((id): id is number => id != null),
   );
   catchUpAfterDrag('pins');
 }

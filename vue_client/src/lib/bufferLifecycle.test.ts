@@ -36,13 +36,13 @@ function seedEverything() {
   useRecentBuffersStore().keys = [KEY, `${NET}::#other`];
   useDraftStore().drafts[KEY] = 'half-typed';
   useInputHistoryStore().seed(NET, TARGET, ['first line']);
-  usePinsStore().byNetwork[NET] = [TARGET, '#other'];
+  usePinsStore().byNetwork[NET] = [42, 43];
   useFavoritesStore().entries = [
     { networkId: NET, target: TARGET, bufferId: 42 },
     { networkId: NET, target: '#other', bufferId: 43 },
   ];
-  useNicklistCollapseStore().byNetwork[NET] = { [TARGET]: true };
-  useChannelNotifyStore().byNetwork[NET] = { [TARGET]: { notifyAlways: true } };
+  useNicklistCollapseStore().byId = { 42: true };
+  useChannelNotifyStore().byId = { 42: { bufferId: 42, networkId: NET, target: TARGET } };
 }
 
 // One assertion per participating store, so a regression names its store.
@@ -54,10 +54,10 @@ function presence() {
     recent: useRecentBuffersStore().keys.includes(KEY),
     draft: KEY in useDraftStore().drafts,
     inputHistory: useInputHistoryStore().forBuffer(NET, TARGET).length > 0,
-    pin: usePinsStore().byNetwork[NET]?.includes(TARGET) ?? false,
+    pin: usePinsStore().isPinned(42),
     favorite: useFavoritesStore().isFavorite(NET, TARGET),
-    nicklist: TARGET in (useNicklistCollapseStore().byNetwork[NET] ?? {}),
-    notify: TARGET in (useChannelNotifyStore().byNetwork[NET] ?? {}),
+    nicklist: useNicklistCollapseStore().override(42) !== undefined,
+    notify: useChannelNotifyStore().notifyAlways(42),
   };
 }
 
@@ -79,17 +79,15 @@ describe('bufferClosed', () => {
       recent: false,
       draft: false,
       inputHistory: false,
-      pin: false,
       favorite: false,
-      nicklist: false,
-      // The server keeps the notify preference across a leave and rejoin (#1421).
+      // State keyed by buffer id is the server's: it keeps the notify flag and
+      // the nicklist override across a leave and rejoin (#1421), and says so
+      // itself (`pins-changed`) when a close takes the pin.
+      pin: true,
+      nicklist: true,
       notify: true,
     });
-    // Rejoin.
-    useBuffersStore().ensure(NET, TARGET, 42);
-    expect(useChannelNotifyStore().notifyAlways(NET, TARGET)).toBe(true);
     expect(useNavHistoryStore().stack).toEqual([`${NET}::#other`]);
-    expect(usePinsStore().byNetwork[NET]).toEqual(['#other']);
     expect(useFavoritesStore().entries.map((e) => e.target)).toEqual(['#other']);
   });
 
@@ -117,10 +115,11 @@ describe('bufferRenamed', () => {
     expect(useRecentBuffersStore().keys[0]).toBe(NEW_KEY);
     expect(useDraftStore().drafts[NEW_KEY]).toBe('half-typed');
     expect(useInputHistoryStore().forBuffer(NET, RENAMED)).toEqual(['first line']);
-    expect(usePinsStore().byNetwork[NET]).toEqual([RENAMED, '#other']);
     expect(useFavoritesStore().entries.map((e) => e.target)).toEqual([RENAMED, '#other']);
-    expect(useNicklistCollapseStore().byNetwork[NET]?.[RENAMED]).toBe(true);
-    expect(useChannelNotifyStore().byNetwork[NET]?.[RENAMED]).toEqual({ notifyAlways: true });
+    // Keyed by id: a rename moves nothing.
+    expect(usePinsStore().byNetwork[NET]).toEqual([42, 43]);
+    expect(useNicklistCollapseStore().override(42)).toBe(true);
+    expect(useChannelNotifyStore().notifyAlways(42)).toBe(true);
   });
 
   it('the id index follows the rename (frames by id land on the new key)', () => {
@@ -139,7 +138,6 @@ describe('divergent casing reaches every store, not just buffers', () => {
     seedEverything();
     bufferClosed(NET, '#LIFECYCLE');
     expect(KEY in useDraftStore().drafts).toBe(false);
-    expect(usePinsStore().byNetwork[NET]).toEqual(['#other']);
     expect(useRecentBuffersStore().keys).toEqual([`${NET}::#other`]);
   });
 });
@@ -150,18 +148,13 @@ describe('rename collisions: destination wins everywhere', () => {
     const DEST = '#other';
     // The destination has its own state, so a clobber is detectable.
     useDraftStore().drafts[`${NET}::${DEST}`] = 'dest draft';
-    useNicklistCollapseStore().byNetwork[NET]![DEST] = false;
-    useChannelNotifyStore().byNetwork[NET]![DEST] = { notifyAlways: false };
     useInputHistoryStore().seed(NET, DEST, ['dest line']);
     useRecentBuffersStore().keys = [KEY, `${NET}::${DEST}`];
 
     bufferRenamed(NET, TARGET, DEST);
 
     expect(useDraftStore().drafts[`${NET}::${DEST}`]).toBe('dest draft');
-    expect(useNicklistCollapseStore().byNetwork[NET]![DEST]).toBe(false);
-    expect(useChannelNotifyStore().byNetwork[NET]![DEST]).toEqual({ notifyAlways: false });
     expect(useInputHistoryStore().forBuffer(NET, DEST)).toEqual(['dest line']);
-    expect(usePinsStore().byNetwork[NET]).toEqual([DEST]);
     expect(useFavoritesStore().entries.map((e) => e.target)).toEqual([DEST]);
     expect(useRecentBuffersStore().keys).toEqual([`${NET}::${DEST}`]);
     expect(KEY in useDraftStore().drafts).toBe(false);
@@ -189,8 +182,8 @@ describe('applyBufferRenamed — the full frame contract', () => {
     const ABSORBED = '#stale';
     useBuffersStore().ensure(NET, ABSORBED, 99);
     useDraftStore().drafts[`${NET}::${ABSORBED}`] = 'stale draft';
-    usePinsStore().byNetwork[NET] = [TARGET, ABSORBED];
-    useChannelNotifyStore().byNetwork[NET]![ABSORBED] = { notifyAlways: false };
+    usePinsStore().byNetwork[NET] = [42, 99];
+    useNicklistCollapseStore().byId[99] = false;
     const live = useBuffersStore().buffers[KEY]!;
     live.messages.push({ id: 5, networkId: NET, target: TARGET, type: 'message' });
 
@@ -212,10 +205,36 @@ describe('applyBufferRenamed — the full frame contract', () => {
     // The absorbed side is swept before the rename, so destination-wins never
     // fires and the live buffer's state moves in.
     expect(useDraftStore().drafts[`${NET}::${ABSORBED}`]).toBe('half-typed');
-    expect(usePinsStore().byNetwork[NET]).toEqual([ABSORBED]);
-    // A close keeps the notify flag (#1421); an absorbed buffer's still goes,
-    // or it would win the collision and the live buffer's flag would be lost.
-    expect(useChannelNotifyStore().byNetwork[NET]![ABSORBED]).toEqual({ notifyAlways: true });
+    // Keyed by id: the survivor keeps its own state and the absorbed id is gone.
+    expect(usePinsStore().byNetwork[NET]).toEqual([42]);
+    expect(useNicklistCollapseStore().byId).toEqual({ 42: true });
+    expect(useChannelNotifyStore().byId).toEqual({
+      42: { bufferId: 42, networkId: NET, target: ABSORBED },
+    });
+  });
+
+  // The server moves the absorbed row's flags onto a survivor that has none.
+  it('merge: the survivor takes the absorbed buffer’s server-owned state', () => {
+    useBuffersStore().ensure(NET, 'bob', 42);
+    useBuffersStore().ensure(NET, 'bob_', 99);
+    usePinsStore().byNetwork[NET] = [99];
+    useNicklistCollapseStore().byId = { 99: true };
+    useChannelNotifyStore().byId = { 99: { bufferId: 99, networkId: NET, target: 'bob_' } };
+
+    applyBufferRenamed({
+      networkId: NET,
+      from: 'bob_',
+      to: 'bob',
+      bufferId: 42,
+      merged: true,
+      mergedFromBufferId: 99,
+    });
+
+    expect(usePinsStore().byNetwork[NET]).toEqual([42]);
+    expect(useNicklistCollapseStore().byId).toEqual({ 42: true });
+    expect(useChannelNotifyStore().byId).toEqual({
+      42: { bufferId: 42, networkId: NET, target: 'bob' },
+    });
   });
 
   it('a reader in the buffer that was merged away follows into the one that stays', () => {
@@ -286,7 +305,7 @@ describe('applyBufferRenamed — the full frame contract', () => {
     useNetworksStore().applyCasemapping({ networkId: NET, casemapping: 'rfc1459' });
     const key = `${NET}::#keep{it}`;
     useDraftStore().drafts[key] = 'mine';
-    usePinsStore().byNetwork[NET] = ['#keep{it}'];
+    usePinsStore().byNetwork[NET] = [4242];
     useRecentBuffersStore().keys = [key];
     useNetworksStore().activeKey = key;
 
@@ -302,7 +321,7 @@ describe('applyBufferRenamed — the full frame contract', () => {
     expect(useBuffersStore().buffers[key]?.id).toBe(4242);
     expect(useBuffersStore().buffers[`${NET}::#keep[it]`]).toBeUndefined();
     expect(useDraftStore().drafts[key]).toBe('mine');
-    expect(usePinsStore().byNetwork[NET]).toEqual(['#keep{it}']);
+    expect(usePinsStore().byNetwork[NET]).toEqual([4242]);
     expect(useRecentBuffersStore().keys).toEqual([key]);
     expect(useNetworksStore().activeKey).toBe(key);
   });

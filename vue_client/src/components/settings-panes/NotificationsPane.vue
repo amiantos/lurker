@@ -210,15 +210,10 @@
       None yet. Right-click a channel in the buffer list to enable.
     </p>
     <ul v-else class="device-list">
-      <li v-for="entry in alwaysNotifyChannelList" :key="entry.key" class="device">
+      <li v-for="entry in alwaysNotifyChannelList" :key="entry.bufferId" class="device">
         <span class="ua">{{ entry.networkName }} · {{ entry.target }}</span>
         <span class="btn-bar">
-          <IconButton
-            :icon="TrashIcon"
-            label="stop"
-            danger
-            @click="removeAlwaysNotify(entry.networkId, entry.target)"
-          />
+          <IconButton :icon="TrashIcon" label="stop" danger @click="removeAlwaysNotify(entry)" />
         </span>
       </li>
     </ul>
@@ -390,7 +385,6 @@ const alwaysNotifyChannelList = computed(() => {
   return channelNotify.alwaysNotifyChannels
     .map((entry) => ({
       ...entry,
-      key: `${entry.networkId}::${entry.target}`,
       networkName: networksStore.networkById(entry.networkId)?.name || `net:${entry.networkId}`,
     }))
     .toSorted(
@@ -466,8 +460,8 @@ function onVolumeInput(kindKey: string, raw: string) {
   }
 }
 
-function removeAlwaysNotify(networkId: number, target: string) {
-  channelNotify.setNotifyAlways(networkId, target, false);
+function removeAlwaysNotify(entry: { bufferId: number; networkId: number; target: string }) {
+  channelNotify.setNotifyAlways({ id: entry.bufferId, ...entry }, false);
 }
 
 async function onEnableThisClient() {

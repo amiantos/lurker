@@ -256,7 +256,7 @@ describe('ircManager.snapshotForUser buffer ids', () => {
     expect(snap.pinned).toEqual(['#two', '#One']);
     expect(snap.pinnedIds).toEqual([two, one]);
     expect(snap.channelNotify).toEqual({ '#One': { notifyAlways: true } });
-    expect(snap.channelNotifyIds).toEqual([one]);
+    expect(snap.channelNotifyBuffers).toEqual([{ bufferId: one, target: '#One' }]);
     expect(snap.collapsedNicklists).toEqual({ '#three': true, '#One': false });
     expect(snap.collapsedNicklistIds).toEqual({ [three]: true, [one]: false });
   });
@@ -273,7 +273,7 @@ describe('ircManager.snapshotForUser buffer ids', () => {
     });
     const [snap] = ircManager.snapshotForUser(user.id) as Array<Record<string, unknown>>;
     expect(snap.pinnedIds).toEqual([]);
-    expect(snap.channelNotifyIds).toEqual([]);
+    expect(snap.channelNotifyBuffers).toEqual([]);
     expect(snap.collapsedNicklistIds).toEqual({});
   });
 });
