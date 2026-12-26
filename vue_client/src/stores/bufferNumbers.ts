@@ -2,11 +2,19 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { defineStore } from 'pinia';
-import { socketSend } from '../composables/useSocket.js';
+import { socketSendWithAck, type AckResult } from '../composables/useSocket.js';
 
 // Numbered buffers (#1734): `/number 3` gives a buffer a number, `/go 3` and
 // the quick switcher jump to it. Server-authoritative: a change lands on the
 // `buffer-numbers-changed` echo, which carries the whole list.
+
+/** What the server says it did: the number the buffer had before, and the
+ *  buffer a number was taken from. */
+export interface BufferNumberAnswer {
+  number: number | null;
+  had: number | null;
+  takenFrom?: number | null;
+}
 
 export interface BufferNumberEntry {
   bufferId: number;
@@ -35,9 +43,12 @@ export const useBufferNumbersStore = defineStore('bufferNumbers', {
           )
         : [];
     },
-    // `number: null` takes the buffer's number away. False when not connected.
-    set(bufferId: number, number: number | null): boolean {
-      return socketSend({ type: 'set-buffer-number', bufferId, number });
+    // `number: null` takes the buffer's number away. Null when not connected.
+    // Always asked, whatever this store holds: an earlier change may still be
+    // on its way, here or from another device. The answer's `data` is a
+    // BufferNumberAnswer.
+    set(bufferId: number, number: number | null): Promise<AckResult> | null {
+      return socketSendWithAck({ type: 'set-buffer-number', bufferId, number });
     },
     // bufferLifecycle hooks: they cover the gap before the server's echo.
     closeBuffer(bufferId: number) {

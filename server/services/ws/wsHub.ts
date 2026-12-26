@@ -1525,7 +1525,7 @@ export function closeBuffer(
   dropFavorite(userId, networkId, target);
   dropCategory(userId, networkId, target);
   // A closed buffer gives its number up (#1734): `/go` could not open it.
-  if (closedBufferId != null && clearBufferNumber(userId, closedBufferId)) {
+  if (closedBufferId != null && clearBufferNumber(userId, closedBufferId) !== null) {
     fanOut(userId, bufferNumbersChangedFrame(userId));
   }
   if (isChannelTarget(target)) {

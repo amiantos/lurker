@@ -86,7 +86,7 @@ import {
 import { useIgnoresStore, type IgnoreEntry } from '../stores/ignores.js';
 import { useRelayBotsStore } from '../stores/relayBots.js';
 import { useCategoriesStore, CATEGORY_NAME_MAX } from '../stores/categories.js';
-import { useBufferNumbersStore } from '../stores/bufferNumbers.js';
+import { useBufferNumbersStore, type BufferNumberAnswer } from '../stores/bufferNumbers.js';
 import { GO_USAGE, parseGoCommand, parseNumberCommand } from '../lib/commands/number.js';
 import { virtualConfig } from '../lib/virtualBuffers.js';
 import { useHighlightRulesStore, type HighlightRule } from '../stores/highlightRules.js';
@@ -594,29 +594,44 @@ export function useSlashCommands(host: SlashCommandHost) {
       reply('/number: this buffer cannot be numbered yet.');
       return true;
     }
-    const sent = (ok: boolean, msg: string): boolean => {
-      reply(ok ? msg : '/number: not connected to the server, nothing changed.');
-      return ok;
-    };
-    const had = bufferNumbers.numberOf(here.id);
-    if (cmd.kind === 'clear') {
-      if (had === null) {
-        reply('this buffer has no number. /number <n> gives it one, /go <n> jumps to it.');
-        return true;
+    // Asked whatever the store holds, and reported from the server's answer:
+    // an earlier change may still be on its way, and the server can refuse.
+    const asked = bufferNumbers.set(here.id, cmd.kind === 'set' ? cmd.number : null);
+    if (!asked) {
+      reply('/number: not connected to the server, nothing changed.');
+      return false;
+    }
+    void asked.then((result) => {
+      if (!result.ok) {
+        reply(
+          result.error === 'buffer-closed'
+            ? '/number: this buffer is closed, so it takes no number.'
+            : result.error === 'timeout' || result.error === 'disconnected'
+              ? '/number: no answer from the server. /number list shows what it kept.'
+              : `/number: the server refused (${result.error ?? 'unknown'}).`,
+        );
+        return;
       }
-      return sent(bufferNumbers.set(here.id, null), `this buffer is no longer number ${had}.`);
-    }
-    if (had === cmd.number) {
-      reply(`this buffer is already number ${had}.`);
-      return true;
-    }
-    const holderId = bufferNumbers.bufferIdFor(cmd.number);
-    const holder = holderId === null ? null : buffers.byId(holderId);
-    return sent(
-      bufferNumbers.set(here.id, cmd.number),
-      `this buffer is now number ${cmd.number}` +
-        (holder ? `, taken from ${switcherName(holder)}.` : '.'),
-    );
+      const { number, had, takenFrom } = result.data as BufferNumberAnswer;
+      if (number === null) {
+        reply(
+          had === null
+            ? 'this buffer has no number. /number <n> gives it one, /go <n> jumps to it.'
+            : `this buffer is no longer number ${had}.`,
+        );
+        return;
+      }
+      if (had === number) {
+        reply(`this buffer is already number ${number}.`);
+        return;
+      }
+      const holder = takenFrom == null ? null : buffers.byId(takenFrom);
+      reply(
+        `this buffer is now number ${number}` +
+          (holder ? `, taken from ${switcherName(holder)}.` : '.'),
+      );
+    });
+    return true;
   }
 
   function runGo(argLine: string, networkId: number | null, target: string): boolean {

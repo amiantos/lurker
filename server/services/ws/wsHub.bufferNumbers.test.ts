@@ -90,6 +90,7 @@ async function session(forUser: number) {
     (frames.filter((f) => f.kind === 'buffer-numbers-changed').at(-1)?.numbers ?? []) as Entry[];
   return {
     ws,
+    frames,
     count,
     numbers,
     async ask(msg: Frame): Promise<Entry[]> {
@@ -165,6 +166,75 @@ describe('numbered buffers', () => {
     }
   });
 
+  it('tells an asker that sent a clientId what happened', async () => {
+    const a = await session(userId);
+    let n = 0;
+    const result = async (msg: Frame) => {
+      const clientId = `c${++n}`;
+      await a.ask({ ...msg, clientId });
+      const {
+        kind: _kind,
+        clientId: _id,
+        ...rest
+      } = await until(
+        () => a.frames.find((f) => f.kind === 'send-result' && f.clientId === clientId),
+        'send-result',
+      );
+      return rest;
+    };
+    try {
+      expect(shape(a.numbers())).toEqual(['0=#dev', '4=#ops']);
+      expect(await result({ bufferId: ids.alice, number: 4 })).toEqual({
+        ok: true,
+        data: { number: 4, had: null, takenFrom: ids['#ops'] },
+      });
+      expect(await result({ bufferId: ids.alice, number: 4 })).toEqual({
+        ok: true,
+        data: { number: 4, had: 4, takenFrom: null },
+      });
+      expect(await result({ bufferId: ids.alice, number: 5 })).toEqual({
+        ok: true,
+        data: { number: 5, had: 4, takenFrom: null },
+      });
+      expect(await result({ bufferId: ids.alice, number: null })).toEqual({
+        ok: true,
+        data: { number: null, had: 5 },
+      });
+      expect(await result({ bufferId: ids.alice, number: null })).toEqual({
+        ok: true,
+        data: { number: null, had: null },
+      });
+      expect(await result({ bufferId: ids.alice, number: -1 })).toEqual({
+        ok: false,
+        error: 'invalid-number',
+      });
+      expect(await result({ bufferId: ids['#theirs'], number: 1 })).toEqual({
+        ok: false,
+        error: 'unknown-buffer',
+      });
+      await a.ask({ bufferId: ids['#ops'], number: 4 });
+    } finally {
+      a.ws.close();
+    }
+  });
+
+  it('numbers the system buffer, addressed by name or by id', async () => {
+    const a = await session(userId);
+    const { ensureSystemBuffer } = await import('../../db/buffers.js');
+    ids[':system:'] = ensureSystemBuffer(userId).id;
+    try {
+      let got = await a.ask({ networkId: null, target: ':system:', number: 8 });
+      expect(shape(got)).toEqual(['0=#dev', '4=#ops', '8=:system:']);
+      got = await a.ask({ networkId: null, target: ':system:', number: null });
+      expect(shape(got)).toEqual(['0=#dev', '4=#ops']);
+      got = await a.ask({ bufferId: ids[':system:'], number: 8 });
+      expect(shape(got)).toEqual(['0=#dev', '4=#ops', '8=:system:']);
+      await a.ask({ bufferId: ids[':system:'], number: null });
+    } finally {
+      a.ws.close();
+    }
+  });
+
   it('a closed buffer gives its number up, and takes none', async () => {
     const a = await session(userId);
     try {
@@ -172,7 +242,12 @@ describe('numbered buffers', () => {
       a.ws.send(JSON.stringify({ type: 'close-buffer', networkId, target: '#dev' }));
       await until(() => (a.numbers().length === 1 ? true : undefined), 'closed');
       expect(shape(a.numbers())).toEqual(['4=#ops']);
-      expect(shape(await a.ask({ bufferId: ids['#dev'], number: 9 }))).toEqual(['4=#ops']);
+      await a.ask({ bufferId: ids['#dev'], number: 9, clientId: 'closed' });
+      expect(shape(a.numbers())).toEqual(['4=#ops']);
+      expect(a.frames.find((f) => f.clientId === 'closed')).toMatchObject({
+        ok: false,
+        error: 'buffer-closed',
+      });
     } finally {
       a.ws.close();
     }

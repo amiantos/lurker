@@ -12,12 +12,14 @@ import { useNetworksStore } from '../../stores/networks.js';
 import { useBuffersStore } from '../../stores/buffers.js';
 import { useBufferNumbersStore } from '../../stores/bufferNumbers.js';
 import { useRecentBuffersStore } from '../../stores/recentBuffers.js';
-import { socketSend } from '../../composables/useSocket.js';
+import { socketSend, socketSendWithAck, type AckResult } from '../../composables/useSocket.js';
 import MessageInput from './MessageInput.vue';
 
 vi.mock('../../composables/useSocket.js', () => ({
   socketSend: vi.fn<(payload: Record<string, unknown>) => boolean>(() => true),
-  socketSendWithAck: vi.fn<() => Promise<never> | null>(() => null),
+  socketSendWithAck: vi.fn<(payload: Record<string, unknown>) => Promise<unknown> | null>(
+    () => null,
+  ),
   onSocketOpen: vi.fn<() => () => void>(() => () => {}),
 }));
 
@@ -50,6 +52,20 @@ const said = (key = '10') =>
     (m) => (m as unknown as { text: string }).text,
   );
 
+// What `/number` asked the server, and what the server will answer next.
+// Drafts are sent with an ACK too; they go unanswered here.
+const asked = () =>
+  vi
+    .mocked(socketSendWithAck)
+    .mock.calls.map(([payload]) => payload)
+    .filter((p) => p.type === 'set-buffer-number');
+const answer = (result: AckResult) =>
+  vi
+    .mocked(socketSendWithAck)
+    .mockImplementation((payload) =>
+      payload.type === 'set-buffer-number' ? Promise.resolve(result) : null,
+    );
+
 const IDS: Record<string, number> = { '#chan': 10, '&ops': 11, alice: 12, ':server:7': 13 };
 
 describe('/number and /go', () => {
@@ -57,6 +73,7 @@ describe('/number and /go', () => {
     setActivePinia(createPinia());
     vi.mocked(socketSend).mockClear();
     vi.mocked(socketSend).mockReturnValue(true);
+    vi.mocked(socketSendWithAck).mockReset();
     const networks = useNetworksStore();
     const buffers = useBuffersStore();
     networks.networks = [{ id: 7, name: 'testnet' }] as never;
@@ -83,46 +100,72 @@ describe('/number and /go', () => {
     mounted = [];
   });
 
-  it('numbers the buffer it is typed in', async () => {
+  it('numbers the buffer it is typed in, and says so once the server has', async () => {
+    answer({ ok: true, data: { number: 3, had: null, takenFrom: null } });
     const el = await run('/number 3');
-    expect(sent()).toEqual([{ type: 'set-buffer-number', bufferId: 10, number: 3 }]);
+    expect(asked()).toEqual([{ type: 'set-buffer-number', bufferId: 10, number: 3 }]);
     expect(said()).toEqual(['this buffer is now number 3.']);
     expect(el.value).toBe('');
   });
 
-  it('says whose number it took', async () => {
+  it('says whose number it took, as the server tells it', async () => {
+    // The store here still holds &ops as 1; the server says alice had it.
+    answer({ ok: true, data: { number: 1, had: 6, takenFrom: IDS.alice } });
     await run('/number 1');
-    expect(sent()).toEqual([{ type: 'set-buffer-number', bufferId: 10, number: 1 }]);
-    expect(said()).toEqual(['this buffer is now number 1, taken from testnet/&ops.']);
+    expect(said()).toEqual(['this buffer is now number 1, taken from testnet/alice.']);
   });
 
-  it('with no argument takes the number away, when there is one', async () => {
+  it('with no argument takes the number away, when the server held one', async () => {
+    answer({ ok: true, data: { number: null, had: null } });
     await run('/number');
-    expect(sent()).toEqual([]);
+    answer({ ok: true, data: { number: null, had: 6 } });
+    await run('/number');
+    // Asked both times: what this store holds may be behind.
+    expect(asked()).toEqual([
+      { type: 'set-buffer-number', bufferId: 10, number: null },
+      { type: 'set-buffer-number', bufferId: 10, number: null },
+    ]);
     expect(said()).toEqual([
       'this buffer has no number. /number <n> gives it one, /go <n> jumps to it.',
+      'this buffer is no longer number 6.',
     ]);
-    useBufferNumbersStore().apply([{ bufferId: 10, number: 6 }]);
-    await run('/number');
-    expect(sent()).toEqual([{ type: 'set-buffer-number', bufferId: 10, number: null }]);
-    expect(said().at(-1)).toBe('this buffer is no longer number 6.');
   });
 
-  it('sends nothing for the number the buffer already has, or for a bad one', async () => {
+  it('asks even for the number the store says the buffer has', async () => {
     useBufferNumbersStore().apply([{ bufferId: 10, number: 6 }]);
+    answer({ ok: true, data: { number: 6, had: 6, takenFrom: null } });
     await run('/number 6');
+    expect(asked()).toHaveLength(1);
+    expect(said()).toEqual(['this buffer is already number 6.']);
+  });
+
+  it('asks nothing for what is not a number', async () => {
     await run('/number six');
-    expect(sent()).toEqual([]);
+    expect(asked()).toEqual([]);
     expect(said()).toEqual([
-      'this buffer is already number 6.',
       'usage: /number <n> · /number (no number: take it away) · /number list',
     ]);
   });
 
-  it('says so when the socket is down', async () => {
-    vi.mocked(socketSend).mockReturnValue(false);
+  it('says so when the server refuses or does not answer', async () => {
+    answer({ ok: false, error: 'buffer-closed' });
     await run('/number 3');
+    answer({ ok: false, error: 'timeout' });
+    await run('/number 3');
+    answer({ ok: false, error: 'unknown-buffer' });
+    await run('/number 3');
+    expect(said()).toEqual([
+      '/number: this buffer is closed, so it takes no number.',
+      '/number: no answer from the server. /number list shows what it kept.',
+      '/number: the server refused (unknown-buffer).',
+    ]);
+  });
+
+  it('keeps the line when the socket is down', async () => {
+    vi.mocked(socketSendWithAck).mockReturnValue(null);
+    const el = await run('/number 3');
     expect(said()).toEqual(['/number: not connected to the server, nothing changed.']);
+    expect(el.value).toBe('/number 3');
   });
 
   it('lists the numbered buffers as the quick switcher names them', async () => {

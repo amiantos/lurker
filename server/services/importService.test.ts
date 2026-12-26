@@ -1753,6 +1753,33 @@ describe('user_aliases — export/import', () => {
   });
 });
 
+// Numbered buffers (#1734).
+describe('buffer_numbers — export/import', () => {
+  it('round-trips numbers, replacing one the account gave its system buffer', async () => {
+    const numbers = await import('../db/bufferNumbers.js');
+    const { alice, net } = seedAlice();
+    numbers.setBufferNumber(alice.id, buffers.getBuffer(alice.id, net.id, '#general')!.id, 1);
+    numbers.setBufferNumber(alice.id, buffers.getBuffer(alice.id, net.id, '#dev')!.id, 2);
+    const buf = await exportToBuffer(alice.id, { includeMessages: false });
+
+    // The same number the archive holds: a merge would fail the primary key.
+    const bob = createUser(`bob_num_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
+    numbers.setBufferNumber(bob.id, buffers.ensureSystemBuffer(bob.id).id, 1);
+
+    await importFromZipBuffer(bob.id, buf);
+    const named = db
+      .prepare(
+        `SELECT n.number, b.target FROM buffer_numbers n JOIN buffers b ON b.id = n.buffer_id
+          WHERE n.user_id = ? ORDER BY n.number`,
+      )
+      .all(bob.id);
+    expect(named).toEqual([
+      { number: 1, target: '#general' },
+      { number: 2, target: '#dev' },
+    ]);
+  });
+});
+
 // Uploaded avatar sets (#607): rows travel in data.json, tiles as
 // avatar_sets/<id>/<nnn>.webp entries.
 describe('importFromZipBuffer — avatar sets', () => {
