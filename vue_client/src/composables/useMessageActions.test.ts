@@ -505,13 +505,6 @@ describe('copy link to message (#744)', () => {
     expect(actions.map((a) => a.key)).not.toContain('link');
   });
 
-  it('drops the link while the buffer has no server id yet', () => {
-    // An optimistically created buffer has no row id until the server answers.
-    useBuffersStore().ensure(1, 'newpal');
-    const actions = useMessageActions().buildActions(other({ target: 'newpal' }));
-    expect(actions.map((a) => a.key)).not.toContain('link');
-  });
-
   it('drops the link on a line with no message id', () => {
     const actions = useMessageActions().buildActions(inBuffer('#chan', 7, { id: null }));
     expect(actions.map((a) => a.key)).not.toContain('link');

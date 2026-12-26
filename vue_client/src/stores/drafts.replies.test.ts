@@ -14,14 +14,16 @@ vi.mock('../composables/useSocket.js', () => ({
 
 import { socketSendWithAck } from '../composables/useSocket.js';
 import { useDraftStore } from './drafts.js';
-import { useRepliesStore } from './replies.js';
 import { useBuffersStore } from './buffers.js';
-import { bufferClosed, bufferRenamed } from '../lib/bufferLifecycle.js';
+import { useRepliesStore } from './replies.js';
+import { bufferClosed, applyBufferRenamed } from '../lib/bufferLifecycle.js';
 import { useRelayBotsStore } from './relayBots.js';
 import { useIgnoresStore } from './ignores.js';
 import type { DraftReply } from '../../../shared/replies.js';
+import { announceBuffersOnTouch } from '../test-utils/announceBuffers.js';
 
-const KEY = '1::#chan';
+// #chan is buffer 9 (beforeEach), and a buffer's key is its id.
+const KEY = '9';
 const REPLY = { messageId: 42, nick: 'alice', type: 'message', text: 'what time is it?' };
 const fromServer = (over: Partial<DraftReply> = {}): DraftReply => ({
   messageId: 42,
@@ -42,7 +44,9 @@ const frames = () =>
 describe('a draft’s reply', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
-    useBuffersStore().ensure(1, '#chan');
+    // The composer is only ever a held buffer's.
+    useBuffersStore().ensure(1, '#chan', 9);
+    announceBuffersOnTouch(useDraftStore());
     vi.mocked(socketSendWithAck).mockClear();
     useDraftStore().resetTimers();
   });
@@ -117,9 +121,14 @@ describe('a draft’s reply', () => {
 
   it('moves with a renamed buffer and goes with a closed one', () => {
     const drafts = useDraftStore();
+    const { key } = useBuffersStore().ensure(1, 'bob', 9002)!;
     drafts.seed([{ networkId: 1, target: 'bob', body: '', reply: fromServer() }]);
-    const { key } = useBuffersStore().ensure(1, 'bob');
-    bufferRenamed(1, 'bob', 'bobby');
+    applyBufferRenamed({
+      networkId: 1,
+      from: 'bob',
+      to: 'bobby',
+      bufferId: useBuffersStore().findByTarget(1, 'bob')!.id!,
+    });
     expect(useRepliesStore().forKey(key)?.messageId).toBe(42);
     expect(drafts.hasDraft(1, 'bobby')).toBe(true);
     bufferClosed(1, 'bobby');

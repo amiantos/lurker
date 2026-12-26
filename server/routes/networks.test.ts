@@ -141,6 +141,19 @@ describe('GET /api/networks', () => {
     expect(aliceNet.server_password).toBeUndefined();
     expect(aliceNet.has_password).toBe(true);
   });
+
+  // A client holds a buffer by its id, and a network that never connected has
+  // sent no frame to give its console's.
+  it('names each network’s console buffer by id', async () => {
+    const { getBuffer } = await import('../db/buffers.js');
+    const created = await makeNet(aliceAgent, { name: 'console-net' });
+    const res = await aliceAgent.get('/api/networks');
+    const net = res.body.networks.find((n: { name: string }) => n.name === 'console-net');
+    const row = getBuffer(alice.id, net.id, `:server:${net.id}`)!;
+    expect(row.kind).toBe('server');
+    expect(net.server_buffer_id).toBe(row.id);
+    expect(created.body.network.server_buffer_id).toBe(row.id);
+  });
 });
 
 describe('POST /api/networks', () => {

@@ -32,9 +32,8 @@ export function dccActionItems(
       await dcc.openChat(networkId, nick, false, secure);
       // After the request, so a modal stays open when it fails.
       opts.before?.();
-      // The `=nick` buffer materializes from the server's first notice, so
-      // activate by target.
-      useBuffersStore().activate(networkId, `=${nick}`);
+      // The `=nick` buffer comes with the server's first notice.
+      useBuffersStore().activateWhenHere(networkId, `=${nick}`);
     } catch (e: any) {
       // Server refusals arrive as notices in the buffer; this is the request
       // itself failing.

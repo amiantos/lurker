@@ -1,10 +1,9 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// A buffer is named by its handle (`Buffer.key`) or its server id, never by a
-// key built from its name: the server and the ircd spell one channel two ways,
-// and a rename changes the name under whatever was keyed by it. The handle is
-// minted in the buffers store and nowhere else, and nothing takes one apart.
+// A buffer is named by its server id (`Buffer.key` is that id as a string),
+// never by a key built from its name: the server and the ircd spell one channel
+// two ways, and a rename changes the name under whatever was keyed by it.
 
 import { describe, it, expect } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -20,7 +19,7 @@ const PARSED = /(split|indexOf)\(['"]::['"]\)/;
 
 // Where the pattern is something else. Each entry says what.
 const ALLOWED: Record<string, string> = {
-  'stores/buffers.ts': 'mints the handle; pending-join keys are folded channel names',
+  'stores/buffers.ts': 'requests not yet answered (a join, an open), by folded name',
   'stores/whois.ts': 'keyed by nick',
   'stores/nickNotes.ts': 'keyed by nick',
   'stores/nickMetadata.ts': 'keyed by nick',
@@ -43,7 +42,7 @@ function sources(dir: string): string[] {
 }
 
 describe('buffer keys', () => {
-  it('are not built from a name, or taken apart, outside the buffers store', () => {
+  it('are not built from a name, or taken apart', () => {
     const found: string[] = [];
     const used = new Set<string>();
     for (const path of sources(SRC)) {

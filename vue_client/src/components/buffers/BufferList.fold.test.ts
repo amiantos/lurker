@@ -23,6 +23,7 @@ import { useKeyboardShortcuts } from '../../composables/useKeyboardShortcuts.js'
 import { socketSend } from '../../composables/useSocket.js';
 import BufferList from './BufferList.vue';
 import { listEditMode } from '../../lib/listEditMode.js';
+import { announceBuffersOnTouch, announced } from '../../test-utils/announceBuffers.js';
 
 let wrapper: VueWrapper | null = null;
 
@@ -37,6 +38,7 @@ function rows(): string[] {
 describe('BufferList folding', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
+    announceBuffersOnTouch();
     const networks = useNetworksStore();
     const buffers = useBuffersStore();
     networks.networks = [
@@ -69,9 +71,9 @@ describe('BufferList folding', () => {
       } as never;
     }
     buffers.activate = ((networkId: number, target: string) => {
-      networks.activeKey = `${networkId}::${target}`;
+      networks.activeKey = announced(networkId, target).key;
     }) as never;
-    networks.activeKey = '1::#a2';
+    networks.activeKey = announced(1, '#a2').key;
     wrapper = mount(
       defineComponent({
         setup() {
@@ -124,7 +126,7 @@ describe('BufferList folding', () => {
     // Alt+Down from #a2 walks past beta's quiet rows.
     down();
     await nextTick();
-    expect(useNetworksStore().activeKey).toBe('3::#c1');
+    expect(useNetworksStore().activeKey).toBe(useBuffersStore().findByTarget(3, '#c1')!.key);
     expect(rows()[2]).toBe('beta:');
   });
 
@@ -260,8 +262,8 @@ describe('BufferList folding', () => {
   it('lists a favorite once when the server spells it another way', async () => {
     const networks = useNetworksStore();
     networks.states[1] = { state: 'connected', casemapping: 'rfc1459' } as never;
-    useBuffersStore().buffers['1::nick{a}'] = {
-      key: '1::nick{a}',
+    useBuffersStore().buffers['9'] = {
+      key: '9',
       id: 9,
       networkId: 1,
       target: 'nick{a}',
@@ -293,7 +295,7 @@ describe('BufferList folding', () => {
       await nextTick();
       buffers.buffers['3::#c2']!.highlighted = 1;
       await nextTick();
-      useNetworksStore().activeKey = '3::#c1';
+      useNetworksStore().activeKey = announced(3, '#c1').key;
       await nextTick();
       expect(rows()).toEqual(['LURKER:', 'alpha: #a1 #a2', 'beta:', 'gamma: #c1 #c2']);
       expect(compare).not.toHaveBeenCalled();
@@ -317,20 +319,20 @@ describe('BufferList folding', () => {
     expect(rows()[2]).toBe('beta: #b1');
 
     await clickRow('#b1');
-    expect(useNetworksStore().activeKey).toBe('2::#b1');
+    expect(useNetworksStore().activeKey).toBe(useBuffersStore().findByTarget(2, '#b1')!.key);
     expect(rows()[2]).toBe('beta: #b1');
 
     // Alt+Up leaves it; read, it has nothing to list it for.
     useBuffersStore().buffers['2::#b1']!.unread = 0;
     up();
     await nextTick();
-    expect(useNetworksStore().activeKey).toBe('1::#a2');
+    expect(useNetworksStore().activeKey).toBe(useBuffersStore().findByTarget(1, '#a2')!.key);
     expect(rows()[2]).toBe('beta:');
   });
 
   it('stays folded for a click on its header', async () => {
     await clickHead('beta');
-    expect(useNetworksStore().activeKey).toBe('2:::server:2');
+    expect(useNetworksStore().activeKey).toBe(useBuffersStore().findByTarget(2, ':server:2')!.key);
     expect(rows()[2]).toBe('beta:');
   });
 
@@ -349,6 +351,7 @@ describe('BufferList folding', () => {
 describe('BufferList folding by the chevron (#1527)', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
+    announceBuffersOnTouch();
     const networks = useNetworksStore();
     const buffers = useBuffersStore();
     networks.networks = [
@@ -373,7 +376,7 @@ describe('BufferList folding by the chevron (#1527)', () => {
       } as never;
     }
     buffers.activate = ((networkId: number, target: string) => {
-      networks.activeKey = `${networkId}::${target}`;
+      networks.activeKey = announced(networkId, target).key;
     }) as never;
     wrapper = mount(BufferList, { attachTo: document.body });
   });

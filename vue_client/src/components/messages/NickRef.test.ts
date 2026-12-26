@@ -13,6 +13,7 @@ import NickRef from './NickRef.vue';
 import { useNetworksStore } from '../../stores/networks.js';
 import { useBuffersStore } from '../../stores/buffers.js';
 import { useSettingsStore } from '../../stores/settings.js';
+import { announced } from '../../test-utils/announceBuffers.js';
 
 const SELF = 'rgb(1, 2, 3)';
 
@@ -20,7 +21,7 @@ function openBufferAs(nick: string) {
   const networks = useNetworksStore();
   networks.states = { 1: { nick, state: 'connected' } } as never;
   useBuffersStore().ensure(1, '#chan', 9);
-  networks.activeKey = '1::#chan';
+  networks.activeKey = announced(1, '#chan').key;
 }
 
 const colour = (props: Record<string, unknown>) =>

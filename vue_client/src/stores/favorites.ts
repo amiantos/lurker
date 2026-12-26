@@ -3,7 +3,7 @@
 
 import { defineStore } from 'pinia';
 import { socketSend } from '../composables/useSocket.js';
-import { handleFor, idFor, useBuffersStore } from './buffers.js';
+import { bufferKeyForId, idFor, useBuffersStore } from './buffers.js';
 import { isChannelTarget } from '../../../shared/channels.js';
 import { sameName } from '../utils/foldName.js';
 
@@ -30,14 +30,14 @@ export const useFavoritesStore = defineStore('favorites', {
     // `nick{a}` are one name.
     isFavorite: (state) => (networkId: number | string, target: string) =>
       state.entries.some((e) => isEntry(e, networkId, target)),
-    // Entries with no buffer yet are skipped. `target` takes the local buffer's
-    // casing, which can differ from the server's (#327).
+    // Entries with no buffer yet are skipped. `target` is the held buffer's
+    // name, which the server can spell differently (#327).
     sections(state): { friends: FavoriteEntry[]; channels: FavoriteEntry[] } {
       const buffers = useBuffersStore();
       const friends: FavoriteEntry[] = [];
       const channels: FavoriteEntry[] = [];
       for (const e of state.entries) {
-        const buf = buffers.findByTarget(e.networkId, e.target);
+        const buf = buffers.byId(e.bufferId);
         if (!buf) continue;
         if (buf.kind === 'server' || buf.kind === 'system') continue;
         const resolved = buf.target === e.target ? e : { ...e, target: buf.target };
@@ -51,7 +51,7 @@ export const useFavoritesStore = defineStore('favorites', {
     // The handles of the buffers the network groups leave out.
     favoriteKeys(): Set<string> {
       const { friends, channels } = this.sections;
-      return new Set([...friends, ...channels].map((e) => handleFor(e.networkId, e.target)));
+      return new Set([...friends, ...channels].flatMap((e) => bufferKeyForId(e.bufferId) ?? []));
     },
     // The bufferOrder injection for keyboard nav and the quick switcher.
     orderInjection(): {
@@ -89,22 +89,20 @@ export const useFavoritesStore = defineStore('favorites', {
       socketSend({ type: 'reorder-favorites', bufferIds });
     },
     // bufferLifecycle hooks: they cover the gap before the server's
-    // favorites-changed echo.
-    dropBuffer(networkId: number | string | null, target: string) {
-      if (networkId == null) return;
-      this.entries = this.entries.filter((e) => !isEntry(e, networkId, target));
+    // favorites-changed echo. An entry is its buffer's id; the name is for
+    // display.
+    closeBuffer(bufferId: number) {
+      this.entries = this.entries.filter((e) => e.bufferId !== bufferId);
     },
-    rekeyBuffer(networkId: number | string | null, from: string, to: string) {
-      if (networkId == null) return;
-      // If `to` is already a favorite, drop `from` rather than duplicate it.
-      // A rename that folds to the same name is a rekey: the server sends no
-      // favorites-changed for it.
-      const toExists = this.entries.some(
-        (e) => isEntry(e, networkId, to) && !isEntry(e, networkId, from),
-      );
-      this.entries = toExists
-        ? this.entries.filter((e) => !isEntry(e, networkId, from))
-        : this.entries.map((e) => (isEntry(e, networkId, from) ? { ...e, target: to } : e));
+    // The survivor keeps its own entry, else takes the absorbed buffer's place.
+    absorbBuffer(absorbedId: number, survivorId: number) {
+      const kept = this.entries.some((e) => e.bufferId === survivorId);
+      this.entries = kept
+        ? this.entries.filter((e) => e.bufferId !== absorbedId)
+        : this.entries.map((e) => (e.bufferId === absorbedId ? { ...e, bufferId: survivorId } : e));
+    },
+    renameBuffer(bufferId: number, to: string) {
+      this.entries = this.entries.map((e) => (e.bufferId === bufferId ? { ...e, target: to } : e));
     },
   },
 });

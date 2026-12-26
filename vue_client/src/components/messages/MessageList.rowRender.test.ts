@@ -13,6 +13,7 @@ import { useBuffersStore } from '../../stores/buffers.js';
 import { useNetworksStore } from '../../stores/networks.js';
 import { useSettingsStore } from '../../stores/settings.js';
 import { useRelayBotsStore } from '../../stores/relayBots.js';
+import { announced } from '../../test-utils/announceBuffers.js';
 
 // A desktop: the hover bar is drawn for the row under the pointer.
 vi.mock('../../composables/useViewport.js', async () => {
@@ -91,7 +92,7 @@ describe('MessageList: what a change re-renders', () => {
     b.joined = true;
     b.hasMoreOlder = false;
     b.lastReadId = 999;
-    networks.activeKey = '1::#chan';
+    networks.activeKey = announced(1, '#chan').key;
     // Mounted by Vue itself: under @vue/test-utils a component given a slot
     // draws again whenever its parent does, which is the thing counted here.
     host = document.createElement('div');
@@ -124,7 +125,7 @@ describe('MessageList: what a change re-renders', () => {
   });
 
   it('draws again only the row whose message changed', async () => {
-    const b = useBuffersStore().byKey('1::#chan')!;
+    const b = useBuffersStore().findByTarget(1, '#chan')!;
     b.messages[1].text = 'two, edited';
     const seen = await settle();
     expect(rowText(2)).toContain('two, edited');
@@ -142,7 +143,7 @@ describe('MessageList: what a change re-renders', () => {
   it('draws a row again when a member it names changes rank', async () => {
     useSettingsStore().values['look.nick.show_mode_prefix'] = true;
     await settle();
-    const b = useBuffersStore().byKey('1::#chan')!;
+    const b = useBuffersStore().findByTarget(1, '#chan')!;
     (b.members as { nick: string; modes: string[] }[])[1].modes = ['o'];
     const seen = await settle();
     expect(seen).toContain(2);
@@ -217,7 +218,7 @@ describe('MessageList: what a change re-renders', () => {
     other.messages = [
       { ...line(2, 'bob', 'same id, another place'), bufferId: 10, target: '#other' },
     ] as never;
-    useNetworksStore().activeKey = '1::#other';
+    useNetworksStore().activeKey = announced(1, '#other').key;
     await settle();
     expect(bars()).toEqual([]);
   });

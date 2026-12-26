@@ -18,6 +18,7 @@ import type { ReplyParent } from '../../../../shared/replies.js';
 import * as jumpIntent from '../../composables/useJumpIntent.js';
 import * as composerOverlay from '../../composables/useComposerOverlay.js';
 import { useSettingsStore } from '../../stores/settings.js';
+import { announceBuffersOnTouch, announced } from '../../test-utils/announceBuffers.js';
 
 // A desktop: the hover bar is drawn for the row under the pointer.
 vi.mock('../../composables/useViewport.js', async () => {
@@ -31,7 +32,8 @@ vi.mock('../../composables/useSocket.js', () => ({
   onSocketOpen: vi.fn<() => () => void>(() => () => {}),
 }));
 
-const KEY = '1::#chan';
+// The buffer under test is buffer 9, and a buffer's key is its id.
+const KEY = '9';
 let wrapper: VueWrapper | null = null;
 
 const parent = (over: Partial<ReplyParent> = {}): ReplyParent => ({
@@ -72,7 +74,7 @@ function mountWith(messages: Record<string, unknown>[], target = '#chan') {
   b.joined = true;
   b.hasMoreOlder = false;
   b.lastReadId = 999;
-  networks.activeKey = `1::${target}`;
+  networks.activeKey = announced(1, target).key;
   wrapper = mount(MessageList, { attachTo: document.body });
   return wrapper;
 }
@@ -94,6 +96,7 @@ const ownText = (row: Row) => {
 describe('MessageList — replies', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
+    announceBuffersOnTouch();
     nextId = 1;
   });
   afterEach(() => {
@@ -146,6 +149,7 @@ describe('MessageList — replies', () => {
     w.unmount();
     // A replayed row stamped earlier than the one above it is a new reply too.
     setActivePinia(createPinia());
+    announceBuffersOnTouch();
     const replayed = line('bob', 'alice: from the replay', {
       replyTo,
       time: new Date(Date.UTC(2026, 8, 25, 11, 59)).toISOString(),
@@ -154,6 +158,7 @@ describe('MessageList — replies', () => {
     expect(rowOf(w1, replayed.id).find('.reply-quote').exists()).toBe(true);
     w1.unmount();
     setActivePinia(createPinia());
+    announceBuffersOnTouch();
     // A self line under the same nick (a bridge echo) is a new reply.
     const w2 = mountWith([first, { ...theirs, nick: 'bob', self: true }]);
     expect(rowOf(w2, theirs.id).find('.reply-quote').exists()).toBe(true);
@@ -406,11 +411,15 @@ describe('MessageList — replies', () => {
     expect(await replyOn(untagged.id)).toBeUndefined();
 
     await (await replyOn(tagged.id))!.trigger('click');
-    expect(useRepliesStore().forKey('1::alice')).toMatchObject({
-      messageId: tagged.id,
-      nick: 'alice',
-    });
-    expect(useRepliesStore().forKey('1::alice')?.addressed).toBeFalsy();
+    expect(useRepliesStore().forKey(useBuffersStore().findByTarget(1, 'alice')!.key)).toMatchObject(
+      {
+        messageId: tagged.id,
+        nick: 'alice',
+      },
+    );
+    expect(
+      useRepliesStore().forKey(useBuffersStore().findByTarget(1, 'alice')!.key)?.addressed,
+    ).toBeFalsy();
     expect(focus).toHaveBeenCalledTimes(1);
     expect(address).not.toHaveBeenCalled();
   });
@@ -439,6 +448,7 @@ describe('MessageList — replies', () => {
 describe('MessageList — replies to relayed lines', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
+    announceBuffersOnTouch();
     nextId = 1;
   });
   afterEach(() => {

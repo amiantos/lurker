@@ -375,3 +375,58 @@ describe('the list arrives with the first hydration', () => {
     }
   });
 });
+
+// A client creates a buffer only from a frame that gives its id, and finds it
+// by id from then on (CLIENT_PROTOCOL §5.2). So the id is on every frame that
+// names a buffer, the ones that are not stored lines included.
+describe('every frame that names a buffer carries its id', () => {
+  it('in the connect burst: the channel list, and each buffer’s frame', async () => {
+    const { resolveBuffer } = await import('../../db/bufferResolve.js');
+    const bigId = resolveBuffer(userId, networkId, '#big')!.id;
+    const client = await connect();
+    try {
+      const snapshot = client.frames.find((f) => f.kind === 'snapshot')!;
+      const live = (snapshot.networks as Array<Record<string, unknown>>).find(
+        (n) => n.networkId === networkId,
+      )!;
+      const channels = live.channels as Array<Record<string, unknown>>;
+      expect(channels.find((c) => String(c.name).toLowerCase() === '#big')!.bufferId).toBe(bigId);
+      const listed = client.frames.filter((f) => f.kind === 'backlog');
+      expect(listed.length).toBeGreaterThan(0);
+      expect(listed.filter((f) => typeof f.bufferId !== 'number')).toEqual([]);
+    } finally {
+      client.close();
+    }
+  });
+
+  it('on a member list and a live event that is not stored', async () => {
+    const { resolveBuffer } = await import('../../db/bufferResolve.js');
+    const bigId = resolveBuffer(userId, networkId, '#big')!.id;
+    const client = await connect();
+    try {
+      client.send({ type: 'names', networkId, target: '#BIG' });
+      expect((await client.waitFor(isNames('#big'), 'names')).bufferId).toBe(bigId);
+      const before = client.frames.length;
+      ircd.sendRaw('namesuser', ':alice!~a@peer.fake MODE #Big +v bob');
+      // The member list a mode change sends to every socket: not a stored line.
+      const update = await client.waitFor(
+        (f) => client.frames.indexOf(f) >= before && isNames('#big')(f),
+        'the live names',
+      );
+      expect(update.bufferId).toBe(bigId);
+    } finally {
+      client.close();
+    }
+  });
+
+  it('but not on an event for a target with no buffer', async () => {
+    const client = await connect();
+    try {
+      ircd.sendRaw('namesuser', '@+typing=active :stranger!~s@peer.fake TAGMSG namesuser');
+      const typing = await client.waitFor((f) => f.kind === 'irc' && f.type === 'typing', 'typing');
+      expect(typing).not.toHaveProperty('bufferId');
+    } finally {
+      client.close();
+    }
+  });
+});

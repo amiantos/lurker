@@ -5,7 +5,7 @@ import { getActivePinia } from 'pinia';
 import type { Ref } from 'vue';
 import { ref, onMounted, watch, effectScope } from 'vue';
 import { useNetworksStore } from '../stores/networks.js';
-import { useBuffersStore, resetNamesAsked } from '../stores/buffers.js';
+import { useBuffersStore, resetNamesAsked, type Buffer } from '../stores/buffers.js';
 import { useAuthStore } from '../stores/auth.js';
 import type { AccountRestrictions } from '../../../shared/accountRestrictions.js';
 import { useSettingsStore } from '../stores/settings.js';
@@ -557,7 +557,7 @@ function applyEvent(event: any): boolean {
                 // in the clear.
                 void useDccStore()
                   .openChat(networkId, from, false, !!event.secure)
-                  .then(() => buffers.activate(networkId, `=${from}`))
+                  .then(() => buffers.activateWhenHere(networkId, `=${from}`))
                   .catch(() => {});
               },
             },
@@ -876,6 +876,34 @@ function seedInputHistory(payload: any): void {
   useInputHistoryStore().seed(payload.bufferId, payload.inputHistory, replies);
 }
 
+// Events that say a target is not a buffer the client should make: a peer
+// typing where no conversation is open (#292), and a part.
+const NOT_AN_ANNOUNCEMENT = new Set(['typing', 'channel-parted']);
+
+function announcesBuffer(payload: any): boolean {
+  if (payload.kind === 'irc') return !NOT_AN_ANNOUNCEMENT.has(payload.type);
+  return payload.kind === 'backlog' || payload.kind === 'buffer-opened';
+}
+
+// A frame names its buffer by id (CLIENT_PROTOCOL §5.2). The client holds a
+// buffer only because a frame said so: one it does not hold yet is made here,
+// and nowhere else, from a frame that announces an open buffer. The name the
+// handlers read is then the held buffer's own, whatever the frame spelled (the
+// server's row and the ircd spell one channel two ways, and a frame can cross
+// a rename). Returns the buffer if this frame made it.
+function resolveFrameBuffer(payload: any): Buffer | null {
+  if (typeof payload.bufferId !== 'number' || typeof payload.target !== 'string') return null;
+  const buffers = useBuffersStore();
+  const held = buffers.byId(payload.bufferId);
+  const buf =
+    held ??
+    (payload.networkId != null && announcesBuffer(payload)
+      ? buffers.ensure(payload.networkId, payload.target, payload.bufferId)
+      : null);
+  if (buf?.networkId != null) payload.target = buf.target;
+  return held ? null : buf;
+}
+
 function handleMessage(raw: string): void {
   let payload;
   try {
@@ -883,7 +911,19 @@ function handleMessage(raw: string): void {
   } catch (_) {
     return;
   }
+  const made = resolveFrameBuffer(payload);
+  dispatchFrame(payload);
+  // A buffer this tab was waiting for (activateWhenHere) takes the focus once
+  // its first frame has been applied.
+  if (made?.networkId != null) {
+    const buffers = useBuffersStore();
+    if (buffers.claimPendingOpen(made.networkId, made.target)) {
+      buffers.activate(made.networkId, made.target);
+    }
+  }
+}
 
+function dispatchFrame(payload: any): void {
   if (payload.kind === 'snapshot') {
     applySnapshot(payload.networks, payload.globalIgnores || []);
     // Learns how an export that was building when the socket dropped ended.
@@ -1071,7 +1111,7 @@ function handleMessage(raw: string): void {
     return;
   }
   if (payload.kind === 'buffer-closed') {
-    bufferClosed(payload.networkId, payload.target);
+    bufferClosed(payload.networkId, payload.target, payload.bufferId);
     return;
   }
   if (payload.kind === 'input-history-added') {

@@ -22,7 +22,7 @@ import { useDccStore } from '../stores/dcc.js';
 
 function channel(target: string, joined: boolean): void {
   const buffers = useBuffersStore();
-  buffers.ensure(1, target);
+  buffers.ensure(1, target, 9001);
   buffers.setJoined(1, target, joined);
 }
 
@@ -44,7 +44,7 @@ describe('useBufferActions', () => {
 
     it.each(['#lurker', '&local', 'alice'])('files %s in a category, or a new one', (target) => {
       networkState('connected');
-      useBuffersStore().ensure(1, target);
+      useBuffersStore().ensure(1, target, 9001);
       useCategoriesStore().apply([
         { id: 3, name: 'Work', collapsed: false, buffers: [] },
         { id: 5, name: 'Play', collapsed: false, buffers: [] },

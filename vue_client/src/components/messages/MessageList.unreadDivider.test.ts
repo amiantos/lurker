@@ -14,6 +14,7 @@ import { useNetworksStore } from '../../stores/networks.js';
 import { useBuffersStore } from '../../stores/buffers.js';
 import { useIgnoresStore } from '../../stores/ignores.js';
 import { setUnreadDividerShown, unreadDividerShown } from '../../lib/unreadDivider.js';
+import { announceBuffersOnTouch, announced } from '../../test-utils/announceBuffers.js';
 
 vi.mock('../../composables/useSocket.js', () => ({
   socketSend: vi.fn<() => boolean>(() => true),
@@ -49,7 +50,7 @@ function enter() {
   b.hasMoreOlder = false;
   b.dividerAfterId = 10;
   b.lastReadId = 11;
-  networks.activeKey = '1::#chan';
+  networks.activeKey = announced(1, '#chan').key;
   wrapper = mount(MessageList, { attachTo: document.body });
   return { buffers, w: wrapper };
 }
@@ -73,7 +74,8 @@ function ignoreGrima() {
 describe('MessageList — the unread divider over hidden lines', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
-    setUnreadDividerShown('1::#chan', null);
+    announceBuffersOnTouch();
+    setUnreadDividerShown('9', null);
   });
   afterEach(() => {
     wrapper?.unmount();
@@ -106,9 +108,9 @@ describe('MessageList — the unread divider over hidden lines', () => {
   it('says nothing once unmounted', async () => {
     const { w } = enter();
     await w.vm.$nextTick();
-    expect(unreadDividerShown('1::#chan')).toBe(true);
+    expect(unreadDividerShown('9')).toBe(true);
     w.unmount();
     wrapper = null;
-    expect(unreadDividerShown('1::#chan')).toBeNull();
+    expect(unreadDividerShown('9')).toBeNull();
   });
 });

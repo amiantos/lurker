@@ -31,7 +31,8 @@ vi.mock('./networks.js', () => ({
     },
   }),
 }));
-vi.mock('./toasts.js', () => ({ useToastsStore: () => ({ push: vi.fn<() => void>() }) }));
+const toastPush = vi.hoisted(() => vi.fn<(t: { title: string }) => void>());
+vi.mock('./toasts.js', () => ({ useToastsStore: () => ({ push: toastPush }) }));
 vi.mock('../composables/useSocket.js', () => ({
   socketSend: vi.fn<(payload: unknown) => boolean>(),
 }));
@@ -43,6 +44,7 @@ import {
   resetNamesAsked,
   ignoresClear,
 } from './buffers.js';
+import { announceBuffersOnTouch, announced } from '../test-utils/announceBuffers.js';
 import { setReaderPlace } from '../lib/readerPlace.js';
 import { useSettingsStore } from './settings.js';
 import { socketSend } from '../composables/useSocket.js';
@@ -52,6 +54,9 @@ import { setUnreadDividerShown, unreadDividerShown } from '../lib/unreadDivider.
 
 // The store always seeds the app-scoped system buffer (#355); exclude it from
 // network-buffer counts.
+// A buffer's key is its id, known once the server has announced it.
+const chanKey = () => useBuffersStore().findByTarget(1, '#chan')?.key ?? '';
+let stopAnnouncing = () => {};
 const netBuffers = (store: ReturnType<typeof useBuffersStore>) =>
   store.list.filter((b) => b.networkId != null);
 
@@ -60,6 +65,8 @@ beforeEach(() => {
   h.activeKey = null;
   h.states = {};
   vi.mocked(socketSend).mockClear();
+  toastPush.mockClear();
+  stopAnnouncing = announceBuffersOnTouch();
 });
 
 describe('names fold by the network’s casemapping (#1425)', () => {
@@ -103,20 +110,24 @@ describe('setMembers provisional (#863)', () => {
     store.setMembers(1, '#chan', [alice, bob, me]);
     // A re-attach snapshot: the channel rebuilt from the replay's JOIN — just us.
     store.setMembers(1, '#chan', [me], { provisional: true });
-    expect(store.byKey('1::#chan')!.members.map((m) => m.nick)).toEqual(['alice', 'bob', 'me']);
+    expect(store.findByTarget(1, '#chan')!.members.map((m) => m.nick)).toEqual([
+      'alice',
+      'bob',
+      'me',
+    ]);
   });
 
   it('takes a provisional list when it holds none — something beats nothing', () => {
     const store = useBuffersStore();
     store.setMembers(1, '#fresh', [me], { provisional: true });
-    expect(store.byKey('1::#fresh')!.members.map((m) => m.nick)).toEqual(['me']);
+    expect(store.findByTarget(1, '#fresh')!.members.map((m) => m.nick)).toEqual(['me']);
   });
 
   it('a definitive list still replaces, however short', () => {
     const store = useBuffersStore();
     store.setMembers(1, '#chan', [alice, bob, me]);
     store.setMembers(1, '#chan', [me]);
-    expect(store.byKey('1::#chan')!.members.map((m) => m.nick)).toEqual(['me']);
+    expect(store.findByTarget(1, '#chan')!.members.map((m) => m.nick)).toEqual(['me']);
   });
 });
 
@@ -129,7 +140,7 @@ describe('membersKnown (lurker#1292)', () => {
   it('a snapshot channel knows nothing, and a join does not change that', () => {
     const store = useBuffersStore();
     store.setMembers(1, '#chan', [], { provisional: true });
-    const buf = store.byKey('1::#chan')!;
+    const buf = store.findByTarget(1, '#chan')!;
     expect(buf.membersKnown).toBe('none');
     store.addMember(1, '#chan', 'alice');
     expect(buf.members.map((m) => m.nick)).toEqual(['alice']);
@@ -139,10 +150,10 @@ describe('membersKnown (lurker#1292)', () => {
   it('a provisional list with anyone in it is partial; over a full one it changes nothing', () => {
     const store = useBuffersStore();
     store.setMembers(1, '#chan', [me], { provisional: true });
-    expect(store.byKey('1::#chan')!.membersKnown).toBe('partial');
+    expect(store.findByTarget(1, '#chan')!.membersKnown).toBe('partial');
     store.setMembers(1, '#full', [alice, me]);
     store.setMembers(1, '#full', [], { provisional: true });
-    const full = store.byKey('1::#full')!;
+    const full = store.findByTarget(1, '#full')!;
     expect(full.membersKnown).toBe('full');
     expect(full.members.map((m) => m.nick)).toEqual(['alice', 'me']);
   });
@@ -152,7 +163,7 @@ describe('membersKnown (lurker#1292)', () => {
     store.setMembers(1, '#chan', [], { provisional: true });
     store.addMember(1, '#chan', 'alice');
     store.setMembers(1, '#chan', [me]);
-    const buf = store.byKey('1::#chan')!;
+    const buf = store.findByTarget(1, '#chan')!;
     expect(buf.membersKnown).toBe('full');
     expect(buf.members.map((m) => m.nick)).toEqual(['me']);
     store.setMembers(1, '#chan', [me], { provisional: true });
@@ -189,6 +200,7 @@ describe('applyReadState', () => {
   // #319: mark-all-read fans out a read-state for every target with history,
   // closed buffers included; applying one must not reopen the buffer.
   it('does not create a buffer that is not open', () => {
+    stopAnnouncing();
     const store = useBuffersStore();
     expect(store.isOpen(1, '#closed')).toBe(false);
 
@@ -205,7 +217,7 @@ describe('applyReadState', () => {
 
     store.applyReadState(1, '#open', { lastReadId: 42, unread: 3, highlights: 1 });
 
-    const buf = store.byKey('1::#open')!;
+    const buf = store.findByTarget(1, '#open')!;
     expect(buf.unread).toBe(3);
     expect(buf.highlighted).toBe(1);
     expect(buf.lastReadId).toBe(42);
@@ -214,11 +226,11 @@ describe('applyReadState', () => {
   it('suppresses the unread badge for the active buffer', () => {
     const store = useBuffersStore();
     store.replaceBacklog(1, '#here', [], undefined, undefined, undefined);
-    h.activeKey = '1::#here';
+    h.activeKey = announced(1, '#here').key;
 
     store.applyReadState(1, '#here', { lastReadId: 42, unread: 9, highlights: 4 });
 
-    const buf = store.byKey('1::#here')!;
+    const buf = store.findByTarget(1, '#here')!;
     expect(buf.unread).toBe(0);
     expect(buf.highlighted).toBe(0);
   });
@@ -232,11 +244,10 @@ describe('applyReadState', () => {
 
     store.applyReadState(1, '#chan', { lastReadId: 7, unread: 4, highlights: 1 });
 
-    const buf = store.byKey('1::#Chan')!;
+    const buf = store.findByTarget(1, '#Chan')!;
     expect(buf.unread).toBe(4);
     expect(buf.highlighted).toBe(1);
     expect(buf.lastReadId).toBe(7);
-    expect(store.byKey('1::#chan')).toBeNull();
     expect(netBuffers(store)).toHaveLength(1);
   });
 
@@ -245,7 +256,7 @@ describe('applyReadState', () => {
   it('does not move lastReadId backwards while the divider is pinned', () => {
     const store = useBuffersStore();
     store.replaceBacklog(1, '#pinned', [], undefined, undefined, undefined);
-    const buf = store.byKey('1::#pinned')!;
+    const buf = store.findByTarget(1, '#pinned')!;
     buf.dividerAfterId = 100;
     buf.lastReadId = 50;
 
@@ -284,7 +295,9 @@ describe('a status line at the tail', () => {
     return store;
   }
   const ids = (store: ReturnType<typeof useBuffersStore>) =>
-    store.byKey('1::#chan')!.messages.map((m) => m.id ?? 'status');
+    store
+      .byKey(useBuffersStore().findByTarget(1, '#chan')!.key)!
+      .messages.map((m) => m.id ?? 'status');
 
   it('keeps what the buffer holds when a resume has nothing to add', () => {
     const store = heldWithStatusTail();
@@ -326,15 +339,15 @@ describe('a live line in the active buffer before its backlog', () => {
       true,
       { hasMoreOlder: true },
     );
-    h.activeKey = '1::#chan';
-    const buf = store.byKey('1::#chan')!;
+    h.activeKey = announced(1, '#chan').key;
+    const buf = store.findByTarget(1, '#chan')!;
     buf.dividerAfterId = 10;
-    setUnreadDividerShown('1::#chan', null);
+    setUnreadDividerShown(chanKey(), null);
     vi.mocked(socketSend).mockClear();
     return { store, buf };
   }
 
-  afterEach(() => setUnreadDividerShown('1::#chan', null));
+  afterEach(() => setUnreadDividerShown(chanKey(), null));
 
   it('leaves the divider and the read pointer where they were', () => {
     const { store, buf } = openShell();
@@ -349,7 +362,7 @@ describe('a live line in the active buffer before its backlog', () => {
     const { store, buf } = openShell();
     store.pushMessage(chanLine(60));
     buf.unseeded = false;
-    setUnreadDividerShown('1::#chan', true);
+    setUnreadDividerShown(chanKey(), true);
     store.pushMessage(chanLine(61));
     // A boundary on screen is kept; the line is read.
     expect(buf.dividerAfterId).toBe(10);
@@ -376,12 +389,12 @@ describe('the active buffer with nobody at the client', () => {
   function sittingIn() {
     const store = useBuffersStore();
     store.replaceBacklog(1, '#chan', [chanLine(10), chanLine(11)], undefined, undefined, undefined);
-    h.activeKey = '1::#chan';
-    const buf = store.byKey('1::#chan')!;
+    h.activeKey = announced(1, '#chan').key;
+    const buf = store.findByTarget(1, '#chan')!;
     buf.lastReadId = 11;
     buf.dividerAfterId = 11; // caught up: the divider is tracking the tail
-    setUnreadDividerShown('1::#chan', false);
-    setViewedBuffer('1::#chan');
+    setUnreadDividerShown(chanKey(), false);
+    setViewedBuffer(chanKey());
     vi.mocked(socketSend).mockClear();
     return { store, buf };
   }
@@ -508,14 +521,14 @@ describe('the active buffer with nobody at the client', () => {
     store.pushMessage(chanLine(12));
     setAttendedForTests(true);
     store.resumeReading();
-    setUnreadDividerShown('1::#chan', true); // the list is drawing it, above 12
+    setUnreadDividerShown(chanKey(), true); // the list is drawing it, above 12
     store.pushMessage(chanLine(13));
     expect(buf.dividerAfterId).toBe(11);
 
     setAttendedForTests(false);
     store.pauseReading();
     expect(buf.dividerAfterId).toBe(13);
-    expect(unreadDividerShown('1::#chan')).toBe(null);
+    expect(unreadDividerShown(chanKey())).toBe(null);
     // The one on screen is kept for the list to go on drawing (#1697).
     expect(buf.dividerHeldId).toBe(11);
     store.pushMessage(chanLine(14));
@@ -524,7 +537,7 @@ describe('the active buffer with nobody at the client', () => {
 
   it('holds the divider that is on screen, not one the list stopped drawing', () => {
     const { store, buf } = sittingIn();
-    setUnreadDividerShown('1::#chan', true);
+    setUnreadDividerShown(chanKey(), true);
     buf.dividerAfterId = 5;
     setAttendedForTests(false);
     store.pauseReading();
@@ -535,7 +548,7 @@ describe('the active buffer with nobody at the client', () => {
     // the store's, and it stays the held one.
     setAttendedForTests(true);
     store.resumeReading();
-    setUnreadDividerShown('1::#chan', false);
+    setUnreadDividerShown(chanKey(), false);
     setAttendedForTests(false);
     store.pauseReading();
     expect(buf.dividerHeldId).toBe(5);
@@ -580,25 +593,25 @@ describe('the unread divider on a live line', () => {
       undefined,
       undefined,
     );
-    h.activeKey = '1::#chan';
-    const buf = store.byKey('1::#chan')!;
+    h.activeKey = announced(1, '#chan').key;
+    const buf = store.findByTarget(1, '#chan')!;
     buf.lastReadId = 11;
     buf.dividerAfterId = 10; // entered before troll's line, which never counted
     return { store, buf };
   }
   const ownLine = () => ({ ...chanLine(12, 'me'), self: true });
-  beforeEach(() => setUnreadDividerShown('1::#chan', null));
+  beforeEach(() => setUnreadDividerShown(chanKey(), null));
 
   it('follows the tail when the list draws no divider', () => {
     const { store, buf } = readingWithTail();
-    setUnreadDividerShown('1::#chan', false);
+    setUnreadDividerShown(chanKey(), false);
     store.pushMessage(ownLine());
     expect(buf.dividerAfterId).toBe(12);
   });
 
   it('keeps a boundary the list is drawing', () => {
     const { store, buf } = readingWithTail();
-    setUnreadDividerShown('1::#chan', true);
+    setUnreadDividerShown(chanKey(), true);
     store.pushMessage(ownLine());
     expect(buf.dividerAfterId).toBe(10);
   });
@@ -613,18 +626,18 @@ describe('the unread divider on a live line', () => {
   it('ignores the list until the backlog has loaded', () => {
     const { store, buf } = readingWithTail();
     buf.unseeded = true;
-    setUnreadDividerShown('1::#chan', false);
+    setUnreadDividerShown(chanKey(), false);
     store.pushMessage(ownLine());
     expect(buf.dividerAfterId).toBe(10);
   });
 
   it('forgets what the list said about the last visit', () => {
     const { store, buf } = readingWithTail();
-    setUnreadDividerShown('1::#chan', false);
+    setUnreadDividerShown(chanKey(), false);
     h.activeKey = null;
     buf.dividerAfterId = null;
     store.activate(1, '#chan');
-    expect(unreadDividerShown('1::#chan')).toBeNull();
+    expect(unreadDividerShown(chanKey())).toBeNull();
   });
 });
 
@@ -650,8 +663,7 @@ describe('case-insensitive buffer identity (#327)', () => {
     expect(fresh).toBe(true);
 
     expect(netBuffers(store)).toHaveLength(1);
-    expect(store.byKey('1::Bob')!.messages).toHaveLength(2);
-    expect(store.byKey('1::bob')).toBeNull();
+    expect(store.findByTarget(1, 'Bob')!.messages).toHaveLength(2);
   });
 
   it('records a speaker under a divergent case without forking a buffer', () => {
@@ -663,18 +675,17 @@ describe('case-insensitive buffer identity (#327)', () => {
     store.recordSpeaker(1, 'bob', 'bob', 1000);
 
     expect(netBuffers(store)).toHaveLength(1);
-    expect(store.byKey('1::bob')).toBeNull();
-    expect(store.byKey('1::Bob')!.speakers['bob']).toBeTruthy();
+    expect(store.findByTarget(1, 'Bob')!.speakers['bob']).toBeTruthy();
   });
 
   it('keeps live read-sync on the active buffer when the inbound DM case diverges', () => {
     const store = useBuffersStore();
     store.pushMessage(dm('Bob', 1));
-    h.activeKey = '1::Bob';
+    h.activeKey = announced(1, 'Bob').key;
 
     store.pushMessage(dm('bob', 2));
 
-    expect(store.byKey('1::Bob')!.lastReadId).toBe(2);
+    expect(store.findByTarget(1, 'Bob')!.lastReadId).toBe(2);
     expect(socketSend).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'mark-read', networkId: 1, target: 'Bob', messageId: 2 }),
     );
@@ -689,10 +700,9 @@ describe('case-insensitive buffer identity (#327)', () => {
 
     // A non-canonical activeKey makes useActiveBuffer's byKey(activeKey) return
     // null and blanks the chat view.
-    expect(h.activeKey).toBe('1::Bob');
+    expect(h.activeKey).toBe(useBuffersStore().findByTarget(1, 'Bob')!.key);
     expect(store.byKey(h.activeKey!)).toBeTruthy();
     expect(netBuffers(store)).toHaveLength(1);
-    expect(store.byKey('1::bob')).toBeNull();
   });
 
   it('isOpen resolves a buffer open under a divergent case (toast/jump focus guard)', () => {
@@ -704,7 +714,6 @@ describe('case-insensitive buffer identity (#327)', () => {
     // notification.
     expect(store.isOpen(1, 'bob')).toBe(true);
     expect(store.isOpen(1, 'BOB')).toBe(true);
-    expect(store.byKey('1::bob')).toBeNull();
   });
 
   it('drop removes the buffer when the close target case diverges', () => {
@@ -723,7 +732,7 @@ describe('case-insensitive buffer identity (#327)', () => {
   it('setJoined resolves a divergently-cased channel target', () => {
     const store = useBuffersStore();
     store.replaceBacklog(1, '#Chan', [], undefined, undefined, true);
-    const buf = store.byKey('1::#Chan')!;
+    const buf = store.findByTarget(1, '#Chan')!;
     expect(buf.joined).toBe(true);
 
     store.setJoined(1, '#chan', false);
@@ -752,10 +761,10 @@ describe('non-# channels are kinded as channels (#724)', () => {
     store.pushMessage(line('!ABCDEsafe', 3));
     store.pushMessage(line('bob', 4));
 
-    expect(store.byKey('1::&local')!.kind).toBe('channel');
-    expect(store.byKey('1::+nomodes')!.kind).toBe('channel');
-    expect(store.byKey('1::!ABCDEsafe')!.kind).toBe('channel');
-    expect(store.byKey('1::bob')!.kind).toBe('dm');
+    expect(store.findByTarget(1, '&local')!.kind).toBe('channel');
+    expect(store.findByTarget(1, '+nomodes')!.kind).toBe('channel');
+    expect(store.findByTarget(1, '!ABCDEsafe')!.kind).toBe('channel');
+    expect(store.findByTarget(1, 'bob')!.kind).toBe('dm');
   });
 
   it('does not WHOIS-probe a &channel as if its name were a nick', () => {
@@ -807,11 +816,11 @@ describe('totalHighlights', () => {
     const store = useBuffersStore();
     store.replaceBacklog(1, '#a', [], undefined, undefined, undefined);
     store.replaceBacklog(1, '#b', [], undefined, undefined, undefined);
-    h.activeKey = '1::#a';
+    h.activeKey = announced(1, '#a').key;
     store.applyReadState(1, '#a', { lastReadId: 0, unread: 5, highlights: 2 });
     store.applyReadState(1, '#b', { lastReadId: 0, unread: 9, highlights: 3 });
 
-    expect(store.byKey('1::#a')!.highlighted).toBe(0);
+    expect(store.findByTarget(1, '#a')!.highlighted).toBe(0);
     expect(store.totalHighlights).toBe(3);
   });
 });
@@ -832,7 +841,7 @@ describe('replaceBacklog empty-seed honors server hasMoreOlder', () => {
   it('keeps a zero-message shell fetchable when the server sets hasMoreOlder', () => {
     const store = useBuffersStore();
     store.replaceBacklog(1, '#shell', [], undefined, undefined, false, { hasMoreOlder: true });
-    const buf = store.byKey('1::#shell')!;
+    const buf = store.findByTarget(1, '#shell')!;
     expect(buf.messages).toHaveLength(0);
     expect(buf.hasMoreOlder).toBe(true);
   });
@@ -840,7 +849,7 @@ describe('replaceBacklog empty-seed honors server hasMoreOlder', () => {
   it('falls back to the length heuristic when the server omits the flag', () => {
     const store = useBuffersStore();
     store.replaceBacklog(1, '#empty', [], undefined, undefined, undefined);
-    expect(store.byKey('1::#empty')!.hasMoreOlder).toBe(false);
+    expect(store.findByTarget(1, '#empty')!.hasMoreOlder).toBe(false);
   });
 
   it('honors an explicit hasMoreOlder:false even when the slice is long', () => {
@@ -849,7 +858,7 @@ describe('replaceBacklog empty-seed honors server hasMoreOlder', () => {
     // The `length >= 50` heuristic would report true and offer a page-up that
     // returns nothing.
     store.replaceBacklog(1, '#full', slice, undefined, undefined, true, { hasMoreOlder: false });
-    const buf = store.byKey('1::#full')!;
+    const buf = store.findByTarget(1, '#full')!;
     expect(buf.messages.length).toBeGreaterThan(0);
     expect(buf.hasMoreOlder).toBe(false);
   });
@@ -880,18 +889,18 @@ describe('shell unseeded lifecycle', () => {
   it('marks an empty shell frame unseeded but a real-content frame seeded', () => {
     const store = useBuffersStore();
     shellFrame(store, '#a');
-    expect(store.byKey('1::#a')!.unseeded).toBe(true);
+    expect(store.findByTarget(1, '#a')!.unseeded).toBe(true);
     store.replaceBacklog(1, '#b', [live('#b', 5)], undefined, undefined, true, {
       hasMoreOlder: true,
     });
-    expect(store.byKey('1::#b')!.unseeded).toBe(false);
+    expect(store.findByTarget(1, '#b')!.unseeded).toBe(false);
   });
 
   it('stays unseeded when a live line arrives on the shell before open', () => {
     const store = useBuffersStore();
     shellFrame(store, '#a');
     store.pushMessage(live('#a', 5002));
-    const buf = store.byKey('1::#a')!;
+    const buf = store.findByTarget(1, '#a')!;
     expect(buf.messages.length).toBe(1);
     expect(buf.unseeded).toBe(true);
   });
@@ -917,20 +926,20 @@ describe('shell unseeded lifecycle', () => {
     const store = useBuffersStore();
     shellFrame(store, '#a');
     store.activate(1, '#a');
-    const token = store.byKey('1::#a')!.pendingHistoryToken;
+    const token = store.findByTarget(1, '#a')!.pendingHistoryToken;
     store.applyLatestReplace(1, '#a', {
       token,
       events: [live('#a', 4998), live('#a', 4999), live('#a', 5000)],
       hasMoreOlder: true,
     });
-    expect(store.byKey('1::#a')!.unseeded).toBe(false);
+    expect(store.findByTarget(1, '#a')!.unseeded).toBe(false);
   });
 
   it('seeds speakers from the history reply so autocomplete works on open, not just after live messages', () => {
     const store = useBuffersStore();
     shellFrame(store, '#a');
     store.activate(1, '#a');
-    const token = store.byKey('1::#a')!.pendingHistoryToken;
+    const token = store.findByTarget(1, '#a')!.pendingHistoryToken;
     // The connect snapshot ships no speakers; this reply is where they load.
     store.applyLatestReplace(1, '#a', {
       token,
@@ -941,7 +950,7 @@ describe('shell unseeded lifecycle', () => {
         { nick: 'Bob', lastTime: 2000 },
       ],
     });
-    expect(Object.keys(store.byKey('1::#a')!.speakers).sort()).toEqual(['alice', 'bob']);
+    expect(Object.keys(store.findByTarget(1, '#a')!.speakers).sort()).toEqual(['alice', 'bob']);
   });
 });
 
@@ -960,7 +969,7 @@ describe('joinOrActivate channel key', () => {
   it('re-sends JOIN with the key when the buffer exists but we are not in it', () => {
     const store = useBuffersStore();
     store.replaceBacklog(1, '#secret', [], undefined, undefined, undefined);
-    store.byKey('1::#secret')!.joined = false;
+    store.findByTarget(1, '#secret')!.joined = false;
     vi.mocked(socketSend).mockClear();
 
     store.joinOrActivate(1, '#secret', 'sekret');
@@ -996,7 +1005,7 @@ describe('member attribute patching (#591, #508)', () => {
 
     store.updateMember(1, '#chan', 'bob', { host: 'user/bob' });
 
-    const m = store.byKey('1::#chan')!.members[0];
+    const m = store.findByTarget(1, '#chan')!.members[0];
     expect(m.host).toBe('user/bob');
     expect(m.user).toBe('ident');
   });
@@ -1009,8 +1018,8 @@ describe('member attribute patching (#591, #508)', () => {
     // the case NAMES gave.
     store.updateMember(1, '#chan', 'bob', { host: 'user/bob' });
 
-    expect(store.byKey('1::#chan')!.members[0].host).toBe('user/bob');
-    expect(store.byKey('1::#chan')!.members[0].nick).toBe('Bob');
+    expect(store.findByTarget(1, '#chan')!.members[0].host).toBe('user/bob');
+    expect(store.findByTarget(1, '#chan')!.members[0].nick).toBe('Bob');
   });
 
   it('never lets a patch overwrite the nick', () => {
@@ -1019,10 +1028,11 @@ describe('member attribute patching (#591, #508)', () => {
 
     store.updateMember(1, '#chan', 'bob', { nick: 'evil', host: 'user/bob' });
 
-    expect(store.byKey('1::#chan')!.members[0].nick).toBe('bob');
+    expect(store.findByTarget(1, '#chan')!.members[0].nick).toBe('bob');
   });
 
   it('does not materialize a buffer for an unopened target', () => {
+    stopAnnouncing();
     const store = useBuffersStore();
     const before = netBuffers(store).length;
 
@@ -1075,7 +1085,7 @@ describe('hydration lifecycle (blank-buffer fix)', () => {
     it('is true for a fresh-connect shell and false once hydrated', () => {
       const store = useBuffersStore();
       shellFrame(store, '#a');
-      const buf = store.byKey('1::#a')!;
+      const buf = store.findByTarget(1, '#a')!;
       expect(bufferNeedsHydration(buf)).toBe(true);
 
       vi.mocked(socketSend).mockReturnValue(true);
@@ -1092,8 +1102,8 @@ describe('hydration lifecycle (blank-buffer fix)', () => {
 
     it('is false for a genuinely-empty buffer (empty latest reply cleared hasMoreOlder)', () => {
       const store = useBuffersStore();
-      store.ensure(1, 'newnick'); // brand-new DM, no history server-side
-      const buf = store.byKey('1::newnick')!;
+      store.ensure(1, 'newnick', 9001); // brand-new DM, no history server-side
+      const buf = store.findByTarget(1, 'newnick')!;
       expect(bufferNeedsHydration(buf)).toBe(true); // empty + default hasMoreOlder
 
       vi.mocked(socketSend).mockReturnValue(true);
@@ -1109,7 +1119,7 @@ describe('hydration lifecycle (blank-buffer fix)', () => {
     it('treats an all-filtered latest reply as terminal (no refetch loop)', () => {
       const store = useBuffersStore();
       shellFrame(store, '#a');
-      const buf = store.byKey('1::#a')!;
+      const buf = store.findByTarget(1, '#a')!;
       vi.mocked(socketSend).mockReturnValue(true);
       store.reattachToLive(1, '#a');
 
@@ -1133,7 +1143,7 @@ describe('hydration lifecycle (blank-buffer fix)', () => {
     it('is true when the slice was wiped on switch-away-from-detached (pendingRefetch)', () => {
       const store = useBuffersStore();
       shellFrame(store, '#a');
-      const buf = store.byKey('1::#a')!;
+      const buf = store.findByTarget(1, '#a')!;
       buf.detached = true;
       store.clearDetached(1, '#a', { wipeMessages: true });
       expect(buf.pendingRefetch).toBe(true);
@@ -1144,7 +1154,7 @@ describe('hydration lifecycle (blank-buffer fix)', () => {
       const store = useBuffersStore();
       expect(bufferNeedsHydration(store.byKey(':system:')!)).toBe(false);
       shellFrame(store, '#a');
-      const buf = store.byKey('1::#a')!;
+      const buf = store.findByTarget(1, '#a')!;
       buf.detached = true;
       expect(bufferNeedsHydration(buf)).toBe(false);
     });
@@ -1166,7 +1176,7 @@ describe('hydration lifecycle (blank-buffer fix)', () => {
     it('preserves pendingRefetch when the send fails, consumes it when the send succeeds', () => {
       const store = useBuffersStore();
       shellFrame(store, '#a');
-      const buf = store.byKey('1::#a')!;
+      const buf = store.findByTarget(1, '#a')!;
       buf.detached = true;
       store.clearDetached(1, '#a', { wipeMessages: true });
       expect(buf.pendingRefetch).toBe(true);
@@ -1205,14 +1215,14 @@ describe('hydration lifecycle (blank-buffer fix)', () => {
       vi.mocked(socketSend).mockReturnValue(true);
       store.reattachToLive(1, '#a');
       store.reattachToLive(1, '#b');
-      expect(store.byKey('1::#a')!.loadingHistory).toBe(true);
-      expect(store.byKey('1::#b')!.loadingHistory).toBe(true);
+      expect(store.findByTarget(1, '#a')!.loadingHistory).toBe(true);
+      expect(store.findByTarget(1, '#b')!.loadingHistory).toBe(true);
 
       store.failInFlightHistory();
 
-      for (const key of ['1::#a', '1::#b']) {
-        expect(store.byKey(key)!.loadingHistory).toBe(false);
-        expect(store.byKey(key)!.pendingHistoryToken).toBe(null);
+      for (const name of ['#a', '#b']) {
+        expect(store.findByTarget(1, name)!.loadingHistory).toBe(false);
+        expect(store.findByTarget(1, name)!.pendingHistoryToken).toBe(null);
       }
     });
 
@@ -1221,7 +1231,7 @@ describe('hydration lifecycle (blank-buffer fix)', () => {
       shellFrame(store, '#a');
       vi.mocked(socketSend).mockReturnValue(true);
       store.reattachToLive(1, '#a');
-      const buf = store.byKey('1::#a')!;
+      const buf = store.findByTarget(1, '#a')!;
 
       store.failInFlightHistory();
       expect(bufferNeedsHydration(buf)).toBe(true);
@@ -1287,7 +1297,7 @@ describe('renderable-counted history paging', () => {
     const store = useBuffersStore();
     vi.mocked(socketSend).mockReturnValue(true);
     store.reattachToLive(1, '#a');
-    const token = store.byKey('1::#a')!.pendingHistoryToken;
+    const token = store.findByTarget(1, '#a')!.pendingHistoryToken;
 
     const events = Array.from({ length: 600 }, (_, i) => ({
       networkId: 1,
@@ -1299,7 +1309,7 @@ describe('renderable-counted history paging', () => {
     }));
     store.applyLatestReplace(1, '#a', { token, events, hasMoreOlder: false });
 
-    const buf = store.byKey('1::#a')!;
+    const buf = store.findByTarget(1, '#a')!;
     expect(buf.messages).toHaveLength(500);
     expect(buf.messages[0].id).toBe(101);
     expect(buf.hasMoreOlder).toBe(true);
@@ -1309,7 +1319,7 @@ describe('renderable-counted history paging', () => {
     const store = useBuffersStore();
     vi.mocked(socketSend).mockReturnValue(true);
     store.reattachToLive(1, '#a');
-    const token = store.byKey('1::#a')!.pendingHistoryToken;
+    const token = store.findByTarget(1, '#a')!.pendingHistoryToken;
     const row = (id: number) => ({
       networkId: 1,
       target: '#a',
@@ -1323,7 +1333,7 @@ describe('renderable-counted history paging', () => {
       events: Array.from({ length: 500 }, (_, i) => row(i + 1)),
       hasMoreOlder: false,
     });
-    const buf = store.byKey('1::#a')!;
+    const buf = store.findByTarget(1, '#a')!;
     expect(buf.hasMoreOlder).toBe(false);
 
     store.detachForJump(1, '#a');
@@ -1352,11 +1362,11 @@ describe('oversized history pages vs the in-memory ring', () => {
     vi.mocked(socketSend).mockReturnValue(true);
     store.reattachToLive(1, '#a');
     store.applyLatestReplace(1, '#a', {
-      token: store.byKey('1::#a')!.pendingHistoryToken,
+      token: store.findByTarget(1, '#a')!.pendingHistoryToken,
       events: Array.from({ length: count }, (_, i) => row(i + 1)),
       hasMoreOlder: true,
     });
-    return store.byKey('1::#a')!;
+    return store.findByTarget(1, '#a')!;
   };
 
   it('takes a newer page whole, and drops only rows the list can spare', () => {
@@ -1401,11 +1411,11 @@ describe('oversized history pages vs the in-memory ring', () => {
     vi.mocked(socketSend).mockReturnValue(true);
     store.reattachToLive(1, '#a');
     store.applyLatestReplace(1, '#a', {
-      token: store.byKey('1::#a')!.pendingHistoryToken,
+      token: store.findByTarget(1, '#a')!.pendingHistoryToken,
       events: Array.from({ length: 100 }, (_, i) => row(1000 + i)),
       hasMoreOlder: true,
     });
-    const buf = store.byKey('1::#a')!;
+    const buf = store.findByTarget(1, '#a')!;
 
     store.prependHistory(
       1,
@@ -1765,7 +1775,7 @@ describe('applyClearedState — unclearing resets to the latest page', () => {
     setActivePinia(createPinia());
     const { useBuffersStore } = await import('./buffers.js');
     const store = useBuffersStore();
-    const buf = store.ensure(1, '#deep');
+    const buf = store.ensure(1, '#deep', 9002);
     for (let i = 1; i <= 500; i++) {
       buf.messages.push({ id: i, networkId: 1, target: '#deep', type: 'message' });
     }
@@ -1786,7 +1796,7 @@ describe('applyClearedState — unclearing resets to the latest page', () => {
     setActivePinia(createPinia());
     const { useBuffersStore } = await import('./buffers.js');
     const store = useBuffersStore();
-    const buf = store.ensure(1, '#keep');
+    const buf = store.ensure(1, '#keep', 9003);
     for (let i = 1; i <= 300; i++) {
       buf.messages.push({ id: i, networkId: 1, target: '#keep', type: 'message' });
     }
@@ -1803,11 +1813,11 @@ describe('userhostFor — the DM header identity', () => {
     const { useBuffersStore } = await import('./buffers.js');
     const store = useBuffersStore();
 
-    const chan = store.ensure(1, '#shared');
+    const chan = store.ensure(1, '#shared', 9004);
     chan.members = [{ nick: 'Bob', modes: [], away: false, user: 'rob', host: 'host.example' }];
     expect(store.userhostFor(1, 'bob')).toBe('rob@host.example');
 
-    const dm = store.ensure(2, 'carol');
+    const dm = store.ensure(2, 'carol', 9005);
     dm.messages.push({
       id: 1,
       networkId: 2,
@@ -1820,7 +1830,7 @@ describe('userhostFor — the DM header identity', () => {
     expect(store.userhostFor(2, 'carol')).toBe('cc@irc.example');
 
     // Own rows never answer for the peer.
-    const dm2 = store.ensure(3, 'dave');
+    const dm2 = store.ensure(3, 'dave', 9006);
     dm2.messages.push({
       id: 2,
       networkId: 3,
@@ -1864,7 +1874,7 @@ describe('byId — the reactive counterpart to the keyById index', () => {
   it('re-fires when an already-open buffer LEARNS its id', async () => {
     // "Send DM" materializes the buffer; the id arrives with the server's reply.
     const store = useBuffersStore();
-    store.ensure(1, 'newpal');
+    store.ensure(1, 'newpal', 9007);
     const seen: boolean[] = [];
     const stop = watch(
       () => store.byId(9) != null,
@@ -2076,13 +2086,14 @@ describe('speakers across a rename', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     h.activeKey = null;
+    announceBuffersOnTouch();
   });
 
   it('keeps the old nick and copies its time to the new one', () => {
     const store = useBuffersStore();
     store.recordSpeaker(1, '#a', 'alice', 1000);
     store.renameMember(1, '#a', 'alice', 'alice_afk');
-    const sp = store.byKey('1::#a')!.speakers;
+    const sp = store.findByTarget(1, '#a')!.speakers;
     expect(sp['alice']).toEqual({ nick: 'alice', lastTime: 1000 });
     expect(sp['alice_afk']).toEqual({ nick: 'alice_afk', lastTime: 1000 });
   });
@@ -2091,7 +2102,9 @@ describe('speakers across a rename', () => {
     const store = useBuffersStore();
     store.recordSpeaker(1, '#a', 'alice', 1000);
     store.renameMember(1, '#a', 'alice', 'Alice');
-    expect(store.byKey('1::#a')!.speakers).toEqual({ alice: { nick: 'Alice', lastTime: 1000 } });
+    expect(store.findByTarget(1, '#a')!.speakers).toEqual({
+      alice: { nick: 'Alice', lastTime: 1000 },
+    });
   });
 
   it('stays capped, evicting neither half of the rename', () => {
@@ -2100,7 +2113,7 @@ describe('speakers across a rename', () => {
     store.recordSpeaker(1, '#a', 'alice', 1);
     for (let i = 0; i < 127; i++) store.recordSpeaker(1, '#a', `u${i}`, 100 + i);
     store.renameMember(1, '#a', 'alice', 'alice_afk');
-    const sp = store.byKey('1::#a')!.speakers;
+    const sp = store.findByTarget(1, '#a')!.speakers;
     expect(Object.keys(sp)).toHaveLength(128);
     expect(sp['alice']).toBeTruthy();
     expect(sp['alice_afk']).toBeTruthy();
@@ -2112,7 +2125,7 @@ describe('speakers across a rename', () => {
     const store = useBuffersStore();
     for (let i = 0; i < 128; i++) store.recordSpeaker(1, '#a', `u${i}`, 100 + i);
     store.recordSpeaker(1, '#a', 'late', 1);
-    const sp = store.byKey('1::#a')!.speakers;
+    const sp = store.findByTarget(1, '#a')!.speakers;
     expect(Object.keys(sp)).toHaveLength(128);
     expect(sp['late']).toBeUndefined();
     expect(sp['u0']).toBeTruthy();
@@ -2138,7 +2151,7 @@ describe('openDm (#1182)', () => {
   it('lets a later navigation win over the reply', () => {
     vi.mocked(socketSend).mockReturnValue(true);
     const store = useBuffersStore();
-    store.ensure(1, '#chan');
+    store.ensure(1, '#chan', 9008);
     store.openDm(1, 'bob');
     store.activate(1, '#chan');
     expect(store.claimPendingOpen(1, 'bob')).toBe(false);
@@ -2147,33 +2160,41 @@ describe('openDm (#1182)', () => {
   it('just focuses a DM the server already has', () => {
     vi.mocked(socketSend).mockReturnValue(true);
     const store = useBuffersStore();
-    store.ensure(1, 'bob');
-    store.byKey('1::bob')!.id = 42;
+    store.ensure(1, 'bob', 9009);
+    store.findByTarget(1, 'bob')!.id = 42;
     store.openDm(1, 'Bob');
     expect(opens()).toEqual([]);
-    expect(h.activeKey).toBe('1::bob');
+    expect(h.activeKey).toBe(useBuffersStore().findByTarget(1, 'bob')!.key);
   });
 
-  it('opens it locally while offline', () => {
+  it('says so while offline, and holds no buffer the server has not made', () => {
+    stopAnnouncing();
     vi.mocked(socketSend).mockReturnValue(false);
     const store = useBuffersStore();
     store.openDm(1, 'bob');
-    expect(h.activeKey).toBe('1::bob');
+    expect(store.findByTarget(1, 'bob')).toBeNull();
+    expect(h.activeKey).toBeNull();
+    expect(store.claimPendingOpen(1, 'bob')).toBe(false);
+    expect(toastPush.mock.calls.map(([t]) => t.title)).toEqual(['Not connected']);
   });
 
   it('never sends open-buffer for a channel, which would JOIN it', () => {
+    stopAnnouncing();
     vi.mocked(socketSend).mockReturnValue(true);
     const store = useBuffersStore();
     store.openDm(1, '&local');
     expect(opens()).toEqual([]);
-    expect(h.activeKey).toBe('1::&local');
+    expect(store.findByTarget(1, '&local')).toBeNull();
+    expect(toastPush.mock.calls.map(([t]) => t.title)).toEqual(['Buffer is closed']);
   });
 
-  it('never sends open-buffer for a DCC chat, which the server has no row for', () => {
+  it('waits for a DCC chat, which comes with the session’s first line', () => {
+    stopAnnouncing();
     vi.mocked(socketSend).mockReturnValue(true);
     const store = useBuffersStore();
     store.openDm(1, '=bob');
     expect(opens()).toEqual([]);
-    expect(h.activeKey).toBe('1::=bob');
+    expect(store.findByTarget(1, '=bob')).toBeNull();
+    expect(store.claimPendingOpen(1, '=bob')).toBe(true);
   });
 });

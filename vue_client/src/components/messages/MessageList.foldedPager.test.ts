@@ -14,6 +14,7 @@ import { useBuffersStore } from '../../stores/buffers.js';
 import { useScrollState } from '../../composables/useScrollState.js';
 import { previewRevision } from '../../composables/useLinkPreview.js';
 import { socketSend } from '../../composables/useSocket.js';
+import { announced } from '../../test-utils/announceBuffers.js';
 
 vi.mock('../../composables/useSocket.js', () => ({
   socketSend: vi.fn<() => boolean>(() => true),
@@ -66,7 +67,7 @@ describe('MessageList — scrolling down through folded joins', () => {
     b.hasMoreNewer = true;
     b.lastReadId = 999;
     b.detached = true;
-    useNetworksStore().activeKey = '1::#chan';
+    useNetworksStore().activeKey = announced(1, '#chan').key;
     const w = (wrapper = mount(MessageList, { attachTo: document.body }));
     await settle(w);
     const el = w.find('.message-list').element as HTMLElement;

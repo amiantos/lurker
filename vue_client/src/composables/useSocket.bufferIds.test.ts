@@ -41,6 +41,7 @@ class FakeWebSocket {
 
 import { useSocket, resetPreviewToggleWiring, resetSocket } from './useSocket.js';
 import { useBuffersStore } from '../stores/buffers.js';
+import { useNetworksStore } from '../stores/networks.js';
 import { useChannelNotifyStore } from '../stores/channelNotify.js';
 import { useNicklistCollapseStore } from '../stores/nicklistCollapse.js';
 import { usePinsStore } from '../stores/pins.js';
@@ -166,5 +167,115 @@ describe('per-buffer state follows the buffer id, not the name', () => {
       'an earlier line',
       'from another device',
     ]);
+  });
+
+  // A frame names its buffer by id (CLIENT_PROTOCOL §5.2): the client holds a
+  // buffer because a frame announced it, and finds it by that id from then on.
+  describe('a buffer is what a frame names by id', () => {
+    const line = (id: number, target: string, bufferId?: number) => ({
+      kind: 'irc',
+      type: 'message',
+      id,
+      networkId: 1,
+      target,
+      bufferId,
+      nick: 'bob',
+      text: 'hi',
+      time: '2026-12-26T00:00:00.000Z',
+    });
+    const names = () =>
+      useBuffersStore()
+        .forNetwork(1)
+        .map((b) => b.target);
+
+    it('a line for a buffer not held makes it, under its id', async () => {
+      const ws = await openSocket();
+      ws.deliver(snapshot);
+      ws.deliver(line(100, 'bob', 12));
+      const buf = useBuffersStore().byId(12)!;
+      expect(buf).toMatchObject({ key: '12', target: 'bob' });
+      expect(buf.messages.map((m) => m.id)).toEqual([100]);
+    });
+
+    it('a frame under another spelling lands on the held buffer, and makes no second one', async () => {
+      const ws = await openSocket();
+      ws.deliver(snapshot);
+      ws.deliver(line(100, '#Chan', 7));
+      // Not a spelling the network folds onto #chan: only the id says so.
+      ws.deliver(line(101, '#renamed-since', 7));
+      ws.deliver({
+        kind: 'irc',
+        type: 'names',
+        networkId: 1,
+        target: '#CHAN',
+        bufferId: 7,
+        members: [{ nick: 'bob', modes: [] }],
+      });
+      expect(names()).toEqual(['#chan']);
+      const buf = useBuffersStore().byId(7)!;
+      expect(buf.messages.map((m) => m.id)).toEqual([100, 101]);
+      expect(buf.members.map((m) => m.nick)).toEqual(['bob']);
+    });
+
+    it('a frame with no id makes no buffer', async () => {
+      const ws = await openSocket();
+      ws.deliver(snapshot);
+      ws.deliver(line(100, 'stranger'));
+      ws.deliver({ kind: 'irc', type: 'names', networkId: 1, target: '#nowhere', members: [] });
+      expect(names()).toEqual(['#chan']);
+    });
+
+    it('typing and a part announce nothing', async () => {
+      const ws = await openSocket();
+      ws.deliver(snapshot);
+      ws.deliver({
+        kind: 'irc',
+        type: 'typing',
+        networkId: 1,
+        target: 'bob',
+        bufferId: 12,
+        nick: 'bob',
+        state: 'active',
+      });
+      ws.deliver({
+        kind: 'irc',
+        type: 'channel-parted',
+        networkId: 1,
+        target: '#gone',
+        bufferId: 13,
+      });
+      expect(names()).toEqual(['#chan']);
+    });
+
+    it('a buffer this tab is waiting for takes the focus when its first frame lands', async () => {
+      const ws = await openSocket();
+      ws.deliver(snapshot);
+      const buffers = useBuffersStore();
+      buffers.activateWhenHere(1, '=bob');
+      expect(buffers.findByTarget(1, '=bob')).toBeNull();
+      expect(useNetworksStore().activeKey).toBeNull();
+      // Another device's buffer arriving does not take it.
+      ws.deliver(line(100, 'carol', 14));
+      expect(useNetworksStore().activeKey).toBeNull();
+      ws.deliver({ ...line(101, '=bob', 15), type: 'notice' });
+      expect(useNetworksStore().activeKey).toBe('15');
+      // Once only: a later line does not pull the reader back.
+      buffers.activate(1, '#chan');
+      ws.deliver(line(102, '=bob', 15));
+      expect(useNetworksStore().activeKey).toBe('7');
+    });
+
+    it('a name the server has given to another row replaces the one held', async () => {
+      const ws = await openSocket();
+      ws.deliver(snapshot);
+      useBuffersStore().activate(1, '#chan');
+      ws.deliver({ kind: 'backlog', networkId: 1, target: '#chan', bufferId: 70, events: [] });
+      expect(
+        useBuffersStore()
+          .forNetwork(1)
+          .map((b) => b.id),
+      ).toEqual([70]);
+      expect(useNetworksStore().activeKey).toBe('70');
+    });
   });
 });

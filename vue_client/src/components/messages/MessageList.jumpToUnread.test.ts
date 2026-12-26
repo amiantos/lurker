@@ -19,6 +19,7 @@ import {
   resetScrollState,
 } from '../../composables/useScrollState.js';
 import { socketSend } from '../../composables/useSocket.js';
+import { announced } from '../../test-utils/announceBuffers.js';
 
 vi.mock('../../composables/useSocket.js', () => ({
   socketSend: vi.fn<() => boolean>(() => true),
@@ -62,7 +63,7 @@ function openShell(stray: number[]) {
   b.loadingHistory = true;
   b.lastReadId = 10;
   b.dividerAfterId = 10;
-  networks.activeKey = '1::#chan';
+  networks.activeKey = announced(1, '#chan').key;
   wrapper = mount(MessageList, { attachTo: document.body });
   return { b, w: wrapper };
 }
@@ -207,7 +208,7 @@ describe('MessageList — jump to unread on a buffer opened before its backlog (
     expect(unreadAnchor.value).toBe('up');
     const marker = w.find('.unread-divider').element;
 
-    useNetworksStore().activeKey = '1::#other';
+    useNetworksStore().activeKey = announced(1, '#other').key;
     await settle(w);
     expect(w.find('.unread-divider').element).toBe(marker);
     expect(w.text()).toContain('line 240');

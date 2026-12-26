@@ -4872,7 +4872,12 @@ describe('channel control state (#727)', () => {
     conn.upsertChannel('#chan');
     conn.upsertChannel('#rowless');
     expect(snapChannel(conn, '#chan').bufferId).toBe(row.id);
-    expect(snapChannel(conn, '#rowless').bufferId).toBeNull();
+    // A channel the socket is in always has a row to be named by: one that was
+    // lost is written again, as the join echo writes it.
+    const { getBuffer } = await import('../../db/buffers.js');
+    const made = getBuffer(conn.network.user_id, conn.network.id, '#rowless')!;
+    expect(snapChannel(conn, '#rowless').bufferId).toBe(made.id);
+    expect(made.autojoin).toBe(true);
   });
 
   it('channel-joined names the buffer by id, under the ircd’s spelling of it', async () => {

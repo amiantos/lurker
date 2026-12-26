@@ -18,6 +18,7 @@ import { primePreviews, resetLinkPreviewCache } from '../../composables/useLinkP
 import { loadEmoji } from '../../utils/emojiShortcodes.js';
 import * as apiModule from '../../api.js';
 import * as tokens from '../../utils/nickColor.js';
+import { announced } from '../../test-utils/announceBuffers.js';
 
 vi.mock('../../composables/useSocket.js', () => ({
   socketSend: vi.fn<() => boolean>(() => true),
@@ -49,7 +50,7 @@ function mountMessages(messages: ReturnType<typeof line>[]) {
   b.joined = true;
   b.hasMoreOlder = false;
   b.lastReadId = 999;
-  networks.activeKey = '1::#chan';
+  networks.activeKey = announced(1, '#chan').key;
   wrapper = mount(MessageList, { attachTo: document.body });
   return b;
 }
@@ -211,10 +212,10 @@ describe('MessageList — incremental text parsing', () => {
     networks.states[2] = { nick: 'alice', state: 'connected', peerPresence: {} } as never;
     other.messages = [{ ...line(1, 'alice me'), networkId: 2, target: '#other' }];
     other.hasMoreOlder = false;
-    networks.activeKey = '2::#other';
+    networks.activeKey = announced(2, '#other').key;
     await nextTick();
     expect(segments(1)[0]).toMatchObject({ text: 'alice', self: true });
-    networks.activeKey = '1::#chan';
+    networks.activeKey = announced(1, '#chan').key;
     await nextTick();
     expect(segments(1)[0]).toMatchObject({ text: 'alice', self: false });
     expect(segments(1).at(-1)).toMatchObject({ text: 'me', self: true });
@@ -232,7 +233,7 @@ describe('MessageList — incremental text parsing', () => {
     const other = useBuffersStore().ensure(1, '#other', 10);
     other.messages = [{ ...line(3, 'other buffer'), target: '#other' }];
     other.hasMoreOlder = false;
-    networks.activeKey = '1::#other';
+    networks.activeKey = announced(1, '#other').key;
     await nextTick();
 
     const split = vi.spyOn(tokens, 'splitTextByTokens');
@@ -242,7 +243,7 @@ describe('MessageList — incremental text parsing', () => {
     expect(split).not.toHaveBeenCalled();
     expect(wrapper.find('[data-msg-id="3"] .body').text()).toBe('other buffer');
 
-    networks.activeKey = '1::#chan';
+    networks.activeKey = announced(1, '#chan').key;
     await nextTick();
     expect(segments(1)).not.toBe(original);
     expect(segments(1)).toEqual([

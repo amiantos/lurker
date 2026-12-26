@@ -21,7 +21,7 @@ function mountOn(
   const networks = useNetworksStore();
   networks.networks = [{ id: 1, name: 'libera' }] as never;
   networks.states[1] = { networkId: 1, channels: [], ...state } as never;
-  networks.activeKey = useBuffersStore().ensure(1, target).key;
+  networks.activeKey = useBuffersStore().ensure(1, target, 9001).key;
   return mount(StatusBar, {
     props,
     global: { stubs: { SuggestionStrip: true, MircColorPicker: true, UploadMenu: true } },

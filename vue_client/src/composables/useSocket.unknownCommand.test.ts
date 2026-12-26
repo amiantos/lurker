@@ -52,6 +52,7 @@ const RouteView = defineComponent({
 });
 
 import { useBuffersStore } from '../stores/buffers.js';
+import { announceBuffersOnTouch } from '../test-utils/announceBuffers.js';
 
 describe('an unknown command', () => {
   beforeEach(() => {
@@ -63,6 +64,7 @@ describe('an unknown command', () => {
       vi.fn(() => Promise.resolve(new Response('{}', { status: 200 }))),
     );
     setActivePinia(createPinia());
+    announceBuffersOnTouch();
     resetPreviewToggleWiring();
   });
   afterEach(() => {
@@ -101,7 +103,7 @@ describe('an unknown command', () => {
     });
 
     expect(toasts()).toEqual([]);
-    const lines = useBuffersStore().buffers['1::#chan']?.messages ?? [];
+    const lines = useBuffersStore().findByTarget(1, '#chan')?.messages ?? [];
     expect(lines.map((m) => [m.type, m.text])).toEqual([['error', 'FROB Unknown command']]);
   });
 });

@@ -13,6 +13,7 @@ import { useContextMenu } from '../../composables/useContextMenu.js';
 import { useBuffersStore } from '../../stores/buffers.js';
 import { useNetworksStore } from '../../stores/networks.js';
 import { useSettingsStore } from '../../stores/settings.js';
+import { announced } from '../../test-utils/announceBuffers.js';
 
 vi.mock('../../composables/useViewport.js', async () => {
   const { ref } = await import('vue');
@@ -116,7 +117,7 @@ describe('MessageList: right-click', () => {
     b.joined = true;
     b.hasMoreOlder = false;
     b.lastReadId = 999;
-    networks.activeKey = '1::#chan';
+    networks.activeKey = announced(1, '#chan').key;
     host = document.createElement('div');
     document.body.appendChild(host);
     app = createApp({ render: () => [h(MessageList), h(ContextMenu)] });

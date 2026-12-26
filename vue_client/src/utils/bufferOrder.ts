@@ -26,8 +26,7 @@ interface PinsStore {
 interface BuffersStore {
   forNetwork(networkId: string | number): BufferEntry[];
   byKey(key: string): { unread: number } | null | undefined;
-  // The handle of the buffer a name means.
-  handleOf(networkId: string | number, target: string): string;
+  findByTarget(networkId: string | number, target: string): { key: string } | null | undefined;
 }
 
 // FRIENDS and FAVORITES are two kind-filtered views of the one global favorites list.
@@ -91,7 +90,11 @@ export function flattenBufferOrder({
   pins,
   favorites,
 }: BufferOrderArgs): BufferOrderEntry[] {
-  const out: BufferOrderEntry[] = [];
+  const listed: Array<Omit<BufferOrderEntry, 'key'> & { key: string | null }> = [];
+  const out = { push: (entry: (typeof listed)[number]) => listed.push(entry) };
+  // A row is a buffer the client holds; a name with none is left out.
+  const keyOf = (networkId: string | number, target: string): string | null =>
+    buffers.findByTarget(networkId, target)?.key ?? null;
   const exclude = favorites?.excludeKeys;
   const isExcluded = (b: BufferEntry): boolean => !!exclude && exclude.has(b.key);
 
@@ -99,7 +102,7 @@ export function flattenBufferOrder({
     out.push({
       networkId: dm.networkId,
       target: dm.target,
-      key: buffers.handleOf(dm.networkId, dm.target),
+      key: keyOf(dm.networkId, dm.target),
       groupId: FRIENDS_GROUP_ID,
     });
   }
@@ -107,7 +110,7 @@ export function flattenBufferOrder({
     out.push({
       networkId: ch.networkId,
       target: ch.target,
-      key: buffers.handleOf(ch.networkId, ch.target),
+      key: keyOf(ch.networkId, ch.target),
       groupId: FAVORITES_GROUP_ID,
     });
   }
@@ -116,7 +119,7 @@ export function flattenBufferOrder({
       out.push({
         networkId: row.networkId,
         target: row.target,
-        key: buffers.handleOf(row.networkId, row.target),
+        key: keyOf(row.networkId, row.target),
         groupId: categoryGroupId(category.id),
       });
     }
@@ -127,7 +130,7 @@ export function flattenBufferOrder({
     out.push({
       networkId: net.id,
       target: serverTarget,
-      key: buffers.handleOf(net.id, serverTarget),
+      key: keyOf(net.id, serverTarget),
       groupId: net.id,
     });
 
@@ -168,7 +171,7 @@ export function flattenBufferOrder({
         groupId: net.id,
       });
   }
-  return out;
+  return listed.filter((entry): entry is BufferOrderEntry => entry.key != null);
 }
 
 // Server pseudo-buffers count: network-level notices land there.

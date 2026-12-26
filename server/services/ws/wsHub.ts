@@ -70,7 +70,12 @@ import {
   kindForTarget,
   foldTargetFor,
 } from '../../db/buffers.js';
-import { getBufferById, resolveBuffer, requireBufferForUser } from '../../db/bufferResolve.js';
+import {
+  getBufferById,
+  joinedChannelBufferId,
+  resolveBuffer,
+  requireBufferForUser,
+} from '../../db/bufferResolve.js';
 import { mergeBuffers, type MergeRefusal } from '../../db/renameBuffer.js';
 import { effectiveRetentionLines } from '../retentionLimits.js';
 import { onUnreadFilled } from '../unreadFiller.js';
@@ -413,8 +418,8 @@ function isInQuietWindow(currentMin: number, startMin: number, endMin: number): 
 export const DM_ELIGIBLE_TYPES = new Set(['message', 'action']);
 
 // A persisted message or action reopens a closed buffer. So does a self-join,
-// as in the snapshot walk (eachUserBufferTarget); channel-joined carries no id,
-// so it is tested before the id check. Ephemeral traffic (typing, away, names)
+// as in the snapshot walk (eachUserBufferTarget); channel-joined is not a stored
+// line and has no message id, so it is tested before the id check. Ephemeral traffic (typing, away, names)
 // does not.
 export function reopensClosedBuffer(type: string, id: unknown): boolean {
   if (type === 'channel-joined') return true;
@@ -537,6 +542,19 @@ export function decorateMessage(
 // Mirrors the client's SYSTEM_KEY. Its buffer_reads row has a NULL network_id.
 export const SYSTEM_TARGET = ':system:';
 
+/** Every frame that names a buffer carries its id (CLIENT_PROTOCOL §5.2): a
+ *  client finds the buffer by it, whatever the name's spelling. A stored line
+ *  has it from its insert; this is for an event that is not stored (`names`,
+ *  `typing`, a status line). Absent where no row exists: such an event is about
+ *  no buffer a client holds. */
+export function withBufferId<
+  T extends { networkId?: number | null; target?: string | null; bufferId?: number | null },
+>(userId: number, event: T): T {
+  if (event.bufferId != null || !event.target) return event;
+  const id = resolveBuffer(userId, event.networkId ?? null, event.target)?.id;
+  return id === undefined ? event : { ...event, bufferId: id };
+}
+
 // Which system-log lines mark the system buffer unread (#355). Mirrors countNotableNewer's WHERE
 // clause. 'warn' is excluded: a routine auto-reconnecting disconnect logs at 'warn'.
 function systemLineNotifies(line: LogLine): boolean {
@@ -583,7 +601,7 @@ function computeUnreadFor(
 export interface UserBufferTarget {
   networkId: number | null; // null is the app-scoped system buffer
   target: string;
-  // null when no registry row exists, as for a live-joined channel without one.
+  // A target with no registry row gets one as it is listed. Null only if that write failed.
   bufferId: number | null;
   conn: IrcConnection | null; // null when offline, and for the system buffer
 }
@@ -591,7 +609,7 @@ export interface UserBufferTarget {
 // The single source of which buffers belong in a user's client store (#454): the system buffer,
 // then per network its :server: pseudo-buffer and open buffer rows. A closed row is yielded while
 // its channel is joined, which covers the window between a close and its PART echo; a joined
-// channel with no row is yielded too.
+// channel with no row is yielded too, and gets its row here: a client holds a buffer by its id.
 export function* eachUserBufferTarget(userId: number): Generator<UserBufferTarget> {
   const liveById = new Map<number, IrcConnection>(
     ircManager.listConnections(userId).map((c) => [c.network.id, c]),
@@ -615,13 +633,21 @@ export function* eachUserBufferTarget(userId: number): Generator<UserBufferTarge
     if (!list) rowsByNetwork.set(row.networkId, (list = []));
     list.push(row);
   }
-  yield { networkId: null, target: SYSTEM_TARGET, bufferId: systemBufferId, conn: null };
+  // The sentinels' rows are made with the account and the network; one missing is made again.
+  const sentinelId = (networkId: number | null, target: string, known: number | null | undefined) =>
+    known ?? ensureBufferExists(userId, networkId, target).record.id;
+  yield {
+    networkId: null,
+    target: SYSTEM_TARGET,
+    bufferId: sentinelId(null, SYSTEM_TARGET, systemBufferId),
+    conn: null,
+  };
   for (const net of listNetworksForUser(userId)) {
     const conn = liveById.get(net.id) ?? null;
     yield {
       networkId: net.id,
       target: `:server:${net.id}`,
-      bufferId: serverBufferIdByNetwork.get(net.id) ?? null,
+      bufferId: sentinelId(net.id, `:server:${net.id}`, serverBufferIdByNetwork.get(net.id)),
       conn,
     };
     // Compare against registry folds (#707): conn.channels keys are legacy-lowercased wire names,
@@ -638,7 +664,12 @@ export function* eachUserBufferTarget(userId: number): Generator<UserBufferTarge
     if (conn) {
       for (const ch of conn.channels.values()) {
         if (!seen.has(foldTargetFor(net.id, ch.name))) {
-          yield { networkId: net.id, target: ch.name, bufferId: null, conn };
+          yield {
+            networkId: net.id,
+            target: ch.name,
+            bufferId: joinedChannelBufferId(userId, net.id, ch.name) ?? null,
+            conn,
+          };
         }
       }
     }
@@ -1250,7 +1281,11 @@ export function sendNames(
   const event = ircManager.getConnection(userId, networkId)?.namesEventFor(target);
   if (!event) return;
   (ws.namesSent ??= new Set()).add(key);
-  send(ws, { ...event, kind: 'irc', networkId, time: new Date().toISOString() });
+  send(ws, {
+    ...withBufferId(userId, { ...event, networkId }),
+    kind: 'irc',
+    time: new Date().toISOString(),
+  });
 }
 
 // `terminate()`, not `close(1013)`: a close frame would queue behind the stuck
@@ -1606,7 +1641,7 @@ export function runFishCommand(
       time: new Date().toISOString(),
       self: false,
     } as unknown as MessageEvent;
-    const frame = { ...decorateMessage(userId, evt), kind: 'irc' };
+    const frame = { ...withBufferId(userId, decorateMessage(userId, evt)), kind: 'irc' };
     if (onlyAsker) send(ws, frame);
     else fanOut(userId, frame);
   });
@@ -1627,7 +1662,7 @@ export function sayE2eRemoved(
     time: new Date().toISOString(),
     self: false,
   } as unknown as MessageEvent;
-  send(ws, { ...decorateMessage(userId, evt), kind: 'irc' });
+  send(ws, { ...withBufferId(userId, decorateMessage(userId, evt)), kind: 'irc' });
 }
 
 /**
@@ -1658,7 +1693,7 @@ export function fishCommandFromRaw(
       time: new Date().toISOString(),
       self: false,
     } as unknown as MessageEvent;
-    send(ws, { ...decorateMessage(userId, evt), kind: 'irc' });
+    send(ws, { ...withBufferId(userId, decorateMessage(userId, evt)), kind: 'irc' });
     return true;
   }
   runFishCommand(
@@ -2221,7 +2256,8 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
         ensureBufferExists(eventUserId, decorated.networkId, target);
       }
     }
-    fanOut(eventUserId, { ...decorated, kind: 'irc' });
+    // After the mint above, so a first-contact line's row is there to find.
+    fanOut(eventUserId, { ...withBufferId(eventUserId, decorated), kind: 'irc' });
     maybePush(eventUserId, decorated);
     // peer-presence carries no `notify`, so maybePush skips it.
     if (event.type === 'peer-presence' && (event as { cameOnline?: boolean }).cameOnline) {
@@ -2323,7 +2359,7 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
     const notable = systemLineNotifies(line);
     const event = systemLineToEvent(line);
     for (const userId of recipients) {
-      fanOut(userId, { kind: 'irc', ...event });
+      fanOut(userId, { kind: 'irc', ...withBufferId(userId, event) });
       // Only notable lines count toward the system buffer's unread.
       if (notable) {
         broadcastReadState(userId, null, SYSTEM_TARGET, getReadState(userId, null, SYSTEM_TARGET));

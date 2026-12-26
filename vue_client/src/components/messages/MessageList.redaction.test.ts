@@ -15,6 +15,7 @@ import { useReactionsStore } from '../../stores/reactions.js';
 import { useRedactionsStore } from '../../stores/redactions.js';
 import { useRelayBotsStore } from '../../stores/relayBots.js';
 import { useIgnoresStore } from '../../stores/ignores.js';
+import { announced } from '../../test-utils/announceBuffers.js';
 
 vi.mock('../../composables/useSocket.js', () => ({
   socketSend: vi.fn<() => boolean>(() => true),
@@ -52,7 +53,7 @@ function mountWith(messages: Record<string, unknown>[]) {
   const b = buffers.ensure(1, '#chan', 9);
   b.messages = messages as never;
   b.lastReadId = 999;
-  networks.activeKey = '1::#chan';
+  networks.activeKey = announced(1, '#chan').key;
   wrapper = mount(MessageList, { attachTo: document.body });
   return wrapper;
 }

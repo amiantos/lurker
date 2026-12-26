@@ -10,6 +10,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import MessageList from './MessageList.vue';
 import { useNetworksStore } from '../../stores/networks.js';
 import { useBuffersStore } from '../../stores/buffers.js';
+import { announced } from '../../test-utils/announceBuffers.js';
 
 vi.mock('../../composables/useSocket.js', () => ({
   socketSend: vi.fn<() => boolean>(() => true),
@@ -43,7 +44,7 @@ function enter() {
   b.joined = true;
   b.hasMoreOlder = false;
   buffers.ensure(1, '#other', 11);
-  networks.activeKey = '1::#chan';
+  networks.activeKey = announced(1, '#chan').key;
   wrapper = mount(MessageList, { attachTo: document.body });
   return { networks, buffers, w: wrapper };
 }
@@ -59,7 +60,7 @@ const pendingTexts = (w: VueWrapper) => w.findAll('.line.pending').map((el) => e
 describe('MessageList — a held message of ours', () => {
   it('is not drawn under a detached slice of older history', async () => {
     const { networks, buffers, w } = enter();
-    buffers.byKey('1::#chan')!.detached = true;
+    buffers.findByTarget(1, '#chan')!.detached = true;
     networks.applySendPending(held('a', '#chan', 'held one'));
     await w.vm.$nextTick();
     expect(pendingTexts(w)).toHaveLength(0);
@@ -67,7 +68,7 @@ describe('MessageList — a held message of ours', () => {
 
   it('does not stand in for rows still loading', async () => {
     const { networks, buffers, w } = enter();
-    const b = buffers.byKey('1::#chan')!;
+    const b = buffers.findByTarget(1, '#chan')!;
     b.messages = [] as never;
     b.loadingHistory = true;
     networks.applySendPending(held('a', '#chan', 'held one'));

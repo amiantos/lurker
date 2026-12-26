@@ -479,9 +479,8 @@ function openMoreMenu(e: MouseEvent) {
 }
 
 function onChannelClick(channel: string) {
-  // A JOIN for a channel already joined is a no-op on the server.
-  socketSend({ type: 'join', networkId: props.networkId, channel });
-  buffers.activate(props.networkId, channel);
+  // Focused now if it is held, else once the join is confirmed.
+  buffers.joinOrToast(props.networkId, channel);
   whoisStore.closeViewer();
 }
 

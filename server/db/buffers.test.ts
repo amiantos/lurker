@@ -247,3 +247,26 @@ describe('uniqueness', () => {
     expect(rows[0].target).toBe('#NoFork');
   });
 });
+
+// A client holds a buffer by its id, so a channel the connection is in must
+// have a row to be listed with (CLIENT_PROTOCOL §5.2).
+describe('joinedChannelBufferId', () => {
+  it('finds the row under any spelling the network folds to it', async () => {
+    const { joinedChannelBufferId } = await import('./bufferResolve.js');
+    const { record } = buffers.ensureExists(user.id, net!.id, '#Joined', { kind: 'channel' });
+    expect(joinedChannelBufferId(user.id, net!.id, '#joined')).toBe(record.id);
+    // Found, not rewritten: a channel the user turned autojoin off for stays so.
+    expect(buffers.getBuffer(user.id, net!.id, '#joined')!.autojoin).toBe(false);
+  });
+
+  it('writes a lost row as the join echo does: autojoin on', async () => {
+    const { joinedChannelBufferId } = await import('./bufferResolve.js');
+    expect(buffers.getBuffer(user.id, net!.id, '#rowless')).toBeUndefined();
+    const id = joinedChannelBufferId(user.id, net!.id, '#rowless');
+    const row = buffers.getBuffer(user.id, net!.id, '#rowless')!;
+    expect(row.id).toBe(id);
+    expect(row.kind).toBe('channel');
+    // A restore reads autojoin off as "the user left" and parts the channel.
+    expect(row.autojoin).toBe(true);
+  });
+});

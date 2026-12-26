@@ -13,6 +13,7 @@ import MessageList from './MessageList.vue';
 import { useNetworksStore } from '../../stores/networks.js';
 import { useBuffersStore } from '../../stores/buffers.js';
 import { setUnreadDividerShown } from '../../lib/unreadDivider.js';
+import { announced } from '../../test-utils/announceBuffers.js';
 
 vi.mock('../../composables/useSocket.js', () => ({
   socketSend: vi.fn<() => boolean>(() => true),
@@ -62,7 +63,7 @@ function enter() {
   b.hasMoreOlder = false;
   b.dividerAfterId = 10;
   b.lastReadId = 10;
-  networks.activeKey = '1::#chan';
+  networks.activeKey = announced(1, '#chan').key;
   wrapper = mount(MessageList, { attachTo: document.body });
   return { buffers, w: wrapper };
 }
@@ -90,7 +91,9 @@ describe('MessageList — a filled gap is shown where it was said', () => {
     await w.vm.$nextTick();
     expect(shownIds(w)).toEqual([10, 21, 22, 20, 23]);
     // The store keeps the order it was stored in: that is what pages.
-    expect(buffers.byKey('1::#chan')!.messages.map((m) => m.id)).toEqual([10, 20, 21, 22, 23]);
+    expect(buffers.findByTarget(1, '#chan')!.messages.map((m) => m.id)).toEqual([
+      10, 20, 21, 22, 23,
+    ]);
     // The divider sits above the first unread row on screen, the gap's first
     // line; the read join shows under it.
     const html = w.html();

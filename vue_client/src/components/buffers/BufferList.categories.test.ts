@@ -25,6 +25,7 @@ import { useContextMenu } from '../../composables/useContextMenu.js';
 import { useKeyboardShortcuts } from '../../composables/useKeyboardShortcuts.js';
 import { socketSend } from '../../composables/useSocket.js';
 import BufferList from './BufferList.vue';
+import { announceBuffersOnTouch, announced } from '../../test-utils/announceBuffers.js';
 
 let wrapper: VueWrapper | null = null;
 let nextBufferId = 1;
@@ -55,6 +56,7 @@ const sent = () => vi.mocked(socketSend).mock.calls.map((c) => c[0]);
 describe('BufferList custom categories', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
+    announceBuffersOnTouch();
     vi.mocked(socketSend).mockClear();
     vi.mocked(socketSend).mockReturnValue(true);
     useContextMenu().close();
@@ -74,8 +76,9 @@ describe('BufferList custom categories', () => {
     ] as [number, string][]) {
       const key = `${networkId}::${target}`;
       ids[key] = nextBufferId++;
-      buffers.buffers[key] = {
-        key: key,
+      // A buffer is stored under its id.
+      buffers.buffers[String(ids[key])] = {
+        key: String(ids[key]),
         id: ids[key],
         networkId,
         target,
@@ -87,9 +90,9 @@ describe('BufferList custom categories', () => {
       } as never;
     }
     buffers.activate = ((networkId: number, target: string) => {
-      networks.activeKey = `${networkId}::${target}`;
+      networks.activeKey = announced(networkId, target).key;
     }) as never;
-    networks.activeKey = '1::#dev';
+    networks.activeKey = announced(1, '#dev').key;
     useCategoriesStore().apply([
       category(7, 'Work', [entry(1, '#ops'), entry(1, 'alice'), entry(2, '#meta')]),
       category(8, 'Empty', []),
@@ -119,7 +122,9 @@ describe('BufferList custom categories', () => {
       }),
     );
     await nextTick();
-    return useNetworksStore().activeKey;
+    // The buffer landed in, as network::name.
+    const at = useNetworksStore().activeBuffer;
+    return at && `${at.networkId}::${at.target}`;
   };
 
   it('shows a filed buffer under its category and not its network', () => {
@@ -174,13 +179,13 @@ describe('BufferList custom categories', () => {
     expect(rows()[1]).toBe('Work:');
     expect(wrapper!.find('.category-head .net-fold').attributes('aria-expanded')).toBe('false');
 
-    buffers.buffers['1::alice'].unread = 2;
-    buffers.buffers['2::#meta'].highlighted = 1;
+    buffers.findByTarget(1, 'alice')!.unread = 2;
+    buffers.findByTarget(2, '#meta')!.highlighted = 1;
     await nextTick();
     expect(rows()[1]).toBe('Work: alice #meta');
     // The active buffer stays listed, read or not.
-    useNetworksStore().activeKey = '1::#ops';
-    buffers.buffers['1::alice'].unread = 0;
+    useNetworksStore().activeKey = announced(1, '#ops').key;
+    buffers.findByTarget(1, 'alice')!.unread = 0;
     await nextTick();
     expect(rows()[1]).toBe('Work: #ops #meta');
 
@@ -191,14 +196,14 @@ describe('BufferList custom categories', () => {
   });
 
   it('walks the categories before the networks, past a folded one’s quiet rows', async () => {
-    useNetworksStore().activeKey = '1::#ops';
+    useNetworksStore().activeKey = announced(1, '#ops').key;
     expect(await down()).toBe('1::alice');
     expect(await down()).toBe('2::#meta');
     expect(await down()).toBe('1::#dev');
 
     useCategoriesStore().setCollapsed(7, true);
-    useBuffersStore().buffers['2::#meta'].unread = 1;
-    useNetworksStore().activeKey = '1::#ops';
+    useBuffersStore().findByTarget(2, '#meta')!.unread = 1;
+    useNetworksStore().activeKey = announced(1, '#ops').key;
     await nextTick();
     expect(await down()).toBe('2::#meta');
   });
@@ -220,7 +225,7 @@ describe('BufferList custom categories', () => {
     expect(rows().slice(1, 3)).toEqual(['FRIENDS: alice', 'FAVORITES: #dev']);
 
     // Stepping down from alice walks past both folded rows, to alpha's #ops.
-    useNetworksStore().activeKey = '1::alice';
+    useNetworksStore().activeKey = announced(1, 'alice').key;
     await nextTick();
     expect(rows()[2]).toBe('FAVORITES:');
     expect(await down()).toBe('1::#ops');

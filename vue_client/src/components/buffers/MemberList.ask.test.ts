@@ -14,15 +14,17 @@ import { useNetworksStore } from '../../stores/networks.js';
 
 vi.mock('../../composables/useSocket.js', () => ({ socketSend: vi.fn<() => boolean>(() => true) }));
 import { socketSend } from '../../composables/useSocket.js';
+import { announceBuffersOnTouch, announced } from '../../test-utils/announceBuffers.js';
 
 describe('MemberList — asking for the list', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
+    announceBuffersOnTouch();
     resetNamesAsked();
     vi.mocked(socketSend).mockClear();
     const networks = useNetworksStore();
     networks.states[1] = { state: 'connected', nick: 'me' } as never;
-    networks.activeKey = '1::#chan';
+    networks.activeKey = announced(1, '#chan').key;
     const buffers = useBuffersStore();
     buffers.setMembers(1, '#chan', [], { provisional: true });
     buffers.setJoined(1, '#chan', true);
@@ -30,7 +32,7 @@ describe('MemberList — asking for the list', () => {
 
   it('does not ask while the buffer is still hydrating; asks once it is idle', async () => {
     const buffers = useBuffersStore();
-    const buf = buffers.byKey('1::#chan')!;
+    const buf = buffers.findByTarget(1, '#chan')!;
     buf.loadingHistory = true;
     const wrapper = mount(MemberList);
     await nextTick();

@@ -11,6 +11,7 @@ import MessageList from './MessageList.vue';
 import { useNetworksStore } from '../../stores/networks.js';
 import { useBuffersStore } from '../../stores/buffers.js';
 import { resetExpandedRuns } from '../../composables/expandedRuns.js';
+import { announced } from '../../test-utils/announceBuffers.js';
 
 vi.mock('../../composables/useSocket.js', () => ({
   socketSend: vi.fn<() => boolean>(() => true),
@@ -48,7 +49,7 @@ function mountWith(messages: Record<string, unknown>[]) {
   b.joined = true;
   b.hasMoreOlder = false;
   b.lastReadId = 999;
-  networks.activeKey = '1::#chan';
+  networks.activeKey = announced(1, '#chan').key;
   wrapper = mount(MessageList, { attachTo: document.body });
   return { w: wrapper, b };
 }

@@ -59,7 +59,7 @@ import {
 } from '../../db/buffers.js';
 import { unfavoriteBuffer, isFavoriteDmPeer } from '../../db/favoriteBuffers.js';
 import { uncategorizeBuffer } from '../../db/categories.js';
-import { resolveBufferIdByNetwork } from '../../db/bufferResolve.js';
+import { joinedChannelBufferId, resolveBufferIdByNetwork } from '../../db/bufferResolve.js';
 import { REDACTION_CAP } from '../../../shared/redaction.js';
 import { addReaction, findReactionParent, removeReaction } from '../../db/reactions.js';
 import { isValidReactionValue } from '../../../shared/reactions.js';
@@ -7685,7 +7685,7 @@ export class IrcConnection {
       channels: Array.from(this.channels.values()).map((ch) => ({
         name: ch.name,
         // Null for a joined channel whose row was lost (CLIENT_PROTOCOL §5.2).
-        bufferId: resolveBufferIdByNetwork(this.network.id, ch.name) ?? null,
+        bufferId: joinedChannelBufferId(this.network.user_id, this.network.id, ch.name) ?? null,
         topic: ch.topic,
         topicSetBy: ch.topicSetBy ?? null,
         topicSetAt: ch.topicSetAt ?? null,

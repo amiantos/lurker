@@ -787,8 +787,8 @@ export function useSlashCommands(host: SlashCommandHost) {
       if (cmd.kind === 'chat') {
         try {
           await dcc.openChat(networkId, cmd.nick, cmd.passive, cmd.secure);
-          // The `=nick` buffer may not exist locally until the server's first notice.
-          buffers.activate(networkId, `=${cmd.nick}`);
+          // The `=nick` buffer comes with the server's first notice.
+          buffers.activateWhenHere(networkId, `=${cmd.nick}`);
         } catch (e: any) {
           localInfo(networkId, target, `/dcc chat: ${e?.message || 'failed'}`);
         }
@@ -1808,9 +1808,10 @@ export function useSlashCommands(host: SlashCommandHost) {
         })
       )
         return false;
-      buffers.activate(networkId, channel ?? who);
+      // A line to someone new: its buffer comes with the echo.
+      buffers.activateWhenHere(networkId, channel ?? who);
     } else if (channel) {
-      buffers.activate(networkId, channel);
+      buffers.activateWhenHere(networkId, channel);
     } else {
       buffers.openDm(networkId, who);
     }

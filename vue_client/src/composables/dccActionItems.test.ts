@@ -31,7 +31,7 @@ describe('dccActionItems', () => {
 
   it('asks for a chat as offered, plain or secure, and goes to its buffer', async () => {
     h.api.mockResolvedValue({});
-    const activate = vi.spyOn(useBuffersStore(), 'activate').mockImplementation(() => {});
+    const focus = vi.spyOn(useBuffersStore(), 'activateWhenHere').mockImplementation(() => {});
     await item('Chat (DCC)').onClick?.();
     expect(h.api).toHaveBeenLastCalledWith('/api/dcc/chat', {
       method: 'POST',
@@ -42,7 +42,8 @@ describe('dccActionItems', () => {
       method: 'POST',
       body: { networkId: 1, nick: 'alice', passive: false, secure: true },
     });
-    expect(activate).toHaveBeenCalledWith(1, '=alice');
+    // The `=nick` buffer comes with the session's first line.
+    expect(focus).toHaveBeenCalledWith(1, '=alice');
   });
 
   // Server refusals arrive as buffer notices; a failed request never reaches the buffer.
@@ -78,7 +79,7 @@ describe('dccActionItems', () => {
 
   it("runs the caller's step, so a modal can close itself — after a chat request succeeds", async () => {
     const before = vi.fn<() => void>();
-    vi.spyOn(useBuffersStore(), 'activate').mockImplementation(() => {});
+    vi.spyOn(useBuffersStore(), 'activateWhenHere').mockImplementation(() => {});
     h.api.mockRejectedValue(new Error('network not connected'));
     await dccActionItems(1, 'alice', { before })
       .find((i) => i.label === 'Chat (DCC)')!

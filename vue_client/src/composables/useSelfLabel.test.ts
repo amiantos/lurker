@@ -8,6 +8,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import { useSelfLabel } from './useSelfLabel.js';
 import { useNetworksStore } from '../stores/networks.js';
 import { useBuffersStore } from '../stores/buffers.js';
+import { announced } from '../test-utils/announceBuffers.js';
 
 function labelFor(modes: string[], prefix: { mode: string; symbol: string }[] | null): string {
   const networks = useNetworksStore();
@@ -17,7 +18,7 @@ function labelFor(modes: string[], prefix: { mode: string; symbol: string }[] | 
   } as never;
   const b = useBuffersStore().ensure(1, '#chan', 9);
   b.members = [{ nick: 'me', modes, away: false }];
-  networks.activeKey = '1::#chan';
+  networks.activeKey = announced(1, '#chan').key;
   return useSelfLabel().promptLabelNoModes.value;
 }
 

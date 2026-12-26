@@ -32,7 +32,7 @@
 
 <script setup lang="ts">
 import { ref, computed } from 'vue';
-import { handleFor, useBuffersStore } from '../../stores/buffers.js';
+import { keyFor, useBuffersStore } from '../../stores/buffers.js';
 import { useRecentBuffersStore } from '../../stores/recentBuffers.js';
 import { buildChannelCandidates } from '../../utils/channelCompletion.js';
 import VerticalPopover from '../VerticalPopover.vue';
@@ -75,7 +75,7 @@ const rows = computed<string[]>(() => {
   // Recency rank comes from the store, not a prop: the order must match
   // MessageInput's Tab-completion.
   return buildChannelCandidates(buffers.forNetwork(networkId), props.query, (target) =>
-    recentBuffers.rank(handleFor(networkId, target)),
+    recentBuffers.rank(keyFor(networkId, target) ?? ''),
   ).slice(0, 50);
 });
 

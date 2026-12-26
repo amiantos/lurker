@@ -14,6 +14,7 @@ import { useNetworksStore } from '../../stores/networks.js';
 import { useBuffersStore } from '../../stores/buffers.js';
 import { useSettingsStore } from '../../stores/settings.js';
 import { useNickMetadataStore } from '../../stores/nickMetadata.js';
+import { announced } from '../../test-utils/announceBuffers.js';
 
 vi.mock('../../composables/useSocket.js', () => ({
   socketSend: vi.fn<() => boolean>(() => true),
@@ -52,7 +53,7 @@ function mountChat(userMetadata: Record<string, unknown>) {
   b.joined = true;
   b.hasMoreOlder = false;
   b.lastReadId = 999;
-  networks.activeKey = '1::#chan';
+  networks.activeKey = announced(1, '#chan').key;
   wrapper = mount(MessageList, { attachTo: document.body });
 }
 
@@ -97,7 +98,7 @@ describe('MessageList — author metadata', () => {
   // A relayed author is someone on another network (#996).
   it("gives a relayed author neither the local nick's zone nor its colour", async () => {
     mountChat({ carol: { tz: 'Asia/Tokyo', color: '#00ff10' } });
-    const b = useBuffersStore().byKey('1::#chan')!;
+    const b = useBuffersStore().findByTarget(1, '#chan')!;
     b.messages.push(message(4, 'carol', { relayBot: 'bridge', relaySource: 'discord' }) as never);
     await nextTick();
     expect(timeTitle(2)).toMatch(/^carol's time/);

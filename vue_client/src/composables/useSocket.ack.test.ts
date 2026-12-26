@@ -48,6 +48,7 @@ import {
   resetSocket,
   socketSendWithAck,
 } from './useSocket.js';
+import { announceBuffersOnTouch } from '../test-utils/announceBuffers.js';
 
 const RouteView = defineComponent({
   setup() {
@@ -74,6 +75,7 @@ describe('socketSendWithAck', () => {
       vi.fn(() => Promise.resolve(new Response('{}', { status: 200 }))),
     );
     setActivePinia(createPinia());
+    announceBuffersOnTouch();
     resetPreviewToggleWiring();
   });
   afterEach(() => {

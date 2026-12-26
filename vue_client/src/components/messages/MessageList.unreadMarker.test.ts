@@ -10,6 +10,7 @@ import { useBuffersStore } from '../../stores/buffers.js';
 import { useNetworksStore } from '../../stores/networks.js';
 import { resetScrollState, useScrollState } from '../../composables/useScrollState.js';
 import { useSettingsStore } from '../../stores/settings.js';
+import { announced } from '../../test-utils/announceBuffers.js';
 
 const attention = vi.hoisted(() => ({
   attended: true,
@@ -63,7 +64,7 @@ function open() {
   b.hasMoreOlder = false;
   b.lastReadId = 40;
   b.dividerAfterId = 10;
-  networks.activeKey = '1::#chan';
+  networks.activeKey = announced(1, '#chan').key;
   wrapper = mount(MessageList, { attachTo: document.body });
   return { b, buffers, w: wrapper };
 }

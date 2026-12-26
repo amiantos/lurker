@@ -14,6 +14,7 @@ import StatusBar from './StatusBar.vue';
 import { useNetworksStore } from '../../stores/networks.js';
 import { useBuffersStore } from '../../stores/buffers.js';
 import { useDccStore, type DccTransfer } from '../../stores/dcc.js';
+import { announced } from '../../test-utils/announceBuffers.js';
 
 function row(over: Partial<DccTransfer>): DccTransfer {
   return {
@@ -38,9 +39,9 @@ function mountOn(target: string, compact = false) {
   const networks = useNetworksStore();
   networks.networks = [{ id: 1, name: 'rizon' }] as never;
   networks.states[1] = { networkId: 1, channels: [], state: 'connected' } as never;
-  networks.activeKey = `1::${target}`;
+  networks.activeKey = announced(1, target).key;
   // findDm resolves a nick through the DM's buffer.
-  useBuffersStore().ensure(1, target);
+  useBuffersStore().ensure(1, target, 9001);
   return mount(StatusBar, {
     props: { compact },
     global: { stubs: { SuggestionStrip: true, MircColorPicker: true, UploadMenu: true } },

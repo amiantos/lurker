@@ -14,6 +14,7 @@ import { useBuffersStore } from '../../stores/buffers.js';
 import { useSettingsStore } from '../../stores/settings.js';
 import { useScrollState } from '../../composables/useScrollState.js';
 import { socketSend } from '../../composables/useSocket.js';
+import { announced } from '../../test-utils/announceBuffers.js';
 
 vi.mock('../../composables/useSocket.js', () => ({
   socketSend: vi.fn<() => boolean>(() => true),
@@ -51,7 +52,7 @@ async function slice() {
   b.hasMoreOlder = true;
   b.lastReadId = 999;
   b.detached = true;
-  useNetworksStore().activeKey = '1::#chan';
+  useNetworksStore().activeKey = announced(1, '#chan').key;
   const w = (wrapper = mount(MessageList, { attachTo: document.body }));
   await w.vm.$nextTick();
   await w.vm.$nextTick();
@@ -155,7 +156,7 @@ describe('MessageList — the detached downward pager', () => {
       b.joined = true;
       b.hasMoreOlder = true;
       b.lastReadId = 999;
-      useNetworksStore().activeKey = '1::#chan';
+      useNetworksStore().activeKey = announced(1, '#chan').key;
       const w = (wrapper = mount(MessageList, { attachTo: document.body }));
       await settle(w);
       const el = w.find('.message-list').element as HTMLElement;

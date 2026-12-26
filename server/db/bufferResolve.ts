@@ -2,7 +2,13 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import db from './index.js';
-import { foldTargetFor, ensureServerBuffer, ensureExists, kindForTarget } from './buffers.js';
+import {
+  foldTargetFor,
+  ensureServerBuffer,
+  ensureExists,
+  kindForTarget,
+  setAutojoin,
+} from './buffers.js';
 import type { BufferKind, BufferState } from './buffers.js';
 
 // Name → buffer_id resolution. Uncached: it is one idx_buffers_key point
@@ -154,4 +160,27 @@ export function resolveOrMintForInsert(
     ...(kind ? { kind } : {}),
     ...(closed ? { closed } : {}),
   }).record.id;
+}
+
+/**
+ * The id of a channel the connection is in. The join echo writes its row; one
+ * lost since is written again here as the echo writes it, with autojoin on (the
+ * socket is in the channel, and a restore reads autojoin off as "the user
+ * left"). The lookup reads no key column, so a key that no longer decrypts
+ * (#868) cannot throw. Undefined only when the write fails.
+ */
+export function joinedChannelBufferId(
+  userId: number,
+  networkId: number,
+  name: string,
+): number | undefined {
+  const found = resolveBuffer(userId, networkId, name)?.id;
+  if (found !== undefined) return found;
+  try {
+    const { id } = ensureExists(userId, networkId, name, { kind: 'channel' }).record;
+    setAutojoin(userId, networkId, name, true);
+    return id;
+  } catch {
+    return undefined;
+  }
 }

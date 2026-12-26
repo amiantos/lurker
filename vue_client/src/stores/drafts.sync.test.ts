@@ -18,7 +18,8 @@ vi.mock('../composables/useSocket.js', () => ({
 import { socketSendWithAck } from '../composables/useSocket.js';
 import { useDraftStore } from './drafts.js';
 import { useBuffersStore } from './buffers.js';
-import { bufferRenamed } from '../lib/bufferLifecycle.js';
+import { applyBufferRenamed } from '../lib/bufferLifecycle.js';
+import { announceBuffersOnTouch } from '../test-utils/announceBuffers.js';
 
 const send = vi.mocked(socketSendWithAck);
 const frames = () => send.mock.calls.map((c) => c[0]);
@@ -38,6 +39,9 @@ function held(): (result: Ack) => Promise<void> {
 
 beforeEach(() => {
   setActivePinia(createPinia());
+  // The composer is only ever a held buffer's.
+  useBuffersStore().ensure(1, '#chan', 9);
+  announceBuffersOnTouch(useDraftStore());
   vi.useFakeTimers();
   send.mockReset();
   send.mockImplementation(() => Promise.resolve({ ok: true }));
@@ -143,10 +147,15 @@ describe('a renamed buffer', () => {
   it('sends its unsaved draft again under the new name', async () => {
     const drafts = useDraftStore();
     const answer = held();
-    useBuffersStore().ensure(1, 'bob');
+    useBuffersStore().ensure(1, 'bob', 9001);
     drafts.setLocal(1, 'bob', 'hey bob');
     vi.advanceTimersByTime(600);
-    bufferRenamed(1, 'bob', 'bobby');
+    applyBufferRenamed({
+      networkId: 1,
+      from: 'bob',
+      to: 'bobby',
+      bufferId: useBuffersStore().findByTarget(1, 'bob')!.id!,
+    });
     await answer({ ok: true }); // about the old name: settles nothing
     vi.advanceTimersByTime(600);
     expect(frames().at(-1)).toMatchObject({ type: 'draft-set', target: 'bobby', body: 'hey bob' });
@@ -187,10 +196,15 @@ describe('a draft the server has', () => {
     const drafts = useDraftStore();
     const answer = held();
     drafts.setLocal(1, '#chan', 'alice: noon');
-    drafts.setReplyForKey('1::#chan', { messageId: 42, nick: 'alice', type: 'message', text: 'q' });
+    drafts.setReplyForKey(useBuffersStore().findByTarget(1, '#chan')!.key, {
+      messageId: 42,
+      nick: 'alice',
+      type: 'message',
+      text: 'q',
+    });
     vi.advanceTimersByTime(600);
     drafts.applyRemoteUpdate(1, '#chan', 'alice: noon', null);
-    expect(drafts.replyForKey('1::#chan')).toBeNull();
+    expect(drafts.replyForKey(useBuffersStore().findByTarget(1, '#chan')!.key)).toBeNull();
     await answer({ ok: true });
 
     const second = held();
@@ -306,11 +320,16 @@ describe('a draft another device changed meanwhile', () => {
   it('keeps the typing time of a draft that moved with a rename', () => {
     const drafts = useDraftStore();
     send.mockReturnValue(null);
-    useBuffersStore().ensure(1, 'bob');
+    useBuffersStore().ensure(1, 'bob', 9001);
     drafts.setLocal(1, 'bob', 'hey bob');
     vi.advanceTimersByTime(60_000);
     send.mockImplementation(() => Promise.resolve({ ok: true }));
-    bufferRenamed(1, 'bob', 'bobby');
+    applyBufferRenamed({
+      networkId: 1,
+      from: 'bob',
+      to: 'bobby',
+      bufferId: useBuffersStore().findByTarget(1, 'bob')!.id!,
+    });
     vi.advanceTimersByTime(600);
     const sent = frames().at(-1) as { target: string; age: number };
     expect(sent.target).toBe('bobby');
@@ -345,11 +364,11 @@ describe('a draft the server spells differently from the open buffer', () => {
 
     drafts.applyRemoteUpdate(1, '#Chan', 'from another device', null, 2, 7);
     expect(drafts.forBuffer(1, '#chan')).toBe('from another device');
-    expect(Object.keys(drafts.drafts)).toEqual(['1::#chan']);
+    expect(Object.keys(drafts.drafts)).toEqual(['7']);
   });
 
   it('is the open buffer’s draft by the fold, when the frame has no id', async () => {
-    useBuffersStore().ensure(1, '#chan');
+    useBuffersStore().ensure(1, '#chan', 9002);
     const drafts = useDraftStore();
     drafts.seed([{ networkId: 1, target: '#Chan', body: 'saved' }]);
     expect(drafts.forBuffer(1, '#chan')).toBe('saved');
@@ -372,9 +391,11 @@ describe('a draft the server spells differently from the open buffer', () => {
     expect(frames().at(-1)).toMatchObject({ type: 'draft-set', target: '#chan', bufferId: 7 });
   });
 
-  it('with no open buffer, is held under the name the server gave', () => {
+  // The snapshot's drafts come ahead of the buffers they belong to.
+  it('is held for a buffer that arrives after it', () => {
     const drafts = useDraftStore();
-    drafts.seed([{ networkId: 1, target: '#Closed', bufferId: 9, body: 'kept' }]);
-    expect(drafts.forBuffer(1, '#Closed')).toBe('kept');
+    drafts.seed([{ networkId: 1, target: '#Later', bufferId: 44, body: 'kept' }]);
+    useBuffersStore().ensure(1, '#later', 44);
+    expect(drafts.forBuffer(1, '#later')).toBe('kept');
   });
 });

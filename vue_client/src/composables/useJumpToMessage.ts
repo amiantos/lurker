@@ -45,9 +45,9 @@ export function useJumpToMessage({ pendingScrollId, afterActivate }: JumpToMessa
       toasts.push({ kind: 'info', title: 'Cannot jump in server buffer', ttlMs: 4000 } as any);
       return;
     }
-    // No message: open the conversation, creating its buffer if needed.
+    // No message: open the conversation, asking the server for one not held.
     if (messageId == null) {
-      buffers.activate(networkId, target);
+      buffers.openDm(networkId, target);
       if (typeof afterActivate === 'function') afterActivate();
       return;
     }

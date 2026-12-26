@@ -85,7 +85,7 @@ function seed({ myModes = ['o'], modes = 'ntl' } = {}) {
     }),
   };
   const buffers = useBuffersStore();
-  buffers.ensure(1, '#chan');
+  buffers.ensure(1, '#chan', 9001);
   buffers.setMembers(1, '#chan', [
     { nick: 'me', modes: myModes, away: false },
     { nick: 'alice', modes: [], away: false },
@@ -250,7 +250,7 @@ describe('ChannelModal', () => {
   it('loads a list tab with a long ACK timeout, then patches it from live MODE rows', async () => {
     // Detached: the buffer's own list drops live rows, and the tab must not care.
     const { buffers } = seed();
-    buffers.buffers['1::#chan'].detached = true;
+    buffers.findByTarget(1, '#chan')!.detached = true;
     vi.mocked(socketSendWithAck).mockImplementationOnce(() =>
       Promise.resolve({
         ok: true,
@@ -368,7 +368,7 @@ describe('ChannelModal', () => {
   it('shows the topic the store holds while the buffer is detached', async () => {
     // useSocket keeps a detached buffer's topic current (takeLive).
     const { buffers } = seed();
-    buffers.buffers['1::#chan'].detached = true;
+    buffers.findByTarget(1, '#chan')!.detached = true;
     const w = open();
     buffers.setTopic(1, '#chan', 'fresh topic', {
       setBy: 'bob',

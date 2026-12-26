@@ -182,7 +182,7 @@ import {
 import { REGISTRY } from '../../utils/settingsRegistry.js';
 import type { SettingOption } from '../../../../shared/settingsRegistry.js';
 import { useConfigStore } from '../../stores/config.js';
-import { handleFor, idFor, useBuffersStore } from '../../stores/buffers.js';
+import { idFor, keyFor, useBuffersStore } from '../../stores/buffers.js';
 import { useReactionsStore } from '../../stores/reactions.js';
 import { useRedactionsStore } from '../../stores/redactions.js';
 import { useRepliesStore } from '../../stores/replies.js';
@@ -877,7 +877,7 @@ function buildNickStripItems(buf: Buffer, networkId: number, prefix: string): Ni
 // `#`+Tab offers it first.
 function buildChannelMatches(networkId: number, prefix: string): string[] {
   return buildChannelCandidates(buffers.forNetwork(networkId), prefix, (target) =>
-    recentBuffers.rank(handleFor(networkId, target)),
+    recentBuffers.rank(keyFor(networkId, target) ?? ''),
   );
 }
 

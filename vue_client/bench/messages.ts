@@ -261,7 +261,7 @@ function line(target: string, kind: Kind = 'any'): Line {
 const texts = (events: { text?: string }[]) => events.map((e) => e.text);
 
 function fill(target: string, id: number, rows: number) {
-  const buf = buffers.ensure(1, target, id);
+  const buf = buffers.ensure(1, target, id)!;
   const events = Array.from({ length: rows }, () => line(target));
   buf.messages = events as never;
   buf.members = NICKS.map((nick) => ({ nick, modes: [], away: false })) as never;
@@ -482,7 +482,7 @@ async function run(): Promise<void> {
   };
 
   // Going from one full buffer to another: the list stays, its rows change.
-  await cost('switch', (i) => buffers.activate(1, i % 2 ? '#one' : '#two'), {
+  await cost('switch', (i) => void buffers.activate(1, i % 2 ? '#one' : '#two'), {
     batches: 20,
     per: 1,
   });

@@ -67,10 +67,15 @@ describe('redactions store', () => {
       { kind: 'highlight', id: 5, nick: 'bob', text: 'gone' },
     ] as never;
     reactions.picker = { open: true, messageId: 5, networkId: 1, nick: 'bob', text: 'gone' };
-    useBuffersStore().ensure(1, '#chan');
-    useBuffersStore().ensure(1, '#other');
-    drafts.setReplyForKey('1::#chan', { messageId: 5, nick: 'bob', type: 'message', text: 'gone' });
-    drafts.setReplyForKey('1::#other', {
+    useBuffersStore().ensure(1, '#chan', 9001);
+    useBuffersStore().ensure(1, '#other', 9002);
+    drafts.setReplyForKey(useBuffersStore().findByTarget(1, '#chan')!.key, {
+      messageId: 5,
+      nick: 'bob',
+      type: 'message',
+      text: 'gone',
+    });
+    drafts.setReplyForKey(useBuffersStore().findByTarget(1, '#other')!.key, {
       messageId: 6,
       nick: 'bob',
       type: 'message',
@@ -89,8 +94,8 @@ describe('redactions store', () => {
     // The highlight item stays and draws the placeholder from the store.
     expect(feed.items.map((it) => `${it.kind}:${it.id}`)).toEqual(['reaction:6', 'highlight:5']);
     expect(reactions.picker.open).toBe(false);
-    expect(drafts.replyForKey('1::#chan')).toBeNull();
-    expect(drafts.replyForKey('1::#other')?.messageId).toBe(6);
+    expect(drafts.replyForKey(useBuffersStore().findByTarget(1, '#chan')!.key)).toBeNull();
+    expect(drafts.replyForKey(useBuffersStore().findByTarget(1, '#other')!.key)?.messageId).toBe(6);
   });
 
   it('keeps the words a frame carried, and which lines the reader has opened (#1593)', () => {

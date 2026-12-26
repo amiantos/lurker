@@ -82,7 +82,7 @@ import {
   connected,
 } from './useSocket.js';
 import { useAuthStore } from '../stores/auth.js';
-import { useBuffersStore } from '../stores/buffers.js';
+import { announceBuffersOnTouch, announced } from '../test-utils/announceBuffers.js';
 
 const RouteView = defineComponent({
   setup() {
@@ -116,6 +116,7 @@ describe('reconnect on return to the page', () => {
       vi.fn(() => Promise.resolve(new Response('{}', { status: 200 }))),
     );
     setActivePinia(createPinia());
+    announceBuffersOnTouch();
     resetPreviewToggleWiring();
     vi.useFakeTimers();
   });
@@ -128,9 +129,8 @@ describe('reconnect on return to the page', () => {
 
   it('keeps the place of a reader scrolled back past the ring, and not a jump', async () => {
     const ws = await signedInSocket();
-    const buffers = useBuffersStore();
     const slice = (target: string, pagedAway: boolean) => {
-      const b = buffers.ensure(1, target);
+      const b = announced(1, target);
       b.messages = [
         { id: 5, networkId: 1, target, type: 'message', nick: 'a', text: 'x' },
       ] as never;

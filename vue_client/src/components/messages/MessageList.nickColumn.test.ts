@@ -13,6 +13,7 @@ import messageListSource from './MessageList.vue?raw';
 import { useNetworksStore } from '../../stores/networks.js';
 import { useBuffersStore } from '../../stores/buffers.js';
 import { useSettingsStore } from '../../stores/settings.js';
+import { announced } from '../../test-utils/announceBuffers.js';
 
 vi.mock('../../composables/useSocket.js', () => ({
   socketSend: vi.fn<() => boolean>(() => true),
@@ -48,7 +49,7 @@ function open(target: string, bufferId: number, messages: Record<string, unknown
   b.joined = true;
   b.hasMoreOlder = false;
   b.lastReadId = 999;
-  useNetworksStore().activeKey = `1::${target}`;
+  useNetworksStore().activeKey = announced(1, target).key;
   return b;
 }
 

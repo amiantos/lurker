@@ -27,7 +27,8 @@ function makeBuffers(byNetwork: Record<string, string[]>, unread: Record<string,
         target,
         id: idOf(target),
       })),
-    handleOf: (id: string | number, target: string) => `${id}::${target}`,
+    // The fixtures spell a key out of the name, to read as what they list.
+    findByTarget: (id: string | number, target: string) => ({ key: `${id}::${target}` }),
     byKey: (key: string) => (key in unread ? { unread: unread[key] } : null),
   };
 }

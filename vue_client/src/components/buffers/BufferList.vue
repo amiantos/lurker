@@ -1032,7 +1032,8 @@ function select(networkId: number, target: string): void {
 }
 
 function isActive(networkId: number, target: string): boolean {
-  return networks.activeKey === keyFor(networkId, target);
+  const key = keyFor(networkId, target);
+  return key != null && networks.activeKey === key;
 }
 
 function stateClass(networkId: number): string {

@@ -7,19 +7,16 @@ import { socketSendWithAck } from '../composables/useSocket.js';
 import type { PendingReply } from './replies.js';
 import type { DraftReply } from '../../../shared/replies.js';
 import { useReplyQuote } from '../composables/useReplyQuote.js';
-import { bufferKeyForId, handleFor, useBuffersStore } from './buffers.js';
+import { bufferKeyForId, keyFor, keyOfId, useBuffersStore } from './buffers.js';
 
 const FLUSH_DEBOUNCE_MS = 500;
 
-// A draft is held under its buffer's handle (buffers store), which a rename
-// does not change. The server names a buffer as its row is spelled (`#Chan` for
-// an open `#chan`): by id first, then by the network's fold.
-function key(networkId: number | string, target: string, bufferId?: number | null) {
-  if (typeof bufferId === 'number') {
-    const known = bufferKeyForId(bufferId);
-    if (known) return known;
-  }
-  return handleFor(networkId, target);
+// A draft is held under its buffer's key (buffers store): the server's id for
+// it. A frame from the server gives the id; the composer names the buffer it is
+// in. Null for a name no buffer is held for: there is nothing to draft into.
+function key(networkId: number | string, target: string, bufferId?: number | null): string | null {
+  if (typeof bufferId === 'number') return bufferKeyForId(bufferId) ?? keyOfId(bufferId);
+  return keyFor(networkId, target);
 }
 
 // The name to send a draft under: the buffer's as it is now, or for a buffer
@@ -117,11 +114,14 @@ export const useDraftStore = defineStore('drafts', {
     replies: {} as Record<string, PendingReply>,
   }),
   getters: {
-    forBuffer: (state) => (networkId: number | string, target: string) =>
-      state.drafts[key(networkId, target)] || '',
+    forBuffer: (state) => (networkId: number | string, target: string) => {
+      const k = key(networkId, target);
+      return (k && state.drafts[k]) || '';
+    },
     // A reply with nothing typed yet (on your own line, in a DM) is a draft too.
     hasDraft: (state) => (networkId: number | string, target: string) => {
       const k = key(networkId, target);
+      if (!k) return false;
       const body = state.drafts[k];
       return (typeof body === 'string' && body.length > 0) || !!state.replies[k];
     },
@@ -150,6 +150,7 @@ export const useDraftStore = defineStore('drafts', {
         for (const d of list) {
           if (!d) continue;
           const k = key(d.networkId, d.target, d.bufferId);
+          if (!k) continue;
           if (pending.has(k) || unconfirmed.has(k) || k === composingKey) {
             keep(k);
             keepRev(k);
@@ -195,6 +196,7 @@ export const useDraftStore = defineStore('drafts', {
       bufferId?: number | null,
     ) {
       const k = key(networkId, target, bufferId);
+      if (!k) return;
       // A remote update would repaint the composing textarea and destroy the
       // in-flight word.
       if (k === composingKey) return;
@@ -233,6 +235,7 @@ export const useDraftStore = defineStore('drafts', {
     },
     setLocal(networkId: number | string, target: string, body: string) {
       const k = key(networkId, target);
+      if (!k) return;
       const text = typeof body === 'string' ? body : '';
       if (text.length > 0) this.drafts[k] = text;
       else delete this.drafts[k];
@@ -242,7 +245,7 @@ export const useDraftStore = defineStore('drafts', {
     },
     flushBuffer(networkId: number | string, target: string) {
       const k = key(networkId, target);
-      if (!pending.has(k)) return;
+      if (!k || !pending.has(k)) return;
       this.sendKey(k);
     },
     // Lifecycle hook (lib/bufferLifecycle.ts). The server clears its row on

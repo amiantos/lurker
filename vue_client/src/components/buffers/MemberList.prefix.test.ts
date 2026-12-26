@@ -13,6 +13,7 @@ import { useNetworksStore } from '../../stores/networks.js';
 import { useBuffersStore } from '../../stores/buffers.js';
 import { useSettingsStore } from '../../stores/settings.js';
 import type { PrefixMode } from '../../../../shared/channelModes.js';
+import { announced } from '../../test-utils/announceBuffers.js';
 
 const WITH_Y: PrefixMode[] = [
   { mode: 'Y', symbol: '!' },
@@ -33,7 +34,7 @@ function mountWith(members: { nick: string; modes: string[] }[], prefix: PrefixM
   const b = useBuffersStore().ensure(1, '#chan', 9);
   b.members = members.map((m) => ({ ...m, away: false }));
   b.membersKnown = 'full'; // 'none' renders "Loading members…" (lurker#1292)
-  networks.activeKey = '1::#chan';
+  networks.activeKey = announced(1, '#chan').key;
   wrapper = mount(MemberList);
   return wrapper.findAll('li').map((li) => ({
     nick: li.find('.nick').text(),

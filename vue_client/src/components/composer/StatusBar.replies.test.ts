@@ -13,14 +13,16 @@ import { useNetworksStore } from '../../stores/networks.js';
 import { useBuffersStore } from '../../stores/buffers.js';
 import { useRepliesStore } from '../../stores/replies.js';
 import * as overlay from '../../composables/useComposerOverlay.js';
+import { announceBuffersOnTouch, announced } from '../../test-utils/announceBuffers.js';
 
-const KEY = '1::#chan';
+// #chan is buffer 9001, and a buffer's key is its id.
+const KEY = '9001';
 
 function mountBar(compact = false) {
   const networks = useNetworksStore();
   networks.networks = [{ id: 1, name: 'libera' }] as never;
   networks.states[1] = { networkId: 1, channels: [], state: 'connected' } as never;
-  networks.activeKey = useBuffersStore().ensure(1, '#chan').key;
+  networks.activeKey = useBuffersStore().ensure(1, '#chan', 9001).key;
   return mount(StatusBar, {
     props: { compact },
     global: { stubs: { SuggestionStrip: true, MircColorPicker: true, UploadMenu: true } },
@@ -30,7 +32,8 @@ function mountBar(compact = false) {
 describe('StatusBar — pending reply', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
-    useBuffersStore().ensure(1, '#chan');
+    announceBuffersOnTouch();
+    useBuffersStore().ensure(1, '#chan', 9001);
   });
 
   it('shows who and what the next line answers', async () => {
@@ -72,7 +75,7 @@ describe('StatusBar — pending reply', () => {
   });
 
   it('is absent with no reply pending, and for another buffer’s', () => {
-    useRepliesStore().start('1::#elsewhere', {
+    useRepliesStore().start(announced(1, '#elsewhere').key, {
       messageId: 7,
       nick: 'alice',
       type: 'message',

@@ -49,16 +49,16 @@ describe('categories store', () => {
     expect(store.categoryOf('1', 'alice')?.id).toBe(1);
     expect(store.categoryOf(2, '#ops')).toBeUndefined();
     expect(store.categoryOf(null, '#ops')).toBeUndefined();
-    // memberKeys holds only the buffers this client has, under their local spelling.
+    // memberKeys holds only the buffers this client has.
     expect([...store.memberKeys]).toEqual([]);
-    useBuffersStore().ensure(1, '#ops');
-    expect([...store.memberKeys]).toEqual(['1::#ops']);
+    useBuffersStore().ensure(1, '#ops', 10);
+    expect([...store.memberKeys]).toEqual(['10']);
   });
 
-  it('lists only the buffers this client has, under their local casing', () => {
+  it('lists only the buffers this client has, under their own names', () => {
     const store = useCategoriesStore();
     const buffers = useBuffersStore();
-    buffers.ensure(1, '#ops');
+    buffers.ensure(1, '#ops', 10);
     store.apply([cat(1, 'Work', ['#Ops', '#not-here'])]);
     expect(store.sections[0].buffers.map((b) => b.target)).toEqual(['#ops']);
   });
@@ -99,20 +99,21 @@ describe('categories store', () => {
     expect(store.sectionCollapsed.friends).toBe(true);
   });
 
-  it('follows a buffer that closes or is renamed', () => {
+  it('follows a buffer that closes, is renamed or is merged away', () => {
     const store = useCategoriesStore();
+    // Buffers 10 (#ops) and 11 (alice) in Work, 20 (bob) in Play.
     store.apply([cat(1, 'Work', ['#ops', 'alice']), cat(2, 'Play', ['bob'])]);
-    store.dropBuffer(1, '#OPS');
-    store.rekeyBuffer(1, 'Alice', 'alice_');
+    store.closeBuffer(10);
+    store.renameBuffer(11, 'alice_');
     expect(store.categories.map((c) => c.buffers.map((b) => b.target))).toEqual([
       ['alice_'],
       ['bob'],
     ]);
-    // A change of case alone is still a rename, not a collision with itself.
-    store.rekeyBuffer(1, 'alice_', 'Alice_');
-    expect(store.categories[0].buffers.map((b) => b.target)).toEqual(['Alice_']);
-    // Renamed onto a buffer that is filed already: one row, the destination's.
-    store.rekeyBuffer(1, 'Alice_', 'bob');
-    expect(store.categories.map((c) => c.buffers.map((b) => b.target))).toEqual([[], ['bob']]);
+    // Merged into a buffer that is filed already: one row, the survivor's.
+    store.absorbBuffer(11, 20);
+    expect(store.categories.map((c) => c.buffers.map((b) => b.bufferId))).toEqual([[], [20]]);
+    // Merged into one that is not filed: it takes the absorbed buffer's place.
+    store.absorbBuffer(20, 30);
+    expect(store.categories.map((c) => c.buffers.map((b) => b.bufferId))).toEqual([[], [30]]);
   });
 });

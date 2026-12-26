@@ -178,6 +178,13 @@ export function tagSupport(state: NetworkState | null | undefined): {
 
 let fetchAllRead = 0;
 
+// A network's console buffer (`:server:<id>`) is there to be opened from the moment the network
+// is listed: one that has never connected has had no frame to announce it.
+function announceConsole(network: Network): void {
+  const id = network.server_buffer_id;
+  if (typeof id === 'number') useBuffersStore().ensure(network.id, `:server:${network.id}`, id);
+}
+
 export const useNetworksStore = defineStore('networks', {
   state: () => ({
     networks: [] as Network[],
@@ -293,10 +300,12 @@ export const useNetworksStore = defineStore('networks', {
       if (read !== fetchAllRead) return;
       this.networks = networks;
       this.loaded = true;
+      for (const network of this.networks) announceConsole(network);
     },
     async create(payload: Partial<Network>) {
       const { network } = await api('/api/networks', { method: 'POST', body: payload });
       this.networks.push(network);
+      announceConsole(network);
       return network as Network;
     },
     async update(id: number, patch: Partial<Network>) {

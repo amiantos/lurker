@@ -11,6 +11,7 @@ import MessageList from './MessageList.vue';
 import { useNetworksStore } from '../../stores/networks.js';
 import { useBuffersStore } from '../../stores/buffers.js';
 import { useSettingsStore } from '../../stores/settings.js';
+import { announced } from '../../test-utils/announceBuffers.js';
 
 vi.mock('../../composables/useSocket.js', () => ({
   socketSend: vi.fn<() => boolean>(() => true),
@@ -52,7 +53,7 @@ function glyphFor(
   b.joined = true;
   b.hasMoreOlder = false;
   b.lastReadId = 999;
-  networks.activeKey = '1::#chan';
+  networks.activeKey = announced(1, '#chan').key;
   wrapper = mount(MessageList, { attachTo: document.body });
   return wrapper.find('[data-msg-id="1"] .mode-glyph');
 }
@@ -116,7 +117,7 @@ describe('MessageList — rows that are state, not lines', () => {
     ] as never;
     b.hasMoreOlder = false;
     b.lastReadId = 999;
-    networks.activeKey = '1:::server:1';
+    networks.activeKey = announced(1, ':server:1').key;
     wrapper = mount(MessageList, { attachTo: document.body });
     expect(wrapper.find('[data-msg-id="1"]').exists()).toBe(true);
     expect(wrapper.find('[data-msg-id="2"]').exists()).toBe(false);

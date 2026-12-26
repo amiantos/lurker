@@ -3,8 +3,8 @@
 
 // @vitest-environment happy-dom
 
-// The server's spelling of a favorite can differ from the local buffer's, and
-// under rfc1459 by more than letter case.
+// A favorite is a buffer id. The name beside it is the server's spelling,
+// which can differ from the held buffer's, under rfc1459 by more than case.
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { setActivePinia, createPinia } from 'pinia';
@@ -22,15 +22,8 @@ function seed(casemapping: 'rfc1459' | 'ascii') {
   networks.networks = [{ id: 1, name: 'alpha' }] as never;
   networks.states = { 1: { state: 'connected', casemapping } } as never;
   const buffers = useBuffersStore();
-  for (const target of ['Nick{a}', '#Chan']) {
-    buffers.buffers[`1::${target}`] = {
-      key: `1::${target}`,
-      networkId: 1,
-      target,
-      members: [],
-      messages: [],
-    } as never;
-  }
+  buffers.ensure(1, 'Nick{a}', 1);
+  buffers.ensure(1, '#Chan', 2);
   const store = useFavoritesStore();
   store.apply([
     { networkId: 1, target: 'nick[a]', bufferId: 1 },
@@ -42,13 +35,24 @@ function seed(casemapping: 'rfc1459' | 'ascii') {
 describe('favorites store', () => {
   beforeEach(() => setActivePinia(createPinia()));
 
-  it('keys a favorite by its local buffer, whatever the server spells it', () => {
+  it('lists a favorite as its held buffer, whatever the server spells it', () => {
     const store = seed('rfc1459');
     expect(store.sections.friends.map((e) => e.target)).toEqual(['Nick{a}']);
     expect(store.sections.channels.map((e) => e.target)).toEqual(['#Chan']);
     // What the network group tests a buffer against: its own key.
-    expect([...store.favoriteKeys].toSorted()).toEqual(['1::#Chan', '1::Nick{a}']);
+    expect([...store.favoriteKeys].toSorted()).toEqual(['1', '2']);
     expect(store.orderInjection.excludeKeys).toEqual(store.favoriteKeys);
+  });
+
+  it('goes by the id on a network that does not fold the two spellings', () => {
+    const store = seed('ascii');
+    expect(store.sections.friends.map((e) => e.target)).toEqual(['Nick{a}']);
+  });
+
+  it('skips a favorite whose buffer is not held', () => {
+    const store = seed('rfc1459');
+    store.apply([...store.entries, { networkId: 1, target: '#closed', bufferId: 3 }]);
+    expect(store.sections.channels.map((e) => e.target)).toEqual(['#Chan']);
   });
 
   it('knows a favorite by any spelling the network folds together', () => {
@@ -58,32 +62,27 @@ describe('favorites store', () => {
     expect(store.isFavorite(2, 'nick[a]')).toBe(false);
   });
 
-  it('does not fold brackets on a network that does not', () => {
-    const store = seed('ascii');
-    expect(store.isFavorite(1, 'nick{a}')).toBe(false);
-    expect(store.sections.friends).toEqual([]);
-    expect([...store.favoriteKeys]).toEqual(['1::#Chan']);
-  });
-
   // The server sends favorites-changed for a merge, not for a rename.
-  it('keeps a favorite whose buffer is renamed to another spelling of its name', () => {
+  it('keeps a favorite whose buffer is renamed, under its new name', () => {
     const store = seed('rfc1459');
-    store.rekeyBuffer(1, 'nick[a]', 'NICK{a}');
-    store.rekeyBuffer(1, '#chan', '#CHAN');
-    expect(store.entries.map((e) => e.target)).toEqual(['NICK{a}', '#CHAN']);
+    store.renameBuffer(1, 'robert');
+    expect(store.entries).toEqual([
+      { networkId: 1, target: 'robert', bufferId: 1 },
+      { networkId: 1, target: '#chan', bufferId: 2 },
+    ]);
   });
 
-  it('drops the source when its new name is already a favorite', () => {
+  it('goes with a closed buffer', () => {
     const store = seed('rfc1459');
-    store.rekeyBuffer(1, '#chan', 'nick{a}');
-    expect(store.entries.map((e) => e.target)).toEqual(['nick[a]']);
+    store.closeBuffer(2);
+    expect(store.entries.map((e) => e.bufferId)).toEqual([1]);
   });
 
-  it('drops and renames by the folded name', () => {
+  it('a merge keeps the survivor’s entry, else moves the absorbed buffer’s to it', () => {
     const store = seed('rfc1459');
-    store.rekeyBuffer(1, 'Nick{a}', 'other');
-    expect(store.entries.map((e) => e.target)).toEqual(['other', '#chan']);
-    store.dropBuffer(1, '#CHAN');
-    expect(store.entries.map((e) => e.target)).toEqual(['other']);
+    store.absorbBuffer(1, 2);
+    expect(store.entries.map((e) => e.bufferId)).toEqual([2]);
+    store.absorbBuffer(2, 9);
+    expect(store.entries.map((e) => e.bufferId)).toEqual([9]);
   });
 });

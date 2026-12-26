@@ -16,8 +16,8 @@ vi.mock('../stores/networks.js', () => ({
     set activeKey(v: string | null) {
       h.activeKey = v;
     },
-    setActive(networkId: number | string, target: string) {
-      h.activeKey = `${networkId}::${target}`;
+    setActive(key: string) {
+      h.activeKey = key;
     },
   }),
 }));
@@ -27,11 +27,13 @@ vi.mock('./useSocket.js', () => ({ socketSend: vi.fn<() => boolean>(() => true) 
 import { useBuffersStore } from '../stores/buffers.js';
 import { socketSend } from './useSocket.js';
 import { useJumpToMessage } from './useJumpToMessage.js';
+import { announceBuffersOnTouch } from '../test-utils/announceBuffers.js';
 
 const NET = 1;
 
 beforeEach(() => {
   setActivePinia(createPinia());
+  announceBuffersOnTouch();
   h.activeKey = null;
   h.push.mockClear();
 });
@@ -39,7 +41,7 @@ beforeEach(() => {
 describe('useJumpToMessage', () => {
   it('arms pendingScrollId immediately when the message is already in memory', () => {
     const store = useBuffersStore();
-    const buf = store.ensure(NET, '#chan');
+    const buf = store.ensure(NET, '#chan', 9001);
     buf.messages.push({ id: 5, networkId: NET, target: '#chan', type: 'message' } as any);
 
     const pendingScrollId = ref<number | null>(null);
@@ -51,7 +53,7 @@ describe('useJumpToMessage', () => {
 
   it('re-arms for a repeat jump to the same id by bouncing through null', async () => {
     const store = useBuffersStore();
-    const buf = store.ensure(NET, '#chan');
+    const buf = store.ensure(NET, '#chan', 9001);
     buf.messages.push({ id: 5, networkId: NET, target: '#chan', type: 'message' } as any);
 
     const pendingScrollId = ref<number | null>(null);
@@ -68,7 +70,7 @@ describe('useJumpToMessage', () => {
 
   it('arms after the around-slice lands when the message is off-screen (not by length)', async () => {
     const store = useBuffersStore();
-    store.ensure(NET, '#chan'); // target message is not in memory
+    store.ensure(NET, '#chan', 9001); // target message is not in memory
 
     const pendingScrollId = ref<number | null>(null);
     const jump = useJumpToMessage({ pendingScrollId });
@@ -91,7 +93,7 @@ describe('useJumpToMessage', () => {
 
   it('is not disarmed by a concurrent older-history pager (token-keyed, not loadingHistory)', async () => {
     const store = useBuffersStore();
-    store.ensure(NET, '#chan');
+    store.ensure(NET, '#chan', 9001);
 
     const pendingScrollId = ref<number | null>(null);
     const jump = useJumpToMessage({ pendingScrollId });
@@ -124,7 +126,7 @@ describe('useJumpToMessage', () => {
 
   it('does not arm a same-length slice that omits the target (superseded jump)', async () => {
     const store = useBuffersStore();
-    store.ensure(NET, '#chan');
+    store.ensure(NET, '#chan', 9001);
 
     const pendingScrollId = ref<number | null>(null);
     const jump = useJumpToMessage({ pendingScrollId });
@@ -144,7 +146,7 @@ describe('useJumpToMessage', () => {
 
   it('says so, and keeps the buffer, when the message is gone', async () => {
     const store = useBuffersStore();
-    const buf = store.ensure(NET, '#chan');
+    const buf = store.ensure(NET, '#chan', 9001);
     buf.messages = [{ id: 200, networkId: NET, target: '#chan', type: 'message' }];
     const jump = useJumpToMessage({ pendingScrollId: ref<number | null>(null) });
     jump({ networkId: NET, target: '#chan', messageId: 100 });
@@ -175,7 +177,7 @@ describe('useJumpToMessage', () => {
 
   it('warns "Not connected" instead of silently failing when the slice can\'t be sent', () => {
     const store = useBuffersStore();
-    store.ensure(NET, '#chan'); // target message is not in memory
+    store.ensure(NET, '#chan', 9001); // target message is not in memory
     // Not a one-shot mock: activate() also sends and would consume it.
     (socketSend as any).mockReturnValue(false);
     try {

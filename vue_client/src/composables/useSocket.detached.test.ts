@@ -70,17 +70,17 @@ const irc = (id: number, fields: Record<string, unknown>) => ({
 
 function channel(detached: boolean) {
   const buffers = useBuffersStore();
-  buffers.ensure(1, '#chan');
+  buffers.ensure(1, '#chan', 9001);
   buffers.setMembers(1, '#chan', [
     { nick: 'alice', modes: [], away: false },
     { nick: 'bob', modes: [], away: false },
   ]);
   buffers.setTopic(1, '#chan', 'old topic');
-  buffers.buffers['1::#chan'].detached = detached;
+  buffers.findByTarget(1, '#chan')!.detached = detached;
   return buffers;
 }
 const nicks = (buffers: ReturnType<typeof useBuffersStore>) =>
-  buffers.buffers['1::#chan'].members.map((m) => m.nick);
+  buffers.findByTarget(1, '#chan')!.members.map((m) => m.nick);
 
 describe('live events on a detached buffer', () => {
   beforeEach(() => {
@@ -107,7 +107,7 @@ describe('live events on a detached buffer', () => {
     ws.deliver(irc(12, { type: 'nick', nick: 'bob', newNick: 'robert' }));
     ws.deliver(irc(13, { type: 'topic', nick: 'carol', text: 'new topic' }));
     expect(nicks(buffers).toSorted()).toEqual(['carol', 'robert']);
-    const buf = buffers.buffers['1::#chan'];
+    const buf = buffers.findByTarget(1, '#chan')!;
     expect(buf.topic).toBe('new topic');
     expect(buf.topicSetBy).toBe('carol');
     expect(buf.messages).toEqual([]);
@@ -123,7 +123,7 @@ describe('live events on a detached buffer', () => {
     // badge doesn't count it.
     ws.deliver(irc(20, { type: 'part', nick: 'alice' }));
     expect(nicks(buffers)).toContain('alice');
-    expect(buffers.buffers['1::#chan'].liveDuringDetach).toBe(2);
+    expect(buffers.findByTarget(1, '#chan')!.liveDuringDetach).toBe(2);
   });
 
   it('takes a row from before the jump as a replay, and the next one as news', async () => {
@@ -180,7 +180,7 @@ describe('live events on a detached buffer', () => {
     const ws = await openSocket();
     const buffers = useBuffersStore();
     ws.deliver({ ...irc(100, { type: 'message', nick: 'z', text: 'hi' }), target: '#other' });
-    buffers.ensure(null as unknown as number, ':system:');
+    buffers.ensure(null as unknown as number, ':system:', 9002);
     buffers.detachForJump(null as unknown as number, ':system:');
     ws.deliver({
       kind: 'irc',
@@ -223,9 +223,9 @@ describe('live events on a detached buffer', () => {
     const ws = await openSocket();
     const buffers = channel(true);
     buffers.setTyping(1, '#chan', 'bob', 'active');
-    expect(buffers.buffers['1::#chan'].typing.bob).toBeDefined();
+    expect(buffers.findByTarget(1, '#chan')!.typing.bob).toBeDefined();
     ws.deliver(irc(40, { type: 'message', nick: 'bob', text: 'done typing' }));
-    expect(buffers.buffers['1::#chan'].typing.bob).toBeUndefined();
+    expect(buffers.findByTarget(1, '#chan')!.typing.bob).toBeUndefined();
   });
 
   it('shows a topic row fetched after the fact without putting its topic back', async () => {
@@ -235,7 +235,7 @@ describe('live events on a detached buffer', () => {
     const buffers = channel(false);
     ws.deliver(irc(30, { type: 'topic', nick: 'carol', text: 'live topic' }));
     ws.deliver(irc(31, { type: 'topic', nick: 'alice', text: 'old topic', replay: true }));
-    const buf = buffers.buffers['1::#chan'];
+    const buf = buffers.findByTarget(1, '#chan')!;
     expect(buf.topic).toBe('live topic');
     expect(buf.topicSetBy).toBe('carol');
     expect(buf.messages.map((m) => m.id)).toEqual([30, 31]);
@@ -251,14 +251,16 @@ describe('live events on a detached buffer', () => {
     ws.deliver(irc(43, { type: 'nick', nick: 'alice', newNick: 'alicia', replay: true }));
     ws.deliver(irc(44, { type: 'kick', nick: 'op', kicked: 'bob', replay: true }));
     expect(nicks(buffers).toSorted()).toEqual(before);
-    expect(buffers.buffers['1::#chan'].messages.map((m) => m.id)).toEqual([40, 41, 42, 43, 44]);
+    expect(buffers.findByTarget(1, '#chan')!.messages.map((m) => m.id)).toEqual([
+      40, 41, 42, 43, 44,
+    ]);
   });
 
   it('still leaves a live-tail buffer to its own dedupe', async () => {
     const ws = await openSocket();
     const buffers = channel(false);
     ws.deliver(irc(30, { type: 'topic', nick: 'carol', text: 'live topic' }));
-    expect(buffers.buffers['1::#chan'].topic).toBe('live topic');
-    expect(buffers.buffers['1::#chan'].messages.map((m) => m.id)).toEqual([30]);
+    expect(buffers.findByTarget(1, '#chan')!.topic).toBe('live topic');
+    expect(buffers.findByTarget(1, '#chan')!.messages.map((m) => m.id)).toEqual([30]);
   });
 });

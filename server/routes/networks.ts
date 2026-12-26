@@ -21,7 +21,7 @@ import {
   isClientCertProblem,
   clientCertBundle,
 } from '../utils/clientCert.js';
-import { listChannelsForNetwork, seedAutojoinChannel } from '../db/buffers.js';
+import { ensureServerBuffer, listChannelsForNetwork, seedAutojoinChannel } from '../db/buffers.js';
 import ircManager from '../services/irc/ircManager.js';
 import {
   isNetworkHostAllowed,
@@ -156,6 +156,9 @@ function networkPayload(
     flood_protection: !!network.flood_protection,
     collapsed: !!network.collapsed,
     hide_muted: !!network.hide_muted,
+    // The network's console buffer (CLIENT_PROTOCOL §5.2). A client holds a buffer by its
+    // id, and a network that has never connected has sent no frame to give this one.
+    server_buffer_id: ensureServerBuffer(network.id)?.id ?? null,
     has_password: !!server_password,
     has_sasl_password: !!sasl_password,
     // CertFP (#459): digests only, neither PEM. `null` means no certificate;
