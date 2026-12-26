@@ -35,7 +35,7 @@ function seedEverything() {
   useNavHistoryStore().index = 0;
   useRecentBuffersStore().keys = [KEY, `${NET}::#other`];
   useDraftStore().drafts[KEY] = 'half-typed';
-  useInputHistoryStore().seed(NET, TARGET, ['first line']);
+  useInputHistoryStore().seed(42, ['first line']);
   usePinsStore().byNetwork[NET] = [42, 43];
   useFavoritesStore().entries = [
     { networkId: NET, target: TARGET, bufferId: 42 },
@@ -53,7 +53,7 @@ function presence() {
     navHistory: useNavHistoryStore().stack.includes(KEY),
     recent: useRecentBuffersStore().keys.includes(KEY),
     draft: KEY in useDraftStore().drafts,
-    inputHistory: useInputHistoryStore().forBuffer(NET, TARGET).length > 0,
+    inputHistory: useInputHistoryStore().forBuffer(42).length > 0,
     pin: usePinsStore().isPinned(42),
     favorite: useFavoritesStore().isFavorite(NET, TARGET),
     nicklist: useNicklistCollapseStore().override(42) !== undefined,
@@ -114,7 +114,7 @@ describe('bufferRenamed', () => {
     expect(useNavHistoryStore().stack[0]).toBe(NEW_KEY);
     expect(useRecentBuffersStore().keys[0]).toBe(NEW_KEY);
     expect(useDraftStore().drafts[NEW_KEY]).toBe('half-typed');
-    expect(useInputHistoryStore().forBuffer(NET, RENAMED)).toEqual(['first line']);
+    expect(useInputHistoryStore().forBuffer(42)).toEqual(['first line']);
     expect(useFavoritesStore().entries.map((e) => e.target)).toEqual([RENAMED, '#other']);
     // Keyed by id: a rename moves nothing.
     expect(usePinsStore().byNetwork[NET]).toEqual([42, 43]);
@@ -148,13 +148,11 @@ describe('rename collisions: destination wins everywhere', () => {
     const DEST = '#other';
     // The destination has its own state, so a clobber is detectable.
     useDraftStore().drafts[`${NET}::${DEST}`] = 'dest draft';
-    useInputHistoryStore().seed(NET, DEST, ['dest line']);
     useRecentBuffersStore().keys = [KEY, `${NET}::${DEST}`];
 
     bufferRenamed(NET, TARGET, DEST);
 
     expect(useDraftStore().drafts[`${NET}::${DEST}`]).toBe('dest draft');
-    expect(useInputHistoryStore().forBuffer(NET, DEST)).toEqual(['dest line']);
     expect(useFavoritesStore().entries.map((e) => e.target)).toEqual([DEST]);
     expect(useRecentBuffersStore().keys).toEqual([`${NET}::${DEST}`]);
     expect(KEY in useDraftStore().drafts).toBe(false);

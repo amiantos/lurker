@@ -44,7 +44,13 @@ function seed() {
   const buffers = useBuffersStore();
   networks.networks = [{ id: 1, name: 'testnet' }] as never;
   networks.states = { 1: { nick: 'me', state: 'connected' } } as never;
-  buffers.buffers[KEY] = { networkId: 1, target: '#chan', members: [], messages: [] } as never;
+  buffers.buffers[KEY] = {
+    id: 5,
+    networkId: 1,
+    target: '#chan',
+    members: [],
+    messages: [],
+  } as never;
   networks.activeKey = KEY;
   useRecentBuffersStore().keys = [KEY];
 }
@@ -312,7 +318,7 @@ describe('recalling a reply from history', () => {
 
   it('gives the draft its own reply back at the bottom of the walk', async () => {
     seed();
-    useInputHistoryStore().seed(1, '#chan', ['an old line']);
+    useInputHistoryStore().seed(5, ['an old line']);
     const el = await composer();
     useRepliesStore().start(KEY, { ...REPLY, messageId: 7 });
     await type(el, 'half a thought');

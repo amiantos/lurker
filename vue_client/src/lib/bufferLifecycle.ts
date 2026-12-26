@@ -31,7 +31,6 @@ const participants: Array<() => BufferLifecycleParticipant> = [
   () => useNavHistoryStore(),
   () => useRecentBuffersStore(),
   () => useDraftStore(),
-  () => useInputHistoryStore(),
   () => useFavoritesStore(),
   () => useCategoriesStore(),
 ];
@@ -44,12 +43,15 @@ export interface IdKeyedParticipant {
   absorbBuffer(absorbedId: number, survivorId: number): void;
   /** For a store that holds the name for display. */
   renameBuffer?(bufferId: number, to: string): void;
+  /** For a store of what is fetched again when the buffer is next opened. */
+  closeBuffer?(bufferId: number): void;
 }
 
 const idKeyed: Array<() => IdKeyedParticipant> = [
   () => usePinsStore(),
   () => useNicklistCollapseStore(),
   () => useChannelNotifyStore(),
+  () => useInputHistoryStore(),
 ];
 
 // The server can send a differently-cased name (#289/#327); most other stores
@@ -60,7 +62,10 @@ function canonicalTarget(networkId: number | string | null, target: string): str
 
 export function bufferClosed(networkId: number | string | null, target: string): void {
   const canonical = canonicalTarget(networkId, target);
+  // Read before the buffers store, first in the list, forgets the buffer.
+  const id = useBuffersStore().findByTarget(networkId, target)?.id;
   for (const get of participants) get().dropBuffer(networkId, canonical);
+  if (id !== undefined) for (const get of idKeyed) get().closeBuffer?.(id);
 }
 
 function bufferAbsorbed(networkId: number | string | null, target: string): void {

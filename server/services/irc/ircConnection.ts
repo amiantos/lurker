@@ -877,6 +877,11 @@ export class IrcConnection {
     };
     // Internal to this connection; `replay` itself rides the frame (CLIENT_PROTOCOL.md).
     delete enriched.replayAsked;
+    // The materialization signal names its buffer by id (CLIENT_PROTOCOL §5.2):
+    // a client keys per-buffer state by it from the first frame.
+    if (event.type === 'channel-joined') {
+      enriched.bufferId = resolveBufferIdByNetwork(this.network.id, event.target as string);
+    }
 
     if (this.shouldPersist(event)) {
       // IRCv3 reply (#993): a reply to an own line is a highlight, so the

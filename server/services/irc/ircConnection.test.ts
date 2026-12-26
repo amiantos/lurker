@@ -4875,6 +4875,16 @@ describe('channel control state (#727)', () => {
     expect(snapChannel(conn, '#rowless').bufferId).toBeNull();
   });
 
+  it('channel-joined names the buffer by id, under the ircd’s spelling of it', async () => {
+    const { ensureExists } = await import('../../db/buffers.js');
+    const { conn, frames } = makeConn('cc-joined-id');
+    const row = ensureExists(conn.network.user_id, conn.network.id, '#Chan').record;
+    conn.client.emit('join', { channel: '#chan', nick: 'me' });
+    const joined = last(frames, 'channel-joined')!;
+    expect(joined.target).toBe('#chan');
+    expect(joined.bufferId).toBe(row.id);
+  });
+
   it('324 replaces the modes and their params, and never carries the key', () => {
     const { conn, frames } = makeConn('cc-324');
     conn.upsertChannel('#chan');

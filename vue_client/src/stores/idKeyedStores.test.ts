@@ -10,6 +10,7 @@ vi.mock('../composables/useSocket.js', () => ({
 
 import { socketSend } from '../composables/useSocket.js';
 import { useChannelNotifyStore } from './channelNotify.js';
+import { useInputHistoryStore } from './inputHistory.js';
 import { useNicklistCollapseStore } from './nicklistCollapse.js';
 import { usePinsStore } from './pins.js';
 
@@ -141,6 +142,38 @@ describe('stores of server-owned buffer state', () => {
 
       expect(collapse.byId).toEqual({ 5: false });
       expect(pins.byNetwork[1]).toEqual([5]);
+    });
+  });
+
+  describe('input history', () => {
+    it('is held by buffer id, with each line’s reply beside it', () => {
+      const history = useInputHistoryStore();
+      const reply = { messageId: 3, nick: 'amy', type: 'message', text: 'hi', self: false };
+      history.seed(7, ['one', 'two'], [null, reply as never]);
+      history.add(7, 'three');
+      expect(history.forBuffer(7)).toEqual(['one', 'two', 'three']);
+      expect(history.replyAt(7, 1)).toEqual(reply);
+      expect(history.replyAt(7, 2)).toBeNull();
+      expect(history.forBuffer(8)).toEqual([]);
+    });
+
+    it('holds nothing for a buffer whose id is not known yet', () => {
+      const history = useInputHistoryStore();
+      history.seed(null, ['lost']);
+      history.add(undefined, 'lost');
+      expect(history.history).toEqual({});
+      expect(history.forBuffer(undefined)).toEqual([]);
+      expect(history.replyAt(undefined, 0)).toBeNull();
+    });
+
+    it('a merge keeps the survivor’s slice, else takes the absorbed buffer’s', () => {
+      const history = useInputHistoryStore();
+      history.seed(9, ['absorbed']);
+      history.absorbBuffer(9, 5);
+      expect(history.history).toEqual({ 5: ['absorbed'] });
+      history.seed(9, ['again']);
+      history.absorbBuffer(9, 5);
+      expect(history.history).toEqual({ 5: ['absorbed'] });
     });
   });
 

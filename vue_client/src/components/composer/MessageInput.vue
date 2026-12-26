@@ -182,7 +182,7 @@ import {
 import { REGISTRY } from '../../utils/settingsRegistry.js';
 import type { SettingOption } from '../../../../shared/settingsRegistry.js';
 import { useConfigStore } from '../../stores/config.js';
-import { bufferKey, useBuffersStore } from '../../stores/buffers.js';
+import { bufferKey, idFor, useBuffersStore } from '../../stores/buffers.js';
 import { useReactionsStore } from '../../stores/reactions.js';
 import { useRedactionsStore } from '../../stores/redactions.js';
 import { useRepliesStore } from '../../stores/replies.js';
@@ -408,9 +408,7 @@ if (!supportsFieldSizing) {
 const buffer = computed(() =>
   active.value ? buffers.byKey(`${active.value.networkId}::${active.value.target}`) : null,
 );
-const historyEntries = computed(() =>
-  active.value ? inputHistory.forBuffer(active.value.networkId, active.value.target) : [],
-);
+const historyEntries = computed(() => inputHistory.forBuffer(buffer.value?.id));
 const hasHistory = computed(() => historyEntries.value.length > 0);
 const ownNick = computed(() => {
   const a = active.value;
@@ -708,9 +706,10 @@ function resetHistoryNav() {
 }
 
 // A recalled line brings back its own reply, or none, replacing a pending one.
-function recallEntry(networkId: number, target: string, index: number): void {
-  setInputAndCaretEnd(inputHistory.forBuffer(networkId, target)[index]);
-  setActiveReply(inputHistory.replyAt(networkId, target, index));
+function recallEntry(index: number): void {
+  const id = buffer.value?.id;
+  setInputAndCaretEnd(inputHistory.forBuffer(id)[index]);
+  setActiveReply(inputHistory.replyAt(id, index));
 }
 
 function setActiveReply(reply: PendingReply | null): void {
@@ -736,8 +735,7 @@ function setInputAndCaretEnd(value: string): void {
 // move between rows first and reach history at the true top/bottom (#367).
 function walkHistory(key: 'ArrowUp' | 'ArrowDown'): void {
   if (!active.value) return;
-  const { networkId, target } = active.value;
-  const list = inputHistory.forBuffer(networkId, target);
+  const list = inputHistory.forBuffer(buffer.value?.id);
   if (!list.length) return;
   resetCompletion();
   closePicker();
@@ -754,14 +752,14 @@ function walkHistory(key: 'ArrowUp' | 'ArrowDown'): void {
     } else {
       return;
     }
-    recallEntry(networkId, target, historyIndex);
+    recallEntry(historyIndex);
     return;
   }
 
   if (historyIndex === null) return;
   if (historyIndex < list.length - 1) {
     historyIndex += 1;
-    recallEntry(networkId, target, historyIndex);
+    recallEntry(historyIndex);
   } else {
     const draft = historyDraft;
     const draftReply = historyDraftReply;
@@ -2017,8 +2015,7 @@ function onHistorySelect(entry: string, index: number): void {
   resetHistoryNav();
   setInputAndCaretEnd(entry);
   // Restores the reply it went out with, as an Up-arrow recall does.
-  const a = active.value;
-  if (a) setActiveReply(inputHistory.replyAt(a.networkId, a.target, index));
+  if (active.value) setActiveReply(inputHistory.replyAt(buffer.value?.id, index));
   queueMicrotask(() => inputEl.value?.focus());
 }
 
@@ -2338,11 +2335,14 @@ function commitInput(
   // History is stored and sent to every device: never with a FiSH key in it.
   raw = historyKeeps ?? withoutFishKey(raw);
   historyKeeps = null;
-  inputHistory.add(networkId, target, raw, reply);
+  // The buffer the send came from, which is not always the active one.
+  const bufferId = idFor(networkId, target);
+  inputHistory.add(bufferId, raw, reply);
   socketSend({
     type: 'input-history-add',
     networkId,
     target,
+    bufferId,
     text: raw,
     ...(reply ? { reply: { messageId: reply.messageId, addressed: !!reply.addressed } } : {}),
   });

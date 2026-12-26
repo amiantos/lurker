@@ -464,7 +464,9 @@ function applyEvent(event: any): boolean {
       );
       break;
     case 'channel-joined':
-      buffers.ensure(event.networkId, event.target);
+      // The id rides the frame, so the buffer never waits for its first line
+      // to learn it: server-owned state is keyed by it.
+      buffers.ensure(event.networkId, event.target, event.bufferId);
       buffers.setJoined(event.networkId, event.target, true);
       // A pending join waits for this confirmation before focusing the buffer
       // (#260). No-op for joins that weren't pending (e.g. reconnect rejoins).
@@ -816,6 +818,8 @@ function applySnapshot(snapshot: any[], globalIgnores: any[] = []): void {
     });
   for (const net of snapshot) {
     for (const ch of net.channels) {
+      // The channel's id, ahead of the backlog frame that also carries it.
+      buffers.ensure(net.networkId, ch.name, ch.bufferId);
       // Tolerates the legacy plain-string member shape.
       const normalized = ch.members.map((m: any) =>
         typeof m === 'string'
@@ -869,7 +873,7 @@ function seedInputHistory(payload: any): void {
         pendingReplyFrom(r, payload.networkId, payload.target),
       )
     : undefined;
-  useInputHistoryStore().seed(payload.networkId, payload.target, payload.inputHistory, replies);
+  useInputHistoryStore().seed(payload.bufferId, payload.inputHistory, replies);
 }
 
 function handleMessage(raw: string): void {
@@ -1073,8 +1077,7 @@ function handleMessage(raw: string): void {
   if (payload.kind === 'input-history-added') {
     const inputHistory = useInputHistoryStore();
     inputHistory.add(
-      payload.networkId,
-      payload.target,
+      payload.bufferId,
       payload.text,
       pendingReplyFrom(payload.reply, payload.networkId, payload.target),
     );

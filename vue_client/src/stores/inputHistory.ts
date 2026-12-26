@@ -4,76 +4,58 @@
 import { defineStore } from 'pinia';
 import type { PendingReply } from './replies.js';
 
-function key(networkId: number | string, target: string) {
-  return `${networkId}::${target}`;
-}
-
 // Mirrors the most recent slice the server ships on snapshot, plus optimistic
 // appends on submit.
+// Keyed by buffer id, never by name: the server's spelling of a buffer is not
+// always the open buffer's. A buffer whose id is not known yet has no history.
 export const useInputHistoryStore = defineStore('inputHistory', {
   state: () => ({
-    history: {} as Record<string, string[]>,
+    history: {} as Record<number, string[]>,
     // Index-aligned with `history`; absent for a buffer with no replies.
-    replies: {} as Record<string, Array<PendingReply | null>>,
+    replies: {} as Record<number, Array<PendingReply | null>>,
   }),
   getters: {
-    forBuffer: (state) => (networkId: number | string, target: string) =>
-      state.history[key(networkId, target)] || [],
+    forBuffer: (state) => (bufferId: number | null | undefined) =>
+      (bufferId != null && state.history[bufferId]) || [],
     replyAt:
       (state) =>
-      (networkId: number | string, target: string, index: number): PendingReply | null =>
-        state.replies[key(networkId, target)]?.[index] ?? null,
+      (bufferId: number | null | undefined, index: number): PendingReply | null =>
+        (bufferId != null && state.replies[bufferId]?.[index]) || null,
   },
   actions: {
     seed(
-      networkId: number | string,
-      target: string,
+      bufferId: number | null | undefined,
       entries: string[],
       replies?: Array<PendingReply | null>,
     ) {
-      if (!Array.isArray(entries)) return;
-      const k = key(networkId, target);
-      this.history[k] = entries.slice();
-      if (replies?.some(Boolean)) this.replies[k] = replies.slice(0, entries.length);
-      else delete this.replies[k];
+      if (typeof bufferId !== 'number' || !Array.isArray(entries)) return;
+      this.history[bufferId] = entries.slice();
+      if (replies?.some(Boolean)) this.replies[bufferId] = replies.slice(0, entries.length);
+      else delete this.replies[bufferId];
     },
-    add(
-      networkId: number | string,
-      target: string,
-      text: string,
-      reply: PendingReply | null = null,
-    ) {
-      if (!text) return;
-      const k = key(networkId, target);
-      const arr = this.history[k] || [];
-      this.history[k] = [...arr, text];
-      const replies = this.replies[k];
+    add(bufferId: number | null | undefined, text: string, reply: PendingReply | null = null) {
+      if (typeof bufferId !== 'number' || !text) return;
+      const arr = this.history[bufferId] || [];
+      this.history[bufferId] = [...arr, text];
+      const replies = this.replies[bufferId];
       if (reply || replies) {
         const aligned = replies ?? Array.from({ length: arr.length }, () => null);
-        this.replies[k] = [...aligned, reply];
+        this.replies[bufferId] = [...aligned, reply];
       }
     },
-    drop(networkId: number | string, target: string) {
-      delete this.history[key(networkId, target)];
-      delete this.replies[key(networkId, target)];
+    // The slice is re-seeded when the buffer is next opened.
+    closeBuffer(bufferId: number) {
+      delete this.history[bufferId];
+      delete this.replies[bufferId];
     },
-    dropBuffer(networkId: number | string | null, target: string) {
-      if (networkId == null) return;
-      this.drop(networkId, target);
-    },
-    rekeyBuffer(networkId: number | string | null, from: string, to: string) {
-      if (networkId == null) return;
-      const fromKey = key(networkId, from);
-      const toKey = key(networkId, to);
-      if (!this.history[fromKey]) return;
-      // Destination wins on a merge collision; the server's merged slice
-      // re-seeds on next open.
-      if (!this.history[toKey]) {
-        this.history[toKey] = this.history[fromKey];
-        if (this.replies[fromKey]) this.replies[toKey] = this.replies[fromKey];
+    // A merge: the survivor's slice wins; the server's merged one re-seeds on
+    // next open.
+    absorbBuffer(absorbedId: number, survivorId: number) {
+      if (!this.history[survivorId] && this.history[absorbedId]) {
+        this.history[survivorId] = this.history[absorbedId];
+        if (this.replies[absorbedId]) this.replies[survivorId] = this.replies[absorbedId];
       }
-      delete this.history[fromKey];
-      delete this.replies[fromKey];
+      this.closeBuffer(absorbedId);
     },
   },
 });
