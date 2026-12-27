@@ -21,14 +21,17 @@ export const MARK_READ_INTERVAL_MS = 1000;
 // The buffer the last frame was for, and when it went.
 let lastKey: string | null = null;
 let lastSentAt = 0;
-// The newest pointer held back, sent when the interval is up or on a flush.
-let pending: { key: string; frame: MarkReadFrame } | null = null;
+// The newest pointer held back for a buffer, sent when the interval is up or
+// on a flush. More than one buffer only while the socket is down.
+const held = new Map<string, MarkReadFrame>();
 let timer: ReturnType<typeof setTimeout> | null = null;
 
-function send(key: string, frame: MarkReadFrame): void {
+// False when the socket is not open: the frame did not go.
+function send(key: string, frame: MarkReadFrame): boolean {
+  if (!socketSend({ type: 'mark-read', ...frame })) return false;
   lastKey = key;
   lastSentAt = Date.now();
-  socketSend({ type: 'mark-read', ...frame });
+  return true;
 }
 
 /**
@@ -37,27 +40,32 @@ function send(key: string, frame: MarkReadFrame): void {
  */
 export function markRead(key: string, frame: MarkReadFrame): void {
   // One buffer is read at a time: a frame for another means the reader left.
-  if (pending && pending.key !== key) flushMarkRead();
-  const wait = lastSentAt + MARK_READ_INTERVAL_MS - Date.now();
-  if (!pending || frame.messageId > pending.frame.messageId) pending = { key, frame };
-  // Also when a late timer left a frame held past the interval.
-  if (lastKey !== key || wait <= 0) flushMarkRead();
-  else timer ??= setTimeout(flushMarkRead, wait);
+  if (held.size > (held.has(key) ? 1 : 0)) flushMarkRead();
+  const waiting = held.get(key);
+  if (!waiting || frame.messageId > waiting.messageId) held.set(key, frame);
+  // Outside 0..interval is also a clock that stepped back: waiting on it
+  // would hold the pointer for as long as the step.
+  const since = Date.now() - lastSentAt;
+  if (lastKey !== key || since < 0 || since >= MARK_READ_INTERVAL_MS) flushMarkRead();
+  else timer ??= setTimeout(flushMarkRead, MARK_READ_INTERVAL_MS - since);
 }
 
-/** Sends what is held back, now: the reader is leaving the buffer or the page. */
+/**
+ * Sends what is held back, now: the reader is leaving the buffer or the page,
+ * or the socket has just opened. A frame that cannot go (no socket) stays
+ * held: the pointer here has already moved, so nothing else would send it.
+ */
 export function flushMarkRead(): void {
   if (timer) clearTimeout(timer);
   timer = null;
-  const held = pending;
-  pending = null;
-  if (held) send(held.key, held.frame);
+  for (const [key, frame] of held) if (send(key, frame)) held.delete(key);
 }
 
-export function resetMarkReadForTests(): void {
+/** Forgets what is held: the session it belonged to is over. */
+export function resetMarkRead(): void {
   if (timer) clearTimeout(timer);
   timer = null;
-  pending = null;
+  held.clear();
   lastKey = null;
   lastSentAt = 0;
 }

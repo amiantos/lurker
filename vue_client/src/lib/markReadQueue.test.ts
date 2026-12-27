@@ -3,12 +3,7 @@
 
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { socketSend } from '../composables/useSocket.js';
-import {
-  MARK_READ_INTERVAL_MS,
-  flushMarkRead,
-  markRead,
-  resetMarkReadForTests,
-} from './markReadQueue.js';
+import { MARK_READ_INTERVAL_MS, flushMarkRead, markRead, resetMarkRead } from './markReadQueue.js';
 
 vi.mock('../composables/useSocket.js', () => ({
   socketSend: vi.fn<(payload: Record<string, unknown>) => boolean>(() => true),
@@ -27,7 +22,8 @@ describe('markRead', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.mocked(socketSend).mockClear();
-    resetMarkReadForTests();
+    vi.mocked(socketSend).mockReturnValue(true);
+    resetMarkRead();
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -94,6 +90,47 @@ describe('markRead', () => {
     expect(sent()).toEqual(['#chan:1', '#chan:2']);
     vi.advanceTimersByTime(MARK_READ_INTERVAL_MS * 2);
     expect(sent()).toHaveLength(2);
+  });
+
+  it('keeps a frame the socket could not take, and sends it on the next flush', () => {
+    read('#chan', 1);
+    read('#chan', 2);
+    vi.mocked(socketSend).mockReturnValue(false);
+    vi.advanceTimersByTime(MARK_READ_INTERVAL_MS);
+    read('#chan', 3);
+    // Three tries at a closed socket, nothing sent.
+    vi.mocked(socketSend).mockClear();
+    vi.mocked(socketSend).mockReturnValue(true);
+    // The socket opens.
+    flushMarkRead();
+    expect(sent()).toEqual(['#chan:3']);
+  });
+
+  it('keeps one for each buffer while the socket is down', () => {
+    vi.mocked(socketSend).mockReturnValue(false);
+    read('#chan', 5);
+    read('#other', 9);
+    read('#chan', 6);
+    vi.mocked(socketSend).mockClear();
+    vi.mocked(socketSend).mockReturnValue(true);
+    flushMarkRead();
+    expect(sent().toSorted()).toEqual(['#chan:6', '#other:9']);
+  });
+
+  it('does not wait out a clock that stepped back', () => {
+    read('#chan', 1);
+    vi.setSystemTime(Date.now() - 10 * 60_000);
+    read('#chan', 2);
+    expect(sent()).toEqual(['#chan:1', '#chan:2']);
+  });
+
+  it('reset forgets what is held', () => {
+    read('#chan', 1);
+    read('#chan', 2);
+    resetMarkRead();
+    vi.advanceTimersByTime(MARK_READ_INTERVAL_MS * 2);
+    flushMarkRead();
+    expect(sent()).toEqual(['#chan:1']);
   });
 
   it('paces from the flush, not from the frame before it', () => {

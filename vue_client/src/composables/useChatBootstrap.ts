@@ -12,7 +12,7 @@ import { attentionSettingChanged, onAttentionChange } from './useAttention.js';
 import { flushMarkRead } from '../lib/markReadQueue.js';
 import { registerSW, onSWPushMessage } from './usePush.js';
 import { onJumpIntent } from './useJumpIntent.js';
-import { connected } from './useSocket.js';
+import { connected, onSocketOpen } from './useSocket.js';
 import { startAppBadge } from './useAppBadge.js';
 import { startBufferHydration } from './useBufferHydration.js';
 import { whenReady } from './deferredReady.js';
@@ -186,6 +186,8 @@ export function useChatBootstrap({ onJump }: ChatBootstrapOptions = {}): void {
       });
       // Closing the tab: the pointer held back is still owed (#1721).
       window.addEventListener('pagehide', flushMarkRead);
+      // One that could not go while the socket was down goes on the next.
+      onSocketOpen(flushMarkRead);
       watch(() => settings.effective('client.idle.delay_seconds'), attentionSettingChanged);
     }
     startBufferHydration();

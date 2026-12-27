@@ -48,7 +48,7 @@ import { announceBuffersOnTouch, announced } from '../test-utils/announceBuffers
 import { setReaderPlace } from '../lib/readerPlace.js';
 import { useSettingsStore } from './settings.js';
 import { socketSend } from '../composables/useSocket.js';
-import { flushMarkRead, resetMarkReadForTests } from '../lib/markReadQueue.js';
+import { flushMarkRead, resetMarkRead } from '../lib/markReadQueue.js';
 import { setAttendedForTests } from '../composables/useAttention.js';
 import { setViewedBuffer } from '../composables/useViewedBuffer.js';
 import { setUnreadDividerShown, unreadDividerShown } from '../lib/unreadDivider.js';
@@ -66,7 +66,7 @@ beforeEach(() => {
   h.activeKey = null;
   h.states = {};
   vi.mocked(socketSend).mockClear();
-  resetMarkReadForTests();
+  resetMarkRead();
   toastPush.mockClear();
   stopAnnouncing = announceBuffersOnTouch();
 });
