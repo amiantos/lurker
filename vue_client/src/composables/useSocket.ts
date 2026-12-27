@@ -74,6 +74,7 @@ import { notifyForEvent, playSound, soundsWhileHidden } from './useHighlightNoti
 import { startVisibleTabLock } from './useTabSiblings.js';
 import { isChannelTarget } from '../../../shared/channels.js';
 import { seenEventCursor, setSeenEventCursor } from '../lib/seenEventCursor.js';
+import { flushMarkRead, resetMarkRead } from '../lib/markReadQueue.js';
 
 export interface AckResult {
   ok: boolean;
@@ -1481,6 +1482,10 @@ export function socketSendWithAck(
 
 // Tears down the socket without triggering the auto-reconnect.
 export function resetSocket(): void {
+  // A read pointer held back is the leaving account's: sent while the socket
+  // is still its own, and never on the next one.
+  flushMarkRead();
+  resetMarkRead();
   // Offer toasts are sticky and resetSession doesn't clear the toast store:
   // left alone, one would show to the next user with an Accept button bound
   // to the previous account's session.
