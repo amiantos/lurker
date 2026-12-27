@@ -87,6 +87,8 @@ describe('ReactModal', () => {
     expect(row(wrapper).slice(0, 2)).toEqual(['😢', '😭']);
     await type(wrapper, 'thanks');
     expect(row(wrapper)).toContain('🙏');
+    await type(wrapper, 'flag: canada');
+    expect(row(wrapper)[0]).toBe('🇨🇦');
     wrapper.unmount();
   });
 

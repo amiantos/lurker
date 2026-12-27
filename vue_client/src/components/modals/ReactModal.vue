@@ -129,13 +129,13 @@ const typedValue = computed(() => reactionFromInput(typed.value));
 const tooLong = computed(() => !!typedValue.value && !isValidReactionValue(typedValue.value));
 
 // Colons are optional: the field is only ever a reaction. Two characters before
-// searching, as in the composer's picker (#402). Words may be several, to
-// match a description (`crying face`, #1660). Reading emojiFn() recomputes
-// this once the lazily-loaded table lands.
+// searching, as in the composer's picker (#402). Anything may be typed, to
+// match a description (`crying face`, `flag: canada`, #1660). Reading
+// emojiFn() recomputes this once the lazily-loaded table lands.
 const suggestions = computed(() => {
   if (!emojiFn()) return [];
-  const m = typed.value.trim().match(/^:?([\w+-][\w+ -]*[\w+-]):?$/);
-  return m ? searchEmojiByWordSync(m[1], QUICK.length) : [];
+  const query = typed.value.trim().replace(/^:/, '').replace(/:$/, '').trim();
+  return query.length >= 2 ? searchEmojiByWordSync(query, QUICK.length) : [];
 });
 
 const rowItems = computed(() =>

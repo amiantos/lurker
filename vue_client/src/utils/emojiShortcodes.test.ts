@@ -211,6 +211,13 @@ describe('searchEmojiByWordSync', () => {
     expect(glyphs('  Crying   FACE ')).toEqual(glyphs('crying face'));
   });
 
+  it('matches a description with punctuation, whichever quote is typed', async () => {
+    await loadEmoji();
+    expect(glyphs('flag: canada')[0]).toBe('🇨🇦');
+    expect(glyphs("woman's sandal")[0]).toBe('👡');
+    expect(glyphs('woman’s sandal')[0]).toBe('👡');
+  });
+
   it('leads with a shortcode match, named as typed', async () => {
     await loadEmoji();
     expect(searchEmojiByWordSync('tada')[0]).toEqual({ name: 'tada', emoji: '🎉' });

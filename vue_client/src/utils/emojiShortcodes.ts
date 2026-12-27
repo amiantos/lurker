@@ -84,7 +84,7 @@ export function loadEmoji(): Promise<typeof import('./emojiData.js')> {
         loadedNames = Object.keys(mod.EMOJI);
         loadedWords = mod.EMOJI_WORDS.split('\n').map((line) => {
           const cut = line.indexOf('|');
-          return [line.slice(0, cut), `${line.slice(cut)}|`];
+          return [line.slice(0, cut), `${plainQuotes(line.slice(cut))}|`];
         });
         notifyEmojiLoaded();
         return mod;
@@ -128,6 +128,11 @@ export function searchEmojiSync(query: string, limit = 30): EmojiMatch[] {
     .map((name) => ({ name, emoji: table[name] }));
 }
 
+// CLDR writes `woman’s sandal`; a keyboard types a straight quote.
+function plainQuotes(text: string): string {
+  return text.replaceAll('’', "'");
+}
+
 // Search by shortcode, description or keyword (#1660), so `laugh` finds
 // :joy: and `crying face` finds :cry:. One entry per glyph, best match first:
 // a shortcode or its start, a whole phrase, a phrase's start, a word's start,
@@ -135,7 +140,7 @@ export function searchEmojiSync(query: string, limit = 30): EmojiMatch[] {
 export function searchEmojiByWordSync(query: string, limit = 30): EmojiMatch[] {
   if (!loadedTable) return [];
   const table = loadedTable;
-  const q = query.toLowerCase().replaceAll('|', ' ').trim().replace(/\s+/g, ' ');
+  const q = plainQuotes(query.toLowerCase()).replaceAll('|', ' ').trim().replace(/\s+/g, ' ');
   if (!q) return [];
   const best = new Map<string, { name: string; score: number; tie: number }>();
   const offer = (name: string, score: number, tie: number) => {
