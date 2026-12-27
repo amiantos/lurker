@@ -28,7 +28,7 @@ import { readMarkerTime, newestIdAtOrBefore, findReplyParent } from '../../db/me
 import { getReadState } from '../../db/bufferReads.js';
 import { resolveBuffer, resolveBufferIdByNetwork } from '../../db/bufferResolve.js';
 import { findReactionParent } from '../../db/reactions.js';
-import { broadcastReadState } from '../ws/wsHub.js';
+import { broadcastReadState, sendReaction } from '../ws/wsHub.js';
 import { evaluatePresence, setPresenceSource } from '../presence.js';
 import { setAttachedIrcClientCounter } from '../attachedIrcClients.js';
 import { changedSettings } from '../settingsService.js';
@@ -1957,7 +1957,7 @@ class BouncerSession implements MonitorHolder, ReplyClient {
 
   // A TAGMSG is dropped on a network without message-tags, as ZNC does
   // (Client.cpp, HasMessageTagCap): bare, it draws a 421 per typing keystroke.
-  // Reactions and typing go through ircManager.react and ircManager.typing so
+  // Reactions and typing go through sendReaction and ircManager.typing so
   // the web app's rules apply to them.
   private handleClientTagmsg(conn: IrcConnection, msg: ParsedClientLine): void {
     if (!msg.clientTags) return;
@@ -1982,7 +1982,7 @@ class BouncerSession implements MonitorHolder, ReplyClient {
           ? findReactionParent(this.networkId, bufferId, parentMsgid)
           : null;
       const value = (react ?? unreact) as string;
-      if (!parent || !ircManager.react(this.userId, parent.id, value, unreact !== undefined)) {
+      if (!parent || !sendReaction(this.userId, parent.id, value, unreact !== undefined)) {
         this.notice(`Reaction not sent to ${target}`);
       }
       return;

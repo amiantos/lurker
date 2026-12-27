@@ -84,7 +84,7 @@ import { getDraftForBuffer } from '../../db/drafts.js';
 import type { BufferStateRow } from '../../db/buffers.js';
 import { unpinBufferCaseInsensitive, listPinnedWithIds } from '../../db/pinnedBuffers.js';
 import { clearBufferNumber, listBufferNumbers } from '../../db/bufferNumbers.js';
-import { listRecentReactions } from '../../db/recentReactions.js';
+import { listRecentReactions, recordRecentReaction } from '../../db/recentReactions.js';
 import {
   unfavoriteBuffer,
   listFavoritesForUser,
@@ -1087,6 +1087,23 @@ export function categoriesChangedFrame(userId: number): WsPayload {
 // Numbered buffers (#1734), whole; clients replace wholesale.
 export function recentReactionsChangedFrame(userId: number): WsPayload {
   return { kind: 'recent-reactions-changed', values: listRecentReactions(userId) };
+}
+
+// Every reaction a user sends goes through here, from the apps and from an
+// IRC client on the bouncer alike, so the recent list (#1659) counts both.
+// Recorded when sent, not on the echo; a take-back is not a use. False when
+// it could not be sent.
+export function sendReaction(
+  userId: number,
+  messageId: number,
+  value: string,
+  remove: boolean,
+): boolean {
+  if (!ircManager.react(userId, messageId, value, remove)) return false;
+  if (!remove && recordRecentReaction(userId, value)) {
+    fanOut(userId, recentReactionsChangedFrame(userId));
+  }
+  return true;
 }
 
 export function bufferNumbersChangedFrame(userId: number): WsPayload {

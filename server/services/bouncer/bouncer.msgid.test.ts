@@ -251,6 +251,9 @@ describe('reactions from an attached client', () => {
       5000,
       'reaction recorded',
     );
+    // It counts as recently used, as one sent from the web app does (#1659).
+    const { listRecentReactions } = await import('../../db/recentReactions.js');
+    expect(listRecentReactions(live.userId)).toEqual(['lol ok']);
   });
 
   it('are refused for a line we do not hold, and on a line RPE2E decrypted', async () => {
