@@ -5674,6 +5674,26 @@ describe('join echo, forwarded joins (470), and un-partable channels (442)', () 
     expect(parted).toMatchObject({ target: '#apple', favoritesChanged: true });
   });
 
+  it('470-forget frees the deleted row’s number and flags the part event (#1734)', async () => {
+    const { setBufferNumber, listBufferNumbers } = await import('../../db/bufferNumbers.js');
+    const conn = makeConn('fwd-num');
+    const netId = conn.network.id;
+    const userId = conn.network.user_id;
+    ensureBufferOpen(userId, netId, '#apple', { kind: 'channel' });
+    setBufferNumber(userId, getBuffer(userId, netId, '#apple')!.id, 3);
+    const published: Array<Record<string, unknown>> = [];
+    conn.publish = ((ev: Record<string, unknown>) => {
+      published.push(ev);
+    }) as typeof conn.publish;
+
+    conn.client.emit('channel_redirect', { from: '#apple', to: '##apple' });
+
+    expect(getBuffer(userId, netId, '#apple')).toBeUndefined();
+    expect(listBufferNumbers(userId)).toEqual([]);
+    const parted = published.find((e) => e.type === 'channel-parted');
+    expect(parted).toMatchObject({ target: '#apple', numbersChanged: true });
+  });
+
   it('470 discards a stashed join key for the forwarded-from channel', () => {
     const conn = makeConn('fwd-key');
     conn.client.user.nick = 'me';

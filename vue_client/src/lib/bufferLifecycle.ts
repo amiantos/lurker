@@ -16,6 +16,7 @@ import { useInputHistoryStore } from '../stores/inputHistory.js';
 import { usePinsStore } from '../stores/pins.js';
 import { useFavoritesStore } from '../stores/favorites.js';
 import { useCategoriesStore } from '../stores/categories.js';
+import { useBufferNumbersStore } from '../stores/bufferNumbers.js';
 import { useNicklistCollapseStore } from '../stores/nicklistCollapse.js';
 import { useChannelNotifyStore } from '../stores/channelNotify.js';
 
@@ -58,6 +59,7 @@ const idKeyed: Array<() => IdKeyedParticipant> = [
   () => useInputHistoryStore(),
   () => useFavoritesStore(),
   () => useCategoriesStore(),
+  () => useBufferNumbersStore(),
 ];
 
 function sweep(key: string): void {

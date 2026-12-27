@@ -918,12 +918,14 @@ export async function importFromZipFile(
       db.transaction(() => {
         // Import replaces, it does not merge. accountIsEmpty only checks
         // networks, so the account can still hold settings (an auto-synced
-        // system.timezone), themes, aliases and categories with unique names.
+        // system.timezone), themes, aliases and categories with unique names,
+        // and a number on its system buffer that the archive gives another.
         db.prepare('DELETE FROM user_settings WHERE user_id = ?').run(targetUserId);
         db.prepare('DELETE FROM user_themes WHERE user_id = ?').run(targetUserId);
         db.prepare('DELETE FROM user_aliases WHERE user_id = ?').run(targetUserId);
         db.prepare('DELETE FROM buffer_categories WHERE user_id = ?').run(targetUserId);
         db.prepare('DELETE FROM sidebar_sections WHERE user_id = ?').run(targetUserId);
+        db.prepare('DELETE FROM buffer_numbers WHERE user_id = ?').run(targetUserId);
         for (const table of IMPORT_ORDER) {
           const def = EXPORT_TABLES[table as keyof typeof EXPORT_TABLES] as
             | ExportTableDefFull

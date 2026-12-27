@@ -78,6 +78,12 @@ export const BUFFER_SCOPED_TABLES: readonly BufferScopedTable[] = [
     note: 'which custom category a buffer is in (#1531); one per buffer, born id-keyed',
   },
   {
+    table: 'buffer_numbers',
+    status: 'buffer_id',
+    scope: ['user_id'],
+    note: 'the number a user gave a buffer (#1734); born id-keyed',
+  },
+  {
     table: 'nicklist_collapsed',
     status: 'buffer_id',
     scope: ['user_id'],

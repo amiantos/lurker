@@ -91,6 +91,11 @@ const adoptCategoryStmt = db.prepare(
   `UPDATE OR IGNORE category_buffers SET buffer_id = ? WHERE buffer_id = ?`,
 );
 
+// The survivor keeps its own number; without one it takes the absorbed row's.
+const adoptNumberStmt = db.prepare(
+  `UPDATE OR IGNORE buffer_numbers SET buffer_id = ? WHERE buffer_id = ?`,
+);
+
 // A buffer has one home, and the adopts can leave it two. A favorite wins over
 // a category, and a category over a pin.
 const dropCategoryOfFavoriteStmt = db.prepare(
@@ -170,6 +175,7 @@ export function absorbBufferRow(
   adoptCategoryStmt.run(survivor.id, absorbed.id);
   dropCategoryOfFavoriteStmt.run({ id: survivor.id });
   dropPinOfCategorizedStmt.run({ id: survivor.id });
+  adoptNumberStmt.run(survivor.id, absorbed.id);
   adoptNicklistStmt.run(survivor.id, absorbed.id);
   adoptNotifyStmt.run(survivor.id, absorbed.id);
   adoptDraftStmt.run(survivor.id, absorbed.id);

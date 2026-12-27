@@ -59,6 +59,7 @@ import {
 } from '../../db/buffers.js';
 import { unfavoriteBuffer, isFavoriteDmPeer } from '../../db/favoriteBuffers.js';
 import { uncategorizeBuffer } from '../../db/categories.js';
+import { clearBufferNumberByName } from '../../db/bufferNumbers.js';
 import { joinedChannelBufferId, resolveBufferIdByNetwork } from '../../db/bufferResolve.js';
 import { REDACTION_CAP } from '../../../shared/redaction.js';
 import { addReaction, findReactionParent, removeReaction } from '../../db/reactions.js';
@@ -4462,6 +4463,7 @@ export class IrcConnection {
     this.deleteChannel(name.toLowerCase());
     let favoritesChanged = false;
     let categoriesChanged = false;
+    let numbersChanged = false;
     try {
       if (forget && !hasMessageForTarget(this.network.id, canonical)) {
         // Unfavorite before the delete: the FK cascade would skip the renumber
@@ -4469,6 +4471,8 @@ export class IrcConnection {
         favoritesChanged = unfavoriteBuffer(this.network.user_id, this.network.id, canonical);
         // A category row cascades cleanly, but clients still hold it (#1531).
         categoriesChanged = uncategorizeBuffer(this.network.user_id, this.network.id, canonical);
+        // So is its number (#1734).
+        numbersChanged = clearBufferNumberByName(this.network.user_id, this.network.id, canonical);
         deleteBuffer(this.network.user_id, this.network.id, canonical);
       } else {
         setBufferAutojoin(this.network.user_id, this.network.id, canonical, false);
@@ -4484,6 +4488,7 @@ export class IrcConnection {
       target: canonical,
       ...(favoritesChanged ? { favoritesChanged: true } : {}),
       ...(categoriesChanged ? { categoriesChanged: true } : {}),
+      ...(numbersChanged ? { numbersChanged: true } : {}),
     });
   }
 

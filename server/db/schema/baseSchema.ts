@@ -558,6 +558,20 @@ export function migrate() {
     CREATE INDEX IF NOT EXISTS idx_category_buffers_buffer
       ON category_buffers(buffer_id);
 
+    -- Numbered buffers (#1734): the number a user gave a buffer, for /go and
+    -- the quick switcher. One buffer per number, one number per buffer.
+    CREATE TABLE IF NOT EXISTS buffer_numbers (
+      user_id INTEGER NOT NULL,
+      buffer_id INTEGER NOT NULL,
+      number INTEGER NOT NULL,
+      PRIMARY KEY (user_id, number),
+      UNIQUE (user_id, buffer_id),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (buffer_id) REFERENCES buffers(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_buffer_numbers_buffer
+      ON buffer_numbers(buffer_id);
+
     -- Whether a built-in sidebar section ('friends', 'favorites') is folded.
     -- Sparse: no row is unfolded.
     CREATE TABLE IF NOT EXISTS sidebar_sections (

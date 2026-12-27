@@ -12,6 +12,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import { useNetworksStore } from '../stores/networks.js';
 import { useBuffersStore } from '../stores/buffers.js';
 import { useRecentBuffersStore } from '../stores/recentBuffers.js';
+import { useBufferNumbersStore } from '../stores/bufferNumbers.js';
 import QuickSwitcher from './QuickSwitcher.vue';
 import { announceBuffersOnTouch, announced } from '../test-utils/announceBuffers.js';
 
@@ -89,6 +90,51 @@ describe('QuickSwitcher query matches network names', () => {
     networks.activeKey = announced(1, '#senpai').key;
 
     expect(await type('libera')).toEqual(['libera/#soju', 'libera/[server]']);
+  });
+
+  // #1734: Cmd+K then Enter goes to a waiting highlight before the previous buffer.
+  it('lists a highlighted buffer first, above the buffer you came from', async () => {
+    const buffers = useBuffersStore();
+    const recent = useRecentBuffersStore();
+    recent.record(buffers.findByTarget(1, '#soju')!.key);
+    recent.record(buffers.findByTarget(2, '#debian')!.key);
+    const hl = buffers.findByTarget(1, '#senpai')!;
+    hl.unread = 12;
+    hl.highlighted = 2;
+
+    const wrapper = mount(QuickSwitcher, { attachTo: document.body });
+    mounted.push(wrapper);
+    const rows = wrapper.findAll('li.row');
+    expect(rows.slice(0, 2).map((n) => n.find('.target').text())).toEqual(['#senpai', '#soju']);
+    // The badge counts the highlights, not every unread line.
+    expect(rows[0]!.find('.badge.highlight').text()).toBe('2');
+  });
+
+  // The fixture's buffers carry no id; a numbered one needs it.
+  function number(target: string, n: number) {
+    const buf = useBuffersStore().findByTarget(1, target)!;
+    buf.id = 500 + n;
+    useBufferNumbersStore().apply([{ bufferId: buf.id, number: n }]);
+  }
+
+  // #1734: `/number 7` on #soju, then Cmd+K 7 Enter.
+  it('leads with the buffer a typed number names, ahead of names holding the digits', async () => {
+    announced(1, '#7seas');
+    number('#soju', 7);
+    expect(await type('7')).toEqual(['libera/#soju', 'libera/#7seas']);
+    // Only the whole number: 77 is not buffer 7, and no buffer is 77.
+    expect(await type('77')).toEqual([]);
+  });
+
+  it('shows a numbered buffer’s number on its row', async () => {
+    number('#soju', 7);
+    const wrapper = mount(QuickSwitcher, { attachTo: document.body });
+    mounted.push(wrapper);
+    const shown = wrapper
+      .findAll('li.row')
+      .filter((n) => n.find('.number').exists())
+      .map((n) => `${n.find('.target').text()} ${n.find('.number').text()}`);
+    expect(shown).toEqual(['#soju 7']);
   });
 
   it('still finds the buffer you are in by its own name', async () => {
