@@ -89,6 +89,7 @@
 import { computed, onMounted, ref } from 'vue';
 import AppModal from '../AppModal.vue';
 import { useReactionsStore } from '../../stores/reactions.js';
+import { quickRow, useRecentReactionsStore } from '../../stores/recentReactions.js';
 import { tagSupport, useNetworksStore } from '../../stores/networks.js';
 import { blockImeEnter, useImeSafeInput } from '../../composables/useImeSafeInput.js';
 import { reactionFromInput, searchEmojiByWordSync } from '../../utils/emojiShortcodes.js';
@@ -98,6 +99,8 @@ import { isValidReactionValue } from '../../../../shared/reactions.js';
 const QUICK = ['👍', '❤️', '😂', '🎉', '😮', '😢', '👀', '🙏'];
 
 const reactions = useReactionsStore();
+// Recently sent emoji lead the row and push the defaults along (#1659).
+const quick = computed(() => quickRow(useRecentReactionsStore().values, QUICK));
 const networks = useNetworksStore();
 const picker = computed(() => reactions.picker);
 
@@ -138,7 +141,7 @@ const suggestions = computed(() => {
 const rowItems = computed(() =>
   suggestions.value.length
     ? suggestions.value.map((s) => ({ value: s.emoji, title: `:${s.name}:` }))
-    : QUICK.map((q) => ({ value: q, title: `React ${q}` })),
+    : quick.value.map((q) => ({ value: q, title: `React ${q}` })),
 );
 
 function choose(value: string) {

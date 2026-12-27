@@ -387,6 +387,14 @@ export const EXPORT_TABLES = Object.freeze({
     columns: ['user_id', 'buffer_id', 'number'],
   },
 
+  recent_reactions: {
+    mode: 'export',
+    scope: 'user_id',
+    section: 'data',
+    fkRekey: { user_id: 'users' },
+    columns: ['user_id', 'value', 'used_at'],
+  },
+
   sidebar_sections: {
     mode: 'export',
     scope: 'user_id',
@@ -807,6 +815,7 @@ export const IMPORT_ORDER = Object.freeze([
   'buffer_categories',
   'category_buffers',
   'buffer_numbers',
+  'recent_reactions',
   'sidebar_sections',
   'nicklist_collapsed',
   'channel_notify_settings',

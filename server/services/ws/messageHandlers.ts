@@ -8,6 +8,7 @@ import { type MessageEvent, redactSendTarget, redactionsForMessages } from '../.
 import { dccChatPeer, isDccChatTarget } from '../../../shared/channels.js';
 import ircManager from '../irc/ircManager.js';
 import { MAX_REACTION_SYNC_IDS, reactionsForMessages } from '../../db/reactions.js';
+import { recordRecentReaction } from '../../db/recentReactions.js';
 import { callVerb } from '../verbRegistry.js';
 import {
   type LurkerWebSocket,
@@ -16,6 +17,7 @@ import {
   decorateMessage,
   send,
   fanOut,
+  recentReactionsChangedFrame,
   runFishCommand,
   sayE2eRemoved,
   fishCommandFromRaw,
@@ -225,7 +227,12 @@ export function onReact(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
   const messageId = Number(msg.messageId);
   if (!Number.isFinite(messageId) || messageId <= 0) return;
   if (typeof msg.value !== 'string') return;
-  ircManager.react(userId, messageId, msg.value, msg.remove === true);
+  const remove = msg.remove === true;
+  if (!ircManager.react(userId, messageId, msg.value, remove)) return;
+  // Recorded when sent, not on the echo: a take-back is not a use (#1659).
+  if (!remove && recordRecentReaction(userId, msg.value)) {
+    fanOut(userId, recentReactionsChangedFrame(userId));
+  }
 }
 
 export function onRedact(ws: LurkerWebSocket, user: User, msg: WsPayload): void {

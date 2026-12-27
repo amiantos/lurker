@@ -15,6 +15,7 @@ vi.mock('../../composables/useSocket.js', () => ({
 import { socketSend } from '../../composables/useSocket.js';
 import ReactModal from './ReactModal.vue';
 import { useReactionsStore } from '../../stores/reactions.js';
+import { useRecentReactionsStore } from '../../stores/recentReactions.js';
 import { useNetworksStore } from '../../stores/networks.js';
 import { loadEmoji } from '../../utils/emojiShortcodes.js';
 
@@ -63,6 +64,18 @@ describe('ReactModal', () => {
     await type(wrapper, 's');
     expect(row(wrapper)).toEqual(QUICK);
     expect(wrapper.find('.suggestions').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('leads the quick row with recently sent emoji (#1659)', async () => {
+    useRecentReactionsStore().apply(['🦴', 'lol', '🎉']);
+    const wrapper = open();
+    expect(row(wrapper)).toEqual(['🦴', '🎉', '👍', '❤️', '😂', '😮', '😢', '👀']);
+    // A search still takes the row over, and clearing it brings the picks back.
+    await type(wrapper, 'skul');
+    expect(row(wrapper)).not.toContain('🦴');
+    await type(wrapper, '');
+    expect(row(wrapper)[0]).toBe('🦴');
     wrapper.unmount();
   });
 

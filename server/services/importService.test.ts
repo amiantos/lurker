@@ -1780,6 +1780,22 @@ describe('buffer_numbers — export/import', () => {
   });
 });
 
+describe('recent_reactions — export/import', () => {
+  it('round-trips the list, replacing what the account had', async () => {
+    const recent = await import('../db/recentReactions.js');
+    const { alice } = seedAlice();
+    for (const value of ['👍', '🦴']) recent.recordRecentReaction(alice.id, value);
+    const buf = await exportToBuffer(alice.id, { includeMessages: false });
+
+    // One the archive holds too: a merge would fail the primary key.
+    const bob = createUser(`bob_recent_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
+    for (const value of ['🦴', '🎉']) recent.recordRecentReaction(bob.id, value);
+
+    await importFromZipBuffer(bob.id, buf);
+    expect(recent.listRecentReactions(bob.id)).toEqual(['🦴', '👍']);
+  });
+});
+
 // Uploaded avatar sets (#607): rows travel in data.json, tiles as
 // avatar_sets/<id>/<nnn>.webp entries.
 describe('importFromZipBuffer — avatar sets', () => {

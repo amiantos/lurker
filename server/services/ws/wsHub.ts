@@ -84,6 +84,7 @@ import { getDraftForBuffer } from '../../db/drafts.js';
 import type { BufferStateRow } from '../../db/buffers.js';
 import { unpinBufferCaseInsensitive, listPinnedWithIds } from '../../db/pinnedBuffers.js';
 import { clearBufferNumber, listBufferNumbers } from '../../db/bufferNumbers.js';
+import { listRecentReactions } from '../../db/recentReactions.js';
 import {
   unfavoriteBuffer,
   listFavoritesForUser,
@@ -1084,6 +1085,10 @@ export function categoriesChangedFrame(userId: number): WsPayload {
 }
 
 // Numbered buffers (#1734), whole; clients replace wholesale.
+export function recentReactionsChangedFrame(userId: number): WsPayload {
+  return { kind: 'recent-reactions-changed', values: listRecentReactions(userId) };
+}
+
 export function bufferNumbersChangedFrame(userId: number): WsPayload {
   return { kind: 'buffer-numbers-changed', numbers: listBufferNumbers(userId) };
 }
@@ -2688,6 +2693,7 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
     send(ws, favoritesChangedFrame(userId));
     send(ws, categoriesChangedFrame(userId));
     send(ws, bufferNumbersChangedFrame(userId));
+    send(ws, recentReactionsChangedFrame(userId));
     const readState = listReadStateForUser(userId);
     const clearedState = listClearedStateForUser(userId);
     // Materialized once and reused for the live loop and the offline backlog, to
