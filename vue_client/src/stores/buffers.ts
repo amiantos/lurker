@@ -6,6 +6,7 @@ import { defineStore } from 'pinia';
 import { useNetworksStore } from './networks.js';
 import { useToastsStore } from './toasts.js';
 import { socketSend } from '../composables/useSocket.js';
+import { flushMarkRead, markRead } from '../lib/markReadQueue.js';
 import { isAttended } from '../composables/useAttention.js';
 import { viewedBuffer } from '../composables/useViewedBuffer.js';
 
@@ -705,12 +706,12 @@ export const useBuffersStore = defineStore('buffers', {
             const noBoundary = listSays === null ? buf.dividerAfterId >= prevMaxId : !listSays;
             if (noBoundary) buf.dividerAfterId = event.id;
           }
-          // Sent per live message, not only on switch-away, so a tab close or
-          // dropped socket leaves the buffer read. The server clamps with MAX().
+          // As lines land, not only on switch-away, so a tab close or dropped
+          // socket leaves the buffer read. markRead paces them (#1721); the
+          // server clamps with MAX().
           if (event.id > buf.lastReadId) {
             buf.lastReadId = event.id;
-            socketSend({
-              type: 'mark-read',
+            markRead(buf.key, {
               bufferId: buf.id,
               networkId: buf.networkId,
               target: buf.target,
@@ -1139,8 +1140,7 @@ export const useBuffersStore = defineStore('buffers', {
       const lastId = newestHeldId(buf.messages);
       if (lastId > buf.lastReadId && stillIn && isAttended()) {
         buf.lastReadId = lastId;
-        socketSend({
-          type: 'mark-read',
+        markRead(buf.key, {
           bufferId: buf.id,
           networkId,
           target,
@@ -1557,8 +1557,7 @@ export const useBuffersStore = defineStore('buffers', {
       const lastId = buf.messages[buf.messages.length - 1]?.id ?? 0;
       if (lastId <= buf.lastReadId) return;
       buf.lastReadId = lastId;
-      socketSend({
-        type: 'mark-read',
+      markRead(buf.key, {
         bufferId: buf.id,
         networkId: buf.networkId,
         target: buf.target,
@@ -1568,6 +1567,9 @@ export const useBuffersStore = defineStore('buffers', {
     // What leaving a buffer drops: the pinned divider, the counts, and a
     // detached slice. The read pointer is already current (pushLive).
     dropVisitState(key: string, opts: { keepCounts?: boolean } = {}) {
+      // The pointer held back goes first (#1721): a read-state echo landing
+      // before it would show the lines just read as unread.
+      flushMarkRead();
       const prev = this.buffers[key];
       if (!prev) return;
       prev.dividerAfterId = null;
@@ -1635,8 +1637,7 @@ export const useBuffersStore = defineStore('buffers', {
         const lastId = lastMsg?.id ?? 0;
         if (lastId > buf.lastReadId) {
           buf.lastReadId = lastId;
-          socketSend({
-            type: 'mark-read',
+          markRead(buf.key, {
             bufferId: buf.id,
             networkId,
             target: canonTarget,

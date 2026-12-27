@@ -48,6 +48,7 @@ import { announceBuffersOnTouch, announced } from '../test-utils/announceBuffers
 import { setReaderPlace } from '../lib/readerPlace.js';
 import { useSettingsStore } from './settings.js';
 import { socketSend } from '../composables/useSocket.js';
+import { flushMarkRead, resetMarkReadForTests } from '../lib/markReadQueue.js';
 import { setAttendedForTests } from '../composables/useAttention.js';
 import { setViewedBuffer } from '../composables/useViewedBuffer.js';
 import { setUnreadDividerShown, unreadDividerShown } from '../lib/unreadDivider.js';
@@ -65,6 +66,7 @@ beforeEach(() => {
   h.activeKey = null;
   h.states = {};
   vi.mocked(socketSend).mockClear();
+  resetMarkReadForTests();
   toastPush.mockClear();
   stopAnnouncing = announceBuffersOnTouch();
 });
@@ -415,6 +417,26 @@ describe('the active buffer with nobody at the client', () => {
     store.pushMessage(chanLine(12));
     expect(markReads()).toEqual([12]);
     expect(buf.dividerAfterId).toBe(12);
+  });
+
+  // #1721: one frame a line closed the socket (the server allows 120 at once).
+  it('marks a burst read with its first line and its last, not one frame a line', () => {
+    const { store, buf } = sittingIn();
+    for (let id = 12; id <= 171; id++) store.pushMessage(chanLine(id));
+    expect(markReads()).toEqual([12]);
+    // The pointer here is current all along; only the frame waits.
+    expect(buf.lastReadId).toBe(171);
+    flushMarkRead();
+    expect(markReads()).toEqual([12, 171]);
+  });
+
+  it('sends the pointer held back when the buffer is left', () => {
+    const { store } = sittingIn();
+    store.pushMessage(chanLine(12));
+    store.pushMessage(chanLine(13));
+    expect(markReads()).toEqual([12]);
+    store.leaveActive();
+    expect(markReads()).toEqual([12, 13]);
   });
 
   // The phone's buffer list (#1527): nobody is in a buffer there.
