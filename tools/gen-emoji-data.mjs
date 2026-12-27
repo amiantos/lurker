@@ -11,6 +11,9 @@
 //
 // Source: github/gemoji db/emoji.json, the de-facto shortcode set shared by
 // GitHub, Slack and Discord. Each emoji's `aliases` become shortcode keys.
+//
+// Search words (#1660) come from gemoji's description and tags plus the
+// English Unicode CLDR annotations, so `laugh` finds :joy:.
 
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -22,6 +25,11 @@ import { dirname, join } from 'node:path';
 // tag would lag the data. Pass a different ref as argv[2] to override.
 const GEMOJI_REF = process.argv[2] || '0eca75db9301421efc8710baf7a7576793ae452a';
 const SRC = `https://raw.githubusercontent.com/github/gemoji/${GEMOJI_REF}/db/emoji.json`;
+// Pinned cldr-json release tag. Pass a different one as argv[3] to override.
+const CLDR_REF = process.argv[3] || '49.1.0';
+const CLDR_BASE = `https://raw.githubusercontent.com/unicode-org/cldr-json/${CLDR_REF}`;
+const CLDR_SRC = `${CLDR_BASE}/cldr-json/cldr-annotations-full/annotations/en/annotations.json`;
+const CLDR_LICENSE = `${CLDR_BASE}/LICENSE`;
 const here = dirname(fileURLToPath(import.meta.url));
 const OUT = join(here, '..', 'vue_client', 'src', 'utils', 'emojiData.ts');
 
@@ -29,12 +37,41 @@ const res = await fetch(SRC);
 if (!res.ok) throw new Error(`fetch ${SRC} failed: ${res.status}`);
 const data = await res.json();
 
+const cldrRes = await fetch(CLDR_SRC);
+if (!cldrRes.ok) throw new Error(`fetch ${CLDR_SRC} failed: ${cldrRes.status}`);
+const cldr = (await cldrRes.json()).annotations.annotations;
+const licenseRes = await fetch(CLDR_LICENSE);
+if (!licenseRes.ok) throw new Error(`fetch ${CLDR_LICENSE} failed: ${licenseRes.status}`);
+const cldrLicense = (await licenseRes.text()).trim();
+
+// CLDR keys carry no variation selector; gemoji glyphs do.
+const bare = (s) => s.replaceAll('\uFE0F', '');
+const cldrByGlyph = new Map(Object.entries(cldr).map(([k, v]) => [bare(k), v]));
+
 /** @type {Record<string, string>} */
 const map = {};
 for (const e of data) {
   for (const alias of e.aliases || []) map[alias] = e.emoji;
 }
 const names = Object.keys(map).toSorted();
+
+// One line per emoji, in gemoji's order (Unicode order, smileys first), which
+// is the order equal matches are shown in: the first shortcode, then its
+// phrases, all separated by `|`. One string, so the formatter leaves it be.
+let annotated = 0;
+const wordRows = data
+  .filter((e) => e.aliases?.length)
+  .map((e) => {
+    const a = cldrByGlyph.get(bare(e.emoji));
+    if (a) annotated++;
+    const phrases = [e.description, ...(e.tags || []), ...(a?.tts || []), ...(a?.default || [])]
+      .map((p) => String(p).toLowerCase().replaceAll('|', ' ').trim())
+      .filter(Boolean);
+    return [e.aliases[0], ...new Set(phrases)].join('|');
+  })
+  .join('\n');
+if (/[`\\]|\$\{/.test(wordRows)) throw new Error('search words need escaping for a template');
+
 const entries = names.map((n) => `  ${JSON.stringify(n)}: ${JSON.stringify(map[n])},`).join('\n');
 
 const file = `// Copyright (c) 2026 Brad Root
@@ -48,6 +85,10 @@ const file = `// Copyright (c) 2026 Brad Root
 // GitHub, Slack and Discord — pinned at revision
 // ${GEMOJI_REF}.
 // ${data.length} emoji, ${names.length} shortcode aliases.
+//
+// The search words in EMOJI_WORDS add the English annotations from Unicode
+// CLDR (unicode-org/cldr-json, tag ${CLDR_REF}; ${annotated} of the emoji have
+// one) to gemoji's descriptions and tags.
 //
 // gemoji is distributed under the MIT License:
 //
@@ -72,6 +113,13 @@ const file = `// Copyright (c) 2026 Brad Root
 //   OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
 //   USE OR OTHER DEALINGS IN THE SOFTWARE.
 //
+// CLDR is distributed under the Unicode License:
+//
+${cldrLicense
+  .split('\n')
+  .map((l) => (l.trim() ? `//   ${l.trimEnd()}` : '//'))
+  .join('\n')}
+//
 // This module is deliberately a separate chunk: it is dynamically imported
 // the first time a \`:shortcode:\` query actually needs the table (see
 // \`loadEmoji\` in emojiShortcodes.ts), so its weight never lands in the
@@ -83,6 +131,10 @@ import { rankShortcodes } from './emojiShortcodes.js';
 export const EMOJI: Record<string, string> = {
 ${entries}
 };
+
+// One line per emoji: its first shortcode, then search phrases, split by \`|\`
+// (#1660).
+export const EMOJI_WORDS = \`${wordRows}\`;
 
 const NAMES = Object.keys(EMOJI);
 

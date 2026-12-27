@@ -66,6 +66,17 @@ describe('ReactModal', () => {
     wrapper.unmount();
   });
 
+  it('searches descriptions and keywords, spaces included (#1660)', async () => {
+    const wrapper = open();
+    await type(wrapper, 'laugh');
+    expect(row(wrapper)).toContain('😂');
+    await type(wrapper, 'crying face');
+    expect(row(wrapper).slice(0, 2)).toEqual(['😢', '😭']);
+    await type(wrapper, 'thanks');
+    expect(row(wrapper)).toContain('🙏');
+    wrapper.unmount();
+  });
+
   it('never shows more matches than the quick row holds', async () => {
     const wrapper = open();
     // `face` matches dozens.

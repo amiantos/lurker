@@ -65,6 +65,8 @@ let emojiModule: Promise<typeof import('./emojiData.js')> | null = null;
 let loadedTable: Record<string, string> | null = null;
 // Cached so the picker search does not re-key the map on every keystroke.
 let loadedNames: string[] = [];
+// Per emoji: its first shortcode, and its search phrases as `|a|b|`.
+let loadedWords: [string, string][] = [];
 // One-shot. Kept across a failed load so a later load from any caller still
 // notifies.
 const loadedListeners = new Set<() => void>();
@@ -80,6 +82,10 @@ export function loadEmoji(): Promise<typeof import('./emojiData.js')> {
       .then((mod) => {
         loadedTable = mod.EMOJI;
         loadedNames = Object.keys(mod.EMOJI);
+        loadedWords = mod.EMOJI_WORDS.split('\n').map((line) => {
+          const cut = line.indexOf('|');
+          return [line.slice(0, cut), `${line.slice(cut)}|`];
+        });
         notifyEmojiLoaded();
         return mod;
       })
@@ -120,4 +126,45 @@ export function searchEmojiSync(query: string, limit = 30): EmojiMatch[] {
   return rankShortcodes(loadedNames, query)
     .slice(0, limit)
     .map((name) => ({ name, emoji: table[name] }));
+}
+
+// Search by shortcode, description or keyword (#1660), so `laugh` finds
+// :joy: and `crying face` finds :cry:. One entry per glyph, best match first:
+// a shortcode or its start, a whole phrase, a phrase's start, a word's start,
+// then anywhere. Shortcodes tie by length, phrases by Unicode order.
+export function searchEmojiByWordSync(query: string, limit = 30): EmojiMatch[] {
+  if (!loadedTable) return [];
+  const table = loadedTable;
+  const q = query.toLowerCase().replaceAll('|', ' ').trim().replace(/\s+/g, ' ');
+  if (!q) return [];
+  const best = new Map<string, { name: string; score: number; tie: number }>();
+  const offer = (name: string, score: number, tie: number) => {
+    const emoji = table[name];
+    const had = best.get(emoji);
+    if (!had || score < had.score || (score === had.score && tie < had.tie)) {
+      best.set(emoji, { name, score, tie });
+    }
+  };
+  const code = q.replaceAll(' ', '_');
+  for (const name of loadedNames) {
+    const at = name.indexOf(code);
+    if (at === -1) continue;
+    offer(name, name === code ? 0 : at === 0 ? 1 : name.includes(`_${code}`) ? 4 : 5, name.length);
+  }
+  loadedWords.forEach(([name, phrases], order) => {
+    if (!phrases.includes(q)) return;
+    const score = phrases.includes(`|${q}|`)
+      ? 2
+      : phrases.includes(`|${q}`)
+        ? 3
+        : phrases.includes(` ${q}`)
+          ? 4
+          : 6;
+    // Past any shortcode's length, so a shortcode leads a tier it shares.
+    offer(name, score, 1000 + order);
+  });
+  return [...best]
+    .toSorted(([, a], [, b]) => a.score - b.score || a.tie - b.tie || a.name.localeCompare(b.name))
+    .slice(0, limit)
+    .map(([emoji, { name }]) => ({ name, emoji }));
 }

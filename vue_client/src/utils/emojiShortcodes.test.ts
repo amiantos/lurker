@@ -9,6 +9,7 @@ import {
   loadEmoji,
   onEmojiLoaded,
   rankShortcodes,
+  searchEmojiByWordSync,
   searchEmojiSync,
   shortcodeScanRegex,
 } from './emojiShortcodes.js';
@@ -191,6 +192,51 @@ describe('searchEmojiSync', () => {
   it('returns nothing for a non-matching query', async () => {
     await loadEmoji();
     expect(searchEmojiSync('definitely_not_an_emoji')).toEqual([]);
+  });
+});
+
+describe('searchEmojiByWordSync', () => {
+  const glyphs = (q: string, limit = 8) => searchEmojiByWordSync(q, limit).map((m) => m.emoji);
+
+  it('finds an emoji by a keyword its shortcode lacks (#1660)', async () => {
+    await loadEmoji();
+    expect(glyphs('laugh')).toContain('😂');
+    expect(glyphs('thanks')).toContain('🙏');
+    expect(glyphs('crying')).toEqual(expect.arrayContaining(['😢', '😭']));
+  });
+
+  it('matches a description of several words', async () => {
+    await loadEmoji();
+    expect(glyphs('crying face').slice(0, 2)).toEqual(['😢', '😭']);
+    expect(glyphs('  Crying   FACE ')).toEqual(glyphs('crying face'));
+  });
+
+  it('leads with a shortcode match, named as typed', async () => {
+    await loadEmoji();
+    expect(searchEmojiByWordSync('tada')[0]).toEqual({ name: 'tada', emoji: '🎉' });
+    expect(searchEmojiByWordSync('thumbsup')[0]).toEqual({ name: 'thumbsup', emoji: '👍' });
+    expect(glyphs('laugh')[0]).toBe('😆');
+  });
+
+  it('puts a whole keyword ahead of a shortcode that only contains the word', async () => {
+    await loadEmoji();
+    const ok = glyphs('ok', 30);
+    expect(ok.indexOf('👍')).toBeGreaterThan(-1);
+    expect(ok.indexOf('👍')).toBeLessThan(ok.indexOf('📖'));
+  });
+
+  it('gives each glyph once and respects the limit', async () => {
+    await loadEmoji();
+    const all = glyphs('face', 500);
+    expect(new Set(all).size).toBe(all.length);
+    expect(glyphs('face', 5)).toHaveLength(5);
+  });
+
+  it('returns nothing for a blank or non-matching query', async () => {
+    await loadEmoji();
+    expect(searchEmojiByWordSync('   ')).toEqual([]);
+    expect(searchEmojiByWordSync('|')).toEqual([]);
+    expect(searchEmojiByWordSync('zzzznotreal')).toEqual([]);
   });
 });
 

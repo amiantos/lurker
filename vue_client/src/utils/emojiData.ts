@@ -10,6 +10,10 @@
 // 0eca75db9301421efc8710baf7a7576793ae452a.
 // 1870 emoji, 1913 shortcode aliases.
 //
+// The search words in EMOJI_WORDS add the English annotations from Unicode
+// CLDR (unicode-org/cldr-json, tag 49.1.0; 1563 of the emoji have
+// one) to gemoji's descriptions and tags.
+//
 // gemoji is distributed under the MIT License:
 //
 //   Copyright (c) 2019 GitHub, Inc.
@@ -32,6 +36,50 @@
 //   DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
 //   OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
 //   USE OR OTHER DEALINGS IN THE SOFTWARE.
+//
+// CLDR is distributed under the Unicode License:
+//
+//   UNICODE LICENSE V3
+//
+//   COPYRIGHT AND PERMISSION NOTICE
+//
+//   Copyright © 2015-2024 Unicode, Inc.
+//
+//   NOTICE TO USER: Carefully read the following legal agreement. BY
+//   DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+//   SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+//   TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+//   DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+//
+//   Permission is hereby granted, free of charge, to any person obtaining a
+//   copy of data files and any associated documentation (the "Data Files") or
+//   software and any associated documentation (the "Software") to deal in the
+//   Data Files or Software without restriction, including without limitation
+//   the rights to use, copy, modify, merge, publish, distribute, and/or sell
+//   copies of the Data Files or Software, and to permit persons to whom the
+//   Data Files or Software are furnished to do so, provided that either (a)
+//   this copyright and permission notice appear with all copies of the Data
+//   Files or Software, or (b) this copyright and permission notice appear in
+//   associated Documentation.
+//
+//   THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+//   KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+//   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+//   THIRD PARTY RIGHTS.
+//
+//   IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+//   BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+//   OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+//   WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+//   ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+//   FILES OR SOFTWARE.
+//
+//   Except as contained in this notice, the name of a copyright holder shall
+//   not be used in advertising or otherwise to promote the sale, use or other
+//   dealings in these Data Files or Software without prior written
+//   authorization of the copyright holder.
+//
+//   SPDX-License-Identifier: Unicode-3.0
 //
 // This module is deliberately a separate chunk: it is dynamically imported
 // the first time a `:shortcode:` query actually needs the table (see
@@ -1956,6 +2004,1879 @@ export const EMOJI: Record<string, string> = {
   zombie_woman: '🧟‍♀️',
   zzz: '💤',
 };
+
+// One line per emoji: its first shortcode, then search phrases, split by `|`
+// (#1660).
+export const EMOJI_WORDS = `grinning|grinning face|smile|happy|cheerful|cheery|face|grin|grinning|laugh|nice|smiling|teeth
+smiley|grinning face with big eyes|happy|joy|haha|awesome|big|eyes|face|grin|grinning|mouth|open|smile|smiling|teeth|yay
+smile|grinning face with smiling eyes|happy|joy|laugh|pleased|eye|eyes|face|grin|grinning|lol|mouth|open|smile|smiling
+grin|beaming face with smiling eyes|beaming|eye|eyes|face|grin|grinning|happy|nice|smile|smiling|teeth
+laughing|grinning squinting face|happy|haha|closed|eyes|face|grinning|hahaha|laugh|lol|mouth|open|rofl|smile|smiling|squinting
+sweat_smile|grinning face with sweat|hot|cold|dejected|excited|face|grinning|mouth|nervous|open|smile|smiling|stress|stressed|sweat
+rofl|rolling on the floor laughing|lol|laughing|crying|face|floor|funny|haha|happy|hehe|hilarious|joy|laugh|lmao|rofl|roflmao|rolling|tear
+joy|face with tears of joy|tears|crying|face|feels|funny|haha|happy|hehe|hilarious|joy|laugh|lmao|lol|rofl|roflmao|tear
+slightly_smiling_face|slightly smiling face|face|happy|slightly|smile|smiling
+upside_down_face|upside-down face|face|hehe|smile|upside-down
+melting_face|melting face|sarcasm|dread|disappear|dissolve|embarrassed|face|haha|heat|hot|liquid|lol|melt|melting|sarcastic
+wink|winking face|flirt|face|heartbreaker|sexy|slide|tease|wink|winking|winks
+blush|smiling face with smiling eyes|proud|blush|eye|eyes|face|glad|satisfied|smile|smiling
+innocent|smiling face with halo|angel|angelic|angels|blessed|face|fairy|fairytale|fantasy|halo|happy|innocent|peaceful|smile|smiling|spirit|tale
+smiling_face_with_three_hearts|smiling face with hearts|love|3|adore|crush|face|heart|hearts|ily|romance|smile|smiling|you
+heart_eyes|smiling face with heart-eyes|love|crush|143|bae|eye|face|feels|heart-eyes|hearts|ily|kisses|romance|romantic|smile|xoxo
+star_struck|star-struck|eyes|excited|face|grinning|smile|star|starry-eyed|wow
+kissing_heart|face blowing a kiss|flirt|adorbs|bae|blowing|face|heart|ily|kiss|love|lover|miss|muah|romantic|smooch|xoxo|you
+kissing|kissing face|143|date|dating|face|flirt|ily|kiss|love|smooch|smooches|xoxo|you
+relaxed|smiling face|blush|pleased|face|happy|outlined|relaxed|smile|smiling
+kissing_closed_eyes|kissing face with closed eyes|143|bae|blush|closed|date|dating|eye|eyes|face|flirt|ily|kisses|kissing|smooches|xoxo
+kissing_smiling_eyes|kissing face with smiling eyes|143|closed|date|dating|eye|eyes|face|flirt|ily|kiss|kisses|kissing|love|night|smile|smiling
+smiling_face_with_tear|smiling face with tear|face|glad|grateful|happy|joy|pain|proud|relieved|smile|smiley|smiling|tear|touched
+yum|face savoring food|tongue|lick|delicious|eat|face|food|full|hungry|savor|smile|smiling|tasty|um|yum|yummy
+stuck_out_tongue|face with tongue|awesome|cool|face|nice|party|stuck-out|sweet|tongue
+stuck_out_tongue_winking_eye|winking face with tongue|prank|silly|crazy|epic|eye|face|funny|joke|loopy|nutty|party|stuck-out|tongue|wacky|weirdo|wink|winking|yolo
+zany_face|zany face|goofy|wacky|crazy|eye|eyes|face|large|small|zany
+stuck_out_tongue_closed_eyes|squinting face with tongue|prank|closed|eye|eyes|face|gross|horrible|omg|squinting|stuck-out|taste|tongue|whatever|yolo
+money_mouth_face|money-mouth face|rich|face|money|money-mouth|mouth|paid
+hugs|smiling face with open hands|face|hands|hug|hugging|open|smiling
+hand_over_mouth|face with hand over mouth|quiet|whoops|face|giggle|giggling|hand|mouth|oops|realization|secret|shock|sudden|surprise
+face_with_open_eyes_and_hand_over_mouth|face with open eyes and hand over mouth|gasp|shock|amazement|awe|disbelief|embarrass|eyes|face|hand|mouth|omg|open|over|quiet|scared|surprise
+face_with_peeking_eye|face with peeking eye|captivated|embarrass|eye|face|hide|hiding|peek|peeking|peep|scared|shy|stare
+shushing_face|shushing face|silence|quiet|face|shh|shush|shushing
+thinking|thinking face|chin|consider|face|hmm|ponder|pondering|thinking|wondering
+saluting_face|saluting face|respect|face|good|luck|ma’am|ok|salute|saluting|sir|troops|yes
+zipper_mouth_face|zipper-mouth face|silence|hush|face|keep|mouth|quiet|secret|shut|zip|zipper|zipper-mouth
+raised_eyebrow|face with raised eyebrow|suspicious|disapproval|disbelief|distrust|emoji|eyebrow|face|hmm|mild|raised|skeptic|skeptical|skepticism|surprise|what
+neutral_face|neutral face|meh|awkward|blank|deadpan|expressionless|face|fine|jealous|neutral|oh|shade|straight|unamused|unhappy|unimpressed|whatever
+expressionless|expressionless face|awkward|dead|expressionless|face|fine|inexpressive|jealous|meh|not|oh|omg|straight|uh|unhappy|unimpressed|whatever
+no_mouth|face without mouth|mute|silence|awkward|blank|expressionless|face|mouth|mouthless|quiet|secret|silent|speechless
+dotted_line_face|dotted line face|invisible|depressed|disappear|dotted|face|hidden|hide|introvert|line|meh|whatever|wtv
+face_in_clouds|face in clouds|absentminded|clouds|face|fog|head
+smirk|smirking face|smug|boss|dapper|face|flirt|homie|kidding|leer|shade|slick|sly|smirk|snicker|suave|suspicious|swag
+unamused|unamused face|meh|...|bored|face|fine|jealous|jel|jelly|pissed|smh|ugh|uhh|unamused|unhappy|weird|whatever
+roll_eyes|face with rolling eyes|eyeroll|eyes|face|rolling|shade|ugh|whatever
+grimacing|grimacing face|awk|awkward|dentist|face|grimace|grimacing|grinning|smile|smiling
+face_exhaling|face exhaling|blow|blowing|exhale|exhaling|exhausted|face|gasp|groan|relief|sigh|smiley|smoke|whisper|whistle
+lying_face|lying face|liar|face|lie|lying|pinocchio
+shaking_face|shaking face|shock|crazy|daze|earthquake|face|omg|panic|shaking|surprise|vibrate|whoa|wow
+relieved|relieved face|whew|calm|face|peace|relief|relieved|zen
+pensive|pensive face|awful|bored|dejected|died|disappointed|face|losing|lost|pensive|sad|sucks
+sleepy|sleepy face|tired|crying|face|good|night|sad|sleep|sleeping|sleepy
+drooling_face|drooling face|drooling|face
+sleeping|sleeping face|zzz|bed|bedtime|face|good|goodnight|nap|night|sleep|sleeping|tired|whatever|yawn
+mask|face with medical mask|sick|ill|cold|dentist|dermatologist|doctor|dr|face|germs|mask|medical|medicine
+face_with_thermometer|face with thermometer|sick|face|ill|thermometer
+face_with_head_bandage|face with head-bandage|hurt|bandage|face|head-bandage|injury|ouch
+nauseated_face|nauseated face|sick|barf|disgusted|face|gross|nasty|nauseated|vomit
+vomiting_face|face vomiting|barf|sick|ew|face|gross|puke|spew|throw|up|vomit|vomiting
+sneezing_face|sneezing face|achoo|sick|face|fever|flu|gesundheit|sneeze|sneezing
+hot_face|hot face|heat|sweating|dying|face|feverish|hot|panting|red-faced|stroke|tongue
+cold_face|cold face|freezing|ice|blue|blue-faced|cold|face|frostbite|icicles|subzero|teeth
+woozy_face|woozy face|groggy|dizzy|drunk|eyes|face|intoxicated|mouth|tipsy|uneven|wavy|woozy
+dizzy_face|face with crossed-out eyes|crossed-out|dead|dizzy|eyes|face|feels|knocked|out|sick|tired
+face_with_spiral_eyes|face with spiral eyes|confused|dizzy|eyes|face|hypnotized|omg|smiley|spiral|trouble|whoa|woah|woozy
+exploding_head|exploding head|mind|blown|explode|exploding|head|mindblown|no|shocked|way
+cowboy_hat_face|cowboy hat face|cowboy|cowgirl|face|hat
+partying_face|partying face|celebration|birthday|bday|celebrate|excited|face|happy|hat|hooray|horn|party|partying
+disguised_face|disguised face|disguise|eyebrow|face|glasses|incognito|moustache|mustache|nose|person|spy|tache|tash
+sunglasses|smiling face with sunglasses|cool|awesome|beach|bright|bro|chilling|face|rad|relaxed|shades|slay|smile|style|sunglasses|swag|win
+nerd_face|nerd face|geek|glasses|brainy|clever|expert|face|gifted|intelligent|nerd|smart
+monocle_face|face with monocle|classy|face|fancy|monocle|rich|stuffy|wealthy
+confused|confused face|befuddled|confused|confusing|dunno|face|frown|hm|meh|not|sad|sorry|sure
+face_with_diagonal_mouth|face with diagonal mouth|confused|confusion|diagonal|disappointed|doubt|doubtful|face|frustrated|frustration|meh|mouth|skeptical|unsure|whatever|wtv
+worried|worried face|nervous|anxious|butterflies|face|nerves|sad|stress|stressed|surprised|worried|worry
+slightly_frowning_face|slightly frowning face|face|frown|frowning|sad|slightly
+frowning_face|frowning face|face|frown|frowning|sad
+open_mouth|face with open mouth|surprise|impressed|wow|believe|face|forgot|mouth|omg|open|shocked|surprised|sympathy|unbelievable|unreal|whoa|you
+hushed|hushed face|silence|speechless|epic|face|hushed|omg|stunned|surprised|whoa|woah
+astonished|astonished face|amazed|gasp|astonished|cost|face|no|omg|shocked|totally|way
+flushed|flushed face|amazed|awkward|crazy|dazed|dead|disbelief|embarrassed|face|flushed|geez|heat|hot|impressed|jeez|what|wow
+pleading_face|pleading face|puppy|eyes|begging|big|face|mercy|not|pleading|please|pretty|sad|why
+face_holding_back_tears|face holding back tears|tears|gratitude|admiration|aww|back|cry|embarrassed|face|feelings|grateful|holding|joy|please|proud|resist|sad
+frowning|frowning face with open mouth|caught|face|frown|frowning|guard|mouth|open|scared|scary|surprise|what|wow
+anguished|anguished face|stunned|anguished|face|forgot|scared|scary|stressed|surprise|unhappy|what|wow
+fearful|fearful face|scared|shocked|oops|afraid|anxious|blame|face|fear|fearful|worried
+cold_sweat|anxious face with sweat|nervous|anxious|blue|cold|eek|face|mouth|open|rushed|scared|sweat|yikes
+disappointed_relieved|sad but relieved face|phew|sweat|nervous|anxious|call|close|complicated|disappointed|face|not|relieved|sad|time|whew
+cry|crying face|sad|tear|awful|cry|crying|face|feels|miss|triste|unhappy
+sob|loudly crying face|sad|cry|bawling|crying|face|loudly|sob|tear|tears|unhappy
+scream|face screaming in fear|horror|shocked|epic|face|fear|fearful|munch|scared|scream|screamer|screaming|surprised|woah
+confounded|confounded face|annoyed|confounded|confused|cringe|distraught|face|feels|frustrated|mad|sad
+persevere|persevering face|struggling|concentrate|concentration|face|focus|headache|persevere|persevering
+disappointed|disappointed face|sad|awful|blame|dejected|disappointed|face|fail|losing|unhappy
+sweat|downcast face with sweat|close|cold|downcast|face|feels|headache|nervous|sad|scared|sweat|yikes
+weary|weary face|tired|crying|face|fail|feels|hungry|mad|nooo|sad|sleepy|unhappy|weary
+tired_face|tired face|upset|whine|cost|face|feels|nap|sad|sneeze|tired
+yawning_face|yawning face|bedtime|bored|face|goodnight|nap|night|sleep|sleepy|tired|whatever|yawn|yawning|zzz
+triumph|face with steam from nose|smug|anger|angry|face|feels|fume|fuming|furious|fury|mad|nose|steam|triumph|unhappy|won
+rage|enraged face|angry|anger|enraged|face|feels|mad|maddening|pouting|rage|red|shade|unhappy|upset
+angry|angry face|mad|annoyed|anger|angry|blame|face|feels|frustrated|maddening|rage|shade|unhappy|upset
+cursing_face|face with symbols on mouth|foul|censor|cursing|cussing|face|mad|mouth|pissed|swearing|symbols
+smiling_imp|smiling face with horns|devil|evil|horns|demon|face|fairy|fairytale|fantasy|purple|shade|smile|smiling|tale
+imp|angry face with horns|angry|devil|evil|horns|demon|face|fairy|fairytale|fantasy|imp|mischievous|purple|shade|tale
+skull|skull|dead|danger|poison|body|death|face|fairy|fairytale|i’m|lmao|monster|tale|yolo
+skull_and_crossbones|skull and crossbones|danger|pirate|bone|crossbones|dead|death|face|monster|skull
+hankey|pile of poo|crap|bs|comic|doo|dung|face|fml|monster|pile|poo|poop|smelly|smh|stink|stinks|stinky|turd
+clown_face|clown face|clown|face
+japanese_ogre|ogre|monster|creature|devil|face|fairy|fairytale|fantasy|mask|scary|tale
+japanese_goblin|goblin|angry|creature|face|fairy|fairytale|fantasy|mask|mean|monster|tale
+ghost|ghost|halloween|boo|creature|excited|face|fairy|fairytale|fantasy|haunting|monster|scary|silly|tale
+alien|alien|ufo|creature|extraterrestrial|face|fairy|fairytale|fantasy|monster|space|tale
+space_invader|alien monster|game|retro|alien|creature|extraterrestrial|face|fairy|fairytale|fantasy|gamer|games|monster|pixelated|space|tale|ufo
+robot|robot|face|monster
+smiley_cat|grinning cat|animal|cat|face|grinning|mouth|open|smile|smiling
+smile_cat|grinning cat with smiling eyes|animal|cat|eye|eyes|face|grin|grinning|smile|smiling
+joy_cat|cat with tears of joy|animal|cat|face|joy|laugh|laughing|lol|tear|tears
+heart_eyes_cat|smiling cat with heart-eyes|animal|cat|eye|face|heart|heart-eyes|love|smile|smiling
+smirk_cat|cat with wry smile|animal|cat|face|ironic|smile|wry
+kissing_cat|kissing cat|animal|cat|closed|eye|eyes|face|kiss|kissing
+scream_cat|weary cat|horror|animal|cat|face|oh|surprised|weary
+crying_cat_face|crying cat|sad|tear|animal|cat|cry|crying|face
+pouting_cat|pouting cat|animal|cat|face|pouting
+see_no_evil|see-no-evil monkey|monkey|blind|ignore|embarrassed|evil|face|forbidden|forgot|gesture|hide|no|omg|prohibited|scared|secret|smh|watch
+hear_no_evil|hear-no-evil monkey|monkey|deaf|animal|ears|evil|face|forbidden|gesture|hear|listen|no|not|prohibited|secret|shh|tmi
+speak_no_evil|speak-no-evil monkey|monkey|mute|hush|animal|evil|face|forbidden|gesture|no|not|oops|prohibited|quiet|secret|speak|stealth
+love_letter|love letter|email|envelope|heart|letter|love|mail|romance|valentine
+cupid|heart with arrow|love|heart|143|adorbs|arrow|cupid|date|emotion|ily|romance|valentine
+gift_heart|heart with ribbon|chocolates|143|anniversary|emotion|heart|ily|kisses|ribbon|valentine|xoxo
+sparkling_heart|sparkling heart|143|emotion|excited|good|heart|ily|kisses|morning|night|sparkle|sparkling|xoxo
+heartpulse|growing heart|143|emotion|excited|growing|heart|heartpulse|ily|kisses|muah|nervous|pulse|xoxo
+heartbeat|beating heart|143|beating|cardio|emotion|heart|heartbeat|ily|love|pulsating|pulse
+revolving_hearts|revolving hearts|143|adorbs|anniversary|emotion|heart|hearts|revolving
+two_hearts|two hearts|143|anniversary|date|dating|emotion|heart|hearts|ily|kisses|love|loving|two|xoxo
+heart_decoration|heart decoration|143|decoration|emotion|heart|hearth|purple|white
+heavy_heart_exclamation|heart exclamation|bang|exclamation|heart|heavy|mark|punctuation
+broken_heart|broken heart|break|broken|crushed|emotion|heart|heartbroken|lonely|sad
+heart_on_fire|heart on fire|burn|fire|heart|love|lust|sacred
+mending_heart|mending heart|healthier|heart|improving|mending|recovering|recuperating|well
+heart|red heart|love|emotion|heart|red
+pink_heart|pink heart|143|adorable|cute|emotion|heart|ily|like|love|pink|special|sweet
+orange_heart|orange heart|143|heart|orange
+yellow_heart|yellow heart|143|cardiac|emotion|heart|ily|love|yellow
+green_heart|green heart|143|emotion|green|heart|ily|love|romantic
+blue_heart|blue heart|143|blue|emotion|heart|ily|love|romance
+light_blue_heart|light blue heart|143|blue|cute|cyan|emotion|heart|ily|light|like|love|sky|special|teal
+purple_heart|purple heart|143|bestest|emotion|heart|ily|love|purple
+brown_heart|brown heart|143|brown|heart
+black_heart|black heart|black|evil|heart|wicked
+grey_heart|grey heart|143|emotion|gray|grey|heart|ily|love|silver|slate|special
+white_heart|white heart|143|heart|white
+kiss|kiss mark|lipstick|dating|emotion|heart|kiss|kissing|lips|mark|romance|sexy
+100|hundred points|score|perfect|100|a+|agree|clearly|definitely|faithful|fleek|full|hundred|keep|point|true|truth|yup
+anger|anger symbol|angry|anger|comic|mad|symbol|upset
+boom|collision|explode|bomb|boom|collide|comic
+dizzy|dizzy|star|comic|shining|shooting|stars
+sweat_drops|sweat droplets|water|workout|comic|drip|droplet|droplets|drops|splashing|squirt|sweat|wet|work
+dash|dashing away|wind|blow|fast|away|cloud|comic|dash|dashing|fart|go|gone|gotta|running|smoke
+hole|hole
+speech_balloon|speech balloon|comment|balloon|bubble|comic|dialog|message|sms|speech|talk|text|typing
+eye_speech_bubble|eye in speech bubble|balloon|bubble|eye|speech|witness
+left_speech_bubble|left speech bubble|balloon|bubble|dialog|left|speech
+right_anger_bubble|right anger bubble|anger|angry|balloon|bubble|mad|right
+thought_balloon|thought balloon|thinking|balloon|bubble|cartoon|cloud|comic|daydream|decisions|dream|idea|invent|invention|realize|think|thoughts|wonder
+zzz|zzz|sleeping|comic|good|goodnight|night|sleep|sleepy|tired
+wave|waving hand|goodbye|bye|cya|g2g|greetings|gtg|hand|hello|hey|hi|later|outtie|ttfn|ttyl|wave|yo|you
+raised_back_of_hand|raised back of hand|back|backhand|hand|raised
+raised_hand_with_fingers_splayed|hand with fingers splayed|finger|fingers|hand|raised|splayed|stop
+hand|raised hand|highfive|stop|5|five|hand|high|raised
+vulcan_salute|vulcan salute|prosper|spock|finger|hand|hands|salute|vulcan
+rightwards_hand|rightwards hand|hand|handshake|hold|reach|right|rightward|rightwards|shake
+leftwards_hand|leftwards hand|hand|handshake|hold|left|leftward|leftwards|reach|shake
+palm_down_hand|palm down hand|dismiss|down|drop|dropped|hand|palm|pick|shoo|up
+palm_up_hand|palm up hand|beckon|catch|come|hand|hold|know|lift|me|offer|palm|tell
+leftwards_pushing_hand|leftwards pushing hand|block|five|halt|hand|high|hold|leftward|leftwards|pause|push|pushing|refuse|slap|stop|wait
+rightwards_pushing_hand|rightwards pushing hand|block|five|halt|hand|high|hold|pause|push|pushing|refuse|rightward|rightwards|slap|stop|wait
+ok_hand|ok hand|awesome|bet|dope|fleek|fosho|got|gotcha|hand|legit|ok|okay|pinch|rad|sure|sweet|three
+pinched_fingers|pinched fingers|fingers|gesture|hand|hold|huh|interrogation|patience|pinched|relax|sarcastic|ugh|what|zip
+pinching_hand|pinching hand|amount|bit|fingers|hand|little|pinching|small|sort
+v|victory hand|victory|peace|hand|v
+crossed_fingers|crossed fingers|luck|hopeful|cross|crossed|finger|fingers|hand
+hand_with_index_finger_and_thumb_crossed|hand with index finger and thumb crossed|<3|crossed|expensive|finger|hand|heart|index|love|money|snap|thumb
+love_you_gesture|love-you gesture|fingers|gesture|hand|ily|love|love-you|three|you
+metal|sign of the horns|finger|hand|horns|rock-on|sign
+call_me_hand|call me hand|call|hand|hang|loose|me|shaka
+point_left|backhand index pointing left|backhand|finger|hand|index|left|point|pointing
+point_right|backhand index pointing right|backhand|finger|hand|index|point|pointing|right
+point_up_2|backhand index pointing up|backhand|finger|hand|index|point|pointing|up
+middle_finger|middle finger|finger|hand|middle
+point_down|backhand index pointing down|backhand|down|finger|hand|index|point|pointing
+point_up|index pointing up|finger|hand|index|point|pointing|this|up
+index_pointing_at_the_viewer|index pointing at the viewer|at|finger|hand|index|pointing|poke|viewer|you
++1|thumbs up|approve|ok|+1|good|hand|like|thumb|up|yes
+-1|thumbs down|disapprove|bury|-1|bad|dislike|down|good|hand|no|nope|thumb|thumbs
+fist_raised|raised fist|power|clenched|fist|hand|punch|raised|solidarity
+fist_oncoming|oncoming fist|attack|absolutely|agree|boom|bro|bruh|bump|clenched|correct|fist|hand|knuckle|oncoming|pound|punch|rock|ttyl
+fist_left|left-facing fist|fist|left-facing|leftwards
+fist_right|right-facing fist|fist|right-facing|rightwards
+clap|clapping hands|praise|applause|approval|awesome|clap|congrats|congratulations|excited|good|great|hand|homie|job|nice|prayed|well|yay
+raised_hands|raising hands|hooray|celebration|gesture|hand|hands|praise|raised|raising
+heart_hands|heart hands|love|<3|hands|heart|you
+open_hands|open hands|hand|hands|hug|jazz|open|swerve
+palms_up_together|palms up together|cupped|dua|hands|palms|pray|prayer|together|up|wish
+handshake|handshake|deal|agreement|hand|meeting|shake
+pray|folded hands|please|hope|wish|appreciate|ask|beg|blessed|bow|cmon|five|folded|gesture|hand|high|pray|thanks|thx
+writing_hand|writing hand|hand|write|writing
+nail_care|nail polish|beauty|manicure|bored|care|cosmetics|done|makeup|nail|polish|whatever
+selfie|selfie|camera|phone
+muscle|flexed biceps|flex|bicep|strong|workout|arm|beast|bench|biceps|bodybuilder|bro|curls|gains|gym|jacked|muscle|press|ripped|weightlift
+mechanical_arm|mechanical arm|accessibility|arm|mechanical|prosthetic
+mechanical_leg|mechanical leg|accessibility|leg|mechanical|prosthetic
+leg|leg|bent|foot|kick|knee|limb
+foot|foot|ankle|feet|kick|stomp
+ear|ear|hear|sound|listen|body|ears|hearing|listening
+ear_with_hearing_aid|ear with hearing aid|accessibility|aid|ear|hard|hearing
+nose|nose|smell|body|noses|nosey|odor|smells
+brain|brain|intelligent|smart
+anatomical_heart|anatomical heart|anatomical|beat|cardiology|heart|heartbeat|organ|pulse|real|red
+lungs|lungs|breath|breathe|exhalation|inhalation|lung|organ|respiration
+tooth|tooth|dentist|pearly|teeth|white
+bone|bone|bones|dog|skeleton|wishbone
+eyes|eyes|look|see|watch|body|eye|face|googly|looking|omg|peep|seeing
+eye|eye|1|body|one
+tongue|tongue|taste|body|lick|slurp
+lips|mouth|kiss|beauty|body|kissing|lips|lipstick
+biting_lip|biting lip|anxious|bite|biting|fear|flirt|flirting|kiss|lip|lipstick|nervous|sexy|uncomfortable|worried|worry
+baby|baby|child|newborn|babies|children|goo|infant|pregnant|young
+child|child|bright-eyed|grandchild|kid|young|younger
+boy|boy|child|bright-eyed|grandson|kid|son|young|younger
+girl|girl|child|bright-eyed|daughter|granddaughter|kid|virgo|young|younger|zodiac
+adult|person|adult
+blond_haired_person|person: blond hair|blond|blond-haired|human|person
+man|man|mustache|father|dad|adult|bro
+bearded_person|person: beard|beard|bearded|person|whiskers
+man_beard|man: beard|beard|bearded|man|whiskers
+woman_beard|woman: beard|beard|bearded|whiskers|woman
+red_haired_man|man: red hair
+curly_haired_man|man: curly hair
+white_haired_man|man: white hair
+bald_man|man: bald
+woman|woman|girls|adult|lady
+red_haired_woman|woman: red hair
+person_red_hair|person: red hair
+curly_haired_woman|woman: curly hair
+person_curly_hair|person: curly hair
+white_haired_woman|woman: white hair
+person_white_hair|person: white hair
+bald_woman|woman: bald
+person_bald|person: bald
+blond_haired_woman|woman: blond hair|blond|blond-haired|blonde|hair|woman
+blond_haired_man|man: blond hair|blond|blond-haired|hair|man
+older_adult|older person|adult|elderly|grandparent|old|person|wise
+older_man|old man|adult|bald|elderly|gramps|grandfather|grandpa|man|old|wise
+older_woman|old woman|adult|elderly|grandma|grandmother|granny|lady|old|wise|woman
+frowning_person|person frowning|annoyed|disappointed|disgruntled|disturbed|frown|frowning|frustrated|gesture|irritated|person|upset
+frowning_man|man frowning|annoyed|disappointed|disgruntled|disturbed|frown|frowning|frustrated|gesture|irritated|man|upset
+frowning_woman|woman frowning|annoyed|disappointed|disgruntled|disturbed|frown|frowning|frustrated|gesture|irritated|upset|woman
+pouting_face|person pouting|disappointed|downtrodden|frown|grimace|person|pouting|scowl|sulk|upset|whine
+pouting_man|man pouting|disappointed|downtrodden|frown|grimace|man|pouting|scowl|sulk|upset|whine
+pouting_woman|woman pouting|disappointed|downtrodden|frown|grimace|pouting|scowl|sulk|upset|whine|woman
+no_good|person gesturing no|stop|halt|denied|forbidden|gesture|hand|no|not|person|prohibit
+no_good_man|man gesturing no|stop|halt|denied|forbidden|gesture|hand|man|no|not|prohibit
+no_good_woman|woman gesturing no|stop|halt|denied|forbidden|gesture|hand|no|not|prohibit|woman
+ok_person|person gesturing ok|exercise|gesture|gesturing|hand|ok|omg|person
+ok_man|man gesturing ok|exercise|gesture|gesturing|hand|man|ok|omg
+ok_woman|woman gesturing ok|exercise|gesture|gesturing|hand|ok|omg|woman
+tipping_hand_person|person tipping hand|fetch|flick|flip|gossip|hand|person|sarcasm|sarcastic|sassy|seriously|tipping|whatever
+tipping_hand_man|man tipping hand|information|fetch|flick|flip|gossip|hand|man|sarcasm|sarcastic|sassy|seriously|tipping|whatever
+tipping_hand_woman|woman tipping hand|information|fetch|flick|flip|gossip|hand|sarcasm|sarcastic|sassy|seriously|tipping|whatever|woman
+raising_hand|person raising hand|gesture|hand|here|know|me|person|pick|question|raise|raising
+raising_hand_man|man raising hand|gesture|hand|here|know|man|me|pick|question|raise|raising
+raising_hand_woman|woman raising hand|gesture|hand|here|know|me|pick|question|raise|raising|woman
+deaf_person|deaf person|accessibility|deaf|ear|gesture|hear|person
+deaf_man|deaf man|accessibility|deaf|ear|gesture|hear|man
+deaf_woman|deaf woman|accessibility|deaf|ear|gesture|hear|woman
+bow|person bowing|respect|thanks|apology|ask|beg|bow|bowing|favor|forgive|gesture|meditate|meditation|person|pity|regret|sorry
+bowing_man|man bowing|respect|thanks|apology|ask|beg|bow|bowing|favor|forgive|gesture|man|meditate|meditation|pity|regret|sorry
+bowing_woman|woman bowing|respect|thanks|apology|ask|beg|bow|bowing|favor|forgive|gesture|meditate|meditation|pity|regret|sorry|woman
+facepalm|person facepalming|again|bewilder|disbelief|exasperation|facepalm|no|not|oh|omg|person|shock|smh
+man_facepalming|man facepalming|again|bewilder|disbelief|exasperation|facepalm|man|no|not|oh|omg|shock|smh
+woman_facepalming|woman facepalming|again|bewilder|disbelief|exasperation|facepalm|no|not|oh|omg|shock|smh|woman
+shrug|person shrugging|doubt|dunno|guess|idk|ignorance|indifference|knows|maybe|person|shrug|shrugging|whatever|who
+man_shrugging|man shrugging|doubt|dunno|guess|idk|ignorance|indifference|knows|man|maybe|shrug|shrugging|whatever|who
+woman_shrugging|woman shrugging|doubt|dunno|guess|idk|ignorance|indifference|knows|maybe|shrug|shrugging|whatever|who|woman
+health_worker|health worker|doctor|health|healthcare|nurse|therapist|worker
+man_health_worker|man health worker|doctor|nurse|health|healthcare|man|therapist|worker
+woman_health_worker|woman health worker|doctor|nurse|health|healthcare|therapist|woman|worker
+student|student|graduate
+man_student|man student|graduation|graduate|man|student
+woman_student|woman student|graduation|graduate|student|woman
+teacher|teacher|instructor|lecturer|professor
+man_teacher|man teacher|school|professor|instructor|lecturer|man|teacher
+woman_teacher|woman teacher|school|professor|instructor|lecturer|teacher|woman
+judge|judge|justice|law|scales
+man_judge|man judge|justice|judge|law|man|scales
+woman_judge|woman judge|justice|judge|law|scales|woman
+farmer|farmer|gardener|rancher
+man_farmer|man farmer|farmer|gardener|man|rancher
+woman_farmer|woman farmer|farmer|gardener|rancher|woman
+cook|cook|chef
+man_cook|man cook|chef|cook|man
+woman_cook|woman cook|chef|cook|woman
+mechanic|mechanic|electrician|plumber|tradesperson
+man_mechanic|man mechanic|electrician|man|mechanic|plumber|tradesperson
+woman_mechanic|woman mechanic|electrician|mechanic|plumber|tradesperson|woman
+factory_worker|factory worker|assembly|factory|industrial|worker
+man_factory_worker|man factory worker|assembly|factory|industrial|man|worker
+woman_factory_worker|woman factory worker|assembly|factory|industrial|woman|worker
+office_worker|office worker|architect|business|manager|office|white-collar|worker
+man_office_worker|man office worker|business|architect|man|manager|office|white-collar|worker
+woman_office_worker|woman office worker|business|architect|manager|office|white-collar|woman|worker
+scientist|scientist|biologist|chemist|engineer|mathematician|physicist
+man_scientist|man scientist|research|biologist|chemist|engineer|man|mathematician|physicist|scientist
+woman_scientist|woman scientist|research|biologist|chemist|engineer|mathematician|physicist|scientist|woman
+technologist|technologist|coder|computer|developer|inventor|software
+man_technologist|man technologist|coder|computer|developer|inventor|man|software|technologist
+woman_technologist|woman technologist|coder|computer|developer|inventor|software|technologist|woman
+singer|singer|actor|entertainer|rock|rockstar|star
+man_singer|man singer|rockstar|actor|entertainer|man|rock|singer|star
+woman_singer|woman singer|rockstar|actor|entertainer|rock|singer|star|woman
+artist|artist|palette
+man_artist|man artist|painter|artist|man|palette
+woman_artist|woman artist|painter|artist|palette|woman
+pilot|pilot|plane
+man_pilot|man pilot|man|pilot|plane
+woman_pilot|woman pilot|pilot|plane|woman
+astronaut|astronaut|rocket|space
+man_astronaut|man astronaut|space|astronaut|man|rocket
+woman_astronaut|woman astronaut|space|astronaut|rocket|woman
+firefighter|firefighter|fire|firetruck
+man_firefighter|man firefighter|fire|firefighter|firetruck|man
+woman_firefighter|woman firefighter|fire|firefighter|firetruck|woman
+police_officer|police officer|law|apprehend|arrest|citation|cop|officer|over|police|pulled|undercover
+policeman|man police officer|law|cop|apprehend|arrest|citation|man|officer|over|police|pulled|undercover
+policewoman|woman police officer|law|cop|apprehend|arrest|citation|officer|over|police|pulled|undercover|woman
+detective|detective|sleuth|spy
+male_detective|man detective|sleuth|detective|man|spy
+female_detective|woman detective|sleuth|detective|spy|woman
+guard|guard|buckingham|helmet|london|palace
+guardsman|man guard|buckingham|guard|helmet|london|man|palace
+guardswoman|woman guard|buckingham|guard|helmet|london|palace|woman
+ninja|ninja|assassin|fight|fighter|hidden|person|secret|skills|sly|soldier|stealth|war
+construction_worker|construction worker|helmet|build|construction|fix|hardhat|hat|man|person|rebuild|remodel|repair|work|worker
+construction_worker_man|man construction worker|helmet|build|construction|fix|hardhat|hat|man|rebuild|remodel|repair|work|worker
+construction_worker_woman|woman construction worker|helmet|build|construction|fix|hardhat|hat|man|rebuild|remodel|repair|woman|work|worker
+person_with_crown|person with crown|crown|monarch|noble|person|regal|royal|royalty
+prince|prince|crown|royal|fairy|fairytale|fantasy|king|royalty|tale
+princess|princess|crown|royal|fairy|fairytale|fantasy|queen|royalty|tale
+person_with_turban|person wearing turban|person|turban|wearing
+man_with_turban|man wearing turban|man|turban|wearing
+woman_with_turban|woman wearing turban|turban|wearing|woman
+man_with_gua_pi_mao|person with skullcap|cap|chinese|gua|guapi|hat|mao|person|pi|skullcap
+woman_with_headscarf|woman with headscarf|hijab|bandana|head|headscarf|kerchief|mantilla|tichel|woman
+person_in_tuxedo|person in tuxedo|groom|marriage|wedding|formal|person|tuxedo
+man_in_tuxedo|man in tuxedo|formal|groom|man|tuxedo|wedding
+woman_in_tuxedo|woman in tuxedo|formal|tuxedo|wedding|woman
+person_with_veil|person with veil|marriage|wedding|person|veil
+man_with_veil|man with veil|man|veil|wedding
+woman_with_veil|woman with veil|bride|veil|wedding|woman
+pregnant_woman|pregnant woman|pregnant|woman
+pregnant_man|pregnant man|belly|bloated|full|man|overeat|pregnant
+pregnant_person|pregnant person|belly|bloated|full|overeat|person|pregnant|stuffed
+breast_feeding|breast-feeding|nursing|baby|breast|feeding|mom|mother|woman
+woman_feeding_baby|woman feeding baby|baby|feed|feeding|mom|mother|nanny|newborn|nursing|woman
+man_feeding_baby|man feeding baby|baby|dad|father|feed|feeding|man|nanny|newborn|nursing
+person_feeding_baby|person feeding baby|baby|feed|feeding|nanny|newborn|nursing|parent
+angel|baby angel|angel|baby|church|face|fairy|fairytale|fantasy|tale
+santa|santa claus|christmas|celebration|claus|fairy|fantasy|father|holiday|merry|santa|tale|xmas
+mrs_claus|mrs. claus|santa|celebration|christmas|claus|fairy|fantasy|holiday|merry|mother|mrs|tale|xmas
+mx_claus|mx claus|celebration|christmas|claus|fairy|fantasy|holiday|merry|mx|santa|tale|xmas
+superhero|superhero|good|hero|superpower
+superhero_man|man superhero|good|hero|man|superhero|superpower
+superhero_woman|woman superhero|good|hero|heroine|superhero|superpower|woman
+supervillain|supervillain|bad|criminal|evil|superpower|villain
+supervillain_man|man supervillain|bad|criminal|evil|man|superpower|supervillain|villain
+supervillain_woman|woman supervillain|bad|criminal|evil|superpower|supervillain|villain|woman
+mage|mage|wizard|fantasy|magic|play|sorcerer|sorceress|sorcery|spell|summon|witch
+mage_man|man mage|wizard|fantasy|mage|magic|man|play|sorcerer|sorceress|sorcery|spell|summon|witch
+mage_woman|woman mage|wizard|fantasy|mage|magic|play|sorcerer|sorceress|sorcery|spell|summon|witch|woman
+fairy|fairy|fairytale|fantasy|myth|person|pixie|tale|wings
+fairy_man|man fairy|fairy|fairytale|fantasy|man|myth|oberon|person|pixie|puck|tale|wings
+fairy_woman|woman fairy|fairy|fairytale|fantasy|myth|person|pixie|tale|titania|wings|woman
+vampire|vampire|blood|dracula|fangs|halloween|scary|supernatural|teeth|undead
+vampire_man|man vampire|blood|fangs|halloween|man|scary|supernatural|teeth|undead|vampire
+vampire_woman|woman vampire|blood|fangs|halloween|scary|supernatural|teeth|undead|vampire|woman
+merperson|merperson|creature|fairytale|folklore|ocean|sea|siren|trident
+merman|merman|creature|fairytale|folklore|neptune|ocean|poseidon|sea|siren|trident|triton
+mermaid|mermaid|creature|fairytale|folklore|merwoman|ocean|sea|siren|trident
+elf|elf|elves|enchantment|fantasy|folklore|magic|magical|myth
+elf_man|man elf|elf|elves|enchantment|fantasy|folklore|magic|magical|man|myth
+elf_woman|woman elf|elf|elves|enchantment|fantasy|folklore|magic|magical|myth|woman
+genie|genie|djinn|fantasy|jinn|lamp|myth|rub|wishes
+genie_man|man genie|djinn|fantasy|genie|jinn|lamp|man|myth|rub|wishes
+genie_woman|woman genie|djinn|fantasy|genie|jinn|lamp|myth|rub|wishes|woman
+zombie|zombie|apocalypse|dead|halloween|horror|scary|undead|walking
+zombie_man|man zombie|apocalypse|dead|halloween|horror|man|scary|undead|walking|zombie
+zombie_woman|woman zombie|apocalypse|dead|halloween|horror|scary|undead|walking|woman|zombie
+troll|troll|fairy|fantasy|monster|tale|trolling
+massage|person getting massage|spa|face|getting|headache|massage|person|relax|relaxing|salon|soothe|tension|therapy|treatment
+massage_man|man getting massage|spa|face|getting|headache|man|massage|relax|relaxing|salon|soothe|tension|therapy|treatment
+massage_woman|woman getting massage|spa|face|getting|headache|massage|relax|relaxing|salon|soothe|tension|therapy|treatment|woman
+haircut|person getting haircut|beauty|barber|chop|cosmetology|cut|groom|hair|haircut|parlor|person|shears|style
+haircut_man|man getting haircut|barber|beauty|chop|cosmetology|cut|groom|hair|haircut|man|parlor|person|shears|style
+haircut_woman|woman getting haircut|barber|beauty|chop|cosmetology|cut|groom|hair|haircut|parlor|person|shears|style|woman
+walking|person walking|amble|gait|hike|man|pace|pedestrian|person|stride|stroll|walk|walking
+walking_man|man walking|amble|gait|hike|man|pace|pedestrian|stride|stroll|walk|walking
+walking_woman|woman walking|amble|gait|hike|man|pace|pedestrian|stride|stroll|walk|walking|woman
+standing_person|person standing|person|stand|standing
+standing_man|man standing|man|stand|standing
+standing_woman|woman standing|stand|standing|woman
+kneeling_person|person kneeling|kneel|kneeling|knees|person
+kneeling_man|man kneeling|kneel|kneeling|knees|man
+kneeling_woman|woman kneeling|kneel|kneeling|knees|woman
+person_with_probing_cane|person with white cane|accessibility|blind|cane|person|probing|white
+man_with_probing_cane|man with white cane|accessibility|blind|cane|man|probing|white
+woman_with_probing_cane|woman with white cane|accessibility|blind|cane|probing|white|woman
+person_in_motorized_wheelchair|person in motorized wheelchair|accessibility|motorized|person|wheelchair
+man_in_motorized_wheelchair|man in motorized wheelchair|accessibility|man|motorized|wheelchair
+woman_in_motorized_wheelchair|woman in motorized wheelchair|accessibility|motorized|wheelchair|woman
+person_in_manual_wheelchair|person in manual wheelchair|accessibility|manual|person|wheelchair
+man_in_manual_wheelchair|man in manual wheelchair|accessibility|man|manual|wheelchair
+woman_in_manual_wheelchair|woman in manual wheelchair|accessibility|manual|wheelchair|woman
+runner|person running|exercise|workout|marathon|fast|hurry|move|person|quick|race|racing|run|rush|speed
+running_man|man running|exercise|workout|marathon|fast|hurry|man|move|quick|race|racing|run|rush|speed
+running_woman|woman running|exercise|workout|marathon|fast|hurry|move|quick|race|racing|run|rush|speed|woman
+woman_dancing|woman dancing|dress|dance|dancer|dancing|elegant|festive|flair|flamenco|groove|let’s|salsa|tango|woman
+man_dancing|man dancing|dancer|dance|dancing|elegant|festive|flair|flamenco|groove|let’s|man|salsa|tango
+business_suit_levitating|person in suit levitating|business|levitating|person|suit
+dancers|people with bunny ears|bunny|bestie|bff|counterpart|dancer|double|ear|identical|pair|party|partying|people|soulmate|twin|twinsies
+dancing_men|men with bunny ears|bunny|bestie|bff|counterpart|dancer|double|ear|identical|men|pair|party|partying|people|soulmate|twin|twinsies
+dancing_women|women with bunny ears|bunny|bestie|bff|counterpart|dancer|double|ear|identical|pair|party|partying|people|soulmate|twin|twinsies|women
+sauna_person|person in steamy room|steamy|day|luxurious|pamper|person|relax|room|sauna|spa|steam|steambath|unwind
+sauna_man|man in steamy room|steamy|day|luxurious|man|pamper|relax|room|sauna|spa|steam|steambath|unwind
+sauna_woman|woman in steamy room|steamy|day|luxurious|pamper|relax|room|sauna|spa|steam|steambath|unwind|woman
+climbing|person climbing|bouldering|climb|climber|climbing|mountain|person|rock|scale|up
+climbing_man|man climbing|bouldering|climb|climber|climbing|man|mountain|rock|scale|up
+climbing_woman|woman climbing|bouldering|climb|climber|climbing|mountain|rock|scale|up|woman
+person_fencing|person fencing|fencer|fencing|person|sword
+horse_racing|horse racing|horse|jockey|racehorse|racing|riding|sport
+skier|skier|ski|snow
+snowboarder|snowboarder|ski|snow|snowboard|sport
+golfing|person golfing|ball|birdie|caddy|driving|golf|golfing|green|person|pga|putt|range|tee
+golfing_man|man golfing|ball|birdie|caddy|driving|golf|golfing|green|man|pga|putt|range|tee
+golfing_woman|woman golfing|ball|birdie|caddy|driving|golf|golfing|green|pga|putt|range|tee|woman
+surfer|person surfing|beach|ocean|person|sport|surf|surfer|surfing|swell|waves
+surfing_man|man surfing|beach|man|ocean|sport|surf|surfer|surfing|swell|waves
+surfing_woman|woman surfing|beach|ocean|person|sport|surf|surfer|surfing|swell|waves
+rowboat|person rowing boat|boat|canoe|cruise|fishing|lake|oar|paddle|person|raft|river|row|rowboat|rowing
+rowing_man|man rowing boat|boat|canoe|cruise|fishing|lake|man|oar|paddle|raft|river|row|rowboat|rowing
+rowing_woman|woman rowing boat|boat|canoe|cruise|fishing|lake|oar|paddle|raft|river|row|rowboat|rowing|woman
+swimmer|person swimming|freestyle|person|sport|swim|swimmer|swimming|triathlon
+swimming_man|man swimming|freestyle|man|sport|swim|swimmer|swimming|triathlon
+swimming_woman|woman swimming|freestyle|man|sport|swim|swimmer|swimming|triathlon
+bouncing_ball_person|person bouncing ball|basketball|athletic|ball|bouncing|championship|dribble|net|person|player|throw
+bouncing_ball_man|man bouncing ball|athletic|ball|basketball|bouncing|championship|dribble|man|net|player|throw
+bouncing_ball_woman|woman bouncing ball|athletic|ball|basketball|bouncing|championship|dribble|net|player|throw|woman
+weight_lifting|person lifting weights|gym|workout|barbell|bodybuilder|deadlift|lifter|lifting|person|powerlifting|weight|weightlifter|weights
+weight_lifting_man|man lifting weights|gym|workout|barbell|bodybuilder|deadlift|lifter|lifting|man|powerlifting|weight|weightlifter|weights
+weight_lifting_woman|woman lifting weights|gym|workout|barbell|bodybuilder|deadlift|lifter|lifting|powerlifting|weight|weightlifter|weights|woman
+bicyclist|person biking|bicycle|bicyclist|bike|biking|cycle|cyclist|person|riding|sport
+biking_man|man biking|bicycle|bicyclist|bike|biking|cycle|cyclist|man|riding|sport
+biking_woman|woman biking|bicycle|bicyclist|bike|biking|cycle|cyclist|riding|sport|woman
+mountain_bicyclist|person mountain biking|bicycle|bicyclist|bike|biking|cycle|cyclist|mountain|person|riding|sport
+mountain_biking_man|man mountain biking|bicycle|bicyclist|bike|biking|cycle|cyclist|man|mountain|riding|sport
+mountain_biking_woman|woman mountain biking|bicycle|bicyclist|bike|biking|cycle|cyclist|mountain|riding|sport|woman
+cartwheeling|person cartwheeling|active|cartwheel|cartwheeling|excited|flip|gymnastics|happy|person|somersault
+man_cartwheeling|man cartwheeling|active|cartwheel|cartwheeling|excited|flip|gymnastics|happy|man|somersault
+woman_cartwheeling|woman cartwheeling|active|cartwheel|cartwheeling|excited|flip|gymnastics|happy|somersault|woman
+wrestling|people wrestling|combat|duel|grapple|people|ring|tournament|wrestle|wrestling
+men_wrestling|men wrestling|combat|duel|grapple|men|ring|tournament|wrestle|wrestling
+women_wrestling|women wrestling|combat|duel|grapple|ring|tournament|women|wrestle|wrestling
+water_polo|person playing water polo|person|playing|polo|sport|swimming|water|waterpolo
+man_playing_water_polo|man playing water polo|man|playing|polo|sport|swimming|water|waterpolo
+woman_playing_water_polo|woman playing water polo|playing|polo|sport|swimming|water|waterpolo|woman
+handball_person|person playing handball|athletics|ball|catch|chuck|handball|hurl|lob|person|pitch|playing|sport|throw|toss
+man_playing_handball|man playing handball|athletics|ball|catch|chuck|handball|hurl|lob|man|pitch|playing|sport|throw|toss
+woman_playing_handball|woman playing handball|athletics|ball|catch|chuck|handball|hurl|lob|pitch|playing|sport|throw|toss|woman
+juggling_person|person juggling|act|balance|balancing|handle|juggle|juggling|manage|multitask|person|skill
+man_juggling|man juggling|act|balance|balancing|handle|juggle|juggling|man|manage|multitask|skill
+woman_juggling|woman juggling|act|balance|balancing|handle|juggle|juggling|manage|multitask|skill|woman
+lotus_position|person in lotus position|meditation|cross|legged|legs|lotus|peace|person|position|relax|serenity|yoga|yogi|zen
+lotus_position_man|man in lotus position|meditation|cross|legged|legs|lotus|man|peace|position|relax|serenity|yoga|yogi|zen
+lotus_position_woman|woman in lotus position|meditation|cross|legged|legs|lotus|peace|position|relax|serenity|woman|yoga|yogi|zen
+bath|person taking bath|shower|bath|bathtub|person|taking|tub
+sleeping_bed|person in bed|bed|bedtime|good|goodnight|hotel|nap|night|person|sleep|tired|zzz
+people_holding_hands|people holding hands|couple|date|bae|bestie|bff|dating|flirt|friends|hand|hold|people|twins
+two_women_holding_hands|women holding hands|couple|date|bae|bestie|bff|dating|flirt|friends|girls|hand|hold|sisters|twins|women
+couple|woman and man holding hands|date|bae|bestie|bff|couple|dating|flirt|friends|hand|hold|man|twins|woman
+two_men_holding_hands|men holding hands|couple|date|bae|bestie|bff|boys|brothers|dating|flirt|friends|hand|hold|men|twins
+couplekiss|kiss|anniversary|babe|bae|couple|date|dating|heart|love|mwah|person|romance|together|xoxo
+couplekiss_man_woman|kiss: woman, man
+couplekiss_man_man|kiss: man, man
+couplekiss_woman_woman|kiss: woman, woman
+couple_with_heart|couple with heart|anniversary|babe|bae|couple|dating|heart|kiss|love|person|relationship|romance|together|you
+couple_with_heart_woman_man|couple with heart: woman, man
+couple_with_heart_man_man|couple with heart: man, man
+couple_with_heart_woman_woman|couple with heart: woman, woman
+family|family|home|parents|child
+family_man_woman_boy|family: man, woman, boy
+family_man_woman_girl|family: man, woman, girl
+family_man_woman_girl_boy|family: man, woman, girl, boy
+family_man_woman_boy_boy|family: man, woman, boy, boy
+family_man_woman_girl_girl|family: man, woman, girl, girl
+family_man_man_boy|family: man, man, boy
+family_man_man_girl|family: man, man, girl
+family_man_man_girl_boy|family: man, man, girl, boy
+family_man_man_boy_boy|family: man, man, boy, boy
+family_man_man_girl_girl|family: man, man, girl, girl
+family_woman_woman_boy|family: woman, woman, boy
+family_woman_woman_girl|family: woman, woman, girl
+family_woman_woman_girl_boy|family: woman, woman, girl, boy
+family_woman_woman_boy_boy|family: woman, woman, boy, boy
+family_woman_woman_girl_girl|family: woman, woman, girl, girl
+family_man_boy|family: man, boy
+family_man_boy_boy|family: man, boy, boy
+family_man_girl|family: man, girl
+family_man_girl_boy|family: man, girl, boy
+family_man_girl_girl|family: man, girl, girl
+family_woman_boy|family: woman, boy
+family_woman_boy_boy|family: woman, boy, boy
+family_woman_girl|family: woman, girl
+family_woman_girl_boy|family: woman, girl, boy
+family_woman_girl_girl|family: woman, girl, girl
+speaking_head|speaking head|face|head|silhouette|speak|speaking
+bust_in_silhouette|bust in silhouette|user|bust|mysterious|shadow|silhouette
+busts_in_silhouette|busts in silhouette|users|group|team|bff|bust|busts|everyone|friend|friends|people|silhouette
+people_hugging|people hugging|comfort|embrace|farewell|friendship|goodbye|hello|hug|hugging|love|people|thanks
+footprints|footprints|feet|tracks|barefoot|clothing|footprint|omw|print|walk
+monkey_face|monkey face|animal|banana|face|monkey
+monkey|monkey|animal|banana
+gorilla|gorilla|animal
+orangutan|orangutan|animal|ape|monkey
+dog|dog face|pet|adorbs|animal|dog|face|puppies|puppy
+dog2|dog|animal|animals|dogs|pet
+guide_dog|guide dog|accessibility|animal|blind|dog|guide
+service_dog|service dog|accessibility|animal|assistance|dog|service
+poodle|poodle|dog|animal|fluffy
+wolf|wolf|animal|face
+fox_face|fox|animal|face
+raccoon|raccoon|animal|curious|sly
+cat|cat face|pet|animal|cat|face|kitten|kitty
+cat2|cat|animal|animals|cats|kitten|pet
+black_cat|black cat|animal|black|cat|feline|halloween|meow|unlucky
+lion|lion|alpha|animal|face|leo|mane|order|rawr|roar|safari|strong|zodiac
+tiger|tiger face|animal|big|cat|face|predator|tiger
+tiger2|tiger|animal|big|cat|predator|zoo
+leopard|leopard|animal|big|cat|predator|zoo
+horse|horse face|animal|dressage|equine|face|farm|horse|horses
+moose|moose|canada|alces|animal|antlers|elk|mammal
+donkey|donkey|mule|animal|ass|burro|hinny|mammal|stubborn
+racehorse|horse|speed|animal|equestrian|farm|racehorse|racing
+unicorn|unicorn|face
+zebra|zebra|animal|stripe
+deer|deer|animal
+bison|bison|animal|buffalo|herd|wisent
+cow|cow face|animal|cow|face|farm|milk|moo
+ox|ox|animal|animals|bull|farm|taurus|zodiac
+water_buffalo|water buffalo|animal|buffalo|water|zoo
+cow2|cow|animal|animals|farm|milk|moo
+pig|pig face|animal|bacon|face|farm|pig|pork
+pig2|pig|animal|bacon|farm|pork|sow
+boar|boar|animal|pig
+pig_nose|pig nose|animal|face|farm|nose|pig|smell|snout
+ram|ram|animal|aries|horns|male|sheep|zodiac|zoo
+sheep|ewe|animal|baa|farm|female|fluffy|lamb|sheep|wool
+goat|goat|animal|capricorn|farm|milk|zodiac
+dromedary_camel|camel|desert|animal|dromedary|hump|one
+camel|two-hump camel|animal|bactrian|camel|desert|hump|two|two-hump
+llama|llama|alpaca|animal|guanaco|vicuña|wool
+giraffe|giraffe|animal|spots
+elephant|elephant|animal
+mammoth|mammoth|animal|extinction|large|tusk|wooly
+rhinoceros|rhinoceros|animal
+hippopotamus|hippopotamus|animal|hippo
+mouse|mouse face|animal|face|mouse
+mouse2|mouse|animal|animals
+rat|rat|animal
+hamster|hamster|pet|animal|face
+rabbit|rabbit face|bunny|animal|face|pet|rabbit
+rabbit2|rabbit|animal|bunny|pet
+chipmunk|chipmunk|animal|squirrel
+beaver|beaver|animal|dam|teeth
+hedgehog|hedgehog|animal|spiny
+bat|bat|animal|vampire
+bear|bear|animal|face|grizzly|growl|honey
+polar_bear|polar bear|animal|arctic|bear|polar|white
+koala|koala|animal|australia|bear|down|face|marsupial|under
+panda_face|panda|animal|bamboo|face
+sloth|sloth|lazy|slow
+otter|otter|animal|fishing|playful
+skunk|skunk|animal|stink
+kangaroo|kangaroo|animal|joey|jump|marsupial
+badger|badger|animal|honey|pester
+feet|paw prints|feet|paw|paws|print|prints
+turkey|turkey|thanksgiving|bird|gobble
+chicken|chicken|animal|bird|ornithology
+rooster|rooster|animal|bird|ornithology
+hatching_chick|hatching chick|animal|baby|bird|chick|egg|hatching
+baby_chick|baby chick|animal|baby|bird|chick|ornithology
+hatched_chick|front-facing baby chick|animal|baby|bird|chick|front-facing|newborn|ornithology
+bird|bird|animal|ornithology
+penguin|penguin|animal|antarctica|bird|ornithology
+dove|dove|peace|bird|fly|ornithology
+eagle|eagle|animal|bird|ornithology
+duck|duck|animal|bird|ornithology
+swan|swan|animal|bird|cygnet|duckling|ornithology|ugly
+owl|owl|animal|bird|ornithology|wise
+dodo|dodo|animal|bird|extinction|large|ornithology
+feather|feather|bird|flight|light|plumage
+flamingo|flamingo|animal|bird|flamboyant|ornithology|tropical
+peacock|peacock|animal|bird|colorful|ornithology|ostentatious|peahen|pretty|proud
+parrot|parrot|animal|bird|ornithology|pirate|talk
+wing|wing|fly|angelic|ascend|aviation|bird|flying|heavenly|mythology|soar
+black_bird|black bird|animal|beak|bird|black|caw|corvid|crow|ornithology|raven|rook
+goose|goose|honk|animal|bird|duck|flock|fowl|gaggle|gander|geese|ornithology|silly
+frog|frog|animal|face
+crocodile|crocodile|animal|zoo
+turtle|turtle|slow|animal|terrapin|tortoise
+lizard|lizard|animal|reptile
+snake|snake|animal|bearer|ophiuchus|serpent|zodiac
+dragon_face|dragon face|animal|dragon|face|fairy|fairytale|tale
+dragon|dragon|animal|fairy|fairytale|knights|tale
+sauropod|sauropod|dinosaur|brachiosaurus|brontosaurus|diplodocus
+t-rex|t-rex|dinosaur|rex|t|tyrannosaurus
+whale|spouting whale|sea|animal|beach|face|ocean|spouting|whale
+whale2|whale|animal|beach|ocean
+dolphin|dolphin|animal|beach|flipper|ocean
+seal|seal|animal|lion|ocean|sea
+fish|fish|animal|dinner|fishes|fishing|pisces|zodiac
+tropical_fish|tropical fish|animal|fish|fishes|tropical
+blowfish|blowfish|animal|fish
+shark|shark|animal|fish
+octopus|octopus|animal|creature|ocean
+shell|spiral shell|sea|beach|animal|conch|shell|spiral
+coral|coral|change|climate|ocean|reef|sea
+jellyfish|jellyfish|animal|aquarium|burn|invertebrate|jelly|life|marine|ocean|ouch|plankton|sea|sting|stinger|tentacles
+snail|snail|slow|animal|escargot|garden|nature|slug
+butterfly|butterfly|insect|pretty
+bug|bug|animal|garden|insect
+ant|ant|animal|garden|insect
+bee|honeybee|animal|bee|bumblebee|honey|insect|nature|spring
+beetle|beetle|animal|bug|insect
+lady_beetle|lady beetle|bug|animal|beetle|garden|insect|lady|ladybird|ladybug|nature
+cricket|cricket|animal|bug|grasshopper|insect|orthoptera
+cockroach|cockroach|animal|insect|pest|roach
+spider|spider|animal|insect
+spider_web|spider web|spider|web
+scorpion|scorpion|scorpio|scorpius|zodiac
+mosquito|mosquito|bite|disease|fever|insect|malaria|pest|virus
+fly|fly|animal|disease|insect|maggot|pest|rotting
+worm|worm|animal|annelid|earthworm|parasite
+microbe|microbe|germ|amoeba|bacteria|science|virus
+bouquet|bouquet|flowers|anniversary|birthday|date|flower|love|plant|romance
+cherry_blossom|cherry blossom|flower|spring|blossom|cherry|plant|springtime
+white_flower|white flower|flower|white
+lotus|lotus|beauty|buddhism|calm|flower|hinduism|peace|purity|serenity
+rosette|rosette|plant
+rose|rose|flower|beauty|elegant|love|plant|red|valentine
+wilted_flower|wilted flower|dying|flower|wilted
+hibiscus|hibiscus|flower|plant
+sunflower|sunflower|flower|outdoors|plant|sun
+blossom|blossom|buttercup|dandelion|flower|plant
+tulip|tulip|flower|blossom|growth|plant
+hyacinth|hyacinth|bloom|bluebonnet|flower|indigo|lavender|lilac|lupine|plant|purple|shrub|snapdragon|spring|violet
+seedling|seedling|plant|sapling|sprout|young
+potted_plant|potted plant|decor|grow|house|nurturing|plant|pot|potted
+evergreen_tree|evergreen tree|wood|christmas|evergreen|forest|pine|tree
+deciduous_tree|deciduous tree|wood|deciduous|forest|green|habitat|shedding|tree
+palm_tree|palm tree|beach|palm|plant|tree|tropical
+cactus|cactus|desert|drought|nature|plant
+ear_of_rice|sheaf of rice|ear|grain|grains|plant|rice|sheaf
+herb|herb|leaf|plant
+shamrock|shamrock|irish|plant
+four_leaf_clover|four leaf clover|luck|4|clover|four|four-leaf|irish|leaf|lucky|plant
+maple_leaf|maple leaf|canada|falling|leaf|maple
+fallen_leaf|fallen leaf|autumn|fall|fallen|falling|leaf
+leaves|leaf fluttering in wind|leaf|blow|flutter|fluttering|wind
+empty_nest|empty nest|branch|empty|home|nest|nesting
+nest_with_eggs|nest with eggs|bird|branch|egg|eggs|nest|nesting
+mushroom|mushroom|fungus|toadstool
+grapes|grapes|dionysus|fruit|grape
+melon|melon|cantaloupe|fruit
+watermelon|watermelon|fruit
+tangerine|tangerine|c|citrus|fruit|nectarine|orange|vitamin
+lemon|lemon|citrus|fruit|sour
+banana|banana|fruit|potassium
+pineapple|pineapple|colada|fruit|pina|tropical
+mango|mango|food|fruit|tropical
+apple|red apple|apple|diet|food|fruit|health|red|ripe
+green_apple|green apple|fruit|apple|green
+pear|pear|fruit
+peach|peach|fruit
+cherries|cherries|fruit|berries|cherry|red
+strawberry|strawberry|fruit|berry
+blueberries|blueberries|berries|berry|bilberry|blue|blueberry|food|fruit
+kiwi_fruit|kiwi fruit|food|fruit|kiwi
+tomato|tomato|food|fruit|vegetable
+olive|olive|food
+coconut|coconut|colada|palm|piña
+avocado|avocado|food|fruit
+eggplant|eggplant|aubergine|vegetable
+potato|potato|food|vegetable
+carrot|carrot|food|vegetable
+corn|ear of corn|corn|crops|ear|farm|maize|maze
+hot_pepper|hot pepper|spicy|hot|pepper
+bell_pepper|bell pepper|bell|capsicum|food|pepper|vegetable
+cucumber|cucumber|food|pickle|vegetable
+leafy_green|leafy green|bok|burgers|cabbage|choy|green|kale|leafy|lettuce|salad
+broccoli|broccoli|cabbage|wild
+garlic|garlic|flavoring
+onion|onion|flavoring
+peanuts|peanuts|food|nut|peanut|vegetable
+beans|beans|food|kidney|legume|small
+chestnut|chestnut|almond|plant
+ginger_root|ginger root|beer|ginger|health|herb|natural|root|spice
+pea_pod|pea pod|beans|beanstalk|edamame|legume|pea|pod|soybean|vegetable|veggie
+bread|bread|toast|carbs|food|grain|loaf|restaurant|wheat
+croissant|croissant|bread|breakfast|crescent|food|french|roll
+baguette_bread|baguette bread|baguette|bread|food|french
+flatbread|flatbread|arepa|bread|food|gordita|lavash|naan|pita
+pretzel|pretzel|convoluted|twisted
+bagel|bagel|bakery|bread|breakfast|schmear
+pancakes|pancakes|breakfast|crêpe|food|hotcake|pancake
+waffle|waffle|breakfast|indecisive|iron
+cheese|cheese wedge|cheese|wedge
+meat_on_bone|meat on bone|bone|meat
+poultry_leg|poultry leg|meat|chicken|bone|drumstick|hungry|leg|poultry|turkey
+cut_of_meat|cut of meat|chop|cut|lambchop|meat|porkchop|red|steak
+bacon|bacon|breakfast|food|meat
+hamburger|hamburger|burger|eat|fast|food|hungry
+fries|french fries|fast|food|french|fries
+pizza|pizza|cheese|food|hungry|pepperoni|slice
+hotdog|hot dog|dog|frankfurter|hot|hotdog|sausage
+sandwich|sandwich|bread
+taco|taco|mexican
+burrito|burrito|mexican|wrap
+tamale|tamale|food|mexican|pamonha|wrapped
+stuffed_flatbread|stuffed flatbread|falafel|flatbread|food|gyro|kebab|stuffed
+falafel|falafel|chickpea|meatball
+egg|egg|breakfast|food
+fried_egg|cooking|breakfast|easy|egg|fry|frying|over|pan|restaurant|side|sunny|up
+shallow_pan_of_food|shallow pan of food|paella|curry|casserole|food|pan|shallow
+stew|pot of food|food|pot|soup|stew
+fondue|fondue|cheese|chocolate|food|melted|pot|ski
+bowl_with_spoon|bowl with spoon|bowl|breakfast|cereal|congee|oatmeal|porridge|spoon
+green_salad|green salad|food|green|salad
+popcorn|popcorn|corn|movie|pop
+butter|butter|dairy
+salt|salt|condiment|flavor|mad|salty|shaker|taste|upset
+canned_food|canned food|can|canned|food
+bento|bento box|bento|box|food
+rice_cracker|rice cracker|cracker|food|rice
+rice_ball|rice ball|ball|food|japanese|rice
+rice|cooked rice|cooked|food|rice
+curry|curry rice|curry|food|rice
+ramen|steaming bowl|noodle|bowl|chopsticks|food|pho|ramen|soup|steaming
+spaghetti|spaghetti|pasta|food|meatballs|restaurant
+sweet_potato|roasted sweet potato|food|potato|roasted|sweet
+oden|oden|food|kebab|restaurant|seafood|skewer|stick
+sushi|sushi|food
+fried_shrimp|fried shrimp|tempura|fried|prawn|shrimp
+fish_cake|fish cake with swirl|cake|fish|food|pastry|restaurant|swirl
+moon_cake|moon cake|autumn|cake|festival|moon|yuèbǐng
+dango|dango|dessert|japanese|skewer|stick|sweet
+dumpling|dumpling|empanada|gyōza|jiaozi|pierogi|potsticker
+fortune_cookie|fortune cookie|cookie|fortune|prophecy
+takeout_box|takeout box|box|chopsticks|delivery|food|oyster|pail|takeout
+crab|crab|cancer|zodiac
+lobster|lobster|animal|bisque|claws|seafood
+shrimp|shrimp|food|shellfish|small
+squid|squid|animal|food|mollusk
+oyster|oyster|diving|pearl
+icecream|soft ice cream|cream|dessert|food|ice|icecream|restaurant|serve|soft|sweet
+shaved_ice|shaved ice|dessert|ice|restaurant|shaved|sweet
+ice_cream|ice cream|cream|dessert|food|ice|restaurant|sweet
+doughnut|doughnut|breakfast|dessert|donut|food|sweet
+cookie|cookie|chip|chocolate|dessert|sweet
+birthday|birthday cake|party|bday|birthday|cake|celebration|dessert|happy|pastry|sweet
+cake|shortcake|dessert|cake|pastry|slice|sweet
+cupcake|cupcake|bakery|dessert|sprinkles|sugar|sweet|treat
+pie|pie|apple|filling|fruit|meat|pastry|pumpkin|slice
+chocolate_bar|chocolate bar|bar|candy|chocolate|dessert|halloween|sweet|tooth
+candy|candy|sweet|cavities|dessert|halloween|restaurant|tooth|wrapper
+lollipop|lollipop|candy|dessert|food|restaurant|sweet
+custard|custard|dessert|pudding|sweet
+honey_pot|honey pot|barrel|bear|food|honey|honeypot|jar|pot|sweet
+baby_bottle|baby bottle|milk|babies|baby|birth|born|bottle|drink|infant|newborn
+milk_glass|glass of milk|drink|glass|milk
+coffee|hot beverage|cafe|espresso|beverage|caffeine|chai|coffee|drink|hot|morning|steaming|tea
+teapot|teapot|brew|drink|food|pot|tea
+tea|teacup without handle|green|breakfast|beverage|cup|drink|handle|oolong|tea|teacup
+sake|sake|bar|beverage|bottle|cup|drink|restaurant
+champagne|bottle with popping cork|bottle|bubbly|celebration|bar|cork|drink|popping
+wine_glass|wine glass|alcohol|bar|beverage|booze|club|drink|drinking|drinks|glass|restaurant|wine
+cocktail|cocktail glass|drink|alcohol|bar|booze|club|cocktail|drinking|drinks|glass|mad|martini|men
+tropical_drink|tropical drink|summer|vacation|alcohol|bar|booze|club|cocktail|drink|drinking|drinks|drunk|mai|party|tai|tropical|tropics
+beer|beer mug|drink|alcohol|ale|bar|beer|booze|drinking|drinks|mug|octoberfest|oktoberfest|pint|stein|summer
+beers|clinking beer mugs|drinks|alcohol|bar|beer|booze|bottoms|cheers|clink|clinking|drinking|mugs
+clinking_glasses|clinking glasses|cheers|toast|celebrate|clink|clinking|drink|glass|glasses
+tumbler_glass|tumbler glass|whisky|glass|liquor|scotch|shot|tumbler|whiskey
+pouring_liquid|pouring liquid|accident|drink|empty|glass|liquid|oops|pour|pouring|spill|water
+cup_with_straw|cup with straw|cup|drink|juice|malt|soda|soft|straw|water
+bubble_tea|bubble tea|boba|bubble|food|milk|pearl|tea
+beverage_box|beverage box|beverage|box|juice|straw|sweet
+mate|mate|drink
+ice_cube|ice|cold|cube|iceberg
+chopsticks|chopsticks|hashi|jeotgarak|kuaizi
+plate_with_cutlery|fork and knife with plate|dining|dinner|cooking|eat|fork|knife|plate
+fork_and_knife|fork and knife|cutlery|breakfast|breaky|cooking|delicious|dinner|eat|feed|food|fork|hungry|knife|lunch|restaurant|yum|yummy
+spoon|spoon|eat|tableware
+hocho|kitchen knife|cut|chop|chef|cooking|hocho|kitchen|knife|tool|weapon
+jar|jar|condiment|container|empty|nothing|sauce|store
+amphora|amphora|aquarius|cooking|drink|jug|tool|weapon|zodiac
+earth_africa|globe showing europe-africa|globe|world|international|africa|earth|europe|europe-africa|showing
+earth_americas|globe showing americas|globe|world|international|americas|earth|showing
+earth_asia|globe showing asia-australia|globe|world|international|asia|asia-australia|australia|earth|showing
+globe_with_meridians|globe with meridians|world|global|international|earth|globe|internet|meridians|web|worldwide
+world_map|world map|travel|map|world
+japan|map of japan|japan|map
+compass|compass|direction|magnetic|navigation|orienteering
+mountain_snow|snow-capped mountain|cold|mountain|snow|snow-capped
+mountain|mountain
+volcano|volcano|eruption|mountain|nature
+mount_fuji|mount fuji|fuji|mount|mountain|nature
+camping|camping
+beach_umbrella|beach with umbrella|beach|umbrella
+desert|desert
+desert_island|desert island|desert|island
+national_park|national park|national|park
+stadium|stadium
+classical_building|classical building|building|classical
+building_construction|building construction|building|construction|crane
+bricks|brick|bricks|clay|mortar|wall
+rock|rock|boulder|heavy|solid|stone|tough
+wood|wood|log|lumber|timber
+hut|hut|home|house|roundhouse|shelter|yurt
+houses|houses|house
+derelict_house|derelict house|derelict|home|house
+house|house|building|country|heart|home|ranch|settle|simple|suburban|suburbia|where
+house_with_garden|house with garden|building|country|garden|heart|home|house|ranch|settle|simple|suburban|suburbia|where
+office|office building|building|city|cubical|job|office
+post_office|japanese post office|building|japanese|office|post
+european_post_office|post office|building|european|office|post
+hospital|hospital|building|doctor|medicine
+bank|bank|building
+hotel|hotel|building
+love_hotel|love hotel|building|hotel|love
+convenience_store|convenience store|24|building|convenience|hours|store
+school|school|building
+department_store|department store|building|department|store
+factory|factory|building
+japanese_castle|japanese castle|building|castle|japanese
+european_castle|castle|building|european
+wedding|wedding|marriage|chapel|hitched|nuptials|romance
+tokyo_tower|tokyo tower|tokyo|tower
+statue_of_liberty|statue of liberty|liberty|new|ny|nyc|statue|york
+church|church|bless|chapel|christian|cross|religion
+mosque|mosque|islam|masjid|muslim|religion
+hindu_temple|hindu temple|hindu|temple
+synagogue|synagogue|jew|jewish|judaism|religion|temple
+shinto_shrine|shinto shrine|religion|shinto|shrine
+kaaba|kaaba|hajj|islam|muslim|religion|umrah
+fountain|fountain
+tent|tent|camping
+foggy|foggy|karl|fog
+night_with_stars|night with stars|night|star|stars
+cityscape|cityscape|skyline|city
+sunrise_over_mountains|sunrise over mountains|morning|mountains|over|sun|sunrise
+sunrise|sunrise|morning|nature|sun
+city_sunset|cityscape at dusk|at|building|city|cityscape|dusk|evening|landscape|sun|sunset
+city_sunrise|sunset|building|dusk|sun
+bridge_at_night|bridge at night|at|bridge|night
+hotsprings|hot springs|hot|hotsprings|springs|steaming
+carousel_horse|carousel horse|carousel|entertainment|horse
+playground_slide|playground slide|amusement|park|play|playground|playing|slide|sliding|theme
+ferris_wheel|ferris wheel|amusement|ferris|park|theme|wheel
+roller_coaster|roller coaster|amusement|coaster|park|roller|theme
+barber|barber pole|barber|cut|fresh|haircut|pole|shave
+circus_tent|circus tent|circus|tent
+steam_locomotive|locomotive|train|caboose|engine|railway|steam|trains|travel
+railway_car|railway car|car|electric|railway|train|tram|travel|trolleybus
+bullettrain_side|high-speed train|train|high-speed|railway|shinkansen|speed
+bullettrain_front|bullet train|train|bullet|high-speed|nose|railway|shinkansen|speed|travel
+train2|train|arrived|choo|railway
+metro|metro|subway|travel
+light_rail|light rail|arrived|light|monorail|rail|railway
+station|station|railway|train
+tram|tram|trolleybus
+monorail|monorail|vehicle
+mountain_railway|mountain railway|car|mountain|railway|trip
+train|tram car|bus|car|tram|trolley|trolleybus
+bus|bus|school|vehicle
+oncoming_bus|oncoming bus|bus|cars|oncoming
+trolleybus|trolleybus|bus|tram|trolley
+minibus|minibus|bus|drive|van|vehicle
+ambulance|ambulance|emergency|vehicle
+fire_engine|fire engine|engine|fire|truck
+police_car|police car|5–0|car|cops|patrol|police
+oncoming_police_car|oncoming police car|car|oncoming|police
+taxi|taxi|cab|cabbie|car|drive|vehicle|yellow
+oncoming_taxi|oncoming taxi|cab|cabbie|cars|drove|hail|oncoming|taxi|yellow
+car|automobile|car|driving|vehicle
+oncoming_automobile|oncoming automobile|automobile|car|cars|drove|oncoming|vehicle
+blue_car|sport utility vehicle|car|drive|recreational|sport|sportutility|utility|vehicle
+pickup_truck|pickup truck|automobile|car|flatbed|pick-up|pickup|transportation|truck
+truck|delivery truck|car|delivery|drive|truck|vehicle
+articulated_lorry|articulated lorry|articulated|car|drive|lorry|move|semi|truck|vehicle
+tractor|tractor|vehicle
+racing_car|racing car|car|racing|zoom
+motorcycle|motorcycle|racing
+motor_scooter|motor scooter|motor|scooter
+manual_wheelchair|manual wheelchair|accessibility|manual|wheelchair
+motorized_wheelchair|motorized wheelchair|accessibility|motorized|wheelchair
+auto_rickshaw|auto rickshaw|auto|rickshaw|tuk
+bike|bicycle|bike|class|cycle|cycling|cyclist|gang|ride|spin|spinning
+kick_scooter|kick scooter|kick|scooter
+skateboard|skateboard|board|skate|skater|wheels
+roller_skate|roller skate|blades|roller|skate|skates|sport
+busstop|bus stop|bus|busstop|stop
+motorway|motorway|highway|road
+railway_track|railway track|railway|track|train
+oil_drum|oil drum|drum|oil
+fuelpump|fuel pump|diesel|fuel|fuelpump|gas|gasoline|pump|station
+wheel|wheel|car|circle|tire|turn|vehicle
+rotating_light|police car light|911|emergency|alarm|alert|beacon|car|light|police|revolving|siren
+traffic_light|horizontal traffic light|horizontal|intersection|light|signal|stop|stoplight|traffic
+vertical_traffic_light|vertical traffic light|semaphore|drove|intersection|light|signal|stop|stoplight|traffic|vertical
+stop_sign|stop sign|octagonal|sign|stop
+construction|construction|wip|barrier
+anchor|anchor|ship|tool
+ring_buoy|ring buoy|life preserver|buoy|float|life|lifesaver|preserver|rescue|ring|safety|save|saver|swim
+boat|sailboat|boat|resort|sailing|sea|yacht
+canoe|canoe|boat
+speedboat|speedboat|ship|billionaire|boat|lake|luxury|millionaire|summer|travel
+passenger_ship|passenger ship|cruise|passenger|ship
+ferry|ferry|boat|passenger
+motor_boat|motor boat|boat|motor|motorboat
+ship|ship|boat|passenger|travel
+airplane|airplane|flight|aeroplane|fly|flying|jet|plane|travel
+small_airplane|small airplane|flight|aeroplane|airplane|plane|small
+flight_departure|airplane departure|aeroplane|airplane|check-in|departure|departures|plane
+flight_arrival|airplane arrival|aeroplane|airplane|arrival|arrivals|arriving|landing|plane
+parachute|parachute|hang-glide|parasail|skydive
+seat|seat|chair
+helicopter|helicopter|copter|roflcopter|travel|vehicle
+suspension_railway|suspension railway|railway|suspension
+mountain_cableway|mountain cableway|cable|cableway|gondola|lift|mountain|ski
+aerial_tramway|aerial tramway|aerial|cable|car|gondola|ropeway|tramway
+artificial_satellite|satellite|orbit|space
+rocket|rocket|ship|launch|rockets|space|travel
+flying_saucer|flying saucer|ufo|aliens|extra|flying|saucer|terrestrial
+bellhop_bell|bellhop bell|bell|bellhop|hotel
+luggage|luggage|bag|packing|roller|suitcase|travel
+hourglass|hourglass done|time|done|hourglass|sand|timer
+hourglass_flowing_sand|hourglass not done|time|done|flowing|hourglass|hours|not|sand|timer|waiting|yolo
+watch|watch|time|clock
+alarm_clock|alarm clock|morning|alarm|clock|hours|hrs|late|time|waiting
+stopwatch|stopwatch|clock|time
+timer_clock|timer clock|clock|timer
+mantelpiece_clock|mantelpiece clock|clock|mantelpiece|time
+clock12|twelve o’clock|12|12:00|clock|o’clock|time|twelve
+clock1230|twelve-thirty|12|12:30|30|clock|thirty|time|twelve
+clock1|one o’clock|1|1:00|clock|o’clock|one|time
+clock130|one-thirty|1|1:30|30|clock|one|thirty|time
+clock2|two o’clock|2|2:00|clock|o’clock|time|two
+clock230|two-thirty|2|2:30|30|clock|thirty|time|two
+clock3|three o’clock|3|3:00|clock|o’clock|three|time
+clock330|three-thirty|3|3:30|30|clock|thirty|three|time
+clock4|four o’clock|4|4:00|clock|four|o’clock|time
+clock430|four-thirty|30|4|4:30|clock|four|thirty|time
+clock5|five o’clock|5|5:00|clock|five|o’clock|time
+clock530|five-thirty|30|5|5:30|clock|five|thirty|time
+clock6|six o’clock|6|6:00|clock|o’clock|six|time
+clock630|six-thirty|30|6|6:30|clock|six|thirty
+clock7|seven o’clock|0|7|7:00|clock|o’clock|seven
+clock730|seven-thirty|30|7|7:30|clock|seven|thirty
+clock8|eight o’clock|8|8:00|clock|eight|o’clock|time
+clock830|eight-thirty|30|8|8:30|clock|eight|thirty|time
+clock9|nine o’clock|9|9:00|clock|nine|o’clock|time
+clock930|nine-thirty|30|9|9:30|clock|nine|thirty|time
+clock10|ten o’clock|0|10|10:00|clock|o’clock|ten
+clock1030|ten-thirty|10|10:30|30|clock|ten|thirty|time
+clock11|eleven o’clock|11|11:00|clock|eleven|o’clock|time
+clock1130|eleven-thirty|11|11:30|30|clock|eleven|thirty|time
+new_moon|new moon|dark|moon|new|space
+waxing_crescent_moon|waxing crescent moon|crescent|dreams|moon|space|waxing
+first_quarter_moon|first quarter moon|first|moon|quarter|space
+moon|waxing gibbous moon|gibbous|moon|space|waxing
+full_moon|full moon|full|moon|space
+waning_gibbous_moon|waning gibbous moon|gibbous|moon|space|waning
+last_quarter_moon|last quarter moon|last|moon|quarter|space
+waning_crescent_moon|waning crescent moon|crescent|moon|space|waning
+crescent_moon|crescent moon|night|crescent|moon|ramadan|space
+new_moon_with_face|new moon face|face|moon|new|space
+first_quarter_moon_with_face|first quarter moon face|face|first|moon|quarter|space
+last_quarter_moon_with_face|last quarter moon face|dreams|face|last|moon|quarter
+thermometer|thermometer|weather
+sunny|sun|weather|bright|rays|space|sunny
+full_moon_with_face|full moon face|bright|face|full|moon
+sun_with_face|sun with face|summer|beach|bright|day|face|heat|shine|sun|sunny|sunshine|weather
+ringed_planet|ringed planet|planet|ringed|saturn|saturnine
+star|star|astronomy|medium|stars|white
+star2|glowing star|glittery|glow|glowing|night|shining|sparkle|star|win
+stars|shooting star|falling|night|shooting|space|star
+milky_way|milky way|milky|space|way
+cloud|cloud|weather
+partly_sunny|sun behind cloud|weather|cloud|behind|cloudy|sun
+cloud_with_lightning_and_rain|cloud with lightning and rain|cloud|lightning|rain|thunder|thunderstorm
+sun_behind_small_cloud|sun behind small cloud|behind|cloud|sun|weather
+sun_behind_large_cloud|sun behind large cloud|behind|cloud|sun|weather
+sun_behind_rain_cloud|sun behind rain cloud|behind|cloud|rain|sun|weather
+cloud_with_rain|cloud with rain|cloud|rain|weather
+cloud_with_snow|cloud with snow|cloud|cold|snow|weather
+cloud_with_lightning|cloud with lightning|cloud|lightning|weather
+tornado|tornado|cloud|weather|whirlwind
+fog|fog|cloud|weather
+wind_face|wind face|blow|cloud|face|wind
+cyclone|cyclone|swirl|dizzy|hurricane|twister|typhoon|weather
+rainbow|rainbow|gay|genderqueer|glbt|glbtq|lesbian|lgbt|lgbtq|lgbtqia|nature|pride|queer|rain|trans|transgender|weather
+closed_umbrella|closed umbrella|weather|rain|closed|clothing|umbrella
+open_umbrella|umbrella|clothing|rain
+umbrella|umbrella with rain drops|rain|weather|clothing|drop|drops|umbrella
+parasol_on_ground|umbrella on ground|beach_umbrella|ground|rain|sun|umbrella
+zap|high voltage|lightning|thunder|danger|electric|electricity|high|nature|thunderbolt|voltage|zap
+snowflake|snowflake|winter|cold|weather|snow
+snowman_with_snow|snowman|winter|christmas|cold|man|snow
+snowman|snowman without snow|winter|cold|man|snow|snowman
+comet|comet|space
+fire|fire|burn|af|flame|hot|lit|litaf|tool
+droplet|droplet|water|cold|comic|drop|nature|sad|sweat|tear|weather
+ocean|water wave|sea|nature|ocean|surf|surfer|surfing|water|wave
+jack_o_lantern|jack-o-lantern|halloween|celebration|jack|lantern|pumpkin
+christmas_tree|christmas tree|celebration|christmas|tree
+fireworks|fireworks|festival|celebration|boom|entertainment|yolo
+sparkler|sparkler|boom|celebration|fireworks|sparkle
+firecracker|firecracker|dynamite|explosive|fire|fireworks|light|pop|popping|spark
+sparkles|sparkles|shiny|*|magic|sparkle|star
+balloon|balloon|party|birthday|celebrate|celebration
+tada|party popper|hooray|party|awesome|birthday|celebrate|celebration|excited|popper|tada|woohoo
+confetti_ball|confetti ball|ball|celebrate|celebration|confetti|party|woohoo
+tanabata_tree|tanabata tree|banner|celebration|japanese|tanabata|tree
+bamboo|pine decoration|bamboo|celebration|decoration|japanese|pine|plant
+dolls|japanese dolls|celebration|doll|dolls|festival|japanese
+flags|carp streamer|carp|celebration|streamer
+wind_chime|wind chime|bell|celebration|chime|wind
+rice_scene|moon viewing ceremony|celebration|ceremony|moon|viewing
+red_envelope|red envelope|envelope|gift|good|hóngbāo|lai|luck|money|red|see
+ribbon|ribbon|celebration
+gift|wrapped gift|present|birthday|christmas|bow|box|celebration|gift|surprise|wrapped
+reminder_ribbon|reminder ribbon|celebration|reminder|ribbon
+tickets|admission tickets|admission|ticket|tickets
+ticket|ticket|admission|stub
+medal_military|military medal|award|celebration|medal|military
+trophy|trophy|award|contest|winner|champion|champs|prize|slay|sport|victory|win|winning
+medal_sports|sports medal|gold|winner|award|medal|sports
+1st_place_medal|1st place medal|gold|1st|first|medal|place
+2nd_place_medal|2nd place medal|silver|2nd|medal|place|second
+3rd_place_medal|3rd place medal|bronze|3rd|medal|place|third
+soccer|soccer ball|sports|ball|football|futbol|soccer|sport
+baseball|baseball|sports|ball|sport
+softball|softball|ball|glove|sports|underarm
+basketball|basketball|sports|ball|hoop|sport
+volleyball|volleyball|ball|game
+football|american football|sports|american|ball|bowl|football|sport|super
+rugby_football|rugby football|ball|football|rugby|sport
+tennis|tennis|sports|ball|racquet|sport
+flying_disc|flying disc|disc|flying|ultimate
+bowling|bowling|ball|game|sport|strike
+cricket_game|cricket game|ball|bat|cricket|game
+field_hockey|field hockey|ball|field|game|hockey|stick
+ice_hockey|ice hockey|game|hockey|ice|puck|stick
+lacrosse|lacrosse|ball|goal|sports|stick
+ping_pong|ping pong|ball|bat|game|paddle|ping|pingpong|pong|table|tennis
+badminton|badminton|birdie|game|racquet|shuttlecock
+boxing_glove|boxing glove|boxing|glove
+martial_arts_uniform|martial arts uniform|arts|judo|karate|martial|taekwondo|uniform
+goal_net|goal net|goal|net
+golf|flag in hole|flag|golf|hole|sport
+ice_skate|ice skate|skating|ice|skate
+fishing_pole_and_fish|fishing pole|entertainment|fish|fishing|pole|sport
+diving_mask|diving mask|diving|mask|scuba|snorkeling
+running_shirt_with_sash|running shirt|marathon|athletics|running|sash|shirt
+ski|skis|ski|snow|sport
+sled|sled|luge|sledge|sleigh|snow|toboggan
+curling_stone|curling stone|curling|game|rock|stone
+dart|bullseye|target|bull|dart|direct|entertainment|game|hit
+yo_yo|yo-yo|fluctuate|toy
+kite|kite|fly|soar
+gun|water pistol|shoot|weapon|gun|handgun|pistol|revolver|tool|water
+8ball|pool 8 ball|pool|billiards|8|8ball|ball|billiard|eight|game
+crystal_ball|crystal ball|fortune|ball|crystal|fairy|fairytale|fantasy|future|magic|tale|tool
+magic_wand|magic wand|magic|magician|wand|witch|wizard
+video_game|video game|play|controller|console|entertainment|game|video
+joystick|joystick|game|video|videogame
+slot_machine|slot machine|casino|gamble|gambling|game|machine|slot|slots
+game_die|game die|dice|gambling|die|entertainment|game
+jigsaw|puzzle piece|clue|interlocking|jigsaw|piece|puzzle
+teddy_bear|teddy bear|bear|plaything|plush|stuffed|teddy|toy
+pinata|piñata|candy|celebrate|celebration|cinco|de|festive|mayo|party|pinada|pinata
+mirror_ball|mirror ball|disco|party|ball|dance|glitter|mirror
+nesting_dolls|nesting dolls|babooshka|baboushka|babushka|doll|dolls|matryoshka|nesting|russia
+spades|spade suit|card|game|spade|suit
+hearts|heart suit|card|emotion|game|heart|hearts|suit
+diamonds|diamond suit|card|diamond|game|suit
+clubs|club suit|card|club|clubs|game|suit
+chess_pawn|chess pawn|chess|dupe|expendable|pawn
+black_joker|joker|card|game|wildcard
+mahjong|mahjong red dragon|dragon|game|mahjong|red
+flower_playing_cards|flower playing cards|card|cards|flower|game|japanese|playing
+performing_arts|performing arts|theater|drama|actor|actress|art|arts|entertainment|mask|performing|theatre|thespian
+framed_picture|framed picture|art|frame|framed|museum|painting|picture
+art|artist palette|design|paint|art|artist|artsy|arty|colorful|creative|entertainment|museum|painter|painting|palette
+thread|thread|needle|sewing|spool|string
+sewing_needle|sewing needle|embroidery|needle|sew|sewing|stitches|sutures|tailoring|thread
+yarn|yarn|ball|crochet|knit
+knot|knot|cord|rope|tangled|tie|twine|twist
+eyeglasses|glasses|clothing|eye|eyeglasses|eyewear
+dark_sunglasses|sunglasses|dark|eye|eyewear|glasses
+goggles|goggles|dive|eye|protection|scuba|swimming|welding
+lab_coat|lab coat|clothes|coat|doctor|dr|experiment|jacket|lab|scientist|white
+safety_vest|safety vest|emergency|safety|vest
+necktie|necktie|shirt|formal|clothing|employed|serious|tie
+shirt|t-shirt|blue|casual|clothes|clothing|collar|dressed|shirt|shopping|tshirt|weekend
+jeans|jeans|pants|blue|casual|clothes|clothing|denim|dressed|shopping|trousers|weekend
+scarf|scarf|bundle|cold|neck|up
+gloves|gloves|hand
+coat|coat|brr|bundle|cold|jacket|up
+socks|socks|stocking
+dress|dress|clothes|clothing|dressed|fancy|shopping
+kimono|kimono|clothing|comfortable
+sari|sari|clothing|dress
+one_piece_swimsuit|one-piece swimsuit|bathing|one-piece|suit|swimsuit
+swim_brief|briefs|bathing|one-piece|suit|swimsuit|underwear
+shorts|shorts|bathing|pants|suit|swimsuit|underwear
+bikini|bikini|beach|bathing|clothing|pool|suit|swim
+womans_clothes|woman’s clothes|blouse|clothes|clothing|collar|dress|dressed|lady|shirt|shopping|woman|woman’s
+folding_hand_fan|folding hand fan|sensu|clack|clap|cool|cooling|dance|fan|flirt|flutter|folding|hand|hot|shy
+purse|purse|clothes|clothing|coin|dress|fancy|handbag|shopping
+handbag|handbag|bag|clothes|clothing|dress|lady|purse|shopping
+pouch|clutch bag|bag|clothes|clothing|clutch|dress|handbag|pouch|purse
+shopping|shopping bags|bags|bag|hotel|shopping
+school_satchel|backpack|backpacking|bag|bookbag|education|rucksack|satchel|school
+thong_sandal|thong sandal|beach|flip|flop|sandal|sandals|shoe|thong|thongs|zōri
+mans_shoe|man’s shoe|brown|clothes|clothing|feet|foot|kick|man|man’s|shoe|shoes|shopping
+athletic_shoe|running shoe|sneaker|sport|running|athletic|clothes|clothing|fast|kick|shoe|shoes|shopping|tennis
+hiking_boot|hiking boot|backpacking|boot|brown|camping|hiking|outdoors|shoe
+flat_shoe|flat shoe|ballet|comfy|flat|flats|shoe|slip-on|slipper
+high_heel|high-heeled shoe|shoe|clothes|clothing|dress|fashion|heel|heels|high-heeled|shoes|shopping|stiletto|woman
+sandal|woman’s sandal|shoe|clothing|sandal|woman|woman’s
+ballet_shoes|ballet shoes|ballet|dance|shoes
+boot|woman’s boot|boot|clothes|clothing|dress|shoe|shoes|shopping|woman|woman’s
+hair_pick|hair pick|afro|comb|groom|hair|pick
+crown|crown|king|queen|royal|clothing|family|medieval|royalty|win
+womans_hat|woman’s hat|clothes|clothing|garden|hat|hats|party|woman|woman’s
+tophat|top hat|hat|classy|clothes|clothing|fancy|formal|magic|top|tophat
+mortar_board|graduation cap|education|college|university|graduation|cap|celebration|clothing|hat|scholar
+billed_cap|billed cap|baseball|bent|billed|cap|dad|hat
+military_helmet|military helmet|army|helmet|military|soldier|war|warrior
+rescue_worker_helmet|rescue worker’s helmet|aid|cross|face|hat|helmet|rescue|worker’s
+prayer_beads|prayer beads|beads|clothing|necklace|prayer|religion
+lipstick|lipstick|makeup|cosmetics|date
+ring|ring|wedding|marriage|engaged|diamond|engagement|married|romance|shiny|sparkling
+gem|gem stone|diamond|engagement|gem|jewel|money|romance|stone|wedding
+mute|muted speaker|sound|volume|mute|muted|quiet|silent|speaker
+speaker|speaker low volume|low|soft|sound|speaker|volume
+sound|speaker medium volume|volume|medium|sound|speaker
+loud_sound|speaker high volume|volume|high|loud|music|sound|speaker
+loudspeaker|loudspeaker|announcement|address|communication|loud|public|sound
+mega|megaphone|cheering|sound
+postal_horn|postal horn|horn|post|postal
+bell|bell|sound|notification|break|church
+no_bell|bell with slash|volume|off|bell|forbidden|mute|no|not|prohibited|quiet|silent|slash|sound
+musical_score|musical score|music|musical|note|score
+musical_note|musical note|music|musical|note|sound
+notes|musical notes|music|musical|note|notes|sound
+studio_microphone|studio microphone|podcast|mic|microphone|music|studio
+level_slider|level slider|level|music|slider
+control_knobs|control knobs|control|knobs|music
+microphone|microphone|sing|karaoke|mic|music|sound
+headphones|headphone|music|earphones|earbud|sound
+radio|radio|podcast|entertainment|tbt|video
+saxophone|saxophone|instrument|music|sax
+accordion|accordion|box|concertina|instrument|music|squeeze|squeezebox
+guitar|guitar|rock|instrument|music|strat
+musical_keyboard|musical keyboard|piano|instrument|keyboard|music|musical
+trumpet|trumpet|instrument|music
+violin|violin|instrument|music
+banjo|banjo|music|stringed
+drum|drum|drumsticks|music
+long_drum|long drum|beat|conga|drum|instrument|long|rhythm
+maracas|maracas|shaker|cha|dance|instrument|music|party|percussion|rattle|shake
+flute|flute|recorder|band|fife|flautist|instrument|marching|music|orchestra|piccolo|pipe|woodwind
+iphone|mobile phone|smartphone|mobile|cell|communication|phone|telephone
+calling|mobile phone with arrow|call|incoming|arrow|build|cell|communication|mobile|phone|receive|telephone
+phone|telephone|phone
+telephone_receiver|telephone receiver|phone|call|communication|receiver|telephone|voip
+pager|pager|communication
+fax|fax machine|communication|fax|machine
+battery|battery|power
+low_battery|low battery|battery|drained|electronic|energy|low|power
+electric_plug|electric plug|electric|electricity|plug
+computer|laptop|desktop|screen|computer|office|pc|personal
+desktop_computer|desktop computer|computer|desktop|monitor
+printer|printer|computer
+keyboard|keyboard|computer
+computer_mouse|computer mouse|computer|mouse
+trackball|trackball|computer
+minidisc|computer disk|computer|disk|minidisk|optical
+floppy_disk|floppy disk|save|computer|disk|floppy
+cd|optical disk|blu-ray|cd|computer|disk|dvd|optical
+dvd|dvd|blu-ray|cd|computer|disk|optical
+abacus|abacus|calculation|calculator
+movie_camera|movie camera|film|video|bollywood|camera|cinema|hollywood|movie|record
+film_strip|film frames|cinema|film|frames|movie
+film_projector|film projector|cinema|film|movie|projector|video
+clapper|clapper board|film|action|board|clapper|movie
+tv|television|tv|video
+camera|camera|photo|selfie|snap|tbt|trip|video
+camera_flash|camera with flash|photo|camera|flash|video
+video_camera|video camera|camcorder|camera|tbt|video
+vhs|videocassette|old|school|tape|vcr|vhs|video
+mag|magnifying glass tilted left|search|zoom|glass|lab|left|left-pointing|magnifying|science|tilted|tool
+mag_right|magnifying glass tilted right|contact|glass|lab|magnifying|right|right-pointing|science|search|tilted|tool
+candle|candle|light
+bulb|light bulb|idea|light|bulb|comic|electric
+flashlight|flashlight|electric|light|tool|torch
+izakaya_lantern|red paper lantern|bar|lantern|light|paper|red|restaurant
+diya_lamp|diya lamp|diya|lamp|light|oil
+notebook_with_decorative_cover|notebook with decorative cover|book|cover|decorated|decorative|education|notebook|school|writing
+closed_book|closed book|book|closed|education
+book|open book|book|education|fantasy|knowledge|library|novels|open|reading
+green_book|green book|book|education|fantasy|green|library|reading
+blue_book|blue book|blue|book|education|fantasy|library|reading
+orange_book|orange book|book|education|fantasy|library|orange|reading
+books|books|library|book|education|fantasy|knowledge|novels|reading|school|study
+notebook|notebook
+ledger|ledger|notebook
+page_with_curl|page with curl|curl|document|page|paper
+scroll|scroll|document|paper
+page_facing_up|page facing up|document|facing|page|paper|up
+newspaper|newspaper|press|communication|news|paper
+newspaper_roll|rolled-up newspaper|press|news|newspaper|paper|rolled|rolled-up
+bookmark_tabs|bookmark tabs|bookmark|mark|marker|tabs
+bookmark|bookmark|mark
+label|label|tag
+moneybag|money bag|dollar|cream|bag|bank|bet|billion|cash|cost|gold|million|money|moneybag|paid|paying|pot|rich|win
+coin|coin|dollar|euro|gold|metal|money|rich|silver|treasure
+yen|yen banknote|bank|banknote|bill|currency|money|note|yen
+dollar|dollar banknote|money|bank|banknote|bill|currency|dollar|note
+euro|euro banknote|100|bank|banknote|bill|currency|euro|money|note|rich
+pound|pound banknote|bank|banknote|bill|billion|cash|currency|money|note|pound|pounds
+money_with_wings|money with wings|dollar|bank|banknote|bill|billion|cash|fly|million|money|note|pay|wings
+credit_card|credit card|subscription|bank|card|cash|charge|credit|money|pay
+receipt|receipt|accounting|bookkeeping|evidence|invoice|proof
+chart|chart increasing with yen|bank|chart|currency|graph|growth|increasing|market|money|rise|trend|upward|yen
+envelope|envelope|letter|email|e-mail
+email|e-mail|email|letter|mail
+incoming_envelope|incoming envelope|delivering|e-mail|email|envelope|incoming|letter|mail|receive|sent
+envelope_with_arrow|envelope with arrow|arrow|communication|down|e-mail|email|envelope|letter|mail|outgoing|send|sent
+outbox_tray|outbox tray|box|email|letter|mail|outbox|sent|tray
+inbox_tray|inbox tray|box|email|inbox|letter|mail|receive|tray|zero
+package|package|shipping|box|communication|delivery|parcel
+mailbox|closed mailbox with raised flag|closed|communication|flag|mail|mailbox|postbox|raised
+mailbox_closed|closed mailbox with lowered flag|closed|flag|lowered|mail|mailbox|postbox
+mailbox_with_mail|open mailbox with raised flag|flag|mail|mailbox|open|postbox|raised
+mailbox_with_no_mail|open mailbox with lowered flag|flag|lowered|mail|mailbox|open|postbox
+postbox|postbox|mail|mailbox
+ballot_box|ballot box with ballot|ballot|box
+pencil2|pencil
+black_nib|black nib|black|nib|pen
+fountain_pen|fountain pen|fountain|pen
+pen|pen|ballpoint
+paintbrush|paintbrush|painting
+crayon|crayon
+memo|memo|document|note|communication|media|notes|pencil
+briefcase|briefcase|business|office
+file_folder|file folder|directory|file|folder
+open_file_folder|open file folder|file|folder|open
+card_index_dividers|card index dividers|card|dividers|index
+date|calendar|schedule|date
+calendar|tear-off calendar|schedule|calendar|tear-off
+spiral_notepad|spiral notepad|note|notepad|pad|spiral
+spiral_calendar|spiral calendar|calendar|pad|spiral
+card_index|card index|card|index|old|rolodex|school
+chart_with_upwards_trend|chart increasing|graph|metrics|chart|data|growth|increasing|right|trend|up|upward
+chart_with_downwards_trend|chart decreasing|graph|metrics|chart|data|decreasing|down|downward|negative|trend
+bar_chart|bar chart|stats|metrics|bar|chart|data|graph
+clipboard|clipboard|do|list|notes
+pushpin|pushpin|location|collage|pin
+round_pushpin|round pushpin|location|map|pin|pushpin|round
+paperclip|paperclip
+paperclips|linked paperclips|link|linked|paperclip|paperclips
+straight_ruler|straight ruler|angle|edge|math|ruler|straight|straightedge
+triangular_ruler|triangular ruler|angle|math|rule|ruler|set|slide|triangle|triangular
+scissors|scissors|cut|cutting|paper|tool
+card_file_box|card file box|box|card|file
+file_cabinet|file cabinet|cabinet|file|filing|paper
+wastebasket|wastebasket|trash|can|garbage|waste
+lock|locked|security|private|closed|lock
+unlock|unlocked|security|cracked|lock|open|unlock
+lock_with_ink_pen|locked with pen|ink|lock|locked|nib|pen|privacy
+closed_lock_with_key|locked with key|security|bike|closed|key|lock|locked|secure
+key|key|lock|password|keys|major|unlock
+old_key|old key|clue|key|lock|old
+hammer|hammer|tool|home|improvement|repairs
+axe|axe|ax|chop|hatchet|split|wood
+pick|pick|hammer|mining|tool
+hammer_and_pick|hammer and pick|hammer|pick|tool
+hammer_and_wrench|hammer and wrench|hammer|spanner|tool|wrench
+dagger|dagger|knife|weapon
+crossed_swords|crossed swords|crossed|swords|weapon
+bomb|bomb|boom|comic|dangerous|explosion|hot
+boomerang|boomerang|rebound|repercussion|weapon
+bow_and_arrow|bow and arrow|archery|archer|arrow|bow|sagittarius|tool|weapon|zodiac
+shield|shield|weapon
+carpentry_saw|carpentry saw|carpenter|carpentry|cut|lumber|saw|tool|trim
+wrench|wrench|tool|home|improvement|spanner
+screwdriver|screwdriver|flathead|handy|screw|tool
+nut_and_bolt|nut and bolt|bolt|home|improvement|nut|tool
+gear|gear|cog|cogwheel|tool
+clamp|clamp|compress|tool|vice
+balance_scale|balance scale|balance|justice|libra|scale|scales|tool|weight|zodiac
+probing_cane|white cane|accessibility|blind|cane|probing|white
+link|link|links
+chains|chains|chain
+hook|hook|catch|crook|curve|ensnare|point|selling
+toolbox|toolbox|box|chest|mechanic|red|tool
+magnet|magnet|attraction|horseshoe|magnetic|negative|positive|shape|u
+ladder|ladder|climb|rung|step
+alembic|alembic|chemistry|tool
+test_tube|test tube|chemist|chemistry|experiment|lab|science|test|tube
+petri_dish|petri dish|bacteria|biologist|biology|culture|dish|lab|petri
+dna|dna|biologist|evolution|gene|genetics|life
+microscope|microscope|science|laboratory|investigate|experiment|lab|tool
+telescope|telescope|contact|extraterrestrial|science|tool
+satellite|satellite antenna|signal|aliens|antenna|contact|dish|satellite|science
+syringe|syringe|health|hospital|needle|doctor|flu|medicine|shot|sick|tool|vaccination
+drop_of_blood|drop of blood|bleed|blood|donation|drop|injury|medicine|menstruation
+pill|pill|health|medicine|doctor|drugs|medicated|pills|sick|vitamin
+adhesive_bandage|adhesive bandage|adhesive|bandage
+crutch|crutch|aid|cane|disability|help|hurt|injured|mobility|stick
+stethoscope|stethoscope|doctor|heart|medicine
+x_ray|x-ray|bones|doctor|medical|skeleton|skull|xray
+door|door|back|closet|front
+elevator|elevator|accessibility|hoist|lift
+mirror|mirror|makeup|reflection|reflector|speculum
+window|window|air|frame|fresh|opening|transparent|view
+bed|bed|hotel|sleep
+couch_and_lamp|couch and lamp|couch|hotel|lamp
+chair|chair|seat|sit
+toilet|toilet|wc|bathroom
+plunger|plunger|cup|force|plumber|poop|suction|toilet
+shower|shower|bath|water
+bathtub|bathtub|bath
+mouse_trap|mouse trap|bait|cheese|lure|mouse|mousetrap|snare|trap
+razor|razor|sharp|shave
+lotion_bottle|lotion bottle|bottle|lotion|moisturizer|shampoo|sunscreen
+safety_pin|safety pin|diaper|pin|punk|rock|safety
+broom|broom|cleaning|sweeping|witch
+basket|basket|farming|laundry|picnic
+roll_of_paper|roll of paper|toilet|paper|roll|towels
+bucket|bucket|cask|pail|vat
+soap|soap|bar|bathing|clean|cleaning|lather|soapdish
+bubbles|bubbles|bubble|burp|clean|floating|pearl|soap|underwater
+toothbrush|toothbrush|bathroom|brush|clean|dental|hygiene|teeth|toiletry
+sponge|sponge|absorbing|cleaning|porous|soak
+fire_extinguisher|fire extinguisher|extinguish|extinguisher|fire|quench
+shopping_cart|shopping cart|cart|shopping|trolley
+smoking|cigarette|smoking
+coffin|coffin|funeral|dead|death|vampire
+headstone|headstone|cemetery|dead|grave|graveyard|memorial|rip|tomb|tombstone
+funeral_urn|funeral urn|ashes|death|funeral|urn
+nazar_amulet|nazar amulet|amulet|bead|blue|charm|evil-eye|nazar|talisman
+hamsa|hamsa|amulet|fatima|fortune|guide|hand|mary|miriam|palm|protect|protection
+moyai|moai|stone|face|moyai|statue|stoneface|travel
+placard|placard|card|demonstration|notice|picket|plaque|protest|sign
+identification_card|identification card|card|credentials|document|id|identification|license|security
+atm|atm sign|atm|automated|bank|cash|money|sign|teller
+put_litter_in_its_place|litter in bin sign|bin|litter|litterbin|sign
+potable_water|potable water|drinking|potable|water
+wheelchair|wheelchair symbol|accessibility|access|handicap|symbol|wheelchair
+mens|men’s room|bathroom|lavatory|man|men’s|restroom|room|toilet|wc
+womens|women’s room|bathroom|lavatory|restroom|room|toilet|wc|woman|women’s
+restroom|restroom|toilet|bathroom|lavatory|wc
+baby_symbol|baby symbol|baby|changing|symbol
+wc|water closet|toilet|restroom|bathroom|closet|lavatory|water|wc
+passport_control|passport control|control|passport
+customs|customs|packing
+baggage_claim|baggage claim|airport|arrived|baggage|bags|case|checked|claim|journey|packing|plane|ready|travel|trip
+left_luggage|left luggage|baggage|case|left|locker|luggage
+warning|warning|wip|caution
+children_crossing|children crossing|child|children|crossing|pedestrian|traffic
+no_entry|no entry|limit|do|entry|fail|forbidden|no|not|pass|prohibited|traffic
+no_entry_sign|prohibited|block|forbidden|entry|no|not|smoke
+no_bicycles|no bicycles|bicycle|bicycles|bike|forbidden|no|not|prohibited
+no_smoking|no smoking|forbidden|no|not|prohibited|smoke|smoking
+do_not_litter|no littering|forbidden|litter|littering|no|not|prohibited
+non-potable_water|non-potable water|dry|non-drinking|non-potable|prohibited|water
+no_pedestrians|no pedestrians|forbidden|no|not|pedestrian|pedestrians|prohibited
+no_mobile_phones|no mobile phones|cell|forbidden|mobile|no|not|phone|phones|prohibited|telephone
+underage|no one under eighteen|18|age|eighteen|forbidden|no|not|one|prohibited|restriction|underage
+radioactive|radioactive|sign
+biohazard|biohazard|sign
+arrow_up|up arrow|arrow|cardinal|direction|north|up
+arrow_upper_right|up-right arrow|arrow|direction|intercardinal|northeast|up-right
+arrow_right|right arrow|arrow|cardinal|direction|east|right
+arrow_lower_right|down-right arrow|arrow|direction|down-right|intercardinal|southeast
+arrow_down|down arrow|arrow|cardinal|direction|down|south
+arrow_lower_left|down-left arrow|arrow|direction|down-left|intercardinal|southwest
+arrow_left|left arrow|arrow|cardinal|direction|left|west
+arrow_upper_left|up-left arrow|arrow|direction|intercardinal|northwest|up-left
+arrow_up_down|up-down arrow|arrow|up-down
+left_right_arrow|left-right arrow|arrow|left-right
+leftwards_arrow_with_hook|right arrow curving left|return|arrow|curving|left|right
+arrow_right_hook|left arrow curving right|arrow|curving|left|right
+arrow_heading_up|right arrow curving up|arrow|curving|right|up
+arrow_heading_down|right arrow curving down|arrow|curving|down|right
+arrows_clockwise|clockwise vertical arrows|arrow|arrows|clockwise|refresh|reload|vertical
+arrows_counterclockwise|counterclockwise arrows button|sync|again|anticlockwise|arrow|arrows|button|counterclockwise|deja|refresh|rewindershins|vu
+back|back arrow|arrow|back
+end|end arrow|arrow|end
+on|on! arrow|arrow|mark|on!
+soon|soon arrow|arrow|brb|omw|soon
+top|top arrow|arrow|homie|top|up
+place_of_worship|place of worship|place|pray|religion|worship
+atom_symbol|atom symbol|atheist|atom|symbol
+om|om|hindu|religion
+star_of_david|star of david|david|jew|jewish|judaism|religion|star
+wheel_of_dharma|wheel of dharma|buddhist|dharma|religion|wheel
+yin_yang|yin yang|difficult|lives|religion|tao|taoist|total|yang|yin|yinyang
+latin_cross|latin cross|christ|christian|cross|latin|religion
+orthodox_cross|orthodox cross|christian|cross|orthodox|religion
+star_and_crescent|star and crescent|crescent|islam|muslim|ramadan|religion|star
+peace_symbol|peace symbol|healing|peace|peaceful|symbol
+menorah|menorah|candelabrum|candlestick|hanukkah|jewish|judaism|religion
+six_pointed_star|dotted six-pointed star|dotted|fortune|jewish|judaism|six-pointed|star
+khanda|khanda|deg|fateh|khalsa|religion|sikh|sikhism|tegh
+aries|aries|horoscope|ram|zodiac
+taurus|taurus|bull|horoscope|ox|zodiac
+gemini|gemini|horoscope|twins|zodiac
+cancer|cancer|crab|horoscope|zodiac
+leo|leo|horoscope|lion|zodiac
+virgo|virgo|horoscope|zodiac
+libra|libra|balance|horoscope|justice|scales|zodiac
+scorpius|scorpio|horoscope|scorpion|scorpius|zodiac
+sagittarius|sagittarius|archer|horoscope|zodiac
+capricorn|capricorn|goat|horoscope|zodiac
+aquarius|aquarius|bearer|horoscope|water|zodiac
+pisces|pisces|fish|horoscope|zodiac
+ophiuchus|ophiuchus|bearer|serpent|snake|zodiac
+twisted_rightwards_arrows|shuffle tracks button|shuffle|arrow|button|crossed|tracks
+repeat|repeat button|loop|arrow|button|clockwise|repeat
+repeat_one|repeat single button|arrow|button|clockwise|once|repeat|single
+arrow_forward|play button|arrow|button|play|right|triangle
+fast_forward|fast-forward button|arrow|button|double|fast|fast-forward|forward
+next_track_button|next track button|arrow|button|next|scene|track|triangle
+play_or_pause_button|play or pause button|arrow|button|pause|play|right|triangle
+arrow_backward|reverse button|arrow|button|left|reverse|triangle
+rewind|fast reverse button|arrow|button|double|fast|reverse|rewind
+previous_track_button|last track button|arrow|button|last|previous|scene|track|triangle
+arrow_up_small|upwards button|arrow|button|red|up|upwards
+arrow_double_up|fast up button|arrow|button|double|fast|up
+arrow_down_small|downwards button|arrow|button|down|downwards|red
+arrow_double_down|fast down button|arrow|button|double|down|fast
+pause_button|pause button|bar|button|double|pause|vertical
+stop_button|stop button|button|square|stop
+record_button|record button|button|circle|record
+eject_button|eject button|button|eject
+cinema|cinema|film|movie|camera
+low_brightness|dim button|brightness|button|dim|low
+high_brightness|bright button|bright|brightness|button|light
+signal_strength|antenna bars|wifi|antenna|bar|bars|cell|communication|mobile|phone|signal|telephone
+wireless|wireless|wifi|broadband|computer|connectivity|hotspot|internet|network|router|smartphone|wi-fi|wlan
+vibration_mode|vibration mode|cell|communication|mobile|mode|phone|telephone|vibration
+mobile_phone_off|mobile phone off|mute|off|cell|mobile|phone|telephone
+female_sign|female sign|female|sign|woman
+male_sign|male sign|male|man|sign
+transgender_symbol|transgender symbol|symbol|transgender
+heavy_multiplication_x|multiply|×|cancel|multiplication|sign|x
+heavy_plus_sign|plus|+
+heavy_minus_sign|minus|-|−|heavy|math|sign
+heavy_division_sign|divide|÷|division|heavy|math|sign
+heavy_equals_sign|heavy equals sign|answer|equal|equality|equals|heavy|math|sign
+infinity|infinity|forever|unbounded|universal
+bangbang|double exclamation mark|!|!!|bangbang|double|exclamation|mark|punctuation
+interrobang|exclamation question mark|!|!?|?|exclamation|interrobang|mark|punctuation|question
+question|red question mark|confused|?|mark|punctuation|question|red
+grey_question|white question mark|?|mark|outlined|punctuation|question|white
+grey_exclamation|white exclamation mark|!|bang|exclamation|mark|outlined|punctuation|white
+exclamation|red exclamation mark|bang|!|exclamation|mark|punctuation|red
+wavy_dash|wavy dash|dash|punctuation|wavy
+currency_exchange|currency exchange|bank|currency|exchange|money
+heavy_dollar_sign|heavy dollar sign|billion|cash|charge|currency|dollar|heavy|million|money|pay|sign
+medical_symbol|medical symbol|aesculapius|medical|medicine|staff|symbol
+recycle|recycling symbol|environment|green|recycle|recycling|symbol
+fleur_de_lis|fleur-de-lis|knights
+trident|trident emblem|anchor|emblem|poseidon|ship|tool|trident
+name_badge|name badge|badge|name
+beginner|japanese symbol for beginner|beginner|chevron|green|japanese|leaf|symbol|tool|yellow
+o|hollow red circle|circle|heavy|hollow|large|o|red
+white_check_mark|check mark button|✓|button|check|checked|checkmark|complete|completed|done|fixed|mark|tick
+ballot_box_with_check|check box with check|✓|ballot|box|check|checked|done|off|tick
+heavy_check_mark|check mark|✓|check|checked|checkmark|done|heavy|mark|tick
+x|cross mark|×|cancel|cross|mark|multiplication|multiply|x
+negative_squared_cross_mark|cross mark button|×|button|cross|mark|multiplication|multiply|square|x
+curly_loop|curly loop|curl|curly|loop
+loop|double curly loop|curl|curly|double|loop
+part_alternation_mark|part alternation mark|alternation|mark|part
+eight_spoked_asterisk|eight-spoked asterisk|*|asterisk|eight-spoked
+eight_pointed_black_star|eight-pointed star|*|eight-pointed|star
+sparkle|sparkle|*
+copyright|copyright|c
+registered|registered|r
+tm|trade mark|trademark|mark|tm|trade
+hash|keycap: #|number
+asterisk|keycap: *
+zero|keycap: 0|0|keycap|zero
+one|keycap: 1|1|keycap|one
+two|keycap: 2|2|keycap|two
+three|keycap: 3|3|keycap|three
+four|keycap: 4|4|four|keycap
+five|keycap: 5|5|five|keycap
+six|keycap: 6|6|keycap|six
+seven|keycap: 7|7|keycap|seven
+eight|keycap: 8|8|eight|keycap
+nine|keycap: 9|9|keycap|nine
+keycap_ten|keycap: 10
+capital_abcd|input latin uppercase|letters|abcd|input|latin|uppercase
+abcd|input latin lowercase|abcd|input|latin|letters|lowercase
+1234|input numbers|numbers|1234|input
+symbols|input symbols|&|%|♪|〒|input|symbols
+abc|input latin letters|alphabet|abc|input|latin|letters
+a|a button (blood type)|blood|button|type
+ab|ab button (blood type)|ab|blood|button|type
+b|b button (blood type)|b|blood|button|type
+cl|cl button|button|cl
+cool|cool button|button|cool
+free|free button|button|free
+information_source|information|i
+id|id button|button|id|identity
+m|circled m|circle|circled|m
+new|new button|fresh|button|new
+ng|ng button|button|ng
+o2|o button (blood type)|blood|button|o|type
+ok|ok button|yes|button|ok|okay
+parking|p button|button|p|parking
+sos|sos button|help|emergency|button|sos
+up|up! button|button|mark|up|up!
+vs|vs button|button|versus|vs
+koko|japanese “here” button|button|here|japanese|katakana
+sa|japanese “service charge” button|button|charge|japanese|katakana|service
+u6708|japanese “monthly amount” button|amount|button|ideograph|japanese|monthly
+u6709|japanese “not free of charge” button|button|charge|free|ideograph|japanese|not
+u6307|japanese “reserved” button|button|ideograph|japanese|reserved
+ideograph_advantage|japanese “bargain” button|bargain|button|ideograph|japanese
+u5272|japanese “discount” button|button|discount|ideograph|japanese
+u7121|japanese “free of charge” button|button|charge|free|ideograph|japanese
+u7981|japanese “prohibited” button|button|ideograph|japanese|prohibited
+accept|japanese “acceptable” button|acceptable|button|ideograph|japanese
+u7533|japanese “application” button|application|button|ideograph|japanese
+u5408|japanese “passing grade” button|button|grade|ideograph|japanese|passing
+u7a7a|japanese “vacancy” button|button|ideograph|japanese|vacancy
+congratulations|japanese “congratulations” button|button|congratulations|ideograph|japanese
+secret|japanese “secret” button|button|ideograph|japanese|secret
+u55b6|japanese “open for business” button|business|button|ideograph|japanese|open
+u6e80|japanese “no vacancy” button|button|ideograph|japanese|no|vacancy
+red_circle|red circle|circle|geometric|red
+orange_circle|orange circle|circle|orange
+yellow_circle|yellow circle|circle|yellow
+green_circle|green circle|circle|green
+large_blue_circle|blue circle|blue|circle|geometric
+purple_circle|purple circle|circle|purple
+brown_circle|brown circle|brown|circle
+black_circle|black circle|black|circle|geometric
+white_circle|white circle|circle|geometric|white
+red_square|red square|card|penalty|red|square
+orange_square|orange square|orange|square
+yellow_square|yellow square|card|penalty|square|yellow
+green_square|green square|green|square
+blue_square|blue square|blue|square
+purple_square|purple square|purple|square
+brown_square|brown square|brown|square
+black_large_square|black large square|black|geometric|large|square
+white_large_square|white large square|geometric|large|square|white
+black_medium_square|black medium square|black|geometric|medium|square
+white_medium_square|white medium square|geometric|medium|square|white
+black_medium_small_square|black medium-small square|black|geometric|medium-small|square
+white_medium_small_square|white medium-small square|geometric|medium-small|square|white
+black_small_square|black small square|black|geometric|small|square
+white_small_square|white small square|geometric|small|square|white
+large_orange_diamond|large orange diamond|diamond|geometric|large|orange
+large_blue_diamond|large blue diamond|blue|diamond|geometric|large
+small_orange_diamond|small orange diamond|diamond|geometric|orange|small
+small_blue_diamond|small blue diamond|blue|diamond|geometric|small
+small_red_triangle|red triangle pointed up|geometric|pointed|red|triangle|up
+small_red_triangle_down|red triangle pointed down|down|geometric|pointed|red|triangle
+diamond_shape_with_a_dot_inside|diamond with a dot|comic|diamond|dot|geometric
+radio_button|radio button|button|geometric|radio
+white_square_button|white square button|button|geometric|outlined|square|white
+black_square_button|black square button|black|button|geometric|square
+checkered_flag|chequered flag|milestone|finish|checkered|chequered|flag|flags|game|race|racing|sport|win
+triangular_flag_on_post|triangular flag|construction|flag|golf|post|triangular
+crossed_flags|crossed flags|celebration|cross|crossed|flags|japanese
+black_flag|black flag|black|flag|waving
+white_flag|white flag|flag|waving|white
+rainbow_flag|rainbow flag|pride|bisexual|flag|gay|genderqueer|glbt|glbtq|lesbian|lgbt|lgbtq|lgbtqia|queer|rainbow|trans|transgender
+transgender_flag|transgender flag|blue|flag|light|pink|transgender|white
+pirate_flag|pirate flag|flag|jolly|pirate|plunder|roger|treasure
+ascension_island|flag: ascension island
+andorra|flag: andorra
+united_arab_emirates|flag: united arab emirates
+afghanistan|flag: afghanistan
+antigua_barbuda|flag: antigua & barbuda
+anguilla|flag: anguilla
+albania|flag: albania
+armenia|flag: armenia
+angola|flag: angola
+antarctica|flag: antarctica
+argentina|flag: argentina
+american_samoa|flag: american samoa
+austria|flag: austria
+australia|flag: australia
+aruba|flag: aruba
+aland_islands|flag: åland islands
+azerbaijan|flag: azerbaijan
+bosnia_herzegovina|flag: bosnia & herzegovina
+barbados|flag: barbados
+bangladesh|flag: bangladesh
+belgium|flag: belgium
+burkina_faso|flag: burkina faso
+bulgaria|flag: bulgaria
+bahrain|flag: bahrain
+burundi|flag: burundi
+benin|flag: benin
+st_barthelemy|flag: st. barthélemy
+bermuda|flag: bermuda
+brunei|flag: brunei
+bolivia|flag: bolivia
+caribbean_netherlands|flag: caribbean netherlands
+brazil|flag: brazil
+bahamas|flag: bahamas
+bhutan|flag: bhutan
+bouvet_island|flag: bouvet island
+botswana|flag: botswana
+belarus|flag: belarus
+belize|flag: belize
+canada|flag: canada
+cocos_islands|flag: cocos (keeling) islands|keeling
+congo_kinshasa|flag: congo - kinshasa
+central_african_republic|flag: central african republic
+congo_brazzaville|flag: congo - brazzaville
+switzerland|flag: switzerland
+cote_divoire|flag: côte d’ivoire|ivory
+cook_islands|flag: cook islands
+chile|flag: chile
+cameroon|flag: cameroon
+cn|flag: china|china
+colombia|flag: colombia
+clipperton_island|flag: clipperton island
+costa_rica|flag: costa rica
+cuba|flag: cuba
+cape_verde|flag: cape verde
+curacao|flag: curaçao
+christmas_island|flag: christmas island
+cyprus|flag: cyprus
+czech_republic|flag: czechia
+de|flag: germany|flag|germany
+diego_garcia|flag: diego garcia
+djibouti|flag: djibouti
+denmark|flag: denmark
+dominica|flag: dominica
+dominican_republic|flag: dominican republic
+algeria|flag: algeria
+ceuta_melilla|flag: ceuta & melilla
+ecuador|flag: ecuador
+estonia|flag: estonia
+egypt|flag: egypt
+western_sahara|flag: western sahara
+eritrea|flag: eritrea
+es|flag: spain|spain
+ethiopia|flag: ethiopia
+eu|flag: european union
+finland|flag: finland
+fiji|flag: fiji
+falkland_islands|flag: falkland islands
+micronesia|flag: micronesia
+faroe_islands|flag: faroe islands
+fr|flag: france|france|french
+gabon|flag: gabon
+gb|flag: united kingdom|flag|british
+grenada|flag: grenada
+georgia|flag: georgia
+french_guiana|flag: french guiana
+guernsey|flag: guernsey
+ghana|flag: ghana
+gibraltar|flag: gibraltar
+greenland|flag: greenland
+gambia|flag: gambia
+guinea|flag: guinea
+guadeloupe|flag: guadeloupe
+equatorial_guinea|flag: equatorial guinea
+greece|flag: greece
+south_georgia_south_sandwich_islands|flag: south georgia & south sandwich islands
+guatemala|flag: guatemala
+guam|flag: guam
+guinea_bissau|flag: guinea-bissau
+guyana|flag: guyana
+hong_kong|flag: hong kong sar china
+heard_mcdonald_islands|flag: heard & mcdonald islands
+honduras|flag: honduras
+croatia|flag: croatia
+haiti|flag: haiti
+hungary|flag: hungary
+canary_islands|flag: canary islands
+indonesia|flag: indonesia
+ireland|flag: ireland
+israel|flag: israel
+isle_of_man|flag: isle of man
+india|flag: india
+british_indian_ocean_territory|flag: british indian ocean territory
+iraq|flag: iraq
+iran|flag: iran
+iceland|flag: iceland
+it|flag: italy|italy
+jersey|flag: jersey
+jamaica|flag: jamaica
+jordan|flag: jordan
+jp|flag: japan|japan
+kenya|flag: kenya
+kyrgyzstan|flag: kyrgyzstan
+cambodia|flag: cambodia
+kiribati|flag: kiribati
+comoros|flag: comoros
+st_kitts_nevis|flag: st. kitts & nevis
+north_korea|flag: north korea
+kr|flag: south korea|korea
+kuwait|flag: kuwait
+cayman_islands|flag: cayman islands
+kazakhstan|flag: kazakhstan
+laos|flag: laos
+lebanon|flag: lebanon
+st_lucia|flag: st. lucia
+liechtenstein|flag: liechtenstein
+sri_lanka|flag: sri lanka
+liberia|flag: liberia
+lesotho|flag: lesotho
+lithuania|flag: lithuania
+luxembourg|flag: luxembourg
+latvia|flag: latvia
+libya|flag: libya
+morocco|flag: morocco
+monaco|flag: monaco
+moldova|flag: moldova
+montenegro|flag: montenegro
+st_martin|flag: st. martin
+madagascar|flag: madagascar
+marshall_islands|flag: marshall islands
+macedonia|flag: north macedonia
+mali|flag: mali
+myanmar|flag: myanmar (burma)|burma
+mongolia|flag: mongolia
+macau|flag: macao sar china
+northern_mariana_islands|flag: northern mariana islands
+martinique|flag: martinique
+mauritania|flag: mauritania
+montserrat|flag: montserrat
+malta|flag: malta
+mauritius|flag: mauritius
+maldives|flag: maldives
+malawi|flag: malawi
+mexico|flag: mexico
+malaysia|flag: malaysia
+mozambique|flag: mozambique
+namibia|flag: namibia
+new_caledonia|flag: new caledonia
+niger|flag: niger
+norfolk_island|flag: norfolk island
+nigeria|flag: nigeria
+nicaragua|flag: nicaragua
+netherlands|flag: netherlands
+norway|flag: norway
+nepal|flag: nepal
+nauru|flag: nauru
+niue|flag: niue
+new_zealand|flag: new zealand
+oman|flag: oman
+panama|flag: panama
+peru|flag: peru
+french_polynesia|flag: french polynesia
+papua_new_guinea|flag: papua new guinea
+philippines|flag: philippines
+pakistan|flag: pakistan
+poland|flag: poland
+st_pierre_miquelon|flag: st. pierre & miquelon
+pitcairn_islands|flag: pitcairn islands
+puerto_rico|flag: puerto rico
+palestinian_territories|flag: palestinian territories
+portugal|flag: portugal
+palau|flag: palau
+paraguay|flag: paraguay
+qatar|flag: qatar
+reunion|flag: réunion
+romania|flag: romania
+serbia|flag: serbia
+ru|flag: russia|russia
+rwanda|flag: rwanda
+saudi_arabia|flag: saudi arabia
+solomon_islands|flag: solomon islands
+seychelles|flag: seychelles
+sudan|flag: sudan
+sweden|flag: sweden
+singapore|flag: singapore
+st_helena|flag: st. helena
+slovenia|flag: slovenia
+svalbard_jan_mayen|flag: svalbard & jan mayen
+slovakia|flag: slovakia
+sierra_leone|flag: sierra leone
+san_marino|flag: san marino
+senegal|flag: senegal
+somalia|flag: somalia
+suriname|flag: suriname
+south_sudan|flag: south sudan
+sao_tome_principe|flag: são tomé & príncipe
+el_salvador|flag: el salvador
+sint_maarten|flag: sint maarten
+syria|flag: syria
+swaziland|flag: eswatini
+tristan_da_cunha|flag: tristan da cunha
+turks_caicos_islands|flag: turks & caicos islands
+chad|flag: chad
+french_southern_territories|flag: french southern territories
+togo|flag: togo
+thailand|flag: thailand
+tajikistan|flag: tajikistan
+tokelau|flag: tokelau
+timor_leste|flag: timor-leste
+turkmenistan|flag: turkmenistan
+tunisia|flag: tunisia
+tonga|flag: tonga
+tr|flag: turkey|turkey
+trinidad_tobago|flag: trinidad & tobago
+tuvalu|flag: tuvalu
+taiwan|flag: taiwan
+tanzania|flag: tanzania
+ukraine|flag: ukraine
+uganda|flag: uganda
+us_outlying_islands|flag: u.s. outlying islands
+united_nations|flag: united nations
+us|flag: united states|flag|united|america
+uruguay|flag: uruguay
+uzbekistan|flag: uzbekistan
+vatican_city|flag: vatican city
+st_vincent_grenadines|flag: st. vincent & grenadines
+venezuela|flag: venezuela
+british_virgin_islands|flag: british virgin islands
+us_virgin_islands|flag: u.s. virgin islands
+vietnam|flag: vietnam
+vanuatu|flag: vanuatu
+wallis_futuna|flag: wallis & futuna
+samoa|flag: samoa
+kosovo|flag: kosovo
+yemen|flag: yemen
+mayotte|flag: mayotte
+south_africa|flag: south africa
+zambia|flag: zambia
+zimbabwe|flag: zimbabwe
+england|flag: england
+scotland|flag: scotland
+wales|flag: wales`;
 
 const NAMES = Object.keys(EMOJI);
 

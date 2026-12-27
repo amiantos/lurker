@@ -91,7 +91,7 @@ import AppModal from '../AppModal.vue';
 import { useReactionsStore } from '../../stores/reactions.js';
 import { tagSupport, useNetworksStore } from '../../stores/networks.js';
 import { blockImeEnter, useImeSafeInput } from '../../composables/useImeSafeInput.js';
-import { reactionFromInput, searchEmojiSync } from '../../utils/emojiShortcodes.js';
+import { reactionFromInput, searchEmojiByWordSync } from '../../utils/emojiShortcodes.js';
 import { emojiFn, preloadEmoji } from '../../composables/useEmoji.js';
 import { isValidReactionValue } from '../../../../shared/reactions.js';
 
@@ -126,18 +126,13 @@ const typedValue = computed(() => reactionFromInput(typed.value));
 const tooLong = computed(() => !!typedValue.value && !isValidReactionValue(typedValue.value));
 
 // Colons are optional: the field is only ever a reaction. Two characters before
-// searching, as in the composer's picker (#402). Reading emojiFn() recomputes
+// searching, as in the composer's picker (#402). Words may be several, to
+// match a description (`crying face`, #1660). Reading emojiFn() recomputes
 // this once the lazily-loaded table lands.
 const suggestions = computed(() => {
   if (!emojiFn()) return [];
-  const m = typed.value.trim().match(/^:?([\w+-]{2,}):?$/);
-  if (!m) return [];
-  // Aliases share a glyph (`:+1:` / `:thumbsup:`): dedupe, and search past the
-  // cap so dropping them does not leave the row short.
-  const seen = new Set<string>();
-  return searchEmojiSync(m[1], QUICK.length * 3)
-    .filter((s) => !seen.has(s.emoji) && !!seen.add(s.emoji))
-    .slice(0, QUICK.length);
+  const m = typed.value.trim().match(/^:?([\w+-][\w+ -]*[\w+-]):?$/);
+  return m ? searchEmojiByWordSync(m[1], QUICK.length) : [];
 });
 
 const rowItems = computed(() =>
