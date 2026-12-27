@@ -34,7 +34,8 @@ vi.mock('./networks.js', () => ({
 const toastPush = vi.hoisted(() => vi.fn<(t: { title: string }) => void>());
 vi.mock('./toasts.js', () => ({ useToastsStore: () => ({ push: toastPush }) }));
 vi.mock('../composables/useSocket.js', () => ({
-  socketSend: vi.fn<(payload: unknown) => boolean>(),
+  // True: the frame went. The mark-read pacer keeps one that did not.
+  socketSend: vi.fn<(payload: unknown) => boolean>(() => true),
 }));
 
 import {

@@ -186,8 +186,10 @@ export function useChatBootstrap({ onJump }: ChatBootstrapOptions = {}): void {
       });
       // Closing the tab: the pointer held back is still owed (#1721).
       window.addEventListener('pagehide', flushMarkRead);
-      // One that could not go while the socket was down goes on the next.
+      // One that could not go while the socket was down goes on the next. Also
+      // now: the socket may have reopened while the fetch above was awaited.
       onSocketOpen(flushMarkRead);
+      flushMarkRead();
       watch(() => settings.effective('client.idle.delay_seconds'), attentionSettingChanged);
     }
     startBufferHydration();
