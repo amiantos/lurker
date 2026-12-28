@@ -59,6 +59,8 @@ function mountChat(userMetadata: Record<string, unknown>) {
 
 const row = (id: number) => wrapper!.find(`[data-msg-id="${id}"]`);
 const timeTitle = (id: number) => row(id).find('.time').attributes('title');
+// The tooltip's second line: the author's own time, under the line's date.
+const theirLine = (id: number) => timeTitle(id)?.split('\n')[1];
 const nickColour = (id: number) =>
   (row(id).find('.prefix .nick-ref').element as HTMLElement).style.color;
 
@@ -71,18 +73,26 @@ describe('MessageList — author metadata', () => {
 
   it("puts the line's time on its author's clock in the tooltip, where a zone is known", () => {
     mountChat({ bob: { tz: 'Europe/Berlin' }, me: { tz: 'Asia/Tokyo' } });
-    expect(timeTitle(1)).toMatch(/^bob's time: Wed.*14:00 \(Europe\/Berlin\)$/);
-    expect(timeTitle(2)).toBeUndefined();
-    // Own lines get no tooltip, zone known or not.
-    expect(timeTitle(3)).toBeUndefined();
+    expect(theirLine(1)).toMatch(/^bob's time: Wed.*14:00 \(Europe\/Berlin\)$/);
+    expect(theirLine(2)).toBeUndefined();
+    // Own lines get no such line, zone known or not.
+    expect(theirLine(3)).toBeUndefined();
+  });
+
+  it("leads every timestamp's tooltip with the line's whole date (#1709)", () => {
+    mountChat({ bob: { tz: 'Europe/Berlin' } });
+    for (const id of [1, 2, 3]) {
+      expect(timeTitle(id)?.split('\n')[0]).toMatch(/2026/);
+      expect(timeTitle(id)?.split('\n')[0]).toMatch(/July|Jul/);
+    }
   });
 
   it('takes a zone the user set on someone, on a network with no metadata', async () => {
     mountChat({});
-    expect(timeTitle(2)).toBeUndefined();
+    expect(theirLine(2)).toBeUndefined();
     useNickMetadataStore().applyUpdate(1, 'carol', { timezone: 'America/New_York' });
     await nextTick();
-    expect(timeTitle(2)).toMatch(/^carol's time: Wed.*08:00 \(America\/New_York\)$/);
+    expect(theirLine(2)).toMatch(/^carol's time: Wed.*08:00 \(America\/New_York\)$/);
   });
 
   it('paints a published colour fitted to the palette, and a picked slot over it', async () => {
@@ -101,8 +111,8 @@ describe('MessageList — author metadata', () => {
     const b = useBuffersStore().findByTarget(1, '#chan')!;
     b.messages.push(message(4, 'carol', { relayBot: 'bridge', relaySource: 'discord' }) as never);
     await nextTick();
-    expect(timeTitle(2)).toMatch(/^carol's time/);
-    expect(timeTitle(4)).toBeUndefined();
+    expect(theirLine(2)).toMatch(/^carol's time/);
+    expect(theirLine(4)).toBeUndefined();
     expect(nickColour(4)).not.toBe(nickColour(2));
   });
 });

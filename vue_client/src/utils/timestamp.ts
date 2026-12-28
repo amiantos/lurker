@@ -68,6 +68,27 @@ function dateTimeFormatter(hour12: boolean | undefined): Intl.DateTimeFormat {
   return fmt;
 }
 
+// One per clock, as above: the weekday, the whole date and the time to the second.
+const DTF_FULL = new Map<boolean, Intl.DateTimeFormat>();
+
+// A line's whole date and time for its timestamp's tooltip (#1709): the row
+// shows only the time, so far up a buffer nothing says which day it is.
+export function formatFullDateTime(iso: string | undefined, hour12 = false): string | undefined {
+  if (!iso) return undefined;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return undefined;
+  let fmt = DTF_FULL.get(hour12);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat(undefined, {
+      dateStyle: 'full',
+      timeStyle: 'medium',
+      hourCycle: hour12 ? 'h12' : 'h23',
+    });
+    DTF_FULL.set(hour12, fmt);
+  }
+  return fmt.format(d);
+}
+
 // Returns the raw string when it doesn't parse, as a tooltip fallback.
 export function formatRelative(iso: string): string {
   if (!iso) return '';

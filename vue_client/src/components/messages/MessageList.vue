@@ -69,7 +69,9 @@
         :data-cons-first-id="entry.firstId ?? null"
         :data-cons-last-id="entry.lastId ?? null"
       >
-        <span class="time">{{ entry.continuationTime ? '' : time(entry.time) }}</span>
+        <span class="time" :title="dateTitle(entry.time)">{{
+          entry.continuationTime ? '' : time(entry.time)
+        }}</span>
         <span class="prefix p-cons">--</span>
         <span class="body meta-body">
           <template v-for="(g, gi) in entry.groups" :key="gi"
@@ -118,9 +120,12 @@
               :is="entry.expanded ? ChevronDownIcon : ChevronRightIcon"
               aria-hidden="true"
             /></button
-          ><span v-if="compactMode && !entry.continuationTime" class="time trailing">{{
-            time(entry.time)
-          }}</span>
+          ><span
+            v-if="compactMode && !entry.continuationTime"
+            class="time trailing"
+            :title="dateTitle(entry.time)"
+            >{{ time(entry.time) }}</span
+          >
         </span>
       </div>
       <MessageRow v-else v-slot="{ row, active }" :row="entry" :id="entry.m?.id">
@@ -489,7 +494,12 @@ import ReplyQuote from './ReplyQuote.vue';
 import { ROWS_IN_USE } from './MessageRow.vue';
 import { parseUserHost } from '../../utils/userhost.js';
 import { prefixOf, statusAudience } from '../../utils/memberPrefix.js';
-import { formatTimestamp, formatDuration, formatDate } from '../../utils/timestamp.js';
+import {
+  formatTimestamp,
+  formatDuration,
+  formatDate,
+  formatFullDateTime,
+} from '../../utils/timestamp.js';
 import { is12Hour, theirTimeTitle } from '../../utils/timeZone.js';
 import { userDateTime } from '../../utils/userClock.js';
 import { limitPhrase, modePhrase } from '../../utils/consolidate.js';
@@ -1043,16 +1053,28 @@ function time(iso: string | undefined): string {
   return `${formatTimestamp(iso, dateFmt)} ${t}`;
 }
 
+// The whole date and time of a timestamp, for its tooltip (#1709).
+function dateTitle(iso: string | undefined): string | undefined {
+  return formatFullDateTime(iso, is12Hour(tsFormat.value as string));
+}
+
 // A line's time on its author's clock, where their time zone is known (#1450).
 // Not on a relayed author's: the zone would be that of whoever shares their
 // nick here.
-function timeTitle(m: ChatMessage | undefined): string | undefined {
-  if (!m?.nick || m.self || m.relayBot) return undefined;
+function theirTime(m: ChatMessage): string | undefined {
+  if (!m.nick || m.self || m.relayBot) return undefined;
   if (m.type !== 'message' && m.type !== 'action' && m.type !== 'notice') return undefined;
   const zone = networks.metadataFor(buffer.value?.networkId, m.nick)?.tz;
   return zone
     ? theirTimeTitle(m.nick, m.time, zone, is12Hour(tsFormat.value as string))
     : undefined;
+}
+
+// A timestamp's tooltip: the line's date and time, then its author's own time.
+function timeTitle(m: ChatMessage | undefined): string | undefined {
+  if (!m) return undefined;
+  const lines = [dateTitle(m.time), theirTime(m)].filter(Boolean);
+  return lines.length ? lines.join('\n') : undefined;
 }
 
 function onUnclearClick(): void {
