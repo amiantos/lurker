@@ -13,6 +13,16 @@ describe('emojiForShortcode', () => {
     expect(emojiForShortcode('+1')).toBe('👍');
   });
 
+  it('knows the emoji gemoji lacks, by their Unicode names (#1777)', () => {
+    // Emoji 15.1, 16.0 and 17.0.
+    expect(emojiForShortcode('phoenix')).toBe('🐦‍🔥');
+    expect(emojiForShortcode('face_with_bags_under_eyes')).toBe('🫩');
+    expect(emojiForShortcode('orca')).toBe('🫍');
+    // A flag is named for its place, like the rest.
+    expect(emojiForShortcode('sark')).toBe('🇨🇶');
+    expect(emojiForShortcode('family_adult_adult_child')).toBe('🧑‍🧑‍🧒');
+  });
+
   it('is case-insensitive', () => {
     expect(emojiForShortcode('BONE')).toBe('🦴');
   });
