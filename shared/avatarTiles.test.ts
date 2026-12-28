@@ -112,6 +112,9 @@ describe('avatarInitial', () => {
     expect(avatarInitial('~émile')).toBe('É');
     expect(avatarInitial('[дима]')).toBe('Д');
     expect(avatarInitial('-𝒳ander')).toBe('𝒳');
+    // Circled and squared letters are symbols to Unicode, and still letters here.
+    expect(avatarInitial('ⓐⓛⓘⓒⓔ 2')).toBe('ⓐ');
+    expect(avatarInitial('🅳🅰🆅🅴 from work')).toBe('🅳');
   });
 
   it('keeps the first character of a name with no letter or digit', () => {

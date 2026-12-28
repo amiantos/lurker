@@ -109,11 +109,12 @@ function djb2(str: string): number {
 /**
  * The letter an Initial set draws for `name` (#1769): its first letter or
  * digit, upper-cased, so `[EWG]Fartbarf` gets an E and not a bracket. A name
- * with neither (`^_^`, an emoji) keeps its first character.
+ * with neither (`^_^`, an emoji) keeps its first character. Alphabetic, not
+ * just letters: circled and squared ones (`ⓐ`, `🅳`) are symbols to Unicode.
  */
 export function avatarInitial(name: string): string | null {
   const chars = Array.from(name.trim());
-  const first = chars.find((c) => /[\p{L}\p{N}]/u.test(c)) ?? chars[0];
+  const first = chars.find((c) => /[\p{Alphabetic}\p{N}]/u.test(c)) ?? chars[0];
   return first ? first.toUpperCase() : null;
 }
 
