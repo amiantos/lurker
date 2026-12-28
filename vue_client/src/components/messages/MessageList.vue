@@ -1052,7 +1052,11 @@ function time(iso: string | undefined): string {
 // time, so far up a buffer nothing says which day it is. In the user's date
 // format (look.buffer.date_format), like every date outside the list.
 function dateTitle(iso: string | undefined): string | undefined {
-  return (iso && userDateTime(iso)) || undefined;
+  // Read as the row's own time() reads it: a time with no zone is local there,
+  // and UTC to userDateTime.
+  const at = iso ? new Date(iso) : null;
+  if (!at || Number.isNaN(at.getTime())) return undefined;
+  return userDateTime(at.toISOString()) || undefined;
 }
 
 // A line's time on its author's clock, where their time zone is known (#1450).

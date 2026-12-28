@@ -91,6 +91,17 @@ describe('MessageList — author metadata', () => {
     expect(timeTitle(2)?.split('\n')[0]).toMatch(/^\d\d\/0[67]\/2026 \d/);
   });
 
+  it('reads a time with no zone as the row does, so the two agree', async () => {
+    mountChat({});
+    const b = useBuffersStore().ensure(1, '#chan', 9);
+    b.messages.push(message(5, 'carol', { time: '2026-07-01T00:30:00' }) as never);
+    b.messages.push(message(6, 'carol', { time: 'not a time' }) as never);
+    await nextTick();
+    // Local half past midnight on the 1st, whatever the runner's zone.
+    expect(timeTitle(5)).toBe('2026-07-01 00:30');
+    expect(timeTitle(6)).toBeUndefined();
+  });
+
   it('takes a zone the user set on someone, on a network with no metadata', async () => {
     mountChat({});
     expect(theirLine(2)).toBeUndefined();
