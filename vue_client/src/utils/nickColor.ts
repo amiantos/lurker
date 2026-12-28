@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-import { createUrlRegex } from '../../../shared/urlPattern.js';
+import { createUrlRegex, isBareHost } from '../../../shared/urlPattern.js';
 import { shortcodeScanRegex } from './emojiShortcodes.js';
 import {
   hidesText,
@@ -130,16 +130,19 @@ export function trimTrailingPunctuation(s: string): string {
   return s.slice(0, end);
 }
 
-// Bare email: "name@host.tld" with no scheme. The [^:]+@ guard rules out
-// strings that already have a scheme prefix (mailto:, http://user@host), and
-// a www. host wins even with an @ in its path (www.example.com/@alice).
+// Bare email: "name@host.tld" with no scheme. The [^:/]+@ guard rules out
+// strings that already have a scheme prefix (mailto:, http://user@host) and a
+// bare host with an @ in its path (example.com/@alice), and a www. host wins
+// the same way (www.example.com/@alice).
 function isBareEmail(matched: string): boolean {
-  return !/^www\./i.test(matched) && /^[^:]+@/.test(matched);
+  return !/^www\./i.test(matched) && /^[^:/]+@/.test(matched);
 }
 
 function urlHref(matched: string): string {
   if (/^www\./i.test(matched)) return `http://${matched}`;
   if (isBareEmail(matched)) return `mailto:${matched}`;
+  // A bare host (#1767): https, which nearly every site answers on now.
+  if (isBareHost(matched)) return `https://${matched}`;
   return matched;
 }
 

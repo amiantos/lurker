@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { describe, it, expect } from 'vitest';
-import { createUrlRegex } from './urlPattern.js';
+import { createUrlRegex, isBareHost } from './urlPattern.js';
 
 function urls(text: string): string[] {
   return text.match(createUrlRegex()) ?? [];
@@ -44,6 +44,69 @@ describe('createUrlRegex', () => {
 
   it('is case-insensitive on the scheme', () => {
     expect(urls('HTTPS://Example.com')).toEqual(['HTTPS://Example.com']);
+  });
+
+  // Bare hosts (#1767).
+  it('matches a bare host on a common ending', () => {
+    expect(urls('go to github.com now')).toEqual(['github.com']);
+    expect(urls('lurker.chat, heise.de. and (example.org)')).toEqual([
+      'lurker.chat',
+      'heise.de',
+      'example.org',
+    ]);
+    expect(urls('bbc.co.uk Example.COM x.com')).toEqual(['bbc.co.uk', 'Example.COM', 'x.com']);
+    expect(urls('example.com:8080')).toEqual(['example.com:8080']);
+  });
+
+  it('matches a bare host with a path on any real ending', () => {
+    expect(urls('see example.com/path?x=1 here')).toEqual(['example.com/path?x=1']);
+    expect(urls('docs.rs/tokio youtu.be/abc example.com:8080/x')).toEqual([
+      'docs.rs/tokio',
+      'youtu.be/abc',
+      'example.com:8080/x',
+    ]);
+    expect(urls('example.com/@alice')).toEqual(['example.com/@alice']);
+  });
+
+  it('leaves words with a dot in them alone', () => {
+    for (const text of [
+      'main.rs and node.js',
+      'README.md build.sh file.txt archive.zip',
+      'ok.so I went',
+      'this.is fine, wait.it works',
+      'console.log user.name window.location',
+      'v2.10.0 1.2.3.4 e.g.this a.b',
+      'foo.bar/baz localhost:3000',
+    ]) {
+      expect({ text, urls: urls(text) }).toEqual({ text, urls: [] });
+    }
+  });
+
+  it('does not start a bare host inside a longer token', () => {
+    for (const text of [
+      'src/main.rs lib/example.com',
+      '#lurker.chat',
+      'irc://irc.libera.chat',
+      'example.com.zzz',
+      '~example.com',
+    ]) {
+      expect({ text, urls: urls(text) }).toEqual({ text, urls: [] });
+    }
+    // An address is still an address, not a host.
+    expect(urls('bob@example.com first.de@example.com')).toEqual([
+      'bob@example.com',
+      'first.de@example.com',
+    ]);
+  });
+
+  it('tells a bare host from every other match', () => {
+    expect(isBareHost('example.com')).toBe(true);
+    expect(isBareHost('example.com/@alice')).toBe(true);
+    expect(isBareHost('example.com:8080/x')).toBe(true);
+    expect(isBareHost('https://example.com')).toBe(false);
+    expect(isBareHost('www.example.com')).toBe(false);
+    expect(isBareHost('mailto:hi@example.com')).toBe(false);
+    expect(isBareHost('bob@example.com')).toBe(false);
   });
 
   it('returns a fresh, non-shared regex each call', () => {

@@ -446,6 +446,20 @@ describe('splitTextByTokens — <angle-bracketed> URLs', () => {
     ]);
   });
 
+  it('links a bare host as https (#1767)', () => {
+    expect(parse('see github.com/amiantos/lurker.')).toEqual([
+      { text: 'see ' },
+      { text: 'github.com/amiantos/lurker', url: 'https://github.com/amiantos/lurker' },
+      { text: '.' },
+    ]);
+    // An @ in the path is not an email address.
+    expect(parse('example.com/@alice')).toEqual([
+      { text: 'example.com/@alice', url: 'https://example.com/@alice' },
+    ]);
+    expect(parse('<lurker.chat>')).toEqual([{ text: 'lurker.chat', url: 'https://lurker.chat' }]);
+    expect(parse('main.rs')).toEqual([{ text: 'main.rs' }]);
+  });
+
   it('does NOT trim trailing punctuation inside brackets', () => {
     // The brackets say where the address ends. Unbracketed, the period is sentence punctuation.
     expect(parse('<https://example.com/a.>')).toEqual([
