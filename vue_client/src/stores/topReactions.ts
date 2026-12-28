@@ -28,12 +28,16 @@ function isOneEmoji(value: string): boolean {
 const bare = (value: string) => value.replaceAll('\uFE0F', '');
 
 /** The quick row: the most used emoji first, then the defaults not already there,
- *  as many as the defaults number. */
-export function quickRow(top: readonly string[], defaults: readonly string[]): string[] {
+ *  `size` at most. */
+export function quickRow(
+  top: readonly string[],
+  defaults: readonly string[],
+  size = defaults.length,
+): string[] {
   const row: string[] = [];
   const seen = new Set<string>();
   for (const value of [...top.filter(isOneEmoji), ...defaults]) {
-    if (row.length === defaults.length) break;
+    if (row.length >= size) break;
     if (seen.has(bare(value))) continue;
     seen.add(bare(value));
     row.push(value);

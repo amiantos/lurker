@@ -92,6 +92,46 @@ describe('ReactModal', () => {
     wrapper.unmount();
   });
 
+  it('fills the row with as many picks as its width holds', async () => {
+    // happy-dom lays nothing out: give the row a width and each button one.
+    const observe = vi.fn<() => void>();
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe = observe;
+        disconnect() {}
+      },
+    );
+    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(400);
+    const rect = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockReturnValue({ width: 34 } as DOMRect);
+    useTopReactionsStore().apply(['🦴', '🔥', '🌮', '🚀', '🐝', '🍕']);
+    const wrapper = open();
+    await nextTick();
+    // 400 wide, 34 a button, no gap in happy-dom: eleven fit.
+    expect(observe).toHaveBeenCalled();
+    expect(row(wrapper)).toEqual([
+      '🦴',
+      '🔥',
+      '🌮',
+      '🚀',
+      '🐝',
+      '🍕',
+      '👍',
+      '❤️',
+      '😂',
+      '🎉',
+      '😮',
+    ]);
+    await type(wrapper, 'face');
+    expect(row(wrapper)).toHaveLength(11);
+    wrapper.unmount();
+    width.mockRestore();
+    rect.mockRestore();
+    vi.unstubAllGlobals();
+  });
+
   it('never shows more matches than the quick row holds', async () => {
     const wrapper = open();
     // `face` matches dozens.

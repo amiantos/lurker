@@ -31,9 +31,14 @@ describe('quickRow', () => {
     ]);
   });
 
-  it('never grows past the defaults', () => {
+  it('holds as many as the defaults number unless told a size', () => {
     const many = ['🦴', '🔥', '🌮', '🚀', '🐝', '🍕', '🎸', '🌈', '🧀', '🪩'];
     expect(quickRow(many, QUICK)).toEqual(many.slice(0, QUICK.length));
+    expect(quickRow(many, QUICK, 3)).toEqual(many.slice(0, 3));
+    // A wider row keeps going into the defaults.
+    expect(quickRow(many, QUICK, 12)).toEqual([...many, '👍', '❤️']);
+    // Nothing repeats to fill a row wider than there are picks.
+    expect(quickRow(['🦴'], QUICK, 15)).toEqual(['🦴', ...QUICK]);
   });
 });
 
