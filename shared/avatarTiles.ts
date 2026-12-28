@@ -113,8 +113,11 @@ function djb2(str: string): number {
  * just letters: circled and squared ones (`ⓐ`, `🅳`) are symbols to Unicode.
  */
 export function avatarInitial(name: string): string | null {
-  const chars = Array.from(name.trim());
-  const first = chars.find((c) => /[\p{Alphabetic}\p{N}]/u.test(c)) ?? chars[0];
+  // Composed, so an accent typed as its own mark stays on its letter.
+  const chars = Array.from(name.normalize('NFC').trim());
+  // Not a mark: some vowel points are alphabetic and draw nothing alone.
+  const first =
+    chars.find((c) => /[\p{Alphabetic}\p{Nd}]/u.test(c) && !/\p{M}/u.test(c)) ?? chars[0];
   return first ? first.toUpperCase() : null;
 }
 

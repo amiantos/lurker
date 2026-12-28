@@ -105,20 +105,25 @@ describe('avatarInitial', () => {
     expect(avatarInitial('_bob')).toBe('B');
     expect(avatarInitial('`^alice')).toBe('A');
     expect(avatarInitial('{7of9}')).toBe('7');
+    expect(avatarInitial('½alice')).toBe('A');
     expect(avatarInitial('  wren')).toBe('W');
   });
 
   it('reads letters of any script, whole', () => {
     expect(avatarInitial('~émile')).toBe('É');
+    // An accent typed as its own mark, and a mark with no letter under it.
+    expect(avatarInitial('_e\u0301mile')).toBe('É');
+    expect(avatarInitial('~\u05B0alice')).toBe('A');
     expect(avatarInitial('[дима]')).toBe('Д');
     expect(avatarInitial('-𝒳ander')).toBe('𝒳');
     // Circled and squared letters are symbols to Unicode, and still letters here.
-    expect(avatarInitial('ⓐⓛⓘⓒⓔ 2')).toBe('ⓐ');
+    expect(avatarInitial('ⓐⓛⓘⓒⓔ 2')).toBe('Ⓐ');
     expect(avatarInitial('🅳🅰🆅🅴 from work')).toBe('🅳');
   });
 
   it('keeps the first character of a name with no letter or digit', () => {
     expect(avatarInitial('^_^')).toBe('^');
+    expect(avatarInitial('½')).toBe('½');
     expect(avatarInitial('🦊')).toBe('🦊');
     expect(avatarInitial('')).toBeNull();
     expect(avatarInitial('   ')).toBeNull();
