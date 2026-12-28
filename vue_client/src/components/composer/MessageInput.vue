@@ -264,6 +264,7 @@ import {
   setEmojiStrip,
   setColorPickerOpen,
   setUploadMenuOpen,
+  setEmojiPanelOpen,
   moveEmojiActive,
   confirmEmojiActive,
   hasEmojiCandidates,
@@ -996,6 +997,48 @@ function closeColorPicker() {
   setColorPickerOpen(false);
 }
 
+function closeEmojiPanel() {
+  setEmojiPanelOpen(false);
+}
+
+// Escape in the panel's search field: back to the draft, caret where it was.
+function dismissEmojiPanel() {
+  closeEmojiPanel();
+  inputEl.value?.focus();
+}
+
+// A pick from the emoji panel (#1751) goes in at the caret, over any selection.
+// The textarea keeps its caret while the panel's search field has the focus.
+function onInsertEmoji(emoji: string): void {
+  const el = inputEl.value;
+  const value = text.value;
+  const start = el?.selectionStart ?? value.length;
+  const end = el?.selectionEnd ?? value.length;
+  cycling = true;
+  text.value = value.slice(0, start) + emoji + value.slice(end);
+  cycling = false;
+  // `cycling` skips what onInput does for a typed edit: a history walk or a
+  // Tab cycle must not put the old draft back over this one, and a suggester
+  // open on the old text is stale.
+  resetCompletion();
+  resetHistoryNav();
+  closePicker();
+  closeStrip();
+  closeChannelPicker();
+  closeEmojiStrip();
+  closeEmojiPicker();
+  // A pick made from the search field keeps the focus there for the next one.
+  const held = document.activeElement?.closest('.emoji-panel') ? document.activeElement : null;
+  queueMicrotask(() => {
+    const e2 = inputEl.value;
+    if (!e2) return;
+    if (!held) e2.focus();
+    e2.setSelectionRange(start + emoji.length, start + emoji.length);
+    // WebKit has focused a field on setSelectionRange; put the focus back.
+    if (held instanceof HTMLElement && document.activeElement !== held) held.focus();
+  });
+}
+
 // Every style is a toggle code: the same byte opens and closes the run. The
 // picker stays open, since another style or a colour usually follows.
 function onApplyStyle(style: FormatStyle): void {
@@ -1063,6 +1106,11 @@ function onKeydown(e: KeyboardEvent): void {
   if (e.key === 'Escape' && overlay.colorPickerOpen) {
     e.preventDefault();
     closeColorPicker();
+    return;
+  }
+  if (e.key === 'Escape' && overlay.emojiPanelOpen) {
+    e.preventDefault();
+    closeEmojiPanel();
     return;
   }
   // The desktop @-nick picker owns arrows, Tab and Enter ahead of the history,
@@ -2001,6 +2049,7 @@ function toggleHistory(): void {
   closeEmojiStrip();
   closeEmojiPicker();
   closeColorPicker();
+  closeEmojiPanel();
   historyPickerOpen.value = true;
 }
 
@@ -2111,6 +2160,7 @@ watch(active, (newActive, oldActive) => {
   closeEmojiStrip();
   closeEmojiPicker();
   closeColorPicker();
+  closeEmojiPanel();
   closeHistoryPicker();
   resetHistoryNav();
   // A split-confirm token does not transfer between buffers.
@@ -2156,6 +2206,7 @@ onBeforeUnmount(() => {
   closeEmojiStrip();
   closeEmojiPicker();
   closeColorPicker();
+  closeEmojiPanel();
   setUploadMenuOpen(false);
 });
 
@@ -2195,6 +2246,8 @@ onMounted(() => {
     onStyleApply: onApplyStyle,
     onColorReset: onPickReset,
     onColorClose: closeColorPicker,
+    onEmojiInsert: onInsertEmoji,
+    onEmojiDismiss: dismissEmojiPanel,
     onPickFile,
     onPickCamera,
     onAddress: addressInComposer,
@@ -2406,6 +2459,7 @@ async function submit() {
   closeEmojiStrip();
   closeEmojiPicker();
   closeColorPicker();
+  closeEmojiPanel();
   closeHistoryPicker();
   const raw = text.value;
   if (!raw.trim()) return;

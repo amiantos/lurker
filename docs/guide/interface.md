@@ -58,6 +58,11 @@ A tour of the Lurker window and how messages are organized.
   and you can give a reason there. `/delete [reason]` does the same for the last
   thing you said. People on a client that doesn't understand deletion still see
   the line, so the arrow after _message deleted_ shows you what it said too.
+- **Emoji.** Type `:` and two letters of a name (`:sm`) to complete an emoji.
+  `/emoji` opens a picker with the ones you use most and a search that knows
+  what an emoji is called and what it means (`/emoji laugh`); each pick goes in
+  where your cursor is, and Escape closes it. **Show emoji button**, in the
+  input settings, puts a button for the picker in the status bar.
 - Saved messages and user notes.
 - **Dimmed messages** at the foot of a buffer: yours, still to send. Lurker
   spaces out a long paste or a burst so the server doesn't drop the connection

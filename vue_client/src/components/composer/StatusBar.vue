@@ -128,6 +128,20 @@
         >
           <PaletteIcon />
         </button>
+        <button
+          v-if="showEmojiButton"
+          type="button"
+          class="tool-btn"
+          :class="{ on: overlay.emojiPanelOpen }"
+          :disabled="!sendable"
+          title="Emoji"
+          aria-label="Emoji"
+          :aria-expanded="overlay.emojiPanelOpen"
+          @mousedown.prevent
+          @click="onToggleEmojiPanel"
+        >
+          <SmileIcon />
+        </button>
       </div>
     </div>
     <SuggestionStrip
@@ -163,6 +177,16 @@
       @reset="resetColor"
       @close="closeColorPicker"
     />
+    <!-- v-if, not v-show: each opening starts from an empty search, or from
+         the one /emoji asked for. v-show: a suggestion strip lies over the
+         bar, where a phone-width panel would cover it. -->
+    <EmojiPanel
+      v-if="overlay.emojiPanelOpen"
+      v-show="!overlay.nickOpen && !overlay.emojiOpen"
+      :key="overlay.emojiPanelOpens"
+      :query="overlay.emojiPanelQuery"
+      @close="dismissEmojiPanel"
+    />
     <!-- v-if, not v-show: the menu refetches favourites on mount. -->
     <UploadMenu
       v-if="overlay.uploadMenuOpen"
@@ -195,6 +219,7 @@ import { formatTimestamp } from '../../utils/timestamp.js';
 import { isPeerOffline, isPeerAway } from '../../utils/peerPresence.js';
 import SuggestionStrip from '../pickers/SuggestionStrip.vue';
 import MircColorPicker from '../pickers/MircColorPicker.vue';
+import EmojiPanel from '../pickers/EmojiPanel.vue';
 import UploadMenu from './UploadMenu.vue';
 import {
   useComposerOverlay,
@@ -208,6 +233,8 @@ import {
   closeColorPicker,
   setColorPickerOpen,
   setUploadMenuOpen,
+  setEmojiPanelOpen,
+  dismissEmojiPanel,
   cancelComposerReply,
   type NickStripItem,
 } from '../../composables/useComposerOverlay.js';
@@ -224,6 +251,7 @@ import {
   MessageSquareReplyIcon,
   PaletteIcon,
   PaperclipIcon,
+  SmileIcon,
   XIcon,
 } from '@lucide/vue';
 import type { LucideIcon } from '@lucide/vue';
@@ -352,6 +380,7 @@ const buffer = computed(() => (networks.activeKey ? buffers.byKey(networks.activ
 const isServerBuffer = computed(() => !!active.value?.target?.startsWith(':server:'));
 const sendable = computed(() => !!active.value && !isServerBuffer.value && !auth.isPaused);
 const showFormatButton = computed(() => settings.effective('input.show_format_button') === true);
+const showEmojiButton = computed(() => settings.effective('input.show_emoji_button') === true);
 
 const overlay = useComposerOverlay();
 const emojiKeyFor = (m: EmojiMatch): string => m.name;
@@ -541,6 +570,11 @@ function onToggleColorPicker() {
   const open = !overlay.colorPickerOpen;
   if (open) setUploadMenuOpen(false);
   setColorPickerOpen(open);
+}
+
+function onToggleEmojiPanel() {
+  if (!sendable.value) return;
+  setEmojiPanelOpen(!overlay.emojiPanelOpen);
 }
 
 // The menu's `ignore` element: a tap on the toggle must not also count as an

@@ -88,6 +88,7 @@ import { useRelayBotsStore } from '../stores/relayBots.js';
 import { useCategoriesStore, CATEGORY_NAME_MAX } from '../stores/categories.js';
 import { useBufferNumbersStore, type BufferNumberAnswer } from '../stores/bufferNumbers.js';
 import { GO_USAGE, parseGoCommand, parseNumberCommand } from '../lib/commands/number.js';
+import { setEmojiPanelOpen } from './useComposerOverlay.js';
 import { virtualConfig } from '../lib/virtualBuffers.js';
 import { useHighlightRulesStore, type HighlightRule } from '../stores/highlightRules.js';
 import { useAliasesStore } from '../stores/aliases.js';
@@ -2662,6 +2663,15 @@ export function useSlashCommands(host: SlashCommandHost) {
         return runNumber(argLine, networkId, target);
       case 'go':
         return runGo(argLine, networkId, target);
+      case 'emoji':
+        // The picker opens on the search, if one was given (#1751). It lives in
+        // the status bar, which the system buffer has none of.
+        if (!networks.activeBuffer) {
+          localInfo(networkId, target, '/emoji: open a channel or a conversation first.');
+          return true;
+        }
+        setEmojiPanelOpen(true, argLine.trim());
+        return true;
       case 'network':
       case 'net':
         // Async: reports into the buffer when it settles and catches its own errors.

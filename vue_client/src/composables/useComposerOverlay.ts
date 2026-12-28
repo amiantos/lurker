@@ -22,6 +22,12 @@ export interface ComposerOverlayState {
   emojiActiveIndex: number;
   colorPickerOpen: boolean;
   uploadMenuOpen: boolean;
+  emojiPanelOpen: boolean;
+  // What the panel's search field starts with: `/emoji cat` opens it on `cat`.
+  emojiPanelQuery: string;
+  // Counts openings, to key the panel on: /emoji run while it is open starts
+  // it afresh.
+  emojiPanelOpens: number;
 }
 
 const state = reactive<ComposerOverlayState>({
@@ -33,6 +39,9 @@ const state = reactive<ComposerOverlayState>({
   emojiActiveIndex: 0,
   colorPickerOpen: false,
   uploadMenuOpen: false,
+  emojiPanelOpen: false,
+  emojiPanelQuery: '',
+  emojiPanelOpens: 0,
 });
 
 type NickSelectHandler = (nick: string) => void;
@@ -41,6 +50,7 @@ type ColorApplyHandler = (fg: string | null, bg: string | null) => void;
 export type FormatStyle = 'bold' | 'italic' | 'underline' | 'strike' | 'monospace' | 'reverse';
 type StyleApplyHandler = (style: FormatStyle) => void;
 type VoidHandler = () => void;
+type EmojiInsertHandler = (emoji: string) => void;
 
 // Registered by MessageInput on mount; a pick before that is dropped.
 let onNickSelect: NickSelectHandler = () => {};
@@ -49,6 +59,8 @@ let onColorApply: ColorApplyHandler = () => {};
 let onStyleApply: StyleApplyHandler = () => {};
 let onColorReset: VoidHandler = () => {};
 let onColorClose: VoidHandler = () => {};
+let onEmojiInsert: EmojiInsertHandler = () => {};
+let onEmojiDismiss: VoidHandler = () => {};
 let onPickFile: VoidHandler = () => {};
 // Separate from onPickFile: `capture` has to be baked into its own hidden
 // <input>; toggling it on a shared one would race the tap.
@@ -69,6 +81,8 @@ export interface ComposerOverlayHandlers {
   onStyleApply?: StyleApplyHandler;
   onColorReset?: VoidHandler;
   onColorClose?: VoidHandler;
+  onEmojiInsert?: EmojiInsertHandler;
+  onEmojiDismiss?: VoidHandler;
   onPickFile?: VoidHandler;
   onPickCamera?: VoidHandler;
   onAddress?: NickSelectHandler;
@@ -84,6 +98,8 @@ export function setComposerOverlayHandlers(h: ComposerOverlayHandlers): void {
   if (h.onStyleApply) onStyleApply = h.onStyleApply;
   if (h.onColorReset) onColorReset = h.onColorReset;
   if (h.onColorClose) onColorClose = h.onColorClose;
+  if (h.onEmojiInsert) onEmojiInsert = h.onEmojiInsert;
+  if (h.onEmojiDismiss) onEmojiDismiss = h.onEmojiDismiss;
   if (h.onPickFile) onPickFile = h.onPickFile;
   if (h.onPickCamera) onPickCamera = h.onPickCamera;
   if (h.onAddress) onAddress = h.onAddress;
@@ -104,12 +120,26 @@ export function setEmojiStrip(open: boolean, items: EmojiMatch[] = []): void {
   state.emojiActiveIndex = 0;
 }
 
+// The emoji panel shares the corner the next two anchor to, so opening any one
+// of the three closes it, or it closes them.
 export function setColorPickerOpen(open: boolean): void {
+  if (open) setEmojiPanelOpen(false);
   state.colorPickerOpen = open;
 }
 
 export function setUploadMenuOpen(open: boolean): void {
+  if (open) setEmojiPanelOpen(false);
   state.uploadMenuOpen = open;
+}
+
+export function setEmojiPanelOpen(open: boolean, query = ''): void {
+  if (open) {
+    state.colorPickerOpen = false;
+    state.uploadMenuOpen = false;
+    state.emojiPanelOpens++;
+  }
+  state.emojiPanelOpen = open;
+  state.emojiPanelQuery = open ? query : '';
 }
 
 export function moveEmojiActive(delta: number): void {
@@ -179,6 +209,13 @@ export function resetColor(): void {
 }
 export function closeColorPicker(): void {
   onColorClose();
+}
+export function insertEmoji(emoji: string): void {
+  onEmojiInsert(emoji);
+}
+// Closes the emoji panel and hands the focus back to the draft.
+export function dismissEmojiPanel(): void {
+  onEmojiDismiss();
 }
 export function pickComposerFile(): void {
   onPickFile();
