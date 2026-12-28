@@ -178,10 +178,12 @@
       @close="closeColorPicker"
     />
     <!-- v-if, not v-show: each opening starts from an empty search, or from
-         the one /emoji asked for. -->
+         the one /emoji asked for. v-show: a suggestion strip lies over the
+         bar, where a phone-width panel would cover it. -->
     <EmojiPanel
       v-if="overlay.emojiPanelOpen"
-      :key="overlay.emojiPanelQuery"
+      v-show="!overlay.nickOpen && !overlay.emojiOpen"
+      :key="overlay.emojiPanelOpens"
       :query="overlay.emojiPanelQuery"
       @close="dismissEmojiPanel"
     />

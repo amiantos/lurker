@@ -52,6 +52,14 @@ describe('the composer corner panels', () => {
     expect(overlay.emojiPanelQuery).toBe('');
   });
 
+  it('counts each opening, so the same search asked for twice starts afresh', () => {
+    setEmojiPanelOpen(true, 'cat');
+    const first = overlay.emojiPanelOpens;
+    setEmojiPanelOpen(false);
+    setEmojiPanelOpen(true, 'cat');
+    expect(overlay.emojiPanelOpens).toBe(first + 1);
+  });
+
   it('never shows two at once: they share a corner', () => {
     setColorPickerOpen(true);
     setEmojiPanelOpen(true);

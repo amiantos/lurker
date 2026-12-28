@@ -2664,7 +2664,12 @@ export function useSlashCommands(host: SlashCommandHost) {
       case 'go':
         return runGo(argLine, networkId, target);
       case 'emoji':
-        // The picker opens on the search, if one was given (#1751).
+        // The picker opens on the search, if one was given (#1751). It lives in
+        // the status bar, which the system buffer has none of.
+        if (!networks.activeBuffer) {
+          localInfo(networkId, target, '/emoji: open a channel or a conversation first.');
+          return true;
+        }
         setEmojiPanelOpen(true, argLine.trim());
         return true;
       case 'network':

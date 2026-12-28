@@ -25,6 +25,9 @@ export interface ComposerOverlayState {
   emojiPanelOpen: boolean;
   // What the panel's search field starts with: `/emoji cat` opens it on `cat`.
   emojiPanelQuery: string;
+  // Counts openings, to key the panel on: /emoji run while it is open starts
+  // it afresh.
+  emojiPanelOpens: number;
 }
 
 const state = reactive<ComposerOverlayState>({
@@ -38,6 +41,7 @@ const state = reactive<ComposerOverlayState>({
   uploadMenuOpen: false,
   emojiPanelOpen: false,
   emojiPanelQuery: '',
+  emojiPanelOpens: 0,
 });
 
 type NickSelectHandler = (nick: string) => void;
@@ -132,6 +136,7 @@ export function setEmojiPanelOpen(open: boolean, query = ''): void {
   if (open) {
     state.colorPickerOpen = false;
     state.uploadMenuOpen = false;
+    state.emojiPanelOpens++;
   }
   state.emojiPanelOpen = open;
   state.emojiPanelQuery = open ? query : '';

@@ -74,10 +74,12 @@ describe('EmojiPanel', () => {
     wrapper.unmount();
   });
 
-  it('closes on Escape', async () => {
+  it('closes on Escape, and on its own button where there is no Escape', async () => {
     const wrapper = open();
     await wrapper.find('input.typed').trigger('keydown', { key: 'Escape' });
     expect(wrapper.emitted('close')).toHaveLength(1);
+    await wrapper.find('button.close').trigger('click');
+    expect(wrapper.emitted('close')).toHaveLength(2);
     wrapper.unmount();
   });
 });

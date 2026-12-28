@@ -10,6 +10,7 @@ import { mount, type VueWrapper } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { useNetworksStore } from '../../stores/networks.js';
 import { useBuffersStore } from '../../stores/buffers.js';
+import { useInputHistoryStore } from '../../stores/inputHistory.js';
 import {
   dismissEmojiPanel,
   insertEmoji,
@@ -37,6 +38,7 @@ async function mountComposer() {
   networks.states = { 1: { nick: 'me' } } as never;
   buffers.buffers['1::#zebra'] = {
     key: '1::#zebra',
+    id: 7,
     networkId: 1,
     target: '#zebra',
     members: [],
@@ -54,6 +56,11 @@ async function typeAndSelect(el: HTMLTextAreaElement, value: string, start: numb
   el.dispatchEvent(new Event('input', { bubbles: true }));
   await flush();
   el.setSelectionRange(start, end);
+}
+
+async function key(el: HTMLTextAreaElement, name: string) {
+  el.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
+  await flush();
 }
 
 beforeEach(() => {
@@ -115,6 +122,39 @@ describe('composer emoji panel', () => {
     dismissEmojiPanel();
     expect(useComposerOverlay().emojiPanelOpen).toBe(false);
     expect(document.activeElement).toBe(el);
+  });
+
+  it('ends a history walk, so the next arrow key does not undo the pick', async () => {
+    const el = await mountComposer();
+    useInputHistoryStore().add(7, 'an earlier line');
+    await key(el, 'ArrowUp');
+    expect(el.value).toBe('an earlier line');
+    insertEmoji('🔥');
+    await flush();
+    expect(el.value).toBe('an earlier line🔥');
+    // Still walking, Down would put back the empty draft from before the walk.
+    await key(el, 'ArrowDown');
+    expect(el.value).toBe('an earlier line🔥');
+  });
+
+  it('/emoji in the system buffer says why nothing opened', async () => {
+    const el = await mountComposer();
+    const buffers = useBuffersStore();
+    buffers.buffers[':system:'] = {
+      key: ':system:',
+      networkId: null,
+      target: ':system:',
+      members: [],
+      messages: [],
+    } as never;
+    useNetworksStore().activeKey = ':system:';
+    await flush();
+    await typeAndSelect(el, '/emoji cat', 10, 10);
+    await key(el, 'Enter');
+    expect(useComposerOverlay().emojiPanelOpen).toBe(false);
+    const lines = (buffers.buffers[':system:'] as unknown as { messages: { text: string }[] })
+      .messages;
+    expect(lines.map((m) => m.text).join('\n')).toContain('/emoji: open a channel');
   });
 
   it('/emoji opens the panel on its search', async () => {

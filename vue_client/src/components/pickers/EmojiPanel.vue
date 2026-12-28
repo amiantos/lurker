@@ -14,24 +14,38 @@
     <!-- @mousedown.prevent: a click on a pick leaves the focus where it was, in
          the draft or in the search field. -->
     <EmojiRow :items="rowItems" @pick="insertEmoji" @mousedown.prevent />
-    <input
-      ref="inputEl"
-      :value="typed"
-      @input="onTypedInput"
-      @keydown.enter.prevent="onEnter"
-      @keydown.esc.prevent.stop="emit('close')"
-      class="typed"
-      type="text"
-      placeholder="search emoji"
-      aria-label="Search emoji"
-      autocomplete="off"
-      spellcheck="false"
-    />
+    <div class="field">
+      <input
+        ref="inputEl"
+        :value="typed"
+        @input="onTypedInput"
+        @keydown.enter.prevent="onEnter"
+        @keydown.esc.prevent.stop="emit('close')"
+        class="typed"
+        type="text"
+        placeholder="search emoji"
+        aria-label="Search emoji"
+        autocomplete="off"
+        spellcheck="false"
+      />
+      <!-- A touch screen has no Escape, and the panel covers its own toggle. -->
+      <button
+        type="button"
+        class="close"
+        title="Close"
+        aria-label="Close"
+        @mousedown.prevent
+        @click="emit('close')"
+      >
+        <XIcon />
+      </button>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
+import { XIcon } from '@lucide/vue';
 import EmojiRow from './EmojiRow.vue';
 import { insertEmoji } from '../../composables/useComposerOverlay.js';
 import { isImeKey, useImeSafeInput } from '../../composables/useImeSafeInput.js';
@@ -86,7 +100,22 @@ onMounted(() => {
   gap: var(--space-3);
   z-index: var(--z-raised);
 }
+/* iOS brings a focused input into view by scrolling its nearest scrollable
+   ancestor, or the visual viewport when there is none, which leaves a gap
+   above the keyboard. This is that ancestor, as .composer-host is for the
+   draft; nothing actually scrolls. */
+.field {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  overflow-y: scroll;
+  scrollbar-width: none;
+}
+.field::-webkit-scrollbar {
+  display: none;
+}
 .typed {
+  flex: 1;
   background: var(--bg-soft);
   color: var(--fg);
   border: 1px solid var(--border);
@@ -94,7 +123,26 @@ onMounted(() => {
   font: inherit;
   min-width: 0;
 }
+/* Inside the border: .field clips anything drawn outside it. */
 .typed:focus {
   outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+.close {
+  display: flex;
+  background: none;
+  border: none;
+  padding: var(--space-2);
+  color: var(--fg-muted);
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.close:hover {
+  color: var(--accent);
+}
+.close:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
 }
 </style>

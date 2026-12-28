@@ -1017,13 +1017,25 @@ function onInsertEmoji(emoji: string): void {
   cycling = true;
   text.value = value.slice(0, start) + emoji + value.slice(end);
   cycling = false;
+  // `cycling` skips what onInput does for a typed edit: a history walk or a
+  // Tab cycle must not put the old draft back over this one, and a suggester
+  // open on the old text is stale.
+  resetCompletion();
+  resetHistoryNav();
+  closePicker();
+  closeStrip();
+  closeChannelPicker();
+  closeEmojiStrip();
+  closeEmojiPicker();
   // A pick made from the search field keeps the focus there for the next one.
-  const inPanel = !!document.activeElement?.closest('.emoji-panel');
+  const held = document.activeElement?.closest('.emoji-panel') ? document.activeElement : null;
   queueMicrotask(() => {
     const e2 = inputEl.value;
     if (!e2) return;
-    if (!inPanel) e2.focus();
+    if (!held) e2.focus();
     e2.setSelectionRange(start + emoji.length, start + emoji.length);
+    // WebKit has focused a field on setSelectionRange; put the focus back.
+    if (held instanceof HTMLElement && document.activeElement !== held) held.focus();
   });
 }
 
