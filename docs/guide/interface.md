@@ -87,8 +87,9 @@ A tour of the Lurker window and how messages are organized.
 
 An address is a link with or without `https://` in front: `example.com`,
 `docs.rs/tokio`, `www.example.com`. A bare address links on a common ending
-(`.com`, `.org`, `.net`, `.io`, most country codes) or on any real ending when
-a path follows it, so `main.rs` and `ok.so` stay text.
+(`.com`, `.org`, `.net`, `.io`, most country codes), and on a few more, such as
+`.rs` and `.be`, when a path follows it. So `docs.rs/tokio` links, and `main.rs`
+and `ok.so` stay text.
 
 ## Link previews & inline media
 

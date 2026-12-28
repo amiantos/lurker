@@ -67,9 +67,12 @@ const BARE_HOST =
   `(?:${alternation(alone)})(?:[?#][^\\s<>\`]+|(?![\\w@${WIDE}-]|\\.\\w|:\\d))` +
   ')';
 
-/** What a bare-host match must not touch, on either side: see BARE_HOST. */
+/**
+ * What a bare-host match must not touch: the character before it, and the
+ * two after it. See BARE_HOST.
+ */
 export const BARE_HOST_BEFORE = new RegExp(`[\\w.@/:#~%+${WIDE}-]`);
-export const BARE_HOST_AFTER = new RegExp(`[\\w@${WIDE}-]`);
+export const BARE_HOST_AFTER = new RegExp(`^(?:[\\w@${WIDE}-]|\\.\\w|:\\d)`);
 
 const SCHEMED =
   '(?:(?:https?|ftps?):\\/\\/|mailto:|www\\.)[^\\s<>`]+' +
@@ -96,5 +99,5 @@ export function createSchemedUrlRegex(): RegExp {
  * no `www.`, not an email address. Those link as https.
  */
 export function isBareHost(matched: string): boolean {
-  return !/^(?:(?:https?|ftps?):\/\/|mailto:|www\.)/i.test(matched) && !/^[^/:]+@/.test(matched);
+  return !/^(?:(?:https?|ftps?):\/\/|mailto:|www\.)/i.test(matched) && !/^[^/:?#]+@/.test(matched);
 }

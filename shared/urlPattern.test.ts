@@ -61,7 +61,7 @@ describe('createUrlRegex', () => {
     ]);
   });
 
-  it('matches a bare host with a path on any real ending', () => {
+  it('matches a bare host with a path on any listed ending', () => {
     expect(urls('see example.com/path?x=1 here')).toEqual(['example.com/path?x=1']);
     expect(urls('docs.rs/tokio youtu.be/abc example.com:8080/x')).toEqual([
       'docs.rs/tokio',
@@ -124,6 +124,7 @@ describe('createUrlRegex', () => {
     expect(isBareHost('example.com')).toBe(true);
     expect(isBareHost('example.com/@alice')).toBe(true);
     expect(isBareHost('example.com:8080/x')).toBe(true);
+    expect(isBareHost('example.com?to=a@b.com')).toBe(true);
     expect(isBareHost('https://example.com')).toBe(false);
     expect(isBareHost('www.example.com')).toBe(false);
     expect(isBareHost('mailto:hi@example.com')).toBe(false);

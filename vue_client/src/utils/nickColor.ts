@@ -135,12 +135,12 @@ export function trimTrailingPunctuation(s: string): string {
   return s.slice(0, end);
 }
 
-// Bare email: "name@host.tld" with no scheme. The [^:/]+@ guard rules out
+// Bare email: "name@host.tld" with no scheme. The [^:/?#]+@ guard rules out
 // strings that already have a scheme prefix (mailto:, http://user@host) and a
-// bare host with an @ in its path (example.com/@alice), and a www. host wins
+// bare host with an @ in its path or query (example.com/@alice), and a www. host wins
 // the same way (www.example.com/@alice).
 function isBareEmail(matched: string): boolean {
-  return !/^www\./i.test(matched) && /^[^:/]+@/.test(matched);
+  return !/^www\./i.test(matched) && /^[^:/?#]+@/.test(matched);
 }
 
 function urlHref(matched: string): string {
@@ -195,7 +195,7 @@ type UrlOrTextSegment = UrlSegment | TextSegment;
 
 // Split text on URL matches, yielding segments tagged with kind so the caller
 // can dispatch (URL segments need an <a>; text segments still need a nick pass).
-// `prev` and `next` are the characters next to `text` in the neighbouring
+// `prev` and `next` are the text next to `text` in the neighbouring
 // formatting runs: a bare host must not be the tail or the head of a longer
 // token that a formatting code happens to cut (`git\x02hub.com`).
 function splitTextByUrls(text: string, prev = '', next = ''): UrlOrTextSegment[] {
@@ -639,7 +639,11 @@ export function splitTextByTokens(
     if (run.fg != null) fmt.fg = run.fg;
     if (run.bg != null) fmt.bg = run.bg;
     const before = shown[i - 1]?.text.slice(-1) ?? '';
-    const after = shown[i + 1]?.text[0] ?? '';
+    const after = shown
+      .slice(i + 1, i + 3)
+      .map((r) => r.text)
+      .join('')
+      .slice(0, 2);
     for (const seg of splitRunIntoSegments(
       run.text,
       nickSet,
