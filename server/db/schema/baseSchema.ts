@@ -572,16 +572,6 @@ export function migrate() {
     CREATE INDEX IF NOT EXISTS idx_buffer_numbers_buffer
       ON buffer_numbers(buffer_id);
 
-    -- The reactions a user last sent, for the picker's quick row (#1659).
-    -- Trimmed to the newest few on every write.
-    CREATE TABLE IF NOT EXISTS recent_reactions (
-      user_id INTEGER NOT NULL,
-      value TEXT NOT NULL,
-      used_at INTEGER NOT NULL,
-      PRIMARY KEY (user_id, value),
-      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-    );
-
     -- Whether a built-in sidebar section ('friends', 'favorites') is folded.
     -- Sparse: no row is unfolded.
     CREATE TABLE IF NOT EXISTS sidebar_sections (

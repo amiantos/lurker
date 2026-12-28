@@ -27,7 +27,7 @@ import { usePinsStore } from '../stores/pins.js';
 import { useFavoritesStore, type FavoriteEntry } from '../stores/favorites.js';
 import { useCategoriesStore, type Category, type SectionFolds } from '../stores/categories.js';
 import { useBufferNumbersStore } from '../stores/bufferNumbers.js';
-import { useRecentReactionsStore } from '../stores/recentReactions.js';
+import { useTopReactionsStore } from '../stores/topReactions.js';
 import { useNicklistCollapseStore } from '../stores/nicklistCollapse.js';
 import { useChannelNotifyStore } from '../stores/channelNotify.js';
 import { useFishTargetsStore } from '../stores/fishTargets.js';
@@ -1199,8 +1199,8 @@ function dispatchFrame(payload: any): void {
     useBufferNumbersStore().apply(payload.numbers);
     return;
   }
-  if (payload.kind === 'recent-reactions-changed') {
-    useRecentReactionsStore().apply(payload.values);
+  if (payload.kind === 'top-reactions-changed') {
+    useTopReactionsStore().apply(payload.values);
     return;
   }
   if (payload.kind === 'network-collapsed-changed') {

@@ -1,15 +1,15 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Recent reactions (#1659) over real sockets: a sent reaction is recorded and
-// told to every session of the user's.
+// Most used reactions (#1659) over real sockets: a sent reaction is counted and
+// the list told to every session of the user's.
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import http from 'http';
 import { WebSocket } from 'ws';
 import { setupTestDb } from '../../test-utils/testApp.js';
 
-const testDb = setupTestDb('wshub-recent-reactions');
+const testDb = setupTestDb('wshub-top-reactions');
 
 type Frame = Record<string, unknown>;
 
@@ -26,11 +26,11 @@ beforeAll(async () => {
   ircManager = (await import('../irc/ircManager.js')).default;
   const { attachWsHub } = await import('./wsHub.js');
 
-  userId = createUser('recentuser').id;
-  otherUserId = createUser('recentother').id;
+  userId = createUser('topuser').id;
+  otherUserId = createUser('topother').id;
 
   server = http.createServer();
-  attachWsHub(server, 'recent-reactions-test-secret');
+  attachWsHub(server, 'top-reactions-test-secret');
   server.listen(0);
   const address = server.address();
   if (address === null || typeof address === 'string') {
@@ -71,7 +71,7 @@ async function session(forUser: number) {
     });
     ws.on('error', reject);
   });
-  const mine = () => frames.filter((f) => f.kind === 'recent-reactions-changed');
+  const mine = () => frames.filter((f) => f.kind === 'top-reactions-changed');
   return {
     ws,
     count: () => mine().length,
@@ -91,8 +91,8 @@ async function session(forUser: number) {
   };
 }
 
-describe('recent reactions', () => {
-  it('seeds the list, records a sent reaction and tells every session', async () => {
+describe('most used reactions', () => {
+  it('seeds the list, counts a sent reaction and tells every session', async () => {
     const sent = vi.spyOn(ircManager, 'react').mockReturnValue(true);
     const a = await session(userId);
     const b = await session(userId);
@@ -107,19 +107,27 @@ describe('recent reactions', () => {
       expect(a.values()).toEqual(['👍', '🦴']);
       expect(b.values()).toEqual(['👍', '🦴']);
 
-      // The value already in front changes nothing; a take-back is not a use.
+      // Another use of the leader changes nothing, so nothing is sent.
       const before = a.count();
       a.react('👍');
-      a.react('🦴', true);
       await a.settle();
       expect(a.count()).toBe(before);
+
+      // More uses reorder; a take-back uncounts.
+      a.react('🦴');
+      a.react('🦴');
+      await until(() => (b.values()[0] === '🦴' ? true : undefined), 'reorder');
+      a.react('🦴', true);
+      a.react('🦴', true);
+      await until(() => (b.values()[0] === '👍' ? true : undefined), 'take-back');
       expect(a.values()).toEqual(['👍', '🦴']);
+      const settled = a.count();
 
       // A reaction that could not be sent is not recorded.
       sent.mockReturnValue(false);
       a.react('🎉');
       await a.settle();
-      expect(a.count()).toBe(before);
+      expect(a.count()).toBe(settled);
 
       expect(stranger.count()).toBe(1);
       expect(stranger.values()).toEqual([]);

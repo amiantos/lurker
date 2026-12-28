@@ -3,9 +3,9 @@
 
 import { defineStore } from 'pinia';
 
-// The reactions this account last sent, newest first (#1659). The server
-// records them and sends the whole list in `recent-reactions-changed`.
-export const useRecentReactionsStore = defineStore('recentReactions', {
+// The reactions this account sends most, most used first (#1659). The server
+// counts them and sends the whole list in `top-reactions-changed`.
+export const useTopReactionsStore = defineStore('topReactions', {
   state: () => ({ values: [] as string[] }),
   actions: {
     apply(values: unknown) {
@@ -27,12 +27,12 @@ function isOneEmoji(value: string): boolean {
 // `❤️` and `❤` are one emoji, with and without its variation selector.
 const bare = (value: string) => value.replaceAll('\uFE0F', '');
 
-/** The quick row: recent emoji first, then the defaults not already there,
+/** The quick row: the most used emoji first, then the defaults not already there,
  *  as many as the defaults number. */
-export function quickRow(recent: readonly string[], defaults: readonly string[]): string[] {
+export function quickRow(top: readonly string[], defaults: readonly string[]): string[] {
   const row: string[] = [];
   const seen = new Set<string>();
-  for (const value of [...recent.filter(isOneEmoji), ...defaults]) {
+  for (const value of [...top.filter(isOneEmoji), ...defaults]) {
     if (row.length === defaults.length) break;
     if (seen.has(bare(value))) continue;
     seen.add(bare(value));

@@ -89,7 +89,7 @@
 import { computed, onMounted, ref } from 'vue';
 import AppModal from '../AppModal.vue';
 import { useReactionsStore } from '../../stores/reactions.js';
-import { quickRow, useRecentReactionsStore } from '../../stores/recentReactions.js';
+import { quickRow, useTopReactionsStore } from '../../stores/topReactions.js';
 import { tagSupport, useNetworksStore } from '../../stores/networks.js';
 import { blockImeEnter, useImeSafeInput } from '../../composables/useImeSafeInput.js';
 import { reactionFromInput, searchEmojiByWordSync } from '../../utils/emojiShortcodes.js';
@@ -99,8 +99,9 @@ import { isValidReactionValue } from '../../../../shared/reactions.js';
 const QUICK = ['👍', '❤️', '😂', '🎉', '😮', '😢', '👀', '🙏'];
 
 const reactions = useReactionsStore();
-// Recently sent emoji lead the row and push the defaults along (#1659).
-const quick = computed(() => quickRow(useRecentReactionsStore().values, QUICK));
+// The emoji this account uses most lead the row and push the defaults along
+// (#1659).
+const quick = computed(() => quickRow(useTopReactionsStore().values, QUICK));
 const networks = useNetworksStore();
 const picker = computed(() => reactions.picker);
 

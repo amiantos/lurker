@@ -6,9 +6,9 @@
 // as a separate reaction on other clients.
 export const MAX_REACTION_GRAPHEMES = 64;
 
-// How many recently sent reactions the server keeps per user (#1659): enough
+// How many of a user's most used reactions the server sends (#1659): enough
 // to fill a picker's quick row on any client.
-export const RECENT_REACTIONS_KEPT = 16;
+export const TOP_REACTIONS_SENT = 16;
 
 const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 

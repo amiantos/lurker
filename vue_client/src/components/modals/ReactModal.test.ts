@@ -15,7 +15,7 @@ vi.mock('../../composables/useSocket.js', () => ({
 import { socketSend } from '../../composables/useSocket.js';
 import ReactModal from './ReactModal.vue';
 import { useReactionsStore } from '../../stores/reactions.js';
-import { useRecentReactionsStore } from '../../stores/recentReactions.js';
+import { useTopReactionsStore } from '../../stores/topReactions.js';
 import { useNetworksStore } from '../../stores/networks.js';
 import { loadEmoji } from '../../utils/emojiShortcodes.js';
 
@@ -67,8 +67,8 @@ describe('ReactModal', () => {
     wrapper.unmount();
   });
 
-  it('leads the quick row with recently sent emoji (#1659)', async () => {
-    useRecentReactionsStore().apply(['🦴', 'lol', '🎉']);
+  it('leads the quick row with the most used emoji (#1659)', async () => {
+    useTopReactionsStore().apply(['🦴', 'lol', '🎉']);
     const wrapper = open();
     expect(row(wrapper)).toEqual(['🦴', '🎉', '👍', '❤️', '😂', '😮', '😢', '👀']);
     // A search still takes the row over, and clearing it brings the picks back.

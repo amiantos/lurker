@@ -758,7 +758,7 @@ function resetImportedData(userId: number): void {
     // here fails the retry's insert.
     db.prepare('DELETE FROM buffer_categories WHERE user_id = ?').run(userId);
     db.prepare('DELETE FROM sidebar_sections WHERE user_id = ?').run(userId);
-    db.prepare('DELETE FROM recent_reactions WHERE user_id = ?').run(userId);
+    db.prepare('DELETE FROM reaction_use WHERE user_id = ?').run(userId);
     db.prepare('DELETE FROM avatar_sets WHERE user_id = ?').run(userId);
     db.prepare('DELETE FROM upload_history WHERE user_id = ?').run(userId);
     db.prepare('DELETE FROM network_away_state WHERE user_id = ?').run(userId);
@@ -927,7 +927,7 @@ export async function importFromZipFile(
         db.prepare('DELETE FROM buffer_categories WHERE user_id = ?').run(targetUserId);
         db.prepare('DELETE FROM sidebar_sections WHERE user_id = ?').run(targetUserId);
         db.prepare('DELETE FROM buffer_numbers WHERE user_id = ?').run(targetUserId);
-        db.prepare('DELETE FROM recent_reactions WHERE user_id = ?').run(targetUserId);
+        db.prepare('DELETE FROM reaction_use WHERE user_id = ?').run(targetUserId);
         for (const table of IMPORT_ORDER) {
           const def = EXPORT_TABLES[table as keyof typeof EXPORT_TABLES] as
             | ExportTableDefFull

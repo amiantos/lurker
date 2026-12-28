@@ -3,7 +3,7 @@
 
 import { describe, it, expect, beforeEach } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
-import { quickRow, useRecentReactionsStore } from './recentReactions.js';
+import { quickRow, useTopReactionsStore } from './topReactions.js';
 
 const QUICK = ['👍', '❤️', '😂', '🎉', '😮', '😢', '👀', '🙏'];
 
@@ -12,11 +12,11 @@ describe('quickRow', () => {
     expect(quickRow([], QUICK)).toEqual(QUICK);
   });
 
-  it('leads with recent emoji and pushes the defaults along', () => {
+  it('leads with the most used emoji and pushes the defaults along', () => {
     expect(quickRow(['🦴', '🔥'], QUICK)).toEqual(['🦴', '🔥', '👍', '❤️', '😂', '🎉', '😮', '😢']);
   });
 
-  it('shows a default once, moved to where it was last used', () => {
+  it('shows a default once, at its place among the most used', () => {
     expect(quickRow(['🎉', '🦴'], QUICK)).toEqual(['🎉', '🦴', '👍', '❤️', '😂', '😮', '😢', '👀']);
     // With and without the variation selector is one emoji.
     expect(quickRow(['❤'], QUICK)).toEqual(['❤', '👍', '😂', '🎉', '😮', '😢', '👀', '🙏']);
@@ -37,11 +37,11 @@ describe('quickRow', () => {
   });
 });
 
-describe('recentReactions store', () => {
+describe('topReactions store', () => {
   beforeEach(() => setActivePinia(createPinia()));
 
   it('replaces the list wholesale and drops what is not a string', () => {
-    const store = useRecentReactionsStore();
+    const store = useTopReactionsStore();
     store.apply(['🦴', 3, null, 'lol']);
     expect(store.values).toEqual(['🦴', 'lol']);
     store.apply(undefined);
