@@ -593,6 +593,7 @@ const hoverActions = computed(() => !!settings.effective('look.message.hover_act
 const selectedMessageId = ref<number | null>(null);
 // Own nick: the theme's colour, or the one published on this network (#1452).
 const selfColor = computed<string | null>(() => nicks.selfColorOn(buffer.value?.networkId) ?? null);
+const dateFormat = computed(() => String(settings.effective('look.buffer.date_format') ?? ''));
 const tsFormat = computed(() =>
   settings.effective(
     compactMode.value ? 'look.buffer.time_format_modern' : 'look.buffer.time_format',
@@ -1067,7 +1068,7 @@ function theirTime(m: ChatMessage): string | undefined {
   if (m.type !== 'message' && m.type !== 'action' && m.type !== 'notice') return undefined;
   const zone = networks.metadataFor(buffer.value?.networkId, m.nick)?.tz;
   return zone
-    ? theirTimeTitle(m.nick, m.time, zone, is12Hour(tsFormat.value as string))
+    ? theirTimeTitle(m.nick, m.time, zone, is12Hour(tsFormat.value as string), dateFormat.value)
     : undefined;
 }
 

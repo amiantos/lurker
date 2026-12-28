@@ -241,7 +241,7 @@ describe('HistoryMessageRow — author time zone', () => {
 
   it('says the time where the author is, when their zone is known', () => {
     useNetworksStore().applyUserMetadata(1, 'bob', { tz: 'Europe/Berlin' });
-    expect(title(plain())).toMatch(/^bob's time: Mon.*14:00 \(Europe\/Berlin\)$/);
+    expect(title(plain())).toBe("bob's time: 2026-09-28 14:00 (Europe/Berlin)");
     // By the row's own network, and nothing where no zone is known.
     expect(title(plain({ networkId: 2 }))).toBeUndefined();
     expect(title(plain({ nick: 'carol' }))).toBeUndefined();

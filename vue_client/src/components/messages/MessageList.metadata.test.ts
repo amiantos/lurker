@@ -73,7 +73,7 @@ describe('MessageList — author metadata', () => {
 
   it("puts the line's time on its author's clock in the tooltip, where a zone is known", () => {
     mountChat({ bob: { tz: 'Europe/Berlin' }, me: { tz: 'Asia/Tokyo' } });
-    expect(theirLine(1)).toMatch(/^bob's time: Wed.*14:00 \(Europe\/Berlin\)$/);
+    expect(theirLine(1)).toBe("bob's time: 2026-07-01 14:00 (Europe/Berlin)");
     expect(theirLine(2)).toBeUndefined();
     // Own lines get no such line, zone known or not.
     expect(theirLine(3)).toBeUndefined();
@@ -107,7 +107,7 @@ describe('MessageList — author metadata', () => {
     expect(theirLine(2)).toBeUndefined();
     useNickMetadataStore().applyUpdate(1, 'carol', { timezone: 'America/New_York' });
     await nextTick();
-    expect(theirLine(2)).toMatch(/^carol's time: Wed.*08:00 \(America\/New_York\)$/);
+    expect(theirLine(2)).toBe("carol's time: 2026-07-01 08:00 (America/New_York)");
   });
 
   it('paints a published colour fitted to the palette, and a picked slot over it', async () => {
