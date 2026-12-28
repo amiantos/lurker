@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   AVATAR_INK_LUMINANCE,
+  avatarInitial,
   BUILTIN_AVATAR_SETS,
   DEFAULT_AVATAR_SET,
   LEGACY_AVATAR_SET_IDS,
@@ -95,6 +96,29 @@ describe('the bundled sets', () => {
   it('keeps a Plain set in both inks', () => {
     const plain = BUILTIN_AVATAR_SETS.find((s) => s.id === 'plain')!;
     expect(plain.urls).toEqual({ light: '/avatars/plain-light', dark: '/avatars/plain-dark' });
+  });
+});
+
+describe('avatarInitial', () => {
+  it('skips leading punctuation for the first letter or digit', () => {
+    expect(avatarInitial('[EWG]Fartbarf')).toBe('E');
+    expect(avatarInitial('_bob')).toBe('B');
+    expect(avatarInitial('`^alice')).toBe('A');
+    expect(avatarInitial('{7of9}')).toBe('7');
+    expect(avatarInitial('  wren')).toBe('W');
+  });
+
+  it('reads letters of any script, whole', () => {
+    expect(avatarInitial('~émile')).toBe('É');
+    expect(avatarInitial('[дима]')).toBe('Д');
+    expect(avatarInitial('-𝒳ander')).toBe('𝒳');
+  });
+
+  it('keeps the first character of a name with no letter or digit', () => {
+    expect(avatarInitial('^_^')).toBe('^');
+    expect(avatarInitial('🦊')).toBe('🦊');
+    expect(avatarInitial('')).toBeNull();
+    expect(avatarInitial('   ')).toBeNull();
   });
 });
 

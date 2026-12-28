@@ -48,7 +48,7 @@ import { useAvatarSetsStore } from '../../stores/avatarSets.js';
 import { useNickColors } from '../../composables/useNickColors.js';
 import { useDisplayNames } from '../../composables/useDisplayNames.js';
 import { themeColor } from '../../lib/cssColor.js';
-import { avatarInk } from '../../../../shared/avatarTiles.js';
+import { avatarInitial, avatarInk } from '../../../../shared/avatarTiles.js';
 
 const props = withDefaults(
   defineProps<{
@@ -108,8 +108,7 @@ const src = computed(() => {
 const initial = computed(() => {
   if (avatarSets.activeSet?.kind !== 'initial' || !props.nick) return null;
   const shown = props.plain ? null : displayNames.plainDisplayNameFor(props.networkId, props.nick);
-  const first = Array.from(shown ?? props.nick)[0];
-  return first ? first.toUpperCase() : null;
+  return avatarInitial(shown ?? props.nick);
 });
 
 function onError(): void {
