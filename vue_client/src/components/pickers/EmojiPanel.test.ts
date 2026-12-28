@@ -66,6 +66,20 @@ describe('EmojiPanel', () => {
     wrapper.unmount();
   });
 
+  it('leaves Enter and Escape to an IME that is composing', async () => {
+    const wrapper = open();
+    await type(wrapper, 'crying face');
+    const input = wrapper.find('input.typed');
+    for (const key of ['Enter', 'Escape']) {
+      const e = new KeyboardEvent('keydown', { key, isComposing: true, cancelable: true });
+      input.element.dispatchEvent(e);
+      expect(e.defaultPrevented).toBe(false);
+    }
+    expect(inserted).not.toHaveBeenCalled();
+    expect(wrapper.emitted('close')).toBeUndefined();
+    wrapper.unmount();
+  });
+
   it('opens on the search /emoji gave it, focused', async () => {
     const wrapper = open('skull');
     await nextTick();

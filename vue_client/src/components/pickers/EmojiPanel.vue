@@ -19,8 +19,7 @@
         ref="inputEl"
         :value="typed"
         @input="onTypedInput"
-        @keydown.enter.prevent="onEnter"
-        @keydown.esc.prevent.stop="emit('close')"
+        @keydown="onKeydown"
         class="typed"
         type="text"
         placeholder="search emoji"
@@ -66,9 +65,19 @@ const rowItems = computed(() =>
     : quick.value.map((q) => ({ value: q, title: q })),
 );
 
-// Enter takes the best match and clears the field for the next search.
-function onEnter(e: KeyboardEvent) {
+// Enter takes the best match and clears the field for the next search; Escape
+// closes. Neither while an IME is composing: both keys are its own then.
+function onKeydown(e: KeyboardEvent) {
   if (isImeKey(e)) return;
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    // Not also the draft's Escape, nor the app's.
+    e.stopPropagation();
+    emit('close');
+    return;
+  }
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
   const best = matches.value[0];
   if (!best) return;
   insertEmoji(best.emoji);
