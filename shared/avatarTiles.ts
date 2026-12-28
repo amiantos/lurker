@@ -106,6 +106,21 @@ function djb2(str: string): number {
 }
 
 /** The index in a set of `count` tiles for a nick, or -1 for nothing to pick. */
+/**
+ * The letter an Initial set draws for `name` (#1769): its first letter or
+ * digit, upper-cased, so `[EWG]Fartbarf` gets an E and not a bracket. A name
+ * with neither (`^_^`, an emoji) keeps its first character. Alphabetic, not
+ * just letters: circled and squared ones (`ⓐ`, `🅳`) are symbols to Unicode.
+ */
+export function avatarInitial(name: string): string | null {
+  // Composed, so an accent typed as its own mark stays on its letter.
+  const chars = Array.from(name.normalize('NFC').trim());
+  // Not a mark: some vowel points are alphabetic and draw nothing alone.
+  const first =
+    chars.find((c) => /[\p{Alphabetic}\p{Nd}]/u.test(c) && !/\p{M}/u.test(c)) ?? chars[0];
+  return first ? first.toUpperCase() : null;
+}
+
 export function tileIndex(
   nick: string | null | undefined,
   count: number,
