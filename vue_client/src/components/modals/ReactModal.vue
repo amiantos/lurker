@@ -33,26 +33,7 @@
         <template v-if="canReact">
           <!-- Search matches replace the quick picks in the same row, so the
                modal never resizes. -->
-          <div ref="rowEl" class="quick" @wheel="onRowWheel">
-            <button
-              v-for="item in rowItems"
-              :key="item.value"
-              type="button"
-              class="quick-btn"
-              :class="{ mine: mineValues.has(item.value) }"
-              :disabled="!works(item.value)"
-              :title="
-                !mineValues.has(item.value)
-                  ? item.title
-                  : works(item.value)
-                    ? `Take back ${item.value}`
-                    : NO_TAKE_BACK
-              "
-              @click="choose(item.value)"
-            >
-              {{ item.value }}
-            </button>
-          </div>
+          <EmojiRow :items="rowItems" @pick="choose" />
 
           <input
             ref="inputEl"
@@ -86,50 +67,18 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import AppModal from '../AppModal.vue';
+import EmojiRow, { type EmojiRowItem } from '../pickers/EmojiRow.vue';
 import { useReactionsStore } from '../../stores/reactions.js';
-import { quickRow, useTopReactionsStore } from '../../stores/topReactions.js';
 import { tagSupport, useNetworksStore } from '../../stores/networks.js';
 import { blockImeEnter, useImeSafeInput } from '../../composables/useImeSafeInput.js';
-import { reactionFromInput, searchEmojiByWordSync } from '../../utils/emojiShortcodes.js';
-import { emojiFn, preloadEmoji } from '../../composables/useEmoji.js';
+import { reactionFromInput } from '../../utils/emojiShortcodes.js';
+import { preloadEmoji } from '../../composables/useEmoji.js';
+import { useEmojiPicks } from '../../composables/useEmojiPicks.js';
 import { isValidReactionValue } from '../../../../shared/reactions.js';
 
-// Enough to fill a desktop row for an account with no history yet.
-const QUICK = [
-  '👍',
-  '❤️',
-  '😂',
-  '🎉',
-  '😮',
-  '😢',
-  '👀',
-  '🙏',
-  '🔥',
-  '💯',
-  '😭',
-  '🤔',
-  '👏',
-  '😅',
-  '🙌',
-  '💀',
-];
-// A search shows this many matches: a few scrolls of the row, not the whole table.
-const MATCHES = 24;
-
 const reactions = useReactionsStore();
-// The emoji this account uses most lead the row, with the defaults after them
-// (#1659). The row scrolls sideways, so nothing is cut to fit.
-const quick = computed(() => quickRow(useTopReactionsStore().values, QUICK));
-const rowEl = ref<HTMLElement | null>(null);
-// A mouse wheel only turns vertically; let it move the row.
-function onRowWheel(e: WheelEvent) {
-  const el = rowEl.value;
-  if (!el || el.scrollWidth <= el.clientWidth || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
-  el.scrollLeft += e.deltaY;
-  e.preventDefault();
-}
 const networks = useNetworksStore();
 const picker = computed(() => reactions.picker);
 
@@ -157,25 +106,22 @@ const inputEl = ref<HTMLInputElement | null>(null);
 const typedValue = computed(() => reactionFromInput(typed.value));
 const tooLong = computed(() => !!typedValue.value && !isValidReactionValue(typedValue.value));
 
-// Colons are optional: the field is only ever a reaction. Two characters before
-// searching, as in the composer's picker (#402). Anything may be typed, to
-// match a description (`crying face`, `flag: canada`, #1660). Reading
-// emojiFn() recomputes this once the lazily-loaded table lands.
-const suggestions = computed(() => {
-  if (!emojiFn()) return [];
-  const query = typed.value.trim().replace(/^:/, '').replace(/:$/, '').trim();
-  return query.length >= 2 ? searchEmojiByWordSync(query, MATCHES) : [];
-});
+const { quick, matches } = useEmojiPicks(typed);
 
-const rowItems = computed(() =>
-  suggestions.value.length
-    ? suggestions.value.map((s) => ({ value: s.emoji, title: `:${s.name}:` }))
-    : quick.value.map((q) => ({ value: q, title: `React ${q}` })),
-);
-
-// Matches and picks share the row: a new list starts from its first button.
-watch(rowItems, () => {
-  if (rowEl.value) rowEl.value.scrollLeft = 0;
+const rowItems = computed<EmojiRowItem[]>(() => {
+  const picks = matches.value.length
+    ? matches.value.map((m) => ({ value: m.emoji, title: `:${m.name}:` }))
+    : quick.value.map((q) => ({ value: q, title: `React ${q}` }));
+  return picks.map((p) => {
+    const mine = mineValues.value.has(p.value);
+    const ok = works(p.value);
+    return {
+      ...p,
+      mine,
+      disabled: !ok,
+      title: !mine ? p.title : ok ? `Take back ${p.value}` : NO_TAKE_BACK,
+    };
+  });
 });
 
 function choose(value: string) {
@@ -250,35 +196,6 @@ onMounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.quick {
-  display: flex;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  scrollbar-width: none;
-  gap: var(--space-2);
-  /* A scroller clips its other axis too, and emoji give the buttons a
-     fractional height: without this pixel their bottom border is cut off. */
-  padding-block: 1px;
-  margin-block: -1px;
-}
-.quick-btn {
-  background: var(--bg-soft);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-reaction);
-  color: var(--fg);
-  font: inherit;
-  flex: none;
-  width: 2.4em;
-  padding: var(--space-2) 0;
-  text-align: center;
-  cursor: pointer;
-}
-.quick-btn:hover:not(:disabled) {
-  border-color: var(--accent);
-}
-.quick-btn.mine {
-  border-color: var(--accent);
 }
 .typed {
   background: var(--bg-soft);

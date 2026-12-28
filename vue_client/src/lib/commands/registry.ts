@@ -536,6 +536,11 @@ export const COMMANDS = [
     networkAgnostic: true,
     args: [arg('n', 'word')],
   }),
+  cmd(['emoji'], 'App', 'open the emoji picker', {
+    networkAgnostic: true,
+    args: [arg('search', 'text', { optional: true, rest: true })],
+    notes: ['e.g. /emoji laugh   ·   typing :name in a message completes one too'],
+  }),
   cmd(['network', 'net'], 'App', 'manage networks; runs from the system buffer', {
     usage: '/network [list]',
     quoted: true,

@@ -1,0 +1,100 @@
+<!--
+  Copyright (c) 2026 Brad Root
+  SPDX-License-Identifier: MPL-2.0
+-->
+
+<!--
+  The composer's emoji picker (#1751): the reaction picker's row and search,
+  putting each pick into the draft. It stays open, since one emoji is often
+  followed by another.
+-->
+
+<template>
+  <div class="emoji-panel" @pointerdown.stop>
+    <!-- @mousedown.prevent: a click on a pick leaves the focus where it was, in
+         the draft or in the search field. -->
+    <EmojiRow :items="rowItems" @pick="insertEmoji" @mousedown.prevent />
+    <input
+      ref="inputEl"
+      :value="typed"
+      @input="onTypedInput"
+      @keydown.enter.prevent="onEnter"
+      @keydown.esc.prevent.stop="emit('close')"
+      class="typed"
+      type="text"
+      placeholder="search emoji"
+      aria-label="Search emoji"
+      autocomplete="off"
+      spellcheck="false"
+    />
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue';
+import EmojiRow from './EmojiRow.vue';
+import { insertEmoji } from '../../composables/useComposerOverlay.js';
+import { isImeKey, useImeSafeInput } from '../../composables/useImeSafeInput.js';
+import { preloadEmoji } from '../../composables/useEmoji.js';
+import { useEmojiPicks } from '../../composables/useEmojiPicks.js';
+
+const props = withDefaults(defineProps<{ query?: string }>(), { query: '' });
+const emit = defineEmits<{ close: [] }>();
+
+const typed = ref(props.query);
+const onTypedInput = useImeSafeInput(typed);
+const inputEl = ref<HTMLInputElement | null>(null);
+
+const { quick, matches } = useEmojiPicks(typed);
+const rowItems = computed(() =>
+  matches.value.length
+    ? matches.value.map((m) => ({ value: m.emoji, title: `:${m.name}:` }))
+    : quick.value.map((q) => ({ value: q, title: q })),
+);
+
+// Enter takes the best match and clears the field for the next search.
+function onEnter(e: KeyboardEvent) {
+  if (isImeKey(e)) return;
+  const best = matches.value[0];
+  if (!best) return;
+  insertEmoji(best.emoji);
+  typed.value = '';
+}
+
+onMounted(() => {
+  preloadEmoji();
+  // Desktop only: focusing on a phone swaps the draft's keyboard for this field's.
+  // A search asked for by /emoji is one the user means to keep typing.
+  if (props.query || window.matchMedia?.('(hover: hover)').matches) inputEl.value?.focus();
+});
+</script>
+
+<style scoped>
+/* The same corner and frame as the colour picker, which it never shares the
+   screen with. */
+.emoji-panel {
+  position: absolute;
+  right: var(--space-6);
+  bottom: var(--space-3);
+  width: min(28em, calc(100% - 2 * var(--space-6)));
+  box-sizing: border-box;
+  background: var(--popup-bg);
+  border: 1px solid var(--border);
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  z-index: var(--z-raised);
+}
+.typed {
+  background: var(--bg-soft);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  padding: var(--space-3) var(--space-4);
+  font: inherit;
+  min-width: 0;
+}
+.typed:focus {
+  outline: 1px solid var(--accent);
+}
+</style>

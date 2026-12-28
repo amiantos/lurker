@@ -2146,6 +2146,18 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
       'shortcuts work either way.',
   },
 
+  {
+    key: 'input.show_emoji_button',
+    label: 'Show emoji button',
+    category: 'input',
+    group: 'input-bar',
+    type: 'bool',
+    default: false,
+    description:
+      'Show the button that opens the emoji picker. /emoji opens it and typing ' +
+      ':name completes an emoji either way.',
+  },
+
   // Category `theme` is absent from CATEGORIES: the Appearance pane renders
   // these. A pointer holds 'dark', 'light' or a saved theme's row id; a dangling
   // one resolves as Dark. None are `themed`: that would make resolution recursive.
