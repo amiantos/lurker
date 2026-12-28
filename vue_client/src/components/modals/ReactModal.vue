@@ -33,7 +33,7 @@
         <template v-if="canReact">
           <!-- Search matches replace the quick picks in the same row, so the
                modal never resizes. -->
-          <div class="quick">
+          <div ref="rowEl" class="quick" @wheel="onRowWheel">
             <button
               v-for="item in rowItems"
               :key="item.value"
@@ -86,18 +86,50 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import AppModal from '../AppModal.vue';
 import { useReactionsStore } from '../../stores/reactions.js';
+import { quickRow, useTopReactionsStore } from '../../stores/topReactions.js';
 import { tagSupport, useNetworksStore } from '../../stores/networks.js';
 import { blockImeEnter, useImeSafeInput } from '../../composables/useImeSafeInput.js';
-import { reactionFromInput, searchEmojiSync } from '../../utils/emojiShortcodes.js';
+import { reactionFromInput, searchEmojiByWordSync } from '../../utils/emojiShortcodes.js';
 import { emojiFn, preloadEmoji } from '../../composables/useEmoji.js';
 import { isValidReactionValue } from '../../../../shared/reactions.js';
 
-const QUICK = ['👍', '❤️', '😂', '🎉', '😮', '😢', '👀', '🙏'];
+// Enough to fill a desktop row for an account with no history yet.
+const QUICK = [
+  '👍',
+  '❤️',
+  '😂',
+  '🎉',
+  '😮',
+  '😢',
+  '👀',
+  '🙏',
+  '🔥',
+  '💯',
+  '😭',
+  '🤔',
+  '👏',
+  '😅',
+  '🙌',
+  '💀',
+];
+// A search shows this many matches: a few scrolls of the row, not the whole table.
+const MATCHES = 24;
 
 const reactions = useReactionsStore();
+// The emoji this account uses most lead the row, with the defaults after them
+// (#1659). The row scrolls sideways, so nothing is cut to fit.
+const quick = computed(() => quickRow(useTopReactionsStore().values, QUICK));
+const rowEl = ref<HTMLElement | null>(null);
+// A mouse wheel only turns vertically; let it move the row.
+function onRowWheel(e: WheelEvent) {
+  const el = rowEl.value;
+  if (!el || el.scrollWidth <= el.clientWidth || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
+  el.scrollLeft += e.deltaY;
+  e.preventDefault();
+}
 const networks = useNetworksStore();
 const picker = computed(() => reactions.picker);
 
@@ -126,25 +158,25 @@ const typedValue = computed(() => reactionFromInput(typed.value));
 const tooLong = computed(() => !!typedValue.value && !isValidReactionValue(typedValue.value));
 
 // Colons are optional: the field is only ever a reaction. Two characters before
-// searching, as in the composer's picker (#402). Reading emojiFn() recomputes
-// this once the lazily-loaded table lands.
+// searching, as in the composer's picker (#402). Anything may be typed, to
+// match a description (`crying face`, `flag: canada`, #1660). Reading
+// emojiFn() recomputes this once the lazily-loaded table lands.
 const suggestions = computed(() => {
   if (!emojiFn()) return [];
-  const m = typed.value.trim().match(/^:?([\w+-]{2,}):?$/);
-  if (!m) return [];
-  // Aliases share a glyph (`:+1:` / `:thumbsup:`): dedupe, and search past the
-  // cap so dropping them does not leave the row short.
-  const seen = new Set<string>();
-  return searchEmojiSync(m[1], QUICK.length * 3)
-    .filter((s) => !seen.has(s.emoji) && !!seen.add(s.emoji))
-    .slice(0, QUICK.length);
+  const query = typed.value.trim().replace(/^:/, '').replace(/:$/, '').trim();
+  return query.length >= 2 ? searchEmojiByWordSync(query, MATCHES) : [];
 });
 
 const rowItems = computed(() =>
   suggestions.value.length
     ? suggestions.value.map((s) => ({ value: s.emoji, title: `:${s.name}:` }))
-    : QUICK.map((q) => ({ value: q, title: `React ${q}` })),
+    : quick.value.map((q) => ({ value: q, title: `React ${q}` })),
 );
+
+// Matches and picks share the row: a new list starts from its first button.
+watch(rowItems, () => {
+  if (rowEl.value) rowEl.value.scrollLeft = 0;
+});
 
 function choose(value: string) {
   if (picker.value.messageId == null || !isValidReactionValue(value) || !works(value)) return;
@@ -221,13 +253,14 @@ onMounted(() => {
 }
 .quick {
   display: flex;
-  /* A narrow phone clips the last pick rather than wrapping. `clip` on one
-     axis, unlike `hidden`, leaves the other visible: emoji give the buttons a
-     fractional height, and `hidden` cut off their bottom border. */
   flex-wrap: nowrap;
-  overflow-x: clip;
-  overflow-y: visible;
+  overflow-x: auto;
+  scrollbar-width: none;
   gap: var(--space-2);
+  /* A scroller clips its other axis too, and emoji give the buttons a
+     fractional height: without this pixel their bottom border is cut off. */
+  padding-block: 1px;
+  margin-block: -1px;
 }
 .quick-btn {
   background: var(--bg-soft);
@@ -235,8 +268,10 @@ onMounted(() => {
   border-radius: var(--radius-reaction);
   color: var(--fg);
   font: inherit;
-  min-width: 2.4em;
-  padding: var(--space-2) var(--space-3);
+  flex: none;
+  width: 2.4em;
+  padding: var(--space-2) 0;
+  text-align: center;
   cursor: pointer;
 }
 .quick-btn:hover:not(:disabled) {

@@ -15,6 +15,7 @@ vi.mock('../../composables/useSocket.js', () => ({
 import { socketSend } from '../../composables/useSocket.js';
 import ReactModal from './ReactModal.vue';
 import { useReactionsStore } from '../../stores/reactions.js';
+import { useTopReactionsStore } from '../../stores/topReactions.js';
 import { useNetworksStore } from '../../stores/networks.js';
 import { loadEmoji } from '../../utils/emojiShortcodes.js';
 
@@ -40,7 +41,24 @@ async function type(wrapper: ReturnType<typeof open>, text: string) {
 
 const row = (wrapper: ReturnType<typeof open>) =>
   wrapper.findAll('.quick .quick-btn').map((b) => b.text());
-const QUICK = ['👍', '❤️', '😂', '🎉', '😮', '😢', '👀', '🙏'];
+const QUICK = [
+  '👍',
+  '❤️',
+  '😂',
+  '🎉',
+  '😮',
+  '😢',
+  '👀',
+  '🙏',
+  '🔥',
+  '💯',
+  '😭',
+  '🤔',
+  '👏',
+  '😅',
+  '🙌',
+  '💀',
+];
 
 describe('ReactModal', () => {
   beforeAll(async () => {
@@ -66,11 +84,36 @@ describe('ReactModal', () => {
     wrapper.unmount();
   });
 
-  it('never shows more matches than the quick row holds', async () => {
+  it('leads the quick row with the most used emoji (#1659)', async () => {
+    useTopReactionsStore().apply(['🦴', 'lol', '🎉']);
+    const wrapper = open();
+    expect(row(wrapper)).toEqual(['🦴', '🎉', ...QUICK.filter((e) => e !== '🎉')]);
+    // A search still takes the row over, and clearing it brings the picks back.
+    await type(wrapper, 'skul');
+    expect(row(wrapper)).not.toContain('🦴');
+    await type(wrapper, '');
+    expect(row(wrapper)[0]).toBe('🦴');
+    wrapper.unmount();
+  });
+
+  it('searches descriptions and keywords, spaces included (#1660)', async () => {
+    const wrapper = open();
+    await type(wrapper, 'laugh');
+    expect(row(wrapper)).toContain('😂');
+    await type(wrapper, 'crying face');
+    expect(row(wrapper).slice(0, 2)).toEqual(['😢', '😭']);
+    await type(wrapper, 'thanks');
+    expect(row(wrapper)).toContain('🙏');
+    await type(wrapper, 'flag: canada');
+    expect(row(wrapper)[0]).toBe('🇨🇦');
+    wrapper.unmount();
+  });
+
+  it('shows two dozen matches at most, one per glyph', async () => {
     const wrapper = open();
     // `face` matches dozens.
     await type(wrapper, 'face');
-    expect(row(wrapper).length).toBe(QUICK.length);
+    expect(row(wrapper).length).toBe(24);
     // One button per glyph, even where aliases share one (`bee` / `honeybee`).
     await type(wrapper, 'bee');
     expect(row(wrapper).filter((e) => e === '🐝')).toHaveLength(1);

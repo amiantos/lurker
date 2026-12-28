@@ -84,6 +84,7 @@ import { getDraftForBuffer } from '../../db/drafts.js';
 import type { BufferStateRow } from '../../db/buffers.js';
 import { unpinBufferCaseInsensitive, listPinnedWithIds } from '../../db/pinnedBuffers.js';
 import { clearBufferNumber, listBufferNumbers } from '../../db/bufferNumbers.js';
+import { listTopReactions, countReactionUse } from '../../db/reactionUse.js';
 import {
   unfavoriteBuffer,
   listFavoritesForUser,
@@ -1084,6 +1085,10 @@ export function categoriesChangedFrame(userId: number): WsPayload {
 }
 
 // Numbered buffers (#1734), whole; clients replace wholesale.
+export function topReactionsChangedFrame(userId: number): WsPayload {
+  return { kind: 'top-reactions-changed', values: listTopReactions(userId) };
+}
+
 export function bufferNumbersChangedFrame(userId: number): WsPayload {
   return { kind: 'buffer-numbers-changed', numbers: listBufferNumbers(userId) };
 }
@@ -2149,6 +2154,12 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
         toSelf: ev.toSelf,
         time: ev.time,
       });
+      // Counted from the echo, which arrives only when the network applied
+      // the reaction and a row changed (#1659): whichever client sent it, and
+      // a take-back uncounts only a reaction that stood.
+      if (ev.self && countReactionUse(eventUserId, ev.value, ev.remove, ev.time)) {
+        fanOut(eventUserId, topReactionsChangedFrame(eventUserId));
+      }
       return;
     }
     // A deleted line (#1013) is a patch too: never a new row, never reopens a buffer.
@@ -2688,6 +2699,7 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
     send(ws, favoritesChangedFrame(userId));
     send(ws, categoriesChangedFrame(userId));
     send(ws, bufferNumbersChangedFrame(userId));
+    send(ws, topReactionsChangedFrame(userId));
     const readState = listReadStateForUser(userId);
     const clearedState = listClearedStateForUser(userId);
     // Materialized once and reused for the live loop and the offline backlog, to

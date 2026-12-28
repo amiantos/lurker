@@ -18,6 +18,8 @@ import { resetPushState } from './usePush.js';
 import { usePinsStore } from '../stores/pins.js';
 import { useFavoritesStore } from '../stores/favorites.js';
 import { useCategoriesStore } from '../stores/categories.js';
+import { useBufferNumbersStore } from '../stores/bufferNumbers.js';
+import { useTopReactionsStore } from '../stores/topReactions.js';
 import { useNetworkPresetsStore } from '../stores/networkPresets.js';
 import { useSheepStore } from '../stores/sheep.js';
 import { useAvatarSetsStore } from '../stores/avatarSets.js';
@@ -58,6 +60,8 @@ export function resetSession(): void {
   usePinsStore().$reset();
   useFavoritesStore().$reset();
   useCategoriesStore().$reset();
+  useBufferNumbersStore().$reset();
+  useTopReactionsStore().$reset();
   useMergeBuffersStore().$reset();
   useFishTargetsStore().$reset();
   // Instance policy is shared, but the fetched flag is per session.

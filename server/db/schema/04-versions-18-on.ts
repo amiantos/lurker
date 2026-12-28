@@ -18,6 +18,7 @@ import {
 } from '../../../shared/settingsRenames.js';
 import { foldTargetWith, type Casemapping } from '../../../shared/casemapping.js';
 import { unthemeFontRendering } from '../unthemeFontRendering.js';
+import { seedReactionUse } from '../seedReactionUse.js';
 import {
   mintSentinelBuffers,
   mintOrphanBuffersFromSatellites,
@@ -528,4 +529,23 @@ if (schemaVersion < 31) {
       }
     }).immediate();
   }
+}
+
+// How often a user has sent each reaction, for the picker's quick row (#1659).
+// Made here and not in the base schema so the seed from stored history runs
+// once, with the table. `used_at` is epoch milliseconds.
+if (!tableExists('reaction_use')) {
+  db.transaction(() => {
+    db.exec(`
+      CREATE TABLE reaction_use (
+        user_id INTEGER NOT NULL,
+        value TEXT NOT NULL,
+        uses INTEGER NOT NULL,
+        used_at INTEGER NOT NULL,
+        PRIMARY KEY (user_id, value),
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      )
+    `);
+    seedReactionUse(db);
+  }).immediate();
 }

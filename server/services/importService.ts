@@ -65,6 +65,7 @@ import {
 import { resolveBuffer } from '../db/bufferResolve.js';
 import { listBufferTargets, hasMessageForTarget } from '../db/messages.js';
 import { resolveOrMintForInsert } from '../db/bufferResolve.js';
+import { seedReactionUse } from '../db/seedReactionUse.js';
 import { migrateSmartFilterToEventMode } from '../db/migrateEventMode.js';
 import ignoreRulesService from './rules/ignoreRulesService.js';
 import type { IgnorePatternKind } from '../db/ignoredMasks.js';
@@ -758,6 +759,7 @@ function resetImportedData(userId: number): void {
     // here fails the retry's insert.
     db.prepare('DELETE FROM buffer_categories WHERE user_id = ?').run(userId);
     db.prepare('DELETE FROM sidebar_sections WHERE user_id = ?').run(userId);
+    db.prepare('DELETE FROM reaction_use WHERE user_id = ?').run(userId);
     db.prepare('DELETE FROM avatar_sets WHERE user_id = ?').run(userId);
     db.prepare('DELETE FROM upload_history WHERE user_id = ?').run(userId);
     db.prepare('DELETE FROM network_away_state WHERE user_id = ?').run(userId);
@@ -926,6 +928,7 @@ export async function importFromZipFile(
         db.prepare('DELETE FROM buffer_categories WHERE user_id = ?').run(targetUserId);
         db.prepare('DELETE FROM sidebar_sections WHERE user_id = ?').run(targetUserId);
         db.prepare('DELETE FROM buffer_numbers WHERE user_id = ?').run(targetUserId);
+        db.prepare('DELETE FROM reaction_use WHERE user_id = ?').run(targetUserId);
         for (const table of IMPORT_ORDER) {
           const def = EXPORT_TABLES[table as keyof typeof EXPORT_TABLES] as
             | ExportTableDefFull
@@ -1004,6 +1007,9 @@ export async function importFromZipFile(
         // A pre-#666 archive carries a chat.smart_filter row the boot migration
         // has already retired everywhere else. Idempotent.
         migrateSmartFilterToEventMode(db);
+        // An archive from before 2.10.0 has no reaction counts: seed them from
+        // the reactions it brought, as the boot migration did in place (#1659).
+        if (data.reaction_use === undefined) seedReactionUse(db, targetUserId);
         // chat.threads from a pre-2.9.0 archive is a row nothing reads.
         db.prepare(`DELETE FROM user_settings WHERE user_id = ? AND key = 'chat.threads'`).run(
           targetUserId,
