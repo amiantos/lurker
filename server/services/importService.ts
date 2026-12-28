@@ -65,6 +65,7 @@ import {
 import { resolveBuffer } from '../db/bufferResolve.js';
 import { listBufferTargets, hasMessageForTarget } from '../db/messages.js';
 import { resolveOrMintForInsert } from '../db/bufferResolve.js';
+import { seedReactionUse } from '../db/seedReactionUse.js';
 import { migrateSmartFilterToEventMode } from '../db/migrateEventMode.js';
 import ignoreRulesService from './rules/ignoreRulesService.js';
 import type { IgnorePatternKind } from '../db/ignoredMasks.js';
@@ -1006,6 +1007,9 @@ export async function importFromZipFile(
         // A pre-#666 archive carries a chat.smart_filter row the boot migration
         // has already retired everywhere else. Idempotent.
         migrateSmartFilterToEventMode(db);
+        // An archive from before 2.10.0 has no reaction counts: seed them from
+        // the reactions it brought, as the boot migration did in place (#1659).
+        if (data.reaction_use === undefined) seedReactionUse(db, targetUserId);
         // chat.threads from a pre-2.9.0 archive is a row nothing reads.
         db.prepare(`DELETE FROM user_settings WHERE user_id = ? AND key = 'chat.threads'`).run(
           targetUserId,

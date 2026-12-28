@@ -50,8 +50,8 @@ const countTx = db.transaction((userId: number, value: string, remove: boolean):
   return after.length !== before.length || after.some((v, i) => v !== before[i]);
 });
 
-/** Counts a reaction the user sent, or uncounts one they took back. True when
- *  that changed the list `listTopReactions` gives. */
+/** Counts a reaction of the user's that the network applied, or uncounts one
+ *  they took back. True when that changed the list `listTopReactions` gives. */
 export function countReactionUse(userId: number, value: string, remove = false): boolean {
   return countTx.immediate(userId, value, remove);
 }

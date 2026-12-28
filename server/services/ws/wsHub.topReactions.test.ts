@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Most used reactions (#1659) over real sockets: a sent reaction is counted and
-// the list told to every session of the user's.
+// Most used reactions (#1659) over real sockets: a reaction of the user's own
+// is counted from the network's echo and the list told to every session.
 
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import http from 'http';
 import { WebSocket } from 'ws';
 import { setupTestDb } from '../../test-utils/testApp.js';
@@ -74,60 +74,65 @@ async function session(forUser: number) {
   const mine = () => frames.filter((f) => f.kind === 'top-reactions-changed');
   return {
     ws,
+    frames,
     count: () => mine().length,
     values: () => (mine().at(-1)?.values ?? []) as string[],
-    react(value: string, remove = false) {
-      ws.send(JSON.stringify({ type: 'react', messageId: 1, value, remove }));
-    },
-    // A frame the server answers, to know the ones before it were handled.
-    async settle() {
-      const before = frames.length;
-      ws.send(JSON.stringify({ type: 'sync-reactions', messageIds: [1] }));
-      await until(
-        () => frames.slice(before).some((f) => f.kind === 'reactions-sync') || undefined,
-        'settle',
-      );
-    },
   };
 }
 
+// The network's echo of a reaction, as ircConnection publishes it once a row
+// changed.
+let echoes = 0;
+function echo(forUser: number, value: string, opts: { self?: boolean; remove?: boolean } = {}) {
+  ircManager.emit('event', {
+    type: 'reaction',
+    userId: forUser,
+    networkId: 1,
+    bufferId: 1,
+    target: '#room',
+    messageId: ++echoes,
+    nick: 'someone',
+    value,
+    self: opts.self !== false,
+    remove: opts.remove === true,
+    toSelf: false,
+    time: new Date().toISOString(),
+  });
+}
+
 describe('most used reactions', () => {
-  it('seeds the list, counts a sent reaction and tells every session', async () => {
-    const sent = vi.spyOn(ircManager, 'react').mockReturnValue(true);
+  it('seeds the list, counts an echoed reaction and tells every session', async () => {
     const a = await session(userId);
     const b = await session(userId);
     const stranger = await session(otherUserId);
+    const reactions = (s: typeof a) => s.frames.filter((f) => f.kind === 'reaction').length;
     try {
       expect(a.count()).toBe(1);
       expect(a.values()).toEqual([]);
 
-      a.react('🦴');
-      a.react('👍');
+      echo(userId, '🦴');
+      echo(userId, '👍');
       await until(() => (b.values().length === 2 ? true : undefined), 'second session');
       expect(a.values()).toEqual(['👍', '🦴']);
       expect(b.values()).toEqual(['👍', '🦴']);
 
-      // Another use of the leader changes nothing, so nothing is sent.
+      // Another use of the leader changes nothing, and somebody else's
+      // reaction is not a use: the reaction is told, the list is not.
       const before = a.count();
-      a.react('👍');
-      await a.settle();
+      const told = reactions(a);
+      echo(userId, '👍');
+      echo(userId, '🎉', { self: false });
+      await until(() => (reactions(a) === told + 2 ? true : undefined), 'reactions told');
       expect(a.count()).toBe(before);
 
       // More uses reorder; a take-back uncounts.
-      a.react('🦴');
-      a.react('🦴');
+      echo(userId, '🦴');
+      echo(userId, '🦴');
       await until(() => (b.values()[0] === '🦴' ? true : undefined), 'reorder');
-      a.react('🦴', true);
-      a.react('🦴', true);
+      echo(userId, '🦴', { remove: true });
+      echo(userId, '🦴', { remove: true });
       await until(() => (b.values()[0] === '👍' ? true : undefined), 'take-back');
       expect(a.values()).toEqual(['👍', '🦴']);
-      const settled = a.count();
-
-      // A reaction that could not be sent is not recorded.
-      sent.mockReturnValue(false);
-      a.react('🎉');
-      await a.settle();
-      expect(a.count()).toBe(settled);
 
       expect(stranger.count()).toBe(1);
       expect(stranger.values()).toEqual([]);
@@ -137,7 +142,6 @@ describe('most used reactions', () => {
       expect(late.values()).toEqual(['👍', '🦴']);
       late.ws.close();
     } finally {
-      sent.mockRestore();
       for (const s of [a, b, stranger]) s.ws.close();
     }
   });

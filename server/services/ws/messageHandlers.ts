@@ -16,7 +16,6 @@ import {
   decorateMessage,
   send,
   fanOut,
-  sendReaction,
   runFishCommand,
   sayE2eRemoved,
   fishCommandFromRaw,
@@ -226,7 +225,7 @@ export function onReact(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
   const messageId = Number(msg.messageId);
   if (!Number.isFinite(messageId) || messageId <= 0) return;
   if (typeof msg.value !== 'string') return;
-  sendReaction(userId, messageId, msg.value, msg.remove === true);
+  ircManager.react(userId, messageId, msg.value, msg.remove === true);
 }
 
 export function onRedact(ws: LurkerWebSocket, user: User, msg: WsPayload): void {

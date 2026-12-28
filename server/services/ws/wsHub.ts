@@ -1089,23 +1089,6 @@ export function topReactionsChangedFrame(userId: number): WsPayload {
   return { kind: 'top-reactions-changed', values: listTopReactions(userId) };
 }
 
-// Every reaction a user sends goes through here, from the apps and from an
-// IRC client on the bouncer alike, so the use count (#1659) covers both.
-// Counted when sent, not on the echo, and a take-back uncounts. False when it
-// could not be sent.
-export function sendReaction(
-  userId: number,
-  messageId: number,
-  value: string,
-  remove: boolean,
-): boolean {
-  if (!ircManager.react(userId, messageId, value, remove)) return false;
-  if (countReactionUse(userId, value, remove)) {
-    fanOut(userId, topReactionsChangedFrame(userId));
-  }
-  return true;
-}
-
 export function bufferNumbersChangedFrame(userId: number): WsPayload {
   return { kind: 'buffer-numbers-changed', numbers: listBufferNumbers(userId) };
 }
@@ -2171,6 +2154,12 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
         toSelf: ev.toSelf,
         time: ev.time,
       });
+      // Counted from the echo, which arrives only when the network applied
+      // the reaction and a row changed (#1659): whichever client sent it, and
+      // a take-back uncounts only a reaction that stood.
+      if (ev.self && countReactionUse(eventUserId, ev.value, ev.remove)) {
+        fanOut(eventUserId, topReactionsChangedFrame(eventUserId));
+      }
       return;
     }
     // A deleted line (#1013) is a patch too: never a new row, never reopens a buffer.

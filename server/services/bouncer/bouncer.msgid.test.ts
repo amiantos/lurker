@@ -251,9 +251,6 @@ describe('reactions from an attached client', () => {
       5000,
       'reaction recorded',
     );
-    // It counts as a use, as one sent from the web app does (#1659).
-    const { listTopReactions } = await import('../../db/reactionUse.js');
-    expect(listTopReactions(live.userId)).toEqual(['lol ok']);
   });
 
   it('are refused for a line we do not hold, and on a line RPE2E decrypted', async () => {

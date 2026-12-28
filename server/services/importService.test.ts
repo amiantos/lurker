@@ -1794,6 +1794,40 @@ describe('reaction_use — export/import', () => {
     await importFromZipBuffer(bob.id, buf);
     expect(recent.listTopReactions(bob.id)).toEqual(['👍', '🦴']);
   });
+
+  it('seeds the counts from an archive made before they existed', async () => {
+    const recent = await import('../db/reactionUse.js');
+    const { alice, net } = seedAlice();
+    const lines = db
+      .prepare('SELECT id FROM messages WHERE network_id = ? ORDER BY id')
+      .all(net.id) as { id: number }[];
+    const react = (messageId: number, value: string, self: boolean) =>
+      addReaction({
+        messageId,
+        networkId: net.id,
+        nick: self ? 'alice' : 'bob',
+        value,
+        self,
+        toSelf: false,
+        time: '2026-05-17T10:05:00Z',
+      });
+    react(lines[0].id, '🦴', true);
+    react(lines[1].id, '🦴', true);
+    react(lines[1].id, '❤️', true);
+    react(lines[0].id, '👍', false);
+    // What the live count would hold; the older archive below does not carry it.
+    recent.countReactionUse(alice.id, '🌮');
+
+    const entries = await unzipToMap(await exportToBuffer(alice.id, { includeMessages: true }));
+    const data = JSON.parse(entries.get('data.json')!.toString('utf8'));
+    expect(data.reaction_use).toHaveLength(1);
+    delete data.reaction_use;
+    entries.set('data.json', Buffer.from(JSON.stringify(data)));
+
+    const bob = createUser(`bob_seed_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
+    await importFromZipBuffer(bob.id, await zipFromMap(entries));
+    expect(recent.listTopReactions(bob.id)).toEqual(['🦴', '❤️']);
+  });
 });
 
 // Uploaded avatar sets (#607): rows travel in data.json, tiles as
