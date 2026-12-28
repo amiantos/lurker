@@ -460,6 +460,20 @@ describe('splitTextByTokens — <angle-bracketed> URLs', () => {
     expect(parse('main.rs')).toEqual([{ text: 'main.rs' }]);
   });
 
+  it('does not link the part of a word a formatting code cuts off (#1767)', () => {
+    const linked = (text: string) =>
+      parse(text)
+        .filter((s) => s.url)
+        .map((s) => s.text);
+    expect(linked('git\x02hub.com\x02 rocks')).toEqual([]);
+    expect(linked('#\x0304lurker.chat\x03')).toEqual([]);
+    expect(linked('bob@\x02example.com\x02')).toEqual([]);
+    expect(linked('example.com\x02munity\x02')).toEqual([]);
+    // A whole address in its own run still links.
+    expect(linked('see \x02example.com\x02 now')).toEqual(['example.com']);
+    expect(linked('\x02see\x02 example.com\x02!\x02')).toEqual(['example.com']);
+  });
+
   it('does NOT trim trailing punctuation inside brackets', () => {
     // The brackets say where the address ends. Unbracketed, the period is sentence punctuation.
     expect(parse('<https://example.com/a.>')).toEqual([

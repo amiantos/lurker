@@ -317,6 +317,15 @@ describe('segmentsWithoutUrls — closing the gap', () => {
     expect(segmentsWithoutUrls(segs, new Set([A]))).toEqual([{ text: 'look at this' }]);
   });
 
+  it('keeps a bare address that links to the hidden URL: it is part of the sentence', () => {
+    const B = 'https://example.com';
+    const segs = [{ text: 'example.com', url: B }, { text: ' is down, see ' }, { text: B, url: B }];
+    expect(segmentsWithoutUrls(segs, new Set([B]))).toEqual([
+      { text: 'example.com', url: B },
+      { text: ' is down, see' },
+    ]);
+  });
+
   it('leaves nothing at all for a message that was only a link', () => {
     expect(segmentsWithoutUrls([{ text: A, url: A }], new Set([A]))).toEqual([]);
   });

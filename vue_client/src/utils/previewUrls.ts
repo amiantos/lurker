@@ -200,7 +200,9 @@ export function segmentsWithoutUrls(
   let dropped = 0;
   let absorbing: boolean = false;
   for (const seg of segments) {
-    if (seg.url && hidden.has(seg.url)) {
+    // By its text too: a bare `example.com` has the same address as a hidden
+    // `https://example.com` and is still part of the sentence.
+    if (seg.url && seg.text === seg.url && hidden.has(seg.url)) {
       dropped++;
       absorbing = true;
       continue;

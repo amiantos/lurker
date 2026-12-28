@@ -1,9 +1,8 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Shared so the client's auto-linking and the server's highlight matching agree on
-// what a URL is. The email branch requires a 2+ letter TLD so IRC host masks like
-// `nick@server` do not match.
+// What a URL is. The email branch requires a 2+ letter TLD so IRC host masks
+// like `nick@server` do not match.
 
 // Bare hosts, with no scheme and no `www.` (#1767). Chat is full of words with
 // a dot in them (`main.rs`, `node.js`, `ok.so` with a missed space), so a bare
@@ -28,41 +27,68 @@ const GENERIC_TLDS =
 // Endings that are also an English word or a file extension. `this.is`,
 // `ok.so` and `main.rs` are not links on their own; with a path they are
 // (`docs.rs/tokio`, `youtu.be/x`).
-const PATH_ONLY_TLDS = new Set(
-  (
-    'am as at be by cc do id in is it md me ml my no pl ps py rs sh so to us ' +
-    'info name pro one top world today page space live news art'
+// The file extensions among them. `docs.rs/tokio` links; `main.rs/lib.rs`,
+// two files and a slash, does not.
+const FILE_TLDS = new Set('ac cc cf md mk ml mm pl pm ps pt py rs sh so sv tf'.split(' '));
+const PATH_ONLY_TLDS = new Set([
+  ...FILE_TLDS,
+  ...(
+    'am as at be by do gg hm id im in is it me my no to us ' +
+    'info name pro one top world today page space live news art email store'
   ).split(' '),
-);
+]);
 
-const withPath = [...COUNTRY_TLDS.split(' '), ...GENERIC_TLDS.split(' ')];
-const alone = withPath.filter((tld) => !PATH_ONLY_TLDS.has(tld));
+const all = [...COUNTRY_TLDS.split(' '), ...GENERIC_TLDS.split(' ')];
+const files = all.filter((tld) => FILE_TLDS.has(tld));
+const withPath = all.filter((tld) => !FILE_TLDS.has(tld));
+const alone = all.filter((tld) => !PATH_ONLY_TLDS.has(tld));
 // Longest first, so `com` is tried before `co`.
 const alternation = (tlds: string[]): string =>
   [...tlds].sort((a, b) => b.length - a.length || a.localeCompare(b)).join('|');
 
 const LABEL = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
 const PORT = '(?::\\d{1,5})?';
+const REST = '[^\\s<>`]*';
+// Letters past ASCII are part of a word too (`münchen.de` is not `nchen.de`).
+const WIDE = '\\u0080-\\uFFFF';
 const BARE_HOST =
   // Not inside a longer token: a path (`src/main.rs`), an address, a channel
   // name (`#lurker.chat`), another scheme (`irc://irc.example.net`).
-  '(?<![\\w.@/:#~%+-])' +
+  `(?<![\\w.@/:#~%+${WIDE}-])` +
   `(?:${LABEL}\\.)+` +
   '(?:' +
-  `(?:${alternation(withPath)})${PORT}\\/[^\\s<>\`]*` +
+  `(?:${alternation(withPath)})${PORT}\\/${REST}` +
   '|' +
-  // Not the start of a longer name (`example.com.zzz`, `example.com@host`).
-  `(?:${alternation(alone)})${PORT}(?![\\w@-]|\\.\\w)` +
+  // A file extension: not when the path starts with another file name.
+  `(?:${alternation(files)})${PORT}\\/(?![^\\s/?#<>\`]*\\.\\w)${REST}` +
+  '|' +
+  // No port without a path: `irc.example.net:6697` is not a web address. Not
+  // the start of a longer name either (`example.com.zzz`, `example.com@host`).
+  `(?:${alternation(alone)})(?:[?#][^\\s<>\`]+|(?![\\w@${WIDE}-]|\\.\\w|:\\d))` +
   ')';
 
-export const URL_PATTERN_SOURCE =
+/** What a bare-host match must not touch, on either side: see BARE_HOST. */
+export const BARE_HOST_BEFORE = new RegExp(`[\\w.@/:#~%+${WIDE}-]`);
+export const BARE_HOST_AFTER = new RegExp(`[\\w@${WIDE}-]`);
+
+const SCHEMED =
   '(?:(?:https?|ftps?):\\/\\/|mailto:|www\\.)[^\\s<>`]+' +
-  '|\\b[A-Za-z0-9][A-Za-z0-9._%+-]*@[A-Za-z0-9][A-Za-z0-9.-]*\\.[A-Za-z]{2,}\\b' +
-  `|${BARE_HOST}`;
+  '|\\b[A-Za-z0-9][A-Za-z0-9._%+-]*@[A-Za-z0-9][A-Za-z0-9.-]*\\.[A-Za-z]{2,}\\b';
+
+export const URL_PATTERN_SOURCE = `${SCHEMED}|${BARE_HOST}`;
 
 // The `g` flag makes a RegExp stateful via lastIndex, so each call gets a fresh one.
 export function createUrlRegex(): RegExp {
   return new RegExp(URL_PATTERN_SOURCE, 'gi');
+}
+
+/**
+ * Without bare hosts: what highlight and ignore matching strips before it
+ * looks for words. A rule on `discord.gg` or a nick in `lurker.chat` still
+ * matches, as it did before bare hosts linked.
+ */
+export function createSchemedUrlRegex(): RegExp {
+  return new RegExp(SCHEMED, 'gi');
 }
 
 /**

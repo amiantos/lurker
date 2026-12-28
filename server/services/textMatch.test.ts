@@ -72,6 +72,12 @@ describe('buildTextTest — Unicode word boundaries', () => {
 });
 
 describe('stripFormatting / cleanForMatch', () => {
+  it('strips full URLs and leaves bare addresses for the rules to see (#1767)', () => {
+    expect(cleanForMatch('see https://lurker.chat/x now')).toBe('see   now');
+    expect(cleanForMatch('join discord.gg/abc123 now')).toBe('join discord.gg/abc123 now');
+    expect(cleanForMatch('is lurker.chat down?')).toBe('is lurker.chat down?');
+  });
+
   it('removes color, hex color, and every toggle code (matching the renderer)', () => {
     expect(stripFormatting('\x0304,08QUACK!\x03')).toBe('QUACK!');
     expect(stripFormatting('\x02bold\x0f \x1ditalic\x1d')).toBe('bold italic');

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { describe, it, expect } from 'vitest';
-import { createUrlRegex, isBareHost } from './urlPattern.js';
+import { createSchemedUrlRegex, createUrlRegex, isBareHost } from './urlPattern.js';
 
 function urls(text: string): string[] {
   return text.match(createUrlRegex()) ?? [];
@@ -55,7 +55,10 @@ describe('createUrlRegex', () => {
       'example.org',
     ]);
     expect(urls('bbc.co.uk Example.COM x.com')).toEqual(['bbc.co.uk', 'Example.COM', 'x.com']);
-    expect(urls('example.com:8080')).toEqual(['example.com:8080']);
+    expect(urls('see example.com#install or lurker.chat?ref=x')).toEqual([
+      'example.com#install',
+      'lurker.chat?ref=x',
+    ]);
   });
 
   it('matches a bare host with a path on any real ending', () => {
@@ -77,6 +80,15 @@ describe('createUrlRegex', () => {
       'console.log user.name window.location',
       'v2.10.0 1.2.3.4 e.g.this a.b',
       'foo.bar/baz localhost:3000',
+      // More file names, and a chat word after a missed space.
+      'configure.ac main.tf Foo.pm model.pt AppDelegate.mm rules.mk top.sv',
+      'git config user.email this.store',
+      'sorry.im late, ok.hm, nice.gg',
+      // Two files and a slash.
+      'check main.rs/lib.rs client.py/server.py README.md/CONTRIBUTING.md',
+      // A server address is not a web address.
+      'Connecting to irc.libera.chat:6697 (TLS)',
+      'is it main.rs? or wait.it?',
     ]) {
       expect({ text, urls: urls(text) }).toEqual({ text, urls: [] });
     }
@@ -89,6 +101,8 @@ describe('createUrlRegex', () => {
       'irc://irc.libera.chat',
       'example.com.zzz',
       '~example.com',
+      // Letters past ASCII are part of the word.
+      'münchen.de straße.de foo.bär.de 日本example.com example.comé',
     ]) {
       expect({ text, urls: urls(text) }).toEqual({ text, urls: [] });
     }
@@ -97,6 +111,13 @@ describe('createUrlRegex', () => {
       'bob@example.com',
       'first.de@example.com',
     ]);
+  });
+
+  it('has a version without bare hosts, for highlight and ignore matching', () => {
+    const schemed = (text: string) => text.match(createSchemedUrlRegex()) ?? [];
+    expect(
+      schemed('lurker.chat discord.gg/abc https://a.example www.b.example c@d.example'),
+    ).toEqual(['https://a.example', 'www.b.example', 'c@d.example']);
   });
 
   it('tells a bare host from every other match', () => {
