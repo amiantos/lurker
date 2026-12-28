@@ -33,7 +33,7 @@
         <template v-if="canReact">
           <!-- Search matches replace the quick picks in the same row, so the
                modal never resizes. -->
-          <div ref="rowEl" class="quick">
+          <div ref="rowEl" class="quick" @wheel="onRowWheel">
             <button
               v-for="item in rowItems"
               :key="item.value"
@@ -86,7 +86,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watchEffect } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import AppModal from '../AppModal.vue';
 import { useReactionsStore } from '../../stores/reactions.js';
 import { quickRow, useTopReactionsStore } from '../../stores/topReactions.js';
@@ -96,36 +96,40 @@ import { reactionFromInput, searchEmojiByWordSync } from '../../utils/emojiShort
 import { emojiFn, preloadEmoji } from '../../composables/useEmoji.js';
 import { isValidReactionValue } from '../../../../shared/reactions.js';
 
-const QUICK = ['👍', '❤️', '😂', '🎉', '😮', '😢', '👀', '🙏'];
+// Enough to fill a desktop row for an account with no history yet.
+const QUICK = [
+  '👍',
+  '❤️',
+  '😂',
+  '🎉',
+  '😮',
+  '😢',
+  '👀',
+  '🙏',
+  '🔥',
+  '💯',
+  '😭',
+  '🤔',
+  '👏',
+  '😅',
+  '🙌',
+  '💀',
+];
+// A search shows this many matches: a few scrolls of the row, not the whole table.
+const MATCHES = 24;
 
 const reactions = useReactionsStore();
-// How many buttons the row has room for. A phone fits about the defaults; a
-// desktop modal nearly twice that. Until it is measured (and where nothing
-// lays out, as in tests), the defaults' number.
+// The emoji this account uses most lead the row, with the defaults after them
+// (#1659). The row scrolls sideways, so nothing is cut to fit.
+const quick = computed(() => quickRow(useTopReactionsStore().values, QUICK));
 const rowEl = ref<HTMLElement | null>(null);
-const rowSize = ref(QUICK.length);
-function measureRow() {
+// A mouse wheel only turns vertically; let it move the row.
+function onRowWheel(e: WheelEvent) {
   const el = rowEl.value;
-  const button = el?.firstElementChild;
-  if (!el || !button) return;
-  const width = button.getBoundingClientRect().width;
-  if (!width || !el.clientWidth) return;
-  const gap = parseFloat(getComputedStyle(el).columnGap) || 0;
-  rowSize.value = Math.max(1, Math.floor((el.clientWidth + gap) / (width + gap)));
+  if (!el || el.scrollWidth <= el.clientWidth || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
+  el.scrollLeft += e.deltaY;
+  e.preventDefault();
 }
-// A watcher, not onMounted: the row is absent where the network has no reactions.
-watchEffect((onCleanup) => {
-  const el = rowEl.value;
-  if (!el || typeof ResizeObserver === 'undefined') return;
-  measureRow();
-  const observer = new ResizeObserver(measureRow);
-  observer.observe(el);
-  onCleanup(() => observer.disconnect());
-});
-
-// The emoji this account uses most lead the row and push the defaults along
-// (#1659).
-const quick = computed(() => quickRow(useTopReactionsStore().values, QUICK, rowSize.value));
 const networks = useNetworksStore();
 const picker = computed(() => reactions.picker);
 
@@ -160,7 +164,7 @@ const tooLong = computed(() => !!typedValue.value && !isValidReactionValue(typed
 const suggestions = computed(() => {
   if (!emojiFn()) return [];
   const query = typed.value.trim().replace(/^:/, '').replace(/:$/, '').trim();
-  return query.length >= 2 ? searchEmojiByWordSync(query, rowSize.value) : [];
+  return query.length >= 2 ? searchEmojiByWordSync(query, MATCHES) : [];
 });
 
 const rowItems = computed(() =>
@@ -168,6 +172,11 @@ const rowItems = computed(() =>
     ? suggestions.value.map((s) => ({ value: s.emoji, title: `:${s.name}:` }))
     : quick.value.map((q) => ({ value: q, title: `React ${q}` })),
 );
+
+// Matches and picks share the row: a new list starts from its first button.
+watch(rowItems, () => {
+  if (rowEl.value) rowEl.value.scrollLeft = 0;
+});
 
 function choose(value: string) {
   if (picker.value.messageId == null || !isValidReactionValue(value) || !works(value)) return;
@@ -244,14 +253,14 @@ onMounted(() => {
 }
 .quick {
   display: flex;
-  /* The row holds as many picks as measureRow() finds room for; the clip is
-     for the frame before it has measured. `clip` on one axis, unlike `hidden`,
-     leaves the other visible: emoji give the buttons a fractional height, and
-     `hidden` cut off their bottom border. */
   flex-wrap: nowrap;
-  overflow-x: clip;
-  overflow-y: visible;
+  overflow-x: auto;
+  scrollbar-width: none;
   gap: var(--space-2);
+  /* A scroller clips its other axis too, and emoji give the buttons a
+     fractional height: without this pixel their bottom border is cut off. */
+  padding-block: 1px;
+  margin-block: -1px;
 }
 .quick-btn {
   background: var(--bg-soft);
@@ -259,7 +268,6 @@ onMounted(() => {
   border-radius: var(--radius-reaction);
   color: var(--fg);
   font: inherit;
-  /* One width for every pick: measureRow() counts in whole buttons. */
   flex: none;
   width: 2.4em;
   padding: var(--space-2) 0;

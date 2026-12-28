@@ -41,7 +41,24 @@ async function type(wrapper: ReturnType<typeof open>, text: string) {
 
 const row = (wrapper: ReturnType<typeof open>) =>
   wrapper.findAll('.quick .quick-btn').map((b) => b.text());
-const QUICK = ['👍', '❤️', '😂', '🎉', '😮', '😢', '👀', '🙏'];
+const QUICK = [
+  '👍',
+  '❤️',
+  '😂',
+  '🎉',
+  '😮',
+  '😢',
+  '👀',
+  '🙏',
+  '🔥',
+  '💯',
+  '😭',
+  '🤔',
+  '👏',
+  '😅',
+  '🙌',
+  '💀',
+];
 
 describe('ReactModal', () => {
   beforeAll(async () => {
@@ -70,7 +87,7 @@ describe('ReactModal', () => {
   it('leads the quick row with the most used emoji (#1659)', async () => {
     useTopReactionsStore().apply(['🦴', 'lol', '🎉']);
     const wrapper = open();
-    expect(row(wrapper)).toEqual(['🦴', '🎉', '👍', '❤️', '😂', '😮', '😢', '👀']);
+    expect(row(wrapper)).toEqual(['🦴', '🎉', ...QUICK.filter((e) => e !== '🎉')]);
     // A search still takes the row over, and clearing it brings the picks back.
     await type(wrapper, 'skul');
     expect(row(wrapper)).not.toContain('🦴');
@@ -92,51 +109,11 @@ describe('ReactModal', () => {
     wrapper.unmount();
   });
 
-  it('fills the row with as many picks as its width holds', async () => {
-    // happy-dom lays nothing out: give the row a width and each button one.
-    const observe = vi.fn<() => void>();
-    vi.stubGlobal(
-      'ResizeObserver',
-      class {
-        observe = observe;
-        disconnect() {}
-      },
-    );
-    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(400);
-    const rect = vi
-      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
-      .mockReturnValue({ width: 34 } as DOMRect);
-    useTopReactionsStore().apply(['🦴', '🔥', '🌮', '🚀', '🐝', '🍕']);
-    const wrapper = open();
-    await nextTick();
-    // 400 wide, 34 a button, no gap in happy-dom: eleven fit.
-    expect(observe).toHaveBeenCalled();
-    expect(row(wrapper)).toEqual([
-      '🦴',
-      '🔥',
-      '🌮',
-      '🚀',
-      '🐝',
-      '🍕',
-      '👍',
-      '❤️',
-      '😂',
-      '🎉',
-      '😮',
-    ]);
-    await type(wrapper, 'face');
-    expect(row(wrapper)).toHaveLength(11);
-    wrapper.unmount();
-    width.mockRestore();
-    rect.mockRestore();
-    vi.unstubAllGlobals();
-  });
-
-  it('never shows more matches than the quick row holds', async () => {
+  it('shows two dozen matches at most, one per glyph', async () => {
     const wrapper = open();
     // `face` matches dozens.
     await type(wrapper, 'face');
-    expect(row(wrapper).length).toBe(QUICK.length);
+    expect(row(wrapper).length).toBe(24);
     // One button per glyph, even where aliases share one (`bee` / `honeybee`).
     await type(wrapper, 'bee');
     expect(row(wrapper).filter((e) => e === '🐝')).toHaveLength(1);

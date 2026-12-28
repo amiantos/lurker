@@ -13,11 +13,21 @@ describe('quickRow', () => {
   });
 
   it('leads with the most used emoji and pushes the defaults along', () => {
-    expect(quickRow(['🦴', '🔥'], QUICK)).toEqual(['🦴', '🔥', '👍', '❤️', '😂', '🎉', '😮', '😢']);
+    expect(quickRow(['🦴', '🔥'], QUICK)).toEqual(['🦴', '🔥', ...QUICK]);
   });
 
   it('shows a default once, at its place among the most used', () => {
-    expect(quickRow(['🎉', '🦴'], QUICK)).toEqual(['🎉', '🦴', '👍', '❤️', '😂', '😮', '😢', '👀']);
+    expect(quickRow(['🎉', '🦴'], QUICK)).toEqual([
+      '🎉',
+      '🦴',
+      '👍',
+      '❤️',
+      '😂',
+      '😮',
+      '😢',
+      '👀',
+      '🙏',
+    ]);
     // With and without the variation selector is one emoji.
     expect(quickRow(['❤'], QUICK)).toEqual(['❤', '👍', '😂', '🎉', '😮', '😢', '👀', '🙏']);
   });
@@ -31,14 +41,9 @@ describe('quickRow', () => {
     ]);
   });
 
-  it('holds as many as the defaults number unless told a size', () => {
+  it('keeps every default after the most used, however many there are', () => {
     const many = ['🦴', '🔥', '🌮', '🚀', '🐝', '🍕', '🎸', '🌈', '🧀', '🪩'];
-    expect(quickRow(many, QUICK)).toEqual(many.slice(0, QUICK.length));
-    expect(quickRow(many, QUICK, 3)).toEqual(many.slice(0, 3));
-    // A wider row keeps going into the defaults.
-    expect(quickRow(many, QUICK, 12)).toEqual([...many, '👍', '❤️']);
-    // Nothing repeats to fill a row wider than there are picks.
-    expect(quickRow(['🦴'], QUICK, 15)).toEqual(['🦴', ...QUICK]);
+    expect(quickRow(many, QUICK)).toEqual([...many, ...QUICK]);
   });
 });
 

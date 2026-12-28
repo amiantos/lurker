@@ -27,17 +27,11 @@ function isOneEmoji(value: string): boolean {
 // `❤️` and `❤` are one emoji, with and without its variation selector.
 const bare = (value: string) => value.replaceAll('\uFE0F', '');
 
-/** The quick row: the most used emoji first, then the defaults not already there,
- *  `size` at most. */
-export function quickRow(
-  top: readonly string[],
-  defaults: readonly string[],
-  size = defaults.length,
-): string[] {
+/** The quick row: the most used emoji first, then the defaults not already there. */
+export function quickRow(top: readonly string[], defaults: readonly string[]): string[] {
   const row: string[] = [];
   const seen = new Set<string>();
   for (const value of [...top.filter(isOneEmoji), ...defaults]) {
-    if (row.length >= size) break;
     if (seen.has(bare(value))) continue;
     seen.add(bare(value));
     row.push(value);
