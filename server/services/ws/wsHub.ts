@@ -2157,7 +2157,7 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
       // Counted from the echo, which arrives only when the network applied
       // the reaction and a row changed (#1659): whichever client sent it, and
       // a take-back uncounts only a reaction that stood.
-      if (ev.self && countReactionUse(eventUserId, ev.value, ev.remove)) {
+      if (ev.self && countReactionUse(eventUserId, ev.value, ev.remove, ev.time)) {
         fanOut(eventUserId, topReactionsChangedFrame(eventUserId));
       }
       return;

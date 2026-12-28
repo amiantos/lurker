@@ -21,14 +21,16 @@ beforeAll(async () => {
 
 afterAll(() => testDb.cleanup());
 
+// Each a second after the last, so the order never rests on the clock.
+let clock = Date.parse('2026-06-01T00:00:00.000Z');
+const at = () => new Date((clock += 1000)).toISOString();
 const send = (user: number, ...values: string[]) =>
-  values.map((v) => use.countReactionUse(user, v));
+  values.map((v) => use.countReactionUse(user, v, false, at()));
 
 describe('reaction use', () => {
   it('lists the most used first, the later-used of two equals leading', () => {
     const user = createUser('use_a').id;
     expect(use.listTopReactions(user)).toEqual([]);
-    // Same millisecond: the order must not depend on the clock.
     expect(send(user, '👍', '🦴', 'lol')).toEqual([true, true, true]);
     expect(use.listTopReactions(user)).toEqual(['lol', '🦴', '👍']);
     send(user, '🦴', '🦴', '👍');
@@ -54,6 +56,17 @@ describe('reaction use', () => {
     // One never counted, made before counting began or from another client.
     expect(use.countReactionUse(user, '🌮', true)).toBe(false);
     expect(use.listTopReactions(user)).toEqual(['🎉']);
+  });
+
+  it('does not let a reaction replayed from history pass for a newer use', () => {
+    const user = createUser('use_replay').id;
+    use.countReactionUse(user, '🎉', false, '2026-03-02T00:00:00.000Z');
+    use.countReactionUse(user, '🦴', false, '2026-03-01T00:00:00.000Z');
+    expect(use.listTopReactions(user)).toEqual(['🎉', '🦴']);
+    // An older use of 🎉 arriving late does not move its time back either.
+    use.countReactionUse(user, '🦴', false, '2026-03-03T00:00:00.000Z');
+    use.countReactionUse(user, '🎉', false, '2026-02-01T00:00:00.000Z');
+    expect(use.listTopReactions(user)).toEqual(['🦴', '🎉']);
   });
 
   it('sends only the top few and keeps every count, per user', () => {
@@ -110,7 +123,7 @@ describe('seedReactionUse', () => {
       );
     };
     react(nets.a1, alice, '🦴', '2026-01-01T00:00:00.000Z');
-    react(nets.a2, alice, '🦴', '2026-01-03T00:00:00.000Z');
+    react(nets.a2, alice, '🦴', '2026-01-03T00:00:00.123Z');
     react(nets.a1, alice, '🎉', '2026-01-02T00:00:00.000Z');
     react(nets.a1, alice, '👍', '2026-01-04T00:00:00.000Z');
     // Not counted: somebody else's, and one taken back.
@@ -126,6 +139,6 @@ describe('seedReactionUse', () => {
     const row = db
       .prepare(`SELECT uses, used_at AS usedAt FROM reaction_use WHERE user_id = ? AND value = ?`)
       .get(alice, '🦴');
-    expect(row).toEqual({ uses: 2, usedAt: Date.parse('2026-01-03T00:00:00.000Z') });
+    expect(row).toEqual({ uses: 2, usedAt: Date.parse('2026-01-03T00:00:00.123Z') });
   });
 });

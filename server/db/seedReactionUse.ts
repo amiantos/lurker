@@ -11,7 +11,7 @@ export function seedReactionUse(db: Database.Database, userId?: number): number 
   return db
     .prepare(
       `INSERT OR IGNORE INTO reaction_use (user_id, value, uses, used_at)
-       SELECT n.user_id, r.value, COUNT(*), CAST(strftime('%s', MAX(r.time)) AS INTEGER) * 1000
+       SELECT n.user_id, r.value, COUNT(*), CAST(ROUND(unixepoch(MAX(r.time), 'subsec') * 1000) AS INTEGER)
          FROM message_reactions r
          JOIN networks n ON n.id = r.network_id
         WHERE r.self = 1 AND r.removed_at IS NULL

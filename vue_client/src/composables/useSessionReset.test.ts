@@ -10,6 +10,8 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { resetSession } from './useSessionReset.js';
 import { expandedRuns } from './expandedRuns.js';
+import { useBufferNumbersStore } from '../stores/bufferNumbers.js';
+import { useTopReactionsStore } from '../stores/topReactions.js';
 
 describe('resetSession', () => {
   beforeEach(() => setActivePinia(createPinia()));
@@ -18,5 +20,13 @@ describe('resetSession', () => {
     expandedRuns.value = [new Set([101, 102])];
     resetSession();
     expect(expandedRuns.value).toEqual([]);
+  });
+
+  it("drops the last account's numbered buffers and most used reactions", () => {
+    useBufferNumbersStore().apply([{ bufferId: 4, number: 1 }]);
+    useTopReactionsStore().apply(['🦴']);
+    resetSession();
+    expect(useBufferNumbersStore().entries).toEqual([]);
+    expect(useTopReactionsStore().values).toEqual([]);
   });
 });
