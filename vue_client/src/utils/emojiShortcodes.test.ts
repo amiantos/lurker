@@ -218,6 +218,15 @@ describe('searchEmojiByWordSync', () => {
     expect(glyphs('orca')[0]).toBe('🫍');
   });
 
+  it('keeps a common word on its own emoji, not on every sequence using it', async () => {
+    await loadEmoji();
+    // The facing-right people and the family silhouettes carry these as words
+    // of a name, which ranks below a whole keyword.
+    expect(glyphs('right')).toContain('➡️');
+    expect(glyphs('child', 24)).toContain('👪');
+    expect(glyphs('flag', 24)).toContain('🇺🇸');
+  });
+
   it('matches a description with punctuation, whichever quote is typed', async () => {
     await loadEmoji();
     expect(glyphs('flag: canada')[0]).toBe('🇨🇦');

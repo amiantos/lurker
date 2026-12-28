@@ -32,8 +32,6 @@ const SRC = `https://raw.githubusercontent.com/github/gemoji/${GEMOJI_REF}/db/em
 const CLDR_REF = process.argv[3] || '49.1.0';
 const CLDR_BASE = `https://raw.githubusercontent.com/unicode-org/cldr-json/${CLDR_REF}`;
 const CLDR_SRC = `${CLDR_BASE}/cldr-json/cldr-annotations-full/annotations/en/annotations.json`;
-// Sequences (flags, ZWJ emoji) are annotated in a second file.
-const CLDR_DERIVED_SRC = `${CLDR_BASE}/cldr-json/cldr-annotations-derived-full/annotationsDerived/en/annotations.json`;
 const CLDR_LICENSE = `${CLDR_BASE}/LICENSE`;
 // The Unicode version whose emoji list is used. Pass another as argv[4].
 const UNICODE_VERSION = process.argv[4] || '17.0.0';
@@ -48,15 +46,15 @@ async function get(url) {
 }
 const gemoji = await (await get(SRC)).json();
 const cldr = (await (await get(CLDR_SRC)).json()).annotations.annotations;
-const cldrDerived = (await (await get(CLDR_DERIVED_SRC)).json()).annotationsDerived.annotations;
 const cldrLicense = (await (await get(CLDR_LICENSE)).text()).trim();
 const emojiTest = await (await get(UNICODE_SRC)).text();
 
 // CLDR keys carry no variation selector; gemoji glyphs do.
 const bare = (s) => s.replaceAll('\uFE0F', '');
-const cldrByGlyph = new Map(
-  [...Object.entries(cldrDerived), ...Object.entries(cldr)].map(([k, v]) => [bare(k), v]),
-);
+// Only CLDR's own annotations. Its derived file, for sequences, gives every
+// flag the word `flag` and every family `child`: a search for either then
+// shows nothing but variants.
+const cldrByGlyph = new Map(Object.entries(cldr).map(([k, v]) => [bare(k), v]));
 
 // Unicode's list, in its keyboard order. Skin tones are left out, as gemoji
 // leaves them out: a tone is a modifier on an emoji, not one of its own.

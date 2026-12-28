@@ -13,7 +13,7 @@
 // a shortcode from their Unicode name.
 //
 // The search words in EMOJI_WORDS add the English annotations from Unicode
-// CLDR (unicode-org/cldr-json, tag 49.1.0; 1914 of the emoji have
+// CLDR (unicode-org/cldr-json, tag 49.1.0; 1588 of the emoji have
 // one) to gemoji's descriptions and tags.
 //
 // gemoji is distributed under the MIT License:
@@ -2295,19 +2295,19 @@ man|man|mustache|father|dad|adult|bro
 bearded_person|person: beard|beard|bearded|person|whiskers
 man_beard|man: beard|beard|bearded|man|whiskers
 woman_beard|woman: beard|beard|bearded|whiskers|woman
-red_haired_man|man: red hair|adult|bro|man|red hair
-curly_haired_man|man: curly hair|adult|bro|curly hair|man
-white_haired_man|man: white hair|adult|bro|man|white hair
-bald_man|man: bald|adult|bald|bro|man
+red_haired_man|man: red hair
+curly_haired_man|man: curly hair
+white_haired_man|man: white hair
+bald_man|man: bald
 woman|woman|girls|adult|lady
-red_haired_woman|woman: red hair|adult|lady|red hair|woman
-person_red_hair|person: red hair|adult|person|red hair
-curly_haired_woman|woman: curly hair|adult|curly hair|lady|woman
-person_curly_hair|person: curly hair|adult|curly hair|person
-white_haired_woman|woman: white hair|adult|lady|white hair|woman
-person_white_hair|person: white hair|adult|person|white hair
-bald_woman|woman: bald|adult|bald|lady|woman
-person_bald|person: bald|adult|bald|person
+red_haired_woman|woman: red hair
+person_red_hair|person: red hair
+curly_haired_woman|woman: curly hair
+person_curly_hair|person: curly hair
+white_haired_woman|woman: white hair
+person_white_hair|person: white hair
+bald_woman|woman: bald
+person_bald|person: bald
 blond_haired_woman|woman: blond hair|blond|blond-haired|blonde|hair|woman
 blond_haired_man|man: blond hair|blond|blond-haired|hair|man
 older_adult|older person|adult|elderly|grandparent|old|person|wise
@@ -2467,42 +2467,42 @@ haircut_woman|woman getting haircut|barber|beauty|chop|cosmetology|cut|groom|hai
 walking|person walking|amble|gait|hike|man|pace|pedestrian|person|stride|stroll|walk|walking
 walking_man|man walking|amble|gait|hike|man|pace|pedestrian|stride|stroll|walk|walking
 walking_woman|woman walking|amble|gait|hike|man|pace|pedestrian|stride|stroll|walk|walking|woman
-person_walking_facing_right|person walking facing right|person walking: facing right|amble|facing|gait|hike|man|pace|pedestrian|person|right|stride|stroll|walk|walking
-woman_walking_facing_right|woman walking facing right|woman walking: facing right|amble|facing|gait|hike|man|pace|pedestrian|right|stride|stroll|walk|walking|woman
-man_walking_facing_right|man walking facing right|man walking: facing right|amble|facing|gait|hike|man|pace|pedestrian|right|stride|stroll|walk|walking
+person_walking_facing_right|person walking facing right
+woman_walking_facing_right|woman walking facing right
+man_walking_facing_right|man walking facing right
 standing_person|person standing|person|stand|standing
 standing_man|man standing|man|stand|standing
 standing_woman|woman standing|stand|standing|woman
 kneeling_person|person kneeling|kneel|kneeling|knees|person
 kneeling_man|man kneeling|kneel|kneeling|knees|man
 kneeling_woman|woman kneeling|kneel|kneeling|knees|woman
-person_kneeling_facing_right|person kneeling facing right|person kneeling: facing right|facing|kneel|kneeling|knees|person|right
-woman_kneeling_facing_right|woman kneeling facing right|woman kneeling: facing right|facing|kneel|kneeling|knees|right|woman
-man_kneeling_facing_right|man kneeling facing right|man kneeling: facing right|facing|kneel|kneeling|knees|man|right
+person_kneeling_facing_right|person kneeling facing right
+woman_kneeling_facing_right|woman kneeling facing right
+man_kneeling_facing_right|man kneeling facing right
 person_with_probing_cane|person with white cane|accessibility|blind|cane|person|probing|white
-person_with_white_cane_facing_right|person with white cane facing right|person with white cane: facing right|accessibility|blind|cane|facing|person|probing|right|white
+person_with_white_cane_facing_right|person with white cane facing right
 man_with_probing_cane|man with white cane|accessibility|blind|cane|man|probing|white
-man_with_white_cane_facing_right|man with white cane facing right|man with white cane: facing right|accessibility|blind|cane|facing|man|probing|right|white
+man_with_white_cane_facing_right|man with white cane facing right
 woman_with_probing_cane|woman with white cane|accessibility|blind|cane|probing|white|woman
-woman_with_white_cane_facing_right|woman with white cane facing right|woman with white cane: facing right|accessibility|blind|cane|facing|probing|right|white|woman
+woman_with_white_cane_facing_right|woman with white cane facing right
 person_in_motorized_wheelchair|person in motorized wheelchair|accessibility|motorized|person|wheelchair
-person_in_motorized_wheelchair_facing_right|person in motorized wheelchair facing right|person in motorized wheelchair: facing right|accessibility|facing|motorized|person|right|wheelchair
+person_in_motorized_wheelchair_facing_right|person in motorized wheelchair facing right
 man_in_motorized_wheelchair|man in motorized wheelchair|accessibility|man|motorized|wheelchair
-man_in_motorized_wheelchair_facing_right|man in motorized wheelchair facing right|man in motorized wheelchair: facing right|accessibility|facing|man|motorized|right|wheelchair
+man_in_motorized_wheelchair_facing_right|man in motorized wheelchair facing right
 woman_in_motorized_wheelchair|woman in motorized wheelchair|accessibility|motorized|wheelchair|woman
-woman_in_motorized_wheelchair_facing_right|woman in motorized wheelchair facing right|woman in motorized wheelchair: facing right|accessibility|facing|motorized|right|wheelchair|woman
+woman_in_motorized_wheelchair_facing_right|woman in motorized wheelchair facing right
 person_in_manual_wheelchair|person in manual wheelchair|accessibility|manual|person|wheelchair
-person_in_manual_wheelchair_facing_right|person in manual wheelchair facing right|person in manual wheelchair: facing right|accessibility|facing|manual|person|right|wheelchair
+person_in_manual_wheelchair_facing_right|person in manual wheelchair facing right
 man_in_manual_wheelchair|man in manual wheelchair|accessibility|man|manual|wheelchair
-man_in_manual_wheelchair_facing_right|man in manual wheelchair facing right|man in manual wheelchair: facing right|accessibility|facing|man|manual|right|wheelchair
+man_in_manual_wheelchair_facing_right|man in manual wheelchair facing right
 woman_in_manual_wheelchair|woman in manual wheelchair|accessibility|manual|wheelchair|woman
-woman_in_manual_wheelchair_facing_right|woman in manual wheelchair facing right|woman in manual wheelchair: facing right|accessibility|facing|manual|right|wheelchair|woman
+woman_in_manual_wheelchair_facing_right|woman in manual wheelchair facing right
 runner|person running|exercise|workout|marathon|fast|hurry|move|person|quick|race|racing|run|rush|speed
 running_man|man running|exercise|workout|marathon|fast|hurry|man|move|quick|race|racing|run|rush|speed
 running_woman|woman running|exercise|workout|marathon|fast|hurry|move|quick|race|racing|run|rush|speed|woman
-person_running_facing_right|person running facing right|person running: facing right|facing|fast|hurry|marathon|move|person|quick|race|racing|right|run|rush|speed
-woman_running_facing_right|woman running facing right|woman running: facing right|facing|fast|hurry|marathon|move|quick|race|racing|right|run|rush|speed|woman
-man_running_facing_right|man running facing right|man running: facing right|facing|fast|hurry|man|marathon|move|quick|race|racing|right|run|rush|speed
+person_running_facing_right|person running facing right
+woman_running_facing_right|woman running facing right
+man_running_facing_right|man running facing right
 ballet_dancer|ballet dancer|ballet|dancer
 woman_dancing|woman dancing|dress|dance|dancer|dancing|elegant|festive|flair|flamenco|groove|let’s|salsa|tango|woman
 man_dancing|man dancing|dancer|dance|dancing|elegant|festive|flair|flamenco|groove|let’s|man|salsa|tango
@@ -2569,38 +2569,38 @@ two_women_holding_hands|women holding hands|couple|date|bae|bestie|bff|dating|fl
 couple|woman and man holding hands|date|bae|bestie|bff|couple|dating|flirt|friends|hand|hold|man|twins|woman
 two_men_holding_hands|men holding hands|couple|date|bae|bestie|bff|boys|brothers|dating|flirt|friends|hand|hold|men|twins
 couplekiss|kiss|anniversary|babe|bae|couple|date|dating|heart|love|mwah|person|romance|together|xoxo
-couplekiss_man_woman|kiss: woman, man|anniversary|babe|bae|couple|date|dating|heart|kiss|love|man|mwah|person|romance|together|woman|xoxo
-couplekiss_man_man|kiss: man, man|anniversary|babe|bae|couple|date|dating|heart|kiss|love|man|mwah|person|romance|together|xoxo
-couplekiss_woman_woman|kiss: woman, woman|anniversary|babe|bae|couple|date|dating|heart|kiss|love|mwah|person|romance|together|woman|xoxo
+couplekiss_man_woman|kiss: woman, man
+couplekiss_man_man|kiss: man, man
+couplekiss_woman_woman|kiss: woman, woman
 couple_with_heart|couple with heart|anniversary|babe|bae|couple|dating|heart|kiss|love|person|relationship|romance|together|you
-couple_with_heart_woman_man|couple with heart: woman, man|anniversary|babe|bae|couple|dating|heart|kiss|love|man|person|relationship|romance|together|woman|you
-couple_with_heart_man_man|couple with heart: man, man|anniversary|babe|bae|couple|dating|heart|kiss|love|man|person|relationship|romance|together|you
-couple_with_heart_woman_woman|couple with heart: woman, woman|anniversary|babe|bae|couple|dating|heart|kiss|love|person|relationship|romance|together|woman|you
-family_man_woman_boy|family: man, woman, boy|boy|child|family|man|woman
-family_man_woman_girl|family: man, woman, girl|child|family|girl|man|woman
-family_man_woman_girl_boy|family: man, woman, girl, boy|boy|child|family|girl|man|woman
-family_man_woman_boy_boy|family: man, woman, boy, boy|boy|child|family|man|woman
-family_man_woman_girl_girl|family: man, woman, girl, girl|child|family|girl|man|woman
-family_man_man_boy|family: man, man, boy|boy|child|family|man
-family_man_man_girl|family: man, man, girl|child|family|girl|man
-family_man_man_girl_boy|family: man, man, girl, boy|boy|child|family|girl|man
-family_man_man_boy_boy|family: man, man, boy, boy|boy|child|family|man
-family_man_man_girl_girl|family: man, man, girl, girl|child|family|girl|man
-family_woman_woman_boy|family: woman, woman, boy|boy|child|family|woman
-family_woman_woman_girl|family: woman, woman, girl|child|family|girl|woman
-family_woman_woman_girl_boy|family: woman, woman, girl, boy|boy|child|family|girl|woman
-family_woman_woman_boy_boy|family: woman, woman, boy, boy|boy|child|family|woman
-family_woman_woman_girl_girl|family: woman, woman, girl, girl|child|family|girl|woman
-family_man_boy|family: man, boy|boy|child|family|man
-family_man_boy_boy|family: man, boy, boy|boy|child|family|man
-family_man_girl|family: man, girl|child|family|girl|man
-family_man_girl_boy|family: man, girl, boy|boy|child|family|girl|man
-family_man_girl_girl|family: man, girl, girl|child|family|girl|man
-family_woman_boy|family: woman, boy|boy|child|family|woman
-family_woman_boy_boy|family: woman, boy, boy|boy|child|family|woman
-family_woman_girl|family: woman, girl|child|family|girl|woman
-family_woman_girl_boy|family: woman, girl, boy|boy|child|family|girl|woman
-family_woman_girl_girl|family: woman, girl, girl|child|family|girl|woman
+couple_with_heart_woman_man|couple with heart: woman, man
+couple_with_heart_man_man|couple with heart: man, man
+couple_with_heart_woman_woman|couple with heart: woman, woman
+family_man_woman_boy|family: man, woman, boy
+family_man_woman_girl|family: man, woman, girl
+family_man_woman_girl_boy|family: man, woman, girl, boy
+family_man_woman_boy_boy|family: man, woman, boy, boy
+family_man_woman_girl_girl|family: man, woman, girl, girl
+family_man_man_boy|family: man, man, boy
+family_man_man_girl|family: man, man, girl
+family_man_man_girl_boy|family: man, man, girl, boy
+family_man_man_boy_boy|family: man, man, boy, boy
+family_man_man_girl_girl|family: man, man, girl, girl
+family_woman_woman_boy|family: woman, woman, boy
+family_woman_woman_girl|family: woman, woman, girl
+family_woman_woman_girl_boy|family: woman, woman, girl, boy
+family_woman_woman_boy_boy|family: woman, woman, boy, boy
+family_woman_woman_girl_girl|family: woman, woman, girl, girl
+family_man_boy|family: man, boy
+family_man_boy_boy|family: man, boy, boy
+family_man_girl|family: man, girl
+family_man_girl_boy|family: man, girl, boy
+family_man_girl_girl|family: man, girl, girl
+family_woman_boy|family: woman, boy
+family_woman_boy_boy|family: woman, boy, boy
+family_woman_girl|family: woman, girl
+family_woman_girl_boy|family: woman, girl, boy
+family_woman_girl_girl|family: woman, girl, girl
 speaking_head|speaking head|face|head|silhouette|speak|speaking
 bust_in_silhouette|bust in silhouette|user|bust|mysterious|shadow|silhouette
 busts_in_silhouette|busts in silhouette|users|group|team|bff|bust|busts|everyone|friend|friends|people|silhouette
@@ -3611,8 +3611,8 @@ copyright|copyright|c
 registered|registered|r
 tm|trade mark|trademark|mark|tm|trade
 splatter|splatter|drip|holi|ink|liquid|mess|paint|spill|stain
-hash|keycap: #|number|keycap
-asterisk|keycap: *|keycap
+hash|keycap: #|number
+asterisk|keycap: *
 zero|keycap: 0|0|keycap|zero
 one|keycap: 1|1|keycap|one
 two|keycap: 2|2|keycap|two
@@ -3623,7 +3623,7 @@ six|keycap: 6|6|keycap|six
 seven|keycap: 7|7|keycap|seven
 eight|keycap: 8|8|eight|keycap
 nine|keycap: 9|9|keycap|nine
-keycap_ten|keycap: 10|keycap
+keycap_ten|keycap: 10
 capital_abcd|input latin uppercase|letters|abcd|input|latin|uppercase
 abcd|input latin lowercase|abcd|input|latin|letters|lowercase
 1234|input numbers|numbers|1234|input
@@ -3705,268 +3705,268 @@ white_flag|white flag|flag|waving|white
 rainbow_flag|rainbow flag|pride|bisexual|flag|gay|genderqueer|glbt|glbtq|lesbian|lgbt|lgbtq|lgbtqia|queer|rainbow|trans|transgender
 transgender_flag|transgender flag|blue|flag|light|pink|transgender|white
 pirate_flag|pirate flag|flag|jolly|pirate|plunder|roger|treasure
-ascension_island|flag: ascension island|flag
-andorra|flag: andorra|flag
-united_arab_emirates|flag: united arab emirates|flag
-afghanistan|flag: afghanistan|flag
-antigua_barbuda|flag: antigua & barbuda|flag
-anguilla|flag: anguilla|flag
-albania|flag: albania|flag
-armenia|flag: armenia|flag
-angola|flag: angola|flag
-antarctica|flag: antarctica|flag
-argentina|flag: argentina|flag
-american_samoa|flag: american samoa|flag
-austria|flag: austria|flag
-australia|flag: australia|flag
-aruba|flag: aruba|flag
-aland_islands|flag: åland islands|flag
-azerbaijan|flag: azerbaijan|flag
-bosnia_herzegovina|flag: bosnia & herzegovina|flag
-barbados|flag: barbados|flag
-bangladesh|flag: bangladesh|flag
-belgium|flag: belgium|flag
-burkina_faso|flag: burkina faso|flag
-bulgaria|flag: bulgaria|flag
-bahrain|flag: bahrain|flag
-burundi|flag: burundi|flag
-benin|flag: benin|flag
-st_barthelemy|flag: st. barthélemy|flag
-bermuda|flag: bermuda|flag
-brunei|flag: brunei|flag
-bolivia|flag: bolivia|flag
-caribbean_netherlands|flag: caribbean netherlands|flag
-brazil|flag: brazil|flag
-bahamas|flag: bahamas|flag
-bhutan|flag: bhutan|flag
-bouvet_island|flag: bouvet island|flag
-botswana|flag: botswana|flag
-belarus|flag: belarus|flag
-belize|flag: belize|flag
-canada|flag: canada|flag
-cocos_islands|flag: cocos (keeling) islands|keeling|flag
-congo_kinshasa|flag: congo - kinshasa|flag
-central_african_republic|flag: central african republic|flag
-congo_brazzaville|flag: congo - brazzaville|flag
-switzerland|flag: switzerland|flag
-cote_divoire|flag: côte d’ivoire|ivory|flag
-cook_islands|flag: cook islands|flag
-chile|flag: chile|flag
-cameroon|flag: cameroon|flag
-cn|flag: china|china|flag
-colombia|flag: colombia|flag
-clipperton_island|flag: clipperton island|flag
-sark|flag: sark|flag
-costa_rica|flag: costa rica|flag
-cuba|flag: cuba|flag
-cape_verde|flag: cape verde|flag
-curacao|flag: curaçao|flag
-christmas_island|flag: christmas island|flag
-cyprus|flag: cyprus|flag
-czech_republic|flag: czechia|flag
+ascension_island|flag: ascension island
+andorra|flag: andorra
+united_arab_emirates|flag: united arab emirates
+afghanistan|flag: afghanistan
+antigua_barbuda|flag: antigua & barbuda
+anguilla|flag: anguilla
+albania|flag: albania
+armenia|flag: armenia
+angola|flag: angola
+antarctica|flag: antarctica
+argentina|flag: argentina
+american_samoa|flag: american samoa
+austria|flag: austria
+australia|flag: australia
+aruba|flag: aruba
+aland_islands|flag: åland islands
+azerbaijan|flag: azerbaijan
+bosnia_herzegovina|flag: bosnia & herzegovina
+barbados|flag: barbados
+bangladesh|flag: bangladesh
+belgium|flag: belgium
+burkina_faso|flag: burkina faso
+bulgaria|flag: bulgaria
+bahrain|flag: bahrain
+burundi|flag: burundi
+benin|flag: benin
+st_barthelemy|flag: st. barthélemy
+bermuda|flag: bermuda
+brunei|flag: brunei
+bolivia|flag: bolivia
+caribbean_netherlands|flag: caribbean netherlands
+brazil|flag: brazil
+bahamas|flag: bahamas
+bhutan|flag: bhutan
+bouvet_island|flag: bouvet island
+botswana|flag: botswana
+belarus|flag: belarus
+belize|flag: belize
+canada|flag: canada
+cocos_islands|flag: cocos (keeling) islands|keeling
+congo_kinshasa|flag: congo - kinshasa
+central_african_republic|flag: central african republic
+congo_brazzaville|flag: congo - brazzaville
+switzerland|flag: switzerland
+cote_divoire|flag: côte d’ivoire|ivory
+cook_islands|flag: cook islands
+chile|flag: chile
+cameroon|flag: cameroon
+cn|flag: china|china
+colombia|flag: colombia
+clipperton_island|flag: clipperton island
+sark|flag: sark
+costa_rica|flag: costa rica
+cuba|flag: cuba
+cape_verde|flag: cape verde
+curacao|flag: curaçao
+christmas_island|flag: christmas island
+cyprus|flag: cyprus
+czech_republic|flag: czechia
 de|flag: germany|flag|germany
-diego_garcia|flag: diego garcia|flag
-djibouti|flag: djibouti|flag
-denmark|flag: denmark|flag
-dominica|flag: dominica|flag
-dominican_republic|flag: dominican republic|flag
-algeria|flag: algeria|flag
-ceuta_melilla|flag: ceuta & melilla|flag
-ecuador|flag: ecuador|flag
-estonia|flag: estonia|flag
-egypt|flag: egypt|flag
-western_sahara|flag: western sahara|flag
-eritrea|flag: eritrea|flag
-es|flag: spain|spain|flag
-ethiopia|flag: ethiopia|flag
-eu|flag: european union|flag
-finland|flag: finland|flag
-fiji|flag: fiji|flag
-falkland_islands|flag: falkland islands|flag
-micronesia|flag: micronesia|flag
-faroe_islands|flag: faroe islands|flag
-fr|flag: france|france|french|flag
-gabon|flag: gabon|flag
+diego_garcia|flag: diego garcia
+djibouti|flag: djibouti
+denmark|flag: denmark
+dominica|flag: dominica
+dominican_republic|flag: dominican republic
+algeria|flag: algeria
+ceuta_melilla|flag: ceuta & melilla
+ecuador|flag: ecuador
+estonia|flag: estonia
+egypt|flag: egypt
+western_sahara|flag: western sahara
+eritrea|flag: eritrea
+es|flag: spain|spain
+ethiopia|flag: ethiopia
+eu|flag: european union
+finland|flag: finland
+fiji|flag: fiji
+falkland_islands|flag: falkland islands
+micronesia|flag: micronesia
+faroe_islands|flag: faroe islands
+fr|flag: france|france|french
+gabon|flag: gabon
 gb|flag: united kingdom|flag|british
-grenada|flag: grenada|flag
-georgia|flag: georgia|flag
-french_guiana|flag: french guiana|flag
-guernsey|flag: guernsey|flag
-ghana|flag: ghana|flag
-gibraltar|flag: gibraltar|flag
-greenland|flag: greenland|flag
-gambia|flag: gambia|flag
-guinea|flag: guinea|flag
-guadeloupe|flag: guadeloupe|flag
-equatorial_guinea|flag: equatorial guinea|flag
-greece|flag: greece|flag
-south_georgia_south_sandwich_islands|flag: south georgia & south sandwich islands|flag
-guatemala|flag: guatemala|flag
-guam|flag: guam|flag
-guinea_bissau|flag: guinea-bissau|flag
-guyana|flag: guyana|flag
-hong_kong|flag: hong kong sar china|flag
-heard_mcdonald_islands|flag: heard & mcdonald islands|flag: heard island & mcdonald islands|flag
-honduras|flag: honduras|flag
-croatia|flag: croatia|flag
-haiti|flag: haiti|flag
-hungary|flag: hungary|flag
-canary_islands|flag: canary islands|flag
-indonesia|flag: indonesia|flag
-ireland|flag: ireland|flag
-israel|flag: israel|flag
-isle_of_man|flag: isle of man|flag
-india|flag: india|flag
-british_indian_ocean_territory|flag: british indian ocean territory|flag
-iraq|flag: iraq|flag
-iran|flag: iran|flag
-iceland|flag: iceland|flag
-it|flag: italy|italy|flag
-jersey|flag: jersey|flag
-jamaica|flag: jamaica|flag
-jordan|flag: jordan|flag
-jp|flag: japan|japan|flag
-kenya|flag: kenya|flag
-kyrgyzstan|flag: kyrgyzstan|flag
-cambodia|flag: cambodia|flag
-kiribati|flag: kiribati|flag
-comoros|flag: comoros|flag
-st_kitts_nevis|flag: st. kitts & nevis|flag
-north_korea|flag: north korea|flag
-kr|flag: south korea|korea|flag
-kuwait|flag: kuwait|flag
-cayman_islands|flag: cayman islands|flag
-kazakhstan|flag: kazakhstan|flag
-laos|flag: laos|flag
-lebanon|flag: lebanon|flag
-st_lucia|flag: st. lucia|flag
-liechtenstein|flag: liechtenstein|flag
-sri_lanka|flag: sri lanka|flag
-liberia|flag: liberia|flag
-lesotho|flag: lesotho|flag
-lithuania|flag: lithuania|flag
-luxembourg|flag: luxembourg|flag
-latvia|flag: latvia|flag
-libya|flag: libya|flag
-morocco|flag: morocco|flag
-monaco|flag: monaco|flag
-moldova|flag: moldova|flag
-montenegro|flag: montenegro|flag
-st_martin|flag: st. martin|flag
-madagascar|flag: madagascar|flag
-marshall_islands|flag: marshall islands|flag
-macedonia|flag: north macedonia|flag
-mali|flag: mali|flag
-myanmar|flag: myanmar (burma)|burma|flag
-mongolia|flag: mongolia|flag
-macau|flag: macao sar china|flag
-northern_mariana_islands|flag: northern mariana islands|flag
-martinique|flag: martinique|flag
-mauritania|flag: mauritania|flag
-montserrat|flag: montserrat|flag
-malta|flag: malta|flag
-mauritius|flag: mauritius|flag
-maldives|flag: maldives|flag
-malawi|flag: malawi|flag
-mexico|flag: mexico|flag
-malaysia|flag: malaysia|flag
-mozambique|flag: mozambique|flag
-namibia|flag: namibia|flag
-new_caledonia|flag: new caledonia|flag
-niger|flag: niger|flag
-norfolk_island|flag: norfolk island|flag
-nigeria|flag: nigeria|flag
-nicaragua|flag: nicaragua|flag
-netherlands|flag: netherlands|flag
-norway|flag: norway|flag
-nepal|flag: nepal|flag
-nauru|flag: nauru|flag
-niue|flag: niue|flag
-new_zealand|flag: new zealand|flag
-oman|flag: oman|flag
-panama|flag: panama|flag
-peru|flag: peru|flag
-french_polynesia|flag: french polynesia|flag
-papua_new_guinea|flag: papua new guinea|flag
-philippines|flag: philippines|flag
-pakistan|flag: pakistan|flag
-poland|flag: poland|flag
-st_pierre_miquelon|flag: st. pierre & miquelon|flag
-pitcairn_islands|flag: pitcairn islands|flag
-puerto_rico|flag: puerto rico|flag
-palestinian_territories|flag: palestinian territories|flag
-portugal|flag: portugal|flag
-palau|flag: palau|flag
-paraguay|flag: paraguay|flag
-qatar|flag: qatar|flag
-reunion|flag: réunion|flag
-romania|flag: romania|flag
-serbia|flag: serbia|flag
-ru|flag: russia|russia|flag
-rwanda|flag: rwanda|flag
-saudi_arabia|flag: saudi arabia|flag
-solomon_islands|flag: solomon islands|flag
-seychelles|flag: seychelles|flag
-sudan|flag: sudan|flag
-sweden|flag: sweden|flag
-singapore|flag: singapore|flag
-st_helena|flag: st. helena|flag: st. helena, ascension & tristan da cunha|flag
-slovenia|flag: slovenia|flag
-svalbard_jan_mayen|flag: svalbard & jan mayen|flag
-slovakia|flag: slovakia|flag
-sierra_leone|flag: sierra leone|flag
-san_marino|flag: san marino|flag
-senegal|flag: senegal|flag
-somalia|flag: somalia|flag
-suriname|flag: suriname|flag
-south_sudan|flag: south sudan|flag
-sao_tome_principe|flag: são tomé & príncipe|flag
-el_salvador|flag: el salvador|flag
-sint_maarten|flag: sint maarten|flag
-syria|flag: syria|flag
-swaziland|flag: eswatini|flag
-tristan_da_cunha|flag: tristan da cunha|flag
-turks_caicos_islands|flag: turks & caicos islands|flag
-chad|flag: chad|flag
-french_southern_territories|flag: french southern territories|flag: french southern and antarctic lands|flag
-togo|flag: togo|flag
-thailand|flag: thailand|flag
-tajikistan|flag: tajikistan|flag
-tokelau|flag: tokelau|flag
-timor_leste|flag: timor-leste|flag
-turkmenistan|flag: turkmenistan|flag
-tunisia|flag: tunisia|flag
-tonga|flag: tonga|flag
-tr|flag: turkey|turkey|flag: türkiye|flag
-trinidad_tobago|flag: trinidad & tobago|flag
-tuvalu|flag: tuvalu|flag
-taiwan|flag: taiwan|flag
-tanzania|flag: tanzania|flag
-ukraine|flag: ukraine|flag
-uganda|flag: uganda|flag
-us_outlying_islands|flag: u.s. outlying islands|flag
-united_nations|flag: united nations|flag
+grenada|flag: grenada
+georgia|flag: georgia
+french_guiana|flag: french guiana
+guernsey|flag: guernsey
+ghana|flag: ghana
+gibraltar|flag: gibraltar
+greenland|flag: greenland
+gambia|flag: gambia
+guinea|flag: guinea
+guadeloupe|flag: guadeloupe
+equatorial_guinea|flag: equatorial guinea
+greece|flag: greece
+south_georgia_south_sandwich_islands|flag: south georgia & south sandwich islands
+guatemala|flag: guatemala
+guam|flag: guam
+guinea_bissau|flag: guinea-bissau
+guyana|flag: guyana
+hong_kong|flag: hong kong sar china
+heard_mcdonald_islands|flag: heard & mcdonald islands
+honduras|flag: honduras
+croatia|flag: croatia
+haiti|flag: haiti
+hungary|flag: hungary
+canary_islands|flag: canary islands
+indonesia|flag: indonesia
+ireland|flag: ireland
+israel|flag: israel
+isle_of_man|flag: isle of man
+india|flag: india
+british_indian_ocean_territory|flag: british indian ocean territory
+iraq|flag: iraq
+iran|flag: iran
+iceland|flag: iceland
+it|flag: italy|italy
+jersey|flag: jersey
+jamaica|flag: jamaica
+jordan|flag: jordan
+jp|flag: japan|japan
+kenya|flag: kenya
+kyrgyzstan|flag: kyrgyzstan
+cambodia|flag: cambodia
+kiribati|flag: kiribati
+comoros|flag: comoros
+st_kitts_nevis|flag: st. kitts & nevis
+north_korea|flag: north korea
+kr|flag: south korea|korea
+kuwait|flag: kuwait
+cayman_islands|flag: cayman islands
+kazakhstan|flag: kazakhstan
+laos|flag: laos
+lebanon|flag: lebanon
+st_lucia|flag: st. lucia
+liechtenstein|flag: liechtenstein
+sri_lanka|flag: sri lanka
+liberia|flag: liberia
+lesotho|flag: lesotho
+lithuania|flag: lithuania
+luxembourg|flag: luxembourg
+latvia|flag: latvia
+libya|flag: libya
+morocco|flag: morocco
+monaco|flag: monaco
+moldova|flag: moldova
+montenegro|flag: montenegro
+st_martin|flag: st. martin
+madagascar|flag: madagascar
+marshall_islands|flag: marshall islands
+macedonia|flag: north macedonia
+mali|flag: mali
+myanmar|flag: myanmar (burma)|burma
+mongolia|flag: mongolia
+macau|flag: macao sar china
+northern_mariana_islands|flag: northern mariana islands
+martinique|flag: martinique
+mauritania|flag: mauritania
+montserrat|flag: montserrat
+malta|flag: malta
+mauritius|flag: mauritius
+maldives|flag: maldives
+malawi|flag: malawi
+mexico|flag: mexico
+malaysia|flag: malaysia
+mozambique|flag: mozambique
+namibia|flag: namibia
+new_caledonia|flag: new caledonia
+niger|flag: niger
+norfolk_island|flag: norfolk island
+nigeria|flag: nigeria
+nicaragua|flag: nicaragua
+netherlands|flag: netherlands
+norway|flag: norway
+nepal|flag: nepal
+nauru|flag: nauru
+niue|flag: niue
+new_zealand|flag: new zealand
+oman|flag: oman
+panama|flag: panama
+peru|flag: peru
+french_polynesia|flag: french polynesia
+papua_new_guinea|flag: papua new guinea
+philippines|flag: philippines
+pakistan|flag: pakistan
+poland|flag: poland
+st_pierre_miquelon|flag: st. pierre & miquelon
+pitcairn_islands|flag: pitcairn islands
+puerto_rico|flag: puerto rico
+palestinian_territories|flag: palestinian territories
+portugal|flag: portugal
+palau|flag: palau
+paraguay|flag: paraguay
+qatar|flag: qatar
+reunion|flag: réunion
+romania|flag: romania
+serbia|flag: serbia
+ru|flag: russia|russia
+rwanda|flag: rwanda
+saudi_arabia|flag: saudi arabia
+solomon_islands|flag: solomon islands
+seychelles|flag: seychelles
+sudan|flag: sudan
+sweden|flag: sweden
+singapore|flag: singapore
+st_helena|flag: st. helena
+slovenia|flag: slovenia
+svalbard_jan_mayen|flag: svalbard & jan mayen
+slovakia|flag: slovakia
+sierra_leone|flag: sierra leone
+san_marino|flag: san marino
+senegal|flag: senegal
+somalia|flag: somalia
+suriname|flag: suriname
+south_sudan|flag: south sudan
+sao_tome_principe|flag: são tomé & príncipe
+el_salvador|flag: el salvador
+sint_maarten|flag: sint maarten
+syria|flag: syria
+swaziland|flag: eswatini
+tristan_da_cunha|flag: tristan da cunha
+turks_caicos_islands|flag: turks & caicos islands
+chad|flag: chad
+french_southern_territories|flag: french southern territories
+togo|flag: togo
+thailand|flag: thailand
+tajikistan|flag: tajikistan
+tokelau|flag: tokelau
+timor_leste|flag: timor-leste
+turkmenistan|flag: turkmenistan
+tunisia|flag: tunisia
+tonga|flag: tonga
+tr|flag: turkey|turkey
+trinidad_tobago|flag: trinidad & tobago
+tuvalu|flag: tuvalu
+taiwan|flag: taiwan
+tanzania|flag: tanzania
+ukraine|flag: ukraine
+uganda|flag: uganda
+us_outlying_islands|flag: u.s. outlying islands
+united_nations|flag: united nations
 us|flag: united states|flag|united|america
-uruguay|flag: uruguay|flag
-uzbekistan|flag: uzbekistan|flag
-vatican_city|flag: vatican city|flag
-st_vincent_grenadines|flag: st. vincent & grenadines|flag
-venezuela|flag: venezuela|flag
-british_virgin_islands|flag: british virgin islands|flag
-us_virgin_islands|flag: u.s. virgin islands|flag
-vietnam|flag: vietnam|flag
-vanuatu|flag: vanuatu|flag
-wallis_futuna|flag: wallis & futuna|flag
-samoa|flag: samoa|flag
-kosovo|flag: kosovo|flag
-yemen|flag: yemen|flag
-mayotte|flag: mayotte|flag
-south_africa|flag: south africa|flag
-zambia|flag: zambia|flag
-zimbabwe|flag: zimbabwe|flag
-england|flag: england|flag
-scotland|flag: scotland|flag
-wales|flag: wales|flag`;
+uruguay|flag: uruguay
+uzbekistan|flag: uzbekistan
+vatican_city|flag: vatican city
+st_vincent_grenadines|flag: st. vincent & grenadines
+venezuela|flag: venezuela
+british_virgin_islands|flag: british virgin islands
+us_virgin_islands|flag: u.s. virgin islands
+vietnam|flag: vietnam
+vanuatu|flag: vanuatu
+wallis_futuna|flag: wallis & futuna
+samoa|flag: samoa
+kosovo|flag: kosovo
+yemen|flag: yemen
+mayotte|flag: mayotte
+south_africa|flag: south africa
+zambia|flag: zambia
+zimbabwe|flag: zimbabwe
+england|flag: england
+scotland|flag: scotland
+wales|flag: wales`;
 
 const NAMES = Object.keys(EMOJI);
 
