@@ -59,6 +59,8 @@ function mountChat(userMetadata: Record<string, unknown>) {
 
 const row = (id: number) => wrapper!.find(`[data-msg-id="${id}"]`);
 const timeTitle = (id: number) => row(id).find('.time').attributes('title');
+// The tooltip's second line: the author's own time, under the line's date.
+const theirLine = (id: number) => timeTitle(id)?.split('\n')[1];
 const nickColour = (id: number) =>
   (row(id).find('.prefix .nick-ref').element as HTMLElement).style.color;
 
@@ -71,18 +73,41 @@ describe('MessageList — author metadata', () => {
 
   it("puts the line's time on its author's clock in the tooltip, where a zone is known", () => {
     mountChat({ bob: { tz: 'Europe/Berlin' }, me: { tz: 'Asia/Tokyo' } });
-    expect(timeTitle(1)).toMatch(/^bob's time: Wed.*14:00 \(Europe\/Berlin\)$/);
-    expect(timeTitle(2)).toBeUndefined();
-    // Own lines get no tooltip, zone known or not.
-    expect(timeTitle(3)).toBeUndefined();
+    expect(theirLine(1)).toBe("bob's time: 2026-07-01 14:00 (Europe/Berlin)");
+    expect(theirLine(2)).toBeUndefined();
+    // Own lines get no such line, zone known or not.
+    expect(theirLine(3)).toBeUndefined();
+  });
+
+  it("leads every timestamp's tooltip with the line's date, in the user's format (#1709)", async () => {
+    mountChat({ bob: { tz: 'Europe/Berlin' } });
+    // Noon UTC on the 1st is the 30th to the 2nd, by the runner's zone.
+    for (const id of [1, 2, 3]) {
+      expect(timeTitle(id)?.split('\n')[0]).toMatch(/^2026-0[67]-\d\d \d/);
+    }
+    const settings = useSettingsStore();
+    settings.values = { ...settings.values, 'look.buffer.date_format': 'DD/MM/YYYY' } as never;
+    await nextTick();
+    expect(timeTitle(2)?.split('\n')[0]).toMatch(/^\d\d\/0[67]\/2026 \d/);
+  });
+
+  it('reads a time with no zone as the row does, so the two agree', async () => {
+    mountChat({});
+    const b = useBuffersStore().ensure(1, '#chan', 9);
+    b.messages.push(message(5, 'carol', { time: '2026-07-01T00:30:00' }) as never);
+    b.messages.push(message(6, 'carol', { time: 'not a time' }) as never);
+    await nextTick();
+    // Local half past midnight on the 1st, whatever the runner's zone.
+    expect(timeTitle(5)).toBe('2026-07-01 00:30');
+    expect(timeTitle(6)).toBeUndefined();
   });
 
   it('takes a zone the user set on someone, on a network with no metadata', async () => {
     mountChat({});
-    expect(timeTitle(2)).toBeUndefined();
+    expect(theirLine(2)).toBeUndefined();
     useNickMetadataStore().applyUpdate(1, 'carol', { timezone: 'America/New_York' });
     await nextTick();
-    expect(timeTitle(2)).toMatch(/^carol's time: Wed.*08:00 \(America\/New_York\)$/);
+    expect(theirLine(2)).toBe("carol's time: 2026-07-01 08:00 (America/New_York)");
   });
 
   it('paints a published colour fitted to the palette, and a picked slot over it', async () => {
@@ -101,8 +126,8 @@ describe('MessageList — author metadata', () => {
     const b = useBuffersStore().findByTarget(1, '#chan')!;
     b.messages.push(message(4, 'carol', { relayBot: 'bridge', relaySource: 'discord' }) as never);
     await nextTick();
-    expect(timeTitle(2)).toMatch(/^carol's time/);
-    expect(timeTitle(4)).toBeUndefined();
+    expect(theirLine(2)).toMatch(/^carol's time/);
+    expect(theirLine(4)).toBeUndefined();
     expect(nickColour(4)).not.toBe(nickColour(2));
   });
 });

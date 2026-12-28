@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { describe, it, expect } from 'vitest';
-import { is12Hour, theirTimeTitle, timeInZone, zonesBut } from './timeZone.js';
+import { dateTimeInZone, is12Hour, theirTimeTitle, timeInZone, zonesBut } from './timeZone.js';
 
 // The regex holds U+202F, which Intl puts before AM/PM.
 const clock = (s: string | null) => (s ?? '').replace(/ /g, ' ');
@@ -45,11 +45,41 @@ describe('timeInZone', () => {
   });
 });
 
+describe('dateTimeInZone', () => {
+  it("gives the zone's own date, in the given format", () => {
+    // 23:30 UTC on the 26th is already the 27th in Tokyo.
+    const when = '2026-11-26T23:30:00Z';
+    expect(dateTimeInZone(when, 'Asia/Tokyo', false, 'YYYY-MM-DD')).toBe('2026-11-27 08:30');
+    expect(dateTimeInZone(when, 'Asia/Tokyo', false, 'DD/MM/YYYY')).toBe('27/11/2026 08:30');
+    expect(dateTimeInZone(when, 'America/Los_Angeles', true, 'YYYY-MM-DD')).toBe(
+      '2026-11-26 3:30 PM',
+    );
+  });
+
+  it("prints the zone's hour even where this device's clock skips it", () => {
+    // 02:30 on 2026-03-08 does not exist on a Los Angeles clock (spring
+    // forward), so a device there must not shift it to 03:30.
+    expect(dateTimeInZone('2026-03-08T02:30:00Z', 'UTC', false, 'YYYY-MM-DD')).toBe(
+      '2026-03-08 02:30',
+    );
+  });
+
+  it("falls back to the locale's date where no format is set", () => {
+    expect(dateTimeInZone('2026-11-26T23:30:00Z', 'Asia/Tokyo')).toMatch(/27.*08:30$/);
+  });
+
+  it('is null for a zone or a time it cannot use', () => {
+    expect(dateTimeInZone('2026-07-01T12:00:00Z', 'Mars/Olympus_Mons')).toBeNull();
+    expect(dateTimeInZone('2026-07-01T12:00:00Z', null)).toBeNull();
+    expect(dateTimeInZone('not a time', 'Europe/Berlin')).toBeNull();
+  });
+});
+
 describe('theirTimeTitle', () => {
   it('names whose clock and which zone', () => {
-    expect(clock(theirTimeTitle('bob', '2026-07-01T12:00:00Z', 'Europe/Berlin') ?? '')).toMatch(
-      /^bob's time: Wed.*14:00 \(Europe\/Berlin\)$/,
-    );
+    expect(
+      theirTimeTitle('bob', '2026-07-01T12:00:00Z', 'Europe/Berlin', false, 'YYYY-MM-DD'),
+    ).toBe("bob's time: 2026-07-01 14:00 (Europe/Berlin)");
     expect(theirTimeTitle('bob', '2026-07-01T12:00:00Z', undefined)).toBeUndefined();
   });
 });

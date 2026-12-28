@@ -169,7 +169,13 @@ const timeTitle = computed(() => {
   if (!nick || self || relayBot) return undefined;
   const zone = networks.metadataFor(props.message.networkId, nick)?.tz;
   return zone
-    ? theirTimeTitle(nick, props.message.time, zone, is12Hour(tsFormat.value as string))
+    ? theirTimeTitle(
+        nick,
+        props.message.time,
+        zone,
+        is12Hour(tsFormat.value as string),
+        String(settings.effective('look.buffer.date_format') ?? ''),
+      )
     : undefined;
 });
 

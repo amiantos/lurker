@@ -69,7 +69,9 @@
         :data-cons-first-id="entry.firstId ?? null"
         :data-cons-last-id="entry.lastId ?? null"
       >
-        <span class="time">{{ entry.continuationTime ? '' : time(entry.time) }}</span>
+        <span class="time" :title="dateTitle(entry.time)">{{
+          entry.continuationTime ? '' : time(entry.time)
+        }}</span>
         <span class="prefix p-cons">--</span>
         <span class="body meta-body">
           <template v-for="(g, gi) in entry.groups" :key="gi"
@@ -118,9 +120,12 @@
               :is="entry.expanded ? ChevronDownIcon : ChevronRightIcon"
               aria-hidden="true"
             /></button
-          ><span v-if="compactMode && !entry.continuationTime" class="time trailing">{{
-            time(entry.time)
-          }}</span>
+          ><span
+            v-if="compactMode && !entry.continuationTime"
+            class="time trailing"
+            :title="dateTitle(entry.time)"
+            >{{ time(entry.time) }}</span
+          >
         </span>
       </div>
       <MessageRow v-else v-slot="{ row, active }" :row="entry" :id="entry.m?.id">
@@ -588,6 +593,7 @@ const hoverActions = computed(() => !!settings.effective('look.message.hover_act
 const selectedMessageId = ref<number | null>(null);
 // Own nick: the theme's colour, or the one published on this network (#1452).
 const selfColor = computed<string | null>(() => nicks.selfColorOn(buffer.value?.networkId) ?? null);
+const dateFormat = computed(() => String(settings.effective('look.buffer.date_format') ?? ''));
 const tsFormat = computed(() =>
   settings.effective(
     compactMode.value ? 'look.buffer.time_format_modern' : 'look.buffer.time_format',
@@ -1043,16 +1049,34 @@ function time(iso: string | undefined): string {
   return `${formatTimestamp(iso, dateFmt)} ${t}`;
 }
 
+// A timestamp's date and time, for its tooltip (#1709): the row shows only the
+// time, so far up a buffer nothing says which day it is. In the user's date
+// format (look.buffer.date_format), like every date outside the list.
+function dateTitle(iso: string | undefined): string | undefined {
+  // Read as the row's own time() reads it: a time with no zone is local there,
+  // and UTC to userDateTime.
+  const at = iso ? new Date(iso) : null;
+  if (!at || Number.isNaN(at.getTime())) return undefined;
+  return userDateTime(at.toISOString()) || undefined;
+}
+
 // A line's time on its author's clock, where their time zone is known (#1450).
 // Not on a relayed author's: the zone would be that of whoever shares their
 // nick here.
-function timeTitle(m: ChatMessage | undefined): string | undefined {
-  if (!m?.nick || m.self || m.relayBot) return undefined;
+function theirTime(m: ChatMessage): string | undefined {
+  if (!m.nick || m.self || m.relayBot) return undefined;
   if (m.type !== 'message' && m.type !== 'action' && m.type !== 'notice') return undefined;
   const zone = networks.metadataFor(buffer.value?.networkId, m.nick)?.tz;
   return zone
-    ? theirTimeTitle(m.nick, m.time, zone, is12Hour(tsFormat.value as string))
+    ? theirTimeTitle(m.nick, m.time, zone, is12Hour(tsFormat.value as string), dateFormat.value)
     : undefined;
+}
+
+// A timestamp's tooltip: the line's date and time, then its author's own time.
+function timeTitle(m: ChatMessage | undefined): string | undefined {
+  if (!m) return undefined;
+  const lines = [dateTitle(m.time), theirTime(m)].filter(Boolean);
+  return lines.length ? lines.join('\n') : undefined;
 }
 
 function onUnclearClick(): void {

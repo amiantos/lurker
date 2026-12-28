@@ -5,6 +5,7 @@
 // from their metadata (`timezone`), or one set on them (#1449).
 
 import { normalizeTimeZone } from '../../../shared/metadataKeys.js';
+import { formatLocaleDate, formatTimestamp } from './timestamp.js';
 
 // Cached per zone and clock style: building a formatter is costly.
 const formatters = new Map<string, Intl.DateTimeFormat | null>();
@@ -64,14 +65,71 @@ export function timeInTypedZone(
   return zone ? timeInZone(when, zone, hour12) : null;
 }
 
-/** A line's time on its author's clock, for the timestamp's tooltip. */
+// The zone's wall clock, field by field.
+const wallClocks = new Map<string, Intl.DateTimeFormat | null>();
+function wallClockIn(when: Date, zone: string): Record<string, number> | null {
+  let fmt = wallClocks.get(zone);
+  if (fmt === undefined) {
+    try {
+      fmt = new Intl.DateTimeFormat('en-US', {
+        timeZone: zone,
+        year: 'numeric',
+        month: 'numeric',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: 'numeric',
+        second: 'numeric',
+        hourCycle: 'h23',
+      });
+    } catch {
+      fmt = null;
+    }
+    wallClocks.set(zone, fmt);
+  }
+  if (!fmt) return null;
+  const part: Record<string, number> = {};
+  for (const p of fmt.formatToParts(when)) part[p.type] = Number(p.value);
+  return part;
+}
+
+/**
+ * The date and time of `when` in `zone` ("2026-07-01 14:00"), the date in
+ * `dateFormat` (look.buffer.date_format) or the locale's where that is empty.
+ */
+export function dateTimeInZone(
+  when: string | number | Date | null | undefined,
+  zone: string | null | undefined,
+  hour12 = false,
+  dateFormat = '',
+): string | null {
+  if (!zone || when == null || when === '') return null;
+  const date = when instanceof Date ? when : new Date(when);
+  if (Number.isNaN(date.getTime())) return null;
+  const wall = wallClockIn(date, zone);
+  if (!wall) return null;
+  // The zone's day at local noon, for the local-time date formatters: noon is
+  // never inside a daylight-saving gap, where the zone's own hour could be.
+  const iso = new Date(wall.year, wall.month - 1, wall.day, 12).toISOString();
+  const day = dateFormat ? formatTimestamp(iso, dateFormat) : formatLocaleDate(iso);
+  const minute = String(wall.minute).padStart(2, '0');
+  const time = hour12
+    ? `${wall.hour % 12 || 12}:${minute} ${wall.hour < 12 ? 'AM' : 'PM'}`
+    : `${String(wall.hour).padStart(2, '0')}:${minute}`;
+  return `${day} ${time}`;
+}
+
+/**
+ * A line's date and time on its author's clock, for the timestamp's tooltip.
+ * The date is always included: across zones it often differs.
+ */
 export function theirTimeTitle(
   name: string,
   when: string | number | Date | null | undefined,
   zone: string | null | undefined,
-  hour12: boolean | null = false,
+  hour12 = false,
+  dateFormat = '',
 ): string | undefined {
-  const time = timeInZone(when, zone, hour12);
+  const time = dateTimeInZone(when, zone, hour12, dateFormat);
   return time ? `${name}'s time: ${time} (${zone})` : undefined;
 }
 
