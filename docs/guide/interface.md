@@ -58,8 +58,8 @@ A tour of the Lurker window and how messages are organized.
   and you can give a reason there. `/delete [reason]` does the same for the last
   thing you said. People on a client that doesn't understand deletion still see
   the line, so the arrow after _message deleted_ shows you what it said too.
-- Hover a message's time to see its whole date, and the author's own time where
-  their time zone is known.
+- Hover a message's time to see its date, in your date format, and the author's
+  own time where their time zone is known.
 - **Emoji.** Type `:` and two letters of a name (`:sm`) to complete an emoji.
   `/emoji` opens a picker with the ones you use most and a search that knows
   what an emoji is called and what it means (`/emoji laugh`); each pick goes in

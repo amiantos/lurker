@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { describe, it, expect } from 'vitest';
-import { formatDateTime, formatFullDateTime, formatTimestamp } from './timestamp.js';
+import { formatDateTime, formatTimestamp } from './timestamp.js';
 
 // A date-time string with no zone designator parses as local time, so the
 // rendered hour does not depend on the runner's TZ.
@@ -78,32 +78,5 @@ describe('formatDateTime clock', () => {
 
   it('prints midnight as 00, not 24', () => {
     expect(formatDateTime(new Date(2026, 11, 11, 0, 4).toISOString(), false)).toContain('00:04');
-  });
-});
-
-describe('formatFullDateTime', () => {
-  // Local wall time, so it reads the same in any test timezone.
-  const iso = new Date(2026, 11, 11, 15, 4, 9).toISOString();
-
-  it('gives the weekday, the whole date and the time to the second (#1709)', () => {
-    const out = formatFullDateTime(iso) ?? '';
-    expect(out).toContain('Friday');
-    expect(out).toContain('2026');
-    expect(out).toContain('15:04:09');
-  });
-
-  it('follows the 12-hour clock when asked', () => {
-    expect(formatFullDateTime(iso, true)).toMatch(/3:04:09\s*PM/i);
-  });
-
-  it('prints midnight as 00, not 24', () => {
-    const midnight = new Date(2026, 11, 11, 0, 4, 9).toISOString();
-    expect(formatFullDateTime(midnight)).toContain('00:04:09');
-  });
-
-  it('is undefined for a time it cannot read, so no empty tooltip shows', () => {
-    expect(formatFullDateTime(undefined)).toBeUndefined();
-    expect(formatFullDateTime('')).toBeUndefined();
-    expect(formatFullDateTime('not a time')).toBeUndefined();
   });
 });

@@ -79,12 +79,16 @@ describe('MessageList — author metadata', () => {
     expect(theirLine(3)).toBeUndefined();
   });
 
-  it("leads every timestamp's tooltip with the line's whole date (#1709)", () => {
+  it("leads every timestamp's tooltip with the line's date, in the user's format (#1709)", async () => {
     mountChat({ bob: { tz: 'Europe/Berlin' } });
+    // Noon UTC on the 1st is the 30th to the 2nd, by the runner's zone.
     for (const id of [1, 2, 3]) {
-      expect(timeTitle(id)?.split('\n')[0]).toMatch(/2026/);
-      expect(timeTitle(id)?.split('\n')[0]).toMatch(/July|Jul/);
+      expect(timeTitle(id)?.split('\n')[0]).toMatch(/^2026-0[67]-\d\d \d/);
     }
+    const settings = useSettingsStore();
+    settings.values = { ...settings.values, 'look.buffer.date_format': 'DD/MM/YYYY' } as never;
+    await nextTick();
+    expect(timeTitle(2)?.split('\n')[0]).toMatch(/^\d\d\/0[67]\/2026 \d/);
   });
 
   it('takes a zone the user set on someone, on a network with no metadata', async () => {

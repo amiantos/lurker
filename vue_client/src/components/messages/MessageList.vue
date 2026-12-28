@@ -494,12 +494,7 @@ import ReplyQuote from './ReplyQuote.vue';
 import { ROWS_IN_USE } from './MessageRow.vue';
 import { parseUserHost } from '../../utils/userhost.js';
 import { prefixOf, statusAudience } from '../../utils/memberPrefix.js';
-import {
-  formatTimestamp,
-  formatDuration,
-  formatDate,
-  formatFullDateTime,
-} from '../../utils/timestamp.js';
+import { formatTimestamp, formatDuration, formatDate } from '../../utils/timestamp.js';
 import { is12Hour, theirTimeTitle } from '../../utils/timeZone.js';
 import { userDateTime } from '../../utils/userClock.js';
 import { limitPhrase, modePhrase } from '../../utils/consolidate.js';
@@ -1053,9 +1048,11 @@ function time(iso: string | undefined): string {
   return `${formatTimestamp(iso, dateFmt)} ${t}`;
 }
 
-// The whole date and time of a timestamp, for its tooltip (#1709).
+// A timestamp's date and time, for its tooltip (#1709): the row shows only the
+// time, so far up a buffer nothing says which day it is. In the user's date
+// format (look.buffer.date_format), like every date outside the list.
 function dateTitle(iso: string | undefined): string | undefined {
-  return formatFullDateTime(iso, is12Hour(tsFormat.value as string));
+  return (iso && userDateTime(iso)) || undefined;
 }
 
 // A line's time on its author's clock, where their time zone is known (#1450).
