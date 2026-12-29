@@ -2108,6 +2108,49 @@ describe('import archive bounds', () => {
     ).toBe('entry_too_large');
   });
 
+  // Inflate hands the line over in 16 KiB chunks, so its head is through
+  // before the bound trips: still the bound's refusal, not a JSON one.
+  it('refuses a messages.ndjson line past its bound that arrives in pieces', async () => {
+    const user = createUser(`bounds_np_${Date.now()}`);
+    const line = JSON.stringify({ id: 1, text: randomBytes(100_000).toString('hex') });
+    const buf = await archive({ 'messages.ndjson': Buffer.from(`{"id":0}\n${line}\n`) });
+    const err = await importFromZipBuffer(user.id, buf, {
+      ...limits,
+      ndjsonLineBytes: 40_000,
+    }).catch((e: unknown) => e);
+    expect((err as InstanceType<typeof ImportError>).code).toBe('entry_too_large');
+  });
+
+  // A bad record past the first: yauzl reports it on the ZipFile, after open.
+  it('refuses an archive with a broken central directory, and lets go of it', async () => {
+    const buf = await archive({ 'bookmarks.json': Buffer.from('[]') });
+    const first = buf.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+    const second = buf.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]), first + 4);
+    expect(second).toBeGreaterThan(first);
+    buf[second] = 0x51;
+    const zipPath = path.join(
+      os.tmpdir(),
+      `lurker-import-cd-${randomBytes(8).toString('hex')}.lurk`,
+    );
+    fs.writeFileSync(zipPath, buf);
+    const openFds = () => fs.readdirSync('/dev/fd').length;
+    try {
+      const fail = async () => {
+        const user = createUser(`bounds_cd_${randomBytes(4).toString('hex')}`);
+        const err = await importFromZipFile(user.id, zipPath, limits).catch((e: unknown) => e);
+        expect(err).toBeInstanceOf(ImportError);
+        expect((err as InstanceType<typeof ImportError>).code).toBe('not_a_zip');
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      };
+      await fail();
+      const before = openFds();
+      for (let i = 0; i < 5; i++) await fail();
+      expect(openFds()).toBe(before);
+    } finally {
+      fs.unlinkSync(zipPath);
+    }
+  });
+
   it('refuses an archive with too many entries', async () => {
     const user = createUser(`bounds_e_${Date.now()}`);
     const extra: Record<string, Buffer> = {};

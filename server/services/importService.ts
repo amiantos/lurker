@@ -148,7 +148,12 @@ function openZipEntries(
       const entries = new Map<string, Entry>();
       // Directories count too: each record is parsed on the event loop.
       let seen = 0;
-      zip.on('error', reject);
+      // A bad record in the central directory. As below, the caller never gets
+      // the ZipFile, and with autoClose off yauzl leaves it open.
+      zip.on('error', () => {
+        zip.close();
+        reject(new ImportError('not_a_zip', 'file is not a valid zip archive'));
+      });
       zip.on('entry', (entry: Entry) => {
         seen += 1;
         if (seen > maxEntries) {
@@ -773,6 +778,9 @@ async function streamMessagesInBatches(
       limits.messageBatchChars,
     );
     for await (const batch of batches) {
+      // The stream ends at an overlong line, whose head arrives as a last line:
+      // it is not JSON, and the bound is what the archive broke.
+      if (bounded.overflowed()) break;
       flush(batch);
       await yieldToEventLoop();
     }
