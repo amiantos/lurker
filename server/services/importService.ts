@@ -48,6 +48,8 @@ import {
 } from '../../shared/avatarSets.js';
 import { currentAvatarSetId, isBuiltinAvatarSetId } from '../../shared/avatarTiles.js';
 import {
+  CTCP_MSGBUFFER_KEY,
+  CTCP_MSGBUFFER_RENAMED,
   LAYOUT_SETTING_KEY,
   currentLayoutValue,
   currentSettingKey,
@@ -516,6 +518,16 @@ function insertTable(
         const now = currentLayoutValue(was);
         if (now === null) continue;
         row.value = JSON.stringify(now);
+      }
+      // An archive from before 2.10.0 may hold ctcp.msgbuffer's `private`, now `auto`,
+      // the default: the row drops. Here and not after the load: the message phase
+      // yields, and a client reading settings then would be handed a choice the
+      // registry does not have.
+      if (
+        row.key === CTCP_MSGBUFFER_KEY &&
+        row.value === JSON.stringify(CTCP_MSGBUFFER_RENAMED.from)
+      ) {
+        continue;
       }
     }
 

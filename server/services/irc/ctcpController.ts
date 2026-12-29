@@ -3,7 +3,7 @@
 
 import type { Client as IrcClient } from 'irc-framework';
 import type { Network } from '../../db/networks.js';
-import { isClosed as isBufferClosed } from '../../db/buffers.js';
+import { getState as getBufferState, isClosed as isBufferClosed } from '../../db/buffers.js';
 import { evaluateIgnores } from '../../../shared/ignoreMatch.js';
 import ignoreRulesService from '../rules/ignoreRulesService.js';
 import { changedSettings, effectiveSetting, effectiveSettings } from '../settingsService.js';
@@ -29,7 +29,7 @@ import {
 import { attachedIrcClients } from '../attachedIrcClients.js';
 import { parseDcc } from '../dcc/dcc.js';
 import { findArmedRequest } from '../../db/dccTransfers.js';
-import { isChannelTarget, channelReadings } from '../../../shared/channels.js';
+import { channelReadings } from '../../../shared/channels.js';
 import { type IrcEvent, type EnrichedEvent, isRpe2eCtcp, buildUserhost } from './events.js';
 import {
   CTCP_OUTSTANDING_TTL_MS,
@@ -245,22 +245,32 @@ export class CtcpController {
   }
 
   // Routes unsolicited incoming CTCP per ctcp.msgbuffer (WeeChat's irc.msgbuffer.ctcp): server
-  // (default), system (the persisted app-wide buffer) or private (the sender's DM, or the channel).
+  // (default), system (the persisted app-wide buffer) or auto (the sender's DM, or the channel
+  // it was sent to). Auto takes only a buffer that is open, as chat.notice_buffer's auto does:
+  // the line is not stored, so it cannot open a buffer, and wsHub drops one aimed at a closed
+  // buffer.
   routeCtcpStatus(event: Record<string, unknown>, text: string): void {
     const mode = effectiveSetting(this.conn.network.user_id, 'ctcp.msgbuffer');
     if (mode === 'system') {
       this.conn.logNet(text);
       return;
     }
-    if (mode === 'private') {
-      const evTarget = (event.target as string) || '';
-      if (isChannelTarget(evTarget)) {
-        this.surfaceCtcp(evTarget, text);
+    if (mode === 'auto') {
+      const { user_id: userId, id: networkId } = this.conn.network;
+      const isOpen = (target: string) => getBufferState(userId, networkId, target) === 'open';
+      // A reply's target still has its STATUSMSG prefix (irc-framework peels a request's only),
+      // and `+#room` is a channel name too: whichever reading is an open buffer.
+      const channels = channelReadings((event.target as string) || '');
+      const nick = (event.nick as string) || '';
+      const home = channels.length
+        ? channels.find(isOpen)
+        : nick && isOpen(nick)
+          ? nick
+          : undefined;
+      if (home) {
+        this.surfaceCtcp(home, text);
         return;
       }
-      const nick = (event.nick as string) || '';
-      this.surfaceCtcp(nick || this.conn.serverTarget(), text);
-      return;
     }
     this.surfaceCtcp(this.conn.serverTarget(), text);
   }

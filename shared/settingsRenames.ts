@@ -47,6 +47,12 @@ export function currentLayoutValue(value: unknown): string | null {
 
 const AVATAR_SET_SETTING_KEY = 'look.avatars.set';
 
+// `private` never opened a buffer for the sender, so it took the name
+// chat.notice_buffer gives that rule (#1707). `auto` is the default, so a saved
+// `private` is a row to drop, not to rewrite.
+export const CTCP_MSGBUFFER_KEY = 'ctcp.msgbuffer';
+export const CTCP_MSGBUFFER_RENAMED = { from: 'private', to: 'auto' } as const;
+
 /**
  * Translates a write from a client built before the renames, so an old tab or
  * app build keeps working against an upgraded server.
@@ -59,6 +65,9 @@ export function currentSettingWrite(key: string, value: unknown): [string, unkno
   if (now === LAYOUT_SETTING_KEY && value === 'compact') return [now, 'modern'];
   if (now === AVATAR_SET_SETTING_KEY && typeof value === 'string') {
     return [now, currentAvatarSetId(value)];
+  }
+  if (now === CTCP_MSGBUFFER_KEY && value === CTCP_MSGBUFFER_RENAMED.from) {
+    return [now, CTCP_MSGBUFFER_RENAMED.to];
   }
   return [now, value];
 }

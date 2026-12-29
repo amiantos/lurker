@@ -109,6 +109,19 @@ describe('a write from a client built before the rename', () => {
     ]);
   });
 
+  it('spells the old ctcp.msgbuffer choice as the one it is now', () => {
+    expect(currentSettingWrite('ctcp.msgbuffer', 'private')).toEqual(['ctcp.msgbuffer', 'auto']);
+    expect(currentSettingWrite('ctcp.msgbuffer', 'system')).toEqual(['ctcp.msgbuffer', 'system']);
+    // Another setting's `private` is its own.
+    expect(currentSettingWrite('chat.notice_buffer', 'private')).toEqual([
+      'chat.notice_buffer',
+      'private',
+    ]);
+    const option = REGISTRY.find((o) => o.key === 'ctcp.msgbuffer')!;
+    expect(option.type === 'enum' && option.choices).toEqual(['auto', 'server', 'system']);
+    expect(option.default).toBe('auto');
+  });
+
   it('points an old avatar set id at the set it became', () => {
     expect(currentSettingWrite('look.avatars.set', 'plain-light')).toEqual([
       'look.avatars.set',
