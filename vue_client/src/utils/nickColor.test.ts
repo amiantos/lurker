@@ -242,6 +242,23 @@ describe('splitTextByTokens — channel detection', () => {
     expect(parse('I write C# daily')).toEqual([{ text: 'I write C# daily' }]);
   });
 
+  it('does not link a channel written straight after a "<"', () => {
+    const help = 'relaynext set <relay name> <#channel1>@<network1> [<#channel3>@<network3>] ...';
+    expect(parse(help)).toEqual([{ text: help }]);
+    expect(parse('<#foo>')).toEqual([{ text: '<#foo>' }]);
+  });
+
+  it('does not link the second # of a ##-channel written after a "<"', () => {
+    expect(parse('<##python>')).toEqual([{ text: '<##python>' }]);
+  });
+
+  it('still links a channel that only has a "<" elsewhere in the line', () => {
+    expect(parse('<bob> join #foo')).toEqual([
+      { text: '<bob> join ' },
+      { text: '#foo', channel: '#foo' },
+    ]);
+  });
+
   it('does not treat a bare "#" as a channel', () => {
     expect(parse('a # b')).toEqual([{ text: 'a # b' }]);
   });

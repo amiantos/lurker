@@ -260,7 +260,10 @@ type ChannelOrTextSegment = ChannelSegment | TextSegment;
 function splitTextByChannels(text: string): ChannelOrTextSegment[] {
   const out: ChannelOrTextSegment[] = [];
   if (!text) return out;
-  const re = /(?<![A-Za-z0-9_])#[^\s,:]+/g;
+  // ⚠ A `<` directly before the name means no link at all (`<#channel1>@<network1>` in a bot's
+  // help text): the body runs to the next space, so a click would JOIN a channel named
+  // `#channel1>@<network1>`. The second lookbehind keeps `<##name>` from linking at its second `#`.
+  const re = /(?<![A-Za-z0-9_<])(?<!<#+)#[^\s,:]+/g;
   let lastIdx = 0;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text)) !== null) {
