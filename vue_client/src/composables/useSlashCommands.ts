@@ -553,8 +553,10 @@ export function useSlashCommands(host: SlashCommandHost) {
 
   // Runs an alias's commands from `from`. A `/wait` hands the rest to a timer.
   // Returns the index of the command whose send failed, which ends the run, or -1.
+  // `typed` is the alias line as typed, to fill in again after a wait.
   function runAliasLines(
     name: string,
+    typed: string,
     lines: string[],
     from: number,
     networkId: number | null,
@@ -581,15 +583,10 @@ export function useSlashCommands(host: SlashCommandHost) {
         return -1;
       }
       if (!left) return -1;
-      // History is written when this returns, before a later `/setkey` runs to
-      // keep its key out (cmdFish): kept out now.
-      if (!afterWait) {
-        const setkey = lines
-          .slice(i + 1)
-          .find((l) => resolveVerb(l.slice(1).split(/\s+/)[0]!) === 'setkey');
-        if (setkey) host.setHistoryKeeps(withoutFishKey(setkey));
-      }
       const view = networks.activeKey;
+      // Once the reader has left, the rest of the run leaves the view alone,
+      // however many waits it has and wherever they settle.
+      const leftBefore = stayingPut;
       const held = {
         name,
         networkId,
@@ -605,9 +602,17 @@ export function useSlashCommands(host: SlashCommandHost) {
         afterWait = true;
         // The reader has gone elsewhere: the commands still run, and none of
         // them moves the view (`/msg`, `/join`, `/go`).
-        stayingPut = networks.activeKey !== view;
+        stayingPut = leftBefore || networks.activeKey !== view;
         try {
-          const rest = () => runAliasLines(name, lines, i + 1, home.networkId, home.target);
+          // Filled in again: `$channel` and `$nick` are what they are now (a DM
+          // whose nick changed). Not if the aliases changed shape meanwhile.
+          const again = resolveAliases(
+            typed,
+            aliases.aliases,
+            aliasContext(home.networkId, home.target),
+          ).lines;
+          const now = again.length === lines.length ? again : lines;
+          const rest = () => runAliasLines(name, typed, now, i + 1, home.networkId, home.target);
           const failed = stayingPut ? holdFocus(rest) : rest();
           if (failed !== -1) {
             localInfo(
@@ -1926,7 +1931,7 @@ export function useSlashCommands(host: SlashCommandHost) {
     // FiSH (#1607). The server holds the keys and answers in this buffer.
     const here = networkId ? buffers.findByTarget(networkId, target) : null;
     // History never keeps the key, even for an alias or a key about to be refused.
-    // After a `/wait` there is no history entry left to guard: runAliasLines did.
+    // After a `/wait` there is no history entry left to guard: the alias run did.
     if (verb === 'setkey' && !afterWait) {
       host.setHistoryKeeps(withoutFishKey(`/setkey ${argLine}`));
     }
@@ -2765,7 +2770,14 @@ export function useSlashCommands(host: SlashCommandHost) {
       if (!afterWait) reportStopped(stopAliasWait());
       typedAliasLine = line;
       try {
-        if (runAliasLines(name, lines, 0, networkId, target) !== -1) return false;
+        // History is written when this returns, before a `/setkey` after a
+        // `/wait` gets to keep its key out (cmdFish), and whether or not the
+        // wait lets it run: kept out now.
+        const verbs = lines.map((l) => resolveVerb(l.slice(1).split(/\s+/)[0] ?? ''));
+        const firstWait = verbs.findIndex((v) => v === 'wait' || v === 'sleep');
+        const lateKey = firstWait === -1 ? -1 : verbs.indexOf('setkey', firstWait);
+        if (lateKey !== -1) host.setHistoryKeeps(withoutFishKey(lines[lateKey]!));
+        if (runAliasLines(name, line, lines, 0, networkId, target) !== -1) return false;
       } finally {
         typedAliasLine = null;
       }

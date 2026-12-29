@@ -498,6 +498,29 @@ describe('an alias that waits', () => {
     expect(networks.activeKey).toBe('6');
   });
 
+  it('goes on leaving the view alone through a second wait', async () => {
+    vi.mocked(socketSendWithAck).mockImplementation(() => Promise.resolve({ ok: true }));
+    seed([{ name: 'ping', body: '/quote A; /wait 1; /wait 1; /msg bob ping' }]);
+    dm(5, 'bob');
+    dm(6, 'carol');
+    const networks = useNetworksStore();
+    await run('/ping');
+    networks.activeKey = '6';
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(said()).toEqual(['bob: ping']);
+    expect(networks.activeKey).toBe('6');
+  });
+
+  it('fills $channel in again after the wait, for a buffer renamed during it', async () => {
+    seed([{ name: 'poke', body: '/quote A; /wait 10; /quote PRIVMSG $channel :hello' }]);
+    dm(5, 'bob');
+    useNetworksStore().activeKey = '5';
+    await run('/poke');
+    useBuffersStore().buffers['5']!.target = 'bob_afk';
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(raws()).toEqual(['A', 'PRIVMSG bob_afk :hello']);
+  });
+
   it('moves the view as ever when the reader has stayed', async () => {
     vi.mocked(socketSendWithAck).mockImplementation(() => Promise.resolve({ ok: true }));
     seed([{ name: 'ping', body: '/quote A; /wait 20; /msg bob ping' }]);
@@ -528,6 +551,12 @@ describe('an alias that waits', () => {
     el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     await flush();
     expect(history()).toEqual(['/setkey ', 'hello']);
+  });
+
+  it('keeps the key out of history when a bad wait stops the alias short of it', async () => {
+    seed([{ name: 'sk', body: '/wait $1; /setkey $2' }]);
+    await run('/sk soon hunter2');
+    expect(history()).toEqual(['/setkey ']);
   });
 
   it('goes on after the composer that ran it is gone', async () => {
