@@ -29,7 +29,7 @@ import {
 import { attachedIrcClients } from '../attachedIrcClients.js';
 import { parseDcc } from '../dcc/dcc.js';
 import { findArmedRequest } from '../../db/dccTransfers.js';
-import { isChannelTarget, channelReadings } from '../../../shared/channels.js';
+import { channelReadings } from '../../../shared/channels.js';
 import { type IrcEvent, type EnrichedEvent, isRpe2eCtcp, buildUserhost } from './events.js';
 import {
   CTCP_OUTSTANDING_TTL_MS,
@@ -256,10 +256,18 @@ export class CtcpController {
       return;
     }
     if (mode === 'auto') {
-      const evTarget = (event.target as string) || '';
-      const home = isChannelTarget(evTarget) ? evTarget : (event.nick as string) || '';
       const { user_id: userId, id: networkId } = this.conn.network;
-      if (home && getBufferState(userId, networkId, home) === 'open') {
+      const isOpen = (target: string) => getBufferState(userId, networkId, target) === 'open';
+      // A reply's target still has its STATUSMSG prefix (irc-framework peels a request's only),
+      // and `+#room` is a channel name too: whichever reading is an open buffer.
+      const channels = channelReadings((event.target as string) || '');
+      const nick = (event.nick as string) || '';
+      const home = channels.length
+        ? channels.find(isOpen)
+        : nick && isOpen(nick)
+          ? nick
+          : undefined;
+      if (home) {
         this.surfaceCtcp(home, text);
         return;
       }

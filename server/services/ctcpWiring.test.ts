@@ -608,6 +608,33 @@ describe('inbound CTCP request — msgbuffer routing (ctcp.msgbuffer)', () => {
     expect(reply('stranger2')).toBe(':server:1');
   });
 
+  // irc-framework hands a reply's target on as sent, STATUSMSG prefix and all.
+  it('auto: a reply sent to a channel’s ops or voiced routes to that channel', () => {
+    settingsService.update(1, { 'ctcp.msgbuffer': 'auto' });
+    buffers.ensureExists(1, 1, '#ops');
+    buffers.ensureExists(1, 1, 'opsender');
+    const reply = (nick: string, target: string): string => {
+      const { conn, ctcpLines } = harness();
+      conn.client.emit('ctcp response', {
+        nick,
+        ident: nick,
+        hostname: `${nick}.host`,
+        target,
+        type: 'VERSION',
+        message: 'VERSION x',
+      });
+      return ctcpLines()[0].target;
+    };
+    // Not the sender's DM, though it is open.
+    expect(reply('opsender', '@#ops')).toBe('#ops');
+    expect(reply('voiced', '+#ops')).toBe('#ops');
+    // A channel that is not open is the server buffer's, never the sender's DM.
+    expect(reply('opsender', '@#elsewhere')).toBe(':server:1');
+    // `+plus` is a channel of its own.
+    buffers.ensureExists(1, 1, '+plus');
+    expect(reply('plussed', '+plus')).toBe('+plus');
+  });
+
   it('stores the old name for auto as auto', () => {
     const res = settingsService.update(1, { 'ctcp.msgbuffer': 'private' });
     expect(res.ok && res.values['ctcp.msgbuffer']).toBe('auto');

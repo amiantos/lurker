@@ -48,6 +48,8 @@ import {
 } from '../../shared/avatarSets.js';
 import { currentAvatarSetId, isBuiltinAvatarSetId } from '../../shared/avatarTiles.js';
 import {
+  CTCP_MSGBUFFER_KEY,
+  CTCP_MSGBUFFER_RENAMED,
   LAYOUT_SETTING_KEY,
   currentLayoutValue,
   currentSettingKey,
@@ -67,7 +69,6 @@ import { listBufferTargets, hasMessageForTarget } from '../db/messages.js';
 import { resolveOrMintForInsert } from '../db/bufferResolve.js';
 import { seedReactionUse } from '../db/seedReactionUse.js';
 import { migrateSmartFilterToEventMode } from '../db/migrateEventMode.js';
-import { renameCtcpPrivateBuffer } from '../db/migrateCtcpMsgbuffer.js';
 import ignoreRulesService from './rules/ignoreRulesService.js';
 import type { IgnorePatternKind } from '../db/ignoredMasks.js';
 
@@ -517,6 +518,15 @@ function insertTable(
         const now = currentLayoutValue(was);
         if (now === null) continue;
         row.value = JSON.stringify(now);
+      }
+      // An archive from before 2.10.0 may hold ctcp.msgbuffer's `private`, now `auto`.
+      // Here and not after the load: the message phase yields, and a client reading
+      // settings then would be handed a choice the registry does not have.
+      if (
+        row.key === CTCP_MSGBUFFER_KEY &&
+        row.value === JSON.stringify(CTCP_MSGBUFFER_RENAMED.from)
+      ) {
+        row.value = JSON.stringify(CTCP_MSGBUFFER_RENAMED.to);
       }
     }
 
@@ -1011,8 +1021,6 @@ export async function importFromZipFile(
         // An archive from before 2.10.0 has no reaction counts: seed them from
         // the reactions it brought, as the boot migration did in place (#1659).
         if (data.reaction_use === undefined) seedReactionUse(db, targetUserId);
-        // An archive from before 2.10.0 may hold ctcp.msgbuffer under its old name.
-        renameCtcpPrivateBuffer(db);
         // chat.threads from a pre-2.9.0 archive is a row nothing reads.
         db.prepare(`DELETE FROM user_settings WHERE user_id = ? AND key = 'chat.threads'`).run(
           targetUserId,
