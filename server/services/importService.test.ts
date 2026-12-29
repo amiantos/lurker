@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { randomBytes } from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -56,6 +57,8 @@ let addInputHistory: typeof import('../db/inputHistory.js').addEntry;
 let EXPORT_TABLES: typeof import('../db/exportSchema.js').EXPORT_TABLES;
 let buildExportZip: typeof import('./exports/exportService.js').buildExportZip;
 let importFromZipBuffer: typeof import('./importService.js').importFromZipBuffer;
+let importFromZipFile: typeof import('./importService.js').importFromZipFile;
+let batchLines: typeof import('./importService.js').batchLines;
 let ImportError: typeof import('./importService.js').ImportError;
 let EXPORT_FORMAT_VERSION: typeof import('../db/exportSchema.js').EXPORT_FORMAT_VERSION;
 
@@ -84,7 +87,8 @@ beforeAll(async () => {
   const ih = await import('../db/inputHistory.js');
   addInputHistory = ih.addEntry;
   ({ buildExportZip } = await import('./exports/exportService.js'));
-  ({ importFromZipBuffer, ImportError } = await import('./importService.js'));
+  ({ importFromZipBuffer, importFromZipFile, batchLines, ImportError } =
+    await import('./importService.js'));
   ({ EXPORT_FORMAT_VERSION, EXPORT_TABLES } = await import('../db/exportSchema.js'));
 });
 
@@ -761,6 +765,46 @@ describe('importFromZipBuffer — roundtrip', () => {
     const result = await importFromZipBuffer(dave.id, await zipFromMap(entries));
     expect(result.counts.message_reactions).toBe(0);
     expect(result.counts.messages).toBe(1);
+  });
+
+  // The id map lives for the whole import, so it keeps numbers only.
+  it('imports a message whose id is not a number, and nothing that points at it', async () => {
+    const { alice, net } = seedAlice();
+    const [hello] = db
+      .prepare('SELECT id FROM messages WHERE network_id = ? ORDER BY id')
+      .all(net.id) as { id: number }[];
+    addReaction({
+      messageId: hello.id,
+      networkId: net.id,
+      nick: 'bob',
+      value: '👍',
+      self: false,
+      toSelf: true,
+      time: '2026-05-17T10:05:00Z',
+    });
+    const entries = await unzipToMap(await exportToBuffer(alice.id, { includeMessages: true }));
+    const named = (id: unknown) => `id-${String(id)}`;
+    const lines = entries
+      .get('messages.ndjson')!
+      .toString('utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => {
+        const row = JSON.parse(l) as Record<string, unknown>;
+        return JSON.stringify({ ...row, id: named(row.id) });
+      });
+    entries.set('messages.ndjson', Buffer.from(lines.join('\n') + '\n'));
+    const reactions = JSON.parse(entries.get('reactions.json')!.toString('utf8')) as Array<
+      Record<string, unknown>
+    >;
+    expect(reactions).toHaveLength(1);
+    reactions[0].message_id = named(reactions[0].message_id);
+    entries.set('reactions.json', Buffer.from(JSON.stringify(reactions)));
+
+    const dave = createUser(uniqueUsername('dave'));
+    const result = await importFromZipBuffer(dave.id, await zipFromMap(entries));
+    expect(result.counts.messages).toBe(2);
+    expect(result.counts.message_reactions).toBe(0);
   });
 
   // A duplicate is skipped as the live insert skips one, not fatal to the import.
@@ -1998,6 +2042,50 @@ describe('importFromZipBuffer — avatar sets', () => {
   });
 });
 
+describe('batchLines', () => {
+  async function* feed(lines: string[]): AsyncGenerator<string> {
+    yield* lines;
+  }
+  async function batches(lines: string[], maxLines: number, maxChars: number) {
+    const out: string[][] = [];
+    for await (const batch of batchLines(feed(lines), maxLines, maxChars)) out.push(batch);
+    return out;
+  }
+
+  it('ends a batch at the line count', async () => {
+    expect(await batches(['a', 'b', 'c', 'd', 'e'], 2, 1000)).toEqual([
+      ['a', 'b'],
+      ['c', 'd'],
+      ['e'],
+    ]);
+  });
+
+  it('ends a batch once its text reaches the bound, on the line that crossed it', async () => {
+    const long = 'x'.repeat(10);
+    expect(await batches(['aa', 'bb', long, 'cc', long, long], 1000, 12)).toEqual([
+      ['aa', 'bb', long],
+      ['cc', long],
+      [long],
+    ]);
+  });
+
+  // The count starts over with each batch.
+  it('holds no more than the bound and one line, however long the input', async () => {
+    const lines = Array.from({ length: 500 }, (_, i) => 'y'.repeat((i % 7) + 1));
+    const out = await batches(lines, 1000, 20);
+    expect(out.flat()).toEqual(lines);
+    for (const batch of out) {
+      expect(batch.join('').length).toBeLessThan(20 + 7);
+    }
+    expect(out.length).toBeGreaterThan(50);
+  });
+
+  it('yields nothing for no lines, and keeps empty lines', async () => {
+    expect(await batches([], 10, 10)).toEqual([]);
+    expect(await batches(['', '', ''], 2, 10)).toEqual([['', ''], ['']]);
+  });
+});
+
 // Limits are injected small so the test archives stay small.
 describe('import archive bounds', () => {
   const limits = {
@@ -2006,6 +2094,7 @@ describe('import archive bounds', () => {
     thumbnailBytes: 64,
     thumbnailsTotalBytes: 128,
     ndjsonLineBytes: 512,
+    messageBatchChars: 4096,
     entries: 8,
   };
 
@@ -2059,11 +2148,144 @@ describe('import archive bounds', () => {
     ).toBe('entry_too_large');
   });
 
+  // Inflate hands the line over in 16 KiB chunks, so its head is through
+  // before the bound trips: still the bound's refusal, not a JSON one.
+  it('refuses a messages.ndjson line past its bound that arrives in pieces', async () => {
+    const user = createUser(`bounds_np_${Date.now()}`);
+    const line = JSON.stringify({ id: 1, text: randomBytes(100_000).toString('hex') });
+    const buf = await archive({ 'messages.ndjson': Buffer.from(`{"id":0}\n${line}\n`) });
+    const err = await importFromZipBuffer(user.id, buf, {
+      ...limits,
+      ndjsonLineBytes: 40_000,
+    }).catch((e: unknown) => e);
+    expect((err as InstanceType<typeof ImportError>).code).toBe('entry_too_large');
+  });
+
+  // A bad record past the first: yauzl reports it on the ZipFile, after open.
+  it('refuses an archive with a broken central directory, and lets go of it', async () => {
+    const buf = await archive({ 'bookmarks.json': Buffer.from('[]') });
+    const first = buf.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+    const second = buf.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]), first + 4);
+    expect(second).toBeGreaterThan(first);
+    buf[second] = 0x51;
+    const zipPath = path.join(
+      os.tmpdir(),
+      `lurker-import-cd-${randomBytes(8).toString('hex')}.lurk`,
+    );
+    fs.writeFileSync(zipPath, buf);
+    const openFds = () => fs.readdirSync('/dev/fd').length;
+    try {
+      const fail = async () => {
+        const user = createUser(`bounds_cd_${randomBytes(4).toString('hex')}`);
+        const err = await importFromZipFile(user.id, zipPath, limits).catch((e: unknown) => e);
+        expect(err).toBeInstanceOf(ImportError);
+        expect((err as InstanceType<typeof ImportError>).code).toBe('not_a_zip');
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      };
+      await fail();
+      const before = openFds();
+      for (let i = 0; i < 5; i++) await fail();
+      expect(openFds()).toBe(before);
+    } finally {
+      fs.unlinkSync(zipPath);
+    }
+  });
+
   it('refuses an archive with too many entries', async () => {
     const user = createUser(`bounds_e_${Date.now()}`);
     const extra: Record<string, Buffer> = {};
     for (let i = 0; i < 20; i++) extra[`thumbnails/${i}.webp`] = Buffer.from('x');
     expect((await rejection(user, await archive(extra))).code).toBe('too_many_entries');
+  });
+
+  // yauzl keeps the archive's file open while an entry stream lives, so a loop
+  // left early has to end the stream itself (#1763).
+  it('lets go of the archive when messages.ndjson fails partway', async () => {
+    // A bad first line, then enough that will not compress to leave most of the
+    // entry unread when the first batch throws.
+    const rest = Array.from({ length: 8192 }, () => randomBytes(128).toString('hex')).join('\n');
+    const buf = await archive({ 'messages.ndjson': Buffer.from(`not json\n${rest}\n`) });
+    const zipPath = path.join(
+      os.tmpdir(),
+      `lurker-import-fd-${randomBytes(8).toString('hex')}.lurk`,
+    );
+    fs.writeFileSync(zipPath, buf);
+    const openFds = () => fs.readdirSync('/dev/fd').length;
+    try {
+      const fail = async () => {
+        const user = createUser(`bounds_fd_${randomBytes(4).toString('hex')}`);
+        const err = await importFromZipFile(user.id, zipPath, {
+          ...limits,
+          messageBatchChars: 1,
+        }).catch((e: unknown) => e);
+        expect((err as InstanceType<typeof ImportError>).code).toBe('bad_messages');
+        // The close is asynchronous.
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      };
+      // Once first: anything opened lazily is open before the count.
+      await fail();
+      const before = openFds();
+      for (let i = 0; i < 5; i++) await fail();
+      expect(openFds()).toBe(before);
+    } finally {
+      fs.unlinkSync(zipPath);
+    }
+  });
+
+  it('imports every row whatever the batch size', async () => {
+    const { alice } = seedAlice();
+    const exported = await exportToBuffer(alice.id, { includeMessages: true });
+    const count = async (messageBatchChars: number) => {
+      const to = createUser(`bounds_b_${randomBytes(4).toString('hex')}`);
+      const result = await importFromZipBuffer(to.id, exported, {
+        ...limits,
+        manifestBytes: 64 * 1024,
+        jsonBytes: 1024 * 1024,
+        ndjsonLineBytes: 64 * 1024,
+        entries: 1000,
+        messageBatchChars,
+      });
+      return result.counts.messages;
+    };
+    const whole = await count(1024 * 1024);
+    expect(whole).toBeGreaterThan(1);
+    // One line a batch.
+    expect(await count(1)).toBe(whole);
+  });
+
+  // Each batch is its own transaction with a yield after it, so a reader on the
+  // event loop sees the rows of a part-done import only when there is more
+  // than one batch.
+  it('ends a batch at messageBatchChars during an import', async () => {
+    const { alice } = seedAlice();
+    const exported = await exportToBuffer(alice.id, { includeMessages: true });
+    const seenPartway = async (messageBatchChars: number) => {
+      const to = createUser(`bounds_w_${randomBytes(4).toString('hex')}`);
+      const held = db.prepare(
+        `SELECT COUNT(*) AS n FROM messages
+          WHERE network_id IN (SELECT id FROM networks WHERE user_id = ?)`,
+      );
+      const seen = new Set<number>();
+      let watching = true;
+      const watch = () => {
+        seen.add((held.get(to.id) as { n: number }).n);
+        if (watching) setImmediate(watch);
+      };
+      setImmediate(watch);
+      const result = await importFromZipBuffer(to.id, exported, {
+        ...limits,
+        manifestBytes: 64 * 1024,
+        jsonBytes: 1024 * 1024,
+        ndjsonLineBytes: 64 * 1024,
+        entries: 1000,
+        messageBatchChars,
+      });
+      watching = false;
+      expect(result.counts.messages).toBe(2);
+      return [...seen].filter((n) => n > 0 && n < 2);
+    };
+    expect(await seenPartway(1024 * 1024)).toEqual([]);
+    expect(await seenPartway(1)).toEqual([1]);
   });
 
   it('accepts CR-separated messages.ndjson rows', async () => {

@@ -110,18 +110,24 @@ function readZipImages(
           }
           const chunks: Buffer[] = [];
           let size = 0;
+          let oversize = false;
           stream.on('data', (chunk: Buffer) => {
             size += chunk.length;
             unpacked += chunk.length;
             if (unpacked > AVATAR_SET_UNPACKED_MAX_BYTES) {
               fail(new Error('the images unpack to more than this server will hold at once'));
               stream.destroy();
-            } else if (size > AVATAR_SET_IMAGE_MAX_BYTES) stream.destroy(new Error('oversize'));
-            else chunks.push(chunk);
+            } else if (size > AVATAR_SET_IMAGE_MAX_BYTES) {
+              oversize = true;
+              stream.destroy(new Error('oversize'));
+            } else chunks.push(chunk);
           });
           stream.on('error', () => {
+            // A damaged entry errors without being destroyed, and yauzl holds the
+            // upload's file open while an entry stream lives, past its own close.
+            stream.destroy();
             if (unpacked > AVATAR_SET_UNPACKED_MAX_BYTES) return; // failed above
-            skipped.push({ name, reason: 'too large' });
+            skipped.push({ name, reason: oversize ? 'too large' : 'damaged' });
             zip.readEntry();
           });
           stream.on('end', () => {
