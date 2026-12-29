@@ -767,6 +767,46 @@ describe('importFromZipBuffer — roundtrip', () => {
     expect(result.counts.messages).toBe(1);
   });
 
+  // The id map lives for the whole import, so it keeps numbers only.
+  it('imports a message whose id is not a number, and nothing that points at it', async () => {
+    const { alice, net } = seedAlice();
+    const [hello] = db
+      .prepare('SELECT id FROM messages WHERE network_id = ? ORDER BY id')
+      .all(net.id) as { id: number }[];
+    addReaction({
+      messageId: hello.id,
+      networkId: net.id,
+      nick: 'bob',
+      value: '👍',
+      self: false,
+      toSelf: true,
+      time: '2026-05-17T10:05:00Z',
+    });
+    const entries = await unzipToMap(await exportToBuffer(alice.id, { includeMessages: true }));
+    const named = (id: unknown) => `id-${String(id)}`;
+    const lines = entries
+      .get('messages.ndjson')!
+      .toString('utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => {
+        const row = JSON.parse(l) as Record<string, unknown>;
+        return JSON.stringify({ ...row, id: named(row.id) });
+      });
+    entries.set('messages.ndjson', Buffer.from(lines.join('\n') + '\n'));
+    const reactions = JSON.parse(entries.get('reactions.json')!.toString('utf8')) as Array<
+      Record<string, unknown>
+    >;
+    expect(reactions).toHaveLength(1);
+    reactions[0].message_id = named(reactions[0].message_id);
+    entries.set('reactions.json', Buffer.from(JSON.stringify(reactions)));
+
+    const dave = createUser(uniqueUsername('dave'));
+    const result = await importFromZipBuffer(dave.id, await zipFromMap(entries));
+    expect(result.counts.messages).toBe(2);
+    expect(result.counts.message_reactions).toBe(0);
+  });
+
   // A duplicate is skipped as the live insert skips one, not fatal to the import.
   // nick_folded is recomputed from the nick, so Bob's unreact still finds his reaction.
   it('skips a duplicate reaction and recomputes nick_folded', async () => {
@@ -2211,6 +2251,41 @@ describe('import archive bounds', () => {
     expect(whole).toBeGreaterThan(1);
     // One line a batch.
     expect(await count(1)).toBe(whole);
+  });
+
+  // Each batch is its own transaction with a yield after it, so a reader on the
+  // event loop sees the rows of a part-done import only when there is more
+  // than one batch.
+  it('ends a batch at messageBatchChars during an import', async () => {
+    const { alice } = seedAlice();
+    const exported = await exportToBuffer(alice.id, { includeMessages: true });
+    const seenPartway = async (messageBatchChars: number) => {
+      const to = createUser(`bounds_w_${randomBytes(4).toString('hex')}`);
+      const held = db.prepare(
+        `SELECT COUNT(*) AS n FROM messages
+          WHERE network_id IN (SELECT id FROM networks WHERE user_id = ?)`,
+      );
+      const seen = new Set<number>();
+      let watching = true;
+      const watch = () => {
+        seen.add((held.get(to.id) as { n: number }).n);
+        if (watching) setImmediate(watch);
+      };
+      setImmediate(watch);
+      const result = await importFromZipBuffer(to.id, exported, {
+        ...limits,
+        manifestBytes: 64 * 1024,
+        jsonBytes: 1024 * 1024,
+        ndjsonLineBytes: 64 * 1024,
+        entries: 1000,
+        messageBatchChars,
+      });
+      watching = false;
+      expect(result.counts.messages).toBe(2);
+      return [...seen].filter((n) => n > 0 && n < 2);
+    };
+    expect(await seenPartway(1024 * 1024)).toEqual([]);
+    expect(await seenPartway(1)).toEqual([1]);
   });
 
   it('accepts CR-separated messages.ndjson rows', async () => {

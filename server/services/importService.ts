@@ -764,7 +764,10 @@ async function streamMessagesInBatches(
       if (row.reply_to_self === undefined) row.reply_to_self = 0;
       row.buffer_id = resolveOrMintForInsert(row.network_id as number, String(row.target ?? ''));
       const result = insertOne(stmt, cols, row);
-      messagesMap.set(original.id, result.lastInsertRowid);
+      // Held until phase C, so only what an export writes: a number. Any other
+      // id (a megabyte string a line, in an archive built for it) is not kept,
+      // and nothing can refer to its row.
+      if (typeof original.id === 'number') messagesMap.set(original.id, result.lastInsertRowid);
       inserted += 1;
     }
   });
