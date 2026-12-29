@@ -375,6 +375,45 @@ describe('UserProfileModal — copy whois', () => {
     w.unmount();
   });
 
+  const connectedFrom = (whois: Record<string, unknown>) => {
+    useWhoisStore().applyResult(NET, { nick: 'bob', ident: 'u', hostname: 'h.test', ...whois });
+    const w = open('bob');
+    const dt = w.findAll('dt').find((el) => el.text() === 'Connected from');
+    return dt ? (dt.element.nextElementSibling as HTMLElement).textContent!.trim() : null;
+  };
+
+  it('reads the real username off a 378, which the library drops', () => {
+    const host = { actual_hostname: 'real.test', actual_ip: '192.0.2.7' };
+    expect(
+      connectedFrom({
+        ...host,
+        raw: [':irc.example.test 378 me bob :is connecting from realuser@real.test 192.0.2.7'],
+      }),
+    ).toBe('realuser@real.test 192.0.2.7');
+    expect(
+      connectedFrom({
+        ...host,
+        raw: [':irc.example.test 378 me bob :is connecting from *@real.test 192.0.2.7'],
+      }),
+    ).toBe('real.test 192.0.2.7');
+    expect(connectedFrom(host)).toBe('real.test 192.0.2.7');
+  });
+
+  it('adds a country code the line does not say as a word', () => {
+    const also = (whois: Record<string, unknown>) => {
+      useWhoisStore().applyResult(NET, { nick: 'bob', ident: 'u', ...whois });
+      return open('bob')
+        .findAll('dd.also span')
+        .map((s) => s.text());
+    };
+    expect(also({ country: 'is connecting from CANADA', country_code: 'CA' })).toEqual([
+      'is connecting from CANADA (CA)',
+    ]);
+    expect(also({ country: 'is connecting from Canada (CA)', country_code: 'CA' })).toEqual([
+      'is connecting from Canada (CA)',
+    ]);
+  });
+
   const attached = () =>
     mount(UserProfileModal, { props: { nick: 'bob', networkId: NET }, attachTo: document.body });
 

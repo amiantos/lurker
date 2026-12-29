@@ -297,9 +297,24 @@ const hostmask = computed(() => {
   return `${props.nick}!${ident || '*'}@${host || '*'}`;
 });
 
+// irc-framework keeps the username of a 338 and drops a 378's
+// (`:is connecting from user@host ip`), so that one is read off the line. A `*`
+// there says nothing.
+function hostLineUser(raw: unknown, host: unknown): string {
+  if (!Array.isArray(raw) || typeof host !== 'string' || !host) return '';
+  for (const line of raw) {
+    if (typeof line !== 'string' || !/^(?::\S+ )?378 /.test(line)) continue;
+    const at = line.lastIndexOf(`@${host} `);
+    const user = at === -1 ? '' : line.slice(line.lastIndexOf(' ', at) + 1, at);
+    if (user && user !== '*') return user;
+  }
+  return '';
+}
+
 const actualHost = computed(() => {
   if (!whois.value) return '';
-  const { actual_username: user, actual_hostname: host, actual_ip: ip } = whois.value;
+  const { actual_hostname: host, actual_ip: ip } = whois.value;
+  const user = whois.value.actual_username || hostLineUser(whois.value.raw, host);
   return [user && host ? `${user}@${host}` : host, ip].filter(Boolean).join(' ');
 });
 
@@ -356,7 +371,8 @@ const alsoText = computed(() => {
     ...list(w.special),
     // The code is its own parameter on the line, outside the text.
     ...list(w.country).map((line) =>
-      w.country_code && !line.includes(String(w.country_code))
+      // As a word of its own: "CA" is not said by "CANADA".
+      w.country_code && !line.split(/[^\p{L}\p{N}]+/u).includes(String(w.country_code))
         ? `${line} (${w.country_code})`
         : line,
     ),
