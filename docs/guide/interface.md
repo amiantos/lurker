@@ -83,6 +83,14 @@ A tour of the Lurker window and how messages are organized.
 
 - Starting a DM and reading peer presence (online / away / offline).
 
+## Links
+
+An address is a link with or without `https://` in front: `example.com`,
+`docs.rs/tokio`, `www.example.com`. A bare address links on a common ending
+(`.com`, `.org`, `.net`, `.io`, most country codes), and on a few more, such as
+`.rs` and `.be`, when a path follows it. So `docs.rs/tokio` links, and `main.rs`
+and `ok.so` stay text.
+
 ## Link previews & inline media
 
 Links in chat can do more than sit there as text. Two toggles in

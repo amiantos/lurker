@@ -446,6 +446,41 @@ describe('splitTextByTokens — <angle-bracketed> URLs', () => {
     ]);
   });
 
+  it('links a bare host as https (#1767)', () => {
+    expect(parse('see github.com/amiantos/lurker.')).toEqual([
+      { text: 'see ' },
+      { text: 'github.com/amiantos/lurker', url: 'https://github.com/amiantos/lurker' },
+      { text: '.' },
+    ]);
+    // An @ in the path is not an email address.
+    expect(parse('example.com/@alice')).toEqual([
+      { text: 'example.com/@alice', url: 'https://example.com/@alice' },
+    ]);
+    expect(parse('<lurker.chat>')).toEqual([{ text: 'lurker.chat', url: 'https://lurker.chat' }]);
+    expect(parse('main.rs')).toEqual([{ text: 'main.rs' }]);
+    // An @ in the query is not an email address either.
+    expect(parse('example.com?to=a@b.com')).toEqual([
+      { text: 'example.com?to=a@b.com', url: 'https://example.com?to=a@b.com' },
+    ]);
+  });
+
+  it('does not link the part of a word a formatting code cuts off (#1767)', () => {
+    const linked = (text: string) =>
+      parse(text)
+        .filter((s) => s.url)
+        .map((s) => s.text);
+    expect(linked('git\x02hub.com\x02 rocks')).toEqual([]);
+    expect(linked('#\x0304lurker.chat\x03')).toEqual([]);
+    expect(linked('bob@\x02example.com\x02')).toEqual([]);
+    expect(linked('example.com\x02munity\x02')).toEqual([]);
+    expect(linked('example.com\x02.zzz\x02')).toEqual([]);
+    expect(linked('irc.example.net\x02:6697\x02')).toEqual([]);
+    expect(linked('example.com\x02.\x02 Next')).toEqual(['example.com']);
+    // A whole address in its own run still links.
+    expect(linked('see \x02example.com\x02 now')).toEqual(['example.com']);
+    expect(linked('\x02see\x02 example.com\x02!\x02')).toEqual(['example.com']);
+  });
+
   it('does NOT trim trailing punctuation inside brackets', () => {
     // The brackets say where the address ends. Unbracketed, the period is sentence punctuation.
     expect(parse('<https://example.com/a.>')).toEqual([

@@ -4,7 +4,7 @@
 // Text matching shared by the highlight engine and the ignore content-pattern
 // matcher, so both agree on word boundaries, globs and URL stripping.
 
-import { createUrlRegex } from './urlPattern.js';
+import { createSchemedUrlRegex } from './urlPattern.js';
 
 // 'substr' — substring (irssi's default -pattern)
 // 'plain'  — whole-word literal
@@ -64,7 +64,7 @@ export function buildTextTest(
 }
 
 // Shared /g regex: safe only with .replace(), which resets lastIndex on each call.
-const URL_RE = createUrlRegex();
+const URL_RE = createSchemedUrlRegex();
 
 // URLs become a space, not nothing, so the words on either side cannot fuse.
 export function stripUrls(text: string): string {

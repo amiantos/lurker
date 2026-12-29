@@ -1,7 +1,12 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-import { createUrlRegex } from '../../../shared/urlPattern.js';
+import {
+  BARE_HOST_AFTER,
+  BARE_HOST_BEFORE,
+  createUrlRegex,
+  isBareHost,
+} from '../../../shared/urlPattern.js';
 import { shortcodeScanRegex } from './emojiShortcodes.js';
 import {
   hidesText,
@@ -130,16 +135,19 @@ export function trimTrailingPunctuation(s: string): string {
   return s.slice(0, end);
 }
 
-// Bare email: "name@host.tld" with no scheme. The [^:]+@ guard rules out
-// strings that already have a scheme prefix (mailto:, http://user@host), and
-// a www. host wins even with an @ in its path (www.example.com/@alice).
+// Bare email: "name@host.tld" with no scheme. The [^:/?#]+@ guard rules out
+// strings that already have a scheme prefix (mailto:, http://user@host) and a
+// bare host with an @ in its path or query (example.com/@alice), and a www. host wins
+// the same way (www.example.com/@alice).
 function isBareEmail(matched: string): boolean {
-  return !/^www\./i.test(matched) && /^[^:]+@/.test(matched);
+  return !/^www\./i.test(matched) && /^[^:/?#]+@/.test(matched);
 }
 
 function urlHref(matched: string): string {
   if (/^www\./i.test(matched)) return `http://${matched}`;
   if (isBareEmail(matched)) return `mailto:${matched}`;
+  // A bare host (#1767): https, which nearly every site answers on now.
+  if (isBareHost(matched)) return `https://${matched}`;
   return matched;
 }
 
@@ -187,7 +195,10 @@ type UrlOrTextSegment = UrlSegment | TextSegment;
 
 // Split text on URL matches, yielding segments tagged with kind so the caller
 // can dispatch (URL segments need an <a>; text segments still need a nick pass).
-function splitTextByUrls(text: string): UrlOrTextSegment[] {
+// `prev` and `next` are the text next to `text` in the neighbouring
+// formatting runs: a bare host must not be the tail or the head of a longer
+// token that a formatting code happens to cut (`git\x02hub.com`).
+function splitTextByUrls(text: string, prev = '', next = ''): UrlOrTextSegment[] {
   const out: UrlOrTextSegment[] = [];
   if (!text) return out;
   const re = createUrlRegex();
@@ -195,6 +206,13 @@ function splitTextByUrls(text: string): UrlOrTextSegment[] {
   let m: RegExpExecArray | null;
   while ((m = re.exec(text)) !== null) {
     const start = m.index;
+    if (
+      isBareHost(m[0]) &&
+      ((start === 0 && BARE_HOST_BEFORE.test(prev)) ||
+        (start + m[0].length === text.length && BARE_HOST_AFTER.test(next)))
+    ) {
+      continue;
+    }
     // ⚠ Inside brackets the whole match is the URL, with NO trailing-punctuation trim. That is
     // the entire point of the convention: the author has stated where the address ends, so
     // `<https://en.wikipedia.org/wiki/Foo.>` keeps its period instead of having it guessed away.
@@ -554,10 +572,12 @@ function splitRunIntoSegments(
   selfLower: string | null | undefined,
   colorFn: ((nick: string) => string | null) | null | undefined,
   emojiFn: ((name: string) => string | null) | null | undefined,
+  before = '',
+  after = '',
 ): RenderSegment[] {
   if (!text) return [];
   const out: RenderSegment[] = [];
-  for (const seg of splitTextByUrls(text)) {
+  for (const seg of splitTextByUrls(text, before, after)) {
     if (seg.kind === 'url') {
       out.push({ url: seg.href, text: seg.text });
       continue;
@@ -596,8 +616,8 @@ export function splitTextByTokens(
   if (!text) return [{ text: '' }];
   const runs = parseIrcFormatting(text);
   const out: RenderSegment[] = [];
-  for (const run of runs) {
-    if (!run.text) continue;
+  const shown = runs.filter((r) => r.text);
+  for (const [i, run] of shown.entries()) {
     const fmt: Partial<RenderSegment> = {};
     if (run.bold) fmt.bold = true;
     if (run.italic) fmt.italic = true;
@@ -618,7 +638,21 @@ export function splitTextByTokens(
     if (run.reverse) fmt.reverse = true;
     if (run.fg != null) fmt.fg = run.fg;
     if (run.bg != null) fmt.bg = run.bg;
-    for (const seg of splitRunIntoSegments(run.text, nickSet, selfLower, colorFn, emojiFn)) {
+    const before = shown[i - 1]?.text.slice(-1) ?? '';
+    const after = shown
+      .slice(i + 1, i + 3)
+      .map((r) => r.text)
+      .join('')
+      .slice(0, 2);
+    for (const seg of splitRunIntoSegments(
+      run.text,
+      nickSet,
+      selfLower,
+      colorFn,
+      emojiFn,
+      before,
+      after,
+    )) {
       out.push({ ...seg, ...fmt });
     }
   }
