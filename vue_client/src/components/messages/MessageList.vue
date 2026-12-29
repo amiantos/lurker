@@ -1321,10 +1321,10 @@ function onListFocusOut(e: FocusEvent) {
   }
 }
 
-// Click or tap opens the message menu (#392): on touch, and on desktop when the
-// hover bar is off.
+// A tap opens the message menu (#392). A mouse click does not, hover bar on or
+// off: a mouse has the right click (#1724).
 function onMessageRowClick(e: MouseEvent, m: ChatMessage | undefined | null): void {
-  if (barsOn.value && lastPointerType !== 'touch') return;
+  if (canHover.value && lastPointerType !== 'touch') return;
   if (!eligibleForActions(m)) return;
   // A click on a link follows the link. Nick clicks never reach here: NickRef
   // stops propagation.
